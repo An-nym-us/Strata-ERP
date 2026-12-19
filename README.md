@@ -1,3 +1,4 @@
+# Still in  Development 
 # Strata
 
 Odoo's app system in C++. Apps declare models, fields, methods and screens; the server builds its model classes from the apps that are
