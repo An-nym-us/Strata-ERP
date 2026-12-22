@@ -24,14 +24,8 @@ export default {
     const all = computed(() =>
       [
         ...state.menus.map((menu) => ({ menu, to: menuRoute(menu, menu.id) })).filter((app) => app.to),
-        // For who administers the database: the Studio editor while the website app that answers it is installed, and
-        // which apps there are (Apps.vue).
-        ...(session.user && session.user.is_admin
-          ? [
-              ...(state.installed.includes('website') ? [{ menu: { id: 'studio', name: t('Studio'), icon: appsIcon }, to: { name: 'studio' } }] : []),
-              { menu: { id: 'apps', name: t('Apps'), icon: appsIcon }, to: { name: 'apps' } },
-            ]
-          : []),
+        // For who administers the database: which apps there are (Apps.vue).
+        ...(session.user && session.user.is_admin ? [{ menu: { id: 'apps', name: t('Apps'), icon: appsIcon }, to: { name: 'apps' } }] : []),
       ],
     )
     const apps = computed(() => {

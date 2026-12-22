@@ -59,6 +59,7 @@ namespace Strata::Core
 		Abi.model = &Other->Abi;
 		Cells.resize(Other->Fields.size());
 		States.resize(Other->Fields.size());
+		ReaderOf.resize(Other->Fields.size());
 		ColumnList.resize(Other->Fields.size());
 		Sync();
 	}
@@ -81,6 +82,7 @@ namespace Strata::Core
 		Gone.push_back(0);
 		Seen.push_back(0);
 		Unasked.push_back(0);
+		Stamps.push_back(0);
 		for (size_t Index = 0; Index < Cells.size(); ++Index)
 		{
 			Cells[Index].push_back(st_cell{});
@@ -217,6 +219,7 @@ namespace Strata::Core
 		}
 		std::fill(Gone.begin(), Gone.end(), uint8_t(0));
 		std::fill(Unasked.begin(), Unasked.end(), uint8_t(0)); // the values are gone: what is loaded again is asked
+		std::fill(Stamps.begin(), Stamps.end(), int64_t(0));   // and is a copy of the version it is loaded from
 		RowOf.clear();
 		for (uint32_t Row = 0; Row < Ids.size(); ++Row)
 		{

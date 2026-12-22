@@ -25,7 +25,6 @@ export const state = reactive({
   around: { list: '', ids: [] }, // the records the last list showed, in its order: a form opened from it goes to the next one
   drafts: {}, // what was typed in a record's chatter and not sent yet, by "model,id"
   inbox: false, // whether an app installed has messages and activities: the bar's bell and clock show then
-  installed: [], // the apps installed, told to an administrator only: tiles that belong to an app show with it
   slide: 'same', // the way the next screen comes in: 'forward', 'back' or 'same' (motion.js)
   saved: false, // a record was saved a moment ago: the form shows its tick
   epoch: 0, // goes up when what the screens show may all have changed (other companies, a saved view): they are drawn anew
@@ -207,7 +206,6 @@ export async function start() {
   const info = await api.info()
   state.languages = info.languages || []
   state.inbox = info.inbox === true
-  state.installed = Array.isArray(info.installed) ? info.installed : []
   if (session.lang && !state.languages.includes(session.lang)) {
     session.lang = ''
   }

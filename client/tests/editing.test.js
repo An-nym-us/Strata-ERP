@@ -6,6 +6,7 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
 
 const { api } = await import('../src/server/api.js')
 const { changedValues, missingFields, reactions, startingValues } = await import('../src/forms/editing.js')
+const { valuesAsShown } = await import('../src/shared/shown-values.js')
 const { rowEditing } = await import('../src/lists/rowediting.js')
 const { showWarning, state } = await import('../src/shared/store.js')
 const { listOf, trailOf } = await import('../src/shared/trail.js')
@@ -65,6 +66,24 @@ test('what changed is said for what can be changed, as the server takes it', () 
   assert.deepEqual(missingFields({ name: 'x' }, fields, names), [])
 })
 
+test('what a save says the screen showed keeps links as read, none as null, and leaves out lines and unchanged fields', () => {
+  const shownFields = {
+    name: { name: 'name', type: 'char' },
+    parent_id: { name: 'parent_id', type: 'many2one' },
+    owner_id: { name: 'owner_id', type: 'many2one' },
+    count: { name: 'count', type: 'integer' },
+    flag: { name: 'flag', type: 'boolean' },
+    tag_ids: { name: 'tag_ids', type: 'many2many' },
+    line_ids: { name: 'line_ids', type: 'one2many' },
+  }
+  const original = { name: 'One', parent_id: { id: 7, name: 'Seven' }, owner_id: null, count: null, flag: false, tag_ids: [1, 2], line_ids: [3] }
+  const changed = changedValues({ ...original, name: 'Two', parent_id: 9, owner_id: 4, count: 3, flag: true, tag_ids: [1], line_ids: [] }, original, shownFields, Object.keys(shownFields))
+  assert.deepEqual(changed, { name: 'Two', parent_id: 9, owner_id: 4, count: 3, flag: true, tag_ids: [1] })
+  assert.deepEqual(valuesAsShown(changed, original, shownFields), { name: 'One', parent_id: { id: 7, name: 'Seven' }, owner_id: null, count: null, flag: false })
+  // Only what the save changes is said: an untouched field is not there.
+  assert.deepEqual(valuesAsShown({ name: 'Two' }, original, shownFields), { name: 'One' })
+})
+
 test('a new record starts with the model values, then those of the action', async () => {
   list()
   const start = await startingValues('m', fields, names, { default_color: 3, default_nothing: 1 })
@@ -115,7 +134,7 @@ test('a row is saved with only what changed when the next one is opened', async 
   editing.set('name', 'Uno')
   assert.equal(records[0].name, 'One') // the list shows the old name until it is saved
   await editing.next(1)
-  assert.deepEqual(asked, [['write', { ids: [1], values: { name: 'Uno' } }]])
+  assert.deepEqual(asked, [['write', { ids: [1], values: { name: 'Uno' }, was: { name: 'One' } }]])
   assert.equal(records[0].name, 'Uno')
   assert.equal(editing.row.value.id, 2)
   await editing.next(0) // nothing typed: nothing asked; and the last row has none after it
@@ -138,6 +157,50 @@ test('what cannot be saved stays open, and Escape drops it', async () => {
   assert.equal(await editing.leave(), true)
   assert.equal(records[0].name, 'One')
   assert.equal(asked.length, 1)
+})
+
+test('a row changed meanwhile is put back, read again and says why', async () => {
+  const table = new Map([[1, { id: 1, name: 'One', color: 1, code: 'a', tag_ids: [], line_ids: [] }]])
+  const asked = []
+  const records = [structuredClone(table.get(1))]
+  const saved = []
+  const actual = api.model
+  const actualSetTimeout = globalThis.setTimeout
+  globalThis.setTimeout = () => 0 // the message bar's timer would keep the test process waiting
+  api.model = async (model, action, body) => {
+    asked.push([action, structuredClone(body)])
+    if (action === 'read') {
+      return { records: table.has(body.ids[0]) ? [structuredClone(table.get(body.ids[0]))] : [] }
+    }
+    if (action === 'write') {
+      if (body.was && body.was.name === 'One') {
+        table.set(1, { ...table.get(1), name: 'Theirs' })
+        throw Object.assign(new Error('Somebody else saved this record since it was shown here.'), {
+          kind: 'ChangedMeanwhile',
+          details: { theirs: { name: 'Theirs' }, by: { id: 2, name: 'Ada' } },
+        })
+      }
+      Object.assign(table.get(body.ids[0]), body.values)
+      return {}
+    }
+    throw new Error(`unexpected ${action}`)
+  }
+  try {
+    const editing = rowEditing({ model: 'm', fields, names, defaults: {}, records: () => records, saved: () => saved.push(1) })
+    await editing.edit(records[0])
+    editing.set('name', 'Mine')
+    assert.equal(await editing.leave(), false)
+    assert.equal(editing.row.value, null, 'the row being typed in is put back')
+    assert.equal(records[0].name, 'Theirs', 'the record is read again')
+    assert.equal(saved.length, 0)
+    assert.match(state.message.text, /Somebody else saved this record since it was shown here/)
+    assert.deepEqual(asked[0], ['write', { ids: [1], values: { name: 'Mine' }, was: { name: 'One' } }])
+    assert.deepEqual(asked[1], ['read', { ids: [1], fields: names }])
+  } finally {
+    globalThis.setTimeout = actualSetTimeout
+    api.model = actual
+    state.message = null
+  }
 })
 
 test('new rows follow one another, and one with nothing typed goes again', async () => {

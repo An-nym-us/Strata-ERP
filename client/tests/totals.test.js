@@ -2,9 +2,9 @@
 // and that what they show adds up. A small table of records stands in for the server: it
 // answers read_group the way the server does, so that every total here is worked out twice.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { reactive } from 'vue'
+import { loadComponent, moduleOf } from './component.js'
 
 globalThis.localStorage = { getItem: () => null, setItem: () => {} }
 const { arranged, chartFrom, chartText, coloursOf, OTHERS, readChart, SERIES, slicesOf } = await import('../src/charts/chart.js')
@@ -339,21 +339,7 @@ test('pivot: one question where grouping sets can be asked, the same table as le
 
 const pivotViewFile = new URL('../src/charts/PivotView.vue', import.meta.url)
 
-// Loads the component's own script block with its imports pointed at the real files (or a stub),
-// so the tests drive the setup() the browser uses. No template is compiled.
-async function loadComponent(file, stubs = {}) {
-  const found = /<script>([\s\S]*?)<\/script>/.exec(readFileSync(file, 'utf8'))
-  assert.ok(found)
-  const code = found[1].replace(/from '([^']+)'/g, (whole, spec) => {
-    if (spec === 'vue') {
-      return `from '${import.meta.resolve('vue')}'`
-    }
-    return `from '${stubs[spec] || new URL(spec, file).href}'`
-  })
-  return (await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)).default
-}
-
-const pivotTotalsStub = `data:text/javascript;base64,${Buffer.from('export const useTotals = (...args) => globalThis.pivotViewUseTotals(...args)').toString('base64')}`
+const pivotTotalsStub = moduleOf('export const useTotals = (...args) => globalThis.pivotViewUseTotals(...args)')
 const PivotView = await loadComponent(pivotViewFile, { './totals.js': pivotTotalsStub })
 
 // A pivot screen whose totals helper is only what its actions need: the address, the fields and measures it works from,

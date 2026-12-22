@@ -380,7 +380,8 @@ namespace Strata
 		{
 			return Make(ST_CMD_DELETE, Id, nullptr);
 		}
-		// Takes the record out of the list; the record stays.
+		// Takes the record out of the list; the record stays. For a user, only one they may see is taken out: the link to any
+		// other stays, without a word. Under Sudo() every one. The same for Clear and Set, which replace what the user is shown.
 		static FCommand Unlink(st_id Id)
 		{
 			return Make(ST_CMD_UNLINK, Id, nullptr);
@@ -607,6 +608,15 @@ namespace Strata
 		// Everything changed through an environment is one transaction: nobody else
 		// sees it until Commit(), and Rollback() - or closing the environment
 		// without committing - throws it away.
+		// Keeps a name to this work until it is committed or taken back, on every server: whoever keeps the same name meanwhile
+		// waits. For what has no record yet to lock: Env.LockKey("stock.picking open for group " + std::to_string(GroupId)).
+		void LockKey(std::string_view Key) const
+		{
+			if (!GApi->lock_key(Ptr, Key.data(), Key.size()))
+			{
+				Detail::Raise(Ptr);
+			}
+		}
 		void Commit() const
 		{
 			if (!GApi->commit(Ptr))
@@ -685,6 +695,15 @@ namespace Strata
 		}
 	};
 
+	inline FRecordset FRecordset::TakeFree(const FDomain& Conditions) const
+	{
+		const st_rs Taken = GApi->take_free(EnvPtr, RawRecords, Conditions.Raw());
+		if (Detail::Failed(EnvPtr))
+		{
+			Detail::Raise(EnvPtr);
+		}
+		return FRecordset(EnvPtr, Taken);
+	}
 	inline FRecordset FRecordset::Seen() const
 	{
 		return IsSudo() || IsEmpty() ? *this : AllowedFor(Env().Uid());

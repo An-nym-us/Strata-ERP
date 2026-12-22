@@ -61,7 +61,8 @@ A few names used throughout:
 
 - The station says "No printer names this account as its machine..." when it is logged in as another account, or the printer's **Printing account** is somebody else.
 - The printer ends "(off)" while the station page is closed, asleep, or over a minute quiet. The document waits.
-- "This browser did not print ... Use Chrome or Edge." means that browser refused to print the PDF; it is tried again.
+- "This browser did not print ... Use Chrome or Edge." means that browser refused to print the PDF; it is tried again after a minute, and the documents after it have their turn meanwhile.
+- A station that was closed while it printed keeps its document for two minutes; then another station, or the same page opened again, prints it.
 - Without `--kiosk-printing`, the browser's print window appears instead of printing. A list or form opened before the printer was added has to be reloaded.
 
 ## Picking rows of a list, with a mouse and on a phone
@@ -395,6 +396,31 @@ A few names used throughout:
 - **Live Screens** is off: there are no faces and no saved-by banner. Turning it back on needs a reload.
 - The only other viewer is the same login as you: it never shows. The other person has not opened the saved record yet, has no right to read it, or is not someone you may see. A new record shows nothing to them either.
 - Their tab is hidden or their phone is asleep, so they stop checking. A face you saw can outlast that by about 12 seconds.
+
+## Two people at the same record
+
+**Where:** the top of a saved record's form, where the saved-by note sits, when a save meets somebody else's. In a browser, open the same contact under **Contacts** in two windows signed in as two different people (use two browsers, or a normal window and a private window).
+
+**Who:** two Internal Users who may change the record: for contacts, a role with **Contact Creation**.
+
+**Steps:**
+
+1. Sign in as two different people in two windows and open the same contact's form in both.
+2. In the first window, change **Phone** and click **Save**.
+3. In the second window, without reloading (and without clicking **Show the new version** if the saved-by note offers it), change **Phone** to a different number and click **Save**. The clash panel appears at the top of the form.
+4. Click **Keep mine**. The panel closes and your number stays in **Phone**; click **Save** again. To see the other choice, repeat steps 2 and 3 and click **Take theirs** instead: your field takes their number and no longer needs saving. **Keep mine for all** and **Take theirs for all**, at the right of the panel's first line, make the same choice for every field listed.
+5. To try a different field, open the contact again in both windows. In the first, change **Phone** and click **Save**. In the second, without reloading, change **Email** and click **Save**. No clash panel appears.
+
+**What you should see:**
+
+- After step 3, the second person's form still holds the number they typed, and a panel at the top says "{the first person's name} saved this record since it was shown here." Its **Phone** row has **Theirs** with the saved number, **Mine** with the typed number, and **Keep mine** and **Take theirs**. **Keep mine for all** and **Take theirs for all** sit at the right of the panel's first line. Nothing was saved yet.
+- After step 4, **Keep mine** closes the panel and leaves the form with your unsaved number; clicking **Save** saves it. If somebody changes that field again before that save, the panel comes back with the newer value. **Take theirs** puts their number in the field and clears the unsaved change without saving.
+- After step 5, there is no panel: the email saves at once, and the saved contact has both the first person's phone and the second person's email. A save only watches the fields it changes.
+
+**Why it may not work:**
+
+- No clash panel: the other person changed a different field, or you reloaded or clicked **Show the new version** and so already had the saved values. A save only compares the fields it changes with what its screen showed.
+- The panel shows more than one field: each field this save changes that somebody else changed is listed; choose for each one, or for all.
 
 ## Details kept from the roadmap
 

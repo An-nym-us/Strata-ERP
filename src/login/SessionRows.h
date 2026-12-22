@@ -17,10 +17,34 @@ namespace Strata::Core::Auth
 		st_id Id = 0, Uid = 0;
 		int64_t TrustedUntil = 0; // microseconds since 1970: a login there is not asked for a code before that
 	};
-	// The browser of a device token, when it is known still; else none.
+	// The browser of a device token, when it is known still; else none. Read in `System`, or in an environment of its own.
+	FKnownBrowser KnownBrowser(const Strata::FEnv& System, std::string_view Device);
 	FKnownBrowser KnownBrowser(std::string_view Device);
 	// The same, when it is this user who logged in there before: whom a name is close to is not enough.
+	FKnownBrowser KnownBrowserOf(const Strata::FEnv& System, std::string_view Device, st_id Uid);
 	FKnownBrowser KnownBrowserOf(std::string_view Device, st_id Uid);
+
+	// Where a login was made, as its owner knows it: "Edge", "Windows" and the network address.
+	struct FWhere
+	{
+		std::string Browser, System, Address;
+	};
+	// The names a browser's description (User-Agent) gives, and the address.
+	FWhere WhereFrom(std::string_view Agent, std::string_view Address);
+
+	// What a login is opened with.
+	struct FNewLogin
+	{
+		int64_t Seconds = 0;           // how long it lasts unused (LifeOf)
+		st_id Device = 0, Passkey = 0; // the browser's row it was made in, and the passkey that opened it; 0: none
+		FWhere Where;
+	};
+	// A row added: the token it is known by from now on, and the row.
+	struct FAddedRow
+	{
+		std::string Token;
+		st_id Id = 0;
+	};
 
 	// The logins and the known browsers as an environment of the system's sees them. It has to outlive this.
 	class FSessionRows
@@ -43,17 +67,18 @@ namespace Strata::Core::Auth
 		// The browsers of theirs that are trusted to come back without a code.
 		FRecordset TrustedOf(st_id Uid) const;
 
-		// Opens a login for a user, or keeps a browser of theirs as known; returns the token it is known by from now on.
-		// `TrustedUntil`: for a browser let off the second step.
-		std::string AddLogin(st_id Uid) const;
-		std::string AddBrowser(st_id Uid, int64_t TrustedUntil) const;
-		// How long a user's login lasts without being used, in seconds: what their roles say, else the settings, a day at the least.
+		// Opens a login for a user, or keeps a browser of theirs as known, each in one statement. `TrustedUntil`: for a
+		// browser let off the second step.
+		FAddedRow AddLogin(st_id Uid, const FNewLogin& What) const;
+		FAddedRow AddBrowser(st_id Uid, int64_t TrustedUntil, const FWhere& Where) const;
+		// How long a user's login lasts without being used, in seconds: what their roles say, else the settings, a day at the
+		// least. Worked out in this transaction.
 		int64_t LifeOf(st_id Uid) const;
 
 	private:
 		FRecordset OfToken(std::string_view Token, const char* Kind) const;
 		FRecordset KeptWhere(const FDomain& Which) const;
-		std::string Add(st_id Uid, const char* Kind, int64_t Seconds, int64_t TrustedUntil) const;
+		FAddedRow Add(FVals Values, int64_t Seconds) const;
 		const Strata::FEnv& System;
 	};
 } // namespace Strata::Core::Auth

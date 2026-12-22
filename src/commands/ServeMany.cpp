@@ -36,7 +36,8 @@ namespace Strata::Commands
 				std::vector<std::string> Out;
 				for (const Core::FKeptDatabase& One : Core::ListDatabases(Server::ConnectionOf(Options, "postgres")))
 				{
-					if (Databases::WhyNoName(One.Name).empty() && Databases::CanBeOpened(Options.DatabaseFilter, One.Name) && IsStrata(One))
+					// untested: no test starts the program's own front door, which reads PostgreSQL's list
+					if (!One.bHalfRemoved && Databases::WhyNoName(One.Name).empty() && Databases::CanBeOpened(Options.DatabaseFilter, One.Name) && IsStrata(One))
 					{
 						Out.push_back(One.Name);
 					}
@@ -149,6 +150,7 @@ namespace Strata::Commands
 		                                                                   Servers);
 		std::string ErrorText;
 		Server::FServer Server;
+		Server.TrustProxies(Options.TrustedProxies);
 		Server.AnswerWith(Databases::AnswersOfDatabases(Options.DatabaseFilter, Servers, Manager));
 		try
 		{

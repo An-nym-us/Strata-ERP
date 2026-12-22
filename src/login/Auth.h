@@ -4,6 +4,7 @@
 #pragma once
 #include <Strata/Abi.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -42,6 +43,9 @@ namespace Strata::Core::Auth
 		BeginAgain, // two-factor login was not begun, or too long ago, or too many wrong codes were typed since
 		LoggedOut,  // the login this was asked from was ended meanwhile
 		NotAllowed, // it is for whoever manages users, and they do so no longer
+		// The password every new database begins with, from elsewhere than the server's own computer: nothing was made.
+		FirstPassword,
+		Gone, // whoever asked went away before the password was checked: it was not, and nothing was done
 	};
 
 	// Somebody logged in who gives their own password again: from which login they ask, and whether what they ask is for
@@ -62,6 +66,12 @@ namespace Strata::Core::Auth
 		std::string Code;    // the second step, for who has switched it on
 		bool bTrust = false; // the browser is not asked for a code again for a while
 		std::string From;    // the address the attempt came from
+		std::string Agent;   // how the browser describes itself (User-Agent), for its owner to know the login by
+		// Whether whoever asked has gone away meanwhile; none: they never do. An attempt whose asker goes while it waits for
+		// the hash is not checked (Gone), and counts neither way.
+		std::function<bool()> HasGone;
+		// From the server's own computer: only there does the password a new database begins with let anybody in.
+		bool bFromHere = false;
 	};
 	struct FLogin
 	{
@@ -69,10 +79,15 @@ namespace Strata::Core::Auth
 		FWho Who;
 		std::string Token;  // the new session's token: given to the browser, never stored
 		std::string Device; // the browser's new device token
+		int64_t Life = 0;   // how long the session lasts unused, in seconds (SessionLife)
 	};
+	// For tests: runs in each login whose password was right, between the hash and the transaction that lets its user in,
+	// with which try it is (2 when what was kept changed meanwhile). Empty: nothing runs.
+	void RunBetweenHashAndLetIn(std::function<void(int Try)> Run);
 	// Checks a login and password, and the code of who has two-factor login, and opens a session. A
 	// wrong password or code delays the next attempt on that login (doubling up to LongestWait),
 	// and so does an attempt that is not answered yet; the right one is never refused, only
-	// answered after the delay already running.
+	// answered after the delay already running, or "busy" when there is no place for it in the line for the hash
+	// (PasswordLine.h): strangers, by network, are kept to their places there, and known browsers to theirs.
 	FLogin Login(const FAttempt& Attempt);
 } // namespace Strata::Core::Auth

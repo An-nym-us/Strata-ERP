@@ -12,6 +12,7 @@ struct FTPin : TModel<FTPin>
 	FChar Name = Char("name");
 	FReference AboutId = Reference("about_id", {{"res.partner", "Contact"}, {"t.pinned", "Pinned"}, {"ir.config_parameter", "Setting"}}).String("About");
 	FChar Note = Char("note");
+	FJson Facts = Json("facts");
 
 	STRATA_ONCHANGE("_onchange_note", OnchangeNote, "note")
 	void OnchangeNote_Implementation()
@@ -296,5 +297,42 @@ static const FArea GArea("references", {&AppTpin, &AppTpinmore, &AppTpinown, &Ap
 		});
 		CHECK_EQ(World.Write(World.Root, "ir.config_parameter," + std::to_string(Job)).Status, 200);
 		CHECK_EQ(World.Write(World.AsSal, "ir.config_parameter," + std::to_string(Job)).Status, 422);
+	});
+
+	Run("reference: a save from a screen finds it changed meanwhile when somebody chose a record of another model with the same id", []
+	{
+		const FPinWorld World;
+		st_id Same = 0; // a contact and a pinned thing of one id
+		AsSystem([&](FEnv& Env)
+		{
+			st_id Contact = Base::Create(Env["res.partner"], Env.Vals({{"name", "Same"}})).Id(), Thing = Base::Create(Env["t.pinned"], Env.Vals({{"name", "Same"}})).Id();
+			for (int Made = 0; Contact != Thing && Made < 1000; ++Made)
+			{
+				(Contact < Thing ? Contact : Thing) = Base::Create(Env[Contact < Thing ? "res.partner" : "t.pinned"], Env.Vals({{"name", "Same"}})).Id();
+			}
+			CHECK_EQ(Contact, Thing);
+			Same = Contact;
+			Env.Commit();
+		});
+		CHECK_EQ(World.Write(World.AsSal, "res.partner," + std::to_string(Same)).Status, 200);
+		const FJsonDoc Shown = World.Read(World.AsSal);
+		CHECK_EQ(World.Write(World.Root, "t.pinned," + std::to_string(Same)).Status, 200); // somebody else, meanwhile
+		const auto Save = [&](const FJsonDoc& Was)
+		{ return On(World.AsSal, "t.pin", "write", {{"ids", {World.Pin}}, {"values", {{"about_id", "res.partner," + std::to_string(World.Partner)}}}, {"was", {{"about_id", Was}}}}); };
+		const FRemote Stale = Save(Shown);
+		CHECK(Stale.Status == 409 && Stale.Body["error"]["name"] == "ChangedMeanwhile");
+		CHECK_EQ(Stale.Body["error"]["details"]["theirs"]["about_id"]["model"], "t.pinned");
+		CHECK_EQ(World.Read(World.AsSal)["model"], "t.pinned"); // theirs stays
+		FJsonDoc Seen = World.Read(World.AsSal);
+		Seen["name"] = "as it was called";              // what it is called is not what it is
+		CHECK_EQ(Save(FJsonDoc::object()).Status, 409); // nothing one can read a record from
+		CHECK_EQ(Save(Seen).Status, 200);
+		// Data that happens to hold an "id" is no link: it is compared as a whole.
+		const auto SaveFacts = [&](const FJsonDoc& Facts, const FJsonDoc& Was)
+		{ return On(World.AsSal, "t.pin", "write", {{"ids", {World.Pin}}, {"values", {{"facts", Facts}}}, {"was", {{"facts", Was}}}}).Status; };
+		const FJsonDoc First{{"id", 1}, {"said", "first"}}, Second{{"id", 1}, {"said", "second"}};
+		CHECK_EQ(SaveFacts(First, nullptr), 200);
+		CHECK_EQ(SaveFacts(Second, Second), 409);
+		CHECK_EQ(SaveFacts(Second, First), 200);
 	});
 });

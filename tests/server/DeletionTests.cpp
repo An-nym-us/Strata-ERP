@@ -29,7 +29,7 @@ struct FGoItem : TModel<FGoItem>
 	FChar Name = Char("name").Required();
 	FInteger Amount = Integer("amount");
 	FMany2one CompanyId = Many2one("company_id", "res.company");
-	FMany2one BoxId = Many2one("box_id", "tgo.box");
+	FMany2one BoxId = Many2one("box_id", "tgo.box").OnDelete(Cascade); // its parts: the box keeps its total stored
 	FRecordRule Ours = Rule("tgo_item_ours", FLocText("TGo", "Ours", "Items of the companies worked in"), FDomain{{"company_id", ST_IN, UserCompanies}}).Global();
 
 	STRATA_METHOD("unlink", OnUnlink)

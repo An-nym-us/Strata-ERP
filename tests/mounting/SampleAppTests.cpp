@@ -22,7 +22,7 @@ static void LibraryTests()
 {
 	Run("libraries that are not valid apps are refused", [&]
 	{
-		CHECK_EQ(GMounted, (FStrings{"contacts", "helpdesk", "loyalty", "mail", "project", "project_demo", "resource", "sale", "stock", "studio", "website"}));
+		CHECK_EQ(GMounted, (FStrings{"contacts", "helpdesk", "loyalty", "mail", "project", "project_demo", "resource", "sale"}));
 		const size_t Before = Host::Apps().size();
 		std::string ErrorText;
 		CHECK(!Host::LoadApp(STRATA_FIXTURES_DIR "/notanapp" STRATA_LIB_EXT, ErrorText));
@@ -429,7 +429,9 @@ static void LibraryTests()
 		Base::Write(Second, Env.Vals({{"partner_id", FValue::Ref(Mo.Id())}, {"line_ids", FValue::Link(Lamp)}})); // an order, and a line with it, go to Mo
 		CHECK_EQ(Lia.Get(Sale::Revenue), 500.0);
 		CHECK_EQ(Mo.Get(Sale::Revenue), 60.0);
-		CHECK_EQ(NamesOf(Base::Search(Partners, FDomain{{"revenue", ST_GE, 500.0}})), (FStrings{"Lia"}));
+		// A total worked out when read is not searched; its children are, and the refusal says so.
+		CHECK_ERROR("search the children instead, as [('order_ids.total_amount', '>=', 100)]", Base::Search(Partners, FDomain{{"revenue", ST_GE, 500.0}}));
+		CHECK_EQ(NamesOf(Base::Search(Partners, FDomain{{"order_ids.total_amount", ST_GE, 500.0}})), (FStrings{"Lia"}));
 
 		// A related field reads through a link, and follows both the link and the value behind it.
 		CHECK_EQ(First.Get(Sale::PartnerEmail), std::string_view("lia@example.com"));

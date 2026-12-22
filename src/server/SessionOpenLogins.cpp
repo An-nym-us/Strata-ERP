@@ -21,11 +21,14 @@ namespace Strata::Server::Session
 			return Answer(Out);
 		}
 
+		// GET /api/session/logins, for whoever is logged in: their open logins and trusted browsers, this one marked.
 		FReply OwnLogins(const FAsked& Asked)
 		{
 			return LoginsOf(Asked.Who.Uid, Asked.Token());
 		}
 
+		// POST /api/session/logins/end, for whoever is logged in: ends a login of their own, or anyone's for who manages users
+		// (Access Rights), written down in the user's login history; {"others": true} ends every other login of their own.
 		FReply EndLogin(const FAsked& Asked)
 		{
 			if (Asked.Given.value("others", FJson()) == true)
@@ -40,14 +43,19 @@ namespace Strata::Server::Session
 			return Auth::EndLogin(Asked.Who.Uid, *Which, Asked.bManages) ? Answer(FJson::object()) : Refuse(404, "there is no such login of yours");
 		}
 
+		// POST /api/session/logins/of, for who manages users (Access Rights): the open logins of the user {"id"} names.
+		FReply LoginsOfAnother(const FAsked& Asked)
+		{
+			return OfAnother(Asked, [&](st_id Uid)
+			{ return LoginsOf(Uid, Asked.Token()); });
+		}
+
 	} // namespace
 
 	void AddOpenLoginRoutes(FRoutes& Routes)
 	{
 		Routes["logins"] = {OwnLogins, nullptr};
-		Routes["logins/of"] = {nullptr, [](const FAsked& Asked)
-		{ return OfAnother(Asked, [&](st_id Uid)
-		  { return LoginsOf(Uid, Asked.Token()); }); }};
+		Routes["logins/of"] = {nullptr, LoginsOfAnother};
 		Routes["logins/end"] = {nullptr, EndLogin};
 	}
 

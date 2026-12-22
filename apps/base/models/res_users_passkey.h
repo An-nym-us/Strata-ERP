@@ -28,4 +28,18 @@ namespace Strata
 		FConstraint CredentialUnique = Unique("credential_uniq", {"credential_id"}, "This passkey is already known.");
 	};
 
+	// The questions passkeys answered, until they are over: each is good once, whichever server of the database it is
+	// answered at. Nothing is kept of a question before it is answered. No role reads it; src/login/Passkeys.cpp alone does.
+	struct FResUsersPasskeyAnswered : TModel<FResUsersPasskeyAnswered>
+	{
+		static constexpr auto _name = "res.users.passkey.answered";
+		static constexpr auto _description = "Passkey Question Answered";
+		static constexpr auto _order = "id";
+
+		FChar Question = Char("question").Required().Copy(false).Secret();
+		FInteger Ends = Integer("ends").Required().Index().Help("The second it is over, since 1970.");
+
+		FConstraint QuestionUnique = Unique("question_uniq", {"question"}, "This question was answered already.");
+	};
+
 } // namespace Strata

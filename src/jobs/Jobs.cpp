@@ -6,6 +6,7 @@
 #include <base/models/ir_job.h>
 #include "jobs/RunningJobs.h"
 #include "records/EnvParts.h"
+#include "storage/Clashes.h"
 
 #include <json.hpp>
 
@@ -257,6 +258,10 @@ namespace Strata::Core::Jobs
 
 	std::optional<FTaken> TakeNext(std::optional<bool> bListens)
 	{
+		if (IsInterrupted())
+		{
+			return std::nullopt;
+		}
 		std::vector<st_id> Next;
 		{
 			const FSystemEnv System;
@@ -281,7 +286,15 @@ namespace Strata::Core::Jobs
 		try
 		{
 			const FRunningJob::FTurn Turn(Here);
-			DoWork(Taken);
+			// Each time in an environment of its own, so on what is stored now. What a job did outside the database before it
+			// clashed is done again with it, as it is after any failure: a method that reaches outside saves first that it is
+			// about to (FMailMail::SendDue), and finds that when it is run again.
+			// One that somebody wants stopped, or a server that has something else to do first, does not begin, nor begin again.
+			DoAgainOnClash([&Taken]
+			{
+				NoteProgress(0, 0);
+				DoWork(Taken);
+			});
 		}
 		catch (const FNoUse& Exception)
 		{

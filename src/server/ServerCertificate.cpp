@@ -43,6 +43,9 @@ namespace Strata::Server
 			return Out;
 		}
 
+		// What GET /api/certificate, POST /api/certificate once the certificate given is kept, and POST /api/certificate/forget
+		// once it is forgotten answer a Settings administrator: the certificate given on the Settings screen (its names, issuer,
+		// fingerprint and end), or {"stored": false}.
 		FJson Described(const Strata::FEnv& Env)
 		{
 			const FRecordset Row = Kept(Env);

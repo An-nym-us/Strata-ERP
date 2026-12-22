@@ -2,14 +2,13 @@
 // on the way. Called by tools/journeys/screens.mjs, which starts the server and the browser and gives each journey:
 // page (go, click, type, press, look, ...), menus, boss (whom to ask the server as), ask, until and wait.
 
+import { valueInCode } from '../lib.mjs'
 import { addFiles, addPicture, choose, importInBackground, ownPicture } from './file-journeys.mjs'
 import { answerTicket } from './helpdesk-journeys.mjs'
 import { followOthers } from './live-journeys.mjs'
 import { emailWithCustomer } from './mail-journeys.mjs'
 import { pickListRows } from './picking-journeys.mjs'
 import { printDocuments } from './print-journeys.mjs'
-import { seeUnits } from './stock-journeys.mjs'
-import { makeWebsitePage } from './website-journeys.mjs'
 
 // Every action the user's menus open, with the names on the way there.
 export const actionsOf = (menus, way = []) =>
@@ -31,12 +30,12 @@ async function makeContact({ page, menus, until }) {
   await until('Save', () => page.run(`[...document.querySelectorAll('.unsaved')].length`))
   await page.click('.form-page .cp-left .btn.primary')
   await page.reload()
-  const kept = await page.run(`document.querySelector(${JSON.stringify(name)}).value`)
+  const kept = await page.run(`document.querySelector(${valueInCode(name)}).value`)
   if (kept !== `${named}, changed`) {
     page.wrong(`"${named}, changed" was saved, and after a reload the form says "${kept}"`)
   }
   await page.go(`/a/${action.id}?v=list`)
-  if (!(await page.run(`document.querySelector('.sheet-table').textContent.includes(${JSON.stringify(`${named}, changed`)})`))) {
+  if (!(await page.run(`document.querySelector('.sheet-table').textContent.includes(${valueInCode(`${named}, changed`)})`))) {
     page.wrong('the contact is not in the list')
   }
 }
@@ -160,7 +159,7 @@ export async function turnOnCompanies({ page, menus, boss, ask, until }) {
 
 
 // The text of the box under this label on the form.
-const boxOf = (label) => `[...document.querySelectorAll('.f-label')].find((one) => one.textContent.trim() === '${label}').nextElementSibling`
+const boxOf = (label) => `[...document.querySelectorAll('.f-label')].find((one) => one.textContent.trim() === ${valueInCode(label)}).nextElementSibling`
 
 // A field that links to any of several kinds of record: the kind is picked, then the record; saved, read again,
 // told in the chatter by its name, and the arrow opens it.
@@ -173,7 +172,7 @@ async function linkAnyRecord({ page, menus, until }) {
   const before = await page.run(`${boxOf('About')}.querySelector('.rel input').value`)
   await page.run(`${boxOf('About')}.querySelector('.rel input').focus()`)
   await until('contacts to pick from', () => page.run(`${boxOf('About')}.querySelectorAll('.rel-item').length`))
-  const other = `[...${boxOf('About')}.querySelectorAll('.rel-item')].find((one) => one.textContent !== ${JSON.stringify(before)})`
+  const other = `[...${boxOf('About')}.querySelectorAll('.rel-item')].find((one) => one.textContent !== ${valueInCode(before)})`
   const picked = await page.run(`${other}.textContent`)
   await page.run(`${other}.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`)
   await until('Save', () => page.count('.unsaved'))
@@ -184,9 +183,9 @@ async function linkAnyRecord({ page, menus, until }) {
   if (shown !== picked) {
     page.wrong(`"${picked}" was picked, and after a reload the field says "${shown}"`)
   }
-  await until('the change in the chatter', () => page.run(`[...document.querySelectorAll('.msg-change')].some((one) => one.textContent.includes('About') && one.querySelector('.msg-now').textContent === ${JSON.stringify(picked)})`))
+  await until('the change in the chatter', () => page.run(`[...document.querySelectorAll('.msg-change')].some((one) => one.textContent.includes('About') && one.querySelector('.msg-now').textContent === ${valueInCode(picked)})`))
   await page.run(`${boxOf('About')}.querySelector('.rel-open').click()`)
-  await until('the contact', () => page.run(`document.querySelector('.crumb-here').textContent === ${JSON.stringify(picked)}`))
+  await until('the contact', () => page.run(`document.querySelector('.crumb-here').textContent === ${valueInCode(picked)}`))
   await page.look('.form-body')
 }
 
@@ -218,11 +217,12 @@ async function dragCard({ page, menus, until, wait }) {
   page.where = 'dragging a card'
   await page.go(`/a/${actionsOf(menus).find((one) => /all tasks/i.test(one.way)).id}?v=kanban&g=stage_id`)
   await until('a board with columns', () => page.run(`document.querySelectorAll('.column-cards').length > 1 && Boolean(document.querySelector('.column-cards .card'))`))
-  const [from, to, name, wanted] = await page.run(`(() => {
+  // Looked for by its id: tasks may have the same name.
+  const [from, to, name, wanted, id] = await page.run(`(() => {
     const columns = [...document.querySelectorAll('.column-cards')]
     const full = columns.findIndex((one) => one.querySelector('.card'))
     const middle = (one) => { const box = one.getBoundingClientRect(); return [box.x + box.width / 2, box.y + 12] }
-    return [middle(columns[full].querySelector('.card')), middle(columns[full ? full - 1 : 1]), columns[full].querySelector('.card-name').textContent, columns[full ? full - 1 : 1].dataset.key]
+    return [middle(columns[full].querySelector('.card')), middle(columns[full ? full - 1 : 1]), columns[full].querySelector('.card-name').textContent, columns[full ? full - 1 : 1].dataset.key, columns[full].querySelector('.card').dataset.id]
   })()`)
   const mouse = (type, [x, y]) => page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
   await mouse('mousePressed', from)
@@ -233,7 +233,7 @@ async function dragCard({ page, menus, until, wait }) {
   await mouse('mouseReleased', to)
   await wait(400)
   await page.settle()
-  const columnOf = () => page.run(`[...document.querySelectorAll('.column-cards')].find((one) => [...one.querySelectorAll('.card-name')].some((card) => card.textContent === ${JSON.stringify(name)}))?.dataset.key`)
+  const columnOf = () => page.run(`document.querySelector('.column-cards .card[data-id=' + CSS.escape(${valueInCode(id)}) + ']')?.closest('.column-cards').dataset.key`)
   const there = await columnOf()
   await page.reload()
   await until('the board', () => page.count('.column-cards .card'))
@@ -241,6 +241,228 @@ async function dragCard({ page, menus, until, wait }) {
   if (there !== wanted || after !== wanted) {
     page.wrong(`"${name}" was dropped in column ${wanted}, stood in ${there} and after a reload in ${after}`)
   }
+}
+
+// A person who may read a task and nothing more, on a page of their own.
+async function makeTaskReader({ boss, ask, until, newPage, logIn, secret, own }) {
+  const employee = (await ask(boss, '/models/res.groups/search_read', { domain: [['full_name', '=', 'Internal User']], fields: ['full_name'], limit: 1 })).records[0].id
+  const role = (await ask(boss, '/models/res.groups/create', { values: { name: 'Walked task reader' } })).id
+  const models = (await ask(boss, '/models/ir.model/search_read', { domain: [['model', 'in', ['project.task', 'project.task.type', 'project.project', 'project.tags']]], fields: ['model'] })).records
+  for (const model of models) {
+    await ask(boss, '/models/ir.model.access/create', { values: { name: `Walked task reader ${model.model}`, model_id: model.id, group_id: role, perm_read: true } })
+  }
+  const login = `walked.reader.${secret()}`
+  const first = secret()
+  const chosen = secret()
+  const { id } = await ask(boss, '/models/res.users/create', { values: { name: 'Walked Task Reader', login, group_ids: [employee, role] } })
+  await ask(boss, '/session/password/give', { id, new: first, password: own })
+  const who = {}
+  await ask(who, '/session/login', { login, password: first })
+  await ask(who, '/session/password', { new: chosen })
+  const page = await newPage('Walked task reader')
+  await logIn(page, login, chosen)
+  await until('the reader to arrive', () => page.count('.home-app'))
+  return page
+}
+
+// The stage bar of a task: its stages in the header's right, the current one marked, one click moving it
+// and staying after a reload; on a phone the current stage stays in view in a bar that scrolls sideways;
+// and somebody with read only sees no clickable bar, with a forced write refused by the server.
+async function walkStageBar({ page, boss, ask, until, wait, newPage, logIn, secret, own }) {
+  page.where = 'the stages of a task'
+  const stages = ['Begin', 'Talk', 'Plan', 'Work', 'Check', 'Review', 'Wait', 'Finish']
+  const stageIds = []
+  for (const [at, name] of stages.entries()) {
+    stageIds.push((await ask(boss, '/models/project.task.type/create', { values: { name, sequence: at + 1 } })).id)
+  }
+  const project = (await ask(boss, '/models/project.project/create', { values: { name: 'Walked stage bar', type_ids: stageIds } })).id
+  const task = (await ask(boss, '/models/project.task/create', { values: { name: 'Walked through stages', project_id: project, stage_id: stageIds[0] } })).id
+  const stageOf = async () => (await ask(boss, '/models/project.task/read', { ids: [task], fields: ['stage_id'] })).records[0].stage_id?.id
+  const labels = `[...document.querySelectorAll('.f-header .statusbar .status-track .status')].map((one) => one.textContent.trim())`
+  const marked = `document.querySelector('.f-header .statusbar .status-track .status.on')?.textContent.trim()`
+
+  await page.go(`/a/project.task/${task}`)
+  await until('the stage bar of the task', () => page.run(`(${labels}).length === ${stages.length}`))
+  const shown = await page.run(labels)
+  if (shown.join('|') !== stages.join('|')) {
+    page.wrong(`the stage bar shows ${shown.join(', ')} and not ${stages.join(', ')}`)
+  }
+  if ((await page.run(marked)) !== stages[0]) {
+    page.wrong(`the stage bar marks "${await page.run(marked)}" and not "${stages[0]}"`)
+  }
+  const right = await page.run(
+    `(() => { const bar = document.querySelector('.f-header .statusbar'), header = document.querySelector('.f-header'); if (!bar || !header) return false; const b = bar.getBoundingClientRect(), h = header.getBoundingClientRect(); return b.left >= h.left && b.right <= h.right + 1 && b.right > h.right - 32 })()`,
+  )
+  if (!right) {
+    page.wrong('the stage bar is not at the right of the form header')
+  }
+  await page.run(`[...document.querySelectorAll('.f-header .statusbar .status-track .status')].find((one) => one.textContent.trim() === ${valueInCode(stages[1])}).click()`)
+  await until('the task to move to the next stage', async () => (await stageOf()) === stageIds[1])
+  await until('the bar to mark the next stage', () => page.run(`${marked} === ${valueInCode(stages[1])}`))
+  await page.look('.form-body')
+  await page.reload()
+  await until('the moved stage to stay after a reload', () => page.run(`${marked} === ${valueInCode(stages[1])}`))
+
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true })
+  try {
+    await ask(boss, '/models/project.task/write', { ids: [task], values: { stage_id: stageIds.at(-1) } })
+    await page.reload()
+    await until('the phone stage bar', () => page.run(`document.documentElement.classList.contains('is-phone') && (${labels}).length === ${stages.length}`))
+    const phone = await until('the current stage to be in view on a phone', () =>
+      page.run(`(() => {
+        const track = document.querySelector('.status-track')
+        const current = track?.querySelector('.status.on')
+        if (!track || !current) return false
+        const box = track.getBoundingClientRect(), at = current.getBoundingClientRect()
+        if (at.left < box.left - 1 || at.right > box.right + 1) return false
+        return { scrolls: track.scrollWidth > track.clientWidth, sideways: getComputedStyle(track).overflowX, current: current.textContent.trim() }
+      })()`),
+    )
+    if (!phone.scrolls) {
+      page.wrong('the stage bar does not scroll sideways on a phone')
+    }
+    if (phone.sideways !== 'auto') {
+      page.wrong(`the stage bar on a phone has overflow-x ${phone.sideways}`)
+    }
+    if (phone.current !== stages.at(-1)) {
+      page.wrong(`the phone stage bar marks "${phone.current}" and not "${stages.at(-1)}"`)
+    }
+    await page.look('.form-body')
+  } finally {
+    await page.send('Emulation.clearDeviceMetricsOverride')
+  }
+  await wait(50)
+  await page.reload()
+
+  const reader = await makeTaskReader({ boss, ask, until, newPage, logIn, secret, own })
+  reader.where = 'a task the reader may only see'
+  await reader.go(`/a/project.task/${task}`)
+  await until('the read-only stage bar', () => reader.run(`(${labels}).length === ${stages.length}`))
+  const bar = await reader.run(`(() => {
+    const bar = document.querySelector('.f-header .statusbar')
+    if (!bar) return null
+    const buttons = [...bar.querySelectorAll('.status-track .status')]
+    return { clickable: bar.classList.contains('clickable'), allDisabled: buttons.every((one) => one.disabled), labels: buttons.map((one) => one.textContent.trim()), marked: bar.querySelector('.status-track .status.on')?.textContent.trim() }
+  })()`)
+  if (!bar || bar.clickable) {
+    reader.wrong('a person without write right is shown a clickable stage bar')
+  }
+  if (!bar || !bar.allDisabled) {
+    reader.wrong('the stages of a read-only bar can still be pressed')
+  }
+  if (!bar || bar.labels.join('|') !== stages.join('|')) {
+    reader.wrong(`the read-only stage bar shows ${bar ? bar.labels.join(', ') : 'nothing'}`)
+  }
+  if (!bar || bar.marked !== stages.at(-1)) {
+    reader.wrong(`the read-only stage bar marks ${bar ? bar.marked : 'nothing'}`)
+  }
+  await reader.run(`[...document.querySelectorAll('.f-header .statusbar .status-track .status')].find((one) => one.textContent.trim() === ${valueInCode(stages[0])})?.click()`)
+  await reader.settle()
+  if ((await stageOf()) !== stageIds.at(-1)) {
+    reader.wrong('a read-only task changed stage by a press')
+  }
+  reader.expected = (answer) => answer.status === 403 && answer.url.includes('/models/project.task/write')
+  const refused = await reader.run(`fetch('/api/models/project.task/write', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [${task}], values: { stage_id: ${stageIds[0]} } }) }).then(async (answer) => ({ status: answer.status, message: (await answer.json()).error?.message || '' }))`)
+  await reader.settle()
+  reader.expected = () => false
+  if (refused.status !== 403 || !refused.message) {
+    reader.wrong(`the server did not refuse a forced stage write: ${JSON.stringify(refused)}`)
+  }
+  if ((await stageOf()) !== stageIds.at(-1)) {
+    reader.wrong('a refused forced write changed the task')
+  }
+  await reader.look('.form-body')
+}
+
+// Two sessions on one contact: one saves first while the other has already typed; the other sees
+// the theirs/mine panel, takes theirs, then (after another change) keeps mine, and saves again.
+async function saveChangedMeanwhile({ page, menus, boss, ask, until, newPage, logIn, own }) {
+  page.where = 'a save changed meanwhile'
+  const action = actionsOf(menus).find((one) => /contacts/i.test(one.way))
+  const name = '.form-body input[type=text].f-input'
+  const valueOf = (session) => session.run(`document.querySelector(${valueInCode(name)})?.value`)
+  const pressWord = (session, selector, words) =>
+    session.run(`[...document.querySelectorAll(${valueInCode(selector)})].find((one) => one.textContent.trim() === ${valueInCode(words)}).click()`)
+  const panelText = (session) => session.run(`document.querySelector('.newer.clash')?.textContent.replace(/\\s+/g, ' ').trim() || ''`)
+  const savedName = async () => (await ask(boss, '/models/res.partner/read', { ids: [contact], fields: ['name'] })).records[0].name
+  const initial = 'Walked clash start'
+  const contact = (await ask(boss, '/models/res.partner/create', { values: { name: initial } })).id
+  const who = await ask(boss, '/session')
+  await page.go(`/a/${action.id}/${contact}`)
+  await until('the contact form', async () => (await valueOf(page)) === initial)
+  const other = await newPage('Walked clash second')
+  await logIn(other, 'admin', own)
+  await until('the second session home', () => other.count('.home'))
+  other.where = 'a stale form saved after the other session'
+  await other.go(`/a/${action.id}/${contact}`)
+  await until('the same contact in the second session', async () => (await valueOf(other)) === initial)
+
+  // The second session types first, so the other session's save cannot replace what it holds.
+  await other.type(name, 'Mine typed')
+  await until('the second session typing', () => other.count('.unsaved'))
+  await page.type(name, 'Theirs from first')
+  await until('the first session typing', () => page.count('.unsaved'))
+  await page.click('.form-page .cp-left .btn.primary')
+  await page.look('.saved-tick')
+  if ((await savedName()) !== 'Theirs from first') {
+    page.wrong(`the first session saved "${await savedName()}"`)
+  }
+
+  other.expected = (answer) => answer.status === 409 && answer.url.endsWith('/models/res.partner/write')
+  await other.click('.form-page .cp-left .btn.primary')
+  await until('the theirs and mine panel', () => other.count('.newer.clash'))
+  other.expected = () => false
+  const panel = await panelText(other)
+  for (const words of [`${who.name} saved this record since it was shown here.`, 'Name', 'Theirs', 'Theirs from first', 'Mine', 'Mine typed']) {
+    if (!panel.includes(words)) {
+      other.wrong(`the clash panel does not say "${words}": ${panel}`)
+    }
+  }
+  if ((await valueOf(other)) !== 'Mine typed') {
+    other.wrong('what was typed was lost on a clash')
+  }
+  // Keeps theirs: the field takes their value and is no longer changed.
+  await pressWord(other, '.clash-field button', 'Take theirs')
+  await until('taking theirs to close the panel', async () => (await other.count('.newer.clash')) === 0)
+  await until('their value in the field', async () => (await valueOf(other)) === 'Theirs from first')
+  if (await other.count('.unsaved')) {
+    other.wrong('taking theirs left the field changed')
+  }
+  await other.look('.form-body')
+
+  // The other session saves again while this one has typed another value; mine is kept.
+  await other.type(name, 'Mine kept')
+  await until('the second session typing again', () => other.count('.unsaved'))
+  await page.type(name, 'Theirs again')
+  await until('the first session changing again', () => page.count('.unsaved'))
+  await page.click('.form-page .cp-left .btn.primary')
+  await page.look('.saved-tick')
+  if ((await savedName()) !== 'Theirs again') {
+    page.wrong(`the first session saved "${await savedName()}"`)
+  }
+  other.expected = (answer) => answer.status === 409 && answer.url.endsWith('/models/res.partner/write')
+  await other.click('.form-page .cp-left .btn.primary')
+  await until('the theirs and mine panel again', () => other.count('.newer.clash'))
+  other.expected = () => false
+  const again = await panelText(other)
+  if (!again.includes('Theirs again') || !again.includes('Mine kept')) {
+    other.wrong(`the clash panel does not show theirs and mine again: ${again}`)
+  }
+  await pressWord(other, '.clash-field button', 'Keep mine')
+  await until('keeping mine to close the panel', async () => (await other.count('.newer.clash')) === 0)
+  if ((await valueOf(other)) !== 'Mine kept') {
+    other.wrong('keeping mine changed what was typed')
+  }
+  if (!(await other.count('.form-page .cp-left .btn.primary'))) {
+    other.wrong('Save is gone while what was typed is still changed')
+  }
+  await other.click('.form-page .cp-left .btn.primary')
+  await until('mine kept on the server', async () => (await savedName()) === 'Mine kept')
+  await other.look('.saved-tick')
+  if ((await valueOf(other)) !== 'Mine kept') {
+    other.wrong(`the form shows "${await valueOf(other)}" after keeping mine`)
+  }
+  await other.look('.form-body')
 }
 
 // Words typed in the search box narrow the list, and leave it whole again when they go.
@@ -257,7 +479,7 @@ async function searchList({ page, menus, until }) {
   }
   await find(word)
   await until('fewer records', async () => (await rows()) > 0 && (await rows()) < all)
-  if (!(await page.run(`[...document.querySelectorAll('.record-row')].every((one) => one.textContent.includes(${JSON.stringify(word)}))`))) {
+  if (!(await page.run(`[...document.querySelectorAll('.record-row')].every((one) => one.textContent.includes(${valueInCode(word)}))`))) {
     page.wrong(`a search for "${word}" shows records without it`)
   }
   await find('no task is called this')
@@ -276,7 +498,7 @@ async function customFilter({ page, menus, until }) {
   await until('the tasks', async () => (await rows()) > 0)
   const all = await rows()
   const word = 'Walked into' // the sub-task made on the way here
-  const choose = (selector, value) => page.run(`(() => { const one = [...document.querySelectorAll(${JSON.stringify(selector)})].pop(); one.value = ${JSON.stringify(value)}; one.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+  const choose = (selector, value) => page.run(`(() => { const one = [...document.querySelectorAll(${valueInCode(selector)})].pop(); one.value = ${valueInCode(value)}; one.dispatchEvent(new Event('change', { bubbles: true })) })()`)
   const openRules = async () => {
     await page.click('.search-toggle')
     await page.click('.sp-add:not(.sp-save)')
@@ -288,7 +510,7 @@ async function customFilter({ page, menus, until }) {
   await page.look('.dialog')
   await page.click('.dialog-foot .btn.primary')
   await until('the tasks that meet the rule', async () => (await rows()) > 0 && (await rows()) < all && (await page.count('.facet.custom')) === 1)
-  if (!(await page.run(`[...document.querySelectorAll('.record-row')].every((one) => one.textContent.includes(${JSON.stringify(word)}))`))) {
+  if (!(await page.run(`[...document.querySelectorAll('.record-row')].every((one) => one.textContent.includes(${valueInCode(word)}))`))) {
     page.wrong(`a custom filter on "${word}" shows tasks without it`)
   }
   // Kept under a name, used again once it is gone from the search, and deleted.
@@ -313,11 +535,11 @@ async function customFilter({ page, menus, until }) {
   await until('all of them again', async () => (await rows()) === all && (await page.count('.facet.custom')) === 0)
   await page.click('.search-toggle')
   await until('the searches kept', async () => (await savedOnes()).includes(name))
-  await page.run(`[...document.querySelectorAll('.sp-saved .sp-item')].find((one) => one.textContent === ${JSON.stringify(name)}).click()`)
+  await page.run(`[...document.querySelectorAll('.sp-saved .sp-item')].find((one) => one.textContent === ${valueInCode(name)}).click()`)
   await until('the kept search used', async () => (await page.count('.facet.custom')) === 1 && (await rows()) > 0 && (await rows()) < all)
   await page.click('.search-toggle')
   await until('the searches kept once more', async () => (await savedOnes()).includes(name))
-  await page.run(`[...document.querySelectorAll('.sp-saved')].find((one) => one.querySelector('.sp-item').textContent === ${JSON.stringify(name)}).querySelector('.tag-x').click()`)
+  await page.run(`[...document.querySelectorAll('.sp-saved')].find((one) => one.querySelector('.sp-item').textContent === ${valueInCode(name)}).querySelector('.tag-x').click()`)
   await page.click('.dialog-foot .btn.danger')
   await until('the kept search gone', async () => !(await savedOnes()).includes(name))
   await page.click('.search-backdrop')
@@ -352,7 +574,7 @@ async function leaveChanged({ page, menus, until }) {
   await page.type(name, `${was}, left`)
   await until('the change', () => page.count('.unsaved'))
   await page.click('.crumb')
-  await until('the list with the change', () => page.run(`document.querySelector('.sheet-table')?.textContent.includes(${JSON.stringify(`${was}, left`)})`))
+  await until('the list with the change', () => page.run(`document.querySelector('.sheet-table')?.textContent.includes(${valueInCode(`${was}, left`)})`))
 }
 
 // A list of 12,000: only what is in sight is drawn, the end is reached by scrolling, a record opened from the
@@ -450,7 +672,7 @@ async function seeAppChanges({ page, until }) {
 }
 
 const withContacts = (journey) => Object.defineProperty((given) => journey({ ...given, contacts: actionsOf(given.menus).find((one) => /contacts/i.test(one.way)) }), 'name', { value: journey.name })
-export const journeys = [makeContact, withContacts(addPicture), withContacts(addFiles), withContacts(importInBackground), withContacts(runBoundAction), ownPicture, wrongCertificate, typeInList, goAround, linkAnyRecord, writeComment, emailWithCustomer, answerTicket, printDocuments, dragCard, searchList, customFilter, leaveChanged, followOthers, longList, seeAppChanges, pickListRows, seeUnits, makeWebsitePage]
+export const journeys = [makeContact, withContacts(addPicture), withContacts(addFiles), withContacts(importInBackground), withContacts(runBoundAction), ownPicture, wrongCertificate, typeInList, goAround, linkAnyRecord, writeComment, emailWithCustomer, answerTicket, printDocuments, dragCard, walkStageBar, saveChangedMeanwhile, searchList, customFilter, leaveChanged, followOthers, longList, seeAppChanges, pickListRows]
 
 // What somebody with no more than the role for tasks does as well.
 export const ordinaryJourneys = [ownPicture, goAround, linkAnyRecord, writeComment, dragCard, searchList, customFilter]

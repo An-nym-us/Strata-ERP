@@ -24,6 +24,27 @@ STRATA_STATIC_APP(AppTplace, "tplace", "1.0", "")
 	App.Model("t.place_owned").ParentStore().Field("name", Char()).Field("parent_id", Many2one("t.place_owned").OnDelete(Cascade));
 	App.Register<FTPlaceHidden>();
 }
+// A tree by a parent field of another name (_parent_name), as stock.location's location_id: kept with paths, and walked.
+struct FTShelf : TModel<FTShelf>
+{
+	static constexpr auto _name = "t.shelf";
+	static constexpr auto _description = "Shelf";
+	static constexpr auto _parent_name = "location_id";
+	static constexpr bool _parent_store = true;
+
+	FChar Name = Char("name");
+	FMany2one LocationId = Many2one("location_id", "t.shelf");
+	FMany2one ParentId = Many2one("parent_id", "res.partner"); // a field of that name that is not the tree
+};
+STRATA_STATIC_APP(AppTshelf, "tshelf", "1.0", "")
+{
+	App.Register<FTShelf>();
+	App.Model("t.box").ParentName("inside_id").Field("name", Char()).Field("inside_id", Many2one("t.box"));
+}
+STRATA_STATIC_APP(AppTshelfnone, "tshelfnone", "1.0", "")
+{
+	App.Model("t.shelf_none").ParentName("location_id").ParentStore().Field("name", Char()).Field("parent_id", Many2one("t.shelf_none"));
+}
 // Another app, to make the tables again.
 STRATA_STATIC_APP(AppTplacemore, "tplacemore", "1.0", "")
 {
@@ -89,7 +110,7 @@ namespace
 	}
 } // namespace
 
-static const FArea GArea("trees", {&AppTplace, &AppTplacemore, &AppTplacefar, &AppTplacenone, &AppTplacenumber, &AppTplacemany, &AppTplaceloose, &AppTplaceworked, &AppTplacepathloose, &AppTplacepathworked}, []
+static const FArea GArea("trees", {&AppTshelf, &AppTshelfnone, &AppTplace, &AppTplacemore, &AppTplacefar, &AppTplacenone, &AppTplacenumber, &AppTplacemany, &AppTplaceloose, &AppTplaceworked, &AppTplacepathloose, &AppTplacepathworked}, []
 {
 	Run("trees: _parent_store keeps each record's path as it is made and moved, and child_of and parent_of read it", []
 	{
@@ -140,6 +161,25 @@ static const FArea GArea("trees", {&AppTplace, &AppTplacemore, &AppTplacefar, &A
 		Env.Commit();
 	});
 
+	Run("trees: a model may name the field its tree is made of (_parent_name), kept with paths or walked a level at a time", []
+	{
+		Begin({"tshelf"});
+		auto Handle = Host::NewEnv();
+		FEnv Env(Handle.get());
+		const FRecordset Shelves = Env["t.shelf"], Boxes = Env["t.box"];
+		const auto Make = [&](const FRecordset& Model, const char* Field, const char* Name, st_id Parent)
+		{ return Base::Create(Model, Env.Vals({{"name", Name}, {Field, Parent ? FValue::Ref(Parent) : FValue()}})); };
+		const FRecordset A = Make(Shelves, "location_id", "a", 0), B = Make(Shelves, "location_id", "b", A.Id()), C = Make(Shelves, "location_id", "c", B.Id());
+		CHECK_EQ(PathOf(C), Path({A.Id(), B.Id(), C.Id()}));
+		CHECK_EQ(Found(Shelves, ST_CHILD_OF, FValue::Ref(B.Id())), Sorted({B.Id(), C.Id()}));
+		CHECK_EQ(Found(Shelves, ST_PARENT_OF, FValue::Ref(C.Id())), Sorted({A.Id(), B.Id(), C.Id()}));
+		CHECK_ERROR("cannot be put below itself", Base::Write(A, Env.Vals({{"location_id", FValue::Ref(C.Id())}})));
+		const FRecordset Outer = Make(Boxes, "inside_id", "outer", 0), Inner = Make(Boxes, "inside_id", "inner", Outer.Id());
+		CHECK_EQ(Found(Boxes, ST_CHILD_OF, FValue::Ref(Outer.Id())), Sorted({Outer.Id(), Inner.Id()}));
+		CHECK_EQ(Found(Boxes, ST_PARENT_OF, FValue::Ref(Inner.Id())), Sorted({Outer.Id(), Inner.Id()}));
+		std::string Why;
+		CHECK(!Install({"tshelfnone"}, &Why) && Has(Why, "so it needs a stored 'location_id' that leads to its own records"));
+	});
 	Run("trees: records from before a model kept paths get theirs when the tables are made again; a circle stands alone", []
 	{
 		Begin({"tplace"});

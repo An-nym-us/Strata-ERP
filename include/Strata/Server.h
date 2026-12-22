@@ -14,12 +14,12 @@
 //   POST /api/session/password/give         {"id": user, "new": ..., "password": one's own}: for who manages users
 //   GET  /api/session/apikeys               one's own keys;  POST {"name", "password"} makes one, shown once
 //   POST /api/session/apikeys/revoke        {"id": ...}
-//   .../api/session/twofactor, .../begin, .../confirm, .../codes, .../off, .../of   two-factor login (README, "Logging in")
+//   .../api/session/twofactor, .../begin, .../confirm, .../codes, .../off, .../of   two-factor login (docs/SERVER.md, "Logging in")
 //   .../api/session/passkeys, .../question, .../login, .../begin, .../remove, .../of   passkeys
 //   GET  /api/session/logins                where one is logged in
 //   POST /api/session/logins/end            {"id": ...}, or {"others": true} for every one but this
 //
-//   POST /api/live                          what is different now on an open screen (README, "Live screens")
+//   POST /api/live                          what is different now on an open screen (docs/SCREENS.md, "Live screens")
 //
 //   GET  /api                               the server and its installed apps
 //   GET  /api/apps                          every mounted app
@@ -79,6 +79,9 @@ namespace Strata::Server
 	inline constexpr const char* HostName = "Host-Name";
 	// And the address of this server's pages as that request had it ("https://erp.example.com:8443"); empty unless encrypted.
 	inline constexpr const char* PageAddress = "Page-Address";
+	// And the query string as it was sent, what followed the first '?' ("a=1&b=%26"): the path Handle() is given is without
+	// it, so a '?' of the path itself, sent as %3F, stays part of the path. Only app routes read it (FApp::Route).
+	inline constexpr const char* QueryString = "Query-String";
 
 	// Answers one request without any network involved. This is what the HTTP
 	// server calls for each request it accepts.
@@ -145,6 +148,8 @@ namespace Strata::Server
 		void AnswerWith(std::shared_ptr<IAnswers> Answers);
 		// Before Start(): it answers a front door alone, which says this secret with every request.
 		void StandBehind(const std::string& Secret);
+		// Before Start(): the addresses of the proxies trusted to say who a request came from (proxy_from).
+		void TrustProxies(std::vector<std::string> Addresses);
 		// Runs the background jobs (ir.job), this many at the same time, plans those that are scheduled (ir.cron)
 		// every so often, and once an hour does DoHourlyWork(). Stops with the server. Without Start() the
 		// server does nothing else: one of several that share a database.

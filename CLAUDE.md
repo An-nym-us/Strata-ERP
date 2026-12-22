@@ -30,6 +30,9 @@ the released branch, and the owner merges it.
   its own; there is no header for everything. Classes keep their data private and say what they do.
 - Host code that reads storage directly says in a comment `// access:` which check covers it. Server files never make the
   system's environment: a request is always a user's.
+- While apps are made the engine is read-only. An app lane is a branch `app/<name>` that changes only its apps and their
+  tests (`tools/frozen.mjs` and an edit hook refuse the rest). What it finds wrong or missing in the engine goes to the engine
+  agent, which fixes it in an engine lane; the app merges that commit and moves `branch.app/<name>.engineBase` to it.
 
 ## Plan and lists
 

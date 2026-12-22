@@ -265,3 +265,4 @@ Tz TimeZone ^apps/base/models/res_users_settings\.h$
 LetIdleOnesGo NoteTablesGone
 RollBack EndTransaction ^src/storage/
 IsLogField IsKeptByHost
+KeepRootRoles KeepSystemAndPublicRoles

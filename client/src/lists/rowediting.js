@@ -6,6 +6,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { api } from '../server/api.js'
 import { changedValues, missingFields, reactions, startingValues } from '../forms/editing.js'
 import { registerUnsaved } from '../forms/leaving.js'
+import { valuesAsShown } from '../shared/shown-values.js'
 import { attempt, flashSaved, notify, selfMayHaveChanged, showWarning } from '../shared/store.js'
 import { t } from '../shared/texts.js'
 
@@ -40,9 +41,18 @@ export function rowEditing({ model, fields, names, arch, defaults, records, adde
       return false
     }
     now.busy = true
+    let clashed = false
     const done = await attempt(async () => {
       if (now.id) {
-        await api.model(model, 'write', { ids: [now.id], values })
+        try {
+          await api.model(model, 'write', { ids: [now.id], values, was: valuesAsShown(values, now.original, fields) })
+        } catch (problem) {
+          if (problem.kind !== 'ChangedMeanwhile') {
+            throw problem
+          }
+          clashed = true
+          throw problem
+        }
       } else {
         now.id = (await api.model(model, 'create', { values, context: defaults })).id
       }
@@ -57,6 +67,18 @@ export function rowEditing({ model, fields, names, arch, defaults, records, adde
       return true
     })
     now.busy = false
+    if (clashed) {
+      // The row goes back as it was; its record is read again so the list shows what was saved there.
+      if (row.value === now) {
+        row.value = null
+      }
+      // asked once: what the server has of this record now, after the refusal
+      const [fresh] = (await api.model(model, 'read', { ids: [now.id], fields: names }).catch(() => ({ records: [] }))).records
+      if (fresh && now.record) {
+        Object.assign(now.record, fresh)
+      }
+      return false
+    }
     if (done) {
       row.value = null
       flashSaved()

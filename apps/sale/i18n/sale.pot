@@ -84,6 +84,11 @@ msgctxt "res.partner,field.revenue"
 msgid "Revenue"
 msgstr ""
 
+#: model res.partner
+msgctxt "res.partner,field.sale_order_count"
+msgid "Sale Order Count"
+msgstr ""
+
 #: model res.config.settings
 msgctxt "res.config.settings,field.default_credit"
 msgid "Default credit limit"

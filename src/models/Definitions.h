@@ -157,7 +157,8 @@ namespace Strata::Core
 	struct FAppDef
 	{
 		std::string Name, Version, Summary, Path, Error;
-		std::vector<std::string> Depends; // the names of the apps in Needs
+		uint32_t BuiltFor = STRATA_ABI_VERSION; // the interface of the headers its library was built with
+		std::vector<std::string> Depends;       // the names of the apps in Needs
 		// One app this one depends on: the oldest version it accepts ("": any; "1.2" takes 1.2 or
 		// newer, below 2.0), and the version and interface of it that the build saw ("": not known).
 		struct FNeed

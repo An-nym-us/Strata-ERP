@@ -66,11 +66,19 @@ static void WireTests()
 		CHECK_EQ(On(Sal, "sale.order", "onchange", ParseJsonWithIds(R"({"values": {"line_ids": [[4, #]]}})", {World.OtherLine})).Status, 403);
 		for (const st_id Line : {World.OtherLine, st_id(987654)})
 		{ // a form is filled in from what is in its lines: a hidden one would be in its total. It reads as one that is not there
-			for (const std::string& Lines : {R"([[1, #, {"order_id": )" + std::to_string(World.Own) + "}]]", std::string("[[1, #, {}]]"), std::string("[[2, #]]"), std::string("[[3, #]]")})
+			for (const std::string& Lines : {R"([[1, #, {"order_id": )" + std::to_string(World.Own) + "}]]", std::string("[[1, #, {}]]"), std::string("[[2, #]]")})
 			{
 				const FRemote Answer = On(Sal, "sale.order", "onchange", ParseJsonWithIds((R"({"id": #, "values": {"line_ids": )" + Lines + "}}").c_str(), {World.Own, Line}));
 				CHECK(Answer.Status == 403 && Has(Answer.Error(), "does not exist, or you may not") && !Has(Answer.Body.dump(), "777"));
 			}
+		}
+		{ // taken out of the list, a hidden one is answered as one that is not there: no refusal says it was found (448)
+			const auto TakenOut = [&](st_id Line)
+			{ return On(Sal, "sale.order", "onchange", ParseJsonWithIds(R"({"id": #, "values": {"line_ids": [[3, #]]}})", {World.Own, Line})); };
+			const FRemote OfHidden = TakenOut(World.OtherLine), OfMissing = TakenOut(987654);
+			CHECK(OfHidden.Status == 200 && OfMissing.Status == 200);
+			CHECK_EQ(OfHidden.Body, OfMissing.Body);
+			CHECK(!Has(OfHidden.Body.dump(), "777"));
 		}
 		CHECK_EQ(On(Sal, "sale.order", "onchange", ParseJsonWithIds(R"({"id": #, "values": {"line_ids": [[1, #, {"price": 2.0}]]}})", {World.Own, World.OwnLine})).Status, 200);
 		AsSystem([&](FEnv& Env) { // nothing of sam's moved or went
@@ -492,7 +500,7 @@ static void WireTests()
 			CHECK_ERROR("model 'res.partner' has no field 'revenue'", Base::Search(Partners, FDomain{{"revenue", ST_GT, 0.0}}));
 			CHECK_ERROR("model 'res.partner' has no field 'revenue' to order by", Base::Search(Partners, FDomain().OrderBy("revenue")));
 			CHECK_ERROR("model 'res.partner' has no field 'revenue'", Partners.ReadGroup(FDomain(), {"revenue"}, {"__count"}));
-			CHECK(Base::Search(Partners.Sudo(), FDomain{{"revenue", ST_GE, 0.0}}).Num() >= 1);
+			CHECK(Base::Search(Partners.Sudo(), FDomain{{"order_ids.total_amount", ST_GE, 0.0}}).Num() >= 1);
 		}
 
 		// A role given or taken away shows at the very next request.

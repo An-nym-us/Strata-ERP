@@ -16,8 +16,6 @@
 @import './documents/documents.css';
 @import './styles/dialogs.css';
 @import './settings/apps.css';
-@import './studio/studio.css';
-@import './website/website.css';
 @import './files/files.css';
 @import './jobs/jobs.css';
 @import './server/live.css';

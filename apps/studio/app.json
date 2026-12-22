@@ -1,7 +1,0 @@
-{
-  "name": "studio",
-  "version": "1.0",
-  "summary": "A safe block editor: typed block registry, drafts, preview, publication and append-only history",
-  "depends": [],
-  "data": ["security/ir.model.access.csv"]
-}

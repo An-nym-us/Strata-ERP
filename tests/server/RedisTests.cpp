@@ -3,6 +3,7 @@
 #include "Harness.h"
 #include "worlds/PretendRedis.h"
 
+#include "basics/AppsChanged.h"
 #include "basics/JobBell.h"
 #include "live/ChangeLog.h"
 #include "server/RedisBridge.h"
@@ -97,7 +98,7 @@ namespace
 	{
 		std::mutex Mutex;
 		std::vector<std::pair<Live::FRecordsOf, int64_t>> Changes;
-		int Jobs = 0;
+		int Jobs = 0, Apps = 0;
 		std::vector<std::pair<std::string, bool>> Logins;
 
 		Server::FRedisBridge::FHeard Hearing()
@@ -114,6 +115,10 @@ namespace
 			{
 				const std::lock_guard Lock(Mutex);
 				Logins.emplace_back(KeyHash, bRight);
+			}, [this]
+			{
+				const std::lock_guard Lock(Mutex);
+				++Apps;
 			}};
 		}
 		size_t ChangesCount()
@@ -130,6 +135,11 @@ namespace
 		{
 			const std::lock_guard Lock(Mutex);
 			return Jobs;
+		}
+		int AppsCount()
+		{
+			const std::lock_guard Lock(Mutex);
+			return Apps;
 		}
 	};
 } // namespace
@@ -316,16 +326,17 @@ static void BridgeTests()
 		First.TellJob();
 		const std::string Key(64, 'a');
 		First.TellLogin(Key, false);
+		First.TellApps();
 		CHECK(Comes([&]
-		{ return AtSecond.ChangesCount() == 1 && AtSecond.JobsCount() == 1 && AtSecond.LoginsCount() == 1; }));
+		{ return AtSecond.ChangesCount() == 1 && AtSecond.JobsCount() == 1 && AtSecond.LoginsCount() == 1 && AtSecond.AppsCount() == 1; }));
 		CHECK((AtSecond.Logins[0] == std::pair<std::string, bool>{Key, false}));
 		CHECK((AtSecond.Changes[0].first == Live::FRecordsOf{{"res.partner", {1, 2}}, {"sale.order", {0}}}));
 		CHECK_EQ(AtSecond.Changes[0].second, 7);
 		Second.TellJob(); // the last: once the first heard it, all before it were heard, or not, by everybody
 		CHECK(Comes([&]
 		{ return AtFirst.JobsCount() == 1; }));
-		CHECK_EQ(AtFirst.ChangesCount() + AtFirst.LoginsCount(), 0U);
-		CHECK_EQ(AtOther.ChangesCount() + static_cast<size_t>(AtOther.JobsCount()) + AtOther.LoginsCount(), 0U);
+		CHECK_EQ(AtFirst.ChangesCount() + AtFirst.LoginsCount() + static_cast<size_t>(AtFirst.AppsCount()), 0U);
+		CHECK_EQ(AtOther.ChangesCount() + static_cast<size_t>(AtOther.JobsCount() + AtOther.AppsCount()) + AtOther.LoginsCount(), 0U);
 	});
 
 	Run("redis: a login another server tells of is a key's SHA-256 and whether it was right, and nothing else is taken", []
@@ -407,14 +418,15 @@ static void BridgeTests()
 		Server::FRedisBridge Bridge(AddressOf(Redis), "acme", Here.Hearing());
 		CHECK(Comes([&]
 		{ return Bridge.IsListening(); }));
-		const std::string Jobs = "strata:acme:jobs", Changes = "strata:acme:changes";
+		const std::string Jobs = "strata:acme:jobs", Changes = "strata:acme:changes", Apps = "strata:acme:apps";
 		const auto Bulk = [](const std::string& Text)
 		{ return "$" + std::to_string(Text.size()) + "\r\n" + Text + "\r\n"; };
 		const std::string Job = R"({"from": "x"})", Change = R"({"from": "x", "person": 1, "changes": {"res.partner": [1]}})";
 		for (const std::string& Raw : {std::string("+OK\r\n"), "*2\r\n" + Bulk("message") + Bulk(Jobs), "*3\r\n" + Bulk("pmessage") + Bulk(Jobs) + Bulk(Job),
 		                               "*3\r\n" + Bulk("pmessage") + Bulk(Changes) + Bulk(Change), "*3\r\n:1\r\n" + Bulk(Jobs) + Bulk(Job),
 		                               "*3\r\n" + Bulk("message") + ":1\r\n" + Bulk(Job), "*3\r\n" + Bulk("message") + Bulk(Jobs) + ":1\r\n",
-		                               "*3\r\n" + Bulk("message") + Bulk("strata:other:jobs") + Bulk(Job), "*4\r\n" + Bulk("message") + Bulk(Jobs) + Bulk(Job) + Bulk(Job)})
+		                               "*3\r\n" + Bulk("message") + Bulk("strata:other:jobs") + Bulk(Job), "*4\r\n" + Bulk("message") + Bulk(Jobs) + Bulk(Job) + Bulk(Job),
+		                               "*3\r\n" + Bulk("pmessage") + Bulk(Apps) + Bulk(Job), "*3\r\n" + Bulk("message") + Bulk(Apps) + Bulk("not json")})
 		{
 			Redis.SayRaw(Jobs, Raw);
 		}
@@ -423,6 +435,7 @@ static void BridgeTests()
 		{ return Here.JobsCount() > 0; }));
 		CHECK_EQ(Here.JobsCount(), 1);
 		CHECK_EQ(Here.ChangesCount(), 0U);
+		CHECK_EQ(Here.AppsCount(), 0);
 	});
 
 	Run("redis: the bridge listens once Redis has said both channels are subscribed", []
@@ -582,6 +595,13 @@ static void TellingTests()
 			Listening.TellChanges({{"sale.order", {9}}}, 2);
 			CHECK(Comes([&]
 			{ return Live::Changes().Since(Place, "sale.order") == std::vector<int64_t>{9}; }));
+			Core::AppsChanged::Tell(); // apps changed here: the other is told
+			CHECK(Comes([&]
+			{ return Other.AppsCount() == 1; }));
+			Core::AppsChanged::TakeHeard();
+			Listening.TellApps(); // changed there: this server looks
+			CHECK(Comes([&]
+			{ return Core::AppsChanged::TakeHeard(); }));
 			Core::JobBell::Ring(); // a job saved here
 			CHECK(Comes([&]
 			{ return Other.JobsCount() == 1; }));
@@ -593,12 +613,14 @@ static void TellingTests()
 		}
 		std::filesystem::remove(Trusted);
 		Live::Changes().Add({{"res.partner", {10}}}, 1); // the bridge has gone, and with it the telling
+		Core::AppsChanged::Tell();
 		FHeardHere MarkerHeard;
 		Server::FRedisBridge Marker(Same, "acme", MarkerHeard.Hearing());
 		Marker.TellJob(); // told after anything the gone bridge could have told
 		CHECK(Comes([&]
 		{ return Other.JobsCount() == 2; }));
 		CHECK_EQ(Other.ChangesCount(), 1U);
+		CHECK_EQ(Other.AppsCount(), 1);
 	});
 }
 

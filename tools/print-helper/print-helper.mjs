@@ -1,19 +1,28 @@
 // Prints the documents sent to a Strata print station through the operating system, without a browser left open.
 // All settings come from environment variables; see README.md beside this file.
 import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 
-const askEvery = 3000
 const mostDownloadBytes = 50 * 1024 * 1024
 const pdfSignature = Buffer.from('%PDF-')
 const twoFactorMessage = 'The printing account must be one without two-factor sign-in.'
 
 // The account needs a code after its password; this program never asks for one, so the run must end.
 class TwoFactorSignInError extends Error {}
+
+// The server did not do what it was asked. `isFinal`: it heard the call and will answer the same however often it is asked,
+// which is not so when it failed, was busy or in a clash, or wants the account logged in again or its password changed first.
+class RefusedError extends Error {
+  constructor(status, description, code = '') {
+    super(`The server answered HTTP ${status} ${description}.`)
+    this.isFinal = status >= 400 && status < 500 && ![401, 408, 409, 429].includes(status) && code !== 'password_change_required'
+  }
+}
 
 // The server permanently refused the account's login; retrying every three seconds would only repeat the refusal.
 class LoginRefusedError extends Error {}
@@ -121,10 +130,10 @@ async function throwForRefusal(answer, description) {
     if (code === 'two_factor_required') {
       throw new TwoFactorSignInError(twoFactorMessage)
     }
-    throw new Error(`The server answered HTTP ${status} ${description}.`)
+    throw new RefusedError(status, description, code)
   }
   await cancelBody(answer)
-  throw new Error(`The server answered HTTP ${status} ${description}.`)
+  throw new RefusedError(status, description)
 }
 
 // Keeps only the session cookie, never the remembered-device cookie. Strata prefixes the same cookie with __Secure-
@@ -213,23 +222,32 @@ function configurationFromEnvironment(environment) {
 }
 
 // Creates the state kept for this run.
-function makeHelper(configuration) {
+export function makeHelper(configuration) {
   return {
+    askEvery: 3000, // how long it waits before it asks again, in milliseconds
+    renewEvery: 30000, // the server keeps a job for this run for two minutes; while one is printing it is asked for again this often
+    lastWordWithin: 5000, // how long after Ctrl+C the server may take to hear that the last job was printed
     ...configuration,
+    station: randomUUID(), // what the server knows this run by, as several may use one account
     temporaryFolder: '',
     cookie: '',
-    printerIds: [],
+    userId: 0,
+    printerIds: [], // none: they are read again before the next job is asked for
+    saidNoPrinter: false,
     stopping: false,
     shutdown: new AbortController(),
   }
 }
 
-// The first Ctrl+C or SIGTERM stops new work and aborts current requests and printing; cleanup still runs before exit.
+// Stops new work and aborts current requests and printing.
+export function stopHelper(helper) {
+  helper.stopping = true
+  helper.shutdown.abort()
+}
+
+// The first Ctrl+C or SIGTERM stops the run; cleanup still runs before exit.
 function stopOnSignal(helper) {
-  const stop = () => {
-    helper.stopping = true
-    helper.shutdown.abort()
-  }
+  const stop = () => stopHelper(helper)
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
 }
@@ -268,10 +286,11 @@ async function loadUserId(helper) {
   return account.uid
 }
 
-// Finds this account's printers once; printers added later are picked up only by restarting the helper.
-async function findPrinterIds(helper, userId) {
+// Finds this account's printers. They are read when the helper starts and again when the server refuses them (claimNextJob);
+// printers added in between are picked up only by restarting the helper.
+async function findPrinterIds(helper) {
   const answer = await requestJson(helper, '/models/ir.printer/search', {
-    domain: [['station_user_id', '=', userId]],
+    domain: [['station_user_id', '=', helper.userId]],
     fields: ['name'],
   })
   if (!Array.isArray(answer?.records)) {
@@ -284,28 +303,72 @@ async function findPrinterIds(helper, userId) {
   return printerIds
 }
 
-// Takes every queued job for this run's printers and returns their numeric ids.
-async function takeWaitingJobs(helper) {
-  const answer = await requestJson(helper, '/models/ir.printer/call/take_jobs', {
-    ids: helper.printerIds,
-    args: [],
-  })
-  if (!Array.isArray(answer?.result) || !answer.result.every(isPositiveId)) {
-    throw new Error('The server sent an invalid waiting job list.')
+// Whether there are printers to ask for, which are read again when none are known. That there are none is said once.
+async function hasPrinters(helper) {
+  if (!helper.printerIds.length) {
+    helper.printerIds = await findPrinterIds(helper)
+    if (!helper.printerIds.length && !helper.saidNoPrinter) {
+      console.error('No printer names this printing account as its machine any more. It is looked for again.')
+    }
+    helper.saidNoPrinter = !helper.printerIds.length
   }
-  return answer.result
+  return helper.printerIds.length > 0
 }
 
-// Reads the records the screen reads. The name is requested but never used in a file name or a path.
-async function readJobRecords(helper, jobIds) {
-  const answer = await requestJson(helper, '/models/ir.printer.job/read', {
-    ids: jobIds,
-    fields: ['name', 'document_id'],
-  })
-  if (!Array.isArray(answer?.records)) {
-    throw new Error('The server sent an invalid job record list.')
+// Takes the oldest job no other station has, for this run alone: its id, or null when none waits. The server refuses the call
+// for all the printers when one of them was deleted or given to another account or company: which there are is read again then,
+// so that the others go on printing.
+async function claimNextJob(helper) {
+  if (!(await hasPrinters(helper))) {
+    return null
   }
-  return answer.records
+  let answer
+  try {
+    answer = await requestJson(helper, '/models/ir.printer/call/claim_job', { ids: helper.printerIds, args: [helper.station] })
+  } catch (error) {
+    if (error.isFinal) {
+      helper.printerIds = []
+    }
+    throw error
+  }
+  if (!Array.isArray(answer?.result) || !answer.result.every(isPositiveId)) {
+    throw new Error('The server sent an invalid waiting job.')
+  }
+  return answer.result[0] ?? null
+}
+
+// Tells the server of a job this run has: that it goes on having it (renew_claim), or whether it was printed (end_claim).
+function tellOfJob(helper, jobId, method, ...rest) {
+  return requestJson(helper, `/models/ir.printer.job/call/${method}`, { ids: [jobId], args: [helper.station, ...rest] })
+}
+
+// Tells the server what came of a job. That it was printed is said until the server has heard it, as it would be printed again
+// otherwise; a refusal ends it too: another station has the job by now, or it is gone, as an earlier call was heard and only
+// its answer lost. One that did not print is free again by itself when its two minutes are over. A run that was stopped, which
+// cut off what it was asking, says it once more in a few seconds of its own.
+async function endJob(helper, jobId, printed) {
+  for (;;) {
+    const isLast = helper.stopping
+    try {
+      const asking = isLast ? { ...helper, shutdown: { signal: AbortSignal.timeout(helper.lastWordWithin) } } : helper
+      return await tellOfJob(asking, jobId, 'end_claim', printed)
+    } catch (error) {
+      if (!printed || isLast || error.isFinal || isPermanentSignInError(error)) {
+        throw error
+      }
+      if (!helper.stopping) {
+        console.error(`Job ${jobId} was printed but the server could not be told: ${describeError(error)}. It is told again.`)
+        await wait(helper.askEvery, undefined, { signal: helper.shutdown.signal }).catch(() => {}) // cut short when it is stopped
+      }
+    }
+  }
+}
+
+// The id of a job's document, or null when it has none.
+async function documentOf(helper, jobId) {
+  const answer = await requestJson(helper, '/models/ir.printer.job/read', { ids: [jobId], fields: ['document_id'] })
+  const documentId = answer?.records?.[0]?.document_id?.id
+  return isPositiveId(documentId) ? documentId : null
 }
 
 // Reads a download up to the size limit and accepts only bytes that begin with the PDF signature. Reading stops and
@@ -390,106 +453,77 @@ async function deleteTemporaryFile(filePath) {
   }
 }
 
-// Downloads, verifies, prints and marks one job. Only print exit code 0 reaches mark_printed; the file is deleted
-// afterwards on every path. A stopped run abandons the job without marking it.
-async function printOneJob(helper, jobId, documentId) {
+// Downloads, verifies and prints one job: true only when the print program ended with exit code 0. The job is asked for again
+// just before it is printed and while it is, so that no other station prints it too; the file is deleted on every path.
+async function printOneJob(helper, jobId) {
   const filePath = join(helper.temporaryFolder, `job-${jobId}.pdf`)
-  let fileWritten = false
+  let renewing
   try {
-    const download = await downloadDocument(helper, documentId)
+    const documentId = await documentOf(helper, jobId)
+    const download = documentId ? await downloadDocument(helper, documentId) : { skipped: 'it has no document' }
     if (download.skipped) {
-      console.error(`Skipped job ${jobId}: ${download.skipped}; it remains waiting.`)
-      return
+      console.error(`Skipped job ${jobId}: ${download.skipped}; it is tried again later.`)
+      return false
     }
-    if (helper.stopping) {
-      return
-    }
-    fileWritten = true
     await writeFile(filePath, download.bytes, { mode: 0o600 })
-    if (helper.stopping) {
-      return
-    }
-    try {
-      await printPdfFile(helper, filePath)
-    } catch (error) {
-      if (helper.stopping) {
-        return
-      }
-      console.error(`Could not print job ${jobId}: ${describeError(error)}. It remains waiting.`)
-      return
-    }
-    if (helper.stopping) {
-      return
-    }
-    try {
-      await requestJson(helper, '/models/ir.printer.job/call/mark_printed', { ids: [jobId], args: [] })
-    } catch (error) {
-      if (helper.stopping) {
-        return
-      }
-      if (isPermanentSignInError(error)) {
-        throw error
-      }
-      console.error(`Job ${jobId} was printed but could not be marked printed: ${describeError(error)}. It may print again.`)
-      return
-    }
-    console.log(`Printed job ${jobId}.`)
+    await tellOfJob(helper, jobId, 'renew_claim')
+    renewing = setInterval(() => tellOfJob(helper, jobId, 'renew_claim').catch(() => {}), helper.renewEvery)
+    await printPdfFile(helper, filePath)
+    return true
   } catch (error) {
-    if (helper.stopping) {
-      return
-    }
     if (isPermanentSignInError(error)) {
       throw error
     }
-    console.error(`Could not print job ${jobId}: ${describeError(error)}. It remains waiting.`)
-  } finally {
-    if (fileWritten) {
-      await deleteTemporaryFile(filePath)
+    if (!helper.stopping) {
+      console.error(`Could not print job ${jobId}: ${describeError(error)}. It is tried again later.`)
     }
+    return false
+  } finally {
+    clearInterval(renewing)
+    await deleteTemporaryFile(filePath)
   }
 }
 
-// Takes and handles one batch of waiting jobs in order, checking for Ctrl+C between jobs.
+// Prints one job after the other until none waits, checking for Ctrl+C between them. One that did not print waits a minute
+// on the server, so that those after it have their turn; one of a stopped run is free again when its two minutes are over.
 async function printWaitingJobs(helper) {
-  const jobIds = await takeWaitingJobs(helper)
-  if (jobIds.length === 0) {
-    return
-  }
-  const records = await readJobRecords(helper, jobIds)
-  for (const record of records) {
-    if (helper.stopping) {
+  while (!helper.stopping) {
+    const jobId = await claimNextJob(helper)
+    if (jobId === null) {
       return
     }
-    const jobId = record?.id
-    if (!isPositiveId(jobId)) {
-      console.error('Skipped a job record without a valid id; it remains waiting.')
+    const printed = await printOneJob(helper, jobId)
+    if (helper.stopping && !printed) {
+      return
+    }
+    try {
+      await endJob(helper, jobId, printed)
+    } catch (error) {
+      if (printed) {
+        console.error(`Job ${jobId} was printed but the server was not told so: ${describeError(error).replace(/\.$/, '')}. It may print again.`)
+      }
+      if (isPermanentSignInError(error)) {
+        throw error // the account has another password, was archived or needs a code: the run ends
+      }
       continue
     }
-    const document = record.document_id
-    if (document === null || document === undefined) {
-      console.error(`Skipped job ${jobId}: it has no document; it remains waiting.`)
-      continue
+    if (printed) {
+      console.log(`Printed job ${jobId}.`)
     }
-    if (!isPositiveId(document?.id)) {
-      console.error(`Skipped job ${jobId}: its document has no valid id; it remains waiting.`)
-      continue
-    }
-    await printOneJob(helper, jobId, document.id)
   }
 }
 
 // Performs startup once, then asks every three seconds until Ctrl+C or a permanent refusal. Temporary server or
 // network failures are reported in one line and tried again on the next round.
-async function runHelper(helper) {
+export async function runHelper(helper) {
   try {
     await logIn(helper)
-    const userId = await loadUserId(helper)
-    const printerIds = await findPrinterIds(helper, userId)
-    if (printerIds.length === 0) {
+    helper.userId = await loadUserId(helper)
+    helper.printerIds = await findPrinterIds(helper)
+    if (helper.printerIds.length === 0) {
       console.error('No printer names this printing account as its machine; configure one in Settings, Printers.')
       return 1
     }
-    helper.printerIds = printerIds
   } catch (error) {
     if (helper.stopping) {
       return 0
@@ -520,7 +554,7 @@ async function runHelper(helper) {
       break
     }
     try {
-      await wait(askEvery, undefined, { signal: helper.shutdown.signal })
+      await wait(helper.askEvery, undefined, { signal: helper.shutdown.signal })
     } catch (error) {
       if (!helper.stopping) {
         console.error(`Print helper stopped: ${describeError(error)}`)
@@ -563,4 +597,6 @@ async function main() {
   return exitCode
 }
 
-process.exitCode = await main()
+if (import.meta.main) {
+  process.exitCode = await main() // not when a test loads it
+}

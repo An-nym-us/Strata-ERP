@@ -141,6 +141,42 @@ static void PasskeyTests()
 		CHECK_EQ(CodeOf(AskAs({{"Authorization", "Bearer " + Key}}, "GET", "/api/session/passkeys")), std::string("session_required"));
 	});
 
+	Run("passkeys: what was answered is kept by the database, for every server of it, until it is over", []
+	{
+		FLoginWorld World;
+		const Server::FHeaders Sal = At(LogIn("sal", SalPw));
+		FDevice Phone;
+		CHECK_EQ(Phone.Make(Sal, SalPw).Status, 200);
+		const auto Answered = []
+		{
+			int64_t Count = 0;
+			AsSystem([&](FEnv& Env)
+			{ Count = Base::SearchCount(Env["res.users.passkey.answered"], FDomain()); });
+			return Count;
+		};
+		CHECK_EQ(Answered(), int64_t(1)); // the question the passkey was made with
+		const std::string Question = Ask(At({}), "/question", FJsonDoc::object()).Body["challenge"];
+		CHECK_EQ(Answered(), int64_t(1)); // nothing is kept of a question before it is answered
+		CHECK_EQ(Ask(At({}), "/login", Phone.Answer(Question, false)).Status, 200);
+		CHECK_EQ(CodeOf(Ask(At({}), "/login", Phone.Answer(Question, false))), std::string("wrong_passkey"));
+		CHECK_EQ(Answered(), int64_t(2));
+		// What refuses it again is the database, not this server's memory: without the row it would be taken.
+		AsSystem([&](FEnv& Env)
+		{
+			Base::Unlink(Base::Search(Env["res.users.passkey.answered"], FDomain()));
+			Env.Commit();
+		});
+		CHECK_EQ(Ask(At({}), "/login", Phone.Answer(Question, false)).Status, 200);
+		// Those that are over are let go when the next is answered.
+		Core::Auth::TwoFactor::SetClock([Then = FDatetimeValue::Now().Micros / 1000000 + Core::Auth::Passkeys::AskedSeconds + 5]
+		{ return Then; });
+		const FRemote Later = Phone.LogIn();
+		const int64_t Left = Answered();
+		Core::Auth::TwoFactor::SetClock(nullptr);
+		CHECK_EQ(Later.Status, 200);
+		CHECK_EQ(Left, int64_t(1));
+	});
+
 	Run("passkeys: an answer counts only when every part of it is right", []
 	{
 		FLoginWorld World;

@@ -34,15 +34,16 @@ namespace Strata::Core
 	st_value CellValue(const FField& Field, st_cell Cell, uint8_t State);
 
 	// Checks are skipped while one of these lives: the framework's own work for a request (settling
-	// stored values, deleting what goes with a record), which is not the user's to be refused.
+	// stored values, deleting what goes with a record), which is not the user's to be refused. With `bSkipChecks` false the
+	// checks are made again for as long: what the user themself may do, asked in the middle of code under sudo.
 	struct FAsSystem
 	{
 		FEnv* Env;
 		bool bWas;
-		explicit FAsSystem(FEnv* InEnv)
+		explicit FAsSystem(FEnv* InEnv, bool bSkipChecks = true)
 			: Env(InEnv), bWas(InEnv->bAsSystem)
 		{
-			Env->bAsSystem = true;
+			Env->bAsSystem = bSkipChecks;
 		}
 		~FAsSystem()
 		{
@@ -183,6 +184,10 @@ namespace Strata::Core
 	// An amount of money is kept to the decimals of its currency.
 	void RoundMoney(FEnv* Env, st_id Currency, FVal& Amount);
 
+	// A value worked out as its reader holds what that reader may see: values worked out for another (code under sudo, or the
+	// user before what they may read changed) are worked out again, the whole column at once. One being worked out stays.
+	void ForgetValuesOfAnotherReader(FEnv* Env, FCache* Cache, uint32_t Slot);
+
 	// Runs the methods that check records; `Slots` are the fields written, or null for a new record.
 	void RunChecks(FEnv* Env, FCache* Cache, st_rs Records, const std::vector<uint32_t>* Slots);
 
@@ -237,8 +242,9 @@ namespace Strata::Core
 
 	st_str STRATA_CALL BaseDisplayName(st_call* Call) noexcept;
 
-	// The host functions of EnvGroup.cpp and EnvBatch.cpp go into the table an app calls.
+	// The host functions of EnvGroup.cpp, EnvBatch.cpp and EnvHold.cpp go into the table an app calls.
 	void FillGroupApi(st_host_api& Api);
 	void FillBatchApi(st_host_api& Api);
+	void FillHoldApi(st_host_api& Api);
 
 } // namespace Strata::Core

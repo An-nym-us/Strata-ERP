@@ -523,6 +523,24 @@ static const FArea GArea("edges", {&AppTedge, &AppTbox, &AppTboxruled, &AppTtree
 		CHECK_ERROR("increment takes one record and a stored whole-number field", Base::Create(Env["t.edge_heir"], Env.Vals({{"own", 1}})).Increment("size"));
 	});
 
+	Run("records: counting down stops at the lowest number allowed, and the record is as it was", []
+	{
+		Begin({"tedge"});
+		auto Handle = Host::NewEnv();
+		FEnv Env(Handle.get());
+		const FRecordset One = Base::Create(Env["t.edge"], Env.Vals({{"size", 3}})), Empty = Base::Create(Env["t.edge"], Env.Vals({{"name", "no size"}}));
+		CHECK(One.IncrementDownTo("size", -2, 0) == std::optional<int64_t>(3));
+		CHECK(!One.IncrementDownTo("size", -2, 0)); // one is left: two are not taken
+		CHECK_EQ(One.Get("size").AsInt(), int64_t(1));
+		CHECK(One.IncrementDownTo("size", -1, 0) == std::optional<int64_t>(1)); // down to the limit itself
+		CHECK(!One.IncrementDownTo("size", -1, 0));
+		CHECK(One.IncrementDownTo("size", -1, -1) == std::optional<int64_t>(0));                                          // the limit is the caller's
+		CHECK(!Empty.IncrementDownTo("size", -1, 0) && Empty.IncrementDownTo("size", 2, 2) == std::optional<int64_t>(0)); // none is 0
+		Env.Commit();
+		CHECK(One.Get("size").AsInt() == -1 && Empty.Get("size").AsInt() == 2);
+		CHECK_ERROR("increment takes one record and a stored whole-number field", One.IncrementDownTo("name", -1, 0));
+	});
+
 	Run("records: a field that is not kept holds what it is given for the work at hand, and no table is asked for it", []
 	{
 		Begin({"tedge"});

@@ -9,25 +9,8 @@ import { formatValue } from '../shared/format.js'
 import { attempt, notify } from '../shared/store.js'
 import { problemText, t } from '../shared/texts.js'
 import ShownOnce from '../shared/ShownOnce.vue'
+import { DONE_BY_NOBODY, HISTORY_SENTENCES } from './history.js'
 import TwoFactorSetUp from './TwoFactorSetUp.vue'
-
-const DONE = {
-  two_factor_on: 'Two-factor login switched on',
-  two_factor_off: 'Two-factor login switched off',
-  codes_made: 'New backup codes made',
-  code_used: 'A backup code was used',
-  passkey_made: 'A passkey was made',
-  passkey_removed: 'A passkey was taken away',
-  agent_made: 'An AI agent was made',
-  agent_changed: 'What an AI agent may touch was changed',
-  agent_stopped: 'An AI agent was stopped',
-  password_changed: 'The password was changed',
-  password_given: 'A password was given',
-  password_set: 'A password was set on the server itself',
-  key_made: 'An API key was made',
-  key_revoked: 'An API key was taken away',
-  codes_wrong: 'Wrong codes were typed again and again by someone who knows the password',
-}
 
 export default {
   name: 'TwoFactor',
@@ -65,8 +48,8 @@ export default {
       }
     }
     const said = (one) => {
-      const what = t(DONE[one.what] || one.what)
-      return one.own || one.what === 'codes_wrong' ? what : t('{0} by {1}', what, one.by || (one.at_server ? t('whoever runs the server') : t('somebody who manages users')))
+      const what = t(HISTORY_SENTENCES[one.what] || one.what)
+      return one.own || DONE_BY_NOBODY.has(one.what) ? what : t('{0} by {1}', what, one.by || (one.at_server ? t('whoever runs the server') : t('somebody who manages users')))
     }
     const moment = (text) => formatValue(text, { type: 'datetime' }, 'minute')
     onMounted(load)

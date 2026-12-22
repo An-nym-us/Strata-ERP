@@ -65,6 +65,7 @@ namespace Strata::Core
 		std::string ComputeName;          // the method that works the value out
 		uint32_t Compute = 0;             // its method id; 0 for a related field
 		std::vector<st_name> Related;     // a related field: the path it reads
+		std::vector<st_name> SumOf;       // a total: the list of children, then the number added up (none: they are counted)
 		std::vector<std::string> Depends; // the paths the value is worked out from, as declared
 		std::string InverseName;          // the method that takes a value given for a computed field
 		uint32_t InverseId = 0;
@@ -101,6 +102,18 @@ namespace Strata::Core
 		bool Stored() const
 		{
 			return (Flags & ST_FF_STORED) != 0;
+		}
+		// Worked out as whoever reads it, so its value is theirs: computed, not stored and not related (those are the same for
+		// everyone and worked out with everything in reach).
+		bool WorkedOutAsReader() const
+		{
+			return Computed() && !Stored() && Related.empty();
+		}
+		// Whether the value kept of it is its reader's alone, so code under sudo and the user each have their own: worked out as
+		// its reader, and not one that can be written, which holds what was written for everyone until its inverse takes it.
+		bool HeldForItsReader() const
+		{
+			return WorkedOutAsReader() && InverseId == 0;
 		}
 	};
 

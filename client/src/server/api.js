@@ -17,11 +17,12 @@ export const session = reactive({
 
 // `code` is the server's word for the refusal ('login_required', 'wrong_login', 'busy', ...), or ''.
 export class ApiError extends Error {
-  constructor(message, status, code = '', kind = '') {
+  constructor(message, status, code = '', kind = '', details = null) {
     super(message)
     this.status = status
     this.code = code
     this.kind = kind // what the client is to do about it ("LosesOwnAccess": ask the person, then save anyway)
+    this.details = details // what the server said about the refusal ("ChangedMeanwhile": theirs, by)
   }
 }
 
@@ -67,7 +68,8 @@ async function send(method, path, body, quiet = false, byItself = false) {
   if (!response.ok) {
     const code = (data && data.error && data.error.code) || ''
     noteRefusal(response.status, code)
-    throw new ApiError((data && data.error && data.error.message) || `The server answered ${response.status}`, response.status, code, (data && data.error && data.error.name) || '')
+    const error = (data && data.error) || {}
+    throw new ApiError(error.message || `The server answered ${response.status}`, response.status, code, error.name || '', error.details || null)
   }
   return data
 }
@@ -149,18 +151,6 @@ export const api = {
   // The certificate given on the Settings screen, for Settings administrators: what is kept; files to check and keep
   // ({ certificate, key, password }, the files as base64); or forgetting it ('forget').
   certificate: (body, what = '') => (body === undefined && !what ? send('GET', '/certificate') : send('POST', `/certificate${what ? '/' + what : ''}`, body || {})),
-  // Studio: the catalog of companies, sites, pages and assets; sites, change sets, previews,
-  // publishing and rollback; the history of a page; and linking an uploaded file as a site asset.
-  studioCatalog: () => send('GET', '/studio/catalog'),
-  createStudioSite: (body) => send('POST', '/studio/sites', body),
-  createStudioChangeSet: (body) => send('POST', '/studio/changesets', body),
-  studioChangeSet: (id) => send('GET', `/studio/changesets/${id}`),
-  saveStudioChangeSet: (id, body) => send('POST', `/studio/changesets/${id}/save`, body),
-  previewStudioChangeSet: (id) => send('POST', `/studio/changesets/${id}/preview`, {}),
-  publishStudioChangeSet: (id, body = {}) => send('POST', `/studio/changesets/${id}/publish`, body),
-  rollbackStudioPage: (body) => send('POST', '/studio/rollback', body),
-  studioHistory: (pageId) => send('GET', `/studio/history/page/${pageId}`),
-  linkStudioAsset: (siteId, body) => send('POST', `/studio/sites/${siteId}/assets`, body),
   // A file the person chose, as rows of text ('read'), or rows as a file ('write').
   sheets: (action, body) => send('POST', `/sheets/${action}`, spoken(body)),
   // A file being added (files.js): said first, then sent piece by piece, with a small copy where it is a picture.

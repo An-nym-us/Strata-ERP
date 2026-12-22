@@ -1,6 +1,7 @@
 // How a request is answered (ServerReply.h).
 #include "server/ServerReply.h"
 #include "basics/Values.h"
+#include "storage/Clashes.h"
 #include "Strata/Host.h"
 
 #include <cctype>
@@ -22,10 +23,14 @@ namespace Strata::Server
 		return Reply;
 	}
 
-	FReply Problem(int Status, const std::string& Message, const char* Kind)
+	FReply Problem(int Status, const std::string& Message, const char* Kind, const FJson& Details)
 	{
 		FJson Error = FJson::object();
 		Error["message"] = Message;
+		if (!Details.is_null())
+		{
+			Error["details"] = Details;
+		}
 		if (*Kind)
 		{
 			Error["name"] = Kind;
@@ -63,6 +68,37 @@ namespace Strata::Server
 		return Out;
 	}
 
+	void DoAgainOnClash(const std::function<void()>& Body)
+	{
+		const auto Work = [&Body]
+		{
+			try
+			{
+				Body();
+			}
+			catch (const FProblem& Refusal)
+			{ // a clash is found when the changes are kept, too (FRequest::KeepChanges)
+				if (Core::IsClash(Refusal.Message))
+				{
+					throw FError(Refusal.Message);
+				}
+				throw;
+			}
+		};
+		try
+		{
+			Core::DoAgainOnClash(Work);
+		}
+		catch (const FError& Refusal)
+		{
+			if (Core::IsClash(Refusal.what()))
+			{
+				throw FProblem{409, Refusal.what(), "Clash"};
+			}
+			throw;
+		}
+	}
+
 	FReply AnswerOrProblem(const std::string& What, const std::function<FReply()>& Body)
 	{
 		const auto Broken = [&](const std::exception& Exception) { // what went wrong is for the log and the operator, not for the client
@@ -72,11 +108,14 @@ namespace Strata::Server
 		};
 		try
 		{
-			return Body();
+			FReply Out;
+			DoAgainOnClash([&]
+			{ Out = Body(); });
+			return Out;
 		}
 		catch (const FProblem& Refusal)
 		{
-			return Problem(Refusal.Status, Refusal.Message, Refusal.Kind);
+			return Problem(Refusal.Status, Refusal.Message, Refusal.Kind, Refusal.Details);
 		}
 		catch (const FAccessError& Exception)
 		{ // Odoo's AccessError: the user may not do this

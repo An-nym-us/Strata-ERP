@@ -7,6 +7,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace httplib
 {
@@ -26,11 +28,27 @@ namespace Strata::Server
 	// Whether an address is this computer's own, which no other can reach.
 	bool IsLocalAddress(const std::string& Address);
 
+	// Who a request came from, when it came through proxies (371). `From` is the address that connected; only when it is
+	// one of `Trusted` is `ForwardedFor` (X-Forwarded-For, each proxy adding the address it was reached from) read, from
+	// its end: the first address there that is not a trusted proxy is the visitor's. Anything else, or anything that is
+	// not an address, leaves `From`: what a visitor writes in the header themselves is never taken.
+	std::string AddressBehind(const std::string& From, const std::string& ForwardedFor, const std::vector<std::string>& Trusted);
+
+	// Whether whoever sent the request this thread answers has closed the connection meanwhile, encrypted or not. False for a
+	// request that did not come over the network, as in tests, and while it cannot be told.
+	// Behind the front door of many databases the sender is the front door, which keeps its connection to this server
+	// open until the answer comes, whatever the browser did: there a browser that went is not seen (ROADMAP 428).
+	bool HasAskerGone();
+
 	// Where the manager of many databases is asked (src/databases/DatabaseManager.h), and where a backup is sent to it in pieces.
 	inline constexpr const char* DatabasesPath = "/api/databases";
 	inline constexpr const char* BackupPiecesPath = "/api/databases/upload/";
 	// Among the headers of a request that is let in: "1" when it says itself that another server passed it on.
 	inline constexpr const char* PassedOn = "Passed-On";
+	// A path as a request line writes it again: '%', '?' and '#' that are part of it as %25, %3F and %23, so that what reads
+	// the line finds the same path, and nothing of it taken for a query or a fragment; a space, a control byte and DEL as
+	// %XX too, as a request line holds none.
+	std::string PathAsSent(std::string_view Path);
 
 	// Who answers the requests that are let in: this server itself, or the one of the database a request is for (src/databases).
 	class IAnswers
@@ -60,8 +78,9 @@ namespace Strata::Server
 	{
 		const Core::FServedCertificate* Certificate = nullptr; // what connections are encrypted with; none: they are not, and only this computer is answered
 		std::shared_ptr<IAnswers> Answers;
-		std::string Secret;                // set: a server behind a front door, which answers nobody who does not say it, and believes whoever does
-		std::function<void()> TakeUpGiven; // called once a certificate was given on the Settings screen of this server, which shows it from then on
+		std::string Secret;                      // set: a server behind a front door, which answers nobody who does not say it, and believes whoever does
+		std::function<void()> TakeUpGiven;       // called once a certificate was given on the Settings screen of this server, which shows it from then on
+		std::vector<std::string> TrustedProxies; // addresses of the proxies trusted to say who a request came from (AddressBehind)
 	};
 	// Everything the server does with a request, until it is answered and after.
 	void SetUpAnswers(httplib::Server& Http, const FEdgeSetup& Setup);

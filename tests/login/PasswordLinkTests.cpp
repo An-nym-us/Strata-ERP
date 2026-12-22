@@ -1,4 +1,5 @@
 // The links that let somebody choose a password: made by who manages users, asked for from the login page, used once, for a day.
+#include "login/AuthParts.h"
 #include "worlds/LetterWorld.h"
 
 #include "login/PasswordLinks.h"
@@ -90,7 +91,7 @@ static void PasswordLinkTests()
 		const std::string Old = MakeLink(Eva, World.Nia, EvaPw).Body.value("key", std::string());
 		AsSystem([&](FEnv& Env)
 		{
-			Base::Write(Base::Search(Env["res.users.password_link"], FDomain{{"user_id", ST_EQ, FValue::Ref(World.Nia)}}), Env.Vals({{"expires", Now().AddSeconds(-1)}}));
+			Core::Auth::ChangeKeyRows(Base::Search(Env["res.users.password_link"], FDomain{{"user_id", ST_EQ, FValue::Ref(World.Nia)}}), Env.Vals({{"expires", Now().AddSeconds(-1)}}));
 			Env.Commit();
 		});
 		CHECK_EQ(CodeOf(Choose(Old, "nia's new password")), "link_gone");
@@ -158,7 +159,7 @@ static void PasswordLinkTests()
 		AsSystem([&](FEnv& Env)
 		{
 			const FRecordset Links = Base::Search(Env["res.users.password_link"], FDomain{{"user_id", ST_EQ, FValue::Ref(World.Nia)}});
-			Base::Write(Links, Env.Vals({{"expires", FValue(FDatetimeValue{FDatetimeValue::Now().Micros + int64_t(23) * 3600 * 1000000})}}));
+			Core::Auth::ChangeKeyRows(Links, Env.Vals({{"expires", FValue(FDatetimeValue{FDatetimeValue::Now().Micros + int64_t(23) * 3600 * 1000000})}}));
 			Env.Commit();
 		});
 		CHECK_EQ(Forgot("nia").Status, 200);

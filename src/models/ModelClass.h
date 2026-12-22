@@ -48,8 +48,14 @@ namespace Strata::Core
 		{
 			return Method < Chains.size() && Chains[Method].len != 0;
 		}
+		// The chain of a method the model has: a number it has none for is refused, never read past.
 		const st_chain& Of(uint32_t Method) const
 		{
+			// untested: every caller asks Has() first, or calls what every model has (create, write, unlink)
+			if (!Has(Method))
+			{
+				throw FError("the model has no method of number " + std::to_string(Method)); // untested: as above; a missed one is not read past
+			}
 			return Chains[Method];
 		}
 		// The apps that have a version of the method, as the chain has them.
@@ -124,6 +130,7 @@ namespace Strata::Core
 		bool bParentStore = false; // keeps parent_path, each record's place in the tree its parent_id makes (_parent_store)
 		bool bFiles = false;       // ir.attachment itself
 		st_name RecName = 0;
+		st_name TreeParentName = 0;     // the field whose records stand above, for child_of, parent_of and _parent_store (_parent_name); parent_id unless the model names another
 		std::string OrderSpec;          // as declared: "name, id desc"
 		std::vector<FStoreOrder> Order; // the same, checked; empty: by id
 
@@ -150,6 +157,12 @@ namespace Strata::Core
 		// others along in the same query (Prefetch). Shared by every request, so it is only ever set.
 		std::unique_ptr<std::atomic<bool>[]> ReadBefore;
 
+		// The field whose records stand above in the model's tree: the one it names (_parent_name), or parent_id.
+		st_name TreeParent() const
+		{
+			static const st_name ParentId = MakePermanentName("parent_id");
+			return TreeParentName ? TreeParentName : ParentId;
+		}
 		// The slot of the field; -1: the model has none of that name.
 		int Find(st_name Field) const
 		{

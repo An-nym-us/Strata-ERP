@@ -377,6 +377,19 @@ static void PlaceTests()
 		CHECK(World.Box.Read() == (std::vector<uint32_t>{1, 2}));
 	});
 
+	Run("email in: an answer that cannot be put on its record at one moment is put there at the next try, not in the tray", []
+	{
+		FInWorld World;
+		World.SendToBob();
+		World.Deliver();
+		FLetter Answer = World.Letter("bob@customer.example", "Keep me at the second try", "Seven.");
+		Answer.References = {World.Office.Taken().at(0).Letter().MessageId};
+		World.Comes(Answer);
+		CHECK_EQ(World.Received(), FStrings{"placed bob@customer.example Keep me at the second try"});
+		CHECK_EQ(CameOn(World.AsSal, World.Own).size(), 1u); // once: what the first try did was taken back
+		CHECK(ToSort(World.AsAdmin).empty());
+	});
+
 	Run("email in: what is too long is cut between two letters, never within one", []
 	{
 		FInWorld World;

@@ -24,13 +24,18 @@ namespace Strata::Core
 			return PQntuples(Result.get()) > 0;
 		}
 
-		// Whether `Table` has a unique or check rule under `Name`.
+		// Whether `Table` has a unique or check rule under `Name`, or an index this framework made for a rule (Index(...),
+		// its comment says so; an index of a column, or one made by hand, is not taken for it and left alone).
 		bool RuleOnTable(FPostgresConnection& Connection, FStatements& Statements, const std::string& Table, const std::string& Name)
 		{
 			FParams Params;
 			Params.Add(FVal::OfStr(std::string(Connection.QuotedName(Table).Text())));
 			Params.Add(FVal::OfStr(Name));
-			return PQntuples(Statements.RunPrepared("SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass($1) AND conname::text = $2 AND contype IN ('u', 'c')", Params, "looking for a rule").get()) > 0;
+			const FSql Query = "SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass($1) AND conname::text = $2 AND contype IN ('u', 'c') "
+							   "UNION ALL "
+							   "SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = to_regclass($1) AND c.relname::text = $2 "
+							   "AND obj_description(c.oid, 'pg_class') LIKE 'strata: %' AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)";
+			return PQntuples(Statements.RunPrepared(Query, Params, "looking for a rule").get()) > 0;
 		}
 
 		// Whether anything in the current schema, a relation or a constraint, already keeps `Name`.

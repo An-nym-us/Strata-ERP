@@ -81,3 +81,38 @@ jobs:
           node tools/tests.mjs build/strata_tests.exe
       - name: tests on PostgreSQL
         run: node tools/tests.mjs build/strata_tests.exe
+
+  linux:
+    name: build and test on Linux, memory and PostgreSQL
+    runs-on: ubuntu-latest
+    # Ubuntu 26.04's own compiler, libraries and PostgreSQL: the ones a server of today is installed with (Clang 21, ICU 78,
+    # OpenSSL 3.5, PostgreSQL 18), whatever the runner itself carries.
+    container: ubuntu:26.04
+    timeout-minutes: 180
+    env:
+      STRATA_TEST_POSTGRES: host=127.0.0.1 port=54341 dbname=strata_acme user=postgres
+      STRATA_PG_ROOT: /usr/lib/postgresql/18
+    steps:
+      - name: the system's packages
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git clang-21 cmake ninja-build \
+            libicu-dev libssl-dev libpq-dev postgresql-18 nodejs npm
+      - uses: actions/checkout@v5
+      - name: configure and build
+        run: |
+          cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21
+          cmake --build build
+      - name: a PostgreSQL of the tests' own
+        run: |
+          # PostgreSQL refuses to run as root: a user of its own, and its tools on the path for the backup tests
+          useradd pgrun && mkdir -p /var/lib/strata-pg && chown pgrun /var/lib/strata-pg
+          su pgrun -c "/usr/lib/postgresql/18/bin/initdb -D /var/lib/strata-pg/data -U postgres -A trust -E UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8"
+          # It holds only what the tests make: nothing is synced to disk, or each DROP DATABASE waits minutes for a checkpoint
+          su pgrun -c "/usr/lib/postgresql/18/bin/pg_ctl -D /var/lib/strata-pg/data -o '-p 54341 -k /tmp -c max_connections=300 -c fsync=off -c full_page_writes=off' -l /var/lib/strata-pg/log -w start"
+          /usr/lib/postgresql/18/bin/createdb -h 127.0.0.1 -p 54341 -U postgres strata_acme
+          echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
+      - name: tests in memory
+        run: STRATA_TEST_POSTGRES= node tools/tests.mjs build/strata_tests
+      - name: tests on PostgreSQL
+        run: node tools/tests.mjs build/strata_tests

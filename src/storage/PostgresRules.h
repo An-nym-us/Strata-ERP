@@ -1,4 +1,5 @@
-// The rules PostgreSQL itself keeps for a table: no two rows alike in some columns, or a condition on every row.
+// The rules PostgreSQL itself keeps for a table: no two rows alike in some columns, or a condition on every row; and the
+// indexes a model asked for over several columns, or over some rows.
 #pragma once
 
 #include "storage/PostgresStatements.h"
@@ -27,9 +28,17 @@ namespace Strata::Core
 		std::vector<FStoreConstraint> Ensure(const std::string& Table, const std::vector<FStoreConstraint>& Rules);
 
 	private:
-		std::map<std::string, std::string> Existing(const std::string& Table);
-		void Add(const std::string& Table, const std::string& Name, const FSql& Says, bool bReplaces);
+		// A rule or an index the table has, and what the comment beside it says.
+		struct FHeld
+		{
+			std::string Says;
+			bool bIndex = false;
+		};
+		std::map<std::string, FHeld> Existing(const std::string& Table);
+		void Add(const std::string& Table, const FStoreConstraint& Rule, const FSql& Says, const FHeld* Replaced);
+		void Remove(const std::string& Table, const std::string& Name, bool bIndex);
 		FSql Definition(const FStoreConstraint& Rule) const;
+		FSql ColumnsOf(const FStoreConstraint& Rule) const;
 		FSql Conditions(const std::vector<FStoreTerm>& Terms, const FSql& Joiner) const;
 		FSql Comparison(const FStoreTerm& Term) const;
 		FSql QuotedValue(const FVal& Value) const;

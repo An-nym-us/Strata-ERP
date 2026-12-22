@@ -14,6 +14,9 @@ namespace Strata::Core
 	void RequireRolesAgree(const Strata::FEnv& Asked, const std::vector<st_id>& Roles);
 	// Refuses a line of res.groups.limit that says nothing: one without companies, or for a role its person was not given.
 	void RequireLimitMeans(const FRecordset& Line);
+	// Refuses, outside the system, any of these lines that is for the public user (RequireSystemForPublic): made, changed,
+	// taken from it or deleted.
+	void KeepPublicLimits(const FRecordset& Lines);
 	// Refuses a limit on a role whose holders manage users: they do so for the whole database.
 	void RequireLimitsAllowed(const Strata::FEnv& SystemEnv);
 } // namespace Strata::Core

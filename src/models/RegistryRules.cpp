@@ -112,7 +112,7 @@ namespace Strata::Core
 			Rule.Store.Name = OdooRuleName(Model->Table, RuleName);
 			Rule.TextKey = "rule." + RuleName;
 			Rule.Message = Declared.Message.empty() ? "a rule of " + Model->Description + " (" + RuleName + ") does not allow this" : Declared.Message;
-			if (Declared.Kind != ST_C_UNIQUE)
+			if (Declared.Kind == ST_C_CHECK)
 			{
 				Rule.Store.Check = CheckOf(Model, Declared, RuleName);
 				return Rule;
@@ -123,8 +123,11 @@ namespace Strata::Core
 			}
 			for (const st_name Name : Declared.Fields)
 			{
-				Rule.Store.Unique.push_back(OwnColumn(Model, Name, RuleName));
+				Rule.Store.Columns.push_back(OwnColumn(Model, Name, RuleName));
 			}
+			Rule.Store.bEmptyIsValue = Declared.Kind == ST_C_UNIQUE_KEY;
+			Rule.Store.bIndexOnly = Declared.Kind == ST_C_INDEX;
+			Rule.Store.Among = CheckOf(Model, Declared, RuleName); // none but an index's: an app is refused one of another
 			return Rule;
 		}
 
@@ -157,7 +160,7 @@ namespace Strata::Core
 			{
 				for (const FConstraintDef& Declared : (*Definition)->Constraints)
 				{
-					if (Declared.Kind >= ST_C_METHOD)
+					if (Declared.Kind == ST_C_METHOD || Declared.Kind == ST_C_ONCHANGE || Declared.Kind == ST_C_CHANGED)
 					{
 						AddWatch(Model.get(), Declared);
 					}

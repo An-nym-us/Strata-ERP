@@ -20,7 +20,7 @@ namespace Strata::Core::Auth
 	// How many attempts may be waiting out a delay at once, for known browsers and for all
 	// others apart. One more is answered "busy" at once: a flood cannot hold every thread. Of the places for known
 	// browsers, and for passwords given again while logged in, one person has MostWaitingEach at the most; of the others',
-	// one address.
+	// one network (NetworkOfAddress: an IPv4 address, or the /64 of an IPv6 one).
 	inline constexpr int MostWaiting = 4;
 	inline constexpr int MostWaitingEach = 2;
 	// From how many logins and browsers with failures on, the slowdown looks for those whose quarter
@@ -44,7 +44,7 @@ namespace Strata::Core::Auth
 		// the attempts that arrived before this one and are not answered yet: guesses sent together
 		// wait one behind the other, as if each of the others had failed. The delay is fixed when
 		// the attempt arrives, so what comes in after it cannot make it longer: someone guessing at
-		// a login cannot keep its owner out. From one address they hold two of the places for browsers not known at the most;
+		// a login cannot keep its owner out. From one network they hold two of the places for browsers not known at the most;
 		// from many they can fill them, and an owner at a new browser is then told to try again a moment later. Nothing: too many attempts were already waiting, and
 		// the check did not run. `Known`: whose it is, when they are logged in or were in this browser; else 0.
 		// `From`: the address it came from.
@@ -88,7 +88,7 @@ namespace Strata::Core::Auth
 		std::unordered_map<std::string, std::shared_ptr<FAttempts>> Attempts;
 		int Waiting[2] = {0, 0};                // others, known browsers
 		std::map<st_id, int> WaitingOfKnown;    // the known ones, by person
-		std::map<std::string, int> WaitingFrom; // the others, by address
+		std::map<std::string, int> WaitingFrom; // the others, by network (NetworkOfAddress)
 		std::function<double()> Now;
 		std::function<void(double)> Sleep;
 		size_t KeysBeforeSweep = MostKeys;

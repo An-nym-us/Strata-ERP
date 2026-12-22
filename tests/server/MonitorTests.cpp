@@ -1,5 +1,6 @@
 // What a server tells the monitor hub (src/server/MonitorReport.h): requests counted under their kind and never a record,
 // a file or a value; the report and how it starts over; a whole server sending it with its key.
+#include "login/AuthParts.h"
 #include "Harness.h"
 #include "worlds/LoginWorld.h"
 #include "worlds/PretendMail.h"
@@ -62,8 +63,9 @@ static void CountingTests()
 		CHECK_EQ(Server::RouteOf("POST", "/api/session/login"), std::string("POST /api/session/login"));
 		CHECK_EQ(Server::RouteOf("GET", "/api/files/1234/payslip-of-ana.pdf"), std::string("GET /api/files"));
 		CHECK_EQ(Server::RouteOf("GET", "/api/models/res.partner/Ana Smith"), std::string("GET /api/models"));
-		CHECK_EQ(Server::RouteOf("GET", "/assets/index-3f2a.js?v=1"), std::string("GET /assets"));
-		CHECK_EQ(Server::RouteOf("GET", "/a/32?q=secret"), std::string("GET /a"));
+		CHECK_EQ(Server::RouteOf("GET", "/assets/index-3f2a.js"), std::string("GET /assets"));
+		CHECK_EQ(Server::RouteOf("GET", "/a/32"), std::string("GET /a"));
+		CHECK_EQ(Server::RouteOf("GET", "/api/models?x"), std::string("GET /api")); // a '?' the path holds (sent as %3F) is no plain word
 		CHECK_EQ(Server::RouteOf("GET", "/api/files/payslip.pdf"), std::string("GET /api/files"));
 		CHECK_EQ(Server::RouteOf("GET", "/api/models/Res.Partner/read"), std::string("GET /api/models"));
 		CHECK_EQ(Server::RouteOf("GET", "/api/models/res..partner/read"), std::string("GET /api/models"));
@@ -157,7 +159,7 @@ static void CountingTests()
 		CHECK_EQ(After.SessionsOpen, Before->SessionsOpen + 1);
 		CHECK(After.JobsWaiting == Before->JobsWaiting + 1 && After.JobsRunning == Before->JobsRunning + 1 && After.JobsFailed == Before->JobsFailed + 2);
 		AsSystem([](FEnv& Env) { // a login that ended is no longer open
-			Base::Write(Base::Search(Env["res.users.session"], FDomain{{"kind", ST_EQ, "session"}}), Env.Vals({{"expires", Now().AddSeconds(-1)}}));
+			Core::Auth::ChangeKeyRows(Base::Search(Env["res.users.session"], FDomain{{"kind", ST_EQ, "session"}}), Env.Vals({{"expires", Now().AddSeconds(-1)}}));
 			Env.Commit();
 		});
 		const Server::FMonitorFacts Ended = *Server::ReadMonitorFacts();

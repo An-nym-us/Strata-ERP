@@ -2,6 +2,7 @@
 //
 //   node tools/journeys/screens.mjs <folder with strata and apps/>   [--show <folder>: a picture of every screen]
 //     [--only <words>: these journeys of the administrator]   [--actions <words>: and then only these screens of theirs]
+//     [--throw-in <journey>: it fails on purpose, to see the walk go on]
 //
 // It starts a server of its own (on the database STRATA_TEST_POSTGRES names, in a schema it makes and removes again; the shipped
 // apps, users it makes) and a Chrome or Edge
@@ -21,14 +22,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { chosenBy, valueInCode } from '../lib.mjs'
 import { actionsOf, journeys, ordinaryJourneys, turnOnCompanies } from './journeys.mjs'
 import { loginJourney } from './login-journeys.mjs'
 
 const root = join(fileURLToPath(import.meta.url), '..', '..', '..')
 const built = process.argv[2]
-const only = process.argv.includes('--only') && new RegExp(process.argv[process.argv.indexOf('--only') + 1]) // these journeys of the administrator, and nothing else
-const someActions = process.argv.includes('--actions') && new RegExp(process.argv[process.argv.indexOf('--actions') + 1]) // with --only: these screens are walked after the journeys
+const wordsAfter = (option) => process.argv[process.argv.indexOf(option) + 1]
+const only = process.argv.includes('--only') // these journeys of the administrator, and nothing else
+const someActions = process.argv.includes('--actions') // with --only: these screens are walked after the journeys
 const pictures = process.argv.includes('--show') ? process.argv[process.argv.indexOf('--show') + 1] : ''
+// That journey throws on purpose when it is done, its session ended first: the walk must go on with the next.
+const throwIn = process.argv.includes('--throw-in') && process.argv[process.argv.indexOf('--throw-in') + 1]
 const browsers = [
   process.env.STRATA_BROWSER,
   ...['ProgramFiles', 'ProgramFiles(x86)', 'LOCALAPPDATA'].flatMap((folder) => (process.env[folder] ? [join(process.env[folder], 'Google/Chrome/Application/chrome.exe'), join(process.env[folder], 'Microsoft/Edge/Application/msedge.exe')] : [])),
@@ -81,14 +86,31 @@ const port = await freePort()
 const site = `http://localhost:${port}` // by name: passkeys are made for names only
 const secret = () => randomBytes(12).toString('hex') // made for this run, kept nowhere
 const program = (name) => join(built, process.platform === 'win32' ? `${name}.exe` : name)
-const run = `walk${process.pid}x${Date.now()}` // its records are in a schema named as the tests' own are, which --clean removes
+// Its records are in a schema named as the tests' own are, of a run of its own (letters and digits, twenty at the most), whose
+// lock it holds while it walks: a sweep before a run of tests leaves it until then, and --clean removes it after.
+const run = `walk${process.pid.toString(36)}x${Date.now().toString(36)}`
 // The environment for the server: PostgreSQL's libraries (libpq) on the path when STRATA_PG_ROOT names them, as tools/test.ps1 does.
 function withPostgresOnPath() {
   const pgRoot = process.env.STRATA_PG_ROOT
   return pgRoot ? { ...process.env, PATH: `${join(pgRoot, 'bin')}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH}` } : process.env
 }
-const server = spawn(program('strata'), ['serve', join(built, 'apps'), '--db', `postgres[strata_test_${run}_walk]:${database}`, '--secrets', join(profile, 'secrets'), '--install', 'contacts,sale,loyalty,project_demo,helpdesk,studio,website,stock', '--client', join(root, 'client', 'dist'), '--files', join(profile, 'files'), '--port', String(port)], { cwd: built, stdio: ['ignore', 'ignore', 'inherit'], env: withPostgresOnPath() }) // why it did not start, if it did not
+const holder = spawn(program('strata_tests'), ['--hold-run'], { cwd: built, stdio: ['pipe', 'pipe', 'inherit'], env: { ...withPostgresOnPath(), STRATA_TEST_RUN: run } })
+running.push(holder)
+await new Promise((held, failed) => {
+  holder.stdout.on('data', (piece) => String(piece).includes('held') && held())
+  holder.on('close', (code) => failed(new Error(`the walk's run could not be held (exit ${code})`)))
+})
+const server = spawn(program('strata'), ['serve', join(built, 'apps'), '--db', `postgres[strata_test_${run}_t0_0_walk]:${database}`, '--secrets', join(profile, 'secrets'), '--install', 'contacts,sale,loyalty,project_demo,helpdesk', '--client', join(root, 'client', 'dist'), '--files', join(profile, 'files'), '--port', String(port)], { cwd: built, stdio: ['ignore', 'ignore', 'pipe'], env: withPostgresOnPath() })
 running.push(server)
+// What the server says goes on to whoever watches, and its last lines into the walk's FAIL: a check that keeps only the FAIL lines
+// (tools/check.mjs --all) would otherwise say that the server stopped, and never why ("There is no index.html in ...").
+const serverSaid = []
+server.stderr.on('data', (piece) => {
+  process.stderr.write(piece)
+  serverSaid.push(...String(piece).split(/\r?\n/).filter((line) => line.trim()))
+  serverSaid.splice(0, Math.max(0, serverSaid.length - 12))
+})
+const lastWords = () => (serverSaid.length ? `; the server's last lines: ${serverSaid.join(' | ')}` : '; the server said nothing')
 
 // A request as a program makes it, with the session cookie in `who`.
 async function ask(who, path, body) {
@@ -195,9 +217,9 @@ async function newPage(chrome, name) {
     const still = () => run(`!!document.querySelector('#app')?.children.length && !document.querySelector('.bar-progress') && ![...document.querySelectorAll('.empty')].some((one) => /^Cooking/.test(one.textContent.trim()))`)
     await until(`${page.where} to be drawn`, async () => (await still()) && (await wait(40), await still()))
   }
-  const count = (selector) => run(`document.querySelectorAll(${JSON.stringify(selector)}).length`)
+  const count = (selector) => run(`document.querySelectorAll(${valueInCode(selector)}).length`)
   const click = async (selector, at = 0) => {
-    await run(`window.walkedSaved = false; document.querySelectorAll(${JSON.stringify(selector)})[${at}].click()`)
+    await run(`window.walkedSaved = false; document.querySelectorAll(${valueInCode(selector)})[${at}].click()`)
     await settle()
   }
   // A key pressed where the cursor is, as the keyboard does it.
@@ -210,7 +232,7 @@ async function newPage(chrome, name) {
     await settle()
   }
   const type = (selector, text) =>
-    run(`(() => { const field = document.querySelector(${JSON.stringify(selector)}); field.focus(); field.value = ${JSON.stringify(text)}; field.dispatchEvent(new Event('input', { bubbles: true })); field.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    run(`(() => { const field = document.querySelector(${valueInCode(selector)}); field.focus(); field.value = ${valueInCode(text)}; field.dispatchEvent(new Event('input', { bubbles: true })); field.dispatchEvent(new Event('change', { bubbles: true })) })()`)
   // What a screen says when something went wrong.
   const look = async (needs) => {
     visited += 1
@@ -229,7 +251,7 @@ async function newPage(chrome, name) {
     }
   }
   const go = async (hash) => {
-    await run(`location.hash = ${JSON.stringify(hash)}`)
+    await run(`location.hash = ${valueInCode(hash)}`)
     await wait(30)
     await settle()
   }
@@ -240,6 +262,55 @@ async function newPage(chrome, name) {
   }
   return Object.assign(page, { send, run, settle, count, click, press, type, look, go, reload, wrong })
 }
+
+// The journeys, one after the other: one that throws is a failure, and the next starts from a clean page (433). One that
+// relies on what an earlier one left is not run when that one failed. What ran, failed or was never reached is counted.
+const journeyCount = { planned: 0, ran: 0, failed: 0, left: [] }
+const reliesOn = { seeProducts: 'seeUnits' } // the products' form shows units of measure only once seeUnits turned them on
+async function runJourneys(list, given, person) {
+  const failed = new Set()
+  for (const journey of list) {
+    if (failed.has(reliesOn[journey.name])) {
+      journeyCount.left.push(`${journey.name} (it relies on ${reliesOn[journey.name]}, which failed)`)
+      continue
+    }
+    journeyCount.ran += 1
+    try {
+      await journey(given)
+      if (throwIn === journey.name) {
+        await given.page.run(`fetch('/api/session/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })`)
+        throw new Error('thrown on purpose (--throw-in)')
+      }
+    } catch (stopped) {
+      journeyCount.failed += 1
+      failed.add(journey.name)
+      const shown = await given.page.run(SHOWN).catch(() => 'nothing that can be read')
+      problems.push(`${person.name}, journey ${journey.name}, ${given.page.where}: it stopped: ${stopped.message}; the page: ${shown}`.slice(0, 2400))
+      await cleanPage(given.page, person)
+    }
+  }
+}
+
+// After a journey that stopped: the site loaded anew (no dialog or half-typed form is left), logged in again when the
+// session went with it, at home.
+async function cleanPage(page, person) {
+  page.where = 'home again after a journey that stopped'
+  page.expected = (answer) => answer.status === 401 && answer.url.endsWith('/api/session') // the session may have gone
+  await page.run('window.walkedLeaving = true').catch(() => {}) // gone with the old document, whose home is not the new one's
+  await page.send('Page.navigate', { url: `${site}/` })
+  const shown = `!window.walkedLeaving && !!document.querySelector('.home, input[name=login]')`
+  await until('the home or login screen', () => page.run(shown).catch(() => false)) // between two documents there is none to ask
+  page.expected = () => false
+  if (await page.count('input[name=login]')) {
+    await logIn(page, person.login, person.chosen)
+    await until('home', () => page.count('.home'))
+  }
+}
+
+const journeysSaid = () =>
+  journeyCount.planned
+    ? `journeys: ${journeyCount.ran} ran, ${journeyCount.failed} failed, ${journeyCount.planned - journeyCount.ran} never reached${journeyCount.left.length ? ` (${journeyCount.left.join('; ')})` : ''}`
+    : 'journeys: the walk stopped before the first'
 
 // Logs in on the screen itself.
 async function logIn(page, login, password) {
@@ -274,7 +345,7 @@ async function walkSettingsLinks(page, where) {
   const links = '.settings-section .setting-fields > .btn.link'
   for (let at = 0; at < (await page.count(links)); at += 1) {
     const before = await page.run('location.hash')
-    const label = await page.run(`document.querySelectorAll(${JSON.stringify(links)})[${at}].textContent.replace(/^→\\s*/, '').trim()`)
+    const label = await page.run(`document.querySelectorAll(${valueInCode(links)})[${at}].textContent.replace(/^→\\s*/, '').trim()`)
     page.where = `${where}, link ${label}`
     await page.click(links, at)
     const found = /^#\/a\/([^/?#]+)/.exec(await page.run('location.hash'))
@@ -344,10 +415,10 @@ async function walk(page, menus) {
 
 // Every screen a menu leads to, in every way it can be shown.
 async function walkActions(page, menus) {
-  for (const action of new Map(actionsOf(menus).map((one) => [one.id, one])).values()) {
-    if (someActions && !someActions.test(action.way)) {
-      continue
-    }
+  const actions = [...new Map(actionsOf(menus).map((one) => [one.id, one])).values()]
+  const ways = actions.map((one) => one.way)
+  const wanted = new Set(someActions ? chosenBy(wordsAfter('--actions'), ways) : ways)
+  for (const action of actions.filter((one) => wanted.has(one.way))) {
     await walkAction(page, action)
   }
 }
@@ -420,7 +491,7 @@ try {
   }
   await until('the server', () => {
     if (server.exitCode !== null) {
-      throw new Error(`the server stopped before it answered (exit ${server.exitCode}): what it said is above`) // nothing comes from a server that is gone
+      throw new Error(`the server stopped before it answered (exit ${server.exitCode})`) // nothing comes from a server that is gone
     }
     return fetch(`${site}/api/session`).then(() => true, () => false)
   })
@@ -449,7 +520,7 @@ try {
   await ask(boss, '/session/login', { login: 'admin', password: own })
   const roles = (await ask(boss, '/models/res.groups/search', { fields: ['full_name'] })).records
   const employee = roles.find((role) => role.full_name === 'Internal User').id // a role such as Export only adds to this one
-  const people = [{ name: 'admin', page: admin, who: boss }]
+  const people = [{ name: 'admin', page: admin, who: boss, login: 'admin', chosen: own }]
   for (const role of roles) {
     const login = role.full_name.toLowerCase().replace(/[^a-z]+/g, '.')
     const first = secret()
@@ -463,15 +534,16 @@ try {
     await logIn(page, login, chosen)
     people.push({ name: role.full_name, page, who, login, chosen, id })
   }
-  for (const { page, who } of people) {
+  const names = journeys.map((one) => one.name)
+  const wanted = new Set(only ? chosenBy(wordsAfter('--only'), names) : names)
+  const adminJourneys = journeys.filter((one) => wanted.has(one.name))
+  const ordinaryOf = (page) => (/^Project . User/.test(page.name) ? ordinaryJourneys : [])
+  journeyCount.planned = adminJourneys.length + (only ? 0 : people.slice(1).reduce((sum, one) => sum + ordinaryOf(one.page).length, 0) + 1) // and the login journey
+  for (const person of people) {
+    const { page, who } = person
     const { menus } = { menus: await ask(who, '/menus') }
     if (page === admin) {
-      for (const journey of journeys.filter((one) => !only || only.test(one.name))) {
-        await journey({ page, menus, boss: who, ask, until, wait, people }).catch(async (stopped) => {
-          stopped.message += `; the page: ${await page.run(SHOWN)}` // what it waited for may have been refused long ago
-          throw stopped
-        })
-      }
+      await runJourneys(adminJourneys, { page, menus, boss: who, ask, until, wait, people, newPage: (name) => newPage(chrome, name), logIn, secret, own }, person)
       if (only) {
         if (someActions) {
           await walkActions(page, menus)
@@ -480,9 +552,7 @@ try {
       }
     } else {
       await page.reload() // what was switched on since they logged in
-      for (const journey of /^Project . User/.test(page.name) ? ordinaryJourneys : []) {
-        await journey({ page, menus, boss: who, ask, until, wait })
-      }
+      await runJourneys(ordinaryOf(page), { page, menus, boss: who, ask, until, wait }, person)
     }
     await walk(page, menus)
     if (page === admin) {
@@ -493,18 +563,21 @@ try {
   const last = people.at(-1)
   if (!only) {
     const makeLink = () => ask(boss, '/session/password/link', { id: last.id, password: own })
-    await loginJourney({ page: last.page, login: last.login, password: last.chosen, until, makeLink })
+    await runJourneys([Object.defineProperty((given) => loginJourney({ ...given, login: last.login, password: last.chosen, makeLink }), 'name', { value: 'loginJourney' })], { page: last.page, until }, last)
   }
   if (visited < 40 && !only) {
     problems.push(`only ${visited} screens were seen: the walk does not get around`)
   }
-  console.log(`${people.length} users, ${visited} screens, ${problems.length} failed`)
+  console.log(`${people.length} users, ${visited} screens, ${journeysSaid()}; ${problems.length} failed`)
 } catch (stopped) {
-  failure = `${stopped.message}\n${stopped.stack || ''}`
+  failure = `${stopped.message}${lastWords()}\n${stopped.stack || ''}`
 } finally {
   running.reverse().forEach((child) => child.kill())
   await wait(500)
-  spawnSync(program('strata_tests'), ['--clean', run], { cwd: built, stdio: 'ignore' })
+  const cleaned = spawnSync(program('strata_tests'), ['--clean', run], { cwd: built, encoding: 'utf8', env: withPostgresOnPath() })
+  if (cleaned.status !== 0) {
+    problems.push(`what the walk made stays in the database (--clean ended with ${cleaned.status}): ${`${cleaned.stdout}${cleaned.stderr}`.trim().split(/\r?\n/).join(' | ')}`)
+  }
   try {
     rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   } catch {
@@ -513,6 +586,6 @@ try {
 }
 new Set(problems).forEach((one) => console.log(`  FAIL ${one}`))
 if (failure) {
-  console.log(`  FAIL the walk stopped: ${failure}`)
+  console.log(`  FAIL the walk stopped (${journeysSaid()}): ${failure}`)
 }
 process.exit(problems.length || failure ? 1 : 0)

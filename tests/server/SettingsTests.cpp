@@ -190,6 +190,11 @@ namespace
 			CHECK_EQ(FSettingsWorld().Read().RequestSeconds, 120);
 			CHECK_EQ(World.Read({"--limit-time-real", "86400"}).RequestSeconds, 86400);
 			CHECK_ERROR("--limit-time-real takes a number from 0 to 86400", World.Read({"--limit-time-real", "86401"}));
+			// The proxies trusted to say who a request came from: none unless named, in the file or as an option (371).
+			CHECK(Settings.TrustedProxies.empty());
+			World.Write("strata.conf", "[options]\nproxy_from = 127.0.0.1 , 10.0.0.2\n");
+			CHECK(World.Read().TrustedProxies == std::vector<std::string>({"127.0.0.1", "10.0.0.2"}));
+			CHECK(World.Read({"--proxy-from", "::1"}).TrustedProxies == std::vector<std::string>({"::1"}));
 		});
 		Run("settings: the command line's options, by their own names and Odoo's", []
 		{

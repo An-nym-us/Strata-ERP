@@ -362,6 +362,7 @@ namespace Strata::Commands
 	{
 		std::string ErrorText;
 		Server::FServer Server;
+		Server.TrustProxies(Options.TrustedProxies);
 		if (!Options.Client.empty() && !Server.ServeClient(Options.Client, ErrorText))
 		{
 			std::cerr << ErrorText << "\n";

@@ -124,6 +124,22 @@ namespace Strata::Core
 			Statements.RunStatement("ALTER TABLE " + Connection.QuotedName(Table) + " DROP COLUMN IF EXISTS " + Connection.QuotedName(Column), "deleting a column an app added");
 			Types.Forget(Table); // as above, for the column
 		}
+		DropCounters(Parts.Counters);
+	}
+
+	// The counters of columns that go, with the transaction: whoever takes from one meanwhile waits, and makes it again.
+	void FPostgresSchema::DropCounters(const std::vector<std::string>& Starts)
+	{
+		FParams Params;
+		Params.AddList(Starts.size(), [&](size_t Index)
+		{ return FVal::OfStr(Starts[Index]); });
+		const FQueryResult Found = Statements.RunPrepared("SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN unnest($1::text[]) s ON left(c.relname::text, char_length(s)) = s "
+		                                                  "WHERE c.relkind = 'S' AND n.nspname = current_schema()",
+		                                                  Params, "looking for the counters of what goes");
+		for (int Row = 0; Row < PQntuples(Found.get()); ++Row)
+		{
+			Statements.RunStatement("DROP SEQUENCE IF EXISTS " + Connection.QuotedName(PQgetvalue(Found.get(), Row, 0)), "deleting a counter of what goes");
+		}
 	}
 
 	// A foreign key matching the field's delete rule. It is added without checking

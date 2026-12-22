@@ -5,6 +5,8 @@
 
 #include "SdkValue.h"
 
+#include <optional>
+
 namespace Strata
 {
 
@@ -405,6 +407,18 @@ namespace Strata
 		FRecordset CreateMany(const std::vector<FVals>& Values) const;
 		// Adds to a whole-number field of this one record in a single step and gives
 		// the value it had. Safe when several do it at once: each gets its own number.
+	private:
+		int64_t NumberBeside(std::string_view Field, int64_t By, int What) const
+		{
+			int64_t Number = 0;
+			if (!GApi->number_beside(EnvPtr, RawRecords, Detail::MakePermanentName(Field), By, What, &Number))
+			{
+				Detail::Raise(EnvPtr);
+			}
+			return Number;
+		}
+
+	public:
 		int64_t Increment(std::string_view Field, int64_t By = 1) const
 		{
 			int64_t Before = 0;
@@ -414,6 +428,66 @@ namespace Strata
 			}
 			return Before;
 		}
+		// Numbers counted beside a whole-number field of this one record, apart from the transaction, as a "standard"
+		// ir.sequence gives them: nobody waits for another, and a number taken by work that is taken back is skipped.
+		// TakeNumberBeside gives the field's value plus `By` for every one taken before; NextNumberBeside says which the
+		// next would be; RestartNumbersBeside counts from the field's value again (write the new start there first).
+		int64_t TakeNumberBeside(std::string_view Field, int64_t By = 1) const
+		{
+			return NumberBeside(Field, By, 0);
+		}
+		int64_t NextNumberBeside(std::string_view Field, int64_t By = 1) const
+		{
+			return NumberBeside(Field, By, 1);
+		}
+		void RestartNumbersBeside(std::string_view Field) const
+		{
+			NumberBeside(Field, 1, 2);
+		}
+		// The same, only while the number stays at `Lowest` or above: the database decides that in the step it adds in, so of
+		// several who take the last ones at once nobody takes what is not there. Gives the value it had, or nothing when
+		// it would have gone below:   if (!Voucher.IncrementDownTo("uses_left", -1, 0)) { ...none left... }
+		std::optional<int64_t> IncrementDownTo(std::string_view Field, int64_t By, int64_t Lowest) const
+		{
+			int64_t Before = 0;
+			int Added = 0;
+			if (!GApi->increment_down_to(EnvPtr, RawRecords, Detail::MakePermanentName(Field), By, Lowest, &Before, &Added))
+			{
+				Detail::Raise(EnvPtr);
+			}
+			return Added ? std::optional<int64_t>(Before) : std::nullopt;
+		}
+		// Adds to a decimal field of these records, the i-th amount to the i-th record, in one step of the database: of
+		// several who add to the same records at once, every amount counts. For quantities kept, reserved and received:
+		//   Quants.AddTo("reserved_quantity", {2.0, -1.5});
+		void AddTo(std::string_view Field, const std::vector<double>& Amounts) const
+		{
+			if (!GApi->add_to(EnvPtr, RawRecords, Detail::MakePermanentName(Field), Amounts.data(), static_cast<uint32_t>(Amounts.size())))
+			{
+				Detail::Raise(EnvPtr);
+			}
+		}
+		// Keeps these records to this work until it is committed or taken back: it waits for whoever has them now, and
+		// whoever else wants them waits for it. What was read of them before is read again, as they are then. For work
+		// that decides from records many change at once (taking stock, a queue): each then works on what the one before
+		// left, and nobody's work is done twice. Changing a record without this is safe too: a clash is found when it is
+		// written, and the request is done again.
+		void LockForChange() const
+		{
+			if (!GApi->lock_records(EnvPtr, RawRecords))
+			{
+				Detail::Raise(EnvPtr);
+			}
+		}
+		// The records of this model meeting `Conditions` (its order, and its limit at most) that nobody else keeps now, kept
+		// to this work as LockForChange keeps them: of several who take free stock at once, each gets other records and
+		// none waits for another. Those somebody keeps are passed over, not waited for.
+		FRecordset TakeFree(const FDomain& Conditions) const;
+		// For each row, adds its `Amounts` (decimal fields) to the record of this model whose `Keys` fields hold the row's
+		// values (links or whole numbers; none is a value too), or makes one with the row's values when there is none: a
+		// ledger with one line for each key, as Inventory's quants. Of several who add to the same key at once, each waits
+		// for the one before it and none makes it twice. Gives the records, one for each row, in the rows' order.
+		FRecordset AddByKey(std::initializer_list<std::string_view> Keys, std::initializer_list<std::string_view> Amounts, const std::vector<FVals>& Rows) const;
 		// Totals worked out by the database, without loading the records:
 		//   Orders.ReadGroup(FDomain(), {"partner_id", "date_order:month"}, {"amount_total:sum", "__count"})
 		// gives one row per group: the group's values, then the totals, in the order asked for.
@@ -512,11 +586,21 @@ namespace Strata
 		FRecordset Mapped(std::string_view Path) const
 		{
 			FRecordset Current = *this;
-			while (!Path.empty() && !Current.IsEmpty())
+			while (!Path.empty() && Current.RawRecords.cache)
 			{
 				const size_t Dot = Path.find('.');
-				const std::string_view Step = Path.substr(0, Dot);
+				const std::string Step(Path.substr(0, Dot));
 				Path = Dot == std::string_view::npos ? std::string_view() : Path.substr(Dot + 1);
+				if (Current.IsEmpty())
+				{ // none of them: none of the model the path leads to, as in Odoo
+					st_cache* Linked = GApi->linked_cache(EnvPtr, Current.RawRecords.cache, Current.Slot(Detail::MakePermanentName(Step), Step.c_str())->slot);
+					if (!Linked)
+					{
+						Detail::Raise(EnvPtr);
+					}
+					Current = FRecordset(EnvPtr, st_rs{Linked, nullptr, 0, 0});
+					continue;
+				}
 				FRecordset Linked;
 				std::vector<st_id> Found;
 				std::unordered_set<st_id> Seen;

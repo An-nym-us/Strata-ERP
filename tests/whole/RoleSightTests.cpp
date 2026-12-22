@@ -48,7 +48,7 @@ namespace
 	// The records of a model somebody may see, by one way: all of them, archived too.
 	std::set<st_id> SeenBy(const FWhoAsks& One, const std::string& Model, const FJsonDoc& More = FJsonDoc::object())
 	{
-		FJsonDoc Body = {{"domain", FJsonDoc::array()}, {"fields", {"id"}}, {"active_test", false}, {"limit", 100000}};
+		FJsonDoc Body = {{"domain", FJsonDoc::array()}, {"fields", {"id"}}, {"active_test", false}, {"limit", 0}};
 		Body.update(More);
 		const FRemote Got = On(One.Who, Model, "search", Body);
 		Hold(Got.Status == 200, One.Name + " " + Model + "/search " + Body.dump(), "failed: " + Got.Body.dump());
@@ -136,7 +136,7 @@ namespace
 		{
 			const FRemote Count = Ask("count", {{"domain", FJsonDoc::array()}, {"active_test", false}});
 			Hold(Count.Status == 200 && Count.Body["count"] == Seen.size(), Where + "/count", Count.Body.dump() + " of " + std::to_string(Seen.size()));
-			const FRemote Named = Ask("name_search", {{"name", ""}, {"limit", 100000}, {"context", {{"active_test", false}}}});
+			const FRemote Named = Ask("name_search", {{"name", ""}, {"limit", 0}, {"context", {{"active_test", false}}}});
 			Hold(Named.Status == 200, Where + "/name_search", "failed: " + Named.Body.dump());
 			if (Named.Status == 200)
 			{
@@ -196,6 +196,126 @@ namespace
 		const std::set<st_id> Seen, Hidden;
 		const std::string Where;
 		const FJsonDoc Told = AskAs(One.Who, "GET", "/api/models/" + Model.Name).Body;
+	};
+
+	// One to-many field of a record somebody may write, and a record it leads to that is kept from them: put into the list by
+	// the system, and taken out by them in every way there is.
+	class FOneList
+	{
+	public:
+		FOneList(const FWhoAsks& InOne, std::string InModel, st_id InId, FModelFacts::FFieldFacts InField)
+			: One(InOne), Model(std::move(InModel)), Id(InId), Field(std::move(InField)), Where(One.Name + " " + Model + "." + Field.Name)
+		{
+		}
+		// Whether they may take records out of this list of this record at all: asked with a number no record has.
+		bool MayTakeOut() const
+		{
+			return Said("write", WaysOut(NoRecord)[0]).Status == 200;
+		}
+		// False when no such record could be put there, or they are shown it once it is.
+		bool TakeOut(st_id Hidden) const
+		{
+			const std::vector<st_id> Before = Held();
+			const st_id Parent = ParentOf(Hidden);
+			bool bTried = false;
+			for (size_t Way = 0; Way < WaysOut(Hidden).size(); ++Way)
+			{
+				if (!Put(FValue::Ids(&Hidden, 1, ST_IDS_ADD)) || !On(One.Who, Field.Comodel, "exists", {{"ids", {Hidden}}}).Body["ids"].empty())
+				{
+					break;
+				}
+				bTried = true;
+				TakeOut(Hidden, WaysOut(Hidden)[Way], WaysOut(NoRecord)[Way]);
+			}
+			if (ParentOf(Hidden) != Parent)
+			{ // a line goes back to the record it was taken from, as it may not be without one
+				Write(Field.Comodel, Hidden, Field.Inverse, Parent ? FValue::Ref(Parent) : FValue());
+			}
+			Put(FValue::Ids(Before));
+			Hold(Sorted(Held()) == Sorted(Before) && ParentOf(Hidden) == Parent, Where, "could not be given back what it held, which the roles after this one are tried on");
+			return bTried;
+		}
+
+	private:
+		static constexpr st_id NoRecord = 987654321;
+		// By name, and by emptying the list, which names nothing.
+		static std::vector<FJsonDoc> WaysOut(st_id Out)
+		{
+			return {FJsonDoc::object({{"remove", FJsonDoc::array({Out})}}), FJsonDoc::array({FJsonDoc::array({3, Out})}), FJsonDoc::array({FJsonDoc::array({5})}), FJsonDoc()};
+		}
+		// One way, and the same with a number no record has: neither the form nor the write tells them apart, and the link stays.
+		void TakeOut(st_id Hidden, const FJsonDoc& Way, const FJsonDoc& OfNone) const
+		{
+			for (const char* Action : {"onchange", "write"})
+			{
+				const FRemote Nothing = Said(Action, OfNone), This = Said(Action, Way);
+				Hold(This.Status == Nothing.Status && This.Body == Nothing.Body, Where + "/" + Action, Way.dump() + " is told from what is not there: " + std::to_string(This.Status) + " " + This.Body.dump() + " / " + std::to_string(Nothing.Status) + " " + Nothing.Body.dump());
+			}
+			const std::vector<st_id> After = Held();
+			Hold(std::ranges::find(After, Hidden) != After.end(), Where, "lost its link to " + std::to_string(Hidden) + ", by " + Way.dump());
+		}
+		FRemote Said(const std::string& Action, const FJsonDoc& Way) const
+		{
+			FJsonDoc Body = {{"values", {{Field.Name, Way}}}};
+			Body.update(Action == "write" ? FJsonDoc::object({{"ids", {Id}}}) : FJsonDoc::object({{"id", Id}, {"field", Field.Name}}));
+			return On(One.Who, Model, Action, Body);
+		}
+		// What the list holds, whoever may see it.
+		std::vector<st_id> Held() const
+		{
+			std::vector<st_id> Out;
+			AsSystem([&](FEnv& Env)
+			{
+				const FContextScope Every = Env.WithContext({{"active_test", false}});
+				Out = Env[Model].Browse({Id}).Related(Field.Name).Ids();
+			});
+			return Out;
+		}
+		// Of a list of lines: the record this line belongs to; 0 of any other list.
+		st_id ParentOf(st_id Line) const
+		{
+			st_id Out = 0;
+			if (!Field.Inverse.empty())
+			{
+				AsSystem([&](FEnv& Env)
+				{
+					const FContextScope Every = Env.WithContext({{"active_test", false}});
+					const std::vector<st_id> Ids = Env[Field.Comodel].Browse({Line}).Related(Field.Inverse).Ids();
+					Out = Ids.empty() ? 0 : Ids.front();
+				});
+			}
+			return Out;
+		}
+		bool Put(const FValue& List) const
+		{
+			return Write(Model, Id, Field.Name, List);
+		}
+		// Whether the system could write this: a model may have its reasons against it.
+		static bool Write(const std::string& Of, st_id Which, const std::string& Name, const FValue& Value)
+		{
+			bool bPut = false;
+			AsSystem([&](FEnv& Env)
+			{
+				const FContextScope Every = Env.WithContext({{"active_test", false}});
+				try
+				{
+					Base::Write(Env[Of].Browse({Which}), Env.Vals({{Name, Value}}));
+					Env.Commit();
+					bPut = true;
+				}
+				catch (const FError&)
+				{
+					Env.Rollback();
+				}
+			});
+			return bPut;
+		}
+
+		const FWhoAsks& One;
+		const std::string Model;
+		const st_id Id;
+		const FModelFacts::FFieldFacts Field;
+		const std::string Where;
 	};
 
 	// Every record of a model that the system finds.
@@ -269,7 +389,55 @@ static void EveryWayTests()
 	});
 }
 
+static void EveryListTests()
+{
+	Run("every role: no way of taking a record out of a list cuts the link to one kept from them, or tells of it", []
+	{
+		FEveryWorld World;
+		std::vector<FHolder> Holders;
+		AsSystem([&](FEnv& Env)
+		{ Holders = OneOfEachRole(Env); });
+		const std::vector<FModelFacts> Models = EveryModel();
+		std::set<std::string> Tried; // the lists some role was tried on
+		for (const FHolder& Holder : Holders)
+		{
+			const FWhoAsks One{Holder.Role, LogIn(Holder.Login(), SalPw)};
+			std::map<std::string, std::set<st_id>> Seen, Hidden; // of the models they may read
+			for (const FModelFacts& Model : Models)
+			{
+				if (On(One.Who, Model.Name, "count", {{"domain", FJsonDoc::array()}}).Status == 200)
+				{
+					Seen[Model.Name] = SeenBy(One, Model.Name);
+					std::ranges::set_difference(EveryRecord(Model.Name), Seen[Model.Name], std::inserter(Hidden[Model.Name], Hidden[Model.Name].end()));
+				}
+			}
+			for (const FModelFacts& Model : Models)
+			{
+				for (const FModelFacts::FFieldFacts& Field : Model.Fields)
+				{
+					if (!Field.bMany || Field.bComputed || Seen[Model.Name].empty() || Hidden[Field.Comodel].empty())
+					{
+						continue;
+					}
+					const FOneList List(One, Model.Name, *Seen[Model.Name].begin(), Field);
+					if (List.MayTakeOut() && List.TakeOut(*Hidden[Field.Comodel].rbegin()))
+					{
+						Tried.insert(Model.Name + "." + Field.Name);
+					}
+				}
+			}
+		}
+		std::string Names;
+		for (const std::string& Name : Tried)
+		{
+			Names += Name + " ";
+		}
+		Hold(Tried.size() > 10, "every role", "only these lists were tried, so the test would notice little: " + Names);
+	});
+}
+
 static const FArea GArea("role_sight", {}, []
 {
 	EveryWayTests();
+	EveryListTests();
 });

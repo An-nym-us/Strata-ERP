@@ -256,6 +256,12 @@ struct FIrMailServer : Strata::TModel<FIrMailServer>
 	{
 		return IsListed(Address, true);
 	}
+	// Whether one who signs in here as `Login` may write from `Address` (S30): the server sends for it, and it is the
+	// login's own address or one an administrator names. Asked when a mailbox is connected and each time it sends.
+	bool MayWriteAs(std::string_view Address, std::string_view Login) const
+	{
+		return SendsFor(Address) && (Mail::InSmallLetters(Address) == Mail::InSmallLetters(Login) || NamesAddress(Address));
+	}
 	bool IsListed(std::string_view Address, bool bWholeOnly) const
 	{
 		std::string_view Rest = Sudo().Get("from_filter").AsStr();
@@ -325,7 +331,7 @@ struct FMailMailbox : Strata::TModel<FMailMailbox>
 		}
 		// Whoever signs in with one login may not write as somebody else (S30): the server lets in the login, not the address.
 		const FIrMailServer& Sending = Strata::Cast<FIrMailServer>(Where);
-		if (!Sending.SendsFor(From) || (Mail::InSmallLetters(From) != Mail::InSmallLetters(Name) && !Sending.NamesAddress(From)))
+		if (!Sending.MayWriteAs(From, Name))
 		{
 			throw Strata::FError(LOCTEXT("NotTheirs", "This server sends from an address only for its own login, or when an administrator names the address under Sends for."));
 		}

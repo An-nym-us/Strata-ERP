@@ -54,9 +54,11 @@ struct FArea
 {
 	FArea(const char* Name, std::vector<st_entry_fn> Apps, void (*Tests)());
 };
-// How many seconds this thread's own code has run, other programs' turns and the system's work left
-// out: a limit on it holds however busy the computer is.
-double Worked();
+// How many seconds this thread's own code has run (with `bWholeProcess`: all of the process's threads, the system's work for
+// them too), other programs' turns left out: a limit on it holds however busy the computer is.
+double Worked(bool bWholeProcess = false);
+// What a test program over its memory (STRATA_TEST_MEMORY) ends with.
+inline constexpr int OverItsMemory = 86;
 // Whether the address sanitizer is in the build, and what a limit in seconds is multiplied by: the sanitizers look at every access to memory, and are
 // there to find wrong ones, not to say how fast the code is.
 #if defined(__SANITIZE_ADDRESS__)
@@ -78,11 +80,15 @@ void Skip(const char* Why);
 inline bool Becomes(const std::function<bool()>& IsSo)
 {
 	const auto Until = std::chrono::steady_clock::now() + std::chrono::minutes(5);
-	while (!IsSo() && std::chrono::steady_clock::now() < Until)
+	while (!IsSo()) // a yes is kept: asked once more, what was so for a moment may not be
 	{
+		if (std::chrono::steady_clock::now() >= Until)
+		{
+			return false;
+		}
 		std::this_thread::sleep_for(std::chrono::milliseconds(5));
 	}
-	return IsSo();
+	return true;
 }
 
 // Arms crash catching into `Folder` and ends as `Kind` says: "fault", "abort", "exception" or "clean" (tests/crashes).
@@ -239,16 +245,25 @@ inline bool Fresh(const FStrings& Apps, std::string* Why = nullptr)
 
 // Storage in a schema no test and no earlier run has used: named by this process and a count.
 std::string FreshSchema(const char* Name);
+// A name for a database or a PostgreSQL user that no other test and no other run has, beginning as the run's schemas do: what
+// a run that was cut off left on the server is cleared after it (tools/tests.mjs). At most 50 bytes: `Word` gives way. A
+// database's files are in a folder of its name: on Windows a path has 260 letters at most, so it is best kept short.
+std::string NameOnServer(const std::string& Word);
+// What the connections that hold this run's locks are called in PostgreSQL (application_name): a test that ends them fails.
+std::string RunLockName();
+// The number of the test that runs now, as --only takes it.
+int ThisTestNumber();
 // Ends every connection the program has to storage written the way FreshSchema writes it, as a
 // PostgreSQL that restarts does; nothing for any other storage.
 void DropConnections(const std::string& Storage);
-// Whether a connection of the program to storage written the way FreshSchema writes it is waiting for a lock that another
+// How many connections of the program to storage written the way FreshSchema writes it are waiting for a lock that another
 // holds, as PostgreSQL says: a test that needs one transaction to wait for another asks this, not the clock.
+int HowManyWaitForALock(const std::string& Storage);
+// Whether at least one of them is.
 bool SomeoneWaitsForALock(const std::string& Storage);
 // Compares a text with the one kept in tests/snapshots/<Name>.txt, line by line: lines that are new or gone fail the test.
 // Run to accept what is there now, it is written instead.
 void CompareSnapshot(const char* Name, const std::string& Now);
-// A path under the system's temporary folder that no other run of the tests uses at the same time.
 // One text of an app in French, for this test process only: Strata ships English only (the owner, 2026-12-15),
 // and these tests watch that the language of the work is followed. `Context` is the text's key as `strata gather` writes it.
 inline void AddFrench(const std::string& Context, const std::string& Source, const std::string& Text)
@@ -256,6 +271,7 @@ inline void AddFrench(const std::string& Context, const std::string& Source, con
 	Strata::Core::Translations().Add("fr", "msgctxt \"" + Context + "\"\nmsgid \"" + Source + "\"\nmsgstr \"" + Text + "\"\n");
 }
 
+// A path under the system's temporary folder that no other run of the tests uses at the same time.
 inline std::filesystem::path OwnTempPath(const std::string& Name)
 {
 	return std::filesystem::temp_directory_path() / ("strata_" + Name + "_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -353,14 +369,20 @@ inline std::string CookieSet(const Strata::Server::FReply& Reply, const std::str
 	}
 	return {};
 }
+// A login answered with an error raised inside it (422), or one the server could not give (5xx): no test expects either, a
+// refused login is 401, 403 or 429. Said with its body, which the test's own check does not show (ROADMAP 422).
+inline Strata::Server::FReply SayWhatBrokeLogin(Strata::Server::FReply Reply)
+{
+	if (Reply.Status >= 500 || Reply.Status == 422)
+	{
+		std::cout << "  FAIL a login was answered " << Reply.Status << ": " << Reply.Body << "\n";
+	}
+	return Reply;
+}
 // Logs in and gives the headers a request of that user carries. Empty when the login is refused.
 inline Strata::Server::FHeaders LogIn(const std::string& Login, const std::string& Password)
 {
-	const Strata::Server::FReply Reply = Strata::Server::Handle("POST", "/api/session/login", FJsonDoc{{"login", Login}, {"password", Password}}.dump());
-	if (Reply.Status >= 500)
-	{ // no test expects that: the server could not answer, as when the computer has no memory left for a password's hash
-		std::cout << "  FAIL a login was answered " << Reply.Status << ": " << Reply.Body << "\n";
-	}
+	const Strata::Server::FReply Reply = SayWhatBrokeLogin(Strata::Server::Handle("POST", "/api/session/login", FJsonDoc{{"login", Login}, {"password", Password}}.dump()));
 	const std::string Token = CookieSet(Reply, "session_id");
 	return Token.empty() ? Strata::Server::FHeaders{} : Strata::Server::FHeaders{{"Cookie", "session_id=" + Token}};
 }

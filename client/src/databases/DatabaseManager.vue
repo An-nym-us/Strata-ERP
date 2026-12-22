@@ -18,7 +18,7 @@ import { sizeText } from '../files/files.js'
 import { staggerOf } from '../shared/motion.js'
 import { t } from '../shared/texts.js'
 
-const STATES = { ready: 'Ready', working: 'Working', broken: 'Cannot be opened' }
+const STATES = { ready: 'Ready', working: 'Working', broken: 'Cannot be opened', 'half-removed': 'Its removal was cut off: it can only be removed' }
 const WORKING = {
   create: 'Creating...',
   duplicate: 'Copying...',
@@ -135,8 +135,8 @@ export default {
         </div>
         <footer class="database-actions">
           <button class="btn primary" type="button" :disabled="locked || !canOpen(database)" @click="openDatabase(database)">{{ t('Open') }}</button>
-          <button class="btn quiet" type="button" :disabled="locked" @click="show('duplicate', database)">{{ t('Duplicate') }}</button>
-          <button class="btn quiet" type="button" :disabled="locked" @click="show('backup', database)">{{ t('Back up') }}</button>
+          <button class="btn quiet" type="button" :disabled="locked || database.state === 'half-removed'" @click="show('duplicate', database)">{{ t('Duplicate') }}</button>
+          <button class="btn quiet" type="button" :disabled="locked || database.state === 'half-removed'" @click="show('backup', database)">{{ t('Back up') }}</button>
           <span class="grow"></span>
           <button class="btn danger quiet" type="button" :disabled="locked" @click="show('remove', database)">{{ t('Remove') }}</button>
         </footer>

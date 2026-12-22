@@ -54,8 +54,9 @@ namespace Strata::Databases
 		class FHalfMade;
 		std::string Server() const; // the connection that is to no Strata
 		void ClearLeftovers() const;
-		// A database that was never ready goes, with its files; what is kept of them is said in the log.
-		void RemoveUnready(const std::string& Name) const;
+		// A database that was never ready goes, with its files; what is kept of them is said in the log. One half removed (its
+		// removal was cut off) cannot be asked where its files in a bucket are.
+		void RemoveUnready(const std::string& Name, bool bHalfRemoved = false) const;
 		// Opens the new database once and writes into it what is said.
 		void Prepare(const std::string& Database, const std::string& Said) const;
 		void RunPostgres(const std::string& Program, const std::string& Database, const std::vector<std::string>& Words) const;

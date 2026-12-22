@@ -3,11 +3,14 @@
 #include "access/Access.h"
 #include "login/Passwords.h"
 #include "login/Sessions.h"
+#include "server/HttpEdge.h"
 #include "server/SessionParts.h"
 
 #include <Strata/BaseModels.h>
 
 #include <algorithm>
+#include <functional>
+#include <mutex>
 #include <vector>
 
 namespace Strata::Server::Session
@@ -81,18 +84,39 @@ namespace Strata::Server::Session
 			return Shows;
 		}
 
+		std::mutex GBeforeLearningMutex;
+		std::function<void()> GBeforeLearning; // RunBeforeLearningAddress
+
 		// Links in emails lead to the address under which somebody who may change the settings last logged in, as in Odoo,
-		// unless one was written down to stay (web.base.url.freeze).
+		// unless one was written down to stay (web.base.url.freeze). The login is done and kept by then: when another
+		// administrator's login writes it at the same moment (a clash, or both making the parameter), this one leaves it to
+		// them, and is neither undone nor run again (that would use its one-time code up a second time).
 		void LearnAddress(st_id Uid, const std::string& Address)
 		{
 			const Host::FEnvPtr Handle = Host::NewEnvAs(Uid);
 			const FEnv Env(Handle.get());
 			const FIrConfigParameter Parameters = Cast<FIrConfigParameter>(Env.Sudo()["ir.config_parameter"]);
-			const bool bNew = !Address.empty() && Env.HasGroup("base.group_system") && Parameters.GetParam("web.base.url", "") != Address;
-			if (bNew && Parameters.GetParam("web.base.url.freeze", "").empty())
+			try
 			{
-				Parameters.SetParam("web.base.url", Address);
-				Env.Commit();
+				const bool bNew = !Address.empty() && Env.HasGroup("base.group_system") && Parameters.GetParam("web.base.url", "") != Address;
+				if (bNew && Parameters.GetParam("web.base.url.freeze", "").empty())
+				{
+					std::function<void()> Before;
+					{
+						const std::lock_guard Lock(GBeforeLearningMutex);
+						Before = GBeforeLearning;
+					}
+					if (Before)
+					{
+						Before();
+					}
+					Parameters.SetParam("web.base.url", Address);
+					Env.Commit();
+				}
+			}
+			catch (const FError&)
+			{
+				// what was not written goes with the environment; the next administrator's login learns the address
 			}
 		}
 
@@ -144,12 +168,21 @@ namespace Strata::Server::Session
 		}
 	}
 
+	void RunBeforeLearningAddress(std::function<void()> Run)
+	{
+		const std::lock_guard Lock(GBeforeLearningMutex);
+		GBeforeLearning = std::move(Run);
+	}
+
 	FReply LetIn(const Auth::FLogin& Made, const FAsked& Asked)
 	{
-		NoteWhere(Made.Token, Asked.Headers);
-		LearnAddress(Made.Who.Uid, Asked.Headers.Of("page-address"));
-		FReply Out = Answer(Describe(Made.Who));
-		Out.Headers.emplace_back("Set-Cookie", Asked.Headers.SessionCookie(Made.Token, Auth::SessionLife(Made.Who.Uid)));
+		const FJson Described = Describe(Made.Who);
+		if (Described["is_admin"] == true) // untested (always so): LearnAddress asks it again; this spares everybody else's login the asking
+		{
+			LearnAddress(Made.Who.Uid, Asked.Headers.Of("page-address"));
+		}
+		FReply Out = Answer(Described);
+		Out.Headers.emplace_back("Set-Cookie", Asked.Headers.SessionCookie(Made.Token, Made.Life));
 		Out.Headers.emplace_back("Set-Cookie", Asked.Headers.DeviceCookie(Made.Device, Auth::DeviceSeconds));
 		return Out;
 	}
@@ -157,12 +190,15 @@ namespace Strata::Server::Session
 	namespace
 	{
 
+		// POST /api/session/login, open to anyone: checks a login and password (and the second step's code when it is on)
+		// and answers who the person is now, with the session's cookie; a refusal never says which of them was wrong.
 		FReply LogIn(const FAsked& Asked)
 		{
-			const Auth::FLogin Made = Auth::Login({TextOf(Asked.Given, "login"), TextOf(Asked.Given, "password"), Asked.Headers.DeviceToken(), TextOf(Asked.Given, "code"), Asked.Given.value("trust", FJson()) == true, Asked.Headers.Of("remote-address")});
+			const Auth::FLogin Made = Auth::Login({TextOf(Asked.Given, "login"), TextOf(Asked.Given, "password"), Asked.Headers.DeviceToken(), TextOf(Asked.Given, "code"), Asked.Given.value("trust", FJson()) == true, Asked.Headers.Of("remote-address"), Asked.Headers.Of("user-agent"), &HasAskerGone, Asked.Headers.IsFromHere()});
 			switch (Made.Result)
 			{
 				case Auth::EResult::Busy:
+				case Auth::EResult::Gone: // nobody reads it
 					return Busy();
 				case Auth::EResult::CodeNeeded:
 					return Refuse(401, "say the code your phone shows as well: {\"code\": ...}", "code_required");
@@ -176,18 +212,15 @@ namespace Strata::Server::Session
 				case Auth::EResult::LoggedOut:
 				case Auth::EResult::NotAllowed:
 					return Refuse(401, "Wrong login or password", "wrong_login");
+				case Auth::EResult::FirstPassword:
+					return Refuse(403, "this password is the one every new database begins with: change it on the server's own computer first", "first_password");
 				case Auth::EResult::Ok:
 					break;
-			}
-			// untested (without "Made.Who.bMustChange"): no other password is as short
-			if (Made.Who.bMustChange && TextOf(Asked.Given, "password").size() < Auth::MinPassword && !Asked.Headers.IsFromHere())
-			{ // the password a new database begins with, which everybody knows: no other could be so short
-				Auth::Logout(Made.Token);
-				return Refuse(403, "this password is the one every new database begins with: change it on the server's own computer first", "first_password");
 			}
 			return LetIn(Made, Asked);
 		}
 
+		// POST /api/session/logout, open to anyone: ends the login the request's cookie carries, if any, and clears the cookie.
 		FReply LogOut(const FAsked& Asked)
 		{
 			Auth::Logout(Asked.Token());
@@ -196,6 +229,8 @@ namespace Strata::Server::Session
 			return Out;
 		}
 
+		// GET or POST /api/session, for whoever is logged in or comes with an API key: who they are, what they may do and how
+		// they see things; renews the session's cookie when the session was noted as used.
 		FReply WhoAmI(const FAsked& Asked)
 		{
 			FReply Out = Answer(Describe(Asked.Who));

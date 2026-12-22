@@ -5,7 +5,7 @@
 //
 //   node tools/pinned.mjs                           what does not match (tools/check.mjs runs it as "pinned")
 //   node tools/pinned.mjs --accept <name> <version> after a library's files were replaced by a new release: says which files
-//                                                   changed and keeps their checksums and the version. README.md, "The code
+//                                                   changed and keeps their checksums and the version. docs/BUILDING.md, "The code
 //                                                   Strata is built on", says how a security fix is taken in.
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'

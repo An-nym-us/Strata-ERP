@@ -154,4 +154,55 @@ namespace Strata
 			Detail::Raise(EnvPtr);
 		}
 	}
+
+	inline FRecordset FRecordset::AddByKey(std::initializer_list<std::string_view> Keys, std::initializer_list<std::string_view> Amounts, const std::vector<FVals>& Rows) const
+	{
+		const FEnv Where = Env();
+		// Each row's key, its values as whole numbers (a link is its id, none is 0), and the rows in the order of their keys:
+		// two who add to the same keys take them in one order, and neither waits for the other in a circle.
+		std::vector<std::pair<std::vector<int64_t>, size_t>> Ordered;
+		for (size_t Row = 0; Row < Rows.size(); ++Row)
+		{
+			std::vector<int64_t> Key;
+			for (std::string_view Field : Keys)
+			{
+				const FValue Value = Rows[Row].Get(Field);
+				const bool bNone = Value.IsNull() || (Value.Raw.type == ST_BOOL && !Value.AsBool()); // a link left empty, as Odoo's False
+				if (!bNone && Value.Raw.type != ST_INT && Value.Raw.type != ST_REF)
+				{
+					throw FError("AddByKey's keys are links or whole numbers: '" + std::string(Field) + "' is not");
+				}
+				Key.push_back(bNone ? 0 : Value.AsInt());
+			}
+			Ordered.emplace_back(std::move(Key), Row);
+		}
+		std::ranges::sort(Ordered);
+		std::vector<st_id> Made(Rows.size(), 0);
+		for (const auto& [Key, Row] : Ordered)
+		{
+			std::string Name = "add by key: " + Model();
+			FDomain Same;
+			size_t Place = 0;
+			for (std::string_view Field : Keys)
+			{
+				Name += " " + std::to_string(Key[Place]);
+				Same = Same && FDomain{{Field, ST_EQ, Key[Place] ? FValue(Key[Place]) : FValue()}};
+				++Place;
+			}
+			Where.LockKey(Name); // whoever adds to this key after it finds what it made
+			const FRecordset Found = Base::Search(*this, Same.Limit(1));
+			if (Found.Ids().empty())
+			{
+				Made[Row] = Base::Create(*this, Rows[Row]).Ids().at(0);
+				continue;
+			}
+			for (std::string_view Amount : Amounts)
+			{
+				const FValue Value = Rows[Row].Get(Amount);
+				Found.AddTo(Amount, {Value.IsNull() ? 0.0 : Value.AsFloat()});
+			}
+			Made[Row] = Found.Ids().at(0);
+		}
+		return Browse(Made.data(), static_cast<uint32_t>(Made.size()));
+	}
 } // namespace Strata

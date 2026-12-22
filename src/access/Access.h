@@ -37,6 +37,21 @@ namespace Strata::Core
 	// user holds say (Odoo's check_access_rights, with Strata's remove and forbid; see src/access/Access.cpp).
 	// Passes at once while checks are skipped (sudo, the system).
 	void RequireRight(FEnv* Env, const FModelClass* Model, uint32_t Perm);
+	// The rows that let somebody in as their user (a login, an API key, a link to choose a password, a passkey, an AI agent
+	// and what it may touch): made and changed by the login code alone, sudo and the system included (ROADMAP 351), since
+	// one written by hand with a token of the writer's choosing lets the writer in. Ending one is not refused.
+	bool IsKeyToLogIn(const FModelClass* Model);
+	// While one lives on this thread, the login code makes or changes such rows (login/AuthParts.h: MakeKeyRow,
+	// ChangeKeyRows); RequireRight refuses it to everything else.
+	class FMakingKeysToLogIn
+	{
+	public:
+		FMakingKeysToLogIn();
+		~FMakingKeysToLogIn();
+		FMakingKeysToLogIn(const FMakingKeysToLogIn&) = delete;
+		FMakingKeysToLogIn& operator=(const FMakingKeysToLogIn&) = delete;
+		static bool IsOn();
+	};
 	// Whether a record rule narrows `Perm` on the model for the environment's user. False under sudo.
 	bool HasRecordRules(FEnv* Env, const FModelClass* Model, uint32_t Perm);
 	bool RulesMayHideRecords(FEnv* Env, const FModelClass* LinkedModel);
@@ -100,6 +115,9 @@ namespace Strata::Core
 	// of read, write, create and unlink on it. Whoever is allowed none is answered as for a model
 	// that does not exist. True under sudo.
 	bool KnowsModel(FEnv* Env, const FModelClass* Model);
+	// Whether the records a field links to may be read by the environment's user, by their roles alone. True under sudo.
+	// Not to be asked of an abstract model's field, which has no linked model.
+	bool MayReadLinked(FEnv* Env, const FField& Field);
 	// Whether the field is there for the environment's user. Not when it is secret (a password, a
 	// key, a token's hash: there for nobody outside), and not when it is kept for roles the user
 	// holds none of (FField::Groups). True under sudo: code reads and writes every field.
@@ -116,6 +134,9 @@ namespace Strata::Core
 	// Throws unless the environment is the system's: the system user (id 1) and everything that is
 	// part of it (its contact, the roles it holds) are changed by the system only.
 	void RequireSystemForRoot(const st_env* Env);
+	// The same for the public user (base.user_public), as whom whoever is not logged in works: it, the roles it holds and
+	// what they are built on are changed by the system only, as a role given to it is given to every stranger.
+	void RequireSystemForPublic(const st_env* Env);
 	// Refuses, outside the system's own work, to leave the database with nobody who could put
 	// things right again: no active user who holds the Settings role, itself or through a role
 	// built on it (the owner, 2026-12-12: nobody should lock everyone out by accident). Called

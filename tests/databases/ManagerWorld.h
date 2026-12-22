@@ -66,7 +66,7 @@ struct FOwnFolder
 // afterwards.
 struct FManagedWorld
 {
-	std::string Before = "managed" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_";
+	std::string Before = NameOnServer("");
 	std::string User = Before + "owner";
 	FOwnFolder Own{"managed"};
 	bool bNoneWanted = false;

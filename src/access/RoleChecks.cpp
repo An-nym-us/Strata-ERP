@@ -70,6 +70,18 @@ namespace Strata::Core
 		}
 	}
 
+	void KeepPublicLimits(const FRecordset& Lines)
+	{
+		const Strata::FEnv SystemEnv = Lines.Env().Sudo();
+		for (uint32_t Index = 0; Index < Lines.Num(); ++Index)
+		{
+			if (IsPublicUser(SystemEnv, Lines[Index].Related("user_id")))
+			{ // where its role counts is what every stranger may read
+				RequireSystemForPublic(Lines.RawEnv());
+			}
+		}
+	}
+
 	// Refuses a limit of a role that another role of the same person brings along everywhere: it would limit nothing.
 	static void RequireNotBroughtAlong(const Strata::FEnv& SystemEnv, const FRecordset& Person, const FRecordset& Role)
 	{

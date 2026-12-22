@@ -10,6 +10,7 @@
 #include "live/Presence.h"
 #include "login/LoginSlowdown.h"
 #include "login/Passwords.h"
+#include "login/Sessions.h"
 #include "mounting/Runtime.h"
 #include "server/Certificate.h"
 #include "server/Gate.h"
@@ -111,7 +112,7 @@ namespace Strata::Server
 		{
 			return Session::Route(Method, Parts, Body, In);
 		}
-		if (std::optional<FReply> AppReply = AnswerPublicAppRoute(Method, Path, Body))
+		if (std::optional<FReply> AppReply = AnswerPublicAppRoute(Method, Path, Body, In))
 		{
 			return *AppReply;
 		}
@@ -119,7 +120,7 @@ namespace Strata::Server
 		{
 			return AnswerOpenPage(Method, Parts, Body);
 		}
-		if (Parts.empty() || (Parts[0] != "api" && !HasUserAppRoute(Path)))
+		if (Parts.empty() || Parts[0] != "api")
 		{
 			return Problem(404, "nothing lives here; the interface is under /api");
 		}
@@ -138,7 +139,7 @@ namespace Strata::Server
 		{
 			return std::move(*Refused);
 		}
-		if (std::optional<FReply> AppReply = AnswerUserAppRoute(Who, Method, Path, Body))
+		if (std::optional<FReply> AppReply = AnswerUserAppRoute(Who, Method, Path, Body, In))
 		{
 			Session::Renew(*AppReply, Who, In);
 			return *AppReply;
@@ -169,6 +170,7 @@ namespace Strata::Server
 		std::string Client;                // the folder of pages ServeClient() was given
 		std::shared_ptr<IAnswers> Answers = AnswersOfThisServer();
 		std::string Secret;                      // of the front door it stands behind; empty: none
+		std::vector<std::string> TrustedProxies; // that may say who a request came from
 		std::function<bool()> AskForCertificate; // none: certificates are not asked for
 		std::thread Asking;
 		bool bLooksHourly = false; // LookForCertificatesHourly()
@@ -310,7 +312,7 @@ namespace Strata::Server
 		Core::Auth::MakeNobodysPassword(); // no login pays for it: every refusal takes one run of the hash, the first one too
 		httplib::Server& Http = *Impl->Http;
 		SetUpAnswers(Http, FEdgeSetup{Impl->Certificate.get(), Impl->Answers, Impl->Secret, [this]
-		{ RenewCertificate(); }});
+		{ RenewCertificate(); }, Impl->TrustedProxies});
 		if (Impl->Certificate && !Core::IsOwnCertificate(Impl->Certificate->Certificate()))
 		{ // from now on browsers ask for this name encrypted only. Not with Strata's own certificate: one who has not
 			// trusted it yet could then not reach the server at all.
@@ -367,12 +369,22 @@ namespace Strata::Server
 		Impl->Secret = Secret;
 	}
 
+	void FServer::TrustProxies(std::vector<std::string> Addresses)
+	{
+		Impl->TrustedProxies = std::move(Addresses);
+	}
+
 	void FServer::DoHourlyWork()
 	{
 		TryJob([](std::string&)
 		{
 			const FInside Inside;
 			Host::Vacuum(3600); // wizards' records that nobody needs any more
+		});
+		TryJob([](std::string&) // logins and browsers whose end has come
+		{
+			const FInside Inside;
+			Core::Auth::ForgetEndedLogins();
 		});
 		TryJob([this](std::string&) // a newer one, or one given on the Settings screen of another server of the database
 		{ LookForNewerCertificate(); });

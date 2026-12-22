@@ -1,7 +1,0 @@
-{
-  "name": "stock",
-  "version": "1.0",
-  "summary": "Inventory, begun with units of measure",
-  "depends": [],
-  "data": ["security/stock_security.xml", "security/ir.model.access.csv", "data/uom_data.xml", "views/uom_views.xml"]
-}

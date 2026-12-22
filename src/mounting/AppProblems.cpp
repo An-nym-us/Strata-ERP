@@ -5,6 +5,8 @@
 #include "mounting/Runtime.h"
 #include "mounting/StoredApps.h"
 
+#include <algorithm>
+
 namespace Strata::Core
 {
 
@@ -221,6 +223,29 @@ namespace Strata::Core
 	std::vector<FAppProblem> StartProblems(const FRuntime& Runtime, FStoredApps& Stored, std::set<std::string>& Off)
 	{
 		return FStartCheck(Runtime, Stored, Off).Run();
+	}
+
+	void AddClassProblems(const FStoredApps& Stored, const std::set<std::string>& Off, std::vector<FAppProblem>& Problems)
+	{
+		if (std::any_of(Problems.begin(), Problems.end(), [](const FAppProblem& Found)
+		{ return Found.Kind == FAppProblem::Error; }))
+		{
+			return;
+		}
+		std::set<std::string> Running{"base"};
+		std::set_difference(Stored.Installed.begin(), Stored.Installed.end(), Off.begin(), Off.end(), std::inserter(Running, Running.end()));
+		try
+		{
+			const std::shared_ptr<FRegistry> Classes = MakeRegistry(Running);
+			for (const FAppWarning& Found : Classes->AllWarnings())
+			{
+				Problems.push_back(Problem(FAppProblem::Warning, Found.App, "app '" + Found.App + "' was built for an older Strata and runs as it did; built again for this one it is refused until this is changed: " + Found.Text));
+			}
+		}
+		catch (const FError& Wrong)
+		{
+			Problems.push_back(Problem(FAppProblem::Error, "", Wrong.what()));
+		}
 	}
 
 } // namespace Strata::Core

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { nextTick } from 'vue'
+import { loadComponent, moduleOf } from './component.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
@@ -15,21 +16,7 @@ const { fieldFacts } = await import('../src/debug/field-facts.js')
 const cardFile = new URL('../src/debug/FieldCard.vue', import.meta.url)
 const factsFile = new URL('../src/debug/FieldFacts.vue', import.meta.url)
 
-// Loads a component's own script block, with its imports pointed at the real files (or a stub for
-// a child .vue file), so the tests drive the setup() the browser uses. No template is compiled.
-async function loadComponent(file, stubs = {}) {
-  const found = /<script>([\s\S]*?)<\/script>/.exec(readFileSync(file, 'utf8'))
-  assert.ok(found)
-  const code = found[1].replace(/from '([^']+)'/g, (whole, spec) => {
-    if (spec === 'vue') {
-      return `from '${import.meta.resolve('vue')}'`
-    }
-    return `from '${stubs[spec] || new URL(spec, file).href}'`
-  })
-  return (await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)).default
-}
-
-const factsStub = `data:text/javascript;base64,${Buffer.from("export default { name: 'FieldFacts' }").toString('base64')}`
+const factsStub = moduleOf("export default { name: 'FieldFacts' }")
 const FieldFacts = await loadComponent(factsFile)
 const FieldCard = await loadComponent(cardFile, { './FieldFacts.vue': factsStub })
 

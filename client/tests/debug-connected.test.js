@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { effectScope, nextTick } from 'vue'
+import { loadComponent, moduleOf } from './component.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
@@ -368,22 +369,7 @@ test('record data draws the form record with the server kept values and metadata
   assert.equal(panels.recordFactFields({ external_id: { type: 'char', label: 'Ext' } }).external_id.label, 'Ext')
 })
 
-// Loads a component's own script block, with its imports pointed at the real files (or a stub),
-// so the tests drive the setup() the browser uses. No template is compiled.
-async function loadComponent(file, stubs = {}) {
-  const found = /<script>([\s\S]*?)<\/script>/.exec(readFileSync(file, 'utf8'))
-  assert.ok(found)
-  const code = found[1].replace(/from '([^']+)'/g, (whole, spec) => {
-    if (spec === 'vue') {
-      return `from '${import.meta.resolve('vue')}'`
-    }
-    return `from '${stubs[spec] || new URL(spec, file).href}'`
-  })
-  return (await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)).default
-}
-
-const moduleUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
-const apiStubUrl = moduleUrl(
+const apiStubUrl = moduleOf(
   [
     'export const calls = []',
     'export let screenAnswer = null',
@@ -394,7 +380,7 @@ const apiStubUrl = moduleUrl(
   ].join('\n'),
 )
 const apiStub = await import(apiStubUrl)
-const stub = (name) => moduleUrl(`export default { name: '${name}' }`)
+const stub = (name) => moduleOf(`export default { name: '${name}' }`)
 const DebugPanel = await loadComponent(new URL('../src/debug/DebugPanel.vue', import.meta.url), {
   './debug-api.js': apiStubUrl,
   './DebugTable.vue': stub('DebugTable'),

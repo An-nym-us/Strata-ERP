@@ -10,6 +10,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -64,6 +65,15 @@ namespace Strata::Core
 		{
 			return Roles.count(Role) > 0;
 		}
+		// The same by a role's external id ("base.group_system"), with nothing to look up.
+		bool HoldsNamed(std::string_view ExternalId) const
+		{
+			return RoleNames.contains(ExternalId);
+		}
+		void NameRoles(std::set<std::string, std::less<>> Names)
+		{
+			RoleNames = std::move(Names);
+		}
 		// The roles, with the ones those are built on.
 		const std::set<st_id>& RolesHeld() const
 		{
@@ -93,6 +103,7 @@ namespace Strata::Core
 
 	private:
 		std::set<st_id> Roles;
+		std::set<std::string, std::less<>> RoleNames; // the external ids of Roles
 		// By a model's place in the registry.
 		std::vector<uint8_t> AllowedPerms;
 		std::vector<uint8_t> ForbiddenPerms;
@@ -120,6 +131,7 @@ namespace Strata::Core
 		int64_t LoginDays = 0;        // how long their login lasts unused: the fewest days a role of theirs says (0: none does)
 		bool bDecidesAccess = false;  // whether a role of theirs may change who may do what
 		bool bPublic = false;         // the public user, whom everybody not logged in works as (IsPublicUser)
+		bool bOfRoles = false;        // made from the user's roles: they are there, and active or the public user
 		// What the roles give that count in every company.
 		std::shared_ptr<const FRights> Everywhere;
 		// Where a role of theirs counts in chosen companies only (res.groups.limit): what they hold in each company

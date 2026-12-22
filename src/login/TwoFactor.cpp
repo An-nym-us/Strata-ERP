@@ -11,16 +11,12 @@
 #include <Strata/BaseModels.h>
 
 #include <algorithm>
-#include <mutex>
 
 namespace Strata::Core::Auth::TwoFactor
 {
 	namespace
 	{
 		constexpr int64_t StepSeconds = 30; // how long a phone shows one code
-		// One code is checked at a time, so that none is taken twice: here in memory, and in a database shared
-		// with another server by LockUser, which always comes first.
-		std::mutex GCodes;
 
 		std::function<int64_t()> GSeconds; // the tests' clock; empty: the computer's
 		int64_t NowMicros()
@@ -131,7 +127,7 @@ namespace Strata::Core::Auth::TwoFactor
 		const std::string Of(System.Setting("two_factor_for").AsStr());
 		// Administrators: whoever can change who may do what, by the role Access Rights (Settings has it too) or by one of the
 		// owner's own. They can give themselves, or anybody, anything.
-		return Of == "everyone" || (Of == "administrators" && PlanOf(Core::Owner(Host::NewEnvAs(Uid).get()))->bDecidesAccess);
+		return Of == "everyone" || (Of == "administrators" && PlanOfUser(System, Uid)->bDecidesAccess);
 	}
 
 	bool MustSetUp(const Strata::FEnv& System, st_id Uid)
@@ -141,8 +137,7 @@ namespace Strata::Core::Auth::TwoFactor
 
 	EResult Check(Strata::FEnv& System, st_id Uid, std::string_view Code, bool bKnownBrowser)
 	{
-		LockUser(System, Uid); // untested: for two servers with one database; in one the next line does it
-		std::lock_guard Lock(GCodes);
+		// review: a code is taken once because the caller kept the user (LockUser) first, on every store and server
 		const FRecordset Row = RowOf(System, Uid);
 		if (TextOf(Row, "secret").empty())
 		{
@@ -167,7 +162,6 @@ namespace Strata::Core::Auth::TwoFactor
 				Note(System, Uid, "codes_wrong", 0);
 			}
 		}
-		System.Commit();
 		return bRight ? EResult::Ok : EResult::CodeWrong;
 	}
 
@@ -216,8 +210,7 @@ namespace Strata::Core::Auth::TwoFactor
 	{
 		FSetUp Out;
 		FSystem SystemLogin;
-		const bool bLoggedIn = IsStillLoggedIn(SystemLogin.Env, Uid, Token);
-		std::lock_guard Lock(GCodes);
+		const bool bLoggedIn = IsStillLoggedIn(SystemLogin.Env, Uid, Token); // the user kept from here on (LockUser)
 		const FRecordset Row = RowOf(SystemLogin.Env, Uid);
 		const std::string Secret = TextOf(Row, "waiting_secret");
 		// untested (> as >=): to the microsecond
@@ -250,9 +243,7 @@ namespace Strata::Core::Auth::TwoFactor
 	FSetUp NewCodes(const FAsker& By, std::string_view Password)
 	{
 		FSetUp Out;
-		Out.Result = WithOwnPassword(By, Password, [&](Strata::FEnv& System, const FRecordset&)
-		{
-			std::lock_guard Lock(GCodes);
+		Out.Result = WithOwnPassword(By, Password, [&](Strata::FEnv& System, const FRecordset&) { // the user kept by WithOwnPassword (LockUser)
 			if (IsOn(System, By.Uid))
 			{
 				FVals Values = System.Vals();
@@ -269,7 +260,6 @@ namespace Strata::Core::Auth::TwoFactor
 	static bool Forget(Strata::FEnv& System, st_id Uid, st_id ByUid)
 	{
 		LockUser(System, Uid);
-		std::lock_guard Lock(GCodes);
 		if (!IsOn(System, Uid))
 		{
 			return false;

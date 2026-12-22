@@ -126,7 +126,8 @@ namespace Strata::Databases
 			FBucketName Out{Place->Own, Place->Fingerprint, ""};
 			for (const Core::FKeptDatabase& Other : Core::ListDatabases(ConnectionOf(Options, "postgres")))
 			{
-				const std::optional<Core::FFilesPlace> Theirs = Other.Name == Name ? std::nullopt : Core::ReadFilesPlace(ConnectionOf(Options, Other.Name));
+				// One half removed reads nothing any more, and cannot be opened.
+				const std::optional<Core::FFilesPlace> Theirs = Other.Name == Name || Other.bHalfRemoved ? std::nullopt : Core::ReadFilesPlace(ConnectionOf(Options, Other.Name));
 				if (Theirs && StillReads(*Theirs, Out.Own, Options.Bucket.Bucket))
 				{
 					Out.ReadBy = Other.Name;
@@ -280,14 +281,14 @@ namespace Strata::Databases
 		{
 			if (IsMadeUpName(One.Name)) // a name that only looks like one is somebody else's: left as it is
 			{
-				RemoveUnready(One.Name);
+				RemoveUnready(One.Name, One.bHalfRemoved);
 			}
 		}
 	}
 
-	void FDatabaseWork::RemoveUnready(const std::string& Name) const
+	void FDatabaseWork::RemoveUnready(const std::string& Name, bool bHalfRemoved) const
 	{
-		const std::optional<FBucketName> InBucket = BucketNameOf(Setup.Options, Name);
+		const std::optional<FBucketName> InBucket = bHalfRemoved ? std::nullopt : BucketNameOf(Setup.Options, Name);
 		Core::RemoveDatabase(Server(), Name);
 		FileSystem::remove_all(FilesOf(Setup.Options, Name));
 		if (const std::string Kept = RemoveBucketName(Setup.Options, InBucket); !Kept.empty()) // untested: the log is for people to read
@@ -419,6 +420,12 @@ namespace Strata::Databases
 	{
 		const Core::FDatabasesLock Lock(Server());
 		std::optional<FBucketName> InBucket;
+		if (std::ranges::any_of(Core::ListDatabases(Server()), [&](const Core::FKeptDatabase& One)
+		{ return One.Name == Name && One.bHalfRemoved; }))
+		{ // its removal was cut off: no server has it, and where its files in a bucket are cannot be read any more
+			Core::RemoveDatabase(Server(), Name);
+		}
+		else
 		{
 			FDatabaseServers::FPause Pause(Servers, Name, "this database is being removed");
 			InBucket = BucketNameOf(Setup.Options, Name); // what is in the database, read before it goes

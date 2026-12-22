@@ -1,9 +1,0 @@
-id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
-access_studio_setting_system,studio.setting Settings,model_studio_setting,base.group_system,1,0,0,0
-access_studio_change_set_system,studio.change_set Settings,model_studio_change_set,base.group_system,1,0,0,0
-access_studio_draft_revision_system,studio.draft_revision Settings,model_studio_draft_revision,base.group_system,1,0,0,0
-access_studio_preview_system,studio.preview Settings,model_studio_preview,base.group_system,1,0,0,0
-access_studio_published_revision_system,studio.published_revision Settings,model_studio_published_revision,base.group_system,1,0,0,0
-access_studio_entity_system,studio.entity Settings,model_studio_entity,base.group_system,1,0,0,0
-access_studio_event_system,studio.event Settings,model_studio_event,base.group_system,1,0,0,0
-access_studio_published_revision_public,studio.published_revision Public,model_studio_published_revision,base.group_public,1,0,0,0

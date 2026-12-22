@@ -93,9 +93,9 @@ namespace
 				throw Wire::FWireError(Wire::ETrouble::ForGood, LOCTEXT("MailboxGone", "The mailbox it was to go out through is not connected any more.").ToString());
 			}
 			if (!Mailbox.IsEmpty())
-			{ // what the server's list says now, and the mailbox's own address only
+			{ // what the server's list says now, and the mailbox's own address only, if its login may still write from it
 				const std::string_view From = Mail.Get("email_from").AsStr();
-				if (From != Mailbox.Get("email").AsStr() || !Strata::Cast<FIrMailServer>(Mailbox.Related("server_id")).SendsFor(From))
+				if (From != Mailbox.Get("email").AsStr() || !Strata::Cast<FIrMailServer>(Mailbox.Related("server_id")).MayWriteAs(From, Mailbox.Get("login").AsStr()))
 				{
 					throw Wire::FWireError(Wire::ETrouble::ForGood, FLocText::Format(LOCTEXT("MailboxNotFor", "The mailbox's server does not send for {0} any more."), From));
 				}
@@ -194,6 +194,35 @@ namespace
 		}
 	}
 
+	// Saves what came of a letter that was handed over. Only this run knows it, so when somebody changed the letter or its mailbox
+	// meanwhile it is written again, onto what they made of it: given up, a letter that arrived would be said to be uncertain
+	// for good, and one that did not go out would never be tried again. The connection to the database gone, it stays as it was
+	// noted before the letter went.
+	// review: what is refused here is tried three times whatever the reason, as an app cannot tell a clash apart
+	void SaveOutcome(const FRecordset& Mail, const std::optional<Wire::FWireError>& Problem)
+	{
+		for (int TriesLeft = 3;; --TriesLeft)
+		{
+			try
+			{
+				if (!Mail.Exists().IsEmpty()) // its record may be gone by now
+				{
+					WriteOutcome(Mail, Problem);
+				}
+				Mail.Env().Commit();
+				return;
+			}
+			catch (const FError&)
+			{
+				Mail.Env().Rollback(); // and what was read of them, so that they are read as they are now
+				if (TriesLeft <= 1)
+				{
+					throw;
+				}
+			}
+		}
+	}
+
 } // namespace
 
 // review: a letter is never sent twice, whenever a server stops, and never after it was taken back
@@ -218,12 +247,7 @@ void FMailMail::SendDue_Implementation()
 		Base::Write(Next, Env().Vals({{"state", "exception"}, {"failure_reason", Env().Hold(LOCTEXT("Stopped", "It may have arrived, nobody knows: the server stopped while it was being sent.").ToString())}}));
 		// untested: in memory every connection sees what is not saved yet; on PostgreSQL "email out: while a letter goes out it is noted as gone" fails without it
 		Env().Commit();
-		const std::optional<Wire::FWireError> Problem = Carrier.Send(Next);
-		if (!Next.Exists().IsEmpty()) // its record may be gone by now
-		{
-			WriteOutcome(Next, Problem);
-		}
-		Env().Commit();
+		SaveOutcome(Next, Carrier.Send(Next));
 	}
 }
 

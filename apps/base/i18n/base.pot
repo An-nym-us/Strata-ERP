@@ -34,6 +34,11 @@ msgctxt "OpenPages,FailedWhy"
 msgid "Please try again in a moment."
 msgstr ""
 
+#: ir_printer.cpp
+msgctxt "Base,PrinterStationCompany"
+msgid "{0}: the printing account {1} does not work in {2}, so it would not receive what is sent to this printer. Add the company to the account, or choose another account."
+msgstr ""
+
 #: ir_wording.cpp
 msgctxt "Base,Yes"
 msgid "Yes"
@@ -292,6 +297,11 @@ msgstr ""
 #: AcmeRenewal.cpp
 msgctxt "Server,NoticeAcmeFailed"
 msgid "No certificate could be had from {0}: {1}. Strata asks again later, after a longer wait each time."
+msgstr ""
+
+#: ServerActions.cpp
+msgctxt "Server,ChangedMeanwhile"
+msgid "Somebody else saved this record since it was shown here."
 msgstr ""
 
 #: ServerCertificate.cpp
@@ -1839,6 +1849,51 @@ msgctxt "res.users.passkey,field.write_uid"
 msgid "Last Updated by"
 msgstr ""
 
+#: model res.users.passkey.answered
+msgctxt "res.users.passkey.answered,model"
+msgid "Passkey Question Answered"
+msgstr ""
+
+#: model res.users.passkey.answered
+msgctxt "res.users.passkey.answered,rule.question_uniq"
+msgid "This question was answered already."
+msgstr ""
+
+#: model res.users.passkey.answered
+msgctxt "res.users.passkey.answered,field.question"
+msgid "Question"
+msgstr ""
+
+#: model res.users.passkey.answered
+msgctxt "res.users.passkey.answered,field.ends"
+msgid "Ends"
+msgstr ""
+
+#: model res.users.passkey.answered
+msgctxt "res.users.passkey.answered,help.ends"
+msgid "The second it is over, since 1970."
+msgstr ""
+
+#: model res.users.passkey.answered
+msgctxt "res.users.passkey.answered,field.create_date"
+msgid "Created on"
+msgstr ""
+
+#: model res.users.passkey.answered
+msgctxt "res.users.passkey.answered,field.write_date"
+msgid "Last Updated on"
+msgstr ""
+
+#: model res.users.passkey.answered
+msgctxt "res.users.passkey.answered,field.create_uid"
+msgid "Created by"
+msgstr ""
+
+#: model res.users.passkey.answered
+msgctxt "res.users.passkey.answered,field.write_uid"
+msgid "Last Updated by"
+msgstr ""
+
 #: model res.company.background
 msgctxt "res.company.background,model"
 msgid "Home Screen Picture"
@@ -2240,6 +2295,16 @@ msgid "API key taken away"
 msgstr ""
 
 #: model res.users.history
+msgctxt "res.users.history,selection.what.login_ended"
+msgid "A login ended from the list of logins"
+msgstr ""
+
+#: model res.users.history
+msgctxt "res.users.history,selection.what.password_link_ended"
+msgid "Link to choose a password taken back by somebody else"
+msgstr ""
+
+#: model res.users.history
 msgctxt "res.users.history,field.create_date"
 msgid "Created on"
 msgstr ""
@@ -2486,7 +2551,7 @@ msgstr ""
 
 #: model ir.sequence
 msgctxt "ir.sequence,help.implementation"
-msgid "Both give every number once and in order. Strata keeps the sequence's row locked until the transaction ends, so neither leaves gaps."
+msgid "Standard: nobody waits for a number, and one taken by work that was then cancelled is skipped. No gap: every number is used, and whoever takes one waits until the one before has saved; for invoices and other documents the law wants numbered without gaps."
 msgstr ""
 
 #: model ir.sequence
@@ -2527,6 +2592,16 @@ msgstr ""
 #: model ir.sequence
 msgctxt "ir.sequence,field.number_next"
 msgid "Next Number"
+msgstr ""
+
+#: model ir.sequence
+msgctxt "ir.sequence,field.number_next_actual"
+msgid "Actual Next Number"
+msgstr ""
+
+#: model ir.sequence
+msgctxt "ir.sequence,help.number_next_actual"
+msgid "The number the sequence gives next."
 msgstr ""
 
 #: model ir.sequence
@@ -4636,7 +4711,7 @@ msgstr ""
 
 #: model ir.printer
 msgctxt "ir.printer,help.station_user_id"
-msgid "The account logged in on the Print Station screen of the machine that prints. Only it receives the documents."
+msgid "The account logged in on the Print Station screen of the machine that prints. It works in the printer's company. Only it receives the documents."
 msgstr ""
 
 #: model ir.printer
@@ -4697,6 +4772,16 @@ msgstr ""
 #: model ir.printer.job
 msgctxt "ir.printer.job,field.document_id"
 msgid "PDF"
+msgstr ""
+
+#: model ir.printer.job
+msgctxt "ir.printer.job,field.station"
+msgid "Station"
+msgstr ""
+
+#: model ir.printer.job
+msgctxt "ir.printer.job,field.claimed_until"
+msgid "Kept until"
 msgstr ""
 
 #: model ir.printer.job

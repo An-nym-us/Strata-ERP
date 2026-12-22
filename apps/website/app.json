@@ -1,7 +1,0 @@
-{
-  "name": "website",
-  "version": "1.0",
-  "summary": "The website builder: company websites, pages built from Studio blocks, and safe public pages",
-  "depends": ["studio"],
-  "data": ["security/ir.model.access.csv"]
-}

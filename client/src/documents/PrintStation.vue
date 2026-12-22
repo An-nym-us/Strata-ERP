@@ -1,47 +1,14 @@
 <script>
 // The Print Station: left open in a browser on the machine that prints, logged in with the account a printer names as its
-// machine. Every few seconds it asks the server for what was sent to its printers, prints each document in the browser
-// (silently where the browser was started with --kiosk-printing) and says so. The server decides who receives what.
+// machine. Every few seconds it asks the server for what was sent to its printers and prints one document after the other in
+// the browser (silently where the browser was started with --kiosk-printing): station.js. The server decides who receives what.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
-import { api, session } from '../server/api.js'
-import { addressOf } from '../files/files.js'
 import { t } from '../shared/texts.js'
+import { findPrinters, newStationName, printNext } from './station.js'
 
 // How often the station asks; the senders see a printer as on while it asked in the last minute.
 const askEvery = 3000
-
-// Prints a PDF in a frame of its own; true once the browser has taken it, false when it refused (a browser that keeps a PDF
-// frame from the page). A browser that shows no PDF in a frame at all is given a few seconds, so one document never holds up
-// the next. review: Chrome and Edge let the page print a PDF frame made from its own bytes; other browsers are not tried.
-function printPdf(bytes) {
-  return new Promise((done) => {
-    const frame = document.createElement('iframe')
-    const address = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
-    let over = false
-    const finish = (printed) => {
-      if (!over) {
-        over = true
-        frame.remove()
-        URL.revokeObjectURL(address)
-        done(printed)
-      }
-    }
-    frame.className = 'print-frame'
-    frame.src = address
-    frame.onload = () =>
-      setTimeout(() => {
-        try {
-          frame.contentWindow.print()
-          setTimeout(() => finish(true), 1000)
-        } catch {
-          finish(false)
-        }
-      }, 200)
-    setTimeout(() => finish(false), 15000)
-    document.body.appendChild(frame)
-  })
-}
 
 export default {
   name: 'PrintStation',
@@ -50,40 +17,42 @@ export default {
     const printed = ref([])
     const problem = ref('')
     const busy = ref(false)
+    const station = newStationName()
     let timer = 0
     let stopped = false
+    let known = false // whether the printers are; read again when the server refuses them, and while there are none
+    let unprinted = false // what is said to be wrong is of a document, not of asking the server
 
     const names = computed(() => (printers.value || []).map((one) => one.name).join(', '))
 
-    async function printOne(job) {
-      const answer = await fetch(addressOf(job.document_id, 'content'), { credentials: 'same-origin' })
-      if (!answer.ok) {
-        throw new Error(t('The document {0} could not be fetched.', job.name))
-      }
-      if (!(await printPdf(await answer.arrayBuffer()))) {
-        throw new Error(t('This browser did not print {0}; it is tried again. Use Chrome or Edge.', job.name))
-      }
-      await api.call('ir.printer.job', [job.id], 'mark_printed', [], true)
-      printed.value = [{ id: job.id, name: job.name, at: new Date() }, ...printed.value].slice(0, 20)
+    const unheard = (name, why) => {
+      problem.value = t('{0} was printed, but the server could not be told so. It is told again: {1}', name, why)
     }
 
+    // Prints until nothing waits. That a document did not print stays to be read until one has.
     async function ask() {
-      if (stopped || busy.value || !printers.value?.length) {
+      if (stopped || busy.value) {
         return
       }
       busy.value = true
       try {
-        const ids = await api.call('ir.printer', printers.value.map((one) => one.id), 'take_jobs', [], true)
-        if (ids.length) {
-          // asked once: the jobs just taken, printed at once and never shown again
-          const { records } = await api.model('ir.printer.job', 'read', { ids, fields: ['name', 'document_id'] }, true)
-          for (const job of records.filter((one) => one.document_id)) {
-            await printOne(job)
-          }
+        if (!known) {
+          printers.value = await findPrinters()
+          known = printers.value.length > 0
         }
-        problem.value = ''
+        const ids = printers.value.map((one) => one.id)
+        for (let job = await printNext(station, ids, { unheard }); job; job = stopped ? null : await printNext(station, ids, { unheard })) {
+          printed.value = [{ id: job.id, name: job.name, at: new Date() }, ...printed.value].slice(0, 20)
+          unprinted = false
+          problem.value = ''
+        }
+        if (!unprinted) {
+          problem.value = ''
+        }
       } catch (error) {
         problem.value = error.message || String(error)
+        unprinted = Boolean(error.unprinted)
+        known = known && !error.refused
       } finally {
         busy.value = false
         if (!stopped) {
@@ -92,13 +61,7 @@ export default {
       }
     }
 
-    onMounted(async () => {
-      const uid = session.user ? session.user.uid : 0
-      // asked once: the printers of this machine; a printer named for it later is served once the page is opened again
-      const { records } = await api.model('ir.printer', 'search', { domain: [['station_user_id', '=', uid]], fields: ['name'] }, true)
-      printers.value = records
-      ask()
-    })
+    onMounted(ask)
     onBeforeUnmount(() => {
       stopped = true
       clearTimeout(timer)

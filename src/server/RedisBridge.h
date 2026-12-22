@@ -36,6 +36,7 @@ namespace Strata::Server
 			std::function<void(const Live::FRecordsOf&, int64_t Person)> Changes;
 			std::function<void()> Job;
 			std::function<void(const std::string& KeyHash, bool bRight)> Login;
+			std::function<void()> Apps; // the apps of the database were changed
 		};
 		// `Space`: the database whose servers talk; those of another database on the same Redis are not listened to.
 		FRedisBridge(const Network::FRedisAddress& InAddress, const std::string& Space, FHeard InHeard);
@@ -46,10 +47,11 @@ namespace Strata::Server
 		// Handed over to be sent; never waits. When Redis is away, what waits too long is let go.
 		void TellChanges(const Live::FRecordsOf& Changed, int64_t Person);
 		void TellJob();
+		void TellApps();
 		void TellLogin(const std::string& KeyHash, bool bRight);
 		// Whether it listens to the others now (for tests and the log).
 		bool IsListening() const;
-		// From now on this server's change log, job bell and login slowdown tell the others through this bridge, until it goes.
+		// From now on this server's change log, job bell, change of apps and login slowdown tell the others through this bridge, until it goes.
 		void TellThroughThis();
 
 	private:

@@ -24,6 +24,8 @@ namespace Strata::Server
 
 	// LimitRequestTime's seconds (Strata/Server.h); background jobs have none (FRequest::LiftTimeLimit).
 	inline std::atomic<int> GRequestSeconds{120};
+	// A statement of `Env` that takes longer than GRequestSeconds is stopped: a request's, signed in or a stranger's.
+	void LimitToRequestTime(Core::FEnv* Env);
 
 	// A request's environment is its user's: there is no way to make one without saying who
 	// it is for, and none for the system (Host::NewEnvAs refuses user 1 and no one).

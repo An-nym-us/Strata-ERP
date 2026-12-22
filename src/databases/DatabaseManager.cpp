@@ -12,6 +12,7 @@
 #include "server/ServerInput.h"
 #include "server/ServerReply.h"
 #include "server/Session.h"
+#include "server/SessionHeaders.h"
 #include "storage/PostgresDatabases.h"
 
 #include <algorithm>
@@ -254,15 +255,32 @@ namespace Strata::Databases
 			std::erase_if(Uploads, Gone);
 		}
 
-		std::string NameThatIsThere(const FJson& In, const char* Key) const
+		// `bOrHalfRemoved`: or one whose removal was cut off, which can only be removed.
+		std::string NameThatIsThere(const FJson& In, const char* Key, bool bOrHalfRemoved = false) const
 		{
 			const std::string Name = TextUnder(In, Key);
 			const std::vector<std::string> All = Servers->Names();
-			if (std::ranges::find(All, Name) == All.end())
+			if (std::ranges::find(All, Name) == All.end() && !(bOrHalfRemoved && IsHalfRemoved(Name)))
 			{
 				Server::RefuseRequest(404, "there is no database called " + Server::NameForMessage(Name));
 			}
 			return Name;
+		}
+		std::vector<Core::FKeptDatabase> Kept() const
+		{
+			return Core::ListDatabases(Server::ConnectionOf(Setup.Options, "postgres"));
+		}
+		// One whose removal was cut off (PostgreSQL stopped in the middle of it), of a name this manager serves.
+		// review: the manager removes a database that no server of it has: only one of its own PostgreSQL user's (ListDatabases),
+		// that PostgreSQL marked as no longer valid, of a name it would serve
+		bool IsHalfRemoved(const Core::FKeptDatabase& One) const
+		{
+			return One.bHalfRemoved && WhyNoName(One.Name).empty() && CanBeOpened(Setup.Options.DatabaseFilter, One.Name);
+		}
+		bool IsHalfRemoved(const std::string& Name) const
+		{
+			return std::ranges::any_of(Kept(), [&](const Core::FKeptDatabase& One)
+			{ return One.Name == Name && IsHalfRemoved(One); });
 		}
 		std::string NewName(const FJson& In) const
 		{
@@ -293,11 +311,15 @@ namespace Strata::Databases
 		{
 			const std::vector<std::string> Names = Servers->Names();
 			FJson All = FJson::array();
-			for (const Core::FKeptDatabase& One : Core::ListDatabases(Server::ConnectionOf(Setup.Options, "postgres")))
+			for (const Core::FKeptDatabase& One : Kept())
 			{
 				if (std::ranges::find(Names, One.Name) != Names.end())
 				{
 					All.push_back(FJson{{"name", One.Name}, {"size", One.Size}, {"state", Servers->StateOf(One.Name)}, {"address", AddressOf(Setup.Options.DatabaseFilter, One.Name, ValueOf(Who, Server::HostName))}});
+				}
+				else if (IsHalfRemoved(One))
+				{
+					All.push_back(FJson{{"name", One.Name}, {"size", 0}, {"state", "half-removed"}, {"address", ""}});
 				}
 			}
 			const std::lock_guard Lock(Mutex);
@@ -401,7 +423,7 @@ namespace Strata::Databases
 			}
 			if (What == "remove")
 			{
-				const std::string Name = NameThatIsThere(In, "database");
+				const std::string Name = NameThatIsThere(In, "database", true);
 				if (TextUnder(In, "name") != Name)
 				{
 					Server::RefuseRequest(422, "type the name of the database again, letter for letter: nothing was removed");
@@ -502,9 +524,10 @@ namespace Strata::Databases
 	// this one, whose every request comes from this computer.
 	bool FDatabaseManager::IsFor(const Server::FHeaders& In) const
 	{
-		const std::string Name = ValueOf(In, Server::HostName);
-		const bool bHere = Server::IsLocalAddress(ValueOf(In, Server::RemoteAddress)) && (Server::IsLocalAddress(Name) || Name.ends_with(".localhost")) && ValueOf(In, Server::PassedOn).empty();
-		return Impl->Setup.Options.bDatabaseManager && (Impl->Setup.Options.bManagerEverywhere || bHere);
+		// The same rule as the password a new database begins with: one place says what "here" is (375).
+		// A request that says nothing of where it came from came from no connection, and is not for the manager.
+		const Server::Session::FSentHeaders Sent(In);
+		return Impl->Setup.Options.bDatabaseManager && !Sent.Of("remote-address").empty() && (Impl->Setup.Options.bManagerEverywhere || Sent.IsFromHere());
 	}
 
 	void FDatabaseManager::MoveClockForTests(std::chrono::minutes By)

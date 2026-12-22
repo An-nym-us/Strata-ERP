@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <map>
 #include <mutex>
 
 namespace Strata::Core
@@ -27,7 +28,10 @@ namespace Strata::Core
 			FMemoryTables Tables;
 			FMemoryRules Rules;
 			FMemoryRowLocks RowLocks;
-			std::vector<std::string> Apps; // the installed apps, as SaveApps last gave them
+			std::map<std::string, int64_t> Counters;                 // how many each has given out, apart from every transaction
+			int64_t LastStamp = 0;                                   // of RowStampColumn
+			std::vector<std::string> Apps;                           // the installed apps, as SaveApps last gave them
+			std::map<std::string, std::string, std::less<>> Secrets; // KeptSecret's
 			const std::string Fingerprint = "memory " + Crypto::Hex(Crypto::RandomBytes(16));
 		};
 
@@ -57,6 +61,12 @@ namespace Strata::Core
 			{
 				return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 			}
+			std::string KeptSecret(std::string_view Name) override
+			{
+				const std::lock_guard Lock(Shared->Mutex);
+				const auto Found = Shared->Secrets.find(Name);
+				return Found != Shared->Secrets.end() ? Found->second : Shared->Secrets.emplace(Name, Crypto::Hex(Crypto::RandomBytes(32))).first->second;
+			}
 			std::vector<std::string> LoadApps() override
 			{
 				const std::lock_guard Lock(Shared->Mutex);
@@ -83,10 +93,56 @@ namespace Strata::Core
 				Undo.TakeBackAll(Shared->Tables);
 				EndTransaction();
 			}
+			int64_t TakeFromCounter(const std::string& Name) override
+			{
+				const std::lock_guard Lock(Shared->Mutex);
+				return Shared->Counters[Name]++;
+			}
+			int64_t CounterTaken(const std::string& Name) override
+			{
+				const std::lock_guard Lock(Shared->Mutex);
+				const auto Found = Shared->Counters.find(Name);
+				return Found == Shared->Counters.end() ? 0 : Found->second;
+			}
+			void ForgetCounter(const std::string& Name) override
+			{ // untested (always so): at once, where PostgreSQL waits for the commit; only a transaction taken back tells them apart
+				const std::lock_guard Lock(Shared->Mutex);
+				Shared->Counters.erase(Name);
+			}
 			void LockRow(const std::string& Table, st_id Id) override
 			{
 				std::unique_lock Lock(Shared->Mutex);
 				Shared->RowLocks.Take(Lock, Table, Id, this);
+			}
+			void LockKey(const std::string& Key) override
+			{
+				std::unique_lock Lock(Shared->Mutex);
+				Shared->RowLocks.Take(Lock, "a key: " + Key, 0, this); // no table's name has a space in it
+			}
+			std::vector<st_id> LockUnchanged(const std::string& Table, const std::vector<st_id>& Ids, const std::vector<int64_t>& Stamps) override
+			{
+				std::unique_lock Lock(Shared->Mutex);
+				std::map<st_id, int64_t> Read; // in the order of the ids, as the rows are taken
+				for (size_t Index = 0; Index < Ids.size(); ++Index)
+				{
+					Read.emplace(Ids[Index], Stamps[Index]);
+				}
+				std::set<st_id> Changed;
+				for (const auto& [Id, Stamp] : Read)
+				{
+					KeepRows(Lock, Table, {Id}); // the row is looked at after the wait: as the one waited for left it
+					const FMemoryTable& TableData = Shared->Tables.Table(Table);
+					const auto Row = TableData.Rows.find(Id);
+					const int64_t Now = Row == TableData.Rows.end() ? 0 : Row->second.at(RowStampColumn).IntValue; // 0: gone, and no stamp
+					if (Now != Stamp && !OwnStamps.contains(Now))
+					{
+						Changed.insert(Id);
+					}
+				}
+				std::vector<st_id> Others;
+				std::ranges::copy_if(Ids, std::back_inserter(Others), [&](st_id Id)
+				{ return Changed.contains(Id); });
+				return Others;
 			}
 			void Savepoint(const std::string& Name) override
 			{
@@ -164,6 +220,24 @@ namespace Strata::Core
 						}
 					}
 				}
+				ForgetCounters(Parts.Counters);
+			}
+
+			// The counters whose names start so, given back if the transaction is taken back (as PostgreSQL's sequences).
+			// Called with the shared part locked.
+			void ForgetCounters(const std::vector<std::string>& Starts)
+			{
+				std::erase_if(Shared->Counters, [&](const auto& Counter)
+				{
+					const bool bGoes = std::any_of(Starts.begin(), Starts.end(), [&](const std::string& Start)
+					{ return Counter.first.starts_with(Start); });
+					if (bGoes)
+					{
+						Undo.RememberHowToUndo([Kept = Shared, Name = Counter.first, Was = Counter.second](FMemoryTables&)
+						{ Kept->Counters[Name] = Was; });
+					}
+					return bGoes;
+				});
 			}
 
 			void NoteMovesDone(const std::vector<FMovedColumn>& Moved) override
@@ -324,6 +398,7 @@ namespace Strata::Core
 					{
 						FoundEntry->second[Key] = Value;
 					}
+					StampRow(FoundEntry->second);
 				}
 				try
 				{
@@ -397,7 +472,25 @@ namespace Strata::Core
 				const FRememberLinks Remembering(Shared->Tables);
 				// untested: the quicker way to the records in the order of their ids; SearchSorted finds the same ones
 				const bool bById = !Page.From && !Page.bBefore && (Page.Order.empty() || (Page.Order[0].Column == "id" && Page.Order[0].Through.empty() && !Page.Order[0].bDescending));
-				return bById ? SearchById(Table, Terms, Page) : SearchSorted(Table, Terms, Page);
+				if (!Page.bTakeFree)
+				{
+					return bById ? SearchById(Table, Terms, Page) : SearchSorted(Table, Terms, Page);
+				}
+				FStorePage Every = Page;
+				Every.Limit = 0;
+				std::vector<st_id> Taken;
+				for (const st_id Id : bById ? SearchById(Table, Terms, Every) : SearchSorted(Table, Terms, Every))
+				{
+					if (Page.Limit && Taken.size() == Page.Limit)
+					{
+						break;
+					}
+					if (Shared->RowLocks.TakeIfFree(Table, Id, this))
+					{
+						Taken.push_back(Id);
+					}
+				}
+				return Taken;
 			}
 
 			std::vector<std::vector<FVal>> Group(const std::string& Table, const std::vector<FStoreTerm>& Terms, const std::vector<FStoreGroup>& By,
@@ -499,6 +592,7 @@ namespace Strata::Core
 
 			void EndTransaction()
 			{
+				OwnStamps.clear();
 				Undo.End();
 				Shared->RowLocks.LetGo(this);
 			}
@@ -529,6 +623,16 @@ namespace Strata::Core
 			}
 
 			// Puts a row under an id that is free, checks the table's rules, and remembers how to take it out again.
+			// A row that was made or changed is another version of itself, and this transaction's own until it ends.
+			void StampRow(FMemoryRow& Row)
+			{
+				Row[RowStampColumn] = FVal::OfInt(++Shared->LastStamp);
+				if (Undo.IsOpen()) // untested (always so): the records layer writes only inside a transaction
+				{
+					OwnStamps.insert(Shared->LastStamp);
+				}
+			}
+
 			void PlaceRow(const std::string& Table, FMemoryTable& TableData, st_id Id, const FRow& Row)
 			{
 				auto& Stored = TableData.Rows[Id];
@@ -536,6 +640,7 @@ namespace Strata::Core
 				{
 					Stored[Key] = Value;
 				}
+				StampRow(Stored);
 				try
 				{
 					Shared->Rules.Require(Shared->Tables, Table, Id, Stored);
@@ -635,6 +740,7 @@ namespace Strata::Core
 
 			std::shared_ptr<FSharedMemory> Shared;
 			FMemoryUndo Undo;
+			std::unordered_set<int64_t> OwnStamps; // of the rows this transaction made or changed
 		};
 
 	} // namespace

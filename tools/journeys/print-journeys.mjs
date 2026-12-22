@@ -51,6 +51,7 @@ async function printOnStation({ page, boss, ask, until }) {
   const make = async (model, values) => (await ask(boss, `/models/${model}/create`, { values })).id
   const [admin] = (await ask(boss, '/models/res.users/search', { domain: [['login', '=', 'admin']], fields: ['login'] })).records
   const printer = await make('ir.printer', { name: 'Walked printer', station_user_id: admin.id })
+  const second = await make('ir.printer', { name: 'Taken away', station_user_id: admin.id })
   const order = await make('sale.order', { partner_id: await make('res.partner', { name: 'Walked Station' }) })
   await make('sale.order.line', { order_id: order, name: 'A line printed elsewhere', price: 3 })
   await page.go(`/a/sale.order/${order}`)
@@ -63,13 +64,22 @@ async function printOnStation({ page, boss, ask, until }) {
   await page.press('Escape')
   await page.go('/print-station')
   // The walk's browser has no PDF viewer to print from: what the station hands it is counted instead.
-  await page.run(`Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', { get() { return { print: () => (window.printedFrames = (window.printedFrames || 0) + 1) } } }); true`)
+  await page.run(`Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', { get() { return { addEventListener: (name, heard) => (window.printedHeard = heard), print: () => { window.printedFrames = (window.printedFrames || 0) + 1; setTimeout(window.printedHeard) } } } }); true`)
   await until('the station waiting', () => page.run(`!!document.querySelector('.station-card')?.textContent.includes('Walked printer')`))
   const { documents } = await ask(boss, '/models/sale.order/get_views', { views: [[false, 'form']] })
-  const sent = await ask(boss, '/models/sale.order/print', { ids: [order], document: documents[0].id, printer })
-  // A job is deleted once it is printed (the owner, 2026-12-17): printed is gone.
-  await until('the document printed', async () => (await ask(boss, '/models/ir.printer.job/search', { domain: [['id', '=', sent.job]] })).ids.length === 0)
-  await until('the line of what was printed', async () => (await page.count('.station-printed li')) && (await page.run('window.printedFrames === 1')))
+  for (const times of [1, 2]) {
+    const sent = await ask(boss, '/models/sale.order/print', { ids: [order], document: documents[0].id, printer })
+    // A job is deleted once it is printed (the owner, 2026-12-17): printed is gone.
+    await until('the document printed', async () => (await ask(boss, '/models/ir.printer.job/search', { domain: [['id', '=', sent.job]] })).ids.length === 0)
+    await until('the line of what was printed', async () => (await page.count('.station-printed li')) === times && (await page.run(`window.printedFrames === ${times}`)))
+    if (times === 1) {
+      // One printer of the machine is deleted while the page is open, for which the server refuses both once: the other goes on.
+      page.expected = ({ status, url }) => status === 403 && url.endsWith('/ir.printer/call/claim_job')
+      await ask(boss, '/models/ir.printer/unlink', { ids: [second] })
+      await until('the station without the printer that is gone', () => page.run(`!document.querySelector('.station-card').textContent.includes('Taken away')`))
+      page.expected = () => false
+    }
+  }
   await page.look('.print-station')
 }
 

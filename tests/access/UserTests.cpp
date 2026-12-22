@@ -25,6 +25,48 @@ STRATA_STATIC_APP(AppTnewrole, "tnewrole", "1.0", "")
 </odoo>)");
 }
 
+// An app that gives the public user roles every way an app's own code can (ROADMAP 458 waits for the owner): its data
+// file gives one and builds the Public role on another, its READY hook gives a third, its uninstall hook a role of base.
+STRATA_STATIC_APP(AppTpublicGift, "tpublicgift", "1.0", "")
+{
+	App.Data("security/gifts.xml", R"(<odoo>
+    <record id="role_by_file" model="res.groups"><field name="name">Given by a file</field><field name="user_ids" eval="[Command.link(ref('base.user_public'))]"/></record>
+    <record id="role_beneath" model="res.groups"><field name="name">Beneath the public</field><field name="user_ids" eval="[Command.link(ref('base.user_public'))]"/></record>
+    <record id="base.group_public" model="res.groups"><field name="implied_ids" eval="[Command.link(ref('role_beneath'))]"/></record>
+    <record id="role_by_hook" model="res.groups"><field name="name">Given by a hook</field></record>
+</odoo>)");
+	App.OnReady([](FEnv Env)
+	{ Base::Write(Env.Ref("tpublicgift.role_by_hook"), Env.Vals({{"user_ids", FValue::Link(Env.Ref("base.user_public"))}})); });
+	App.OnUninstall([](FEnv Env)
+	{ Base::Write(Env.Ref("base.group_user"), Env.Vals({{"user_ids", FValue::Link(Env.Ref("base.user_public"))}})); });
+}
+
+// Takes base's external ids of `Names` out of a closed database, as SQL does.
+static void RemoveExternalIds(Core::IStore& Store, std::initializer_list<const char*> Names)
+{
+	for (const char* Name : Names)
+	{
+		const std::vector<Core::FStoreTerm> Terms{{"module", ST_EQ, Core::FVal::OfStr("base")}, {"name", ST_EQ, Core::FVal::OfStr(Name)}};
+		Store.Remove("ir_model_data", Store.Search("ir_model_data", Terms, {}));
+	}
+}
+
+// The first company put away, as an administrator may: everybody active works in a company of their own first. Gives
+// the first company's id.
+static st_id ArchiveFirstCompany()
+{
+	auto Handle = Host::NewEnv();
+	FEnv Env(Handle.get());
+	const FRecordset First = Env.Ref("base.main_company");
+	const FRecordset Own = Base::Create(Env["res.company"], Env.Vals({{"name", "Own"}, {"currency_id", FValue::Ref(Env.Ref("base.USD").Id())}}));
+	const FRecordset People = Base::Search(Env["res.users"], FDomain{{"company_id", ST_EQ, FValue::Ref(First.Id())}});
+	Base::Write(People, Env.Vals({{"company_ids", FValue::Link(Own)}}));
+	Base::Write(People, Env.Vals({{"company_id", FValue::Ref(Own.Id())}}));
+	Base::Write(First, Env.Vals({{"active", false}}));
+	Env.Commit();
+	return First.Id();
+}
+
 static void UserTests()
 {
 
@@ -60,7 +102,7 @@ static void UserTests()
 		CHECK_EQ(Env.Ref("base.group_erp_manager").Related("implied_ids").Ids(), (std::vector<st_id>{Env.Ref("base.group_user").Id(), Env.Ref("base.group_partner_manager").Id()}));
 		CHECK_EQ(Env.Ref("base.group_user").Related("implied_by_ids").Ids(), (std::vector<st_id>{Env.Ref("base.group_partner_manager").Id(), Env.Ref("base.group_erp_manager").Id()}));
 		const FRecordset Rows = Base::Search(Env["ir.model.access"], FDomain{});
-		CHECK_EQ(Rows.Num(), 50u);
+		CHECK_EQ(Rows.Num(), 51u);
 		CHECK_EQ(Base::Search(Env["ir.model.access"], FDomain{{"mode", ST_NE, "allow"}}).Num(), 0u);
 		const FRecordset Managers = Env.Ref("base.access_res_users_group_erp_manager");
 		CHECK(Managers.Get("perm_unlink").AsBool() && Managers.Get("group_id").AsInt() == static_cast<int64_t>(Env.Ref("base.group_erp_manager").Id()));
@@ -661,6 +703,9 @@ static void UserTests()
 			Dee = Base::Create(Env["res.users"], Env.Vals({{"name", "Dee"}, {"login", "dee"}}));
 			CHECK_EQ(std::string(Base::DefaultGet(Env["res.users"]).Get("password").AsStr()), std::string("plain-secret")); // a form's default is what was given (Odoo)
 		}
+		const FVals Given = Env.Vals({{"name", "Kim"}, {"login", "kim"}});
+		Base::Create(Env["res.users"], Given);
+		CHECK(!Given.Has("password")); // without a default, the values given are left as they were: written again they take no password away
 		const std::string Kept(Dee.Get("password").AsStr());
 		bool bReplace = false;
 		CHECK(Kept.rfind("$argon2id$", 0) == 0 && Core::Crypto::CheckPassword("plain-secret", Kept, bReplace));
@@ -782,6 +827,186 @@ static void UserTests()
 		CHECK(Has(ErrorText, "the database has users but not the system user"));
 	});
 
+	Run("the public user: a database whose first company is put away starts when the public user is to be made or found again", [&]
+	{
+		for (const bool bRowGone : {true, false})
+		{
+			const std::string Where = GPostgres.empty() ? std::string(bRowGone ? "memory:firstawaymade" : "memory:firstawayfound") : FreshSchema(bRowGone ? "firstawaymade" : "firstawayfound");
+			CHECK(Start(Where));
+			st_id Public = 0;
+			{
+				auto Handle = Host::NewEnv();
+				FEnv Env(Handle.get());
+				Public = Env.Ref("base.user_public").Id();
+			}
+			const st_id First = ArchiveFirstCompany();
+			std::string Why;
+			CHECK(Host::Close(Why));
+			{
+				const auto Store = Core::MakeStore(Where);
+				RemoveExternalIds(*Store, {"user_public"});
+				if (bRowGone)
+				{
+					Store->Remove("res_users", {Public});
+				}
+			}
+			CHECK(Host::Open(Where, Why));
+			auto Handle = Host::NewEnv();
+			FEnv Env(Handle.get());
+			const FContextScope Archived = Env.WithContext({{"active_test", false}});
+			const FRecordset Made = Env.Ref("base.user_public").Exists();
+			CHECK(Made.Num() == 1 && (Made.Id() == Public) != bRowGone && Made.Related("company_id").Id() == First && Made.Related("company_ids").Contains(First));
+		}
+	});
+	Run("a company is made, and an archived user stays in a company put away, once the first company is put away", [&]
+	{
+		CHECK(Start(Storage("firstaway")));
+		st_id Quinn = 0;
+		{
+			auto Handle = Host::NewEnv();
+			FEnv Env(Handle.get());
+			Quinn = Base::Create(Env["res.users"], Env.Vals({{"name", "Quinn"}, {"login", "quinn"}})).Id();
+			Base::Write(Env["res.users"].Browse({Quinn}), Env.Vals({{"active", false}}));
+			Env.Commit();
+		}
+		const st_id First = ArchiveFirstCompany();
+		const Host::FEnvPtr AdminHandle = Host::NewEnvAs(2);
+		FEnv Admin(AdminHandle.get());
+		const std::string NotYourCompanyMessage = "the user's own company must be one of the companies they work in";
+		CHECK_ERROR(NotYourCompanyMessage, Base::Write(Admin["res.users"].Browse({Quinn}), Admin.Vals({{"active", true}}))); // brought back: checked again
+		CHECK_EQ(Base::Create(Admin["res.company"], Admin.Vals({{"name", "Later"}, {"currency_id", FValue::Ref(Admin.Ref("base.USD").Id())}})).Num(), 1u);
+		CHECK_ERROR(NotYourCompanyMessage, Base::Write(Admin["res.users"].Browse({2}), Admin.Vals({{"company_ids", FValue::Link(Admin["res.company"].Browse({First}))}, {"company_id", FValue::Ref(First)}}))); // an active user: never one put away
+	});
+	Run("the public user: a person who has the login '__public__' is not taken for it; the start stops and names them", [&]
+	{
+		const std::string Where = GPostgres.empty() ? std::string("memory:publicperson") : FreshSchema("publicperson");
+		CHECK(Start(Where));
+		st_id Pat = 0;
+		{
+			const Host::FEnvPtr AdminHandle = Host::NewEnvAs(2); // a person made by an administrator
+			FEnv Admin(AdminHandle.get());
+			Pat = Base::Create(Admin["res.users"], Admin.Vals({{"name", "Pat"}, {"login", "pat"}})).Id();
+			Admin.Commit();
+		}
+		{ // given the login on a build before logins that begin with '__' were the system's: here only the system can
+			auto Handle = Host::NewEnv();
+			FEnv Env(Handle.get());
+			Base::Write(Env.Ref("base.user_public"), Env.Vals({{"login", "__public_was__"}}));
+			Base::Write(Env["res.users"].Browse({Pat}), Env.Vals({{"login", "__public__"}}));
+			Env.Commit();
+		}
+		std::string Why;
+		CHECK(Host::Close(Why));
+		RemoveExternalIds(*Core::MakeStore(Where), {"user_public"});
+		CHECK(!Host::Open(Where, Why));
+		CHECK(Has(Why, "the user 'Pat' (id " + std::to_string(Pat) + ") has the login '__public__'") && Has(Why, "give that user another login"));
+	});
+	Run("an upgrade from base 1.1, which had no public user, makes it and its role, and gives that role to nobody else", [&]
+	{
+		const std::string Where = GPostgres.empty() ? std::string("memory:frombase11") : FreshSchema("frombase11");
+		CHECK(Start(Where));
+		st_id Public = 0, Contact = 0, Role = 0;
+		{
+			auto Handle = Host::NewEnv();
+			FEnv Env(Handle.get());
+			Public = Env.Ref("base.user_public").Id();
+			Contact = Env.Ref("base.partner_public").Id();
+			Role = Env.Ref("base.group_public").Id();
+		}
+		std::string Why;
+		CHECK(Host::Close(Why));
+		{ // as base 1.1 left a database
+			const auto Store = Core::MakeStore(Where);
+			const std::vector<st_id> Its{Public};
+			Store->RelRemove({"res_groups_users_rel", "gid", "uid"}, {Role}, &Its);
+			Store->Remove("res_users", {Public});
+			Store->Remove("res_partner", {Contact});
+			Store->Remove("res_groups", {Role});
+			RemoveExternalIds(*Store, {"user_public", "partner_public", "group_public"});
+			const std::vector<Core::FStoreTerm> IsBase{{"name", ST_EQ, Core::FVal::OfStr("base")}};
+			Store->Update("ir_module_module", Store->Search("ir_module_module", IsBase, {}), Core::FRow{{"latest_version", Core::FVal::OfStr("1.1")}});
+		}
+		CHECK(Host::Open(Where, Why));
+		auto Handle = Host::NewEnv();
+		FEnv Env(Handle.get());
+		const FRecordset Strangers = Env.Ref("base.group_public").Exists();
+		CHECK(Strangers.Num() == 1 && Strangers.Id() != Role);
+		CHECK(Env.Ref("base.user_public").Related("group_ids").Ids() == std::vector<st_id>{Strangers.Id()});
+		CHECK(!Env.Ref("base.user_admin").Related("group_ids").Contains(Strangers.Id())); // nor the administrator
+	});
+	Run("the public user: a role, a limit or a password it was given past the checks is taken away at the next start, and said once", [&]
+	{
+		const std::string Where = GPostgres.empty() ? std::string("memory:publicheld") : FreshSchema("publicheld");
+		CHECK(Start(Where));
+		st_id Public = 0, Settings = 0, Shipped = 0;
+		{ // the system passes every check: a limit line and a password of an earlier run
+			auto Handle = Host::NewEnv();
+			FEnv Env(Handle.get());
+			Public = Env.Ref("base.user_public").Id();
+			Settings = Env.Ref("base.group_system").Id();
+			Shipped = Env.Ref("base.group_public").Id();
+			Base::Create(Env["res.groups.limit"], Env.Vals({{"user_id", FValue::Ref(Public)}, {"group_id", FValue::Ref(Shipped)}, {"company_ids", FValue::Ids({Env.Ref("base.main_company").Id()})}}));
+			Base::Write(Env.Ref("base.user_public"), Env.Vals({{"password", "known to somebody"}}));
+			Env.Commit();
+		}
+		std::string ErrorText;
+		CHECK(Host::Close(ErrorText));
+		{ // and a role in place of its own, as SQL writes it
+			const auto Store = Core::MakeStore(Where);
+			const std::vector<st_id> Its{Public};
+			Store->RelRemove({"res_groups_users_rel", "gid", "uid"}, {Shipped}, &Its);
+			Store->RelAdd({"res_groups_users_rel", "gid", "uid"}, Settings, {Public});
+		}
+		const auto Told = [&]
+		{
+			std::string Out;
+			{
+				auto Handle = Host::NewEnv();
+				FEnv Env(Handle.get());
+				const FRecordset User = Env["res.users"].Browse({Public});
+				CHECK(User.Related("group_ids").Ids() == std::vector<st_id>{Shipped} && User.Related("role_limit_ids").IsEmpty() && User.Get("password").AsStr().empty());
+				for (const FRecordset Notice : Base::Search(Env["ir.notice"], FDomain{{"key", ST_EQ, "base.user_public"}}))
+				{
+					Out += std::string(Notice.Get("name").AsStr()) + " (" + std::to_string(Notice.Get("times").AsInt()) + ")\n";
+				}
+			}
+			return Out;
+		};
+		CHECK(Host::Open(Where, ErrorText));
+		const std::string Once = Told();
+		CHECK(Has(Once, "Settings'") && Has(Once, "Public' to some companies") && Has(Once, "the role 'Public' given back") && Has(Once, "a password") && Has(Once, "(1)\n"));
+		CHECK(Host::Close(ErrorText) && Host::Open(Where, ErrorText));
+		CHECK_EQ(Told(), Once); // all is as shipped: nothing more is said
+	});
+
+	Run("the public user: what an app gives it is taken away after its data files and every hook, at install, upgrade and uninstall", [&]
+	{
+		const std::string Where = GPostgres.empty() ? std::string("memory:publicgift") : FreshSchema("publicgift");
+		CHECK(Start(Where));
+		std::string Why;
+		const auto Seen = [&] { // the roles it holds itself, and what the notice says
+			std::string Out;
+			auto Handle = Host::NewEnv();
+			FEnv Env(Handle.get());
+			CHECK_EQ(Env.Ref("base.user_public").Related("group_ids").Ids(), (std::vector<st_id>{Env.Ref("base.group_public").Id()}));
+			for (const FRecordset Notice : Base::Search(Env["ir.notice"], FDomain{{"key", ST_EQ, "base.user_public"}}))
+			{
+				Out += std::string(Notice.Get("name").AsStr()) + "\n";
+			}
+			return Out;
+		};
+		CHECK(Install({"tpublicgift"}, &Why));
+		const std::string Installed = Seen();
+		CHECK(Has(Installed, "'Given by a file' taken away") && Has(Installed, "'Given by a hook' taken away") && Has(Installed, "'Beneath the public' taken away"));
+		CHECK(Has(Installed, "The role 'Public' is built on 'Beneath the public': left as it is"));
+		CHECK(Host::Upgrade({"tpublicgift"}, Why));
+		CHECK(Has(Seen(), "'Given by a file' taken away"));
+		CHECK(Host::Close(Why) && Host::Open(Where, Why));
+		CHECK(Has(Seen(), "built on 'Beneath the public'"));
+		CHECK(Host::Uninstall("tpublicgift", Why));
+		CHECK(Has(Seen(), "Internal User' taken away"));
+	});
+
 	Run("a company needs a contact with a name, and the contact keeps it", [&]
 	{
 		CHECK(Start(Storage("nameless")));
@@ -851,7 +1076,7 @@ static void UserTests()
 	});
 }
 
-static const FArea GArea("users", {&AppTnewrole}, []
+static const FArea GArea("users", {&AppTnewrole, &AppTpublicGift}, []
 {
 	UserTests();
 });

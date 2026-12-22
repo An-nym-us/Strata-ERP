@@ -14,7 +14,7 @@ function wordsIn(files) {
 // How many lines declare or define a function, by its name.
 function declarations(files) {
   const count = new Map()
-  const first = /^\t*(?:(?:template\s*<.*>|static|inline|virtual|explicit|constexpr|friend|extern|\[\[\w+\]\]|STRATA_\w+)\s+)*[\w:]+(?:<.*>)?[\s*&]+(?:STRATA_CALL\s+)?(?:\w+::)*(\w+)\(/
+  const first = /^\t*(?:template\s*<.*>\s+)?(?:(?:static|inline|virtual|explicit|constexpr|friend|extern|\[\[\w+\]\]|STRATA_\w+)\s+)*[\w:]+(?:<.*>)?[\s*&]+(?:STRATA_CALL\s+)?(?:\w+::)*(\w+)\(/
   for (const line of files.flatMap((file) => read(file).split('\n'))) {
     const found = /^\s*(\/\/|(return|else|throw|delete|new|case)\b)/.test(line) ? null : first.exec(line)
     if (found && !line.split('(')[0].includes('=')) {

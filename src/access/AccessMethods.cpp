@@ -7,6 +7,9 @@
 
 #include <Strata/BaseModels.h>
 
+#include <algorithm>
+#include <iterator>
+
 namespace Strata::Core
 {
 	namespace
@@ -20,6 +23,9 @@ namespace Strata::Core
 		TMethod<void()> ComputeAccessSummary{"_compute_access_summary"}; // res.groups: what the role may do, to show
 		TMethod<void()> CheckLimits{"_check_limits"};                    // res.groups.limit: it names a company, and no role that manages users
 		TMethod<void()> CheckAdministrator{"_check_administrator"};      // res.users, res.groups: somebody is left who administers
+		// The fields of a role that say what it may do: its rule switches. Its access rows (model_access) are guarded by the
+		// rows' own create, write and delete, whichever side they are written from (RequireOwnRows).
+		constexpr const char* FieldsOfRights[] = {"rule_groups", "forbid_rule_ids", "remove_rule_ids"};
 
 		// res.groups: what a role is checked for when it is saved or deleted, and what it may do, to show.
 		void DefineRoleMethods(FAppDef& App)
@@ -56,6 +62,11 @@ namespace Strata::Core
 				.Method(Base::Write, [](TCall<bool(FVals)>& Self, FVals Vals)
 			{
 				RequireOwnRoles(Self, OnlyPeople(Vals));
+				if (std::any_of(std::begin(FieldsOfRights), std::end(FieldsOfRights), [&](const char* Field)
+				{ return Vals.Has(Field); }))
+				{
+					KeepPublicRights(Self);
+				}
 				bool bDone = false;
 				SaveRoles(Self, Vals, [&]
 				{
@@ -67,7 +78,7 @@ namespace Strata::Core
 			{
 				RequireOwnRoles(Self, false);
 				RequireAppBasesKept(Self.Related("implied_by_ids"));
-				KeepRootRoles(Self);
+				KeepSystemAndPublicRoles(Self);
 				const Strata::FEnv Env = Self.Env();
 				const bool bDone = Self.Super();
 				RequireAdministrator(Env);
@@ -135,12 +146,22 @@ namespace Strata::Core
 		{
 			FModelBuilder(ModelDefOf(App, "res.groups.limit")).Method(CheckLimits, [](TCall<void()>& Self)
 			{
+				KeepPublicLimits(Self);
 				for (uint32_t Index = 0; Index < Self.Num(); ++Index)
 				{
 					RequireLimitMeans(Self[Index]);
 				}
 				RequireLimitsAllowed(Self.Env().Sudo());
-			}).Constrains("_check_limits", {"user_id", "group_id", "company_ids"});
+			}).Constrains("_check_limits", {"user_id", "group_id", "company_ids"})
+				.Method(Base::Write, [](TCall<bool(FVals)>& Self, FVals Vals)
+			{
+				KeepPublicLimits(Self); // the lines as they were: the check above sees them as they are after
+				return Self.Super(Vals);
+			}).Method(Base::Unlink, [](TCall<bool()>& Self)
+			{
+				KeepPublicLimits(Self);
+				return Self.Super();
+			});
 			for (const auto& [Model, Roles] : {std::pair("res.users", "group_ids"), std::pair("res.groups", "user_ids")})
 			{
 				FModelBuilder(ModelDefOf(App, Model)).Method(CheckLimits, [](TCall<void()>& Self)

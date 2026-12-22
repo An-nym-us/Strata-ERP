@@ -1,6 +1,6 @@
 {
   "name": "base",
-  "version": "1.2",
+  "version": "1.3",
   "summary": "What every app builds on: users, roles, companies, contacts, menus and settings",
   "data": ["data/res_currency_data.xml", "security/base_groups.xml", "security/ir.model.access.csv", "views/base_views.xml"]
 }

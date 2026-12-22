@@ -83,7 +83,7 @@ namespace Strata::Core
 				ReadLimits();
 				ReadOptions();
 				ReadPaths();
-				if (!Field.ComputeName.empty() || !Field.Related.empty())
+				if (!Field.ComputeName.empty() || !Field.Related.empty() || !Field.SumOf.empty())
 				{
 					ReadComputed();
 				}
@@ -332,6 +332,34 @@ namespace Strata::Core
 					{
 						throw FError(Where + ": Inverse() belongs on a computed field that holds one value");
 					}
+				}
+				ReadTotal();
+			}
+			// A total of children (SumOf, CountOf): worked out by the framework when read, never stored.
+			void ReadTotal()
+			{
+				if (!Has(AttributeNames().SumOf))
+				{
+					return;
+				}
+				const std::string Path = Text(AttributeNames().SumOf);
+				for (const std::string& Step : Split(Path, '.'))
+				{
+					Field.SumOf.push_back(MakePermanentName(Step));
+				}
+				Field.Depends = {Path};
+				if (Field.SumOf.size() > 2 || !Field.ComputeName.empty()) // a related field is refused below: it is not a number
+				{
+					throw FError(Where + " is a total of children: SumOf(\"children\", \"number\") or CountOf(\"children\"), with no compute method and no other path");
+				}
+				if (On(AttributeNames().Store))
+				{
+					throw FError(Where + " is a total of children, worked out when it is read: it is never stored. Leave out Store().");
+				}
+				const bool bFits = Field.SumOf.size() == 1 ? Type == ST_F_INT : Type == ST_F_FLOAT || Type == ST_F_MONETARY || Type == ST_F_INT;
+				if (!bFits)
+				{
+					throw FError(Where + " is a total of children, so it is a Float or Monetary field (SumOf) or an Integer one (CountOf, or SumOf whole numbers)");
 				}
 			}
 			void ReadComputed()

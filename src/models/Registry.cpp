@@ -158,6 +158,10 @@ namespace Strata::Core
 				{
 					Model->RecName = MakePermanentName(Value->StringValue);
 				}
+				if (const FVal* Value = ModelDef->Attr(AttributeNames().ParentName))
+				{
+					Model->TreeParentName = MakePermanentName(Value->StringValue);
+				}
 				if (const FVal* Value = ModelDef->Attr(AttributeNames().Order))
 				{
 					Model->OrderSpec = Value->StringValue;
@@ -225,7 +229,7 @@ namespace Strata::Core
 			Model->Order = ParseOrder(Model.get(), Model->OrderSpec);
 		}
 		CheckThroughLinks(*this);
-		ContextDependents = SetupComputed(*this);
+		ContextDependents = SetupComputed(*this, Warnings);
 		SetupConstraints(*this);
 		SetupWatchedSlots(*this);
 		SetupRecordRules(*this);

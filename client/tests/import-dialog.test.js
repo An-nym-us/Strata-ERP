@@ -1,8 +1,8 @@
 // Unit tests of the import dialog's file reading: when a sheet or separator is chosen while another
 // read is on its way, only the newest answer sets the file and the preview.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { loadComponent } from './component.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
@@ -10,19 +10,7 @@ const { api } = await import('../src/server/api.js')
 
 const dialogFile = new URL('../src/exchange/ImportDialog.vue', import.meta.url)
 
-// Loads the component's own script block with its imports pointed at the real files, so the tests
-// drive the setup() the browser uses. No template is compiled.
-async function loadComponent() {
-  const found = /<script>([\s\S]*?)<\/script>/.exec(readFileSync(dialogFile, 'utf8'))
-  assert.ok(found)
-  const code = found[1].replace(
-    /from '([^']+)'/g,
-    (whole, spec) => `from '${spec === 'vue' ? import.meta.resolve('vue') : new URL(spec, dialogFile).href}'`,
-  )
-  return (await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)).default
-}
-
-const ImportDialog = await loadComponent()
+const ImportDialog = await loadComponent(dialogFile)
 const settle = () => new Promise((done) => setImmediate(done))
 
 function answerLater() {

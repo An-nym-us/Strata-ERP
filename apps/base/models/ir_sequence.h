@@ -91,11 +91,13 @@ namespace Strata
 
 		FChar Name = Char("name").Required();
 		FChar Code = Char("code").String("Sequence Code").Index();
-		FSelection Implementation = Selection("implementation", {{"standard", "Standard"}, {"no_gap", "No gap"}}).Default("standard").Required().Help("Both give every number once and in order. Strata keeps the sequence's row locked until the transaction ends, so neither leaves gaps.");
+		FSelection Implementation = Selection("implementation", {{"standard", "Standard"}, {"no_gap", "No gap"}}).Default("standard").Required().Help("Standard: nobody waits for a number, and one taken by work that was then cancelled is skipped. No gap: every number is used, and whoever takes one waits until the one before has saved; for invoices and other documents the law wants numbered without gaps.");
 		FBoolean Active = Boolean("active").Default(true);
 		FChar Prefix = Char("prefix").Help("Text before the number. May hold %(year)s, %(y)s, %(month)s, %(day)s, %(doy)s, %(h24)s, %(min)s, %(sec)s.");
 		FChar Suffix = Char("suffix").Help("Text after the number.");
 		FInteger NumberNext = Integer("number_next").String("Next Number").Default(1).Required();
+		// As Odoo: a standard sequence counts beside number_next, apart from the transaction; this is the number it gives next.
+		FInteger NumberNextActual = Integer("number_next_actual").String("Actual Next Number").Compute("_compute_number_next_actual").Inverse("_inverse_number_next_actual").Depends({"number_next", "number_increment", "implementation"}).Help("The number the sequence gives next.");
 		FInteger NumberIncrement = Integer("number_increment").String("Step").Default(1).Required();
 		FInteger Padding = Integer("padding").String("Sequence Size").Default(0).Required().Help("The number is filled with zeros on the left up to this many digits.");
 		FMany2one CompanyId = Many2one("company_id", "res.company").String("Company");
@@ -110,6 +112,49 @@ namespace Strata
 		                              .OnFor({"base.group_user"});
 		FRecordRule SystemRule = Rule("ir_sequence_rule_system", FLocText("Base", "RuleSequenceAll", "Every sequence"), FDomain()).OnFor({"base.group_system"});
 
+		STRATA_METHOD("_compute_number_next_actual", ComputeNumberNextActual)
+		void ComputeNumberNextActual_Implementation()
+		{
+			for (FIrSequence& One : *this)
+			{
+				One.NumberNextActual = NextNumber(One);
+			}
+		}
+
+		STRATA_METHOD("_inverse_number_next_actual", InverseNumberNextActual)
+		void InverseNumberNextActual_Implementation()
+		{
+			for (FIrSequence& One : *this)
+			{
+				const int64_t Wanted = One.NumberNextActual;
+				One.NumberNext = Wanted;
+			}
+		}
+
+		// A standard sequence counts again from number_next whenever it, the step or the kind changes; before the step or
+		// the kind changes, the number it would give next is written there, so nothing is given twice.
+		STRATA_METHOD("write", OnWrite)
+		bool OnWrite_Implementation(FSuper Super, FVals Vals)
+		{
+			if (!Vals.Has("number_next") && !Vals.Has("number_increment") && !Vals.Has("implementation"))
+			{
+				return Super(Vals);
+			}
+			if (!Vals.Has("number_next"))
+			{
+				for (FIrSequence& One : *this)
+				{
+					One.NumberNext = NextNumber(One); // counts again from there, by this same write
+				}
+			}
+			const bool bDone = Super(Vals);
+			for (FIrSequence& One : *this)
+			{
+				FRecordset(One).RestartNumbersBeside("number_next");
+			}
+			return bDone;
+		}
+
 		// The next name of this sequence: takes the number and moves the sequence on.
 		STRATA_METHOD("next_by_id", NextById)
 		std::string NextById_Implementation()
@@ -119,13 +164,30 @@ namespace Strata
 			// As Odoo: whoever may read a sequence may take its next number; the counting itself is the system's.
 			Self.CheckAccess(EPerm::Read);
 			const int64_t Step = NumberIncrement;
-			std::string Number = std::to_string(Self.Sudo().Increment("number_next", Step ? Step : 1));
+			const FRecordset Counting = Self.Sudo();
+			std::string Number = std::to_string(CountsBeside(*this) ? Counting.TakeNumberBeside("number_next", Step ? Step : 1) : Counting.Increment("number_next", Step ? Step : 1));
 			const int64_t Width = Padding;
 			if (static_cast<int64_t>(Number.size()) < Width)
 			{
 				Number.insert(0, static_cast<size_t>(Width) - Number.size(), '0');
 			}
 			return Detail::SequenceText(std::string(Prefix)) + Number + Detail::SequenceText(std::string(Suffix));
+		}
+
+		// Whether the numbers come from the counter beside number_next, which only counts up, by 1,000,000,000 at the most
+		// (a step of 0 is 1). A standard sequence with another step, one that counts down, gives and keeps its numbers in
+		// number_next itself, as one without gaps does.
+		static bool CountsBeside(FIrSequence& One)
+		{
+			const int64_t Step = One.NumberIncrement;
+			return std::string(One.Implementation) == "standard" && Step >= 0 && Step <= 1000000000;
+		}
+
+		// The number a sequence gives next, without taking it.
+		static int64_t NextNumber(FIrSequence& One)
+		{
+			const int64_t Step = One.NumberIncrement;
+			return CountsBeside(One) ? FRecordset(One).NextNumberBeside("number_next", Step ? Step : 1) : static_cast<int64_t>(One.NumberNext);
 		}
 
 		// The next name of the sequence with this code: the one of the company the

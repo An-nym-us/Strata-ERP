@@ -14,10 +14,77 @@ namespace Strata::Server
 	namespace
 	{
 
-		// {"id": 7, "values": {...}}: a record and what changes on it.
+		// {"id": 7, "values": {...}}: a record and what changes on it. With "was", what the screen showed of those fields.
 		bool IsChange(const FJson& One)
 		{
 			return One.contains("id") && One["id"].is_number_integer() && One.contains("values"); // untested (without "One.contains("id")"): a name that is not there would be read
+		}
+
+		// The same as a write of that one record: {"ids": [7], "values": {...}}.
+		FJson WriteOfOne(const FJson& Change)
+		{
+			FJson Single = Change;
+			Single["ids"] = FJson::array({Change["id"]});
+			Single.erase("id");
+			return Single;
+		}
+
+		// Whether a field holds what a screen showed of it, by the kind of field. A link is the record it points at, whatever
+		// that one is called by now: for a reference, of which model too. Anything else is its whole value.
+		bool IsAsShown(const Core::FField& Field, const FJson& Now, const FJson& OnScreen)
+		{
+			const bool bReference = Field.Type == ST_F_REFERENCE;
+			if (Field.Type != ST_F_MANY2ONE && !bReference)
+			{
+				return Now == OnScreen;
+			}
+			const auto Linked = [bReference](const FJson& Value) -> FJson
+			{
+				if (!Value.contains("id")) // none, or the bare number of a client of its own
+				{
+					return Value;
+				}
+				return bReference ? FJson::array({Value.value("model", FJson()), Value["id"]}) : Value["id"];
+			};
+			return Linked(Now) == Linked(OnScreen);
+		}
+
+		// A save from a screen says what the screen showed of the fields it changes ("was"): the screen may be hours old, or
+		// have missed what others saved. What is read here is the version the change is checked against when it is written: a
+		// save by somebody else in between is a clash, and the request is done again, which then finds what they saved.
+		// Where one of those fields holds something else by now, the save is refused, and the answer says what each such field
+		// holds and who saved last, for the person to choose. What others changed in fields this save leaves alone is no
+		// clash: both changes stay.
+		void RefuseChangedMeanwhile(FRequest& ClientRequest, FModelClass* Model, const FRecordset& Records, const FJson& Was)
+		{
+			if (!Was.is_object() || Records.Num() != 1)
+			{
+				RefuseRequest(400, "\"was\" goes with one record: what the screen showed of the fields that change, like {\"name\": \"Ada\"}");
+			}
+			FJson Names = FJson::array();
+			for (const auto& [Name, OnScreen] : Was.items())
+			{
+				Names.push_back(Name);
+			}
+			const Core::FField* const Writer = Model->FieldNamed(FindPermanentName("write_uid"));
+			if (Writer && IsVisibleToUser(Model, *Writer) && !Was.contains("write_uid")) // untested: every model has write_uid, none of the tests' hides it, and one asked twice is answered once
+			{
+				Names.push_back("write_uid");
+			}
+			const FJson Now = RecordsJson(ClientRequest, Records.Raw(), SlotsFrom(Model, &Names)).at(0);
+			FJson Theirs = FJson::object();
+			for (const auto& [Name, OnScreen] : Was.items())
+			{
+				if (!IsAsShown(*Model->FieldNamed(FindPermanentName(Name)), Now.at(Name), OnScreen)) // there: it was read just now
+				{
+					Theirs[Name] = Now.at(Name);
+				}
+			}
+			if (!Theirs.empty())
+			{
+				const FJson Details{{"theirs", std::move(Theirs)}, {"by", Now.contains("write_uid") ? Now["write_uid"] : FJson()}};
+				throw FProblem{409, NSLOCTEXT("Server", "ChangedMeanwhile", "Somebody else saved this record since it was shown here.").ToString(), "ChangedMeanwhile", Details};
+			}
 		}
 
 		// The number one before (-1) or after (1) this one in an order.
@@ -192,20 +259,24 @@ namespace Strata::Server
 			bool bAll = true;
 			for (const FJson& One : In["each"])
 			{
-				if (One.size() != 2 || !IsChange(One))
+				if (One.size() != (One.contains("was") ? 3U : 2U) || !IsChange(One))
 				{
 					RefuseRequest(400, "each of \"each\" is a record and what changes on it, like {\"id\": 7, \"values\": {\"name\": \"Ada\"}}");
 				}
-				bAll = DoWrite(ClientRequest, Model, FJson{{"ids", FJson::array({One["id"]})}, {"values", One["values"]}})["ok"].get<bool>() && bAll;
+				bAll = DoWrite(ClientRequest, Model, WriteOfOne(One))["ok"].get<bool>() && bAll; // untested: only an app whose write answers false
 			}
 			return FJson{{"ok", bAll}};
 		}
-		RefuseUnknownKeys(In, {"ids", "values"}, "write");
+		RefuseUnknownKeys(In, {"ids", "values", "was"}, "write");
 		if (!In.contains("values"))
 		{
 			RefuseRequest(400, "\"values\" is missing: the field values to change");
 		}
 		const FRecordset Records = RecordsFrom(ClientRequest, Model, In, true);
+		if (In.contains("was"))
+		{
+			RefuseChangedMeanwhile(ClientRequest, Model, Records, In["was"]);
+		}
 		FJson Out = FJson::object();
 		Out["ok"] = static_cast<bool>(Base::Write(Records, ValsFrom(ClientRequest, Model, In["values"], "\"values\"")));
 		return Out;
@@ -225,7 +296,7 @@ namespace Strata::Server
 			Dragged = Moved["id"].get<st_id>();
 			if (!Moved["values"].empty()) // untested (always so): no values change nothing
 			{
-				DoWrite(ClientRequest, Model, FJson{{"ids", FJson::array({Moved["id"]})}, {"values", Moved["values"]}});
+				DoWrite(ClientRequest, Model, WriteOfOne(Moved));
 			}
 		}
 		const std::string Name = In.contains("field") && In["field"].is_string() ? In["field"].get<std::string>() : "sequence";
@@ -314,7 +385,7 @@ namespace Strata::Server
 			}
 			Name = In["name"].get<std::string>();
 		}
-		const int64_t Limit = NumberUnder(In, "limit", 1000000, "\"limit\" is a whole number; 0 means no limit").value_or(100);
+		const int64_t Limit = NumberUnder(In, "limit", 1000000000, "\"limit\" is a whole number; 0 means no limit").value_or(100);
 		const FDomain& Conditions = DomainUnder(ClientRequest, Model, In, 0);
 		const FRecordset Found = Base::NameSearch(ClientRequest.All(Model), Name, Conditions, Limit);
 		FJson Out = FJson::object();

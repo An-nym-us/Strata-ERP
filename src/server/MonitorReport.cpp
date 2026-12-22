@@ -37,7 +37,7 @@ namespace Strata::Server
 		using FClock = std::chrono::steady_clock;
 
 		constexpr size_t MostRoutes = 500;    // more kinds of request than this are counted as "other"
-		constexpr size_t MostTimes = 4096;    // times kept for one route in 10 s; more are counted, not timed
+		constexpr size_t MostTimes = 4096;    // times kept for one route between two reports; more are counted, not timed
 		constexpr size_t RoutesReported = 50; // the busiest, as many as the hub takes (monitor/src/report.mjs)
 
 		struct FRouteCount
@@ -200,12 +200,12 @@ namespace Strata::Server
 		std::vector<std::string> Parts;
 		for (size_t From = 0; From < Path.size() && Parts.size() < 4;)
 		{
-			const size_t To = std::min(Path.find('/', From), Path.find('?', From));
+			const size_t To = Path.find('/', From); // the path as the edge decoded it, without the query: a '?' is a letter of it
 			if (To != From)
 			{
 				Parts.push_back(Path.substr(From, To - From));
 			}
-			if (To == std::string::npos || Path[To] == '?')
+			if (To == std::string::npos)
 			{
 				break;
 			}

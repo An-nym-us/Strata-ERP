@@ -39,7 +39,8 @@ namespace Strata::Core::Jobs
 	// Whether somebody asked for an action to run at a moment that has come (ir.cron._trigger).
 	bool HasDueTrigger();
 	// The job whose turn it is, taken by this server; none when nothing waits. `bListens`: one of those that mostly wait for
-	// something to happen (ir.cron's "listens"), which have a thread of their own; without it either kind.
+	// something to happen (ir.cron's "listens"), which have a thread of their own; without it either kind. None either while the
+	// jobs are interrupted: one would only be given back, and taken again at once.
 	std::optional<FTaken> TakeNext(std::optional<bool> bListens = std::nullopt);
 	void RunTaken(const FTaken& Job, std::string& Problems);
 	// Writes down how far the jobs running here are and that they live; passes on that somebody wants one stopped. To be
@@ -48,6 +49,7 @@ namespace Strata::Core::Jobs
 	// For as long as this is on, the jobs running here give up at their next step and wait for another turn: the server
 	// stops, or its apps are to be changed.
 	void Interrupt(bool bNow);
+	bool IsInterrupted();
 
 	// How far the job that runs on this thread is; nothing outside of one. Throws when it is to stop.
 	void NoteProgress(int64_t Done, int64_t Total);

@@ -1,7 +1,0 @@
-id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
-access_website_system,website Settings,model_website,base.group_system,1,0,0,0
-access_website_page_system,website.page Settings,model_website_page,base.group_system,1,0,0,0
-access_website_asset_system,website.asset Settings,model_website_asset,base.group_system,1,0,0,0
-access_website_public,website Public,model_website,base.group_public,1,0,0,0
-access_website_page_public,website.page Public,model_website_page,base.group_public,1,0,0,0
-access_website_asset_public,website.asset Public,model_website_asset,base.group_public,1,0,0,0

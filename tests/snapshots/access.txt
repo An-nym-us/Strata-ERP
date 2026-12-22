@@ -28,6 +28,7 @@ field   ir.mail_server.smtp_sealed is never sent
 field   ir.notice.message.changes is never sent
 field   ir.notice.message.named is never sent
 field   ir.open.link.key_hash is never sent
+field   ir.printer.job.station is never sent
 field   ir.setting.secret_value is never sent
 field   mail.alias.alias_defaults is never sent
 field   mail.mail.body is never sent
@@ -62,9 +63,11 @@ field   res.groups.session_days for [base.group_system]
 field   res.partner.message.changes is never sent
 field   res.partner.message.named is never sent
 field   res.partner.revenue for [sale.group_sale_salesman]
+field   res.partner.sale_order_count for [sale.group_sale_salesman]
 field   res.users.agent.key_hash is never sent
 field   res.users.apikeys.key is never sent
 field   res.users.company_id for [base.group_erp_manager]
+field   res.users.passkey.answered.question is never sent
 field   res.users.passkey.credential_id is never sent
 field   res.users.passkey.public_key is never sent
 field   res.users.password is never sent
@@ -110,12 +113,19 @@ model   project.task.message is written by its own methods alone, whatever the r
 model   res.partner.activity is for whoever may open, or change, the record in its res_id
 model   res.partner.message is for whoever may open, or change, the record in its res_id
 model   res.partner.message is written by its own methods alone, whatever the rights say
-model   res.users.apikeys has no rows of rights: Settings may do everything on it
-model   res.users.password_link has no rows of rights: Settings may do everything on it
-model   res.users.session has no rows of rights: Settings may do everything on it
+model   res.users.agent is made and changed by the login code alone, sudo and the system included
+model   res.users.agent.app is made and changed by the login code alone, sudo and the system included
+model   res.users.apikeys is made and changed by the login code alone, sudo and the system included
+model   res.users.apikeys is written by its own methods alone, whatever the rights say
+model   res.users.passkey is made and changed by the login code alone, sudo and the system included
+model   res.users.password_link is made and changed by the login code alone, sudo and the system included
+model   res.users.password_link is written by its own methods alone, whatever the rights say
+model   res.users.session is made and changed by the login code alone, sudo and the system included
+model   res.users.session is written by its own methods alone, whatever the rights say
 model   sale.order.activity is for whoever may open, or change, the record in its res_id
 model   sale.order.message is for whoever may open, or change, the record in its res_id
 model   sale.order.message is written by its own methods alone, whatever the rights say
+public  whoever is not logged in holds [base.group_public]
 right   fetchmail.server: base.group_system allow read write create unlink
 right   helpdesk.sla.status: helpdesk.group_helpdesk_user allow read
 right   helpdesk.sla: helpdesk.group_helpdesk_manager allow read write create unlink
@@ -199,6 +209,7 @@ right   res.users.agent.app: base.group_system allow read
 right   res.users.agent.deed: base.group_system allow read
 right   res.users.agent: base.group_system allow read
 right   res.users.history: base.group_system allow read
+right   res.users.passkey.answered: base.group_system allow read
 right   res.users.passkey: base.group_system allow read
 right   res.users.settings: base.group_user allow read write
 right   res.users.twofactor: base.group_system allow read
@@ -213,24 +224,6 @@ right   resource.calendar: base.group_user allow read
 right   sale.order.line: sale.group_sale_salesman allow read write create unlink
 right   sale.order: sale.group_sale_manager allow read write create unlink
 right   sale.order: sale.group_sale_salesman allow read write create
-right   studio.change_set: base.group_system allow read
-right   studio.draft_revision: base.group_system allow read
-right   studio.entity: base.group_system allow read
-right   studio.event: base.group_system allow read
-right   studio.preview: base.group_system allow read
-right   studio.published_revision: base.group_public allow read
-right   studio.published_revision: base.group_system allow read
-right   studio.setting: base.group_system allow read
-right   uom.category: stock.group_stock_manager allow read write create unlink
-right   uom.category: stock.group_stock_user allow read
-right   uom.uom: stock.group_stock_manager allow read write create unlink
-right   uom.uom: stock.group_stock_user allow read
-right   website.asset: base.group_public allow read
-right   website.asset: base.group_system allow read
-right   website.page: base.group_public allow read
-right   website.page: base.group_system allow read
-right   website: base.group_public allow read
-right   website: base.group_system allow read
 role    base.group_allow_export includes [] held by [base.user_admin]
 role    base.group_allow_import includes [] held by []
 role    base.group_erp_manager includes [base.group_partner_manager, base.group_user] held by []
@@ -248,9 +241,6 @@ role    project.group_project_user includes [base.group_user] held by []
 role    sale.group_sale_manager includes [sale.group_sale_salesman_all_leads] held by [base.user_admin]
 role    sale.group_sale_salesman includes [base.group_user] held by []
 role    sale.group_sale_salesman_all_leads includes [sale.group_sale_salesman] held by []
-role    stock.group_stock_manager includes [stock.group_stock_user] held by [base.user_admin]
-role    stock.group_stock_user includes [base.group_user] held by []
-role    stock.group_uom includes [] held by []
 rule    helpdesk.sla.status: helpdesk.helpdesk_sla_status_comp_rule for [] read write create unlink where [('team_id.company_id', 'in', company_ids)]
 rule    helpdesk.sla.status: helpdesk.helpdesk_sla_status_manager_rule for [helpdesk.group_helpdesk_manager] read write create unlink where []
 rule    helpdesk.sla.status: helpdesk.helpdesk_sla_status_visibility_rule for [helpdesk.group_helpdesk_user] read write create unlink where ['|', '|', ('team_id.privacy_visibility', '=', 'internal'), ('team_id.member_ids', '=', user.id), ('user_id', '=', user.id)]
@@ -307,19 +297,6 @@ rule    sale.order: sale.sale_order_comp_rule for [] read write create unlink wh
 rule    sale.order: sale.sale_order_confirmed for [] write unlink where [('state', '=', 'sale')]
 rule    sale.order: sale.sale_order_personal_rule for [sale.group_sale_salesman] read write create unlink where ['|', ('user_id', '=', user.id), ('user_id', '=', False)]
 rule    sale.order: sale.sale_order_see_all for [sale.group_sale_salesman_all_leads] read write create unlink where []
-rule    studio.change_set: studio.studio_change_set_company_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
-rule    studio.draft_revision: studio.studio_draft_revision_company_rule for [] read write create unlink where [('change_set_id.company_id', 'in', company_ids)]
-rule    studio.entity: studio.studio_entity_company_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
-rule    studio.event: studio.studio_event_company_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
-rule    studio.preview: studio.studio_preview_company_rule for [] read write create unlink where [('change_set_id.company_id', 'in', company_ids)]
-rule    studio.published_revision: studio.studio_published_revision_company_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
-rule    studio.published_revision: studio.studio_published_revision_public_rule for [base.group_public] read write create unlink where [('is_current', '=', True)]
-rule    website.asset: website.website_asset_company_rule for [] read write create unlink where [('website_id.company_id', 'in', company_ids)]
-rule    website.asset: website.website_asset_public_rule for [base.group_public] read write create unlink where [('website_id.status', '=', 'active')]
-rule    website.page: website.website_page_company_rule for [] read write create unlink where [('website_id.company_id', 'in', company_ids)]
-rule    website.page: website.website_page_public_rule for [base.group_public] read write create unlink where [('current_published_revision_id', '!=', 0), ('website_id.status', '=', 'active')]
-rule    website: website.website_company_rule for [] read write create unlink where [('company_id', 'in', company_ids)]
-rule    website: website.website_public_rule for [base.group_public] read write create unlink where [('status', '=', 'active')]
 shown   a part of base.view_company_form to [base.group_company_branches]
 shown   a part of base.view_company_list to [base.group_company_branches]
 shown   a part of base.view_groups_form to [base.group_multi_company]
@@ -338,12 +315,6 @@ shown   a part of resource.resource_calendar_form to [base.group_multi_company]
 shown   a part of resource.resource_calendar_list to [base.group_multi_company]
 shown   a part of sale.view_order_form to [base.group_multi_company]
 shown   a part of sale.view_partner_list_sale to [sale.group_sale_salesman]
-shown   a part of stock.view_uom_category_form to [stock.group_uom]
-shown   a part of stock.view_uom_category_list to [stock.group_uom]
-shown   a part of stock.view_uom_category_search to [stock.group_uom]
-shown   a part of stock.view_uom_uom_form to [stock.group_uom]
-shown   a part of stock.view_uom_uom_list to [stock.group_uom]
-shown   a part of stock.view_uom_uom_search to [stock.group_uom]
 shown   base.menu_action_country to [base.group_system]
 shown   base.menu_action_jobs to [base.group_system]
 shown   base.menu_action_notices to [base.group_system]
@@ -360,7 +331,3 @@ shown   project.menu_main_pm to [project.group_project_user]
 shown   project.menu_project_config to [project.group_project_manager]
 shown   resource.menu_resource_calendar to [base.group_system]
 shown   sale.menu_sale_root to [sale.group_sale_salesman]
-shown   stock.menu_stock_configuration to [stock.group_stock_user]
-shown   stock.menu_stock_root to [stock.group_stock_user]
-shown   stock.menu_uom_category to [stock.group_uom]
-shown   stock.menu_uom_uom to [stock.group_uom]

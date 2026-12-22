@@ -29,19 +29,24 @@ namespace Strata::Core
 	// role may do, and say it again at every upgrade. A role built on it is the way to change that.
 	void RequireOwnRoles(const FRecordset& Roles, bool bOnlyPeople);
 	// The same for access rows: a row an app ships, or one on a role an app ships.
-	void RequireOwnRows(const FRecordset& Rows);
+	void RequireOwnRows(const FRecordset& Rows); // and KeepPublicRights for the roles they give
 	// Refuses, unless the environment is the system's, a change to what a role an app ships is
 	// built on that is made from the other side of the link, where RequireOwnRoles does not see
 	// it: a role put under it or taken from under it through implied_by_ids (written, created,
 	// copied), or a role it is built on deleted. The app's files say what its roles are built on.
 	void RequireAppBasesKept(const FRecordset& Changed);
-	// Refuses, unless the environment is the system's, to delete a role the system user holds.
-	void KeepRootRoles(const FRecordset& Roles);
+	// Refuses, unless the environment is the system's, to delete a role the system user holds, or one the public user holds
+	// or holds through another (what every stranger may do).
+	void KeepSystemAndPublicRoles(const FRecordset& Roles);
+	// Refuses, unless the environment is the system's, a change to what any of these roles may do (its rules, its access
+	// rows) when the public user holds it or holds it through another: it is what every stranger may do.
+	void KeepPublicRights(const FRecordset& Roles);
 	// Runs `Save`, a create or write of roles with `Vals`, and outside the system refuses it,
-	// undone, when it changed what a role an app ships is built on (implied_by_ids) or which roles
-	// the system user holds (user_ids). Both are links written from the other side, where the
-	// guards of the app's role and of the system user do not see them. `Before` is the roles
-	// written as they were (nothing for a create); `Save` returns them as they are after.
+	// undone, when it changed what a role an app ships is built on (implied_by_ids), which roles
+	// the system user holds (user_ids), or which roles the public user holds and what they are
+	// built on (user_ids, implied_by_ids, implied_ids): what every stranger may do. These are links
+	// written from the other side, where the guards of the app's role and of those users do not see
+	// them. `Before` is the roles written as they were (nothing for a create); `Save` returns them as they are after.
 	FRecordset SaveRoles(const FRecordset& Before, const FVals& Vals, const std::function<FRecordset()>& Save);
 
 	// Whether a write of roles says nothing of what they may do: only who holds them, and for how many days they stay logged in.

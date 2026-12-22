@@ -77,12 +77,7 @@ namespace
 		// How many files the store holds.
 		int Kept() const
 		{
-			int Count = 0;
-			for (const auto& One : std::filesystem::recursive_directory_iterator(Folder))
-			{
-				Count += One.is_regular_file();
-			}
-			return Count;
+			return Files.Count();
 		}
 	};
 

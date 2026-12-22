@@ -15,10 +15,10 @@ namespace Strata::Server
 {
 	inline constexpr const char* CertificatePath = "/api/certificate";
 
-	// GET: the certificate kept in the database, or {"stored": false} when the server shows the one it was started with.
 	// A notice for the operator when the certificate connections are encrypted with ends within Core::RenewDays, or has
 	// ended. Not for Strata's own, which it renews by itself. Run once an hour.
 	void NoteIfCertificateEnds(const std::string& Certificate);
+	// GET: the certificate kept in the database, or {"stored": false} when the server shows the one it was started with.
 	// POST {"certificate", "key", "password"}, files as base64 (the key left out for a .pfx): checked, then kept, or 422
 	// with the problems in plain words, a line each. POST /forget: back to the one the server was started with. Settings administrators
 	// only; for anyone else there is no such path.

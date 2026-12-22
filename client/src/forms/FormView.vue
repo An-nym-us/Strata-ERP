@@ -19,6 +19,7 @@ import { print, printing } from '../documents/printing.js'
 import { boundTo, runServerAction } from '../shared/actions.js'
 import { attempt, flashSaved, forgetPictures, notify, rememberName, selfMayHaveChanged, showWarning, state, sure } from '../shared/store.js'
 import { t } from '../shared/texts.js'
+import { valuesAsShown } from '../shared/shown-values.js'
 import { depthOfTrail, listOf, openedFor, routeOf, startsWith, wayBack, withLink, withRecord } from '../shared/trail.js'
 import { fieldNames, offered } from '../views/views.js'
 
@@ -48,6 +49,9 @@ export default {
     const missing = ref(false)
     let original = {}
     const newer = ref(null) // the record was saved since, by someone else or elsewhere while typing here: { who }
+    // A save the server refused because somebody saved since: { message, by, theirs: { field: value } }.
+    // The fields keep what was typed here until the person chooses theirs or mine for each.
+    const clash = ref(null)
     const live = useLive(() => load(), {
       open: () => (form.id && !missing.value ? { model, id: form.id } : null),
       skip: () => form.busy, // its own save: read again in a moment
@@ -100,9 +104,7 @@ export default {
       // A press that is a whole change by itself (the next stage): the record is saved with it.
       settle: async (name) => {
         await onchange(name)
-        if (form.id) {
-          await save()
-        }
+        return form.id ? await save() : true
       },
       press: (node) => press(node),
       openLink: (linked, id) => openLink(linked, id),
@@ -140,6 +142,7 @@ export default {
     async function load(mine) { // `mine`: for what the person changed themselves
       form.busy = true
       newer.value = null
+      clash.value = null
       live.begin()
       const typedBefore = !shown || dirty.value
       await attempt(async () => {
@@ -260,6 +263,59 @@ export default {
         anyway = false
       })
     }
+    // What the server said changed since this form was read: each field keeps what was typed here,
+    // the panel shows theirs and mine, and the person chooses for each field or for all.
+    const clashFields = computed(() => (clash.value ? Object.keys(clash.value.theirs) : []))
+    function forgetClash(name) {
+      const theirs = { ...clash.value.theirs }
+      delete theirs[name]
+      clash.value = Object.keys(theirs).length ? { ...clash.value, theirs } : null
+    }
+    // Keep mine: the next save says this screen showed their value for the field, so a third
+    // person's save in it is still caught.
+    function keepMine(name) {
+      if (!clash.value || !Object.hasOwn(clash.value.theirs, name)) {
+        return
+      }
+      original[name] = copy(clash.value.theirs[name])
+      form.touched += 1
+      forgetClash(name)
+    }
+    // Take theirs: the field takes their value and is no longer changed.
+    function takeTheirs(name) {
+      if (!clash.value || !Object.hasOwn(clash.value.theirs, name)) {
+        return
+      }
+      const theirs = copy(clash.value.theirs[name])
+      original[name] = copy(theirs)
+      form.setValue(name, theirs)
+      forgetClash(name)
+    }
+    function keepAllMine() {
+      if (!clash.value) {
+        return
+      }
+      for (const [name, value] of Object.entries(clash.value.theirs)) {
+        original[name] = copy(value)
+      }
+      clash.value = null
+      form.touched += 1
+    }
+    function takeAllTheirs() {
+      if (!clash.value) {
+        return
+      }
+      for (const [name, value] of Object.entries(clash.value.theirs)) {
+        const theirs = copy(value)
+        original[name] = copy(theirs)
+        form.setValue(name, theirs)
+      }
+      clash.value = null
+    }
+    function showClash(problem) {
+      const details = problem.details || {}
+      clash.value = { message: problem.message, by: details.by || null, theirs: details.theirs || {} }
+    }
     // Saves the values, or says the server wants the person asked first.
     async function send(values) {
       const asked = anyway ? { lose_own_access: true } : {}
@@ -268,10 +324,14 @@ export default {
           return await api.model(model, 'create', { values, context: { ...defaults, ...asked } })
         }
         if (Object.keys(values).length) {
-          await api.model(model, 'write', { ids: [form.id], values, ...(anyway ? { context: asked } : {}) })
+          await api.model(model, 'write', { ids: [form.id], values, was: valuesAsShown(values, original, fields), ...(anyway ? { context: asked } : {}) })
         }
         return {}
       } catch (problem) {
+        if (problem.kind === 'ChangedMeanwhile') {
+          showClash(problem)
+          return null
+        }
         if (problem.kind !== 'LosesOwnAccess') {
           throw problem
         }
@@ -295,9 +355,11 @@ export default {
       }
       form.busy = true
       let saved = false
+      let clashed = false
       await attempt(async () => {
         const made = await send(changes())
         if (!made) {
+          clashed = clash.value !== null
           return
         }
         if (!form.id) {
@@ -318,7 +380,8 @@ export default {
         await selfMayHaveChanged(model)
       })
       form.busy = false
-      return saved
+      // A clash keeps what was typed: it is not a refusal that puts a widget's value back.
+      return clashed ? undefined : saved
     }
 
     async function discard() {
@@ -350,8 +413,9 @@ export default {
       if (hide && !(await sure(t('Archive this record? It leaves the lists and can be brought back.'), t('Archive')))) {
         return
       }
+      const values = { active: !hide }
       const done = await attempt(async () => {
-        await api.model(model, 'write', { ids: [form.id], values: { active: !hide } })
+        await api.model(model, 'write', { ids: [form.id], values, was: valuesAsShown(values, original, fields) })
         return true
       })
       if (done && hide) {
@@ -460,7 +524,7 @@ export default {
       }
     }
 
-    return { live: live.state, newer, showNewer, accessNote, losing, saveAnyway, arch, form, version, missing, dirty, title, may, state, gear, overflow, device, settled, print, save, discard, remove, back, another, around, place, step, formatNumber }
+    return { live: live.state, newer, showNewer, accessNote, losing, saveAnyway, clash, clashFields, keepMine, takeTheirs, keepAllMine, takeAllTheirs, arch, form, version, missing, dirty, title, may, state, gear, overflow, device, settled, print, save, discard, remove, back, another, around, place, step, formatNumber }
   },
 }
 </script>
@@ -495,6 +559,28 @@ export default {
     </div>
   </div>
   <transition name="news"><div v-if="newer && !missing" class="newer" role="status"><span>{{ newer.who ? t('{0} saved this record just now.', newer.who) : t('This record was changed just now.') }}</span><button class="btn primary" type="button" :disabled="form.busy" @click="showNewer">{{ t('Show the new version') }}</button></div></transition>
+  <transition name="news"><div v-if="clash && !missing" class="newer clash" role="alert">
+    <div class="clash-top">
+      <div>
+        <div>{{ clash.by && clash.by.name ? t('{0} saved this record since it was shown here.', clash.by.name) : clash.message }}</div>
+      </div>
+      <span class="clash-actions">
+        <button class="btn" type="button" :disabled="form.busy" @click="keepAllMine">{{ t('Keep mine for all') }}</button>
+        <button class="btn" type="button" :disabled="form.busy" @click="takeAllTheirs">{{ t('Take theirs for all') }}</button>
+      </span>
+    </div>
+    <div class="clash-fields">
+      <div v-for="name in clashFields" :key="name" class="clash-field">
+        <b>{{ screens.fields[name] ? screens.fields[name].label : name }}</b>
+        <span class="clash-value"><span class="muted">{{ t('Theirs') }}</span><field-value :field="screens.fields[name]" :value="clash.theirs[name]"></field-value></span>
+        <span class="clash-value"><span class="muted">{{ t('Mine') }}</span><field-value :field="screens.fields[name]" :value="form.values[name]"></field-value></span>
+        <span class="clash-actions">
+          <button class="btn" type="button" :disabled="form.busy" @click="keepMine(name)">{{ t('Keep mine') }}</button>
+          <button class="btn" type="button" :disabled="form.busy" @click="takeTheirs(name)">{{ t('Take theirs') }}</button>
+        </span>
+      </div>
+    </div>
+  </div></transition>
   <transition name="news"><div v-if="accessNote && !missing" class="newer losing-access" role="alert"><span>{{ accessNote }}</span></div></transition>
   <dialog-box v-if="losing" :title="t('Take away your own access?')" @close="losing = ''">
     <p>{{ losing }}</p>

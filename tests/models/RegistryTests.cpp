@@ -16,17 +16,13 @@ namespace
 	int GCounted = 0, GMarked = 0; // how often the methods told of changes ran
 	st_id GPointedFile = 0;        // the file a worked-out link points at
 
-	// A method that does nothing, for fields that only have to name one.
-	void DoNothing(TCall<void()>&)
-	{
-	}
 } // namespace
 
 // One model, with what each refused app adds to it.
-#define STRATA_REFUSED_APP(Ident, Name, ...)                                                                                                                          \
-	STRATA_STATIC_APP(Ident, Name, "1.0", "")                                                                                                                         \
-	{                                                                                                                                                                 \
-		App.Model("t.bad").Field("name", Char()).Field("user_id", Many2one("res.users")).Field("next_id", Many2one("t.bad")).Method(NoneHere, DoNothing).__VA_ARGS__; \
+#define STRATA_REFUSED_APP(Ident, Name, ...)                                                                                                                                      \
+	STRATA_STATIC_APP(Ident, Name, "1.0", "")                                                                                                                                     \
+	{                                                                                                                                                                             \
+		App.Model("t.bad").Field("name", Char()).Field("user_id", Many2one("res.users")).Field("next_id", Many2one("t.bad")).Method(NoneHere, [](TCall<void()>&) {}).__VA_ARGS__; \
 	}
 
 // The model and its parents.
@@ -105,6 +101,19 @@ STRATA_REFUSED_APP(AppTrg21, "trg21", Field("title", Char().Compute(NoneHere).De
 STRATA_REFUSED_APP(AppTrg22, "trg22", Field("gone_id", Many2one("t.nowhere")).Field("title", Char().Compute(NoneHere).Depends({"gone_id.name"})))
 STRATA_REFUSED_APP(AppTrg23, "trg23", Field("title", Char().Depends({"name"})))
 STRATA_REFUSED_APP(AppTrg24, "trg24", Field("title", Char().Compute(NoneHere).Default("x")))
+// Totals of children: a stored one over records that are not the model's own parts, and totals declared wrongly.
+#define STRATA_T_CHILDREN Field("parent_id", Many2one("t.bad")).Field("child_ids", One2many("t.bad", "parent_id")).Field("weight", Float())
+STRATA_REFUSED_APP(AppTrg58, "trg58", STRATA_T_CHILDREN.Field("total", Float().Compute(NoneHere).Stored().Depends({"child_ids.weight"})))
+// A many2many the path ends on is the record's own links (t.forget in ChangeTests); one the path goes through is not.
+STRATA_REFUSED_APP(AppTrg59, "trg59", Field("tag_ids", Many2many("t.bad")).Field("weight", Float()).Field("heavy", Float().Compute(NoneHere).Stored().Depends({"tag_ids.weight"})))
+STRATA_REFUSED_APP(AppTrg60, "trg60", STRATA_T_CHILDREN.Field("total", Float().Attr("sum_of", FValue("child_ids.weight")).Stored()))
+STRATA_REFUSED_APP(AppTrg61, "trg61", STRATA_T_CHILDREN.Field("total", Float().Attr("sum_of", FValue("parent_id.weight"))))
+STRATA_REFUSED_APP(AppTrg62, "trg62", STRATA_T_CHILDREN.Field("guess", Float().Compute(NoneHere)).Field("total", Float().Attr("sum_of", FValue("child_ids.guess"))))
+STRATA_REFUSED_APP(AppTrg63, "trg63", STRATA_T_CHILDREN.Field("total", Float().Attr("sum_of", FValue("child_ids"))))
+STRATA_REFUSED_APP(AppTrg64, "trg64", STRATA_T_CHILDREN.Field("total", Float().Compute(NoneHere).Attr("sum_of", FValue("child_ids.weight"))))
+STRATA_REFUSED_APP(AppTrg65, "trg65", STRATA_T_CHILDREN.Field("name_total", Float().Attr("sum_of", FValue("child_ids.parent_id"))))
+STRATA_REFUSED_APP(AppTrg66, "trg66", STRATA_T_CHILDREN.Field("count", Integer().Compute(NoneHere).Stored().Depends({"child_ids"})))
+STRATA_REFUSED_APP(AppTrg67, "trg67", STRATA_T_CHILDREN.Field("total", Float().Attr("sum_of", FValue("child_ids.child_ids.weight"))))
 STRATA_REFUSED_APP(AppTrg25, "trg25", Field("title", Char().DependsContext({"lang"})))
 STRATA_REFUSED_APP(AppTrg26, "trg26", Field("title", Char().Compute(NoneHere).Stored().DependsContext({"lang"})))
 STRATA_REFUSED_APP(AppTrg27, "trg27", Field("parent_id", Many2one("t.bad")).Field("child_ids", One2many("t.bad", "parent_id").Compute(NoneHere).Inverse("_t_none_here")))
@@ -187,7 +196,7 @@ STRATA_STATIC_APP(AppTrgflags, "trgflags", "1.0", "")
 {
 	App.Model("t.flags").Field("name", Char()).Field("next_id", Many2one("t.flags")).Field("kind", Selection({{"a", "A"}, {"b", "B"}})).Field("near_kind", Related("next_id.kind")).Field("far_name", Related("far_id.name")).Field("far_id", Related("next_id.next_id").Stored());
 	App.Extend("t.flags").Field("near_name", Related("next_id.name")).Field("near_open", Related("next_id.name").Readonly(false)).Field("file_ids", Many2many("ir.attachment").Relation("t_flag_files"));
-	App.Extend("t.flags").Field("made_fixed", Char().Compute(NoneHere).Stored().Readonly()).Field("made_loose", Char().Compute(NoneHere).Stored().Readonly(false)).Field("made_shown", Char().Compute(NoneHere).Readonly(false)).Field("made_plain", Char().Compute(NoneHere)).Method(NoneHere, DoNothing);
+	App.Extend("t.flags").Field("made_fixed", Char().Compute(NoneHere).Stored().Readonly()).Field("made_loose", Char().Compute(NoneHere).Stored().Readonly(false)).Field("made_shown", Char().Compute(NoneHere).Readonly(false)).Field("made_plain", Char().Compute(NoneHere)).Method(NoneHere, [](TCall<void()>&) {});
 	App.Model("t.child").Delegate("t.parent", "parent_id").Field("parent_id", Many2one("t.parent").Required().OnDelete(Cascade)).Field("code", Char()).Field("next_id", Many2one("t.numbers"));
 	App.Model("t.parent").Field("name", Char().Default("unnamed")).Field("code", Char()).Field("next_id", Many2one("t.flags")).Field("next_name", Related("next_id.name"));
 	App.Model("t.numbers").Field("name", Integer());
@@ -321,6 +330,16 @@ namespace
 				{"trg55", "a column of the relation table of field 't.bad.y_ids' 'Left_id' may hold only"},
 				{"trg56", "take and return nothing, or take nothing and return FVals"},
 				{"trg57", "is checked by method '_t_warn_here', which has to take and return nothing"},
+				{"trg58", "'t.bad.total' is stored and worked out from 'child_ids.weight', but t.bad records are not parts of t.bad (deleting it does not delete them): every change to one of them would rewrite it, and whoever changes another would wait. Declare a total that is worked out when read, SumOf(\"child_ids\", \"weight\"), or leave out Store()."},
+				{"trg59", "is stored and worked out from 'tag_ids.weight', but t.bad records are not parts of t.bad"},
+				{"trg60", "is a total of children, worked out when it is read: it is never stored. Leave out Store()."},
+				{"trg61", "adds up 'parent_id', which is not a list of children (One2many)"},
+				{"trg62", "adds up 'guess', which is not a number kept in the database"},
+				{"trg63", "is a total of children, so it is a Float or Monetary field (SumOf) or an Integer one (CountOf, or SumOf whole numbers)"},
+				{"trg64", "is a total of children: SumOf(\"children\", \"number\") or CountOf(\"children\"), with no compute method and no other path"},
+				{"trg65", "adds up 'parent_id', which is not a number kept in the database"},
+				{"trg66", "is stored and worked out from 'child_ids', but t.bad records are not parts of t.bad (deleting it does not delete them): every change to one of them would rewrite it, and whoever changes another would wait. Declare a total that is worked out when read, CountOf(\"child_ids\"), or leave out Store()."},
+				{"trg67", "with no compute method and no other path"},
 			};
 			for (const auto& [App, Reason] : Wrong)
 			{
@@ -464,7 +483,7 @@ namespace
 static const FArea GArea("registry",
                          {&AppTrg1, &AppTrg2, &AppTrg3, &AppTrg4, &AppTrg5, &AppTrg6, &AppTrg7, &AppTrg8, &AppTrg9, &AppTrg10, &AppTrg11, &AppTrg12, &AppTrg13, &AppTrg14, &AppTrg15, &AppTrg16,
                           &AppTrg17, &AppTrg18, &AppTrg19, &AppTrg20, &AppTrg21, &AppTrg22, &AppTrg23, &AppTrg24, &AppTrg25, &AppTrg26, &AppTrg27, &AppTrg28, &AppTrg29, &AppTrg30, &AppTrg31, &AppTrg32,
-                          &AppTrg33, &AppTrg34, &AppTrg35, &AppTrg36, &AppTrg37, &AppTrg38, &AppTrg39, &AppTrg40, &AppTrg41, &AppTrg42, &AppTrg43, &AppTrg44, &AppTrg45, &AppTrg46, &AppTrg47, &AppTrg48, &AppTrg49, &AppTrg50, &AppTrg51, &AppTrg52, &AppTrg53, &AppTrg54, &AppTrg55, &AppTrg56, &AppTrg57, &AppTrglong, &AppTrgok, &AppTrgflags,
+                          &AppTrg33, &AppTrg34, &AppTrg35, &AppTrg36, &AppTrg37, &AppTrg38, &AppTrg39, &AppTrg40, &AppTrg41, &AppTrg42, &AppTrg43, &AppTrg44, &AppTrg45, &AppTrg46, &AppTrg47, &AppTrg48, &AppTrg49, &AppTrg50, &AppTrg51, &AppTrg52, &AppTrg53, &AppTrg54, &AppTrg55, &AppTrg56, &AppTrg57, &AppTrg58, &AppTrg59, &AppTrg60, &AppTrg61, &AppTrg62, &AppTrg63, &AppTrg64, &AppTrg65, &AppTrg66, &AppTrg67, &AppTrglong, &AppTrgok, &AppTrgflags,
                           &AppTrgwatch, &AppTrgfiles},
                          []
 {

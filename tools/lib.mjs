@@ -31,6 +31,24 @@ export function powerShellLiteral(text) {
   return text.replaceAll("'", "''")
 }
 
+// A value as it goes inside code made for a page: as JSON, with the letters that could end a script or a line written by number.
+export function valueInCode(value) {
+  return JSON.stringify(value).replace(/[<>\u2028\u2029]/g, (letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
+// The names that hold one of the words of "one|two", as a command line gives them, capitals or not. They are words and no
+// pattern: what somebody types can neither be refused as a pattern nor take for ever. A word that no name holds is an error:
+// a mistyped one would leave out what it was meant to choose, and nobody would be told.
+export function chosenBy(words, names) {
+  const all = (words || '').toLowerCase().split('|')
+  const holds = (name, word) => name.toLowerCase().includes(word)
+  const idle = all.find((word) => !word || !names.some((name) => holds(name, word)))
+  if (idle !== undefined) {
+    throw new Error(idle ? `nothing here has "${idle}" in its name` : 'the words to choose by are missing')
+  }
+  return names.filter((name) => all.some((word) => holds(name, word)))
+}
+
 // The folder of the newest Visual Studio, or '' where there is none.
 export function studio() {
   const vswhere = join(process.env['ProgramFiles(x86)'] || '', 'Microsoft Visual Studio', 'Installer', 'vswhere.exe')

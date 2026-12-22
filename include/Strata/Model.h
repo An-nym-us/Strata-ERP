@@ -316,6 +316,23 @@ namespace Strata
 			}
 			return {};
 		}
+		STRATA_INLINE FConstraint UniqueKey(std::string_view Name, std::initializer_list<std::string_view> Fields, std::string_view Message)
+		{
+			if (Declaring)
+			{
+				Declaring->UniqueKey(Name, Fields, Message);
+			}
+			return {};
+		}
+		template <class DerivedType = FDomain>
+		STRATA_INLINE FConstraint Index(std::string_view Name, std::initializer_list<std::string_view> Fields, DerivedType&& Among = FDomain())
+		{
+			if (Declaring)
+			{
+				Declaring->Index(Name, Fields, FDomain(std::forward<DerivedType>(Among)));
+			}
+			return {};
+		}
 		template <class DerivedType>
 		STRATA_INLINE FConstraint Check(std::string_view Name, DerivedType&& MustHold, std::string_view Message)
 		{
@@ -539,6 +556,10 @@ namespace Strata
 			if constexpr (requires { ModelType::_log_access; })
 			{
 				Builder.LogAccess(ModelType::_log_access);
+			}
+			if constexpr (requires { ModelType::_parent_name; })
+			{
+				Builder.ParentName(ModelType::_parent_name);
 			}
 			if constexpr (requires { ModelType::_parent_store; })
 			{

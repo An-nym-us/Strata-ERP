@@ -126,6 +126,14 @@ namespace Strata::Core
 			FModelDef* const Model = ModelDefinitionOf(ModelDef);
 			Defining(Model->App, [&]
 			{
+				if (Kind < ST_C_UNIQUE || Kind > ST_C_UNIQUE_KEY)
+				{
+					throw FError("a rule of a kind there is none of");
+				}
+				if ((Kind == ST_C_UNIQUE || Kind == ST_C_UNIQUE_KEY) && Check && Check->n)
+				{
+					throw FError("records are alike or not among all of them, not among some");
+				}
 				FConstraintDef Rule;
 				Rule.Kind = Kind;
 				Rule.Name = Name;

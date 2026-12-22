@@ -29,11 +29,14 @@ namespace Strata::Server::Session
 			return Answer(Out);
 		}
 
+		// GET /api/session/apikeys, for whoever is logged in or comes with an API key: their own keys, never the keys themselves.
 		FReply OwnKeys(const FAsked& Asked)
 		{
 			return KeysOf(Asked.Who.Uid);
 		}
 
+		// POST /api/session/apikeys, for whoever is logged in (not with a key), with their password again: makes an API key of
+		// their own and answers it, shown this once.
 		FReply MakeKey(const FAsked& Asked)
 		{
 			const std::string Name = TextOf(Asked.Given, "name");
@@ -57,6 +60,8 @@ namespace Strata::Server::Session
 			return Answer(Out);
 		}
 
+		// POST /api/session/apikeys/revoke, for whoever is logged in: takes away a key of their own, or anyone's for who manages
+		// users (Access Rights); it is written down in the user's login history.
 		FReply RevokeKey(const FAsked& Asked)
 		{
 			const std::optional<st_id> Which = IdOf(Asked.Given);
@@ -67,13 +72,18 @@ namespace Strata::Server::Session
 			return Auth::RevokeKey(Asked.Who.Uid, *Which, Asked.bManages) ? Answer(FJson::object()) : Refuse(404, "there is no such key of yours");
 		}
 
+		// POST /api/session/apikeys/of, for who manages users (Access Rights): the API keys of the user {"id"} names.
+		FReply KeysOfAnother(const FAsked& Asked)
+		{
+			return OfAnother(Asked, KeysOf);
+		}
+
 	} // namespace
 
 	void AddKeyRoutes(FRoutes& Routes)
 	{
 		Routes["apikeys"] = {OwnKeys, MakeKey, FRoute::Session, FRoute::AnyWay};
-		Routes["apikeys/of"] = {nullptr, [](const FAsked& Asked)
-		{ return OfAnother(Asked, KeysOf); }};
+		Routes["apikeys/of"] = {nullptr, KeysOfAnother};
 		Routes["apikeys/revoke"] = {nullptr, RevokeKey};
 	}
 

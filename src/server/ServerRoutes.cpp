@@ -21,10 +21,9 @@ namespace Strata::Server
 	{
 		std::vector<std::string> Parts;
 		size_t At = 0;
-		const size_t End = std::min(Path.find('?'), Path.size());
-		while (At < End)
+		while (At < Path.size())
 		{
-			const size_t Next = std::min(Path.find('/', At), End);
+			const size_t Next = std::min(Path.find('/', At), Path.size());
 			if (Next > At)
 			{
 				Parts.push_back(Path.substr(At, Next - At));

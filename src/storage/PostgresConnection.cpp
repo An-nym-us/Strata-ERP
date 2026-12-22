@@ -67,6 +67,8 @@ namespace Strata::Core
 		if (bFirst)
 		{
 			RunStatement("CREATE TABLE IF NOT EXISTS strata_app (name text PRIMARY KEY)", "preparing the database");
+			// The database's own secrets (IStore::KeptSecret): made by whichever server asks first.
+			RunStatement("CREATE TABLE IF NOT EXISTS strata_secret (name text PRIMARY KEY, value text NOT NULL)", "preparing the database");
 			// The columns a change of apps that was made lasting gave new names, while their old ones are still there (FMovedColumn).
 			RunStatement("CREATE TABLE IF NOT EXISTS strata_moved_column (table_name text, from_column text, to_column text, PRIMARY KEY (table_name, from_column, to_column))", "preparing the database");
 			PrepareNotes();
@@ -117,6 +119,18 @@ namespace Strata::Core
 	void FPostgresConnection::RunStatement(const FSql& Sql, const char* Doing)
 	{
 		Check(TryStatement(Sql), Doing);
+	}
+
+	bool FPostgresConnection::RunStatementUnless(const FSql& Sql, std::string_view SqlState, const char* Doing)
+	{
+		const FQueryResult Done = TryStatement(Sql);
+		const char* const Said = Done ? PQresultErrorField(Done.get(), PG_DIAG_SQLSTATE) : nullptr;
+		if (Said && Said == SqlState)
+		{
+			return false;
+		}
+		Check(Done, Doing);
+		return true;
 	}
 
 	FQueryResult FPostgresConnection::RunPrepared(const FSql& Sql, const FParams& Params, const char* Doing, bool bBinary)

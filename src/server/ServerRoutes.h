@@ -9,7 +9,7 @@
 
 namespace Strata::Server
 {
-	// The words of a path, without what follows a "?".
+	// The words of a path, between its slashes. A path comes without its query string, so a '?' in it is a letter of it.
 	std::vector<std::string> SplitPath(const std::string& Path);
 
 	// The first words after /api in the paths there are, besides /api/session, with what may follow.

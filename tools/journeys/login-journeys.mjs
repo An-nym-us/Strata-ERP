@@ -4,6 +4,8 @@
 // Called by tools/journeys/screens.mjs with a page of somebody who is logged in, and their password.
 import { createHmac } from 'node:crypto'
 
+import { valueInCode } from '../lib.mjs'
+
 // What a phone shows for a secret written in base32 (RFC 6238).
 function phoneCode(secret) {
   const bits = [...secret].map((letter) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(letter).toString(2).padStart(5, '0')).join('')
@@ -13,13 +15,13 @@ function phoneCode(secret) {
   return String((made.readUInt32BE(made[19] & 15) & 0x7fffffff) % 1e6).padStart(6, '0')
 }
 
-const buttonSaying = (words) => `[...document.querySelectorAll('button')].find((one) => one.textContent.trim() === ${JSON.stringify(words)})`
+const buttonSaying = (words) => `[...document.querySelectorAll('button')].find((one) => one.textContent.trim() === ${valueInCode(words)})`
 
 // An AI agent is made, does something with its key as a program would, is read about, and is stopped.
 async function agentJourney({ page, password, press, submit, account, until }) {
-  const saying = (text) => page.run(`document.querySelector('.agents').textContent.includes(${JSON.stringify(text)})`)
+  const saying = (text) => page.run(`document.querySelector('.agents').textContent.includes(${valueInCode(text)})`)
   const asked = (key) =>
-    page.run(`fetch('/api/mcp', { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ${key}' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_models', arguments: {} } }) }).then((answer) => answer.status)`)
+    page.run(`fetch('/api/mcp', { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + ${valueInCode(key)} }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_models', arguments: {} } }) }).then((answer) => answer.status)`)
   await account('making an AI agent')
   await press('Make an agent')
   await page.type('input[name=agent-name]', 'Walker')

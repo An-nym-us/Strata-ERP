@@ -2,14 +2,14 @@
 // and memory held by hand. Kept apart so the tools' own tests can call them on small texts.
 
 // Every virtual method of IStore that reads stored data, as src/storage/Store.h declares it.
-export const STORE_READ_METHODS = ['Read', 'Search', 'SearchRead', 'Count', 'Group', 'RelRead', 'Children', 'LoadApps']
+export const STORE_READ_METHODS = ['Read', 'Search', 'SearchRead', 'Count', 'Group', 'RelRead', 'Children', 'LoadApps', 'LockUnchanged', 'KeptSecret']
 
 // The other virtual methods of IStore: transactions, schema changes, writes, and the connection's own state or identity.
 export const STORE_OTHER_METHODS = [
   'Connect', 'Begin', 'Commit', 'Rollback', 'Savepoint', 'RollbackTo', 'Release', 'LimitTime', 'Alive', 'Reusable',
   'EnsureTable', 'DeleteStored', 'NoteMovesDone', 'EnsureReference', 'DropReference', 'Insert', 'InsertAt', 'Update', 'UpdateRows',
   'Remove', 'BeginBatch', 'EndBatch', 'EnsureIndex', 'EnsureConstraints', 'EnsureRelation', 'RelAdd', 'RelRemove', 'LockRow',
-  'Increment', 'EnsureWatched', 'ChangesNoted', 'Fingerprint', 'ClockMicros', 'SaveApps',
+  'Increment', 'AddTo', 'LockKey', 'TakeFromCounter', 'CounterTaken', 'ForgetCounter', 'EnsureWatched', 'ChangesNoted', 'Fingerprint', 'ClockMicros', 'SaveApps',
 ]
 
 // The virtual methods `header` declares, in order; the destructor is left out.

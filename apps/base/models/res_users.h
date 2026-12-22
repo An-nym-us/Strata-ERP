@@ -170,17 +170,13 @@ namespace Strata
 
 		// Odoo's _check_company: a user's own company is one of the companies they work in. So a
 		// company taken away from a user is really gone: it cannot stay behind as their own.
-		STRATA_CONSTRAINS("_check_company", CheckOwnCompany, "company_id", "company_ids")
+		STRATA_CONSTRAINS("_check_company", CheckOwnCompany, "company_id", "company_ids", "active")
 		void CheckOwnCompany_Implementation()
 		{
 			const FRecordset All = Sudo(); // what the user has, not what the person saving may see of it
 			for (uint32_t Index = 0; Index < All.Num(); ++Index)
 			{
-				const std::vector<st_id> Theirs = All[Index].Related("company_ids").Ids();
-				if (std::find(Theirs.begin(), Theirs.end(), All[Index].Related("company_id").Id()) == Theirs.end())
-				{
-					throw FError(FLocText::Format(FLocText("Base", "UserCompanyNotTheirs", "{0}: the user's own company must be one of the companies they work in"), std::string(Base::DisplayName(All[Index]))));
-				}
+				RequireWorksInOwnCompany(All[Index]);
 			}
 		}
 	};
@@ -193,6 +189,7 @@ namespace Strata
 	// a hash of it are kept.
 	struct FResUsersApikeys : TModel<FResUsersApikeys>
 	{
+		static constexpr bool _by_code = true; // made, changed and ended by the login code alone (src/login)
 		static constexpr auto _name = "res.users.apikeys";
 		static constexpr auto _description = "Users API Keys";
 		static constexpr auto _order = "id";
@@ -215,7 +212,7 @@ namespace Strata
 
 		TMany2one<FResUsers> UserId = Many2one("user_id", "res.users").Required().Index().OnDelete(Cascade);
 		TMany2one<FResUsers> ById = Many2one("by_id", "res.users").String("Done by");
-		FSelection What = Selection("what", {{"two_factor_on", "Two-factor login switched on"}, {"two_factor_off", "Two-factor login switched off"}, {"codes_made", "New backup codes made"}, {"code_used", "A backup code was used"}, {"codes_wrong", "Wrong codes were typed again and again"}, {"passkey_made", "Passkey made"}, {"passkey_removed", "Passkey taken away"}, {"agent_made", "AI agent made"}, {"agent_changed", "What an AI agent may touch changed"}, {"agent_stopped", "AI agent stopped"}, {"password_changed", "Password changed"}, {"password_given", "Password given by somebody else"}, {"password_set", "Password set on the server itself"}, {"password_link_made", "Link to choose a password made by somebody else"}, {"password_link_asked", "Link to choose a password asked for from the login page"}, {"password_by_link", "Password chosen with a link"}, {"key_made", "API key made"}, {"key_revoked", "API key taken away"}}).Required();
+		FSelection What = Selection("what", {{"two_factor_on", "Two-factor login switched on"}, {"two_factor_off", "Two-factor login switched off"}, {"codes_made", "New backup codes made"}, {"code_used", "A backup code was used"}, {"codes_wrong", "Wrong codes were typed again and again"}, {"passkey_made", "Passkey made"}, {"passkey_removed", "Passkey taken away"}, {"agent_made", "AI agent made"}, {"agent_changed", "What an AI agent may touch changed"}, {"agent_stopped", "AI agent stopped"}, {"password_changed", "Password changed"}, {"password_given", "Password given by somebody else"}, {"password_set", "Password set on the server itself"}, {"password_link_made", "Link to choose a password made by somebody else"}, {"password_link_asked", "Link to choose a password asked for from the login page"}, {"password_by_link", "Password chosen with a link"}, {"key_made", "API key made"}, {"key_revoked", "API key taken away"}, {"login_ended", "A login ended from the list of logins"}, {"password_link_ended", "Link to choose a password taken back by somebody else"}}).Required();
 	};
 
 } // namespace Strata

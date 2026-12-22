@@ -1,5 +1,6 @@
 // The jobs that run on this server's threads (RunningJobs.h).
 #include "jobs/RunningJobs.h"
+#include "basics/JobBell.h"
 #include "jobs/Jobs.h"
 
 #include <map>
@@ -36,9 +37,10 @@ namespace Strata::Core::Jobs
 				return Out;
 			}
 
-			void Interrupt(bool bNow)
+			// Whether that is news.
+			bool Interrupt(bool bNow)
 			{
-				bInterrupted = bNow;
+				return bInterrupted.exchange(bNow) != bNow;
 			}
 			bool IsInterrupted() const
 			{
@@ -63,7 +65,7 @@ namespace Strata::Core::Jobs
 
 	FDatetimeValue FSystemEnv::DatabaseNow() const
 	{
-		return FDatetimeValue{Owner(Env.Raw())->Store().ClockMicros()};
+		return Core::DatabaseNow(Env);
 	}
 
 	FRunningJob* FRunningJob::OnThisThread()
@@ -128,7 +130,15 @@ namespace Strata::Core::Jobs
 
 	void Interrupt(bool bNow)
 	{
-		Running().Interrupt(bNow);
+		if (Running().Interrupt(bNow)) // untested (always so): rung too often, the threads only look in vain
+		{
+			JobBell::RingHere(); // what waited meanwhile is taken at once (TakeNext)
+		}
+	}
+
+	bool IsInterrupted()
+	{
+		return Running().IsInterrupted();
 	}
 
 	void NoteNoUse()

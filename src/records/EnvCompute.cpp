@@ -6,9 +6,12 @@
 // commit, a whole batch of records at a time.
 #include "records/Environment.h"
 
+#include "access/Access.h"
+
 #include "records/EnvParts.h"
 
 #include <algorithm>
+#include <map>
 #include <optional>
 #include <set>
 
@@ -479,6 +482,37 @@ namespace Strata::Core
 			}
 		}
 
+		// A total of children (SumOf, CountOf): the database adds up, for all these records in one statement, the children
+		// the caller may see, so that nobody learns of one they are not shown.
+		void AddUpChildren(FEnv* Env, FCache* Cache, const FField& Field, const std::vector<uint32_t>& Rows)
+		{
+			const FModelClass* Model = Cache->ModelClass;
+			const FField& List = Model->Fields[static_cast<size_t>(Model->Find(Field.SumOf[0]))];
+			std::vector<st_id> Ids;
+			for (const uint32_t Row : Rows)
+			{
+				Ids.push_back(Cache->Ids[Row]);
+			}
+			const std::string Link = NameToText(List.Inverse), Total = Field.SumOf.size() == 2 ? NameToText(Field.SumOf[1]) + ":sum" : "__count";
+			std::map<st_id, FValue> Totals;
+			const FField* Number = Field.SumOf.size() == 2 ? &List.LinkedModel->Fields[static_cast<size_t>(List.LinkedModel->Find(Field.SumOf[1]))] : nullptr;
+			// Children the reader may not read at all, or whose number they are not shown, are not told of: nothing is added.
+			if (IsOperationAllowed(Env, List.LinkedModel, ST_PERM_READ) && (!Number || FieldShown(Env, List.LinkedModel, *Number)))
+			{
+				for (const std::vector<FValue>& Group : ModelOf(Env, List.LinkedModel->Name).ReadGroup(FDomain{{Link, ST_IN, FValue::Ids(Ids)}}, {Link}, {Total}))
+				{
+					Totals[static_cast<st_id>(Group[0].AsInt())] = Group[1];
+				}
+			}
+			for (const uint32_t Row : Rows)
+			{
+				const auto Found = Totals.find(Cache->Ids[Row]);
+				const bool bNone = Found == Totals.end(); // a sum of nothing but empty numbers is null, read as 0 below
+				const FValue Value = Field.Type == ST_F_INT ? FValue(bNone ? int64_t(0) : Found->second.AsInt()) : FValue(bNone ? 0.0 : Found->second.AsFloat());
+				Assign(Env, Env->Running.Innermost(), Cache, Row, Field, Value.Raw);
+			}
+		}
+
 		void RequireAllSet(const FCache* Cache, const FField& Field, const std::vector<uint32_t>& Rows)
 		{
 			for (const uint32_t Row : Rows)
@@ -505,6 +539,39 @@ namespace Strata::Core
 		}
 	} // namespace
 
+	// The fields the method of `Field` sets beside it, held for their reader: those worked out for another are forgotten,
+	// whole columns, before the method runs and sets them for this reader. Marked one cell at a time as it sets them, a
+	// column would name one reader while some rows held another's values (395).
+	static void ForgetSiblingsOfAnotherReader(FEnv* Env, const FModelClass* ModelClass, FCache* Cache, const FField& Field)
+	{
+		for (uint32_t Other = 0; Field.Compute && Other < ModelClass->Fields.size(); ++Other)
+		{
+			if (ModelClass->Fields[Other].Compute == Field.Compute && ModelClass->Fields[Other].HeldForItsReader())
+			{
+				ForgetValuesOfAnotherReader(Env, Cache, Other);
+			}
+		}
+	}
+
+	// The values of `Rows`, by the path of a related field, by adding up children, or by the field's method.
+	static void WorkOut(FEnv* Env, FModelClass* ModelClass, FCache* Cache, const FField& Field, const std::vector<uint32_t>& Rows)
+	{
+		if (!Field.Related.empty())
+		{ // a related field: read the value at the end of the path
+			ReadAlongPaths(Env, Cache, Field, Rows);
+		}
+		else if (!Field.SumOf.empty())
+		{
+			AddUpChildren(Env, Cache, Field, Rows);
+		}
+		else
+		{
+			const FWatch Declared(Env, ModelClass, Field.Compute);
+			RunMethod(Env, ModelClass, Field.Compute, Env->Rows(Cache, Rows));
+		}
+		RequireAllSet(Cache, Field, Rows);
+	}
+
 	// Works one computed field out for these records, by calling its method once for all of them.
 	void Recompute(FEnv* Env, FModelClass* ModelClass, uint32_t Slot, const std::vector<st_id>& Ids)
 	{
@@ -519,26 +586,18 @@ namespace Strata::Core
 		// A stored value is the same for everyone, so it is worked out with everything in reach
 		// (Odoo's compute_sudo), and so is a related one (related_sudo). Others run as the caller.
 		std::optional<FAsSystem> Framework;
-		if (Field.Stored() || !Field.Related.empty())
+		if (!Field.WorkedOutAsReader())
 		{
 			Framework.emplace(Env);
 		}
+		ForgetSiblingsOfAnotherReader(Env, ModelClass, Cache, Field); // as whom the method runs, the system's or the caller's
 		NoteRecomputed(Env, ModelClass, Field, Ids);
 		Env->Running.Begin(ModelClass, Field.Compute, Slot);
 		std::string Failed;
 		uint32_t Kind = ST_ERROR_REFUSAL; // what the method failed with: a refusal, an access refusal, or a bug
 		try
 		{
-			if (!Field.Related.empty())
-			{ // a related field: read the value at the end of the path
-				ReadAlongPaths(Env, Cache, Field, Rows);
-			}
-			else
-			{
-				const FWatch Declared(Env, ModelClass, Field.Compute);
-				RunMethod(Env, ModelClass, Field.Compute, Env->Rows(Cache, Rows));
-			}
-			RequireAllSet(Cache, Field, Rows);
+			WorkOut(Env, ModelClass, Cache, Field, Rows);
 		}
 		catch (const std::exception& Exception)
 		{

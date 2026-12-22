@@ -5,7 +5,8 @@
 using namespace Strata;
 
 static TMethod<void()> MakeShare{"_t_make_share"}, MakePrice{"_t_make_price"}, KeepPrice{"_t_keep_price"}, MakePair{"_t_make_pair"}, MakeHint{"_t_make_hint"}, LookAround{"_t_look_around"};
-static TMethod<void()> MakeFee{"_t_make_fee"}, MakeTotal{"_t_make_total"}, MakeDouble{"_t_make_double"}, Told{"_t_told"}, ToldMore{"_t_told_more"};
+static TMethod<void()> MakeFee{"_t_make_fee"}, MakeTotal{"_t_make_total"}, MakeDouble{"_t_make_double"}, Told{"_t_told"}, ToldMore{"_t_told_more"},
+	ToldRate{"_t_told_rate"};
 static const TField<int64_t> Fee{"fee"}, Base_{"base"}, Other{"other"};
 static const TField<double> Weight{"weight"};
 
@@ -44,6 +45,7 @@ STRATA_STATIC_APP(AppTdeal, "tdeal", "1.0", "")
 		.Field("state", Char().Default("draft"))
 		.Field("note", Char())
 		.Field("hits", Integer())
+		.Field("rate", Float().Digits(2))
 		.Field("parent_id", Many2one("t.deal"))
 		.Method(MakeFee, [](TCall<void()>& Self)
 	{
@@ -85,7 +87,12 @@ STRATA_STATIC_APP(AppTdeal, "tdeal", "1.0", "")
 			throw FError("hits refused");
 		}
 		GTold.push_back("hits of " + std::to_string(Self.Num()) + ", was " + TextOf(Self[0].Before("hits")) + ", note " + TextOf(Self[0].Before("note")));
-	}).AfterChange("_t_told_more", {"hits", "parent_id"});
+	}).AfterChange("_t_told_more", {"hits", "parent_id"})
+		.Method(ToldRate, [](TCall<void()>& Self)
+	{
+		const FValue Was = Self[0].Before("rate");
+		GTold.push_back("rate of " + std::to_string(Self.Num()) + ", was " + (Was.IsNull() ? std::string("none") : std::format("{}", Was.AsFloat())));
+	}).AfterChange("_t_told_rate", {"rate"});
 	// Worked out from another record; with an inverse method; two at once by one method; and one that is required, but not kept.
 	App.Extend("t.deal")
 		.Field("share", Integer().Compute(MakeShare).Depends({"parent_id.base"}).Stored().Readonly(false))
@@ -179,13 +186,14 @@ STRATA_STATIC_APP(AppTapart, "tapart", "1.0", "")
 
 // Methods that read more than their fields say they depend on.
 static TMethod<void()> ReadOther{"_t_read_other"}, ReadTyped{"_t_read_typed"}, AddTyped{"_t_add_typed"}, ReadLine{"_t_read_line"}, ReadList{"_t_read_list"}, ReadAllowed{"_t_read_allowed"}, ReadAfter{"_t_read_after"};
-static TMethod<void()> ReadRoot{"_t_read_root"}, AddWorth{"_t_add_worth"}, MakeSeven{"_t_make_seven"}, MakeEight{"_t_make_eight"};
+static TMethod<void()> FollowFromNone{"_t_follow_from_none"};
+static TMethod<void()> ReadRoot{"_t_read_root"}, CountTags{"_t_count_tags"}, MakeSeven{"_t_make_seven"}, MakeEight{"_t_make_eight"};
 
 STRATA_STATIC_APP(AppTforget, "tforget", "1.0", "")
 {
 	FModelBuilder Model = App.Model("t.forget");
 	Model.Field("base", Integer()).Field("other", Integer()).Field("weight", Float()).Field("line_ids", One2many("t.forget_line", "forget_id")).Field("far_id", Many2one("t.forget_far"));
-	const std::pair<const char*, TMethod<void()>*> Wrong[] = {{"by_name", &ReadOther}, {"by_type", &ReadTyped}, {"by_sum", &AddTyped}, {"by_list", &ReadList}, {"after_another", &ReadAfter}};
+	const std::pair<const char*, TMethod<void()>*> Wrong[] = {{"by_name", &ReadOther}, {"by_type", &ReadTyped}, {"by_sum", &AddTyped}, {"by_list", &ReadList}, {"after_another", &ReadAfter}, {"by_none", &FollowFromNone}};
 	for (const auto& [Name, Method] : Wrong)
 	{
 		Model.Field(Name, Integer().Compute(*Method).Depends({"base"}));
@@ -198,6 +206,10 @@ STRATA_STATIC_APP(AppTforget, "tforget", "1.0", "")
 	{ Self[0].Set("by_type", Self[0].Get(Other)); });
 	Model.Method(AddTyped, [](TCall<void()>& Self)
 	{ Self[0].Set("by_sum", static_cast<int64_t>(Self.Sum(Weight))); });
+	Model.Method(FollowFromNone, [](TCall<void()>& Self) // none of them read, but where the link leads is still asked of it
+	{ Self[0].Set("by_none", static_cast<int64_t>(Self.Filtered([](const FRecordset&)
+	  { return false; }).Mapped("far_id")
+		                                              .Num())); });
 	Model.Method(ReadList, [](TCall<void()>& Self)
 	{ Self[0].Set("by_list", static_cast<int64_t>(Self[0].Related("line_ids").Num())); });
 	Model.Method(ReadLine, [](TCall<void()>& Self)
@@ -215,18 +227,14 @@ STRATA_STATIC_APP(AppTforget, "tforget", "1.0", "")
 	App.Model("t.forget_heir").Delegate("t.forget", "root_id").Field("root_id", Many2one("t.forget").Required().OnDelete(Cascade)).Field("twice", Integer().Compute(ReadRoot).Depends({"base", "root_id.other"})).Method(ReadRoot, [](TCall<void()>& Self)
 	{ Self[0].Set("twice", Self[0].Related("root_id").Get("base").AsInt() * 2); });
 	App.Model("t.forget_tag").Field("worth", Integer()).Field("forget_ids", Many2many("t.forget").Relation("t_forget_tag_rel", "tag_id", "forget_id"));
-	Model.Field("tag_ids", Many2many("t.forget_tag").Relation("t_forget_tag_rel", "forget_id", "tag_id")).Field("worth", Integer().Compute(AddWorth).Depends({"tag_ids.worth"}).Stored());
+	Model.Field("tag_ids", Many2many("t.forget_tag").Relation("t_forget_tag_rel", "forget_id", "tag_id")).Field("tag_count", Integer().Compute(CountTags).Depends({"tag_ids"}).Stored());
 	Model.Field("seven", Integer().Compute(MakeSeven)).Field("eight", Integer().Compute(MakeEight).Depends({"seven"}));
-	Model.Method(AddWorth, [](TCall<void()>& Self)
+	// Kept on the record over a many2many: of the tags themselves, never through them (a stored value through them is refused).
+	Model.Method(CountTags, [](TCall<void()>& Self)
 	{
 		for (const FRecordset One : FRecordset(Self))
 		{
-			int64_t Worth = 0;
-			for (const FRecordset Tag : One.Related("tag_ids"))
-			{
-				Worth += Tag.Get("worth").AsInt();
-			}
-			One.Set("worth", Worth);
+			One.Set("tag_count", int64_t(One.Related("tag_ids").Num()));
 		}
 	});
 	Model.Method(MakeSeven, [](TCall<void()>& Self)
@@ -386,7 +394,7 @@ static const FArea GArea("changes", {&AppTdeal, &AppTdealmore, &AppTdealdouble, 
 		Base::Create(Env["t.forget_line"], Env.Vals({{"forget_id", FValue::Ref(Record.Id())}, {"size", 1}, {"name", "line"}}));
 		CHECK_EQ(Record.Get("other").AsInt(), 2); // in memory already: the quick way to a value is watched as well
 		CHECK_EQ(Record.Get("allowed").AsInt(), 5);
-		const std::pair<const char*, const char*> Wrong[] = {{"by_name", "t.forget.other"}, {"by_type", "t.forget.other"}, {"by_sum", "t.forget.weight"}, {"by_list", "t.forget.line_ids"}, {"by_line", "t.forget_line.name"}, {"after_another", "t.forget.other"}};
+		const std::pair<const char*, const char*> Wrong[] = {{"by_name", "t.forget.other"}, {"by_type", "t.forget.other"}, {"by_sum", "t.forget.weight"}, {"by_list", "t.forget.line_ids"}, {"by_line", "t.forget_line.name"}, {"after_another", "t.forget.other"}, {"by_none", "t.forget.far_id"}};
 		for (const auto& [Field, Read] : Wrong)
 		{
 			CHECK_ERROR((std::string("reads '") + Read + "', which '" + Field + "' does not say it depends on").c_str(), Record.Get(Field));
@@ -405,13 +413,13 @@ static const FArea GArea("changes", {&AppTdeal, &AppTdealmore, &AppTdealdouble, 
 		CHECK_EQ(Root.Get("eight").AsInt(), 8);
 		const FRecordset Tag = Base::Create(Env["t.forget_tag"], Env.Vals({{"worth", 3}})), Second = Base::Create(Env["t.forget_tag"], Env.Vals({{"worth", 4}}));
 		Root.Set("tag_ids", FValue::Ids({Second.Id()}));
-		CHECK_EQ(Root.Get("worth").AsInt(), 4);
+		CHECK_EQ(Root.Get("tag_count").AsInt(), 1);
 		Tag.Set("forget_ids", FValue::Ids({Root.Id()}));
-		CHECK_EQ(Root.Get("worth").AsInt(), 7);
+		CHECK_EQ(Root.Get("tag_count").AsInt(), 2);
 		Base::Unlink(Second);
-		CHECK_EQ(Root.Get("worth").AsInt(), 3);
+		CHECK_EQ(Root.Get("tag_count").AsInt(), 1);
 		Tag.Set("forget_ids", FValue::Ids({}));
-		CHECK_EQ(Root.Get("worth").AsInt(), 0);
+		CHECK_EQ(Root.Get("tag_count").AsInt(), 0);
 	});
 
 	Run("computed: an app that works a kept field out by another method has that done for the records there are", []
@@ -489,6 +497,13 @@ static const FArea GArea("changes", {&AppTdeal, &AppTdealmore, &AppTdealdouble, 
 		CHECK(Heard() == std::vector<std::string>({First + ":sent->done:11->11", "hits of 1, was none, note nobody follows this"}));
 		CHECK_EQ(One.Increment("hits", 5), 100);
 		CHECK(Heard() == std::vector<std::string>{"hits of 1, was 100, note nobody follows this"});
+		// Amounts added in the database's own step are told of too, with what each held, and read again from it (F6).
+		CHECK_EQ(One.Get("rate").AsFloat(), 0.0);
+		Env["t.deal"].Browse({One.Id(), Two.Id()}).AddTo("rate", {1.5, 2});
+		CHECK(One.Get("rate").AsFloat() == 1.5 && Two.Get("rate").AsFloat() == 2.0);
+		CHECK(Heard() == std::vector<std::string>{"rate of 2, was none"});
+		One.AddTo("rate", {0.25});
+		CHECK(Heard() == std::vector<std::string>{"rate of 1, was 1.5"});
 		Two.Set("fee", 1); // typed into, and what is worked out from it
 		CHECK(Heard() == std::vector<std::string>{Second + ":draft->draft:33->4"});
 		// A link that is cleared because what it named is deleted.

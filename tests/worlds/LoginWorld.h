@@ -45,7 +45,7 @@ inline std::string TokenOf(const Strata::Server::FHeaders& Who)
 // The answer to a login.
 inline Strata::Server::FReply In(const std::string& Login, const std::string& Password, const Strata::Server::FHeaders& Headers = {})
 {
-	return Strata::Server::Handle("POST", "/api/session/login", FJsonDoc{{"login", Login}, {"password", Password}}.dump(), Headers);
+	return SayWhatBrokeLogin(Strata::Server::Handle("POST", "/api/session/login", FJsonDoc{{"login", Login}, {"password", Password}}.dump(), Headers));
 }
 // Asks for an action on a model as someone.
 inline FRemote On(const Strata::Server::FHeaders& Who, const std::string& Model, const std::string& Action, const FJsonDoc& Body = FJsonDoc::object())
@@ -66,6 +66,16 @@ struct FKeptFiles
 		Strata::Core::SetFileStore(nullptr);
 		std::error_code Ignored;
 		std::filesystem::remove_all(Folder, Ignored);
+	}
+	// How many files the store holds.
+	int Count() const
+	{
+		int Out = 0;
+		for (const auto& One : std::filesystem::recursive_directory_iterator(Folder))
+		{
+			Out += One.is_regular_file();
+		}
+		return Out;
 	}
 	FKeptFiles(const FKeptFiles&) = delete;
 	FKeptFiles& operator=(const FKeptFiles&) = delete;

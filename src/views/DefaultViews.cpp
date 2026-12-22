@@ -96,7 +96,12 @@ namespace Strata::Core
 
 	bool HasChatter(const FModelClass* Model)
 	{
-		return Model->Find(FindPermanentName("message_ids")) >= 0 || Model->Find(FindPermanentName("activity_ids")) >= 0;
+		const auto Own = [Model](const char* Name)
+		{
+			const int Slot = Model->Find(FindPermanentName(Name));
+			return Slot >= 0 && !Model->Fields[static_cast<size_t>(Slot)].bInherited;
+		};
+		return Own("message_ids") || Own("activity_ids");
 	}
 
 	std::string DefaultArch(const FModelClass* Model, const std::string& Type)

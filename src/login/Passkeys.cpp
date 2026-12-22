@@ -11,8 +11,6 @@
 #include <Strata/BaseModels.h>
 
 #include <algorithm>
-#include <map>
-#include <mutex>
 
 namespace Strata::Core::Auth::Passkeys
 {
@@ -30,10 +28,19 @@ namespace Strata::Core::Auth::Passkeys
 			return Crypto::ToBase64(Bytes, Crypto::EBase64::Url);
 		}
 
-		// The questions this server asked. What they are sealed with lives as long as the process does.
+		// The questions of this database, whichever of its servers asked them. They are sealed with the database's own
+		// secret and with what tells the database apart, so that a copy of it does not take them.
 		class FQuestions
 		{
 		public:
+			explicit FQuestions(const Strata::FEnv& Within)
+				: System(Within)
+				  // access: the seal of the questions is host code's alone; no model reaches it
+				  ,
+				  Key(Core::Owner(Within.Raw())->Store().KeptSecret("passkey questions")), Database(Core::Owner(Within.Raw())->Store().Fingerprint())
+			{
+			}
+
 			// A question is a random token, the second it is over, and the seal of both with what it is for.
 			std::string Ask(std::string_view For) const
 			{
@@ -52,34 +59,37 @@ namespace Strata::Core::Auth::Passkeys
 				return std::stoll(std::string(Question.substr(Question.find('.') + 1))); // sealed, so written by Ask()
 			}
 
-			// Takes an answered question out of use. False when it was answered before or is over.
-			bool UseUp(const std::string& Question, int64_t End)
+			// Takes an answered question out of use, in this transaction. False when it was answered before or is over.
+			// Asked with the user locked: the same answer given to two servers at once is taken by one of them.
+			bool UseUp(const std::string& Question, int64_t End) const
 			{
-				const std::lock_guard Lock(Mutex);
 				const int64_t Now = TwoFactor::NowSeconds();
-				std::erase_if(Used, [&](const auto& One)
-				{ return One.second < Now; }); // untested (never so; < as <=): one that is over is refused whether or not it is remembered
 				// untested (>= as >): to the second
-				return End >= Now && Used.emplace(Question, End).second;
+				if (End < Now)
+				{
+					return false;
+				}
+				const FRecordset Answered = System["res.users.passkey.answered"];
+				// untested (always so): one that is over is refused whether or not it is remembered
+				Base::Unlink(Base::Search(Answered, FDomain{{"ends", ST_LT, Now}}));
+				if (Base::SearchCount(Answered, FDomain{{"question", ST_EQ, Question}}) > 0)
+				{
+					return false;
+				}
+				Base::Create(Answered, System.Vals({{"question", Question}, {"ends", End}}));
+				return true;
 			}
 
 		private:
-			// What shows that a question is this server's.
+			// What shows that a question is this database's.
 			std::string SealOf(std::string_view Question, std::string_view For) const
 			{
-				return Crypto::Sealed(Key, std::string(Question) + " " + std::string(For));
+				return Crypto::Sealed(Key, std::string(Question) + " " + std::string(For) + " " + Database);
 			}
 
-			const std::string Key = Crypto::RandomBytes(32);
-			std::mutex Mutex;
-			std::map<std::string, int64_t> Used; // only right answers come here, and each is forgotten once it is over
+			const Strata::FEnv& System;
+			const std::string Key, Database;
 		};
-
-		FQuestions& Questions()
-		{
-			static FQuestions Asked;
-			return Asked;
-		}
 
 		// Whether a page is one of this server's: another port is another server, which could pass on what it was
 		// answered. Without encryption only this very computer is answered, and any page of its own counts (the client
@@ -152,31 +162,37 @@ namespace Strata::Core::Auth::Passkeys
 
 	std::string AskToLogIn()
 	{
-		return Questions().Ask(ToLogIn);
+		FSystem SystemLogin;
+		return FQuestions(SystemLogin.Env).Ask(ToLogIn);
 	}
 
 	FLogin Login(const FAnswer& Answer, const FSite& Site, std::string_view Device)
 	{
 		FLogin Out;
+		FSystem SystemLogin;
+		const FQuestions Questions(SystemLogin.Env);
 		const std::string Question = QuestionOf(Answer.ClientData, "webauthn.get", Site);
-		const int64_t End = Questions().EndOf(Question, ToLogIn);
+		const int64_t End = Questions.EndOf(Question, ToLogIn);
 		const FDeviceSays Says = Read(Answer.AuthenticatorData, Site.Name);
 		// untested (without "!End"): UseUp refuses it as well, after more work
 		if (!End || !Says.bSawThePerson)
 		{
 			return Out;
 		}
-		FSystem SystemLogin;
 		const FRecordset Row = Base::Search(SystemLogin.Env["res.users.passkey"], FDomain{{"credential_id", ST_EQ, InUrl(Answer.Id)}, {"host", ST_EQ, Site.Name}});
 		std::string PublicKey;
 		if (Row.IsEmpty() || !Crypto::FromBase64(Row.Get("public_key").AsStr(), Crypto::EBase64::Url, PublicKey) ||
-		    !Crypto::IsSignedBy(PublicKey, Answer.AuthenticatorData + Crypto::Sha256(Answer.ClientData), Answer.Signature) || !Questions().UseUp(Question, End))
+		    !Crypto::IsSignedBy(PublicKey, Answer.AuthenticatorData + Crypto::Sha256(Answer.ClientData), Answer.Signature))
 		{
 			return Out;
 		}
 		// From here on nobody else changes how this user logs in, and what that is now is read anew.
 		const FRecordset User = Row.Related("user_id");
 		LockUser(SystemLogin.Env, User.Id());
+		if (!Questions.UseUp(Question, End))
+		{
+			return Out;
+		}
 		FSystem Now;
 		const FRecordset Kept = Now.Env["res.users.passkey"].Browse({Row.Id()}).Exists(), Person = Now.Env["res.users"].Browse({User.Id()});
 		if (Kept.IsEmpty() || !Person.Get("active").AsBool() || !GoesOn(Kept.Get("sign_count").AsInt(), Says.Count))
@@ -188,7 +204,7 @@ namespace Strata::Core::Auth::Passkeys
 			Out.Result = EResult::Refused;
 			return Out;
 		}
-		Base::Write(Row, SystemLogin.Env.Vals({{"sign_count", Says.Count}, {"last_used", FValue(FDatetimeValue::Now())}}));
+		ChangeKeyRows(Row, SystemLogin.Env.Vals({{"sign_count", Says.Count}, {"last_used", FValue(FDatetimeValue::Now())}}));
 		LetInByPasskey(SystemLogin.Env, User, Device, Row.Id(), Out);
 		Out.Result = EResult::Ok;
 		return Out;
@@ -199,7 +215,7 @@ namespace Strata::Core::Auth::Passkeys
 		FOffer Out;
 		Out.Result = WithOwnPassword(By, Password, [&](Strata::FEnv& System, const FRecordset&)
 		{
-			Out.Question = Questions().Ask(ToMake(By.Uid));
+			Out.Question = FQuestions(System).Ask(ToMake(By.Uid));
 			const FRecordset Rows = RowsOf(System, By.Uid);
 			for (uint32_t Index = 0; Index < Rows.Num(); ++Index)
 			{
@@ -211,8 +227,10 @@ namespace Strata::Core::Auth::Passkeys
 
 	std::string Keep(st_id Uid, std::string_view Token, const FAnswer& Answer, const std::string& PublicKey, std::string_view Name, const FSite& Site)
 	{
+		FSystem SystemLogin;
+		const FQuestions Questions(SystemLogin.Env);
 		const std::string Question = QuestionOf(Answer.ClientData, "webauthn.create", Site);
-		const int64_t End = Questions().EndOf(Question, ToMake(Uid));
+		const int64_t End = Questions.EndOf(Question, ToMake(Uid));
 		const FDeviceSays Says = Read(Answer.AuthenticatorData, Site.Name);
 		// untested (without "!End"): UseUp refuses it as well, after more work
 		if (!End || !Says.bSawThePerson || Says.NewId.empty())
@@ -223,7 +241,6 @@ namespace Strata::Core::Auth::Passkeys
 		{
 			return "this device makes a kind of passkey that is not known here";
 		}
-		FSystem SystemLogin;
 		const std::string Id = InUrl(Says.NewId);
 		// Counted with the user locked, so that two made at once are counted one after the other (F19).
 		// untested: only two registrations at the same instant tell the order apart
@@ -235,11 +252,11 @@ namespace Strata::Core::Auth::Passkeys
 		{
 			return "you have this passkey already, or " + std::to_string(MostPasskeys) + " others: take one away first";
 		}
-		if (!Questions().UseUp(Question, End))
+		if (!Questions.UseUp(Question, End))
 		{
 			return "this passkey was not made for this server, or too long ago: begin again";
 		}
-		Base::Create(SystemLogin.Env["res.users.passkey"], SystemLogin.Env.Vals({{"user_id", FValue::Ref(Uid)}, {"name", Name}, {"credential_id", Id}, {"public_key", InUrl(PublicKey)}, {"host", Site.Name}, {"sign_count", Says.Count}}));
+		MakeKeyRow(SystemLogin.Env, "res.users.passkey", SystemLogin.Env.Vals({{"user_id", FValue::Ref(Uid)}, {"name", Name}, {"credential_id", Id}, {"public_key", InUrl(PublicKey)}, {"host", Site.Name}, {"sign_count", Says.Count}}));
 		Note(SystemLogin.Env, Uid, "passkey_made", Uid);
 		SystemLogin.Env.Commit();
 		return {};

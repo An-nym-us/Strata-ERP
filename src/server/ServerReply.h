@@ -17,6 +17,7 @@ namespace Strata::Server
 		int Status;
 		std::string Message;
 		const char* Kind = ""; // what the client is to do about it, when it can do more than show it ("LosesOwnAccess")
+		FJson Details = {};    // what the client needs to do it, answered as the error's "details"; null: none
 	};
 
 	[[noreturn]] void RefuseRequest(int Status, std::string Message);
@@ -24,9 +25,13 @@ namespace Strata::Server
 	FReply Reply(const FJson& Json, int Status = 200);
 
 	// `Kind` is the name Odoo gives the refusal ("ValidationError"), for a program that reads the answer.
-	FReply Problem(int Status, const std::string& Message, const char* Kind = "");
+	FReply Problem(int Status, const std::string& Message, const char* Kind = "", const FJson& Details = {});
 	// The same text with each run of digits as one "#": requests for different records are one notice for the operator.
 	std::string WithoutNumbers(std::string_view Text);
+
+	// Does `Body`, the whole work of a request or of one call of several, again when it clashed with somebody else's, whether
+	// that was found by the work or when its changes were kept. After the last try it is a refusal: 409, "Clash".
+	void DoAgainOnClash(const std::function<void()>& Body);
 
 	// Runs `Body`; what stops it becomes the answer that says so. `What` names the request in the server's log.
 	FReply AnswerOrProblem(const std::string& What, const std::function<FReply()>& Body);

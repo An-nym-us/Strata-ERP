@@ -2,7 +2,7 @@
 //
 //   node tools/noticed.mjs                   the lines changed since the last commit
 //   node tools/noticed.mjs --since <commit>  the lines changed since then
-//   node tools/noticed.mjs --whole           every line (hours); --files <pattern> only those files
+//   node tools/noticed.mjs --whole           every line (hours); --files <words> only files whose path holds one of "one|two"
 //   --tests                                  with --whole: also the tests that notice no break at all
 //   --open                                   only what no test noticed the last time, and what is new: while
 //                                            working through them (the check itself asks about every one)
@@ -24,13 +24,12 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { dirname, join } from 'node:path'
 
 import { breaksOf, withBreaks } from './breaks.mjs'
-import { powerShellLiteral, projectFiles, read, renamedBaseline, root } from './lib.mjs'
-import { inParallel, listTests, retryTimeouts, runTest, testFailed, tidyCatalog, width } from './tests.mjs'
+import { chosenBy, powerShellLiteral, projectFiles, read, renamedBaseline, root } from './lib.mjs'
+import { asksAgain, ceilingForBreak, inParallel, listTests, retryTimeouts, runTest, testFailed, tidyCatalog, width } from './tests.mjs'
 
 const option = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined)
 const whole = process.argv.includes('--whole')
 const since = whole ? 'HEAD' : renamedBaseline(option('--since') || 'HEAD') // a line where only a name changed is not a changed line
-const only = option('--files') && new RegExp(option('--files'))
 const build = process.env.STRATA_BUILD_DIR || join(root, 'build')
 const copy = `${build}-noticed-source`
 const out = `${build}-noticed`
@@ -158,7 +157,8 @@ function chosenBreaks() {
   const breaks = []
   let excused = 0
   let onLinux = 0
-  for (const file of projectFiles().filter((one) => ours(one) && !apart[one] && (!only || only.test(one)))) {
+  const watched = projectFiles().filter((one) => ours(one) && !apart[one])
+  for (const file of process.argv.includes('--files') ? chosenBy(option('--files'), watched) : watched) {
     const lines = whole ? null : changedLines(file, since)
     if (lines && !lines.size) {
       continue
@@ -393,6 +393,7 @@ await inParallel(
   tries.map((one) => async () => {
     const result = await runTest(program, one.at, [], { ...base, ...one.store.env, STRATA_BREAKS_PASSED: join(notes, `${one.place}-${one.at}`) })
     one.ms = result.ms
+    one.work = result.work >= 0 ? result.work : result.ms
     one.ok = !testFailed(result)
     one.result = result
   }),
@@ -439,14 +440,16 @@ let asks = 0
 let stand = () => ''
 const everyFive = setInterval(() => say(`  ${stand()}, ${asks} test runs, ${minutes()}`), 300_000)
 everyFive.unref()
-// One that ran out of time or died may only have met a busy computer: it is asked once more, with time to spare.
-// How long is bounded by retryTimeouts, so a break that hangs cannot stall the check for hours.
+// One that died by itself may only have met a computer without memory: it is asked once more, with work to spare. One that
+// was stopped (its work, the clock, its memory) has answered. How much work is bounded by retryTimeouts, and the clock by
+// ceilingForBreak: a break that only waits (a lock never let go of) holds a place for that long, not for the runner's half hour.
 const failsWith = async (test, some) => {
   asks += 1
   const env = { ...base, ...test.store.env, STRATA_BREAK: some.map((one) => one.id).join(',') }
-  const waits = retryTimeouts(test.ms, test.result.hung)
-  const first = await runTest(program, test.at, [], env, waits.retry)
-  return testFailed(first.crashed ? await runTest(program, test.at, [], env, waits.afterCrash) : first)
+  const waits = retryTimeouts(test.work, test.result.hung)
+  const ceiling = ceilingForBreak(test.ms)
+  const first = await runTest(program, test.at, [], env, waits.retry, ceiling)
+  return testFailed(asksAgain(first) ? await runTest(program, test.at, [], env, waits.afterCrash, ceiling) : first)
 }
 const noticedBy = (one, test) => {
   one.noticed.push(test.name)

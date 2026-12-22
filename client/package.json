@@ -11,17 +11,8 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@tiptap/core": "3.35.2",
-    "@tiptap/extension-blockquote": "3.35.2",
-    "@tiptap/extension-hard-break": "3.35.2",
-    "@tiptap/extension-link": "3.35.2",
-    "@tiptap/extension-list": "3.35.2",
-    "@tiptap/pm": "3.35.2",
-    "@tiptap/starter-kit": "3.35.2",
-    "@tiptap/vue-3": "3.35.2",
     "chart.js": "4.6.3",
     "vue": "3.5.47",
-    "vue-draggable-plus": "0.6.1",
     "vue-router": "5.7.0"
   },
   "devDependencies": {

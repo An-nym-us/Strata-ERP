@@ -2,10 +2,12 @@
 // asked of whichever menu entry has one, so that a kind added later is asked as well; in a list that is being used new rows wait
 // behind a button; a form says who else has it open and that it was changed, and changes only when one says so.
 // Called by tools/journeys/journeys.mjs.
+import { valueInCode } from '../lib.mjs'
 import { actionsOf } from './journeys.mjs'
 
-const SLOWEST = 5000 // a change shows within this many milliseconds
-const TOTALS = 15000 // a number that is counted up, which is done every ten seconds at most
+// A change shows within this many milliseconds on a quiet machine. Said when it takes longer, never a failure: a busy
+// machine may take longer, and what will come is waited for without hurry (CLAUDE.md, "Tests"; ROADMAP 425).
+const SLOWEST = 5000
 
 // What can be seen of the view: its words, and the pixels of a chart.
 const SEEN = `[...document.querySelectorAll('.page .sheet-table, .page .board, .page .chart-page, .page .time-page, .page canvas, .page .pager-text')].map((one) => one.tagName === 'CANVAS' ? one.toDataURL().length + one.toDataURL().slice(-4000) : one.innerText).join('|') + document.querySelector('.page')?.innerText`
@@ -42,6 +44,25 @@ async function viewsToFollow({ menus, boss, ask }) {
   return [...found.values()]
 }
 
+// A calendar or Gantt chart shows only its own stretch of time, which opens on today: the copy is moved to today on the
+// view's own start field, so that whichever record was copied (one made by another journey may have no date) it is drawn.
+async function intoTheShownTime({ ask, boss, model, kind, id }) {
+  if (!['calendar', 'gantt'].includes(kind)) {
+    return
+  }
+  const got = await ask(boss, `/models/${model}/get_views`, { views: [[false, kind]] })
+  const now = new Date().toISOString()
+  const values = {}
+  for (const attribute of ['date_start', 'date_stop']) { // the end too: a start after its end may be refused
+    const name = new RegExp(`${attribute}="([^"]+)"`).exec(got.views[kind].arch)?.[1]
+    const field = got.fields.find((one) => one.name === name)
+    if (field && !field.readonly) {
+      values[name] = field.type === 'date' ? now.slice(0, 10) : now.slice(0, 19).replace('T', ' ')
+    }
+  }
+  await ask(boss, `/models/${model}/write`, { ids: [id], values })
+}
+
 async function followEveryView(world) {
   const { page, boss, ask, until, wait } = world
   const views = await viewsToFollow(world)
@@ -50,15 +71,16 @@ async function followEveryView(world) {
     await page.go(`/a/${id}?v=${kind}&f=-`)
     const before = await untilStill(world)
     const made = await ask(boss, `/models/${model}/copy`, { ids: [record] })
+    await intoTheShownTime({ ask, boss, model, kind, id: made.ids[0] })
     if (kind === 'activity') { // it shows what is planned
       const [type] = (await ask(boss, '/models/mail.activity.type/search', { limit: 1 })).ids
       await ask(boss, `/models/${model}.activity/create`, { values: { res_id: made.ids[0], activity_type_id: type, summary: 'Seen at once' } })
     }
     const began = Date.now()
-    await until(`what somebody else saved to show (${kind} of ${model})`, async () => (await page.run(SEEN)) !== before, TOTALS)
+    await until(`what somebody else saved to show (${kind} of ${model})`, async () => (await page.run(SEEN)) !== before)
     const took = Date.now() - began
     if (took > SLOWEST && !['graph', 'pivot'].includes(kind)) {
-      page.wrong(`a change by somebody else shows after ${took} ms`)
+      console.log(`  slow: a change by somebody else showed in the ${kind} of ${model} after ${took} ms`)
     }
     await wait(300)
     await page.look('body')
@@ -145,7 +167,7 @@ async function followForm({ page, boss, ask, until, people }) {
   await until('the form', async () => (await value()) === 'Shared with others')
   await until(`${name} on the form`, async () => (await ask(who, '/live', { open: { model: 'res.partner', id } }), page.count('.others .face')))
   await ask(who, '/models/res.partner/write', { ids: [id], values: { name: 'Changed by others' } })
-  await until('that it was changed', () => page.run(`document.querySelector('.newer')?.textContent.includes(${JSON.stringify(name)})`))
+  await until('that it was changed', () => page.run(`document.querySelector('.newer')?.textContent.includes(${valueInCode(name)})`))
   await page.look('.newer')
   if ((await value()) !== 'Shared with others') {
     page.wrong('the form changed by itself')

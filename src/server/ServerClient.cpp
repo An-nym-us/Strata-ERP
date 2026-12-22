@@ -21,7 +21,7 @@ namespace Strata::Server
 			Client.set_direct_hostname_addr_map({{Address, "127.0.0.1"}});
 		}
 		Client.set_connection_timeout(5, 0); // untested: only a server that does not answer at all waits this long, and the usual is longer
-		Client.set_read_timeout(60, 0);      // untested: as above
+		Client.set_read_timeout(600, 0);     // untested: only a busy computer needs it: PostgreSQL may take minutes to write what a removed database waits for
 		httplib::Headers Sent;
 		for (const auto& [Key, Value] : Headers)
 		{

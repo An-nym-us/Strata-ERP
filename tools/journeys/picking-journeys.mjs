@@ -2,6 +2,7 @@
 // picks a row, and then a tap picks or drops instead of opening; a mouse shows a row's tick box only while it is
 // over the row, until clicking one shows them all, and a plain click still opens the record.
 // Called by tools/journeys/journeys.mjs.
+import { valueInCode } from '../lib.mjs'
 import { actionsOf } from './journeys.mjs'
 
 const HOLD_MS = 500 // the long press client/src/lists/picking.js waits for
@@ -10,7 +11,7 @@ const DESKTOP = { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false 
 const PREFIX = 'Picked walk'
 
 // The record row of a list whose words include `named`.
-const rowOf = (named) => `[...document.querySelectorAll('.record-row')].find((one) => one.textContent.includes(${JSON.stringify(named)}))`
+const rowOf = (named) => `[...document.querySelectorAll('.record-row')].find((one) => one.textContent.includes(${valueInCode(named)}))`
 
 // Where an element is on the screen, in pixels, for a real touch or mouse.
 async function centerOf(page, expression) {
@@ -156,7 +157,7 @@ async function phonePicking({ page, list, names, until, wait }) {
   page.where = 'a finger tapping a row with nothing picked'
   await tapAt(page, await centerOf(page, nameCellOf(names[0])))
   await page.settle()
-  await until('the tapped record to open', () => page.run(`document.querySelector('.form-body input[type=text].f-input')?.value === ${JSON.stringify(names[0])}`))
+  await until('the tapped record to open', () => page.run(`document.querySelector('.form-body input[type=text].f-input')?.value === ${valueInCode(names[0])}`))
   await page.look('.form-body')
 }
 
@@ -208,7 +209,7 @@ async function mousePicking({ page, list, names, until }) {
   page.where = 'a mouse clicking an unpicked row while picking'
   await clickMouse(page, await centerOf(page, nameCellOf(names[1])))
   await page.settle()
-  await until('the plain click to open its record', () => page.run(`document.querySelector('.form-body input[type=text].f-input')?.value === ${JSON.stringify(names[1])}`))
+  await until('the plain click to open its record', () => page.run(`document.querySelector('.form-body input[type=text].f-input')?.value === ${valueInCode(names[1])}`))
   await page.look('.form-body')
 }
 

@@ -17,6 +17,8 @@ namespace Strata::Core
 		std::string Name;
 		int64_t Number = 0; // PostgreSQL's own (its oid): another one of the same name has another
 		int64_t Size = 0;   // bytes
+		// Its removal was cut off (PostgreSQL stopped in the middle of it): it cannot be opened, only removed.
+		bool bHalfRemoved = false;
 	};
 
 	// Those that belong to the user of `Settings` (a connection to any database of the server), by name.
@@ -45,12 +47,14 @@ namespace Strata::Core
 	// that may act as a superuser or make roles, or one given PostgreSQL's rights to start programs or to read or write its
 	// files there (S40).
 	bool ReachesServerComputer(const std::string& Settings);
-	// Makes an empty database, or one that is a copy of `Source`. Connections to that one are ended first; it refuses when
-	// somebody connects to it again before the copy has begun.
+	// Makes an empty database, or one that is a copy of `Source`. Connections to that one that the user may end are ended first
+	// (its own; with a superuser everybody's); it refuses when another is left, or somebody connects to it again before the copy
+	// has begun.
 	void MakeDatabase(const std::string& Settings, const std::string& Name, const std::string& Source = "");
 	// Whether the database tells É from é as Unicode does; a server set up without a language (C) knows A to Z only.
 	bool KnowsUnicodeCapitals(const std::string& Settings);
-	// Removes a database for good, with everything in it. Connections to it are ended.
+	// Removes a database for good, with everything in it; one half removed too. Connections to it are ended as for MakeDatabase's
+	// `Source`, again when one came back meanwhile, and it refuses while another user's is there.
 	void RemoveDatabase(const std::string& Settings, const std::string& Name);
 	// Gives a database another name. Nobody may be connected to it.
 	void RenameDatabase(const std::string& Settings, const std::string& Name, const std::string& To);

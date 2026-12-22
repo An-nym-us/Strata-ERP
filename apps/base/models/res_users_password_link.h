@@ -11,6 +11,7 @@ namespace Strata
 	// host does (src/login/PasswordLinks.cpp).
 	struct FResUsersPasswordLink : TModel<FResUsersPasswordLink>
 	{
+		static constexpr bool _by_code = true; // made, changed and ended by the login code alone (src/login)
 		static constexpr auto _name = "res.users.password_link";
 		static constexpr auto _description = "Password Link";
 		static constexpr auto _order = "id";

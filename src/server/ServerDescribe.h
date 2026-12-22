@@ -18,6 +18,8 @@ namespace Strata::Server
 	// still refuse a single record; that is found when it is tried.
 	FJson MayJson(const FModelClass* Model);
 
+	// GET /api/models/<model>: what a model is for the signed-in person asking, who is allowed something on it: its name,
+	// what they may do (MayJson), the fields they may see, and its methods.
 	FJson ModelJson(const FModelClass* Model);
 
 	// This server: its version, the languages there are, and for administrators the apps in use.

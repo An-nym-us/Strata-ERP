@@ -3,10 +3,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { createRenderer, nextTick } from 'vue'
+import { nextTick } from 'vue'
+import { createApp } from './drawing.js'
+import { loadComponent, moduleOf } from './component.js'
 
 const componentFile = new URL('../src/app/Home.vue', import.meta.url)
-const moduleOf = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
 
 globalThis.__home = {
   router: { push() {} },
@@ -14,26 +15,12 @@ globalThis.__home = {
   menus: [{ id: 1, name: 'Sales' }],
 }
 
-// Loads Home.vue's own script block with its imports pointed at the real files or small stubs, as
-// the board's tests do. No template is compiled.
-async function loadComponent(stubs) {
-  const found = /<script>([\s\S]*?)<\/script>/.exec(readFileSync(componentFile, 'utf8'))
-  assert.ok(found)
-  const code = found[1].replace(/from '([^']+)'/g, (whole, spec) => {
-    if (spec === 'vue') {
-      return `from '${import.meta.resolve('vue')}'`
-    }
-    return `from '${stubs[spec] || new URL(spec, componentFile).href}'`
-  })
-  return (await import(moduleOf(code))).default
-}
-
-const Home = await loadComponent({
+const Home = await loadComponent(componentFile, {
   'vue-router': moduleOf('export function useRouter() { return globalThis.__home.router }'),
   '../server/api.js': moduleOf('export const session = globalThis.__home.session'),
   '../shared/motion.js': moduleOf('export function staggerOf(at) { return at }'),
   '../shared/store.js': moduleOf(`
-    export const state = { get menus() { return globalThis.__home.menus }, get installed() { return globalThis.__home.installed || [] } }
+    export const state = { get menus() { return globalThis.__home.menus } }
     export function menuRoute(menu) { return { name: 'app-' + menu.id } }
   `),
   '../shared/texts.js': moduleOf('export function t(text) { return text }'),
@@ -42,13 +29,6 @@ const Home = await loadComponent({
   './HomeLook.vue': moduleOf('export default {}'),
 })
 
-const nodeOps = {
-  insert() {}, remove() {}, createElement(tag) { return { tag } }, createText(text) { return { text } },
-  createComment(text) { return { comment: text } }, setText() {}, setElementText() {}, parentNode() { return null },
-  nextSibling() { return null }, querySelector() { return null }, setScopeId() {}, cloneNode() { return {} },
-  insertStaticContent() { return [{}, {}] }, patchProp() {},
-}
-const { createApp } = createRenderer(nodeOps)
 
 async function openHome() {
   const listeners = new Map()
@@ -146,18 +126,15 @@ test('the Search button calls openSearch and touch is the only thing that shows 
   assert.match(phone, /:root\.is-touch \.home-search-button \{\s*display: flex;[\s\S]*?min-height: 44px;/)
 })
 
-test('an administrator sees the Studio tile only while the website app is installed', async () => {
-  const tiles = async (installed) => {
-    globalThis.__home.installed = installed
+test('an administrator sees the Apps tile after the apps of the menus, and nobody else sees it', async () => {
+  const tiles = async (isAdmin) => {
     const { app, state } = await openHome()
-    globalThis.__home.session.user = { is_admin: true, settings: null }
+    globalThis.__home.session.user = { is_admin: isAdmin, settings: null }
     await nextTick()
     const names = state.all.map((one) => one.menu.name)
     app.unmount()
     return names
   }
-  assert.deepEqual(await tiles([]), ['Sales', 'Apps'])
-  assert.deepEqual(await tiles(['studio']), ['Sales', 'Apps'])
-  assert.deepEqual(await tiles(['studio', 'website']), ['Sales', 'Studio', 'Apps'])
-  globalThis.__home.installed = []
+  assert.deepEqual(await tiles(true), ['Sales', 'Apps'])
+  assert.deepEqual(await tiles(false), ['Sales'])
 })

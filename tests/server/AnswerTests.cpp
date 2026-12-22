@@ -380,4 +380,44 @@ static const FArea GArea("answers", {&AppTanswer}, []
 		CHECK_EQ(Sized(33), 413);
 		CHECK_EQ(Sized(32), 200);
 	});
+
+	Run("clashes: a request that clashed with somebody else's work is done again, three times at the most, and then told to try again", []
+	{
+		const std::string Clash = "Somebody else changed the same records at the same time: try again";
+		// The work clashes `Clashes` times, found while it changes records or when its changes are kept, and then answers.
+		const auto Tries = [&](int Clashes, bool bWhenKept, const std::string& Words, Server::FReply& Got)
+		{
+			int Done = 0;
+			Got = Server::AnswerOrProblem("the work", [&]() -> Server::FReply
+			{
+				if (++Done > Clashes)
+				{
+					return Server::Reply(FJsonDoc{{"done", Done}});
+				}
+				if (bWhenKept)
+				{
+					throw Server::FProblem{409, Words};
+				}
+				throw FError(Words);
+			});
+			return Done;
+		};
+		Server::FReply Got;
+		for (const bool bWhenKept : {false, true})
+		{
+			CHECK(Tries(0, bWhenKept, Clash, Got) == 1 && Got.Status == 200);
+			CHECK(Tries(1, bWhenKept, Clash, Got) == 2 && Got.Status == 200);
+			CHECK(Tries(2, bWhenKept, Clash, Got) == 3 && Got.Status == 200 && ParseJson(Got.Body.c_str())["done"] == 3);
+			CHECK(Tries(3, bWhenKept, Clash, Got) == 3 && Got.Status == 409 && ParseJson(Got.Body.c_str())["error"]["message"] == Clash); // never a fourth time
+			CHECK(Tries(9, bWhenKept, Clash, Got) == 3 && Got.Status == 409);
+			CHECK(Tries(1, bWhenKept, "the name is taken", Got) == 1 && Got.Status == (bWhenKept ? 409 : 422)); // any other refusal is answered at once
+		}
+		CHECK_EQ(ParseJson(Got.Body.c_str())["error"]["message"].get<std::string>(), "the name is taken");
+		for (const bool bWhenKept : {false, true})
+		{
+			Tries(3, bWhenKept, Clash, Got);
+			CHECK_EQ(ParseJson(Got.Body.c_str())["error"]["name"].get<std::string>(), "Clash");
+		}
+		CHECK(!ParseJson(Got.Body.c_str())["error"].contains("details")); // nothing more to say: no details at all
+	});
 });

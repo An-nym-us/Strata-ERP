@@ -134,6 +134,46 @@ namespace Strata::Core
 		}
 	}
 
+	FDatetimeValue DatabaseNow(const Strata::FEnv& Env)
+	{
+		return FDatetimeValue{Owner(Env.Raw())->Store().ClockMicros()};
+	}
+
+	void FEnv::RequireUnchanged(const FModelClass* Model, const std::vector<st_id>& Ids)
+	{
+		FCache* const Cache = Caches.Find(Model);
+		if (!Cache)
+		{
+			return; // nothing of the model was read here
+		}
+		std::vector<st_id> Read;
+		std::vector<int64_t> Stamps;
+		std::vector<uint32_t> Rows;
+		for (const st_id Id : Ids)
+		{
+			const auto Row = Cache->RowOf.find(Id);
+			if (Row != Cache->RowOf.end() && Cache->Stamps[Row->second] > 0)
+			{
+				Read.push_back(Id);
+				Stamps.push_back(Cache->Stamps[Row->second]);
+				Rows.push_back(Row->second); // untested: a row not marked kept is asked again, and found this transaction's own
+			}
+		}
+		if (Read.empty()) // untested: it only spares asking the database about no rows
+		{
+			return;
+		}
+		// access: the rows of records this environment has read, which it is about to change
+		if (!Store().LockUnchanged(Model->Table, Read, Stamps).empty())
+		{
+			throw FStoreRefusal("40001", "");
+		}
+		for (const uint32_t Row : Rows)
+		{
+			Cache->Stamps[Row] = FCache::StampKept; // untested: a row not marked kept is asked again, and found this transaction's own
+		}
+	}
+
 	void FEnv::Commit()
 	{
 		RequireNotMakingTogether();
@@ -150,6 +190,15 @@ namespace Strata::Core
 			AfterCommit.LetBytesStay(); // untested: as said above
 			Forget();                   // untested: as said above
 			throw;                      // untested: as said above
+		}
+		// The rows are no longer kept to this environment: what it holds of them is a copy anybody may have changed since,
+		// and is read again when it is next needed.
+		for (const auto& Cache : Caches)
+		{
+			if (Cache)
+			{
+				Cache->ForgetValues();
+			}
 		}
 		if (bAccess)
 		{ // every user's access is worked out again, from what is stored now
@@ -268,6 +317,10 @@ namespace Strata::Core
 	void FEnv::SetError(std::string_view MessageText, uint32_t KindLetter)
 	{
 		Error.assign(MessageText);
+		if (MessageText == RefusalWords("40001"))
+		{
+			bClashed = true; // and stays, whatever error comes after
+		}
 		Abi.error = KindLetter >= ST_ERROR_REFUSAL && KindLetter <= ST_ERROR_MISSING ? KindLetter : ST_ERROR_REFUSAL; // untested (always so): a kind this host does not know, from an app built for a later one, is thrown as a refusal all the same
 	}
 

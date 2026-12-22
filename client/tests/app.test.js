@@ -1,9 +1,9 @@
 // Unit tests of the app frame's start: starting on the databases screen asks nothing of a session,
 // and going on from there to an app begins it once, showing the "Cooking..." screen no longer stuck.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { effectScope, nextTick } from 'vue'
+import { loadComponent, moduleOf } from './component.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
@@ -12,17 +12,17 @@ const { state } = await import('../src/shared/store.js')
 
 const appFile = new URL('../src/app/App.vue', import.meta.url)
 const vueUrl = import.meta.resolve('vue')
-const dataModule = (lines) => `data:text/javascript;base64,${Buffer.from(lines.join('\n')).toString('base64')}`
+const moduleOfLines = (lines) => moduleOf(lines.join('\n'))
 
 // The frame is loaded with real Vue and the real store, but its lifecycle hooks are captured so a
 // test can mount it, the router is a small reactive stand-in, and children are placeholders.
-const vueStub = dataModule([
+const vueStub = moduleOfLines([
   `import * as vue from '${vueUrl}'`,
   'export const { computed, ref, watch, reactive, onBeforeUnmount, nextTick } = vue',
   'export const mounted = []',
   'export function onMounted(run) { mounted.push(run) }',
 ])
-const routeStub = dataModule([
+const routeStub = moduleOfLines([
   `import { reactive } from '${vueUrl}'`,
   "export const route = reactive({ name: 'databases', params: {}, query: {} })",
   'export const navigated = []',
@@ -34,9 +34,9 @@ const routeStub = dataModule([
   '  }',
   '}',
 ])
-const componentStub = dataModule(["export default { name: 'Placeholder' }"])
-const liveStub = dataModule(['export function keepFollowing() { return { start() {}, stop() {} } }'])
-const signInStub = dataModule([
+const componentStub = moduleOfLines(["export default { name: 'Placeholder' }"])
+const liveStub = moduleOfLines(['export function keepFollowing() { return { start() {}, stop() {} } }'])
+const signInStub = moduleOfLines([
   'export const takeBroughtBack = () => null',
   "export const finishSignIn = async () => ({ told: '', model: '', id: 0 })",
 ])
@@ -58,19 +58,7 @@ const stubs = {
   '../debug/DebugPanel.vue': componentStub,
 }
 
-// Loads the component's own script block with its imports pointed at the real files or the stubs
-// above, so the tests drive the setup() the browser uses. No template is compiled.
-async function loadComponent() {
-  const found = /<script>([\s\S]*?)<\/script>/.exec(readFileSync(appFile, 'utf8'))
-  assert.ok(found)
-  const code = found[1].replace(
-    /from '([^']+)'/g,
-    (whole, spec) => `from '${spec === 'vue' ? vueStub : spec === 'vue-router' ? routeStub : stubs[spec] || new URL(spec, appFile).href}'`,
-  )
-  return (await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)).default
-}
-
-const App = await loadComponent()
+const App = await loadComponent(appFile, { vue: vueStub, 'vue-router': routeStub, ...stubs })
 const { mounted } = await import(vueStub)
 const { route, navigated } = await import(routeStub)
 const settle = async () => {

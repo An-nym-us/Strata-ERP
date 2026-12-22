@@ -30,7 +30,7 @@ namespace
 	// Two databases on the tests' PostgreSQL, whose names no other run has, and a front door to them.
 	struct FTwoDatabases
 	{
-		std::string Before = "front" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_";
+		std::string Before = NameOnServer("");
 		std::filesystem::path Files = OwnTempPath("front_files");
 		std::vector<std::string> Names = {Before + "acme", Before + "bolt"};
 		std::shared_ptr<Databases::FDatabaseServers> Servers;
@@ -211,7 +211,7 @@ namespace
 			CHECK(Behind.Start(Local, 0, ErrorText));
 			const auto Ask = [&](const std::string& Method, const std::string& Path, const Server::FHeaders& In, const std::string& Body = "")
 			{ return Server::Request(Local, Behind.Port(), Method, Path, Body, In); };
-			const Server::FHeaders Said = {{Server::RemoteAddress, "203.0.113.7"}, {Server::EncryptedConnection, "1"}, {Server::HostName, "acme.example.com"}, {Server::PageAddress, "https://acme.example.com"}};
+			const Server::FHeaders Said = {{Server::RemoteAddress, "203.0.113.7"}, {Server::EncryptedConnection, "1"}, {Server::HostName, "acme.example.com"}, {Server::PageAddress, "https://acme.example.com"}, {Server::QueryString, "a=%26"}};
 			for (const char* Wrong : {"", "the secre", "the secrets"})
 			{
 				Server::FHeaders In = Said;
@@ -228,6 +228,8 @@ namespace
 				CHECK_EQ(Got["in"][Name], Value);
 			}
 			CHECK(!Got["in"].contains(Server::Behind::Secret));
+			const FJsonDoc Passed = FJsonDoc::parse(Ask("GET", "/x%3Fy?mine", In).Body); // the path the front door wrote; its query string
+			CHECK(Passed["path"] == "/x?y" && Passed["in"][Server::QueryString] == "a=%26");
 			// Whether somebody is known, and a file in pieces.
 			In.emplace_back(Server::Behind::AsksWhether, "1");
 			CHECK_EQ(Ask("GET", "/x", In).Status, 401);
@@ -256,11 +258,16 @@ namespace
 				In.emplace_back("Host", Host);
 				return Server::Request(Local, Door.Port(), Body.empty() ? "GET" : "POST", "/x", Body, In);
 			};
-			const FJsonDoc Got = FJsonDoc::parse(Ask("Acme.localhost" + Port, {{Server::RemoteAddress, "203.0.113.7"}, {Server::EncryptedConnection, "1"}, {Server::HostName, "other.localhost"}, {Server::PageAddress, "https://x"}, {Server::Behind::Secret, "x"}}).Body);
+			const FJsonDoc Got = FJsonDoc::parse(Ask("Acme.localhost" + Port, {{Server::RemoteAddress, "203.0.113.7"}, {Server::EncryptedConnection, "1"}, {Server::HostName, "other.localhost"}, {Server::PageAddress, "https://x"}, {Server::QueryString, "forged"}, {Server::Behind::Secret, "x"}}).Body);
 			CHECK_EQ(Got["in"][Server::RemoteAddress], Local);
 			CHECK_EQ(Got["in"][Server::EncryptedConnection], "");
 			CHECK_EQ(Got["in"][Server::HostName], "acme.localhost");
 			CHECK_EQ(Got["in"][Server::PageAddress], "");
+			CHECK_EQ(Got["in"][Server::QueryString], "");
+			const FJsonDoc Queried = FJsonDoc::parse(Server::Request(Local, Door.Port(), "GET", "/x%3Fy?a=%26&b", "", {{"Host", "acme.localhost" + Port}}).Body);
+			CHECK(Queried["path"] == "/x?y" && Queried["in"][Server::QueryString] == "a=%26&b"); // the query string as it was sent
+			const Server::FReply Spaced = Server::Request(Local, Door.Port(), "GET", "/x%20y%09z%7F", "", {{"Host", "acme.localhost" + Port}});
+			CHECK(Spaced.Status == 200 && FJsonDoc::parse(Spaced.Body)["path"] == "/x y\tz\x7f");               // what a request line may not hold, passed on all the same
 			CHECK_EQ(Ask("nobody.localhost" + Port, {{"Origin", "http://acme.localhost" + Port}}).Status, 403); // refused first, and so for every address
 			const Server::FReply Nothing = Ask("nobody.localhost" + Port);
 			CHECK(Nothing.Status == 404 && Has(Nothing.Body, "there is nothing here"));
@@ -409,6 +416,9 @@ namespace
 			CHECK_EQ(World.Ask("bolt", "GET", "/api/session", "", AtAcme).Status, 401);
 			CHECK_EQ(World.Ask("bolt", "POST", "/api/session/login", R"({"login": "admin", "password": "Of acme alone 73"})").Status, 401);
 			CHECK_EQ(World.Ask("nobody", "GET", "/api/session", "", AtAcme).Status, 404);
+			// What the front door passes on is the path that was asked for: a '?' of it is no query string behind it either.
+			CHECK_EQ(World.Ask("acme", "GET", "/api/session?x", "", AtAcme).Status, 200);
+			CHECK_EQ(World.Ask("acme", "GET", "/api/session%3Fx", "", AtAcme).Status, 404);
 			// A file larger than the pieces it goes through the door in, whole and in part.
 			std::string Bytes;
 			for (int Index = 0; Index < 2'500'000; ++Index)

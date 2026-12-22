@@ -67,14 +67,12 @@ import RoleRights from './people/RoleRights.vue'
 import PivotOpen from './charts/PivotOpen.vue'
 import PivotView from './charts/PivotView.vue'
 import PasswordLink from './people/PasswordLink.vue'
-import PageEditor from './website/PageEditor.vue'
 import Preferences from './people/Preferences.vue'
 import PrintStation from './documents/PrintStation.vue'
 import RolesPicker from './people/RolesPicker.vue'
 import RowEditor from './lists/RowEditor.vue'
 import SettingsView from './settings/SettingsView.vue'
 import StageBar from './fields/StageBar.vue'
-import StudioHome from './website/StudioHome.vue'
 import TotalCell from './charts/TotalCell.vue'
 import UserAccess from './people/UserAccess.vue'
 import ViewIcon from './search/ViewIcon.vue'
@@ -96,8 +94,6 @@ const router = createRouter({
     { path: '/a/:action([\\w.]+)/:trail*', name: 'action', component: ActionPage },
     { path: '/account', name: 'account', component: Account },
     { path: '/apps', name: 'apps', component: Apps },
-    { path: '/studio', name: 'studio', component: StudioHome },
-    { path: '/studio/page/:pageId', name: 'studio-page', component: PageEditor },
     { path: '/databases', name: 'databases', component: () => import('./databases/ManagerPage.vue') }, // few ever open it: fetched then
     { path: '/preferences', name: 'preferences', component: Preferences },
     { path: '/password/:key', name: 'password-link', component: PasswordLink },

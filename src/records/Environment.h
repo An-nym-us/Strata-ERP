@@ -149,11 +149,18 @@ namespace Strata::Core
 			return Store();
 		}
 		// The same for these records of a model, which screens that show them hear of once the change is committed.
+		// Refused when somebody else changed one of them since this environment read it: see RequireUnchanged.
 		IStore& StoreToChange(const FModelClass* Model, const std::vector<st_id>& Ids)
 		{
+			RequireUnchanged(Model, Ids);
 			NoteTouched(Model, Ids);
 			return StoreToChange();
 		}
+		// What this environment holds of records is a copy of the versions it read. Before any of them is changed, those
+		// versions are asked for again and kept to the transaction: a record that somebody else changed or deleted in between
+		// would be changed from values that are no longer true, so the work is refused as a clash (the request is then done
+		// again, from what is stored now). Records it has read nothing of are changed as they are.
+		void RequireUnchanged(const FModelClass* Model, const std::vector<st_id>& Ids);
 		// Goes up with every change of records or links.
 		uint64_t ChangeCount() const
 		{
@@ -187,6 +194,12 @@ namespace Strata::Core
 		void Fail(const std::exception& Problem);
 		// The pending error is taken off and thrown, as the kind it was left as.
 		[[noreturn]] void Rethrow();
+		// Whether an error left for an app was a clash with somebody else's work (RefusalWords("40001")): what the app did
+		// with it, caught or not, the work is to be done again from the start, which only the host can do.
+		bool HasClashed() const
+		{
+			return bClashed;
+		}
 		st_rs Rows(FCache* Cache, const std::vector<uint32_t>& Rows);
 
 	private:
@@ -196,6 +209,7 @@ namespace Strata::Core
 		void RequireNotMakingTogether() const;
 
 		uint64_t Changed = 0;
+		bool bClashed = false; // a clash was met: it stays when the app clears the error or meets another
 	};
 	// The host's environment behind an st_env, the plain one or its sudo twin. It is not an entry
 	// (see Enter): the sudo flag is not set by it. For the few places that only need the object.
@@ -248,8 +262,14 @@ namespace Strata::Core
 	{
 		return Owner(Records.RawEnv());
 	}
+	// The host's side of an app's records. A record set always has a model, also when it holds none: one that has not is
+	// refused here, where every way in meets, so no app can make the host read through nothing.
 	inline FCache* CacheOf(st_cache* Cache)
 	{
+		if (!Cache)
+		{
+			throw FError("records of no model: a record set always has one, also when it holds none");
+		}
 		return reinterpret_cast<FCache*>(Cache);
 	}
 	// The model class of an app-side recordset.
@@ -265,7 +285,11 @@ namespace Strata::Core
 	// Refuses a record a request names in a reference field unless it is there, the user may read it and
 	// the field links to its model. What the user may not read is refused as what is not there.
 	void RequireReferable(FEnv* Env, const FField& Field, const FReferred& To);
-	void Flush(FEnv* Env); // works out every stored computed value that is out of date; throws Strata::FError
+	FDatetimeValue DatabaseNow(const Strata::FEnv& Env); // by the database's clock, which is one for every server
+	void Flush(FEnv* Env);                               // works out every stored computed value that is out of date; throws Strata::FError
+	// The records of a search as the user may see them, from `Start` (the search route's) when it is of this model;
+	// `bTakeFree`: kept to the transaction as they are found, passing over those somebody else keeps (FStorePage).
+	st_rs FoundRecords(FEnv* Env, FCache* Cache, const st_domain& Domain, const FEnv::FSearchStart& Start, bool bTakeFree);
 	// The ids of records that only live until a form's question is answered start here.
 	constexpr st_id FirstDraftId = static_cast<st_id>(1) << 62;
 	// What a form being filled in does instead of create and write: the framework's own part

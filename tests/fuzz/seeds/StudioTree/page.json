@@ -1,1 +1,0 @@
-{"format":"strata.blocks","formatVersion":1,"root":{"id":"00000000000000000000000000000001","type":"site.page","version":1,"props":{"title":"Seed","width":"wide"},"slots":{"body":[{"id":"00000000000000000000000000000002","type":"site.heading","version":1,"props":{"level":2,"text":"Seed heading","tone":"ink"}}]}}}

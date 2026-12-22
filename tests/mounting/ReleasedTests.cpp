@@ -94,6 +94,44 @@ static const FArea GArea("released", {}, []
 		CHECK(Has(Why(STRATA_ABI_OLDEST - 1, Ours, Size), "it is stale, rebuild it"));
 		CHECK(Has(Why(STRATA_ABI_VERSION + 1, Ours, Size), "it needs a newer Strata"));
 	});
+	Run("released: a stored total of other records goes on in an app built for interface 16, the administrator is warned, and an app of today is refused for it", []
+	{
+		std::string Why;
+		CHECK(Host::LoadApp(STRATA_FIXTURES_DIR "/released-16" STRATA_LIB_EXT, Why));
+		const std::string Storage = GPostgres.empty() ? std::string("memory:released") : FreshSchema("released");
+		const auto Opens = [&]
+		{
+			Host::Close(Why);
+			Why.clear();
+			return Host::Open(Storage, Why);
+		};
+		const auto Found = [&](const std::string& Where)
+		{
+			std::vector<Host::FAppProblem> Out;
+			CHECK(Host::CheckApps(Where, Out, Why));
+			return Out;
+		};
+		const auto IsWarnedOf = [](const Host::FAppProblem& One)
+		{
+			return One.Kind == Host::FAppProblem::Warning && One.App == "kept" && Has(One.Text, "field 'res.partner.kept_revenue' is stored and worked out from 'kept_order_ids.total'") && Has(One.Text, "SumOf(\"kept_order_ids\", \"total\")");
+		};
+		CHECK(Opens() && Install({"kept"}));
+		CHECK(Opens()); // as after an update: it was installed before
+		const std::vector<Host::FAppProblem> InUse = Found("");
+		CHECK(InUse.size() == 1 && IsWarnedOf(InUse[0]));
+		CHECK(!Install({"trg58"}, &Why) && Has(Why, "'t.bad.total' is stored and worked out from 'child_ids.weight'")); // the older app beside it excuses nothing
+		// An app that was fine when it was installed and is built anew with such a total: the check says what the start will.
+		CHECK(Host::Close(Why));
+		Core::MakeStore(Storage)->SaveApps({"base", "kept", "trg58"});
+		const std::vector<Host::FAppProblem> Shut = Found(Storage);
+		CHECK(Shut.size() == 1 && Shut[0].Kind == Host::FAppProblem::Error && Has(Shut[0].Text, "'t.bad.total' is stored and worked out"));
+		CHECK(!Opens() && Has(Why, "'t.bad.total' is stored and worked out"));
+		FStrings Changed;
+		CHECK(Host::ChooseForApp(Storage, "trg58", "off", Changed, Why));
+		const std::vector<Host::FAppProblem> Without = Found(Storage);
+		CHECK(Without.size() == 2 && Without[0].Kind == Host::FAppProblem::Note && IsWarnedOf(Without[1]));
+		CHECK(Opens());
+	});
 	for (const auto& Folder : std::filesystem::directory_iterator(STRATA_SOURCE_DIR "/tests/released"))
 	{
 		const std::string Number = Folder.path().filename().string();
@@ -108,6 +146,10 @@ static const FArea GArea("released", {}, []
 			const FEnv Env(Handle.get());
 			CheckStillSo(Folder.path() / "story.txt", std::string(Env["kept.order"].CallDynamic("kept_story").AsStr()));
 			CHECK_EQ(Host::Translate("fr", "Kept", "Word", "kept"), std::string("gard\303\251"));
+			if (std::stoi(Number) >= 17) // the first whose apps answer paths themselves
+			{
+				CHECK_EQ(Server::Handle("GET", "/kept/this", "").Body, std::string("kept answers GET /kept/this"));
+			}
 		});
 		const std::string There = "released: what apps built for interface " + Number + " build on is still there";
 		Run(There.c_str(), [&]

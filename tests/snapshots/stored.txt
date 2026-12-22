@@ -456,11 +456,13 @@ ir.printer.active boolean
 ir.printer.company_id link to res.company, goes with it, required, indexed
 ir.printer.create_date datetime
 ir.printer.create_uid link to res.users, is cleared
+ir.printer.job.claimed_until datetime
 ir.printer.job.create_date datetime
 ir.printer.job.create_uid link to res.users, is cleared
 ir.printer.job.document_id link to ir.attachment, is cleared
 ir.printer.job.name char, required
 ir.printer.job.printer_id link to ir.printer, goes with it, required, indexed
+ir.printer.job.station char
 ir.printer.job.write_date datetime
 ir.printer.job.write_uid link to res.users, is cleared
 ir.printer.last_seen datetime
@@ -921,7 +923,6 @@ res.partner.message.write_uid link to res.users, is cleared
 res.partner.name char, indexed, any part of it indexed
 res.partner.parent_id link to res.partner, is cleared, indexed
 res.partner.phone char
-res.partner.revenue float
 res.partner.state_id link to res.country.state, keeps it from being deleted
 res.partner.street char
 res.partner.street2 char
@@ -988,13 +989,20 @@ res.users.history.by_id link to res.users, is cleared
 res.users.history.create_date datetime
 res.users.history.create_uid link to res.users, is cleared
 res.users.history.user_id link to res.users, goes with it, required, indexed
-res.users.history.what selection, required: two_factor_on, two_factor_off, codes_made, code_used, codes_wrong, passkey_made, passkey_removed, agent_made, agent_changed, agent_stopped, password_changed, password_given, password_set, password_link_made, password_link_asked, password_by_link, key_made, key_revoked
+res.users.history.what selection, required: two_factor_on, two_factor_off, codes_made, code_used, codes_wrong, passkey_made, passkey_removed, agent_made, agent_changed, agent_stopped, password_changed, password_given, password_set, password_link_made, password_link_asked, password_by_link, key_made, key_revoked, login_ended, password_link_ended
 res.users.history.write_date datetime
 res.users.history.write_uid link to res.users, is cleared
 res.users.login char, required
 res.users.must_change_password boolean
 res.users.partner_id link to res.partner, keeps it from being deleted, required, indexed
 res.users.passkey keeps the rule res_users_passkey_credential_uniq
+res.users.passkey.answered keeps the rule res_users_passkey_answered_question_uniq
+res.users.passkey.answered.create_date datetime
+res.users.passkey.answered.create_uid link to res.users, is cleared
+res.users.passkey.answered.ends integer, required, indexed
+res.users.passkey.answered.question char, required
+res.users.passkey.answered.write_date datetime
+res.users.passkey.answered.write_uid link to res.users, is cleared
 res.users.passkey.create_date datetime
 res.users.passkey.create_uid link to res.users, is cleared
 res.users.passkey.credential_id char, required
@@ -1123,152 +1131,3 @@ sale.order.user_id link to res.users, is cleared
 sale.order.validity_date date
 sale.order.write_date datetime
 sale.order.write_uid link to res.users, is cleared
-studio.change_set.author_id link to res.users, keeps it from being deleted, required, indexed
-studio.change_set.base_generation integer
-studio.change_set.base_published_revision_id integer
-studio.change_set.closed_at datetime
-studio.change_set.company_id link to res.company, keeps it from being deleted, required, indexed
-studio.change_set.create_date datetime
-studio.change_set.create_uid link to res.users, is cleared
-studio.change_set.created_at datetime
-studio.change_set.current_draft_revision_id integer
-studio.change_set.entity_key char, required, indexed
-studio.change_set.entity_kind char, required, indexed
-studio.change_set.name char, required
-studio.change_set.preview_revision_id integer
-studio.change_set.published_revision_id integer
-studio.change_set.state selection, required, indexed: draft, previewed, published, abandoned
-studio.change_set.summary text
-studio.change_set.write_date datetime
-studio.change_set.write_uid link to res.users, is cleared
-studio.draft_revision keeps the rule studio_draft_revision_studio_draft_revision_number_once
-studio.draft_revision.change_set_id link to studio.change_set, goes with it, required, indexed
-studio.draft_revision.content text, required
-studio.draft_revision.create_date datetime
-studio.draft_revision.create_uid link to res.users, is cleared
-studio.draft_revision.created_at datetime, required
-studio.draft_revision.created_by link to res.users, keeps it from being deleted, required
-studio.draft_revision.digest char, required, indexed
-studio.draft_revision.number integer, required
-studio.draft_revision.validation text
-studio.draft_revision.write_date datetime
-studio.draft_revision.write_uid link to res.users, is cleared
-studio.entity keeps the rule studio_entity_studio_entity_one_each
-studio.entity.active boolean
-studio.entity.company_id link to res.company, keeps it from being deleted, required, indexed
-studio.entity.create_date datetime
-studio.entity.create_uid link to res.users, is cleared
-studio.entity.current_published_revision_id integer
-studio.entity.entity_key char, required, indexed
-studio.entity.entity_kind char, required, indexed
-studio.entity.schema_version integer
-studio.entity.write_date datetime
-studio.entity.write_uid link to res.users, is cleared
-studio.event.actor_id link to res.users, keeps it from being deleted, required
-studio.event.at datetime, required
-studio.event.change_set_id link to studio.change_set, keeps it from being deleted, indexed
-studio.event.company_id link to res.company, keeps it from being deleted, required, indexed
-studio.event.create_date datetime
-studio.event.create_uid link to res.users, is cleared
-studio.event.detail text
-studio.event.entity_key char, indexed
-studio.event.entity_kind char, indexed
-studio.event.kind char, required
-studio.event.write_date datetime
-studio.event.write_uid link to res.users, is cleared
-studio.preview.change_set_id link to studio.change_set, goes with it, required, indexed
-studio.preview.compiled_content text, required
-studio.preview.create_date datetime
-studio.preview.create_uid link to res.users, is cleared
-studio.preview.created_at datetime, required
-studio.preview.created_by link to res.users, keeps it from being deleted, required
-studio.preview.digest char, required
-studio.preview.draft_revision_id link to studio.draft_revision, goes with it, required, indexed
-studio.preview.expires_at datetime
-studio.preview.status selection, required, indexed: ready, expired
-studio.preview.write_date datetime
-studio.preview.write_uid link to res.users, is cleared
-studio.published_revision keeps the rule studio_published_revision_studio_published_revision_number_once
-studio.published_revision.change_set_id link to studio.change_set, keeps it from being deleted, required, indexed
-studio.published_revision.company_id link to res.company, keeps it from being deleted, required, indexed
-studio.published_revision.content text, required
-studio.published_revision.create_date datetime
-studio.published_revision.create_uid link to res.users, is cleared
-studio.published_revision.digest char, required
-studio.published_revision.entity_key char, required, indexed
-studio.published_revision.entity_kind char, required, indexed
-studio.published_revision.generation integer
-studio.published_revision.is_current boolean, indexed
-studio.published_revision.number integer, required
-studio.published_revision.origin_draft_revision_id integer
-studio.published_revision.parent_revision_id integer
-studio.published_revision.published_at datetime, required
-studio.published_revision.published_by link to res.users, keeps it from being deleted, required
-studio.published_revision.schema_version integer
-studio.published_revision.write_date datetime
-studio.published_revision.write_uid link to res.users, is cleared
-studio.setting keeps the rule studio_setting_studio_setting_one_row
-studio.setting.create_date datetime
-studio.setting.create_uid link to res.users, is cleared
-studio.setting.generation integer
-studio.setting.lock_version integer
-studio.setting.singleton char, required
-studio.setting.updated_at datetime
-studio.setting.write_date datetime
-studio.setting.write_uid link to res.users, is cleared
-uom.category.create_date datetime
-uom.category.create_uid link to res.users, is cleared
-uom.category.kind selection, required: count, mass, length, volume, area, time, other
-uom.category.name char, required
-uom.category.write_date datetime
-uom.category.write_uid link to res.users, is cleared
-uom.uom keeps the rule uom_uom_factor_positive
-uom.uom keeps the rule uom_uom_rounding_not_negative
-uom.uom.active boolean
-uom.uom.category_id link to uom.category, keeps it from being deleted, required, indexed
-uom.uom.create_date datetime
-uom.uom.create_uid link to res.users, is cleared
-uom.uom.factor float, required
-uom.uom.name char, required
-uom.uom.rounding float
-uom.uom.write_date datetime
-uom.uom.write_uid link to res.users, is cleared
-website keeps the rule website_website_key_once
-website.asset keeps the rule website_asset_website_asset_once
-website.asset.alt char
-website.asset.attachment_id link to ir.attachment, goes with it, required, indexed
-website.asset.create_date datetime
-website.asset.create_uid link to res.users, is cleared
-website.asset.file_size integer
-website.asset.mimetype char
-website.asset.name char, required
-website.asset.website_id link to website, goes with it, required, indexed
-website.asset.write_date datetime
-website.asset.write_uid link to res.users, is cleared
-website.company_id link to res.company, keeps it from being deleted, required, indexed
-website.create_date datetime
-website.create_uid link to res.users, is cleared
-website.default_language char
-website.key char, required, indexed
-website.name char, required
-website.page keeps the rule website_page_website_page_key_once
-website.page keeps the rule website_page_website_page_path_once
-website.page.active_change_set_id link to studio.change_set, is cleared, indexed
-website.page.create_date datetime
-website.page.create_uid link to res.users, is cleared
-website.page.current_draft_revision_id integer
-website.page.current_published_revision_id integer
-website.page.is_home boolean
-website.page.key char, required, indexed
-website.page.language char, required
-website.page.name char, required
-website.page.status selection, required, indexed: draft, previewed, published
-website.page.url_path char, required, indexed
-website.page.website_id link to website, goes with it, required, indexed
-website.page.write_date datetime
-website.page.write_uid link to res.users, is cleared
-website.primary_hostname char
-website.status selection, required, indexed: active, inactive
-website.theme char
-website.write_date datetime
-website.write_uid link to res.users, is cleared
