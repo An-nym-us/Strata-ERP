@@ -46,7 +46,8 @@ namespace
 				Env.Commit();
 			});
 			const FRemote Views = On(Sal, "sale.order", "get_views", {{"views", {{false, "form"}}}});
-			Document = Views.Body["documents"][0].value("id", st_id(0));
+			CHECK_EQ(Views.Status == 200 && Views.Body["documents"].size() == 1 ? "" : std::to_string(Views.Status) + " " + Views.Body.dump(), "");
+			Document = Views.Body["documents"].empty() ? 0 : Views.Body["documents"][0].value("id", st_id(0));
 		}
 	};
 

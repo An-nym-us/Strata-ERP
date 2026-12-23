@@ -90,7 +90,7 @@ namespace
 		{ // a record of data whose seal cannot be right: written past the encryption
 			std::string Record("\x17\x03\x03\x00\x20", 5);
 			Record.append(32, '\0');
-			CHECK_EQ(send(SocketOf(Encrypted), Record.data(), static_cast<int>(Record.size()), 0), static_cast<int>(Record.size()));
+			CHECK_EQ(BIO_write(SSL_get_wbio(Encrypted), Record.data(), static_cast<int>(Record.size())), static_cast<int>(Record.size()));
 		}
 		SSL_set_quiet_shutdown(Encrypted, 1); // letting it go says nothing more
 		if (How == ELeaving::Cut)
