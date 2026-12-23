@@ -20,7 +20,8 @@ async function run(context, { ends = () => 200, logins = [], claims = [], printe
   const asked = []
   const jobs = [5]
   let helper
-  const answers = {
+  // By name in a Map: a name nobody answers to calls nothing.
+  const answers = new Map(Object.entries({
     login: () => ({}),
     session: () => ({ uid: 3 }),
     search: () => ({ records: (printers.length > 1 ? printers.shift() : printers[0]).map((id) => ({ id })) }),
@@ -38,7 +39,7 @@ async function run(context, { ends = () => 200, logins = [], claims = [], printe
       return { result: true }
     },
     end_claim: () => ({ result: true }),
-  }
+  }))
   const server = createServer(async (request, response) => {
     let body = ''
     for await (const piece of request) {
@@ -49,10 +50,15 @@ async function run(context, { ends = () => 200, logins = [], claims = [], printe
       return response.end('%PDF-1.7')
     }
     asked.push([name, ...(name.endsWith('_claim') ? JSON.parse(body).args.slice(1) : name === 'claim_job' ? JSON.parse(body).ids : [])].join(' '))
-    const says = { end_claim: () => ends(helper), login: () => logins.shift() ?? 200, claim_job: () => claims.shift() ?? 200 }
-    const [status, code = ''] = [says[name]?.() ?? 200].flat()
+    const answer = answers.get(name)
+    if (typeof answer !== 'function') {
+      response.writeHead(404)
+      return response.end()
+    }
+    const said = name === 'end_claim' ? ends(helper) : name === 'login' ? logins.shift() : name === 'claim_job' ? claims.shift() : 200
+    const [status, code = ''] = [said ?? 200].flat()
     response.writeHead(status, { 'Content-Type': 'application/json', ...(name === 'login' ? { 'Set-Cookie': 'session_id=one; Path=/' } : {}) })
-    return response.end(JSON.stringify(status === 200 ? answers[name]() : { error: { code } }))
+    return response.end(JSON.stringify(status === 200 ? answer() : { error: { code } }))
   })
   await new Promise((up) => server.listen(0, '127.0.0.1', up))
   context.after(() => {
