@@ -4,11 +4,16 @@
 
 #include "storage/PostgresQuery.h"
 
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace Strata::Core
 {
+
+	// How many connections to PostgreSQL this program holds open now, any database's: what the monitor hub is told.
+	int64_t PostgresConnectionsOpen();
 
 	class FPostgresConnection
 	{
@@ -40,6 +45,8 @@ namespace Strata::Core
 
 		// `Doing` says in an error what was being done.
 		void RunStatement(const FSql& Sql, const char* Doing);
+		// The same, but false when PostgreSQL answers with `SqlState` (as "55006", in use by others): the caller decides.
+		bool RunStatementUnless(const FSql& Sql, std::string_view SqlState, const char* Doing);
 		// Each distinct statement is prepared once on the server and then reused. With `bBinary` the
 		// answer comes in binary form, which ValueAt() and IdAt() read as well as text, and faster.
 		FQueryResult RunPrepared(const FSql& Sql, const FParams& Params, const char* Doing, bool bBinary = false);
@@ -66,11 +73,13 @@ namespace Strata::Core
 		// What libpq says went wrong.
 		std::string Message() const;
 
+		static void NoteConnectionClosed();
 		struct FCloseConnection
 		{
 			void operator()(PGconn* Open) const
 			{
 				PQfinish(Open);
+				NoteConnectionClosed();
 			}
 		};
 		std::unique_ptr<PGconn, FCloseConnection> Handle;

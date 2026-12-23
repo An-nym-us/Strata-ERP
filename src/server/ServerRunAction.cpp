@@ -138,6 +138,8 @@ namespace Strata::Server
 			return Out;
 		}
 
+		// POST /api/models/<model>/fields_get, {}: the model's fields as a client draws them, for a signed-in person who may
+		// reach the model; a field kept from them is not there (ModelJson).
 		FJson DoFieldsGet(FRequest&, FModelClass* Model, const FJson& In)
 		{
 			RefuseUnknownKeys(In, {}, "fields_get");
@@ -193,13 +195,30 @@ namespace Strata::Server
 			return All;
 		}
 
+		// review: an abstract model keeps no records: its table, its links and the models its fields lead to are never set up
+		// (RegistryRelations.cpp), so what names a record of it or gives values for one ends here, whichever way it was asked
+		// (HTTP, JSON-RPC, an agent's tool, a list that is followed). What describes the model or works out values for a form is
+		// answered, and its methods run without a record: the two settings screens are abstract models.
+		void RequireKeepsRecords(const FModelClass* Model, const FJson& In, bool bNeedsRecords)
+		{
+			const auto Names = [&](const char* Key)
+			{ return In.contains(Key) && !In[Key].empty(); }; // null is empty, too
+			if (Model->bAbstract && (bNeedsRecords || Names("id") || Names("ids")))
+			{
+				throw FError("model '" + Model->NameText + "' is abstract and holds no records");
+			}
+		}
+
 		// The built-in actions come first; any other name is a method of the model.
 		FJson RunAction(FRequest& ClientRequest, FModelClass* Model, const std::string& Action, const FJson& In)
 		{
 			if (const auto Found = Actions().find(Action); Found != Actions().end())
 			{
+				static const std::set<std::string> OfNoRecord{"check_save", "default_get", "fields_get", "get_views", "onchange"};
+				RequireKeepsRecords(Model, In, !OfNoRecord.contains(Action));
 				return Found->second(ClientRequest, Model, In);
 			}
+			RequireKeepsRecords(Model, In, false);
 			return DoCall(ClientRequest, Model, Action.starts_with("call/") ? Action.substr(5) : Action, In);
 		}
 

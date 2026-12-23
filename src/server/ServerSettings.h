@@ -27,6 +27,7 @@ namespace Strata::Server
 		std::string PostgresPrograms;                        // the folder with pg_dump and pg_restore; empty: the system finds them
 		bool bDatabaseManager = true;                        // only where there are many databases
 		bool bManagerEverywhere = false;                     // for other computers too
+		std::vector<std::string> TrustedProxies;             // may say who a request came from (proxy_from)
 		std::string DataFolder, Files, Secrets;              // empty: see the settings' explanations
 		FBucketPlace Bucket;                                 // where files are kept instead of a folder; none without an address
 		Acme::FAcmePlace Acme;                               // where certificates are asked for by themselves; off without a directory

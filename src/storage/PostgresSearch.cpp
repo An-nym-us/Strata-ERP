@@ -61,7 +61,8 @@ namespace Strata::Core
 		{
 			Append(Order, ", ", ColumnOf(Key.Through, Key.Column) + (Key.bDescending ? FSql(" DESC") : FSql()));
 		}
-		return "SELECT " + Select + " FROM " + Table + " t0" + Joins + Where + " ORDER BY " + Order + PageText(Page);
+		return "SELECT " + Select + " FROM " + Table + " t0" + Joins + Where + " ORDER BY " + Order + PageText(Page) +
+		       (Page.bTakeFree ? FSql(" FOR NO KEY UPDATE OF t0 SKIP LOCKED") : FSql());
 	}
 
 	FSql FSearchText::StartKeys(const FStorePage& Page)

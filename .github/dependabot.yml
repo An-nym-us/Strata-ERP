@@ -1,0 +1,14 @@
+# Updates offered as pull requests to daedalus, once a week: the web client's packages and the actions CI uses.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /client
+    target-branch: daedalus
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: daedalus
+    schedule:
+      interval: weekly

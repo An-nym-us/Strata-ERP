@@ -160,6 +160,11 @@ msgid "The mailbox it was to go out through is not connected any more."
 msgstr ""
 
 #: MailOut.cpp
+msgctxt "Mail,MailboxNotFor"
+msgid "The mailbox's server does not send for {0} any more."
+msgstr ""
+
+#: MailOut.cpp
 msgctxt "Mail,NoServer"
 msgid "No mail server is set up that sends for {0}."
 msgstr ""
@@ -335,8 +340,18 @@ msgid "That is not an email address."
 msgstr ""
 
 #: MailServer.h
+msgctxt "Mail,NotTheirs"
+msgid "This server sends from an address only for its own login, or when an administrator names the address under Sends for."
+msgstr ""
+
+#: MailServer.h
 msgctxt "Mail,NoProvider"
 msgid "One signs in at this server with a password."
+msgstr ""
+
+#: MailServer.h
+msgctxt "Mail,NotSentFor"
+msgid "This server does not send for the address you signed in with."
 msgstr ""
 
 #: MailServer.h

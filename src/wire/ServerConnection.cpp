@@ -22,6 +22,7 @@
 #include <openssl/x509v3.h>
 
 #include <algorithm>
+#include <cctype>
 #include <mutex>
 
 namespace Strata::Network
@@ -130,7 +131,13 @@ namespace Strata::Network
 			StartNetwork(); // untested: as above, it was started before
 			const addrinfo Wanted{0, AF_UNSPEC, SOCK_STREAM, 0, 0, nullptr, nullptr, nullptr};
 			addrinfo* Found = nullptr;
-			if (getaddrinfo(Address.Host.c_str(), std::to_string(Address.Port).c_str(), &Wanted, &Found) != 0)
+			// A name under localhost is this computer and nobody is asked about it (RFC 6761): some systems answer it
+			// themselves, others ask the network.
+			std::string Lowered = Address.Host;
+			std::transform(Lowered.begin(), Lowered.end(), Lowered.begin(), [](unsigned char Letter)
+			{ return static_cast<char>(std::tolower(Letter)); });
+			const bool bThisComputer = Lowered.ends_with(".localhost") || Lowered.ends_with(".localhost."); // untested: Windows 10 answers these by itself; GitHub's Windows Server, where the tests run too, does not
+			if (getaddrinfo(bThisComputer ? "localhost" : Address.Host.c_str(), std::to_string(Address.Port).c_str(), &Wanted, &Found) != 0)
 			{
 				throw FWireError(ETrouble::Later, "There is no server called " + Address.Host + ".");
 			}

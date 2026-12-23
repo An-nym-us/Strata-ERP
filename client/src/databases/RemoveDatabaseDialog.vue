@@ -42,6 +42,7 @@ export default {
   <form id="remove-database-form" class="database-form" @submit.prevent="submit">
     <p class="database-danger"><b>{{ t('This cannot be undone.') }}</b></p>
     <p class="database-hint">{{ t('The database, its records and its files are gone for good.') }}</p>
+    <p class="database-hint">{{ t('Files kept in a bucket are deleted from it at once. Backups made with a bucket hold no files: one brought back later comes without them.') }}</p>
     <label class="database-field">
       <span>{{ t('Type {0} again, letter for letter', source) }}</span>
       <input v-model="typed" class="f-input" name="database-remove-name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" v-focus required>

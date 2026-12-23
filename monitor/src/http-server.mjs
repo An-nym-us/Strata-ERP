@@ -182,7 +182,7 @@ async function acceptReport(request, response, context) {
     sendJson(response, 400, { error: problem })
     return
   }
-  if (!keysMatch(context.reportKeys.get(report.server), bearerKeyOf(request))) {
+  if (!keysMatch(reportKeyOf(context.reportKeys, report.server), bearerKeyOf(request))) {
     sendJson(response, 403, { error: 'the report key is not the one of this server' }) // the same whether the name is known
     return
   }
@@ -308,6 +308,22 @@ async function routeRequest(request, response, context) {
 }
 
 // Creates the Node HTTP server bound later by the hub or by a test; every answer gets security headers.
+// The key a report under `name` is checked with: its server's own, or for `<server>.<database>`, the name a Strata behind
+// its front door reports each database under, the key of the longest server name before the dot. Whoever holds a server's
+// key may report for its databases; a watch's name is refused where it is stored (SourceKindConflictError).
+export function reportKeyOf(reportKeys, name) {
+  if (reportKeys.has(name)) {
+    return reportKeys.get(name)
+  }
+  let owner
+  for (const server of reportKeys.keys()) {
+    if (name.length > server.length + 1 && name.startsWith(`${server}.`) && (owner === undefined || server.length > owner.length)) {
+      owner = server
+    }
+  }
+  return owner === undefined ? undefined : reportKeys.get(owner)
+}
+
 // With `tls` ({ cert, key } as PEM) it is an HTTPS server. `reportKeys` maps a server's name to its key; `logins` are the
 // viewers' (logins.mjs), or none for a page of this computer only.
 export function createMonitorHttpServer({ store, clock = () => new Date(), silentAfterSeconds = 30, reportKeys = new Map(), logins = null, tls = null }) {

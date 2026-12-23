@@ -447,6 +447,52 @@ static void TroubleTests()
 		CHECK(World.Office.Taken().size() == 2 && Problems.empty());
 	});
 
+	Run("email out: what came of a letter is noted though somebody changed the letter while it went, and it is sent once (446)", []
+	{
+		FOutWorld World;
+		int Changes = 0;
+		World.Office.WhileTaken = [&] { // the row of the letter that is on its way changes under the job, which has read it
+			++Changes;
+			AsSystem([](FEnv& Env)
+			{
+				const FRecordset Going = Base::Search(Env["mail.mail"], FDomain{{"state", ST_EQ, "exception"}, {"takes", ST_EQ, 1}});
+				Base::Write(Going, Env.Vals({{"reason", "changed elsewhere"}}));
+				Env.Commit();
+			});
+		};
+		World.SendToBob("one");
+		World.SendToBob("two");
+		World.Deliver(); // says that no job failed
+		CHECK_EQ(Changes, 2);
+		CHECK_EQ(World.Office.Taken().size(), 2u);
+		CHECK_EQ(World.Letters(), FStrings({"sent 1 ", "sent 1 "}));
+		// One the server takes later is tried again later, not given up as one that may have arrived.
+		World.Office.Verdict = "451 come back later";
+		World.SendToBob("three");
+		World.Deliver();
+		CHECK_EQ(Changes, 3);
+		CHECK(World.Letters()[2].starts_with("outgoing 1 ") && Has(World.Letters()[2], "come back later"));
+	});
+
+	Run("email out: what came of a letter that can be written at no try leaves it as uncertain, and the job says why", []
+	{
+		if (!OnPostgres())
+		{
+			return Skip("memory has no triggers to refuse it each time");
+		}
+		FOutWorld World;
+		World.SendToBob("one");
+		RunByHand(GOpened, "CREATE SEQUENCE t_tries; CREATE FUNCTION t_refuses() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM nextval(TG_TABLE_SCHEMA || '.t_tries'); RAISE EXCEPTION 'no'; END $$;"
+		                   "CREATE TRIGGER t_refuses BEFORE UPDATE ON mail_mail FOR EACH ROW WHEN (NEW.state = 'sent') EXECUTE FUNCTION t_refuses()");
+		World.LetTimePass();
+		std::string Problems;
+		Host::RunDueJobs(Problems);
+		CHECK(!Problems.empty());
+		CHECK_EQ(World.Office.Taken().size(), 1u);
+		CHECK(World.Letters()[0].starts_with("exception 0 It may have arrived"));
+		RunByHand(GOpened, "DO $$ BEGIN IF (SELECT last_value FROM t_tries) <> 3 THEN RAISE EXCEPTION 'tried another number of times'; END IF; END $$"); // a sequence counts what was taken back too
+	});
+
 	Run("email out: a letter whose record is deleted while it goes out leaves nothing behind", []
 	{
 		FOutWorld World;
@@ -580,6 +626,17 @@ static void ServerTests()
 		CHECK(Has(Wrong(Connect("sal", "x").Body), "not an email address") && Connect("sal@own.example", "wrong").Status != 200 && Own(World.AsSal)["mailbox"].is_null());
 		CHECK_EQ(Connect(" sal@own.example ", "sal's mail password").Body["result"], true);
 		CHECK_EQ(Connect("sal@own.example", "sal's mail password").Status, 200); // in place of the one before
+		// Signed in as herself, Sal writes as nobody else, not even of the domain the server sends for, until an
+		// administrator names that address (S30); an address the server does not send for is not hers either way.
+		const auto ConnectAs = [&](const char* Address, const char* Login)
+		{ return World.Call(World.AsSal, "mail.mailbox", {}, "connect_mailbox", {Server, Address, Login, "sal's mail password"}); };
+		CHECK(Has(Wrong(ConnectAs("boss@own.example", "sal@own.example").Body), "only for its own login") && Own(World.AsSal)["mailbox"]["email"] == "sal@own.example");
+		CHECK(Has(Wrong(ConnectAs("sal@else.example", "sal@own.example").Body), "only for its own login"));
+		World.Write("ir.mail_server", Server, {{"from_filter", "own.example, Sales@Own.example"}});
+		CHECK(ConnectAs("sales@own.example", "sal@own.example").Body["result"] == true && Own(World.AsSal)["mailbox"]["email"] == "sales@own.example");
+		CHECK(Has(Wrong(ConnectAs("boss@own.example", "sal@own.example").Body), "only for its own login"));
+		CHECK_EQ(ConnectAs("Sal@Own.Example", "sal@own.example").Body["result"], true); // the login's own address, however written
+		CHECK_EQ(Connect("sal@own.example", "sal's mail password").Body["result"], true);
 		CHECK(Own(World.AsSal)["mailbox"]["email"] == "sal@own.example" && Own(World.AsAdmin)["mailbox"].is_null());
 		CHECK_EQ(On(World.AsSam, "mail.mailbox", "search", {{"domain", FJsonDoc::array()}}).Body["records"].size(), 0u);
 		World.SendToBob("from my own");
@@ -606,11 +663,38 @@ static void ServerTests()
 		World.SendToBob("again");
 		World.Deliver();
 		CHECK_EQ(Own(World.AsSal)["mailbox"]["problem"], "");
+		// The server no longer sends for it: what waits does not go out under its address.
+		World.Write("ir.mail_server", Server, {{"from_filter", "else.example"}});
+		World.SendToBob("not sent for");
+		World.Deliver();
+		CHECK(World.Letters()[4].starts_with("exception 1 The mailbox's server does not send for sal@own.example") && Theirs.Taken().size() == 2);
+		World.Write("ir.mail_server", Server, {{"from_filter", "own.example"}});
 		// Disconnected while a letter waits: it does not go out under another address.
 		World.SendToBob("waiting");
 		CHECK_EQ(World.Call(World.AsSal, "mail.mailbox", {}, "disconnect_mailbox").Body["result"], true);
 		World.Deliver();
-		CHECK(World.Letters()[4].starts_with("exception 1 The mailbox it was to go out through") && World.Office.Taken().size() == 1);
+		CHECK(World.Letters()[5].starts_with("exception 1 The mailbox it was to go out through") && World.Office.Taken().size() == 1);
+		// Connected under a named address, it stops writing from it once the name is taken out, though the domain stays
+		// listed: what the login may write as is asked again for every letter.
+		World.Write("ir.mail_server", Server, {{"from_filter", "own.example, sales@own.example"}});
+		CHECK_EQ(ConnectAs("sales@own.example", "sal@own.example").Body["result"], true);
+		World.Write("ir.mail_server", Server, {{"from_filter", "own.example"}});
+		World.SendToBob("not named any more");
+		World.Deliver();
+		CHECK(World.Letters()[6].starts_with("exception 1 The mailbox's server does not send for sales@own.example") && Theirs.Taken().size() == 2);
+		World.Write("ir.mail_server", Server, {{"from_filter", "own.example, sales@own.example"}});
+		World.SendToBob("named again");
+		World.Deliver();
+		CHECK(Theirs.Taken().size() == 3 && Theirs.Taken()[2].From == "sales@own.example");
+		// A letter goes out from the mailbox's own address only, though its login may write from the letter's.
+		World.SendToBob("from the address before");
+		AsSystem([](FEnv& Env)
+		{
+			Base::Write(Base::Search(Env["mail.mailbox"], FDomain()), Env.Vals({{"email", "sal@own.example"}}));
+			Env.Commit();
+		});
+		World.Deliver();
+		CHECK(World.Letters()[8].starts_with("exception 1 The mailbox's server does not send for sales@own.example") && Theirs.Taken().size() == 3);
 	});
 
 	Run("email out: files go along with a message that says nothing more, and only those the writer added", []

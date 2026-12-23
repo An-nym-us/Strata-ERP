@@ -4,6 +4,7 @@
 #include "Strata/Server.h"
 #include "login/Auth.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -14,6 +15,12 @@ namespace Strata::Server::Session
 	Core::Auth::FWho Identify(const FHeaders& In, bool bUse = true);
 	// Whether a window asked this by itself (Strata/Server.h, AskedByItself).
 	bool IsAskedByItself(const FHeaders& In);
+	// Why a request is answered before anything is done: nobody logged in, a password or two-factor login to set up first, or a
+	// page still showing somebody other than who is logged in now in this browser (Strata/Server.h, AskedForUser; 409,
+	// user_changed: nothing it sends lands on them, problem 364). None: it goes on.
+	std::optional<FReply> RefusedBeforeAnything(const Core::Auth::FWho& Who, const FHeaders& In);
+	// Only the last of those: a page still showing a user other than `Uid`.
+	std::optional<FReply> RefusedForSomebodyElse(const FHeaders& In, st_id Uid);
 	// The key a request was sent with ("Authorization: Bearer <key>"); empty for none.
 	std::string BearerOf(const FHeaders& In);
 	// What follows /api/session/ in the paths there are ("" is /api/session itself).

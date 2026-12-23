@@ -44,6 +44,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -68,6 +69,9 @@ namespace Strata::Server
 	// Sent as "1" with what a window asks by itself, once a minute or when others saved something: nobody did anything, so
 	// the login does not last longer for it.
 	inline constexpr const char* AskedByItself = "Asked-By-Itself";
+	// The user a page was showing when it asked: one logged in as somebody else since, in another tab of the same browser, is
+	// refused (409, user_changed) before anything is done, and the page loads again as them.
+	inline constexpr const char* AskedForUser = "Asked-For-User";
 	// And among them, whether the request came over an encrypted connection ("1"): the cookies are then marked for such alone.
 	inline constexpr const char* EncryptedConnection = "Encrypted-Connection";
 
@@ -75,6 +79,9 @@ namespace Strata::Server
 	inline constexpr const char* HostName = "Host-Name";
 	// And the address of this server's pages as that request had it ("https://erp.example.com:8443"); empty unless encrypted.
 	inline constexpr const char* PageAddress = "Page-Address";
+	// And the query string as it was sent, what followed the first '?' ("a=1&b=%26"): the path Handle() is given is without
+	// it, so a '?' of the path itself, sent as %3F, stays part of the path. Only app routes read it (FApp::Route).
+	inline constexpr const char* QueryString = "Query-String";
 
 	// Answers one request without any network involved. This is what the HTTP
 	// server calls for each request it accepts.
@@ -114,11 +121,19 @@ namespace Strata::Server
 		// given on the Settings screen of this server, so that one that ends, or one given on another server, is
 		// replaced while the server runs. `Look` throws when there is nothing usable; the one in use then stays.
 		void RenewCertificateFrom(std::function<std::pair<std::string, std::string>()> Look);
+		// For a front door, before Start(): where to look, with the server's own certificate, for those given on the
+		// Settings screens of the databases behind it (database, certificate, key), and which database a name opens.
+		// A connection that asks for a name is shown its database's certificate when that one is made for the name.
+		void RenewDatabaseCertificatesFrom(std::function<std::vector<std::tuple<std::string, std::string, std::string>>()> Look,
+		                                   std::function<std::string(const std::string&)> DatabaseOf);
 		// Looks now. True: connections from here on get another certificate than before.
 		bool RenewCertificate();
 		// Before Start(): asks for a certificate with `Ask` a few seconds after the start and then once an hour, on a thread
 		// of its own (asking may take minutes), and takes up at once what it says is new. Stops with the server.
 		void AskForCertificatesWith(std::function<bool()> Ask);
+		// Before Start(), for a server that runs no jobs (the front door of many databases): looks for a newer certificate a
+		// few seconds after the start and then once an hour, on a thread of its own, and says when the one in use ends soon.
+		void LookForCertificatesHourly();
 
 		// Starts answering requests on background threads. Without Encrypt() only addresses of this
 		// computer are accepted ("127.0.0.1", "localhost", "::1"): passwords and records never cross a
@@ -133,6 +148,8 @@ namespace Strata::Server
 		void AnswerWith(std::shared_ptr<IAnswers> Answers);
 		// Before Start(): it answers a front door alone, which says this secret with every request.
 		void StandBehind(const std::string& Secret);
+		// Before Start(): the addresses of the proxies trusted to say who a request came from (proxy_from).
+		void TrustProxies(std::vector<std::string> Addresses);
 		// Runs the background jobs (ir.job), this many at the same time, plans those that are scheduled (ir.cron)
 		// every so often, and once an hour does DoHourlyWork(). Stops with the server. Without Start() the
 		// server does nothing else: one of several that share a database.
@@ -148,6 +165,7 @@ namespace Strata::Server
 		std::unique_ptr<FImpl> Impl;
 
 		void KeepAskingForCertificates();
+		void LookForNewerCertificate();
 	};
 
 	// How many seconds a statement a request sends to the database may take before it is stopped and the request refused (as

@@ -47,11 +47,7 @@ namespace Strata::Core::Auth
 			// 20 random bytes, as Odoo's keys: long enough that its plain SHA-256 cannot be guessed
 			// back, so checking a key at every request stays cheap.
 			Out.Key = Crypto::Hex(Crypto::RandomBytes(20));
-			Out.Id = Base::Create(Env["res.users.apikeys"], Env.Vals({{"name", Name},
-			                                                          {"user_id", FValue::Ref(By.Uid)},
-			                                                          {"index", std::string_view(Out.Key).substr(0, 8)},
-			                                                          {"key", "$sha256$" + Crypto::Sha256Hex(Out.Key)},
-			                                                          {"expiration_date", Expires ? FValue(FDatetimeValue{Expires}) : FValue()}}))
+			Out.Id = MakeKeyRow(Env, "res.users.apikeys", Env.Vals({{"name", Name}, {"user_id", FValue::Ref(By.Uid)}, {"index", std::string_view(Out.Key).substr(0, 8)}, {"key", "$sha256$" + Crypto::Sha256Hex(Out.Key)}, {"expiration_date", Expires ? FValue(FDatetimeValue{Expires}) : FValue()}}))
 			             .Id();
 			Note(Env, By.Uid, "key_made", By.Uid);
 			Env.Commit();

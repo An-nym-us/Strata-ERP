@@ -10,6 +10,7 @@ import test from 'node:test'
 
 import { bearerKeyOf, hashPassword, isPasswordHash, keysMatch, MOST_KEY_LENGTH, MOST_PASSWORD_LENGTH, passwordMatches } from '../src/keys.mjs'
 import { createLogins, TRIES_BEFORE_WAITING } from '../src/logins.mjs'
+import { reportKeyOf } from '../src/http-server.mjs'
 import { makeStubStore, postReport, rawRequest, sampleStrataReport, startMonitorServer } from './support/helpers.mjs'
 
 const KEY = 'erp-1-key-0123456789-abcdefghijklmnopqrstuv'
@@ -102,6 +103,25 @@ test('a report counts only with the key of the server it names', async () => {
     const none = await rawRequest({ port: running.port, method: 'POST', path: '/report', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(report) })
     assert.equal(none.status, 403)
     assert.equal(running.store.reports.length, 0)
+    assert.equal((await postReport(running.port, report, KEY)).status, 204)
+    assert.equal(running.store.reports.length, 1)
+  } finally {
+    await running.close()
+  }
+})
+
+test("a database's server behind the front door reports as <server>.<database>, with its server's key only", async () => {
+  const keys = new Map([['erp', KEY], ['erp.eu', OTHER]])
+  assert.equal(reportKeyOf(keys, 'erp.acme'), KEY)
+  assert.equal(reportKeyOf(keys, 'erp.eu.acme'), OTHER) // the longest server name before a dot
+  assert.equal(reportKeyOf(keys, 'erp.eu'), OTHER)
+  assert.equal(reportKeyOf(keys, 'erp.'), undefined) // a database has a name
+  assert.equal(reportKeyOf(keys, 'erpx.acme'), undefined)
+  assert.equal(reportKeyOf(keys, 'acme.erp'), undefined)
+  const running = await startMonitorServer({ store: makeStubStore(), reportKeys: keys })
+  try {
+    const report = { ...sampleStrataReport(), server: 'erp.acme' }
+    assert.equal((await postReport(running.port, report, OTHER)).status, 403) // erp.eu's key is not erp's
     assert.equal((await postReport(running.port, report, KEY)).status, 204)
     assert.equal(running.store.reports.length, 1)
   } finally {

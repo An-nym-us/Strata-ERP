@@ -66,11 +66,19 @@ static void WireTests()
 		CHECK_EQ(On(Sal, "sale.order", "onchange", ParseJsonWithIds(R"({"values": {"line_ids": [[4, #]]}})", {World.OtherLine})).Status, 403);
 		for (const st_id Line : {World.OtherLine, st_id(987654)})
 		{ // a form is filled in from what is in its lines: a hidden one would be in its total. It reads as one that is not there
-			for (const std::string& Lines : {R"([[1, #, {"order_id": )" + std::to_string(World.Own) + "}]]", std::string("[[1, #, {}]]"), std::string("[[2, #]]"), std::string("[[3, #]]")})
+			for (const std::string& Lines : {R"([[1, #, {"order_id": )" + std::to_string(World.Own) + "}]]", std::string("[[1, #, {}]]"), std::string("[[2, #]]")})
 			{
 				const FRemote Answer = On(Sal, "sale.order", "onchange", ParseJsonWithIds((R"({"id": #, "values": {"line_ids": )" + Lines + "}}").c_str(), {World.Own, Line}));
 				CHECK(Answer.Status == 403 && Has(Answer.Error(), "does not exist, or you may not") && !Has(Answer.Body.dump(), "777"));
 			}
+		}
+		{ // taken out of the list, a hidden one is answered as one that is not there: no refusal says it was found (448)
+			const auto TakenOut = [&](st_id Line)
+			{ return On(Sal, "sale.order", "onchange", ParseJsonWithIds(R"({"id": #, "values": {"line_ids": [[3, #]]}})", {World.Own, Line})); };
+			const FRemote OfHidden = TakenOut(World.OtherLine), OfMissing = TakenOut(987654);
+			CHECK(OfHidden.Status == 200 && OfMissing.Status == 200);
+			CHECK_EQ(OfHidden.Body, OfMissing.Body);
+			CHECK(!Has(OfHidden.Body.dump(), "777"));
 		}
 		CHECK_EQ(On(Sal, "sale.order", "onchange", ParseJsonWithIds(R"({"id": #, "values": {"line_ids": [[1, #, {"price": 2.0}]]}})", {World.Own, World.OwnLine})).Status, 200);
 		AsSystem([&](FEnv& Env) { // nothing of sam's moved or went
@@ -383,7 +391,7 @@ static void WireTests()
 				const auto MakeScreen = [&](const char* Type, const char* Arch)
 				{ return Base::Create(Env["ir.ui.view"], Env.Vals({{"name", "conditions"}, {"model", "res.partner"}, {"type", Type}, {"priority", 99}, {"arch_db", Arch}})).Id(); };
 				Form = MakeScreen("form", R"(<form readonly="revenue"><separator string="revenue" invisible="t_remark"/><field name="credit_limit" context="{'group_by': 'revenue', 'default_revenue': 1, 'search_default_revenue': 1, 'default_name': 'revenue'}"/><field name="name" invisible="not revenue and name != 'revenue'" readonly="5 &gt;revenue" domain="[('id', '=', revenue)]"/><field name="child_ids"><list decoration-danger="parent.revenue or parent.name or revenue"><field name="name" required="parent.revenue"/></list></field></form>)");
-				Search = MakeScreen("search", R"(<search><filter name="a" domain="[('revenue', '>', 5)]"/><filter name="b" domain="[ ('order_ids.name', '=', 'x')]"/><filter name="c" context="{'group_by': 'revenue:month'}"/><filter name="g" context='{"group_by": ["revenue"]}'/><filter name="d" domain="[('name', '=', 'revenue')]"/><filter name="h" domain="[('parent_id.revenue', '>', 5)]"/><filter name="i" domain="[('parent_id.name', '=', 'x')]"/><filter name="e" domain="["/><filter name="f" domain="'"/></search>)");
+				Search = MakeScreen("search", R"(<search><filter name="a" domain="[('revenue', '>', 5)]"/><filter name="b" domain="[ ('order_ids.name', '=', 'x')]"/><filter name="c" context="{'group_by': 'revenue:month'}"/><filter name="g" context='{"group_by": ["revenue"]}'/><filter name="d" domain="[('name', '=', 'revenue')]"/><filter name="h" domain="[('parent_id.revenue', '>', 5)]"/><filter name="i" domain="[('parent_id.name', '=', 'x')]"/><filter name="j" domain="[('name', 'in', ['revenue', 'x'])]"/><filter name="k" context="{'group_by': ['name', 'revenue']}"/><filter name="l" domain="[['revenue', '&gt;', 5]]"/><filter name="e" domain="["/><filter name="f" domain="'"/></search>)");
 				Env.Commit();
 			});
 			const auto Arch = [&](const Server::FHeaders& Who, const char* Type, st_id View)
@@ -396,11 +404,12 @@ static void WireTests()
 			// value of that name is too: which keys name fields only every app knows
 			CHECK(Has(Hers2, "context=\"{'group_by': '', '': 1, '': 1, 'default_name': ''}\""));
 			CHECK(Has(Arch(Sal, "form", Form), "context=\"{'group_by': 'revenue', 'default_revenue': 1, 'search_default_revenue': 1, 'default_name': 'revenue'}\""));
-			for (const char* Name : {"a", "b", "c", "g", "h"}) // h: through a link, on the model it leads to (S22)
+			for (const char* Name : {"a", "b", "c", "g", "h", "k", "l"}) // h: through a link, on the model it leads to (S22); k: any item grouped by
 			{
 				const std::string Named = std::string("name=\"") + Name + "\"";
 				CHECK(!Has(Hers3, Named.c_str()) && Has(His3, Named.c_str()));
 			}
+			CHECK(Has(Hers3, "name=\"j\"") && Has(Hers3, "'revenue', 'x'")); // a value searched for that is a hidden field's name is only a value (F48)
 			CHECK(Has(Hers3, "name=\"d\"") && Has(Hers3, "name=\"e\"") && Has(Hers3, "name=\"f\"") && Has(Hers3, "name=\"i\""));
 		}
 		{ // An archived view, or an archived change of one, stays off whatever the request's context says (S24).
@@ -491,7 +500,7 @@ static void WireTests()
 			CHECK_ERROR("model 'res.partner' has no field 'revenue'", Base::Search(Partners, FDomain{{"revenue", ST_GT, 0.0}}));
 			CHECK_ERROR("model 'res.partner' has no field 'revenue' to order by", Base::Search(Partners, FDomain().OrderBy("revenue")));
 			CHECK_ERROR("model 'res.partner' has no field 'revenue'", Partners.ReadGroup(FDomain(), {"revenue"}, {"__count"}));
-			CHECK(Base::Search(Partners.Sudo(), FDomain{{"revenue", ST_GE, 0.0}}).Num() >= 1);
+			CHECK(Base::Search(Partners.Sudo(), FDomain{{"order_ids.total_amount", ST_GE, 0.0}}).Num() >= 1);
 		}
 
 		// A role given or taken away shows at the very next request.

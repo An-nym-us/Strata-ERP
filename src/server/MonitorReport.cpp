@@ -4,6 +4,10 @@
 #include "server/MonitorReport.h"
 #include "server/CheckedClient.h"
 #include "server/Certificate.h"
+#include "server/Gate.h"
+#include "login/AuthParts.h"
+#include "mounting/Runtime.h"
+#include "storage/PostgresConnection.h"
 #include "basics/OutsideJson.h"
 #include "basics/Text.h"
 #include "basics/Values.h"
@@ -33,7 +37,7 @@ namespace Strata::Server
 		using FClock = std::chrono::steady_clock;
 
 		constexpr size_t MostRoutes = 500;    // more kinds of request than this are counted as "other"
-		constexpr size_t MostTimes = 4096;    // times kept for one route in 10 s; more are counted, not timed
+		constexpr size_t MostTimes = 4096;    // times kept for one route between two reports; more are counted, not timed
 		constexpr size_t RoutesReported = 50; // the busiest, as many as the hub takes (monitor/src/report.mjs)
 
 		struct FRouteCount
@@ -137,13 +141,39 @@ namespace Strata::Server
 		}
 
 		// The name this server is reported under: monitor_name, or the computer's, kept to what the hub takes.
-		std::string ReportedName(const std::string& Name)
+		// A name as the hub takes it: letters, digits, dots, underscores and hyphens, the rest a hyphen.
+		std::string AsSourceName(std::string Text)
+		{
+			std::replace_if(Text.begin(), Text.end(), [](unsigned char Letter)
+			{ return !std::isalnum(Letter) && Letter != '.' && Letter != '_' && Letter != '-'; }, '-');
+			return Text;
+		}
+
+		// What the hub calls this server: monitor_name or the computer's, and behind the front door `.<database>` after it,
+		// which the hub takes with the key of the name before it. 64 characters at the most: the server's name is cut short
+		// first, so that two databases never report under one name.
+		std::string ReportedName(const FMonitorPlace& Place)
 		{
 			const std::vector<std::string> Names = Core::NamesOfThisComputer();
-			std::string Out = Name.empty() ? (Names.size() > 3 ? Names[3] : std::string("strata")) : Name;
-			std::replace_if(Out.begin(), Out.end(), [](unsigned char Letter)
-			{ return !std::isalnum(Letter) && Letter != '.' && Letter != '_' && Letter != '-'; }, '-');
-			return Out.substr(0, 64);
+			const std::string Server = AsSourceName(Place.Name.empty() ? (Names.size() > 3 ? Names[3] : std::string("strata")) : Place.Name);
+			if (Place.Database.empty())
+			{
+				return Server.substr(0, 64);
+			}
+			const std::string Database = AsSourceName(Place.Database).substr(0, 62);
+			return Server.substr(0, 63 - Database.size()) + "." + Database;
+		}
+
+		// The parts of a report the database gives (monitor/src/report.mjs: sessions_open, jobs, database).
+		void AddFacts(FJson& Report, FMonitorFacts Facts)
+		{
+			Report["sessions_open"] = Facts.SessionsOpen;
+			Report["jobs"] = {{"queued", Facts.JobsWaiting}, {"running", Facts.JobsRunning}, {"failed", Facts.JobsFailed}};
+			if (Facts.ConnectionsOpen > 0)
+			{ // the connection that changes tables is one of those in use
+				std::sort(Facts.TakeTimes.begin(), Facts.TakeTimes.end());
+				Report["database"] = {{"pool_in_use", std::max<int64_t>(0, Facts.ConnectionsOpen - Facts.ConnectionsWaiting)}, {"pool_size", Facts.ConnectionsOpen}, {"wait_ms_p95", TimeAt(Facts.TakeTimes, 0.95)}};
+			}
 		}
 	} // namespace
 
@@ -170,12 +200,12 @@ namespace Strata::Server
 		std::vector<std::string> Parts;
 		for (size_t From = 0; From < Path.size() && Parts.size() < 4;)
 		{
-			const size_t To = std::min(Path.find('/', From), Path.find('?', From));
+			const size_t To = Path.find('/', From); // the path as the edge decoded it, without the query: a '?' is a letter of it
 			if (To != From)
 			{
 				Parts.push_back(Path.substr(From, To - From));
 			}
-			if (To == std::string::npos || Path[To] == '?')
+			if (To == std::string::npos)
 			{
 				break;
 			}
@@ -224,7 +254,30 @@ namespace Strata::Server
 		}
 	}
 
-	std::string TakeMonitorReport(const std::string& Name, std::chrono::system_clock::time_point Started, const std::string& Folder)
+	std::optional<FMonitorFacts> ReadMonitorFacts()
+	{
+		try
+		{
+			const FInside Inside;
+			const Core::Auth::FSystem System;
+			Core::FConnections& Connections = Core::TheRuntime().OwningDatabase().Connections;
+			FMonitorFacts Facts;
+			Facts.SessionsOpen = Base::SearchCount(System.Env["res.users.session"], FDomain{{"kind", ST_EQ, "session"}, {"expires", ST_GT, FValue(FDatetimeValue::Now())}});
+			Facts.JobsWaiting = Base::SearchCount(System.Env["ir.job"], FDomain{{"state", ST_EQ, "waiting"}});
+			Facts.JobsRunning = Base::SearchCount(System.Env["ir.job"], FDomain{{"state", ST_EQ, "running"}});
+			Facts.JobsFailed = Base::SearchCount(System.Env["ir.job"], FDomain{{"state", ST_EQ, "failed"}});
+			Facts.ConnectionsOpen = Core::PostgresConnectionsOpen();
+			Facts.ConnectionsWaiting = static_cast<int64_t>(Connections.WaitingNow());
+			Facts.TakeTimes = Connections.TakeTimesSince();
+			return Facts;
+		}
+		catch (const std::exception&) // untested: a database that breaks off between two reports; the report goes without it
+		{
+			return std::nullopt;
+		}
+	}
+
+	std::string TakeMonitorReport(const FMonitorPlace& Place, std::chrono::system_clock::time_point Started, const std::string& Folder, const std::optional<FMonitorFacts>& Facts)
 	{
 		FCounted& Count = Counted();
 		FJson Requests;
@@ -246,12 +299,16 @@ namespace Strata::Server
 			ByRoute.push_back({{"route", Route}, {"count", One.Count}, {"p50_ms", TimeAt(One.Milliseconds, 0.50)}, {"p95_ms", TimeAt(One.Milliseconds, 0.95)}, {"p99_ms", TimeAt(One.Milliseconds, 0.99)}});
 		}
 		Requests["by_route"] = std::move(ByRoute);
-		const FJson Report{{"format", 1}, {"server", ReportedName(Name)}, {"started_at", TimeText(Started)}, {"sent_at", TimeText(std::chrono::system_clock::now())}, {"host", HostLoad(Folder)}, {"requests", std::move(Requests)}};
+		FJson Report{{"format", 1}, {"server", ReportedName(Place)}, {"started_at", TimeText(Started)}, {"sent_at", TimeText(std::chrono::system_clock::now())}, {"host", HostLoad(Folder)}, {"requests", std::move(Requests)}};
+		if (Facts)
+		{
+			AddFacts(Report, *Facts);
+		}
 		return Report.dump();
 	}
 
-	FMonitorSender::FMonitorSender(const FMonitorPlace& InPlace, const std::string& InFolder, std::chrono::milliseconds InEvery)
-		: Place(InPlace), Folder(InFolder), Started(std::chrono::system_clock::now()), Every(InEvery)
+	FMonitorSender::FMonitorSender(const FMonitorPlace& InPlace, const std::string& InFolder, std::function<std::optional<FMonitorFacts>()> InReadFacts, std::chrono::milliseconds InEvery)
+		: Place(InPlace), Folder(InFolder), ReadFacts(std::move(InReadFacts)), Started(std::chrono::system_clock::now()), Every(InEvery)
 	{
 		if (Place.IsOn())
 		{
@@ -285,7 +342,7 @@ namespace Strata::Server
 		{ return bStopping; });)
 		{
 			Guard.unlock();
-			const httplib::Result Said = Client.Post(Where.Path, {{"Authorization", "Bearer " + Place.Key}}, TakeMonitorReport(Place.Name, Started, Folder), "application/json");
+			const httplib::Result Said = Client.Post(Where.Path, {{"Authorization", "Bearer " + Place.Key}}, TakeMonitorReport(Place, Started, Folder, ReadFacts ? ReadFacts() : std::nullopt), "application/json");
 			const bool bNow = Said && Said->status == 204;
 			if (bNow != bReached)
 			{ // said once when it changes, not every 10 seconds

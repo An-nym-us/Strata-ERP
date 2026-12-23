@@ -456,11 +456,13 @@ ir.printer.active boolean
 ir.printer.company_id link to res.company, goes with it, required, indexed
 ir.printer.create_date datetime
 ir.printer.create_uid link to res.users, is cleared
+ir.printer.job.claimed_until datetime
 ir.printer.job.create_date datetime
 ir.printer.job.create_uid link to res.users, is cleared
 ir.printer.job.document_id link to ir.attachment, is cleared
 ir.printer.job.name char, required
 ir.printer.job.printer_id link to ir.printer, goes with it, required, indexed
+ir.printer.job.station char
 ir.printer.job.write_date datetime
 ir.printer.job.write_uid link to res.users, is cleared
 ir.printer.last_seen datetime
@@ -921,7 +923,6 @@ res.partner.message.write_uid link to res.users, is cleared
 res.partner.name char, indexed, any part of it indexed
 res.partner.parent_id link to res.partner, is cleared, indexed
 res.partner.phone char
-res.partner.revenue float
 res.partner.state_id link to res.country.state, keeps it from being deleted
 res.partner.street char
 res.partner.street2 char
@@ -988,13 +989,20 @@ res.users.history.by_id link to res.users, is cleared
 res.users.history.create_date datetime
 res.users.history.create_uid link to res.users, is cleared
 res.users.history.user_id link to res.users, goes with it, required, indexed
-res.users.history.what selection, required: two_factor_on, two_factor_off, codes_made, code_used, codes_wrong, passkey_made, passkey_removed, agent_made, agent_changed, agent_stopped, password_changed, password_given, password_set, password_link_made, password_link_asked, password_by_link, key_made, key_revoked
+res.users.history.what selection, required: two_factor_on, two_factor_off, codes_made, code_used, codes_wrong, passkey_made, passkey_removed, agent_made, agent_changed, agent_stopped, password_changed, password_given, password_set, password_link_made, password_link_asked, password_by_link, key_made, key_revoked, login_ended, password_link_ended
 res.users.history.write_date datetime
 res.users.history.write_uid link to res.users, is cleared
 res.users.login char, required
 res.users.must_change_password boolean
 res.users.partner_id link to res.partner, keeps it from being deleted, required, indexed
 res.users.passkey keeps the rule res_users_passkey_credential_uniq
+res.users.passkey.answered keeps the rule res_users_passkey_answered_question_uniq
+res.users.passkey.answered.create_date datetime
+res.users.passkey.answered.create_uid link to res.users, is cleared
+res.users.passkey.answered.ends integer, required, indexed
+res.users.passkey.answered.question char, required
+res.users.passkey.answered.write_date datetime
+res.users.passkey.answered.write_uid link to res.users, is cleared
 res.users.passkey.create_date datetime
 res.users.passkey.create_uid link to res.users, is cleared
 res.users.passkey.credential_id char, required

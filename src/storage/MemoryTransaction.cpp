@@ -79,6 +79,17 @@ namespace Strata::Core
 		}
 	}
 
+	bool FMemoryRowLocks::TakeIfFree(const std::string& Table, st_id Id, const IStore* Owner)
+	{
+		const IStore*& Holder = Owners[{Table, Id}];
+		if (Holder && Holder != Owner)
+		{
+			return false;
+		}
+		Holder = Owner;
+		return true;
+	}
+
 	void FMemoryRowLocks::LetGo(const IStore* Owner)
 	{
 		std::erase_if(Owners, [Owner](const auto& One)

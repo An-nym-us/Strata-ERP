@@ -11,6 +11,7 @@ namespace Strata
 	// table logs no one in. A "device" row marks a browser that logged in before.
 	struct FResUsersSession : TModel<FResUsersSession>
 	{
+		static constexpr bool _by_code = true; // made, changed and ended by the login code alone (src/login)
 		static constexpr auto _name = "res.users.session";
 		static constexpr auto _description = "User Session";
 		static constexpr auto _order = "id";

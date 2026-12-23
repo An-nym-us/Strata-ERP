@@ -17,6 +17,28 @@
 #	include <sddl.h>
 
 // The rights a file or folder has, as Windows writes them (SDDL), the list of who may do what only.
+// The rights of this account alone, none taken from the folder (P), as Windows writes them back: an account it has a
+// short name for (LA, SY) is written so.
+static std::wstring OwnRightsAlone(bool bFolder)
+{
+	HANDLE Token = nullptr;
+	DWORD Size = 0;
+	OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &Token);
+	GetTokenInformation(Token, TokenUser, nullptr, 0, &Size);
+	std::vector<unsigned char> User(Size);
+	LPWSTR Sid = nullptr, Text = nullptr;
+	PSECURITY_DESCRIPTOR Descriptor = nullptr;
+	const bool bRead = GetTokenInformation(Token, TokenUser, User.data(), Size, &Size) && ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(User.data())->User.Sid, &Sid) &&
+	                   ConvertStringSecurityDescriptorToSecurityDescriptorW((std::wstring(bFolder ? L"D:P(A;OICI;FA;;;" : L"D:P(A;;FA;;;") + Sid + L")").c_str(), SDDL_REVISION_1, &Descriptor, nullptr) &&
+	                   ConvertSecurityDescriptorToStringSecurityDescriptorW(Descriptor, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &Text, nullptr);
+	const std::wstring Out = bRead ? std::wstring(Text) : L"unreadable";
+	LocalFree(Text);
+	LocalFree(Descriptor);
+	LocalFree(Sid);
+	CloseHandle(Token);
+	return Out;
+}
+
 static std::wstring RightsOf(const std::filesystem::path& Path)
 {
 	DWORD Size = 0;
@@ -155,7 +177,7 @@ static void Tests()
 		CHECK(!Core::MakePrivateFolder(Own) && !Core::MakePrivateFolder(Folder.Path));
 		Core::WritePrivateFile(Own / "inside", "x");
 #ifdef _WIN32
-		CHECK(RightsOf(Own).starts_with(L"D:P(A;OICI;FA;;;S-1-5-") && RightsOf(Own).find(L")(") == std::wstring::npos);
+		CHECK(RightsOf(Own) == OwnRightsAlone(true));
 		CHECK(RightsOf(Folder.Path).find(L";;;WD)") != std::wstring::npos);
 #else
 		CHECK(std::filesystem::status(Own).permissions() == std::filesystem::perms::owner_all);
@@ -173,8 +195,7 @@ static void Tests()
 		CHECK(std::filesystem::exists(Plain / "below" / "file"));
 #endif
 #ifdef _WIN32 // one right, of this account, and none taken from the folder (P)
-		const std::wstring Rights = RightsOf(File);
-		CHECK(Rights.starts_with(L"D:P(A;;FA;;;S-1-5-") && Rights.find(L")(") == std::wstring::npos && Rights.ends_with(L")"));
+		CHECK(RightsOf(File) == OwnRightsAlone(false));
 #else
 		CHECK(std::filesystem::status(File).permissions() == (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
 #endif

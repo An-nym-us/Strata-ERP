@@ -92,7 +92,7 @@ namespace Strata::Core
 		{
 			const bool bRight = Type == OidBool                                                                          ? Length == 1
 			                    : Type == OidInt8 || Type == OidFloat8 || Type == OidTimestamp || Type == OidTimestampTz ? Length == 8
-			                    : Type == OidInt4 || Type == OidFloat4 || Type == OidDate                                ? Length == 4
+			                    : Type == OidInt4 || Type == OidXid || Type == OidFloat4 || Type == OidDate              ? Length == 4
 			                    : Type == OidInt2                                                                        ? Length == 2
 			                    : Type == OidJsonb                                                                       ? Length >= 1
 			                                                                                                             : true;
@@ -115,6 +115,10 @@ namespace Strata::Core
 					Value.Type = ST_BOOL;
 					Value.IntValue = Bytes[0] != 0;
 					break;
+				case OidXid: // RowStampColumn: four bytes without a sign
+					Value.Type = ST_INT;
+					Value.IntValue = Wire::Take<uint32_t>(Bytes);
+					break; // untested: the next case reads the same bytes with a sign, which differs only past two thousand million transactions
 				case OidInt8:
 				case OidInt4:
 				case OidInt2:

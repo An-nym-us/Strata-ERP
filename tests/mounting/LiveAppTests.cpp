@@ -5,6 +5,7 @@
 #include <models/Definitions.h>
 #include "mounting/Runtime.h"
 #include "records/Environment.h"
+#include "storage/Store.h"
 
 #include <cstring>
 #include <filesystem>
@@ -202,22 +203,12 @@ STRATA_STATIC_APP(AppTkeepOut, "tkeepout", "1.0", "")
 	App.Register<FKeepModule, FKeepCurrency>();
 }
 
-// An app that counts how often it is told that the apps are set up. The headers have no word for that hook of
-// the interface, so this one is written as an app without them would be.
+// An app that counts how often it is told that the apps are set up (FApp::OnReady).
 static int GTimesReady = 0;
-static void STRATA_CALL CountReady(st_env*) noexcept
+STRATA_STATIC_APP(AppTready, "tready", "1.0", "")
 {
-	++GTimesReady;
-}
-static int STRATA_CALL DefineTready(const st_host_api* Api, st_appdef* App) noexcept
-{
-	Api->def_hook(App, ST_HOOK_READY, &CountReady);
-	return 1;
-}
-static const st_app_info* STRATA_CALL AppTready()
-{
-	static const st_app_info Info = Detail::MakeInfo("tready", "1.0", "", "", &DefineTready);
-	return &Info;
+	App.OnReady([](FEnv)
+	{ ++GTimesReady; });
 }
 
 static const FArea GArea("live apps", {&AppThooked, &AppTserved, &AppTcoin, &AppTadds, &AppTindex, &AppTclash, &AppTrclash, &AppTrelclash, &AppTstaff, &AppTkeepOut}, []
@@ -250,6 +241,86 @@ static const FArea GArea("live apps", {&AppThooked, &AppTserved, &AppTcoin, &App
 		}
 		return std::string();
 	};
+
+	Run("apps: a change of apps that another server of the database made is taken up: taken away, installed, upgraded (318)", [&]
+	{
+		const FFolder Folder;
+		Folder.Put("grown-1.0");
+		Look();
+		Begin({"grown"});
+		// What another server of the same database leaves in it: the list of apps, and the app's own row.
+		const auto OtherServerLeaves = [](bool bInstalled, const char* Version, const char* Also = nullptr)
+		{
+			Core::IStore* const Store = &Core::TheRuntime().OwningDatabase().Connections.LiveSchema(); // in memory there is no other way in
+			std::vector<std::string> Apps = Store->LoadApps();
+			std::erase(Apps, "grown");
+			std::erase(Apps, "ghost");
+			std::set<std::string> Now(Apps.begin(), Apps.end());
+			if (bInstalled)
+			{
+				Now.insert("grown");
+			}
+			if (Also)
+			{
+				Now.insert(Also);
+			}
+			Store->SaveApps(Now);
+			Core::FStoreTerm Grown;
+			Grown.Column = "name";
+			Grown.OperatorCode = ST_EQ;
+			Grown.Value = Core::FVal::OfStr("grown");
+			Store->Update("ir_module_module", Store->Search("ir_module_module", {Grown}, {}),
+			              Core::FRow{{"state", Core::FVal::OfStr(bInstalled ? "installed" : "uninstalled")}, {"latest_version", Core::FVal::OfStr(Version)}});
+		};
+		const auto Follow = []
+		{
+			std::string Why;
+			return Host::FollowStoredApps(Why) ? std::string() : "refused: " + Why;
+		};
+		const auto Reads = [](const char* Field)
+		{ return Post("/api/models/grown.thing/search", FJsonDoc{{"fields", {Field}}}).Status == 200; };
+		const auto Runs = [&]
+		{ return Reads("name"); };
+		const auto Installed = [](const char* App)
+		{
+			const std::vector<std::string> Apps = Host::Installed();
+			return std::find(Apps.begin(), Apps.end(), App) != Apps.end();
+		};
+		CHECK(Follow().empty() && Runs()); // nothing changed, nothing done
+
+		OtherServerLeaves(false, "1.0");
+		CHECK(Runs()); // until it looks
+		CHECK(Follow().empty() && !Runs());
+		CHECK(!Installed("grown"));
+
+		OtherServerLeaves(true, "1.0");
+		CHECK(Follow().empty() && Runs());
+		CHECK(Installed("grown"));
+
+		OtherServerLeaves(true, ""); // a version the database does not know is no upgrade
+		CHECK(Follow().empty() && VersionOf("grown") == "1.0");
+		OtherServerLeaves(true, "1.0", "ghost"); // installed there, with no library here
+		CHECK(Has(Follow(), "refused: ") && Runs());
+
+		// Upgraded elsewhere: the newer library put beside this server takes over, with its new fields; one at another
+		// version than the database's is refused, and so is none.
+		Folder.Put("grown-1.1");
+		OtherServerLeaves(true, "1.1", "ghost"); // and the classes cannot be made: the newer library waits again
+		CHECK(Has(Follow(), "refused: ") && VersionOf("grown") == "1.0 < 1.1" && !Reads("pieces"));
+		OtherServerLeaves(true, "1.1");
+		CHECK(!Reads("pieces"));
+		CHECK(Follow().empty());
+		CHECK_EQ(VersionOf("grown"), std::string("1.1"));
+		CHECK(Reads("pieces"));
+		Folder.Put("grown-1.2");
+		OtherServerLeaves(true, "9.0");
+		CHECK(Has(Follow(), "app 'grown' is at version 9.0 in the database, and this server has 1.1"));
+		CHECK(Runs() && VersionOf("grown") == "1.1 < 1.2");
+		OtherServerLeaves(true, "1.1");
+		std::string Why;
+		CHECK(Host::Close(Why));
+		CHECK(Follow().empty()); // no database open: nothing to take up
+	});
 
 	Run("apps: an upgrade loses no value: not when it fails, and not before its steps have read it", [&]
 	{
@@ -331,7 +402,7 @@ static const FArea GArea("live apps", {&AppThooked, &AppTserved, &AppTcoin, &App
 
 	Run("apps: a newer version found when the server starts is taken, and its new stored fields are worked out", [&]
 	{
-		const std::string Storage = GPostgres.empty() ? std::string("memory:grown") : FreshSchema("grown");
+		const std::string Storage = GPostgres.empty() ? std::string("memory:grown") : FreshSchema("Grown Up"); // capitals and a space: kept as they are
 		std::string Why;
 		const FFolder Folder;
 		Folder.Put("grown-1.0");
@@ -430,12 +501,37 @@ static const FArea GArea("live apps", {&AppThooked, &AppTserved, &AppTcoin, &App
 		const st_host_api& Api = Core::TheRuntime().AppApi();
 		st_appdef* const Raw = reinterpret_cast<st_appdef*>(&App);
 		st_modeldef* const Model = Api.def_model(Raw, Core::MakePermanentName("t.thrown"), 0);
-		Api.def_constraint(Model, 0, Core::MakePermanentName("too_long"), nullptr, 0, nullptr, "x", UINT64_MAX); // a length no text has
+		Api.def_constraint(Model, ST_C_UNIQUE, Core::MakePermanentName("too_long"), nullptr, 0, nullptr, "x", UINT64_MAX); // a length no text has
 		CHECK(Has(App.Error, "a definition it gave could not be kept: "));
 		const std::string First = App.Error;
 		Api.def_data(Raw, "data/x.xml", UINT64_MAX, "", 0);
 		CHECK_EQ(App.Error, First); // the first reason is the one said
 		CHECK(App.Models.size() == 1 && App.Models[0].Constraints.empty() && App.Data.empty());
+		// A rule of no kind there is, and a unique one among some records only: refused, each with its reason.
+		const st_name Field = Core::MakePermanentName("name");
+		const st_term Some{Field, ST_EQ, st_value{}};
+		const st_domain Among{&Some, 1, 0, 0, 0, nullptr};
+		for (const auto& [Kind, Over, Reason] : {std::tuple<uint32_t, const st_domain*, const char*>{0u, nullptr, "a rule of a kind there is none of"},
+		                                         {ST_C_UNIQUE_KEY + 1u, nullptr, "a rule of a kind there is none of"},
+		                                         {ST_C_UNIQUE, &Among, "not among some"},
+		                                         {ST_C_UNIQUE_KEY, &Among, "not among some"}})
+		{
+			Core::FAppDef Other;
+			Other.Name = "tkinds";
+			st_modeldef* const Declared = Api.def_model(reinterpret_cast<st_appdef*>(&Other), Core::MakePermanentName("t.kinds"), 0);
+			Api.def_constraint(Declared, Kind, Core::MakePermanentName("k"), &Field, 1, Over, "", 0);
+			CHECK(Has(Other.Error, Reason));
+			CHECK(Other.Models.size() == 1 && Other.Models[0].Constraints.empty());
+		}
+		// The kinds there are, an index among some records too, are kept.
+		Core::FAppDef Kept;
+		Kept.Name = "tkept";
+		st_modeldef* const KeptModel = Api.def_model(reinterpret_cast<st_appdef*>(&Kept), Core::MakePermanentName("t.kept"), 0);
+		for (const uint32_t Kind : {uint32_t{ST_C_UNIQUE}, uint32_t{ST_C_UNIQUE_KEY}, uint32_t{ST_C_INDEX}})
+		{
+			Api.def_constraint(KeptModel, Kind, Core::MakePermanentName("k"), &Field, 1, Kind == ST_C_INDEX ? &Among : nullptr, "", 0);
+		}
+		CHECK(Kept.Error.empty() && Kept.Models.size() == 1 && Kept.Models[0].Constraints.size() == 3);
 	});
 	Run("apps: memory asked of the host that it cannot give is none, never a few bytes, and nothing is thrown into the app", []
 	{
@@ -487,6 +583,22 @@ static const FArea GArea("live apps", {&AppThooked, &AppTserved, &AppTcoin, &App
 		CHECK(Refused(Api.value_before(Env, Partners, Rows, 0, &Out)));
 		CHECK(Refused(Api.value_before(Env, Partners, Row, Fields, &Out)));
 		CHECK(Refused(Api.made_now(Env, Partners, Rows)));
+		// Of no model at all: refused with what is wrong, never followed.
+		const auto RefusedFor = [&](int Done, std::string_view Words)
+		{
+			const st_str Why = Api.get_error(Env);
+			const bool bSaid = std::string_view(Why.ptr, Why.len).find(Words) != std::string_view::npos;
+			Api.clear_error(Env);
+			return Done == 0 && bSaid;
+		};
+		CHECK(Refused(Api.made_now(Env, nullptr, 0)));
+		CHECK(RefusedFor(Api.check_access(Env, st_rs{}, ST_PERM_READ), "an access check needs records of a model"));
+		CHECK(Refused(Api.value_before(Env, nullptr, 0, 0, &Out)));
+		CHECK(RefusedFor(static_cast<int>(Api.browse(Env, nullptr, Ids, 1).n), "records of no model"));
+		// Where a link leads (for none of its records): a place that is not there, a field that is not a link.
+		const uint32_t NameSlot = static_cast<uint32_t>(Core::CacheOf(Partners)->ModelClass->Find(Core::MakePermanentName("name")));
+		CHECK(Refused(Api.linked_cache(Env, Partners, Fields) != nullptr));
+		CHECK(RefusedFor(Api.linked_cache(Env, Partners, NameSlot) != nullptr, "does not lead to the records of one model"));
 		CHECK(Api.rel_get(Env, Partners, Rows, 0).n == 0 && Refused(0));
 		CHECK(Api.rel_get(Env, Partners, Row, Fields).n == 0 && Refused(0));
 		CHECK(Refused(Api.cell_set(Env, Partners, Rows, 0, st_value{})));
@@ -503,6 +615,20 @@ static const FArea GArea("live apps", {&AppThooked, &AppTserved, &AppTcoin, &App
 		CHECK(Refused(Api.user_may(Env, 1, Bad, ST_PERM_READ, &Allowed, &AllowedCount)));
 		int64_t Before = 0;
 		CHECK(Refused(Api.increment(Env, st_rs{Partners, &Rows, 1, 0}, Core::MakePermanentName("color"), 1, &Before)));
+		int bAdded = 0;
+		CHECK(Refused(Api.increment_down_to(Env, st_rs{Partners, &Rows, 1, 0}, Core::MakePermanentName("color"), -1, 0, &Before, &bAdded)));
+		CHECK(Refused(Api.lock_records(Env, Bad)));
+		const double Amounts[] = {1, 1};
+		CHECK(Refused(Api.add_to(Env, Bad, Core::MakePermanentName("color"), Amounts, 2)));
+		// A count with no amounts, a name of a length with no name, a field or a kind of asking that does not fit: refused
+		// with what was wrong, not read from nowhere.
+		const FRecordset Company = FEnv(Env)["res.company"].Browse({1});
+		CHECK(RefusedFor(Api.add_to(Env, Company.Raw(), Core::MakePermanentName("paper_width"), nullptr, 1), "amount"));
+		CHECK(RefusedFor(Api.lock_key(Env, nullptr, 4), "lock_key takes a name of 1 to 1000 bytes"));
+		int64_t Number = 0;
+		CHECK(RefusedFor(Api.number_beside(Env, Company.Raw(), Core::MakePermanentName("paper_width"), 1, 0, &Number), "a stored whole-number field")); // a decimal
+		CHECK(RefusedFor(Api.number_beside(Env, Company.Raw(), Core::MakePermanentName("sequence"), 1, 3, &Number), "and 0, 1 or 2"));
+		CHECK(RefusedFor(Api.number_beside(Env, Company.Raw(), Core::MakePermanentName("sequence"), 1, -1, &Number), "and 0, 1 or 2"));
 		const FRecordset Records(Env, Bad);
 		CHECK_ERROR("not there", Base::Write(Records, FEnv(Env).Vals({{"comment", "x"}})));
 		CHECK_ERROR("not there", Base::Unlink(Records));

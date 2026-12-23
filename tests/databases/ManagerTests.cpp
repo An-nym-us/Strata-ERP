@@ -1,10 +1,84 @@
 // The database manager: who gets to it, and databases made, copied, backed up, brought back and removed.
 #include "databases/ManagerWorld.h"
 #include "basics/Crypto.h"
+#include "server/BucketStore.h"
 #include "server/HttpEdge.h"
 #include "storage/PostgresConnection.h"
+#include "worlds/PretendBucket.h"
+
+#include <atomic>
+#include <format>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <thread>
 
 using namespace Strata;
+
+// What DROP DATABASE writes before it deletes a database's files, and what stays when PostgreSQL stops in the middle: the
+// database is no longer valid, and can only be removed.
+static void MarkHalfRemoved(const std::string& Name)
+{
+	Core::FPostgresConnection Super(GPostgres);
+	Core::FParams Named;
+	Named.Push(Name);
+	(void)Super.RunPrepared("UPDATE pg_catalog.pg_database SET datconnlimit = -2 WHERE datname = $1 RETURNING 1", Named, "marking a database as half removed");
+}
+
+// Waits until a DROP DATABASE of `User` has begun and ended, or until `bOver`: it waits five seconds at least for others to go.
+static void WaitForOneDrop(const std::string& User, const std::atomic<bool>& bOver)
+{
+	Core::FPostgresConnection Watch(GPostgres);
+	Core::FParams Named;
+	Named.Push(User);
+	const auto Began = [&]
+	{
+		const Core::FQueryResult Found = Watch.RunPrepared("SELECT query_start::text FROM pg_catalog.pg_stat_activity WHERE usename = $1 AND state = 'active' AND query LIKE 'DROP DATABASE%'",
+		                                                   Named, "watching a removal");
+		return PQntuples(Found.get()) == 1 ? std::string(PQgetvalue(Found.get(), 0, 0)) : std::string();
+	};
+	std::string First;
+	for (; First.empty() && !bOver; std::this_thread::sleep_for(std::chrono::milliseconds(10)))
+	{
+		First = Began();
+	}
+	while (!bOver && Began() == First)
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+}
+
+// Runs `Removing` on a thread of its own: what it threw, and whether it is over.
+struct FRemoval
+{
+	explicit FRemoval(std::function<void()> InRemoving)
+	{
+		Thread = std::thread([this, Removing = std::move(InRemoving)]
+		{
+			try
+			{
+				Removing();
+			}
+			catch (const std::exception& Problem)
+			{
+				Said = Problem.what();
+			}
+			bOver = true;
+		});
+	}
+	// What it threw.
+	std::string Wait()
+	{
+		Thread.join();
+		return Said;
+	}
+	std::atomic<bool> bOver = false;
+
+private:
+	std::string Said;
+	std::thread Thread;
+};
 
 FManagedWorld::FManagedWorld(bool bSuperuser)
 {
@@ -19,7 +93,6 @@ FManagedWorld::FManagedWorld(bool bSuperuser)
 	Setup.PatienceSeconds = 600; // however busy the computer is
 	Setup.Words = [this](const std::string& Name)
 	{ return WordsFor("serve", Name, Own.Path, User); };
-	Databases::FWorkSetup Work;
 	for (const auto& [Name, Value] : PostgresParts())
 	{
 		if (Name == "host")
@@ -89,9 +162,14 @@ FStrings FManagedWorld::AllOfUser() const
 
 FStrings FManagedWorld::Names() const
 {
-	FStrings Out = bNoneWanted ? FStrings() : AllOfUser();
-	std::erase_if(Out, [](const std::string& Name)
-	{ return !Databases::WhyNoName(Name).empty(); });
+	FStrings Out;
+	for (const Core::FKeptDatabase& One : bNoneWanted ? std::vector<Core::FKeptDatabase>() : Core::ListDatabases(AsUser()))
+	{
+		if (!One.bHalfRemoved && Databases::WhyNoName(One.Name).empty()) // as the program's front door finds them
+		{
+			Out.push_back(One.Name);
+		}
+	}
 	return Out;
 }
 
@@ -101,18 +179,35 @@ Server::FReply FManagedWorld::Send(const std::string& Host, const std::string& M
 	return Server::Request("127.0.0.1", Door.Port(), Method, Path, Body, Who, Kind);
 }
 
+// What came back, as JSON. No answer at all is said with the request and how long it waited (390: once a request read only
+// httplib's "Failed to read connection", and which one, after how long, was never known).
+static FJsonDoc AnswerOf(const std::string& Method, const std::string& Path, const std::function<Server::FReply()>& Asking)
+{
+	const auto Began = std::chrono::steady_clock::now();
+	const Server::FReply Reply = Asking();
+	if (Reply.Status == 0)
+	{
+		const auto Waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - Began).count();
+		throw std::runtime_error(Method + " " + Path + " got no answer after " + std::to_string(Waited) + " ms: " + Reply.Body);
+	}
+	return FJsonDoc::parse(Reply.Body);
+}
+
 FJsonDoc FManagedWorld::Ask(const std::string& Host, const std::string& Method, const std::string& Path, const FJsonDoc& Body)
 {
-	return FJsonDoc::parse(Send(Host, Method, Path, Body.is_null() ? "" : Body.dump(), Pass).Body);
+	return AnswerOf(Method, Path, [&]
+	{ return Send(Host, Method, Path, Body.is_null() ? "" : Body.dump(), Pass); });
 }
 
 FJsonDoc FManagedWorld::Do(const std::string& What, FJsonDoc Body)
 {
 	Body["master"] = Master;
-	const Server::FReply Begun = Send("localhost", "POST", "/api/databases/" + What, Body.dump(), Pass);
+	Server::FReply Begun;
+	FJsonDoc Said = AnswerOf("POST", "/api/databases/" + What, [&]
+	{ return Begun = Send("localhost", "POST", "/api/databases/" + What, Body.dump(), Pass); });
 	if (Begun.Status != 202)
 	{
-		return FJsonDoc::parse(Begun.Body);
+		return Said;
 	}
 	for (;;)
 	{
@@ -475,6 +570,292 @@ namespace
 			CHECK_EQ(World.Send("localhost", "GET", Made["backup"]["link"], "", {}).Status, 404);
 			CHECK_EQ(Passing(), 0);
 		});
+		Run("database manager: a database removed takes its files in a bucket along, unless another still reads them, which is said", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("databases are PostgreSQL's");
+				return;
+			}
+			FManagedWorld World;
+			Pretend::FBucketHouse House;
+			Databases::FWorkSetup Setup = World.Work;
+			Setup.Options.Bucket = House.Place();
+			// Servers that know the databases made here and serve none: they hold Strata's settings only.
+			FStrings Made;
+			Databases::FServersSetup Serving{StrataProgram(), [](const std::string&)
+			{ return FStrings{"serves nothing"}; }};
+			Databases::FDatabaseServers Servers(Serving, [&]
+			{ return Made; });
+			const Databases::FDatabaseWork Work(Setup, Servers, [](uint64_t, uint64_t) {});
+			const std::string Key(64, 'a');
+			// A database as Strata leaves it: where it says its files are, its name in the bucket marked by it or not, and a file there.
+			const auto Make = [&](const std::string& Name, const std::string& Own, const std::string& Before, const std::string& Home, bool bMarked)
+			{
+				Core::MakeDatabase(World.AsUser(), Name);
+				Made.push_back(Name);
+				Core::FPostgresConnection Connection(Server::ConnectionOf(Setup.Options, Name));
+				Connection.RunStatement("CREATE TABLE public.ir_config_parameter (key text, value text)", "making the settings");
+				Core::FParams Said;
+				for (const std::string& One : {Own, Before, Home})
+				{
+					Said.Push(One);
+				}
+				(void)Connection.RunPrepared("INSERT INTO public.ir_config_parameter VALUES ('database.uuid', $1), ('database.files_before', $2), ('database.files_home', $3)", Said, "saying where the files are");
+				if (bMarked)
+				{
+					House.Set(Own + "/database", {Core::ReadFilesPlace(Server::ConnectionOf(Setup.Options, Name))->Fingerprint, 100});
+				}
+				House.Set(Own + "/" + Key + "/000000000000", {"bytes of " + Name, 100});
+			};
+			const auto Id = [](int Number)
+			{ return std::format("{:036}", Number); };
+			const auto Remove = [&](const std::string& Name)
+			{
+				std::string Said;
+				try
+				{
+					Servers.Refresh();
+					Work.Remove(Name);
+				}
+				catch (const std::exception& Problem)
+				{
+					Said = Problem.what();
+				}
+				std::erase(Made, Name);
+				return Said;
+			};
+			const auto Left = [&](int Number)
+			{ return std::ranges::count_if(House.All(), [&](const auto& One)
+			  { return One.first.starts_with(Id(Number) + "/"); }); };
+			const std::string Lone = World.Before + "lone", Source = World.Before + "source", Unopened = World.Before + "unopened";
+			const std::string Waiting = World.Before + "waiting", Done = World.Before + "done", Copying = World.Before + "copying", Copied = World.Before + "copied";
+			Make(Lone, Id(1), "", "bucket the-bucket", true);
+			const std::string Odd = World.Before + "odd";
+			Make(Odd, "x", "", "", true); // what no database's id is: never asked of the bucket
+			House.Set(Id(1) + "-more/" + Key, {"somebody else's", 100});
+			Make(Source, Id(2), "", "bucket the-bucket", true);
+			Make(Unopened, Id(2), "", "bucket the-bucket", false); // a copy not yet opened: the name it says is the other's
+			Make(Waiting, Id(3), "", "bucket the-bucket", true);
+			Make(Copying, Id(4), Id(9) + "," + Id(3), "bucket the-bucket", true); // it came from Waiting, and was told the files were home
+			Make(Done, Id(5), "", "bucket the-bucket", true);
+			Make(Copied, Id(6), Id(5), "bucket the-bucket " + Id(6), true);
+			// One whose removal was cut off reads nothing any more, and cannot be asked where its files are.
+			const std::string Gone = World.Before + "gone";
+			Core::MakeDatabase(World.AsUser(), Gone);
+			MarkHalfRemoved(Gone);
+
+			CHECK_EQ(Remove(Odd), "");
+			CHECK(House.All().contains("x/database"));
+			// Nothing else is there: all of it goes, and nothing of others.
+			const size_t Before = House.All().size();
+			CHECK_EQ(Remove(Lone), "");
+			CHECK(Left(1) == 0 && House.All().size() == Before - 2);
+			// A copy that was not opened yet would lose its files: they are kept, and that is said.
+			const std::string KeptForUnopened = Remove(Source);
+			CHECK(Has(KeptForUnopened, Id(2) + "/") && Has(KeptForUnopened, Unopened) && Left(2) == 2);
+			CHECK_EQ(Remove(Unopened), ""); // the name was never its own: nothing of it is there
+			CHECK_EQ(Left(2), 2);
+			// A copy that has not brought all its files over yet: the same.
+			const std::string KeptForCopying = Remove(Waiting);
+			CHECK(Has(KeptForCopying, Id(3) + "/") && Has(KeptForCopying, Copying) && Left(3) == 2);
+			// One that has: then they go.
+			CHECK_EQ(Remove(Done), "");
+			CHECK(Left(5) == 0 && Left(6) == 2 && Left(4) == 2);
+			CHECK_EQ(Remove(Gone), "");
+			CHECK(World.AllOfUser() == (FStrings{Copied, Copying}));
+			// What a server cut off left goes with its files.
+			const std::string Half = "making " + Core::Crypto::Hex(Core::Crypto::RandomBytes(8));
+			Make(Half, Id(7), "", "", true);
+			const std::string HalfGone = "making " + Core::Crypto::Hex(Core::Crypto::RandomBytes(8));
+			Core::MakeDatabase(World.AsUser(), HalfGone);
+			MarkHalfRemoved(HalfGone);
+			CHECK_ERROR("no database called", Work.Copy(World.Before + "none", World.Before + "new", true));
+			CHECK(Left(7) == 0 && World.AllOfUser() == (FStrings{Copied, Copying}));
+			House.Refuses = 403;
+			const std::string Away = Remove(Copied);
+			CHECK(Has(Away, "the database is gone") && Has(Away, Id(6) + "/") && Left(6) == 2);
+			CHECK_EQ(House.Unsigned(), 0);
+		});
+		Run("database manager: a database it makes tells \u00c9 from \u00e9 whatever language PostgreSQL was set up with, and a copy keeps its source's (384)", []
+		{
+			if (!OnPostgres())
+			{
+				CHECK_ERROR("PostgreSQL", Core::KnowsUnicodeCapitals("host=127.0.0.1 port=1"));
+				return;
+			}
+			FManagedWorld World;
+			const std::string Made = World.Before + "letters", Copy = World.Before + "lettercopy";
+			Core::MakeDatabase(World.AsUser(), Made);
+			Core::MakeDatabase(World.AsUser(), Copy, Made);
+			CHECK(Core::KnowsUnicodeCapitals(World.AsUser() + " dbname=" + Made));
+			Core::FPostgresConnection Connection(GPostgres);
+			Core::FParams Named;
+			Named.Push(Made);
+			Named.Push(Copy);
+			const Core::FQueryResult Found = Connection.RunPrepared("SELECT current_setting('server_version_num')::int >= 170000, (SELECT string_agg(datlocprovider::text, '' ORDER BY datname) "
+			                                                        "FROM pg_catalog.pg_database WHERE datname IN ($1, $2))",
+			                                                        Named, "reading how the databases tell capitals");
+			const std::string Providers = PQgetvalue(Found.get(), 0, 1);
+			CHECK_EQ(Providers, std::string(PQgetvalue(Found.get(), 0, 0)) == "t" ? std::string("bb") : Providers); // the copy first, by name
+			// One made without a language knows A to Z only, and is said to; a copy of it keeps that, as its server asks.
+			const std::string Plain = World.Before + "plain", PlainCopy = World.Before + "plaincopy";
+			Core::FPostgresConnection AsOwner(World.AsUser());
+			AsOwner.RunStatement("CREATE DATABASE " + AsOwner.QuotedName(Plain) + " ENCODING 'UTF8' LOCALE_PROVIDER libc LOCALE 'C' TEMPLATE template0", "making a database without a language");
+			Core::MakeDatabase(World.AsUser(), PlainCopy, Plain);
+			CHECK(!Core::KnowsUnicodeCapitals(World.AsUser() + " dbname=" + Plain) && !Core::KnowsUnicodeCapitals(World.AsUser() + " dbname=" + PlainCopy));
+		});
+		Run("database manager: a database is copied or removed while its own user is connected to it, and removed by a superuser while anybody is, but not while another user is", []
+		{
+			if (!OnPostgres())
+			{
+				CHECK_ERROR("PostgreSQL", Core::RemoveDatabase("host=127.0.0.1 port=1", "x"));
+				return;
+			}
+			FManagedWorld World;
+			const std::string Held = World.Before + "held";
+			Core::MakeDatabase(World.AsUser(), Held);
+			{
+				Core::FPostgresConnection Own(World.AsUser() + " dbname=" + Held);
+				Core::MakeDatabase(World.AsUser(), Held + "2", Held); // PostgreSQL copies none that somebody is connected to
+				CHECK(World.AllOfUser().size() == 2);
+				Core::RemoveDatabase(World.AsUser(), Held + "2");
+			}
+			{
+				Core::FPostgresConnection Own(World.AsUser() + " dbname=" + Held);
+				Core::RemoveDatabase(World.AsUser(), Held);
+				CHECK(World.AllOfUser().empty());
+			}
+			// Another user's connection is not ended by one who may not: the database stays. It is not tried again when the round
+			// ended nobody, even if the other has gone meanwhile. A superuser ends it.
+			Core::MakeDatabase(World.AsUser(), Held);
+			std::optional<Core::FPostgresConnection> Other(std::in_place, GPostgres + " dbname=" + Held);
+			FRemoval Removing([&]
+			{ Core::RemoveDatabase(World.AsUser(), Held); });
+			WaitForOneDrop(World.User, Removing.bOver);
+			Other.reset();
+			CHECK(Has(Removing.Wait(), "could not carry out removing a database")); // PostgreSQL: "being accessed by other users"
+			CHECK(World.AllOfUser() == FStrings{Held});
+			Other.emplace(GPostgres + " dbname=" + Held);
+			Core::RemoveDatabase(GPostgres, Held);
+			CHECK(World.AllOfUser().empty());
+		});
+		Run("database manager: a database is removed while a connection of its user keeps coming back, as a pool's does, and one held long by another is given up", []
+		{
+			if (!OnPostgres())
+			{
+				CHECK_ERROR("PostgreSQL", Core::RemoveDatabase("host=127.0.0.1 port=1", "x"));
+				return;
+			}
+			FManagedWorld World;
+			const std::string Held = World.Before + "pooled";
+			Core::MakeDatabase(World.AsUser(), Held);
+			// Another holds it (a comment is being written on it): the removal is given up after half a minute. The other lets go
+			// after five, so that a removal that waits on does not wait for ever.
+			Core::FPostgresConnection Super(GPostgres);
+			Super.RunStatement("BEGIN", "beginning");
+			Super.RunStatement("SET LOCAL idle_in_transaction_session_timeout = '300s'", "holding a database five minutes at the most");
+			Super.RunStatement("COMMENT ON DATABASE " + Super.QuotedName(Held) + " IS 'held'", "holding a database");
+			CHECK_ERROR("Somebody else is working", Core::RemoveDatabase(World.AsUser(), Held));
+			Super.RunStatement("ROLLBACK", "letting go of a database");
+			CHECK(World.AllOfUser() == FStrings{Held});
+			std::atomic<bool> bDone = false;
+			std::atomic<int> Connected = 0;
+			std::thread Pool([&]
+			{
+				while (!bDone)
+				{
+					try
+					{
+						Core::FPostgresConnection Back(World.AsUser() + " dbname=" + Held);
+						for (++Connected; !bDone; std::this_thread::sleep_for(std::chrono::milliseconds(5)))
+						{
+							(void)Back.RunPrepared("SELECT 1", Core::FParams(), "staying");
+						}
+					}
+					catch (const std::exception&)
+					{ // ended, or not let in: at once again
+					}
+				}
+			});
+			while (Connected == 0)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			}
+			// PostgreSQL's list of databases is locked for a moment, so that the DROP waits before it locks the database: the
+			// pool's connection, ended just before, comes back meanwhile, and the DROP finds it there.
+			Super.RunStatement("BEGIN", "beginning");
+			Super.RunStatement("LOCK TABLE pg_catalog.pg_database IN SHARE MODE", "holding the list of databases");
+			FRemoval Removing([&]
+			{ Core::RemoveDatabase(World.AsUser(), Held); });
+			while (Connected < 2 && !Removing.bOver)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			}
+			Super.RunStatement("COMMIT", "letting go of the list of databases");
+			const std::string Failed = Removing.Wait();
+			bDone = true;
+			Pool.join();
+			CHECK_EQ(Failed, std::string());
+			CHECK(World.AllOfUser().empty());
+		});
+		Run("database manager: a database whose removal was cut off is listed as such, can only be removed, and is no other's to read", []
+		{
+			if (!OnPostgres())
+			{
+				CHECK_ERROR("PostgreSQL", Core::ListDatabases("host=127.0.0.1 port=1"));
+				return;
+			}
+			FManagedWorld World;
+			const std::string Kept = World.Before + "kept", Half = World.Before + "half";
+			// Of names the manager does not serve: one that it would not give, one that no address opens.
+			const std::string Spaced = World.Before + "half one", Dotted = World.Before + "half.one";
+			for (const std::string& Name : {Kept, Half, Spaced, Dotted})
+			{
+				Core::MakeDatabase(World.AsUser(), Name);
+			}
+			for (const std::string& Name : {Half, Spaced, Dotted})
+			{
+				MarkHalfRemoved(Name);
+			}
+			const std::vector<Core::FKeptDatabase> All = Core::ListDatabases(World.AsUser());
+			CHECK(All.size() == 4 && std::ranges::count_if(All, [](const Core::FKeptDatabase& One)
+			{ return One.bHalfRemoved && One.Size == 0; }) == 3);
+			CHECK(World.Names() == FStrings{Kept}); // no server is started for one
+			const auto ShownNow = [&](const std::string& Host)
+			{
+				std::map<std::string, std::string> Shown;
+				const FJsonDoc Listed = World.Ask(Host, "GET", "/api/databases"); // kept: what is in it is gone with it
+				for (const FJsonDoc& One : Listed["databases"])
+				{
+					Shown[One["name"].get<std::string>()] = One["state"].get<std::string>() + " " + One["size"].dump();
+				}
+				return Shown;
+			};
+			std::map<std::string, std::string> Shown = ShownNow("localhost");
+			CHECK(!Shown.contains(Spaced) && !Shown.contains(Dotted) && Shown[Half] == "half-removed 0");
+			// One made since the servers last looked is not yet theirs, and not taken for one whose removal was cut off. Asked at
+			// the address of one they serve, they do not look again.
+			World.Servers->Refresh();
+			const std::string Fresh = World.Before + "fresh";
+			Core::MakeDatabase(World.AsUser(), Fresh);
+			Shown = ShownNow("kept.localhost");
+			CHECK(Shown.contains(Kept) && !Shown.contains(Fresh));
+			CHECK(Has(World.Do("duplicate", {{"database", Half}, {"name", World.Before + "copy"}, {"silent", true}})["error"]["message"].get<std::string>(), "there is no database called"));
+			CHECK(Has(World.Do("backup", {{"database", Half}, {"files", false}})["error"]["message"].get<std::string>(), "there is no database called"));
+			for (const std::string& Name : {Spaced, Dotted})
+			{
+				CHECK(Has(World.Do("remove", {{"database", Name}, {"name", Name}})["error"]["message"].get<std::string>(), "there is no database called"));
+			}
+			CHECK_EQ(World.Do("remove", {{"database", Half}, {"name", Half}})["problem"], "");
+			const FStrings Left = World.AllOfUser();
+			CHECK(std::set<std::string>(Left.begin(), Left.end()) == (std::set<std::string>{Kept, Spaced, Dotted, Fresh}));
+			// A size that cannot be read for another reason is said as PostgreSQL said it.
+			Core::FPostgresConnection Super(GPostgres);
+			Super.RunStatement("REVOKE CONNECT ON DATABASE " + Super.QuotedName(Kept) + " FROM PUBLIC, " + Super.QuotedName(World.User), "taking away the right to connect");
+			CHECK_ERROR("reading the size of a database", Core::ListDatabases(World.AsUser()));
+			Core::RemoveDatabase(World.AsUser(), Kept);
+		});
 		Run("database manager: a superuser of PostgreSQL brings no backup back, and what was left half made is cleared away", []
 		{
 			if (!OnPostgres())
@@ -490,17 +871,18 @@ namespace
 			Core::MakeDatabase(World.AsUser(), Half);
 			WriteText(World.Own.Path / "filestore" / Half / "x", "half made");
 			// Others that only begin the same are left, database and files: one leads out of the file store (on Windows to
-			// "stranger" beside it), one is too short, one is written in capitals, as MadeUpName never writes.
+			// "stranger ..." beside it), one is too short, one is written in capitals, as MadeUpName never writes.
 			const std::string Hex = Core::Crypto::Hex(Core::Crypto::RandomBytes(8));
 			std::string Capitals = Hex;
 			std::ranges::transform(Capitals, Capitals.begin(), [](unsigned char Letter)
 			{ return static_cast<char>(std::toupper(Letter)); });
-			const std::set<std::string> Strangers{"making /../../stranger", "making " + Hex.substr(1), "making " + Capitals + (Capitals == Hex ? "0" : "")};
+			const std::string Away = "stranger " + Hex.substr(0, 6); // names are the whole server's: one cut-off run leaves its own
+			const std::set<std::string> Strangers{"making /../../" + Away, "making " + Hex.substr(1), "making " + Capitals + (Capitals == Hex ? "0" : "")};
 			for (const std::string& Stranger : Strangers)
 			{
 				Core::MakeDatabase(World.AsUser(), Stranger);
 			}
-			WriteText(World.Own.Path / "stranger" / "x", "not Strata's");
+			WriteText(World.Own.Path / Away / "x", "not Strata's");
 			// No first administrator without a login and a password: the database would keep admin/admin.
 			for (const FJsonDoc& NoOne : {FJsonDoc{{"login", ""}, {"password", "a good one 4711"}}, FJsonDoc{{"login", " \t"}, {"password", "a good one 4711"}}, FJsonDoc{{"login", "boss"}, {"password", ""}}})
 			{
@@ -541,7 +923,7 @@ namespace
 			CHECK(Has(World.Do("create", Short)["problem"].get<std::string>(), "password"));
 			CHECK(!FileSystem::exists(Passing / Old) && !FileSystem::exists(Passing / OldBackup));
 			CHECK(FileSystem::exists(Passing / Recent) && FileSystem::exists(Passing / NotStrata));
-			CHECK(LeftNow() == Strangers && !FileSystem::exists(World.Own.Path / "filestore" / Half) && FileSystem::exists(World.Own.Path / "stranger" / "x"));
+			CHECK(LeftNow() == Strangers && !FileSystem::exists(World.Own.Path / "filestore" / Half) && FileSystem::exists(World.Own.Path / Away / "x"));
 		});
 		Run("database manager: a user that may start programs or reach files on PostgreSQL's computer brings no backup back either", []
 		{

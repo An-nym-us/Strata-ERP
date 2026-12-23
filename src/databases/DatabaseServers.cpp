@@ -236,7 +236,7 @@ namespace Strata::Databases
 		}
 		httplib::Request Sent;
 		Sent.method = Method;
-		Sent.path = Path;
+		Sent.path = Server::PathAsSent(Path); // what the query was goes as a header (QueryString), as the request came
 		Sent.body = Body;
 		Sent.headers.emplace(Behind::Secret, Run->Secret);
 		for (const Server::FHeaders* Some : {&In, &More})

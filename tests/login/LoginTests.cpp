@@ -1,7 +1,11 @@
 // Logins, sessions, passwords and API keys: who gets in, what ends a session, what slows a guesser.
 #include "login/AuthParts.h"
+#include "login/PasswordLinks.h"
+#include "login/Sessions.h"
+#include "server/SessionParts.h"
 #include "worlds/LoginWorld.h"
 
+#include <Strata/BaseModels.h>
 #include <login/Passkeys.h>
 
 #include "login/TwoFactor.h"
@@ -60,6 +64,41 @@ static void LoginTests()
 		CHECK_EQ(On(Nia, "sale.order", "search").Status, 404); // allowed nothing on it: for her it is not there
 	});
 
+	Run("logins: a tab still showing somebody else, after another person logged in in the same browser, is refused before anything is done (problem 364)", [&]
+	{
+		FLoginWorld World;
+		const Server::FHeaders Sal = LogIn("sal", SalPw);
+		const auto ShowingAs = [&](st_id Uid)
+		{
+			Server::FHeaders Headers = Sal;
+			Headers.emplace_back(Server::AskedForUser, std::to_string(Uid));
+			return Headers;
+		};
+		const auto Ghosts = [&]
+		{
+			int64_t Count = 0;
+			AsSystem([&](FEnv& Env)
+			{ Count = static_cast<int64_t>(Base::Search(Env["res.partner"], FDomain{{"name", ST_EQ, "Ghost"}}).Num()); });
+			return Count;
+		};
+		const FJsonDoc Ghost{{"values", {{"name", "Ghost"}}}};
+		CHECK_EQ(AskAs(Sal, "GET", "/api/session").Status, 200); // a page that names nobody, as an API client
+		const FRemote Refused = On(ShowingAs(World.Sal + 1), "res.partner", "create", Ghost);
+		CHECK(Refused.Status == 409 && CodeOf(Refused) == "user_changed");
+		CHECK_EQ(Ghosts(), 0); // nothing of what the refused tab sent landed on sal
+		CHECK_EQ(CodeOf(AskAs(ShowingAs(World.Sal + 1), "GET", "/api/session/apikeys")), std::string("user_changed"));
+		CHECK_EQ(AskAs(ShowingAs(World.Sal), "GET", "/api/session/apikeys").Status, 200);
+		CHECK_EQ(AskAs(ShowingAs(World.Sal + 1), "GET", "/api/session").Status, 409); // loaded again, the page asks naming nobody
+		CHECK_EQ(CodeOf(AskAs(ShowingAs(0), "POST", "/api/models/sale.order/count", FJsonDoc::object())), std::string("user_changed"));
+		CHECK_EQ(On(ShowingAs(World.Sal), "res.partner", "create", Ghost).Status, 200);
+		CHECK_EQ(Ghosts(), 1);
+		// The header comes through the server's front, as a browser sends it.
+		Server::FServer Server;
+		std::string ErrorText;
+		CHECK(Server.Start("127.0.0.1", 0, ErrorText));
+		CHECK_EQ(Server::Request("127.0.0.1", Server.Port(), "GET", "/api/session/apikeys", "", ShowingAs(World.Sal + 1)).Status, 409);
+		CHECK_EQ(Server::Request("127.0.0.1", Server.Port(), "GET", "/api/session/apikeys", "", ShowingAs(World.Sal)).Status, 200);
+	});
 	Run("logins: admin starts as admin/admin, reaches nothing until the password is changed, and the change ends every other session (L8)", [&]
 	{
 		FLoginWorld World(false);
@@ -162,7 +201,7 @@ static void LoginTests()
 			{
 				const FRecordset Row = Base::Search(Env["res.users.session"], FDomain{{"token_hash", ST_EQ, Core::Crypto::Sha256Hex(Of)}});
 				CHECK_EQ(Row.Num(), 1u);
-				Base::Write(Row, Env.Vals({{"last_seen", FValue(FDatetimeValue{FDatetimeValue::Now().Micros - SecondsAgo * 1000000})}}));
+				Core::Auth::ChangeKeyRows(Row, Env.Vals({{"last_seen", FValue(FDatetimeValue{FDatetimeValue::Now().Micros - SecondsAgo * 1000000})}}));
 				Env.Commit();
 			});
 		};
@@ -311,10 +350,10 @@ static void LoginTests()
 		CHECK(World.Waits.empty());
 		// Without the tests' clock the wait is a real one.
 		Core::Auth::Slowdown().SetClock(nullptr, nullptr);
+		const auto Began = std::chrono::steady_clock::now(); // before the first guess: a busy computer only makes the two longer
 		CHECK_EQ(In("sal", "a guess").Status, 401);
-		const auto Began = std::chrono::steady_clock::now();
 		CHECK_EQ(In("sal", "a guess").Status, 401);
-		CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - Began).count() > 0.5); // a second from when the guess before it began
+		CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - Began).count() > 0.5); // the second waits a second from when the first began
 	});
 
 	Run("logins: a password that could not be checked is no refusal: nobody gets in, the log says why, and the next try works", [&]
@@ -408,6 +447,14 @@ static void LoginTests()
 		CHECK_EQ(In("sal", SalPw).Status, 200);
 		CHECK(World.Waits.empty());
 		Slowdown.TellOthersBy(nullptr);
+		// An attempt that was no failure, its code still to come, forgets nothing others told of: the next one waits as well.
+		Slowdown.HearFromAnother(Sal, false);
+		Slowdown.HearFromAnother(Sal, false);
+		CHECK(Slowdown.Check("login\n" + Core::Crypto::Sha256Hex("sal"), 0, {}, []
+		{ return Core::Auth::EOutcome::Half; }) == Core::Auth::EOutcome::Half);
+		CHECK_EQ(Slowdown.SlowedKeys(), size_t(1));
+		CHECK_EQ(In("sal", SalPw).Status, 200);
+		CHECK(World.Waits == (std::vector<double>{2, 2}));
 		CHECK_EQ(In("sal", "a guess").Status, 401);
 		CHECK_EQ(Told.size(), size_t(4)); // told to none any more
 	});
@@ -502,10 +549,11 @@ static void LoginTests()
 		{
 			AsSystem([&](FEnv& Env)
 			{
-				Base::Write(Env["res.users.session"].Browse({Id}), Env.Vals({{"expires", FValue(FDatetimeValue{FDatetimeValue::Now().Micros - 1000000})}}));
+				Core::Auth::ChangeKeyRows(Env["res.users.session"].Browse({Id}), Env.Vals({{"expires", FValue(FDatetimeValue{FDatetimeValue::Now().Micros - 1000000})}}));
 				Env.Commit();
 			});
 		};
+		const Server::FHeaders Before = LogIn("nia", NiaPw); // open while nia's password is changed past the model below
 		// A hash of nothing is no password.
 		PutRaw("res_users", World.Nia, "password", FValue(std::string_view(Core::Crypto::HashPassword(""))));
 		CHECK_EQ(In("nia", "").Status, 401);
@@ -518,7 +566,7 @@ static void LoginTests()
 		const std::string Key = Core::Crypto::Hex(Core::Crypto::RandomBytes(20));
 		AsSystem([&](FEnv& Env)
 		{
-			Base::Create(Env["res.users.apikeys"], Env.Vals({{"name", "root's"}, {"user_id", FValue::Ref(1)}, {"index", Key.substr(0, 8)}, {"key", "$sha256$" + Core::Crypto::Sha256Hex(Key)}}));
+			Core::Auth::MakeKeyRow(Env, "res.users.apikeys", Env.Vals({{"name", "root's"}, {"user_id", FValue::Ref(1)}, {"index", Key.substr(0, 8)}, {"key", "$sha256$" + Core::Crypto::Sha256Hex(Key)}}));
 			Env.Commit();
 		});
 		CHECK_EQ(AskAs({{"Authorization", "Bearer " + Key}}, "GET", "/api").Status, 401);
@@ -531,21 +579,24 @@ static void LoginTests()
 		CHECK_EQ(AskAs(ByKey, "GET", "/api").Status, 401);
 		CHECK_EQ(AskAs(Sal, "GET", "/api").Status, 401);
 		CHECK(Core::Auth::ChangePassword({World.Sal, TokenOf(Sal)}, SalPw, "another good one").Result == Core::Auth::EResult::Wrong);
+		CHECK(Core::Auth::ChangePassword({987654, TokenOf(Sal)}, SalPw, "another good one").Result == Core::Auth::EResult::Wrong); // a user who is not there (deleted meanwhile): as a wrong password
 		PutRaw("res_users", World.Sal, "active", FValue(true));
 		CHECK_EQ(AskAs(Sal, "GET", "/api").Status, 401); // the session went when it was used
 		CHECK_EQ(AskAs(ByKey, "GET", "/api").Status, 200);
 
-		// A password as an Odoo database keeps it: taken, and kept our way from then on.
+		// A password as an Odoo database keeps it: taken, and kept our way from then on. It is the same password: the logins
+		// open under it stay.
 		PutRaw("res_users", World.Nia, "password",
 		       FValue("$pbkdf2-sha512$25000$MDEyMzQ1Njc4OWFiY2RlZg$NAtVcXr7DbXedVbBm.JvbbmENXwAmeETSMIk.8rC9F5GBbGumPcNIpwLppBM7vaXnbPUqZhH3UgUjzNRgCPZMg"));
 		const Server::FReply First = In("nia", "correct horse");
 		CHECK_EQ(First.Status, 200);
 		AsSystem([&](FEnv& Env)
 		{ CHECK(Env["res.users"].Browse({World.Nia}).Get("password").AsStr().rfind("$argon2id$", 0) == 0); });
+		CHECK_EQ(AskAs(Before, "GET", "/api").Status, 200);
 		const Server::FReply Second = In("nia", "correct horse");
 		CHECK_EQ(Second.Status, 200);
 
-		// A login clears away the user's sessions that are over, and no other.
+		// The hour's vacuum clears away the sessions that are over, and no other.
 		const std::string Old = CookieSet(First, "session_id"), Other = CookieSet(Second, "session_id");
 		Expired(Session(Old, "session"));
 		// A device token that is over is a stranger's: its attempts are counted with everyone's.
@@ -556,6 +607,8 @@ static void LoginTests()
 		CHECK_EQ(In("nia", "a guess", {{"Cookie", "strata_device=" + Device}}).Status, 401);
 		CHECK(World.Waits == (std::vector<double>{1}));
 		CHECK_EQ(In("nia", "correct horse").Status, 200);
+		CHECK(Session(Old, "session") != 0); // a login is no reason to look for them
+		Core::Auth::ForgetEndedLogins();
 		CHECK_EQ(Session(Old, "session"), st_id(0));
 		CHECK(Session(Other, "session") != 0);
 		// A new password ends the sessions and makes every browser a stranger's again.
@@ -616,18 +669,19 @@ static void LoginTests()
 			CHECK_EQ(Sleeping.load(), Asleep);
 			CHECK_EQ(Busy.load(), Turned);
 		};
-		for (int Index = 0; Index < 3; ++Index)
-		{
-			GuessFrom("203.0.113.1");
-		}
-		AwaitWaiting(2, 1); // one address takes two of the places at the most: others are still let in
-		for (const char* Address : {"203.0.113.2", "203.0.113.3", "203.0.113.4"})
+		for (const char* Address : {"2001:db8:1:1::a", "2001:db8:1:1::b", "2001:db8:1:1::c"})
 		{
 			GuessFrom(Address);
 		}
+		AwaitWaiting(2, 1);       // one network (a /64) takes two of the places at the most: others are still let in
+		GuessFrom("203.0.113.2"); // one after the other: which comes first decides who is turned away
+		AwaitWaiting(3, 1);
+		GuessFrom("::ffff:203.0.113.2");
+		AwaitWaiting(4, 1);
+		GuessFrom("2001:db8:1:2::a");
 		AwaitWaiting(4, 2);
 		CHECK_EQ(RetryAfter, std::string("1"));
-		CHECK_EQ(Core::Auth::Slowdown().HoldersOfPlaces(), size_t(3)); // .1 twice, .2 and .3: .4, turned away, left nothing (S13)
+		CHECK_EQ(Core::Auth::Slowdown().HoldersOfPlaces(), size_t(2)); // the /64 twice, 203.0.113.2 written two ways: the last, turned away, left nothing (S13)
 		CHECK_EQ(AskAs(Sal, "GET", "/api").Status, 200);               // others are served meanwhile
 		CHECK_EQ(In("sal", SalPw).Status, 200);                        // and so is a login nobody is guessing at
 		// Those who sleep are not in the way of changing the apps, which waits for everyone who is at work.
@@ -683,6 +737,7 @@ static void LoginTests()
 		CHECK_EQ(MakeKey(), 422); // from here on they wait
 		CHECK_EQ(GuessAs(Nia), 422);
 		CHECK_EQ(GuessAtLogin(), 401);
+		std::atomic<int> Answered = 0; // out here: a guess still waiting when the block below ends counts in when let go
 		std::vector<std::thread> Threads;
 		const auto Waits = [&](const Server::FHeaders& Who)
 		{
@@ -709,7 +764,6 @@ static void LoginTests()
 			Go.notify_all();
 			Threads[0].join();
 			Threads.erase(Threads.begin());
-			std::atomic<int> Answered = 0;
 			for (int Nth = 0; Nth < 2; ++Nth)
 			{
 				Threads.emplace_back([&]
@@ -831,6 +885,7 @@ static void LoginTests()
 		{
 			AsSystem([&](FEnv& Env)
 			{
+				const Core::FMakingKeysToLogIn AsTheLoginCode; // a key is changed by the login code alone
 				Base::Write(Env[Model].Browse({Id}), Env.Vals({{Field, Value}}));
 				Env.Commit();
 			});
@@ -907,7 +962,7 @@ static void LoginTests()
 		// One that has ended by itself is not shown.
 		AsSystem([&](FEnv& Env)
 		{
-			Base::Write(Base::Search(Env["res.users.session"], FDomain{{"user_id", ST_EQ, FValue::Ref(World.Nia)}, {"kind", ST_EQ, "session"}}), Env.Vals({{"last_seen", FValue(FDatetimeValue{FDatetimeValue::Now().Micros - int64_t(8) * 24 * 3600 * 1000000})}}));
+			Core::Auth::ChangeKeyRows(Base::Search(Env["res.users.session"], FDomain{{"user_id", ST_EQ, FValue::Ref(World.Nia)}, {"kind", ST_EQ, "session"}}), Env.Vals({{"last_seen", FValue(FDatetimeValue{FDatetimeValue::Now().Micros - int64_t(8) * 24 * 3600 * 1000000})}}));
 			Env.Commit();
 		});
 		CHECK_EQ(Of(Eva, {{"id", World.Nia}}).Body.size(), size_t(0));
@@ -1007,11 +1062,56 @@ static void LoginTests()
 		CHECK_EQ(Address(), "10.0.0.5"); // written with the last use, every few minutes
 		AsSystem([&](FEnv& Env)
 		{
-			Base::Write(Base::Search(Env["res.users.session"], FDomain{{"user_id", ST_EQ, FValue::Ref(World.Sal)}, {"kind", ST_EQ, "session"}}), Env.Vals({{"last_seen", FValue(FDatetimeValue{FDatetimeValue::Now().Micros - 3600 * int64_t(1000000)})}}));
+			Core::Auth::ChangeKeyRows(Base::Search(Env["res.users.session"], FDomain{{"user_id", ST_EQ, FValue::Ref(World.Sal)}, {"kind", ST_EQ, "session"}}), Env.Vals({{"last_seen", FValue(FDatetimeValue{FDatetimeValue::Now().Micros - 3600 * int64_t(1000000)})}}));
 			Env.Commit();
 		});
 		CHECK_EQ(AskAs(Moved, "GET", "/api").Status, 200);
 		CHECK_EQ(Address(), "10.0.0.99");
+	});
+
+	Run("logins: an administrator whose new address another one writes down at the same moment is let in once, not run again", [&]
+	{
+		FLoginWorld World;
+		const auto Opened = []
+		{
+			int64_t Count = 0;
+			AsSystem([&](FEnv& Env)
+			{ Count = Base::SearchCount(Env["res.users.session"], FDomain{{"kind", ST_EQ, "session"}}); });
+			return Count;
+		};
+		const auto Address = [](const char* Written)
+		{
+			std::string Known;
+			AsSystem([&](FEnv& Env)
+			{
+				const FIrConfigParameter Parameters = Cast<FIrConfigParameter>(Env["ir.config_parameter"]);
+				if (Written)
+				{
+					Parameters.SetParam("web.base.url", Written);
+					Env.Commit();
+				}
+				Known = Parameters.GetParam("web.base.url", "");
+			});
+			return Known;
+		};
+		Address("https://erp.example"); // there is one, so that both write the same row
+		int Ran = 0;
+		Server::Session::RunBeforeLearningAddress([&]
+		{
+			if (++Ran == 1)
+			{
+				Address("https://another.example");
+			}
+		});
+		const int64_t Before = Opened();
+		const Server::FReply Made = In("admin", AdminPw, {{"Page-Address", "https://new.example"}});
+		Server::Session::RunBeforeLearningAddress(nullptr);
+		CHECK_EQ(Made.Status, 200);
+		CHECK_EQ(Ran, 1);                                                   // the login was not run again: a one-time code would have been used up twice
+		CHECK_EQ(Opened(), Before + 1);                                     // nor is a login left behind that nobody holds
+		CHECK_EQ(Address(nullptr), std::string("https://another.example")); // the other one's stays
+		CHECK_EQ(In("admin", AdminPw, {{"Page-Address", "https://new.example"}}).Status, 200);
+		CHECK_EQ(Address(nullptr), std::string("https://new.example")); // the next login learns it
 	});
 
 	Run("logins: a login with a zero byte in it is refused at the door, on every storage", [&]
@@ -1030,14 +1130,21 @@ static void LoginTests()
 		FLoginWorld World(false);
 		const auto From = [](const char* Address, const char* Password)
 		{ return In("admin", Password, {{"Remote-Address", Address}}); };
+		const auto Rows = []
+		{
+			int64_t Count = 0;
+			AsSystem([&](FEnv& Env)
+			{ Count = Base::SearchCount(Env["res.users.session"], FDomain()); });
+			return Count;
+		};
+		const int64_t Before = Rows();
 		for (const char* Address : {"192.168.1.20", "10.0.0.1", "fe80::1", "::ffff:10.0.0.1", "127x"})
 		{
 			const Server::FReply Refused = From(Address, "admin");
 			CHECK_EQ(Refused.Status, 403); // apart, so that a failure says what came instead (problem 362)
 			CHECK(Has(Refused.Body, "first_password") && Refused.Header("Set-Cookie").empty());
 		}
-		AsSystem([&](FEnv& Env)
-		{ CHECK_EQ(Base::SearchCount(Env["res.users.session"], FDomain{{"kind", ST_EQ, "session"}}), int64_t(0)); });
+		CHECK_EQ(Rows(), Before); // nothing is made for one refused, not even a row for its browser (375)
 		// A server in front of this one (a tunnel, a proxy) makes every request come from this computer: nobody is here then.
 		for (const Server::FHeaders& Behind : {Server::FHeaders{{"Remote-Address", "127.0.0.1"}, {"Host-Name", "demo.example.com"}}, Server::FHeaders{{"Remote-Address", "127.0.0.1"}, {"Host-Name", "localhost"}, {"Passed-On", "1"}},
 		                                       Server::FHeaders{{"Remote-Address", "::1"}, {"Host-Name", "127.0.0.1.example.com"}}})
@@ -1046,8 +1153,7 @@ static void LoginTests()
 			CHECK_EQ(Refused.Status, 403);
 			CHECK(Has(Refused.Body, "first_password") && Refused.Header("Set-Cookie").empty());
 		}
-		AsSystem([&](FEnv& Env)
-		{ CHECK_EQ(Base::SearchCount(Env["res.users.session"], FDomain{{"kind", ST_EQ, "session"}}), int64_t(0)); });
+		CHECK_EQ(Rows(), Before); // nothing is made for one refused, not even a row for its browser (375)
 		for (const char* Address : {"127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1"})
 		{
 			CHECK_EQ(From(Address, "admin").Status, 200);
@@ -1064,6 +1170,47 @@ static void LoginTests()
 		CHECK_EQ(From("192.168.1.20", AdminPw).Status, 200);
 	});
 
+	Run("logins: through the server's front a trusted proxy alone says where a login came from, and what a proxy passed on is never from this computer (371)", [&]
+	{
+		FLoginWorld World(false);
+		std::string ErrorText;
+		Server::FServer Trusting, Plain;
+		Trusting.TrustProxies({"127.0.0.1"});
+		CHECK(Trusting.Start("127.0.0.1", 0, ErrorText) && Plain.Start("127.0.0.1", 0, ErrorText));
+		const auto LogInAt = [](const Server::FServer& At, const char* Login, const char* Password, const Server::FHeaders& Sent)
+		{ return Server::Request("127.0.0.1", At.Port(), "POST", "/api/session/login", FJsonDoc{{"login", Login}, {"password", Password}}.dump(), Sent); };
+		// The address a login that was let in is recorded with.
+		const auto AddressOf = [](const Server::FReply& Made)
+		{
+			std::string Address = "no login was made";
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Row = Core::Auth::FSessionRows(Env).Login(CookieSet(Made, "session_id"));
+				Address = Row.IsEmpty() ? Address : std::string(Row.Get("address").AsStr());
+			});
+			return Address;
+		};
+		// Each proxy adds who reached it: the visitor's own words come first and are passed over.
+		const Server::FHeaders Said = {{"X-Forwarded-For", "198.51.100.9, 203.0.113.7"}};
+		CHECK_EQ(AddressOf(LogInAt(Trusting, "nia", NiaPw, Said)), "203.0.113.7");
+		CHECK_EQ(AddressOf(LogInAt(Plain, "nia", NiaPw, Said)), "127.0.0.1"); // no proxy is trusted there: it is a visitor's word
+		CHECK_EQ(AddressOf(LogInAt(Trusting, "nia", NiaPw, {})), "127.0.0.1");
+		// Two lines of it are one list, in the order they came: the last address is the one the nearest proxy saw.
+		CHECK_EQ(AddressOf(LogInAt(Trusting, "nia", NiaPw, {{"X-Forwarded-For", "203.0.113.7"}, {"X-Forwarded-For", "198.51.100.9"}})), "198.51.100.9");
+		CHECK_EQ(AddressOf(LogInAt(Trusting, "nia", NiaPw, {{"X-Forwarded-For", "203.0.113.7"}, {"X-Forwarded-For", "127.0.0.1"}})), "203.0.113.7");
+		// Whatever a proxy says of the visitor, this computer's own address too, nobody it passed on is at this computer.
+		for (const Server::FServer* At : {&Trusting, &Plain})
+		{
+			for (const char* Added : {"X-Forwarded-For", "Forwarded", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP", "Via", "CF-Connecting-IP", "CF-Ray"})
+			{
+				const Server::FReply Refused = LogInAt(*At, "admin", "admin", {{Added, "127.0.0.1"}});
+				CHECK_EQ(Refused.Status, 403);
+				CHECK(Has(Refused.Body, "first_password") && CookieSet(Refused, "session_id").empty());
+			}
+			CHECK_EQ(LogInAt(*At, "admin", "admin", {}).Status, 200);
+		}
+	});
+
 	Run("logins: what waited for its password is not done when the login was ended meanwhile, nor for who manages users no longer", [&]
 	{
 		FLoginWorld World;
@@ -1077,7 +1224,9 @@ static void LoginTests()
 			CHECK_EQ(AskAs(Who, "POST", "/api/session/apikeys", {{"name", "k"}, {"password", "wrong"}}).Status, 422);
 			What["password"] = Password;
 			What["old"] = Password;
-			return AskAs(Who, "POST", std::string("/api/session/") + Path, What);
+			const FRemote Answer = AskAs(Who, "POST", std::string("/api/session/") + Path, What);
+			World.OwnClock(); // what happens meanwhile is this ask's alone: it, and what it reaches, end here
+			return Answer;
 		};
 		const FJsonDoc Sale{{"app", "sale"}, {"look", true}};
 		const std::vector<std::pair<const char*, FJsonDoc>> Makes{{"apikeys", {{"name", "late"}}}, {"agents", {{"name", "late"}, {"apps", FJsonDoc::array({Sale})}}}, {"twofactor/begin", FJsonDoc::object()}, {"passkeys/begin", FJsonDoc::object()}, {"password", {{"new", "a password too late"}}}};
@@ -1182,6 +1331,8 @@ static void LoginTests()
 		{ Core::Auth::Logout(Token); });
 		Waits([](const std::string& Token)
 		{ Core::Auth::NoteWhere(Token, "Firefox/1", "10.0.0.7"); });
+		Waits([&](const std::string&)
+		{ Core::Auth::EndPasswordLink(World.Eva, World.Sal); });
 		Waits([](const std::string&)
 		{ CHECK(!Core::Auth::TwoFactor::TurnOffAtConsole("sal")); });
 		Waits([](const std::string&)
@@ -1190,7 +1341,7 @@ static void LoginTests()
 		st_id Passkey = 0;
 		AsSystem([&](FEnv& Env)
 		{
-			Passkey = Base::Create(Env["res.users.passkey"], Env.Vals({{"user_id", FValue::Ref(World.Sal)}, {"name", "phone"}, {"credential_id", "x"}, {"public_key", "y"}, {"host", "localhost"}})).Id();
+			Passkey = Core::Auth::MakeKeyRow(Env, "res.users.passkey", Env.Vals({{"user_id", FValue::Ref(World.Sal)}, {"name", "phone"}, {"credential_id", "x"}, {"public_key", "y"}, {"host", "localhost"}})).Id();
 			Env.Commit();
 		});
 		const std::string Manager = TokenOf(LogIn("admin", AdminPw));
@@ -1223,6 +1374,14 @@ static void LoginTests()
 		FLoginWorld World;
 		const Server::FHeaders Eva = LogIn("eva", EvaPw);
 		CHECK_EQ(AskAs(Eva, "POST", "/api/session/password/give", {{"id", World.Sal}, {"new", "given by eva"}, {"password", EvaPw}}).Status, 200);
+		st_id Public = 0;
+		AsSystem([&](FEnv& Env)
+		{ Public = Env.Ref("base.user_public").Id(); });
+		const auto Give = [&](st_id To)
+		{ return AskAs(Eva, "POST", "/api/session/password/give", {{"id", To}, {"new", "for every stranger"}, {"password", EvaPw}}); };
+		const FRemote ToNobody = Give(999999), ToStrangers = Give(Public), ToSystem = Give(1); // these two log in never: as for nobody
+		CHECK(ToStrangers.Status >= 400 && ToStrangers.Status == ToNobody.Status && ToStrangers.Body == ToNobody.Body);
+		CHECK(ToSystem.Status == ToNobody.Status && ToSystem.Body == ToNobody.Body);
 		const Server::FHeaders Given = LogIn("sal", "given by eva");
 		const std::string Own = CookieSet(Server::Handle("POST", "/api/session/password", FJsonDoc{{"new", SalPw}}.dump(), Given), "session_id");
 		const FRemote Key = AskAs(With(Own), "POST", "/api/session/apikeys", {{"name", "k"}, {"password", SalPw}});
@@ -1279,7 +1438,7 @@ static void LoginTests()
 		{
 			AsSystem([&](FEnv& Env)
 			{
-				Base::Write(Base::Search(Env["res.users.session"], FDomain{{"user_id", ST_EQ, FValue::Ref(World.Sal)}}), Env.Vals({{"last_seen", FValue(FDatetimeValue{FDatetimeValue::Now().Micros - Seconds * 1000000})}}));
+				Core::Auth::ChangeKeyRows(Base::Search(Env["res.users.session"], FDomain{{"user_id", ST_EQ, FValue::Ref(World.Sal)}}), Env.Vals({{"last_seen", FValue(FDatetimeValue{FDatetimeValue::Now().Micros - Seconds * 1000000})}}));
 				Env.Commit();
 			});
 			return AskAs(With(CookieSet(Entered, "session_id")), "GET", "/api/session").Status;

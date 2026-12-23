@@ -1,5 +1,6 @@
 // A ticket walked through in a real browser (tools/journeys/journeys.mjs): the numbers of the overview and what is behind them, a ticket
 // taken and solved, and the page its customer rates it on, which needs no login.
+import { valueInCode } from '../lib.mjs'
 import { postOffice } from './mail-journeys.mjs'
 
 // The text of a letter as it was sent: its first part, the way it is written there undone.
@@ -45,7 +46,7 @@ async function lookOver({ page, menus, until }, { team }) {
   page.where = 'the board of a team'
   await page.run('history.back()')
   await until('the overview', () => page.count('.card'))
-  await page.run(`[...document.querySelectorAll('.card')].find((one) => one.textContent.includes(${JSON.stringify(team.name)})).click()`)
+  await page.run(`[...document.querySelectorAll('.card')].find((one) => one.textContent.includes(${valueInCode(team.name)})).click()`)
   await until('its tickets', async () => (await page.count('.column[data-key]')) === 5 && (await page.count('.card')) === 4)
   await page.look('.board')
 }
@@ -58,8 +59,10 @@ async function solve({ page, boss, ask, until }, { ticket, office }) {
   await page.run(`[...document.querySelectorAll('.form-page .btn')].find((one) => one.textContent.trim() === 'Assign to me').click()`)
   const kept = async (fields) => (await ask(boss, '/models/helpdesk.ticket/read', { ids: [ticket], fields })).records[0]
   await until('it to be taken', () => page.run(`document.querySelector('.form-body:not(.busy)') && ![...document.querySelectorAll('.form-page .btn')].some((one) => one.textContent.trim() === 'Assign to me')`))
-  const step = `[...document.querySelectorAll('.statusbar .status')].find((one) => one.textContent.trim() === 'Solved')`
-  await until('the stages', () => page.run(`Boolean(${step})`))
+  await until('the stages', () => page.run(`Boolean(document.querySelector('.statusbar .status-track .status'))`))
+  await page.run(`document.querySelector('.statusbar .status-more-toggle').click()`)
+  const step = `[...document.querySelectorAll('.statusbar .statusbar-list .sp-item')].find((one) => one.textContent.trim() === 'Solved')`
+  await until('Solved behind More', () => page.run(`Boolean(${step})`))
   await page.run(`${step}.click()`)
   await until('it to be solved', async () => (await kept(['close_date'])).close_date)
   await page.look('.form-body')

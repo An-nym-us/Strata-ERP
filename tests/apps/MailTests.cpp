@@ -62,7 +62,8 @@ struct FMailTicket : TModel<FMailTicket>
 		return FValue::Ref(Env().Company().Id());
 	}
 };
-// A subject this app does not have kept: what becomes of a letter of which nothing can be kept.
+// A subject this app does not have kept: what becomes of a letter of which nothing can be kept. Another it refuses once, as
+// what somebody else does in that moment may.
 struct FMailNotKept : TModel<FMailNotKept>
 {
 	static constexpr auto _inherit = "mail.received";
@@ -75,6 +76,11 @@ struct FMailNotKept : TModel<FMailNotKept>
 			if (One.Get("subject").AsStr() == "Keep me not")
 			{
 				throw FError("such a subject is not kept");
+			}
+			static bool bRefused = false;
+			if (One.Get("subject").AsStr() == "Keep me at the second try" && !std::exchange(bRefused, true))
+			{
+				throw FError("not now");
 			}
 		}
 	}

@@ -8,6 +8,30 @@
 namespace Strata
 {
 
+	// Odoo's _check_company for one user (read as the system): their own company is one of the companies they work in.
+	// An archived user's companies are read with those put away: the public user, archived, works in every company, the
+	// first one too when it is put away; an active user is still refused a company put away as their own, and one brought
+	// back is checked again ("active" is among the check's fields).
+	inline void RequireWorksInOwnCompany(const FRecordset& User)
+	{
+		const auto WorkIn = [&]
+		{ return User.Related("company_ids").Ids(); };
+		std::vector<st_id> Theirs;
+		if (User.Get("active").AsBool())
+		{
+			Theirs = WorkIn();
+		}
+		else
+		{
+			const FContextScope Archived = User.Env().WithContext({{"active_test", false}});
+			Theirs = WorkIn();
+		}
+		if (std::find(Theirs.begin(), Theirs.end(), User.Related("company_id").Id()) == Theirs.end())
+		{
+			throw FError(FLocText::Format(FLocText("Base", "UserCompanyNotTheirs", "{0}: the user's own company must be one of the companies they work in"), std::string(Base::DisplayName(User))));
+		}
+	}
+
 	// class Company(models.Model):
 	//     _name = 'res.company'
 	struct FResCompany : TModel<FResCompany>
@@ -109,11 +133,7 @@ namespace Strata
 			const FRecordset Theirs = Base::Search(System["res.users"], FDomain{{"company_id", ST_IN, FValue::Ids(Companies)}}.WithArchived());
 			for (uint32_t Index = 0; Index < Theirs.Num(); ++Index)
 			{
-				const std::vector<st_id> WorkIn = Theirs[Index].Related("company_ids").Ids();
-				if (std::find(WorkIn.begin(), WorkIn.end(), Theirs[Index].Related("company_id").Id()) == WorkIn.end())
-				{
-					throw FError(FLocText::Format(FLocText("Base", "UserCompanyNotTheirs", "{0}: the user's own company must be one of the companies they work in"), std::string(Base::DisplayName(Theirs[Index]))));
-				}
+				RequireWorksInOwnCompany(Theirs[Index]);
 			}
 		}
 
@@ -223,7 +243,7 @@ namespace Strata
 		}
 
 		// A company given without its contact gets a new one with its name, and whoever makes a
-		// company works in it from then on, as in Odoo. All in one step: a refused company leaves
+		// company works in it from then on, as in Odoo, and so does the public user. All in one step: a refused company leaves
 		// no contact behind.
 		STRATA_METHOD("create", OnCreate)
 		FRecordset OnCreate_Implementation(FSuper Super, FVals Vals)
@@ -245,6 +265,14 @@ namespace Strata
 				if (!Env().IsSudo())
 				{
 					Base::Write(Env().User(), Env().Vals({{"company_ids", FValue::Link(Made)}}));
+				}
+				// The public user works in every company, those made later too: their published pages are for everyone.
+				// access: the system adds the company; the public user is changed in nothing else (KeepPublicUser).
+				const FEnv System = Env().Sudo();
+				const FRecordset Public = System.Ref("base.user_public", false).Exists();
+				if (!Public.IsEmpty())
+				{
+					Base::Write(Public, System.Vals({{"company_ids", FValue::Link(Made)}}));
 				}
 				KeepTicked(Made);
 			});

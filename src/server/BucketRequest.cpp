@@ -210,4 +210,23 @@ namespace Strata::Server
 		return ReadBucketList(Answer.Body);
 	}
 
+	FBucketAnswer FBucket::Copy(const std::string& From, const std::string& To) const
+	{
+		std::string Source = "/" + Place.Bucket;
+		for (const std::string& Part : Core::Split(From, '/'))
+		{
+			Source += "/" + Escaped(Part); // untested (always so): the names of pieces hold nothing that is escaped
+		}
+		FBucketRequest Request;
+		Request.Method = "PUT";
+		Request.Object = To;
+		Request.Headers["x-amz-copy-source"] = Source; // signed with the rest
+		FBucketAnswer Answer = Ask(Request);
+		if (Answer.Status == 200 && Answer.Body.find("<CopyObjectResult") == std::string::npos)
+		{
+			Answer.Status = 500; // it failed after the answer had begun: what it says then is an error
+		}
+		return Answer;
+	}
+
 } // namespace Strata::Server

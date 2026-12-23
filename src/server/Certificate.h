@@ -3,6 +3,8 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -81,15 +83,24 @@ namespace Strata::Core
 		// Throws an FError, and goes on with the one before, when the two cannot be used together.
 		void Take(const FCertificate& Pair);
 		std::string Certificate() const;
+		// Whether a connection that asks for this name is shown a certificate made for it, its database's or this one.
 		bool IsFor(const std::string& Name) const;
+		// For a front door: the certificates given on the Settings screens of the databases behind it, by database. One is
+		// shown only to a connection that asks for a name it is made for and that opens its own database (`DatabaseOf`), so
+		// that the administrator of one database cannot take the names of another (F25). Says, for each it cannot use, why.
+		std::vector<std::string> TakeForDatabases(const std::map<std::string, FCertificate>& ByDatabase, std::function<std::string(const std::string&)> DatabaseOf);
 		// Has an SSL_CTX show it. This object has to live as long as the context.
 		void ServeWith(void* SslContext);
 
 	private:
 		struct FLoaded;
+		struct FByDatabase;
+		static std::shared_ptr<const FLoaded> Load(const FCertificate& Pair);
 		std::shared_ptr<const FLoaded> Now() const;
+		std::shared_ptr<const FLoaded> For(const std::string& Name) const;
 		static int Show(void* Ssl, void* Self);
 		mutable std::mutex Mutex;
 		std::shared_ptr<const FLoaded> Held;
+		std::shared_ptr<const FByDatabase> Databases;
 	};
 } // namespace Strata::Core

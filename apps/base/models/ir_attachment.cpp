@@ -57,12 +57,14 @@ namespace Strata
 
 	namespace
 	{
-		// The files of the database that are still where every database kept its files are moved to its own folder, once:
-		// a setting says it was done. One that cannot be moved now is moved when it is next read.
+		// The files of the database that are still where every database kept its files, or under the name of the database it
+		// is a copy of, are brought to its own place, once: a setting says it was done. One that cannot be moved now is moved
+		// when it is next read. A copy made before copies brought their files over does it once more.
+		// speed: a copy of a database with files in a bucket asks the store once for each file, and copies it there
 		void BringFilesHome(const FRecordset& All, Core::IFileStore& Store)
 		{
 			FIrConfigParameter Parameters = Cast<FIrConfigParameter>(All.Env()["ir.config_parameter"]);
-			if (Parameters.GetParam("database.files_home", "") == Store.PlaceName())
+			if (Parameters.GetParam("database.files_home", "") == Store.HomeName())
 			{
 				return;
 			}
@@ -81,7 +83,7 @@ namespace Strata
 					After = One.Id();
 				}
 			}
-			Parameters.SetParam("database.files_home", Store.PlaceName());
+			Parameters.SetParam("database.files_home", Store.HomeName());
 		}
 
 		// Which of these keys a file row or a deletion still to finish names.

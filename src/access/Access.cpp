@@ -47,8 +47,45 @@ namespace Strata::Core
 		{ return Rights.MayDo(Model, Perm); });
 	}
 
+	namespace
+	{
+		thread_local int GMakingKeys = 0; // how many FMakingKeysToLogIn live on this thread
+
+		// review: rows that let somebody in are made and changed by the login code alone, whoever asks, under sudo and as the
+		// system too (ROADMAP 351): the one check every create and write passes, before sudo lets the rest go
+		void RequireKeysMadeByLogin(const FModelClass* Model, uint32_t Perm)
+		{
+			if ((Perm == ST_PERM_CREATE || Perm == ST_PERM_WRITE) && !FMakingKeysToLogIn::IsOn() && IsKeyToLogIn(Model))
+			{
+				throw FAccessError(Model->Description + " records (" + Model->NameText + ") are made and changed by logging in, making a key or an AI agent, or choosing a password, and by nothing else");
+			}
+		}
+	} // namespace
+
+	bool IsKeyToLogIn(const FModelClass* Model)
+	{
+		static const std::set<std::string, std::less<>> Keys{"res.users.session", "res.users.apikeys", "res.users.password_link", "res.users.passkey", "res.users.agent", "res.users.agent.app"};
+		return Keys.contains(Model->NameText);
+	}
+
+	FMakingKeysToLogIn::FMakingKeysToLogIn()
+	{
+		++GMakingKeys;
+	}
+
+	FMakingKeysToLogIn::~FMakingKeysToLogIn()
+	{
+		--GMakingKeys;
+	}
+
+	bool FMakingKeysToLogIn::IsOn()
+	{
+		return GMakingKeys > 0;
+	}
+
 	void RequireRight(FEnv* Env, const FModelClass* Model, uint32_t Perm)
 	{
+		RequireKeysMadeByLogin(Model, Perm);
 		if (Env->bAsSystem)
 		{
 			return;
@@ -83,7 +120,7 @@ namespace Strata::Core
 			return true;
 		}
 		return HoldsAtWork(Env, [&](const FRights& Rights)
-		{ return PassesRoles(Strata::FEnv(&Env->SudoAbi), Rights.RolesHeld(), Roles); });
+		{ return PassesRoles(Strata::FEnv(&Env->SudoAbi), Rights, Roles); });
 	}
 
 	uint8_t RightsOverAccess(FEnv* Env)
@@ -113,6 +150,11 @@ namespace Strata::Core
 		return true;
 	}
 
+	bool MayReadLinked(FEnv* Env, const FField& Field)
+	{ // whoever may see a record may see its files, though nobody has a right to the rows of files
+		return Field.LinkedModel->bFiles || IsOperationAllowed(Env, Field.LinkedModel, ST_PERM_READ);
+	}
+
 	bool FieldShown(FEnv* Env, const FModelClass* Model, const FField& Field)
 	{
 		if (Env->bAsSystem)
@@ -123,8 +165,8 @@ namespace Strata::Core
 		{
 			return false;
 		}
-		if (IsMany(Field.Type) && Field.LinkedModel && !Field.LinkedModel->bFiles && !IsOperationAllowed(Env, Field.LinkedModel, ST_PERM_READ))
-		{                 // whoever may see a record may see its files, though nobody has a right to the rows of files
+		if (IsMany(Field.Type) && Field.LinkedModel && !MayReadLinked(Env, Field)) // the lists of an abstract model lead nowhere
+		{
 			return false; // a list of records the user may read none of: there is nothing in it for them
 		}
 		if (Env->Who.Agent && !IsPathTicked(Env, Model, Field))
@@ -145,18 +187,25 @@ namespace Strata::Core
 		{
 			return *bSwitch;
 		}
-		// speed: walks the user's roles through the cache at every call; the plan could hold the set.
+		// The plan holds the roles by name, kept until a table it was made from changes, as every other right is.
+		// review: the same answer as below for every user the plan was made from the roles of (not while it is made)
+		// untested (never so; without "!Env->Access.IsPlanning()"): below answers the same from the database, and nothing asks for a role while a user's access is worked out
+		if (!Env->Access.IsPlanning() && PlanOf(Env)->bOfRoles)
+		{
+			return HoldsAtWork(Env, [&](const FRights& Rights)
+			{ return Rights.HoldsNamed(Xmlid); });
+		}
+		// An archived user (the system user is one), and a user whose access is being worked out.
 		const Strata::FEnv SystemEnv(&Env->SudoAbi);
 		const FRecordset Role = SystemEnv.Ref(Xmlid, false);
-		// untested (without "Env->Who.Uid <= 0"; <= as <): nobody has no row, and so no roles either
-		if (Role.Model() != "res.groups" || Env->Who.Uid <= 0)
+		if (Role.Model() != "res.groups")
 		{
 			return false;
 		}
 		const FRecordset User = SystemEnv["res.users"].Browse({Env->Who.Uid}).Exists();
-		// An archived user holds no role, as the plan gives them no rights (S14); the system user is archived only so that it
-		// never logs in, and keeps its roles.
-		if (User.IsEmpty() || (!User.Get("active").AsBool() && User.Id() != SystemEnv.Ref("base.user_root", false).Id()))
+		// An archived user holds no role, as the plan gives them no rights (S14); the system user and the public user are
+		// archived only so that nobody logs in as them, and keep their roles.
+		if (User.IsEmpty() || (!User.Get("active").AsBool() && User.Id() != SystemEnv.Ref("base.user_root", false).Id() && !IsPublicUser(SystemEnv, User)))
 		{
 			return false;
 		}

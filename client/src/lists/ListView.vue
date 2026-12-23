@@ -22,6 +22,7 @@ import { useScrolling } from './scrolling.js'
 import { useSearch } from '../search/search.js'
 import { attempt, notify, offerUndo, sure } from '../shared/store.js'
 import { boundTo, runServerAction } from '../shared/actions.js'
+import { valuesAsShown } from '../shared/shown-values.js'
 import { t } from '../shared/texts.js'
 import { columnNames, listColumns, offered, rowNames } from '../views/views.js'
 import { formatGroup } from '../shared/words.js'
@@ -706,9 +707,29 @@ export default {
     const change = async (record, column, value) => {
       const before = record[column.name]
       record[column.name] = value
-      const done = await attempt(() => api.model(model, 'write', { ids: [record.id], values: { [column.name]: value } }).then(() => true))
+      const values = { [column.name]: value }
+      let clashed = false
+      const done = await attempt(async () => {
+        try {
+          await api.model(model, 'write', { ids: [record.id], values, was: valuesAsShown(values, { [column.name]: before }, fields) })
+          return true
+        } catch (problem) {
+          if (problem.kind === 'ChangedMeanwhile') {
+            clashed = true
+          }
+          throw problem
+        }
+      })
       if (!done) {
         record[column.name] = before
+        if (clashed) {
+          // asked once: what the server has of this record now, after the refusal
+          const got = await attempt(() => api.model(model, 'read', { ids: [record.id], fields: names }))
+          const fresh = got && got.records[0]
+          if (fresh) {
+            Object.assign(record, fresh)
+          }
+        }
       }
     }
     const columnOf = (event) => Math.max(0, (event.target.closest('td') || { cellIndex: 1 }).cellIndex - 1)

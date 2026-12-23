@@ -33,7 +33,7 @@ export function openManager(request = (...given) => fetch(...given)) {
     const data = await response.json().catch(() => ({}))
     if (!response.ok) {
       const error = data.error || {}
-      throw new ApiError(error.message || `The server answered ${response.status}`, response.status, '', error.name || '')
+      throw new ApiError(error.message || `The server answered ${response.status}`, response.status, '', error.name || '', error.details || null)
     }
     return data
   }

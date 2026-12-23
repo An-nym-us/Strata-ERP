@@ -84,6 +84,7 @@ namespace Strata::Core
 		AppDef.Version = Given;
 		AppDef.Summary = Info->summary ? Info->summary : "";
 		AppDef.Path = Path;
+		AppDef.BuiltFor = Info->abi_version;
 		try
 		{
 			ReadDepends(AppDef, Info->depends ? Info->depends : "");

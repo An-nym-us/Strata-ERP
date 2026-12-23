@@ -16,6 +16,7 @@ import { formatNumber } from '../server/moments.js'
 import { reducedMotion, staggerOf } from '../shared/motion.js'
 import { useSearch } from '../search/search.js'
 import { attempt, loadViews, offerUndo, sure } from '../shared/store.js'
+import { valuesAsShown } from '../shared/shown-values.js'
 import { t } from '../shared/texts.js'
 import { offered } from '../views/views.js'
 
@@ -173,23 +174,85 @@ export default {
 
     // ---- what is changed on the cards ------------------------------------------------------
 
+    // What the server has of a card, read again: after a clash it shows theirs, not what was dragged.
+    async function readAgain(record) {
+      // asked once: what the server has of this card now, after the refusal
+      const got = await attempt(() => api.model(model, 'read', { ids: [record.id], fields: wanted.value }))
+      if (got && got.records[0]) {
+        Object.assign(record, got.records[0])
+      }
+    }
+
     async function change(record, name, value) {
       const before = record[name]
       record[name] = value
       data.menu = null
-      if (!(await attempt(() => api.model(model, 'write', { ids: [record.id], values: { [name]: value } }).then(() => true)))) {
+      const values = { [name]: value }
+      let clashed = false
+      const done = await attempt(async () => {
+        try {
+          await api.model(model, 'write', { ids: [record.id], values, was: valuesAsShown(values, { [name]: before }, fields) })
+          return true
+        } catch (problem) {
+          if (problem.kind === 'ChangedMeanwhile') {
+            clashed = true
+          }
+          throw problem
+        }
+      })
+      if (!done) {
         record[name] = before
+        if (clashed) {
+          await readAgain(record)
+          if (group.value && (name === group.value.name || (parts.progress && name === parts.progress.field))) {
+            await refresh()
+          }
+        }
       } else if (group.value && (name === group.value.name || (parts.progress && name === parts.progress.field))) {
         await refresh()
       }
     }
 
     // A card put at its place among these ids, with new values where it changed column. The server
-    // does the move and the order in one step.
-    const placeCard = (id, ids, values) => {
+    // does the move and the order in one step. `original`: what the board showed of those values.
+    async function placeCard(id, ids, values, original) {
       const order = search.view.order ? [] : ids
-      const sent = () => (ordered ? api.model(model, 'resequence', { ids: order, moved: { id, values } }) : Object.keys(values).length ? api.model(model, 'write', { ids: [id], values }) : Promise.resolve())
-      return attempt(() => sent().then(() => true))
+      const was = valuesAsShown(values, original, fields)
+      let clashed = false
+      const done = await attempt(async () => {
+        try {
+          if (ordered) {
+            await api.model(model, 'resequence', { ids: order, moved: { id, values, was } })
+          } else if (Object.keys(values).length) {
+            await api.model(model, 'write', { ids: [id], values, was })
+          }
+          return true
+        } catch (problem) {
+          if (problem.kind === 'ChangedMeanwhile') {
+            clashed = true
+          }
+          throw problem
+        }
+      })
+      return { saved: Boolean(done), clashed }
+    }
+    // Puts a card back in the column and at the place it had before a move the server refused.
+    function putBack(record, from, to, before) {
+      if (from === to) {
+        const now = from.records.findIndex((one) => one.id === record.id)
+        if (now >= 0) {
+          const [card] = from.records.splice(now, 1)
+          from.records.splice(Math.min(Math.max(0, before.indexOf(record.id)), from.records.length), 0, card)
+        }
+        return
+      }
+      const now = to.records.findIndex((one) => one.id === record.id)
+      if (now >= 0) {
+        to.records.splice(now, 1)
+        to.count -= 1
+      }
+      from.records.splice(Math.min(Math.max(0, before.indexOf(record.id)), from.records.length), 0, record)
+      from.count += 1
     }
     // A card moved into another column or to another place in its own, by a drop or its menu. The
     // answer is what takes it back, whatever the board is grouped by then; null when it refused.
@@ -205,8 +268,14 @@ export default {
         await fill(to, to.records.length + PAGE) // there are more below: it stays above those
         ids = to.records.map((one) => one.id)
       }
-      if (!(await placeCard(record.id, ids, moved ? { [name]: to.value === undefined ? null : to.value } : {}))) {
-        await refresh()
+      const placed = await placeCard(record.id, ids, moved ? { [name]: to.value === undefined ? null : to.value } : {}, old)
+      if (!placed.saved) {
+        if (placed.clashed) {
+          putBack(record, from, to, before)
+          await readAgain(record)
+        } else {
+          await refresh()
+        }
         return null
       }
       if (!moved) {
@@ -220,7 +289,11 @@ export default {
       return async () => {
         const changed = wanted.value.filter((key) => key !== 'sequence' && !fields[key].readonly && !sameValue(old[key], record[key], fields[key]))
         const values = Object.fromEntries(changed.map((key) => [key, toServer(old[key], fields[key])]))
-        await placeCard(record.id, before, { ...values, [name]: from.value === undefined ? null : from.value })
+        const restored = { ...values, [name]: from.value === undefined ? null : from.value }
+        const result = await placeCard(record.id, before, restored, record)
+        if (result.clashed) {
+          await readAgain(record)
+        }
         await refresh()
       }
     }
@@ -489,7 +562,7 @@ export default {
     const hasMenu = computed(() => Boolean(parts.menu) || Boolean(may.unlink) || (movable.value && data.columns.length > 1))
     const bar = (column) => barOf(column, parts.progress, fields[parts.progress.field].selection)
     return {
-      root, data, live, parts, fields, may, group, linked, movable, stages, staggerOf, formatNumber, more, next, pick, pickColumn, startNew, quickMake, fold, only,
+      root, data, live, parts, fields, may, group, linked, movable, stages, staggerOf, formatNumber, more, next, pick, pickColumn, startNew, quickMake, fold, only, change,
       canSlide, columnInSight, slide, noteColumn,
       startNaming, rename, startAdding, addColumn, dropColumn, movesFor, moveTo, openCard, remove, toggleMenu, hasMenu, bar, scrolled,
     }

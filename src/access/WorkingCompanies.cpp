@@ -20,10 +20,12 @@ namespace Strata::Core
 		}
 
 		// With multi-company switched off everyone works in the company they start in, whatever
-		// else is theirs: the other companies are not there (the owner, 2026-12-11).
+		// else is theirs: the other companies are not there (the owner, 2026-12-11). The public user apart: it is in every
+		// company (res.company's create), so that each company's published pages are for everyone.
+		// review: fable: the public user reads in every company; what it may read at all is its role's public rules alone.
 		bool OneCompany(FEnv* Env, const FAccessPlan& Plan)
 		{
-			return !Env->bAsSystem && Plan.Company != 0 && SwitchFor(Env, "base.group_multi_company") == std::optional<bool>(false); // untested (without "!Env->bAsSystem"; without "Plan.Company != 0"): nobody asks it under sudo, and who has no company may work in none either way
+			return !Env->bAsSystem && !Plan.bPublic && Plan.Company != 0 && SwitchFor(Env, "base.group_multi_company") == std::optional<bool>(false); // untested (without "!Env->bAsSystem"; without "Plan.Company != 0"): nobody asks it under sudo, and who has no company may work in none either way
 		}
 
 		// Whether the user may work in a company: in one of theirs, and with several companies switched off (`bOne`) only in

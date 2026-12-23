@@ -30,7 +30,7 @@ extern "C"
  * st_app_info, a new value at the end of its enum, and the version goes up by one; every other struct stays as it is.
  * The check "interface" refuses anything else. The oldest goes up only with a new major release of Strata, announced a
  * year ahead (README.md, "What stays as it is"). */
-#define STRATA_ABI_VERSION 16u
+#define STRATA_ABI_VERSION 17u
 #define STRATA_ABI_OLDEST 15u
 
 #if defined(_WIN32)
@@ -404,11 +404,14 @@ extern "C"
 	/* Rules a model's records must keep. */
 	enum st_constraint
 	{
-		ST_C_UNIQUE = 1,   /* no two records have the same values in `fields`; kept by the database */
-		ST_C_CHECK = 2,    /* every record meets the conditions in `check`; kept by the database */
-		ST_C_METHOD = 3,   /* the method called `name` is run when one of `fields` is written; it raises an error to refuse */
-		ST_C_ONCHANGE = 4, /* the method called `name` is run when a form changes one of `fields` */
-		ST_C_CHANGED = 5   /* the method called `name` is told, after the change, of the records on which one of `fields` changed */
+		ST_C_UNIQUE = 1,    /* no two records have the same values in `fields`; kept by the database */
+		ST_C_CHECK = 2,     /* every record meets the conditions in `check`; kept by the database */
+		ST_C_METHOD = 3,    /* the method called `name` is run when one of `fields` is written; it raises an error to refuse */
+		ST_C_ONCHANGE = 4,  /* the method called `name` is run when a form changes one of `fields` */
+		ST_C_CHANGED = 5,   /* the method called `name` is told, after the change, of the records on which one of `fields` changed */
+		ST_C_INDEX = 6,     /* an index over `fields`, in that order, of the records meeting `check` (all when there is none): it
+		                      makes finding them faster and refuses nothing */
+		ST_C_UNIQUE_KEY = 7 /* as ST_C_UNIQUE, an empty value counting as a value: two records both without one clash */
 	};
 
 	/* ---- callbacks an app can register ---- */
@@ -434,6 +437,47 @@ extern "C"
 	typedef void(STRATA_CALL* st_hook_fn)(st_env*);
 
 	typedef void(STRATA_CALL* st_event_fn)(st_env*, void* user, const st_value* args, uint32_t nargs);
+
+	/* ---- HTTP routes an app answers itself ---- */
+
+	enum st_route_access
+	{
+		ST_ROUTE_USER = 1,  /* a signed-in user; the environment works for that user */
+		ST_ROUTE_PUBLIC = 2 /* anyone; the environment is the public user's (base.user_public): what is published */
+	};
+
+	/* What was asked for. All texts live while the handler runs. */
+	typedef struct st_route_request
+	{
+		const char* method;
+		uint64_t method_len;
+		const char* path; /* the path, decoded, with '%', '?', '#', space, control bytes and DEL of its own as %XX, then "?" and the query string, if any */
+		uint64_t path_len;
+		const char* body;
+		uint64_t body_len;
+	} st_route_request;
+
+	typedef struct st_route_header
+	{
+		const char* name;
+		uint64_t name_len;
+		const char* value;
+		uint64_t value_len;
+	} st_route_header;
+
+	/* What the handler answers. The host copies every text before the environment is closed. */
+	typedef struct st_route_reply
+	{
+		int status;
+		const char* content_type;
+		uint64_t content_type_len;
+		const char* body;
+		uint64_t body_len;
+		const st_route_header* headers;
+		uint32_t header_count;
+	} st_route_reply;
+
+	typedef void(STRATA_CALL* st_route_fn)(st_env* env, const st_route_request* request, st_route_reply* reply);
 
 	/* ---- the host's function table, handed to every app ---- */
 
@@ -568,6 +612,49 @@ extern "C"
 		/* The ids of those of `records` that the user `uid` may do `perm` (one st_perm) to, by that user's
 		   own rights and record rules, whoever the environment works for. 0: see get_error. */
 		int(STRATA_CALL* user_may)(st_env* env, st_id uid, st_rs records, uint32_t perm, const st_id** ids, uint32_t* count);
+
+		/* Registers a route of this app: `prefix` (starting with "/") covers the request paths that begin with it as
+		   whole segments. Of an app's routes the first declared that covers a path answers it; a path two installed
+		   apps cover is answered by neither. A user route lies under /api/ beside the server's own paths and is only
+		   reached after a login; a public route lies outside /api and /open, is called before one, and works as the
+		   public user. The handler must not commit: the host commits when it answers below 400, and rolls back otherwise. */
+		void(STRATA_CALL* def_route)(st_appdef* app, const char* prefix, uint64_t prefix_len, uint32_t access, st_route_fn fn);
+
+		/* SHA-256 of the bytes as 64 lower-case hexadecimal characters; the text lives until the next call on
+		   this thread. A generic tool for apps that need a stable digest (never for passwords or secrets). */
+		st_str(STRATA_CALL* sha256_hex)(const char* text, uint64_t len);
+
+		/* As increment, only while the number stays at `lowest` or above, which the database decides in the step it adds in:
+		   of several who take the last ones at once, nobody takes what is not there. `added` gets 1, or 0 when it would
+		   have gone below (nothing is changed then, and `before` is 0). */
+		int(STRATA_CALL* increment_down_to)(st_env* env, st_rs record, st_name field, int64_t by, int64_t lowest, int64_t* before, int* added);
+		/* Keeps the records to this transaction until it ends: it waits for whoever has them now, and whoever else locks or
+		   changes them waits for it. What the environment had read of them is read again, as they are then. For work that
+		   decides from records many change at once (stock, a queue). Needs the right to change them. 0: see get_error. */
+		int(STRATA_CALL* lock_records)(st_env* env, st_rs records);
+		/* The records of `model` a search with `domain` finds (its order, and `limit` at most), kept to this transaction as
+		   lock_records keeps them, those somebody else keeps now passed over instead of waited for: of several who take free
+		   stock at once, each gets other records and none waits for another. From the start: no offset. Needs the right to
+		   change them; one found that the user may read and not change refuses the whole. See get_error. */
+		st_rs(STRATA_CALL* take_free)(st_env* env, st_rs model, st_domain domain);
+		/* Adds to a stored decimal field of the records, `amounts[i]` to the i-th (`count` is records.n; a record twice gets
+		   both), in one step of the database that takes the rows in the order of their ids: of several who add to the same
+		   records at once, every amount counts and none waits for another in a circle. Kept rounded to the field's digits.
+		   Needs the right to change them. 0: see get_error. */
+		int(STRATA_CALL* add_to)(st_env* env, st_rs records, st_name field, const double* amounts, uint32_t count);
+		/* Keeps a name (1 to 1000 bytes, no zero byte) to this transaction until it ends, on every server of the database:
+		   another that keeps the same name waits until then. For what has no record yet to lock, such as "one open transfer
+		   for this group". Take several in a fixed order. 0: see get_error. */
+		int(STRATA_CALL* lock_key)(st_env* env, const char* key, uint64_t key_len);
+		/* A number from a counter kept beside a stored whole-number field of one record, apart from every transaction: nobody
+		   waits for another to take one, and one a transaction took is not given again when it is taken back (an ir.sequence
+		   of the standard kind). Each number is the field's value plus `by` for every one taken before it. `what` 0 takes the
+		   next number, 1 says which that would be, 2 counts from the field's value again from the commit. 0 and 1 need the
+		   right to read the record, 2 to change it. 0: see get_error. */
+		int(STRATA_CALL* number_beside)(st_env* env, st_rs record, st_name field, int64_t by, int what, int64_t* number);
+		/* The records of the model a many2one, one2many or many2many field of the cache's model leads to: what an empty set
+		   reaches through that field, none of them, but of that model. Null for any other field (see get_error). (v17) */
+		st_cache*(STRATA_CALL* linked_cache)(st_env* env, st_cache* cache, uint32_t slot);
 	} st_host_api;
 
 	/* ---- what an app library exposes ---- */

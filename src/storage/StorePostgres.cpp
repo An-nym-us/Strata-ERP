@@ -4,8 +4,12 @@
 // (PostgresSchema.h, PostgresRules.h), the text of searches (PostgresSearch.h) and reading answers (PostgresValues.h).
 #include "storage/Store.h"
 
+#include "basics/Crypto.h"
+#include "basics/Text.h"
+
 #include "storage/PostgresColumnTypes.h"
 #include "storage/PostgresConnection.h"
+#include "storage/PostgresDatabases.h"
 #include "storage/PostgresHeldRows.h"
 #include "storage/PostgresRecordIds.h"
 #include "storage/PostgresRules.h"
@@ -15,6 +19,7 @@
 #include "storage/PostgresValues.h"
 #include "storage/RolledUp.h"
 
+#include <unordered_map>
 #include <algorithm>
 #include <cstdlib>
 #include <optional>
@@ -238,6 +243,65 @@ namespace Strata::Core
 				Statements.RunPrepared("DELETE FROM " + Connection.QuotedName(Table) + " WHERE id = ANY($1::bigint[])", Params, "deleting records");
 			}
 
+			// A counter of this schema found through the catalog's table, read afresh by every statement: by its name, the
+			// connection could still remember that there was none, after another made it (problem 393).
+			static constexpr const char* CounterOf = "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = $1::text AND n.nspname = current_schema() AND c.relkind = 'S'";
+
+			int64_t TakeFromCounter(const std::string& Name) override
+			{
+				FParams Params;
+				Params.Add(FVal::OfStr(Name));
+				const FSql Take = FSql("SELECT nextval(c.oid::regclass) ") + FSql(CounterOf);
+				FQueryResult Taken = Statements.RunPrepared(Take, Params, "taking from a counter");
+				if (PQntuples(Taken.get()) == 0)
+				{ // made on a connection of its own, committed at once: made in this transaction, anybody else who wants the
+					// same counter would wait until it ends
+					const FQueryResult SchemaNow = Statements.RunPrepared("SELECT current_schema()", FParams(), "making a counter");
+					const FSql Where = Connection.QuotedName(PQgetvalue(SchemaNow.get(), 0, 0)) + "." + Connection.QuotedName(Name);
+					const std::unique_ptr<IStore> Side = Connect();
+					static_cast<FPostgresStore&>(*Side).MakeCounter(Where);
+					Taken = Statements.RunPrepared(Take, Params, "taking from a counter");
+				}
+				if (PQntuples(Taken.get()) == 0)
+				{
+					throw FFault("a counter that was made is not there"); // untested (never so): only if somebody removed it at that moment
+				}
+				return WholeNumber(PQgetvalue(Taken.get(), 0, 0)).value_or(0);
+			}
+
+			// Makes a counter outside any transaction, at `Where` (its schema and name, quoted); one made by another at the
+			// same moment is taken as it is.
+			void MakeCounter(const FSql& Where)
+			{
+				try
+				{
+					Statements.RunStatement("CREATE SEQUENCE IF NOT EXISTS " + Where + " MINVALUE 0 START 0", "making a counter");
+				}
+				catch (const FError&) // untested: only when two make the same counter at the same moment
+				{
+				}
+			}
+
+			int64_t CounterTaken(const std::string& Name) override
+			{
+				FParams Params;
+				Params.Add(FVal::OfStr(Name));
+				const FQueryResult Got = Statements.RunPrepared("SELECT COALESCE(last_value + 1, 0) FROM pg_sequences WHERE schemaname = current_schema() AND sequencename = $1::text", Params, "reading a counter");
+				return PQntuples(Got.get()) == 0 ? 0 : WholeNumber(PQgetvalue(Got.get(), 0, 0)).value_or(0);
+			}
+
+			// Started again, not dropped: taken back with the transaction, and whoever takes from it meanwhile waits for the
+			// commit; dropped, another connection would still find the old one and not make it again.
+			void ForgetCounter(const std::string& Name) override
+			{
+				FParams Params;
+				Params.Add(FVal::OfStr(Name));
+				if (PQntuples(Statements.RunPrepared(FSql("SELECT 1 ") + FSql(CounterOf), Params, "looking for a counter").get()) > 0)
+				{
+					Statements.RunStatement("ALTER SEQUENCE " + Connection.QuotedName(Name) + " RESTART", "starting a counter again");
+				}
+			}
+
 			void LockRow(const std::string& Table, st_id Id) override
 			{
 				FParams Params;
@@ -246,20 +310,100 @@ namespace Strata::Core
 				Statements.RunPrepared("SELECT id FROM " + Connection.QuotedName(Table) + " WHERE id = $1::bigint FOR NO KEY UPDATE", Params, "locking a record");
 			}
 
-			int64_t Increment(const std::string& Table, const std::string& Column, st_id Id, int64_t By) override
+			void LockKey(const std::string& Key) override
 			{
-				const FSql ColumnText = Connection.QuotedName(Column);
+				FParams Params;
+				Params.Add(FVal::OfStr(Key));
+				// The name's 64-bit hash is the lock: two names with one hash only wait for each other, which is safe.
+				Statements.RunPrepared("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", Params, "keeping a name");
+			}
+
+			std::vector<st_id> LockUnchanged(const std::string& Table, const std::vector<st_id>& Ids, const std::vector<int64_t>& Stamps) override
+			{
+				FParams Params;
+				Params.AddIds(Ids);
+				Params.AddIds(Stamps);
+				// A version that is not the one read, written by a transaction still under way, is this transaction's own: nobody
+				// sees another's before it is committed. The stamp has 32 bits, pg_xact_status asks for all 64: those of the
+				// transaction now, moved by how far the two are apart. After a wait for a row, PostgreSQL asks all this again of
+				// the version the other one left.
+				const FSql Whole = "(own.now + ((seen.stamp_now - (own.now & 4294967295) + 6442450944) % 4294967296) - 2147483648)";
+				const FSql Sql = "SELECT seen.id FROM (SELECT t.id, t.xmin::text::bigint AS stamp_now, known.stamp FROM " + Connection.QuotedName(Table) +
+				                 " t JOIN unnest($1::bigint[], $2::bigint[]) AS known(id, stamp) ON t.id = known.id ORDER BY t.id FOR NO KEY UPDATE OF t) seen,"
+				                 " (SELECT pg_current_xact_id()::text::bigint AS now) own WHERE CASE WHEN seen.stamp_now = seen.stamp THEN true"
+				                 " ELSE COALESCE(pg_xact_status(" +
+				                 Whole + "::text::xid8) = 'in progress', false) END";
+				std::vector<st_id> Unchanged, Others;
+				TakeIds(Statements.RunPrepared(Sql, Params, "locking records", true), Unchanged);
+				std::ranges::sort(Unchanged); // untested: PostgreSQL gives them in id order already, which SQL does not promise of the outer query
+				std::ranges::copy_if(Ids, std::back_inserter(Others), [&](st_id Id)
+				{ return !std::ranges::binary_search(Unchanged, Id); });
+				return Others;
+			}
+
+			std::optional<int64_t> Increment(const std::string& Table, const std::string& Column, st_id Id, int64_t By, std::optional<int64_t> Lowest) override
+			{
+				const FSql ColumnText = Connection.QuotedName(Column), Sum = "COALESCE(" + ColumnText + ", 0) + $1::bigint";
 				FParams Params;
 				Params.Add(FVal::OfInt(By));
 				Params.Add(FVal::OfInt(Id));
+				FSql Limit;
+				if (Lowest)
+				{ // asked of the row as the one waited for left it: PostgreSQL looks at the condition again after the wait
+					Params.Add(FVal::OfInt(*Lowest));
+					Limit = " AND " + Sum + " >= $3::bigint";
+				}
 				// The row stays locked until the transaction ends: numbers are given out in order, with no gaps.
-				FQueryResult Result = Statements.RunPrepared("UPDATE " + Connection.QuotedName(Table) + " SET " + ColumnText + " = COALESCE(" + ColumnText + ", 0) + $1::bigint WHERE id = $2::bigint RETURNING " + ColumnText + " - $1::bigint", Params,
+				FQueryResult Result = Statements.RunPrepared("UPDATE " + Connection.QuotedName(Table) + " SET " + ColumnText + " = " + Sum + " WHERE id = $2::bigint" + Limit + " RETURNING " + ColumnText + " - $1::bigint", Params,
 				                                             "taking the next number");
-				if (PQntuples(Result.get()) == 0)
+				if (PQntuples(Result.get()) == 1)
+				{
+					return std::strtoll(PQgetvalue(Result.get(), 0, 0), nullptr, 10);
+				}
+				if (!Lowest || Read(Table, {Id}, {})[0].empty()) // untested: without a limit only a row that is not there changes nothing; nothing is ever given back then
 				{
 					throw FError("the record does not exist");
 				}
-				return std::strtoll(PQgetvalue(Result.get(), 0, 0), nullptr, 10);
+				return std::nullopt;
+			}
+
+			std::vector<FVal> AddTo(const std::string& Table, const std::string& Column, const std::vector<st_id>& Ids, const std::vector<double>& Amounts, int Digits) override
+			{
+				FParams Params;
+				Params.AddIds(Ids);
+				Params.AddList(Amounts.size(), [&](size_t Index)
+				{
+					FVal Amount;
+					Amount.Type = ST_FLOAT;
+					Amount.FloatValue = Amounts[Index];
+					return Amount;
+				});
+				// A column with decimals kept is numeric and rounds as RoundDigits does (halves away from zero); one without is
+				// double precision, and adds as the memory store does.
+				const FSql ColumnText = Connection.QuotedName(Column), Name = Connection.QuotedName(Table), Sum = "COALESCE(taken.was, 0) + given.amount";
+				const FSql Kept = Digits >= 0 ? FSql("round(") + Sum + ", " + FSql::Number(Digits) + ")" : Sum;
+				// The rows are taken in the order of their ids first, then added to: two who add to the same rows never wait for
+				// each other. What each held is read under the lock, so nothing another added meanwhile is lost.
+				const FSql Sql = "WITH taken AS (SELECT t.id, t." + ColumnText + " AS was FROM " + Name + " t WHERE t.id = ANY($1::bigint[]) ORDER BY t.id FOR NO KEY UPDATE OF t) UPDATE " + Name +
+				                 " t SET " + ColumnText + " = " + Kept + " FROM taken JOIN unnest($1::bigint[], $2::" + (Digits >= 0 ? FSql("numeric") : FSql("float8")) +
+				                 "[]) AS given(id, amount) ON given.id = taken.id WHERE t.id = taken.id AND (SELECT count(*) FROM taken) = cardinality($1::bigint[]) RETURNING t.id, taken.was";
+				const FQueryResult Result = Statements.RunPrepared(Sql, Params, "adding to numbers", true);
+				std::unordered_map<st_id, FVal> Was;
+				for (int Row = 0, RowCount = PQntuples(Result.get()); Row < RowCount; ++Row)
+				{
+					Was.emplace(IdAt(Result, Row), ValueAt(Result.get(), Row, 1));
+				}
+				std::vector<FVal> Before;
+				for (const st_id Id : Ids)
+				{
+					const auto Found = Was.find(Id);
+					if (Found == Was.end())
+					{ // one is not there, and then nothing was added to
+						throw FError("the record does not exist");
+					}
+					Before.push_back(Found->second);
+				}
+				return Before;
 			}
 
 			// ---- searching and reading ----
@@ -502,7 +646,7 @@ namespace Strata::Core
 
 			std::string Fingerprint() override
 			{
-				FQueryResult Result = Statements.RunPrepared("SELECT (SELECT system_identifier FROM pg_control_system())::text || ' ' || (SELECT oid FROM pg_database WHERE datname = current_database())::text || ' ' || current_schema()", FParams{}, "reading what tells the database apart");
+				FQueryResult Result = Statements.RunPrepared(FSql("SELECT ") + FSql(DatabaseFingerprintSql) + FSql("current_schema()"), FParams{}, "reading what tells the database apart");
 				return PQntuples(Result.get()) == 1 ? PQgetvalue(Result.get(), 0, 0) : std::string();
 			}
 
@@ -510,6 +654,25 @@ namespace Strata::Core
 			{
 				FQueryResult Result = Statements.RunPrepared("SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint", FParams{}, "reading the database's clock");
 				return std::strtoll(PQgetvalue(Result.get(), 0, 0), nullptr, 10);
+			}
+
+			// Read first, as it is there nearly always; servers that make it at once keep whichever came first.
+			std::string KeptSecret(std::string_view Name) override
+			{
+				FParams Params;
+				Params.Add(FVal::OfStr(std::string(Name)));
+				// untested (always so): only spares the write of one that is there, which changes nothing
+				if (FQueryResult Kept = Statements.RunPrepared("SELECT value FROM strata_secret WHERE name = $1", Params, "reading a secret of the database"); PQntuples(Kept.get()) == 1)
+				{
+					return PQgetvalue(Kept.get(), 0, 0);
+				}
+				// Made on a connection of its own, so that it stays whatever becomes of the work this one is in.
+				FParams Made = Params;
+				Made.Add(FVal::OfStr(Crypto::Hex(Crypto::RandomBytes(32))));
+				FPostgresStore Apart(Settings, SchemaName, false);
+				Apart.Statements.RunPrepared("INSERT INTO strata_secret (name, value) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING", Made, "keeping a secret of the database");
+				FQueryResult Kept = Statements.RunPrepared("SELECT value FROM strata_secret WHERE name = $1", Params, "reading a secret of the database");
+				return PQgetvalue(Kept.get(), 0, 0);
 			}
 
 			// ---- the installed apps ----
@@ -525,10 +688,13 @@ namespace Strata::Core
 				return Out;
 			}
 
+			// Servers that open the same database at once each write the whole list: the lock makes them take turns, so the
+			// second deletes what the first wrote and does not meet it half-written (a duplicate key, problem 388). Readers go on.
 			void SaveApps(const std::set<std::string>& Apps) override
 			{
 				Statements.InTransaction([&]
 				{
+					Statements.RunStatement("LOCK TABLE strata_app IN EXCLUSIVE MODE", "recording the installed apps");
 					Statements.RunStatement("DELETE FROM strata_app", "recording the installed apps");
 					for (const std::string& AppName : Apps)
 					{

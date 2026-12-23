@@ -178,6 +178,20 @@ namespace Strata::Databases
 		}
 	} // namespace
 
+	std::string PasswordFileLine(const std::string& Password)
+	{
+		std::string Line = "*:*:*:*:";
+		for (const char Letter : Password)
+		{
+			if (Letter == '\n' || Letter == '\r')
+			{
+				throw FError("a database password with a line break cannot be given to pg_dump and pg_restore");
+			}
+			Line += Letter == ':' || Letter == '\\' ? std::string{'\\', Letter} : std::string{Letter};
+		}
+		return Line + "\n";
+	}
+
 	bool IsFilePlace(const std::string& Name)
 	{
 		if (Name.starts_with('/') || Name.ends_with('/') || Name.find("//") != std::string::npos || std::ranges::any_of(Name, [](unsigned char Letter)

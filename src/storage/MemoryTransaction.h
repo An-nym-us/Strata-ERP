@@ -73,6 +73,8 @@ namespace Strata::Core
 		// Waits until nobody else keeps the row, the store's lock being let go of meanwhile. Throws when that one waits for a
 		// row of this owner's, as PostgreSQL does: neither would ever end.
 		void Take(std::unique_lock<std::mutex>& StoreLock, const std::string& Table, st_id Id, const IStore* Owner);
+		// Keeps the row for this owner when nobody else keeps it; false, without waiting, when somebody does.
+		bool TakeIfFree(const std::string& Table, st_id Id, const IStore* Owner);
 		void LetGo(const IStore* Owner);
 
 	private:

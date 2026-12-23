@@ -305,7 +305,8 @@ namespace Strata::Server
 			FRpcError Why{0, ""};
 			const bool bDone = RpcGuard([&]
 			{
-				Out = RunTool(Who, *Found, Given, Deed);
+				DoAgainOnClash([&]
+				{ Out = RunTool(Who, *Found, Given, Deed); });
 				if (Found->Needs == ST_PERM_READ)
 				{
 					Core::Auth::Agents::NoteLook(*Who.Agent, Deed);

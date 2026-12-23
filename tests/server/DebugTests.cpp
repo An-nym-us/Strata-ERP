@@ -95,43 +95,12 @@ static const FArea GArea("debug mode", {}, []
 			CHECK_EQ(AskAs(Sal, "POST", "/api/debug/record", Wrong).Status, 400);
 		}
 	});
-	Run("debug: Settings change a view, which is kept only when it is checked as at install, and see the screen it makes", []
+	Run("debug: a view's XML is not changed from debug mode, not even by Settings, until Studio says how views are edited", []
 	{
 		const FLoginWorld World;
-		const Server::FHeaders Root = LogIn("admin", AdminPw), Sal = LogIn("sal", SalPw), Nia = LogIn("nia", NiaPw);
-		st_id Changing = 0;
-		const std::string Kept = "<field name=\"name\" position=\"attributes\"><attribute name=\"string\">Number</attribute></field>";
-		AsSystem([&](FEnv& Env)
-		{
-			const st_id FormView = Base::Search(Env["ir.ui.view"], FDomain{{"model", ST_EQ, "sale.order"}, {"type", ST_EQ, "form"}, {"inherit_id", ST_EQ, false}}.Limit(1)).Id();
-			Changing = Base::Create(Env["ir.ui.view"], Env.Vals({{"name", "made on the screen"}, {"model", "sale.order"}, {"inherit_id", FValue::Ref(FormView)}, {"arch", Kept}})).Id();
-			Env.Commit();
-		});
-		const auto ArchNow = [&]
-		{
-			std::string Arch;
-			AsSystem([&](FEnv& Env)
-			{ Arch = std::string(Env["ir.ui.view"].Browse({Changing}).Get("arch_db").AsStr()); });
-			return Arch;
-		};
-		const std::string Better = "<field name=\"name\" position=\"attributes\"><attribute name=\"string\">Order reference</attribute></field>";
-		CHECK_EQ(AskAs(Sal, "POST", "/api/debug/view", FJsonDoc{{"id", Changing}, {"arch", Better}}).Status, 403);
-		CHECK_EQ(AskAs(Nia, "POST", "/api/debug/view", FJsonDoc{{"id", Changing}, {"arch", Better}}).Status, 403);
-		const FRemote Broken = AskAs(Root, "POST", "/api/debug/view", FJsonDoc{{"id", Changing}, {"arch", "<field name=\"name\" position=\"attributes\">\n\n<attribute name=\"string\">Number</field>"}});
-		CHECK(Broken.Status == 422 && Broken.Body["error"]["line"] == 3 && Has(Broken.Error(), "not well-formed"));
-		const FRemote NoField = AskAs(Root, "POST", "/api/debug/view", FJsonDoc{{"id", Changing}, {"arch", "<field name=\"name\" position=\"after\"><field name=\"no_such_field\"/></field>"}});
-		CHECK(NoField.Status == 422 && Has(NoField.Error(), "no_such_field") && !NoField.Body["error"].contains("line"));
-		const FRemote NoPlace = AskAs(Root, "POST", "/api/debug/view", FJsonDoc{{"id", Changing}, {"arch", "<field name=\"no_such_place\" position=\"after\"><field name=\"name\"/></field>"}});
-		CHECK_EQ(NoPlace.Status, 422);
-		CHECK_EQ(ArchNow(), Kept); // none of them was kept
-		const FRemote Saved = AskAs(Root, "POST", "/api/debug/view", FJsonDoc{{"id", Changing}, {"arch", Better}});
-		CHECK(Saved.Status == 200 && Saved.Body["id"] == Changing);
-		CHECK(Has(Saved.Body["combined"].get<std::string>(), "<form") && Has(Saved.Body["combined"].get<std::string>(), "Order reference")); // the whole screen
-		CHECK_EQ(ArchNow(), Better);
-		CHECK(Has(AskAs(Root, "POST", "/api/debug/view", FJsonDoc{{"arch", Better}}).Error(), "whole number"));
-		CHECK(Has(AskAs(Root, "POST", "/api/debug/view", FJsonDoc{{"id", Changing}}).Error(), "whole XML"));
-		CHECK(Has(AskAs(Root, "POST", "/api/debug/view", FJsonDoc{{"id", Changing}, {"arch", 5}}).Error(), "whole XML"));
-		CHECK_EQ(AskAs(Root, "POST", "/api/debug/view", FJsonDoc{{"id", Changing}, {"arch", Better}, {"more", 1}}).Status, 400);
-		CHECK_EQ(AskAs(Root, "POST", "/api/debug/view", FJsonDoc{{"id", Changing + 100000}, {"arch", Better}}).Status, 404);
+		const Server::FHeaders Root = LogIn("admin", AdminPw);
+		const st_id FormView = World.Own; // any id: the address itself is gone
+		const FRemote Asked = AskAs(Root, "POST", "/api/debug/view", FJsonDoc{{"id", FormView}, {"arch", "<form/>"}});
+		CHECK(Asked.Status == 404 && Has(Asked.Error(), "/api/debug/screen and /api/debug/record"));
 	});
 });

@@ -133,8 +133,13 @@ CA-YT Yukon
 		std::vector<std::string> Names;
 		for (const char* const* Code = uloc_getISOCountries(); *Code; ++Code)
 		{
+			const std::string Name = CountryIn("en", *Code);
+			if (Name == *Code)
+			{ // newer ICUs list DG, EA and IC, parts of other countries, without a name: Odoo has none of them either
+				continue;
+			}
 			const bool bAfter = ZipAfterCity.find(*Code) != std::string_view::npos;
-			Values.push_back(Env.Vals({{"code", *Code}, {"name", CountryIn("en", *Code)}, {"zip_place", bAfter ? "after" : "before"}}));
+			Values.push_back(Env.Vals({{"code", *Code}, {"name", Name}, {"zip_place", bAfter ? "after" : "before"}}));
 			Names.push_back(InSmallLetters(*Code));
 		}
 		MakeNamed(Env, "res.country", Values, Names);

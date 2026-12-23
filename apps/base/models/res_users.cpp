@@ -35,6 +35,41 @@ namespace Strata::Core
 			}
 		}
 
+		// review: fable: the public user stays as base made it (Odoo refuses the same): archived, without a password or a
+		// login of anyone's choosing, with the Public role alone, its own contact and every company. Whoever is not logged
+		// in works as it, so a role given to it would be given to every stranger. Only the system changes it, and nobody
+		// deletes it, the system neither (as the system user). Its company_id is not kept: whether a stranger's company
+		// may be changed by whoever manages users waits for the owner (ROADMAP 630).
+		void KeepPublicUser(const FRecordset& Users, const FVals* Vals)
+		{
+			const FRecordset Public = Users.Env().Sudo().Ref("base.user_public", false);
+			if (!Users.Contains(Public.Id())) // none before base has made it: no id is 0
+			{
+				return;
+			}
+			if (!Vals)
+			{
+				throw FError("the public user (base.user_public) cannot be deleted: whoever is not logged in works as it");
+			}
+			for (const char* Kept : {"password", "login", "group_ids", "active", "share", "partner_id", "all_companies"})
+			{
+				if (Vals->Has(Kept))
+				{
+					RequireSystemForPublic(Users.RawEnv());
+				}
+			}
+		}
+
+		// Logins that begin with '__' are the system's own (__system__, __public__): only the system gives one, so that a
+		// user found by such a login is base's (FirstInstall.cpp finds the public user so where its external id is lost).
+		void KeepSystemLogins(const st_env* Env, const FVals& Vals)
+		{
+			if (Vals.Get("login").AsStr().starts_with("__") && !IsSuperuser(Env))
+			{
+				throw FError("a login that begins with '__' is the system's own: choose another");
+			}
+		}
+
 		// A password given to a user is kept as its hash, never as itself (Odoo's _set_password):
 		// whoever writes `password`, from any app, writes the password.
 		void KeepPasswordHashed(FVals& Vals)
@@ -71,19 +106,24 @@ namespace Strata::Core
 			Base::Write(Codes, Codes.Env().Vals({{"wrong_codes", int64_t(0)}}));
 		}
 
-		// res.users' create. A password the defaults give (a default_password in the context, say)
-		// is a password given too: it is taken into the values first, so it is hashed like one (Odoo
-		// runs _set_password on defaults as well). default_get itself still gives it as it is, for a form.
+		// res.users' create. A password or a login the defaults give (a default_password in the context, say)
+		// is given too: it is taken into the values first, so a password is hashed like one (Odoo runs
+		// _set_password on defaults as well) and a login is one only the system may begin with '__'.
+		// default_get itself still gives them as they are, for a form.
 		FRecordset CreateUsers(TCall<FRecordset(FVals)>& Self, FVals Vals)
 		{
-			if (Vals.Raw() && !Vals.Has("password"))
+			for (const char* Field : {"password", "login"}) // a default login (default_login) meets KeepSystemLogins too
 			{
-				const FVals Defaults = Base::DefaultGet(Self.Browse(nullptr, 0));
-				if (Defaults.Has("password"))
+				if (Vals.Has(Field))
 				{
-					Vals.Set("password", Defaults.Get("password"));
+					continue;
+				}
+				if (const FVals Defaults = Base::DefaultGet(Self.Browse(nullptr, 0)); Defaults.Has(Field)) // a null of ours would stay in the caller's values
+				{
+					Vals.Set(Field, Defaults.Get(Field));
 				}
 			}
+			KeepSystemLogins(Self.Env().Raw(), Vals);
 			KeepPasswordHashed(Vals);
 			return Self.Super(Vals);
 		}
@@ -95,6 +135,8 @@ namespace Strata::Core
 		bool WriteUsers(TCall<bool(FVals)>& Self, FVals Vals)
 		{
 			KeepSystemUser(Self, &Vals);
+			KeepPublicUser(Self, &Vals);
+			KeepSystemLogins(Self.Env().Raw(), Vals);
 			if (!Vals.Has("password") || Self.Num() <= 1)
 			{
 				KeepPasswordHashed(Vals);
@@ -127,6 +169,7 @@ namespace Strata::Core
 			.Method(Base::Unlink, [](TCall<bool()>& Self)
 		{
 			KeepSystemUser(Self, nullptr);
+			KeepPublicUser(Self, nullptr);
 			const Strata::FEnv Env = Self.Env();
 			const std::vector<st_id> CompaniesWithPeople = Env.IsSudo() ? std::vector<st_id>() : FResCompany::CompaniesWithPeople(Env.Sudo(), FResUsers::CompaniesOf(FRecordset(Self)));
 			const bool bDone = Self.Super();

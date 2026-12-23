@@ -94,8 +94,18 @@ static void RevenueTests()
 			Base::Write(Second, Env.Vals({{"partner_id", FValue::Ref(Other.Id())}})); // an order moves to another customer
 			CHECK_EQ(Customer.Get(Sale::Revenue), 30.0);
 			CHECK_EQ(Other.Get(Sale::Revenue), 20.0);
+			CHECK_EQ(Customer.Get("sale_order_count").AsInt(), 1);
+			CHECK_EQ(Other.Get("sale_order_count").AsInt(), 1);
+			const FRecordset Both = Env["res.partner"].Browse({Customer.Id(), Other.Id()});
+			double Sum = 0;
+			for (const FRecordset One : Both)
+			{
+				Sum += One.Get(Sale::Revenue);
+			}
+			CHECK_EQ(Sum, 50.0); // both read in one statement, each its own
 			CHECK(Base::Unlink(First));
 			CHECK_EQ(Customer.Get(Sale::Revenue), 0.0);
+			CHECK_EQ(Customer.Get("sale_order_count").AsInt(), 0);
 			CHECK_EQ(Other.Get(Sale::Revenue), 20.0);
 		});
 	});

@@ -142,6 +142,7 @@ namespace Strata::Host
 			Runtime.Libraries.MountAccepted(Stored);
 			std::set<std::string> Off;
 			Out = StartProblems(Runtime, Stored, Off);
+			AddClassProblems(Stored, Off, Out);
 			return true;
 		}
 		catch (const std::exception& Exception)
@@ -162,6 +163,7 @@ namespace Strata::Host
 		}
 		std::set<std::string> Off;
 		std::vector<FAppProblem> Out = StartProblems(Runtime, Stored, Off);
+		AddClassProblems(Stored, Off, Out);
 		for (const auto& [File, Refusal] : Runtime.Libraries.Refused())
 		{
 			if (!Runtime.Apps.Find(Refusal.App)) // stale or refused: installed, it would keep the database shut

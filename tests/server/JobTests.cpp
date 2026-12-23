@@ -4,6 +4,7 @@
 
 #include <base/models/ir_cron.h>
 #include <base/models/ir_job.h>
+#include "basics/JobBell.h"
 #include "jobs/Jobs.h"
 #include "jobs/RunningJobs.h"
 #include "login/Agents.h"
@@ -25,6 +26,8 @@ namespace
 	std::function<void(const FEnv&)> GInside; // what the test does in the middle of the job
 	FStrings GToldOfJobs;                     // what an app beneath all others was told of jobs
 	bool GTellingFails = false;               // whether that app fails when it is told of a failure
+	std::atomic<int> GJobAttempts{0};         // how often a job's method was called
+	std::function<void(st_id)> GBeforeWrite;  // what the test does just before a note that was read is changed
 } // namespace
 
 // Beneath the mail app, which tells the administrators of a job that failed: this is still asked. Apps are set up in the
@@ -87,6 +90,39 @@ struct FJobNote : TModel<FJobNote>
 		Create({{"text", "must not stay"}});
 		throw FError("no luck today");
 	}
+	STRATA_METHOD("write", OnWrite)
+	bool OnWrite_Implementation(FSuper Super, FVals Vals)
+	{
+		if (const std::function<void(st_id)> Before = std::exchange(GBeforeWrite, nullptr))
+		{
+			(void)Get("text").AsStr(); // read, so that a change of somebody else's is a clash
+			Before(Id());
+			GBeforeWrite = Before;
+		}
+		return Super(Vals);
+	}
+	// Changes the notes, with the test doing what it likes between their read and their write.
+	STRATA_METHOD("_change", Change)
+	void Change_Implementation()
+	{
+		++GJobAttempts;
+		for (const FJobNote& Note : *this)
+		{
+			const std::string Before = std::string(Note.Get("text").AsStr());
+			if (GInside)
+			{
+				GInside(Env());
+			}
+			Base::Write(Note, Env().Vals({{"text", Env().Hold(Before + " changed")}}));
+		}
+	}
+	// Refuses for a reason that is no clash, and says how often it was run.
+	STRATA_METHOD("_refuse", Refuse)
+	void Refuse_Implementation()
+	{
+		++GJobAttempts;
+		throw FError("no luck today");
+	}
 };
 
 STRATA_STATIC_APP(AppTjob, "tjob", "1.0", "sale")
@@ -106,8 +142,10 @@ namespace
 			: FLoginWorld(true, {"below_mail", "sale", "tjob"})
 		{
 			GInside = nullptr;
+			GBeforeWrite = nullptr;
 			GToldOfJobs.clear();
 			GTellingFails = false;
+			GJobAttempts = 0;
 			GiveImportRole(Sal); // they import
 			GiveImportRole(Eva);
 			AsSal = LogIn("sal", SalPw);
@@ -122,6 +160,7 @@ namespace
 		~FJobWorld()
 		{
 			GInside = nullptr;
+			GBeforeWrite = nullptr;
 		}
 		FJobWorld(const FJobWorld&) = delete;
 		FJobWorld& operator=(const FJobWorld&) = delete;
@@ -135,6 +174,14 @@ namespace
 		const FRecordset Note = Cast<FJobNote>(Env["tjob.note"]).Create({{"text", "note"}});
 		const st_id Id = Base::Later(bSudo ? Note.Sudo() : Note, Method, "Notes").Id();
 		Env.Commit();
+		return Id;
+	}
+	// The note that Start made.
+	st_id OnlyNote()
+	{
+		st_id Id = 0;
+		AsSystem([&](FEnv& Env)
+		{ Id = Base::Search(Env["tjob.note"], FDomain()).Id(); });
 		return Id;
 	}
 	// Runs what is due; gives how many jobs ran and what went wrong.
@@ -162,7 +209,6 @@ namespace
 			Out["settled"] = Job.Get("settled").AsBool();
 			Out["stopping"] = Job.Get("stopping").AsBool();
 			Out["ended"] = !Job.Get("date_done").IsNull();
-			Out["wait"] = (Job.Get("nextcall").AsDatetime().Micros - Now().Micros + 500000) / 1000000;
 			Out["seen"] = Job.Get("seen_at").IsNull() ? -1 : (Now().Micros - Job.Get("seen_at").AsDatetime().Micros + 500000) / 1000000;
 		});
 		return Out;
@@ -178,6 +224,22 @@ namespace
 			}
 		});
 		return Out;
+	}
+	// Whether the job runs again so many seconds from a moment between `Before`, which was before it failed, and now, however
+	// long that was.
+	bool WaitsFrom(st_id Id, int64_t Seconds, const FDatetimeValue& Before)
+	{
+		int64_t Next = 0;
+		AsSystem([&](FEnv& Env)
+		{ Next = Env["ir.job"].Browse({Id}).Get("nextcall").AsDatetime().Micros - Seconds * 1000000; });
+		return Next >= Before.Micros && Next <= Now().Micros;
+	}
+	// Whether somebody said between `Before` and now, by the database's clock, that the job lives.
+	bool IsSeenSince(st_id Id, const FDatetimeValue& Before)
+	{
+		const Core::Jobs::FSystemEnv System;
+		const int64_t At = System.Job(Id).Get("seen_at").AsDatetime().Micros;
+		return At > Before.Micros - 1000000 && At <= System.DatabaseNow().Micros; // kept in whole seconds
 	}
 	void Put(st_id Id, const char* Field, const FValue& Value)
 	{
@@ -262,6 +324,7 @@ static void RunningTests()
 	{
 		const FJobWorld World;
 		const st_id Id = Start(World, "_fail"), Admin = Administrator();
+		FDatetimeValue Before = Now();
 		const std::pair<int, std::string> Ran = RunDue();
 		CHECK(Ran == std::pair(1, std::string("job 'Notes': no luck today")));
 		CHECK(Notes() == (FStrings{"note"}));
@@ -269,10 +332,11 @@ static void RunningTests()
 		{
 			const FJsonDoc Job = Seen(Id);
 			CHECK(Job["state"] == "waiting" && Job["problem"] == "no luck today");
-			CHECK_EQ(Job["wait"], FJsonDoc(Wait));
+			CHECK(WaitsFrom(Id, Wait, Before));
 			CHECK_EQ(RunDue().first, 0);
 			CHECK_EQ(ToDo(Admin), int64_t(0));
 			MakeDue(Id);
+			Before = Now();
 			CHECK_EQ(RunDue().first, 1);
 		}
 		CHECK(Seen(Id)["state"] == "failed" && Seen(Id)["failures"] == 5);
@@ -296,8 +360,9 @@ static void RunningTests()
 		// One that waits for its next try is tried at once when somebody asks.
 		const st_id Again = Start(World, "_fail");
 		RunDue();
+		Before = Now();
 		CHECK_EQ(Call(World.AsSal, Again, "try_again").Status, 200);
-		CHECK(Seen(Again)["failures"] == 0 && Seen(Again)["wait"] == 0);
+		CHECK(Seen(Again)["failures"] == 0 && WaitsFrom(Again, 0, Before));
 		// A job that was planned for something that is no longer there.
 		const st_id Odd = Start(World, "_nothing");
 		CHECK_EQ(RunDue().first, 2);
@@ -371,9 +436,32 @@ static void RunningTests()
 		Core::Jobs::RunTaken(*Core::Jobs::TakeNext(), Problems);
 		CHECK(Seen(Id)["state"] == "waiting" && Seen(Id)["failures"] == 0 && Problems.empty());
 		CHECK(Notes() == (FStrings{"note"}));
+		CHECK(!Core::Jobs::TakeNext().has_value()); // it is due, and waits until the server is done with the other thing
 		Core::Jobs::Interrupt(false);
 		CHECK_EQ(RunDue().first, 1);
 		CHECK_EQ(Seen(Id)["state"], FJsonDoc("done"));
+	});
+	Run("jobs: while the server has something else to do first none is taken, and one that gave way is not taken again until after it", []
+	{
+		const FJobWorld World;
+		const st_id First = Start(World, "_mark"), Second = Start(World, "_mark");
+		Core::Jobs::Interrupt(true);
+		CHECK_EQ(RunDue().first, 0);
+		CHECK_EQ(Seen(First)["takes"], FJsonDoc(0));
+		Core::Jobs::Interrupt(false);
+		GInside = [](const FEnv&)
+		{ Core::Jobs::Interrupt(true); };
+		CHECK_EQ(RunDue().first, 1); // it ends: given back and taken again, it went on for as long as the server was busy
+		CHECK(Seen(First)["state"] == "waiting" && Seen(First)["takes"] == 1 && Seen(First)["failures"] == 0);
+		CHECK_EQ(Seen(Second)["takes"], FJsonDoc(0));
+		GInside = nullptr;
+		// Whoever waits for a job looks at once when it is over: without the ring this waits past the time a test has.
+		Core::JobBell::Wait(std::chrono::seconds(0));
+		Core::Jobs::Interrupt(false);
+		Core::JobBell::Wait(std::chrono::hours(24));
+		CHECK_EQ(RunDue().first, 2);
+		CHECK(Seen(First)["state"] == "done" && Seen(First)["takes"] == 2);
+		CHECK(Seen(Second)["state"] == "done" && Seen(Second)["takes"] == 1);
 	});
 	Run("jobs: one whose server was lost is taken by another, and only the last to take it may finish it", []
 	{
@@ -409,9 +497,10 @@ static void RunningTests()
 		{
 			Put(Id, "seen_at", Now().AddSeconds(-100));
 			const Core::Jobs::FSystemEnv System;
+			const FDatetimeValue Before = System.DatabaseNow();
 			Here.Beat(System, Second * 1000000LL);
 			System.Env.Commit();
-			return Seen(Id)["seen"] < 5;
+			return IsSeenSince(Id, Before);
 		};
 		CHECK(BeatAt(1000) && !Here.IsToStop()); // the first time
 		CHECK(!BeatAt(1030));                    // nothing new
@@ -451,8 +540,9 @@ static void RunningTests()
 			Put(Id, "seen_at", Now().AddSeconds(-100));
 			Put(Id, "stopping", FValue(true));
 		}
+		const FDatetimeValue Before = Core::Jobs::FSystemEnv().DatabaseNow();
 		Core::Jobs::Beat();
-		CHECK(Seen(Lives)["seen"] < 5 && Here[Lives]->IsToStop());
+		CHECK(IsSeenSince(Lives, Before) && Here[Lives]->IsToStop());
 		CHECK(Seen(Other)["seen"] >= 99 && !Here[Other]->IsToStop()); // the other server speaks for it
 		Turns.clear();
 	});
@@ -609,6 +699,83 @@ static void RunningTests()
 		const st_id After = Start(World, "_mark");
 		std::this_thread::sleep_for(std::chrono::milliseconds(300));
 		CHECK_EQ(Seen(After)["state"], FJsonDoc("waiting"));
+	});
+	Run("jobs: one that clashes with another's change the first time is run again at once and ends done, with no failure counted", []
+	{
+		const FJobWorld World;
+		const st_id Id = Start(World, "_change"), Note = OnlyNote();
+		GInside = [&](const FEnv&)
+		{
+			if (GJobAttempts.load() == 1) // only the first run meets somebody else's change
+			{
+				AsSystem([&](FEnv& Other)
+				{
+					Base::Write(Other["tjob.note"].Browse({Note}), Other.Vals({{"text", Other.Hold("changed elsewhere")}}));
+					Other.Commit();
+				});
+			}
+		};
+		const std::pair<int, std::string> Ran = RunDue();
+		CHECK(Ran.second.empty());
+		CHECK_EQ(GJobAttempts.load(), 2);
+		const FJsonDoc Job = Seen(Id);
+		CHECK(Job["state"] == "done" && Job["failures"] == 0);
+		CHECK(Notes() == (FStrings{"changed elsewhere changed"}));
+	});
+	Run("jobs: one that clashes every time is run three times in all, as a request is, then counts one failure and waits like any other", []
+	{
+		const FJobWorld World;
+		const st_id Id = Start(World, "_change"), Note = OnlyNote();
+		int Writes = 0;
+		GInside = [&](const FEnv&)
+		{
+			AsSystem([&](FEnv& Other)
+			{
+				Base::Write(Other["tjob.note"].Browse({Note}), Other.Vals({{"text", Other.Hold("other " + std::to_string(++Writes))}}));
+				Other.Commit();
+			});
+		};
+		RunDue();
+		CHECK_EQ(GJobAttempts.load(), 3); // the limit of a request too: "clashes: a request that clashed ..." (AnswerTests.cpp)
+		const FJsonDoc Job = Seen(Id);
+		CHECK(Job["state"] == "waiting" && Job["failures"] == 1);
+		CHECK_EQ(Job["problem"], FJsonDoc("Somebody else changed the same records at the same time: try again"));
+		CHECK(Notes() == (FStrings{"other 3"})); // nothing of the three is left
+		CHECK_EQ(RunDue().first, 0);
+		CHECK_EQ(GJobAttempts.load(), 3);
+	});
+	Run("jobs: one that fails for another reason is not run again at once", []
+	{
+		const FJobWorld World;
+		const st_id Id = Start(World, "_refuse");
+		const std::pair<int, std::string> Ran = RunDue();
+		CHECK_EQ(GJobAttempts.load(), 1);
+		CHECK(Ran == std::pair(1, std::string("job 'Notes': no luck today")));
+		const FJsonDoc Job = Seen(Id);
+		CHECK(Job["state"] == "waiting" && Job["failures"] == 1);
+		CHECK_EQ(RunDue().first, 0);
+	});
+	Run("jobs: one that clashed is not run again when somebody wants it stopped or the server has to end", []
+	{
+		const FJobWorld World;
+		const st_id Id = Start(World, "_change"), Note = OnlyNote();
+		GInside = [&](const FEnv&)
+		{
+			AsSystem([&](FEnv& Other)
+			{
+				Base::Write(Other["tjob.note"].Browse({Note}), Other.Vals({{"text", "other"}}));
+				Other.Commit();
+			});
+			Core::Jobs::Interrupt(true);
+		};
+		std::string Problems;
+		Core::Jobs::RunTaken(Core::Jobs::TakeNext().value(), Problems);
+		Core::Jobs::Interrupt(false);
+		CHECK(GJobAttempts.load() == 1 && Problems.empty());
+		CHECK(Seen(Id)["state"] == "waiting" && Seen(Id)["failures"] == 0); // it gave way, and failed at nothing
+		GInside = nullptr;
+		RunDue();
+		CHECK(Seen(Id)["state"] == "done" && Notes() == (FStrings{"other changed"}));
 	});
 }
 
@@ -998,6 +1165,100 @@ static void ImportTests()
 		CHECK(Seen(Tried)["state"] == "done" && Notes().size() == 1199);
 		CHECK(On(World.AsSal, "ir.job", "read", {{"ids", {Tried}}, {"fields", {"result"}}}).Body["records"][0]["result"].contains("lines") == false);
 	});
+	Run("jobs: an import that clashes with somebody else's change is done again, and no line is said to have failed for it", []
+	{
+		const FJobWorld World;
+		st_id Spoilt = 0, Note = 0;
+		AsSystem([&](FEnv& Env)
+		{
+			Spoilt = Base::Create(Env["tjob.note"], Env.Vals({{"text", "spoilt"}})).Id();
+			Note = Base::Create(Env["tjob.note"], Env.Vals({{"text", "note"}})).Id();
+			Env.Commit();
+		});
+		// The first line is refused, so each is saved by itself, and somebody changes the second one's note the first `Most` times.
+		const auto ImportClashing = [&](int Most, int& Tries)
+		{
+			const FJsonDoc Rows = FJsonDoc::array({FJsonDoc::array({std::to_string(Spoilt), "bad"}), FJsonDoc::array({std::to_string(Note), "imported"})});
+			const st_id Job = On(World.AsSal, "tjob.note", "import", {{"fields", FJsonDoc::array({".id", "text"})}, {"rows", Rows}, {"mode", "good"}, {"later", "Import into Notes"}}).Body["job"];
+			GBeforeWrite = [&](st_id Written)
+			{
+				if (Written == Note && ++Tries <= Most)
+				{
+					AsSystem([&](FEnv& Other)
+					{
+						Base::Write(Other["tjob.note"].Browse({Note}), Other.Vals({{"text", Other.Hold("other " + std::to_string(Tries))}}));
+						Other.Commit();
+					});
+				}
+			};
+			RunDue();
+			GBeforeWrite = nullptr;
+			return Job;
+		};
+		int Tries = 0;
+		const st_id Once = ImportClashing(1, Tries);
+		CHECK_EQ(Tries, 2);
+		CHECK(Seen(Once)["state"] == "done" && Seen(Once)["failures"] == 0);
+		const FJsonDoc Result = On(World.AsSal, "ir.job", "read", {{"ids", {Once}}, {"fields", {"result"}}}).Body["records"][0]["result"];
+		CHECK_EQ(Result["updated"], FJsonDoc(1));
+		CHECK_EQ(Result["failed"], FJsonDoc::array({0})); // the bad one alone
+		CHECK(Sorted(Notes()) == (FStrings{"imported", "spoilt"}));
+		// Every time: it is the job that has failed, not the line, and it is run again later.
+		Tries = 0;
+		const st_id Always = ImportClashing(100, Tries);
+		CHECK_EQ(Tries, 3);
+		CHECK(Seen(Always)["state"] == "waiting" && Seen(Always)["failures"] == 1);
+		CHECK_EQ(Seen(Always)["problem"], FJsonDoc("Somebody else changed the same records at the same time: try again"));
+	});
+	Run("jobs: an import whose lines clash all together is done again from its reading on, and saves none of them by itself (446)", []
+	{
+		const FJobWorld World;
+		std::vector<st_id> Ids;
+		AsSystem([&](FEnv& Env)
+		{
+			for (const char* Text : {"one", "two"})
+			{
+				Ids.push_back(Base::Create(Env["tjob.note"], Env.Vals({{"text", Text}})).Id());
+			}
+			Env.Commit();
+		});
+		FJsonDoc Rows = FJsonDoc::array();
+		for (const st_id Id : Ids)
+		{
+			Rows.push_back(FJsonDoc::array({std::to_string(Id), "imported"}));
+		}
+		// No line is at fault, and somebody changes the second one's note under it, the first `Most` times.
+		std::vector<st_id> Written;
+		const auto ImportClashing = [&](size_t Most)
+		{
+			const st_id Job = On(World.AsSal, "tjob.note", "import", {{"fields", FJsonDoc::array({".id", "text"})}, {"rows", Rows}, {"mode", "good"}, {"later", "Import into Notes"}}).Body["job"];
+			Written.clear();
+			GBeforeWrite = [&, Most](st_id Id)
+			{
+				Written.push_back(Id);
+				if (Id == Ids[1] && Written.size() <= 2 * Most)
+				{
+					AsSystem([&](FEnv& Other)
+					{
+						Base::Write(Other["tjob.note"].Browse({Id}), Other.Vals({{"text", Other.Hold("other " + std::to_string(Written.size()))}}));
+						Other.Commit();
+					});
+				}
+			};
+			RunDue();
+			GBeforeWrite = nullptr;
+			return Job;
+		};
+		// Every time: both lines are written once at each of the three tries. Saved by themselves after the clash, they were written twice.
+		const st_id Always = ImportClashing(100);
+		CHECK(Written == std::vector<st_id>({Ids[0], Ids[1], Ids[0], Ids[1], Ids[0], Ids[1]}));
+		CHECK(Seen(Always)["state"] == "waiting" && Seen(Always)["failures"] == 1);
+		CHECK(Sorted(Notes()) == (FStrings{"one", "other 6"}));
+		const st_id Job = ImportClashing(1);
+		CHECK(Written == std::vector<st_id>({Ids[0], Ids[1], Ids[0], Ids[1]}));
+		CHECK(Seen(Job)["state"] == "done" && Seen(Job)["takes"] == 1);
+		CHECK(Notes() == (FStrings{"imported", "imported"}));
+	});
 	Run("jobs: a request's statement is stopped past limit_time_real; a background job's goes on as long as it needs", [=]
 	{
 		if (!OnPostgres())
@@ -1119,15 +1380,17 @@ static void ThreadTests()
 		const FJobWorld World;
 		const st_id First = MakeAction(), Second = MakeAction();
 		ActionDue(First);
+		constexpr int64_t Every = 5; // seconds from one planning to the next
+		const int64_t Started = Now().Micros;
 		Server::FServer Server;
-		Server.StartJobs(1, 4);
+		Server.StartJobs(1, Every);
 		CHECK(Becomes([]
 		{ return JobsIn() >= 1; }));
 		ActionDue(Second);
 		CHECK(Becomes([]
 		{ return JobsIn() >= 2; }));
 		Server.Stop();
-		std::vector<int64_t> Made; // when each was planned, by the planner's clock: a busy computer only makes it later
+		std::vector<int64_t> Made; // when each was planned, by the planner's clock
 		AsSystem([&](FEnv& Env)
 		{
 			const FRecordset Jobs = Base::Search(Env["ir.job"], FDomain().OrderBy("id"));
@@ -1136,7 +1399,10 @@ static void ThreadTests()
 				Made.push_back(Jobs[At].Get("create_date").AsDatetime().Micros);
 			}
 		});
-		CHECK(Made.size() == 2 && Made[1] - Made[0] > 3'500'000); // four seconds after the last, not one
+		// The planner plans the first when it has worked for that long, and the second as long after that, not at its next look.
+		// Counted from its start, not from when the first was made: on a busy computer the planner's first round, the first of
+		// the process, may be slower than its second by more than any allowance (404).
+		CHECK(Made.size() == 2 && Made[1] - Started >= 2 * Every * 1'000'000);
 	});
 	Run("jobs: a change of the apps does not wait for a long one, which starts over after it", []
 	{

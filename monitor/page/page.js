@@ -224,6 +224,11 @@ function worstRouteP95(requests) {
   return worst
 }
 
+// Formats database pool use as connections in use over connections open, or a dash when absent.
+function formatConnections(database) {
+  return database ? `${formatNumber(database.pool_in_use)} / ${formatNumber(database.pool_size)}` : '—'
+}
+
 // Returns the small set of latest numbers shown on a source tile.
 function sourceMetrics(source) {
   const latest = source.latest ?? {}
@@ -245,6 +250,10 @@ function sourceMetrics(source) {
     ['Errors', errors === null ? '—' : formatNumber(errors)],
     ['CPU', formatPercentValue(latest.host?.cpu_percent)],
     ['Memory', formatPercentValue(memory)],
+    ['Sessions', formatNumber(latest.sessions_open)],
+    ['Jobs waiting', formatNumber(latest.jobs?.queued)],
+    ['Jobs failed', formatNumber(latest.jobs?.failed)],
+    ['Connections', formatConnections(latest.database)],
   ]
 }
 
@@ -493,7 +502,7 @@ function buildSeries(name, samples, readValue) {
   }
 }
 
-// Builds the Strata charts: request rate, route p95s, errors, CPU and memory.
+// Builds the Strata charts: request rate, route p95s, errors, host load, sessions, jobs, database connections and connection waits.
 function buildStrataCharts(samples) {
   const routeCounts = new Map()
   for (const sample of samples) {
@@ -534,6 +543,33 @@ function buildStrataCharts(samples) {
           return host && host.memory_total_bytes > 0 ? (host.memory_used_bytes / host.memory_total_bytes) * 100 : null
         }),
       ],
+    },
+    {
+      title: 'Sessions',
+      format: 'count',
+      series: [buildSeries('Sessions', samples, (data) => data.sessions_open)],
+    },
+    {
+      title: 'Jobs',
+      format: 'count',
+      series: [
+        buildSeries('Queued', samples, (data) => data.jobs?.queued),
+        buildSeries('Running', samples, (data) => data.jobs?.running),
+        buildSeries('Failed', samples, (data) => data.jobs?.failed),
+      ],
+    },
+    {
+      title: 'Database connections',
+      format: 'count',
+      series: [
+        buildSeries('In use', samples, (data) => data.database?.pool_in_use),
+        buildSeries('Open', samples, (data) => data.database?.pool_size),
+      ],
+    },
+    {
+      title: 'Wait for a connection, p95',
+      format: 'milliseconds',
+      series: [buildSeries('Wait for a connection, p95', samples, (data) => data.database?.wait_ms_p95)],
     },
   ]
 }

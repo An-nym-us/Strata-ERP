@@ -61,12 +61,14 @@ namespace Strata::Core
 
 		// The administrator gets the roles an upgrade brought (the owner, 2026-12-12), but none that
 		// could take something away from them: a role that forbids or removes, one for sharing, or
-		// one built on such a role.
+		// one built on such a role; nor the strangers' role (base.group_public), whose rules publish
+		// some records and so would hide the rest from them.
 		void GiveNewRoles(const FDataLoad& Load)
 		{
+			const st_id Strangers = Load.AppEnv().Ref("base.group_public", false).Id();
 			for (const st_id Role : Load.NewRoles())
 			{
-				if (RoleOnlyAdds(Load.AppEnv(), Role))
+				if (Role != Strangers && RoleOnlyAdds(Load.AppEnv(), Role))
 				{
 					Base::Write(Load.AppEnv().Ref("base.user_admin", false), Load.AppEnv().Vals({{"group_ids", FValue::Ids(&Role, 1, ST_IDS_ADD)}}));
 				}
@@ -145,6 +147,10 @@ namespace Strata::Core
 			if (bNoUsers)
 			{
 				BaseUsers(Env); // the uid is 1 again from here
+			}
+			if (App.Name == "base")
+			{
+				PublicUser(Env);
 			}
 			SaveRow(App, Had);
 			// Its own row says whether it was ever set up to the end: an app listed as installed whose
@@ -225,6 +231,7 @@ namespace Strata::Core
 			{
 				RunHooks(Env, *Order[At], ST_HOOK_READY);
 			}
+			KeepPublicUserAsShipped(Env); // also where nothing was set up: a start is when what was written past the checks is found
 			Sync.ListOthers(Database);
 			// untested: seen only after a crash, or a lock held for ten seconds, between this commit and taking the old columns away;
 			// the store's part and the start that finds the note are tested (StoreTests, LiveAppTests)

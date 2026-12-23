@@ -328,7 +328,7 @@ static const FArea GArea("crash reports", {}, []
 		CHECK_EQ(Envelope.Event.at("contexts").at("os").at("name").get<std::string>(), Report.System);
 		const FJsonDoc& Exception = Envelope.Event.at("exception").at("values").at(0);
 		CHECK_EQ(Exception.at("type").get<std::string>(), "Crash …");
-		CHECK_EQ(Exception.at("value").get<std::string>(), "failed for …");
+		CHECK(!Exception.contains("value"));  // the error's words stay on the server
 		Report.Type = "class Strata::FError"; // a name in the code goes as it is
 		CHECK_EQ(ParseEnvelope(EnvelopeOf(Report)).Event.at("exception").at("values").at(0).at("type").get<std::string>(), "class Strata::FError");
 		const FJsonDoc& Frames = Exception.at("stacktrace").at("frames");
@@ -536,6 +536,10 @@ static const FArea GArea("crash reports", {}, []
 			CHECK(Envelope.find("Qzorblat") == std::string::npos);
 			CHECK(WithoutPersonalData(Sentence).find("Qzorblat") == std::string::npos);
 		}
+		// A name the scrubber cannot tell from a word: the error's words are not in the envelope at all.
+		FCrashReport Plain = BasicReport();
+		Plain.Message = "no partner Qzorblat Smith";
+		CHECK(EnvelopeOf(Plain).find("Qzorblat") == std::string::npos && WithoutPersonalData(Plain.Message).find("Qzorblat") != std::string::npos);
 	});
 	Run("crash reports: a report is written as JSON and read back, and damaged text is refused", []
 	{

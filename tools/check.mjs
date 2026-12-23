@@ -31,8 +31,12 @@
 //   unused     every function, type and key of the host, the SDK and the apps, every export and style class of
 //              the client is used by something (tools/unused.mjs)
 //   open       OPEN.md, the one list of what is not done, is in step with ROADMAP.md; a new problem says its state
+//   fixed      a problem ROADMAP.md calls Fixed names no test or fuzz target the tree lacks; one whose fix is on a branch
+//              or in a commit that is not in this line is named beside the check, and is open in OPEN.md (tools/fixed.mjs)
 //   plan       PLAN.md has one thing under way, a stage for every heading of OPEN.md, and a name for every item of its work
 //   interface  Abi.h was only added to since the interfaces in tests/released, so apps in use run as they are
+//   frozen     in an app lane (branch app/<name>) nothing but its apps and their tests changed: the engine is read-only
+//              while apps are made, and the engine agent changes it (tools/frozen.mjs)
 //   pinned     the code in third_party is the release each library was taken in as, file by file, and the web client's
 //              packages are exact versions from the npm registry with their checksums, none running a script (tools/pinned.mjs)
 //   size       no file of the host, the SDK, the apps, the tools or the client is longer than 1500 lines, but
@@ -64,8 +68,10 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { probe } from './breaks.mjs'
+import { fixedNote, fixedProblems } from './fixed.mjs'
+import { frozenProblems } from './frozen.mjs'
 import { interfaceProblems } from './interface.mjs'
-import { clangFormat, cppSymbols, crypticNames, fuzzInput, isCpp, isScript, filesLike, projectFiles, purposeOf, read, root, studio } from './lib.mjs'
+import { clangFormat, cppSymbols, crypticNames, fuzzInput, isCpp, isScript, filesLike, projectFiles, purposeOf, hasNotes, read, readNote, root, studio } from './lib.mjs'
 import { partProblems } from './parts.mjs'
 import { pinnedProblems } from './pinned.mjs'
 import { handWrittenMemory, storeMethodProblems, storeReadMethods, STORE_READ_METHODS, unmarkedReads } from './rules.mjs'
@@ -98,6 +104,9 @@ const report = (name, problems, note = '') => {
   report('open', run.status === 0 ? [] : run.stdout.trim().split('\n'))
 }
 
+// ---- fixed ------------------------------------------------------------------------------
+report('fixed', fixedProblems(), fixedNote())
+
 // ---- plan -------------------------------------------------------------------------------
 // PLAN.md, the whole project on one page: one thing under way, and every open item and heading placed in a stage.
 {
@@ -107,6 +116,9 @@ const report = (name, problems, note = '') => {
 
 // ---- interface --------------------------------------------------------------------------
 report('interface', interfaceProblems())
+
+// ---- frozen -----------------------------------------------------------------------------
+report('frozen', frozenProblems())
 
 // ---- pinned -----------------------------------------------------------------------------
 report('pinned', pinnedProblems())
@@ -133,7 +145,7 @@ report('pinned', pinnedProblems())
 {
   const problems = []
   const readme = read('README.md')
-  const roadmap = read('ROADMAP.md')
+  const roadmap = hasNotes ? readNote('ROADMAP.md') : ''
   const version = /#define STRATA_ABI_VERSION (\d+)u/.exec(read('include/Strata/Abi.h'))
   if (!version) {
     problems.push('include/Strata/Abi.h: STRATA_ABI_VERSION was not found')
@@ -142,7 +154,7 @@ report('pinned', pinnedProblems())
   }
   // Sections that hold what the project's owner decided or asked for: an edit must never drop them.
   for (const heading of ['## Security', '## After phase 8', '## Decisions', '## Phase 9', '## Phase 10']) {
-    if (!roadmap.split('\n').some((line) => line.startsWith(heading))) {
+    if (hasNotes && !roadmap.split('\n').some((line) => line.startsWith(heading))) {
       problems.push(`ROADMAP.md has lost its "${heading}" section`)
     }
   }
@@ -379,7 +391,10 @@ function objectFeatures(path) {
 const npm = (args) => spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', args, { cwd: join(root, 'client'), encoding: 'utf8', shell: process.platform === 'win32' })
 {
   if (!existsSync(join(root, 'client', 'node_modules'))) {
-    report('client', [], 'skipped: run "npm install" in client/ first')
+    // With --all the client is built and its screens walked: without its packages neither can be, and that is a failure,
+    // not a skip (the walk then only said that the server stopped).
+    const missing = 'client/node_modules is missing: run "npm ci" in client/ (a folder of its own, never a link to another lane\'s)'
+    report('client', all ? [`${missing}; --all builds the web client and walks its screens`] : [], all ? '' : `skipped: ${missing}`)
   } else {
     const run = npm(['test'])
     const passed = /pass (\d+)/.exec(run.stdout || '')

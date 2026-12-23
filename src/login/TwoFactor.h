@@ -28,8 +28,9 @@ namespace Strata::Core::Auth::TwoFactor
 	bool IsOn(const Strata::FEnv& System, st_id Uid);
 	// Whether the settings ask it of a user who has not switched it on.
 	bool MustSetUp(const Strata::FEnv& System, st_id Uid);
-	// Checks the code typed at a login whose password was right. Ok also for a user without
-	// two-factor login. What it counts is committed.
+	// Checks the code typed at a login whose password was right, the user kept to the transaction of `System` already
+	// (LockUser): one code is taken by one login, on any server. Ok also for a user without two-factor login. What it
+	// counts is written there, for the caller to commit whatever the answer.
 	EResult Check(Strata::FEnv& System, st_id Uid, std::string_view Code, bool bKnownBrowser);
 
 	// Something done to the way a user logs in.

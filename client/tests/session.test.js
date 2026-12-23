@@ -13,8 +13,10 @@ Object.defineProperty(globalThis, 'localStorage', {
 
 let server = () => [500, null] // (method, path, body) -> [status, answer]
 const asked = []
+let headersSent = {}
 globalThis.fetch = async (url, options) => {
   asked.push(`${options.method} ${url}`)
+  headersSent = options.headers
   const [status, data] = server(options.method, url, options.body ? JSON.parse(options.body) : undefined)
   return { ok: status >= 200 && status < 300, status, json: async () => data }
 }
@@ -191,5 +193,22 @@ test('a password screen asks for the fewest characters the server says, and befo
   assert.equal(leastPasswordLength(), 14)
   session.user = { settings: {} }
   assert.equal(leastPasswordLength(), FEWEST_EVER)
+  session.user = before
+})
+
+test('a page names the person it shows, and loads again when the server says somebody else logged in since (problem 364)', async () => {
+  const before = session.user
+  let reloads = 0
+  globalThis.location = { reload: () => (reloads += 1) }
+  session.user = null
+  server = () => [200, {}]
+  await api.whoami()
+  assert.equal(headersSent['Asked-For-User'], undefined) // nobody shown yet
+  session.user = { uid: 7 }
+  server = () => refusal(409, 'user_changed')
+  await assert.rejects(api.whoami())
+  assert.equal(headersSent['Asked-For-User'], '7')
+  assert.equal(reloads, 1)
+  delete globalThis.location
   session.user = before
 })

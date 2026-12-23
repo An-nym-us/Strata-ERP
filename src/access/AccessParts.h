@@ -14,6 +14,14 @@
 namespace Strata::Core
 {
 
+	// review: fable: the public user, as whom whoever is not logged in reads what is published. It is archived only so
+	// that nobody ever logs in as it, and still holds its one role (base.group_public) and that role's rights; every other
+	// archived user holds no role and is allowed nothing (S14).
+	inline bool IsPublicUser(const Strata::FEnv& SystemEnv, const FRecordset& User)
+	{
+		return !User.IsEmpty() && User.Id() == SystemEnv.Ref("base.user_public", false).Id();
+	}
+
 	// ---- roles that count in chosen companies only (AccessCompanies.cpp) ----
 
 	// The roles a person holds in chosen companies only, and those companies.

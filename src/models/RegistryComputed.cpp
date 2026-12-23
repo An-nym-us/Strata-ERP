@@ -92,6 +92,79 @@ namespace Strata::Core
 
 		using FFieldAt = std::pair<FModelClass*, uint32_t>; // a field: its model and its place there
 
+		// What a developer is told to write instead of a stored compute over others' records.
+		std::string TotalInstead(const std::string& Path)
+		{
+			const size_t DotAt = Path.find('.');
+			if (DotAt == std::string::npos)
+			{
+				return "CountOf(\"" + Path + "\")";
+			}
+			return Path.find('.', DotAt + 1) == std::string::npos ? "SumOf(\"" + Path.substr(0, DotAt) + "\", \"" + Path.substr(DotAt + 1) + "\")" : "SumOf() or CountOf() on a list of this model";
+		}
+
+		// A stored value worked out from records other people change at the same time (a customer's orders) makes every
+		// change to one of them rewrite this record, and whoever changes another waits for it: on a busy database, all
+		// of them in a line. So a stored compute reads through lists only to the record's own parts, children deleted
+		// with it (an order's lines). A total of others is SumOf() or CountOf(), worked out when read. Gives what is wrong
+		// with such a field, "" when nothing is.
+		std::string StoredOverOthers(const FModelClass& Model, const FField& Field, const std::string& Path, const std::vector<FFieldAt>& Steps)
+		{
+			if (!Field.Stored())
+			{
+				return "";
+			}
+			for (const auto& [Through, Slot] : Steps)
+			{
+				const FField& Step = Through->Fields[Slot];
+				// A many2many the path ends on is the record's own links (Odoo's sale line over its taxes); through one, each
+				// record linked from many would be rewritten with every change.
+				const bool bOwnLinks = Step.Type == ST_F_MANY2MANY && &Through->Fields[Slot] == &Steps.back().first->Fields[Steps.back().second];
+				if (!IsMany(Step.Type) || bOwnLinks)
+				{
+					continue;
+				}
+				const bool bParts = Step.Type == ST_F_ONE2MANY && Step.LinkedModel->Fields[static_cast<size_t>(Step.LinkedModel->Find(Step.Inverse))].Ondelete == ST_OD_CASCADE;
+				if (!bParts)
+				{
+					return WhereOf(Model, Field) + " is stored and worked out from '" + Path + "', but " + NameToText(Step.Comodel) + " records are not parts of " + Through->NameText +
+					       " (deleting it does not delete them): every change to one of them would rewrite it, and whoever changes another would wait. Declare a total that is worked out when read, " +
+					       TotalInstead(Path) + ", or leave out Store().";
+				}
+			}
+			return "";
+		}
+
+		// Interface 17 was the first to refuse such a field. An app built before it, as Strata's own example was, runs as
+		// it did (README.md, "What stays as it is"), and the administrator is warned. Gives the first such app that
+		// declares the field; null when all of them could know better.
+		// review: one older app among those declaring the field is enough, also where a newer one changed it
+		const FAppDef* BuiltBeforeRefusal(const FRegistry& Registry, const FField& Field)
+		{
+			constexpr uint32_t FirstToRefuse = 17;
+			const std::vector<const FAppDef*>& Apps = Registry.AllApps();
+			const auto Found = std::find_if(Apps.begin(), Apps.end(), [&](const FAppDef* App)
+			{ return App->BuiltFor < FirstToRefuse && std::find(Field.Apps.begin(), Field.Apps.end(), App->Name) != Field.Apps.end(); });
+			return Found == Apps.end() ? nullptr : *Found;
+		}
+
+		// A total of children (SumOf, CountOf) reads a list made by the children's link back, and adds up a number kept in the
+		// database: the database adds it up.
+		void CheckTotal(const FModelClass& Model, const FField& Field, const std::vector<FFieldAt>& Steps)
+		{
+			const FField& List = Steps.front().first->Fields[Steps.front().second];
+			if (List.Type != ST_F_ONE2MANY)
+			{
+				throw FError(WhereOf(Model, Field) + " adds up '" + NameToText(List.Name) + "', which is not a list of children (One2many)");
+			}
+			const FField& Number = Steps.back().first->Fields[Steps.back().second];
+			const bool bNumber = Number.Type == ST_F_FLOAT || Number.Type == ST_F_MONETARY || Number.Type == ST_F_INT;
+			if (Field.SumOf.size() == 2 && (!bNumber || !Number.Stored()))
+			{
+				throw FError(WhereOf(Model, Field) + " adds up '" + NameToText(Number.Name) + "', which is not a number kept in the database");
+			}
+		}
+
 		// What the compute methods of a model may read: the fields that those they work out depend on.
 		using FMayRead = std::map<uint32_t, std::set<FFieldAt>>;
 
@@ -250,7 +323,7 @@ namespace Strata::Core
 
 	} // namespace
 
-	std::unordered_map<st_name, FField::FTargets> SetupComputed(const FRegistry& Registry)
+	std::unordered_map<st_name, FField::FTargets> SetupComputed(const FRegistry& Registry, std::vector<FAppWarning>& Warnings)
 	{
 		std::unordered_map<st_name, FField::FTargets> ContextDependents;
 		std::map<FFieldAt, std::vector<FFieldAt>> Uses; // a computed field -> the computed fields it reads
@@ -280,6 +353,19 @@ namespace Strata::Core
 				for (const std::string& Path : Field.Depends)
 				{
 					const std::vector<FFieldAt> Steps = StepsOf(Registry, Model, Path, WhereOf(*Model, Field), Reads);
+					if (const std::string Wrong = StoredOverOthers(*Model, Field, Path, Steps); !Wrong.empty())
+					{
+						const FAppDef* const Older = BuiltBeforeRefusal(Registry, Field);
+						if (!Older)
+						{
+							throw FError(Wrong);
+						}
+						Warnings.push_back({Older->Name, Wrong});
+					}
+					if (!Field.SumOf.empty())
+					{
+						CheckTotal(*Model, Field, Steps);
+					}
 					NotePath({Model, Slot}, Steps);
 					std::copy_if(Steps.begin(), Steps.end(), std::back_inserter(Uses[{Model, Slot}]), [](const FFieldAt& Step)
 					{ return Step.first->Fields[Step.second].Computed(); });

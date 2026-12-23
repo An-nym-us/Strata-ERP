@@ -16,14 +16,19 @@ namespace Strata::Server
 		{
 			Client.load_ca_cert_store(Trusted.data(), Trusted.size());
 		}
+		if (Address.ends_with(".localhost")) // this computer by any such name (RFC 6761), which not every system looks up
+		{
+			Client.set_direct_hostname_addr_map({{Address, "127.0.0.1"}});
+		}
 		Client.set_connection_timeout(5, 0); // untested: only a server that does not answer at all waits this long, and the usual is longer
-		Client.set_read_timeout(60, 0);      // untested: as above
+		Client.set_read_timeout(600, 0);     // untested: only a busy computer needs it: PostgreSQL may take minutes to write what a removed database waits for
 		httplib::Headers Sent;
 		for (const auto& [Key, Value] : Headers)
 		{
 			Sent.emplace(Key, Value);
 		}
 		const httplib::Result Result = Method == "GET"       ? Client.Get(Path, Sent)
+		                               : Method == "HEAD"    ? Client.Head(Path, Sent)
 		                               : Method == "OPTIONS" ? Client.Options(Path, Sent)
 		                                                     : Client.Post(Path, Sent, Body, ContentType);
 		if (!Result)

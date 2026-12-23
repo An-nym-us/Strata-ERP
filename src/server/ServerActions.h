@@ -19,14 +19,21 @@ namespace Strata::Server
 	FJson RunActionInContext(FRequest& ClientRequest, FModelClass* Model, const std::string& Action, const FJson& In);
 
 	// ---- ServerActions.cpp
+	// Each answers POST /api/models/<model>/<action> for a signed-in person, as them: a model they are allowed nothing on is
+	// answered as one that does not exist, and their rights and record rules decide which records and fields there are.
 
+	// {"domain", "limit", "offset" or "from"/"until"/"last", "order", "active_test"?, "fields"?}: the ids of the records the
+	// person may read that match, a page of them, with "more" when there are others; with "fields", their values too.
 	FJson DoSearch(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// How many records a search would find, without fetching them.
 	FJson DoCount(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
+	// {"ids", "fields"?}: the values of those records, of the fields the person may see; a record they may not read is refused.
 	FJson DoRead(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
+	// {"values"}: makes a record and gives its "id"; given a list of values, makes them together, all or none, and gives
+	// their "ids". For whoever may create the model's records.
 	FJson DoCreate(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// The same values for several records, or, as "each", its own for each of them: all of it or nothing.
@@ -39,12 +46,19 @@ namespace Strata::Server
 	// sent, stays after them. Two with the same number keep the order they have by the model's own.
 	FJson DoResequence(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
+	// {"ids"}: deletes those records, for whoever may delete each of them; too many for one go are gone at once and taken
+	// away by a background job, whose id is given as "job".
 	FJson DoUnlink(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
+	// {"ids", "values"?}: a copy of each record, with the values given in place of its own; for whoever may read them and
+	// create the model's records. Gives the new ids.
 	FJson DoCopy(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
+	// {}: the values a new record would start with, of the fields the person may see; nothing is made.
 	FJson DoDefaultGet(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
+	// {"name"?, "domain"?, "limit"?}: [id, display name] of the records whose name holds the text, among those the person may
+	// read; what a field linking to the model offers as it is typed in.
 	FJson DoNameSearch(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// {"id"?, "values", "field"}: what a form holds after a field changed, and, when its onchange methods
@@ -54,6 +68,7 @@ namespace Strata::Server
 	// it in: {"warning": "..."}, empty when nothing. The save is made and taken back; other models are not asked.
 	FJson DoCheckSave(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
+	// {"ids"}: those of the ids that are records the person may read; one deleted, or hidden from them, is left out alike.
 	FJson DoExists(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// ---- ServerCall.cpp

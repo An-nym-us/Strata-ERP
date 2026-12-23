@@ -47,13 +47,16 @@ namespace Strata::Databases
 		void Backup(const std::string& Source, bool bFiles, const std::filesystem::path& To) const;
 		// `bCopy`: the one it was made of lives on somewhere.
 		void Restore(const std::filesystem::path& From, const std::string& Name, bool bCopy, bool bSilent) const;
-		// For good.
+		// For good, with its files. Those in a bucket that another database still reads are kept, and that is said.
 		void Remove(const std::string& Name) const;
 
 	private:
 		class FHalfMade;
 		std::string Server() const; // the connection that is to no Strata
 		void ClearLeftovers() const;
+		// A database that was never ready goes, with its files; what is kept of them is said in the log. One half removed (its
+		// removal was cut off) cannot be asked where its files in a bucket are.
+		void RemoveUnready(const std::string& Name, bool bHalfRemoved = false) const;
 		// Opens the new database once and writes into it what is said.
 		void Prepare(const std::string& Database, const std::string& Said) const;
 		void RunPostgres(const std::string& Program, const std::string& Database, const std::vector<std::string>& Words) const;

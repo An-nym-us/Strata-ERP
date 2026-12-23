@@ -15,3 +15,13 @@ monitor/monitor.conf
 # its keys and password files, named in monitor.conf.example
 monitor/*.key
 monitor/*password*
+# The owner's notes live beside the project, out of git (the owner, 2026-12-19): tools/lib.mjs, "notes".
+/PLAN.md
+/OPEN.md
+/ROADMAP.md
+/AGENTS.md
+/INDEX.md
+/INDEX-symbols.md
+/REFERENCE.md
+/research/
+/*-RESEARCH.md

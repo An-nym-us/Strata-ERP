@@ -55,6 +55,31 @@ test('fake Strata reports satisfy contract v1 at several sequence points', () =>
   }
 })
 
+test('fake Strata reports carry changing sessions, job counts and database pool readings', () => {
+  const startedAt = new Date('2026-01-01T00:00:00Z')
+  const reports = Array.from({ length: 18 }, (_, sequence) =>
+    makeFakeReport({
+      server: 'erp-1',
+      startedAt,
+      sentAt: new Date(startedAt.getTime() + sequence * 10000),
+      sequence,
+    }),
+  )
+  for (const report of reports) {
+    assert.ok(Number.isFinite(report.sessions_open) && report.sessions_open >= 0)
+    assert.deepEqual(Object.keys(report.jobs).sort(), ['failed', 'queued', 'running'])
+    assert.ok(Object.values(report.jobs).every((value) => Number.isFinite(value) && value >= 0))
+    assert.deepEqual(Object.keys(report.database).sort(), ['pool_in_use', 'pool_size', 'wait_ms_p95'])
+    assert.ok(Object.values(report.database).every((value) => Number.isFinite(value) && value >= 0))
+    assert.ok(report.database.pool_in_use <= report.database.pool_size)
+  }
+  assert.ok(new Set(reports.map((report) => report.sessions_open)).size > 1)
+  assert.ok(new Set(reports.map((report) => report.jobs.queued)).size > 1)
+  assert.ok(new Set(reports.map((report) => report.jobs.failed)).size > 1)
+  assert.ok(new Set(reports.map((report) => report.database.pool_in_use)).size > 1)
+  assert.ok(new Set(reports.map((report) => report.database.wait_ms_p95)).size > 1)
+})
+
 test('agent and fake Strata senders are both accepted by the monitor report endpoint', async () => {
   const store = makeStubStore()
   const running = await startMonitorServer({ store, clock: () => new Date('2026-01-01T00:00:10Z') })

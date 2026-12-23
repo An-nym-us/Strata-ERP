@@ -31,6 +31,26 @@ namespace Strata::Server::Session
 		return FSentHeaders(In).Of("asked-by-itself") == "1";
 	}
 
+	std::optional<FReply> RefusedBeforeAnything(const Core::Auth::FWho& Who, const FHeaders& In)
+	{
+		if (!Who.Uid || Who.bMustChange || Who.bMustSetUp)
+		{
+			return !Who.Uid ? LoginFirst() : Who.bMustChange ? ChangeFirst()
+			                                                 : SetUpFirst();
+		}
+		return RefusedForSomebodyElse(In, Who.Uid);
+	}
+
+	std::optional<FReply> RefusedForSomebodyElse(const FHeaders& In, st_id Uid)
+	{
+		const std::string Meant = FSentHeaders(In).Of("asked-for-user");
+		if (!Meant.empty() && Meant != std::to_string(Uid))
+		{
+			return Refuse(409, "this page was showing somebody else, and another person has logged in in this browser since: it loads again as them, and nothing was done", "user_changed");
+		}
+		return std::nullopt;
+	}
+
 	std::string BearerOf(const FHeaders& In)
 	{
 		const std::string Given = FSentHeaders(In).Of("authorization");
@@ -151,7 +171,12 @@ namespace Strata::Server::Session
 		if (Who != FRoute::Anyone)
 		{
 			Asked.Who = Identify(In);
-			if (const std::optional<FReply> Refused = RefusedTo(Asked.Who, What, Who, Path.bSettingUp))
+			std::optional<FReply> Refused = RefusedTo(Asked.Who, What, Who, Path.bSettingUp);
+			if (!Refused && Asked.Who.Uid)
+			{ // a password, companies or keys changed from a tab still showing somebody else would be the new person's (364)
+				Refused = RefusedForSomebodyElse(In, Asked.Who.Uid);
+			}
+			if (Refused)
 			{
 				return *Refused;
 			}

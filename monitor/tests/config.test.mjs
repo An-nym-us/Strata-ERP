@@ -38,6 +38,7 @@ test('configuration reads options and resolves each watch password_file beside m
         'db_name = history',
         'db_user = hub',
         'db_password = secret value',
+        'db_ca_file = authorities/history.pem',
         '',
         '[watch:erp-db]',
         'host = pg.internal',
@@ -45,6 +46,7 @@ test('configuration reads options and resolves each watch password_file beside m
         'database = erp',
         'user = monitor_login',
         'password_file = watch-login.txt',
+        'ca_file = authorities/erp.pem',
       ].join('\n'),
       'utf8',
     )
@@ -58,8 +60,9 @@ test('configuration reads options and resolves each watch password_file beside m
     assert.equal(config.dbName, 'history')
     assert.equal(config.dbUser, 'hub')
     assert.equal(config.dbPassword, 'secret value')
+    assert.equal(config.dbCaFile, join(folder, 'authorities', 'history.pem')) // beside monitor.conf, read only when used
     assert.deepEqual(config.watches, [
-      { name: 'erp-db', host: 'pg.internal', port: 5433, database: 'erp', user: 'monitor_login', password: '  pass with spaces  ' },
+      { name: 'erp-db', host: 'pg.internal', port: 5433, database: 'erp', user: 'monitor_login', password: '  pass with spaces  ', caFile: join(folder, 'authorities', 'erp.pem') },
     ])
   } finally {
     rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })

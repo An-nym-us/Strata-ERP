@@ -10,6 +10,8 @@ namespace Strata::Server::Session
 	namespace
 	{
 
+		// POST /api/session/password, for whoever is logged in: changes their own password, the old one given ({"old", "new"});
+		// one who must choose a new password gives only the new. Every other login of theirs ends.
 		FReply ChangePassword(const FAsked& Asked)
 		{
 			const Auth::FWho& Who = Asked.Who;
@@ -78,12 +80,31 @@ namespace Strata::Server::Session
 			return Answer(Made.Key.empty() ? FJson{{"sent", Made.Email}} : FJson{{"key", Made.Key}});
 		}
 
+		// POST /api/session/password/link/end, for who manages users (Access Rights): takes back the link to choose a password
+		// of the user {"id"} names, and writes it down; the same answer whether there was one or not.
+		FReply EndPasswordLink(const FAsked& Asked)
+		{
+			if (!Asked.bManages)
+			{
+				return Refuse(403, "only someone who manages users (Access Rights) takes back another user's link to choose a password");
+			}
+			const std::optional<st_id> Whose = IdOf(Asked.Given);
+			if (!Whose)
+			{
+				return Refuse(422, "say whose: {\"id\": <the user's id>}");
+			}
+			Auth::EndPasswordLink(Asked.Who.Uid, *Whose);
+			return Answer(FJson::object());
+		}
+
 		// Whether the login page offers a link to who forgot their password (GET), and asking for one by login (POST). The
 		// answer to a POST is the same whoever the login is, or none: nothing tells who has an account here.
 		FReply ForgotOffered(const FAsked&)
 		{
 			return Answer(FJson{{"offered", Auth::OffersForgotLinks()}});
 		}
+		// POST /api/session/password/forgot, open to anyone: a moment later the active user of {"login"} is mailed a link to
+		// choose a password, if the database offers such links; the answer is the same, and as quick, whoever is named.
 		FReply SendForgotLink(const FAsked& Asked)
 		{
 			Auth::NoteForgotten(TextOf(Asked.Given, "login")); // nothing here may look at whose login it is: the time would tell
@@ -112,6 +133,7 @@ namespace Strata::Server::Session
 		Routes["password"] = {nullptr, ChangePassword};
 		Routes["password/give"] = {nullptr, GivePassword};
 		Routes["password/link"] = {nullptr, MakePasswordLink};
+		Routes["password/link/end"] = {nullptr, EndPasswordLink};
 		Routes["password/forgot"] = {ForgotOffered, SendForgotLink, FRoute::Anyone, FRoute::Anyone};
 		Routes["password/choose"] = {nullptr, ChooseWithLink, FRoute::Anyone};
 	}

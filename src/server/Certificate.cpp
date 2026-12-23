@@ -677,7 +677,59 @@ namespace Strata::Core
 		FPrivateKey Key;
 	};
 
+	struct FServedCertificate::FByDatabase
+	{
+		std::map<std::string, std::shared_ptr<const FLoaded>> Loaded;
+		std::function<std::string(const std::string&)> DatabaseOf;
+	};
+
 	void FServedCertificate::Take(const FCertificate& Pair)
+	{
+		std::shared_ptr<const FLoaded> Loaded = Load(Pair);
+		const std::lock_guard Lock(Mutex);
+		Held = std::move(Loaded);
+	}
+
+	std::vector<std::string> FServedCertificate::TakeForDatabases(const std::map<std::string, FCertificate>& ByDatabase, std::function<std::string(const std::string&)> DatabaseOf)
+	{
+		auto Made = std::make_shared<FByDatabase>();
+		Made->DatabaseOf = std::move(DatabaseOf);
+		std::vector<std::string> Problems;
+		for (const auto& [Database, Pair] : ByDatabase)
+		{
+			try
+			{
+				Made->Loaded[Database] = Load(Pair);
+			}
+			catch (const FError& Problem)
+			{
+				Problems.push_back(Database + ": " + Problem.what());
+			}
+		}
+		const std::lock_guard Lock(Mutex);
+		Databases = std::move(Made);
+		return Problems;
+	}
+
+	std::shared_ptr<const FServedCertificate::FLoaded> FServedCertificate::For(const std::string& Name) const
+	{
+		std::shared_ptr<const FByDatabase> Known;
+		{
+			const std::lock_guard Lock(Mutex);
+			Known = Databases;
+		}
+		if (Known && !Name.empty())
+		{
+			const auto Found = Known->Loaded.find(Known->DatabaseOf(Name));
+			if (Found != Known->Loaded.end() && IsMadeFor(Found->second->Own.get(), Name))
+			{
+				return Found->second;
+			}
+		}
+		return Now();
+	}
+
+	std::shared_ptr<const FServedCertificate::FLoaded> FServedCertificate::Load(const FCertificate& Pair)
 	{
 		auto Loaded = std::make_shared<FLoaded>();
 		Loaded->Text = Pair.Certificate;
@@ -691,8 +743,7 @@ namespace Strata::Core
 			Require(sk_X509_push(Loaded->SignedBy.get(), Next) > 0, "the certificate cannot be read");
 		}
 		ERR_clear_error(); // the end of the text
-		const std::lock_guard Lock(Mutex);
-		Held = std::move(Loaded);
+		return Loaded;
 	}
 
 	std::shared_ptr<const FServedCertificate::FLoaded> FServedCertificate::Now() const
@@ -708,12 +759,21 @@ namespace Strata::Core
 
 	bool FServedCertificate::IsFor(const std::string& Name) const
 	{
-		return IsMadeFor(Now()->Own.get(), Name);
+		return IsMadeFor(For(Lower(Name))->Own.get(), Name);
 	}
 
 	int FServedCertificate::Show(void* Ssl, void* Self)
 	{
-		const std::shared_ptr<const FLoaded> Loaded = static_cast<const FServedCertificate*>(Self)->Now();
+		const char* const Asked = SSL_get_servername(static_cast<SSL*>(Ssl), TLSEXT_NAMETYPE_host_name);
+		std::shared_ptr<const FLoaded> Loaded;
+		try
+		{
+			Loaded = static_cast<const FServedCertificate*>(Self)->For(Asked ? Lower(Asked) : std::string());
+		}
+		catch (...) // untested (always so): only memory running out; the handshake must not throw
+		{
+			return 0;
+		}
 		return SSL_use_cert_and_key(static_cast<SSL*>(Ssl), Loaded->Own.get(), Loaded->Key.get(), Loaded->SignedBy.get(), 1);
 	}
 

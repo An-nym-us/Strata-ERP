@@ -306,6 +306,37 @@ static void RemoteTests()
 		Read = Post(Notes + "/read", FJsonDoc{{"ids", IdList({First})}, {"fields", {"name", "points"}}});
 		CHECK(Read.Body["records"] == FJsonDoc::array({FJsonDoc{{"id", First}, {"name", "renamed"}, {"points", 10}}}));
 
+		// A save from a screen says what the screen showed of the fields it changes: where somebody saved something else
+		// there meanwhile, nothing is overwritten, and the answer says what is there now.
+		const auto Save = [&](st_id Id, const FJsonDoc& Values, const FJsonDoc& Was)
+		{ return Post(Notes + "/write", FJsonDoc{{"ids", IdList({Id})}, {"values", Values}, {"was", Was}}); };
+		CHECK(Save(First, {{"points", 11}}, {{"points", 10}}).Body["ok"] == true);
+		const FRemote Stale = Save(First, {{"points", 12}, {"name", "stale"}}, {{"points", 10}, {"name", "renamed"}}); // the screen still shows 10
+		CHECK(Stale.Status == 409 && Stale.Body["error"]["name"] == "ChangedMeanwhile");
+		CHECK(Stale.Body["error"]["details"]["theirs"] == FJsonDoc({{"points", 11}}));                                                             // only the field that differs
+		CHECK(Stale.Body["error"]["details"]["by"]["id"].is_number() && !Stale.Body["error"]["details"]["by"]["name"].get<std::string>().empty()); // who saved last
+		CHECK(Post(Notes + "/read", FJsonDoc{{"ids", IdList({First})}, {"fields", {"name", "points"}}}).Body["records"][0] == FJsonDoc({{"id", First}, {"name", "renamed"}, {"points", 11}}));
+		CHECK(Save(First, {{"name", "named again"}}, {{"name", "renamed"}}).Body["ok"] == true);           // what changed in a field it leaves alone is no clash
+		CHECK(Save(First, {{"points", 12}}, Stale.Body["error"]["details"]["theirs"]).Body["ok"] == true); // theirs seen, mine kept
+		// A link is the record it points at, whatever that one is called by now; none is none.
+		const FJsonDoc ParentShown = Post(Notes + "/read", FJsonDoc{{"ids", IdList({Second})}, {"fields", {"parent_id"}}}).Body["records"][0]["parent_id"];
+		CHECK(Save(Second, {{"parent_id", First}}, {{"parent_id", ParentShown}}).Body["ok"] == true);
+		CHECK(Save(Second, {{"points", 1}}, {{"parent_id", {{"id", First}, {"name", "as it was called"}}}}).Body["ok"] == true);
+		CHECK(Save(Second, {{"points", 2}}, {{"parent_id", First}}).Body["ok"] == true);
+		CHECK(Save(Second, {{"parent_id", nullptr}}, {{"parent_id", nullptr}}).Body["error"]["details"]["theirs"]["parent_id"]["id"] == First);
+		CHECK(Save(Second, {{"parent_id", nullptr}}, {{"parent_id", First}}).Body["ok"] == true);
+		const FRemote Each = Post(Notes + "/write", ParseJsonWithIds(R"({"each": [{"id": #, "values": {"points": 20}, "was": {"points": 12}}, {"id": #, "values": {"points": 21}, "was": {"points": 0}}]})", {First, Second}));
+		CHECK(Each.Status == 409 && Each.Body["error"]["details"]["theirs"] == FJsonDoc({{"points", 2}})); // the second is not as shown: neither is saved
+		CHECK(Post(Notes + "/read", FJsonDoc{{"ids", IdList({First})}, {"fields", {"points"}}}).Body["records"][0]["points"] == 12);
+		const auto NotSaved = [&](const FJsonDoc& Ids, const FJsonDoc& Was, const char* Words)
+		{
+			const FRemote Got = Post(Notes + "/write", FJsonDoc{{"ids", Ids}, {"values", {{"points", 1}}}, {"was", Was}});
+			return Got.Status == 400 && Has(Got.Body["error"]["message"].get<std::string>(), Words);
+		};
+		CHECK(NotSaved(IdList({First, Second}), {{"points", 12}}, "\"was\" goes with one record"));
+		CHECK(NotSaved(IdList({First}), 3, "\"was\" goes with one record"));
+		CHECK(NotSaved(IdList({First}), {{"nowhere", 3}}, "nowhere"));
+
 		// Lists of records: remove some, add some, or replace the list.
 		auto ParentOfSecond = [&]
 		{ return Post(Notes + "/read", FJsonDoc{{"ids", IdList({Second})}, {"fields", {"parent_id"}}}).Body["records"][0]["parent_id"]; };
@@ -399,6 +430,51 @@ static void RemoteTests()
 		CHECK(bMissing);
 	});
 
+	Run("remote: who a request came from is said by a trusted proxy alone, and only as an address (371)", [&]
+	{
+		const std::vector<std::string> Trusted = {"127.0.0.1", "10.0.0.2"};
+		const auto Behind = [&](const char* From, const char* Said)
+		{ return Server::AddressBehind(From, Said, Trusted); };
+		CHECK_EQ(Behind("127.0.0.1", "203.0.113.7"), "203.0.113.7");
+		CHECK_EQ(Behind("127.0.0.1", "2001:db8::1"), "2001:db8::1");
+		CHECK_EQ(Behind("198.51.100.1", "203.0.113.7"), "198.51.100.1"); // a visitor says what they like: not believed
+		CHECK_EQ(Behind("127.0.0.1", ""), "127.0.0.1");
+		// Each proxy adds who reached it: what the visitor wrote comes first, and is passed over.
+		CHECK_EQ(Behind("127.0.0.1", "1.1.1.1, 203.0.113.7"), "203.0.113.7");
+		CHECK_EQ(Behind("127.0.0.1", "1.1.1.1, 203.0.113.7, 10.0.0.2"), "203.0.113.7"); // two proxies of ours
+		CHECK_EQ(Behind("127.0.0.1", "10.0.0.2,127.0.0.1"), "127.0.0.1");               // none but ours
+		for (const char* Wrong : {"evil.example", "203.0.113.7:443", "[2001:db8::1]", "203.0.113.7\r\nX: y", "1.1.1.1, nonsense", ","})
+		{
+			CHECK_EQ(Behind("127.0.0.1", Wrong), "127.0.0.1");
+		}
+		// The system reads an address up to a zero byte: what comes after must not ride along (found by the fuzzer).
+		static constexpr char Hidden[] = "2001:db8::\0\0\0\0\0\0"
+										 "1,127.0.0.1";
+		CHECK_EQ(Server::AddressBehind("127.0.0.1", std::string(Hidden, sizeof Hidden - 1), Trusted), "127.0.0.1");
+	});
+
+	Run("remote: a request is answered with as many records as it asks for, all of them with 0", [&]
+	{
+		CHECK(Fresh({"tremote"}));
+		constexpr size_t Many = 10'001; // the owner, 2026-12-22: no cap on what a search finds; there was one of 10,000 for a while (376)
+		{
+			auto Handle = Host::NewEnv();
+			const FEnv Env(Handle.get());
+			Env["t.note"].CreateMany(std::vector<FVals>(Many, Env.Vals({{"name", "many"}})));
+			Env.Commit();
+		}
+		for (const char* Asked : {R"({"limit": 0})", R"({"limit": 100000})", R"({"limit": 10001})"})
+		{
+			const FRemote All = Post(Notes + "/search", ParseJson(Asked));
+			CHECK(All.Body["ids"].size() == Many && All.Body["more"] == false);
+			CHECK_EQ(Post(Notes + "/name_search", ParseJson(Asked)).Body["result"].size(), Many);
+		}
+		const FRemote AllButOne = Post(Notes + "/search", ParseJson(R"({"limit": 10000})"));
+		CHECK(AllButOne.Body["ids"].size() == Many - 1 && AllButOne.Body["more"] == true);
+		const FJsonDoc Ids = Post(Notes + "/search", ParseJson(R"({"limit": 0})")).Body["ids"];
+		CHECK_EQ(Post(Notes + "/read", FJsonDoc{{"ids", Ids}, {"fields", {"name"}}}).Body["records"].size(), Many);
+	});
+
 	Run("remote: what a client sends is checked before it reaches a model", [&]
 	{
 		CHECK(Fresh({"tremote", "tstep"}));
@@ -471,8 +547,6 @@ static void RemoteTests()
 		REFUSED(Notes + "/read", R"({"ids": ["x"]})", 400, "\"ids\" is a list of record ids");
 		REFUSED(Notes + "/name_search", R"({"name": 5})", 400, "\"name\" is the text to look for");
 		REFUSED(Notes + "/name_search", R"({"limit": "x"})", 400, "\"limit\" is a whole number");
-		REFUSED(Notes + "/name_search", R"({"limit": 1000001})", 400, "\"limit\" is a whole number");
-		CHECK_EQ(Post(Notes + "/name_search", FJsonDoc{{"limit", 1000000}}).Status, 200);
 		REFUSED(Notes + "/onchange", R"({"id": "x"})", 400, "\"id\" is the id of the record being edited");
 		REFUSED(Notes + "/onchange", R"({"field": 5})", 400, "\"field\" is the name of the field that was changed");
 		CHECK_EQ(Post(Notes + "/onchange", ParseJson(R"({"id": null, "values": {"name": "n"}, "field": "name"})")).Status, 200);
@@ -573,7 +647,8 @@ static void RemoteTests()
 		CHECK(Post(Partners + "/read", FJsonDoc{{"ids", IdList({Ada})}, {"fields", {"name"}}}).Body["records"][0]["name"] == "Ada");
 
 		CHECK(Post(Orders + "/search", ParseJson(R"({"domain": [["line_ids.price", ">", 100]]})")).Body["ids"] == IdList({Order}));
-		CHECK(Post(Partners + "/search", ParseJson(R"({"domain": [["revenue", ">=", 340]]})")).Body["ids"] == IdList({Ada}));
+		CHECK(Post(Partners + "/search", ParseJson(R"({"domain": [["order_ids.total_amount", ">=", 340]]})")).Body["ids"] == IdList({Ada}));
+		CHECK(Has(Post(Partners + "/search", ParseJson(R"({"domain": [["revenue", ">=", 340]]})")).Error(), "search the children instead"));
 		FRemote Set = Post(Orders + "/write", FJsonDoc{{"ids", IdList({Order})}, {"values", {{"total_amount", 1}}}});
 		CHECK_EQ(Set.Status, 422);
 		CHECK(Has(Set.Error(), "cannot be set directly"));
@@ -738,8 +813,8 @@ static void RemoteTests()
 		{
 			CHECK_EQ(Wrong, std::string());
 		}
-		const Server::FReply Models = Asked("GET", "/api/models?x=/y", "");
-		CHECK(Models.Status == 200 && Models.Body == Asked("GET", "/api/models", "").Body); // what follows the question mark is no part of the path
+		// A path comes without its query string (the edge gives that apart, Server::QueryString): a '?' is a letter of it.
+		CHECK_EQ(Told("GET", "/api/models?x=/y", "", 404, "there is no 'models?x=' under /api"), std::string());
 	});
 
 	Run("remote: JSON-RPC calls written wrongly are told so, under their own id where they have one", [&]
@@ -937,9 +1012,11 @@ static void UnusualRequestTests()
 		const std::string Unfinished = Pretend::SentAsWritten(Port, Made("Unfinished", 100));
 		CHECK(Has(Unfinished, " 400 ") && !Has(Unfinished, "took too long to arrive"));
 		CHECK_EQ(Contacts("Unfinished"), int64_t(0));
-		// Longer than it may take.
-		Server::SetSmallBodyTime(std::chrono::milliseconds(100));
-		const std::string Late = Pretend::SentAsWritten(Port, Made("Too slow", 0), std::chrono::milliseconds(400));
+		// Longer than it may take: no time at all, so that whatever comes is late however busy the computer is. Sent in one piece, for
+		// nothing may be on its way when the server ends the connection.
+		Server::SetSmallBodyTime(std::chrono::milliseconds(0));
+		const std::vector<std::string> Slow = Made("Too slow", 0);
+		const std::string Late = Pretend::SentAsWritten(Port, {Slow[0] + Slow[1]});
 		CHECK(Has(Late, " 408 ") && Has(Late, "took too long to arrive"));
 		Server.Stop();
 		CHECK_EQ(Contacts("Cut off"), int64_t(0));
@@ -1038,6 +1115,15 @@ static void ClientPagesTest()
 		CHECK(Has(Page.Header("Content-Security-Policy"), "script-src 'self';") && Has(Page.Header("Content-Security-Policy"), "frame-ancestors 'none'"));
 		CHECK(Has(Page.Header("Content-Security-Policy"), "frame-src 'self' blob:")); // the Print Station prints a PDF it made itself
 		CHECK(Page.Header("X-Frame-Options") == "DENY" && Page.Header("X-Content-Type-Options") == "nosniff" && Page.Header("Referrer-Policy") == "no-referrer");
+		// Asked with HEAD, as scanners ask, the page says the same rules (httplib's file handler sees GET only).
+		const Server::FReply Head = Server::Request("127.0.0.1", Server.Port(), "HEAD", "/");
+		CHECK(Head.Status == 200 && Head.Header("Content-Security-Policy") == Page.Header("Content-Security-Policy") && Head.Header("X-Frame-Options") == "DENY" &&
+		      Head.Header("Referrer-Policy") == "no-referrer");
+		// Asked whether its copy is still good, the answer "not modified" says the same rules (httplib answers it before the
+		// file handler).
+		const Server::FReply Same = Server::Request("127.0.0.1", Server.Port(), "GET", "/", "", {{"If-None-Match", Page.Header("ETag")}});
+		CHECK(Same.Status == 304 && Same.Header("Content-Security-Policy") == Page.Header("Content-Security-Policy") && Same.Header("X-Frame-Options") == "DENY" &&
+		      Same.Header("X-Content-Type-Options") == "nosniff" && Same.Header("Referrer-Policy") == "no-referrer");
 		const Server::FReply Script = Server::Request("127.0.0.1", Server.Port(), "GET", "/assets/app.js");
 		CHECK(Script.Status == 200 && Script.Body == "console.log('strata')" && Script.Header("Cache-Control").empty());
 		const Server::FReply Info = Server::Request("127.0.0.1", Server.Port(), "GET", "/api", "", AdminHeaders());

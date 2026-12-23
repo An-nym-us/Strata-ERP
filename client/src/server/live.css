@@ -1,4 +1,4 @@
-/* Screens that follow what others save: what is new lights up once, the button for what waits, who else is here, and the newer version of a form. */
+/* Screens that follow what others save: what is new lights up once, the button for what waits, who else is here, the newer version of a form, and a save whose fields changed meanwhile. */
 @keyframes lit {
   0%, 25% { background-color: color-mix(in srgb, var(--accent) 34%, transparent); }
   100% { background-color: transparent; }
@@ -50,6 +50,40 @@
 .newer.losing-access {
   border-color: var(--danger);
   background: color-mix(in srgb, var(--danger) 12%, var(--paper));
+}
+.newer.clash {
+  display: grid;
+  gap: 10px;
+}
+.clash-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.clash-fields {
+  display: grid;
+  gap: 8px;
+}
+.clash-field {
+  display: flex;
+  align-items: center;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+}
+.clash-field b {
+  min-width: 90px;
+}
+.clash-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.clash-actions {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: auto;
 }
 .faces.others .face {
   box-shadow: 0 0 0 2px var(--series-3);

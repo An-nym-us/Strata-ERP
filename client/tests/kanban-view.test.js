@@ -4,28 +4,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { createRenderer } from 'vue'
-
+import { createApp } from './drawing.js'
+import { loadComponent, moduleOf } from './component.js'
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
 const { parseXml } = await import('../src/views/xml.js')
 const componentFile = new URL('../src/boards/KanbanView.vue', import.meta.url)
-const moduleOf = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
-
-// Loads the component's own script block with its imports pointed at the real files (or a
-// stub for what needs a browser, a server, or a route), so the tests drive the setup() the
-// browser uses. No template is compiled.
-async function loadComponent(stubs) {
-  const found = /<script>([\s\S]*?)<\/script>/.exec(readFileSync(componentFile, 'utf8'))
-  assert.ok(found)
-  const code = found[1].replace(/from '([^']+)'/g, (whole, spec) => {
-    if (spec === 'vue') {
-      return `from '${import.meta.resolve('vue')}'`
-    }
-    return `from '${stubs[spec] || new URL(spec, componentFile).href}'`
-  })
-  return (await import(moduleOf(code))).default
-}
 
 const stubs = {
   '../search/search.js': moduleOf('export function useSearch() { return globalThis.__board.search }'),
@@ -42,17 +26,8 @@ const stubs = {
   '../shared/texts.js': moduleOf('export function t(text) { return text }'),
 }
 
-const KanbanView = await loadComponent(stubs)
+const KanbanView = await loadComponent(componentFile, stubs)
 
-// A renderer with no real nodes: the component's setup() runs, onMounted and onBeforeUnmount
-// fire, and its returned state is driven directly. The template is not drawn.
-const nodeOps = {
-  insert() {}, remove() {}, createElement(tag) { return { tag } }, createText(text) { return { text } },
-  createComment(text) { return { comment: text } }, setText() {}, setElementText() {}, parentNode() { return null },
-  nextSibling() { return null }, querySelector() { return null }, setScopeId() {}, cloneNode() { return {} },
-  insertStaticContent() { return [{}, {}] }, patchProp() {},
-}
-const { createApp } = createRenderer(nodeOps)
 
 async function settle(check) {
   for (let tries = 0; tries < 200; tries += 1) {
@@ -67,7 +42,7 @@ async function settle(check) {
 let boards = 0
 
 // A board of two columns with a server that remembers the records and their order in each.
-async function openBoard({ sequenced = false, order = '', draggable = true, grouped = true, refuse = false, may: rights = { create: true, write: true, unlink: true } } = {}) {
+async function openBoard({ sequenced = false, order = '', draggable = true, grouped = true, refuse = false, clash = false, may: rights = { create: true, write: true, unlink: true } } = {}) {
   const fields = {
     name: { name: 'name', type: 'char' },
     stage_id: { name: 'stage_id', type: 'many2one', model: 'board.stage' },
@@ -117,11 +92,27 @@ async function openBoard({ sequenced = false, order = '', draggable = true, grou
     }
     throw new Error(`the board asked for an unexpected ${action}`)
   }
+  let clashLeft = clash
+  const cameMeanwhile = (id) => {
+    if (!clashLeft) {
+      return null
+    }
+    clashLeft = false
+    records.get(id).name = 'Theirs'
+    return Object.assign(new Error('Somebody else saved this record since it was shown here.'), {
+      kind: 'ChangedMeanwhile',
+      details: { theirs: { stage_id: records.get(id).stage_id }, by: { id: 2, name: 'Ada' } },
+    })
+  }
   const model = async (name, action, body) => {
     calls.push({ action, body })
     if (action === 'write') {
       if (refuse) {
         throw new Error('Access denied')
+      }
+      const clashProblem = cameMeanwhile(body.ids[0])
+      if (clashProblem) {
+        throw clashProblem
       }
       for (const id of body.ids) {
         setValues(id, body.values)
@@ -130,6 +121,10 @@ async function openBoard({ sequenced = false, order = '', draggable = true, grou
     }
     if (action === 'resequence') {
       const moved = body.moved || {}
+      const clashProblem = moved.id !== undefined ? cameMeanwhile(moved.id) : null
+      if (clashProblem) {
+        throw clashProblem
+      }
       if (moved.id !== undefined && moved.values) {
         setValues(moved.id, moved.values)
       }
@@ -251,7 +246,7 @@ test('a card still moves to another column where no order field is kept', async 
     moveOver(state, drag, state.data.columns[1], 1000)
     assert.deepEqual(idsIn(state.data.columns[1]), [4, 1])
     await drag.drop()
-    assert.deepEqual(server.calls[0], { action: 'write', body: { ids: [1], values: { stage_id: 2 } } })
+    assert.deepEqual(server.calls[0], { action: 'write', body: { ids: [1], values: { stage_id: 2 }, was: { stage_id: 1 } } })
     assert.deepEqual(server.calls.map((call) => call.action), ['write', 'read'])
     assert.deepEqual(idsIn(state.data.columns[1]), [4, 1])
     assert.equal(state.data.columns[1].records.find((one) => one.id === 1).stage_id, 2)
@@ -267,7 +262,7 @@ test('a board with a sequence field sends the new order within the column', asyn
     moveOver(state, drag, state.data.columns[0], 1000)
     assert.deepEqual(idsIn(state.data.columns[0]), [2, 3, 1])
     await drag.drop()
-    assert.deepEqual(server.calls, [{ action: 'resequence', body: { ids: [2, 3, 1], moved: { id: 1, values: {} } } }])
+    assert.deepEqual(server.calls, [{ action: 'resequence', body: { ids: [2, 3, 1], moved: { id: 1, values: {}, was: {} } } }])
     assert.deepEqual(idsIn(state.data.columns[0]), [2, 3, 1])
     assert.deepEqual(server.columns[1], [2, 3, 1])
   })
@@ -303,7 +298,7 @@ test('Move to… sends the same move as a drop, to the chosen column and no othe
     assert.equal(state.hasMenu, true, 'a card with only Move to… still has its menu')
     await state.moveTo(from.records[0], from, to)
     assert.deepEqual(server.calls, dropped, 'the menu makes the same server request as the drop')
-    assert.deepEqual(server.calls[0], { action: 'write', body: { ids: [1], values: { stage_id: 2 } } })
+    assert.deepEqual(server.calls[0], { action: 'write', body: { ids: [1], values: { stage_id: 2 }, was: { stage_id: 1 } } })
     assert.deepEqual(idsIn(state.data.columns[0]), [2, 3])
     assert.deepEqual(idsIn(state.data.columns[1]), [4, 1])
     assert.equal(board.undos.length, 1)
@@ -315,9 +310,39 @@ test('Move to… puts the card at the end of another column that keeps an order'
     const from = state.data.columns[0]
     const to = state.data.columns[1]
     await state.moveTo(from.records[0], from, to)
-    assert.deepEqual(server.calls[0], { action: 'resequence', body: { ids: [4, 1], moved: { id: 1, values: { stage_id: 2 } } } })
+    assert.deepEqual(server.calls[0], { action: 'resequence', body: { ids: [4, 1], moved: { id: 1, values: { stage_id: 2 }, was: { stage_id: 1 } } } })
     assert.deepEqual(idsIn(state.data.columns[0]), [2, 3])
     assert.deepEqual(idsIn(state.data.columns[1]), [4, 1])
+  })
+})
+
+test('a card field changed in place says what it showed, and a clash puts theirs in the card', async () => {
+  await withBoard({ clash: true }, async ({ state, server, board }) => {
+    const card = state.data.columns[0].records[0]
+    await state.change(card, 'name', 'Mine')
+    assert.deepEqual(server.calls[0], { action: 'write', body: { ids: [1], values: { name: 'Mine' }, was: { name: 'One' } } })
+    assert.equal(card.name, 'Theirs', 'the card shows what the server has now')
+    assert.equal(board.errors[0].kind, 'ChangedMeanwhile')
+  })
+})
+
+test('a card move changed meanwhile puts the card back, reads it again and shows the server message', async () => {
+  await withBoard({ sequenced: true, clash: true }, async ({ state, server, board }) => {
+    const from = state.data.columns[0]
+    const to = state.data.columns[1]
+    const drag = lift(state, board, from.records[0], from)
+    moveOver(state, drag, to, 1000)
+    await drag.drop()
+    assert.deepEqual(server.calls[0], { action: 'resequence', body: { ids: [4, 1], moved: { id: 1, values: { stage_id: 2 }, was: { stage_id: 1 } } } })
+    assert.deepEqual(idsIn(state.data.columns[0]), [1, 2, 3], 'the card is back in its own column and order')
+    assert.deepEqual(idsIn(state.data.columns[1]), [4])
+    assert.equal(state.data.columns[0].count, 3)
+    assert.equal(state.data.columns[1].count, 1)
+    assert.deepEqual(server.calls[1], { action: 'read', body: { ids: [1], fields: ['name', 'stage_id', 'sequence'] } })
+    assert.equal(state.data.columns[0].records.find((one) => one.id === 1).name, 'Theirs', 'the card is what the server has now')
+    assert.equal(board.errors.length, 1)
+    assert.match(board.errors[0].message, /Somebody else saved this record since it was shown here/)
+    assert.equal(board.undos.length, 0)
   })
 })
 

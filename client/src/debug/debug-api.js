@@ -1,5 +1,5 @@
 // The one place debug mode asks the server: a screen's technical facts, one record's kept data,
-// and saving a view's XML. A 403 or 404 is a refusal (the answer is null: "Not available").
+// asked by Settings. A 403 or 404 is a refusal (the answer is null: "Not available").
 
 // One POST under /api/debug with a JSON body: the response and its JSON, or null when the server
 // refuses this entry (403 or 404). No other request is tried after a refusal. A request that
@@ -57,29 +57,4 @@ export function debugScreen({ model, viewType, viewId, actionId } = {}) {
 // One record's identity, who made and changed it, its external id and its values as kept.
 export function debugRecord({ model, id } = {}) {
   return askDebugServer('/debug/record', { model: model || '', id: Number(id) })
-}
-
-// Saves one view's whole XML. Gives { ok: true, combined } with the screen's finished view after
-// the change; { ok: false, message, line } for a 422 whose text the server would not take (line
-// is the 1-based line in the sent XML when the server named one), or for a failure that left no
-// answer; null for 403 or 404 (not allowed to edit, or no such view: "Not available").
-export async function saveDebugView({ id, arch } = {}) {
-  let got
-  try {
-    got = await postDebug('/debug/view', { id: Number(id), arch: arch == null ? '' : String(arch) })
-  } catch (failure) {
-    return { ok: false, message: failure.message || String(failure) }
-  }
-  if (got === null) {
-    return null
-  }
-  if (!got.response.ok) {
-    const failed = { ok: false, message: failureText(got.data, got.response) }
-    const line = got.data && got.data.error ? Number(got.data.error.line) : NaN
-    if (got.data && got.data.error && got.data.error.line !== undefined && got.data.error.line !== null && Number.isFinite(line) && line >= 1) {
-      failed.line = line
-    }
-    return failed
-  }
-  return { ok: true, combined: got.data && got.data.combined !== undefined ? got.data.combined : '' }
 }

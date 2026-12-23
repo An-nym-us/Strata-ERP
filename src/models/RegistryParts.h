@@ -25,7 +25,7 @@ namespace Strata::Core
 				Comodel = MakePermanentName("comodel"), Selection = MakePermanentName("selection"), SelectionAdd = MakePermanentName("selection_add"),
 				Help = MakePermanentName("help"), Store = MakePermanentName("store"), Name = MakePermanentName("name"), Inverse = MakePermanentName("inverse"),
 				Relation = MakePermanentName("relation"), Column1 = MakePermanentName("column1"), Column2 = MakePermanentName("column2"), Ondelete = MakePermanentName("ondelete"), Compute = MakePermanentName("compute"),
-				Depends = MakePermanentName("depends"), Related = MakePermanentName("related"), Order = MakePermanentName("order"), Digits = MakePermanentName("digits"),
+				Depends = MakePermanentName("depends"), Related = MakePermanentName("related"), SumOf = MakePermanentName("sum_of"), Order = MakePermanentName("order"), Digits = MakePermanentName("digits"),
 				Size = MakePermanentName("size"), Index = MakePermanentName("index"), TextIndex = MakePermanentName("text_index"), Copy = MakePermanentName("copy"), CurrencyField = MakePermanentName("currency_field"),
 				Domain = MakePermanentName("domain"), DefaultMethod = MakePermanentName("default_method"), GroupExpand = MakePermanentName("group_expand"), SearchMethod = MakePermanentName("search_method"), RenamedFrom = MakePermanentName("renamed_from"), LogAccess = MakePermanentName("log_access"),
 				CreateDate = MakePermanentName("create_date"), WriteDate = MakePermanentName("write_date"), Active = MakePermanentName("active"),
@@ -33,7 +33,7 @@ namespace Strata::Core
 				InverseMethod = MakePermanentName("inverse_method"), DependsContext = MakePermanentName("depends_context"), Secret = MakePermanentName("secret"),
 				Groups = MakePermanentName("groups"), CheckCompany = MakePermanentName("check_company"),
 				ForDatabase = MakePermanentName("for_database"), Replaces = MakePermanentName("replaces"), ImpliedGroup = MakePermanentName("implied_group"),
-				ModelsWith = MakePermanentName("models_with"), OwnTable = MakePermanentName("own_table"), Through = MakePermanentName("access_through"), AboutField = MakePermanentName("about_field"), ByCode = MakePermanentName("by_code"), ParentStore = MakePermanentName("parent_store"), ParentPath = MakePermanentName("parent_path"), ParentId = MakePermanentName("parent_id"), ResId = MakePermanentName("res_id");
+				ModelsWith = MakePermanentName("models_with"), OwnTable = MakePermanentName("own_table"), Through = MakePermanentName("access_through"), AboutField = MakePermanentName("about_field"), ByCode = MakePermanentName("by_code"), ParentStore = MakePermanentName("parent_store"), ParentPath = MakePermanentName("parent_path"), ParentId = MakePermanentName("parent_id"), ParentName = MakePermanentName("parent_name"), ResId = MakePermanentName("res_id");
 	};
 	inline const FKeys& AttributeNames()
 	{
@@ -92,8 +92,9 @@ namespace Strata::Core
 	void SetupRelations(const FRegistry& Registry);
 	void CheckThroughLinks(const FRegistry& Registry);
 	// Finds the methods fields name, and leaves a note (a trigger) on each field a computed one depends on. Gives the computed
-	// fields that are worked out from a value of the context, by its key.
-	std::unordered_map<st_name, FField::FTargets> SetupComputed(const FRegistry& Registry);
+	// fields that are worked out from a value of the context, by its key. `Warnings` gets what an older app goes on with
+	// though an app of today is refused for it.
+	std::unordered_map<st_name, FField::FTargets> SetupComputed(const FRegistry& Registry, std::vector<FAppWarning>& Warnings);
 	// What each model's records must keep to, and the methods that are run or told when some of its fields change.
 	void SetupConstraints(const FRegistry& Registry);
 	// Marks the models and fields everyone's access is worked out from, and the fields that hold files.

@@ -1,4 +1,6 @@
 // The threads that run background jobs, and the requests that are carried out as one.
+#include "basics/AppsChanged.h"
+#include "Strata/Host.h"
 #include "server/ServerJobs.h"
 #include "basics/JobBell.h"
 #include <base/models/ir_job.h>
@@ -38,6 +40,7 @@ namespace Strata::Server
 	{
 
 		// How many seconds pass between two rounds of the hourly work.
+		constexpr int64_t FollowAppsAfter = 30; // seconds, when no other server said it changed the apps
 		std::atomic<int64_t>& HourlyWorkAfter()
 		{
 			static std::atomic<int64_t> Seconds{3600};
@@ -172,7 +175,7 @@ namespace Strata::Server
 	void FJobThreads::Plan(int EverySeconds, const std::function<void()>& Hourly)
 	{
 		using FClock = std::chrono::steady_clock;
-		FClock::time_point Planned = FClock::now(), Cleaned = Planned;
+		FClock::time_point Planned = FClock::now(), Cleaned = Planned, Followed = Planned;
 		while (!Pause(1000))
 		{
 			const FClock::time_point Moment = FClock::now();
@@ -196,6 +199,21 @@ namespace Strata::Server
 					Core::Jobs::PlanDueActions(Problems);
 				});
 				Core::JobBell::Ring();
+			}
+			// Another server of the database changed its apps: at once when it said so, within a while when it could not (318).
+			// untested: this server's own planning thread, which no test drives; FollowStoredApps and the word through Redis are tested by themselves
+			if (Core::AppsChanged::TakeHeard() || Moment - Followed >= std::chrono::seconds(FollowAppsAfter)) // untested: every 30 s, which no test waits for; FollowStoredApps is tested by itself
+			{
+				Followed = Moment; // untested: as above
+				TryJob([](std::string& Problems)
+				{
+					std::string Why;
+					if (!Host::FollowStoredApps(Why)) // untested: as above
+					{
+						Problems = // untested: as above
+							"the change of apps that another server made was not taken up: " + Why;
+					}
+				});
 			}
 			if (Moment - Cleaned >= std::chrono::seconds(HourlyWorkAfter())) // untested (>= as >): a moment later does not matter
 			{

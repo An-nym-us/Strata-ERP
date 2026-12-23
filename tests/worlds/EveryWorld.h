@@ -2,6 +2,7 @@
 // each, people of every kind, and records of another company behind a wall.
 #pragma once
 
+#include "access/Access.h"
 #include "worlds/LoginWorld.h"
 
 // The models there are, records made of them, and the worlds of EveryModelTests.cpp and SecretTests.cpp.
@@ -30,6 +31,7 @@ namespace Everything
 			bool bStored = false, bRequired = false, bMany = false;
 			bool bPart = false;     // the record is a part of the one it links to, and goes with it
 			bool bComputed = false; // worked out from other fields
+			std::string Inverse;    // of a list of lines: the link on the line that leads back
 		};
 		std::vector<FFieldFacts> Fields;
 	};
@@ -53,7 +55,7 @@ namespace Everything
 				                        Field.Type == ST_F_ONE2MANY || Field.Type == ST_F_MANY2MANY,
 				                        // a model that is reached through one record (a message, an activity) is a part of that one alone
 				                        Field.Type == ST_F_MANY2ONE && Field.Required() && Field.Ondelete == ST_OD_CASCADE && !Field.bInherited && (!Model->Through || Field.Name == Model->Through),
-				                        Field.Computed()});
+				                        Field.Computed(), Field.Inverse ? Core::NameToText(Field.Inverse) : ""});
 			}
 			Out.push_back(std::move(Facts));
 		}
@@ -231,6 +233,10 @@ namespace Everything
 		{
 			Vals.Set("alias_name", FValue(std::string_view(Address)));
 		}
+		if (Model == "ir.printer" && Company) // its account works in its company
+		{
+			Vals.Set("station_user_id", FValue::Ref(Base::Search(Env["res.users"], FDomain{{"company_ids", ST_IN, FValue::Ids({Company})}}).Ids().front()));
+		}
 		if (Model == "res.currency.rate") // a rate for each day, so each record is another one
 		{
 			Vals.Set("name", FValue(Today() + Nth));
@@ -264,6 +270,7 @@ namespace Everything
 			}
 			Vals.Set(Name, Needed(Env, {Name, Field.Comodel ? Core::NameToText(Field.Comodel) : "", Field.Type}, Field.Selection, Nth, Depth));
 		}
+		const Core::FMakingKeysToLogIn AsTheLoginCode; // a login or a key is there as its flow would make it, to be asked of
 		return Base::Create(Env[Model], Vals).Id();
 	}
 
@@ -452,7 +459,7 @@ namespace Everything
 		const FJsonDoc Ids = Walled.empty() ? FJsonDoc::array({1}) : FJsonDoc(Walled);
 		const FJsonDoc Named = FJsonDoc::array({FJsonDoc::array({"name", "ilike", "qxwal"})}); // not the mark itself: a refusal may repeat what was asked
 		std::vector<std::pair<std::string, FJsonDoc>> Out{
-			{"search", FJsonDoc::object()}, {"search", {{"domain", Named}}}, {"count", {{"domain", Named}}}, {"read", {{"ids", Ids}}}, {"exists", {{"ids", Ids}}}, {"search_read", {{"limit", 100000}, {"context", {{"active_test", false}}}}}, {"search_read", {{"domain", Named}}}, {"name_search", {{"name", "qxwal"}}}, {"name_search", {{"name", ""}, {"limit", 100000}}}, {"default_get", FJsonDoc::object()}, {"fields_get", FJsonDoc::object()}, {"get_views", ParseJson(R"({"views": [[false, "form"], [false, "list"], [false, "search"]]})")}, {"export", {{"fields", {"id"}}, {"format", "csv"}}}, {"read_group", {{"groupby", FJsonDoc::array()}, {"aggregates", {"__count"}}}}, {"call/display_name", {{"ids", Ids}}}};
+			{"search", FJsonDoc::object()}, {"search", {{"domain", Named}}}, {"count", {{"domain", Named}}}, {"read", {{"ids", Ids}}}, {"exists", {{"ids", Ids}}}, {"search_read", {{"limit", 0}, {"context", {{"active_test", false}}}}}, {"search_read", {{"domain", Named}}}, {"name_search", {{"name", "qxwal"}}}, {"name_search", {{"name", ""}, {"limit", 0}}}, {"default_get", FJsonDoc::object()}, {"fields_get", FJsonDoc::object()}, {"get_views", ParseJson(R"({"views": [[false, "form"], [false, "list"], [false, "search"]]})")}, {"export", {{"fields", {"id"}}, {"format", "csv"}}}, {"read_group", {{"groupby", FJsonDoc::array()}, {"aggregates", {"__count"}}}}, {"call/display_name", {{"ids", Ids}}}};
 		for (const FModelFacts::FFieldFacts& Field : Model.Fields)
 		{
 			if (Field.bStored && (Field.Type == ST_F_MANY2ONE || Field.Type == ST_F_CHAR))

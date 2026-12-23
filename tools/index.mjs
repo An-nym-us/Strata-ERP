@@ -11,7 +11,9 @@
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { AREAS, areaOf, cppSymbols, fuzzInput, isCpp, isScript, projectFiles, purposeOf, read, root, scriptSymbols } from './lib.mjs'
+import { AREAS, areaOf, cppSymbols, fuzzInput, isCpp, isScript, needNotes, notes, projectFiles, purposeOf, read, readNote, scriptSymbols } from './lib.mjs'
+
+needNotes('index')
 
 const files = projectFiles()
 const perFile = new Map()
@@ -22,7 +24,7 @@ for (const file of files) {
 }
 
 const count = (kind) => [...perFile.values()].reduce((sum, entry) => sum + entry.symbols.filter((symbol) => symbol.kind === kind).length, 0)
-const cell = (text) => String(text).replace(/\|/g, '\\|')
+const cell = (text) => String(text).replace(/[\\|]/g, '\\$&')
 
 // ---- INDEX.md: the map ------------------------------------------------------------------
 
@@ -199,8 +201,8 @@ const outputs = [
 ]
 let stale = false
 for (const [name, text] of outputs) {
-  const path = join(root, name)
-  const before = existsSync(path) ? read(name) : ''
+  const path = join(notes, name)
+  const before = existsSync(path) ? readNote(name) : ''
   if (before !== text) {
     stale = true
     if (!process.argv.includes('--check')) {

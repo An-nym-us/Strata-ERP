@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { loadComponent, moduleOf } from './component.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
@@ -12,7 +13,7 @@ const { setFormats } = await import('../src/server/moments.js')
 const { parseXml } = await import('../src/views/xml.js')
 const { holds } = await import('../src/views/pyexpr.js')
 
-setFormats({ timezone: 'America/Chicago' })
+setFormats({ tz: 'America/Chicago' })
 
 // A window just large enough for the row editing's pointer listener and the widgets' popover.
 const listeners = new Map()
@@ -22,28 +23,12 @@ globalThis.window = {
   removeEventListener: (type, handler) => listeners.set(type, (listeners.get(type) || []).filter((one) => one !== handler)),
 }
 
-// Loads a component's script block with its imports pointed at the real files (or a stub), so
-// the tests call the setup() the browser uses rather than a copy of it. No template is compiled.
-async function loadComponent(file, stubs = {}) {
-  const found = /<script>([\s\S]*?)<\/script>/.exec(readFileSync(file, 'utf8'))
-  assert.ok(found)
-  const code = found[1].replace(/from '([^']+)'/g, (whole, spec) => {
-    if (spec === 'vue') {
-      return `from '${import.meta.resolve('vue')}'`
-    }
-    return `from '${stubs[spec] || new URL(spec, file).href}'`
-  })
-  return (await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)).default
-}
-
 const listFile = new URL('../src/lists/ListView.vue', import.meta.url)
 const fieldValueFile = new URL('../src/fields/FieldValue.vue', import.meta.url)
 
 // useSearch is the one part of the list that needs the router; the test gives it the state a
 // route would and the list's own load/reload callback it would hand to live.js.
-const searchStub = `data:text/javascript;base64,${Buffer.from(
-  "export function useSearch(props, load, following) { return globalThis.__listSearch(load, following) }",
-).toString('base64')}`
+const searchStub = moduleOf("export function useSearch(props, load, following) { return globalThis.__listSearch(load, following) }")
 const ListView = await loadComponent(listFile, { '../search/search.js': searchStub })
 const FieldValue = await loadComponent(fieldValueFile)
 const listSource = readFileSync(listFile, 'utf8')
@@ -276,6 +261,39 @@ test('an inline create reloads the page, so a matching new row is in order and c
   assert.equal(given.counted.count, 3)
   await until(() => given.data.sums.amount === 10)
   assert.equal(given.data.sums.amount, 10)
+})
+
+test('a value changed in the table says what it showed, and a clash reads the record again', async () => {
+  const { given, table, calls, written } = listScreen({
+    rows: [{ id: 1, name: 'One', active: true, amount: 1, priority: '0', color: 0 }],
+    list: '<list><field name="name"/><field name="active"/><field name="amount"/></list>',
+  })
+  await given.load()
+  const actual = api.model
+  const actualSetTimeout = globalThis.setTimeout
+  globalThis.setTimeout = () => 0
+  let sentWrite
+  api.model = async (model, action, body) => {
+    if (action === 'write' && body.was) {
+      sentWrite = structuredClone(body)
+      table[0].name = 'Theirs'
+      throw Object.assign(new Error('Somebody else saved this record since it was shown here.'), {
+        kind: 'ChangedMeanwhile',
+        details: { theirs: { name: 'Theirs' }, by: { id: 2, name: 'Ada' } },
+      })
+    }
+    return actual(model, action, body)
+  }
+  try {
+    const record = written()[0]
+    await given.change(record, { name: 'name' }, 'Mine')
+    assert.deepEqual(sentWrite, { ids: [1], values: { name: 'Mine' }, was: { name: 'One' } })
+    assert.equal(record.name, 'Theirs', 'the row shows what the server has now')
+    assert.ok(calls.some(([action, body]) => action === 'read' && body.ids[0] === 1))
+  } finally {
+    globalThis.setTimeout = actualSetTimeout
+    api.model = actual
+  }
 })
 
 // The widgets FieldValue lets a person change in place: stars, a state list and the colour swatches.

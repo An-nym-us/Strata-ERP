@@ -248,16 +248,31 @@ struct FIrMailServer : Strata::TModel<FIrMailServer>
 	// Either is matched without regard to case, as mail addresses are.
 	bool SendsFor(std::string_view Address) const
 	{
+		return IsListed(Address, false);
+	}
+	// Whether the list names this very address, not its domain only: an administrator's word that people who sign in
+	// here with another login may write from it (S30).
+	bool NamesAddress(std::string_view Address) const
+	{
+		return IsListed(Address, true);
+	}
+	// Whether one who signs in here as `Login` may write from `Address` (S30): the server sends for it, and it is the
+	// login's own address or one an administrator names. Asked when a mailbox is connected and each time it sends.
+	bool MayWriteAs(std::string_view Address, std::string_view Login) const
+	{
+		return SendsFor(Address) && (Mail::InSmallLetters(Address) == Mail::InSmallLetters(Login) || NamesAddress(Address));
+	}
+	bool IsListed(std::string_view Address, bool bWholeOnly) const
+	{
 		std::string_view Rest = Sudo().Get("from_filter").AsStr();
 		const std::string_view Domain = Address.substr(std::min(Address.rfind('@') + 1, Address.size()));
 		const std::string SmallAddress = Mail::InSmallLetters(Address), SmallDomain = Mail::InSmallLetters(Domain);
-		bool bAny = Mail::Trimmed(Rest).empty();
+		bool bAny = !bWholeOnly && Mail::Trimmed(Rest).empty();
 		while (!Rest.empty())
 		{
 			const size_t Comma = std::min(Rest.find(','), Rest.size());
-			const std::string_view One = Mail::Trimmed(Rest.substr(0, Comma));
-			const std::string SmallOne = Mail::InSmallLetters(One);
-			bAny = bAny || SmallOne == SmallAddress || SmallOne == SmallDomain;
+			const std::string SmallOne = Mail::InSmallLetters(Mail::Trimmed(Rest.substr(0, Comma)));
+			bAny = bAny || SmallOne == SmallAddress || (!bWholeOnly && SmallOne == SmallDomain);
 			Rest.remove_prefix(std::min(Comma + 1, Rest.size()));
 		}
 		return bAny;
@@ -314,6 +329,12 @@ struct FMailMailbox : Strata::TModel<FMailMailbox>
 		{
 			throw Strata::FError(LOCTEXT("NoAddress", "That is not an email address."));
 		}
+		// Whoever signs in with one login may not write as somebody else (S30): the server lets in the login, not the address.
+		const FIrMailServer& Sending = Strata::Cast<FIrMailServer>(Where);
+		if (!Sending.MayWriteAs(From, Name))
+		{
+			throw Strata::FError(LOCTEXT("NotTheirs", "This server sends from an address only for its own login, or when an administrator names the address under Sends for."));
+		}
 		const std::string_view Sealed = Mail::SealPassword(Env(), Where.Get("smtp_host").AsStr(), Name, Password);
 		Replace(Where, From, {Name, Sealed});
 		return true;
@@ -335,7 +356,11 @@ struct FMailMailbox : Strata::TModel<FMailMailbox>
 	STRATA_METHOD("finish_sign_in", FinishSignIn)
 	std::string FinishSignIn_Implementation(std::string_view State, std::string_view Code);
 	void ConnectAt(st_id Server, const std::string& Address, const Strata::FRecordset& Permission)
-	{
+	{ // the address is the one the provider signed the person in with
+		if (!Strata::Cast<FIrMailServer>(RequireOffered(Server)).SendsFor(Address))
+		{
+			throw Strata::FError(LOCTEXT("NotSentFor", "This server does not send for the address you signed in with."));
+		}
 		Replace(RequireOffered(Server), Address, {Address, "", Permission});
 	}
 

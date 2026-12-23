@@ -1,0 +1,39 @@
+# CodeRabbit's reviews of Strata's pull requests: findings only, short; security first.
+language: en-US
+tone_instructions: "Short and plain. Findings only, each with file and line. No praise, no restating what the diff does."
+early_access: false
+reviews:
+  profile: assertive
+  high_level_summary: false
+  poem: false
+  review_status: false
+  collapse_walkthrough: true
+  changed_files_summary: false
+  sequence_diagrams: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches: [prometheus, daedalus]
+  path_filters:
+    - "!third_party/**"
+    - "!client/package-lock.json"
+    - "!tests/snapshots/**"
+  path_instructions:
+    - path: "src/**"
+      instructions: >-
+        Security first. SQL takes values only as parameters, never spliced in. Every reader of outside text has limits and
+        is fuzzed. Access is decided on the server; a record a user may not see must not be hinted at. Unreal Engine style,
+        functions of 60 lines at most.
+    - path: "apps/**"
+      instructions: >-
+        Apps are Odoo-like models in C++. Check access rights and record rules on every new route and method, and that a
+        route refuses the wrong user and the wrong company.
+    - path: "client/**"
+      instructions: >-
+        The client only hides what the server refuses: a security decision in the client is a finding. No text from a
+        record may reach innerHTML or v-html unescaped.
+    - path: "tests/**"
+      instructions: >-
+        A test must be able to fail: look for checks that cannot notice a break, and for waits that fail on a busy computer.
+chat:
+  auto_reply: true

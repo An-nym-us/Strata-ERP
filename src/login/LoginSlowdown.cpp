@@ -1,5 +1,6 @@
 // Strata: the slowdown after wrong passwords (LoginSlowdown.h).
 #include "login/LoginSlowdown.h"
+#include "basics/Addresses.h"
 #include "basics/Crypto.h"
 
 #include <algorithm>
@@ -32,8 +33,10 @@ namespace Strata::Core::Auth
 	// What has been tried for `Key` so far. The caller holds Mutex. Failures are never dropped
 	// while their quarter of an hour runs, however many other logins are tried meanwhile: once
 	// the table holds KeysBeforeSweep it is read through, a minute apart at the least, and what is
-	// over goes. What can be in it at once is bounded by how many passwords the server can
-	// check in a quarter of an hour.
+	// over goes. A key stays only while there is something to remember of it (CountAttempt): an
+	// attempt that ran no hash (busy, gone) or was right leaves nothing behind. What can be in it
+	// at once is so bounded by how many wrong passwords the server can check in a quarter of an
+	// hour, those waiting their turn, and what other servers tell (HearFromAnother).
 	std::shared_ptr<FLoginSlowdown::FAttempts> FLoginSlowdown::AttemptsFor(const std::string& Key, double At)
 	{
 		if (!Attempts.contains(Key) && Attempts.size() >= KeysBeforeSweep && At - Swept > SweepEvery) // untested (without "Attempts.size() >= KeysBeforeSweep"; > as >=): reading the table through sooner only takes longer
@@ -116,15 +119,17 @@ namespace Strata::Core::Auth
 	}
 
 	// An attempt on `Key` is over: it no longer waits inside, and its outcome is counted. A
-	// right one forgets the failures before it, here and those other servers told of.
+	// right one forgets the failures before it, here and those other servers told of. When
+	// nothing is left to remember the key goes, whatever the outcome: else a stranger whose
+	// attempts never reach the hash would grow the table for a quarter of an hour each.
 	void FLoginSlowdown::CountAttempt(const std::string& Key, FAttempts& Tried, EOutcome Outcome)
 	{
 		std::lock_guard Lock(Mutex);
 		const bool bOk = Outcome == EOutcome::Right;
 		--Tried.Inside;
 		Tried.Failures = bOk ? 0 : Tried.Failures + (Outcome == EOutcome::Wrong ? 1 : 0);
-		Tried.Elsewhere = bOk ? 0 : Tried.Elsewhere; // the owner is in: what others said of the key is over as well
-		if (bOk && !Tried.Inside)                    // untested (without "!Tried.Inside"): needs a right password to land while a wrong one still waits its turn
+		Tried.Elsewhere = bOk ? 0 : Tried.Elsewhere;              // the owner is in: what others said of the key is over as well
+		if (!Tried.Failures && !Tried.Elsewhere && !Tried.Inside) // untested (without "!Tried.Inside"): needs an attempt to end while another on the key still waits its turn
 		{
 			Attempts.erase(Key);
 		}
@@ -134,14 +139,15 @@ namespace Strata::Core::Auth
 	{
 		const std::string Key = Crypto::Sha256Hex(GivenKey); // as the other servers are told of it
 		double Wait = 0;
-		const std::shared_ptr<FAttempts> Tried = Arrive(Key, Known, From, Wait);
+		const std::string Network = NetworkOfAddress(From); // addresses of one computer, or one network, hold its places together
+		const std::shared_ptr<FAttempts> Tried = Arrive(Key, Known, Network, Wait);
 		if (!Tried)
 		{
 			return std::nullopt;
 		}
 		if (Wait > 0)
 		{
-			WaitOut(Wait, Known, From);
+			WaitOut(Wait, Known, Network);
 		}
 		EOutcome Outcome = EOutcome::Wrong;
 		try

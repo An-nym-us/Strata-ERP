@@ -1,10 +1,10 @@
-// The tools' own unit tests: PowerShell quoting for the paths noticed.mjs builds its command from, and
-// the bounded time a retry gets so a hanging break cannot stall the check for hours.
+// The tools' own unit tests: PowerShell quoting for the paths noticed.mjs builds its command from, the bounded time a
+// retry gets so a hanging break cannot stall the check for hours, when a test is stopped (427), and what its run came to.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { powerShellLiteral } from '../lib.mjs'
-import { limit, retryLimit, retryTimeouts } from '../tests.mjs'
+import { asksAgain, ceilingForBreak, ceilingOf, keptOut, limit, outcomeOf, retryLimit, retryTimeouts, stopOf, stopWhy, testFailed } from '../tests.mjs'
 
 test('a path without an apostrophe, or with backslashes and spaces, is left as it is', () => {
   assert.equal(powerShellLiteral(''), '')
@@ -36,4 +36,71 @@ test('a hung or timed-out first run does not inflate the retry time', () => {
   assert.deepEqual(retryTimeouts(limit * 20, false), atLimit)
   assert.deepEqual(retryTimeouts(limit * 20, true), atLimit)
   assert.deepEqual(retryTimeouts(1_000, true), atLimit)
+})
+
+test('a test that only waits, however long, is not stopped before the ceiling of the clock: it may rightly wait', () => {
+  const most = 30_000
+  assert.equal(stopWhy(900, 0, 1_000_000, most), '') // a second's work, then a thousand seconds of waiting
+  assert.equal(stopWhy(900, 0, ceilingOf(most) - 1, most), '')
+  assert.equal(stopWhy(900, 0, ceilingOf(most), most), 'ceiling')
+  assert.equal(ceilingOf(most), 1_800_000)
+  assert.equal(ceilingOf(limit), 3 * limit)
+})
+
+test('a test that has had its work is stopped, and one that says nothing of it is held to the time', () => {
+  assert.equal(stopWhy(29_999, 0, 1000, 30_000), '')
+  assert.equal(stopWhy(30_000, 0, 1000, 30_000), 'work')
+  assert.equal(stopWhy(undefined, 0, 29_999, 30_000), '')
+  assert.equal(stopWhy(undefined, 0, 30_000, 30_000), 'time')
+  assert.equal(stopWhy(0, 0, 30_000, 30_000), '') // one that said it did nothing yet may wait
+})
+
+test('a run is what its summary says when it ends as the summary says', () => {
+  assert.deepEqual(outcomeOf('\n5 checks, 0 failed\n', 0, ''), { checks: 5, failed: 0, crashed: false, hung: false })
+  assert.deepEqual(outcomeOf('  FAIL x\n5 checks, 2 failed\n', 1, ''), { checks: 5, failed: 2, crashed: false, hung: false })
+  assert.deepEqual(outcomeOf('  skip x\n0 checks, 0 failed\n', 0, ''), { checks: 0, failed: 0, crashed: false, hung: false })
+  assert.deepEqual(outcomeOf('half a line', 3, ''), { checks: 0, failed: 1, crashed: true, hung: false })
+})
+
+test('a run that crashes, gets a sanitizer report or is stopped after its summary has failed', () => {
+  const passed = '\n5 checks, 0 failed\n'
+  const crash = outcomeOf(passed, 0xc0000005, '') // what ends after main()
+  assert.deepEqual(crash, { checks: 5, failed: 1, crashed: true, hung: false })
+  assert.equal(testFailed({ ...crash, out: passed }), true)
+  const sanitizer = outcomeOf(`${passed}==1==ERROR: AddressSanitizer: heap-use-after-free\nSUMMARY: AddressSanitizer\n`, 1, '')
+  assert.deepEqual(sanitizer, { checks: 5, failed: 1, crashed: true, hung: false })
+  for (const code of [null, 1]) { // a hang in what ends after main(): stopped, with a signal or a code
+    assert.deepEqual(outcomeOf(passed, code, 'ceiling'), { checks: 5, failed: 1, crashed: true, hung: true })
+  }
+  assert.deepEqual(outcomeOf('  FAIL x\n5 checks, 2 failed\n', 0, ''), { checks: 5, failed: 2, crashed: true, hung: false }) // failures and code 0 disagree
+})
+
+test('under noticed.mjs a break that only waits is stopped by a clock from the run with nothing broken, and asked once', () => {
+  assert.equal(ceilingForBreak(5_000), 600_000) // ten minutes at least
+  assert.equal(ceilingForBreak(60_000), 1_200_000)
+  assert.equal(stopWhy(900, 0, ceilingForBreak(5_000) - 1, 30_000, ceilingForBreak(5_000)), '')
+  assert.equal(stopWhy(900, 0, ceilingForBreak(5_000), 30_000, ceilingForBreak(5_000)), 'ceiling')
+  assert.equal(asksAgain({ crashed: true, stopped: '' }), true) // it died by itself: perhaps the computer had no memory left
+  for (const stopped of ['work', 'ceiling', 'time', 'memory']) {
+    assert.equal(asksAgain({ crashed: true, stopped }), false)
+  }
+  assert.equal(asksAgain({ crashed: false, stopped: '' }), false)
+})
+
+test('what a test prints is kept up to 16 MB, its beginning and its end with the summary', () => {
+  assert.equal(keptOut('short'), 'short')
+  const most = 16 * 1024 * 1024
+  assert.equal(keptOut('a'.repeat(most)).length, most)
+  const cut = keptOut(`first line\n${'x'.repeat(most)}\n5 checks, 0 failed\n`)
+  assert.ok(cut.length < most && cut.startsWith('first line') && cut.endsWith('5 checks, 0 failed\n') && cut.includes('is cut'))
+  assert.equal(keptOut(cut + 'y'.repeat(most)).startsWith('first line'), true) // cut again, the beginning stays
+})
+
+test('a test over its memory was stopped by it, as the test program says so on a line of its own', () => {
+  assert.equal(stopOf('', 'ok\n\n  over its memory\n'), 'memory')
+  assert.equal(stopOf('', '  over its memory'), 'memory')
+  assert.equal(stopOf('work', '  over its memory\n'), 'work')
+  assert.equal(stopOf('', '  FAIL x: over its memory, said a test\n'), '')
+  assert.equal(stopOf('', ''), '')
+  assert.deepEqual(outcomeOf('\n  over its memory\n', 86, 'memory'), { checks: 0, failed: 1, crashed: true, hung: true })
 })

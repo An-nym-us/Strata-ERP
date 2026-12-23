@@ -40,6 +40,12 @@ namespace Strata::Core
 		// and how it answers the statements it knows: those that wait are let go, and those at work are when they come back.
 		void NoteTablesGone();
 
+		// The connections waiting for an environment now.
+		size_t WaitingNow();
+		// How long each Take() since the last call took, in milliseconds (opening a new one is what takes long); they are
+		// forgotten here.
+		std::vector<float> TakeTimesSince();
+
 	private:
 		struct FIdle
 		{
@@ -48,8 +54,9 @@ namespace Strata::Core
 		};
 		std::unique_ptr<IStore> SchemaStore;
 		std::mutex Mutex;
-		std::vector<FIdle> Idle; // those no environment is using at the moment, the one given back last at the end
-		uint64_t TablesGone = 0; // how often NoteTablesGone() was called
+		std::vector<FIdle> Idle;      // those no environment is using at the moment, the one given back last at the end
+		uint64_t TablesGone = 0;      // how often NoteTablesGone() was called
+		std::vector<float> TakeTimes; // milliseconds, since TakeTimesSince() was called last; the first 4096 of them
 	};
 
 } // namespace Strata::Core

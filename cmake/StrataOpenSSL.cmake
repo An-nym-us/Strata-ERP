@@ -4,14 +4,15 @@
 # environment variable that is set but empty is not given):
 #   1. -DOPENSSL_ROOT_DIR=<folder>, or the environment variable OPENSSL_ROOT_DIR
 #   2. -DPostgreSQL_ROOT=<folder>: the PostgreSQL package for Windows carries one
-#   3. the environment variable STRATA_PG_ROOT (the same folder, as tools/test.ps1 names it)
+#   3. the environment variable STRATA_PG_ROOT (the same folder, as tools/test.ps1 names it; Windows only: on Linux
+#      PostgreSQL's folder holds its programs, which the tests need named, and OpenSSL is the system's)
 #   4. the system's own OpenSSL (Linux)
 # None found stops the configure step: there is no build without it, so no password test is
 # ever skipped. The search runs again at every configure, so a build folder never keeps an
 # OpenSSL found earlier once another is named (a security update, ROADMAP problem 9).
 # Afterwards: OpenSSL::Crypto, strata_openssl_ssl (libssl), STRATA_OPENSSL (the one used, which tools/test.ps1 prints) and
 # STRATA_OPENSSL_DLLS (its library files, copied beside a program with strata_copy_beside). tests/cmake/OpenSslLookup.cmake holds it to this order.
-set(strata_openssl_ways "Name one in one of these ways (the first given is used):\n  1. -DOPENSSL_ROOT_DIR=<folder>, or the environment variable OPENSSL_ROOT_DIR\n  2. -DPostgreSQL_ROOT=<folder> (the PostgreSQL package for Windows carries one)\n  3. the environment variable STRATA_PG_ROOT\n  4. the system's OpenSSL (Linux only)")
+set(strata_openssl_ways "Name one in one of these ways (the first given is used):\n  1. -DOPENSSL_ROOT_DIR=<folder>, or the environment variable OPENSSL_ROOT_DIR\n  2. -DPostgreSQL_ROOT=<folder> (the PostgreSQL package for Windows carries one)\n  3. the environment variable STRATA_PG_ROOT (Windows only)\n  4. the system's OpenSSL (Linux only)")
 if(OPENSSL_ROOT_DIR)
   set(strata_openssl_way "-DOPENSSL_ROOT_DIR")
 elseif(NOT "$ENV{OPENSSL_ROOT_DIR}" STREQUAL "")
@@ -20,7 +21,7 @@ elseif(NOT "$ENV{OPENSSL_ROOT_DIR}" STREQUAL "")
 elseif(PostgreSQL_ROOT)
   set(OPENSSL_ROOT_DIR "${PostgreSQL_ROOT}")
   set(strata_openssl_way "-DPostgreSQL_ROOT")
-elseif(NOT "$ENV{STRATA_PG_ROOT}" STREQUAL "")
+elseif(WIN32 AND NOT "$ENV{STRATA_PG_ROOT}" STREQUAL "")
   set(OPENSSL_ROOT_DIR "$ENV{STRATA_PG_ROOT}")
   set(strata_openssl_way "the environment variable STRATA_PG_ROOT")
 elseif(NOT WIN32)

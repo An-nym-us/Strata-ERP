@@ -111,6 +111,8 @@ namespace Strata::Server
 			{"certificate", "--certificate", "", &PlaceOf<&FServerSettings::Certificate>, "the certificate connections are encrypted with, instead of Strata's own", "", true},
 			{"certificate_key", "--key", "", &PlaceOf<&FServerSettings::Key>, "the key that certificate was made for", "", true},
 			{"server_names", "--name", "", &PlaceOf<&FServerSettings::Names>, "other names people reach the server under, for its own certificate", ""},
+			{"proxy_from", "--proxy-from", "", &PlaceOf<&FServerSettings::TrustedProxies>,
+		     "the addresses of the proxies or tunnels in front of this server (127.0.0.1 for one on this computer): only from them is X-Forwarded-For believed, so that logins are recorded and slowed by the visitor's own address", ""},
 			{"acme_directory", "--acme-directory", "", &PartOf<&FServerSettings::Acme, &Acme::FAcmePlace::Directory>,
 		     "a certificate authority's ACME directory, to have certificates given out and renewed by themselves: https://acme-v02.api.letsencrypt.org/directory is Let's Encrypt's", ""},
 			{"acme_names", "--acme-names", "", &PartOf<&FServerSettings::Acme, &Acme::FAcmePlace::Names>, "the names of the internet the certificate is for, a comma between them: each reaches this server from outside, on port 80 too", ""},

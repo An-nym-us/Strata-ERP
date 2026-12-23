@@ -5,7 +5,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 export default {
   name: 'DialogBox',
-  props: { title: String, wide: Boolean, busy: Boolean },
+  props: { title: String, wide: Boolean, tall: Boolean, busy: Boolean },
   emits: ['close'],
   setup(props, { emit }) {
     const card = ref(null)
@@ -30,7 +30,7 @@ export default {
 <template>
 <teleport to="body">
   <div class="dialog-ground" @pointerdown.self="close" @keydown.esc.stop="close" @keydown.tab="round">
-    <section ref="card" class="dialog" :class="{ wide }" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1">
+    <section ref="card" class="dialog" :class="{ wide, tall }" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1">
       <header class="dialog-head"><h2>{{ title }}</h2><button class="tag-x" type="button" :disabled="busy" :aria-label="t('Close')" @click="close">×</button></header>
       <div class="dialog-body"><slot></slot></div>
       <footer class="dialog-foot"><slot name="foot"></slot></footer>

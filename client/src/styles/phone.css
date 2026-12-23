@@ -144,6 +144,30 @@
 }
 
 /* ---- phone: the form's one overflow button ---- */
+:root.is-phone .f-header {
+  flex-wrap: wrap;
+}
+
+:root.is-phone .f-header .f-wide {
+  flex: 1 1 100%;
+  margin-left: 0;
+}
+
+/* The stage bar keeps to the screen and scrolls sideways; its current step is brought into view. */
+:root.is-phone .statusbar {
+  width: 100%;
+}
+
+:root.is-phone .status-track {
+  flex: 1 1 auto;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+}
+
+:root.is-phone .status-track .status {
+  scroll-snap-align: center;
+}
+
 :root.is-phone .form-overflow .more-mark {
   font-size: 20px;
   line-height: 1;

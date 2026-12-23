@@ -5,6 +5,8 @@
 
 #include "SdkEnv.h"
 
+#include <type_traits>
+
 namespace Strata
 {
 
@@ -441,9 +443,16 @@ namespace Strata
 			}
 		};
 
+		// What the host calls an app's code through: a lambda without captures, made again from its type alone (F{}).
+		// A named function would give a pointer type, whose F{} is a null pointer, called at the first use.
+		template <class F>
+		inline constexpr bool IsLambdaWithoutCaptures = std::is_class_v<F> && std::is_empty_v<F> && std::is_default_constructible_v<F>;
+
 		template <class F>
 		struct THookTramp
 		{
+			// untested: checked when compiled; a test that broke it would not build
+			static_assert(IsLambdaWithoutCaptures<F>, "a hook is given as a lambda without captures: [](FEnv Env) { ... }. To use a named function, call it from one: [](FEnv Env) { SetUp(Env); }");
 			static void STRATA_CALL FunctionPointer(st_env* Env) noexcept
 			{
 				try
@@ -464,6 +473,8 @@ namespace Strata
 		template <class F>
 		struct TEventTramp
 		{
+			// untested: checked when compiled; a test that broke it would not build
+			static_assert(IsLambdaWithoutCaptures<F>, "a subscriber is given as a lambda without captures: [](FEnv Env, const FValue* Args, uint32_t Count) { ... }. To use a named function, call it from one");
 			static void STRATA_CALL FunctionPointer(st_env* Env, void*, const st_value* Args, uint32_t Count) noexcept
 			{
 				try

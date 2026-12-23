@@ -1,11 +1,11 @@
 <script>
 // The sheet a bug-menu entry opens: the fields the screen already has, the facts of the record a
-// form holds, or the server's debug answer drawn as tables and view trees. The view as written
-// and each inherited view open the XML editor. Only debug-api.js asks the server; a refusal
-// shows "Not available" and nothing else.
+// form holds, or the server's debug answer drawn as tables and view trees. Only debug-api.js asks
+// the server; a refusal shows "Not available" and nothing else. Views are read here, not changed:
+// that waits for Studio (the owner, 2026-12-19; the editor is on the branch shelf/xml-editor).
 import { computed, ref, watch } from 'vue'
 
-import { debugRecord, debugScreen, saveDebugView } from './debug-api.js'
+import { debugRecord, debugScreen } from './debug-api.js'
 import {
   ACCESS_RIGHT_COLUMNS,
   ACTION_FIELD_COLUMNS,
@@ -20,11 +20,9 @@ import {
   viewFieldRows,
 } from './debug-panels.js'
 import DialogBox from '../shared/DialogBox.vue'
-import { settleUnsaved } from '../forms/leaving.js'
 import DebugTable from './DebugTable.vue'
 import RecordFacts from './RecordFacts.vue'
 import ViewTree from './ViewTree.vue'
-import XmlEditor from './XmlEditor.vue'
 import { t } from '../shared/texts.js'
 
 // What one entry asks of the server: the debug screen answer, the debug record answer for a
@@ -54,21 +52,19 @@ async function askedAnswer(entry, screen, admin) {
 
 export default {
   name: 'DebugPanel',
-  components: { DialogBox, DebugTable, RecordFacts, ViewTree, XmlEditor },
+  components: { DialogBox, DebugTable, RecordFacts, ViewTree },
   props: {
     entry: { type: Object, required: true }, // { key, label }
     screen: { type: Object, required: true }, // { model, viewType, viewId, actionId, fields, record }
     admin: Boolean,
   },
-  emits: ['close', 'saved'],
-  setup(props, { emit }) {
+  emits: ['close'],
+  setup(props) {
     const loading = ref(false)
     const refused = ref(false)
     const problem = ref('')
     const answer = ref(null) // the debugScreen answer
     const kept = ref(null) // the debugRecord answer
-    const editing = ref(null) // { id, arch, original, problem }: the view whose XML is open
-    const saving = ref(false)
     let turn = 0
 
     async function load() {
@@ -78,8 +74,6 @@ export default {
       problem.value = ''
       answer.value = null
       kept.value = null
-      editing.value = null
-      saving.value = false
       loading.value = key !== 'fields' && (key !== 'record' || props.admin)
       try {
         const got = await askedAnswer(props.entry, props.screen, props.admin)
@@ -125,102 +119,6 @@ export default {
     const ruleRows = computed(() => recordRuleRows(answer.value && answer.value.rules))
     const inherited = computed(() => inheritedViews(answer.value))
 
-    // Whether the view with this id is the one open in the editor.
-    const isEditing = (id) => Boolean(editing.value) && editing.value.id === id
-
-    // Opens a view's XML in the editor; one editor at a time and none while a save is on its way.
-    function startEdit(id, arch) {
-      if (!id || saving.value || editing.value) {
-        return
-      }
-      const text = arch == null ? '' : String(arch)
-      editing.value = { id, arch: text, original: text, problem: null }
-    }
-
-    // What the person typed: kept for saving, and the old problem no longer applies to the new text.
-    function draftChanged(text) {
-      if (!editing.value || saving.value) {
-        return
-      }
-      editing.value.arch = text == null ? '' : String(text)
-      editing.value.problem = null
-    }
-
-    // Puts the saved XML and the finished view in the trees the panel already shows.
-    function applySaved(id, arch, combined) {
-      const view = answer.value && answer.value.view
-      if (!view) {
-        return
-      }
-      if (view.id === id) {
-        view.arch = arch
-      }
-      for (const one of view.inherited || []) {
-        if (one.id === id) {
-          one.arch = arch
-        }
-      }
-      view.combined = combined
-    }
-
-    // Saves the open XML. Gives whether the server took it; a 422 is kept on the editor, a
-    // refusal turns the whole panel into "Not available".
-    async function saveEdit(text) {
-      const draft = editing.value
-      if (!draft || saving.value) {
-        return false
-      }
-      if (typeof text === 'string') {
-        draft.arch = text
-      }
-      saving.value = true
-      draft.problem = null
-      let result
-      try {
-        result = await saveDebugView({ id: draft.id, arch: draft.arch })
-      } catch (failure) {
-        result = { ok: false, message: failure.message || String(failure) }
-      }
-      saving.value = false
-      if (editing.value !== draft) {
-        return false
-      }
-      if (result === null) {
-        editing.value = null
-        refused.value = true
-        return false
-      }
-      if (!result.ok) {
-        draft.problem = result.line ? { message: result.message, line: result.line } : { message: result.message }
-        return false
-      }
-      const combined = result.combined || ''
-      applySaved(draft.id, draft.arch, combined)
-      editing.value = null
-      emit('saved', { id: draft.id, combined })
-      return true
-    }
-
-    // Leaves the editor without saving the draft.
-    function discardEdit() {
-      if (!saving.value) {
-        editing.value = null
-      }
-    }
-
-    // Closes the panel; edits not saved yet are asked about first, through the app's own question.
-    async function requestClose() {
-      if (saving.value) {
-        return false
-      }
-      if (editing.value && editing.value.arch !== editing.value.original && !(await settleUnsaved(saveEdit))) {
-        return false
-      }
-      editing.value = null
-      emit('close')
-      return true
-    }
-
     return {
       t,
       loading,
@@ -228,8 +126,6 @@ export default {
       problem,
       answer,
       kept,
-      editing,
-      saving,
       fieldsColumns,
       fieldsRows,
       factsRecord,
@@ -241,19 +137,13 @@ export default {
       ruleColumns,
       ruleRows,
       inherited,
-      isEditing,
-      startEdit,
-      draftChanged,
-      saveEdit,
-      discardEdit,
-      requestClose,
     }
   },
 }
 </script>
 
 <template>
-<dialog-box :title="entry.label" wide :busy="saving" @close="requestClose">
+<dialog-box :title="entry.label" wide tall @close="$emit('close')">
   <div class="debug-panel">
     <p v-if="refused" class="debug-unavailable">{{ t('Not available') }}</p>
     <p v-else-if="problem" class="debug-problem" role="alert">{{ problem }}</p>
@@ -268,16 +158,10 @@ export default {
       <template v-if="entry.key === 'view'">
         <template v-if="answer.view">
           <p class="debug-view-name muted">{{ answer.view.name }} <code>#{{ answer.view.id }}</code></p>
-          <template v-if="isEditing(answer.view.id)">
-            <xml-editor :text="editing.arch" :problem="editing.problem" :busy="saving" @change="draftChanged" @save="saveEdit" @close="discardEdit"></xml-editor>
-          </template>
-          <template v-else>
-            <div class="debug-view-head">
-              <h3 class="debug-section-name">{{ t('View as written') }}</h3>
-              <button v-if="answer.view.id" class="btn quiet debug-edit" type="button" @click="startEdit(answer.view.id, answer.view.arch || '')">{{ t('Edit') }}</button>
-            </div>
-            <view-tree :arch="answer.view.arch || ''"></view-tree>
-          </template>
+          <div class="debug-view-head">
+            <h3 class="debug-section-name">{{ t('View as written') }}</h3>
+          </div>
+          <view-tree :arch="answer.view.arch || ''"></view-tree>
           <template v-if="answer.view.combined">
             <h3 class="debug-inherited-name">{{ t('Finished view') }}</h3>
             <view-tree :arch="answer.view.combined"></view-tree>
@@ -294,14 +178,8 @@ export default {
         <section v-for="one in inherited" :key="one.id" class="debug-inherited-view">
           <div class="debug-view-head">
             <h3 class="debug-inherited-name">{{ one.name }} <span class="debug-inherited-app muted">{{ one.app }}</span></h3>
-            <button v-if="one.id && !editing" class="btn quiet debug-edit" type="button" @click="startEdit(one.id, one.arch)">{{ t('Edit') }}</button>
           </div>
-          <template v-if="isEditing(one.id)">
-            <xml-editor :text="editing.arch" :problem="editing.problem" :busy="saving" @change="draftChanged" @save="saveEdit" @close="discardEdit"></xml-editor>
-          </template>
-          <template v-else>
-            <view-tree :arch="one.arch"></view-tree>
-          </template>
+          <view-tree :arch="one.arch"></view-tree>
         </section>
         <template v-if="answer.view && answer.view.combined">
           <h3 class="debug-inherited-name">{{ t('Finished view') }}</h3>
@@ -341,7 +219,6 @@ export default {
 .debug-view-name { margin: 0; font-size: 12px; }
 .debug-view-head { display: flex; align-items: center; gap: 8px; }
 .debug-section-name { margin: 0; font-size: 13px; }
-.debug-edit { margin-left: auto; }
 .debug-inherited-view { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
 .debug-inherited-name { margin: 0; font-size: 14px; }
 .debug-inherited-app { margin-left: 6px; font-size: 12px; font-weight: 400; }

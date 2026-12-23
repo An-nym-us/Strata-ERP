@@ -30,7 +30,16 @@ namespace Strata::Core
 
 		st_rs STRATA_CALL ApiBrowse(st_env* Env, st_cache* Cache, const st_id* Ids, uint32_t Count)
 		{
-			return Browse(Enter(Env), CacheOf(Cache), Ids, Count);
+			const FEntry Host = Enter(Env);
+			try
+			{
+				return Browse(Host, CacheOf(Cache), Ids, Count);
+			}
+			catch (const std::exception& Exception)
+			{
+				Host->Fail(Exception);
+			}
+			return st_rs{};
 		}
 
 		// A record and a field an app names by their places are there: an app is trusted code, but a wrong place would read or
@@ -51,9 +60,9 @@ namespace Strata::Core
 		int STRATA_CALL ApiCellGet(st_env* RawEnv, st_cache* RawCache, uint32_t Row, uint32_t Slot, st_value* Out)
 		{
 			const FEntry Env = Enter(RawEnv);
-			FCache* Cache = CacheOf(RawCache);
 			try
 			{
+				FCache* Cache = CacheOf(RawCache);
 				RequirePlace(Cache, Row, Slot);
 				RequireDeclared(Env, Cache, Slot);
 				if (!CellGet(Env, Cache, Row, Slot, Out))
@@ -104,8 +113,8 @@ namespace Strata::Core
 
 		int STRATA_CALL ApiMadeNow(st_env* RawEnv, st_cache* RawCache, uint32_t Row)
 		{
-			const FCache* Cache = CacheOf(RawCache);
-			if (!IsPlace(Cache, Row, 0))
+			const FCache* Cache = RawCache ? CacheOf(RawCache) : nullptr;
+			if (!Cache || !IsPlace(Cache, Row, 0))
 			{
 				Owner(RawEnv)->SetError(NoPlace);
 				return 0;
@@ -116,8 +125,8 @@ namespace Strata::Core
 		int STRATA_CALL ApiValueBefore(st_env* RawEnv, st_cache* RawCache, uint32_t Row, uint32_t Slot, st_value* Out)
 		{
 			const FEntry Env = Enter(RawEnv);
-			FCache* Cache = CacheOf(RawCache);
-			if (!IsPlace(Cache, Row, Slot))
+			FCache* Cache = RawCache ? CacheOf(RawCache) : nullptr;
+			if (!Cache || !IsPlace(Cache, Row, Slot))
 			{
 				Env->SetError(NoPlace);
 				return 0;
@@ -133,6 +142,37 @@ namespace Strata::Core
 				return 1;
 			}
 			return ApiCellGet(RawEnv, RawCache, Row, Slot, Out); // it has not changed, or nobody follows it
+		}
+
+		// The model a link field leads to (one kept on a delegated parent is a copy of the parent's, its model too).
+		const FModelClass* LinkedModelOf(const FField& Field)
+		{
+			return Field.Type == ST_F_MANY2ONE || IsMany(Field.Type) ? Field.LinkedModel : nullptr;
+		}
+
+		st_cache* STRATA_CALL ApiLinkedCache(st_env* RawEnv, st_cache* Cache, uint32_t Slot)
+		{
+			const FEntry Env = Enter(RawEnv);
+			try
+			{
+				// untested: the SDK passes only a place its Slot() looked up and checked; this keeps a wrong one from reading past
+				if (Slot >= CacheOf(Cache)->ModelClass->Fields.size())
+				{
+					throw FError(NoPlace);
+				}
+				RequireDeclared(Env, CacheOf(Cache), Slot);
+				const FModelClass* Linked = LinkedModelOf(CacheOf(Cache)->ModelClass->Fields[Slot]);
+				if (!Linked)
+				{
+					throw FError("field '" + NameToText(CacheOf(Cache)->ModelClass->Fields[Slot].Name) + "' does not lead to the records of one model");
+				}
+				return &Env->Cache(const_cast<FModelClass*>(Linked))->Abi;
+			}
+			catch (const std::exception& Exception)
+			{
+				Env->Fail(Exception);
+			}
+			return nullptr;
 		}
 
 		st_rs STRATA_CALL ApiRelGet(st_env* RawEnv, st_cache* Cache, uint32_t Row, uint32_t Slot)
@@ -174,9 +214,9 @@ namespace Strata::Core
 		int STRATA_CALL ApiCellSet(st_env* RawEnv, st_cache* RawCache, uint32_t Row, uint32_t Slot, st_value Value)
 		{
 			const FEntry Env = Enter(RawEnv);
-			FCache* Cache = CacheOf(RawCache);
 			try
 			{
+				FCache* Cache = CacheOf(RawCache);
 				RequirePlace(Cache, Row, Slot);
 				const FField& Field = Cache->ModelClass->Fields[Slot];
 				if (Field.Computed())
@@ -451,45 +491,6 @@ namespace Strata::Core
 			}
 		}
 
-		int STRATA_CALL ApiIncrement(st_env* RawEnv, st_rs Record, st_name FieldName, int64_t By, int64_t* Before)
-		{
-			const FEntry Env = Enter(RawEnv);
-			try
-			{
-				RequireRowsThere(Record);
-				FCache* Cache = CacheOf(Record.cache);
-				FModelClass* Model = Cache->ModelClass;
-				const int Slot = Model->Find(FieldName);
-				if (Record.n != 1 || Slot < 0 || Model->Fields[static_cast<size_t>(Slot)].Type != ST_F_INT || !Model->Fields[static_cast<size_t>(Slot)].Stored() ||
-				    Model->Fields[static_cast<size_t>(Slot)].Computed())
-				{
-					throw FError("increment takes one record and a stored whole-number field of its model");
-				}
-				RequireRight(Env, Model, ST_PERM_WRITE);
-				RequireRows(Env, Model, ST_PERM_WRITE, {Cache->Ids[Record.rows[0]]});
-				WriteComputed(Env); // what waits goes first, so the order of changes holds
-				const FField& Field = Model->Fields[static_cast<size_t>(Slot)];
-				Env->NoteTouched(Model, std::span(&Cache->Ids[Record.rows[0]], 1));
-				const std::vector<uint32_t> Changed{static_cast<uint32_t>(Slot)};
-				const std::vector<st_id> Ids{Cache->Ids[Record.rows[0]]};
-				MarkDependentsOutOfDate(Env, Model, Changed, Ids, EWhen::Before); // as a write does: what depends on it is worked out anew (F8)
-				const int64_t Was = Env->Store().Increment(Model->Table, Model->Fields[static_cast<size_t>(Slot)].Column, Ids[0], By);
-				Cache->Set(Record.rows[0], static_cast<uint32_t>(Slot), FVal::OfInt(Was + By));
-				MarkDependentsOutOfDate(Env, Model, Changed, Ids, EWhen::After);
-				if (Field.bFollowed) // untested (always so): noted for nobody, it only takes time
-				{
-					NoteChange(Env, Model, Field, Cache->Ids[Record.rows[0]], FVal::OfInt(Was));
-				}
-				*Before = Was;
-				return 1;
-			}
-			catch (const std::exception& Exception)
-			{
-				Env->Fail(Exception);
-				return 0;
-			}
-		}
-
 		st_env* STRATA_CALL ApiEnvSudo(st_env* RawEnv, int On)
 		{
 			FEnv* Env = Owner(RawEnv);
@@ -627,6 +628,7 @@ namespace Strata::Core
 		Api.made_now = &ApiMadeNow;
 		Api.ensure_loaded = &ApiEnsureLoaded;
 		Api.rel_get = &ApiRelGet;
+		Api.linked_cache = &ApiLinkedCache;
 		Api.cell_set = &ApiCellSet;
 		Api.commit = &ApiCommit;
 		Api.rollback = &ApiRollback;
@@ -646,13 +648,13 @@ namespace Strata::Core
 		Api.context_get = &ApiContextGet;
 		Api.context_push = &ApiContextPush;
 		Api.context_pop = &ApiContextPop;
-		Api.increment = &ApiIncrement;
 		Api.env_sudo = &ApiEnvSudo;
 		Api.has_group = &ApiHasGroup;
 		Api.check_access = &ApiCheckAccess;
 		Api.fields_with = &ApiFieldsWith;
 		FillGroupApi(Api);
 		FillBatchApi(Api);
+		FillHoldApi(Api);
 	}
 
 } // namespace Strata::Core

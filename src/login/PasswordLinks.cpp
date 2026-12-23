@@ -36,7 +36,7 @@ namespace Strata::Core::Auth
 			const std::string Kind = User.Get("password").AsStr().empty() ? "invite" : "reset";
 			std::string Key = Crypto::NewToken();
 			const int64_t Until = FDatetimeValue::Now().Micros + PasswordLinkSeconds * Second;
-			const FRecordset Made = Base::Create(System["res.users.password_link"], System.Vals({{"user_id", FValue::Ref(User.Id())}, {"key_hash", Crypto::Sha256Hex(Key)}, {"kind", Kind}, {"expires", FValue(FDatetimeValue{Until})}}));
+			const FRecordset Made = MakeKeyRow(System, "res.users.password_link", System.Vals({{"user_id", FValue::Ref(User.Id())}, {"key_hash", Crypto::Sha256Hex(Key)}, {"kind", Kind}, {"expires", FValue(FDatetimeValue{Until})}}));
 			const std::string Site = Strata::Cast<FIrConfigParameter>(System["ir.config_parameter"]).GetParam("web.base.url", "");
 			// The address the server learned from an administrator's login, never one a request names: a link in a letter
 			// leads where the people of this database work.
@@ -71,6 +71,28 @@ namespace Strata::Core::Auth
 			Out.Result = EResult::Refused;
 		}
 		return Out;
+	}
+
+	void EndPasswordLink(st_id ByUid, st_id ToUid)
+	{
+		{ // access: the manager's own reading of users decides whom they may act on, as their screens show them
+			const auto ManagerOwned = Host::NewEnvAs(ByUid);
+			const Strata::FEnv Manager(ManagerOwned.get());
+			if (Base::Search(Manager["res.users"], FDomain{{"id", ST_EQ, FValue::Ref(ToUid)}}).IsEmpty())
+			{
+				return;
+			}
+		}
+		FSystem SystemLogin;
+		LockUser(SystemLogin.Env, ToUid);
+		const FRecordset Links = LinksOf(SystemLogin.Env, ToUid);
+		if (Links.IsEmpty())
+		{
+			return;
+		}
+		Base::Unlink(Links);
+		Note(SystemLogin.Env, ToUid, "password_link_ended", ByUid);
+		SystemLogin.Env.Commit();
 	}
 
 	bool OffersForgotLinks()

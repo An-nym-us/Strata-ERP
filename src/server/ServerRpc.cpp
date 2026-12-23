@@ -5,6 +5,7 @@
 #include "server/ServerApps.h"
 #include "server/ServerDescribe.h"
 #include "server/ServerRequest.h"
+#include "storage/Store.h"
 
 #include <iostream>
 #include <vector>
@@ -156,14 +157,21 @@ namespace Strata::Server
 					if (Shared)
 					{
 						RunWithin(*Shared);
+						return;
 					}
-					else
+					DoAgainOnClash([&]
 					{
 						FRequest ClientRequest(Who);
 						RunWithin(ClientRequest);
 						ClientRequest.KeepChanges();
-					}
+					});
 				}, ErrorText);
+			}
+
+			// Whether somebody else changed the same records: then nothing of the transaction it ran in is worth keeping.
+			bool HasClashed() const
+			{
+				return !bDone && Core::IsClash(ErrorText.Message);
 			}
 
 			// What the call did is not kept, or it was never run.
@@ -206,31 +214,39 @@ namespace Strata::Server
 			FRpcError ErrorText{0, ""};
 		};
 
+		// Runs the calls one after the other in one transaction, which is kept when all went well; else which one failed. A clash
+		// goes on to the caller, as the whole of it is to be done again.
+		size_t RunInOne(const Core::Auth::FWho& Who, std::vector<FRpcCall>& Calls)
+		{
+			FRequest ClientRequest(Who);
+			for (size_t Index = 0; Index < Calls.size(); ++Index)
+			{
+				Calls[Index].Run(Who, &ClientRequest);
+				if (Calls[Index].HasClashed())
+				{
+					throw FError(Core::RefusalWords("40001"));
+				}
+				if (!Calls[Index].IsDone())
+				{
+					return Index;
+				}
+			}
+			ClientRequest.KeepChanges();
+			return Calls.size();
+		}
+
 		// Runs the calls in one environment and one transaction: all of them are kept, or none.
 		void RunTogether(const Core::Auth::FWho& Who, std::vector<FRpcCall>& Calls)
 		{
 			size_t Failed = Calls.size();
 			FRpcError Stopped{0, ""};
 			const bool bUp = RpcGuard([&]
-			{
-				FRequest ClientRequest(Who);
-				for (size_t Index = 0; Index < Calls.size() && Failed == Calls.size(); ++Index)
-				{
-					Calls[Index].Run(Who, &ClientRequest);
-					if (!Calls[Index].IsDone())
-					{
-						Failed = Index;
-					}
-				}
-				if (Failed == Calls.size())
-				{
-					ClientRequest.KeepChanges();
-				}
-			}, Stopped);
+			{ DoAgainOnClash([&]
+			  { Failed = RunInOne(Who, Calls); }); }, Stopped);
 			for (size_t Index = 0; Index < Calls.size(); ++Index)
 			{
 				if (!bUp)
-				{ // the environment could not be opened, or the changes could not be saved
+				{ // the environment could not be opened, or the changes could not be saved, or somebody else changed the same records each time
 					Calls[Index].SetError(Stopped);
 				}
 				else if (Failed < Calls.size() && Index != Failed)

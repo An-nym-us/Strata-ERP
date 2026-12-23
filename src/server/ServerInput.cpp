@@ -88,6 +88,10 @@ namespace Strata::Server
 				Command.n = List.len;
 				RequireLinkable(ClientRequest, Field.LinkedModel, List.u.ids, List.len);
 			}
+			else if (OperatorCode == ST_CMD_UNLINK)
+			{
+				Command.id = Item[1].get<int64_t>(); // nothing is refused, as for {"remove": [id]}: what may be taken out is settled where links are written (EnvLinks.cpp)
+			}
 			else if (OperatorCode != ST_CMD_CREATE && OperatorCode != ST_CMD_CLEAR)
 			{
 				Command.id = Item[1].get<int64_t>();
@@ -100,11 +104,16 @@ namespace Strata::Server
 			return Command;
 		}
 
-		// Changes to the records of a to-many field, written as Odoo writes them. Every record they name is one the user
-		// may read: what a form is told while it is filled in is worked out from them, before any right to write is asked.
-		// The model it links to is there: the registry refuses a to-many field to a model no installed app defines.
+		// Changes to the records of a to-many field, written as Odoo writes them. Every record they name, but to take it out,
+		// is one the user may read: what a form is told while it is filled in is worked out from them, before any right to write is asked.
+		// The model it links to is there, the registry refuses a to-many field to a model no installed app defines; but in an
+		// abstract model, whose methods can be given values, it is never looked up.
 		st_value CommandList(FRequest& ClientRequest, const Core::FField& Field, const FJson& Json, const std::string& What)
 		{
+			if (!Field.LinkedModel)
+			{
+				RefuseRequest(400, What + " is a list of an abstract model, which holds no records");
+			}
 			auto* Commands = static_cast<st_command*>(ClientRequest.Env()->Arena.Alloc(sizeof(st_command) * Json.size()));
 			uint32_t Count = 0;
 			for (const FJson& Item : Json)

@@ -28,6 +28,7 @@ field   ir.mail_server.smtp_sealed is never sent
 field   ir.notice.message.changes is never sent
 field   ir.notice.message.named is never sent
 field   ir.open.link.key_hash is never sent
+field   ir.printer.job.station is never sent
 field   ir.setting.secret_value is never sent
 field   mail.alias.alias_defaults is never sent
 field   mail.mail.body is never sent
@@ -62,9 +63,11 @@ field   res.groups.session_days for [base.group_system]
 field   res.partner.message.changes is never sent
 field   res.partner.message.named is never sent
 field   res.partner.revenue for [sale.group_sale_salesman]
+field   res.partner.sale_order_count for [sale.group_sale_salesman]
 field   res.users.agent.key_hash is never sent
 field   res.users.apikeys.key is never sent
 field   res.users.company_id for [base.group_erp_manager]
+field   res.users.passkey.answered.question is never sent
 field   res.users.passkey.credential_id is never sent
 field   res.users.passkey.public_key is never sent
 field   res.users.password is never sent
@@ -110,12 +113,19 @@ model   project.task.message is written by its own methods alone, whatever the r
 model   res.partner.activity is for whoever may open, or change, the record in its res_id
 model   res.partner.message is for whoever may open, or change, the record in its res_id
 model   res.partner.message is written by its own methods alone, whatever the rights say
-model   res.users.apikeys has no rows of rights: Settings may do everything on it
-model   res.users.password_link has no rows of rights: Settings may do everything on it
-model   res.users.session has no rows of rights: Settings may do everything on it
+model   res.users.agent is made and changed by the login code alone, sudo and the system included
+model   res.users.agent.app is made and changed by the login code alone, sudo and the system included
+model   res.users.apikeys is made and changed by the login code alone, sudo and the system included
+model   res.users.apikeys is written by its own methods alone, whatever the rights say
+model   res.users.passkey is made and changed by the login code alone, sudo and the system included
+model   res.users.password_link is made and changed by the login code alone, sudo and the system included
+model   res.users.password_link is written by its own methods alone, whatever the rights say
+model   res.users.session is made and changed by the login code alone, sudo and the system included
+model   res.users.session is written by its own methods alone, whatever the rights say
 model   sale.order.activity is for whoever may open, or change, the record in its res_id
 model   sale.order.message is for whoever may open, or change, the record in its res_id
 model   sale.order.message is written by its own methods alone, whatever the rights say
+public  whoever is not logged in holds [base.group_public]
 right   fetchmail.server: base.group_system allow read write create unlink
 right   helpdesk.sla.status: helpdesk.group_helpdesk_user allow read
 right   helpdesk.sla: helpdesk.group_helpdesk_manager allow read write create unlink
@@ -199,6 +209,7 @@ right   res.users.agent.app: base.group_system allow read
 right   res.users.agent.deed: base.group_system allow read
 right   res.users.agent: base.group_system allow read
 right   res.users.history: base.group_system allow read
+right   res.users.passkey.answered: base.group_system allow read
 right   res.users.passkey: base.group_system allow read
 right   res.users.settings: base.group_user allow read write
 right   res.users.twofactor: base.group_system allow read
@@ -217,6 +228,7 @@ role    base.group_allow_export includes [] held by [base.user_admin]
 role    base.group_allow_import includes [] held by []
 role    base.group_erp_manager includes [base.group_partner_manager, base.group_user] held by []
 role    base.group_partner_manager includes [base.group_user] held by [base.user_admin]
+role    base.group_public includes [] held by []
 role    base.group_system includes [base.group_allow_import, base.group_erp_manager] held by [base.user_admin]
 role    base.group_user includes [] held by []
 role    helpdesk.group_helpdesk_manager includes [helpdesk.group_helpdesk_user] held by [base.user_admin]

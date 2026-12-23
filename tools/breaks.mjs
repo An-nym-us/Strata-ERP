@@ -188,8 +188,11 @@ export function breaksOf(text) {
       continue
     }
     if (here === '{') {
+      // What stands before the brace, since the last brace or semicolon. A ')' in it: a function, a condition or a loop; a ']' with
+      // only words of a lambda, or its type, after it: a lambda without arguments.
       const head = code.slice(began, at)
-      scopes.push(/\b(namespace|struct|class|union|enum|extern)\b/.test(head) && !/\)\s*(const|noexcept|override|\s)*$/.test(head) ? false : /[)\]]\s*(const|noexcept|override|mutable|->[^;{}]*|:[^;{}]*|\s)*$|\b(else|do|try)\s*$|^\s*$/.test(head) || /\)[^;{}]*$/.test(head))
+      const names = /\b(namespace|struct|class|union|enum|extern)\b/.test(head) && !/\)(const|noexcept|override|\s)*$/.test(head)
+      scopes.push(!names && (head.includes(')') || /\](const|noexcept|override|mutable|\s)*((->|:).*)?$/s.test(head) || /\b(else|do|try)\s*$/.test(head) || !head.trim()))
       began = at + 1
     } else if (here === '}') {
       scopes.pop()

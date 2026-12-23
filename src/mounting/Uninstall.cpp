@@ -1,5 +1,6 @@
 // Uninstalling an app: what of it is in the database, and how that is deleted with it.
 #include "mounting/Apps.h"
+#include "mounting/FirstInstall.h"
 #include "mounting/Runtime.h"
 #include "records/Environment.h"
 
@@ -133,11 +134,14 @@ namespace Strata::Core
 			if (Stays == Staying.end())
 			{
 				Parts.Tables.push_back(Table);
-				continue;
 			}
 			for (const std::string& Column : Columns)
 			{
-				if (!Stays->second.count(Column))
+				if (Stays == Staying.end() || !Stays->second.count(Column))
+				{
+					Parts.Counters.push_back(CounterNameStart(Table, Column)); // an app installed again counts from the start
+				}
+				if (Stays != Staying.end() && !Stays->second.count(Column))
 				{
 					Parts.Columns.emplace_back(Table, Column);
 				}
@@ -301,6 +305,7 @@ namespace Strata::Host
 					{
 						DeleteAppData(Without, *Full);
 						DropAppRecords(Without, *Runtime.Apps.Find(App)); // what its data files put in models that stay
+						KeepPublicUserAsShipped(Without);                 // what its hook gave the public user, as after any hook
 					});
 					WithApp.Commit();
 				}

@@ -620,7 +620,8 @@ namespace Strata::Crashes
 	{
 		nlohmann::ordered_json Exception;
 		Exception["type"] = IsSafeFunctionName(Report.Type) ? Report.Type : WithoutPersonalData(Report.Type); // a name in the code, as a frame's function
-		Exception["value"] = WithoutPersonalData(Report.Message);
+		// The error's words are never sent: no scrubber tells a person's name from a word ("no partner Ana Smith"), and
+		// what failed (the type) and where (the frames) is what the owner asked Sentry for, never anybody's data (2026-12-19).
 		if (!Report.Frames.empty())
 		{
 			nlohmann::ordered_json Frames = nlohmann::ordered_json::array();

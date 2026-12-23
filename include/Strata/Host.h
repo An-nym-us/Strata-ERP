@@ -110,6 +110,10 @@ namespace Strata::Host
 	// that waits (LookAgain) takes over first; when that fails, the one before it
 	// goes on. Opening the database does this by itself for every app whose version changed.
 	bool Upgrade(const std::vector<std::string>& Apps, std::string& ErrorText);
+	// Takes up a change of apps that another server of the same database made: installed, taken away, switched off or
+	// upgraded. Nothing when there is none, or no database is open. Refused when an app was upgraded to a version whose
+	// library this server does not have: the classes stay as they were.
+	bool FollowStoredApps(std::string& ErrorText);
 	// App dependencies. Opening a database refuses, listing every problem, when an installed
 	// app's library is missing, could not be mounted (built for another interface), is older
 	// than the database, needs what is not there, or was built against another major version

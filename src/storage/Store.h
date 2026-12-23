@@ -5,7 +5,10 @@
 #include "basics/Crypto.h"
 #include "basics/Values.h"
 
+#include <Strata/sdk/SdkDates.h>
+
 #include <algorithm>
+#include <optional>
 
 namespace Strata::Core
 {
@@ -128,6 +131,10 @@ namespace Strata::Core
 		// read backwards as fast however many come before them.
 		st_id From = 0;
 		bool bBefore = false;
+		// The rows found are kept to the transaction as LockRow keeps them, and those another transaction keeps now are
+		// passed over instead of waited for (PostgreSQL's SKIP LOCKED): `Limit` counts only those taken. From the start of
+		// the search: no `Offset` or `From`.
+		bool bTakeFree = false;
 		// Grouping: the columns of the result to order by before the groups themselves, and whether largest first.
 		std::vector<std::pair<uint32_t, bool>> ByResult;
 		// Grouping sets, all read in one pass: each the groupings it groups by, as bits (the first grouping the lowest). A
@@ -158,15 +165,22 @@ namespace Strata::Core
 			}
 		}
 	}
-	// A rule the store keeps for a table: either no two rows share the values of
-	// `Unique`, or every row meets `Check` (a condition on a row with no value passes, as in SQL).
+	// A rule the store keeps for a table: either no two rows share the values of `Columns`, or every row meets `Check`
+	// (a condition on a row with no value passes, as in SQL). With `bIndexOnly` it is an index over `Columns` of the rows
+	// meeting `Among`, which refuses nothing.
 	struct FStoreConstraint
 	{
 		std::string Name;
-		std::vector<std::string> Unique;
+		std::vector<std::string> Columns;
 		std::vector<FStoreTerm> Check;
+		std::vector<FStoreTerm> Among;
+		bool bEmptyIsValue = false; // two rows both without a value in one of `Columns` count as alike there
+		bool bIndexOnly = false;
 	};
 	using FRow = std::vector<std::pair<std::string, FVal>>;
+	// The column every table has without being given it, read like any other: a number that is another one after each change
+	// of the row (PostgreSQL's own "xmin", the transaction that wrote this version of it). See IStore::LockUnchanged.
+	inline constexpr char RowStampColumn[] = "xmin";
 	// The words for a refusal of a kind PostgreSQL names by its SQLSTATE (the memory store gives the same codes). Empty for
 	// one that no value could cause, which is a fault of the program.
 	inline std::string RefusalWords(std::string_view SqlState)
@@ -193,11 +207,17 @@ namespace Strata::Core
 		}
 		return {};
 	}
+	// Whether these are the words of a clash with somebody else's work. Told by the words, as the exception is another one
+	// once it came through a method of a model.
+	inline bool IsClash(std::string_view Words)
+	{
+		return Words == RefusalWords("40001");
+	}
 	// Whether these are the words of a refusal that another try may not meet: somebody else was at the same records, or
 	// it took too long.
 	inline bool MayPassNextTime(std::string_view Words)
 	{
-		return Words == RefusalWords("40001") || Words == RefusalWords("55P03") || Words == RefusalWords("57014");
+		return IsClash(Words) || Words == RefusalWords("55P03") || Words == RefusalWords("57014");
 	}
 	// The name of the link from a column to the table it points at, as PostgreSQL keeps it (63 bytes at the most).
 	inline std::string ReferenceName(const std::string& Table, const std::string& Column)
@@ -230,7 +250,15 @@ namespace Strata::Core
 	{
 		std::vector<std::string> Tables;
 		std::vector<std::pair<std::string, std::string>> Columns;
+		std::vector<std::string> Counters; // the starts of the names of the counters of the columns that go (CounterNameStart)
 	};
+
+	// The start of the names of the counters kept beside a whole-number column, one per record (number_beside), within
+	// PostgreSQL's 63 letters whatever the names' length: the record's id follows. All of this length.
+	inline std::string CounterNameStart(const std::string& Table, const std::string& Column)
+	{
+		return "strata_counter_" + Crypto::Sha256Hex(Table + "." + Column).substr(0, 16) + "_";
+	}
 
 	// A table whose changes the store notes (IStore::EnsureWatched); an update counts only when it sets one of `Columns`,
 	// or any when there are none.
@@ -360,18 +388,65 @@ namespace Strata::Core
 		virtual FIdPairs Children(const std::string& Table, const std::string& Column, const std::vector<st_id>& Parents) = 0;
 		// Keeps a row to this transaction until it ends: another that locks it too waits (in PostgreSQL, also one that changes it).
 		virtual void LockRow(const std::string& Table, st_id Id) = 0;
-		// Adds to a whole-number column of one row in one step; gives the value it had.
-		virtual int64_t Increment(const std::string& Table, const std::string& Column, st_id Id, int64_t By)
+		// Keeps a name to this transaction until it ends, on every server of the database: another that keeps the same name
+		// waits. For what has no row yet to lock, such as "one open transfer for this group".
+		virtual void LockKey(const std::string& Key) = 0;
+		// Keeps rows as LockRow does, each only if it is still the version that was read: `Stamps[i]` is what RowStampColumn
+		// held when Ids[i] was read. A row this transaction itself changed since is still that. Gives the ids of the others:
+		// changed by somebody else, or gone. The rows are taken in the order of their ids, as LockRow's callers should.
+		virtual std::vector<st_id> LockUnchanged(const std::string& Table, const std::vector<st_id>& Ids, const std::vector<int64_t>& Stamps) = 0;
+		// Keeps a row to the transaction and reads one column of it, for a number to be added to: whoever adds at the same
+		// time waits, and reads what this one left. Throws when the row is not there.
+		FVal LockAndReadOne(const std::string& Table, const std::string& Column, st_id Id)
 		{
+			LockRow(Table, Id);
 			const std::vector<std::vector<FVal>> Rows = Read(Table, {Id}, {Column});
 			if (Rows.empty() || Rows[0].empty())
 			{
 				throw FError("the record does not exist");
 			}
-			const int64_t Was = Rows[0][0].IsNull() ? 0 : Rows[0][0].IntValue;
+			return Rows[0][0];
+		}
+		// Adds to a whole-number column of one row in one step; gives the value it had. With `Lowest`, only while the number
+		// stays there or above: nothing is given, and nothing changed, when it would not.
+		virtual std::optional<int64_t> Increment(const std::string& Table, const std::string& Column, st_id Id, int64_t By, std::optional<int64_t> Lowest = std::nullopt)
+		{
+			const FVal Held = LockAndReadOne(Table, Column, Id);
+			const int64_t Was = Held.IsNull() ? 0 : Held.IntValue;
+			if (Lowest && Was + By < *Lowest)
+			{
+				return std::nullopt;
+			}
 			Update(Table, {Id}, FRow{{Column, FVal::OfInt(Was + By)}});
 			return Was;
 		}
+		// Adds to a number column of rows in one step, each its own amount, and gives what each held before. `Ids` are in
+		// order and each once; the rows are kept to the transaction in that order, so two that add to the same rows never
+		// wait for each other. With `Digits` 0 or more, what is kept is rounded to so many decimals, halves away from zero.
+		virtual std::vector<FVal> AddTo(const std::string& Table, const std::string& Column, const std::vector<st_id>& Ids, const std::vector<double>& Amounts, int Digits)
+		{
+			std::vector<FVal> Before;
+			for (const st_id Id : Ids)
+			{ // one that is not there throws before anything was added to
+				Before.push_back(LockAndReadOne(Table, Column, Id));
+			}
+			for (size_t Index = 0; Index < Ids.size(); ++Index)
+			{
+				FVal Now;
+				Now.Type = ST_FLOAT;
+				Now.FloatValue = RoundDigits(Before[Index].Num() + Amounts[Index], Digits);
+				Update(Table, {Ids[Index]}, FRow{{Column, Now}});
+			}
+			return Before;
+		}
+		// A counter kept apart from every transaction (in PostgreSQL a sequence), made the first time it is named: taking from
+		// it waits for nobody, and what a transaction took is not given again when the transaction is taken back. Gives how
+		// many were taken before, 0 the first time. The name is the host's own, never a user's.
+		virtual int64_t TakeFromCounter(const std::string& Name) = 0;
+		// How many were taken so far.
+		virtual int64_t CounterTaken(const std::string& Name) = 0;
+		// Counts from nothing again, from when this transaction is committed; whoever takes from it meanwhile waits for that.
+		virtual void ForgetCounter(const std::string& Name) = 0;
 		// Has the store itself note every change of these tables that is committed, whoever makes it: this server,
 		// another one, or somebody by hand.
 		virtual void EnsureWatched(const std::vector<FWatchedTable>&)
@@ -389,6 +464,9 @@ namespace Strata::Core
 		// The time by the database's clock, in microseconds since 1970 (UTC): one clock for every server that shares the
 		// database, whatever their own say. A store in memory has the process's clock.
 		virtual int64_t ClockMicros() = 0;
+		// A secret of this database's own, under a name: made the first time it is asked for, then the same for every
+		// server that shares the database, and for none other. No model reaches it; whoever asks is host code.
+		virtual std::string KeptSecret(std::string_view Name) = 0;
 		// The installed apps, for stores that outlive the process.
 		virtual std::vector<std::string> LoadApps()
 		{

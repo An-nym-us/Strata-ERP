@@ -1,4 +1,4 @@
-// The rules of a table (PostgresRules.h): which are added and which go, and how a rule is written in SQL.
+// The rules and indexes of a table (PostgresRules.h): which are added and which go, and how one is written in SQL.
 
 #include "storage/PostgresRules.h"
 
@@ -19,75 +19,107 @@ namespace Strata::Core
 		{
 			Rule.Name = PostgresRuleName(Connection, Statements, Table, Rule.Name);
 		}
-		const std::map<std::string, std::string> Have = Existing(Table);
+		const std::map<std::string, FHeld> Have = Existing(Table);
 		std::set<std::string> Wanted;
 		for (const FStoreConstraint& Rule : Named)
 		{
 			Wanted.insert(Rule.Name);
 		}
-		for (const auto& [Name, Says] : Have)
+		for (const auto& [Name, Held] : Have)
 		{
-			if (!Wanted.count(Name) && Says.rfind(Ours, 0) == 0)
+			if (!Wanted.count(Name) && Held.Says.rfind(Ours, 0) == 0)
 			{
 				Statements.InTransaction([&]
-				{ Statements.RunStatement("ALTER TABLE " + Connection.QuotedName(Table) + " DROP CONSTRAINT " + Connection.QuotedName(Name), "taking a rule away"); });
+				{ Remove(Table, Name, Held.bIndex); });
 			}
 		}
 		for (const FStoreConstraint& Rule : Named)
 		{
 			const FSql What = Definition(Rule);
 			const auto Was = Have.find(Rule.Name);
-			if (Was == Have.end() || Was->second != Ours + std::string(What.Text()))
+			if (Was == Have.end() || Was->second.Says != Ours + std::string(What.Text()))
 			{
-				Add(Table, Rule.Name, What, Was != Have.end());
+				Add(Table, Rule, What, Was != Have.end() ? &Was->second : nullptr);
 			}
 		}
 		return Named;
 	}
 
-	// The rules the table has: by name, what the comment beside each says.
-	std::map<std::string, std::string> FPostgresRules::Existing(const std::string& Table)
+	// The rules and indexes the table has, apart from those PostgreSQL makes for a rule: by name, what the comment beside
+	// each says.
+	std::map<std::string, FPostgresRules::FHeld> FPostgresRules::Existing(const std::string& Table)
 	{
 		FParams Params;
 		Params.Add(FVal::OfStr(std::string(Connection.QuotedName(Table).Text())));
-		const FQueryResult Result = Statements.RunPrepared("SELECT conname, obj_description(oid, 'pg_constraint') FROM pg_constraint WHERE conrelid = to_regclass($1) AND contype IN ('u', 'c')", Params,
-		                                                   "checking the rules of a table");
-		std::map<std::string, std::string> Have;
+		const FQueryResult Result = Statements.RunPrepared(
+			FSql("SELECT conname, obj_description(oid, 'pg_constraint'), FALSE FROM pg_constraint WHERE conrelid = to_regclass($1) AND contype IN ('u', 'c') UNION ALL ") +
+				FSql("SELECT c.relname, obj_description(c.oid, 'pg_class'), TRUE FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid ") +
+				FSql("WHERE i.indrelid = to_regclass($1) AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)"),
+			Params, "checking the rules of a table");
+		std::map<std::string, FHeld> Have;
 		for (int Row = 0, RowCount = PQntuples(Result.get()); Row < RowCount; ++Row)
 		{
-			Have[PQgetvalue(Result.get(), Row, 0)] = PQgetvalue(Result.get(), Row, 1);
+			Have[PQgetvalue(Result.get(), Row, 0)] = FHeld{PQgetvalue(Result.get(), Row, 1), std::string_view(PQgetvalue(Result.get(), Row, 2)) == "t"};
 		}
 		return Have;
 	}
 
-	// `bReplaces`: there is one of that name already, which says something else.
-	void FPostgresRules::Add(const std::string& Table, const std::string& Name, const FSql& Says, bool bReplaces)
+	// Inside a transaction.
+	void FPostgresRules::Remove(const std::string& Table, const std::string& Name, bool bIndex)
 	{
-		const FSql Alter = "ALTER TABLE " + Connection.QuotedName(Table);
-		const std::string Doing = "adding the rule \"" + Name + "\"";
+		Statements.RunStatement(bIndex ? "DROP INDEX " + Connection.QuotedName(Name) : "ALTER TABLE " + Connection.QuotedName(Table) + " DROP CONSTRAINT " + Connection.QuotedName(Name),
+		                        "taking a rule away");
+	}
+
+	// `Replaced`: the one of that name there is already, which says something else.
+	// speed: making an index reads the whole table and holds back its writers meanwhile; it is done on an upgrade.
+	void FPostgresRules::Add(const std::string& Table, const FStoreConstraint& Rule, const FSql& Says, const FHeld* Replaced)
+	{
+		const std::string Doing = "adding the rule \"" + Rule.Name + "\"";
+		const FSql Comment = QuotedValue(FVal::OfStr(Ours + std::string(Says.Text())));
 		Statements.InTransaction([&]
 		{
-			if (bReplaces)
+			if (Replaced)
 			{
-				Statements.RunStatement(Alter + " DROP CONSTRAINT " + Connection.QuotedName(Name), Doing.c_str());
+				Remove(Table, Rule.Name, Replaced->bIndex);
 			}
-			Statements.RunStatement(Alter + " ADD CONSTRAINT " + Connection.QuotedName(Name) + " " + Says, Doing.c_str());
-			Statements.RunStatement("COMMENT ON CONSTRAINT " + Connection.QuotedName(Name) + " ON " + Connection.QuotedName(Table) + " IS " + QuotedValue(FVal::OfStr(Ours + std::string(Says.Text()))), Doing.c_str());
+			if (Rule.bIndexOnly)
+			{
+				const FSql Among = Conditions(Rule.Among, " AND ");
+				Statements.RunStatement("CREATE INDEX " + Connection.QuotedName(Rule.Name) + " ON " + Connection.QuotedName(Table) + " " + ColumnsOf(Rule) +
+				                            (Among.IsEmpty() ? FSql() : " WHERE " + Among),
+				                        Doing.c_str());
+				Statements.RunStatement("COMMENT ON INDEX " + Connection.QuotedName(Rule.Name) + " IS " + Comment, Doing.c_str());
+				return;
+			}
+			Statements.RunStatement("ALTER TABLE " + Connection.QuotedName(Table) + " ADD CONSTRAINT " + Connection.QuotedName(Rule.Name) + " " + Says, Doing.c_str());
+			Statements.RunStatement("COMMENT ON CONSTRAINT " + Connection.QuotedName(Rule.Name) + " ON " + Connection.QuotedName(Table) + " IS " + Comment, Doing.c_str());
 		});
 	}
 
-	// What a rule says, as SQL.
+	// What a rule says, as SQL; an index, what it is over.
 	FSql FPostgresRules::Definition(const FStoreConstraint& Rule) const
 	{
-		if (Rule.Unique.empty())
+		if (Rule.bIndexOnly)
+		{
+			const FSql Among = Conditions(Rule.Among, " AND ");
+			return "INDEX " + ColumnsOf(Rule) + (Among.IsEmpty() ? FSql() : " WHERE " + Among);
+		}
+		if (Rule.Columns.empty())
 		{
 			const FSql Sql = Conditions(Rule.Check, " AND ");
 			return "CHECK (" + (Sql.IsEmpty() ? FSql("TRUE") : Sql) + ")";
 		}
+		return (Rule.bEmptyIsValue ? FSql("UNIQUE NULLS NOT DISTINCT ") : FSql("UNIQUE ")) + ColumnsOf(Rule);
+	}
+
+	// "(a, b)": the rule's columns, in order.
+	FSql FPostgresRules::ColumnsOf(const FStoreConstraint& Rule) const
+	{
 		FSql What;
-		for (const std::string& Column : Rule.Unique)
+		for (const std::string& Column : Rule.Columns)
 		{
-			What += (What.IsEmpty() ? FSql("UNIQUE (") : FSql(", ")) + Connection.QuotedName(Column);
+			What += (What.IsEmpty() ? FSql("(") : FSql(", ")) + Connection.QuotedName(Column);
 		}
 		return What + ")";
 	}

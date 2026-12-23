@@ -81,6 +81,8 @@ namespace Strata::Server::Session
 
 	// The answer to a login that went well: who they are, and the cookies that say so from now on.
 	FReply LetIn(const Auth::FLogin& Made, const FAsked& Asked);
+	// For tests: what runs once the address an administrator logged in under is found new, before it is written down.
+	void RunBeforeLearningAddress(std::function<void()> Run);
 
 	// ---- the table
 

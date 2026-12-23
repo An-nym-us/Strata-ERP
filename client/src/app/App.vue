@@ -7,7 +7,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { session } from '../server/api.js'
 import { answerUnsaved, unsavedQuestion } from '../forms/leaving.js'
-import { answer, attempt, begin, chooseTheme, logOut, menuRoute, notify, setLanguage, startPasswordChange, state, viewsChanged } from '../shared/store.js'
+import { answer, attempt, begin, chooseTheme, logOut, menuRoute, notify, setLanguage, startPasswordChange, state } from '../shared/store.js'
 import { followMenu } from '../shared/actions.js'
 import { recordRoute } from '../chatter/inbox.js'
 import { keepFollowing } from '../server/live.js'
@@ -159,7 +159,7 @@ export default {
     const closeDebugPanel = () => {
       debugEntry.value = null
     }
-    return { state, session, root, problem, onHome, screen, isCurrent, chooseLanguage, switchTheme, leave, account, preferences, startPasswordChange, answerUnsaved, unsavedQuestion, menuRoute, answer, doesSomething, followMenu, debugMode, bugMenuEntries, debugEntry, pickBugEntry, closeDebugPanel, viewsChanged }
+    return { state, session, root, problem, onHome, screen, isCurrent, chooseLanguage, switchTheme, leave, account, preferences, startPasswordChange, answerUnsaved, unsavedQuestion, menuRoute, answer, doesSomething, followMenu, debugMode, bugMenuEntries, debugEntry, pickBugEntry, closeDebugPanel }
   },
 }
 </script>
@@ -223,7 +223,7 @@ export default {
       </div>
     </div>
   </header>
-  <debug-panel v-if="debugEntry" :entry="debugEntry" :screen="debugEntry.screen" :admin="debugEntry.admin" @close="closeDebugPanel" @saved="viewsChanged"></debug-panel>
+  <debug-panel v-if="debugEntry" :entry="debugEntry" :screen="debugEntry.screen" :admin="debugEntry.admin" @close="closeDebugPanel"></debug-panel>
   <dialog-box v-if="state.question" :title="state.question.title" @close="state.question.reply(false)">
     <p>{{ state.question.text }}</p>
     <template #foot><span class="grow"></span><button v-if="!state.question.one" class="btn quiet" type="button" @click="state.question.reply(false)">{{ t('Cancel') }}</button><button v-focus class="btn" :class="state.question.hard ? 'danger' : 'primary'" type="button" @click="state.question.reply(!state.question.one)">{{ state.question.one ? t('Close') : state.question.go }}</button></template>

@@ -595,6 +595,7 @@ static void AgentTests()
 		CHECK_EQ(Change(Sal, SalPw, Agent.Id, FJsonDoc::array()).Status, 422);
 		CHECK_EQ(Change(LogIn("eva", EvaPw), EvaPw, Agent.Id, FJsonDoc::array({Tick("base")})).Status, 404);
 		CHECK_EQ(Change(Sal, SalPw, Until.Body["id"].get<st_id>(), FJsonDoc::array({Tick("base")})).Status, 404);
+		CHECK_EQ(Change(Sal, SalPw, 999999999, FJsonDoc::array({Tick("base")})).Status, 404); // none such: as another's, the password right
 		CHECK_EQ(ModelsOf(Agent.Key), (FStrings{"sale.order", "sale.order.activity", "sale.order.line", "sale.order.message"}));
 		CHECK_EQ(Change(Sal, SalPw, Agent.Id, FJsonDoc::array({Tick("base")})).Status, 200);
 		CHECK(Has(Use(Agent.Key, "list_models").dump(), "res.partner") && !Has(Use(Agent.Key, "list_models").dump(), "sale.order"));

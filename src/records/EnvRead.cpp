@@ -510,8 +510,32 @@ namespace Strata::Core
 			void ReadColumns()
 			{
 				ChooseColumns();
+				// What code under sudo asked for stays with the request, as in Odoo, and the user's code may read it again; what
+				// came along with it stays only on rows the user may read themself, or it would be theirs to read unchecked (406).
+				// While the user's access is being worked out it cannot be asked: nothing comes along then.
+				bool bAlongForEveryRow = true;
+				// untested: on the user's own reads, or of one column, what follows only asks again what was asked: slower, the same values
+				if (Env->bAsSystem && !Env->Who.bSystem && Slots.size() > 1)
+				{
+					// speed: the access plan's own reads then take a query per field; they could come along and be forgotten after
+					const FAsSystem User(Env, false);
+					// A model the user may not read at all is refused at every read before its values are looked at; asked here too, so
+					// that none of it stays.
+					// untested: false only reads again later what would have come along
+					bAlongForEveryRow = !Env->Access.IsPlanning() && IsOperationAllowed(Env, Cache->ModelClass, ST_PERM_READ) && !HasRecordRules(Env, Cache->ModelClass, ST_PERM_READ);
+					SyncSeen(Env, Cache); // untested: a mark from before the rights narrowed in this request; what was cached by then is served anyway (ROADMAP review)
+				}
+				Columns.emplace_back(RowStampColumn); // which version of each row this is
 				// access: the rows were narrowed to what the user may read above
 				std::vector<std::vector<FVal>> Data = Env->Store().Read(Cache->ModelClass->Table, Ids, Columns);
+				for (size_t Index = 0; Index < Rows.size(); ++Index)
+				{
+					if (!Data[Index].empty())
+					{
+						Cache->NoteStamp(Rows[Index], Data[Index].back());
+						Data[Index].pop_back(); // untested: a value after the last column asked for is never looked at
+					}
+				}
 				EmptyLinksOnTheirWayOut(Env, Cache->ModelClass, Slots, Data);
 				for (size_t Index = 0; Index < Rows.size(); ++Index)
 				{
@@ -521,8 +545,14 @@ namespace Strata::Core
 						Cache->States[Slot][Rows[Index]] = 2;
 						continue;
 					}
+					// untested: rows read along for fewer of them are only read again later
+					const bool bAlongToo = bAlongForEveryRow || (!Env->Access.IsPlanning() && Cache->Seen[Rows[Index]] == 1);
 					for (size_t At = 0; At < Slots.size(); ++At)
 					{
+						if (At > 0 && !bAlongToo)
+						{
+							break; // what came along with what code under sudo asked for, of a row the user may not read
+						}
 						if (At > 0 && Cache->States[Slots[At]][Rows[Index]] != 0) // untested: what was written goes out before anything is read, so both are the same value; kept for a value that cannot go out yet
 						{
 							// untested: as above
@@ -566,9 +596,27 @@ namespace Strata::Core
 		return Cache->ModelClass->Fields[Slot].Computed() ? ComputeColumn(Env, Cache, Slot) : Prefetch(Env, Cache, Slot);
 	}
 
+	void ForgetValuesOfAnotherReader(FEnv* Env, FCache* Cache, uint32_t Slot)
+	{
+		const uint64_t Reader = Env->Access.Epoch() * 2 + (Env->bAsSystem ? 1 : 0);
+		// untested: forgetting them every time works them out again each read: slower, the same values
+		if (Cache->ReaderOf[Slot] != Reader)
+		{
+			for (uint8_t& State : Cache->States[Slot])
+			{
+				State = State == 3 ? State : uint8_t(0);
+			}
+			Cache->ReaderOf[Slot] = Reader; // untested: as above
+		}
+	}
+
 	bool CellGet(FEnv* Env, FCache* Cache, uint32_t Row, uint32_t Slot, st_value* Out)
 	{
 		const FField& Field = Cache->ModelClass->Fields[Slot];
+		if (Field.HeldForItsReader())
+		{
+			ForgetValuesOfAnotherReader(Env, Cache, Slot);
+		}
 		if (Field.bInherited)
 		{ // follow the link to the parent record
 			st_value Link{};
@@ -717,9 +765,12 @@ namespace Strata::Core
 
 	st_rs Browse(FEnv* Env, FCache* Cache, const st_id* Ids, uint32_t Count)
 	{
+		// review: an abstract model has no records and no table: a name of one kept in the database (a file's model, a timed
+		// job's, a reference) leads to nothing, as one of a record that is gone does
+		const uint32_t Named = Cache->ModelClass->bAbstract ? 0 : Count;
 		std::vector<uint32_t> Rows;
-		Rows.reserve(Count);
-		for (uint32_t Index = 0; Index < Count; ++Index)
+		Rows.reserve(Named);
+		for (uint32_t Index = 0; Index < Named; ++Index)
 		{
 			if (Ids[Index] > 0)
 			{

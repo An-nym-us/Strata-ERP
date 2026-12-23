@@ -59,16 +59,45 @@ namespace Strata::Core
 			return Declared;
 		}
 
+		// The external ids ("module.name") of a model's rows, by row: of every row, or of these only. Only those Ref can
+		// find: one whose module has a dot is read as another module's.
+		std::multimap<st_id, std::string> ExternalIdsOf(const Strata::FEnv& SystemEnv, const char* Model, const std::vector<st_id>* Rows = nullptr)
+		{
+			const FDomain Every{{"model", ST_EQ, Model}};
+			const FRecordset Named = Base::Search(SystemEnv["ir.model.data"], Rows ? FDomain{{"model", ST_EQ, Model}, {"res_id", ST_IN, FValue::Ids(*Rows)}} : Every);
+			std::multimap<st_id, std::string> Out;
+			for (uint32_t Index = 0; Index < Named.Num(); ++Index)
+			{
+				const std::string Module(Named[Index].Get("module").AsStr());
+				if (Module.find('.') == std::string::npos)
+				{
+					Out.emplace(Named[Index].Get("res_id").AsInt(), Module + "." + std::string(Named[Index].Get("name").AsStr()));
+				}
+			}
+			return Out;
+		}
+
 		// The external id of each ir.rule row.
 		std::map<st_id, std::string> RuleNames(const Strata::FEnv& SystemEnv)
 		{
 			std::map<st_id, std::string> ExternalId;
-			const FRecordset Named = Base::Search(SystemEnv["ir.model.data"], FDomain{{"model", ST_EQ, "ir.rule"}});
-			for (uint32_t Index = 0; Index < Named.Num(); ++Index)
+			for (const auto& [Id, Name] : ExternalIdsOf(SystemEnv, "ir.rule"))
 			{
-				ExternalId[Named[Index].Get("res_id").AsInt()] = std::string(Named[Index].Get("module").AsStr()) + "." + std::string(Named[Index].Get("name").AsStr());
+				ExternalId[Id] = Name;
 			}
 			return ExternalId;
+		}
+
+		// The external ids of roles.
+		std::set<std::string, std::less<>> RoleNamesOf(const Strata::FEnv& SystemEnv, const std::set<st_id>& Roles)
+		{
+			const std::vector<st_id> Ids(Roles.begin(), Roles.end());
+			std::set<std::string, std::less<>> Out;
+			for (auto& [Id, Name] : ExternalIdsOf(SystemEnv, "res.groups", &Ids))
+			{
+				Out.insert(std::move(Name));
+			}
+			return Out;
 		}
 
 		// Works out what some roles give together, from the tables: the operations, then the fields kept from them, then the rules.
@@ -79,6 +108,7 @@ namespace Strata::Core
 			FRightsMaker(FEnv* InEnv, const FModelPlaces& InPlaceOf, const std::vector<st_id>& Roles)
 				: Env(InEnv), SystemEnv(&InEnv->SudoAbi), PlaceOf(InPlaceOf), Rights(std::make_shared<FRights>(InEnv->ModelRegistry->AllModels().size(), WithBases(SystemEnv, Roles)))
 			{
+				Rights->NameRoles(RoleNamesOf(SystemEnv, Rights->RolesHeld()));
 				TakeWhatRolesSay(Roles);
 				GiveWhatEverybodyHas();
 				HideFields();
@@ -151,7 +181,8 @@ namespace Strata::Core
 				{
 					for (const FField& Field : Model->Fields)
 					{
-						if (!Field.Groups.empty() && !PassesRoles(SystemEnv, Rights->RolesHeld(), Field.Groups))
+						// untested (without "!Field.Groups.empty()"): a field kept for no roles is shown without the plan (FieldShown)
+						if (!Field.Groups.empty() && !PassesRoles(SystemEnv, *Rights, Field.Groups))
 						{
 							Rights->Hide(Model.get(), Field);
 						}
@@ -238,7 +269,7 @@ namespace Strata::Core
 
 		// Works a user's access out from the tables, under sudo: their own row, what their roles
 		// allow and forbid, the access rows that hold for everyone, and the rules that hold for them.
-		// A user that is gone or archived is allowed nothing.
+		// A user that is gone or archived is allowed nothing; the public user alone is archived and has its role's rights.
 		std::shared_ptr<FAccessPlan> BuildPlan(FEnv* Env)
 		{
 			// speed: about fifteen searches, and more per role held, each time an access table changes
@@ -250,13 +281,16 @@ namespace Strata::Core
 			const FContextScope Usual = SystemEnv.WithContext({{"active_test", true}});
 			const st_id Uid = Env->Who.Uid;
 			const FRecordset User = Uid > 0 ? SystemEnv["res.users"].Browse({Uid}).Exists() : SystemEnv["res.users"];
-			if (User.IsEmpty() || !User.Get("active").AsBool())
+			// The public user is archived and still reads what its role allows (IsPublicUser).
+			if (User.IsEmpty() || (!User.Get("active").AsBool() && !IsPublicUser(SystemEnv, User)))
 			{
 				return Plan;
 			}
 			Plan->Partner = User.Related("partner_id").IsEmpty() ? 0 : User.Related("partner_id").Id();
 			Plan->Company = User.Related("company_id").IsEmpty() ? 0 : User.Related("company_id").Id();
 			Plan->Companies = User.Related("company_ids").Ids();
+			Plan->bPublic = IsPublicUser(SystemEnv, User);
+			Plan->bOfRoles = true; // untested: without it has_group asks the database, which answers the same (HasGroup)
 			if (Plan->Company && !Plan->MayWorkIn(Plan->Company))
 			{
 				Plan->Companies.push_back(Plan->Company);

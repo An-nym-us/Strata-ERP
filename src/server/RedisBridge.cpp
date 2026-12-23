@@ -2,6 +2,7 @@
 #include "server/RedisBridge.h"
 #include "server/Certificate.h"
 #include "basics/Crypto.h"
+#include "basics/AppsChanged.h"
 #include "basics/JobBell.h"
 #include "basics/OutsideJson.h"
 #include "login/LoginSlowdown.h"
@@ -94,7 +95,7 @@ namespace Strata::Server
 	{
 		Network::FRedisAddress Address;
 		std::string ThisServer = Core::Crypto::Hex(Core::Crypto::RandomBytes(16)); // what this server signs its messages with
-		std::string ChangesChannel, JobsChannel, LoginsChannel;
+		std::string ChangesChannel, JobsChannel, AppsChannel, LoginsChannel;
 		FHeard Heard;
 		std::mutex Mutex;
 		std::condition_variable Woken;
@@ -148,6 +149,10 @@ namespace Strata::Server
 		{
 			Hand(JobsChannel, FJson{{"from", ThisServer}}.dump());
 		}
+		void TellApps()
+		{
+			Hand(AppsChannel, FJson{{"from", ThisServer}}.dump());
+		}
 		void TellLogin(const std::string& KeyHash, bool bRight)
 		{
 			Hand(LoginsChannel, FJson{{"from", ThisServer}, {"key", KeyHash}, {"right", bRight}}.dump());
@@ -175,6 +180,10 @@ namespace Strata::Server
 		else if (What == "message" && Channel == JobsChannel && IsFromAnother(Said.Items[2].Text, ThisServer))
 		{
 			Heard.Job();
+		}
+		else if (What == "message" && Channel == AppsChannel && IsFromAnother(Said.Items[2].Text, ThisServer))
+		{
+			Heard.Apps();
 		}
 		else if (const auto Changes = What == "message" && Channel == ChangesChannel ? ChangesInMessage(Said.Items[2].Text, ThisServer) : std::nullopt)
 		{
@@ -235,7 +244,7 @@ namespace Strata::Server
 			try
 			{
 				Network::FRedisConnection From(Address, Patience);
-				From.Send({"SUBSCRIBE", ChangesChannel, JobsChannel, LoginsChannel});
+				From.Send({"SUBSCRIBE", ChangesChannel, JobsChannel, AppsChannel, LoginsChannel});
 				Rest = 1s; // untested: as above, how long it rests
 				while (!IsStopping())
 				{
@@ -264,6 +273,7 @@ namespace Strata::Server
 		State->Address = InAddress;
 		State->ChangesChannel = "strata:" + Space + ":changes";
 		State->JobsChannel = "strata:" + Space + ":jobs";
+		State->AppsChannel = "strata:" + Space + ":apps";
 		State->LoginsChannel = "strata:" + Space + ":logins";
 		State->Heard = std::move(InHeard);
 		Sender = std::thread([Kept = State]
@@ -284,6 +294,7 @@ namespace Strata::Server
 		{
 			Live::Changes().TellOthersBy(nullptr);
 			Core::JobBell::TellOthersBy(nullptr);
+			Core::AppsChanged::TellOthersBy(nullptr);
 			Core::Auth::Slowdown().TellOthersBy(nullptr);
 		}
 		State->Woken.notify_all();
@@ -294,6 +305,11 @@ namespace Strata::Server
 	void FRedisBridge::TellChanges(const Live::FRecordsOf& Changed, int64_t Person)
 	{
 		State->TellChanges(Changed, Person);
+	}
+
+	void FRedisBridge::TellApps()
+	{
+		State->TellApps();
 	}
 
 	void FRedisBridge::TellJob()
@@ -322,6 +338,8 @@ namespace Strata::Server
 		{ Kept->TellChanges(Changed, Person); });
 		Core::JobBell::TellOthersBy([Kept = State]
 		{ Kept->TellJob(); });
+		Core::AppsChanged::TellOthersBy([Kept = State]
+		{ Kept->TellApps(); });
 		Core::Auth::Slowdown().TellOthersBy([Kept = State](const std::string& KeyHash, bool bRight)
 		{ Kept->TellLogin(KeyHash, bRight); });
 	}
@@ -339,7 +357,8 @@ namespace Strata::Server
 		auto Bridge = std::make_unique<FRedisBridge>(Address, Space, FRedisBridge::FHeard{[](const Live::FRecordsOf& Changed, int64_t Person)
 		{ Live::Changes().AddFromElsewhere(Changed, Person); }, []
 		{ Core::JobBell::RingHere(); }, [](const std::string& KeyHash, bool bRight)
-		{ Core::Auth::Slowdown().HearFromAnother(KeyHash, bRight); }});
+		{ Core::Auth::Slowdown().HearFromAnother(KeyHash, bRight); }, [] // untested: the slowdown's own hearing is LoginTests'
+		{ Core::AppsChanged::HeardFromAnother(); }});
 		Bridge->TellThroughThis();
 		return Bridge;
 	}

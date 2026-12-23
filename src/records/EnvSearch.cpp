@@ -88,20 +88,19 @@ namespace Strata::Core
 		}
 
 		// The given records with all those below them (child_of) or above them
-		// (parent_of) in the tree that the model's "parent_id" makes. A user's own search goes only by way of records they
+		// (parent_of) in the tree that the model's parent field makes (_parent_name, "parent_id" unless it names another). A user's own search goes only by way of records they
 		// may read: what stands below or above a hidden one would tell that there is one.
 		std::vector<st_id> TreeIds(FModelClass* Tree, uint32_t OperatorCode, const std::string& Where, const st_value& Value)
 		{
-			static const st_name ParentName = MakePermanentName("parent_id");
 			FEnv* Env = GSearching;
 			if (!Env)
 			{
 				throw FError("child_of and parent_of cannot be used in a rule");
 			}
-			const int Parent = Tree->Find(ParentName);
+			const int Parent = Tree->Find(Tree->TreeParent());
 			if (Parent < 0 || Tree->Fields[static_cast<size_t>(Parent)].LinkedModel != Tree || !Tree->Fields[static_cast<size_t>(Parent)].Stored())
 			{
-				throw FError("model '" + Tree->NameText + "' has no 'parent_id' that makes a tree of its records, so child_of and parent_of cannot be used on it");
+				throw FError("model '" + Tree->NameText + "' has no '" + NameToText(Tree->TreeParent()) + "' that makes a tree of its records, so child_of and parent_of cannot be used on it");
 			}
 			if (!GAppsWords)
 			{ // what is found by the tree tells who stands below whom
@@ -194,6 +193,19 @@ namespace Strata::Core
 	}
 
 	static FStoreTerm WordedByApp(FModelClass* Model, const FField& Field, uint32_t OperatorCode, const st_value& Value);
+
+	// Why a field that is not stored cannot be searched, and what to search instead.
+	static std::string NotStoredToSearch(const FField& Field, const std::string& Where)
+	{
+		const std::string Refused = "searching on " + Where + " is not supported: it is not stored";
+		if (Field.SumOf.empty())
+		{
+			return Refused + (Field.Computed() ? " (declare it with .stored() to search on it)" : "");
+		}
+		const std::string Children = NameToText(Field.SumOf[0]);
+		const std::string Number = Field.SumOf.size() == 2 ? NameToText(Field.SumOf[1]) : "id";
+		return Refused + ", but added up from its children when read: search the children instead, as [('" + Children + "." + Number + "', '>=', 100)]";
+	}
 	static FStoreTerm SomeLinkedTerm(FModelClass* Model, std::string_view Path, bool bNone, const st_domain& Linked);
 	static std::vector<FStoreTerm> ConditionTerms(FModelClass* Model, const st_domain& Domain, bool& bArchivedToo);
 
@@ -412,8 +424,7 @@ namespace Strata::Core
 			Term.OperatorCode = OperatorCode;
 			if (!Field.Stored())
 			{
-				throw FError("searching on " + Where + " is not supported: it is not stored" +
-				             (Field.Computed() ? " (declare it with .stored() to search on it)" : ""));
+				throw FError(NotStoredToSearch(Field, Where));
 			}
 			Term.Column = Field.Column;
 			RequireTextSearch(Field, Where, OperatorCode, Value);
@@ -539,7 +550,7 @@ namespace Strata::Core
 		}
 		if (Field.Computed() && !Field.Stored())
 		{
-			throw FError("searching on " + Where + " is not supported: it is not stored (declare it with .stored() to search on it)");
+			throw FError(NotStoredToSearch(Field, Where));
 		}
 		if (Rest.empty() && (OperatorCode == ST_CHILD_OF || OperatorCode == ST_PARENT_OF))
 		{
@@ -665,7 +676,7 @@ namespace Strata::Core
 		}
 		if (Field.Computed() && !Field.Stored())
 		{
-			throw FError("searching on " + Where + " is not supported: it is not stored (declare it with .stored() to search on it)");
+			throw FError(NotStoredToSearch(Field, Where));
 		}
 		std::shared_ptr<FStoreLink> Link = LinkToSearch(Field, Where);
 		if (!Rest.empty())
@@ -855,32 +866,37 @@ namespace Strata::Core
 		return SearchTerms(nullptr, Model, Domain);
 	}
 
+	st_rs FoundRecords(FEnv* Env, FCache* Cache, const st_domain& Domain, const FEnv::FSearchStart& Start, bool bTakeFree)
+	{
+		FModelClass* Model = Cache->ModelClass;
+		const std::vector<FStoreTerm> Terms = SearchTerms(Env, Model, Domain);
+		const uint64_t AskedIn = Env->Access.Epoch(); // the access the rules were made under: they come last, from a plan held
+		for (uint32_t Index = 0; Index < Domain.norder; ++Index)
+		{ // the order of the answer would tell it too
+			if (const int FieldPosition = Model->Find(Domain.order[Index].field); FieldPosition >= 0)
+			{
+				RequireShown(Env, Model, Model->Fields[static_cast<size_t>(FieldPosition)], " to order by");
+			}
+		}
+		FStorePage Page = SearchPage(Env, Model, Domain, Start);
+		Page.bTakeFree = bTakeFree;
+		// access: SearchTerms added the record rules
+		std::vector<st_id> Ids = Env->Store().Search(Model->Table, Terms, Page);
+		Env->CheckMemory(Ids.size() * (Cache->Cells.size() * (sizeof(st_cell) + 1) + 64));
+		const st_rs Found = Browse(Env, Cache, Ids.data(), static_cast<uint32_t>(Ids.size()));
+		MarkSeen(Env, Cache, Found, AskedIn);
+		return Found;
+	}
+
 	st_rs STRATA_CALL BaseSearch(st_call* Call, st_domain Domain) noexcept
 	{
 		const FEntry Env = Enter(Call->env);
 		try
 		{
-			FCache* Cache = CacheOf(Call->self.cache);
-			FModelClass* Model = Cache->ModelClass;
 			Flush(Env); // what waits is settled first: the conditions may ask the database themselves (child_of), as the search does
 			// Taken before the conditions, whose own searches (child_of under record rules) must not start where this one does
 			const FEnv::FSearchStart Start = std::exchange(Env->SearchStart, {});
-			const std::vector<FStoreTerm> Terms = SearchTerms(Env, Model, Domain);
-			const uint64_t AskedIn = Env->Access.Epoch(); // the access the rules were made under: they come last, from a plan held
-			for (uint32_t Index = 0; Index < Domain.norder; ++Index)
-			{ // the order of the answer would tell it too
-				if (const int FieldPosition = Model->Find(Domain.order[Index].field); FieldPosition >= 0)
-				{
-					RequireShown(Env, Model, Model->Fields[static_cast<size_t>(FieldPosition)], " to order by");
-				}
-			}
-			const FStorePage Page = SearchPage(Env, Model, Domain, Start);
-			// access: SearchTerms added the record rules
-			std::vector<st_id> Ids = Env->Store().Search(Model->Table, Terms, Page);
-			Env->CheckMemory(Ids.size() * (Cache->Cells.size() * (sizeof(st_cell) + 1) + 64));
-			const st_rs Found = Browse(Env, Cache, Ids.data(), static_cast<uint32_t>(Ids.size()));
-			MarkSeen(Env, Cache, Found, AskedIn);
-			return Found;
+			return FoundRecords(Env, CacheOf(Call->self.cache), Domain, Start, false);
 		}
 		catch (const std::exception& Exception)
 		{

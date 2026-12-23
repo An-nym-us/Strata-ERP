@@ -1,6 +1,7 @@
 // What roles say, read from the tables: what one allows, removes and forbids itself, the roles it is built on and those
 // built on it, and what that gives together.
 #include "basics/Text.h"
+#include "access/AccessPlan.h"
 #include "access/RoleRights.h"
 #include "settings/Settings.h"
 
@@ -138,7 +139,7 @@ namespace Strata::Core
 	// Odoo's groups list read against the roles someone holds: "a,b,!c" lets through whoever
 	// holds a or b and does not hold c, and "!c" alone everyone but c's holders. A role no
 	// installed app has is held by nobody, and an empty list lets nobody through.
-	bool PassesRoles(const Strata::FEnv& SystemEnv, const std::set<st_id>& Held, const std::vector<std::string>& Named)
+	bool PassesRoles(const Strata::FEnv& SystemEnv, const FRights& Rights, const std::vector<std::string>& Named)
 	{
 		bool bAsksForOne = false;
 		bool bHoldsOne = false;
@@ -147,8 +148,7 @@ namespace Strata::Core
 			const bool bNot = Entry.front() == '!';
 			const std::string Name(Core::Trimmed(std::string_view(Entry).substr(bNot ? 1 : 0))); // "! a" as "!a"
 			const std::optional<bool> bSwitch = SwitchFor(Owner(SystemEnv.Raw()), Name);
-			const FRecordset Role = bSwitch ? FRecordset() : SystemEnv.Ref(Name, false);
-			const bool bHolds = bSwitch ? *bSwitch : !Role.IsEmpty() && Role.Model() == "res.groups" && Held.count(Role.Id()) > 0;
+			const bool bHolds = bSwitch ? *bSwitch : Rights.HoldsNamed(Name);
 			if (bNot && bHolds)
 			{
 				return false;

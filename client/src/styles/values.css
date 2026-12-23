@@ -245,7 +245,8 @@ button.state-mark:not(:disabled) {
   outline-offset: 2px;
 }
 
-.statusbar.clickable .status:hover {
+.statusbar.clickable .status:not(.on):hover,
+.statusbar.clickable .status-more-toggle:hover:not(:disabled) {
   color: var(--ink);
-  border-color: var(--accent);
+  background: var(--accent-soft);
 }

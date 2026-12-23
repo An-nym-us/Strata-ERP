@@ -17,6 +17,12 @@ namespace Strata::Core
 
 	class FInheritance;
 
+	// What an administrator is to know of an installed app that runs all the same.
+	struct FAppWarning
+	{
+		std::string App, Text;
+	};
+
 	class FRegistry
 	{
 	public:
@@ -70,6 +76,11 @@ namespace Strata::Core
 		{
 			return Apps;
 		}
+		// What newer apps would be refused for, and an app built before that goes on with.
+		const std::vector<FAppWarning>& AllWarnings() const
+		{
+			return Warnings;
+		}
 		// Who is told of an event; null when nobody is.
 		const std::vector<FSubDef>* SubscribersOf(st_name Event) const;
 		// What makes the service of that name: the first app that declares it does; null when none does.
@@ -116,6 +127,7 @@ namespace Strata::Core
 		std::vector<std::unique_ptr<FModelClass>> Models;
 		std::unordered_map<st_name, FModelClass*> ByName;
 		std::vector<const FAppDef*> Apps;
+		std::vector<FAppWarning> Warnings;
 		std::deque<FModelDef> Made; // the definitions of MakeOwnTables
 		std::unordered_map<st_name, std::vector<FSubDef>> Subs;
 		std::unordered_map<st_name, const FServiceDef*> Services;

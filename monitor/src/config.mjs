@@ -16,11 +16,12 @@ const OPTION_KEYS = new Set([
   'db_name',
   'db_user',
   'db_password',
+  'db_ca_file',
   'tls_certificate',
   'tls_key',
 ])
 const SECTION_KEYS = {
-  watch: new Set(['host', 'port', 'user', 'database', 'password_file']),
+  watch: new Set(['host', 'port', 'user', 'database', 'password_file', 'ca_file']),
   server: new Set(['key_file']),
   viewer: new Set(['password_hash']),
 }
@@ -163,6 +164,7 @@ function readMonitorOptions(settings) {
     dbName: readTextSetting(settings, 'db_name', DEFAULTS.dbName),
     dbUser: readTextSetting(settings, 'db_user', DEFAULTS.dbUser),
     dbPassword: readTextSetting(settings, 'db_password', DEFAULTS.dbPassword, true),
+    dbCaFile: readTextSetting(settings, 'db_ca_file', ''),
     tlsCertificate: readTextSetting(settings, 'tls_certificate', ''),
     tlsKey: readTextSetting(settings, 'tls_key', ''),
   }
@@ -218,7 +220,8 @@ function readWatchSettings(name, settings, baseDirectory) {
   const host = readTextSetting(settings, 'host', 'localhost')
   const database = readTextSetting(settings, 'database', 'postgres')
   const port = readIntegerSetting(settings, 'port', 5432, 1, 65535)
-  return { name, host, port, database, user, password: readWatchPassword(name, settings, baseDirectory) }
+  const caFile = readTextSetting(settings, 'ca_file', '')
+  return { name, host, port, database, user, password: readWatchPassword(name, settings, baseDirectory), caFile: caFile && resolve(baseDirectory, caFile) }
 }
 
 // Reads and validates monitor.conf, loading every watch password from its password_file.
@@ -241,7 +244,7 @@ export function readMonitorConfiguration(configurationPath) {
     }
   }
   const viewers = new Map([...parsed.viewers].map(([login, settings]) => [login, readViewerHash(login, settings)]))
-  for (const key of ['tlsCertificate', 'tlsKey']) {
+  for (const key of ['tlsCertificate', 'tlsKey', 'dbCaFile']) {
     options[key] = options[key] && resolve(baseDirectory, options[key])
   }
   return { ...options, watches, reportKeys, viewers }

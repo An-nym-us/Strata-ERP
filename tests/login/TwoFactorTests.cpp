@@ -1,4 +1,5 @@
 // Two-factor login: the codes a phone makes, the codes written down, who must have it and who may switch it off.
+#include "login/AuthParts.h"
 #include "worlds/LoginWorld.h"
 
 #include <login/TwoFactor.h>
@@ -370,7 +371,7 @@ static void TwoFactorTests()
 		CHECK_EQ(Until(Untrusted), int64_t(0));
 		AsSystem([&](FEnv& Env)
 		{
-			Base::Write(Base::Search(Env["res.users.session"], FDomain{{"token_hash", ST_EQ, Core::Crypto::Sha256Hex(Second)}}), Env.Vals({{"trusted_until", FValue(FDatetimeValue{Now - 1000000})}}));
+			Core::Auth::ChangeKeyRows(Base::Search(Env["res.users.session"], FDomain{{"token_hash", ST_EQ, Core::Crypto::Sha256Hex(Second)}}), Env.Vals({{"trusted_until", FValue(FDatetimeValue{Now - 1000000})}}));
 			Env.Commit();
 		});
 		CHECK_EQ(CodeOfReply(InWith("sal", SalPw, FJsonDoc::object(), Second)), std::string("code_required"));
@@ -488,6 +489,49 @@ static void TwoFactorTests()
 		CHECK_EQ(CodeOf(AskAs(Chosen, "GET", "/api")), std::string("two_factor_required"));
 		Require("nobody");
 		CHECK_EQ(AskAs(Chosen, "GET", "/api").Status, 200);
+	});
+
+	Run("two-factor: a short first password opens nothing to another computer with a right code either, on a second try, or kept in a way to be made again; the code is not used up by it (375)", []
+	{
+		FLoginWorld World;
+		const FPhone Phone(LogIn("nia", NiaPw), NiaPw);
+		// A first password as short as the one a new database begins with, kept as Odoo keeps it: right, it would be made again.
+		const auto OdooKept = [](const std::string& Salt)
+		{
+			using namespace Core::Crypto;
+			return "$pbkdf2-sha512$1000$" + ToBase64(Salt, EBase64::Passlib) + "$" + ToBase64(Pbkdf2Sha512("nia", Salt, 1000, 64), EBase64::Passlib);
+		};
+		const std::string First = OdooKept("0123456789abcdef"), Again = OdooKept("fedcba9876543210");
+		PutRaw("res_users", World.Nia, "password", FValue(std::string_view(First)));
+		PutRaw("res_users", World.Nia, "must_change_password", FValue(true));
+		const auto Kept = [&]
+		{
+			std::string Out;
+			AsSystem([&](FEnv& Env)
+			{ Out = Core::Auth::KeptPasswordOf(Env["res.users"].Browse({World.Nia})); });
+			return Out;
+		};
+		const auto From = [&](const char* Address)
+		{ return Server::Handle("POST", "/api/session/login", FJsonDoc{{"login", "nia"}, {"password", "nia"}, {"code", Shown(Phone.Secret, 1)}}.dump(), {{"Remote-Address", Address}}); };
+		// Kept anew, the same password, after the first hash: the login checks it a second time.
+		std::atomic<int> LastTry = 0;
+		Core::Auth::RunBetweenHashAndLetIn([&](int Try)
+		{
+			LastTry = Try;
+			if (Try == 1)
+			{
+				PutRaw("res_users", World.Nia, "password", FValue(std::string_view(Again)));
+			}
+		});
+		const Server::FReply Refused = From("10.0.0.1");
+		Core::Auth::RunBetweenHashAndLetIn(nullptr);
+		CHECK_EQ(Refused.Status, 403);
+		CHECK(Has(Refused.Body, "first_password") && CookieSet(Refused, "session_id").empty());
+		CHECK_EQ(LastTry.load(), 2);
+		CHECK_EQ(Kept(), Again); // not made again for a login refused
+		// The code was not used up: from this computer the same one lets nia in, and the password is made again then.
+		CHECK_EQ(From("127.0.0.1").Status, 200);
+		CHECK(Kept().starts_with("$argon2id$"));
 	});
 }
 

@@ -121,6 +121,8 @@ namespace Strata::Server
 	namespace
 	{
 
+		// What GET /api/files/<id> and every step of adding a file answer: the file (FileJson), how many of its bytes have
+		// arrived, and whether all have. Only for whoever may see the file (MaySee).
 		FJson Added(FRequest& ClientRequest, const FRecordset& File)
 		{
 			FJson Out = FileJson(ClientRequest, File.Id());
@@ -154,6 +156,8 @@ namespace Strata::Server
 			}
 		}
 
+		// POST /api/files, {"name", "size"}: any signed-in person starts adding a file of at most 2 GB, theirs alone until a
+		// record has it, and is told its id and the size of the pieces to send; refused while they hold too many unsaved.
 		FJson StartFile(FRequest& ClientRequest, const std::string& Body)
 		{
 			const FJson In = ParseBody(Body);
@@ -217,6 +221,8 @@ namespace Strata::Server
 			return Added(ClientRequest, File);
 		}
 
+		// POST /api/files/<id>/small: the person adding a file gives its small copy, a picture the client made, once; a file
+		// a record has already is not changed.
 		FJson TakeSmall(FRequest& ClientRequest, const FRecordset& File, const std::string& Body)
 		{
 			if (Body.size() > Core::MostSmallBytes || !Core::KindOfBytes(Body).bPicture)

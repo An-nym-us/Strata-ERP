@@ -1,5 +1,6 @@
 // What a server tells the monitor hub (src/server/MonitorReport.h): requests counted under their kind and never a record,
 // a file or a value; the report and how it starts over; a whole server sending it with its key.
+#include "login/AuthParts.h"
 #include "Harness.h"
 #include "worlds/LoginWorld.h"
 #include "worlds/PretendMail.h"
@@ -10,14 +11,24 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <optional>
 
 using namespace Strata;
 
 namespace
 {
-	FJsonDoc TakeReport()
+	// Where reports of a server called `Name` go; behind the front door, for `Database`.
+	Server::FMonitorPlace PlaceOf(const std::string& Name, const std::string& Database = "")
 	{
-		return ParseJson(Server::TakeMonitorReport("erp-1", std::chrono::system_clock::now(), ".").c_str());
+		Server::FMonitorPlace Place;
+		Place.Name = Name;
+		Place.Database = Database;
+		return Place;
+	}
+
+	FJsonDoc TakeReport(const std::optional<Server::FMonitorFacts>& Facts = std::nullopt)
+	{
+		return ParseJson(Server::TakeMonitorReport(PlaceOf("erp-1"), std::chrono::system_clock::now(), ".", Facts).c_str());
 	}
 
 	// Notes one request as answered, as the web server does after it.
@@ -52,8 +63,9 @@ static void CountingTests()
 		CHECK_EQ(Server::RouteOf("POST", "/api/session/login"), std::string("POST /api/session/login"));
 		CHECK_EQ(Server::RouteOf("GET", "/api/files/1234/payslip-of-ana.pdf"), std::string("GET /api/files"));
 		CHECK_EQ(Server::RouteOf("GET", "/api/models/res.partner/Ana Smith"), std::string("GET /api/models"));
-		CHECK_EQ(Server::RouteOf("GET", "/assets/index-3f2a.js?v=1"), std::string("GET /assets"));
-		CHECK_EQ(Server::RouteOf("GET", "/a/32?q=secret"), std::string("GET /a"));
+		CHECK_EQ(Server::RouteOf("GET", "/assets/index-3f2a.js"), std::string("GET /assets"));
+		CHECK_EQ(Server::RouteOf("GET", "/a/32"), std::string("GET /a"));
+		CHECK_EQ(Server::RouteOf("GET", "/api/models?x"), std::string("GET /api")); // a '?' the path holds (sent as %3F) is no plain word
 		CHECK_EQ(Server::RouteOf("GET", "/api/files/payslip.pdf"), std::string("GET /api/files"));
 		CHECK_EQ(Server::RouteOf("GET", "/api/models/Res.Partner/read"), std::string("GET /api/models"));
 		CHECK_EQ(Server::RouteOf("GET", "/api/models/res..partner/read"), std::string("GET /api/models"));
@@ -94,7 +106,66 @@ static void CountingTests()
 		const FJsonDoc Next = TakeReport();
 		CHECK_EQ(Next["requests"]["count"], 0);
 		CHECK_EQ(Next["requests"]["by_route"].size(), size_t(0));
-		CHECK_EQ(ParseJson(Server::TakeMonitorReport("erp 1/x", std::chrono::system_clock::now(), ".").c_str())["server"], "erp-1-x"); // as the hub takes names
+		const auto ReportedNameOf = [](const Server::FMonitorPlace& Place)
+		{ return ParseJson(Server::TakeMonitorReport(Place, std::chrono::system_clock::now(), ".").c_str())["server"].get<std::string>(); };
+		CHECK_EQ(ReportedNameOf(PlaceOf("erp 1/x")), "erp-1-x"); // as the hub takes names
+		// Behind the front door, each database's server under the name of the server, and never two under one name.
+		CHECK_EQ(ReportedNameOf(PlaceOf("erp-1", "acme ltd")), "erp-1.acme-ltd");
+		CHECK_EQ(ReportedNameOf(PlaceOf(std::string(64, 'e'), "acme")), std::string(59, 'e') + ".acme");
+		CHECK_EQ(ReportedNameOf(PlaceOf("erp", std::string(70, 'd'))), "e." + std::string(62, 'd'));
+		CHECK_EQ(ReportedNameOf(PlaceOf(std::string(64, 'e'))).size(), size_t(64));
+		CHECK(!TakeReport().contains("sessions_open") && !TakeReport().contains("jobs") && !TakeReport().contains("database")); // none was read
+	});
+
+	Run("monitor: what the database says goes in the report: logins open, jobs, and connections when there are any", []
+	{
+		Server::FMonitorFacts Facts;
+		Facts.SessionsOpen = 3;
+		Facts.JobsWaiting = 4;
+		Facts.JobsRunning = 1;
+		Facts.JobsFailed = 2;
+		const FJsonDoc InMemory = TakeReport(Facts);
+		const FJsonDoc Jobs = {{"queued", 4}, {"running", 1}, {"failed", 2}};
+		CHECK(InMemory["sessions_open"] == 3 && InMemory["jobs"] == Jobs);
+		CHECK(!InMemory.contains("database")); // storage kept in memory has no connections to tell of
+		Facts.ConnectionsOpen = 5;
+		Facts.ConnectionsWaiting = 2;
+		Facts.TakeTimes.assign(19, 1.0f);
+		Facts.TakeTimes.push_back(40.0f); // the slowest of 20 is past the 95th
+		Facts.TakeTimes.push_back(90.0f);
+		CHECK_EQ(TakeReport(Facts)["database"], (FJsonDoc{{"pool_in_use", 3}, {"pool_size", 5}, {"wait_ms_p95", 40.0}}));
+		Facts.ConnectionsWaiting = 9; // more given back than were counted open, as between two looks
+		CHECK_EQ(TakeReport(Facts)["database"]["pool_in_use"], 0);
+	});
+
+	Run("monitor: the database is read as it is: open logins only, jobs by state, and PostgreSQL's connections", []
+	{
+		const FLoginWorld World;
+		const std::optional<Server::FMonitorFacts> Before = Server::ReadMonitorFacts();
+		CHECK(Before.has_value());
+		LogIn("sal", SalPw);
+		AsSystem([](FEnv& Env)
+		{
+			const auto Job = [&](const char* State)
+			{ Base::Create(Env["ir.job"], Env.Vals({{"name", "counted"}, {"state", State}, {"model_name", "res.partner"}, {"method_name", "read"}, {"nextcall", Now().AddSeconds(86400)}})); };
+			Job("waiting");
+			Job("running");
+			Job("failed");
+			Job("failed");
+			Job("done");
+			Env.Commit();
+		});
+		const Server::FMonitorFacts After = *Server::ReadMonitorFacts();
+		CHECK_EQ(After.SessionsOpen, Before->SessionsOpen + 1);
+		CHECK(After.JobsWaiting == Before->JobsWaiting + 1 && After.JobsRunning == Before->JobsRunning + 1 && After.JobsFailed == Before->JobsFailed + 2);
+		AsSystem([](FEnv& Env) { // a login that ended is no longer open
+			Core::Auth::ChangeKeyRows(Base::Search(Env["res.users.session"], FDomain{{"kind", ST_EQ, "session"}}), Env.Vals({{"expires", Now().AddSeconds(-1)}}));
+			Env.Commit();
+		});
+		const Server::FMonitorFacts Ended = *Server::ReadMonitorFacts();
+		CHECK_EQ(Ended.SessionsOpen, 0);
+		CHECK(OnPostgres() ? Ended.ConnectionsOpen > Ended.ConnectionsWaiting && !After.TakeTimes.empty() : Ended.ConnectionsOpen == 0);
+		CHECK(Server::ReadMonitorFacts()->TakeTimes.size() <= 2); // forgotten once read: only the two reads since took one
 	});
 
 	Run("monitor: of many kinds of request the first 500 are told apart, then they are other, and the 50 busiest are sent", []
@@ -154,7 +225,7 @@ static void SendingTests()
 		CHECK_EQ(Server::Request("127.0.0.1", Http.Port(), "POST", "/api/models/res.partner/search_read", R"({"domain": [["name", "=", "Secret Name"]], "fields": ["name"]})", Sal).Status, 200);
 		CHECK_EQ(Server::Request("127.0.0.1", Http.Port(), "GET", "/api/files/999999/secret-file.pdf", "", Sal).Status, 404);
 		{
-			const Server::FMonitorSender Sender({"https://127.0.0.1:" + std::to_string(Hub.Port) + "/report", std::string(40, 'k'), "erp-1", Core::Utf8Of(Trusted)}, ".", std::chrono::milliseconds(50));
+			const Server::FMonitorSender Sender({"https://127.0.0.1:" + std::to_string(Hub.Port) + "/report", std::string(40, 'k'), "erp-1", Core::Utf8Of(Trusted)}, ".", Server::ReadMonitorFacts, std::chrono::milliseconds(50));
 			CHECK(Becomes([&]
 			{
 				const std::lock_guard Guard(Lock);
@@ -170,7 +241,7 @@ static void SendingTests()
 			CHECK(One.starts_with("POST /report HTTP/1.1\n"));
 			CHECK(Has(One, "Authorization: Bearer " + std::string(40, 'k') + "\n"));
 			CHECK(Has(One, "Content-Type: application/json\n"));
-			CHECK(Has(One, R"("server":"erp-1")"));
+			CHECK(Has(One, R"("server":"erp-1")") && Has(One, R"("sessions_open":)") && Has(One, R"("jobs":{"queued":)") && Has(One, R"("database":)") == OnPostgres());
 			All += One;
 		}
 		CHECK(Has(All, "\"POST /api/models/res.partner/search_read\""));
@@ -195,7 +266,7 @@ static void SendingTests()
 			Reached += Talk.ReadLine(Line) && !Line.empty() ? 1 : 0;
 		});
 		{
-			const Server::FMonitorSender Sender({"https://127.0.0.1:" + std::to_string(Hub.Port) + "/report", std::string(40, 'k'), "erp-1", ""}, ".", std::chrono::milliseconds(50));
+			const Server::FMonitorSender Sender({"https://127.0.0.1:" + std::to_string(Hub.Port) + "/report", std::string(40, 'k'), "erp-1", ""}, ".", {}, std::chrono::milliseconds(50));
 			std::this_thread::sleep_for(std::chrono::milliseconds(400)); // untested (always so): it is said that nothing came, after a while
 		}
 		CHECK_EQ(Reached.load(), 0);

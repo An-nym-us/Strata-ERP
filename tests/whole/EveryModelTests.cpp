@@ -143,10 +143,10 @@ static void EveryModelTests()
 						SameAnswer(One.Who, "POST", "/api/models/@/call/unlink", R"({"ids": [#]})", Model.Name, "zz.zz", {1});
 						continue;
 					}
-					const FRemote Found = Ask(Model.Name, "search", {{"active_test", false}, {"limit", 100000}});
+					const FRemote Found = Ask(Model.Name, "search", {{"active_test", false}, {"limit", 0}});
 					const FRemote Counted = Ask(Model.Name, "count", Archived);
-					const FRemote Rows = Ask(Model.Name, "search_read", {{"active_test", false}, {"limit", 100000}});
-					const FRemote Named = Ask(Model.Name, "name_search", {{"name", ""}, {"limit", 100000}});
+					const FRemote Rows = Ask(Model.Name, "search_read", {{"active_test", false}, {"limit", 0}});
+					const FRemote Named = Ask(Model.Name, "name_search", {{"name", ""}, {"limit", 0}});
 					const FRemote Alive = Ask(Model.Name, "exists", {{"ids", Ids[Model.Name]}});
 					const FRemote Grouped = Ask(Model.Name, "read_group", {{"groupby", FJsonDoc::array()}, {"aggregates", {"__count"}}, {"context", {{"active_test", false}}}});
 					if (Found.Status != 200)
@@ -175,7 +175,7 @@ static void EveryModelTests()
 					{ // what a list's headers and menus offer is answered
 						if (Type != "one2many" && Type != "many2many")
 						{
-							const FRemote Sorted = Ask(Model.Name, "search", {{"active_test", false}, {"limit", 100000}, {"order", Field + " desc"}});
+							const FRemote Sorted = Ask(Model.Name, "search", {{"active_test", false}, {"limit", 0}, {"order", Field + " desc"}});
 							Hold(Sorted.Status == Found.Status && Sorted.Body["ids"].size() == Found.Body["ids"].size(), Where, "sorted by " + Field + ": " + Sorted.Body.dump().substr(0, 300));
 						}
 						if (Type != "one2many" && Type != "binary" && Type != "json")
@@ -319,6 +319,24 @@ static void EveryModelTests()
 // other comapines exist". Whatever is asked, the mark of the other company's records is in no answer.
 static void CompanyWallTests()
 {
+	Run("every model: whoever is told of it gets its fields, those of a model that keeps no records too", [&]
+	{
+		const FEveryWorld World;
+		int Abstract = 0;
+		for (const FWhoAsks& One : World.People)
+		{
+			const FRemote Told = AskAs(One.Who, "GET", "/api/models");
+			CHECK_EQ(Told.Status, 200);
+			for (const FJsonDoc& Model : Told.Body)
+			{
+				const std::string Name = Model["model"].get<std::string>();
+				Abstract += Model["abstract"].get<bool>();
+				const FRemote Got = AskAs(One.Who, "GET", "/api/models/" + Name);
+				Hold(Got.Status == 200 && Got.Body["fields"].is_array(), One.Name + " " + Name, "answers " + std::to_string(Got.Status));
+			}
+		}
+		CHECK(Abstract > 3);
+	});
 	Run("every model: a read-only field is refused from outside, whoever asks", [&]
 	{
 		const FEveryWorld World;
@@ -368,6 +386,7 @@ static void CompanyWallTests()
 				const auto Field = std::find_if(Model.Fields.begin(), Model.Fields.end(), [](const FModelFacts::FFieldFacts& One)
 				{ return One.bStored && !One.bComputed && !One.bMany && One.Name != "id" && One.Name != "create_uid" && One.Name != "create_date" && One.Name != "write_uid" && One.Name != "write_date" && One.Name != "password"; });
 				const FRecordset One = Env[Model.Name].Browse({Id});
+				const Core::FMakingKeysToLogIn AsTheLoginCode; // a login or a key is saved by the login code alone
 				Base::Write(One, Env.Vals({{Field->Name, One.Get(Field->Name)}}));
 				Env.Commit();
 			});

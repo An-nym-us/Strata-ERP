@@ -35,7 +35,7 @@ namespace Strata::Core::Auth::Agents
 			{
 				if (There.count(One.App)) // the app may have been uninstalled while the password was waited for
 				{
-					Base::Create(System["res.users.agent.app"], System.Vals({{"agent_id", FValue::Ref(Agent)}, {"app", One.App}, {"may_look", One.bLook}, {"may_change", One.bChange}, {"may_delete", One.bDelete}}));
+					MakeKeyRow(System, "res.users.agent.app", System.Vals({{"agent_id", FValue::Ref(Agent)}, {"app", One.App}, {"may_look", One.bLook}, {"may_change", One.bChange}, {"may_delete", One.bDelete}}));
 				}
 			}
 		}
@@ -122,7 +122,7 @@ namespace Strata::Core::Auth::Agents
 			// As long as an API key: its plain SHA-256 cannot be guessed back.
 			const std::string Random = Crypto::Hex(Crypto::RandomBytes(20));
 			Out.Key = std::string(KeyStart) + Random;
-			Out.Id = Base::Create(System["res.users.agent"], System.Vals({{"name", Name}, {"user_id", FValue::Ref(By.Uid)}, {"index", std::string_view(Random).substr(0, IndexLength)}, {"key_hash", Crypto::Sha256Hex(Out.Key)}, {"expiration_date", Expires ? FValue(FDatetimeValue{Expires}) : FValue()}})).Id();
+			Out.Id = MakeKeyRow(System, "res.users.agent", System.Vals({{"name", Name}, {"user_id", FValue::Ref(By.Uid)}, {"index", std::string_view(Random).substr(0, IndexLength)}, {"key_hash", Crypto::Sha256Hex(Out.Key)}, {"expiration_date", Expires ? FValue(FDatetimeValue{Expires}) : FValue()}})).Id();
 			KeepTicks(System, Out.Id, Ticks);
 			Note(System, By.Uid, "agent_made", By.Uid);
 			System.Commit();
@@ -138,7 +138,7 @@ namespace Strata::Core::Auth::Agents
 		{
 			const FSystem Now;
 			const FRecordset Agent = KeptAgent(System, Now, AgentId);
-			bFound = Agent.Related("user_id").Id() == By.Uid && IsRunning(Agent);
+			bFound = !Agent.IsEmpty() && Agent.Related("user_id").Id() == By.Uid && IsRunning(Agent); // none: as another's
 			if (bFound)
 			{
 				KeepTicks(System, AgentId, Ticks);
@@ -160,7 +160,7 @@ namespace Strata::Core::Auth::Agents
 		}
 		if (MomentOf(Agent, "stopped") == 0)
 		{
-			Base::Write(Agent, SystemLogin.Env.Vals({{"stopped", FValue(FDatetimeValue::Now())}}));
+			ChangeKeyRows(Agent, SystemLogin.Env.Vals({{"stopped", FValue(FDatetimeValue::Now())}}));
 			Note(SystemLogin.Env, Whose, "agent_stopped", ByUid);
 			SystemLogin.Env.Commit();
 		}

@@ -1,10 +1,15 @@
 # Working on Strata
 
+The owner's notes are not in git: `INDEX.md`, `INDEX-symbols.md`, `REFERENCE.md`, `PLAN.md`, `ROADMAP.md`, `OPEN.md`,
+`AGENTS.md` and the research are in the notes folder beside the project, `../Strata-notes` (`STRATA_NOTES` names another).
+The tools read and write them there. Work is done on the branch `daedalus`; DeepSeek opens the pull request to `prometheus`,
+the released branch, and the owner merges it.
+
 ## Before writing: look it up
 
-1. Find the folder in the table at the top of [INDEX.md](INDEX.md).
-2. `Grep "split|pieces"` over [INDEX.md](INDEX.md) (files, models), [INDEX-symbols.md](INDEX-symbols.md) (every function,
-   type, method key and test) and [REFERENCE.md](REFERENCE.md) (the same for `include/Strata`), by name or by a word from what
+1. Find the folder in the table at the top of `INDEX.md`.
+2. `Grep "split|pieces"` over `INDEX.md` (files, models), `INDEX-symbols.md` (every function,
+   type, method key and test) and `REFERENCE.md` (the same for `include/Strata`), by name or by a word from what
    it does. Do not read them, or whole source files, from top to bottom.
 3. Open only the file named, at that name, and reuse what is there. Write something new only when nothing listed does the job.
 4. A helper two files need is written once: in its folder's header, in `src/basics` when several parts of the host need it, in
@@ -25,14 +30,17 @@
   its own; there is no header for everything. Classes keep their data private and say what they do.
 - Host code that reads storage directly says in a comment `// access:` which check covers it. Server files never make the
   system's environment: a request is always a user's.
+- While apps are made the engine is read-only. An app lane is a branch `app/<name>` that changes only its apps and their
+  tests (`tools/frozen.mjs` and an edit hook refuse the rest). What it finds wrong or missing in the engine goes to the engine
+  agent, which fixes it in an engine lane; the app merges that commit and moves `branch.app/<name>.engineBase` to it.
 
 ## Plan and lists
 
-- [PLAN.md](PLAN.md) is the whole project on one page, and the owner's board (`node tools/plan.mjs --board`). One step is under way at
+- `PLAN.md` is the whole project on one page, and the owner's board (`node tools/plan.mjs --board`). One step is under way at
   a time. A new wish is written there first and interrupts the work only when the owner says so. When a step ends, bring PLAN.md
   up to date and publish the board again.
-- What is open stands in [ROADMAP.md](ROADMAP.md): a tick box under its heading, or a problem that ends with `State: Open` or `State: Kept`.
-  `node tools/open.mjs` writes [OPEN.md](OPEN.md) from it. Every list of what is done, open or next is read from OPEN.md, never from memory.
+- What is open stands in `ROADMAP.md`: a tick box under its heading, or a problem that ends with `State: Open` or `State: Kept`.
+  `node tools/open.mjs` writes `OPEN.md` from it. Every list of what is done, open or next is read from OPEN.md, never from memory.
 - A part that is hard, risky or a matter of judgement gets `// review: <what to look at>` beside it, or a line under "For a stronger
   model to review" in ROADMAP.md. Fable goes through them.
 
@@ -40,7 +48,7 @@
 
 - DeepSeek, on the owner's computer, does work of about Sonnet's level through its bridge (`mcp__deepseek__*`; skill
   `deepseek-helper`). Every plan says which parts it does: code from a pattern already there, tests, stubs, documentation,
-  mechanical changes, research. Security, access, SQL, design and review stay Claude's. Its rules are in [AGENTS.md](AGENTS.md).
+  mechanical changes, research. Security, access, SQL, design and review stay Claude's. Its rules are in `AGENTS.md`.
 - Nothing of DeepSeek's joins the project before Claude has read the diff and the tests have passed on both storages. Its commits
   keep its co-author line; a pull request names it as a helper beside Claude.
 

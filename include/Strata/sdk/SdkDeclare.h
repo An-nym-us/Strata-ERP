@@ -4,6 +4,7 @@
 #pragma once
 
 #include "SdkBoundary.h"
+#include "SdkRoutes.h"
 
 namespace Strata
 {
@@ -156,6 +157,19 @@ namespace Strata
 		FFieldSpec& Depends(std::initializer_list<std::string_view> Paths)
 		{
 			return Attr("depends", FValue(InOneText(Paths)));
+		}
+		// The total of a number on the record's children, worked out each time it is read, in one statement for all the
+		// records read, from the children the reader may see: SumOf("order_ids", "amount_total"). Use it, not a stored
+		// compute, for what adds up records other people change at the same time (a customer's orders): a stored one
+		// would make each of them rewrite this record and wait for the others.
+		FFieldSpec& SumOf(std::string_view Children, std::string_view Number)
+		{
+			return Attr("sum_of", FValue(std::string(Children) + "." + std::string(Number)));
+		}
+		// How many children the record has that the reader may see, worked out as SumOf() is: CountOf("order_ids").
+		FFieldSpec& CountOf(std::string_view Children)
+		{
+			return Attr("sum_of", FValue(Children));
 		}
 		// A password, a key or a token's hash: never sent to a client, searched, ordered, grouped
 		// or written from outside, an administrator's request included. Code still reads and writes it.
@@ -407,15 +421,16 @@ namespace Strata
 	{
 		st_modeldef* Definition;
 
-		// Has `Method` run for one of the reasons of st_constraint when `Fields` change.
-		FModelBuilder& Watch(st_constraint Reason, std::string_view Method, std::initializer_list<std::string_view> Fields)
+		// A rule or an index over some fields, as an app declares it; or, for a reason of st_constraint that runs a method,
+		// has the method `Name` run when `Fields` change.
+		FModelBuilder& OverFields(st_constraint Kind, std::string_view Name, std::initializer_list<std::string_view> Fields, const st_domain* Among, std::string_view Message)
 		{
 			std::vector<st_name> Names;
 			for (std::string_view Field : Fields)
 			{
 				Names.push_back(Detail::MakePermanentName(Field));
 			}
-			GApi->def_constraint(Definition, Reason, Detail::MakePermanentName(Method), Names.data(), static_cast<uint32_t>(Names.size()), nullptr, "", 0);
+			GApi->def_constraint(Definition, Kind, Detail::MakePermanentName(Name), Names.data(), static_cast<uint32_t>(Names.size()), Among, Message.data(), Message.size());
 			return *this;
 		}
 
@@ -472,13 +487,19 @@ namespace Strata
 		// the rule; breaking it gives `Message`. `Name` is the rule's own, as in Odoo: "name_uniq".
 		FModelBuilder& Unique(std::string_view Name, std::initializer_list<std::string_view> Fields, std::string_view Message)
 		{
-			std::vector<st_name> Names;
-			for (std::string_view Field : Fields)
-			{
-				Names.push_back(Detail::MakePermanentName(Field));
-			}
-			GApi->def_constraint(Definition, ST_C_UNIQUE, Detail::MakePermanentName(Name), Names.data(), static_cast<uint32_t>(Names.size()), nullptr, Message.data(), Message.size());
-			return *this;
+			return OverFields(ST_C_UNIQUE, Name, Fields, nullptr, Message);
+		}
+		// As Unique, an empty value counting as a value: two records both without a lot, say, are alike there.
+		FModelBuilder& UniqueKey(std::string_view Name, std::initializer_list<std::string_view> Fields, std::string_view Message)
+		{
+			return OverFields(ST_C_UNIQUE_KEY, Name, Fields, nullptr, Message);
+		}
+		// An index over these fields, in this order, of the records meeting `Among` (all when it is empty): records found by
+		// those fields together, or only among a few, are found faster. It refuses nothing.
+		FModelBuilder& Index(std::string_view Name, std::initializer_list<std::string_view> Fields, const FDomain& Among = FDomain())
+		{
+			const st_domain Raw = Among.Raw();
+			return OverFields(ST_C_INDEX, Name, Fields, Raw.n ? &Raw : nullptr, {});
 		}
 		// Every record must meet these conditions (on its own fields). The database keeps the rule.
 		FModelBuilder& Check(std::string_view Name, const FDomain& MustHold, std::string_view Message);
@@ -486,14 +507,14 @@ namespace Strata
 		// `Fields` is written; it throws to refuse the change.
 		FModelBuilder& Constrains(std::string_view Method, std::initializer_list<std::string_view> Fields)
 		{
-			return Watch(ST_C_METHOD, Method, Fields);
+			return OverFields(ST_C_METHOD, Method, Fields, nullptr, {});
 		}
 		// Runs `Method` on the record a form is showing when the user changes one of `Fields`, before
 		// anything is saved. It takes and returns nothing, or returns FVals with a warning (title,
 		// message and, optionally, type "dialog" or "notification"): what it set still applies.
 		FModelBuilder& Onchange(std::string_view Method, std::initializer_list<std::string_view> Fields)
 		{
-			return Watch(ST_C_ONCHANGE, Method, Fields);
+			return OverFields(ST_C_ONCHANGE, Method, Fields, nullptr, {});
 		}
 		// Tells `Method` (it takes and returns nothing) of every record on which one of `Fields` has changed,
 		// whoever changed it and however: by a write, a create (the values were empty before) or a compute
@@ -502,7 +523,7 @@ namespace Strata
 		// "@tracking" among the fields stands for every worked-out, stored field declared with that attribute.
 		FModelBuilder& AfterChange(std::string_view Method, std::initializer_list<std::string_view> Fields)
 		{
-			return Watch(ST_C_CHANGED, Method, Fields);
+			return OverFields(ST_C_CHANGED, Method, Fields, nullptr, {});
 		}
 		// A record rule of this model (Odoo's ir.rule), kept as "<app>.<Key>": the records of the
 		// model that meet `Domain` are the ones it lets through, for the operations in `Perms`.
@@ -528,6 +549,12 @@ namespace Strata
 		{
 			return Attr("by_code", FValue(bOn));
 		}
+		// The field whose records stand above, for child_of, parent_of and _parent_store, when it is not parent_id (Odoo's
+		// _parent_name): stock.location's location_id.
+		FModelBuilder& ParentName(std::string_view Field)
+		{
+			return Attr("parent_name", FValue(Field));
+		}
 		// The model keeps parent_path, each record's place in the tree its parent_id makes, so that child_of and parent_of
 		// read it instead of going a level at a time (Odoo's _parent_store).
 		FModelBuilder& ParentStore(bool bOn = true)
@@ -551,12 +578,16 @@ namespace Strata
 			return *this;
 		}
 
-		// Implement or override a method. `Field` must be a stateless callable taking
-		// (TCall<R(A...)>& Self, A...); Self.Super(...) runs the next implementation.
+		// Implement or override a method. `F` is a lambda without captures taking (TCall<R(A...)>& Self, A...);
+		// Self.Super(...) runs the next implementation. A named function is called from one: only the lambda's type is kept,
+		// so a function pointer would be called as a null one.
 		template <class ResultType, class... ArgumentTypes, class F>
 		FModelBuilder& Method(const TMethod<ResultType(ArgumentTypes...)>& Key, F)
 		{
-			static_assert(std::is_default_constructible_v<F>, "method implementations must be stateless (no captures)");
+			// untested: checked when compiled; a test that broke it would not build
+			static_assert(Detail::IsLambdaWithoutCaptures<F>,
+			              "a method is given as a lambda without captures: [](TCall<void()>& Self) { ... }. To use a named function, "
+			              "call it from one: [](TCall<void()>& Self) { CountSeen(Self); }");
 			if (!Key.Id)
 			{
 				throw FError(std::string("method key '") + Key.Text + "' is not bound");
@@ -598,6 +629,14 @@ namespace Strata
 			GApi->def_hook(Definition, ST_HOOK_INSTALL, &Detail::THookTramp<F>::FunctionPointer);
 			return *this;
 		}
+		// Runs after apps are installed or upgraded, with every installed app's models there; not when a server starts
+		// and opens the database as it is.
+		template <class F>
+		FApp& OnReady(F)
+		{
+			GApi->def_hook(Definition, ST_HOOK_READY, &Detail::THookTramp<F>::FunctionPointer);
+			return *this;
+		}
 		template <class F>
 		FApp& OnUninstall(F)
 		{
@@ -618,6 +657,14 @@ namespace Strata
 		FApp& Migrate(std::string_view Version, F)
 		{
 			GApi->def_migration(Definition, Version.data(), Version.size(), &Detail::THookTramp<F>::FunctionPointer);
+			return *this;
+		}
+		// An HTTP route this app answers under `Prefix` (starting with "/"). `Access` is ST_ROUTE_USER or
+		// ST_ROUTE_PUBLIC. The handler is a stateless (captureless) callable: (FEnv, const FRouteRequest&, FRouteReply&).
+		template <class F>
+		FApp& Route(std::string_view Prefix, uint32_t Access, F)
+		{
+			GApi->def_route(Definition, Prefix.data(), Prefix.size(), Access, &Detail::TRouteTramp<F>::FunctionPointer);
 			return *this;
 		}
 		// A file of records to load when the app is installed or upgraded. The build

@@ -27,6 +27,8 @@ namespace Strata::Server::Session
 			return Answer({{"on", State.bOn}, {"required", State.bRequired}, {"codes_left", State.CodesLeft}, {"lately", std::move(Lately)}});
 		}
 
+		// POST /api/session/twofactor/begin, for whoever is logged in, with their password again: a new secret for their phone's
+		// app, which counts once a code from it is confirmed.
 		FReply BeginTwoFactor(const FAsked& Asked)
 		{
 			const Auth::TwoFactor::FSetUp Made = Auth::TwoFactor::Begin(Asked.By(), TextOf(Asked.Given, "password"));
@@ -41,6 +43,8 @@ namespace Strata::Server::Session
 			return Refused ? *Refused : Answer({{"codes", Made.Codes}});
 		}
 
+		// POST /api/session/twofactor/confirm, for whoever is logged in: switches two-factor login on with a code from the
+		// secret just begun, and answers the backup codes, said this once.
 		FReply ConfirmTwoFactor(const FAsked& Asked)
 		{
 			return CodesOf(Auth::TwoFactor::Confirm(Asked.Who.Uid, Asked.Token(), TextOf(Asked.Given, "code")));
@@ -69,19 +73,30 @@ namespace Strata::Server::Session
 			return Refused ? *Refused : Answer(FJson::object());
 		}
 
+		// GET /api/session/twofactor, for whoever is logged in, also before setting it up: whether their two-factor login is on
+		// or required, the backup codes left, and what was done to it lately.
+		FReply OwnTwoFactor(const FAsked& Asked)
+		{
+			return TwoFactorOf(Asked.Who.Uid, Asked);
+		}
+
+		// POST /api/session/twofactor/of, for who manages users (Access Rights): the same of the user {"id"} names.
+		FReply TwoFactorOfAnother(const FAsked& Asked)
+		{
+			return OfAnother(Asked, [&](st_id Uid)
+			{ return TwoFactorOf(Uid, Asked); });
+		}
+
 	} // namespace
 
 	void AddTwoFactorRoutes(FRoutes& Routes)
 	{
-		Routes["twofactor"] = {[](const FAsked& Asked)
-		{ return TwoFactorOf(Asked.Who.Uid, Asked); }, nullptr, FRoute::Session, FRoute::Session, true};
+		Routes["twofactor"] = {OwnTwoFactor, nullptr, FRoute::Session, FRoute::Session, true};
 		Routes["twofactor/begin"] = {nullptr, BeginTwoFactor, FRoute::Session, FRoute::Session, true};
 		Routes["twofactor/confirm"] = {nullptr, ConfirmTwoFactor, FRoute::Session, FRoute::Session, true};
 		Routes["twofactor/codes"] = {nullptr, NewCodes};
 		Routes["twofactor/off"] = {nullptr, EndTwoFactor};
-		Routes["twofactor/of"] = {nullptr, [](const FAsked& Asked)
-		{ return OfAnother(Asked, [&](st_id Uid)
-		  { return TwoFactorOf(Uid, Asked); }); }};
+		Routes["twofactor/of"] = {nullptr, TwoFactorOfAnother};
 	}
 
 } // namespace Strata::Server::Session

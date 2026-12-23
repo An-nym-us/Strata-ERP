@@ -13,4 +13,6 @@
 #include "sdk/SdkRecords.h"
 #include "sdk/SdkEnv.h"
 #include "sdk/SdkBoundary.h"
+#include "sdk/SdkRoutes.h"
+#include "sdk/SdkTools.h"
 #include "sdk/SdkDeclare.h"

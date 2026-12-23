@@ -118,6 +118,14 @@ namespace
 				CHECK(!Databases::IsFilePlace(Bad));
 			}
 		});
+		Run("backup: the password reaches pg_dump through a file, as it is, with the signs that file gives a meaning written out", []
+		{
+			CHECK_EQ(Databases::PasswordFileLine("plain"), "*:*:*:*:plain\n");
+			CHECK_EQ(Databases::PasswordFileLine("caf\xC3\xA9:x\\y*"), "*:*:*:*:caf\xC3\xA9\\:x\\\\y*\n"); // é stays two bytes of UTF-8
+			CHECK_EQ(Databases::PasswordFileLine(""), "*:*:*:*:\n");
+			CHECK_ERROR("line break", Databases::PasswordFileLine("one\ntwo"));
+			CHECK_ERROR("line break", Databases::PasswordFileLine("one\rtwo"));
+		});
 		Run("backup: what goes in comes out, with the files and their mark for a copy, without the mark for one moved", []
 		{
 			const FOwnFolder Own("backup");

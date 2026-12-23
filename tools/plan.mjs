@@ -9,14 +9,16 @@
 // item's end, short enough to read and long enough to say which item it is. Backticks, `**` and a note in parentheses
 // before the text are left out. Matching is from the start of the item at the end of a word; every item must be named by
 // exactly one stage and every name must match exactly one item.
-import { read } from './lib.mjs'
+import { needNotes, readNote } from './lib.mjs'
+
+needNotes('plan')
 
 const marks = { x: 'uploaded', '~': 'built', '>': 'now', ' ': 'next' }
 const stages = []
 const said = []
-const open = read('OPEN.md')
+const open = readNote('OPEN.md')
 const [, openProblems, allProblems] = /^## Problems open: (\d+) of (\d+)/m.exec(open).map(Number)
-for (const line of read('PLAN.md').split(/\r?\n/)) {
+for (const line of readNote('PLAN.md').split(/\r?\n/)) {
   const heading = /^## (?:(Phase \w+(?: [A-Z])?): )?(.*)$/.exec(line)
   const step = /^- \[(.)\] (.*)$/.exec(line)
   const covers = /^covers: (.*)$/.exec(line)

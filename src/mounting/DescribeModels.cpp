@@ -101,7 +101,9 @@ namespace Strata::Host
 		}
 		if (Field.Computed())
 		{
-			Out << (Field.Related.empty() ? ", computed by " + Field.ComputeName : std::string(", related")) << (Field.Stored() ? " (stored)" : "") << " from";
+			Out << (!Field.Related.empty() ? std::string(", related") : !Field.SumOf.empty() ? std::string(", a total")
+			                                                                                 : ", computed by " + Field.ComputeName)
+				<< (Field.Stored() ? " (stored)" : "") << " from";
 			for (const auto& Dependency : Field.Depends)
 			{
 				Out << ' ' << Dependency;

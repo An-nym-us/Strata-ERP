@@ -240,13 +240,6 @@ export async function settingsChanged() {
   state.menus = await api.menus()
 }
 
-// A view was saved in debug mode: what was read of the views is stale, and the screen is drawn
-// anew (as when the companies worked in change), so the screen behind reads its view again.
-export function viewsChanged() {
-  screens.clear()
-  state.epoch += 1
-}
-
 // Apps came or went: the languages there are and whether there is an inbox may differ too.
 export async function appsChanged() {
   await settingsChanged()

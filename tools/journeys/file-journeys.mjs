@@ -1,13 +1,14 @@
 // What a person does with files, done once in a real browser: a contact gets a picture, a record gets files,
 // they are looked at and taken off again, and what is seen is what was sent. Called by tools/journeys/journeys.mjs.
+import { valueInCode } from '../lib.mjs'
 
 // Gives a file made here to a file input, as choosing it would. `content`: the code of a Blob, or of a promise of one.
 export const choose = (page, input, name, content) =>
   page.run(`(async () => {
     const bytes = await (${content})
     const given = new DataTransfer()
-    given.items.add(new File([bytes], ${JSON.stringify(name)}, { type: bytes.type }))
-    const input = document.querySelector(${JSON.stringify(input)})
+    given.items.add(new File([bytes], ${valueInCode(name)}, { type: bytes.type }))
+    const input = document.querySelector(${valueInCode(input)})
     input.files = given.files
     input.dispatchEvent(new Event('change', { bubbles: true }))
   })()`)
@@ -22,7 +23,7 @@ const PICTURE = `new Promise((done) => {
 })`
 
 // Whether the picture shown at `place` is drawn, and how wide it came.
-const widthOf = (page, place) => page.run(`(() => { const one = document.querySelector(${JSON.stringify(place)}); return one && one.complete ? one.naturalWidth : 0 })()`)
+const widthOf = (page, place) => page.run(`(() => { const one = document.querySelector(${valueInCode(place)}); return one && one.complete ? one.naturalWidth : 0 })()`)
 
 export async function addPicture({ page, contacts, until }) {
   page.where = 'a picture of a contact'
@@ -75,13 +76,13 @@ export async function importInBackground({ page, contacts, boss, ask, until }) {
   page.where = 'an import in the background'
   const good = 3000
   const lines = Array.from({ length: good + 1 }, (_, at) => `Brought ${at},${at === 2500 ? 'a lot' : at}`)
-  const press = (text) => page.run(`(() => { const one = [...document.querySelectorAll('button, .menu-item')].find((each) => each.offsetParent && each.textContent.trim().startsWith(${JSON.stringify(text)})); one && one.click(); return !!one })()`)
-  const says = (text) => page.run(`!!document.querySelector('.dialog')?.textContent.replace(/[,.\\s]/g, '').includes(${JSON.stringify(text)})`)
+  const press = (text) => page.run(`(() => { const one = [...document.querySelectorAll('button, .menu-item')].find((each) => each.offsetParent && each.textContent.trim().startsWith(${valueInCode(text)})); one && one.click(); return !!one })()`)
+  const says = (text) => page.run(`!!document.querySelector('.dialog')?.textContent.replace(/[,.\\s]/g, '').includes(${valueInCode(text)})`)
   await page.go(`/a/${contacts.id}?v=list`)
   await until('the list', () => page.count('.record-row'))
   await page.click('.gear .btn')
   await until('the entry that imports', () => press('Import records'))
-  await choose(page, '.dialog input[type=file]', 'brought.csv', `new Blob([${JSON.stringify(['Name,Credit limit', ...lines].join('\n'))}], { type: 'text/csv' })`)
+  await choose(page, '.dialog input[type=file]', 'brought.csv', `new Blob([${valueInCode(['Name,Credit limit', ...lines].join('\n'))}], { type: 'text/csv' })`)
   await until('a try', () => press('Try it out'))
   await until('the window that follows it', () => page.count('.dialog .job-mark.large'))
   await page.look('.dialog')

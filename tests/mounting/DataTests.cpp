@@ -290,7 +290,7 @@ STRATA_STATIC_APP(AppTmodel, "tmodel", "1.0", "tdata")
 {
 	App.Model("t.grant").Description("Grant").Field("name", Char()).Field("model_id", Many2one("ir.model").Required());
 	App.Model("t.wizard.grant").Transient().Field("name", Char());
-	App.Extend("t.team").Field("grant_note", Char());
+	App.Extend("t.team").Field("grant_note", Char()).Field("grant_count", Integer());
 	App.Data("data/t.grant.csv", "id,name,model_id:id\ngrant_team,Teams,tdata.model_t_team\ngrant_partner,Contacts,base.model_res_partner\n");
 }
 
@@ -445,7 +445,7 @@ static void DataTests()
 		CHECK_EQ(Host::Installed(), (FStrings{"base", "tdata"}));
 	});
 
-	Run("sequences give each number once, a company's own first; system parameters", [&]
+	Run("sequences give each number once, a company's own first; a standard one skips what work taken back took, and nobody waits for it; system parameters", [&]
 	{
 		Begin({"tdata"});
 		auto Handle = Host::NewEnv();
@@ -453,23 +453,65 @@ static void DataTests()
 		const std::string Year = std::to_string(Today().Year());
 		CHECK_EQ(FIrSequence::Next(Env, "t.member"), "M/" + Year + "/0001");
 		CHECK_EQ(FIrSequence::Next(Env, "t.member"), "M/" + Year + "/0002");
-		Env.Rollback(); // the work was undone, and so were its numbers: no gaps
-		CHECK_EQ(FIrSequence::Next(Env, "t.member"), "M/" + Year + "/0001");
+		Env.Rollback(); // standard, as in Odoo: the numbers stay taken, and nobody waited for them
+		CHECK_EQ(FIrSequence::Next(Env, "t.member"), "M/" + Year + "/0003");
+		{ // another at the same moment takes the next without waiting: here it would wait for itself for good
+			auto OtherHandle = Host::NewEnv();
+			FEnv Other(OtherHandle.get());
+			CHECK_EQ(FIrSequence::Next(Other, "t.member"), "M/" + Year + "/0004");
+		}
+		Env.Commit();
+		FIrSequence Kept = Cast<FIrSequence>(Env["ir.sequence"]).Create({{"name", "Kept"}, {"implementation", "no_gap"}});
+		Env.Commit();
+		CHECK_EQ(Kept.NextById(), std::string("1"));
+		Env.Rollback(); // no gap: the work was undone, and so was its number
+		CHECK_EQ(Kept.NextById(), std::string("1"));
+		CHECK(Kept.NumberNext == 2 && Kept.NumberNextActual == 2);
 		Env.Commit();
 		CHECK_EQ(FIrSequence::Next(Env, "nothing.like.it"), std::string());
 		FIrSequence Sequences = Cast<FIrSequence>(Env["ir.sequence"]);
 		FIrSequence Tens = Sequences.Create({{"name", "Tens"}, {"code", "t.tens"}, {"number_next", 10}, {"number_increment", 10}, {"suffix", "-%(y)s"}});
 		CHECK_EQ(Tens.NextById(), "10-" + Year.substr(2));
 		CHECK_EQ(Tens.NextById(), "20-" + Year.substr(2));
-		CHECK(Tens.NumberNext == 30);
+		CHECK(Tens.NumberNext == 10 && Tens.NumberNextActual == 30); // counted beside it
+		Tens.NumberIncrement = 5;                                    // the next is written down first: nothing is given twice
+		CHECK(Tens.NumberNext == 30 && Tens.NumberNextActual == 30);
+		CHECK_EQ(Tens.NextById(), "30-" + Year.substr(2));
+		Tens.NumberNextActual = 25; // set by hand, as Odoo's form does
+		CHECK(Tens.NumberNext == 25 && Tens.NumberNextActual == 25);
+		Tens.NumberIncrement = 10;
+		// The counter beside a sequence only counts up, by 1,000,000,000 at the most: with another step a standard one keeps
+		// its number itself, as every sequence did before interface 17.
+		const auto NextTwo = [](FIrSequence& From)
+		{
+			const std::string First = From.NextById();
+			return First + " " + From.NextById();
+		};
+		FIrSequence Down = Sequences.Create({{"name", "Down"}, {"number_next", 5}, {"number_increment", -1}});
+		CHECK_EQ(NextTwo(Down), std::string("5 4"));
+		CHECK(Down.NumberNext == 3 && Down.NumberNextActual == 3);
+		Down.NumberIncrement = 1;
+		CHECK_EQ(NextTwo(Down), std::string("3 4"));
+		CHECK(Down.NumberNext == 3 && Down.NumberNextActual == 5);
+		Down.NumberIncrement = -1;
+		CHECK_EQ(NextTwo(Down), std::string("5 4"));
+		FIrSequence Still = Sequences.Create({{"name", "Step of none, which is one"}, {"number_increment", 0}});
+		CHECK_EQ(NextTwo(Still), std::string("1 2"));
+		CHECK(Still.NumberNext == 1); // counted beside it
+		for (const int64_t Step : {int64_t{1000000000}, int64_t{1000000001}})
+		{
+			FIrSequence Wide = Sequences.Create({{"name", "Wide"}, {"number_increment", Step}});
+			CHECK_EQ(NextTwo(Wide), "1 " + std::to_string(Step + 1));
+			CHECK_EQ(static_cast<int64_t>(Wide.NumberNext), Step == 1000000000 ? 1 : 2 * Step + 1);
+		}
 		FResCompany Acme = Cast<FResCompany>(Env["res.company"]).Create({{"name", "Acme"}, {"currency_id", FValue::Ref(Env.Ref("base.USD").Id())}});
 		Sequences.Create({{"name", "Acme members"}, {"code", "t.member"}, {"prefix", "ACME-"}, {"company_id", FValue::Ref(Acme.Id())}});
 		{
 			const FContextScope Scope = Env.WithCompany(Acme);
 			CHECK_EQ(FIrSequence::Next(Env, "t.member"), std::string("ACME-1"));
-			CHECK_EQ(FIrSequence::Next(Env, "t.tens"), "30-" + Year.substr(2)); // none of its own: the shared one
+			CHECK_EQ(FIrSequence::Next(Env, "t.tens"), "25-" + Year.substr(2)); // none of its own: the shared one
 		}
-		CHECK_EQ(FIrSequence::Next(Env, "t.member"), "M/" + Year + "/0002");
+		CHECK_EQ(FIrSequence::Next(Env, "t.member"), "M/" + Year + "/0005");
 		FIrSequence Bad = Sequences.Create({{"name", "Bad"}, {"prefix", "%(moon)s"}});
 		CHECK_ERROR("it can be year, y, month", Bad.NextById());
 		for (const int64_t Padding : {33, -1})
@@ -481,6 +523,9 @@ static void DataTests()
 		}
 		CHECK_EQ(Sequences.Create({{"name", "Widest"}, {"padding", 32}}).NextById(), std::string(31, '0') + "1");
 		CHECK_ERROR("increment takes one record and a stored whole-number field", FRecordset(Tens).Increment("name"));
+		CHECK_ERROR("number_beside takes one record, a stored whole-number field", FRecordset(Tens).TakeNumberBeside("name"));
+		CHECK_ERROR("a step of 1 to 1,000,000,000", FRecordset(Tens).TakeNumberBeside("number_next", 0));
+		CHECK_ERROR("number_beside takes one record", Sequences.TakeNumberBeside("number_next"));
 
 		FIrConfigParameter Parameters = Cast<FIrConfigParameter>(Env["ir.config_parameter"]);
 		CHECK_EQ(Parameters.GetParam("web.base.url", "none"), std::string("none"));
@@ -490,7 +535,7 @@ static void DataTests()
 		Env.Commit();
 		// From outside, like any method.
 		const FRemote Next = Post("/api/models/ir.sequence/call/next_by_code", ParseJson(R"({"args": ["t.member"]})"));
-		CHECK(Next.Status == 200 && Next.Body["result"] == "M/" + Year + "/0003");
+		CHECK(Next.Status == 200 && Next.Body["result"] == "M/" + Year + "/0006");
 	});
 
 	Run("an upgrade runs the steps between the two versions and loads the data files again", [&]
@@ -705,9 +750,16 @@ static void DataTests()
 	Run("an app that leaves takes all its data along; back again, it starts afresh", [&]
 	{
 		Begin({"tdata"});
+		int64_t FirstNumber = 0;
+		st_id CoreId = 0;
 		{
 			auto Handle = Host::NewEnv();
 			FEnv Env(Handle.get());
+			const FRecordset Core = Env.Ref("tdata.team_core");
+			CoreId = Core.Id();
+			FirstNumber = Core.TakeNumberBeside("size"); // and two more: its counter goes on
+			Core.TakeNumberBeside("size");
+			Core.TakeNumberBeside("size");
 			Base::Create(Env["ir.sequence"], Env.Vals({{"name", "Acme members"}, {"code", "t.member"}}));
 			Base::Create(Env["t.team"], Env.Vals({{"name", "Made by hand"}}));
 			Base::Write(Env.Ref("tdata.team_core"), Env.Vals({{"name", "Renamed"}}));
@@ -730,7 +782,30 @@ static void DataTests()
 			FEnv Env(Handle.get());
 			CHECK_EQ(Base::SearchCount(Env["t.team"], FDomain()), int64_t(4));
 			CHECK(Env.Ref("tdata.team_core").Get("name").AsStr() == "Core" && !Env.Ref("tdata.seq_member").IsEmpty());
+			const FRecordset Core = Env.Ref("tdata.team_core"); // the same id again: its counter is new
+			CHECK(Core.Id() == CoreId && Core.TakeNumberBeside("size") == FirstNumber);
 		}
+	});
+
+	Run("an app that leaves takes the counters of its own fields along, and leaves the others' alone", [&]
+	{
+		Begin({"tdata", "tmodel"});
+		const auto Take = [](const char* Field)
+		{
+			auto Handle = Host::NewEnv();
+			FEnv Env(Handle.get());
+			const int64_t Number = Env.Ref("tdata.team_core").TakeNumberBeside(Field);
+			Env.Commit();
+			return Number;
+		};
+		const int64_t Size = Take("size"), Count = Take("grant_count");
+		CHECK(Take("size") == Size + 1 && Take("grant_count") == Count + 1);
+		std::string ErrorText;
+		CHECK(Host::Uninstall("tmodel", ErrorText));
+		CHECK_EQ(Take("size"), Size + 2); // a field that stays: its numbers go on
+		CHECK(Install({"tmodel"}));
+		CHECK_EQ(Take("grant_count"), Count); // one that went: from the start
+		CHECK_EQ(Take("size"), Size + 3);
 	});
 
 	Run("every model has its row in ir.model, under Odoo's external id from each app that declares or adds to it", [&]

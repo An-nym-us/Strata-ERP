@@ -4,6 +4,11 @@
 #include "records/Environment.h"
 #include "worlds/LoginWorld.h"
 
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <thread>
+
 using namespace Strata;
 
 static TMethod<void()> RefuseState{"_t_refuse_state"}, RefuseName{"_t_refuse_name"}, MakeWaitTotal{"_t_make_wait_total"}, CountPieces{"_t_count_pieces"}, MakeWaitCode{"_t_make_wait_code"}, MakeBest{"_t_make_best"};
@@ -71,6 +76,8 @@ STRATA_STATIC_APP(AppTwait, "twait", "1.0", "")
 		.Field("name", Char())
 		.Field("state", Char().Default("draft"))
 		.Field("amount", Integer())
+		.Field("weight", Float().Digits(2))
+		.Field("ratio", Float())
 		.Field("total", Integer().Compute(MakeWaitTotal).Depends({"amount"}).Stored())
 		.Field("parent_id", Many2one("t.w_order"))
 		.Field("line_ids", One2many("t.w_line", "order_id"))
@@ -558,6 +565,343 @@ static void KeptCopyTests()
 	});
 }
 
+// What an environment holds of a record is a copy of the version it read, and goes back to storage only while the record
+// still is that version.
+static void ClashTests()
+{
+	const char* const Clash = "Somebody else changed the same records at the same time: try again";
+	Run("clashes: a record somebody else changed or deleted since it was read is not changed from the old copy; one never read is", [=]
+	{
+		Begin({"twait"});
+		const Host::FEnvPtr MineHandle = Host::NewEnv(), TheirsHandle = Host::NewEnv();
+		const FEnv Mine(MineHandle.get()), Theirs(TheirsHandle.get());
+		std::vector<int64_t> Ids;
+		for (const char* Name : {"changed", "deleted", "unread", "as it was", "changed, to delete"})
+		{
+			Ids.push_back(Base::Create(Mine["t.w_order"], Mine.Vals({{"name", Name}})).Id());
+		}
+		Mine.Commit();
+		const auto Of = [&](const FEnv& Env, size_t Which)
+		{ return Env["t.w_order"].Browse({Ids[Which]}); };
+		// Each time: read here, changed there, and then changed here from what was read. A clash takes this work's step back,
+		// and with it every copy it held: it starts again from what is stored.
+		const auto ReadThenTheirs = [&](const std::function<void()>& TheirChange)
+		{
+			for (const size_t Read : {size_t(0), size_t(1), size_t(3), size_t(4)})
+			{
+				CHECK(!Of(Mine, Read).Get("name").AsStr().empty());
+			}
+			TheirChange();
+			Theirs.Commit();
+		};
+		ReadThenTheirs([&]
+		{
+			Base::Write(Of(Theirs, 0), Theirs.Vals({{"amount", 5}}));
+			Base::Write(Of(Theirs, 2), Theirs.Vals({{"amount", 5}}));
+		});
+		// One record's change may wait in memory: the clash is then found when it is sent, with the commit at the latest.
+		const auto WriteAndKeep = [&](size_t Which)
+		{
+			Base::Write(Of(Mine, Which), Mine.Vals({{"name", "mine"}}));
+			Mine.Commit();
+		};
+		CHECK_ERROR(Clash, WriteAndKeep(0));
+		Mine.Rollback();
+		ReadThenTheirs([&]
+		{ Base::Write(Of(Theirs, 0), Theirs.Vals({{"amount", 6}})); });
+		CHECK_ERROR(Clash, Base::Write(Mine["t.w_order"].Browse({Ids[3], Ids[0]}), Mine.Vals({{"name", "both"}}))); // one of several
+		Mine.Rollback();
+		ReadThenTheirs([&]
+		{ Base::Write(Of(Theirs, 4), Theirs.Vals({{"state", "done"}})); });
+		CHECK_ERROR(Clash, Base::Unlink(Of(Mine, 4))); // read as a draft: it is one no longer
+		Mine.Rollback();
+		ReadThenTheirs([&]
+		{ Base::Unlink(Of(Theirs, 1)); });
+		CHECK_ERROR(Clash, WriteAndKeep(1));
+		Mine.Rollback();
+		Base::Write(Of(Mine, 2), Mine.Vals({{"name", "never read"}})); // nothing was read of it: changed as it is
+		Base::Write(Of(Mine, 3), Mine.Vals({{"name", "still it"}}));
+		Base::Write(Of(Mine, 3), Mine.Vals({{"amount", 2}})); // its own change left it the version it read
+		// Done again from what is stored now, the same work goes through.
+		CHECK_EQ(Of(Mine, 0).Get("amount").AsInt(), int64_t(6));
+		Base::Write(Of(Mine, 0), Mine.Vals({{"name", "mine"}}));
+		Mine.Commit();
+		CHECK_EQ(SavedTexts("t.w_order"), (FStrings{"mine", "never read", "still it", "changed, to delete"}));
+		CHECK_EQ(Saved("t.w_order", FDomain{{"amount", ST_EQ, 5}}) + Saved("t.w_order", FDomain{{"amount", ST_EQ, 6}}), 2);
+		CHECK_EQ(Saved("t.w_order", FDomain{{"amount", ST_EQ, 2}, {"name", ST_EQ, "still it"}}), 1);
+	});
+
+	Run("clashes: records taken before they are looked at are read as they are then, and changed without a clash", []
+	{
+		Begin({"twait"});
+		const Host::FEnvPtr MineHandle = Host::NewEnv(), TheirsHandle = Host::NewEnv();
+		const FEnv Mine(MineHandle.get()), Theirs(TheirsHandle.get());
+		const int64_t First = Base::Create(Mine["t.w_order"], Mine.Vals({{"name", "a"}})).Id(), Second = Base::Create(Mine["t.w_order"], Mine.Vals({{"name", "b"}})).Id();
+		const FRecordset Made = Mine["t.w_order"].Browse({Second, First}); // not in the order of their ids: they are taken in it all the same
+		Mine.Commit();
+		CHECK(Made[0].Get("name").AsStr() == "b" && Made[1].Get("name").AsStr() == "a"); // read, as work that decides from them does
+		Base::Write(Theirs["t.w_order"].Browse(Made.Ids()), Theirs.Vals({{"amount", 3}}));
+		Theirs.Commit();
+		Base::Write(Made[0], Mine.Vals({{"state", "waits"}})); // what waits in memory is sent before they are taken: refused, as it came from the old copy
+		CHECK_ERROR("Somebody else changed the same records at the same time: try again", Made.LockForChange());
+		Mine.Rollback();
+		Made.LockForChange();
+		CHECK(Made[0].Get("amount").AsInt() == 3 && Made[1].Get("amount").AsInt() == 3); // as the one before left them
+		Base::Write(Made, Mine.Vals({{"amount", 2}}));
+		Mine.Commit();
+		CHECK_EQ(Saved("t.w_order", FDomain{{"amount", ST_EQ, 2}}), 2);
+	});
+
+	Run("clashes: a record taken after somebody else changed it is read as they left it and changed without a clash; who comes then waits", []
+	{
+		Begin({"twait"});
+		const Host::FEnvPtr MineHandle = Host::NewEnv(), TheirsHandle = Host::NewEnv(), LateHandle = Host::NewEnv();
+		const FEnv Mine(MineHandle.get()), Theirs(TheirsHandle.get()), Late(LateHandle.get());
+		const int64_t Id = Base::Create(Mine["t.w_order"], Mine.Vals({{"name", "taken"}})).Id();
+		Mine.Commit();
+		const FRecordset Order = Mine["t.w_order"].Browse({Id});
+		CHECK_EQ(Order.Get("amount").AsInt(), int64_t(0)); // a copy of the version read
+		Base::Write(Theirs["t.w_order"].Browse({Id}), Theirs.Vals({{"amount", 3}}));
+		Theirs.Commit();
+		Order.LockForChange();
+		CHECK_EQ(Order.Get("amount").AsInt(), int64_t(3)); // read again, as they left it
+		// Who adds to the number now waits until this work ends, and adds to what it left.
+		std::thread Adding([&]
+		{
+			Late["t.w_order"].Browse({Id}).Increment("amount", 1);
+			Late.Commit();
+		});
+		std::this_thread::sleep_for(std::chrono::milliseconds(200)); // whether it waits by now or comes later, the answer is the same
+		Base::Write(Order, Mine.Vals({{"amount", Order.Get("amount").AsInt() * 10}}));
+		Mine.Commit(); // taken as it is now: no clash with the version read before
+		Adding.join();
+		CHECK_EQ(Saved("t.w_order", FDomain{{"amount", ST_EQ, 31}}), 1);
+	});
+
+	Run("clashes: records read a batch at a time are copies of the version read too", [=]
+	{
+		Begin({"twait"});
+		const Host::FEnvPtr MineHandle = Host::NewEnv(), TheirsHandle = Host::NewEnv();
+		const FEnv Mine(MineHandle.get()), Theirs(TheirsHandle.get());
+		for (const char* Name : {"first", "second"})
+		{
+			Base::Create(Mine["t.w_order"], Mine.Vals({{"name", Name}}));
+		}
+		Mine.Commit();
+		Mine["t.w_order"].ForEachBatch(FDomain(), 10, [&](const FRecordset& Batch)
+		{
+			CHECK_EQ(Batch.Num(), uint32_t(2));
+			Base::Write(Theirs["t.w_order"].Browse(Batch.Ids()), Theirs.Vals({{"amount", 7}}));
+			Theirs.Commit();
+			CHECK_ERROR(Clash, Base::Write(Batch, Mine.Vals({{"name", "mine"}})));
+		});
+		Mine.Rollback();
+		CHECK_EQ(Saved("t.w_order", FDomain{{"amount", ST_EQ, 7}}), 2);
+		CHECK_EQ(Saved("t.w_order", FDomain{{"name", ST_EQ, "mine"}}), 0);
+	});
+
+	Run("clashes: after a commit, and of a record a number was added to, what was read before is read again", []
+	{
+		Begin({"twait"});
+		const Host::FEnvPtr MineHandle = Host::NewEnv(), TheirsHandle = Host::NewEnv();
+		const FEnv Mine(MineHandle.get()), Theirs(TheirsHandle.get());
+		const int64_t Id = Base::Create(Mine["t.w_order"], Mine.Vals({{"name", "first"}})).Id();
+		const FRecordset Order = Mine["t.w_order"].Browse({Id}), TheirOrder = Theirs["t.w_order"].Browse({Id});
+		CHECK_EQ(Order.Get("name").AsStr(), "first");
+		Mine.Commit();
+		Base::Write(TheirOrder, Theirs.Vals({{"name", "second"}}));
+		Theirs.Commit();
+		CHECK_EQ(Order.Get("name").AsStr(), "second"); // not the copy from before its own commit
+		Base::Write(TheirOrder, Theirs.Vals({{"name", "third"}}));
+		Theirs.Commit();
+		CHECK_EQ(Order.Increment("amount", 4), int64_t(0)); // adding clashes with nobody: each waits for the one before
+		CHECK_EQ(Order.Get("name").AsStr(), "third");       // and the record is this work's own from there, read as it is now
+		Base::Write(Order, Mine.Vals({{"state", "counted"}}));
+		Mine.Commit();
+		CHECK_EQ(Saved("t.w_order", FDomain{{"name", ST_EQ, "third"}, {"amount", ST_EQ, 4}, {"state", ST_EQ, "counted"}}), 1);
+	});
+}
+
+static void AddingTests()
+{
+	Run("adding: amounts are added to many records in one step, each its own, a record twice gets both, kept to the field's digits", []
+	{
+		Begin({"twait"});
+		const Host::FEnvPtr Handle = Host::NewEnv();
+		const FEnv Env(Handle.get());
+		const st_id First = Base::Create(Env["t.w_order"], Env.Vals({{"name", "first"}, {"weight", 1.0}})).Id();
+		const st_id Second = Base::Create(Env["t.w_order"], Env.Vals({{"name", "second"}})).Id();
+		Env.Commit();
+		const FRecordset Both = Env["t.w_order"].Browse({Second, First});
+		Both.AddTo("weight", {1.125, 0.5}); // the second's amount first, as the records are given
+		CHECK_EQ(Env["t.w_order"].Browse({First}).Get("weight").AsFloat(), 1.5);
+		CHECK_EQ(Env["t.w_order"].Browse({Second}).Get("weight").AsFloat(), 1.13); // halves away from zero, on both storages
+		Env["t.w_order"].Browse({First, First}).AddTo("weight", {1, 2});
+		Env["t.w_order"].Browse({First}).AddTo("ratio", {0.1});
+		Env.Commit();
+		CHECK_EQ(Saved("t.w_order", FDomain{{"weight", ST_EQ, 4.5}, {"ratio", ST_EQ, 0.1}}), 1);
+		CHECK_ERROR("one amount for each record", Both.AddTo("weight", {1}));
+		CHECK_ERROR("a stored decimal field", Both.AddTo("amount", {1, 1}));
+		CHECK_ERROR("a stored decimal field", Both.AddTo("total", {1, 1}));
+		CHECK_ERROR("not a number", Both.AddTo("weight", {1, std::nan("")}));
+		Env["t.w_order"].Browse({}).AddTo("weight", {}); // none: nothing
+		// One that is gone: nothing is added to the others either.
+		const Host::FEnvPtr OtherHandle = Host::NewEnv();
+		const FEnv Other(OtherHandle.get());
+		Base::Unlink(Other["t.w_order"].Browse({Second}));
+		Other.Commit();
+		CHECK_ERROR("does not exist", Env["t.w_order"].Browse({First, Second}).AddTo("weight", {1, 1}));
+		Env.Rollback();
+		CHECK_EQ(Saved("t.w_order", FDomain{{"weight", ST_EQ, 4.5}}), 1);
+	});
+
+	Run("adding: two who add to the same records at once, in either order, both count and neither waits for the other in a circle", []
+	{
+		Begin({"twait"});
+		const Host::FEnvPtr MineHandle = Host::NewEnv(), TheirsHandle = Host::NewEnv();
+		const FEnv Mine(MineHandle.get()), Theirs(TheirsHandle.get());
+		const st_id A = Base::Create(Mine["t.w_order"], Mine.Vals({{"name", "a"}})).Id(), B = Base::Create(Mine["t.w_order"], Mine.Vals({{"name", "b"}})).Id();
+		Mine.Commit();
+		Mine["t.w_order"].Browse({A, B}).AddTo("weight", {1, 2});
+		std::thread Adding([&]
+		{
+			Theirs["t.w_order"].Browse({B, A}).AddTo("weight", {10, 20});
+			Theirs.Commit();
+		});
+		std::this_thread::sleep_for(std::chrono::milliseconds(200)); // whether it waits by now or comes later, the answer is the same
+		Mine["t.w_order"].Browse({B}).AddTo("weight", {100});
+		Mine.Commit();
+		Adding.join();
+		CHECK_EQ(Saved("t.w_order", FDomain{{"weight", ST_EQ, 21.0}}), 1);
+		CHECK_EQ(Saved("t.w_order", FDomain{{"weight", ST_EQ, 112.0}}), 1);
+	});
+}
+
+static void KeyTests()
+{
+	Run("keys: who keeps a name waits for whoever kept it first, and then sees what that one did", []
+	{
+		Begin({"twait"});
+		const Host::FEnvPtr MineHandle = Host::NewEnv(), TheirsHandle = Host::NewEnv();
+		const FEnv Mine(MineHandle.get()), Theirs(TheirsHandle.get());
+		Mine.LockKey("one open order for group 7");
+		int64_t SeenByTheirs = -1;
+		std::thread Making([&]
+		{
+			Theirs.LockKey("one open order for group 7");
+			SeenByTheirs = Base::SearchCount(Theirs["t.w_order"], FDomain{{"name", ST_EQ, "group 7"}});
+			Theirs.Commit();
+		});
+		std::this_thread::sleep_for(std::chrono::milliseconds(200)); // whether it waits by now or comes later, the answer is the same
+		Base::Create(Mine["t.w_order"], Mine.Vals({{"name", "group 7"}}));
+		Mine.Commit();
+		Making.join();
+		CHECK_EQ(SeenByTheirs, int64_t(1));
+	});
+
+	Run("taking free: of three who take free records at once, each gets others and none waits; what is let go of is free again", []
+	{
+		Begin({"twait"});
+		{
+			const Host::FEnvPtr Handle = Host::NewEnv();
+			const FEnv Env(Handle.get());
+			for (const char* Name : {"a", "b", "c", "d", "e"})
+			{
+				Base::Create(Env["t.w_order"], Env.Vals({{"name", Name}, {"state", std::string_view(Name) == "e" ? "done" : "open"}}));
+			}
+			Env.Commit();
+		}
+		const Host::FEnvPtr MineHandle = Host::NewEnv(), TheirsHandle = Host::NewEnv(), ThirdHandle = Host::NewEnv();
+		const FEnv Mine(MineHandle.get()), Theirs(TheirsHandle.get()), Third(ThirdHandle.get());
+		const auto Names = [](const FRecordset& Records)
+		{
+			FStrings Out;
+			for (const FRecordset One : Records)
+			{
+				Out.push_back(std::string(One.Get("name").AsStr()));
+			}
+			return Out;
+		};
+		const auto OpenOnes = []
+		{ return FDomain{{"state", ST_EQ, "open"}}.OrderBy("name", true).Limit(2); };
+		CHECK_EQ(Names(Mine["t.w_order"].TakeFree(OpenOnes())), (FStrings{"d", "c"}));   // its order, and its limit
+		CHECK_EQ(Names(Theirs["t.w_order"].TakeFree(OpenOnes())), (FStrings{"b", "a"})); // passes over Mine's, waits for none
+		CHECK(Third["t.w_order"].TakeFree(OpenOnes()).Ids().empty());                    // all kept; "e" is done
+		CHECK_ERROR("no offset", Third["t.w_order"].TakeFree(FDomain().Offset(1)));
+		Third.Rollback();
+		// A record taken is kept as LockForChange keeps it: who changes it waits, and it is read again as it is.
+		std::atomic<bool> bChanged = false;
+		std::thread Changing([&]
+		{
+			const FRecordset D = Base::Search(Third["t.w_order"], FDomain{{"name", ST_EQ, "d"}});
+			D.LockForChange();
+			Base::Write(D, Third.Vals({{"amount", 4}}));
+			bChanged = true;
+			Third.Commit();
+		});
+		std::this_thread::sleep_for(std::chrono::milliseconds(200));
+		CHECK(!bChanged); // whether it waits by now or has yet to come so far
+		Mine.Rollback();  // "d" and "c" are free again
+		Changing.join();
+		CHECK_EQ(Names(Mine["t.w_order"].TakeFree(OpenOnes())), (FStrings{"d", "c"}));
+		CHECK_EQ(Base::Search(Mine["t.w_order"], FDomain{{"name", ST_EQ, "d"}}).Get("amount").AsInt(), int64_t(4));
+		Mine.Rollback();
+		Theirs.Rollback();
+	});
+
+	Run("adding by key: one record for each key, empty links a key too; of two who add to a new key at once, one makes it and the other adds", []
+	{
+		Begin({"twait"});
+		const Host::FEnvPtr MineHandle = Host::NewEnv(), TheirsHandle = Host::NewEnv();
+		const FEnv Mine(MineHandle.get()), Theirs(TheirsHandle.get());
+		const FRecordset Orders = Mine["t.w_order"];
+		const st_id Parent = Base::Create(Orders, Mine.Vals({{"name", "parent"}})).Id();
+		const auto Row = [](const FEnv& Env, FValue ParentId, int64_t Amount, double Weight)
+		{ return Env.Vals({{"parent_id", ParentId}, {"amount", Amount}, {"weight", Weight}, {"name", "kept"}}); };
+		const FRecordset Kept = Orders.AddByKey({"parent_id", "amount"}, {"weight"}, {Row(Mine, FValue(), 7, 1.5), Row(Mine, FValue::Ref(Parent), 7, 1), Row(Mine, FValue(), 7, 2.25)});
+		const std::vector<st_id> Ids = Kept.Ids();
+		CHECK(Ids.size() == 3 && Ids[0] == Ids[2] && Ids[0] != Ids[1]); // one record for each key, in the rows' order
+		CHECK_EQ(Kept.Browse({Ids[0]}).Get("weight").AsFloat(), 3.75);
+		CHECK_EQ(Kept.Browse({Ids[1]}).Get("weight").AsFloat(), 1.0);
+		CHECK_EQ(Base::SearchCount(Orders, FDomain{{"name", ST_EQ, "kept"}}), int64_t(2));
+		Mine.Commit();
+		// Two at once on a key nobody has yet: the second waits for the first and adds to what it made.
+		const st_id First = Orders.AddByKey({"parent_id", "amount"}, {"weight"}, {Row(Mine, FValue(), 9, 1)}).Ids().at(0);
+		st_id Second = 0;
+		std::thread Adding([&]
+		{
+			Second = Theirs["t.w_order"].AddByKey({"parent_id", "amount"}, {"weight"}, {Row(Theirs, FValue(), 9, 1)}).Ids().at(0);
+			Theirs.Commit();
+		});
+		std::this_thread::sleep_for(std::chrono::milliseconds(200)); // whether it waits by now or comes later, the answer is the same
+		Mine.Commit();
+		Adding.join();
+		CHECK_EQ(Second, First);
+		CHECK_EQ(Orders.Browse({First}).Get("weight").AsFloat(), 2.0);
+		CHECK_ERROR("keys are links or whole numbers: 'name' is not", Orders.AddByKey({"name"}, {"weight"}, {Row(Mine, FValue(), 1, 1)}));
+		CHECK_ERROR("a stored decimal field", Orders.AddByKey({"amount"}, {"amount"}, {Row(Mine, FValue(), 7, 1), Row(Mine, FValue(), 7, 1)}));
+		Mine.Rollback();
+	});
+
+	Run("keys: another name does not wait, a name is let go of when the work is taken back, and a name has bounds", []
+	{
+		Begin({"twait"});
+		const Host::FEnvPtr MineHandle = Host::NewEnv(), TheirsHandle = Host::NewEnv();
+		const FEnv Mine(MineHandle.get()), Theirs(TheirsHandle.get());
+		Mine.LockKey("a");
+		Theirs.LockKey("b"); // would wait for good if every name were one lock
+		Theirs.Commit();
+		Mine.Rollback();
+		Theirs.LockKey("a"); // the work that kept it was taken back
+		Theirs.Commit();
+		CHECK_ERROR("1 to 1000 bytes", Mine.LockKey(""));
+		CHECK_ERROR("1 to 1000 bytes", Mine.LockKey(std::string(1001, 'k')));
+		Mine.LockKey(std::string(1000, 'k'));
+		CHECK_ERROR("no zero byte", Mine.LockKey(std::string("a\0b", 3)));
+		Mine.Rollback();
+	});
+}
+
 static const FArea GArea("waiting", {&AppTwait, &AppTwaitzero, &AppTwaitday, &AppTwaitmoment}, []
 {
 	DeletingTests();
@@ -566,4 +910,7 @@ static const FArea GArea("waiting", {&AppTwait, &AppTwaitzero, &AppTwaitday, &Ap
 	BatchTests();
 	MadeTogetherTests();
 	KeptCopyTests();
+	ClashTests();
+	AddingTests();
+	KeyTests();
 });

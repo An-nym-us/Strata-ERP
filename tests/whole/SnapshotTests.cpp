@@ -4,6 +4,7 @@
 // A change that is meant is accepted with `tools\test.ps1 -Accept`, and then shows
 // as changed lines in the commit, to be read there.
 #include "Harness.h"
+#include "access/Access.h"
 
 #include <regex>
 
@@ -58,14 +59,24 @@ namespace
 		{
 			Lines.insert("role    " + IdOf(Env, Role) + " includes [" + IdsText(Env, Role.Related("implied_ids")) + "] held by [" + IdsText(Env, Role.Related("user_ids")) + "]");
 		}
+		// The roles of the public user, archived and so held by nobody above: what every stranger may do. A role an app gives
+		// it is taken away at the end of the sync that gave it (KeepPublicUserAsShipped, ROADMAP 458); the snapshot world
+		// fails on the notice that says so, so that it is seen.
+		Lines.insert("public  whoever is not logged in holds [" + IdsText(Env, Env.Ref("base.user_public").Related("group_ids")) + "]");
 		for (const FRecordset Row : Every(Env, "ir.model.access"))
 		{
 			const FRecordset Role = Row.Related("group_id");
 			Lines.insert("right   " + std::string(Row.Related("model_id").Get("model").AsStr()) + ": " + (Role.IsEmpty() ? "everyone" : IdOf(Env, Role)) + " " + std::string(Row.Get("mode").AsStr()) + " " + Perms(Row) + Off(Row));
 		}
 		for (const FRecordset Rule : Every(Env, "ir.rule"))
-		{
-			Lines.insert("rule    " + std::string(Rule.Related("model_id").Get("model").AsStr()) + ": " + IdOf(Env, Rule) + " for [" + IdsText(Env, Rule.Related("groups")) + "] " + Perms(Rule) + " where " +
+		{ // a rule a role forbids or removes says so: shown as "for []" alone it would read as one for everybody
+			std::string Switched;
+			for (const auto& [Field, Words] : {std::pair{"forbid_rule_ids", " forbidden for ["}, std::pair{"remove_rule_ids", " removed for ["}})
+			{
+				const FRecordset Roles = Base::Search(Env["res.groups"], FDomain{{Field, ST_EQ, FValue::Ref(Rule.Id())}});
+				Switched += Roles.IsEmpty() ? "" : Words + IdsText(Env, Roles) + "]";
+			}
+			Lines.insert("rule    " + std::string(Rule.Related("model_id").Get("model").AsStr()) + ": " + IdOf(Env, Rule) + " for [" + IdsText(Env, Rule.Related("groups")) + "]" + Switched + " " + Perms(Rule) + " where " +
 			             std::string(Rule.Get("domain_force").AsStr()) + Off(Rule));
 		}
 		for (const FRecordset View : Every(Env, "ir.ui.view"))
@@ -102,6 +113,10 @@ namespace
 						Lines.insert("shown   " + IdOf(Env, Row) + " to [" + IdsText(Env, Roles) + "]");
 					}
 				}
+			}
+			if (Core::IsKeyToLogIn(Model.get()))
+			{
+				Lines.insert("model   " + Model->NameText + " is made and changed by the login code alone, sudo and the system included");
 			}
 			if (!Model->bAbstract && Model->bByCode)
 			{
@@ -189,6 +204,8 @@ static const FArea GArea("snapshots", {}, []
 		auto Handle = Host::NewEnv();
 		FEnv Env(Handle.get());
 		CompareSnapshot("access", AccessText(Env));
+		// The shipped apps give the public user nothing that the sync had to take away (its line above cannot show it).
+		CHECK(Base::Search(Env["ir.notice"], FDomain{{"key", ST_EQ, "base.user_public"}}).IsEmpty());
 	});
 	Run("snapshot: what the database keeps is what was last reviewed", [&]
 	{

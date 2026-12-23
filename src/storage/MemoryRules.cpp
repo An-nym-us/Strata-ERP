@@ -42,18 +42,22 @@ namespace Strata::Core
 			return Tables.MeetsOne(Id, Row, Term) ? 1 : 0;
 		}
 
-		// Is there another row with the same values in all of these columns?
-		bool HasTwin(const FMemoryTable& TableData, st_id Id, const FMemoryRow& Row, const std::vector<std::string>& Columns)
+		// Is there another row with the same values in all of the rule's columns? A missing value is like none, unless the rule
+		// counts it as a value.
+		bool HasTwin(const FMemoryTable& TableData, st_id Id, const FMemoryRow& Row, const FStoreConstraint& Rule)
 		{
+			const std::vector<std::string>& Columns = Rule.Columns;
+			static const FVal None;
 			std::vector<const FVal*> Mine;
 			for (const std::string& Column : Columns)
 			{
 				auto Found = Row.find(Column);
-				if (Found == Row.end() || Found->second.IsNull())
+				const bool bMissing = Found == Row.end() || Found->second.IsNull();
+				if (bMissing && !Rule.bEmptyIsValue)
 				{
 					return false; // a row with a missing value clashes with none, as in SQL
 				}
-				Mine.push_back(&Found->second);
+				Mine.push_back(bMissing ? &None : &Found->second);
 			}
 			for (const auto& [OtherId, Other] : TableData.Rows)
 			{
@@ -65,7 +69,8 @@ namespace Strata::Core
 				for (size_t Index = 0; bSame && Index < Columns.size(); ++Index)
 				{
 					auto Found = Other.find(Columns[Index]);
-					bSame = Found != Other.end() && !Found->second.IsNull() && Compare(Found->second, *Mine[Index]) == 0;
+					const bool bMissing = Found == Other.end() || Found->second.IsNull();
+					bSame = bMissing ? Mine[Index]->IsNull() : !Mine[Index]->IsNull() && Compare(Found->second, *Mine[Index]) == 0;
 				}
 				if (bSame)
 				{
@@ -142,6 +147,10 @@ namespace Strata::Core
 		}
 		for (const FStoreConstraint& Rule : Rules->second)
 		{
+			if (Rule.bIndexOnly) // an index refuses nothing
+			{
+				continue;
+			}
 			for (const FStoreTerm& Term : Rule.Check)
 			{
 				if (DoesRuleHold(Tables, Id, Row, Term) == 0)
@@ -149,7 +158,7 @@ namespace Strata::Core
 					throw FStoreRefusal("23514", Rule.Name);
 				}
 			}
-			if (!Rule.Unique.empty() && HasTwin(Tables.Table(Table), Id, Row, Rule.Unique))
+			if (!Rule.Columns.empty() && HasTwin(Tables.Table(Table), Id, Row, Rule))
 			{
 				throw FStoreRefusal("23505", Rule.Name);
 			}

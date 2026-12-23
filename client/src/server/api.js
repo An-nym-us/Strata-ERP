@@ -17,11 +17,12 @@ export const session = reactive({
 
 // `code` is the server's word for the refusal ('login_required', 'wrong_login', 'busy', ...), or ''.
 export class ApiError extends Error {
-  constructor(message, status, code = '', kind = '') {
+  constructor(message, status, code = '', kind = '', details = null) {
     super(message)
     this.status = status
     this.code = code
     this.kind = kind // what the client is to do about it ("LosesOwnAccess": ask the person, then save anyway)
+    this.details = details // what the server said about the refusal ("ChangedMeanwhile": theirs, by)
   }
 }
 
@@ -34,6 +35,8 @@ function noteRefusal(status, code) {
     session.user.must_change_password = true
   } else if (status === 403 && code === 'two_factor_required' && session.user) {
     session.user.must_set_up_two_factor = true
+  } else if (status === 409 && code === 'user_changed' && globalThis.location) {
+    globalThis.location.reload() // somebody else logged in in another tab: this page shows them from now on
   }
 }
 
@@ -48,7 +51,7 @@ async function send(method, path, body, quiet = false, byItself = false) {
     try {
       response = await fetch(`/api${path}`, {
         method,
-        headers: { ...(body === undefined ? {} : { 'Content-Type': bytes ? 'application/octet-stream' : 'application/json' }), ...(byItself ? { 'Asked-By-Itself': '1' } : {}) },
+        headers: { ...(body === undefined ? {} : { 'Content-Type': bytes ? 'application/octet-stream' : 'application/json' }), ...(byItself ? { 'Asked-By-Itself': '1' } : {}), ...(session.user && session.user.uid ? { 'Asked-For-User': String(session.user.uid) } : {}) },
         body: body === undefined || bytes ? body : JSON.stringify(body),
       })
     } catch {
@@ -65,7 +68,8 @@ async function send(method, path, body, quiet = false, byItself = false) {
   if (!response.ok) {
     const code = (data && data.error && data.error.code) || ''
     noteRefusal(response.status, code)
-    throw new ApiError((data && data.error && data.error.message) || `The server answered ${response.status}`, response.status, code, (data && data.error && data.error.name) || '')
+    const error = (data && data.error) || {}
+    throw new ApiError(error.message || `The server answered ${response.status}`, response.status, code, error.name || '', error.details || null)
   }
   return data
 }

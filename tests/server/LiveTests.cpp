@@ -1,6 +1,7 @@
 // Open screens that follow what others save: POST /api/live, the notes answers come with, the log of changes and who has a
 // record open. That every model is followed is asked in EveryModelTests.cpp, and that every kind of view follows by
 // tools/journeys/live-journeys.mjs.
+#include "login/AuthParts.h"
 #include "worlds/LoginWorld.h"
 
 #include "basics/Secrets.h"
@@ -135,6 +136,18 @@ namespace
 			CHECK(List.Look().is_null());
 			WriteAs(World.Own, "O-new name"); // saved, and the same as before
 			CHECK(List.Look().is_null());
+		});
+		Run("live: a number added to in one step is told of as any other change", []
+		{
+			FLoginWorld World;
+			const FHeaders Sal = LogIn("sal", SalPw);
+			FFollowed Form(Sal, "res.company", "read", {{"ids", {World.Company}}, {"fields", {"sequence"}}});
+			AsSystem([&](FEnv& Env)
+			{
+				Env["res.company"].Browse({World.Company}).Increment("sequence", 3);
+				Env.Commit();
+			});
+			CHECK_EQ(Form.Look()["records"][0]["sequence"], 13);
 		});
 		Run("live: who changed something themselves is told that it was they, and nobody is told that it was another", []
 		{
@@ -408,7 +421,7 @@ namespace
 			const int64_t LongAgo = Seen() - int64_t(86'400) * 1'000'000;
 			AsSystem([&](FEnv& Env)
 			{
-				Base::Write(Logins(Env), Env.Vals({{"last_seen", FValue(FDatetimeValue{LongAgo})}}));
+				Core::Auth::ChangeKeyRows(Logins(Env), Env.Vals({{"last_seen", FValue(FDatetimeValue{LongAgo})}}));
 				Env.Commit();
 			});
 			CHECK_EQ(AskAs(Sal, "POST", "/api/live", FJsonDoc::object()).Status, 200);
@@ -707,6 +720,30 @@ namespace
 			CHECK(Told("res.partner").count(World.Partner) == 1);        // it has another contact
 			MakeContacts(std::vector<std::string>(1001, "One of many")); // more than are named one by one
 			CHECK(Told("res.partner") == std::set<st_id>{0});
+		});
+		Run("live: a place whose count is too large is not one this log gave", []
+		{
+			Live::FChangeLog Log(3);
+			Log.Listen(); // nobody changed anything yet: the log begins at count zero
+			Log.Add({{"a", {1}}});
+			const std::string Name = Log.Place().substr(0, Log.Place().find('.'));
+			const std::string Huge = Name + "." + std::string(40, '9'); // too large for the count it is read into
+			CHECK(!Log.Since(Huge, "a"));
+			CHECK(!Log.HasFrom(0, Huge, "a"));
+		});
+		Run("live: a change of any record of a model lets go of the changes before it", []
+		{
+			Live::FChangeLog Log(2);
+			Log.Listen();
+			Log.Add({{"a", {1}}});
+			Log.Add({{"a", {2}}}); // the two changes it keeps are full
+			const std::string Before = Log.Place();
+			Log.Add({{"a", {0}}}); // any of them: what came before is forgotten
+			CHECK(!Log.Since(Before, "a"));
+			const std::string After = Log.Place();
+			CHECK(Log.Since(After, "a") == std::vector<int64_t>{});
+			Log.Add({{"a", {3}}});
+			CHECK((Log.Since(After, "a") == std::vector<int64_t>{3}));
 		});
 	}
 } // namespace

@@ -4,6 +4,7 @@
 #include "storage/PostgresConnection.h"
 
 #include <algorithm>
+#include <atomic>
 #include <iostream>
 
 namespace Strata::Core
@@ -11,15 +12,29 @@ namespace Strata::Core
 
 	namespace
 	{
+		std::atomic<int64_t> ConnectionsOpen{0}; // each libpq connection from its making to its PQfinish
+
 		// Connects with `Settings` (key=value pairs or a postgresql:// address), in UTF-8 whatever PGCLIENTENCODING the
 		// computer has: in some encodings a byte of a letter is a quote or a backslash.
 		PGconn* OpenInUtf8(const std::string& Settings)
 		{
 			const char* const Keywords[] = {"dbname", "client_encoding", nullptr};
 			const char* const Values[] = {Settings.c_str(), "UTF8", nullptr};
-			return PQconnectdbParams(Keywords, Values, 1);
+			PGconn* Made = PQconnectdbParams(Keywords, Values, 1);
+			ConnectionsOpen += Made != nullptr; // one that failed is held, and finished, all the same
+			return Made;
 		}
 	} // namespace
+
+	int64_t PostgresConnectionsOpen()
+	{
+		return ConnectionsOpen;
+	}
+
+	void FPostgresConnection::NoteConnectionClosed()
+	{
+		--ConnectionsOpen;
+	}
 
 	FPostgresConnection::FPostgresConnection(const std::string& Settings)
 		: Handle(OpenInUtf8(Settings))
@@ -52,6 +67,8 @@ namespace Strata::Core
 		if (bFirst)
 		{
 			RunStatement("CREATE TABLE IF NOT EXISTS strata_app (name text PRIMARY KEY)", "preparing the database");
+			// The database's own secrets (IStore::KeptSecret): made by whichever server asks first.
+			RunStatement("CREATE TABLE IF NOT EXISTS strata_secret (name text PRIMARY KEY, value text NOT NULL)", "preparing the database");
 			// The columns a change of apps that was made lasting gave new names, while their old ones are still there (FMovedColumn).
 			RunStatement("CREATE TABLE IF NOT EXISTS strata_moved_column (table_name text, from_column text, to_column text, PRIMARY KEY (table_name, from_column, to_column))", "preparing the database");
 			PrepareNotes();
@@ -102,6 +119,18 @@ namespace Strata::Core
 	void FPostgresConnection::RunStatement(const FSql& Sql, const char* Doing)
 	{
 		Check(TryStatement(Sql), Doing);
+	}
+
+	bool FPostgresConnection::RunStatementUnless(const FSql& Sql, std::string_view SqlState, const char* Doing)
+	{
+		const FQueryResult Done = TryStatement(Sql);
+		const char* const Said = Done ? PQresultErrorField(Done.get(), PG_DIAG_SQLSTATE) : nullptr;
+		if (Said && Said == SqlState)
+		{
+			return false;
+		}
+		Check(Done, Doing);
+		return true;
 	}
 
 	FQueryResult FPostgresConnection::RunPrepared(const FSql& Sql, const FParams& Params, const char* Doing, bool bBinary)

@@ -41,7 +41,7 @@ export function bugEntries({ on = true, model = '', viewType = '', actionId = 0,
       entries.push({ key: 'record', label: 'Record data', part: 'View' })
     }
     if (isAdmin) {
-      entries.push({ key: 'view', label: `Edit view: ${viewType}`, part: 'Technical' })
+      entries.push({ key: 'view', label: `View: ${viewType}`, part: 'Technical' })
       entries.push({ key: 'combined', label: 'Finished view', part: 'Technical' })
       entries.push({ key: 'inherited', label: 'Which app changed what', part: 'Technical' })
       entries.push({ key: 'search', label: 'Search view', part: 'Technical' })

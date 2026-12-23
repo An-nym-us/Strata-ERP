@@ -105,6 +105,7 @@ namespace Strata::Core
 				{
 					Columns.push_back(Model->Fields[Slot].Column);
 				}
+				Columns.emplace_back(RowStampColumn); // which version of each row this is
 				// access: SearchTerms added the record rules
 				Child->Store().SearchRead(Model->Table, Terms, Page, Columns, Ids, Values);
 				if (Ids.empty())
@@ -114,6 +115,11 @@ namespace Strata::Core
 				Last = Ids.back();
 				FCache* Cache = Child->Cache(Model);
 				const st_rs Records = Browse(Child, Cache, Ids.data(), static_cast<uint32_t>(Ids.size()));
+				for (uint32_t Index = 0; Index < Records.n; ++Index)
+				{
+					Cache->NoteStamp(Records.rows[Index], Values[Index].back());
+					Values[Index].pop_back(); // untested: a value after the last column asked for is never looked at
+				}
 				MarkSeen(Child, Cache, Records, AskedIn);
 				EmptyLinksOnTheirWayOut(Child, Model, Warm, Values);
 				for (uint32_t Index = 0; Index < Records.n && !Warm.empty(); ++Index)
@@ -289,7 +295,7 @@ namespace Strata::Core
 				std::vector<st_id> Found;
 				WorkAsUser(*Env, Uid, [&](FEnv& Other)
 				{
-					if (Uid > 0 && IsOperationAllowed(&Other, Model, Perm))
+					if (Uid > 0 && !Among.Ids.empty() && IsOperationAllowed(&Other, Model, Perm)) // of no records none is asked for: an abstract model has no table to ask
 					{
 						std::vector<FStoreTerm> Terms = ReachTerms(&Other, Model, Perm);
 						Terms.push_back(std::move(Among));

@@ -171,7 +171,7 @@ export default {
         :key="row.path"
         class="view-tree-row"
         :class="{ 'view-tree-found': row.found, 'view-tree-current': row.path === currentPath, 'view-tree-text-row': !row.tag }"
-        :style="{ '--depth': row.depth }"
+        :style="{ '--depth': row.depth, '--hue': `var(--series-${(row.depth % 6) + 1})` }"
       >
         <button
           v-if="row.folds"
@@ -214,7 +214,8 @@ export default {
 .view-tree-row { position: relative; display: flex; align-items: flex-start; gap: 4px; min-height: 24px; padding: 2px 8px 2px calc(8px + var(--depth, 0) * 18px); border-bottom: 1px solid var(--line-soft); animation: view-tree-open var(--dur-fast) var(--ease-out); }
 .view-tree-row:last-child { border-bottom: 0; }
 .view-tree-row:hover { background: var(--hover); }
-.view-tree-row::before { content: ''; position: absolute; top: 0; bottom: 0; left: 8px; width: calc(var(--depth, 0) * 18px); pointer-events: none; background-image: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px 18px); }
+/* Rainbow guides: each level of the tree its own colour, the same as its tags, six in turn, so a deep tree reads level by level. */
+.view-tree-row::before { content: ''; position: absolute; top: 0; bottom: 0; left: 8px; width: calc(var(--depth, 0) * 18px); pointer-events: none; opacity: 0.55; background-image: repeating-linear-gradient(to right, var(--series-1) 0 1px, transparent 1px 18px, var(--series-2) 18px 19px, transparent 19px 36px, var(--series-3) 36px 37px, transparent 37px 54px, var(--series-4) 54px 55px, transparent 55px 72px, var(--series-5) 72px 73px, transparent 73px 90px, var(--series-6) 90px 91px, transparent 91px 108px); }
 .view-tree-row.view-tree-found { background: var(--accent-soft); }
 .view-tree-row.view-tree-current { box-shadow: inset 2px 0 0 var(--accent); }
 .view-tree-fold, .view-tree-fold-space { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; }
@@ -223,7 +224,7 @@ export default {
 .view-tree-fold:focus-visible, .view-tree-copy:focus-visible, .view-tree-search:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .view-tree-code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .view-tree-punct { color: var(--ink-soft); }
-.view-tree-tag { color: var(--accent); font-weight: 600; }
+.view-tree-tag { color: var(--hue, var(--accent)); font-weight: 600; }
 .view-tree-attr { margin-left: 5px; color: var(--ink-soft); }
 .view-tree-value { color: var(--series-7); }
 .view-tree-text { color: var(--ink); white-space: pre-wrap; }

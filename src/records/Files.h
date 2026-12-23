@@ -39,10 +39,15 @@ namespace Strata::Core
 		{
 			return {};
 		}
-		// What the place is called in the database once all files are there (database.files_home).
+		// What the place is called in the database (database.files_place).
 		virtual std::string PlaceName() const
 		{
 			return "yes"; // as it was written when there were only folders
+		}
+		// What the database says once all its files are where this store keeps them (database.files_home).
+		virtual std::string HomeName() const
+		{
+			return PlaceName();
 		}
 	};
 	// Whether a text is a key a store takes: 64 hex digits.

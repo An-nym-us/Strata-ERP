@@ -68,6 +68,8 @@ namespace Strata::Server::Session
 			return Out;
 		}
 
+		// POST /api/session/agents, for whoever is logged in, with their password again: makes an AI agent of their own that
+		// may touch the apps ticked, and answers its key, shown this once.
 		FReply MakeAgent(const FAsked& Asked)
 		{
 			const std::string Name = TextOf(Asked.Given, "name");
@@ -88,6 +90,13 @@ namespace Strata::Server::Session
 			return Refused ? *Refused : Answer({{"id", Made.Id}, {"key", Made.Key}}); // shown this once
 		}
 
+		// POST /api/session/agents/of, for who manages users (Access Rights): the AI agents of the user {"id"} names.
+		FReply AgentsOfAnother(const FAsked& Asked)
+		{
+			return OfAnother(Asked, [](st_id Uid)
+			{ return Answer({{"agents", AgentsJson(Uid)}}); });
+		}
+
 		// What a request about one agent names, or the refusal when it names none or does not find it.
 		FReply AboutAgent(const FAsked& Asked, const std::function<std::optional<FReply>(st_id)>& Answering)
 		{
@@ -95,6 +104,8 @@ namespace Strata::Server::Session
 			return Which ? Answering(*Which).value_or(Refuse(404, "there is no such agent of yours")) : Refuse(422, "say which agent: {\"id\": <number>}");
 		}
 
+		// POST /api/session/agents/change, for whoever is logged in, with their password again: changes which apps an agent of
+		// theirs may look at, change or delete in.
 		FReply ChangeAgent(const FAsked& Asked)
 		{
 			return AboutAgent(Asked, [&](st_id Which) -> std::optional<FReply>
@@ -159,9 +170,7 @@ namespace Strata::Server::Session
 		Routes["agents/change"] = {nullptr, ChangeAgent};
 		Routes["agents/stop"] = {nullptr, StopAgent};
 		Routes["agents/did"] = {nullptr, DeedsOfAgent};
-		Routes["agents/of"] = {nullptr, [](const FAsked& Asked)
-		{ return OfAnother(Asked, [](st_id Uid)
-		  { return Answer({{"agents", AgentsJson(Uid)}}); }); }};
+		Routes["agents/of"] = {nullptr, AgentsOfAnother};
 	}
 
 } // namespace Strata::Server::Session

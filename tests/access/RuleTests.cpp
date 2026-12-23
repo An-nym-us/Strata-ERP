@@ -1,6 +1,8 @@
 // sudo, the roles a user holds, the rights they give, and the record rules apps declare.
 #include "Harness.h"
 
+#include <functional>
+
 using namespace Strata;
 
 // Record rules declared next to the fields: one for everyone (global), one switched on for
@@ -14,6 +16,8 @@ struct FTRuled : TModel<FTRuled>
 	FChar State = Char("state");
 	FMany2one UserId = Many2one("user_id", "res.users");
 	FMany2one CompanyId = Many2one("company_id", "res.company");
+	FInteger Count = Integer("count");                                      // what is added to in one step, and only where the user may change the record
+	FFloat Weight = Float("weight").Digits(2);                              // the same for a decimal
 	FChar UserPassword = Char("user_password").Related("user_id.password"); // a secret read through a link
 
 	FRecordRule CompanyRule = Rule("t_ruled_comp", NSLOCTEXT("TRuled", "RuleCompany", "Records of the user's companies, or of none"),
@@ -85,6 +89,46 @@ STRATA_STATIC_APP(AppTrulesw1, "trulesw1", "1.0", "truled")
 STRATA_STATIC_APP(AppTrulesw2, "trulesw2", "1.0", "truled")
 {
 	App.Model("t.trulesw2").Field("name", Char()).RuleOn("truled.t_ruled_nowhere", "base.group_user", ST_RULE_ALLOW);
+}
+// Totals of children (SumOf, CountOf) over items each user sees only their own of.
+namespace
+{
+	TMethod<void()> CountSeenItems{"_t_count_seen_items"};
+	int GSeenRuns = 0; // how often CountSeen ran
+	// How many of its items the reader sees, worked out by a method as the reader: not a total, the same question. It
+	// sets a second field beside it, as a method that counts several things at once does.
+	void CountSeen(TCall<void()>& Self)
+	{
+		++GSeenRuns;
+		for (uint32_t At = 0; At < Self.Num(); ++At)
+		{
+			Self[At].Set("seen", int64_t(Self[At].Related("item_ids").Num()));
+			Self[At].Set("seen_too", int64_t(Self[At].Related("item_ids").Num()));
+		}
+	}
+} // namespace
+STRATA_STATIC_APP(AppTtotals, "ttotals", "1.0", "")
+{
+	App.Model("t.box")
+		.Field("name", Char())
+		.Field("item_ids", One2many("t.box.item", "box_id"))
+		.Field("total", Float().SumOf("item_ids", "weight"))
+		.Field("count", Integer().CountOf("item_ids"))
+		.Field("currency_id", Many2one("res.currency"))
+		.Field("worth", Monetary().SumOf("item_ids", "price"))
+		.Field("pieces", Integer().SumOf("item_ids", "pieces"))
+		.Field("seen", Integer().Compute(CountSeenItems).Depends({"item_ids"}))
+		.Field("seen_too", Integer().Compute(CountSeenItems).Depends({"item_ids"}))
+		.Method(CountSeenItems, [](TCall<void()>& Self)
+	{ CountSeen(Self); });
+	App.Model("t.box.item")
+		.Field("box_id", Many2one("t.box"))
+		.Field("weight", Float())
+		.Field("currency_id", Many2one("res.currency"))
+		.Field("price", Monetary().Groups("base.group_system")) // not shown to users: nor is its total
+		.Field("pieces", Integer())
+		.Field("user_id", Many2one("res.users"))
+		.Rule("own", NSLOCTEXT("TTotals", "Own", "The user's own items"), FDomain{{"user_id", ST_EQ, Strata::UserId}}, EPerm::All, true);
 }
 // Rules an install must refuse, each naming what is wrong.
 #define STRATA_BAD_RULE_APP(Ident, Name, ...)                                                                                                        \
@@ -225,6 +269,117 @@ static void SudoTests()
 			CHECK_EQ(Partners.Browse({Id}).Get("write_uid").AsInt(), static_cast<int64_t>(Bea));
 		}
 		CHECK_EQ(Partners.Browse({Eve}).Get("create_uid").AsInt(), int64_t(1));
+	});
+
+	Run("a total of children adds up only the children the reader may see, and none of a model they may not read", [&]
+	{
+		CHECK(Start(Storage("totals")));
+		CHECK(Install({"ttotals"}));
+		const st_id Cy = MakeUser("cy", {"base.group_user"});
+		st_id Box = 0, Empty = 0;
+		const auto Allow = [](FEnv& Env, const char* Model)
+		{
+			Base::Create(Env["ir.model.access"], Env.Vals({{"name", Model}, {"model_id", FValue::Ref(Env.Ref(Model).Id())}, {"group_id", FValue::Ref(Env.Ref("base.group_user").Id())}, {"perm_read", true}}));
+		};
+		{
+			auto Handle = Host::NewEnv();
+			FEnv Env(Handle.get());
+			Allow(Env, "ttotals.model_t_box");
+			Box = Base::Create(Env["t.box"], Env.Vals({{"name", "box"}})).Id();
+			Empty = Base::Create(Env["t.box"], Env.Vals({{"name", "empty"}})).Id();
+			Base::Create(Env["t.box.item"], Env.Vals({{"box_id", FValue::Ref(Box)}, {"weight", 2.0}, {"price", 2.5}, {"pieces", 3}, {"user_id", FValue::Ref(Cy)}}));
+			Base::Create(Env["t.box.item"], Env.Vals({{"box_id", FValue::Ref(Box)}, {"weight", 5.0}, {"price", 5.5}, {"pieces", 4}, {"user_id", FValue::Ref(2)}}));
+			CHECK_EQ(Env["t.box"].Browse({Box}).Get("total").AsFloat(), 7.0);
+			Env.Commit();
+		}
+		const auto Read = [&](const char* Field)
+		{
+			auto Handle = Host::NewEnvAs(Cy);
+			FEnv Env(Handle.get());
+			const FRecordset Boxes = Env["t.box"].Browse({Box, Empty}), Full = Boxes.Browse({Box});
+			// The request shares what it read with code under sudo, but not a total: each adds up what it may see, in either order.
+			const FValue Own = Full.Get(Field), All = Full.Sudo().Get(Field), OwnAgain = Full.Get(Field);
+			return std::vector<FValue>{Own, Boxes.Browse({Empty}).Get(Field), All, OwnAgain, Full.Sudo().Get(Field)};
+		};
+		CHECK_EQ(Read("total")[0].AsFloat(), 0.0); // items cy may not read at all are not told of: no error, nothing added
+		CHECK_EQ(Read("count")[0].AsInt(), 0);
+		{
+			auto Handle = Host::NewEnv();
+			FEnv Env(Handle.get());
+			Allow(Env, "ttotals.model_t_box_item");
+			Env.Commit();
+		}
+		CHECK_EQ(Read("total")[0].AsFloat(), 2.0); // the rule shows cy only cy's own
+		CHECK_EQ(Read("count")[0].AsInt(), 1);
+		CHECK_EQ(Read("total")[1].AsFloat(), 0.0); // a box with no items
+		CHECK_EQ(Read("count")[1].AsInt(), 0);
+		CHECK_EQ(Read("total")[2].AsFloat(), 7.0); // code reading under sudo adds up all
+		CHECK_EQ(Read("count")[2].AsInt(), 2);
+		CHECK_EQ(Read("total")[3].AsFloat(), 2.0);
+		CHECK_EQ(Read("count")[3].AsInt(), 1);
+		CHECK_EQ(Read("total")[4].AsFloat(), 7.0);
+		CHECK_EQ(Read("count")[4].AsInt(), 2);
+		// Money and whole numbers add up the same way; a number the user is not shown adds up to nothing for them.
+		CHECK(Read("pieces")[0].AsInt() == 3 && Read("pieces")[2].AsInt() == 7);
+		CHECK(Read("worth")[0].AsFloat() == 0.0 && Read("worth")[2].AsFloat() == 8.0);
+		// The same for any value a method works out as its reader (395): the user's own, code's all, in either order.
+		const std::vector<FValue> Seen = Read("seen");
+		CHECK(Seen[0].AsInt() == 1 && Seen[1].AsInt() == 0 && Seen[2].AsInt() == 2 && Seen[3].AsInt() == 1 && Seen[4].AsInt() == 2);
+		const auto AsCy = [&](const std::function<void(const FRecordset& Boxes, const FRecordset& Full)>& Then)
+		{
+			auto Handle = Host::NewEnvAs(Cy);
+			FEnv Env(Handle.get());
+			const FRecordset Boxes = Env["t.box"].Browse({Box, Empty});
+			Then(Boxes, Boxes.Browse({Box}));
+		};
+		AsCy([&](const FRecordset&, const FRecordset& Full) { // a field the same method sets beside it comes from the same run
+			GSeenRuns = 0;
+			CHECK(Full.Get("seen").AsInt() == 1 && Full.Get("seen_too").AsInt() == 1 && GSeenRuns == 1);
+		});
+		AsCy([&](const FRecordset& Boxes, const FRecordset& Full) { // and only ever for the reader it was worked out for: the user's, code's under sudo for the other field, the user's
+			for (int Twice = 0; Twice < 2; ++Twice)                 // what the user may do is settled at the first read, and marks the values anew
+			{
+				CHECK_EQ(Full.Get("seen").AsInt(), int64_t(1));
+			}
+			CHECK_EQ(Full.Sudo().Get("seen_too").AsInt(), int64_t(2));
+			CHECK_EQ(Full.Get("seen").AsInt(), int64_t(1));
+			CHECK(Boxes.Browse({Empty}).Get("seen_too").AsInt() == 0 && Full.Sudo().Get("seen").AsInt() == 2);
+		});
+	});
+
+	Run("a number is added to, and records are taken, only where the user may change them", [&]
+	{
+		CHECK(Start(Storage("rights")));
+		CHECK(Install({"truled"}));
+		const st_id Cy = MakeUser("cy", {"base.group_user"});
+		st_id Own = 0, Others = 0;
+		{
+			auto Handle = Host::NewEnv();
+			FEnv Env(Handle.get());
+			Base::Create(Env["ir.model.access"], Env.Vals({{"name", "users change ruled records"}, {"model_id", FValue::Ref(Env.Ref("truled.model_t_ruled").Id())}, {"group_id", FValue::Ref(Env.Ref("base.group_user").Id())}, {"perm_read", true}, {"perm_write", true}}));
+			Own = Base::Create(Env["t.ruled"], Env.Vals({{"name", "cy's"}, {"user_id", FValue::Ref(Cy)}, {"count", 5}})).Id();
+			Others = Base::Create(Env["t.ruled"], Env.Vals({{"name", "the administrator's"}, {"user_id", FValue::Ref(2)}, {"count", 5}})).Id();
+			Env.Commit();
+		}
+		{
+			auto Handle = Host::NewEnvAs(Cy);
+			FEnv Env(Handle.get());
+			const FRecordset Records = Env["t.ruled"], Mine = Records.Browse({Own}), Theirs = Records.Browse({Others});
+			CHECK_EQ(Mine.Increment("count", 1), int64_t(5));
+			CHECK(Mine.IncrementDownTo("count", -1, 0) == std::optional<int64_t>(6));
+			Mine.LockForChange();
+			CHECK_ACCESS("", Theirs.Increment("count", 1)); // the rule gives cy only cy's own
+			CHECK_ACCESS("", Theirs.IncrementDownTo("count", -1, 0));
+			Mine.AddTo("weight", {1.5});
+			CHECK_ACCESS("", Records.Browse({Own, Others}).AddTo("weight", {1, 1}));
+			CHECK_ACCESS("", Records.Browse({Others, Own}).LockForChange());     // one of them is enough
+			CHECK(Records.TakeFree(FDomain()).Ids() == std::vector<st_id>{Own}); // what the rule lets cy see, and that only
+			CHECK_ACCESS("", Env["res.currency"].TakeFree(FDomain()));           // read, never changed: never taken
+			Env.Rollback();
+		}
+		auto Handle = Host::NewEnv();
+		FEnv Env(Handle.get());
+		CHECK_EQ(Env["t.ruled"].Browse({Others}).Get("count").AsInt(), int64_t(5));
 	});
 
 	Run("has_group: the roles a user holds and every role they are built on", [&]
@@ -575,7 +730,7 @@ static void SudoTests()
 	});
 }
 
-static const FArea GArea("rules", {&AppTruled, &AppTruleid, &AppTrulefile, &AppTrulesw1, &AppTrulesw2, &AppTrulebad1, &AppTrulebad2, &AppTrulebad3, &AppTrulenotin, &AppTrulebad4, &AppTrulebad5, &AppTrulebad6, &AppTrulebad7, &AppTrulebad8}, []
+static const FArea GArea("rules", {&AppTruled, &AppTruleid, &AppTtotals, &AppTrulefile, &AppTrulesw1, &AppTrulesw2, &AppTrulebad1, &AppTrulebad2, &AppTrulebad3, &AppTrulenotin, &AppTrulebad4, &AppTrulebad5, &AppTrulebad6, &AppTrulebad7, &AppTrulebad8}, []
 {
 	SudoTests();
 });

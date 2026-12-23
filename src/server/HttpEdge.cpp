@@ -19,6 +19,7 @@
 #include <atomic>
 #include <cctype>
 #include <cstring>
+#include <format>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -28,6 +29,44 @@ namespace Strata::Server
 
 	namespace
 	{
+		// The request this thread is answering, while it is (FAnswering): only a POST waits for anything (a login, for the hash).
+		thread_local const httplib::Request* GAnswering = nullptr;
+
+		// The request of the network a thread answers, for as long as this lives.
+		class FAnswering
+		{
+		public:
+			explicit FAnswering(const httplib::Request& Request)
+			{
+				GAnswering = &Request;
+			}
+			~FAnswering()
+			{
+				GAnswering = nullptr; // untested: nothing asks once the answer is written; this keeps such a question from a request that is gone
+			}
+			FAnswering(const FAnswering&) = delete;
+			FAnswering& operator=(const FAnswering&) = delete;
+		};
+
+		// Whether the other end of an encrypted connection has closed it: said so (close_notify), or left without saying
+		// (the connection ended where a record was to come). Nothing that came is taken: it stays to be read.
+		// review: SSL_peek on the connection whose answer this thread writes next; nothing come yet (WANT_READ) is "still there"
+		bool HasClosedEncrypted(SSL* Connection)
+		{
+			const auto Socket = static_cast<socket_t>(SSL_get_fd(Connection));
+			httplib::detail::set_nonblocking(Socket, true);
+			// untested: the queue is empty after the calls httplib made before, which went well; this keeps it so should one not have
+			ERR_clear_error(); // SSL_get_error reads the queue of this thread: only what SSL_peek leaves is to be there
+			char Byte = 0;
+			const int Read = SSL_peek(Connection, &Byte, 1);
+			const int Error = Read > 0 ? SSL_ERROR_NONE : SSL_get_error(Connection, Read);
+			// untested: nor is it left for the answer written next, though httplib looks at it only after a call of its own failed
+			ERR_clear_error();
+			httplib::detail::set_nonblocking(Socket, false); // untested: httplib waits for an encrypted connection to be ready either way
+			// A connection broken so (left without a word, a garbled record) answers every later ask SYSCALL:
+			// untested (without "Error == SSL_ERROR_SSL"): this sees it gone one ask sooner
+			return Error == SSL_ERROR_ZERO_RETURN || Error == SSL_ERROR_SYSCALL || Error == SSL_ERROR_SSL;
+		}
 
 		// The name in "localhost", "127.0.0.1:8700" or "[::1]:8700", in small letters and without brackets; empty when it
 		// is written in no such way.
@@ -48,6 +87,17 @@ namespace Strata::Server
 				return {};
 			}
 			return bBrackets ? Address.substr(1, End - 1) : Address.substr(0, End);
+		}
+
+		// Every X-Forwarded-For line of a request as one list, in the order they came.
+		std::string ForwardedFor(const httplib::Request& HttpRequest)
+		{
+			std::string All;
+			for (size_t Index = 0, Count = HttpRequest.get_header_value_count("X-Forwarded-For"); Index < Count; ++Index)
+			{
+				All += (All.empty() ? "" : ",") + HttpRequest.get_header_value("X-Forwarded-For", "", Index);
+			}
+			return All;
 		}
 
 		// Whether a request says itself that another server passed it on: each of these is added by proxies and tunnels
@@ -261,7 +311,7 @@ namespace Strata::Server
 		{
 		public:
 			explicit FEdge(const FEdgeSetup& Setup)
-				: Certificate(Setup.Certificate), Answers(Setup.Answers), Secret(Setup.Secret)
+				: Certificate(Setup.Certificate), Answers(Setup.Answers), Secret(Setup.Secret), TrustedProxies(Setup.TrustedProxies)
 			{
 			}
 
@@ -316,6 +366,7 @@ namespace Strata::Server
 				});
 				if (bWhole)
 				{
+					const FAnswering Answering(HttpRequest);
 					SendReply(HttpResponse, Answers->Answer(HttpRequest.method, HttpRequest.path, Body, WhoOf(HttpRequest)));
 				}
 				else if (!bInTime)
@@ -355,16 +406,17 @@ namespace Strata::Server
 				FHeaders In;
 				if (Secret.empty())
 				{
-					In = {{RemoteAddress, HttpRequest.remote_addr}, {EncryptedConnection, IsEncrypted() ? "1" : ""}, {HostName, Lower(NameOfAuthority(HttpRequest.get_header_value("Host")))}, {PageAddress, IsEncrypted() ? PageOf(HttpRequest.get_header_value("Host")) : ""}, {PassedOn, IsPassedOn(HttpRequest) ? "1" : ""}};
+					const size_t Query = HttpRequest.target.find('?');
+					In = {{RemoteAddress, AddressBehind(HttpRequest.remote_addr, ForwardedFor(HttpRequest), TrustedProxies)}, {EncryptedConnection, IsEncrypted() ? "1" : ""}, {HostName, Lower(NameOfAuthority(HttpRequest.get_header_value("Host")))}, {PageAddress, IsEncrypted() ? PageOf(HttpRequest.get_header_value("Host")) : ""}, {PassedOn, IsPassedOn(HttpRequest) ? "1" : ""}, {QueryString, Query == std::string::npos ? "" : HttpRequest.target.substr(Query + 1)}};
 				}
 				else
 				{ // the front door's word for it
-					for (const char* Name : {RemoteAddress, EncryptedConnection, HostName, PageAddress, PassedOn})
+					for (const char* Name : {RemoteAddress, EncryptedConnection, HostName, PageAddress, PassedOn, QueryString})
 					{
 						In.emplace_back(Name, HttpRequest.get_header_value(Name));
 					}
 				}
-				for (const char* Name : {"Cookie", "Authorization", "User-Agent", "If-None-Match", AskedByItself})
+				for (const char* Name : {"Cookie", "Authorization", "User-Agent", "If-None-Match", AskedByItself, AskedForUser})
 				{ // one that was not sent is empty: none of them means anything empty
 					In.emplace_back(Name, HttpRequest.get_header_value(Name));
 				}
@@ -419,18 +471,72 @@ namespace Strata::Server
 			const Core::FServedCertificate* Certificate; // the names an encrypted server has; none: it is not
 			std::shared_ptr<IAnswers> Answers;
 			std::string Secret; // the front door's; empty: there is none
+			std::vector<std::string> TrustedProxies;
 		};
 
 	} // namespace
+
+	bool HasAskerGone()
+	{
+		if (!GAnswering)
+		{
+			return false;
+		}
+		if (GAnswering->ssl)
+		{
+			return HasClosedEncrypted(static_cast<SSL*>(const_cast<void*>(GAnswering->ssl)));
+		}
+		return GAnswering->is_connection_closed();
+	}
 
 	bool IsLocalAddress(const std::string& Address)
 	{
 		return Address == "127.0.0.1" || Address == "localhost" || Address == "::1";
 	}
 
+	std::string AddressBehind(const std::string& From, const std::string& ForwardedFor, const std::vector<std::string>& Trusted)
+	{
+		const auto IsTrusted = [&](std::string_view Address)
+		{ return std::ranges::find(Trusted, Address) != Trusted.end(); };
+		if (!IsTrusted(From))
+		{
+			return From;
+		}
+		std::string_view Rest = ForwardedFor;
+		while (!Rest.empty())
+		{
+			const size_t Comma = Rest.rfind(',');
+			const std::string_view One = Core::Trimmed(Comma == std::string_view::npos ? Rest : Rest.substr(Comma + 1));
+			Rest = Comma == std::string_view::npos ? std::string_view() : Rest.substr(0, Comma);
+			// An address as proxies write it, read by the system: no port, no name. The system reads up to a zero byte, so
+			// one with a zero byte in it is no address, whatever comes before.
+			if (One.find('\0') != std::string_view::npos || !httplib::detail::is_ip_address(std::string(One)))
+			{
+				return From;
+			}
+			if (!IsTrusted(One))
+			{
+				return std::string(One);
+			}
+		}
+		return From;
+	}
+
 	void SetSmallBodyTime(std::chrono::milliseconds Time)
 	{
 		SmallBodyTime() = Time;
+	}
+
+	std::string PathAsSent(std::string_view Path)
+	{
+		std::string Out;
+		for (const char Letter : Path)
+		{
+			const unsigned char Byte = static_cast<unsigned char>(Letter);
+			const bool bWritten = Letter == '%' || Letter == '?' || Letter == '#' || Byte <= 0x20 || Byte == 0x7F; // and what a request line may not hold
+			Out += bWritten ? std::format("%{:02X}", Byte) : std::string(1, Letter);
+		}
+		return Out;
 	}
 
 	std::shared_ptr<IAnswers> AnswersOfThisServer()
@@ -466,6 +572,16 @@ namespace Strata::Server
 			return Edge.AnswerFromHeaders(HttpRequest, HttpResponse) ? FResult::Handled : FResult::Unhandled;
 		});
 		Http.set_file_request_handler(GuardPage);
+		// httplib calls the file handler for a GET that sends the file only: a HEAD of a page (what scanners ask), and a 304
+		// to a browser that asked whether its copy is still good, would say none of the page's rules (the tester's F11).
+		// review: opus: every page answer, GET or HEAD, sent or not modified, carries GuardPage's headers.
+		Http.set_post_routing_handler([](const httplib::Request& HttpRequest, httplib::Response& HttpResponse)
+		{
+			if (!HttpRequest.path.starts_with("/api") && !HttpResponse.has_header("Content-Security-Policy"))
+			{
+				GuardPage(HttpRequest, HttpResponse);
+			}
+		});
 		Http.Get(".*", [Edge](const httplib::Request& HttpRequest, httplib::Response& HttpResponse)
 		{ Edge.AnswerGet(HttpRequest, HttpResponse); });
 		Http.Post(".*", [Edge, TakeUpGiven = Setup.TakeUpGiven](const httplib::Request& HttpRequest, httplib::Response& HttpResponse, const httplib::ContentReader& Read)

@@ -66,7 +66,7 @@ export function makeStubStore(overrides = {}) {
 
 // The report key every server has in these tests, unless a test gives its own reportKeys.
 export const TEST_KEY = 'test-report-key-0123456789-abcdefghijklmnop'
-export const EVERY_SERVER_HAS_TEST_KEY = { get: () => TEST_KEY }
+export const EVERY_SERVER_HAS_TEST_KEY = { get: () => TEST_KEY, has: () => true }
 
 // Starts the monitor HTTP server on an ephemeral loopback port.
 export async function startMonitorServer({ store = makeStubStore(), clock, silentAfterSeconds, reportKeys = EVERY_SERVER_HAS_TEST_KEY, logins, tls } = {}) {

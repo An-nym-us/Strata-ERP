@@ -40,15 +40,31 @@ namespace Strata::Core
 		// yet, 1 yes, 2 no. Only remembers what storage answered; it holds while SeenEpoch is the one of the environment's access.
 		std::vector<uint8_t> Seen;
 		uint64_t SeenEpoch = 0;
+		// For each field held for its reader (FField::HeldForItsReader): the reader its values are for, as code under sudo
+		// shares the cache with the user: the access epoch twice, and one more under sudo. 0: none yet.
+		std::vector<uint64_t> ReaderOf;
 		uint64_t SeenChanges = 0; // the environment's ChangeCount when it was asked
 		// Rows a user wrote or made: what the write loaded of them was not asked of the user, so their next read asks (75).
 		std::vector<uint8_t> Unasked;
+		// Which version of the row its values were first read from (RowStampColumn): the values are a copy of that one, and
+		// go back to storage only while the row still is it (FEnv::RequireUnchanged). 0: nothing read of it yet;
+		// StampKept: found unchanged and kept to this transaction, so not asked again.
+		std::vector<int64_t> Stamps;
+		static constexpr int64_t StampKept = -1;
 		std::unordered_map<st_id, uint32_t> RowOf;
 
 		FCache(FEnv* Env, FModelClass* Other);
 		uint32_t AddRow(st_id Id);
 		uint32_t Row(st_id Id);
 		void Set(uint32_t Row, uint32_t Slot, const FVal& Value);
+		// What a read of the row found in RowStampColumn: the first one stays.
+		void NoteStamp(uint32_t Row, const FVal& Stamp)
+		{
+			if (Stamps[Row] == 0)
+			{
+				Stamps[Row] = Stamp.IntValue;
+			}
+		}
 		FVal Get(uint32_t Row, uint32_t Slot) const;
 		void Sync();
 		// Record sets handed out earlier stay usable: rows keep their place, only their values go.

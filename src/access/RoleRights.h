@@ -14,6 +14,7 @@
 
 namespace Strata::Core
 {
+	class FRights;
 
 	// The operations on a model: the field of an access row that switches each on, and its word. In the order of the st_perm bits.
 	inline constexpr std::pair<const char*, const char*> Operations[] = {{"perm_read", "read"}, {"perm_write", "write"}, {"perm_create", "create"}, {"perm_unlink", "unlink"}};
@@ -58,7 +59,7 @@ namespace Strata::Core
 	// bases change when one of these gets another base.
 	std::vector<st_id> WithBuiltOn(const Strata::FEnv& Env, const std::vector<st_id>& Roles);
 	// Whether roles pass a list of them by name ("sale.group_sale_manager", "!base.group_system").
-	bool PassesRoles(const Strata::FEnv& SystemEnv, const std::set<st_id>& Held, const std::vector<std::string>& Named);
+	bool PassesRoles(const Strata::FEnv& SystemEnv, const FRights& Rights, const std::vector<std::string>& Named);
 
 	// What one role allows and forbids, with the roles it is built on:
 	//   Allow = (what its bases allow) - what it removes itself + what it allows itself

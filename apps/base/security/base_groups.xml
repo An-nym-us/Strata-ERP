@@ -51,6 +51,10 @@
         <field name="comment">Adds and changes records from Excel or CSV files: those they may create or change anyway.</field>
         <field name="privilege_id" ref="res_groups_privilege_import"/>
     </record>
+    <record id="group_public" model="res.groups">
+        <field name="name">Public</field>
+        <field name="comment">Visitors who are not logged in, as the public user: they read only what an app publishes, and change nothing.</field>
+    </record>
     <record id="group_system" model="res.groups">
         <field name="name">Settings</field>
         <field name="comment">Administers the database: roles, what they may do, and every setting.</field>

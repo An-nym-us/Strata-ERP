@@ -20,9 +20,8 @@ namespace Sale
 	inline Strata::TField<double> TotalAmount{"total_amount"};             // on sale.order: the sum of its lines, stored
 	inline Strata::TField<std::string_view> PartnerEmail{"partner_email"}; // on sale.order: the customer's email
 	inline Strata::TField<Strata::FRecordset> OrderIds{"order_ids"};       // on res.partner
-	inline Strata::TField<double> Revenue{"revenue"};                      // on res.partner: the sum of its orders, stored
+	inline Strata::TField<double> Revenue{"revenue"};                      // on res.partner: the sum of its orders the reader may see, added up when read
 	inline Strata::TMethod<void()> ComputeTotal{"sale_compute_total"};
-	inline Strata::TMethod<void()> ComputeRevenue{"sale_compute_revenue"};
 
 	// A service kept for as long as the database is open: counts how often contacts
 	// were changed. Every thread shares it, so the count is atomic.
@@ -79,21 +78,14 @@ struct FSalePartner : Strata::TExtend<FSalePartner, FContactsPartner>
 	Strata::FSelection Kind = Selection("kind").SelectionAdd({{"reseller", "Reseller"}}).Required();
 	Strata::FOne2many OrderIds = One2many("order_ids", "sale.order", "partner_id");
 	// Worked out from the orders' totals, which are themselves worked out from their lines.
-	Strata::FFloat Revenue = Float("revenue").Compute("sale_compute_revenue").Depends({"order_ids.total_amount"}).Store().Groups("sale.group_sale_salesman");
+	// Worked out when read: stored, every order would rewrite its customer and wait for the customer's other orders.
+	Strata::FFloat Revenue = Float("revenue").SumOf("order_ids", "total_amount").Groups("sale.group_sale_salesman");
+	Strata::FInteger SaleOrderCount = Integer("sale_order_count").String("Sale Order Count").CountOf("order_ids").Groups("sale.group_sale_salesman");
 
 	STRATA_METHOD("sale_default_credit", StartingCredit)
 	Strata::FValue StartingCredit_Implementation()
 	{
 		return Env().Setting("default_credit");
-	}
-
-	STRATA_METHOD("sale_compute_revenue", ComputeRevenue)
-	void ComputeRevenue_Implementation()
-	{
-		for (FSalePartner& Partner : *this)
-		{
-			Partner.Revenue = Partner.OrderIds.Sum("total_amount");
-		}
 	}
 
 	// Overrides the contacts app's greeting; Super() runs the version this one replaces.

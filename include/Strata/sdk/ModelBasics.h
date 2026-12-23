@@ -480,6 +480,22 @@ namespace Strata
 				}
 				return *this;
 			}
+			STRATA_INLINE TFieldDecl& SumOf(std::string_view Children, std::string_view Number)
+			{
+				if (Spec)
+				{
+					Spec->SumOf(Children, Number);
+				}
+				return *this;
+			}
+			STRATA_INLINE TFieldDecl& CountOf(std::string_view Children)
+			{
+				if (Spec)
+				{
+					Spec->CountOf(Children);
+				}
+				return *this;
+			}
 			// The value of a field on a linked record: Related("partner_id.email").
 			TFieldDecl& Related(std::string_view Path)
 			{
@@ -880,6 +896,8 @@ namespace Strata
 	// A rule the database keeps for a model, declared as a member of its class:
 	//   FConstraint NameUnique = Unique("name_uniq", {"name"}, "That name is taken");
 	//   FConstraint NotNegative = Check("amount_positive", FDomain{{"amount", ST_GE, 0.0}}, "The amount cannot be negative");
+	//   FConstraint QuantKey = UniqueKey("quant_key", {"product_id", "location_id", "lot_id"}, "One quant a place");
+	//   FConstraint OpenMoves = Index("open_moves", {"product_id", "location_id"}, FDomain{{"state", ST_NOT_IN, ...}});
 	using FConstraint = Detail::FConstraintMember;
 
 } // namespace Strata

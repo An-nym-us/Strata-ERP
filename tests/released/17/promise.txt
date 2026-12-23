@@ -1,0 +1,1486 @@
+method base._default_company takes and gives 6
+method base._default_now takes and gives 6
+method base._default_today takes and gives 6
+method base.get_view takes and gives 1335
+method base.onchange takes and gives 1399
+method base.name_search takes and gives 14680
+method base.default_get takes and gives 7
+method base.copy takes and gives 120
+method base.display_name takes and gives 5
+method base.search_count takes and gives 147
+method base.search takes and gives 152
+method base.unlink takes and gives 2
+method base.write takes and gives 114
+method base.create takes and gives 120
+method res.currency._default_company takes and gives 6
+method res.currency._default_now takes and gives 6
+method res.currency._default_today takes and gives 6
+method res.currency.get_view takes and gives 1335
+method res.currency.onchange takes and gives 1399
+method res.currency.name_search takes and gives 14680
+method res.currency.default_get takes and gives 7
+method res.currency.copy takes and gives 120
+method res.currency.display_name takes and gives 5
+method res.currency.search_count takes and gives 147
+method res.currency.search takes and gives 152
+method res.currency.unlink takes and gives 2
+method res.currency.write takes and gives 114
+method res.currency.create takes and gives 120
+method res.currency._compute_decimal_places takes and gives 1
+method res.currency._compute_current_rate takes and gives 1
+method res.currency.round takes and gives 68
+method res.currency.is_zero takes and gives 66
+method res.currency.compare_amounts takes and gives 1091
+method res.currency._convert takes and gives 2525252
+field res.currency.name of type 4
+field res.currency.full_name of type 4
+field res.currency.symbol of type 4
+field res.currency.rounding of type 3
+field res.currency.decimal_places of type 2
+field res.currency.active of type 1
+field res.currency.position of type 6
+field res.currency.currency_unit_label of type 4
+field res.currency.currency_subunit_label of type 4
+field res.currency.rate_ids of type 8 to res.currency.rate
+field res.currency.rate of type 3
+field res.currency.create_date of type 12
+field res.currency.write_date of type 12
+field res.currency.create_uid of type 7 to res.users
+field res.currency.write_uid of type 7 to res.users
+method res.currency.rate._default_company takes and gives 6
+method res.currency.rate._default_now takes and gives 6
+method res.currency.rate._default_today takes and gives 6
+method res.currency.rate.get_view takes and gives 1335
+method res.currency.rate.onchange takes and gives 1399
+method res.currency.rate.name_search takes and gives 14680
+method res.currency.rate.default_get takes and gives 7
+method res.currency.rate.copy takes and gives 120
+method res.currency.rate.display_name takes and gives 5
+method res.currency.rate.search_count takes and gives 147
+method res.currency.rate.search takes and gives 152
+method res.currency.rate.unlink takes and gives 2
+method res.currency.rate.write takes and gives 114
+method res.currency.rate.create takes and gives 120
+method res.currency.rate._default_rate_company takes and gives 6
+method res.currency.rate._check_company_id takes and gives 1
+method res.currency.rate._check_unique_rate takes and gives 1
+field res.currency.rate.name of type 11
+field res.currency.rate.rate of type 3
+field res.currency.rate.currency_id of type 7 to res.currency
+field res.currency.rate.company_id of type 7 to res.company
+field res.currency.rate.create_date of type 12
+field res.currency.rate.write_date of type 12
+field res.currency.rate.create_uid of type 7 to res.users
+field res.currency.rate.write_uid of type 7 to res.users
+method res.country._default_company takes and gives 6
+method res.country._default_now takes and gives 6
+method res.country._default_today takes and gives 6
+method res.country.get_view takes and gives 1335
+method res.country.onchange takes and gives 1399
+method res.country.name_search takes and gives 14680
+method res.country.default_get takes and gives 7
+method res.country.copy takes and gives 120
+method res.country.display_name takes and gives 5
+method res.country.search_count takes and gives 147
+method res.country.search takes and gives 152
+method res.country.unlink takes and gives 2
+method res.country.write takes and gives 114
+method res.country.create takes and gives 120
+field res.country.name of type 4
+field res.country.code of type 4
+field res.country.zip_place of type 6
+field res.country.state_ids of type 8 to res.country.state
+field res.country.create_date of type 12
+field res.country.write_date of type 12
+field res.country.create_uid of type 7 to res.users
+field res.country.write_uid of type 7 to res.users
+method res.country.state._default_company takes and gives 6
+method res.country.state._default_now takes and gives 6
+method res.country.state._default_today takes and gives 6
+method res.country.state.get_view takes and gives 1335
+method res.country.state.onchange takes and gives 1399
+method res.country.state.name_search takes and gives 14680
+method res.country.state.default_get takes and gives 7
+method res.country.state.copy takes and gives 120
+method res.country.state.display_name takes and gives 5
+method res.country.state.search_count takes and gives 147
+method res.country.state.search takes and gives 152
+method res.country.state.unlink takes and gives 2
+method res.country.state.write takes and gives 114
+method res.country.state.create takes and gives 120
+field res.country.state.country_id of type 7 to res.country
+field res.country.state.name of type 4
+field res.country.state.code of type 4
+field res.country.state.create_date of type 12
+field res.country.state.write_date of type 12
+field res.country.state.create_uid of type 7 to res.users
+field res.country.state.write_uid of type 7 to res.users
+method res.partner._address_lines takes and gives 53
+method res.partner._default_company takes and gives 6
+method res.partner._default_now takes and gives 6
+method res.partner._default_today takes and gives 6
+method res.partner.get_view takes and gives 1335
+method res.partner.onchange takes and gives 1399
+method res.partner.name_search takes and gives 14680
+method res.partner.default_get takes and gives 7
+method res.partner.copy takes and gives 120
+method res.partner.display_name takes and gives 5
+method res.partner.search_count takes and gives 147
+method res.partner.search takes and gives 152
+method res.partner.unlink takes and gives 2
+method res.partner.write takes and gives 114
+method res.partner.create takes and gives 120
+field res.partner.name of type 4
+field res.partner.type of type 6
+field res.partner.email of type 4
+field res.partner.phone of type 4
+field res.partner.street of type 4
+field res.partner.street2 of type 4
+field res.partner.zip of type 4
+field res.partner.city of type 4
+field res.partner.state_id of type 7 to res.country.state
+field res.partner.country_id of type 7 to res.country
+field res.partner.vat of type 4
+field res.partner.image_1920 of type 7 to ir.attachment
+field res.partner.lang of type 4
+field res.partner.active of type 1
+field res.partner.company_ids of type 9 to res.company
+field res.partner.parent_id of type 7 to res.partner
+field res.partner.child_ids of type 8 to res.partner
+field res.partner.user_ids of type 8 to res.users
+field res.partner.create_date of type 12
+field res.partner.write_date of type 12
+field res.partner.create_uid of type 7 to res.users
+field res.partner.write_uid of type 7 to res.users
+method res.company._default_company takes and gives 6
+method res.company._default_now takes and gives 6
+method res.company._default_today takes and gives 6
+method res.company.get_view takes and gives 1335
+method res.company.onchange takes and gives 1399
+method res.company.name_search takes and gives 14680
+method res.company.default_get takes and gives 7
+method res.company.copy takes and gives 120
+method res.company.display_name takes and gives 5
+method res.company.search_count takes and gives 147
+method res.company.search takes and gives 152
+method res.company.unlink takes and gives 2
+method res.company.write takes and gives 114
+method res.company.create takes and gives 120
+method res.company._check_root_delegated_fields takes and gives 1
+method res.company._check_active takes and gives 1
+method res.company._onchange_parent_id takes and gives 1
+field res.company.name of type 4
+field res.company.active of type 1
+field res.company.sequence of type 2
+field res.company.parent_id of type 7 to res.company
+field res.company.child_ids of type 8 to res.company
+field res.company.currency_id of type 7 to res.currency
+field res.company.partner_id of type 7 to res.partner
+field res.company.logo of type 7 to ir.attachment
+field res.company.street of type 4
+field res.company.street2 of type 4
+field res.company.zip of type 4
+field res.company.city of type 4
+field res.company.state_id of type 7 to res.country.state
+field res.company.country_id of type 7 to res.country
+field res.company.phone of type 4
+field res.company.email of type 4
+field res.company.vat of type 4
+field res.company.report_look of type 6
+field res.company.primary_color of type 4
+field res.company.secondary_color of type 4
+field res.company.font of type 6
+field res.company.paper_format of type 6
+field res.company.paper_width of type 3
+field res.company.paper_height of type 3
+field res.company.report_header of type 4
+field res.company.report_footer of type 5
+field res.company.user_ids of type 9 to res.users
+field res.company.create_date of type 12
+field res.company.write_date of type 12
+field res.company.create_uid of type 7 to res.users
+field res.company.write_uid of type 7 to res.users
+method res.users._check_administrator takes and gives 1
+method res.users._check_limits takes and gives 1
+method res.users._sends_password_links takes and gives 2
+method res.users._send_password_link takes and gives 1362
+method res.users._default_company takes and gives 6
+method res.users._default_now takes and gives 6
+method res.users._default_today takes and gives 6
+method res.users.get_view takes and gives 1335
+method res.users.onchange takes and gives 1399
+method res.users.name_search takes and gives 14680
+method res.users.default_get takes and gives 7
+method res.users.copy takes and gives 120
+method res.users.display_name takes and gives 5
+method res.users.search_count takes and gives 147
+method res.users.search takes and gives 152
+method res.users.unlink takes and gives 2
+method res.users.write takes and gives 114
+method res.users.create takes and gives 120
+method res.users.change_own_picture takes and gives 97
+method res.users._check_company takes and gives 1
+field res.users.partner_id of type 7 to res.partner
+field res.users.login of type 4
+field res.users.password of type 4
+field res.users.active of type 1
+field res.users.company_id of type 7 to res.company
+field res.users.company_ids of type 9 to res.company
+field res.users.all_companies of type 1
+field res.users.group_ids of type 9 to res.groups
+field res.users.role_limit_ids of type 8 to res.groups.limit
+field res.users.share of type 1
+field res.users.must_change_password of type 1
+field res.users.create_date of type 12
+field res.users.write_date of type 12
+field res.users.create_uid of type 7 to res.users
+field res.users.write_uid of type 7 to res.users
+field res.users.name of type 4
+field res.users.type of type 6
+field res.users.email of type 4
+field res.users.phone of type 4
+field res.users.street of type 4
+field res.users.street2 of type 4
+field res.users.zip of type 4
+field res.users.city of type 4
+field res.users.state_id of type 7 to res.country.state
+field res.users.country_id of type 7 to res.country
+field res.users.vat of type 4
+field res.users.image_1920 of type 7 to ir.attachment
+field res.users.lang of type 4
+field res.users.parent_id of type 7 to res.partner
+field res.users.child_ids of type 8 to res.partner
+field res.users.user_ids of type 8 to res.users
+method res.groups.privilege._default_company takes and gives 6
+method res.groups.privilege._default_now takes and gives 6
+method res.groups.privilege._default_today takes and gives 6
+method res.groups.privilege.get_view takes and gives 1335
+method res.groups.privilege.onchange takes and gives 1399
+method res.groups.privilege.name_search takes and gives 14680
+method res.groups.privilege.default_get takes and gives 7
+method res.groups.privilege.copy takes and gives 120
+method res.groups.privilege.display_name takes and gives 5
+method res.groups.privilege.search_count takes and gives 147
+method res.groups.privilege.search takes and gives 152
+method res.groups.privilege.unlink takes and gives 2
+method res.groups.privilege.write takes and gives 114
+method res.groups.privilege.create takes and gives 120
+field res.groups.privilege.name of type 4
+field res.groups.privilege.description of type 5
+field res.groups.privilege.sequence of type 2
+field res.groups.privilege.group_ids of type 8 to res.groups
+field res.groups.privilege.create_date of type 12
+field res.groups.privilege.write_date of type 12
+field res.groups.privilege.create_uid of type 7 to res.users
+field res.groups.privilege.write_uid of type 7 to res.users
+method res.groups._check_administrator takes and gives 1
+method res.groups._check_limits takes and gives 1
+method res.groups._compute_access_summary takes and gives 1
+method res.groups._check_implied_by_ids takes and gives 1
+method res.groups._check_implied_ids takes and gives 1
+method res.groups._check_role takes and gives 1
+method res.groups._default_company takes and gives 6
+method res.groups._default_now takes and gives 6
+method res.groups._default_today takes and gives 6
+method res.groups.get_view takes and gives 1335
+method res.groups.onchange takes and gives 1399
+method res.groups.name_search takes and gives 14680
+method res.groups.default_get takes and gives 7
+method res.groups.copy takes and gives 120
+method res.groups.display_name takes and gives 5
+method res.groups.search_count takes and gives 147
+method res.groups.search takes and gives 152
+method res.groups.unlink takes and gives 2
+method res.groups.write takes and gives 114
+method res.groups.create takes and gives 120
+method res.groups._compute_full_name takes and gives 1
+field res.groups.name of type 4
+field res.groups.full_name of type 4
+field res.groups.comment of type 5
+field res.groups.share of type 1
+field res.groups.sequence of type 2
+field res.groups.session_days of type 2
+field res.groups.privilege_id of type 7 to res.groups.privilege
+field res.groups.user_ids of type 9 to res.users
+field res.groups.model_access of type 8 to ir.model.access
+field res.groups.implied_ids of type 9 to res.groups
+field res.groups.implied_by_ids of type 9 to res.groups
+field res.groups.rule_groups of type 9 to ir.rule
+field res.groups.forbid_rule_ids of type 9 to ir.rule
+field res.groups.remove_rule_ids of type 9 to ir.rule
+field res.groups.limit_ids of type 8 to res.groups.limit
+field res.groups.access_summary of type 16
+field res.groups.create_date of type 12
+field res.groups.write_date of type 12
+field res.groups.create_uid of type 7 to res.users
+field res.groups.write_uid of type 7 to res.users
+method res.groups.limit._check_limits takes and gives 1
+method res.groups.limit._default_company takes and gives 6
+method res.groups.limit._default_now takes and gives 6
+method res.groups.limit._default_today takes and gives 6
+method res.groups.limit.get_view takes and gives 1335
+method res.groups.limit.onchange takes and gives 1399
+method res.groups.limit.name_search takes and gives 14680
+method res.groups.limit.default_get takes and gives 7
+method res.groups.limit.copy takes and gives 120
+method res.groups.limit.display_name takes and gives 5
+method res.groups.limit.search_count takes and gives 147
+method res.groups.limit.search takes and gives 152
+method res.groups.limit.unlink takes and gives 2
+method res.groups.limit.write takes and gives 114
+method res.groups.limit.create takes and gives 120
+field res.groups.limit.user_id of type 7 to res.users
+field res.groups.limit.group_id of type 7 to res.groups
+field res.groups.limit.company_ids of type 9 to res.company
+field res.groups.limit.create_date of type 12
+field res.groups.limit.write_date of type 12
+field res.groups.limit.create_uid of type 7 to res.users
+field res.groups.limit.write_uid of type 7 to res.users
+method ir.model.access._check_access_rows takes and gives 1
+method ir.model.access._default_company takes and gives 6
+method ir.model.access._default_now takes and gives 6
+method ir.model.access._default_today takes and gives 6
+method ir.model.access.get_view takes and gives 1335
+method ir.model.access.onchange takes and gives 1399
+method ir.model.access.name_search takes and gives 14680
+method ir.model.access.default_get takes and gives 7
+method ir.model.access.copy takes and gives 120
+method ir.model.access.display_name takes and gives 5
+method ir.model.access.search_count takes and gives 147
+method ir.model.access.search takes and gives 152
+method ir.model.access.unlink takes and gives 2
+method ir.model.access.write takes and gives 114
+method ir.model.access.create takes and gives 120
+field ir.model.access.name of type 4
+field ir.model.access.active of type 1
+field ir.model.access.model_id of type 7 to ir.model
+field ir.model.access.group_id of type 7 to res.groups
+field ir.model.access.perm_read of type 1
+field ir.model.access.perm_write of type 1
+field ir.model.access.perm_create of type 1
+field ir.model.access.perm_unlink of type 1
+field ir.model.access.mode of type 6
+field ir.model.access.create_date of type 12
+field ir.model.access.write_date of type 12
+field ir.model.access.create_uid of type 7 to res.users
+field ir.model.access.write_uid of type 7 to res.users
+method ir.rule._check_rule_roles takes and gives 1
+method ir.rule._default_company takes and gives 6
+method ir.rule._default_now takes and gives 6
+method ir.rule._default_today takes and gives 6
+method ir.rule.get_view takes and gives 1335
+method ir.rule.onchange takes and gives 1399
+method ir.rule.name_search takes and gives 14680
+method ir.rule.default_get takes and gives 7
+method ir.rule.copy takes and gives 120
+method ir.rule.display_name takes and gives 5
+method ir.rule.search_count takes and gives 147
+method ir.rule.search takes and gives 152
+method ir.rule.unlink takes and gives 2
+method ir.rule.write takes and gives 114
+method ir.rule.create takes and gives 120
+field ir.rule.name of type 4
+field ir.rule.active of type 1
+field ir.rule.model_id of type 7 to ir.model
+field ir.rule.groups of type 9 to res.groups
+field ir.rule.domain_force of type 5
+field ir.rule.perm_read of type 1
+field ir.rule.perm_write of type 1
+field ir.rule.perm_create of type 1
+field ir.rule.perm_unlink of type 1
+field ir.rule.global of type 1
+field ir.rule.create_date of type 12
+field ir.rule.write_date of type 12
+field ir.rule.create_uid of type 7 to res.users
+field ir.rule.write_uid of type 7 to res.users
+method res.users.apikeys._default_company takes and gives 6
+method res.users.apikeys._default_now takes and gives 6
+method res.users.apikeys._default_today takes and gives 6
+method res.users.apikeys.get_view takes and gives 1335
+method res.users.apikeys.onchange takes and gives 1399
+method res.users.apikeys.name_search takes and gives 14680
+method res.users.apikeys.default_get takes and gives 7
+method res.users.apikeys.copy takes and gives 120
+method res.users.apikeys.display_name takes and gives 5
+method res.users.apikeys.search_count takes and gives 147
+method res.users.apikeys.search takes and gives 152
+method res.users.apikeys.unlink takes and gives 2
+method res.users.apikeys.write takes and gives 114
+method res.users.apikeys.create takes and gives 120
+field res.users.apikeys.name of type 4
+field res.users.apikeys.user_id of type 7 to res.users
+field res.users.apikeys.scope of type 4
+field res.users.apikeys.index of type 4
+field res.users.apikeys.key of type 4
+field res.users.apikeys.expiration_date of type 12
+field res.users.apikeys.create_date of type 12
+field res.users.apikeys.write_date of type 12
+field res.users.apikeys.create_uid of type 7 to res.users
+field res.users.apikeys.write_uid of type 7 to res.users
+method res.users.session._default_company takes and gives 6
+method res.users.session._default_now takes and gives 6
+method res.users.session._default_today takes and gives 6
+method res.users.session.get_view takes and gives 1335
+method res.users.session.onchange takes and gives 1399
+method res.users.session.name_search takes and gives 14680
+method res.users.session.default_get takes and gives 7
+method res.users.session.copy takes and gives 120
+method res.users.session.display_name takes and gives 5
+method res.users.session.search_count takes and gives 147
+method res.users.session.search takes and gives 152
+method res.users.session.unlink takes and gives 2
+method res.users.session.write takes and gives 114
+method res.users.session.create takes and gives 120
+field res.users.session.user_id of type 7 to res.users
+field res.users.session.device_id of type 7 to res.users.session
+field res.users.session.token_hash of type 4
+field res.users.session.kind of type 6
+field res.users.session.last_seen of type 12
+field res.users.session.expires of type 12
+field res.users.session.browser of type 4
+field res.users.session.system of type 4
+field res.users.session.address of type 4
+field res.users.session.trusted_until of type 12
+field res.users.session.passkey_id of type 7 to res.users.passkey
+field res.users.session.companies of type 16
+field res.users.session.create_date of type 12
+field res.users.session.write_date of type 12
+field res.users.session.create_uid of type 7 to res.users
+field res.users.session.write_uid of type 7 to res.users
+method res.users.twofactor._default_company takes and gives 6
+method res.users.twofactor._default_now takes and gives 6
+method res.users.twofactor._default_today takes and gives 6
+method res.users.twofactor.get_view takes and gives 1335
+method res.users.twofactor.onchange takes and gives 1399
+method res.users.twofactor.name_search takes and gives 14680
+method res.users.twofactor.default_get takes and gives 7
+method res.users.twofactor.copy takes and gives 120
+method res.users.twofactor.display_name takes and gives 5
+method res.users.twofactor.search_count takes and gives 147
+method res.users.twofactor.search takes and gives 152
+method res.users.twofactor.unlink takes and gives 2
+method res.users.twofactor.write takes and gives 114
+method res.users.twofactor.create takes and gives 120
+field res.users.twofactor.user_id of type 7 to res.users
+field res.users.twofactor.secret of type 4
+field res.users.twofactor.waiting_secret of type 4
+field res.users.twofactor.waiting_since of type 12
+field res.users.twofactor.waiting_wrong of type 2
+field res.users.twofactor.last_step of type 2
+field res.users.twofactor.wrong_codes of type 2
+field res.users.twofactor.wrong_at of type 12
+field res.users.twofactor.backup_codes of type 16
+field res.users.twofactor.create_date of type 12
+field res.users.twofactor.write_date of type 12
+field res.users.twofactor.create_uid of type 7 to res.users
+field res.users.twofactor.write_uid of type 7 to res.users
+method res.users.passkey._default_company takes and gives 6
+method res.users.passkey._default_now takes and gives 6
+method res.users.passkey._default_today takes and gives 6
+method res.users.passkey.get_view takes and gives 1335
+method res.users.passkey.onchange takes and gives 1399
+method res.users.passkey.name_search takes and gives 14680
+method res.users.passkey.default_get takes and gives 7
+method res.users.passkey.copy takes and gives 120
+method res.users.passkey.display_name takes and gives 5
+method res.users.passkey.search_count takes and gives 147
+method res.users.passkey.search takes and gives 152
+method res.users.passkey.unlink takes and gives 2
+method res.users.passkey.write takes and gives 114
+method res.users.passkey.create takes and gives 120
+field res.users.passkey.name of type 4
+field res.users.passkey.user_id of type 7 to res.users
+field res.users.passkey.credential_id of type 4
+field res.users.passkey.public_key of type 4
+field res.users.passkey.host of type 4
+field res.users.passkey.sign_count of type 2
+field res.users.passkey.last_used of type 12
+field res.users.passkey.create_date of type 12
+field res.users.passkey.write_date of type 12
+field res.users.passkey.create_uid of type 7 to res.users
+field res.users.passkey.write_uid of type 7 to res.users
+method res.users.passkey.answered._default_company takes and gives 6
+method res.users.passkey.answered._default_now takes and gives 6
+method res.users.passkey.answered._default_today takes and gives 6
+method res.users.passkey.answered.get_view takes and gives 1335
+method res.users.passkey.answered.onchange takes and gives 1399
+method res.users.passkey.answered.name_search takes and gives 14680
+method res.users.passkey.answered.default_get takes and gives 7
+method res.users.passkey.answered.copy takes and gives 120
+method res.users.passkey.answered.display_name takes and gives 5
+method res.users.passkey.answered.search_count takes and gives 147
+method res.users.passkey.answered.search takes and gives 152
+method res.users.passkey.answered.unlink takes and gives 2
+method res.users.passkey.answered.write takes and gives 114
+method res.users.passkey.answered.create takes and gives 120
+field res.users.passkey.answered.question of type 4
+field res.users.passkey.answered.ends of type 2
+field res.users.passkey.answered.create_date of type 12
+field res.users.passkey.answered.write_date of type 12
+field res.users.passkey.answered.create_uid of type 7 to res.users
+field res.users.passkey.answered.write_uid of type 7 to res.users
+method res.company.background._default_company takes and gives 6
+method res.company.background._default_now takes and gives 6
+method res.company.background._default_today takes and gives 6
+method res.company.background.get_view takes and gives 1335
+method res.company.background.onchange takes and gives 1399
+method res.company.background.name_search takes and gives 14680
+method res.company.background.default_get takes and gives 7
+method res.company.background.copy takes and gives 120
+method res.company.background.display_name takes and gives 5
+method res.company.background.search_count takes and gives 147
+method res.company.background.search takes and gives 152
+method res.company.background.unlink takes and gives 2
+method res.company.background.write takes and gives 114
+method res.company.background.create takes and gives 120
+field res.company.background.name of type 4
+field res.company.background.sequence of type 2
+field res.company.background.company_id of type 7 to res.company
+field res.company.background.image of type 7 to ir.attachment
+field res.company.background.create_date of type 12
+field res.company.background.write_date of type 12
+field res.company.background.create_uid of type 7 to res.users
+field res.company.background.write_uid of type 7 to res.users
+method res.users.password_link._default_company takes and gives 6
+method res.users.password_link._default_now takes and gives 6
+method res.users.password_link._default_today takes and gives 6
+method res.users.password_link.get_view takes and gives 1335
+method res.users.password_link.onchange takes and gives 1399
+method res.users.password_link.name_search takes and gives 14680
+method res.users.password_link.default_get takes and gives 7
+method res.users.password_link.copy takes and gives 120
+method res.users.password_link.display_name takes and gives 5
+method res.users.password_link.search_count takes and gives 147
+method res.users.password_link.search takes and gives 152
+method res.users.password_link.unlink takes and gives 2
+method res.users.password_link.write takes and gives 114
+method res.users.password_link.create takes and gives 120
+field res.users.password_link.user_id of type 7 to res.users
+field res.users.password_link.key_hash of type 4
+field res.users.password_link.kind of type 6
+field res.users.password_link.expires of type 12
+field res.users.password_link.create_date of type 12
+field res.users.password_link.write_date of type 12
+field res.users.password_link.create_uid of type 7 to res.users
+field res.users.password_link.write_uid of type 7 to res.users
+method res.users.agent._default_company takes and gives 6
+method res.users.agent._default_now takes and gives 6
+method res.users.agent._default_today takes and gives 6
+method res.users.agent.get_view takes and gives 1335
+method res.users.agent.onchange takes and gives 1399
+method res.users.agent.name_search takes and gives 14680
+method res.users.agent.default_get takes and gives 7
+method res.users.agent.copy takes and gives 120
+method res.users.agent.display_name takes and gives 5
+method res.users.agent.search_count takes and gives 147
+method res.users.agent.search takes and gives 152
+method res.users.agent.unlink takes and gives 2
+method res.users.agent.write takes and gives 114
+method res.users.agent.create takes and gives 120
+field res.users.agent.name of type 4
+field res.users.agent.user_id of type 7 to res.users
+field res.users.agent.index of type 4
+field res.users.agent.key_hash of type 4
+field res.users.agent.expiration_date of type 12
+field res.users.agent.stopped of type 12
+field res.users.agent.app_ids of type 8 to res.users.agent.app
+field res.users.agent.create_date of type 12
+field res.users.agent.write_date of type 12
+field res.users.agent.create_uid of type 7 to res.users
+field res.users.agent.write_uid of type 7 to res.users
+method res.users.agent.app._default_company takes and gives 6
+method res.users.agent.app._default_now takes and gives 6
+method res.users.agent.app._default_today takes and gives 6
+method res.users.agent.app.get_view takes and gives 1335
+method res.users.agent.app.onchange takes and gives 1399
+method res.users.agent.app.name_search takes and gives 14680
+method res.users.agent.app.default_get takes and gives 7
+method res.users.agent.app.copy takes and gives 120
+method res.users.agent.app.display_name takes and gives 5
+method res.users.agent.app.search_count takes and gives 147
+method res.users.agent.app.search takes and gives 152
+method res.users.agent.app.unlink takes and gives 2
+method res.users.agent.app.write takes and gives 114
+method res.users.agent.app.create takes and gives 120
+field res.users.agent.app.agent_id of type 7 to res.users.agent
+field res.users.agent.app.app of type 4
+field res.users.agent.app.may_look of type 1
+field res.users.agent.app.may_change of type 1
+field res.users.agent.app.may_delete of type 1
+field res.users.agent.app.create_date of type 12
+field res.users.agent.app.write_date of type 12
+field res.users.agent.app.create_uid of type 7 to res.users
+field res.users.agent.app.write_uid of type 7 to res.users
+method res.users.agent.deed._default_company takes and gives 6
+method res.users.agent.deed._default_now takes and gives 6
+method res.users.agent.deed._default_today takes and gives 6
+method res.users.agent.deed.get_view takes and gives 1335
+method res.users.agent.deed.onchange takes and gives 1399
+method res.users.agent.deed.name_search takes and gives 14680
+method res.users.agent.deed.default_get takes and gives 7
+method res.users.agent.deed.copy takes and gives 120
+method res.users.agent.deed.display_name takes and gives 5
+method res.users.agent.deed.search_count takes and gives 147
+method res.users.agent.deed.search takes and gives 152
+method res.users.agent.deed.unlink takes and gives 2
+method res.users.agent.deed.write takes and gives 114
+method res.users.agent.deed.create takes and gives 120
+field res.users.agent.deed.agent_id of type 7 to res.users.agent
+field res.users.agent.deed.tool of type 4
+field res.users.agent.deed.model of type 4
+field res.users.agent.deed.record_ids of type 4
+field res.users.agent.deed.fields of type 4
+field res.users.agent.deed.records of type 2
+field res.users.agent.deed.times of type 2
+field res.users.agent.deed.changed of type 1
+field res.users.agent.deed.refused of type 1
+field res.users.agent.deed.create_date of type 12
+field res.users.agent.deed.write_date of type 12
+field res.users.agent.deed.create_uid of type 7 to res.users
+field res.users.agent.deed.write_uid of type 7 to res.users
+method res.users.history._default_company takes and gives 6
+method res.users.history._default_now takes and gives 6
+method res.users.history._default_today takes and gives 6
+method res.users.history.get_view takes and gives 1335
+method res.users.history.onchange takes and gives 1399
+method res.users.history.name_search takes and gives 14680
+method res.users.history.default_get takes and gives 7
+method res.users.history.copy takes and gives 120
+method res.users.history.display_name takes and gives 5
+method res.users.history.search_count takes and gives 147
+method res.users.history.search takes and gives 152
+method res.users.history.unlink takes and gives 2
+method res.users.history.write takes and gives 114
+method res.users.history.create takes and gives 120
+field res.users.history.user_id of type 7 to res.users
+field res.users.history.by_id of type 7 to res.users
+field res.users.history.what of type 6
+field res.users.history.create_date of type 12
+field res.users.history.write_date of type 12
+field res.users.history.create_uid of type 7 to res.users
+field res.users.history.write_uid of type 7 to res.users
+method ir.model._default_company takes and gives 6
+method ir.model._default_now takes and gives 6
+method ir.model._default_today takes and gives 6
+method ir.model.get_view takes and gives 1335
+method ir.model.onchange takes and gives 1399
+method ir.model.name_search takes and gives 14680
+method ir.model.default_get takes and gives 7
+method ir.model.copy takes and gives 120
+method ir.model.display_name takes and gives 5
+method ir.model.search_count takes and gives 147
+method ir.model.search takes and gives 152
+method ir.model.unlink takes and gives 2
+method ir.model.write takes and gives 114
+method ir.model.create takes and gives 120
+field ir.model.name of type 4
+field ir.model.model of type 4
+field ir.model.info of type 5
+field ir.model.transient of type 1
+field ir.model.create_date of type 12
+field ir.model.write_date of type 12
+field ir.model.create_uid of type 7 to res.users
+field ir.model.write_uid of type 7 to res.users
+method ir.model.data._default_company takes and gives 6
+method ir.model.data._default_now takes and gives 6
+method ir.model.data._default_today takes and gives 6
+method ir.model.data.get_view takes and gives 1335
+method ir.model.data.onchange takes and gives 1399
+method ir.model.data.name_search takes and gives 14680
+method ir.model.data.default_get takes and gives 7
+method ir.model.data.copy takes and gives 120
+method ir.model.data.display_name takes and gives 5
+method ir.model.data.search_count takes and gives 147
+method ir.model.data.search takes and gives 152
+method ir.model.data.unlink takes and gives 2
+method ir.model.data.write takes and gives 114
+method ir.model.data.create takes and gives 120
+method ir.model.data._compute_complete_name takes and gives 1
+field ir.model.data.name of type 4
+field ir.model.data.module of type 4
+field ir.model.data.model of type 4
+field ir.model.data.res_id of type 2
+field ir.model.data.noupdate of type 1
+field ir.model.data.complete_name of type 4
+field ir.model.data.create_date of type 12
+field ir.model.data.write_date of type 12
+field ir.model.data.create_uid of type 7 to res.users
+field ir.model.data.write_uid of type 7 to res.users
+method ir.module.module._default_company takes and gives 6
+method ir.module.module._default_now takes and gives 6
+method ir.module.module._default_today takes and gives 6
+method ir.module.module.get_view takes and gives 1335
+method ir.module.module.onchange takes and gives 1399
+method ir.module.module.name_search takes and gives 14680
+method ir.module.module.default_get takes and gives 7
+method ir.module.module.copy takes and gives 120
+method ir.module.module.display_name takes and gives 5
+method ir.module.module.search_count takes and gives 147
+method ir.module.module.search takes and gives 152
+method ir.module.module.unlink takes and gives 2
+method ir.module.module.write takes and gives 114
+method ir.module.module.create takes and gives 120
+field ir.module.module.name of type 4
+field ir.module.module.shortdesc of type 4
+field ir.module.module.summary of type 4
+field ir.module.module.latest_version of type 4
+field ir.module.module.state of type 6
+field ir.module.module.create_date of type 12
+field ir.module.module.write_date of type 12
+field ir.module.module.create_uid of type 7 to res.users
+field ir.module.module.write_uid of type 7 to res.users
+method ir.sequence._default_company takes and gives 6
+method ir.sequence._default_now takes and gives 6
+method ir.sequence._default_today takes and gives 6
+method ir.sequence.get_view takes and gives 1335
+method ir.sequence.onchange takes and gives 1399
+method ir.sequence.name_search takes and gives 14680
+method ir.sequence.default_get takes and gives 7
+method ir.sequence.copy takes and gives 120
+method ir.sequence.display_name takes and gives 5
+method ir.sequence.search_count takes and gives 147
+method ir.sequence.search takes and gives 152
+method ir.sequence.unlink takes and gives 2
+method ir.sequence.write takes and gives 114
+method ir.sequence.create takes and gives 120
+method ir.sequence._compute_number_next_actual takes and gives 1
+method ir.sequence._inverse_number_next_actual takes and gives 1
+method ir.sequence.next_by_id takes and gives 5
+method ir.sequence.next_by_code takes and gives 85
+field ir.sequence.name of type 4
+field ir.sequence.code of type 4
+field ir.sequence.implementation of type 6
+field ir.sequence.active of type 1
+field ir.sequence.prefix of type 4
+field ir.sequence.suffix of type 4
+field ir.sequence.number_next of type 2
+field ir.sequence.number_next_actual of type 2
+field ir.sequence.number_increment of type 2
+field ir.sequence.padding of type 2
+field ir.sequence.company_id of type 7 to res.company
+field ir.sequence.create_date of type 12
+field ir.sequence.write_date of type 12
+field ir.sequence.create_uid of type 7 to res.users
+field ir.sequence.write_uid of type 7 to res.users
+method ir.config_parameter._default_company takes and gives 6
+method ir.config_parameter._default_now takes and gives 6
+method ir.config_parameter._default_today takes and gives 6
+method ir.config_parameter.get_view takes and gives 1335
+method ir.config_parameter.onchange takes and gives 1399
+method ir.config_parameter.name_search takes and gives 14680
+method ir.config_parameter.default_get takes and gives 7
+method ir.config_parameter.copy takes and gives 120
+method ir.config_parameter.display_name takes and gives 5
+method ir.config_parameter.search_count takes and gives 147
+method ir.config_parameter.search takes and gives 152
+method ir.config_parameter.unlink takes and gives 2
+method ir.config_parameter.write takes and gives 114
+method ir.config_parameter.create takes and gives 120
+method ir.config_parameter.get_param takes and gives 1365
+method ir.config_parameter.set_param takes and gives 1362
+field ir.config_parameter.key of type 4
+field ir.config_parameter.value of type 5
+field ir.config_parameter.create_date of type 12
+field ir.config_parameter.write_date of type 12
+field ir.config_parameter.create_uid of type 7 to res.users
+field ir.config_parameter.write_uid of type 7 to res.users
+method ir.setting._default_company takes and gives 6
+method ir.setting._default_now takes and gives 6
+method ir.setting._default_today takes and gives 6
+method ir.setting.get_view takes and gives 1335
+method ir.setting.onchange takes and gives 1399
+method ir.setting.name_search takes and gives 14680
+method ir.setting.default_get takes and gives 7
+method ir.setting.copy takes and gives 120
+method ir.setting.display_name takes and gives 5
+method ir.setting.search_count takes and gives 147
+method ir.setting.search takes and gives 152
+method ir.setting.unlink takes and gives 2
+method ir.setting.write takes and gives 114
+method ir.setting.create takes and gives 120
+field ir.setting.key of type 4
+field ir.setting.app of type 4
+field ir.setting.level of type 6
+field ir.setting.scope of type 4
+field ir.setting.company_id of type 7 to res.company
+field ir.setting.user_id of type 7 to res.users
+field ir.setting.value of type 5
+field ir.setting.secret_value of type 5
+field ir.setting.is_secret of type 1
+field ir.setting.create_date of type 12
+field ir.setting.write_date of type 12
+field ir.setting.create_uid of type 7 to res.users
+field ir.setting.write_uid of type 7 to res.users
+method res.config.settings.set_values takes and gives 114
+method res.config.settings._default_company takes and gives 6
+method res.config.settings._default_now takes and gives 6
+method res.config.settings._default_today takes and gives 6
+method res.config.settings.get_view takes and gives 1335
+method res.config.settings.onchange takes and gives 1399
+method res.config.settings.name_search takes and gives 14680
+method res.config.settings.default_get takes and gives 7
+method res.config.settings.copy takes and gives 120
+method res.config.settings.display_name takes and gives 5
+method res.config.settings.search_count takes and gives 147
+method res.config.settings.search takes and gives 152
+method res.config.settings.unlink takes and gives 2
+method res.config.settings.write takes and gives 114
+method res.config.settings.create takes and gives 120
+field res.config.settings.group_multi_company of type 1
+field res.config.settings.group_company_branches of type 1
+field res.config.settings.password_minlength of type 2
+field res.config.settings.session_days of type 2
+field res.config.settings.unsaved_files_mb of type 2
+field res.config.settings.delete_at_once of type 2
+field res.config.settings.two_factor_for of type 6
+field res.config.settings.home_background of type 6
+field res.config.settings.home_background_picture_id of type 7 to res.company.background
+field res.config.settings.home_background_forced of type 1
+field res.config.settings.live_screens of type 1
+field res.config.settings.database_silent of type 1
+field res.config.settings.date_format of type 6
+field res.config.settings.time_format of type 6
+field res.config.settings.number_format of type 6
+method res.users.settings.set_values takes and gives 114
+method res.users.settings._default_company takes and gives 6
+method res.users.settings._default_now takes and gives 6
+method res.users.settings._default_today takes and gives 6
+method res.users.settings.get_view takes and gives 1335
+method res.users.settings.onchange takes and gives 1399
+method res.users.settings.name_search takes and gives 14680
+method res.users.settings.default_get takes and gives 7
+method res.users.settings.copy takes and gives 120
+method res.users.settings.display_name takes and gives 5
+method res.users.settings.search_count takes and gives 147
+method res.users.settings.search takes and gives 152
+method res.users.settings.unlink takes and gives 2
+method res.users.settings.write takes and gives 114
+method res.users.settings.create takes and gives 120
+field res.users.settings.theme of type 6
+field res.users.settings.own_date_format of type 6
+field res.users.settings.own_time_format of type 6
+field res.users.settings.own_number_format of type 6
+field res.users.settings.own_home_background of type 6
+field res.users.settings.own_home_picture_id of type 7 to res.company.background
+field res.users.settings.home_fluid_colours of type 6
+field res.users.settings.home_fluid_speed of type 6
+field res.users.settings.home_fluid_follows_mouse of type 1
+field res.users.settings.tz of type 4
+method ir.cron._trigger takes and gives 97
+method ir.cron._default_company takes and gives 6
+method ir.cron._default_now takes and gives 6
+method ir.cron._default_today takes and gives 6
+method ir.cron.get_view takes and gives 1335
+method ir.cron.onchange takes and gives 1399
+method ir.cron.name_search takes and gives 14680
+method ir.cron.default_get takes and gives 7
+method ir.cron.copy takes and gives 120
+method ir.cron.display_name takes and gives 5
+method ir.cron.search_count takes and gives 147
+method ir.cron.search takes and gives 152
+method ir.cron.unlink takes and gives 2
+method ir.cron.write takes and gives 114
+method ir.cron.create takes and gives 120
+field ir.cron.name of type 4
+field ir.cron.model of type 4
+field ir.cron.method of type 4
+field ir.cron.interval_number of type 2
+field ir.cron.interval_type of type 6
+field ir.cron.nextcall of type 12
+field ir.cron.lastcall of type 12
+field ir.cron.active of type 1
+field ir.cron.priority of type 2
+field ir.cron.listens of type 1
+field ir.cron.failure_count of type 2
+field ir.cron.last_error of type 5
+field ir.cron.create_date of type 12
+field ir.cron.write_date of type 12
+field ir.cron.create_uid of type 7 to res.users
+field ir.cron.write_uid of type 7 to res.users
+method ir.cron.trigger._default_company takes and gives 6
+method ir.cron.trigger._default_now takes and gives 6
+method ir.cron.trigger._default_today takes and gives 6
+method ir.cron.trigger.get_view takes and gives 1335
+method ir.cron.trigger.onchange takes and gives 1399
+method ir.cron.trigger.name_search takes and gives 14680
+method ir.cron.trigger.default_get takes and gives 7
+method ir.cron.trigger.copy takes and gives 120
+method ir.cron.trigger.display_name takes and gives 5
+method ir.cron.trigger.search_count takes and gives 147
+method ir.cron.trigger.search takes and gives 152
+method ir.cron.trigger.unlink takes and gives 2
+method ir.cron.trigger.write takes and gives 114
+method ir.cron.trigger.create takes and gives 120
+field ir.cron.trigger.cron_id of type 7 to ir.cron
+field ir.cron.trigger.call_at of type 12
+field ir.cron.trigger.create_date of type 12
+field ir.cron.trigger.write_date of type 12
+field ir.cron.trigger.create_uid of type 7 to res.users
+field ir.cron.trigger.write_uid of type 7 to res.users
+method ir.job._note_progress takes and gives 817
+method ir.job._plan takes and gives 21896
+method ir.job._default_company takes and gives 6
+method ir.job._default_now takes and gives 6
+method ir.job._default_today takes and gives 6
+method ir.job.get_view takes and gives 1335
+method ir.job.onchange takes and gives 1399
+method ir.job.name_search takes and gives 14680
+method ir.job.default_get takes and gives 7
+method ir.job.copy takes and gives 120
+method ir.job.display_name takes and gives 5
+method ir.job.search_count takes and gives 147
+method ir.job.search takes and gives 152
+method ir.job.unlink takes and gives 2
+method ir.job.write takes and gives 114
+method ir.job.create takes and gives 120
+method ir.job._compute_progress takes and gives 1
+method ir.job.stop takes and gives 2
+method ir.job.try_again takes and gives 2
+method ir.job.put_aside takes and gives 2
+method ir.job._tell_failed takes and gives 1
+method ir.job._tell_settled takes and gives 1
+method ir.job._cron_clear takes and gives 1
+field ir.job.name of type 4
+field ir.job.user_id of type 7 to res.users
+field ir.job.state of type 6
+field ir.job.done_count of type 2
+field ir.job.total_count of type 2
+field ir.job.progress of type 16
+field ir.job.problem of type 5
+field ir.job.settled of type 1
+field ir.job.nextcall of type 12
+field ir.job.date_started of type 12
+field ir.job.date_done of type 12
+field ir.job.failures of type 2
+field ir.job.most_tries of type 2
+field ir.job.model_name of type 4
+field ir.job.method_name of type 4
+field ir.job.record_ids of type 16
+field ir.job.given of type 16
+field ir.job.companies of type 16
+field ir.job.as_system of type 1
+field ir.job.lang of type 4
+field ir.job.listens of type 1
+field ir.job.cron_id of type 7 to ir.cron
+field ir.job.result of type 16
+field ir.job.saves_as_it_goes of type 1
+field ir.job.takes of type 2
+field ir.job.seen_at of type 12
+field ir.job.stopping of type 1
+field ir.job.create_date of type 12
+field ir.job.write_date of type 12
+field ir.job.create_uid of type 7 to res.users
+field ir.job.write_uid of type 7 to res.users
+method ir.deletion._begin takes and gives 136
+method ir.deletion._default_company takes and gives 6
+method ir.deletion._default_now takes and gives 6
+method ir.deletion._default_today takes and gives 6
+method ir.deletion.get_view takes and gives 1335
+method ir.deletion.onchange takes and gives 1399
+method ir.deletion.name_search takes and gives 14680
+method ir.deletion.default_get takes and gives 7
+method ir.deletion.copy takes and gives 120
+method ir.deletion.display_name takes and gives 5
+method ir.deletion.search_count takes and gives 147
+method ir.deletion.search takes and gives 152
+method ir.deletion.unlink takes and gives 2
+method ir.deletion.write takes and gives 114
+method ir.deletion.create takes and gives 120
+method ir.deletion._remove_in_steps takes and gives 1
+field ir.deletion.res_model of type 4
+field ir.deletion.job_id of type 7 to ir.job
+field ir.deletion.total_count of type 2
+field ir.deletion.create_date of type 12
+field ir.deletion.write_date of type 12
+field ir.deletion.create_uid of type 7 to res.users
+field ir.deletion.write_uid of type 7 to res.users
+method ir.deletion.record._default_company takes and gives 6
+method ir.deletion.record._default_now takes and gives 6
+method ir.deletion.record._default_today takes and gives 6
+method ir.deletion.record.get_view takes and gives 1335
+method ir.deletion.record.onchange takes and gives 1399
+method ir.deletion.record.name_search takes and gives 14680
+method ir.deletion.record.default_get takes and gives 7
+method ir.deletion.record.copy takes and gives 120
+method ir.deletion.record.display_name takes and gives 5
+method ir.deletion.record.search_count takes and gives 147
+method ir.deletion.record.search takes and gives 152
+method ir.deletion.record.unlink takes and gives 2
+method ir.deletion.record.write takes and gives 114
+method ir.deletion.record.create takes and gives 120
+field ir.deletion.record.deletion_id of type 7 to ir.deletion
+field ir.deletion.record.res_id of type 2
+method ir.filters._default_company takes and gives 6
+method ir.filters._default_now takes and gives 6
+method ir.filters._default_today takes and gives 6
+method ir.filters.get_view takes and gives 1335
+method ir.filters.onchange takes and gives 1399
+method ir.filters.name_search takes and gives 14680
+method ir.filters.default_get takes and gives 7
+method ir.filters.copy takes and gives 120
+method ir.filters.display_name takes and gives 5
+method ir.filters.search_count takes and gives 147
+method ir.filters.search takes and gives 152
+method ir.filters.unlink takes and gives 2
+method ir.filters.write takes and gives 114
+method ir.filters.create takes and gives 120
+method ir.filters._default_user takes and gives 6
+method ir.filters._check_domain takes and gives 1
+method ir.filters._check_owner takes and gives 1
+method ir.filters.get_filters takes and gives 85
+method ir.filters._check_share takes and gives 1
+field ir.filters.name of type 4
+field ir.filters.user_id of type 7 to res.users
+field ir.filters.domain of type 5
+field ir.filters.context of type 5
+field ir.filters.sort of type 4
+field ir.filters.model_id of type 4
+field ir.filters.is_default of type 1
+field ir.filters.active of type 1
+field ir.filters.user_ids of type 9 to res.users
+field ir.filters.company_id of type 7 to res.company
+field ir.filters.create_date of type 12
+field ir.filters.write_date of type 12
+field ir.filters.create_uid of type 7 to res.users
+field ir.filters.write_uid of type 7 to res.users
+method ir.attachment._add takes and gives 1368
+method ir.attachment._bytes takes and gives 821
+method ir.attachment._default_company takes and gives 6
+method ir.attachment._default_now takes and gives 6
+method ir.attachment._default_today takes and gives 6
+method ir.attachment.get_view takes and gives 1335
+method ir.attachment.onchange takes and gives 1399
+method ir.attachment.name_search takes and gives 14680
+method ir.attachment.default_get takes and gives 7
+method ir.attachment.copy takes and gives 120
+method ir.attachment.display_name takes and gives 5
+method ir.attachment.search_count takes and gives 147
+method ir.attachment.search takes and gives 152
+method ir.attachment.unlink takes and gives 2
+method ir.attachment.write takes and gives 114
+method ir.attachment.create takes and gives 120
+method ir.attachment._cron_clear takes and gives 1
+field ir.attachment.name of type 4
+field ir.attachment.res_model of type 4
+field ir.attachment.res_field of type 4
+field ir.attachment.res_id of type 2
+field ir.attachment.mimetype of type 4
+field ir.attachment.file_size of type 2
+field ir.attachment.received of type 2
+field ir.attachment.ready of type 1
+field ir.attachment.store_key of type 4
+field ir.attachment.small_key of type 4
+field ir.attachment.create_date of type 12
+field ir.attachment.write_date of type 12
+field ir.attachment.create_uid of type 7 to res.users
+field ir.attachment.write_uid of type 7 to res.users
+method ir.attachment.going._default_company takes and gives 6
+method ir.attachment.going._default_now takes and gives 6
+method ir.attachment.going._default_today takes and gives 6
+method ir.attachment.going.get_view takes and gives 1335
+method ir.attachment.going.onchange takes and gives 1399
+method ir.attachment.going.name_search takes and gives 14680
+method ir.attachment.going.default_get takes and gives 7
+method ir.attachment.going.copy takes and gives 120
+method ir.attachment.going.display_name takes and gives 5
+method ir.attachment.going.search_count takes and gives 147
+method ir.attachment.going.search takes and gives 152
+method ir.attachment.going.unlink takes and gives 2
+method ir.attachment.going.write takes and gives 114
+method ir.attachment.going.create takes and gives 120
+field ir.attachment.going.store_key of type 4
+field ir.attachment.going.create_date of type 12
+field ir.attachment.going.write_date of type 12
+field ir.attachment.going.create_uid of type 7 to res.users
+field ir.attachment.going.write_uid of type 7 to res.users
+method ir.secret._open takes and gives 1365
+method ir.secret._seal takes and gives 1365
+method ir.secret._default_company takes and gives 6
+method ir.secret._default_now takes and gives 6
+method ir.secret._default_today takes and gives 6
+method ir.secret.get_view takes and gives 1335
+method ir.secret.onchange takes and gives 1399
+method ir.secret.name_search takes and gives 14680
+method ir.secret.default_get takes and gives 7
+method ir.secret.copy takes and gives 120
+method ir.secret.display_name takes and gives 5
+method ir.secret.search_count takes and gives 147
+method ir.secret.search takes and gives 152
+method ir.secret.unlink takes and gives 2
+method ir.secret.write takes and gives 114
+method ir.secret.create takes and gives 120
+method ir.certificate._default_company takes and gives 6
+method ir.certificate._default_now takes and gives 6
+method ir.certificate._default_today takes and gives 6
+method ir.certificate.get_view takes and gives 1335
+method ir.certificate.onchange takes and gives 1399
+method ir.certificate.name_search takes and gives 14680
+method ir.certificate.default_get takes and gives 7
+method ir.certificate.copy takes and gives 120
+method ir.certificate.display_name takes and gives 5
+method ir.certificate.search_count takes and gives 147
+method ir.certificate.search takes and gives 152
+method ir.certificate.unlink takes and gives 2
+method ir.certificate.write takes and gives 114
+method ir.certificate.create takes and gives 120
+field ir.certificate.name of type 4
+field ir.certificate.names of type 5
+field ir.certificate.certificate of type 5
+field ir.certificate.sealed_key of type 5
+field ir.certificate.fingerprint of type 4
+field ir.certificate.issuer of type 4
+field ir.certificate.ends_at of type 12
+field ir.certificate.create_date of type 12
+field ir.certificate.write_date of type 12
+field ir.certificate.create_uid of type 7 to res.users
+field ir.certificate.write_uid of type 7 to res.users
+method ir.acme.account._default_company takes and gives 6
+method ir.acme.account._default_now takes and gives 6
+method ir.acme.account._default_today takes and gives 6
+method ir.acme.account.get_view takes and gives 1335
+method ir.acme.account.onchange takes and gives 1399
+method ir.acme.account.name_search takes and gives 14680
+method ir.acme.account.default_get takes and gives 7
+method ir.acme.account.copy takes and gives 120
+method ir.acme.account.display_name takes and gives 5
+method ir.acme.account.search_count takes and gives 147
+method ir.acme.account.search takes and gives 152
+method ir.acme.account.unlink takes and gives 2
+method ir.acme.account.write takes and gives 114
+method ir.acme.account.create takes and gives 120
+field ir.acme.account.directory of type 4
+field ir.acme.account.address of type 4
+field ir.acme.account.sealed_key of type 5
+field ir.acme.account.asking_until of type 12
+field ir.acme.account.last_problem of type 4
+field ir.acme.account.failures of type 2
+field ir.acme.account.create_date of type 12
+field ir.acme.account.write_date of type 12
+field ir.acme.account.create_uid of type 7 to res.users
+field ir.acme.account.write_uid of type 7 to res.users
+method ir.acme.challenge._default_company takes and gives 6
+method ir.acme.challenge._default_now takes and gives 6
+method ir.acme.challenge._default_today takes and gives 6
+method ir.acme.challenge.get_view takes and gives 1335
+method ir.acme.challenge.onchange takes and gives 1399
+method ir.acme.challenge.name_search takes and gives 14680
+method ir.acme.challenge.default_get takes and gives 7
+method ir.acme.challenge.copy takes and gives 120
+method ir.acme.challenge.display_name takes and gives 5
+method ir.acme.challenge.search_count takes and gives 147
+method ir.acme.challenge.search takes and gives 152
+method ir.acme.challenge.unlink takes and gives 2
+method ir.acme.challenge.write takes and gives 114
+method ir.acme.challenge.create takes and gives 120
+field ir.acme.challenge.token of type 4
+field ir.acme.challenge.answer of type 4
+field ir.acme.challenge.until of type 12
+field ir.acme.challenge.create_date of type 12
+field ir.acme.challenge.write_date of type 12
+field ir.acme.challenge.create_uid of type 7 to res.users
+field ir.acme.challenge.write_uid of type 7 to res.users
+method ir.wording._amount takes and gives 837
+method ir.wording._day takes and gives 53
+method ir.wording._leads_to_field takes and gives 1362
+method ir.wording._worded takes and gives 21333
+method ir.wording._default_company takes and gives 6
+method ir.wording._default_now takes and gives 6
+method ir.wording._default_today takes and gives 6
+method ir.wording.get_view takes and gives 1335
+method ir.wording.onchange takes and gives 1399
+method ir.wording.name_search takes and gives 14680
+method ir.wording.default_get takes and gives 7
+method ir.wording.copy takes and gives 120
+method ir.wording.display_name takes and gives 5
+method ir.wording.search_count takes and gives 147
+method ir.wording.search takes and gives 152
+method ir.wording.unlink takes and gives 2
+method ir.wording.write takes and gives 114
+method ir.wording.create takes and gives 120
+method ir.open.page._open_answer takes and gives 1361
+method ir.open.page._default_company takes and gives 6
+method ir.open.page._default_now takes and gives 6
+method ir.open.page._default_today takes and gives 6
+method ir.open.page.get_view takes and gives 1335
+method ir.open.page.onchange takes and gives 1399
+method ir.open.page.name_search takes and gives 14680
+method ir.open.page.default_get takes and gives 7
+method ir.open.page.copy takes and gives 120
+method ir.open.page.display_name takes and gives 5
+method ir.open.page.search_count takes and gives 147
+method ir.open.page.search takes and gives 152
+method ir.open.page.unlink takes and gives 2
+method ir.open.page.write takes and gives 114
+method ir.open.page.create takes and gives 120
+method ir.open.page._open_page takes and gives 5
+method ir.open.link._give_out takes and gives 13141
+method ir.open.link._default_company takes and gives 6
+method ir.open.link._default_now takes and gives 6
+method ir.open.link._default_today takes and gives 6
+method ir.open.link.get_view takes and gives 1335
+method ir.open.link.onchange takes and gives 1399
+method ir.open.link.name_search takes and gives 14680
+method ir.open.link.default_get takes and gives 7
+method ir.open.link.copy takes and gives 120
+method ir.open.link.display_name takes and gives 5
+method ir.open.link.search_count takes and gives 147
+method ir.open.link.search takes and gives 152
+method ir.open.link.unlink takes and gives 2
+method ir.open.link.write takes and gives 114
+method ir.open.link.create takes and gives 120
+field ir.open.link.key_hash of type 4
+field ir.open.link.res_model of type 4
+field ir.open.link.res_id of type 2
+field ir.open.link.until of type 12
+field ir.open.link.answered of type 12
+field ir.open.link.create_date of type 12
+field ir.open.link.write_date of type 12
+field ir.open.link.create_uid of type 7 to res.users
+field ir.open.link.write_uid of type 7 to res.users
+method ir.ui.view._check_xml takes and gives 1
+method ir.ui.view._default_company takes and gives 6
+method ir.ui.view._default_now takes and gives 6
+method ir.ui.view._default_today takes and gives 6
+method ir.ui.view.get_view takes and gives 1335
+method ir.ui.view.onchange takes and gives 1399
+method ir.ui.view.name_search takes and gives 14680
+method ir.ui.view.default_get takes and gives 7
+method ir.ui.view.copy takes and gives 120
+method ir.ui.view.display_name takes and gives 5
+method ir.ui.view.search_count takes and gives 147
+method ir.ui.view.search takes and gives 152
+method ir.ui.view.unlink takes and gives 2
+method ir.ui.view.write takes and gives 114
+method ir.ui.view.create takes and gives 120
+method ir.ui.view._compute_arch takes and gives 1
+method ir.ui.view._inverse_arch takes and gives 1
+field ir.ui.view.name of type 4
+field ir.ui.view.model of type 4
+field ir.ui.view.key of type 4
+field ir.ui.view.priority of type 2
+field ir.ui.view.type of type 6
+field ir.ui.view.arch_db of type 5
+field ir.ui.view.arch of type 5
+field ir.ui.view.inherit_id of type 7 to ir.ui.view
+field ir.ui.view.inherit_children_ids of type 8 to ir.ui.view
+field ir.ui.view.mode of type 6
+field ir.ui.view.active of type 1
+field ir.ui.view.create_date of type 12
+field ir.ui.view.write_date of type 12
+field ir.ui.view.create_uid of type 7 to res.users
+field ir.ui.view.write_uid of type 7 to res.users
+method ir.actions.act_window._default_company takes and gives 6
+method ir.actions.act_window._default_now takes and gives 6
+method ir.actions.act_window._default_today takes and gives 6
+method ir.actions.act_window.get_view takes and gives 1335
+method ir.actions.act_window.onchange takes and gives 1399
+method ir.actions.act_window.name_search takes and gives 14680
+method ir.actions.act_window.default_get takes and gives 7
+method ir.actions.act_window.copy takes and gives 120
+method ir.actions.act_window.display_name takes and gives 5
+method ir.actions.act_window.search_count takes and gives 147
+method ir.actions.act_window.search takes and gives 152
+method ir.actions.act_window.unlink takes and gives 2
+method ir.actions.act_window.write takes and gives 114
+method ir.actions.act_window.create takes and gives 120
+field ir.actions.act_window.name of type 4
+field ir.actions.act_window.type of type 4
+field ir.actions.act_window.res_model of type 4
+field ir.actions.act_window.view_mode of type 4
+field ir.actions.act_window.view_id of type 7 to ir.ui.view
+field ir.actions.act_window.search_view_id of type 7 to ir.ui.view
+field ir.actions.act_window.domain of type 4
+field ir.actions.act_window.context of type 4
+field ir.actions.act_window.res_id of type 2
+field ir.actions.act_window.target of type 6
+field ir.actions.act_window.limit of type 2
+field ir.actions.act_window.help of type 14
+field ir.actions.act_window.create_date of type 12
+field ir.actions.act_window.write_date of type 12
+field ir.actions.act_window.create_uid of type 7 to res.users
+field ir.actions.act_window.write_uid of type 7 to res.users
+method ir.actions.server._default_company takes and gives 6
+method ir.actions.server._default_now takes and gives 6
+method ir.actions.server._default_today takes and gives 6
+method ir.actions.server.get_view takes and gives 1335
+method ir.actions.server.onchange takes and gives 1399
+method ir.actions.server.name_search takes and gives 14680
+method ir.actions.server.default_get takes and gives 7
+method ir.actions.server.copy takes and gives 120
+method ir.actions.server.display_name takes and gives 5
+method ir.actions.server.search_count takes and gives 147
+method ir.actions.server.search takes and gives 152
+method ir.actions.server.unlink takes and gives 2
+method ir.actions.server.write takes and gives 114
+method ir.actions.server.create takes and gives 120
+method ir.actions.server._check_server_action takes and gives 1
+field ir.actions.server.name of type 4
+field ir.actions.server.type of type 4
+field ir.actions.server.sequence of type 2
+field ir.actions.server.model_id of type 7 to ir.model
+field ir.actions.server.model_name of type 4
+field ir.actions.server.state of type 6
+field ir.actions.server.update_path of type 4
+field ir.actions.server.value of type 5
+field ir.actions.server.method of type 4
+field ir.actions.server.child_ids of type 9 to ir.actions.server
+field ir.actions.server.group_ids of type 9 to res.groups
+field ir.actions.server.binding_model_id of type 7 to ir.model
+field ir.actions.server.binding_type of type 6
+field ir.actions.server.binding_view_types of type 4
+field ir.actions.server.create_date of type 12
+field ir.actions.server.write_date of type 12
+field ir.actions.server.create_uid of type 7 to res.users
+field ir.actions.server.write_uid of type 7 to res.users
+method ir.actions.act_url._default_company takes and gives 6
+method ir.actions.act_url._default_now takes and gives 6
+method ir.actions.act_url._default_today takes and gives 6
+method ir.actions.act_url.get_view takes and gives 1335
+method ir.actions.act_url.onchange takes and gives 1399
+method ir.actions.act_url.name_search takes and gives 14680
+method ir.actions.act_url.default_get takes and gives 7
+method ir.actions.act_url.copy takes and gives 120
+method ir.actions.act_url.display_name takes and gives 5
+method ir.actions.act_url.search_count takes and gives 147
+method ir.actions.act_url.search takes and gives 152
+method ir.actions.act_url.unlink takes and gives 2
+method ir.actions.act_url.write takes and gives 114
+method ir.actions.act_url.create takes and gives 120
+method ir.actions.act_url._check_url takes and gives 1
+field ir.actions.act_url.name of type 4
+field ir.actions.act_url.type of type 4
+field ir.actions.act_url.url of type 5
+field ir.actions.act_url.target of type 6
+field ir.actions.act_url.create_date of type 12
+field ir.actions.act_url.write_date of type 12
+field ir.actions.act_url.create_uid of type 7 to res.users
+field ir.actions.act_url.write_uid of type 7 to res.users
+method ir.actions.client._default_company takes and gives 6
+method ir.actions.client._default_now takes and gives 6
+method ir.actions.client._default_today takes and gives 6
+method ir.actions.client.get_view takes and gives 1335
+method ir.actions.client.onchange takes and gives 1399
+method ir.actions.client.name_search takes and gives 14680
+method ir.actions.client.default_get takes and gives 7
+method ir.actions.client.copy takes and gives 120
+method ir.actions.client.display_name takes and gives 5
+method ir.actions.client.search_count takes and gives 147
+method ir.actions.client.search takes and gives 152
+method ir.actions.client.unlink takes and gives 2
+method ir.actions.client.write takes and gives 114
+method ir.actions.client.create takes and gives 120
+field ir.actions.client.name of type 4
+field ir.actions.client.type of type 4
+field ir.actions.client.tag of type 4
+field ir.actions.client.params of type 5
+field ir.actions.client.target of type 6
+field ir.actions.client.res_model of type 4
+field ir.actions.client.create_date of type 12
+field ir.actions.client.write_date of type 12
+field ir.actions.client.create_uid of type 7 to res.users
+field ir.actions.client.write_uid of type 7 to res.users
+method ir.printer._queue takes and gives 1368
+method ir.printer._default_company takes and gives 6
+method ir.printer._default_now takes and gives 6
+method ir.printer._default_today takes and gives 6
+method ir.printer.get_view takes and gives 1335
+method ir.printer.onchange takes and gives 1399
+method ir.printer.name_search takes and gives 14680
+method ir.printer.default_get takes and gives 7
+method ir.printer.copy takes and gives 120
+method ir.printer.display_name takes and gives 5
+method ir.printer.search_count takes and gives 147
+method ir.printer.search takes and gives 152
+method ir.printer.unlink takes and gives 2
+method ir.printer.write takes and gives 114
+method ir.printer.create takes and gives 120
+method ir.printer._check_station_company takes and gives 1
+method ir.printer.claim_job takes and gives 88
+method ir.printer.take_jobs takes and gives 8
+field ir.printer.name of type 4
+field ir.printer.company_id of type 7 to res.company
+field ir.printer.station_user_id of type 7 to res.users
+field ir.printer.user_ids of type 9 to res.users
+field ir.printer.last_seen of type 12
+field ir.printer.active of type 1
+field ir.printer.create_date of type 12
+field ir.printer.write_date of type 12
+field ir.printer.create_uid of type 7 to res.users
+field ir.printer.write_uid of type 7 to res.users
+method ir.printer.job._default_company takes and gives 6
+method ir.printer.job._default_now takes and gives 6
+method ir.printer.job._default_today takes and gives 6
+method ir.printer.job.get_view takes and gives 1335
+method ir.printer.job.onchange takes and gives 1399
+method ir.printer.job.name_search takes and gives 14680
+method ir.printer.job.default_get takes and gives 7
+method ir.printer.job.copy takes and gives 120
+method ir.printer.job.display_name takes and gives 5
+method ir.printer.job.search_count takes and gives 147
+method ir.printer.job.search takes and gives 152
+method ir.printer.job.unlink takes and gives 2
+method ir.printer.job.write takes and gives 114
+method ir.printer.job.create takes and gives 120
+method ir.printer.job.renew_claim takes and gives 82
+method ir.printer.job.end_claim takes and gives 594
+method ir.printer.job.mark_printed takes and gives 2
+field ir.printer.job.printer_id of type 7 to ir.printer
+field ir.printer.job.name of type 4
+field ir.printer.job.document_id of type 7 to ir.attachment
+field ir.printer.job.station of type 4
+field ir.printer.job.claimed_until of type 12
+field ir.printer.job.create_date of type 12
+field ir.printer.job.write_date of type 12
+field ir.printer.job.create_uid of type 7 to res.users
+field ir.printer.job.write_uid of type 7 to res.users
+method ir.notice._default_company takes and gives 6
+method ir.notice._default_now takes and gives 6
+method ir.notice._default_today takes and gives 6
+method ir.notice.get_view takes and gives 1335
+method ir.notice.onchange takes and gives 1399
+method ir.notice.name_search takes and gives 14680
+method ir.notice.default_get takes and gives 7
+method ir.notice.copy takes and gives 120
+method ir.notice.display_name takes and gives 5
+method ir.notice.search_count takes and gives 147
+method ir.notice.search takes and gives 152
+method ir.notice.unlink takes and gives 2
+method ir.notice.write takes and gives 114
+method ir.notice.create takes and gives 120
+method ir.notice._tell_operator takes and gives 1
+field ir.notice.kind of type 6
+field ir.notice.key of type 4
+field ir.notice.name of type 4
+field ir.notice.times of type 2
+field ir.notice.last_date of type 12
+field ir.notice.done of type 1
+field ir.notice.create_date of type 12
+field ir.notice.write_date of type 12
+field ir.notice.create_uid of type 7 to res.users
+field ir.notice.write_uid of type 7 to res.users
+method ir.ui.menu._default_company takes and gives 6
+method ir.ui.menu._default_now takes and gives 6
+method ir.ui.menu._default_today takes and gives 6
+method ir.ui.menu.get_view takes and gives 1335
+method ir.ui.menu.onchange takes and gives 1399
+method ir.ui.menu.name_search takes and gives 14680
+method ir.ui.menu.default_get takes and gives 7
+method ir.ui.menu.copy takes and gives 120
+method ir.ui.menu.display_name takes and gives 5
+method ir.ui.menu.search_count takes and gives 147
+method ir.ui.menu.search takes and gives 152
+method ir.ui.menu.unlink takes and gives 2
+method ir.ui.menu.write takes and gives 114
+method ir.ui.menu.create takes and gives 120
+field ir.ui.menu.name of type 4
+field ir.ui.menu.active of type 1
+field ir.ui.menu.sequence of type 2
+field ir.ui.menu.parent_id of type 7 to ir.ui.menu
+field ir.ui.menu.child_id of type 8 to ir.ui.menu
+field ir.ui.menu.web_icon of type 4
+field ir.ui.menu.action of type 4
+field ir.ui.menu.group_ids of type 9 to res.groups
+field ir.ui.menu.create_date of type 12
+field ir.ui.menu.write_date of type 12
+field ir.ui.menu.create_uid of type 7 to res.users
+field ir.ui.menu.write_uid of type 7 to res.users

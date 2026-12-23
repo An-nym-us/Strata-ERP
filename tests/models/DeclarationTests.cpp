@@ -240,6 +240,7 @@ STRATA_STATIC_APP(AppTdraw, "tdraw", "1.0", "mail")
 	App.Model("t.active_word").Field("active", Char()).Field("name", Char());                                                            // not the field that archives
 	App.Model("t.active_made").Field("active", Boolean().Compute(Nothing)).Field("name", Char()).Method(Nothing, [](TCall<void()>&) {}); // nor one that is not kept
 	App.Model("t.talks").Inherit("mail.thread").Field("name", Char());
+	App.Model("t.talks_card").Delegate("t.talks", "talks_id").Field("talks_id", Many2one("t.talks").Required().OnDelete(Cascade)); // shows its fields, the messages too
 	App.Model("t.plans").Inherit("mail.activity.mixin").Field("name", Char()).Field("friend_ids", Many2many("t.plans"));
 	App.Model("t.period").Field("start", Char()).Field("start_date", Datetime().Compute(Nothing)).Field("date", Datetime()).Field("stop", Date()).Field("date_end", Datetime()).Method(Nothing, [](TCall<void()>&) {});
 	App.Model("t.day").Field("date", Date()).Field("stop", Datetime());
@@ -395,6 +396,7 @@ static void DeclarationTests()
 		CHECK(Has(Arch("t.talks", "form"), "<chatter/>") && !Has(Arch("t.talks", "form"), "message_ids"));
 		CHECK(Has(Arch("t.plans", "form"), "<chatter/>") && !Has(Arch("t.plans", "form"), "activity_ids") && Has(Arch("t.plans", "form"), R"(<field name="friend_ids"/>)"));
 		CHECK(!Has(Arch("t.day", "form"), "<chatter/>"));
+		CHECK(Env["t.talks_card"].Mapped("message_ids").IsEmpty() && !Has(Arch("t.talks_card", "form"), "<chatter/>")); // another record's messages
 		CHECK_EQ(Arch("t.plans", "activity"), std::string("<activity/>"));
 		CHECK_ERROR("has no activity view", Arch("t.talks", "activity"));
 		CHECK_EQ(Arch("t.period", "gantt"), std::string(R"(<gantt date_start="date" date_stop="date_end"/>)"));

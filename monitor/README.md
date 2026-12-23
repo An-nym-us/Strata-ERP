@@ -73,6 +73,7 @@ See [monitor.conf.example](monitor.conf.example) for the complete example. The h
 | `db_host`, `db_port` | `localhost`, `5432` | The hub's own PostgreSQL server. |
 | `db_name` | `strata_monitor` | The hub's own history database. |
 | `db_user`, `db_password` | `strata_monitor`, empty | Login for the history database. `monitor.conf` holds this password, so it is ignored by Git. |
+| `db_ca_file` | empty | A PEM file of the authorities that sign the history server's certificate; empty: the system's. Used only when `db_host` is not this computer. |
 
 Each `[watch:<name>]` describes one PostgreSQL server to read. The section name is also the source name shown on the page, so it must use 1 to 64 letters, digits, dots, underscores or hyphens, must not be `.` or `..`, and must differ from every Strata server name.
 
@@ -82,7 +83,10 @@ Each `[watch:<name>]` describes one PostgreSQL server to read. The section name 
 | `port` | `5432` | PostgreSQL port. |
 | `database` | `postgres` | Database used for the read-only connection. If `pg_stat_statements` is installed for that database, its rows are included. |
 | `user` | required | The read-only login with the `pg_monitor` role. |
+| `ca_file` | empty | A PEM file of the authorities that sign this server's certificate, beside `monitor.conf` when relative; empty: the system's. |
 | `password_file` | required | A file containing that login's password on one non-empty line. Relative names are resolved from the folder containing `monitor.conf`, not from the current directory. The password never appears in `monitor.conf`. |
+
+A PostgreSQL that is not on this computer (any `host` or `db_host` other than `localhost`, a `127.x.x.x` address, `::1` or a socket folder) is reached only over TLS, and its certificate must be signed by an authority the hub trusts and name the host: the password and what is read never cross a network in clear. A server without TLS, or with a certificate that does not check, is shown as not answering.
 
 Keep password files outside version control (or ignored by your own local rules); the repository's ignore line covers `monitor.conf`, not the files it names.
 
@@ -220,9 +224,16 @@ The hub reads PostgreSQL statistics only through each watch's read-only login. I
 
 The page is dark by default. One tile per source shows a coloured state dot and border, a state word (`live`, `late` or `silent`), the last-heard time and the latest numbers, so state is never communicated by colour alone. Selecting a tile opens its detail panel. History ranges are 15 minutes, 1 hour, 6 hours and 24 hours. The page refreshes overview and open history every 5 seconds.
 
+The Strata tiles also show these optional parts of the latest report, as a dash when the report does not carry them:
+
+- **Sessions**: logins open now.
+- **Jobs waiting**: background jobs waiting to run.
+- **Jobs failed**: background jobs that failed and stay recorded until someone looks.
+- **Connections**: database connections in use / connections open in the pool.
+
 Charts are built with the page's own SVG elements:
 
-- Strata: requests per second, p95 response time by route (up to the eight busiest routes), 4xx and 5xx errors per report, and CPU and memory load together as percentages.
+- Strata: requests per second, p95 response time by route (up to the eight busiest routes), 4xx and 5xx errors per report, CPU and memory load together as percentages, open sessions, queued/running/failed jobs, database connections in use and open, and the p95 wait for a connection.
 - PostgreSQL: connections by state, cache hit ratio, oldest transaction age, waiting locks, replication lag and database size.
 
 Every chart has a faint grid, one left-hand y-axis, 2 px series lines with `vector-effect: non-scaling-stroke`, and a hover guide with an SVG tooltip. A legend appears whenever two or more lines are present. All dynamic labels, values and statement text are assigned with `textContent` or DOM creation; the page has no markup-parsing sink. No inline script or style is used, so the strict CSP remains in force.

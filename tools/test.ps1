@@ -1,8 +1,8 @@
 # Builds Strata and runs its C++ tests. Windows, with Visual Studio's C++ tools, CMake and Ninja.
 #
 #   tools\test.ps1            build, then the tests in memory (and on PostgreSQL when it is set up)
-#   tools\test.ps1 -Quick     instead: one build, its tests in memory and on PostgreSQL; with -Match "pattern" only
-#                             the tests whose name matches. The loop to work in; every test runs alone, many at a time
+#   tools\test.ps1 -Quick     instead: one build, its tests in memory and on PostgreSQL; with -Match "one|two" only
+#                             the tests whose name holds one of these words. The loop to work in; every test runs alone, many at a time
 #                             Both end with the mail tests once more, their pretended servers late on purpose: no test
 #                             may fail because the computer is busy
 #   tools\test.ps1 -Accept    build, then write tests\snapshots as the product is now (a change of them that is meant)
@@ -86,7 +86,7 @@ function Test-Postgres([string]$Name, [string]$Exe, [string]$Database) {
 # server is quick fails here every time, and not once in some hundred runs. Skipped when -Match or -Accept asks for other tests.
 function Test-Late([string]$Exe) {
     if ($Match -or $Accept) { return $true }
-    $script:Match = "^(connections|mailbox|letters|sending|email in|email out):"
+    $script:Match = "connections:|mailbox:|letters:|sending:|email in:|email out:"
     $env:STRATA_TEST_LATE = "400"
     $ok = Test "with mail servers late on purpose" $Exe @()
     $env:STRATA_TEST_LATE = $null

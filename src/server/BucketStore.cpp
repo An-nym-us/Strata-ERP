@@ -47,7 +47,69 @@ namespace Strata::Server
 			return At && *At >= 0 ? std::optional(std::pair(Parts[1], static_cast<uint64_t>(*At))) : std::nullopt;
 		}
 
-		// review: keeping bytes safely in an object store: pieces, two servers at once, a file half brought over from a folder
+		// Goes through all objects whose names begin so, until `Look` has seen enough (false).
+		void EachObject(const FBucket& Bucket, const std::string& Beginning, const std::function<bool(const FBucketObject&)>& Look)
+		{
+			std::string More;
+			do
+			{
+				const FBucketList List = Bucket.List(Beginning, More);
+				if (!std::ranges::all_of(List.Objects, Look))
+				{
+					return;
+				}
+				More = List.More;
+			} while (!More.empty());
+		}
+
+		// Deletes all objects whose names begin so; `Last`, when it is among them, after all others.
+		void DeleteEach(const FBucket& Bucket, const std::string& Beginning, const std::string& Last = "")
+		{
+			std::vector<std::string> Names;
+			bool bLast = false;
+			EachObject(Bucket, Beginning, [&](const FBucketObject& One)
+			{
+				if (One.Name == Last)
+				{
+					bLast = true;
+				}
+				else
+				{
+					Names.push_back(One.Name);
+				}
+				return true;
+			});
+			if (bLast)
+			{
+				Names.push_back(Last);
+			}
+			for (const std::string& Name : Names)
+			{
+				FBucketRequest Request;
+				Request.Method = "DELETE";
+				Request.Object = Name;
+				if (const int Status = Bucket.Ask(Request).Status; Status != 204)
+				{
+					throw FError("the file store refuses to delete a file: it answered " + std::to_string(Status));
+				}
+			}
+		}
+
+		// What the store answered to bytes it was to keep.
+		void RefuseUnlessKept(int Status)
+		{
+			if (Status == 507)
+			{
+				throw Core::FStoreFull("There is no room left for files on the server. The file was not added.");
+			}
+			if (Status != 200)
+			{
+				throw FError("Files cannot be kept right now. The file was not added.");
+			}
+		}
+
+		// review: keeping bytes safely in an object store: pieces, two servers at once, a file half brought over from a folder or
+		// from the name of the database it is a copy of
 		class FBucketStore : public Core::IFileStore
 		{
 			std::shared_ptr<const FBucket> Bucket;
@@ -55,19 +117,9 @@ namespace Strata::Server
 			std::vector<std::string> EarlierNames;    // names it used before it was found to be a copy: read, never changed
 			std::shared_ptr<Core::IFileStore> Folder; // where its files were before there was a bucket
 
-			// Goes through all objects whose names begin so, until `Look` has seen enough (false).
 			void Each(const std::string& Beginning, const std::function<bool(const FBucketObject&)>& Look) const
 			{
-				std::string More;
-				do
-				{
-					const FBucketList List = Bucket->List(Beginning, More);
-					if (!std::ranges::all_of(List.Objects, Look))
-					{
-						return;
-					}
-					More = List.More;
-				} while (!More.empty());
+				EachObject(*Bucket, Beginning, Look);
 			}
 
 			// Whether the beginning of a file is under a name: it is the first written, and the last brought over.
@@ -169,65 +221,32 @@ namespace Strata::Server
 				Request.Method = "PUT";
 				Request.Object = PieceName(Home, Key, At);
 				Request.Body = Bytes;
-				const FBucketAnswer Answer = Bucket->Ask(Request);
-				if (Answer.Status == 507)
-				{
-					throw Core::FStoreFull("There is no room left for files on the server. The file was not added.");
-				}
-				if (Answer.Status != 200)
-				{
-					throw FError("Files cannot be kept right now. The file was not added.");
-				}
+				RefuseUnlessKept(Bucket->Ask(Request).Status);
 			}
 
-		public:
-			FBucketStore(std::shared_ptr<const FBucket> InBucket, std::string Own, std::vector<std::string> Before, std::shared_ptr<Core::IFileStore> InFolder)
-				: Bucket(std::move(InBucket)), Home(std::move(Own)), EarlierNames(std::move(Before)), Folder(std::move(InFolder))
+			// Copies a file from under a name of before, inside the store, as from the folder: its first piece last, so that
+			// one half copied is still read there. False when its beginning is not there: it is not whole under that name.
+			bool CopyFrom(const std::string& Earlier, const std::string& Key) const
 			{
-			}
-			void Put(const std::string& Key, uint64_t At, std::string_view Bytes) override
-			{
-				if (At > 0 && !HasBeginning(Home, Key))
-				{ // its first piece was written, and it has gone since
-					throw FError("The file is not there any more. Add it again.");
-				}
-				PutPiece(Key, At, Bytes);
-			}
-			std::string Read(const std::string& Key, uint64_t At, size_t Most) const override
-			{
-				std::optional<std::string> Out = ReadUnder(Home, Key, At, Most);
-				// untested (without "Out->size() == Most"; without "!Folder"): the store is asked once more than it has to be
-				const bool bWhole = Out && (Out->size() == Most || !Folder || HasBeginning(Home, Key)); // else half of it was brought over
-				return bWhole ? std::move(*Out) : ReadEarlier(Key, At, Most);
-			}
-			// What is under a name of before is left as it is: the database it was found to be a copy of may still name it.
-			void Remove(const std::string& Key) override
-			{
-				std::vector<std::string> Names;
-				Each(NameOfFile(Home, Key), [&](const FBucketObject& One)
-				{ return Names.push_back(One.Name), true; });
-				for (const std::string& Name : Names)
+				if (!HasBeginning(Earlier, Key))
 				{
-					FBucketRequest Request;
-					Request.Method = "DELETE";
-					Request.Object = Name;
-					if (const int Status = Bucket->Ask(Request).Status; Status != 204)
+					return false;
+				}
+				Each(NameOfFile(Earlier, Key), [&](const FBucketObject& One)
+				{
+					if (const auto Piece = PieceOf(One.Name); Piece && Piece->second > 0)
 					{
-						throw FError("the file store refuses to delete a file: it answered " + std::to_string(Status));
+						RefuseUnlessKept(Bucket->Copy(One.Name, PieceName(Home, Key, Piece->second)).Status);
 					}
-				}
-				if (Folder)
-				{
-					Folder->Remove(Key);
-				}
+					return true;
+				});
+				RefuseUnlessKept(Bucket->Copy(PieceName(Earlier, Key, 0), PieceName(Home, Key, 0)).Status);
+				return true;
 			}
-			// Brings a file over from the folder: its first piece last, so that one half brought over is still read there.
-			void TakeHome(const std::string& Key) override
+
+			// Brings a file over from the folder, its first piece last.
+			void MoveFromFolder(const std::string& Key) const
 			{
-				if (!Folder || HasBeginning(Home, Key))
-				{
-					return;
-				}
 				std::string First;
 				try
 				{
@@ -249,9 +268,58 @@ namespace Strata::Server
 				PutPiece(Key, 0, First);
 				Folder->Remove(Key);
 			}
+
+		public:
+			FBucketStore(std::shared_ptr<const FBucket> InBucket, std::string Own, std::vector<std::string> Before, std::shared_ptr<Core::IFileStore> InFolder)
+				: Bucket(std::move(InBucket)), Home(std::move(Own)), EarlierNames(std::move(Before)), Folder(std::move(InFolder))
+			{
+			}
+			void Put(const std::string& Key, uint64_t At, std::string_view Bytes) override
+			{
+				if (At > 0 && !HasBeginning(Home, Key))
+				{ // its first piece was written, and it has gone since
+					throw FError("The file is not there any more. Add it again.");
+				}
+				PutPiece(Key, At, Bytes);
+			}
+			std::string Read(const std::string& Key, uint64_t At, size_t Most) const override
+			{
+				std::optional<std::string> Out = ReadUnder(Home, Key, At, Most);
+				// untested (without "Out->size() == Most"; without "(!Folder && EarlierNames.empty())"): the store is asked once more than it has to be
+				const bool bWhole = Out && (Out->size() == Most || (!Folder && EarlierNames.empty()) || HasBeginning(Home, Key)); // else half of it was brought over
+				return bWhole ? std::move(*Out) : ReadEarlier(Key, At, Most);
+			}
+			// What is under a name of before is left as it is: the database it was found to be a copy of may still name it.
+			void Remove(const std::string& Key) override
+			{
+				DeleteEach(*Bucket, NameOfFile(Home, Key));
+				if (Folder)
+				{
+					Folder->Remove(Key);
+				}
+			}
+			// Brings a file over from where it was read from until now, in the same order: a name of before, then the folder.
+			// speed: a copy of a database copies all its files once, inside the store, piece by piece
+			void TakeHome(const std::string& Key) override
+			{
+				if (HasBeginning(Home, Key) || std::ranges::any_of(EarlierNames, [&](const std::string& Name)
+				{ return CopyFrom(Name, Key); }))
+				{
+					return;
+				}
+				if (Folder)
+				{
+					MoveFromFolder(Key);
+				}
+			}
 			std::string PlaceName() const override
 			{
 				return "bucket " + Bucket->Name();
+			}
+			// A copy says whose files are there: it inherits from the database it came from that they are all in the bucket.
+			std::string HomeName() const override
+			{
+				return EarlierNames.empty() ? PlaceName() : BucketHomeName(Bucket->Name(), Home);
 			}
 			std::vector<std::string> KeysWritten(FTime After, FTime Before, size_t Most) const override
 			{
@@ -301,6 +369,35 @@ namespace Strata::Server
 		}
 
 	} // namespace
+
+	std::string BucketHomeName(const std::string& Bucket, const std::string& Own)
+	{
+		return "bucket " + Bucket + " " + Own;
+	}
+
+	bool IsNameMarkedBy(const FBucket& Bucket, const std::string& Own, const std::string& Mark)
+	{
+		FBucketRequest Asked;
+		Asked.Object = Own + "/database";
+		const FBucketAnswer Marked = Bucket.Ask(Asked);
+		if (Marked.Status != 200 && Marked.Status != 404)
+		{
+			throw FError("the file store cannot be reached: it answered " + std::to_string(Marked.Status));
+		}
+		// untested (without "Marked.Status == 200"): what a store answers with 404 is never a database's fingerprint
+		return Marked.Status == 200 && Marked.Body == Mark;
+	}
+
+	// review: what is deleted for good when a database is removed: never a name that is not a database's id (an empty one
+	// would be the whole bucket)
+	void DeleteDatabaseName(const FBucket& Bucket, const std::string& Own)
+	{
+		if (!Core::IsDatabaseId(Own))
+		{
+			throw FError("not the name of a database's files");
+		}
+		DeleteEach(Bucket, Own + "/", Own + "/database"); // the mark last: until then the name stays the database's
+	}
 
 	std::shared_ptr<Core::IFileStore> OpenBucketStore(const std::shared_ptr<const FBucket>& Bucket, const std::string& Own, const std::vector<std::string>& Before, const std::shared_ptr<Core::IFileStore>& Folder)
 	{

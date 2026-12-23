@@ -25,6 +25,9 @@ namespace Strata::Core::Auth
 	// Someone who manages users has a link made for another user, giving their own password again. It goes out by mail
 	// if it can, else its key is in the answer.
 	FPasswordLink MakePasswordLink(const FAsker& By, std::string_view OwnPassword, st_id ToUid);
+	// Someone who manages users takes back the user's link, if there is one and they may see the user, and it is written
+	// down. Nothing to tell either way: the answer is the same whether there was one or not.
+	void EndPasswordLink(st_id ByUid, st_id ToUid);
 	// Whether the login page offers a link to who forgot their password: only when one can go out by mail.
 	bool OffersForgotLinks();
 	// Somebody at the login page forgot the password of this login. It is only written down, whoever it is or is not, and the

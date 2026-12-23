@@ -5,6 +5,7 @@
 
 #include "records/Files.h"
 #include "server/BucketStore.h"
+#include "storage/PostgresDatabases.h"
 
 #include <base/models/ir_attachment.h>
 #include <base/models/ir_config_parameter.h>
@@ -55,6 +56,31 @@ namespace
 		AsSystem([&](FEnv& Env)
 		{ Out = Cast<FIrConfigParameter>(Env["ir.config_parameter"]).GetParam(Name, ""); });
 		return Out;
+	}
+	// How many requests asked for bytes under a name.
+	size_t ReadsUnder(const Pretend::FBucketHouse& House, const std::string& Own)
+	{
+		const std::vector<std::string> Asked = House.Asked();
+		return static_cast<size_t>(std::ranges::count_if(Asked, [&](const std::string& One)
+		{ return One.starts_with("GET " + Own + "/"); }));
+	}
+	// The objects under a name, and their bytes.
+	std::map<std::string, std::string> Under(const Pretend::FBucketHouse& House, const std::string& Own)
+	{
+		std::map<std::string, std::string> Out;
+		for (const auto& [Name, Object] : House.All())
+		{
+			if (Name.starts_with(Own + "/"))
+			{
+				Out[Name] = Object.Bytes;
+			}
+		}
+		return Out;
+	}
+	// The schema the tests' storage is in on PostgreSQL.
+	std::string OpenedSchema()
+	{
+		return GOpened.substr(GOpened.find('[') + 1, GOpened.find(']') - GOpened.find('[') - 1);
 	}
 	void ClearDaily()
 	{
@@ -317,6 +343,89 @@ static void MovingTests()
 		Copy->Remove(GKey);
 		CHECK_EQ(World.Open("first")->Read(GKey, 0, 14), "the original's");
 	});
+	Run("bucket: a copy brings the files of the one it came from over inside the store, first piece last, and then reads none there", []
+	{
+		FBucketWorld World;
+		Pretend::FBucketHouse& House = World.House;
+		const std::string Whole = Pattern(2 * Core::FilePieceBytes + 7);
+		const auto Original = World.Open("first");
+		for (size_t At = 0; At < Whole.size(); At += Core::FilePieceBytes)
+		{
+			Original->Put(GKey, At, std::string_view(Whole).substr(At, Core::FilePieceBytes));
+		}
+		Original->Put(GOtherKey, 0, "small");
+		House.Set("first/" + GKey + "/odd", {"no piece", 100});
+		const auto Kept = Under(House, "first");
+		const auto Copy = World.Open("second", {"first"});
+		CHECK(Copy->HomeName() == "bucket the-bucket second" && Original->HomeName() == "bucket the-bucket");
+		// As far as another server came: a later piece is there, the first is not. What it lacks is read where it was.
+		House.Set(Piece("second", GKey, Core::FilePieceBytes), {Whole.substr(Core::FilePieceBytes, Core::FilePieceBytes), 100});
+		CHECK(Copy->Read(GKey, 0, Whole.size()) == Whole);
+		CHECK(Copy->Read(GKey, Core::FilePieceBytes + 1, Whole.size()) == Whole.substr(Core::FilePieceBytes + 1));
+		House.CopyErrorsInside = 1;
+		CHECK_ERROR("cannot be kept", Copy->TakeHome(GKey));
+		CHECK(!House.All().contains(Piece("second", GKey, 0)) && Copy->Read(GKey, 0, Whole.size()) == Whole);
+		House.RefusedMethod = "PUT";
+		House.Refuses = 507;
+		CHECK_ERROR("no room left", Copy->TakeHome(GKey));
+		House.Refuses = 0;
+		const size_t Reads = ReadsUnder(House, "first"), Before = House.Asked().size();
+		Copy->TakeHome(GKey);
+		const std::vector<std::string> Asked = House.Asked();
+		const auto Firsts = std::count(Asked.begin() + static_cast<std::ptrdiff_t>(Before), Asked.end(), "PUT " + Piece("second", GKey, 0));
+		CHECK(Firsts == 1 && Asked.back() == "PUT " + Piece("second", GKey, 0)); // the first piece once, and last
+		Copy->TakeHome(GOtherKey);
+		Copy->TakeHome(std::string(64, 'c')); // it is nowhere
+		CHECK(ReadsUnder(House, "first") == Reads && Under(House, "first") == Kept);
+		CHECK_EQ(Under(House, "second").size(), size_t{4});
+		for (const auto& [Name, Bytes] : Kept)
+		{
+			House.Forget(Name);
+		}
+		CHECK(Copy->Read(GKey, 0, Whole.size()) == Whole && Copy->Read(GOtherKey, 0, 100) == "small");
+		// What is not whole under a name of before is brought from the folder; what is, from there: as it is read.
+		World.Folder->Put(GKey, 0, "in the folder");
+		World.Open("fourth")->Put(GOtherKey, 0, "from before");
+		World.Folder->Put(GOtherKey, 0, "in the folder too");
+		const auto Later = World.Open("third", {"first", "fourth"}, true);
+		Later->TakeHome(GKey);
+		Later->TakeHome(GOtherKey);
+		CHECK(Later->Read(GKey, 0, 100) == "in the folder" && House.All().contains(Piece("third", GKey, 0)));
+		CHECK_EQ(House.All().at(Piece("third", GOtherKey, 0)).Bytes, "from before");
+		CHECK_EQ(House.Unsigned(), 0);
+	});
+	Run("bucket: a database's name goes whole, its mark last, and nothing that only begins the same", []
+	{
+		FBucketWorld World;
+		Pretend::FBucketHouse& House = World.House;
+		const std::string Own = std::format("{:036}", 1), Other = std::format("{:036}", 2);
+		House.Set(Own + "/database", {"mark of one", 100});
+		const auto Store = World.Open(Own);
+		for (const std::string& Key : {GKey, std::string(64, 'f')}) // one after the mark in the list, one before
+		{
+			Store->Put(Key, 0, "x");
+			Store->Put(Key, 1, "y");
+		}
+		World.Open(Other)->Put(GKey, 0, "stays");
+		House.Set(Own + "-more/" + GKey, {"stays too", 100});
+		CHECK(Server::IsNameMarkedBy(*World.Bucket, Own, "mark of one"));
+		CHECK(!Server::IsNameMarkedBy(*World.Bucket, Own, "mark of another"));
+		CHECK(!Server::IsNameMarkedBy(*World.Bucket, Other, "mark of one")); // never marked
+		House.Refuses = 403;
+		CHECK_ERROR("cannot be reached", Server::IsNameMarkedBy(*World.Bucket, Own, "mark of one"));
+		House.RefusedMethod = "DELETE";
+		CHECK_ERROR("refuses to delete", Server::DeleteDatabaseName(*World.Bucket, Own));
+		CHECK(House.All().contains(Own + "/database"));
+		House.Refuses = 0;
+		for (const std::string& Bad : {std::string(), std::string("first"), Own + "/"})
+		{
+			CHECK_ERROR("not the name", Server::DeleteDatabaseName(*World.Bucket, Bad));
+		}
+		Server::DeleteDatabaseName(*World.Bucket, Own);
+		CHECK(Under(House, Own).empty() && House.All().size() == 2);
+		CHECK_EQ(House.Asked().back(), "DELETE " + Own + "/database");
+		Server::DeleteDatabaseName(*World.Bucket, Own); // it is gone already
+	});
 	Run("bucket: a database marks its name in the bucket, and takes another when it is a copy", []
 	{
 		const FLoginWorld World;
@@ -326,11 +435,26 @@ static void MovingTests()
 		const std::string Own = Setting("database.uuid");
 		CHECK(Own.size() == 36 && House.All().contains(Own + "/database"));
 		CHECK_EQ(Setting("database.files_place"), "bucket the-bucket");
+		if (OnPostgres())
+		{ // what the database manager reads from outside is what the database marked its name with
+			const std::optional<Core::FFilesPlace> Place = Core::ReadFilesPlace(GPostgres, OpenedSchema());
+			CHECK(Place && Place->Own == Own && Place->Fingerprint == House.All().at(Own + "/database").Bytes && Place->Before.empty() && Place->Home.empty());
+			CHECK(!Core::ReadFilesPlace(GPostgres, "no such schema"));
+		}
+		else
+		{
+			CHECK_ERROR("PostgreSQL", Core::ReadFilesPlace("host=127.0.0.1 port=1 dbname=none"));
+		}
 		Core::SetFileStore(Server::OpenDatabaseBucket(House.Place(), Files.Folder.string()));
 		CHECK_EQ(Setting("database.uuid"), Own);
 		House.Set(Own + "/database", {"another database", 100});
 		Core::SetFileStore(Server::OpenDatabaseBucket(House.Place(), Files.Folder.string()));
 		CHECK(Setting("database.uuid") != Own && Setting("database.files_before") == Own);
+		if (OnPostgres())
+		{
+			const std::optional<Core::FFilesPlace> Place = Core::ReadFilesPlace(GPostgres, OpenedSchema());
+			CHECK(Place && Place->Own == Setting("database.uuid") && Place->Before == Own);
+		}
 		const std::string Nowhere = (Files.Folder / "not there").string();
 		(void)Server::OpenDatabaseBucket(House.Place(), Nowhere);
 		CHECK(!std::filesystem::exists(Nowhere));
@@ -368,6 +492,37 @@ static void MovingTests()
 		std::filesystem::remove_all(Files.Folder);
 		const Server::FReply Reply = Server::Handle("GET", "/api/files/" + std::to_string(File) + "/content", "", Sal);
 		CHECK_EQ(Reply.Read ? Reply.Read(0, 5) : Reply.Body, "hello");
+	});
+	Run("bucket: a copy of a database brings its files over by the daily clean-up, once, though it was told they are home", []
+	{
+		const FLoginWorld World;
+		Pretend::FBucketHouse House;
+		const FKeptFiles Files;
+		Core::SetFileStore(Server::OpenDatabaseBucket(House.Place(), Files.Folder.string()));
+		const Server::FHeaders Sal = LogIn("sal", SalPw);
+		const st_id File = AskAs(Sal, "POST", "/api/files", {{"name", "plan.txt"}, {"size", 5}}).Body["id"];
+		CHECK_EQ(Server::Handle("POST", "/api/files/" + std::to_string(File) + "/0", "hello", Sal).Status, 200);
+		ClearDaily();
+		const std::string First = Setting("database.uuid");
+		CHECK_EQ(Setting("database.files_home"), "bucket the-bucket");
+		House.Set(First + "/database", {"another database", 100}); // as a copy finds it: it came with the records
+		Core::SetFileStore(Server::OpenDatabaseBucket(House.Place(), Files.Folder.string()));
+		const std::string Second = Setting("database.uuid");
+		CHECK(Second != First && Under(House, Second).size() == 1); // the mark
+		ClearDaily();
+		CHECK_EQ(Setting("database.files_home"), "bucket the-bucket " + Second);
+		CHECK_EQ(Under(House, Second).size(), size_t{2});
+		for (const auto& [Name, Bytes] : Under(House, First))
+		{
+			House.Forget(Name);
+		}
+		const Server::FReply Reply = Server::Handle("GET", "/api/files/" + std::to_string(File) + "/content", "", Sal);
+		CHECK_EQ(Reply.Read ? Reply.Read(0, 5) : Reply.Body, "hello");
+		const size_t Before = House.Asked().size();
+		ClearDaily();
+		const std::vector<std::string> Asked = House.Asked();
+		CHECK(std::none_of(Asked.begin() + static_cast<std::ptrdiff_t>(Before), Asked.end(), [](const std::string& One)
+		{ return One.starts_with("HEAD "); })); // once: no file is looked for again
 	});
 }
 

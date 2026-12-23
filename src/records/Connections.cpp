@@ -4,19 +4,50 @@
 namespace Strata::Core
 {
 
+	namespace
+	{
+		constexpr size_t MostTakeTimes = 4096; // more in 10 seconds are taken, not timed
+	}
+
 	std::unique_ptr<IStore> FConnections::Take(uint64_t& TablesThen)
 	{
+		const auto Began = std::chrono::steady_clock::now();
+		const auto Timed = [&](std::unique_ptr<IStore> Connection)
 		{
+			const float Took = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - Began).count();
 			std::lock_guard Lock(Mutex);
+			if (TakeTimes.size() < MostTakeTimes)
+			{
+				TakeTimes.push_back(Took);
+			}
+			return Connection;
+		};
+		{
+			std::unique_lock Lock(Mutex);
 			TablesThen = TablesGone; // untested: without it every connection taken after tables went is let go when it comes back, which is only slower
 			if (!Idle.empty())
 			{
 				std::unique_ptr<IStore> Connection = std::move(Idle.back().Connection);
 				Idle.pop_back();
-				return Connection;
+				Lock.unlock();
+				return Timed(std::move(Connection));
 			}
 		}
-		return SchemaStore->Connect();
+		return Timed(SchemaStore->Connect());
+	}
+
+	size_t FConnections::WaitingNow()
+	{
+		std::lock_guard Lock(Mutex);
+		return Idle.size();
+	}
+
+	std::vector<float> FConnections::TakeTimesSince()
+	{
+		std::vector<float> Times;
+		std::lock_guard Lock(Mutex);
+		Times.swap(TakeTimes);
+		return Times;
 	}
 
 	IStore& FConnections::LiveSchema()

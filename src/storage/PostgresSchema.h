@@ -36,6 +36,7 @@ namespace Strata::Core
 		void CopyRenamed(const std::vector<FMovedColumn>& Moved);
 		std::string AnyPartSchema();
 		bool IsWatched(const std::string& Table, const std::set<std::string>& Columns);
+		void DropCounters(const std::vector<std::string>& Starts);
 
 		FPostgresConnection& Connection;
 		FStatements& Statements;

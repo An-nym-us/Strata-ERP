@@ -36,9 +36,6 @@ namespace Strata::Server
 				std::filesystem::remove(Kept);
 				continue;
 			}
-			// review: the words of an error may hold a name that WithoutPersonalData lets through ("no partner Ana Smith"):
-			// none are sent until that is looked at
-			Report.Message.clear();
 			const httplib::Result Said = Client.Post(Crashes::EnvelopePath(Place), {{"X-Sentry-Auth", Crashes::SentryAuthorization(Place)}}, Crashes::EnvelopeOf(Report), "application/x-sentry-envelope");
 			// untested (Said->status < 200; always so): no server ends with an answer below 200
 			if (!Said || Said->status < 200 || Said->status > 299)

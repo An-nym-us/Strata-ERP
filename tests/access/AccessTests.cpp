@@ -1058,13 +1058,26 @@ static void EnforcementTests()
 			CHECK_ACCESS(OutOfReach, Hidden.Get(Sale::Amount));
 			CHECK_ACCESS(OutOfReach, Sale::Confirm(Hidden));
 			CHECK_ACCESS(OutOfReach, Base::Write(Hidden, Env.Vals({{"amount", 0.0}})));
-			// Their own order: a line more. The customer's revenue is stored, the same for everyone,
-			// and so counts every order, also those this user cannot see.
+			// Their own order: a line more. The customer's revenue adds up the orders this user may see, when it is read:
+			// the hidden one is not told of, not even as a part of a total.
 			Base::Create(Env["sale.order.line"], Env.Vals({{"name", "more"}, {"order_id", FValue::Ref(World.Own)}, {"price", 20.0}}));
 			CHECK_EQ(Orders.Browse({World.Own}).Get("total_amount").AsFloat(), 35.0);
-			CHECK_EQ(Env["res.partner"].Browse({World.Partner}).Get("revenue").AsFloat(), 35.0 + 100.0 + 7.0 + 1000.0);
+			double Seen = 0;
+			for (const FRecordset Order : Base::Search(Orders, FDomain{{"partner_id", ST_EQ, FValue::Ref(World.Partner)}}))
+			{
+				Seen += Order.Get("total_amount").AsFloat();
+			}
+			CHECK_EQ(Env["res.partner"].Browse({World.Partner}).Get("revenue").AsFloat(), Seen);
+			CHECK(Seen + 100.0 <= 35.0 + 100.0 + 7.0 + 1000.0); // the hidden order's 100 is not in it
 			CHECK(Sale::Confirm(Orders.Browse({World.Own})));
 			Env.Commit();
+		});
+		As(World.Sal, [&](FEnv& Env) { // the amount is read along with the next fields from here on; under sudo it comes along only for rows the user may read (406)
+			const FRecordset Orders = Env["sale.order"], Hidden = Orders.Browse({World.Other}), Own = Orders.Browse({World.Own});
+			CHECK(Own.Get(Sale::Amount) >= 0.0);
+			CHECK_EQ(std::string(Hidden.Sudo().Get("name").AsStr()), std::string("O-other"));
+			CHECK_ACCESS(OutOfReach, Hidden.Get(Sale::Amount));
+			CHECK(Own.Sudo().Get("name").AsStr().size() > 0 && Own.Get(Sale::Amount) >= 0.0);
 		});
 		As(World.Sal, [&](FEnv& Env)
 		{ CHECK_ACCESS(OutOfReach, Env["sale.order"].Browse({World.Other}).Get("name")); }); // nothing carries into the next request

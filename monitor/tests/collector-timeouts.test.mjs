@@ -1,11 +1,15 @@
 // Watch collector timeouts: settings below the poll interval, a silent socket releasing the tick, and a bounded stop.
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 
 import {
   createWatchPool,
   guardWatchSockets,
+  historyPoolOptions,
   watchPoolOptions,
   WATCH_CONNECT_TIMEOUT_MS,
   WATCH_QUERY_TIMEOUT_MS,
@@ -32,6 +36,23 @@ function withDeadline(promise, milliseconds, message) {
     )
   })
 }
+
+test("a PostgreSQL away from this computer is read only over TLS with its certificate checked; this computer's as it is", (context) => {
+  for (const host of ['localhost', 'LOCALHOST', '127.0.0.1', '127.8.9.1', '::1', '[::1]', '/var/run/postgresql']) {
+    assert.equal(watchPoolOptions({ ...WATCH, host }).ssl, false, host)
+  }
+  for (const host of ['db.example.com', '10.0.0.5', 'localhost.example.com', '127.0.0.1.example.com', '2001:db8::1']) {
+    assert.deepEqual(watchPoolOptions({ ...WATCH, host }).ssl, { rejectUnauthorized: true }, host)
+    assert.deepEqual(historyPoolOptions({ dbHost: host }).ssl, { rejectUnauthorized: true }, host)
+  }
+  const folder = mkdtempSync(join(tmpdir(), 'monitor-ca-'))
+  context.after(() => rmSync(folder, { recursive: true, force: true }))
+  const caFile = join(folder, 'ca.pem')
+  writeFileSync(caFile, 'AUTHORITIES')
+  assert.deepEqual(watchPoolOptions({ ...WATCH, host: 'db.example.com', caFile }).ssl, { rejectUnauthorized: true, ca: 'AUTHORITIES' })
+  assert.equal(historyPoolOptions({ dbHost: 'localhost', dbCaFile: caFile }).ssl, false) // read only where it is used
+  assert.throws(() => watchPoolOptions({ ...WATCH, host: 'db.example.com', caFile: join(folder, 'none.pem') }), /cannot be read/)
+})
 
 test('watched query settings time out below the 10-second poll interval', () => {
   const options = watchPoolOptions(WATCH)

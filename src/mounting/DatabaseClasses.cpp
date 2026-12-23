@@ -1,4 +1,5 @@
 // The model classes of the open database, built anew when its apps change, and the tables brought in line with them.
+#include "basics/AppsChanged.h"
 #include "models/Tables.h"
 #include "mounting/AppOrder.h"
 #include "mounting/Runtime.h"
@@ -90,6 +91,7 @@ namespace Strata::Core
 		FreeServicesGone(Before.get());
 		Access.NoteChange(); // the models and the rules apps declare changed: every user's access is worked out again
 		Installed = Want;
+		AppsChanged::Tell(); // the others look; one that follows this tells too, and finds nothing new to do
 	}
 
 } // namespace Strata::Core

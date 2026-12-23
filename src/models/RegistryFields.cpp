@@ -45,12 +45,12 @@ namespace Strata::Core
 			{
 				return;
 			}
-			const int Parent = Model->Find(AttributeNames().ParentId);
+			const int Parent = Model->Find(Model->TreeParent());
 			const FField* Link = Parent < 0 ? nullptr : &Model->Fields[static_cast<size_t>(Parent)];
 			// untested (without "Link->Type != ST_F_MANY2ONE"): of the fields that lead to records, a many2one alone is stored
 			if (!Link || Link->Type != ST_F_MANY2ONE || Link->Comodel != Model->Name || !Link->Stored() || Link->Computed())
 			{
-				throw FError("model '" + Model->NameText + "' keeps _parent_store, so it needs a stored 'parent_id' that leads to its own records");
+				throw FError("model '" + Model->NameText + "' keeps _parent_store, so it needs a stored '" + NameToText(Model->TreeParent()) + "' that leads to its own records");
 			}
 			if (Model->Find(AttributeNames().ParentPath) == -1)
 			{

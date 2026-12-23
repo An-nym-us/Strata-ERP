@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { loadComponent, moduleOf } from './component.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
@@ -12,7 +13,7 @@ const { setFormats } = await import('../src/server/moments.js')
 const { parseXml } = await import('../src/views/xml.js')
 const { CHUNK, MOST } = await import('../src/lists/longlist.js')
 
-setFormats({ timezone: 'America/Chicago' })
+setFormats({ tz: 'America/Chicago' })
 
 const listeners = new Map()
 globalThis.window = {
@@ -21,22 +22,8 @@ globalThis.window = {
   removeEventListener: (type, handler) => listeners.set(type, (listeners.get(type) || []).filter((one) => one !== handler)),
 }
 
-async function loadComponent(file, stubs = {}) {
-  const found = /<script>([\s\S]*?)<\/script>/.exec(readFileSync(file, 'utf8'))
-  assert.ok(found)
-  const code = found[1].replace(/from '([^']+)'/g, (whole, spec) => {
-    if (spec === 'vue') {
-      return `from '${import.meta.resolve('vue')}'`
-    }
-    return `from '${stubs[spec] || new URL(spec, file).href}'`
-  })
-  return (await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)).default
-}
-
 const listFile = new URL('../src/lists/ListView.vue', import.meta.url)
-const searchStub = `data:text/javascript;base64,${Buffer.from(
-  "export function useSearch(props, load, following) { return globalThis.__listSearch(load, following) }",
-).toString('base64')}`
+const searchStub = moduleOf("export function useSearch(props, load, following) { return globalThis.__listSearch(load, following) }")
 const ListView = await loadComponent(listFile, { '../search/search.js': searchStub })
 
 const fields = {

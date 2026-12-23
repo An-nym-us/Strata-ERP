@@ -1,5 +1,6 @@
 // Saving what an import has read (RecordSaver.h): as many records in one step as the database likes, one by one after an error.
 #include "exchange/RecordSaver.h"
+#include "storage/Store.h"
 
 #include <Strata/BaseModels.h>
 
@@ -47,14 +48,21 @@ namespace Strata::Server::Exchange
 		Saved.Updated += Done.size() - New;
 	}
 
+	// Clashes are no fault of a line, which would stay out for good: they go on to the caller, and the whole import is done again
+	// from its reading on, on what is stored now (DoAgainOnClash). Saved line by line after one, what was decided from records
+	// read before would be written over what somebody else made of them, without a word.
 	void FRecordSaver::SaveOrFindBad(const std::vector<const FParsed*>& Some)
 	{
 		try
 		{
 			Save(Some);
 		}
-		catch (const FError&)
+		catch (const FError& Refusal)
 		{ // one of them cannot be saved: each by itself then, to know which
+			if (IsClash(Refusal.what()))
+			{
+				throw;
+			}
 			for (const FParsed* One : Some)
 			{
 				try
@@ -63,6 +71,10 @@ namespace Strata::Server::Exchange
 				}
 				catch (const FError& Exception)
 				{
+					if (IsClash(Exception.what()))
+					{
+						throw;
+					}
 					Problems.AddRemark(One->Row, -1, Exception.what());
 					Problems.MarkFailed(One->Row);
 				}

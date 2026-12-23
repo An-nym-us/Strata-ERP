@@ -3,11 +3,7 @@
 #include "server/ServerActions.h"
 #include "server/ServerInput.h"
 #include "server/ServerMenus.h"
-#include "views/InheritedViews.h"
 
-#include <pugixml.hpp>
-
-#include <algorithm>
 #include <set>
 
 namespace Strata::Server
@@ -171,57 +167,14 @@ namespace Strata::Server
 			return Out;
 		}
 
-		// The line of `Xml` a parse stopped at, counted from 1.
-		int64_t LineAt(const std::string& Xml, ptrdiff_t Offset)
-		{
-			// untested (always so): pugixml's offset is inside what it read; the clamp only keeps a wrong one from reading past it
-			const auto Stop = Xml.begin() + std::clamp<ptrdiff_t>(Offset, 0, static_cast<ptrdiff_t>(Xml.size()));
-			return 1 + std::count(Xml.begin(), Stop, '\n');
-		}
-
-		// A view written anew from debug mode, with the person's own rights: kept only when it is checked as at install
-		// (_check_xml), and answered with the screen it is part of as it now looks.
-		FReply EditViewJson(FRequest& ClientRequest, const FJson& In)
-		{
-			RefuseUnknownKeys(In, {"id", "arch"}, "debug/view");
-			if (!IsAdministrator())
-			{
-				RefuseRequest(403, "views are changed by Settings alone");
-			}
-			const st_id Id = IdUnder(In, "id", true);
-			const std::string* Arch = TextUnder(In, "arch");
-			if (!Arch)
-			{
-				RefuseRequest(400, "\"arch\" is the view's whole XML, as a text");
-			}
-			FModelClass* Views = FindModel(ClientRequest, "ir.ui.view");
-			const FRecordset View = Base::Search(ClientRequest.All(Views), FDomain{{"id", ST_EQ, Id}});
-			if (View.IsEmpty())
-			{
-				RefuseRequest(404, "there is no such view");
-			}
-			pugi::xml_document Document;
-			// fuzzed: ViewInherit (the same reader, at the same limits, reads it again when it is written)
-			const pugi::xml_parse_result Parsed = Document.load_buffer(Arch->data(), Arch->size());
-			if (!Parsed)
-			{ // where it went wrong, for the editor to show; the check below says the rest without a line
-				return Reply({{"error", {{"message", std::string("the XML is not well-formed: ") + Parsed.description()}, {"name", "ValidationError"}, {"line", LineAt(*Arch, Parsed.offset)}}}}, 422);
-			}
-			Base::Write(View, View.Env().Vals({{"arch_db", *Arch}}));
-			ClientRequest.KeepChanges();
-			const FRecordset Root = Core::RootOf(View);
-			FModelClass* Model = FindModel(ClientRequest, TextIn(Root, "model"));
-			const FVals Got = Base::GetView(ClientRequest.All(Model), Root.Id(), TextIn(Root, "type"));
-			return Reply({{"id", Id}, {"combined", std::string(Got.Get("arch").AsStr())}});
-		}
-
 	} // namespace
 
 	FReply AnswerDebug(const Core::Auth::FWho& Who, bool bPost, const std::vector<std::string>& Parts, const std::string& Body)
 	{
-		if (Parts.size() != 3 || (Parts[2] != "screen" && Parts[2] != "record" && Parts[2] != "view"))
+		// A view's XML is not changed from debug mode until Studio's plan says how views are edited (the owner, 2026-12-19).
+		if (Parts.size() != 3 || (Parts[2] != "screen" && Parts[2] != "record"))
 		{
-			RefuseRequest(404, "debug mode asks /api/debug/screen, /api/debug/record and /api/debug/view");
+			RefuseRequest(404, "debug mode asks /api/debug/screen and /api/debug/record");
 		}
 		if (!bPost)
 		{
@@ -229,10 +182,6 @@ namespace Strata::Server
 		}
 		const FJson In = ParseBody(Body);
 		FRequest ClientRequest(Who);
-		if (Parts[2] == "view")
-		{
-			return EditViewJson(ClientRequest, In);
-		}
 		return Reply(Parts[2] == "screen" ? ScreenJson(ClientRequest, In) : RecordJson(ClientRequest, In));
 	}
 

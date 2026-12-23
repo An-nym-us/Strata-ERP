@@ -400,6 +400,28 @@ STRATA_STATIC_APP(AppTdoc, "tdoc", "1.0", "")
 {
 	App.Register<FTDoc, FTLine, FTStamped, FTTagged, FTMixed, FTWizard>();
 }
+// A key where no value counts as a value, and an index over the records not done (Inventory's quants and moves).
+struct FTKeyed : TModel<FTKeyed>
+{
+	static constexpr auto _name = "t.keyed";
+	static constexpr auto _description = "Keyed";
+
+	FInteger Product = Integer("product");
+	FInteger Lot = Integer("lot");
+	FChar State = Char("state");
+
+	FConstraint ProductLotKey = UniqueKey("product_lot_key", {"product", "lot"}, "One a product and lot");
+	FConstraint OpenOnes = Index("open_by_product", {"product", "lot"}, FDomain{{"state", ST_NE, "done"}});
+	FConstraint ByState = Index("by_state", {"state", "product"});
+};
+STRATA_STATIC_APP(AppTkeyed, "tkeyed", "1.0", "")
+{
+	App.Register<FTKeyed>();
+}
+STRATA_STATIC_APP(AppTbadindex, "tbadindex", "1.0", "")
+{
+	App.Model("t.badindex").Field("name", Char()).Index("far", {"name"}, FDomain{{"nope", ST_EQ, 1}});
+}
 STRATA_STATIC_APP(AppTbadrule, "tbadrule", "1.0", "")
 {
 	App.Model("t.badrule").Field("name", Char()).Unique("nope_uniq", {"nope"}, "never");
@@ -528,6 +550,40 @@ static void ModelTests()
 		Cherry.Unlink();
 		CHECK_EQ(NamesOf(All.Exists()), (FStrings{"Apple", "Banana"}));
 		CHECK_EQ(NamesOf(Docs.Browse({Banana.Id(), 999999, Apple.Id()}).Exists()), (FStrings{"Banana", "Apple"}));
+		Env.Rollback();
+	});
+
+	Run("an empty set keeps its model through filtered and mapped, and whatever is done to none does nothing", [&]
+	{
+		Begin({"tdoc"});
+		auto Handle = Host::NewEnv();
+		FEnv Env(Handle.get());
+		FTDoc Docs = Cast<FTDoc>(Env["t.doc"]);
+		FTDoc Apple = Docs.Create({{"name", "Apple"}, {"qty", 2}});
+		const FRecordset None = Base::Search(Env["t.doc"], FDomain{{"name", ST_EQ, "nothing"}});
+		// none from none, and none halfway along a path (Apple has no parent): still of the model the path leads to
+		const FRecordset Parents = None.Filtered([](FRecordset)
+		{ return true; }).Mapped("parent_id.parent_id");
+		const FRecordset Beyond = FRecordset(Apple).Mapped("parent_id.parent_id.line_ids");
+		CHECK(Parents.IsEmpty() && Beyond.IsEmpty());
+		CHECK_EQ(NamesOf(Parents | Apple), (FStrings{"Apple"}));
+		CHECK((Beyond | Env["t.line"]).IsEmpty());
+		CHECK_ERROR("cannot be put together", Beyond | Apple);
+		CHECK_ERROR("field 'name' does not lead to the records of one model", None.Mapped("name")); // a value, not records
+		// through a field kept on the record a user is (its partner): still where that field leads
+		const FRecordset Countries = Base::Search(Env["res.users"], FDomain{{"login", ST_EQ, "nobody here"}}).Mapped("country_id");
+		CHECK(Countries.IsEmpty() && (Countries | Env["res.country"]).IsEmpty());
+		CHECK_ERROR("cannot be put together", Countries | Apple);
+		// done to none: nothing, and no error
+		Parents.LockForChange();
+		CHECK(Base::Write(Parents, Env.Vals({{"name", "changed"}})));
+		CHECK(Base::Unlink(Parents));
+		CHECK(Base::Unlink(Beyond));
+		Parents.AddTo("price", {});
+		CHECK_EQ(Base::SearchCount(Env["t.doc"], FDomain{{"name", ST_EQ, "Apple"}}), int64_t(1));
+		// a set of no model at all is refused with an error, never a crash of the host
+		CHECK_ERROR("records of no model", FRecordset(Env.Raw(), st_rs{}).LockForChange());
+		CHECK_ERROR("records of no model", FRecordset(Env.Raw(), st_rs{}).AddTo("price", {}));
 		Env.Rollback();
 	});
 
@@ -1619,6 +1675,44 @@ static void FieldTests()
 		CHECK(!Install({"tbadkept"}, &Why) && Has(Why, "rule 'kept' of model 't.badkept' names the field 'far', which is not stored with the record"));
 	});
 
+	Run("rules: a unique key counts no value as a value; an index over some records refuses nothing and is made in the database", [&]
+	{
+		const std::string Where = GPostgres.empty() ? std::string("memory") : FreshSchema("keyed");
+		CHECK(Start(Where));
+		CHECK(Install({"tkeyed"}));
+		{
+			auto Handle = Host::NewEnv();
+			FEnv Env(Handle.get());
+			FTKeyed Keyed = Cast<FTKeyed>(Env["t.keyed"]);
+			Keyed.Create({{"product", 1}, {"state", "open"}});
+			CHECK_ERROR("One a product and lot", Env.Atomic([&]
+			{ Keyed.Create({{"product", 1}}); })); // neither has a lot: alike
+			Keyed.Create({{"product", 1}, {"lot", 5}, {"state", "open"}});
+			Keyed.Create({{"product", 2}, {"state", "open"}});
+			Keyed.Create({{"lot", 5}, {"state", "open"}});
+			CHECK_ERROR("One a product and lot", Env.Atomic([&]
+			{ Keyed.Create({{"product", 1}, {"lot", 5}, {"state", "done"}}); }));
+			CHECK_EQ(Keyed.SearchCount(FDomain{{"state", ST_EQ, "open"}}), int64_t(4)); // the indexes refused none of them
+			Env.Commit();
+		}
+		if (!GPostgres.empty())
+		{
+			const FStrings Indexes = StoredIndexes(Where, "t_keyed");
+			// The one made under this name, whatever the schema: how PostgreSQL itself writes it.
+			const auto Made = [&](const std::string& Start, const std::string& Over)
+			{
+				return std::any_of(Indexes.begin(), Indexes.end(), [&](const std::string& One)
+				{ return One.starts_with(Start + " ON ") && One.ends_with(".t_keyed USING btree " + Over); });
+			};
+			CHECK(Made("CREATE INDEX t_keyed_open_by_product", "(product, lot) WHERE (state <> 'done'::text)"));
+			CHECK(Made("CREATE INDEX t_keyed_by_state", "(state, product)"));
+			CHECK(Made("CREATE UNIQUE INDEX t_keyed_product_lot_key", "(product, lot) NULLS NOT DISTINCT"));
+			CHECK_EQ(Indexes.size(), size_t(4)); // and the key of the table
+		}
+		std::string Why;
+		CHECK(!Install({"tbadindex"}, &Why) && Has(Why, "rule 'far' of model 't.badindex' names the field 'nope', which the model does not have"));
+	});
+
 	Run("rules: one that a later app declares by the same name takes the place of the earlier one", [&]
 	{
 		Begin({"ttypes", "ttypesmore"});
@@ -1728,7 +1822,7 @@ static void FieldTests()
 	});
 }
 
-static const FArea GArea("models", {&AppTbadinverse, &AppTbadcurrency, &AppTbadlist, &AppTtypes, &AppTbadtypes, &AppTdoc, &AppTbadrule, &AppTbadcheck, &AppTbadany, &AppTbadkept, &AppTtypesmore, &AppTbaddefault}, []
+static const FArea GArea("models", {&AppTbadinverse, &AppTbadcurrency, &AppTbadlist, &AppTtypes, &AppTbadtypes, &AppTdoc, &AppTkeyed, &AppTbadindex, &AppTbadrule, &AppTbadcheck, &AppTbadany, &AppTbadkept, &AppTtypesmore, &AppTbaddefault}, []
 {
 	ModelTests();
 	FieldTests();

@@ -1,4 +1,5 @@
 // Creates the pg pools for the hub's own history database and each read-only watched PostgreSQL login.
+import { readFileSync } from 'node:fs'
 import pg from 'pg'
 
 const { Pool } = pg
@@ -15,6 +16,27 @@ function logPoolErrors(pool, label) {
   })
 }
 
+// A host that is this computer: a name or address of loopback, or a folder of PostgreSQL's sockets.
+function isThisComputer(host) {
+  return !host || host.startsWith('/') || /^(localhost|127(\.\d{1,3}){3}|::1|\[::1\])$/i.test(host)
+}
+
+// How a PostgreSQL at `host` is reached: as it is on this computer; anywhere else only encrypted, its certificate checked
+// against the authorities in `caFile` or the system's, so a password and what is read never cross a network in clear.
+export function encryptionFor(host, caFile) {
+  if (isThisComputer(host)) {
+    return false
+  }
+  if (!caFile) {
+    return { rejectUnauthorized: true }
+  }
+  try {
+    return { rejectUnauthorized: true, ca: readFileSync(caFile, 'utf8') }
+  } catch {
+    throw new Error(`the authorities file ${caFile} cannot be read`)
+  }
+}
+
 // The connection settings for the monitor's history database, where the hub may create tables and write rows.
 export function historyPoolOptions(config) {
   return {
@@ -23,6 +45,7 @@ export function historyPoolOptions(config) {
     user: config.dbUser,
     database: config.dbName,
     password: config.dbPassword,
+    ssl: encryptionFor(config.dbHost, config.dbCaFile),
     max: 4,
     connectionTimeoutMillis: 10000,
   }
@@ -36,6 +59,7 @@ export function watchPoolOptions(watch) {
     user: watch.user,
     database: watch.database,
     password: watch.password,
+    ssl: encryptionFor(watch.host, watch.caFile),
     max: 1,
     connectionTimeoutMillis: WATCH_CONNECT_TIMEOUT_MS,
     statement_timeout: WATCH_STATEMENT_TIMEOUT_MS,

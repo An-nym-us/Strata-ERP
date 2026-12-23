@@ -17,12 +17,17 @@ namespace Strata::Server
 		{ // a session works in the companies it kept, or in the user's own until it chooses; a key in all of the user's
 			Core::WorkIn(OwnEnv, Who.Companies, true);
 		}
-		if (const int Seconds = GRequestSeconds.load(); Seconds > 0)
-		{
-			OwnEnv->Transaction.LimitTime(Seconds * 1000);
-		}
+		LimitToRequestTime(OwnEnv);
 		RightsAtStart = Core::RightsOverAccess(OwnEnv);
 		Asking = OwnEnv; // last: if the above throws, the destructor does not run to take it back
+	}
+
+	void LimitToRequestTime(Core::FEnv* Env)
+	{
+		if (const int Seconds = GRequestSeconds.load(); Seconds > 0)
+		{
+			Env->Transaction.LimitTime(Seconds * 1000);
+		}
 	}
 
 	void LimitRequestTime(int Seconds)

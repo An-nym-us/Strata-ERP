@@ -140,6 +140,13 @@ namespace Strata::Core
 		uint32_t Kind;
 		st_hook_fn FunctionPointer;
 	};
+	// An HTTP route an app answers itself: a path prefix and who may call it.
+	struct FRouteDef
+	{
+		std::string Prefix;
+		uint32_t Access = 0; // st_route_access
+		st_route_fn FunctionPointer = nullptr;
+	};
 	struct FSubDef
 	{
 		st_name Event;
@@ -150,7 +157,8 @@ namespace Strata::Core
 	struct FAppDef
 	{
 		std::string Name, Version, Summary, Path, Error;
-		std::vector<std::string> Depends; // the names of the apps in Needs
+		uint32_t BuiltFor = STRATA_ABI_VERSION; // the interface of the headers its library was built with
+		std::vector<std::string> Depends;       // the names of the apps in Needs
 		// One app this one depends on: the oldest version it accepts ("": any; "1.2" takes 1.2 or
 		// newer, below 2.0), and the version and interface of it that the build saw ("": not known).
 		struct FNeed
@@ -163,6 +171,7 @@ namespace Strata::Core
 		std::deque<FModelDef> Models;
 		std::vector<FServiceDef> Services;
 		std::vector<FHookDef> Hooks;
+		std::vector<FRouteDef> Routes;
 		std::vector<FSubDef> Subs;
 		// What it ships besides code; the bytes live in the app's library.
 		struct FFile

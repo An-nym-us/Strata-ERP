@@ -23,6 +23,11 @@ namespace Pretend
 			}
 			return Out;
 		}
+
+		int64_t Now()
+		{
+			return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+		}
 	} // namespace
 
 	FBucketHouse::FBucketHouse(bool bTls)
@@ -92,7 +97,8 @@ namespace Pretend
 		Again.Query = Request.Query;
 		Again.Body = Request.Body;
 		const std::string Path = "/the-bucket" + (Request.Object.empty() ? "" : "/" + Request.Object);
-		return Signed.contains("host") && Signed.contains("x-amz-content-sha256") && Signed["x-amz-content-sha256"] == Strata::Core::Crypto::Sha256Hex(Request.Body) &&
+		const bool bCopySigned = !Request.Headers.contains("x-amz-copy-source") || Signed.contains("x-amz-copy-source"); // else another object could be named
+		return bCopySigned && Signed.contains("host") && Signed.contains("x-amz-content-sha256") && Signed["x-amz-content-sha256"] == Strata::Core::Crypto::Sha256Hex(Request.Body) &&
 		       Said == Strata::Server::SignBucketRequest(Place(), Again, Path, Signed, Held("x-amz-date"));
 	}
 
@@ -141,6 +147,25 @@ namespace Pretend
 		return First < Bytes.size() ? FSaid{"206 Partial Content", Bytes.substr(First, Upto - First + 1)} : FSaid{"416 Range Not Satisfiable", "<Error><Code>InvalidRange</Code></Error>"};
 	}
 
+	// A copy inside the store, of the object it names as Amazon does: "/bucket/name", escaped.
+	FBucketHouse::FSaid FBucketHouse::Copy(const FAsked& Request)
+	{
+		const std::string Source = Unescaped(Request.Headers.at("x-amz-copy-source")), Start = "/the-bucket/";
+		const auto Found = Source.starts_with(Start) ? Objects.find(Source.substr(Start.size())) : Objects.end();
+		if (Found == Objects.end())
+		{
+			return {"404 Not Found", "<Error><Code>NoSuchKey</Code></Error>"};
+		}
+		if (CopyErrorsInside > 0)
+		{
+			--CopyErrorsInside;
+			return {"200 OK", "<Error><Code>InternalError</Code></Error>"};
+		}
+		const std::string Bytes = Found->second.Bytes;
+		Objects[Request.Object] = {Bytes, Now()};
+		return {"200 OK", "<CopyObjectResult><ETag>\"copied\"</ETag></CopyObjectResult>"};
+	}
+
 	FBucketHouse::FSaid FBucketHouse::Answer(const FAsked& Request)
 	{
 		const std::lock_guard Lock(Mutex);
@@ -163,13 +188,17 @@ namespace Pretend
 		{
 			return List(Request.Query);
 		}
+		if (Request.Method == "PUT" && Request.Headers.contains("x-amz-copy-source"))
+		{
+			return Copy(Request);
+		}
 		if (Request.Method == "PUT")
 		{
 			if (Request.Headers.contains("if-none-match") && Objects.contains(Request.Object))
 			{
 				return {"412 Precondition Failed", ""};
 			}
-			Objects[Request.Object] = {Request.Body, std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count()};
+			Objects[Request.Object] = {Request.Body, Now()};
 			return {"200 OK", ""};
 		}
 		if (Request.Method == "DELETE")

@@ -10,11 +10,13 @@
 #include "live/Presence.h"
 #include "login/LoginSlowdown.h"
 #include "login/Passwords.h"
+#include "login/Sessions.h"
 #include "mounting/Runtime.h"
 #include "server/Certificate.h"
 #include "server/Gate.h"
 #include "server/HttpEdge.h"
 #include "server/ServerActions.h"
+#include "server/ServerAppRoutes.h"
 #include "server/ServerApps.h"
 #include "server/ServerCertificate.h"
 #include "server/ServerFiles.h"
@@ -30,6 +32,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -71,6 +74,29 @@ namespace Strata::Server
 	}
 
 	// The answer to one request, or what went wrong with it thrown.
+	static FReply AnswerSignedIn(const Core::Auth::FWho& Who, const std::string& Method, const std::string& Path, const std::string& Body, const FHeaders& In,
+	                             const std::vector<std::string>& Parts, std::optional<FInside>& Inside)
+	{
+		const bool bApps = Parts.size() > 2 && Parts[1] == "apps";
+		if (bApps)
+		{ // it goes in by itself, and then waits until nobody is inside
+			Inside.reset();
+		}
+		const bool bFiles = Parts.size() > 1 && Parts[1] == "files" && (Method == "GET" || Method == "POST");
+		const bool bCertificate = Parts.size() > 1 && Parts.size() < 4 && Parts[1] == "certificate";
+		FReply Out = bApps ? ChangeApps(Who, Method, Parts, Body) : bFiles     ? AnswerFiles(Who, Method == "POST", Parts, Body, In)
+		                                                        : bCertificate ? AnswerCertificate(Who, Method, Path, Body, In)
+		                                                                       : Route(Who, Method, Path, Body);
+		// untested (always so; never so): whoever is inside goes out and in again; outside, only the cookie is made
+		if (bApps)
+		{
+			Inside.emplace(); // untested: see above
+		}
+		Session::Renew(Out, Who, In);
+		return Out;
+	}
+
+	// The answer to one request, or what went wrong with it thrown.
 	static FReply Answer(const std::string& Method, const std::string& Path, const std::string& Body, const FHeaders& In)
 	{
 		if (Path.rfind(FilesPath, 0) != 0 && Core::NestedDeeperThan(Body, Core::DeepestJson))
@@ -85,6 +111,10 @@ namespace Strata::Server
 		if (Parts.size() >= 2 && Parts[0] == "api" && Parts[1] == "session")
 		{
 			return Session::Route(Method, Parts, Body, In);
+		}
+		if (std::optional<FReply> AppReply = AnswerPublicAppRoute(Method, Path, Body, In))
+		{
+			return *AppReply;
 		}
 		if (!Parts.empty() && Parts[0] == "open")
 		{
@@ -105,28 +135,16 @@ namespace Strata::Server
 			return Reply(FJson{{"later", true}, {"wait", Live::FPace::Soonest}});
 		}
 		const Core::Auth::FWho Who = Session::Identify(In, !bOnlyLooks && !Session::IsAskedByItself(In));
-		if (!Who.Uid || Who.bMustChange || Who.bMustSetUp)
+		if (std::optional<FReply> Refused = Session::RefusedBeforeAnything(Who, In))
 		{
-			return !Who.Uid ? Session::LoginFirst() : Who.bMustChange ? Session::ChangeFirst()
-			                                                          : Session::SetUpFirst();
+			return std::move(*Refused);
 		}
-		const bool bApps = Parts.size() > 2 && Parts[1] == "apps";
-		if (bApps)
-		{ // it goes in by itself, and then waits until nobody is inside
-			Inside.reset();
-		}
-		const bool bFiles = Parts.size() > 1 && Parts[1] == "files" && (Method == "GET" || Method == "POST");
-		const bool bCertificate = Parts.size() > 1 && Parts.size() < 4 && Parts[1] == "certificate";
-		FReply Out = bApps ? ChangeApps(Who, Method, Parts, Body) : bFiles     ? AnswerFiles(Who, Method == "POST", Parts, Body, In)
-		                                                        : bCertificate ? AnswerCertificate(Who, Method, Path, Body, In)
-		                                                                       : Route(Who, Method, Path, Body);
-		// untested (always so; never so): whoever is inside goes out and in again; outside, only the cookie is made
-		if (bApps)
+		if (std::optional<FReply> AppReply = AnswerUserAppRoute(Who, Method, Path, Body, In))
 		{
-			Inside.emplace(); // untested: see above
+			Session::Renew(*AppReply, Who, In);
+			return *AppReply;
 		}
-		Session::Renew(Out, Who, In);
-		return Out;
+		return AnswerSignedIn(Who, Method, Path, Body, In, Parts, Inside);
 	}
 
 	FReply Handle(const std::string& Method, const std::string& Path, const std::string& Body, const FHeaders& In)
@@ -142,6 +160,8 @@ namespace Strata::Server
 	{
 		std::unique_ptr<Core::FServedCertificate> Certificate; // what connections are encrypted with; none: they are not
 		std::function<std::pair<std::string, std::string>()> LookForCertificate;
+		std::function<std::vector<std::tuple<std::string, std::string, std::string>>()> LookForDatabaseCertificates;
+		std::function<std::string(const std::string&)> DatabaseOf;
 		std::unique_ptr<httplib::Server> Http = std::make_unique<httplib::Server>(); // after the certificate: it goes first
 		std::thread Thread;
 		int Port = 0;
@@ -150,8 +170,10 @@ namespace Strata::Server
 		std::string Client;                // the folder of pages ServeClient() was given
 		std::shared_ptr<IAnswers> Answers = AnswersOfThisServer();
 		std::string Secret;                      // of the front door it stands behind; empty: none
+		std::vector<std::string> TrustedProxies; // that may say who a request came from
 		std::function<bool()> AskForCertificate; // none: certificates are not asked for
 		std::thread Asking;
+		bool bLooksHourly = false; // LookForCertificatesHourly()
 		std::mutex AskingLock;
 		std::condition_variable AskingWakes;
 	};
@@ -202,12 +224,24 @@ namespace Strata::Server
 		Impl->LookForCertificate = std::move(Look);
 	}
 
+	void FServer::RenewDatabaseCertificatesFrom(std::function<std::vector<std::tuple<std::string, std::string, std::string>>()> Look,
+	                                            std::function<std::string(const std::string&)> DatabaseOf)
+	{
+		Impl->LookForDatabaseCertificates = std::move(Look);
+		Impl->DatabaseOf = std::move(DatabaseOf);
+	}
+
 	void FServer::AskForCertificatesWith(std::function<bool()> Ask)
 	{
 		Impl->AskForCertificate = std::move(Ask);
 	}
 
-	// Asks for a certificate until the server stops: soon after the start, then once an hour.
+	void FServer::LookForCertificatesHourly()
+	{
+		Impl->bLooksHourly = true;
+	}
+
+	// Asks for a certificate, or only looks for a newer one, until the server stops: soon after the start, then once an hour.
 	void FServer::KeepAskingForCertificates()
 	{
 		std::unique_lock<std::mutex> Held(Impl->AskingLock);
@@ -218,7 +252,11 @@ namespace Strata::Server
 			Held.unlock();
 			TryJob([this](std::string&)
 			{
-				if (Impl->AskForCertificate() && RenewCertificate()) // untested (always so): both say the same once the database holds the new one
+				if (!Impl->AskForCertificate)
+				{
+					LookForNewerCertificate();
+				}
+				else if (Impl->AskForCertificate() && RenewCertificate()) // untested (always so): both say the same once the database holds the new one
 				{
 					std::printf("the certificate given out is in use; its fingerprint (SHA-256) is\n  %s\n", Core::CertificateFingerprint(Impl->Certificate->Certificate()).c_str());
 				}
@@ -229,6 +267,18 @@ namespace Strata::Server
 
 	bool FServer::RenewCertificate()
 	{
+		if (Impl->LookForDatabaseCertificates && Impl->Certificate)
+		{
+			std::map<std::string, Core::FCertificate> ByDatabase;
+			for (auto& [Database, Certificate, Key] : Impl->LookForDatabaseCertificates())
+			{
+				ByDatabase[Database] = Core::FCertificate{std::move(Certificate), std::move(Key)};
+			}
+			for (const std::string& Problem : Impl->Certificate->TakeForDatabases(ByDatabase, Impl->DatabaseOf))
+			{
+				std::fprintf(stderr, "warning: a certificate given on the Settings screen is not used: %s\n", Problem.c_str());
+			}
+		}
 		if (!Impl->LookForCertificate)
 		{
 			return false;
@@ -262,7 +312,7 @@ namespace Strata::Server
 		Core::Auth::MakeNobodysPassword(); // no login pays for it: every refusal takes one run of the hash, the first one too
 		httplib::Server& Http = *Impl->Http;
 		SetUpAnswers(Http, FEdgeSetup{Impl->Certificate.get(), Impl->Answers, Impl->Secret, [this]
-		{ RenewCertificate(); }});
+		{ RenewCertificate(); }, Impl->TrustedProxies});
 		if (Impl->Certificate && !Core::IsOwnCertificate(Impl->Certificate->Certificate()))
 		{ // from now on browsers ask for this name encrypted only. Not with Strata's own certificate: one who has not
 			// trusted it yet could then not reach the server at all.
@@ -285,7 +335,7 @@ namespace Strata::Server
 		Impl->Thread = std::thread([this]
 		{ Impl->Http->listen_after_bind(); });
 		// untested (always so): a server that asks nobody would call nothing five seconds after it starts, and say so
-		if (Impl->AskForCertificate)
+		if (Impl->AskForCertificate || Impl->bLooksHourly)
 		{
 			Impl->Asking = std::thread([this]
 			{ KeepAskingForCertificates(); });
@@ -319,6 +369,11 @@ namespace Strata::Server
 		Impl->Secret = Secret;
 	}
 
+	void FServer::TrustProxies(std::vector<std::string> Addresses)
+	{
+		Impl->TrustedProxies = std::move(Addresses);
+	}
+
 	void FServer::DoHourlyWork()
 	{
 		TryJob([](std::string&)
@@ -326,20 +381,26 @@ namespace Strata::Server
 			const FInside Inside;
 			Host::Vacuum(3600); // wizards' records that nobody needs any more
 		});
-		TryJob([this](std::string&) { // a newer one, or one given on the Settings screen of another server of the database
-			if (RenewCertificate())   // untested (always so; never so): it is taken up either way, this only says so
-			{
-				std::printf("the certificate was renewed; its fingerprint (SHA-256) is now:\n  %s\n", Core::CertificateFingerprint(Impl->Certificate->Certificate()).c_str());
-			}
-		});
-		TryJob([this](std::string&)
+		TryJob([](std::string&) // logins and browsers whose end has come
 		{
-			// untested: once an hour, which no test waits for; NoteIfCertificateEnds is tested by itself
-			if (Impl->Certificate)
-			{
-				NoteIfCertificateEnds(Impl->Certificate->Certificate()); // untested: as above
-			}
+			const FInside Inside;
+			Core::Auth::ForgetEndedLogins();
 		});
+		TryJob([this](std::string&) // a newer one, or one given on the Settings screen of another server of the database
+		{ LookForNewerCertificate(); });
+	}
+
+	void FServer::LookForNewerCertificate()
+	{
+		if (RenewCertificate()) // untested (always so; never so): it is taken up either way, this only says so
+		{
+			std::printf("the certificate was renewed; its fingerprint (SHA-256) is now:\n  %s\n", Core::CertificateFingerprint(Impl->Certificate->Certificate()).c_str());
+		}
+		// untested: once an hour, which no test waits for; NoteIfCertificateEnds is tested by itself
+		if (Impl->Certificate)
+		{
+			NoteIfCertificateEnds(Impl->Certificate->Certificate()); // untested: as above
+		}
 	}
 
 	void FServer::StartJobs(int Workers, int EverySeconds)

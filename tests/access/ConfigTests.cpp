@@ -1,6 +1,7 @@
 // The settings apps declare: whose value holds (a company's own, its parent company's, the one
 // everyone starts with, a user's own), who may read and change them, secrets, the Odoo key a
 // setting takes over, what an upgrade and an uninstall leave, and the switch that stands for a role.
+#include "login/AuthParts.h"
 #include "worlds/LoginWorld.h"
 
 #include <regex>
@@ -675,7 +676,7 @@ static void ConfigTests()
 		{
 			AsSystem([&](FEnv& Env)
 			{
-				Base::Write(Base::Search(Env["res.users.session"], FDomain{{"user_id", ST_EQ, FValue::Ref(World.FLoginWorld::Sal)}}), Env.Vals({{"last_seen", FValue(FDatetimeValue{FDatetimeValue::Now().Micros - SecondsAgo * 1000000})}}));
+				Core::Auth::ChangeKeyRows(Base::Search(Env["res.users.session"], FDomain{{"user_id", ST_EQ, FValue::Ref(World.FLoginWorld::Sal)}}), Env.Vals({{"last_seen", FValue(FDatetimeValue{FDatetimeValue::Now().Micros - SecondsAgo * 1000000})}}));
 				Env.Commit();
 			});
 		};
@@ -689,7 +690,7 @@ static void ConfigTests()
 		AsSystem([&](FEnv& Env)
 		{
 			const int64_t Now = FDatetimeValue::Now().Micros, Day = int64_t(24) * 3600 * 1000000;
-			Base::Write(Base::Search(Env["res.users.session"], FDomain{{"user_id", ST_EQ, FValue::Ref(World.FLoginWorld::Sal)}}), Env.Vals({{"last_seen", FValue(FDatetimeValue{Now - 3 * Day})}, {"expires", FValue(FDatetimeValue{Now - Day})}}));
+			Core::Auth::ChangeKeyRows(Base::Search(Env["res.users.session"], FDomain{{"user_id", ST_EQ, FValue::Ref(World.FLoginWorld::Sal)}}), Env.Vals({{"last_seen", FValue(FDatetimeValue{Now - 3 * Day})}, {"expires", FValue(FDatetimeValue{Now - Day})}}));
 			Env.Commit();
 		});
 		CHECK_EQ(World.Save(World.Admin, {{"session_days", 7}}).Status, 200);

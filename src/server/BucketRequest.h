@@ -75,6 +75,9 @@ namespace Strata::Server
 		FBucketAnswer Ask(const FBucketRequest& Request) const;
 		// The objects whose names begin so, in the order of their names; from `More` of a list on.
 		FBucketList List(const std::string& Beginning, const std::string& More) const;
+		// Copies an object to another name in the bucket, its bytes never passing here (CopyObject). The status is 200 only when
+		// the store says it copied: Amazon may answer 200 and put an error inside.
+		FBucketAnswer Copy(const std::string& From, const std::string& To) const;
 		const std::string& Name() const
 		{
 			return Place.Bucket;

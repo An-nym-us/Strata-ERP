@@ -18,32 +18,32 @@ namespace Strata::Core::Auth
 
 	int64_t FSessionRows::LifeOf(st_id Uid) const
 	{
-		const Host::FEnvPtr Theirs = Host::NewEnvAs(Uid);
-		const int64_t Days = PlanOf(Owner(Theirs.get()))->LoginDays;
+		const int64_t Days = PlanOfUser(System, Uid)->LoginDays;
 		return std::max<int64_t>(1, Days ? Days : System.Setting("session_days").AsInt()) * 24 * 3600;
 	}
 
-	std::string FSessionRows::Add(st_id Uid, const char* Kind, int64_t Seconds, int64_t TrustedUntil) const
+	FAddedRow FSessionRows::Add(FVals Values, int64_t Seconds) const
 	{
-		const std::string Token = Crypto::NewToken();
+		FAddedRow Out{Crypto::NewToken(), 0};
 		const FDatetimeValue At = FDatetimeValue::Now();
-		Base::Create(System["res.users.session"], System.Vals({{"user_id", FValue::Ref(Uid)},
-		                                                       {"token_hash", Crypto::Sha256Hex(Token)},
-		                                                       {"kind", Kind},
-		                                                       {"last_seen", FValue(At)},
-		                                                       {"trusted_until", TrustedUntil ? FValue(FDatetimeValue{TrustedUntil}) : FValue()},
-		                                                       {"expires", FValue(FDatetimeValue{At.Micros + Seconds * Second})}}));
-		return Token;
+		Values.Set("token_hash", FValue(Crypto::Sha256Hex(Out.Token)));
+		Values.Set("last_seen", FValue(At));
+		Values.Set("expires", FValue(FDatetimeValue{At.Micros + Seconds * Second}));
+		Out.Id = MakeKeyRow(System, "res.users.session", Values).Id();
+		return Out;
 	}
 
-	std::string FSessionRows::AddLogin(st_id Uid) const
+	FAddedRow FSessionRows::AddLogin(st_id Uid, const FNewLogin& What) const
 	{
-		return Add(Uid, "session", LifeOf(Uid), 0);
+		const auto Row = [](st_id Id)
+		{ return Id ? FValue::Ref(Id) : FValue(); };
+		return Add(System.Vals({{"user_id", FValue::Ref(Uid)}, {"kind", "session"}, {"device_id", Row(What.Device)}, {"passkey_id", Row(What.Passkey)}, {"browser", What.Where.Browser}, {"system", What.Where.System}, {"address", What.Where.Address}}), What.Seconds);
 	}
 
-	std::string FSessionRows::AddBrowser(st_id Uid, int64_t TrustedUntil) const
+	FAddedRow FSessionRows::AddBrowser(st_id Uid, int64_t TrustedUntil, const FWhere& Where) const
 	{
-		return Add(Uid, "device", DeviceSeconds, TrustedUntil);
+		const FValue Trusted = TrustedUntil ? FValue(FDatetimeValue{TrustedUntil}) : FValue();
+		return Add(System.Vals({{"user_id", FValue::Ref(Uid)}, {"kind", "device"}, {"trusted_until", Trusted}, {"browser", Where.Browser}, {"system", Where.System}, {"address", Where.Address}}), DeviceSeconds);
 	}
 
 	FRecordset FSessionRows::OfToken(std::string_view Token, const char* Kind) const
@@ -94,11 +94,10 @@ namespace Strata::Core::Auth
 		return Base::Search(System["res.users.session"], FDomain{{"user_id", ST_EQ, FValue::Ref(Uid)}, {"kind", ST_EQ, "device"}, {"trusted_until", ST_GT, FValue(FDatetimeValue::Now())}}.OrderBy("last_seen desc, id desc"));
 	}
 
-	FKnownBrowser KnownBrowser(std::string_view Device)
+	FKnownBrowser KnownBrowser(const Strata::FEnv& System, std::string_view Device)
 	{
-		FSystem SystemLogin;
 		const int64_t Now = FDatetimeValue::Now().Micros;
-		const FRecordset Known = FSessionRows(SystemLogin.Env).Browser(Device);
+		const FRecordset Known = FSessionRows(System).Browser(Device);
 		// untested: to the microsecond
 		const bool bLasts = !Known.IsEmpty() && Known.Get("expires").AsDatetime().Micros > Now;
 		if (!bLasts)
@@ -110,10 +109,22 @@ namespace Strata::Core::Auth
 		return {Known.Id(), Known.Related("user_id").Id(), Until > Now ? Until : 0};
 	}
 
+	FKnownBrowser KnownBrowser(std::string_view Device)
+	{
+		FSystem SystemLogin;
+		return KnownBrowser(SystemLogin.Env, Device);
+	}
+
+	FKnownBrowser KnownBrowserOf(const Strata::FEnv& System, std::string_view Device, st_id Uid)
+	{
+		const FKnownBrowser Browser = KnownBrowser(System, Device);
+		return Browser.Uid == Uid ? Browser : FKnownBrowser{};
+	}
+
 	FKnownBrowser KnownBrowserOf(std::string_view Device, st_id Uid)
 	{
-		const FKnownBrowser Browser = KnownBrowser(Device);
-		return Browser.Uid == Uid ? Browser : FKnownBrowser{};
+		FSystem SystemLogin;
+		return KnownBrowserOf(SystemLogin.Env, Device, Uid);
 	}
 
 	// ---- whose a session is ------------------------------------------------------------
@@ -155,7 +166,7 @@ namespace Strata::Core::Auth
 		if (bLongAgo)
 		{
 			Who.bNoted = true;
-			Base::Write(Session, SystemLogin.Env.Vals({{"last_seen", FValue(FDatetimeValue{At})}, {"expires", FValue(FDatetimeValue{At + Life * Second})}}));
+			ChangeKeyRows(Session, SystemLogin.Env.Vals({{"last_seen", FValue(FDatetimeValue{At})}, {"expires", FValue(FDatetimeValue{At + Life * Second})}}));
 			SystemLogin.Env.Commit();
 		}
 		return Who;
@@ -170,7 +181,7 @@ namespace Strata::Core::Auth
 	void KeepCompanies(std::string_view Token, const std::vector<st_id>& Companies)
 	{
 		FSystem SystemLogin;
-		Base::Write(FSessionRows(SystemLogin.Env).Login(Token), SystemLogin.Env.Vals({{"companies", FValue(nlohmann::json(Companies).dump())}}));
+		ChangeKeyRows(FSessionRows(SystemLogin.Env).Login(Token), SystemLogin.Env.Vals({{"companies", FValue(nlohmann::json(Companies).dump())}}));
 		SystemLogin.Env.Commit();
 	}
 
@@ -198,14 +209,20 @@ namespace Strata::Core::Auth
 		}
 	} // namespace
 
-	void NoteWhere(std::string_view Token, std::string_view Agent, std::string_view Address)
+	FWhere WhereFrom(std::string_view Agent, std::string_view Address)
 	{
-		FSystem SystemLogin;
 		// Most browsers name others they are like as well: the order says which name is their own.
 		const char* const Browser = NamedIn(Agent, {{"Edg", "Edge"}, {"OPR/", "Opera"}, {"Firefox/", "Firefox"}, {"FxiOS/", "Firefox"}, {"Chrome/", "Chrome"}, {"CriOS/", "Chrome"}, {"Safari/", "Safari"}});
 		const char* const System = NamedIn(Agent, {{"Windows", "Windows"}, {"Android", "Android"}, {"iPhone", "iPhone"}, {"iPad", "iPad"}, {"Macintosh", "Mac"}, {"Linux", "Linux"}});
+		return {Browser, System, std::string(Address)};
+	}
+
+	void NoteWhere(std::string_view Token, std::string_view Agent, std::string_view Address)
+	{
+		FSystem SystemLogin;
+		const FWhere Where = WhereFrom(Agent, Address);
 		const FRecordset Made = FSessionRows(SystemLogin.Env).KeptLogin(Token);
-		Base::Write(Made | Made.Related("device_id"), SystemLogin.Env.Vals({{"browser", Browser}, {"system", System}, {"address", Address}}));
+		ChangeKeyRows(Made | Made.Related("device_id"), SystemLogin.Env.Vals({{"browser", Where.Browser}, {"system", Where.System}, {"address", Where.Address}}));
 		SystemLogin.Env.Commit();
 	}
 
@@ -251,6 +268,7 @@ namespace Strata::Core::Auth
 		{
 			return false;
 		}
+		Note(SystemLogin.Env, One.Related("user_id").Id(), "login_ended", Uid);
 		Base::Unlink(One.Related("device_id") | One); // the browser is a stranger again: trusted no longer
 		SystemLogin.Env.Commit();
 		return true;
@@ -265,9 +283,26 @@ namespace Strata::Core::Auth
 		const size_t Open = (Rows.OpenOf(Uid) - This).Num();
 		// Those that have ended by themselves go too: with a longer life for logins they would be good again. And every
 		// other browser is a stranger again: none is trusted to come back without a code.
-		Base::Unlink(Base::Search(SystemLogin.Env["res.users.session"], FDomain{{"user_id", ST_EQ, FValue::Ref(Uid)}}) - This - This.Related("device_id"));
+		const FRecordset Others = Base::Search(SystemLogin.Env["res.users.session"], FDomain{{"user_id", ST_EQ, FValue::Ref(Uid)}}) - This - This.Related("device_id");
+		if (!Others.IsEmpty())
+		{
+			Note(SystemLogin.Env, Uid, "login_ended", Uid); // once for them all: who did it from a stolen login is seen too
+		}
+		Base::Unlink(Others);
 		SystemLogin.Env.Commit();
 		return Open;
+	}
+
+	void ForgetEndedLogins()
+	{
+		for (int64_t Found = EndedAtOnce; Found == EndedAtOnce;)
+		{
+			FSystem SystemLogin;
+			const FRecordset Ended = Base::Search(SystemLogin.Env["res.users.session"], FDomain{{"expires", ST_LT, FValue(FDatetimeValue::Now())}}.Limit(EndedAtOnce));
+			Found = Ended.Num();
+			Base::Unlink(Ended);
+			SystemLogin.Env.Commit();
+		}
 	}
 
 	void EndLoginsBy(const Strata::FEnv& System, st_id PasskeyId, std::string_view Token)

@@ -1,7 +1,7 @@
 // Unit tests of export and import as the screens do them: matching columns, reading how a file writes its days and numbers.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { loadComponent, moduleOf } from './component.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
@@ -120,10 +120,9 @@ test('the fields of a model are asked for once, until somebody else is at the sc
 
 const dialogFile = new URL('../src/exchange/ExportDialog.vue', import.meta.url)
 const exchangeFile = new URL('../src/shared/exchange.js', import.meta.url)
-const dataModule = (source) => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
 
 // onMounted is captured rather than registered so that a test can run the dialog's start itself.
-const vueStub = dataModule(
+const vueStub = moduleOf(
   [
     `export { computed, reactive, ref, watch, nextTick } from '${import.meta.resolve('vue')}'`,
     'export const mountedHooks = []',
@@ -132,20 +131,6 @@ const vueStub = dataModule(
   ].join('\n'),
 )
 const vueHooks = await import(vueStub)
-
-// Loads the component's own script block with its imports pointed at the real files (or a stub),
-// so the tests drive the setup() the browser uses. No template is compiled.
-async function loadComponent(file, stubs = {}) {
-  const found = /<script>([\s\S]*?)<\/script>/.exec(readFileSync(file, 'utf8'))
-  assert.ok(found)
-  const code = found[1].replace(/from '([^']+)'/g, (whole, spec) => {
-    if (spec === 'vue') {
-      return `from '${vueStub}'`
-    }
-    return `from '${stubs[spec] || new URL(spec, file).href}'`
-  })
-  return (await import(dataModule(code))).default
-}
 
 // What the dialog asks of the server and of the screen's messages: set anew by each test.
 const dialogHooks = {
@@ -157,8 +142,9 @@ const dialogHooks = {
 }
 globalThis.exportDialogTest = dialogHooks
 const ExportDialog = await loadComponent(dialogFile, {
-  '../server/api.js': dataModule('export const api = { model: (...args) => globalThis.exportDialogTest.exportModel(...args) }'),
-  '../shared/exchange.js': dataModule(
+  vue: vueStub,
+  '../server/api.js': moduleOf('export const api = { model: (...args) => globalThis.exportDialogTest.exportModel(...args) }'),
+  '../shared/exchange.js': moduleOf(
     [
       `import { exportable } from '${exchangeFile.href}'`,
       'export { exportable }',
@@ -166,8 +152,8 @@ const ExportDialog = await loadComponent(dialogFile, {
       'export const saveFile = (file) => globalThis.exportDialogTest.saveFile(file)',
     ].join('\n'),
   ),
-  '../jobs/jobs.js': dataModule('export const EXPORT_AS_JOB = 20000\nexport const lookAtJobs = () => globalThis.exportDialogTest.lookAtJobs()'),
-  '../shared/store.js': dataModule(
+  '../jobs/jobs.js': moduleOf('export const EXPORT_AS_JOB = 20000\nexport const lookAtJobs = () => globalThis.exportDialogTest.lookAtJobs()'),
+  '../shared/store.js': moduleOf(
     [
       'export async function attempt(work) {',
       '  try {',

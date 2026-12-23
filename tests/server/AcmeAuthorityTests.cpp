@@ -562,6 +562,54 @@ static void ServerAskingTests()
 		CHECK(std::chrono::steady_clock::now() - Stopping < std::chrono::minutes(5)); // not an hour, as the next ask would be
 		CHECK_EQ(Asked.load(), 1);
 	});
+
+	Run("certificate: a server that runs no jobs, as the front door of many databases, still takes up a newer one by itself (F106)", []
+	{
+		std::string ErrorText;
+		const Core::FCertificate Old = Core::MakeCertificate({"127.0.0.1"}), New = Core::MakeCertificate({"127.0.0.1"});
+		std::atomic<int> Looked = 0;
+		Server::FServer Http;
+		CHECK(Http.Encrypt(Old.Certificate, Old.Key, ErrorText));
+		Http.RenewCertificateFrom([&]
+		{
+			++Looked;
+			return std::pair<std::string, std::string>{New.Certificate, New.Key};
+		});
+		Http.LookForCertificatesHourly();
+		CHECK(Http.Start("127.0.0.1", 0, ErrorText));
+		const auto Trusting = [&](const Core::FCertificate& One)
+		{ return Server::Request("127.0.0.1", Http.Port(), "GET", "/", "", {}, "application/json", One.Certificate).Status; };
+		CHECK(Becomes([&]
+		{ return Trusting(New) != 0; }));
+		CHECK(Trusting(Old) == 0 && Looked.load() == 1);
+	});
+
+	Run("certificate: a front door shows each database the certificate given on its own Settings screen, and only for names that open it (F25)", []
+	{
+		const FLoginWorld World;
+		std::string ErrorText;
+		const Core::FCertificate Own = Core::MakeCertificate({"127.0.0.1"}), Acme = Core::MakeCertificate({"acme.localhost"}),
+								 Taking = Core::MakeCertificate({"beta.localhost"}), Broken{Acme.Certificate, Own.Key};
+		std::vector<std::tuple<std::string, std::string, std::string>> Given{{"acme", Acme.Certificate, Acme.Key}, {"alpha", Taking.Certificate, Taking.Key}, {"gamma", Broken.Certificate, Broken.Key}};
+		Server::FServer Http;
+		CHECK(Http.Encrypt(Own.Certificate, Own.Key, ErrorText));
+		Http.RenewDatabaseCertificatesFrom([&]
+		{ return Given; }, [](const std::string& Name)
+		{ return Name.substr(0, Name.find('.')); });
+		CHECK(Http.Start("127.0.0.1", 0, ErrorText));
+		const auto Status = [&](const std::string& Name, const Core::FCertificate& Trusted)
+		{ return Server::Request(Name, Http.Port(), "GET", "/api/session", "", {}, "application/json", Trusted.Certificate).Status; };
+		CHECK_EQ(Status("acme.localhost", Acme), 0); // nothing looked yet
+		Http.RenewCertificate();
+		CHECK_EQ(Status("acme.localhost", Acme), 401); // its own, and the name is let in
+		CHECK_EQ(Status("ACME.localhost", Acme), 401);
+		CHECK_EQ(Status("127.0.0.1", Own), 401);
+		CHECK_EQ(Status("beta.localhost", Taking), 0); // alpha's certificate for beta's name: beta is not alpha's to take
+		CHECK_EQ(Status("gamma.localhost", Acme), 0);  // a key that is not the certificate's: not used, the server's own shown
+		Given.clear();
+		Http.RenewCertificate();
+		CHECK_EQ(Status("acme.localhost", Acme), 0); // forgotten on the Settings screen: gone at the next look
+	});
 }
 
 static const FArea GArea("acme authority", {}, []

@@ -208,6 +208,8 @@
 
 .f-header .f-wide {
   margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .f-sheet {
@@ -280,6 +282,12 @@
   font: inherit;
 }
 
+/* A text box grows only downwards, and never past the form it sits in (dragged wider, it went over the chatter). */
+textarea {
+  max-width: 100%;
+  resize: vertical;
+}
+
 /* Every drop-down shows the same small chevron, as far in from the right edge as its text is from the left. */
 select,
 select.f-input {
@@ -319,17 +327,54 @@ select:disabled {
 
 .statusbar {
   display: flex;
+  align-items: center;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.status-track {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.status-track::-webkit-scrollbar {
+  display: none;
 }
 
 .status {
-  padding: 4px 12px;
-  border: 1px solid transparent;
-  border-radius: 14px;
+  flex: none;
+  min-height: 28px;
+  padding: 4px 17px 4px 19px;
+  border: 0;
+  border-radius: 0;
   background: var(--ground);
   color: var(--ink-soft);
   font: inherit;
   font-size: 13px;
+  white-space: nowrap;
+  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 50%, calc(100% - 9px) 100%, 0 100%, 9px 50%);
+  transition: background 120ms, color 120ms;
+}
+
+.status:first-child {
+  padding-left: 13px;
+  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 50%, calc(100% - 9px) 100%, 0 100%);
+}
+
+.status:last-child {
+  padding-right: 13px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 9px 50%);
+}
+
+.status:disabled {
+  cursor: default;
+  opacity: 0.72;
 }
 
 .statusbar.clickable .status {
@@ -340,6 +385,63 @@ select:disabled {
   background: var(--accent);
   color: var(--accent-ink);
   font-weight: 600;
+  opacity: 1;
+}
+
+.status-more {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  font-weight: 400;
+}
+
+.status-more-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.status-more-toggle:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.status-caret {
+  font-size: 10px;
+  line-height: 1;
+}
+
+.statusbar .statusbar-list {
+  top: calc(100% + 4px);
+  right: 0;
+  left: auto;
+  width: auto;
+  min-width: 150px;
+  gap: 2px;
+  padding: 6px;
+}
+
+.statusbar-list .sp-item {
+  white-space: nowrap;
+}
+
+.statusbar-list .sp-item:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.statusbar-list .sp-item:disabled:hover {
+  background: none;
 }
 
 .f-notebook {

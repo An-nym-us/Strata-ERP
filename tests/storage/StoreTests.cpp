@@ -21,7 +21,7 @@ namespace
 	// A storage of its own with two tables alike, "left_row" and "right_row": a name, and a link to the other.
 	struct FStoreWorld
 	{
-		std::string Where = Storage("store");
+		std::string Where = Storage("My Store"); // a schema may be called anything: capitals and spaces are kept
 		std::unique_ptr<IStore> Store = MakeStore(Where);
 		static constexpr const char* Left = "left_row";
 		static constexpr const char* Right = "right_row";
@@ -150,6 +150,34 @@ static const FArea GArea("storage", {}, []
 		CHECK_EQ(World.Rows(World.Left), (FStrings{"first>" + std::to_string(Second), "third", "fifth>" + std::to_string(Second)}));
 		CHECK_EQ(World.Rows(World.Right), (FStrings{"second", "fourth>" + std::to_string(Third)}));
 		World.Store->Commit();
+	});
+
+	Run("storage: the counters of a column that goes go with it, no others, and stay when that is taken back", [&]
+	{
+		FStoreWorld World;
+		const std::string Going = CounterNameStart(World.Left, "size"), One = Going + "1", Two = Going + "2", Other = CounterNameStart(World.Left, "name") + "1";
+		const auto Taken = [&]
+		{
+			World.Store->Begin();
+			const std::vector<int64_t> Out{World.Store->CounterTaken(One), World.Store->CounterTaken(Two), World.Store->CounterTaken(Other)};
+			World.Store->Commit();
+			return Out;
+		};
+		World.Store->Begin();
+		for (const std::string& Name : {One, One, Two, Other})
+		{
+			World.Store->TakeFromCounter(Name);
+		}
+		World.Store->Commit();
+		CHECK(Taken() == (std::vector<int64_t>{2, 1, 1}));
+		World.Store->Begin();
+		World.Store->DeleteStored(FStoredParts{{}, {}, {Going}});
+		World.Store->Rollback();
+		CHECK(Taken() == (std::vector<int64_t>{2, 1, 1}));
+		World.Store->Begin();
+		World.Store->DeleteStored(FStoredParts{{}, {}, {Going}});
+		World.Store->Commit();
+		CHECK(Taken() == (std::vector<int64_t>{0, 0, 1}));
 	});
 
 	Run("storage: a column takes the values of the one it was called before, the latest name first", [&]
@@ -709,6 +737,150 @@ static const FArea GArea("storage", {}, []
 		const std::vector<std::vector<FVal>> Now = World.Store->Read(World.Left, {One, Two}, {"size"});
 		CHECK(Now[0][0].IntValue == Now[1][0].IntValue && Now[0][0].IntValue > 0); // both are of the one that went on
 	});
+	Run("storage: a row is kept as the version that was read: changed by another or gone it is named, changed by this transaction not", [&]
+	{
+		FStoreWorld World;
+		World.Store->Begin();
+		const st_id One = World.Store->Insert(World.Left, World.Row("one"), {}), Two = World.Store->Insert(World.Left, World.Row("two"), {}),
+					Gone = World.Store->Insert(World.Left, World.Row("gone"), {});
+		World.Store->Commit();
+		const auto StampsOf = [&](const std::vector<st_id>& Ids)
+		{
+			std::vector<int64_t> Stamps;
+			for (const std::vector<FVal>& Row : World.Store->Read(World.Left, Ids, {RowStampColumn}))
+			{
+				Stamps.push_back(Row.at(0).IntValue);
+			}
+			return Stamps;
+		};
+		const std::unique_ptr<IStore> Other = World.Store->Connect();
+		World.Store->Begin();
+		const std::vector<st_id> All{Gone, One, Two};
+		const std::vector<int64_t> Read = StampsOf(All);
+		CHECK(Read[0] > 0 && Read[1] > 0 && Read[2] > 0);
+		CHECK(World.Store->LockUnchanged(World.Left, All, Read).empty());
+		World.Store->Rollback();
+
+		World.Store->Begin();
+		CHECK(StampsOf(All) == Read); // reading changes nothing, nor does keeping
+		Other->Begin();
+		Other->Update(World.Left, {Two}, {{"size", FVal::OfInt(2)}});
+		Other->Remove(World.Left, {Gone});
+		Other->Commit();
+		CHECK(World.Store->LockUnchanged(World.Left, All, Read) == (std::vector<st_id>{Gone, Two}));
+		CHECK(World.Store->LockUnchanged(World.Left, {One}, {Read[1] + 1}) == std::vector<st_id>{One}); // another stamp than the row's
+		// Its own changes, one of them inside a step, leave the row the version it read.
+		World.Store->Update(World.Left, {One}, {{"size", FVal::OfInt(1)}});
+		World.Store->Savepoint("step");
+		World.Store->Update(World.Left, {One}, {{"size", FVal::OfInt(2)}});
+		CHECK(World.Store->LockUnchanged(World.Left, {One}, {Read[1]}).empty());
+		World.Store->Release("step");
+		CHECK(World.Store->LockUnchanged(World.Left, {One}, {Read[1]}).empty());
+		World.Store->Commit();
+		World.Store->Begin(); // saved, it is another version to whoever read the one before, this store included
+		CHECK(World.Store->LockUnchanged(World.Left, {One}, {Read[1]}) == std::vector<st_id>{One});
+		World.Store->Rollback();
+	});
+	Run("storage: keeping a row another is changing waits, and then looks at the row as that one left it", [&]
+	{
+		for (const bool bSaves : {true, false})
+		{
+			FStoreWorld World;
+			World.Store->Begin();
+			const st_id Row = World.Store->Insert(World.Left, World.Row("as it was"), {});
+			World.Store->Commit();
+			const std::unique_ptr<IStore> Other = World.Store->Connect();
+			World.Store->Begin();
+			const int64_t Read = World.Store->Read(World.Left, {Row}, {RowStampColumn})[0][0].IntValue;
+			Other->Begin();
+			Other->Update(World.Left, {Row}, {{"size", FVal::OfInt(1)}});
+			std::vector<st_id> Changed;
+			std::thread Keeping([&]
+			{ Changed = World.Store->LockUnchanged(World.Left, {Row}, {Read}); });
+			std::this_thread::sleep_for(std::chrono::milliseconds(200)); // whether it waits by now or comes later, the answer is the same
+			bSaves ? Other->Commit() : Other->Rollback();
+			Keeping.join();
+			CHECK(Changed == (bSaves ? std::vector<st_id>{Row} : std::vector<st_id>{}));
+			World.Store->Rollback();
+		}
+	});
+	Run("storage: of many who take from the same number at once, down to a limit, nobody takes what is not there", [&]
+	{
+		FStoreWorld World;
+		World.Store->Begin();
+		const st_id Stock = World.Store->Insert(World.Left, {{"name", FVal::OfStr("stock")}, {"size", FVal::OfInt(5)}}, {});
+		World.Store->Commit();
+		std::atomic<int> Taken = 0, Refused = 0;
+		std::vector<std::thread> Takers;
+		for (int Index = 0; Index < 12; ++Index)
+		{
+			Takers.emplace_back([&]
+			{
+				const std::unique_ptr<IStore> Mine = World.Store->Connect();
+				Mine->Begin();
+				Mine->Increment(World.Left, "size", Stock, -1, 0) ? ++Taken : ++Refused;
+				Mine->Commit();
+			});
+		}
+		for (std::thread& Taker : Takers)
+		{
+			Taker.join();
+		}
+		CHECK(Taken == 5 && Refused == 7);
+		CHECK_EQ(World.Store->Read(World.Left, {Stock}, {"size"})[0][0].IntValue, 0);
+		CHECK_ERROR("the record does not exist", World.Store->Increment(World.Left, "size", Stock + 100, -1, 0));
+	});
+	Run("storage: servers that record their apps at once take turns, and the list is one of theirs whole", [&]
+	{
+		FStoreWorld World;
+		const std::vector<std::set<std::string>> Lists = {{"base", "contacts"}, {"base", "mail", "sale"}, {"base"}, {"base", "contacts", "stock"}};
+		std::atomic<int> Failed = 0;
+		std::vector<std::thread> Servers;
+		for (size_t Index = 0; Index < 8; ++Index)
+		{
+			Servers.emplace_back([&, Index]
+			{
+				const std::unique_ptr<IStore> Mine = World.Store->Connect();
+				for (int Round = 0; Round < 25; ++Round)
+				{
+					try
+					{
+						Mine->SaveApps(Lists[(Index + static_cast<size_t>(Round)) % Lists.size()]);
+					}
+					catch (const std::exception&)
+					{
+						++Failed;
+					}
+				}
+			});
+		}
+		for (std::thread& Server : Servers)
+		{
+			Server.join();
+		}
+		CHECK_EQ(Failed.load(), 0);
+		const std::vector<std::string> Kept = World.Store->LoadApps();
+		CHECK(std::ranges::count(Lists, std::set<std::string>(Kept.begin(), Kept.end())) == 1);
+	});
+	Run("storage: a secret of the database is made once, by whichever server asks first, and is the same for all of them", [&]
+	{
+		FStoreWorld World;
+		std::vector<std::string> Seen(8);
+		std::vector<std::thread> Servers;
+		for (size_t Index = 0; Index < Seen.size(); ++Index)
+		{
+			Servers.emplace_back([&, Index]
+			{ Seen[Index] = World.Store->Connect()->KeptSecret("one"); });
+		}
+		for (std::thread& Server : Servers)
+		{
+			Server.join();
+		}
+		CHECK_EQ(Seen.front().size(), size_t(64)); // 32 bytes, as hex
+		CHECK(std::ranges::count(Seen, Seen.front()) == 8);
+		CHECK(World.Store->KeptSecret("one") == Seen.front());
+		CHECK(World.Store->KeptSecret("another") != Seen.front());
+	});
 	Run("storage: a rule is kept whichever way a row comes, says what it says now, and goes when it is no longer asked for", [&]
 	{
 		FStoreWorld World;
@@ -911,6 +1083,7 @@ static const FArea GArea("storage", {}, []
 		CHECK_ERROR("0 bytes where its type has another size", Core::ValueAt(AnswerOf(Core::OidBool, "").get(), 0, 0));
 		CHECK_ERROR("0 bytes where its type has another size", Core::ValueAt(AnswerOf(Core::OidJsonb, "").get(), 0, 0));
 		CHECK_ERROR("2 bytes where its type has another size", Core::ValueAt(AnswerOf(Core::OidDate, "ab").get(), 0, 0));
+		CHECK_ERROR("2 bytes where its type has another size", Core::ValueAt(AnswerOf(Core::OidXid, "ab").get(), 0, 0)); // a row's stamp (xmin)
 		CHECK_ERROR("7 bytes where its type has another size", Core::ValueAt(AnswerOf(Core::OidTimestamp, "1234567").get(), 0, 0));
 		CHECK_ERROR("a number Strata cannot read", Core::ValueAt(AnswerOf(Core::OidNumeric, std::string("\0\x02\0\x5f\x31\xa0", 6)).get(), 0, 0));
 		// A schema anybody may create functions in is refused (CVE-2018-1058); the same schema is taken once that right is gone.
@@ -1101,6 +1274,101 @@ static const FArea GArea("storage", {}, []
 		const std::string Long(63, 'x'), Cut = ClashingName(Long, FirstKey, 1);
 		CHECK_EQ(Cut.size(), size_t(63)); // the readable start and a tag, never over 63 bytes
 		CHECK(Cut != Long && Cut.starts_with(std::string(54, 'x')));
+	});
+
+	Run("storage: an index over some rows refuses nothing, is made again when it says something else and goes when no longer asked for; a key counts no value as a value", [&]
+	{
+		const std::string Where = Storage("ruleindex");
+		const std::unique_ptr<IStore> Store = MakeStore(Where);
+		Store->EnsureTable("idx_move", {{"product", ST_F_INT, false, -1, {}}, {"lot", ST_F_INT, false, -1, {}}, {"state", ST_F_CHAR, false, -1, {}}});
+		Store->EnsureIndex("idx_move", "lot", false); // somebody else's: never taken away
+		const auto StateIsNot = [](const char* State)
+		{
+			FStoreTerm Term;
+			Term.Column = "state";
+			Term.OperatorCode = ST_NE;
+			Term.Value = FVal::OfStr(State);
+			return Term;
+		};
+		const auto Index = [](std::vector<FStoreTerm> Among)
+		{
+			FStoreConstraint Made{"idx_move_open", {"product", "lot"}, {}, std::move(Among)};
+			Made.bIndexOnly = true;
+			return Made;
+		};
+		const auto Says = [&]
+		{
+			FStrings Out;
+			for (const std::string& One : OnPostgres() ? StoredIndexes(Where, "idx_move") : FStrings())
+			{
+				Out.push_back(One.substr(One.find(" USING ")));
+			}
+			return Out;
+		};
+		CHECK(Store->EnsureConstraints("idx_move", {Index({StateIsNot("done")})})[0].Name == "idx_move_open");
+		const FStrings Made = OnPostgres() ? StoredIndexes(Where, "idx_move") : FStrings();
+		CHECK(Store->EnsureConstraints("idx_move", {Index({StateIsNot("done")})})[0].Name == "idx_move_open"); // asked again, as at each start:
+		CHECK(Made == (OnPostgres() ? StoredIndexes(Where, "idx_move") : FStrings()));                         // the same index, under its name
+		Store->Begin();
+		for (int Twice = 0; Twice < 2; ++Twice)
+		{
+			Store->Insert("idx_move", {{"product", FVal::OfInt(1)}, {"lot", FVal::OfInt(2)}, {"state", FVal::OfStr("open")}});
+		}
+		Store->Commit(); // two rows alike: an index refuses neither
+		if (OnPostgres())
+		{
+			CHECK_EQ(Says(), (FStrings{" USING btree (lot)", " USING btree (product, lot) WHERE (state <> 'done'::text)", " USING btree (id)"}));
+			CHECK(StoredRules(Where, "idx_move").empty()); // an index is no rule
+		}
+		Store->EnsureConstraints("idx_move", {Index({StateIsNot("cancel")})});
+		if (OnPostgres())
+		{
+			CHECK_EQ(Says(), (FStrings{" USING btree (lot)", " USING btree (product, lot) WHERE (state <> 'cancel'::text)", " USING btree (id)"}));
+		}
+		Store->EnsureConstraints("idx_move", {});
+		if (OnPostgres())
+		{
+			CHECK_EQ(Says(), (FStrings{" USING btree (lot)", " USING btree (id)"}));
+		}
+		// A key: two rows without a lot are alike; a plain unique rule of the same name before it is swapped for it.
+		Store->EnsureTable("idx_quant", {{"product", ST_F_INT, false, -1, {}}, {"lot", ST_F_INT, false, -1, {}}});
+		Store->EnsureConstraints("idx_quant", {{"idx_quant_key", {"product", "lot"}, {}}});
+		Store->Begin();
+		Store->Insert("idx_quant", {{"product", FVal::OfInt(1)}});
+		Store->Insert("idx_quant", {{"product", FVal::OfInt(1)}}); // a plain rule: no value clashes with none
+		Store->Rollback();
+		FStoreConstraint Key{"idx_quant_key", {"product", "lot"}, {}};
+		Key.bEmptyIsValue = true;
+		Store->EnsureConstraints("idx_quant", {Key});
+		Store->Begin();
+		Store->Insert("idx_quant", {{"product", FVal::OfInt(1)}});
+		Store->Insert("idx_quant", {{"product", FVal::OfInt(1)}, {"lot", FVal::OfInt(7)}});
+		Store->Insert("idx_quant", {{"lot", FVal::OfInt(7)}});
+		CHECK_ERROR("That value is taken", Store->Insert("idx_quant", {{"product", FVal::OfInt(1)}}));
+		Store->Rollback();
+		if (OnPostgres())
+		{
+			CHECK_EQ(StoredRules(Where, "idx_quant"), (FStrings{"idx_quant_key"}));
+		}
+		// The rule becomes an index of the same name: the rule goes, the index refuses nothing.
+		FStoreConstraint IndexInstead{"idx_quant_key", {"product", "lot"}, {}};
+		IndexInstead.bIndexOnly = true;
+		Store->EnsureConstraints("idx_quant", {IndexInstead});
+		Store->Begin();
+		Store->Insert("idx_quant", {{"product", FVal::OfInt(1)}});
+		Store->Insert("idx_quant", {{"product", FVal::OfInt(1)}});
+		Store->Rollback();
+		if (OnPostgres())
+		{
+			CHECK(StoredRules(Where, "idx_quant").empty());
+			CHECK_EQ(StoredIndexes(Where, "idx_quant").size(), size_t(2));
+		}
+		// And back: the index goes, the rule is made again.
+		Store->EnsureConstraints("idx_quant", {Key});
+		Store->Begin();
+		Store->Insert("idx_quant", {{"product", FVal::OfInt(1)}});
+		CHECK_ERROR("That value is taken", Store->Insert("idx_quant", {{"product", FVal::OfInt(1)}}));
+		Store->Rollback();
 	});
 
 	Run("storage: rules whose names would be one on two tables take two and keep them, for unique and check alike", [&]

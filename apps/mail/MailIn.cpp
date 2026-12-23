@@ -306,22 +306,26 @@ namespace
 	};
 
 	// Puts one letter where it belongs. What goes wrong with it takes back what was done for it and nothing else, and is told
-	// in the tray: with the letter, or alone where the letter itself is what cannot be kept.
+	// in the tray: with the letter, or alone where the letter itself is what cannot be kept. The first time it is only tried
+	// again, on what is stored by then: somebody may have saved the record it answers in that moment.
 	void Place(const FEnv& Env, const Wire::FLetter& Letter, bool bTooLarge)
 	{
 		std::string Told;
-		try
+		for (int Try = 0; Try < 2; ++Try) // untested (< as <=): a third try is only slower
 		{
-			Env.Atomic([&]
+			try
 			{
-				FSorter Sorter(Env, Letter);
-				bTooLarge ? Sorter.KeepWith(LOCTEXT("TooLarge", "This email is too large to be fetched. It is still in the mailbox.").ToString()) : Sorter.Sort();
-			});
-			return;
-		}
-		catch (const FError& Problem)
-		{
-			Told = FLocText::Format(LOCTEXT("NotPlaced", "It could not be put where it belongs: {0}"), std::string_view(Problem.what()));
+				Env.Atomic([&]
+				{
+					FSorter Sorter(Env, Letter);
+					bTooLarge ? Sorter.KeepWith(LOCTEXT("TooLarge", "This email is too large to be fetched. It is still in the mailbox.").ToString()) : Sorter.Sort();
+				});
+				return;
+			}
+			catch (const FError& Problem)
+			{
+				Told = FLocText::Format(LOCTEXT("NotPlaced", "It could not be put where it belongs: {0}"), std::string_view(Problem.what()));
+			}
 		}
 		try
 		{

@@ -26,11 +26,12 @@ namespace Pretend
 			std::string Bytes;
 			int64_t Written = 0; // seconds since 1970
 		};
-		std::atomic<int> BusyTimes = 0;     // how many of the next requests it answers with 503, 429 or 500
-		std::atomic<int> HangUpTimes = 0;   // how many it ends without an answer, after doing what they say
-		std::atomic<int> Refuses = 0;       // a status it answers everything with; 0: none
-		std::string RefusedMethod;          // and only this, when it is said
-		std::atomic<size_t> MostListed = 2; // how many objects one list holds
+		std::atomic<int> BusyTimes = 0;        // how many of the next requests it answers with 503, 429 or 500
+		std::atomic<int> HangUpTimes = 0;      // how many it ends without an answer, after doing what they say
+		std::atomic<int> Refuses = 0;          // a status it answers everything with; 0: none
+		std::string RefusedMethod;             // and only this, when it is said
+		std::atomic<size_t> MostListed = 2;    // how many objects one list holds
+		std::atomic<int> CopyErrorsInside = 0; // how many of the next copies answer 200 with an error inside, as Amazon may
 
 		// Where it is and who may ask, as the settings name it.
 		Strata::Server::FBucketPlace Place() const;
@@ -68,6 +69,7 @@ namespace Pretend
 		FSaid Answer(const FAsked& Request);
 		FSaid Give(const FAsked& Request) const;
 		FSaid List(const std::map<std::string, std::string>& Query) const;
+		FSaid Copy(const FAsked& Request);
 	};
 
 } // namespace Pretend

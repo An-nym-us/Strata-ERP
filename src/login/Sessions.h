@@ -45,4 +45,8 @@ namespace Strata::Core::Auth
 	size_t EndOtherLogins(st_id Uid, std::string_view Token);
 	// Keeps with a session the companies its user chose to work in, the current one first.
 	void KeepCompanies(std::string_view Token, const std::vector<st_id>& Companies);
+	// Removes the logins and known browsers whose end has come, EndedAtOnce to a transaction, as Odoo's hourly vacuum of
+	// sessions does (its own written anew): nothing that ended stays to be counted or read through.
+	void ForgetEndedLogins();
+	inline constexpr int64_t EndedAtOnce = 1000;
 } // namespace Strata::Core::Auth

@@ -6,7 +6,7 @@ globalThis.localStorage = { getItem: () => null, setItem: () => {} }
 const { readTile, tilesOf, tileText } = await import('../src/boards/tiles.js')
 const { parseXml } = await import('../src/views/xml.js')
 const { setFormats } = await import('../src/server/moments.js')
-setFormats({ timezone: 'America/Chicago' })
+setFormats({ tz: 'America/Chicago' })
 
 const arch = parseXml(`<kanban>
   <tiles>

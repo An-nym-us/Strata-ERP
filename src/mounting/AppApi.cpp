@@ -1,10 +1,12 @@
 // The functions an app's library calls in the host to say what it brings (models, fields, methods, data files) and to ask
 // for what is not about records: texts, services, events, settings, the log. Those about records are in records/EnvApi.cpp and what it names.
 #include "settings/Settings.h"
+#include "basics/Crypto.h"
 #include "basics/Texts.h"
 #include "mounting/Runtime.h"
 #include "records/Environment.h"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace Strata::Core
@@ -124,6 +126,14 @@ namespace Strata::Core
 			FModelDef* const Model = ModelDefinitionOf(ModelDef);
 			Defining(Model->App, [&]
 			{
+				if (Kind < ST_C_UNIQUE || Kind > ST_C_UNIQUE_KEY)
+				{
+					throw FError("a rule of a kind there is none of");
+				}
+				if ((Kind == ST_C_UNIQUE || Kind == ST_C_UNIQUE_KEY) && Check && Check->n)
+				{
+					throw FError("records are alike or not among all of them, not among some");
+				}
 				FConstraintDef Rule;
 				Rule.Kind = Kind;
 				Rule.Name = Name;
@@ -196,6 +206,24 @@ namespace Strata::Core
 			Defining(App, [&]
 			{ App->Hooks.push_back({Kind, FunctionPointer}); });
 		}
+		// review: fable: apps register HTTP prefixes through one generic hook; validate the prefix and access here
+		// so a malformed route cannot shadow the interface or run with the wrong identity.
+		void STRATA_CALL ApiDefRoute(st_appdef* AppDef, const char* Prefix, uint64_t PrefixLen, uint32_t Access, st_route_fn FunctionPointer)
+		{
+			FAppDef* const App = AppDefinitionOf(AppDef);
+			Defining(App, [&]
+			{
+				const std::string_view Given = Prefix ? std::string_view(Prefix, static_cast<size_t>(PrefixLen)) : std::string_view();
+				if (!FunctionPointer || Given.size() < 2 || Given.size() > 200 || Given.front() != '/' || (Access != ST_ROUTE_USER && Access != ST_ROUTE_PUBLIC) ||
+				    std::any_of(Given.begin(), Given.end(), [](unsigned char Letter)
+				{ return Letter <= 0x20 || Letter >= 0x7f || Letter == '?' || Letter == '#'; }))
+				{
+					RefuseDefinition(App, "a route needs a clean path prefix and a valid access");
+					return;
+				}
+				App->Routes.push_back({std::string(Given), Access, FunctionPointer});
+			});
+		}
 		void STRATA_CALL ApiDefSubscribe(st_appdef* AppDef, st_name Event, st_event_fn FunctionPointer, void* User)
 		{
 			FAppDef* const App = AppDefinitionOf(AppDef);
@@ -247,6 +275,12 @@ namespace Strata::Core
 				}
 			}
 			return st_str{Source, SourceLen};
+		}
+		st_str STRATA_CALL ApiSha256Hex(const char* Text, uint64_t Length)
+		{
+			static thread_local std::string Digest;
+			Digest = Crypto::Sha256Hex(std::string_view(Text ? Text : "", static_cast<size_t>(Length)));
+			return st_str{Digest.data(), Digest.size()};
 		}
 
 		// ---- host functions: services, events, settings ---------------------------------------
@@ -363,11 +397,13 @@ namespace Strata::Core
 		Api.def_method = &ApiDefMethod;
 		Api.def_service = &ApiDefService;
 		Api.def_hook = &ApiDefHook;
+		Api.def_route = &ApiDefRoute;
 		Api.def_subscribe = &ApiDefSubscribe;
 		Api.def_fail = &ApiDefFail;
 		Api.def_data = &ApiDefData;
 		Api.def_texts = &ApiDefTexts;
 		Api.def_migration = &ApiDefMigration;
+		Api.sha256_hex = &ApiSha256Hex;
 		Api.translate = &ApiTranslate;
 		Api.service = &ApiService;
 		Api.emit = &ApiEmit;

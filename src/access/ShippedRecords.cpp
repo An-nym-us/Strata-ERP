@@ -2,6 +2,7 @@
 // A refusal comes before the save where the records as they were tell it, and after it, undoing it, where only the saved
 // ones do.
 #include "access/ShippedRecords.h"
+#include "access/RoleRights.h"
 
 #include <Strata/BaseModels.h>
 
@@ -131,7 +132,9 @@ namespace Strata::Core
 			}
 		}
 		const std::vector<st_id> Roles = LinkedIds(Rows, "group_id");
-		RequireOwnRoles(Rows.Env()["res.groups"].Browse(Roles.data(), static_cast<uint32_t>(Roles.size())), false);
+		const FRecordset Given = Rows.Env()["res.groups"].Browse(Roles.data(), static_cast<uint32_t>(Roles.size()));
+		RequireOwnRoles(Given, false);
+		KeepPublicRights(Given);
 	}
 
 	void RequireAppBasesKept(const FRecordset& Changed)
@@ -169,6 +172,14 @@ namespace Strata::Core
 		}
 	}
 
+	void RequireSystemForPublic(const st_env* Env)
+	{
+		if (!IsSuperuser(Env))
+		{
+			throw FError("the public user (base.user_public) is changed by the system only: whoever is not logged in works as it");
+		}
+	}
+
 	namespace
 	{
 		// Every link "role R is built on role B" with B one of these, as (R, B).
@@ -191,9 +202,53 @@ namespace Strata::Core
 			const std::vector<st_id> Held = Records.Env().Sudo()["res.users"].Browse({1}).Related("group_ids").Ids();
 			return std::set<st_id>(Held.begin(), Held.end());
 		}
+
+		// The roles the public user holds with all they are built on, as its access is worked out from them (BuildPlan):
+		// what every stranger may do. None before base has made it (Ref gives a set of no model then, which reads nothing).
+		std::set<st_id> PublicRoles(const FRecordset& Records)
+		{
+			const Strata::FEnv SystemEnv = Records.Env().Sudo();
+			const FRecordset Public = SystemEnv.Ref("base.user_public", false).Exists();
+			return Public.IsEmpty() ? std::set<st_id>() : WithBases(SystemEnv, Public.Related("group_ids").Ids());
+		}
+
+		// The roles in the public user's reach, each with what it is built on directly (as (role, 0) and (role, base)): what
+		// strangers may do is worked out from the links too, as a role's removals count against what its bases allow.
+		std::set<std::pair<st_id, st_id>> PublicReach(const FRecordset& Records)
+		{
+			const std::set<st_id> RolesSet = PublicRoles(Records);
+			const std::vector<st_id> Roles(RolesSet.begin(), RolesSet.end());
+			const FRecordset Reached = Records.Env().Sudo()["res.groups"].Browse(Roles.data(), static_cast<uint32_t>(Roles.size()));
+			std::set<std::pair<st_id, st_id>> Out;
+			for (uint32_t Index = 0; Index < Reached.Num(); ++Index)
+			{
+				Out.emplace(Reached.Id(Index), 0);
+				for (const st_id Base : Reached[Index].Related("implied_ids").Ids())
+				{
+					Out.emplace(Reached.Id(Index), Base);
+				}
+			}
+			return Out;
+		}
 	} // namespace
 
-	void KeepRootRoles(const FRecordset& Roles)
+	void KeepPublicRights(const FRecordset& Roles)
+	{
+		// untested (never so): RequireSystemForPublic lets the system by all the same; this spares it the reading at every install
+		if (IsSuperuser(Roles.RawEnv()))
+		{
+			return;
+		}
+		for (const st_id Role : PublicRoles(Roles))
+		{
+			if (Roles.Contains(Role))
+			{
+				RequireSystemForPublic(Roles.RawEnv());
+			}
+		}
+	}
+
+	void KeepSystemAndPublicRoles(const FRecordset& Roles)
 	{
 		if (IsSuperuser(Roles.RawEnv()))
 		{
@@ -206,22 +261,30 @@ namespace Strata::Core
 				RequireSystemForRoot(Roles.RawEnv());
 			}
 		}
+		KeepPublicRights(Roles);
 	}
 
 	FRecordset SaveRoles(const FRecordset& Before, const FVals& Vals, const std::function<FRecordset()>& Save)
 	{
-		const bool bBases = Vals.Has("implied_by_ids"), bUsers = Vals.Has("user_ids");
-		if (IsSuperuser(Before.RawEnv()) || (!bBases && !bUsers))
+		// untested (always so): every save of roles checked finds nothing moved but through these: only slower
+		const bool bLinks = Vals.Has("implied_by_ids") || Vals.Has("user_ids") || Vals.Has("implied_ids");
+		// untested (without "!bLinks"): the same
+		if (IsSuperuser(Before.RawEnv()) || !bLinks) // untested (without "IsSuperuser(Before.RawEnv())"): every check below lets the system by: only slower
 		{
 			return Save();
 		}
 		const std::set<std::pair<st_id, st_id>> Was = BuiltOnLinks(Before);
 		const std::set<st_id> RootHad = RootRoles(Before);
+		const std::set<std::pair<st_id, st_id>> PublicHad = PublicReach(Before);
 		return SaveChecked(Before, Save, [&](const FRecordset& Saved)
 		{
 			if (RootRoles(Saved) != RootHad)
 			{
 				RequireSystemForRoot(Saved.RawEnv());
+			}
+			if (PublicReach(Saved) != PublicHad)
+			{
+				RequireSystemForPublic(Saved.RawEnv());
 			}
 			const std::set<std::pair<st_id, st_id>> Now = BuiltOnLinks(Saved);
 			std::vector<std::pair<st_id, st_id>> Moved;

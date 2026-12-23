@@ -1,9 +1,9 @@
 // Unit tests of the file viewer's state: what it shows of an open file, and that a text answer which
 // arrives after the viewer closed or moved on is dropped.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { effectScope } from 'vue'
+import { loadComponent } from './component.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
@@ -11,19 +11,7 @@ const { state } = await import('../src/shared/store.js')
 
 const viewerFile = new URL('../src/files/FileViewer.vue', import.meta.url)
 
-// Loads the component's own script block with its imports pointed at the real files, so the tests
-// drive the setup() the browser uses. No template is compiled.
-async function loadComponent() {
-  const found = /<script>([\s\S]*?)<\/script>/.exec(readFileSync(viewerFile, 'utf8'))
-  assert.ok(found)
-  const code = found[1].replace(
-    /from '([^']+)'/g,
-    (whole, spec) => `from '${spec === 'vue' ? import.meta.resolve('vue') : new URL(spec, viewerFile).href}'`,
-  )
-  return (await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)).default
-}
-
-const FileViewer = await loadComponent()
+const FileViewer = await loadComponent(viewerFile)
 // The browser's document is only read for the element that had focus; the runtime is already loaded without it.
 globalThis.document = { activeElement: null }
 

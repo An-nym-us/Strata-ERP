@@ -38,7 +38,7 @@ namespace Strata::Core
 	{
 		DefineCommonMethods(App);
 		Strata::FApp AppEnv(reinterpret_cast<st_appdef*>(&App));
-		AppEnv.Register<FResCurrency, FResCurrencyRate, FResCountry, FResCountryState, FResPartner, FResCompany, FResUsers, FResGroupsPrivilege, FResGroups, FResGroupsLimit, FIrModelAccess, FIrRule, FResUsersApikeys, FResUsersSession, FResUsersTwofactor, FResUsersPasskey, FResCompanyBackground, FResUsersPasswordLink, FResUsersAgent, FResUsersAgentApp, FResUsersAgentDeed, FResUsersHistory, FIrModel,
+		AppEnv.Register<FResCurrency, FResCurrencyRate, FResCountry, FResCountryState, FResPartner, FResCompany, FResUsers, FResGroupsPrivilege, FResGroups, FResGroupsLimit, FIrModelAccess, FIrRule, FResUsersApikeys, FResUsersSession, FResUsersTwofactor, FResUsersPasskey, FResUsersPasskeyAnswered, FResCompanyBackground, FResUsersPasswordLink, FResUsersAgent, FResUsersAgentApp, FResUsersAgentDeed, FResUsersHistory, FIrModel,
 		                FIrModelData, FIrModuleModule, FIrSequence, FIrConfigParameter, FIrSetting, FResConfigSettings, FResUsersSettings, FIrCron, FIrCronTrigger, FIrJob, FIrDeletion, FIrDeletionRecord, FIrFilters, FIrAttachment, FIrAttachmentGoing, FIrSecret, FIrCertificate, FIrAcmeAccount, FIrAcmeChallenge, FIrWording, FIrOpenPage, FIrOpenLink, FIrUiView, FIrActionsActWindow, FIrActionsServer, FIrActionsActUrl, FIrActionsClient, FIrPrinter, FIrPrinterJob, FIrNotice, FIrUiMenu>();
 		DefineUserMethods(App);
 		DefinePartnerMethods(App);

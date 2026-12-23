@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <set>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -20,6 +21,84 @@ namespace Strata::Core
 
 	namespace
 	{
+		// What a quoted text in a condition, domain or context is, by where it stands.
+		enum class EQuoted
+		{
+			Value,    // a value: compared with, or given
+			Field,    // the field of a domain's condition: the first of ( ) or of [ ] inside [ ]
+			Key,      // a context's key
+			UnderKey, // anything given for a context's key, however deep
+		};
+
+		// Follows the brackets of a condition, domain or context, one sign or word at a time, and tells what stands next.
+		class FWhereQuoted
+		{
+		public:
+			EQuoted Now() const
+			{
+				if (Open.empty())
+				{
+					return EQuoted::Value;
+				}
+				const FLevel& Top = Open.back();
+				if (Top.Sign == '{')
+				{
+					return Top.bAfterColon ? EQuoted::UnderKey : EQuoted::Key;
+				}
+				if (Top.bUnderKey)
+				{
+					return EQuoted::UnderKey;
+				}
+				const bool bLeaf = Top.Sign == '(' || (Open.size() > 1 && Open[Open.size() - 2].Sign == '[');
+				return Top.bFirst && bLeaf ? EQuoted::Field : EQuoted::Value;
+			}
+
+			// `Sign`: a bracket, a comma or a colon; any other (the first letter of a word or quoted text) is an item.
+			void Read(char Sign)
+			{
+				if (Sign == '(' || Sign == '[' || Sign == '{')
+				{
+					const bool bUnderKey = Now() == EQuoted::UnderKey;
+					Open.push_back({Sign, true, false, bUnderKey});
+				}
+				else if ((Sign == ')' || Sign == ']' || Sign == '}') && !Open.empty())
+				{
+					Open.pop_back();
+					Item();
+				}
+				else if (Sign == ',' && !Open.empty())
+				{
+					Open.back().bAfterColon = false;
+				}
+				else if (Sign == ':' && !Open.empty())
+				{
+					Open.back().bAfterColon = true;
+				}
+				else if (!std::isspace(static_cast<unsigned char>(Sign)))
+				{
+					Item();
+				}
+			}
+
+		private:
+			struct FLevel
+			{
+				char Sign;
+				bool bFirst;      // nothing read in it yet
+				bool bAfterColon; // in { }: a key's value comes
+				bool bUnderKey;   // inside what a context's key is given
+			};
+			std::vector<FLevel> Open;
+
+			void Item()
+			{
+				if (!Open.empty())
+				{
+					Open.back().bFirst = false;
+				}
+			}
+		};
+
 		// The part of a view that is of one model.
 		class FHiding
 		{
@@ -69,17 +148,18 @@ namespace Strata::Core
 				return false;
 			}
 
-			// Whether a quoted text where a name stands names a field that is not there for the user: after ( [ or : a field to
-			// search or group by, after { or , a key of a context that gives or searches for one.
-			bool NamesHiddenField(std::string_view Quoted, char Before) const
+			// Whether a quoted text names a field that is not there for the user, where it stands (FWhereQuoted): the field of a
+			// domain's condition, a key that gives or searches for one, or anything under a context's key, as which keys name
+			// fields only every app knows. A value searched for ('revenue' in ('name', 'in', ['revenue'])) is no name (F48).
+			bool NamesHiddenField(std::string_view Quoted, EQuoted Where) const
 			{
-				if (Before == '(' || Before == '[' || Before == ':')
+				if (Where == EQuoted::Field || Where == EQuoted::UnderKey)
 				{
 					return IsHiddenField(Model, Quoted);
 				}
 				for (const std::string_view Key : {std::string_view("search_default_"), std::string_view("default_")})
 				{
-					if ((Before == '{' || Before == ',') && Quoted.starts_with(Key))
+					if (Where == EQuoted::Key && Quoted.starts_with(Key))
 					{
 						return IsHiddenField(Model, Quoted.substr(Key.size()));
 					}
@@ -97,7 +177,7 @@ namespace Strata::Core
 				const auto IsOfWord = [](char Letter)
 				{ return std::isalnum(static_cast<unsigned char>(Letter)) || Letter == '_' || Letter == '.'; };
 				std::string Out;
-				char Before = 0; // what stands before, spaces left out
+				FWhereQuoted Where;
 				for (size_t At = 0; At < Text.size();)
 				{
 					size_t End = At + 1;
@@ -105,24 +185,32 @@ namespace Strata::Core
 					{
 						End = std::min(Text.find(Text[At], End), Text.size() - 1) + 1;
 						const std::string_view Quoted = Text.substr(At + 1, End - At - 2);
-						if (NamesHiddenField(Quoted, Before))
+						const bool bHidden = NamesHiddenField(Quoted, Where.Now());
+						Where.Read(Text[At]);
+						if (bHidden)
 						{
 							bNames = true;
 							Out += std::string(2, Text[At]);
 							At = End;
+							continue;
 						}
 					}
 					else if (IsOfWord(Text[At]))
 					{
 						End = static_cast<size_t>(std::find_if_not(Text.begin() + static_cast<std::ptrdiff_t>(At), Text.end(), IsOfWord) - Text.begin());
 						const std::string_view Word = Text.substr(At, End - At);
+						Where.Read(Text[At]);
 						if (Word.starts_with(OfParent) ? IsHiddenField(Parent, Word.substr(OfParent.size())) : IsHiddenField(Model, Word))
 						{
 							Out += "None";
 							At = End;
+							continue;
 						}
 					}
-					Before = Text[End - 1] == ' ' ? Before : Text[End - 1];
+					else
+					{
+						Where.Read(Text[At]);
+					}
 					Out += Text.substr(At, End - At);
 					At = End;
 				}

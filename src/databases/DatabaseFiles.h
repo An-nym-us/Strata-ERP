@@ -34,4 +34,10 @@ namespace Strata::Databases
 	// Whether a name within filestore/ is one a database's files have: anything else in a backup would be a path somebody made up.
 	bool IsFilePlace(const std::string& Name);
 
+	// The line of a PostgreSQL password file (pgpass) that gives `Password` to any server, port, database and login, its `:`
+	// and `\` written as that file wants them. Through a file the password's bytes reach pg_dump as they are; through the
+	// environment Windows gives them in the alphabet of the computer's country (339). Throws for a line break, which no such
+	// line can hold.
+	std::string PasswordFileLine(const std::string& Password);
+
 } // namespace Strata::Databases
