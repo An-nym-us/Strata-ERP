@@ -23,8 +23,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
           cache: npm
@@ -48,8 +48,8 @@ jobs:
     env:
       STRATA_TEST_POSTGRES: host=127.0.0.1 port=54341 dbname=strata_acme user=postgres
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
       - name: configure and build, with Visual Studio's own tools
@@ -98,7 +98,7 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git clang-21 cmake ninja-build \
             libicu-dev libssl-dev libpq-dev postgresql-18 nodejs npm
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: configure and build
         run: |
           cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21
