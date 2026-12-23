@@ -7,7 +7,7 @@
 // Quick checks:
 //   index      INDEX.md, INDEX-symbols.md and REFERENCE.md match the code
 //   private    no file names the computer or the person it was written on
-//   docs       docs/WRITING-APPS.md and the roadmap agree with the code, their links lead somewhere,
+//   docs       the README and the roadmap agree with the code, their links lead somewhere,
 //              and the sections that must never be lost are there
 //   comments   every source file opens by saying what it is for (that sentence is its index entry)
 //   apps       every app's manifest names files that exist
@@ -144,13 +144,13 @@ report('pinned', pinnedProblems())
 // ---- docs -------------------------------------------------------------------------------
 {
   const problems = []
-  const appsPage = read('docs/WRITING-APPS.md')
+  const readme = read('README.md')
   const roadmap = hasNotes ? readNote('ROADMAP.md') : ''
   const version = /#define STRATA_ABI_VERSION (\d+)u/.exec(read('include/Strata/Abi.h'))
   if (!version) {
     problems.push('include/Strata/Abi.h: STRATA_ABI_VERSION was not found')
-  } else if (!new RegExp(`interface version[^\\n]{0,40}\\b${version[1]}\\b`, 'i').test(appsPage) && !new RegExp(`version ${version[1]}\\b`).test(appsPage)) {
-    problems.push(`docs/WRITING-APPS.md does not say the interface version is ${version[1]}`)
+  } else if (!new RegExp(`interface version[^\\n]{0,40}\\b${version[1]}\\b`, 'i').test(readme) && !new RegExp(`version ${version[1]}\\b`).test(readme)) {
+    problems.push(`README.md does not say the interface version is ${version[1]}`)
   }
   // Sections that hold what the project's owner decided or asked for: an edit must never drop them.
   for (const heading of ['## Security', '## After phase 8', '## Decisions', '## Phase 9', '## Phase 10']) {

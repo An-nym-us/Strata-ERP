@@ -2,8 +2,9 @@
 // relative includes between parts, and the forms of hand-written memory the memory check must catch.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import { join } from 'node:path'
 import test from 'node:test'
 
@@ -125,8 +126,11 @@ test('kept headers are packed the same by everybody, without the name of an acco
       assert.deepEqual(tar('-xzOf', 'kept.tar.gz', name), bytes, name)
     }
     assert.deepEqual(ownersIn(packed(files)), [])
-    tar('-czf', 'named.tar.gz', 'kept.tar.gz') // as tar packs by itself: with the account's name
-    assert.notDeepEqual(ownersIn(readFileSync(join(folder, 'named.tar.gz'))), [])
+    // As tar packs by itself, with names of an account beside a file: put there by hand, for some accounts tar has no name.
+    const named = gunzipSync(packed(files))
+    named.write('someone', 512 + 3 + 509 + 265, 'latin1') // the second file's owner: after the first header and its padded bytes
+    named.write('staff', 512 + 3 + 509 + 297, 'latin1')
+    assert.deepEqual(ownersIn(gzipSync(named)), ['someone', 'staff'])
   } finally {
     rmSync(folder, { recursive: true })
   }

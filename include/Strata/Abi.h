@@ -29,7 +29,7 @@ extern "C"
  * Strata: this file is only ever added to. A new function goes at the end of st_host_api, a new field at the end of
  * st_app_info, a new value at the end of its enum, and the version goes up by one; every other struct stays as it is.
  * The check "interface" refuses anything else. The oldest goes up only with a new major release of Strata, announced a
- * year ahead (docs/WRITING-APPS.md, "What stays as it is"). */
+ * year ahead (README.md, "What stays as it is"). */
 #define STRATA_ABI_VERSION 17u
 #define STRATA_ABI_OLDEST 15u
 

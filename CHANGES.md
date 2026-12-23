@@ -1,7 +1,7 @@
 # What changed
 
 First what to know before a server is updated, then, for whoever builds apps, what each interface added. An app runs with
-the interface it was built for and every later one ([Write an app](docs/WRITING-APPS.md), "What stays as it is").
+the interface it was built for and every later one ([README.md](README.md), "What stays as it is").
 
 ## Updating a server from interface 16 to 17
 

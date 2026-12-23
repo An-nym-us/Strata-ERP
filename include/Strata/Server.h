@@ -14,12 +14,12 @@
 //   POST /api/session/password/give         {"id": user, "new": ..., "password": one's own}: for who manages users
 //   GET  /api/session/apikeys               one's own keys;  POST {"name", "password"} makes one, shown once
 //   POST /api/session/apikeys/revoke        {"id": ...}
-//   .../api/session/twofactor, .../begin, .../confirm, .../codes, .../off, .../of   two-factor login (docs/SERVER.md, "Logging in")
+//   .../api/session/twofactor, .../begin, .../confirm, .../codes, .../off, .../of   two-factor login (README, "Logging in")
 //   .../api/session/passkeys, .../question, .../login, .../begin, .../remove, .../of   passkeys
 //   GET  /api/session/logins                where one is logged in
 //   POST /api/session/logins/end            {"id": ...}, or {"others": true} for every one but this
 //
-//   POST /api/live                          what is different now on an open screen (docs/SCREENS.md, "Live screens")
+//   POST /api/live                          what is different now on an open screen (README, "Live screens")
 //
 //   GET  /api                               the server and its installed apps
 //   GET  /api/apps                          every mounted app

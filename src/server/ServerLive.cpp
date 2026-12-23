@@ -1,4 +1,4 @@
-// Open screens that follow what others save (docs/SCREENS.md, "Live screens"). A screen asks its questions with {"live": true} and gets,
+// Open screens that follow what others save (README, "Live screens"). A screen asks its questions with {"live": true} and gets,
 // with each answer, a sealed note of what the answer was made from (FBasis). Every second or so it sends the notes of what it shows to
 // POST /api/live. A question whose records were changed since is asked again, as the person, by the code that answers it
 // always; the screen is told only when the answer came out different, so nobody learns of a change to what they may not see.

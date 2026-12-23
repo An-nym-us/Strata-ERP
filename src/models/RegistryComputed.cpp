@@ -136,7 +136,7 @@ namespace Strata::Core
 		}
 
 		// Interface 17 was the first to refuse such a field. An app built before it, as Strata's own example was, runs as
-		// it did (docs/WRITING-APPS.md, "What stays as it is"), and the administrator is warned. Gives the first such app that
+		// it did (README.md, "What stays as it is"), and the administrator is warned. Gives the first such app that
 		// declares the field; null when all of them could know better.
 		// review: one older app among those declaring the field is enough, also where a newer one changed it
 		const FAppDef* BuiltBeforeRefusal(const FRegistry& Registry, const FField& Field)
