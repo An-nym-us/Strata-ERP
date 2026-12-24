@@ -173,7 +173,7 @@ namespace Strata::Server
 			Route.FunctionPointer(RawEnv, &Request, &Reply);
 			if (Core::Owner(RawEnv)->HasClashed())
 			{ // whatever the app made of it, even a 500 of its own: the work is done again from the start (DoAgainOnClash)
-				throw FError(Core::RefusalWords("40001"));
+				throw FError(std::string(Core::RefusalWords("40001")));
 			}
 			if (Reply.status >= 100 && Reply.status < 400)
 			{
@@ -197,7 +197,7 @@ namespace Strata::Server
 			}
 			catch (const FError& Exception)
 			{
-				if (Exception.what() == Core::RefusalWords("40001"))
+				if (Core::IsClash(Exception.what()))
 				{
 					throw;
 				}

@@ -3,6 +3,22 @@
 First what to know before a server is updated, then, for whoever builds apps, what each interface added. An app runs with
 the interface it was built for and every later one ([README.md](README.md), "What stays as it is").
 
+## Updating a server of 23 December 2026 or before
+
+Security: three faults in how the server deals with memory are mended. Update a server that people you do not trust can reach. Nothing
+has to be done before or after, and apps need no change.
+
+- **All requests together have a limit for the memory it takes to receive and to read them**: half of what the computer, or the container,
+  has, and with everything else the server holds three quarters. On Linux what was freed goes back to the system. A request
+  that needs more than that by itself is answered `413`: send it in smaller parts. One that comes when others hold the memory is
+  answered `503` with `"busy"`: ask again a moment later. A request of up to 64 KB is never refused for this, and with 4 GB of
+  memory the largest import the server takes (32 MB) still goes through.
+- **A request under `/api/session`, and one to the database manager that is not a piece of a backup, is no larger than 64 KB**, from people
+  who are logged in as well (`413`).
+- **When the computer has no memory left, the request that wanted it is refused** and the server goes on for everybody else, in
+  three places where it could end.
+- **JSON that `message_send` is given as a text, or that a sign-in provider answers, nests at most 64 levels deep**, as every request does.
+
 ## Updating a server from interface 16 to 17
 
 **Before the first start.** Stop every server of the database, not one after the other: the old version and the new one count

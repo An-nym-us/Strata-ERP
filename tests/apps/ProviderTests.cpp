@@ -345,8 +345,9 @@ static void ServerTests()
 		World.Provider.Trouble = "away";
 		World.SendToBob("two");
 		World.Deliver();
-		CHECK(World.Letters()[1].starts_with("outgoing 1 ")); // asked again later
-		for (const auto& [Status, Says] : std::vector<std::pair<const char*, const char*>>{{"500 Oops", R"({"error": "server_error"})"}, {"200 OK", "{}"}, {"200 OK", "not at all"}})
+		CHECK(World.Letters()[1].starts_with("outgoing 1 "));                                                                        // asked again later
+		const std::string Deep = R"({"access_token": "the-access", "more": )" + std::string(100, '[') + std::string(100, ']') + "}"; // a permission, in what nobody may nest so deep
+		for (const auto& [Status, Says] : std::vector<std::pair<const char*, const char*>>{{"500 Oops", R"({"error": "server_error"})"}, {"200 OK", "{}"}, {"200 OK", "not at all"}, {"200 OK", Deep.c_str()}})
 		{
 			World.Provider.Status = Status;
 			World.Provider.WholeAnswer = Says;

@@ -20582,6 +20582,10 @@ class basic_json // NOLINT(cppcoreguidelines-special-member-functions,hicpp-spec
             }
             if (t == value_t::array || t == value_t::object)
             {
+                // Strata (837): this list needs memory, and a destructor may throw nothing: without the "try" the server ended
+                // where there was none
+                try
+                {
                 // flatten the current json_value to a heap-allocated stack
                 std::vector<basic_json> stack;
 
@@ -20626,6 +20630,12 @@ class basic_json // NOLINT(cppcoreguidelines-special-member-functions,hicpp-spec
 
                     // it's now safe that current_item get destructed
                     // since it doesn't have any children
+                }
+                }
+                catch (...)
+                {
+                    // Strata (837): what was moved out is gone by now; what is left clears itself below, one call within the
+                    // other for each level. Nothing the server reads is nested deeper than Core::DeepestJson.
                 }
             }
 

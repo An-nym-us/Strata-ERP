@@ -1,8 +1,11 @@
 // The one place the host core reads JSON text: checking what a Json field is given, and how deep JSON text goes.
 #include "basics/OutsideJson.h"
+#include "basics/ReadInOrder.h"
 #include "basics/Values.h"
 
 #include <json.hpp>
+
+#include <algorithm>
 #include <string>
 
 namespace Strata::Core
@@ -55,36 +58,60 @@ namespace Strata::Core
 		return true;
 	}
 
-	namespace
+	// What stands behind each sign, in bytes, at its worst. `Heap`: a block of 16, 32, 48 ... with 8 of the allocator's own in it.
+	// - ',' a place in a list, 16: while the list grows old and new are both there, 2.5 places for each value on Windows, 3 on
+	//   Linux; read whole it has room to spare, 2, and the list it is moved to its 1 beside it. 48.
+	// - '[' the list itself and its first block, 32 and 32. 64.
+	// - '{' an object without a name, with the node all of it hangs on, 32 and 96 on Windows, 64 on Linux. 128.
+	// - ':' a node of 88 with name and value, 96, and 48 where it is moved to. 144, with the ',' before it and the two quotes.
+	// - '"' of two: a text, 32, on the heap by itself. 48 for both.
+	// - A text longer than Short has its letters on the heap too, up to 32 more than it has letters.
+	// - The one text being read: 2 as it was sent and, while its copy grows, 1 and 2 more on Linux; 4 on Windows. 5, one of
+	//   them as a long text already.
+	// - While a value is moved over, all it stands in is there in both kinds, up to DeepestJson lists or objects of a few values:
+	//   OfWay, once. Larger ones have it in what their values count.
+	// BodyMemoryTests.cpp holds each of these against what is really taken.
+	size_t TakenByReading(std::string_view Text)
 	{
-		// The same value in the kind that keeps keys in order; `In` is given up. Its depth was checked before.
-		nlohmann::ordered_json Ordered(nlohmann::json&& In)
+		constexpr size_t OfComma = 58, OfList = 72, OfObject = 128, OfName = 52, OfQuote = 25;
+		constexpr size_t Short = 15, OfLongText = 40, MoreOfOne = 4, OfWay = 8192;
+		size_t Taken = 0, Longest = 0, Begins = 0;
+		const auto Ends = [&](size_t At)
 		{
-			if (In.is_object())
+			if (const size_t Length = At - Begins; Length > Short)
 			{
-				nlohmann::ordered_json Out = nlohmann::ordered_json::object();
-				nlohmann::ordered_json::object_t& Pairs = Out.get_ref<nlohmann::ordered_json::object_t&>();
-				Pairs.reserve(In.size());
-				for (auto& [Key, Value] : In.get_ref<nlohmann::json::object_t&>())
-				{
-					Pairs.nlohmann::ordered_json::object_t::Container::emplace_back(Key, Ordered(std::move(Value))); // keys of a map are unique: none is looked up
-				}
-				return Out;
+				Taken += OfLongText + Length;
+				Longest = std::max(Longest, Length);
 			}
-			if (In.is_array())
+			Begins = At + 1;
+		};
+		for (size_t At = 0; At < Text.size(); ++At)
+		{
+			switch (Text[At])
 			{
-				nlohmann::ordered_json Out = nlohmann::ordered_json::array();
-				nlohmann::ordered_json::array_t& Items = Out.get_ref<nlohmann::ordered_json::array_t&>();
-				Items.reserve(In.size());
-				for (nlohmann::json& Item : In.get_ref<nlohmann::json::array_t&>())
-				{
-					Items.push_back(Ordered(std::move(Item)));
-				}
-				return Out;
+				case ',':
+					Taken += OfComma;
+					break;
+				case ':':
+					Taken += OfName;
+					break;
+				case '[':
+					Taken += OfList;
+					break;
+				case '{':
+					Taken += OfObject;
+					break;
+				case '"':
+					Taken += OfQuote;
+					Ends(At);
+					break;
+				default:
+					break;
 			}
-			return nlohmann::ordered_json(In); // a single value: no keys
 		}
-	} // namespace
+		Ends(Text.size());
+		return OfWay + Taken + MoreOfOne * Longest;
+	}
 
 	nlohmann::ordered_json ReadOutsideJson(std::string_view Text, bool bThrow)
 	{
@@ -97,12 +124,7 @@ namespace Strata::Core
 			return nlohmann::ordered_json(nlohmann::ordered_json::value_t::discarded);
 		}
 		// fuzzed: Request, Routes, Session (every request body)
-		nlohmann::json Read = nlohmann::json::parse(Text, nullptr, bThrow);
-		if (Read.is_discarded())
-		{
-			return nlohmann::ordered_json(nlohmann::ordered_json::value_t::discarded);
-		}
-		return Ordered(std::move(Read));
+		return ReadInOrder<nlohmann::json, nlohmann::ordered_json>(Text, bThrow);
 	}
 
 } // namespace Strata::Core

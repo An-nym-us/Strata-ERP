@@ -224,7 +224,7 @@ namespace Strata::Server
 				Calls[Index].Run(Who, &ClientRequest);
 				if (Calls[Index].HasClashed())
 				{
-					throw FError(Core::RefusalWords("40001"));
+					throw FError(std::string(Core::RefusalWords("40001")));
 				}
 				if (!Calls[Index].IsDone())
 				{

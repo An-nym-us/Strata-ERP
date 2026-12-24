@@ -6,6 +6,7 @@
 #include "basics/Values.h"
 #include "login/ApiKeys.h"
 #include "login/Sessions.h"
+#include "server/BodyMemory.h"
 #include "server/SessionParts.h"
 
 #include <Strata/Sdk.h>
@@ -166,7 +167,11 @@ namespace Strata::Server::Session
 			return Refuse(405, !Path.Get ? "use POST" : !Path.Post ? "use GET"
 			                                                       : "use GET or POST");
 		}
-		FAsked Asked{{}, bPost ? BodyOf(Body) : FJson::object(), FSentHeaders(In)};
+		if (Body.size() > SmallBody)
+		{ // FEdge refuses it before it has come
+			return Refuse(413, TooLargeBody);
+		}
+		FAsked Asked{{}, FJson::object(), FSentHeaders(In)};
 		const FRoute::EWho Who = bGet ? Path.WhoGets : Path.Who;
 		if (Who != FRoute::Anyone)
 		{
@@ -181,6 +186,10 @@ namespace Strata::Server::Session
 				return *Refused;
 			}
 			Asked.bManages = Strata::FEnv(Host::NewEnvAs(Asked.Who.Uid).get()).HasGroup("base.group_erp_manager"); // nothing stays open while a wrong password is waited out
+		}
+		if (bPost)
+		{ // only now: nothing is made of what somebody sent who may not ask this
+			Asked.Given = BodyOf(Body);
 		}
 		return Does(Asked);
 	}

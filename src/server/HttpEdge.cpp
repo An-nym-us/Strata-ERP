@@ -1,11 +1,13 @@
 // Where requests come in from the network, and answers go out (HttpEdge.h).
 #include "server/HttpLibrary.h"
 
+#include "basics/ComputerMemory.h"
 #include "basics/Crypto.h"
 #include "basics/Text.h"
 #include "live/Presence.h"
 #include "login/Agents.h"
 #include "login/LoginSlowdown.h"
+#include "server/BodyMemory.h"
 #include "server/Certificate.h"
 #include "server/HttpEdge.h"
 #include "server/MonitorReport.h"
@@ -13,6 +15,7 @@
 #include "server/ServerFiles.h"
 #include "server/ServerOpenPage.h"
 #include "server/ServerReply.h"
+#include "server/ServerRoutes.h"
 #include "server/Session.h"
 
 #include <algorithm>
@@ -209,8 +212,6 @@ namespace Strata::Server
 			HttpResponse.set_content(Reply.Body, Kind.empty() ? "application/json" : Kind);
 		}
 
-		// A body larger than this is only read from somebody who is logged in.
-		constexpr uint64_t MostFromStrangers = uint64_t(64) * 1024;
 		// How long a body may take to arrive: somebody who sends one letter at a time would hold a thread for days.
 		constexpr std::chrono::minutes LargeBodyTime{10};
 
@@ -223,7 +224,20 @@ namespace Strata::Server
 
 		bool IsLarge(const httplib::Request& HttpRequest)
 		{
-			return HttpRequest.get_header_value_u64("Content-Length") > MostFromStrangers;
+			return HttpRequest.get_header_value_u64("Content-Length") > SmallBody;
+		}
+
+		// Whether a request brings the bytes of a file, which come as they are: nothing is read into them.
+		bool BringsBytes(const httplib::Request& HttpRequest)
+		{
+			return (HttpRequest.path.rfind(FilesPath, 0) == 0 || HttpRequest.path.starts_with(BackupPiecesPath)) && HttpRequest.get_header_value("Content-Type") == "application/octet-stream";
+		}
+
+		// Whether requests to a path only ever say a few words: a password, a key, the name of a database.
+		bool SaysLittle(const std::string& Path)
+		{
+			const std::vector<std::string> Parts = SplitPath(Path);
+			return Parts.size() > 1 && Parts[0] == "api" && (Parts[1] == "session" || Parts[1] == "databases");
 		}
 
 		// The address of an encrypted server's pages, from what a request names it by ("ERP.example.com:8443").
@@ -299,6 +313,36 @@ namespace Strata::Server
 #endif
 		}
 
+		// The threads that answer: httplib's own. A connection there is no memory for is closed: what is thrown from here would go
+		// through the loop that accepts them all, and end the server.
+		class FAnsweringThreads final : public httplib::TaskQueue
+		{
+		public:
+			FAnsweringThreads() = default;
+			FAnsweringThreads(const FAnsweringThreads&) = delete;
+			FAnsweringThreads& operator=(const FAnsweringThreads&) = delete;
+			bool enqueue(std::function<void()> Job) override
+			{
+				try
+				{
+					return Threads.enqueue(std::move(Job));
+				}
+				catch (const std::exception&) // untested: needs memory to run out in the thread that accepts connections
+				{
+					return false;
+				}
+			}
+			void shutdown() override
+			{
+				Threads.shutdown();
+			}
+
+		private:
+			// A login attempt that waits out a wrong password holds its thread asleep, and at most
+			// 2 * MostWaiting do at once; a file being sent holds one as well. That many threads are added, so they are never all there are.
+			httplib::ThreadPool Threads{static_cast<size_t>(CPPHTTPLIB_THREAD_POOL_COUNT + 2 * Core::Auth::MostWaiting + MostSending)};
+		};
+
 		const char* WhyNoAnswer(int Status)
 		{
 			return Status == 413 ? "the request is too large" : Status == 404 ? "nothing lives here; the interface is under /api"
@@ -356,18 +400,32 @@ namespace Strata::Server
 			void AnswerPost(const httplib::Request& HttpRequest, httplib::Response& HttpResponse, const httplib::ContentReader& Read) const
 			{
 				const auto Until = std::chrono::steady_clock::now() + (IsLarge(HttpRequest) ? std::chrono::milliseconds(LargeBodyTime) : SmallBodyTime().load());
+				FBodyMemory Memory; // before the body, to end after it
 				std::string Body;
-				bool bInTime = true;
+				bool bInTime = true, bRoom = true;
 				const bool bWhole = Read([&](const char* Data, size_t Size)
 				{
-					Body.append(Data, Size);
+					if (bRoom && Memory.HasRoomFor(Body.size() + Size))
+					{
+						Body.append(Data, Size);
+					}
+					else if (bRoom)
+					{ // the rest is let go by: who sends it reads no answer before all of it is sent
+						bRoom = false;
+						std::string().swap(Body);
+					}
 					bInTime = std::chrono::steady_clock::now() < Until; // untested (< as <=): differs only for a piece that arrives in the very tick the time ends
 					return bInTime;
 				});
-				if (bWhole)
+				if (bWhole && !bRoom)
 				{
+					SendReply(HttpResponse, NoRoomForBody());
+				}
+				else if (bWhole)
+				{ // counted here, for every address and before anything is made of it (840)
 					const FAnswering Answering(HttpRequest);
-					SendReply(HttpResponse, Answers->Answer(HttpRequest.method, HttpRequest.path, Body, WhoOf(HttpRequest)));
+					const std::optional<FReply> Refused = BringsBytes(HttpRequest) ? std::nullopt : Memory.Refuses(Body);
+					SendReply(HttpResponse, Refused ? *Refused : Answers->Answer(HttpRequest.method, HttpRequest.path, Body, WhoOf(HttpRequest)));
 				}
 				else if (!bInTime)
 				{
@@ -453,8 +511,7 @@ namespace Strata::Server
 				{ // one sent in pieces of no length known could be drawn out for days
 					return Problem(411, "say how long the body is: Content-Length");
 				}
-				// The bytes of a file come as they are. Neither kind can be sent by another site's page without asking first.
-				const bool bBytes = (HttpRequest.path.rfind(FilesPath, 0) == 0 || HttpRequest.path.starts_with(BackupPiecesPath)) && HttpRequest.get_header_value("Content-Type") == "application/octet-stream";
+				const bool bBytes = BringsBytes(HttpRequest); // neither these nor JSON can be sent by another site's page without asking first
 				// Nor does a page opened from an email send JSON; whoever sends that has its secret address.
 				const bool bForm = HttpRequest.path.rfind(OpenPath, 0) == 0 && HttpRequest.get_header_value("Content-Type") == "application/x-www-form-urlencoded";
 				if (!bBytes && !bForm && Lower(HttpRequest.get_header_value("Content-Type")).rfind("application/json", 0) != 0)
@@ -464,6 +521,10 @@ namespace Strata::Server
 				if (IsLarge(HttpRequest) && !Answers->IsKnown(HttpRequest.path, WhoOf(HttpRequest)))
 				{
 					return Problem(413, "log in first: a request this large is only read from somebody who is logged in");
+				}
+				if (!bBytes && !bForm && IsLarge(HttpRequest) && SaysLittle(HttpRequest.path))
+				{ // nor from anybody else: what limits a login or a person is not asked before the body has come (840)
+					return Problem(413, Session::TooLargeBody);
 				}
 				return std::nullopt;
 			}
@@ -552,16 +613,13 @@ namespace Strata::Server
 	void SetUpAnswers(httplib::Server& Http, const FEdgeSetup& Setup)
 	{
 		Http.set_payload_max_length(size_t(32) * 1024 * 1024); // room for a large batch
-		// A login attempt that waits out a wrong password holds its thread asleep, and at most
-		// 2 * MostWaiting do at once; a file being sent holds one as well. That many threads are added, so they are never all there are.
 		Http.new_task_queue = []
-		{
-			return new httplib::ThreadPool(CPPHTTPLIB_THREAD_POOL_COUNT + 2 * Core::Auth::MostWaiting + MostSending);
-		};
+		{ return new FAnsweringThreads; };
 		// untested: without it many idle connections only make others wait a while
 		Http.set_keep_alive_parking(true); // a connection nobody asks anything over holds no thread
 		ListenAloneOn(Http);
 		const FEdge Edge(Setup);
+		Core::KeepLittleFreedMemory();
 		PrepareRequestCounts(); // untested: only the order in which the program ends depends on it (the fuzzer's Wire target saw it)
 		Http.set_logger([](const httplib::Request& HttpRequest, const httplib::Response& HttpResponse)
 		{ NoteRequestAnswered(HttpRequest.method, HttpRequest.path, HttpResponse.status); });

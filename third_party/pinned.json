@@ -153,6 +153,9 @@
       "from": "https://github.com/nlohmann/json",
       "licence": "MIT",
       "folder": "third_party/nlohmann",
+      "strataOwn": [
+        "third_party/nlohmann/json.hpp"
+      ],
       "versionSaid": [
         {
           "file": "third_party/nlohmann/json.hpp",
@@ -164,7 +167,7 @@
         }
       ],
       "files": {
-        "third_party/nlohmann/json.hpp": "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63"
+        "third_party/nlohmann/json.hpp": "b056a252e71cb56e2e9ee97556f78c1f7a7a6e80b366a046f5e1dbb8139033cd"
       }
     },
     {

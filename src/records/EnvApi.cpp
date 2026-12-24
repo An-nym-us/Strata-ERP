@@ -466,6 +466,23 @@ namespace Strata::Core
 			return 0;
 		}
 
+		void STRATA_CALL ApiContextPop(st_env* RawEnv, uint32_t Pushed)
+		{
+			const FEntry Env = Enter(RawEnv);
+			while (const std::optional<FContextValues::FFrame> Frame = Env->Context.Pop(Pushed))
+			{
+				try
+				{
+					ContextChanged(Env, *Frame);
+				}
+				catch (const std::exception& Problem) // untested: as in ApiContextPush
+				{
+					// called where the app's FContextScope ends, which may throw nothing: the request is refused at its next call
+					Env->Fail(Problem);
+				}
+			}
+		}
+
 		uint32_t STRATA_CALL ApiContextPush(st_env* RawEnv, const st_vals* Values)
 		{
 			const FEntry Env = Enter(RawEnv);
@@ -478,17 +495,17 @@ namespace Strata::Core
 				}
 			}
 			const uint32_t Pushed = Env->Context.Push(std::move(Frame));
-			ContextChanged(Env, Env->Context.Newest());
-			return Pushed;
-		}
-
-		void STRATA_CALL ApiContextPop(st_env* RawEnv, uint32_t Pushed)
-		{
-			const FEntry Env = Enter(RawEnv);
-			while (const std::optional<FContextValues::FFrame> Frame = Env->Context.Pop(Pushed))
+			try
 			{
-				ContextChanged(Env, *Frame);
+				ContextChanged(Env, Env->Context.Newest());
 			}
+			catch (...) // untested: only memory that runs out just here stops it
+			{
+				// the app is given no number to end these values with: they would hold for the rest of the request, a company among them
+				ApiContextPop(RawEnv, Pushed);
+				throw;
+			}
+			return Pushed;
 		}
 
 		st_env* STRATA_CALL ApiEnvSudo(st_env* RawEnv, int On)

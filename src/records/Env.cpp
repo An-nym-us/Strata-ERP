@@ -314,17 +314,25 @@ namespace Strata::Core
 		return Pointer;
 	}
 
-	void FEnv::SetError(std::string_view MessageText, uint32_t KindLetter)
+	void FEnv::SetError(std::string_view MessageText, uint32_t KindLetter) noexcept
 	{
-		Error.assign(MessageText);
-		if (MessageText == RefusalWords("40001"))
+		try
+		{
+			Error.assign(MessageText);
+		}
+		catch (const std::exception&)
+		{ // review: let go of here it would end the whole server, as the host functions that note an error for an app may throw nothing (835)
+			Error.clear();
+			Error.assign("out of memory"); // so short that it is kept in the text itself
+		}
+		if (IsClash(MessageText)) // asks for no memory either
 		{
 			bClashed = true; // and stays, whatever error comes after
 		}
 		Abi.error = KindLetter >= ST_ERROR_REFUSAL && KindLetter <= ST_ERROR_MISSING ? KindLetter : ST_ERROR_REFUSAL; // untested (always so): a kind this host does not know, from an app built for a later one, is thrown as a refusal all the same
 	}
 
-	void FEnv::Fail(const std::exception& Problem)
+	void FEnv::Fail(const std::exception& Problem) noexcept
 	{
 		SetError(Problem.what(), Detail::KindOf(&Problem));
 	}

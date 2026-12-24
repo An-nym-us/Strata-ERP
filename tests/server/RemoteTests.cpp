@@ -1358,6 +1358,22 @@ static void EncryptedTests()
 		CHECK_EQ(Agent(LogIn("sal", SalPw)), 413);
 		CHECK_EQ(Ask(64 * 1024 + 1, {{"Authorization", Key}}), 413);
 		CHECK_EQ(Server::Request("127.0.0.1", Server.Port(), "POST", "/api/session/login", "", {{"Transfer-Encoding", "chunked"}}).Status, 411); // it says no length
+		// What says only a few words is no larger from anybody, however its address is spelled (840).
+		const Server::FHeaders Sal = LogIn("sal", SalPw);
+		const auto FewWords = [&](const char* Path, size_t Size)
+		{ return Server::Request("127.0.0.1", Server.Port(), "POST", Path, "{}" + std::string(Size - 2, ' '), Sal); };
+		for (const char* const Path : {"/api/session/password", "/api/session", "/api/session/", "//api//session/password", "/api/%73ession/password", "/api/databases/enter", "/api//databases"})
+		{
+			const Server::FReply Large = FewWords(Path, 64 * 1024 + 1);
+			CHECK(Large.Status == 413 && Has(Large.Body, "no larger than 64 KB"));
+			CHECK(FewWords(Path, size_t(64) * 1024).Status != 413);
+		}
+		for (const char* const Path : {"/api/session/password", "/api/databases/enter", "/api/models/res.partner/search"})
+		{ // and nothing is read that does not say its length, from who is logged in either
+			CHECK_EQ(Server::Request("127.0.0.1", Server.Port(), "POST", Path, "", {{"Cookie", Sal.front().second}, {"Transfer-Encoding", "chunked"}}).Status, 411);
+		}
+		CHECK_EQ(Server::Handle("POST", "/api/session/password", "{}" + std::string(size_t(64) * 1024 - 1, ' '), Sal).Status, 413);
+		CHECK_EQ(Server::Handle("POST", "/api/session/password", "{}" + std::string(size_t(64) * 1024 - 2, ' '), Sal).Status, 422);
 		// Nothing but a POST brings a body, of any size and from anybody.
 		const auto Get = [&](const char* Length)
 		{ return Server::Request("127.0.0.1", Server.Port(), "GET", "/api/session", "", {{"Content-Length", Length}}); };

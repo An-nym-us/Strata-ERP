@@ -136,7 +136,7 @@ struct FMailThreadOut : Strata::TExtend<FMailThreadOut, FMailThread>
 	STRATA_METHOD("message_send", MessageSend)
 	std::string MessageSend_Implementation(std::string_view Letter)
 	{
-		const Mail::FDocument Given = Mail::FDocument::parse(Letter, nullptr, false);
+		const Mail::FDocument Given = Mail::ReadDocument(Letter);
 		if (!Given.is_object())
 		{
 			throw Strata::FError("message_send takes {\"body\", \"kind\", \"mentions\", \"files\", \"partners\", \"addresses\", \"subject\"}");

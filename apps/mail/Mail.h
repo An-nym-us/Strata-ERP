@@ -34,6 +34,22 @@ namespace Mail
 {
 	using FDocument = nlohmann::json;
 
+	// JSON from outside: what a request brought within a text of its own, or what a provider answered. What is none, or nests
+	// deeper than a request may, comes out discarded, which is no object and no list: letting go of a value may call itself once
+	// for each level, where the system has no more memory (837).
+	inline FDocument ReadDocument(std::string_view Text)
+	{
+		constexpr int Deepest = 64;
+		bool bTooDeep = false;
+		// fuzzed: MailProviderAnswers
+		FDocument Read = FDocument::parse(Text, [&](int Within, FDocument::parse_event_t Event, const FDocument&)
+		{
+			bTooDeep |= Within >= Deepest && (Event == FDocument::parse_event_t::object_start || Event == FDocument::parse_event_t::array_start);
+			return !bTooDeep; // nothing is kept from there on
+		}, false);
+		return bTooDeep ? FDocument(FDocument::value_t::discarded) : Read;
+	}
+
 	// The value `Key` of `Given`, an object, as a `ValueType`, or `Default` where it is not there. One of another kind is
 	// refused: the JSON library's own error would come out as a fault of the server's (314, found by the inventory).
 	template <typename ValueType>

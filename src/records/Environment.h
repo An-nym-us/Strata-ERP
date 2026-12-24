@@ -188,10 +188,11 @@ namespace Strata::Core
 		}
 		const st_blob* Blob(std::string_view Text);
 		// An error is left pending for the caller: its text, and its kind (st_error_kind).
-		void SetError(std::string_view MessageText, uint32_t Kind = ST_ERROR_REFUSAL);
+		// What cannot be kept for want of memory is noted as "out of memory".
+		void SetError(std::string_view MessageText, uint32_t Kind = ST_ERROR_REFUSAL) noexcept;
 		// The same from an exception caught in host code, with its kind: an FAccessError stays one,
 		// and one that is not an FError is kept as a fault (Detail::KindOf).
-		void Fail(const std::exception& Problem);
+		void Fail(const std::exception& Problem) noexcept;
 		// The pending error is taken off and thrown, as the kind it was left as.
 		[[noreturn]] void Rethrow();
 		// Whether an error left for an app was a clash with somebody else's work (RefusalWords("40001")): what the app did

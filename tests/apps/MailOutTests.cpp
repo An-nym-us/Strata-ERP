@@ -229,11 +229,15 @@ static void CustomerTests()
 	Run("email out: a message is given as an object, and anything else says what it takes", []
 	{
 		const FOutWorld World;
-		for (const char* Given : {"[]", "not json"})
+		// A text of its own within the request: as deep as a request may be, and one level more.
+		const auto Deep = [](size_t Levels)
+		{ return "{\"more\": " + std::string(Levels - 1, '[') + "1" + std::string(Levels - 1, ']') + "}"; };
+		for (const std::string& Given : {std::string("[]"), std::string("not json"), Deep(65)})
 		{
 			const FRemote Answer = World.Call(World.AsSal, "sale.order", {World.Own}, "message_send", {Given});
 			CHECK(Answer.Status == 422 && Has(Wrong(Answer.Body), "message_send takes"));
 		}
+		CHECK(Has(Wrong(World.Call(World.AsSal, "sale.order", {World.Own}, "message_send", {Deep(64)}).Body), "nothing in the message yet"));
 	});
 
 	Run("email out: without an address to send from, or a server for it, that is said and nobody is offered", []

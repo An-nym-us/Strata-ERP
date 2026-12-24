@@ -1,38 +1,17 @@
 // The caches of an environment: rows and columns of values, and how an app sees one of them.
 #include "records/Cache.h"
+#include "basics/ComputerMemory.h"
 #include "records/EnvParts.h"
 
 #include <algorithm>
-#include <limits>
 #include <new>
-#ifdef _WIN32
-#	ifndef NOMINMAX
-#		define NOMINMAX
-#	endif
-#	include <windows.h>
-#else
-#	include <unistd.h>
-#endif
 
 namespace Strata::Core
 {
-	// How many bytes of memory the computer has. A block larger than that is never asked of the system, which might promise
-	// it all the same (Linux) or end the program (the address sanitizer) rather than refuse.
-	// untested: what the computer has, read once
-	static size_t MemoryOfComputer()
-	{
-#ifdef _WIN32
-		MEMORYSTATUSEX Status{};
-		Status.dwLength = sizeof(Status);
-		return GlobalMemoryStatusEx(&Status) ? static_cast<size_t>(Status.ullTotalPhys) : std::numeric_limits<size_t>::max();
-#else
-		const long Pages = sysconf(_SC_PHYS_PAGES), PageSize = sysconf(_SC_PAGE_SIZE);
-		return Pages > 0 && PageSize > 0 ? static_cast<size_t>(Pages) * static_cast<size_t>(PageSize) : std::numeric_limits<size_t>::max();
-#endif
-	}
-
 	void* FArena::Alloc(size_t Count)
 	{
+		// A block larger than what the computer has is never asked of the system, which might promise it all the same (Linux) or
+		// end the program (the address sanitizer) rather than refuse.
 		static const size_t Most = MemoryOfComputer();
 		if (Count > Most - 7)
 		{

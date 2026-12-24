@@ -26,7 +26,7 @@ namespace
 	// The address somebody signed in with, as the provider names it.
 	std::string AddressIn(const std::string& IdToken)
 	{
-		const Mail::FDocument Who = Mail::FDocument::parse(Wire::ReadIdentity(IdToken), nullptr, false);
+		const Mail::FDocument Who = Mail::ReadDocument(Wire::ReadIdentity(IdToken));
 		for (const char* Key : {"email", "preferred_username", "upn"})
 		{
 			if (const std::string Found = TextIn(Who, Key); Wire::IsAddress(Found))
@@ -118,7 +118,7 @@ void FMailPermission::Ask(Wire::FFormValues Values) const
 	Values.emplace_back("client_id", Provider.Get("client_id").AsStr());
 	Values.emplace_back("client_secret", Secret);
 	const Wire::FWebAnswer Answer = Wire::PostForm(std::string(Provider.Get("token_url").AsStr()), Values, std::string(Provider.Get("certificate").AsStr()));
-	const Mail::FDocument Given = Mail::FDocument::parse(Answer.Body, nullptr, false);
+	const Mail::FDocument Given = Mail::ReadDocument(Answer.Body);
 	const std::string Permission = TextIn(Given, "access_token"), Wrong = TextIn(Given, "error");
 	if (Answer.Status >= 500 || (Permission.empty() && Wrong.empty()))
 	{

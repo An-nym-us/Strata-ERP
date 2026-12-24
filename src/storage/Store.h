@@ -8,7 +8,13 @@
 #include <Strata/sdk/SdkDates.h>
 
 #include <algorithm>
+#include <array>
+#include <functional>
+#include <map>
 #include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace Strata::Core
 {
@@ -183,9 +189,9 @@ namespace Strata::Core
 	inline constexpr char RowStampColumn[] = "xmin";
 	// The words for a refusal of a kind PostgreSQL names by its SQLSTATE (the memory store gives the same codes). Empty for
 	// one that no value could cause, which is a fault of the program.
-	inline std::string RefusalWords(std::string_view SqlState)
+	constexpr std::string_view RefusalWords(std::string_view SqlState) noexcept
 	{
-		static const std::vector<std::pair<std::string_view, std::string_view>> Kinds = {
+		constexpr std::array<std::pair<std::string_view, std::string_view>, 11> Kinds = {{
 			{"23505", "That value is taken: it may be used only once"},
 			{"23503", "This points to a record that is not there, or a record still points to it"},
 			{"23502", "A value that is needed was left empty"},
@@ -197,25 +203,25 @@ namespace Strata::Core
 			{"54", "A value is too large to be kept: make it shorter"},
 			{"55P03", "Somebody else is working on the same records: try again when they are done"},
 			{"22", "A value is not of the right kind, or is too large"},
-		};
+		}};
 		for (const auto& [Code, Words] : Kinds)
 		{
 			if (SqlState.starts_with(Code))
 			{
-				return std::string(Words);
+				return Words;
 			}
 		}
 		return {};
 	}
 	// Whether these are the words of a clash with somebody else's work. Told by the words, as the exception is another one
 	// once it came through a method of a model.
-	inline bool IsClash(std::string_view Words)
+	constexpr bool IsClash(std::string_view Words) noexcept
 	{
 		return Words == RefusalWords("40001");
 	}
 	// Whether these are the words of a refusal that another try may not meet: somebody else was at the same records, or
 	// it took too long.
-	inline bool MayPassNextTime(std::string_view Words)
+	constexpr bool MayPassNextTime(std::string_view Words) noexcept
 	{
 		return IsClash(Words) || Words == RefusalWords("55P03") || Words == RefusalWords("57014");
 	}
@@ -229,7 +235,7 @@ namespace Strata::Core
 	struct FStoreRefusal : FError
 	{
 		FStoreRefusal(std::string_view SqlState, std::string BrokenRule)
-			: FError(RefusalWords(SqlState)), Rule(std::move(BrokenRule)), Kind(SqlState)
+			: FError(std::string(RefusalWords(SqlState))), Rule(std::move(BrokenRule)), Kind(SqlState)
 		{
 		}
 		std::string Rule;
