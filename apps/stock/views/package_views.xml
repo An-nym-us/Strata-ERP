@@ -1,0 +1,312 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Packages and their types, the label of a package, and what is hung on a transfer's form for them. All of it is shown while
+     "Packages" is on in Inventory's settings, which gives Inventory users the role. -->
+<odoo>
+    <record id="view_package_type_search" model="ir.ui.view">
+        <field name="name">stock.package.type.search</field>
+        <field name="model">stock.package.type</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="barcode"/>
+                <filter name="reusable" string="Reusable" domain="[('package_use', '=', 'reusable')]"/>
+                <filter name="archived" string="Archived" domain="[('active', '=', False)]"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_package_type_list" model="ir.ui.view">
+        <field name="name">stock.package.type.list</field>
+        <field name="model">stock.package.type</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="sequence" widget="handle"/>
+                <field name="name"/>
+                <field name="package_use"/>
+                <field name="packaging_length"/>
+                <field name="width"/>
+                <field name="height"/>
+                <field name="base_weight"/>
+                <field name="max_weight"/>
+                <field name="barcode"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_package_type_form" model="ir.ui.view">
+        <field name="name">stock.package.type.form</field>
+        <field name="model">stock.package.type</field>
+        <field name="arch" type="xml">
+            <form string="Package Type">
+                <sheet>
+                    <h1><field name="name" placeholder="e.g. Pallet"/></h1>
+                    <group>
+                        <group string="Size" name="size">
+                            <field name="packaging_length"/>
+                            <field name="width"/>
+                            <field name="height"/>
+                        </group>
+                        <group string="Weight" name="weight">
+                            <field name="base_weight"/>
+                            <field name="max_weight"/>
+                        </group>
+                        <group string="Use" name="use">
+                            <field name="package_use" widget="radio"/>
+                            <field name="barcode"/>
+                            <field name="company_id" groups="base.group_multi_company"/>
+                            <field name="active"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_package_type" model="ir.actions.act_window">
+        <field name="name">Package Types</field>
+        <field name="res_model">stock.package.type</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_package_type_search"/>
+        <field name="help" type="html"><p>No package types yet.</p><p>Say how large a box or pallet is, what it weighs empty and what it may weigh full: a package of the type that gets too heavy is refused.</p></field>
+    </record>
+
+    <!-- What a package held and when: the done lines that put something into it, took something out or moved it along. -->
+    <record id="view_package_history_list" model="ir.ui.view">
+        <field name="name">stock.move.line.package.history</field>
+        <field name="model">stock.move.line</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" delete="0" default_order="date desc">
+                <field name="date"/>
+                <field name="picking_id"/>
+                <field name="reference"/>
+                <field name="product_id"/>
+                <field name="lot_id" groups="stock.group_production_lot"/>
+                <field name="quantity"/>
+                <field name="uom_id" groups="stock.group_uom"/>
+                <field name="package_id"/>
+                <field name="result_package_id"/>
+                <field name="location_id"/>
+                <field name="location_dest_id"/>
+            </list>
+        </field>
+    </record>
+    <record id="action_package_history" model="ir.actions.act_window">
+        <field name="name">What Was in the Package</field>
+        <field name="res_model">stock.move.line</field>
+        <field name="view_mode">list</field>
+        <field name="view_id" ref="view_package_history_list"/>
+        <field name="domain">['&amp;', ('state', '=', 'done'), '|', ('package_id', 'child_of', active_id), ('result_package_id', 'child_of', active_id)]</field>
+        <field name="help" type="html"><p>Nothing was in this package yet.</p></field>
+    </record>
+
+    <record id="view_package_search" model="ir.ui.view">
+        <field name="name">stock.package.search</field>
+        <field name="model">stock.package</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="package_type_id"/>
+                <field name="location_id"/>
+                <field name="parent_package_id"/>
+                <filter name="outermost" string="In No Other Package" domain="[('parent_package_id', '=', False)]"/>
+                <filter name="inside" string="In Another Package" domain="[('parent_package_id', '!=', False)]"/>
+                <separator/>
+                <filter name="in_warehouses" string="In Warehouses" domain="[('location_id.warehouse_id', '!=', False)]"/>
+                <filter name="sent" string="Sent to Customers" domain="[('location_id.usage', '=', 'customer')]"/>
+                <filter name="empty" string="Empty" domain="[('location_id', '=', False)]"/>
+                <filter name="by_location" string="Location" context="{'group_by': 'location_id'}"/>
+                <filter name="by_type" string="Package Type" context="{'group_by': 'package_type_id'}"/>
+                <filter name="by_date" string="Pack Date" context="{'group_by': 'pack_date:month'}"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_package_list" model="ir.ui.view">
+        <field name="name">stock.package.list</field>
+        <field name="model">stock.package</field>
+        <field name="arch" type="xml">
+            <list>
+                <header>
+                    <button name="action_put_in_pack" string="Put in Pack" type="object"/>
+                    <button name="unpack" string="Unpack" type="object" confirm="Take everything out of these packages, where they are?"/>
+                </header>
+                <field name="name"/>
+                <field name="package_type_id"/>
+                <field name="location_id"/>
+                <field name="parent_package_id"/>
+                <field name="content_description"/>
+                <field name="weight"/>
+                <field name="pack_date"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_package_kanban" model="ir.ui.view">
+        <field name="name">stock.package.kanban</field>
+        <field name="model">stock.package</field>
+        <field name="arch" type="xml">
+            <kanban records_draggable="0" group_create="0" quick_create="0">
+                <card>
+                    <field name="name" class="card-name"/>
+                    <field name="package_type_id" class="muted" invisible="not package_type_id"/>
+                    <field name="content_description"/>
+                    <span class="muted" invisible="not parent_package_id">In <field name="parent_package_id"/></span>
+                    <footer>
+                        <field name="location_id" invisible="not location_id"/>
+                        <div class="ms-auto"><field name="weight"/></div>
+                    </footer>
+                </card>
+            </kanban>
+        </field>
+    </record>
+    <record id="view_package_form" model="ir.ui.view">
+        <field name="name">stock.package.form</field>
+        <field name="model">stock.package</field>
+        <field name="arch" type="xml">
+            <form string="Package">
+                <header>
+                    <button name="action_put_in_pack" string="Put in Pack" type="object" invisible="parent_package_id" help="Put this package into a new one."/>
+                    <button name="unpack" string="Unpack" type="object" invisible="not content_description" confirm="Take everything out of this package, where it is?"/>
+                </header>
+                <sheet>
+                    <div name="button_box">
+                        <button name="%(action_package_history)d" string="What Was in It" type="action" icon="clock"/>
+                        <!-- Only those that moved it whole are linked to it: "0 Transfers" beside what was in it would mislead. -->
+                        <button type="linked" name="stock.picking.package_ids" invisible="1"/>
+                    </div>
+                    <h1><field name="name"/></h1>
+                    <group>
+                        <group name="main">
+                            <field name="package_type_id"/>
+                            <field name="parent_package_id"/>
+                            <field name="location_id" readonly="1"/>
+                            <field name="company_id" groups="base.group_multi_company" readonly="1"/>
+                        </group>
+                        <group name="weight">
+                            <field name="weight"/>
+                            <field name="shipping_weight"/>
+                            <field name="pack_date"/>
+                        </group>
+                    </group>
+                    <notebook name="package_pages">
+                        <page string="Contents" name="contents">
+                            <p class="muted" invisible="content_description">Nothing is in it. Put goods in from a transfer.</p>
+                            <field name="content_description" readonly="1" invisible="not content_description"/>
+                            <field name="contained_quant_ids" readonly="1">
+                                <list>
+                                    <field name="product_id"/>
+                                    <field name="lot_id" groups="stock.group_production_lot"/>
+                                    <field name="package_id"/>
+                                    <field name="quantity" string="On Hand"/>
+                                    <field name="reserved_quantity" string="Held Back"/>
+                                    <field name="owner_id" groups="stock.group_tracking_owner"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Packages in It" name="packages">
+                            <field name="child_package_ids" readonly="1">
+                                <list>
+                                    <field name="name"/>
+                                    <field name="package_type_id"/>
+                                    <field name="content_description"/>
+                                    <field name="weight"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_package" model="ir.actions.act_window">
+        <field name="name">Packages</field>
+        <field name="res_model">stock.package</field>
+        <field name="view_mode">list,kanban,form</field>
+        <field name="search_view_id" ref="view_package_search"/>
+        <field name="help" type="html"><p>No packages yet.</p><p>Put goods into a package on a transfer, with "Put in Pack". From then on the package is moved like one thing, and is where its contents are.</p></field>
+    </record>
+
+    <!-- review: a document cannot draw a barcode yet; the number is printed large instead -->
+    <record id="document_package_label" model="ir.ui.view">
+        <field name="name">stock.package.document.label</field>
+        <field name="model">stock.package</field>
+        <field name="arch" type="xml">
+            <document string="Package Label">
+                <title string="Package"><field name="name"/></title>
+                <group>
+                    <field name="package_type_id"/>
+                    <field name="pack_date"/>
+                    <field name="weight"/>
+                    <field name="shipping_weight"/>
+                    <field name="parent_package_id" string="In"/>
+                </group>
+                <field name="content_description" string="Contents"/>
+            </document>
+        </field>
+    </record>
+
+    <!-- On a transfer. -->
+    <record id="view_picking_form_packages" model="ir.ui.view">
+        <field name="name">stock.picking.form.packages</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="view_picking_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header/field[@name='state']" position="before">
+                <button name="action_open_packing" string="Put in Pack" type="object" groups="stock.group_tracking_lot" invisible="state in ('draft', 'done', 'cancel')" help="Say how much of what goes into which package."/>
+                <!-- A step that asks for packages is offered them, whether or not "Packages" is on in the settings. -->
+                <button name="action_open_packing" string="Put in Pack" type="object" groups="!stock.group_tracking_lot" invisible="not package_required or state in ('draft', 'done', 'cancel')" help="Say how much of what is packed together."/>
+                <field name="package_required" invisible="1"/>
+            </xpath>
+            <xpath expr="//group[@name='schedule']" position="inside">
+                <field name="package_ids" widget="many2many_tags" groups="stock.group_tracking_lot" readonly="state in ('done', 'cancel')" placeholder="Add packages to move whole"/>
+            </xpath>
+            <xpath expr="//field[@name='move_line_ids']/list/field[@name='location_id']" position="before">
+                <field name="package_id" groups="stock.group_tracking_lot"/>
+                <field name="result_package_id" groups="stock.group_tracking_lot"/>
+            </xpath>
+        </field>
+    </record>
+    <!-- The lines chosen in the list of all lines: the client offers a list's buttons for rows chosen there, not on a form. -->
+    <record id="view_move_line_list_packages" model="ir.ui.view">
+        <field name="name">stock.move.line.list.packages</field>
+        <field name="model">stock.move.line</field>
+        <field name="inherit_id" ref="view_move_line_list"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='product_id']" position="before">
+                <header>
+                    <button name="action_put_in_pack" string="Put in Pack" type="object" groups="stock.group_tracking_lot"/>
+                    <button name="action_take_out_of_pack" string="Take out of Pack" type="object" groups="stock.group_tracking_lot"/>
+                </header>
+            </xpath>
+            <xpath expr="//field[@name='location_id']" position="before">
+                <field name="package_id" groups="stock.group_tracking_lot"/>
+                <field name="result_package_id" groups="stock.group_tracking_lot"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_quant_list_packages" model="ir.ui.view">
+        <field name="name">stock.quant.list.packages</field>
+        <field name="model">stock.quant</field>
+        <field name="inherit_id" ref="view_quant_list"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='location_id']" position="after">
+                <field name="package_id" groups="stock.group_tracking_lot"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="res_config_settings_view_form_packages" model="ir.ui.view">
+        <field name="name">res.config.settings.form.stock.packages</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//app[@name='stock']" position="inside">
+                <block title="Packages" name="packages_setting_container">
+                    <setting id="group_tracking_lot">
+                        <field name="group_tracking_lot"/>
+                    </setting>
+                </block>
+            </xpath>
+        </field>
+    </record>
+
+    <menuitem id="menu_package" name="Packages" parent="menu_stock_products" action="action_package" sequence="40" groups="stock.group_tracking_lot"/>
+    <menuitem id="menu_package_type" name="Package Types" parent="menu_stock_configuration" action="action_package_type" sequence="50" groups="stock.group_tracking_lot"/>
+</odoo>

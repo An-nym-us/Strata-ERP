@@ -4,6 +4,7 @@
 
 #include <Strata/Abi.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -28,7 +29,7 @@ namespace Strata::Core
 		std::vector<st_id> Add(uint32_t Model, uint32_t Slot, const std::vector<st_id>& Ids);
 		void Add(uint32_t Model, uint32_t Slot, st_id Id)
 		{
-			Waiting[{Model, Slot}].insert(Id);
+			Number += static_cast<size_t>(Waiting[{Model, Slot}].insert(Id).second);
 		}
 		// These have a value again, or are gone.
 		void Remove(uint32_t Model, uint32_t Slot, const std::vector<st_id>& Ids);
@@ -37,20 +38,28 @@ namespace Strata::Core
 		std::vector<st_id> Take(uint32_t Model, uint32_t Slot);
 		std::optional<FWaiting> TakeNext();
 		// The records that wait for this field; null when none does.
-		const std::set<st_id>* Find(uint32_t Model, uint32_t Slot) const;
-		bool Has(uint32_t Model, uint32_t Slot, st_id Id) const
+		[[nodiscard]] const std::set<st_id>* Find(uint32_t Model, uint32_t Slot) const;
+		[[nodiscard]] bool Has(uint32_t Model, uint32_t Slot, st_id Id) const
 		{
 			const std::set<st_id>* const Ids = Find(Model, Slot);
-			return Ids && Ids->contains(Id);
+			return (Ids != nullptr) && Ids->contains(Id);
 		}
 		// What they were worked out from was taken back.
-		void Forget()
+		void Forget() noexcept
 		{
 			Waiting.clear();
+			Number = 0;
+		}
+		// What one record that waits for one field takes in memory, and what all of them take.
+		static constexpr size_t BytesOfOne = 48;
+		[[nodiscard]] size_t Bytes() const noexcept
+		{
+			return Number * BytesOfOne;
 		}
 
 	private:
-		std::map<std::pair<uint32_t, uint32_t>, std::set<st_id>> Waiting; // (model index, field slot): the records
+		std::map<std::pair<uint32_t, uint32_t>, std::set<st_id>> Waiting{}; // (model index, field slot): the records
+		size_t Number = 0;                                                  // of the records in all of them
 	};
 
 } // namespace Strata::Core

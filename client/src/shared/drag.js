@@ -21,10 +21,20 @@ export function dragFrom(event, { take = null, start = () => {}, move, drop, can
   let copy = null
   let on = false
   let frame = 0
-  let timer = touch ? setTimeout(() => begin(), HOLD) : 0
+  let timer = 0
+  const listening = new AbortController() // ends with the drag
 
   const place = () => copy && (copy.style.transform = `translate(${at.x - from.x}px, ${at.y - from.y}px) rotate(1.6deg) scale(1.02)`)
-  function begin() {
+  const end = () => {
+    clearTimeout(timer)
+    timer = 0
+    cancelAnimationFrame(frame)
+    copy = null
+    on = false
+    document.documentElement.classList.remove('dragging')
+    listening.abort()
+  }
+  const begin = () => {
     on = true
     if (take) {
       const box = take.getBoundingClientRect()
@@ -63,18 +73,6 @@ export function dragFrom(event, { take = null, start = () => {}, move, drop, can
       move(at.x, at.y)
     }
   }
-  const letGo = () => {
-    const dragged = copy
-    const was = on
-    end()
-    if (!was) {
-      return
-    }
-    window.addEventListener('click', swallow, { capture: true, once: true })
-    setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0)
-    drop(at.x, at.y)
-    land(dragged)
-  }
   // The copy flies to where the thing now stands, and is gone.
   const land = (dragged) => {
     if (!dragged) {
@@ -96,10 +94,20 @@ export function dragFrom(event, { take = null, start = () => {}, move, drop, can
     click.stopPropagation()
     click.preventDefault()
   }
-  const key = (press) => {
-    if (press.key === 'Escape') {
-      stopped()
+  const swallowNext = () => {
+    window.addEventListener('click', swallow, { capture: true, once: true })
+    setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0)
+  }
+  const letGo = () => {
+    const dragged = copy
+    const was = on
+    end()
+    if (!was) {
+      return
     }
+    swallowNext()
+    drop(at.x, at.y)
+    land(dragged)
   }
   const stopped = () => {
     const dragged = copy
@@ -110,23 +118,22 @@ export function dragFrom(event, { take = null, start = () => {}, move, drop, can
       land(dragged)
     }
   }
-  const still = (touchMove) => on && touchMove.preventDefault() // the page does not scroll under a drag
-  function end() {
-    clearTimeout(timer)
-    timer = 0
-    cancelAnimationFrame(frame)
-    copy = null
-    on = false
-    document.documentElement.classList.remove('dragging')
-    window.removeEventListener('pointermove', moved)
-    window.removeEventListener('pointerup', letGo)
-    window.removeEventListener('pointercancel', stopped)
-    window.removeEventListener('keydown', key)
-    window.removeEventListener('touchmove', still)
+  const key = (press) => {
+    if (press.key === 'Escape') {
+      if (on) { // the button is still down: letting it go is no click either
+        window.addEventListener('pointerup', swallowNext, { once: true })
+      }
+      stopped()
+    }
   }
-  window.addEventListener('pointermove', moved, { passive: false })
-  window.addEventListener('pointerup', letGo)
-  window.addEventListener('pointercancel', stopped)
-  window.addEventListener('keydown', key)
-  window.addEventListener('touchmove', still, { passive: false })
+  const still = (touchMove) => on && touchMove.preventDefault() // the page does not scroll under a drag
+  const { signal } = listening
+  window.addEventListener('pointermove', moved, { passive: false, signal })
+  window.addEventListener('pointerup', letGo, { signal })
+  window.addEventListener('pointercancel', stopped, { signal })
+  window.addEventListener('keydown', key, { signal })
+  window.addEventListener('touchmove', still, { passive: false, signal })
+  if (touch) {
+    timer = setTimeout(begin, HOLD)
+  }
 }

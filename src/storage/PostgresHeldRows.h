@@ -20,19 +20,24 @@ namespace Strata::Core
 			: Connection(InConnection), Types(InTypes)
 		{
 		}
+		FHeldRows(const FHeldRows&) = delete;
+		FHeldRows& operator=(const FHeldRows&) = delete;
+		FHeldRows(FHeldRows&&) = delete;
+		FHeldRows& operator=(FHeldRows&&) = delete;
+		~FHeldRows() = default;
 
 		// Between the two, every row and link may be held back. Ending with `bKeep` off drops the ones still held.
-		void BeginBatch()
+		void BeginBatch() noexcept
 		{
 			++BatchDepth;
 		}
 		void EndBatch(bool bKeep);
-		bool IsInBatch() const
+		[[nodiscard]] bool IsInBatch() const noexcept
 		{
 			return BatchDepth > 0; // untested (never so): the rows and links then go one by one, which is only slower
 		}
 
-		bool HasRows() const
+		[[nodiscard]] bool HasRows() const noexcept
 		{
 			return !Groups.empty(); // untested: rows that wait are then sent and changed in the database, which is only slower
 		}
@@ -49,14 +54,14 @@ namespace Strata::Core
 				SendAll();
 			}
 		}
-		void Forget()
+		void Forget() noexcept
 		{
 			Groups.clear();
 			Places.clear();
 			LinkGroups.clear();
 		}
 		// The transaction is over, committed or taken back, and with it every batch: what is still held is dropped.
-		void EndTransaction()
+		void EndTransaction() noexcept
 		{
 			Forget();
 			BatchDepth = 0;
@@ -66,9 +71,9 @@ namespace Strata::Core
 		// Rows of one table that have the same columns.
 		struct FRowGroup
 		{
-			std::string Table, Shape; // the columns, as one text
-			std::vector<std::string> Columns;
-			std::vector<std::vector<FVal>> Rows; // the id first
+			std::string Table{}, Shape{}; // the columns, as one text
+			std::vector<std::string> Columns{};
+			std::vector<std::vector<FVal>> Rows{}; // the id first
 		};
 		struct FLinkGroup
 		{
@@ -81,9 +86,9 @@ namespace Strata::Core
 		};
 
 		size_t GroupFor(const std::string& Table, const FRow& Row, const std::vector<std::string>& Links);
-		bool IsLinkedLater(const FVal& Value, size_t Group) const;
+		[[nodiscard]] bool IsLinkedLater(const FVal& Value, size_t Group) const;
 		void SendAll();
-		FSql NamesOf(const FRowGroup& Group) const;
+		[[nodiscard]] FSql NamesOf(const FRowGroup& Group) const;
 		void InsertRows(const FRowGroup& Group);
 		bool CopyRows(const FRowGroup& Group);
 		void InsertLinks(const FLinkGroup& Group);
@@ -92,9 +97,9 @@ namespace Strata::Core
 
 		FPostgresConnection& Connection;
 		FColumnTypes& Types;
-		std::vector<FRowGroup> Groups;
-		std::unordered_map<std::string, std::unordered_map<st_id, FPlace>> Places; // by table and id
-		std::vector<FLinkGroup> LinkGroups;                                        // sent after the rows: they are what is linked
+		std::vector<FRowGroup> Groups{};
+		std::unordered_map<std::string, std::unordered_map<st_id, FPlace>> Places{}; // by table and id
+		std::vector<FLinkGroup> LinkGroups{};                                        // sent after the rows: they are what is linked
 		int BatchDepth = 0;
 	};
 

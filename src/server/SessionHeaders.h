@@ -11,32 +11,41 @@ namespace Strata::Server::Session
 	inline constexpr size_t LongestSecret = 1024; // a login, password or token longer than this is not one
 
 	// The session's cookie is for /api only and is never shown to scripts; the device cookie
-	// goes to the session routes alone. SameSite=Strict: no other site's page can make a
+	// goes to the session routes alone, the database manager's to its own. SameSite=Strict: no other site's page can make a
 	// browser send them.
 	// Over an encrypted connection their names say so ("__Secure-session_id"): a browser takes such a cookie from
 	// an encrypted page only, so a page that only pretends to be this server cannot plant one.
 	class FSentHeaders
 	{
 	public:
-		explicit FSentHeaders(const FHeaders& InHeaders)
+		explicit FSentHeaders(const FHeaders& InHeaders) noexcept
 			: Headers(InHeaders)
 		{
 		}
+		FSentHeaders(const FSentHeaders&) = delete;
+		FSentHeaders& operator=(const FSentHeaders&) = delete;
+		FSentHeaders(FSentHeaders&&) = delete;
+		FSentHeaders& operator=(FSentHeaders&&) = delete;
+		~FSentHeaders() = default;
 
 		// A header by its name in small letters; empty for none.
 		std::string Of(const char* Name) const;
-		// Whether the request was made on the computer the server runs on.
-		bool IsFromHere() const;
+		// Whether nothing speaks against the request having been made on the computer the server runs on. No proof that it was.
+		[[nodiscard]] bool IsFromHere() const;
 
 		// What the browser sent back of the cookies it was given.
-		std::string SessionToken() const;
-		std::string DeviceToken() const;
+		[[nodiscard]] std::string SessionToken() const;
+		[[nodiscard]] std::string DeviceToken() const;
+		[[nodiscard]] std::string ManagerToken() const; // of the database manager's: this browser entered before
+		// The word in the address the database manager is opened with on the server's own computer.
+		[[nodiscard]] std::string ManagerKey() const;
 		// The cookies as a Set-Cookie header gives them, for so many seconds.
-		std::string SessionCookie(const std::string& Token, int64_t Seconds) const;
-		std::string DeviceCookie(const std::string& Token, int64_t Seconds) const;
+		[[nodiscard]] std::string SessionCookie(const std::string& Token, int64_t Seconds) const;
+		[[nodiscard]] std::string DeviceCookie(const std::string& Token, int64_t Seconds) const;
+		[[nodiscard]] std::string ManagerCookie(const std::string& Token, int64_t Seconds) const;
 
 	private:
-		bool IsEncrypted() const;
+		[[nodiscard]] bool IsEncrypted() const;
 		std::string CookieName(const char* Name) const;
 		std::string CookieOf(const char* Wanted) const;
 		std::string Cookie(const char* Name, const std::string& Value, const char* Path, int64_t Seconds) const;

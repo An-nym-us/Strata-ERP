@@ -4,10 +4,36 @@
 // Called by tools/journeys/journeys.mjs.
 import { createServer } from 'node:net'
 
+export const freePort = () =>
+  new Promise((done) => {
+    const server = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = server.address()
+      server.close(() => done(port))
+    })
+  })
+// A pretended server that listens from the start of the walk to its end, so that no other program gets its port in between;
+// who answers there is each journey's to say, and without one whoever connects is hung up on.
+async function pretendServer() {
+  const hangUp = (socket) => socket.destroy()
+  const place = { answer: hangUp, port: 0, close: () => (place.answer = hangUp) }
+  const server = createServer((socket) => place.answer(socket)).unref()
+  await new Promise((done) => {
+    server.listen(0, '127.0.0.1', done)
+  })
+  place.port = server.address().port
+  return place
+}
+// The server walked through connects to a place inside only when its settings file names it, before anything is made
+// (tools/journeys/screens.mjs writes that file).
+const officePlace = await pretendServer()
+const mailboxPlace = await pretendServer()
+export const officePort = officePlace.port
+export const mailboxPort = mailboxPlace.port
+
 // Takes letters on this computer without encryption, and keeps them as they came.
 export function postOffice() {
   const letters = []
-  const server = createServer((socket) => {
+  officePlace.answer = (socket) => {
     let rest = ''
     let letter = null
     const say = (text) => socket.write(`${text}\r\n`)
@@ -21,11 +47,11 @@ export function postOffice() {
         letter += `${line}\n`
         return undefined
       }
-      if (/^DATA/i.test(line)) {
+      if (/^DATA/iu.test(line)) {
         letter = ''
         return say('354 go on')
       }
-      return say(/^QUIT/i.test(line) ? '221 bye' : '250 fine')
+      return say(/^QUIT/iu.test(line) ? '221 bye' : '250 fine')
     }
     socket.on('error', () => {})
     socket.on('data', (bytes) => {
@@ -34,15 +60,15 @@ export function postOffice() {
       lines.forEach(take)
     })
     say('220 pretend')
-  })
-  return new Promise((done) => server.listen(0, '127.0.0.1', () => done({ letters, port: server.address().port, close: () => server.close() })))
+  }
+  return { letters, port: officePort, close: officePlace.close }
 }
 
 // A mailbox on this computer without encryption that says when a letter comes in. `put` takes one as it is.
 function mailbox() {
   const letters = []
   const listeners = new Set()
-  const server = createServer((socket) => {
+  mailboxPlace.answer = (socket) => {
     const say = (text) => socket.write(`${text}\r\n`)
     const answers = {
       CAPABILITY: () => say('* CAPABILITY IMAP4rev1 IDLE'),
@@ -59,17 +85,18 @@ function mailbox() {
     let idle = ''
     const take = (line) => {
       const words = line.split(' ')
+      const [tag, command] = words
       if (line === 'DONE') {
         listeners.delete(say)
         return say(`${idle} OK done`)
       }
-      if (words[1] === 'IDLE') {
-        idle = words[0]
+      if (command === 'IDLE') {
+        idle = tag
         listeners.add(say)
         return say('+ listening')
       }
-      answers[words[1]]?.(words)
-      return say(`${words[0]} OK done`)
+      answers[command]?.(words)
+      return say(`${tag} OK done`)
     }
     let rest = ''
     socket.on('error', () => {})
@@ -80,17 +107,17 @@ function mailbox() {
       lines.forEach(take)
     })
     say('* OK pretend')
-  })
+  }
   const put = (from, subject, text, answers = '') => {
     letters.push([`From: ${from}`, 'To: answers@walked.example', `Subject: ${subject}`, `Message-ID: <walked-${letters.length}@walked.example>`, ...(answers ? [`References: ${answers}`] : []), '', text].join('\r\n'))
     listeners.forEach((say) => say(`* ${letters.length} EXISTS`))
   }
-  return new Promise((done) => server.listen(0, '127.0.0.1', () => done({ put, listening: () => listeners.size, port: server.address().port, close: () => server.close() })))
+  return { put, listening: () => listeners.size, port: mailboxPort, close: mailboxPlace.close }
 }
 
 async function writeToCustomer({ page, boss, ask, until }) {
-  page.where = 'writing to a customer'
-  const office = await postOffice()
+  page.at('writing to a customer')
+  const office = postOffice()
   const make = async (model, values) => (await ask(boss, `/models/${model}/create`, { values })).id
   await ask(boss, '/models/res.config.settings/call/set_values', { args: [{ mail_from: 'mail@walked.example' }] })
   const server = await make('ir.mail_server', { name: 'Walked server', smtp_host: '127.0.0.1', smtp_port: office.port, smtp_encryption: 'none' })
@@ -125,12 +152,12 @@ async function writeToCustomer({ page, boss, ask, until }) {
     page.wrong(`the mail server took ${office.letters.length} letters: ${office.letters.join('\n----\n').slice(0, 200)}`)
   }
   office.close()
-  return { order, server, reference: /Message-ID: (\S+)/i.exec(office.letters[0])?.[1] }
+  return { order, server, reference: /Message-ID: (\S+)/iu.exec(office.letters[0])?.[1] }
 }
 
 // A text for emails is written once, with a field chosen from the list, and used on an order.
 async function useReadyText({ page, boss, ask, until }, { order }) {
-  page.where = 'writing a text for emails'
+  page.at('writing a text for emails')
   const { id } = await ask(boss, '/models/mail.template/create', { values: { name: 'Walked thanks', model: 'sale.order', body: 'Thank you' } })
   await page.go(`/a/mail.template/${id}`)
   const body = '.letter-text:not(.single)'
@@ -160,8 +187,8 @@ async function useReadyText({ page, boss, ask, until }, { order }) {
 }
 
 async function readAnswers({ page, boss, ask, until }, { order, reference }) {
-  page.where = 'reading what a customer answers'
-  const box = await mailbox()
+  page.at('reading what a customer answers')
+  const box = mailbox()
   const { id } = await ask(boss, '/models/fetchmail.server/create', { values: { name: 'Walked mailbox', email: 'answers@walked.example', server: '127.0.0.1', port: box.port, encryption: 'none', user: 'walked', password: 'walked' } })
   await until('Strata to listen to the mailbox', () => box.listening())
   await page.go(`/a/fetchmail.server/${id}`)

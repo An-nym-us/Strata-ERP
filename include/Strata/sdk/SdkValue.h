@@ -4,9 +4,11 @@
 #pragma once
 
 #include "SdkDates.h"
+#include "SdkValueParts.h"
 
 #include <cmath>
 #include <cstdint>
+#include <type_traits>
 
 // The list given here is not copied, and must live as long as the value made from it. clang warns where it does not.
 #ifdef __clang__
@@ -18,41 +20,46 @@
 namespace Strata
 {
 
+	namespace Detail
+	{
+		// review: whether another kind still turns into a yes or a text without a word (tests/models/ConversionTests.cpp names those tried).
+		// An address, or none at all (nullptr): C++ makes a yes of any address, a text of none, and nobody means either. Texts of C apart.
+		template <class T>
+		concept CNoText = std::is_null_pointer_v<T> || ((std::is_pointer_v<T> || std::is_member_pointer_v<T>) && !std::is_convertible_v<T, const char*>);
+		// What a value of the kind T is never made from: nullptr, and for a yes or no any address, that of a text too ("no" would be a yes).
+		template <class OtherType, class T>
+		concept CNoValueOf = std::is_null_pointer_v<std::decay_t<OtherType>> || (std::is_same_v<T, bool> && (std::is_pointer_v<std::decay_t<OtherType>> || std::is_member_pointer_v<std::decay_t<OtherType>>));
+	} // namespace Detail
+
 	// ---- dynamic value ---------------------------------------------------------
 
 	struct FValue
 	{
-		st_value Raw{};
+		st_value Raw = Detail::NoValue();
 		FValue() = default;
-		FValue(st_value Value)
+		constexpr FValue(st_value Value) noexcept
 			: Raw(Value)
 		{
 		}
-		FValue(bool bValue)
+		FValue(bool bValue) noexcept
+			: Raw(Detail::WholeValue<ST_BOOL>(bValue ? 1 : 0))
 		{
-			Raw.type = ST_BOOL;
-			Raw.u.i = bValue ? 1 : 0;
 		}
-		FValue(int Index)
+		FValue(int Index) noexcept
+			: Raw(Detail::WholeValue<ST_INT>(Index))
 		{
-			Raw.type = ST_INT;
-			Raw.u.i = Index;
 		}
-		FValue(int64_t Index)
+		FValue(int64_t Index) noexcept
+			: Raw(Detail::WholeValue<ST_INT>(Index))
 		{
-			Raw.type = ST_INT;
-			Raw.u.i = Index;
 		}
-		FValue(double Value)
+		FValue(double Value) noexcept
+			: Raw(Detail::FractionValue(Value))
 		{
-			Raw.type = ST_FLOAT;
-			Raw.u.f = Value;
 		}
-		FValue(std::string_view Text)
+		FValue(const std::string_view& Text)
+			: Raw(Detail::TextValue(Text))
 		{
-			Raw.type = ST_STR;
-			Raw.len = static_cast<uint32_t>(Text.size());
-			Raw.u.s = Text.data();
 		}
 		FValue(const char* Text)
 			: FValue(std::string_view(Text))
@@ -62,108 +69,110 @@ namespace Strata
 			: FValue(std::string_view(Text))
 		{
 		}
-		FValue(FDateValue Date)
+		template <Detail::CNoText T>
+		FValue(T Address) = delete;
+		FValue(FDateValue Date) noexcept
+			: Raw(Detail::WholeValue<ST_DATE>(Date.Days))
 		{
-			Raw.type = ST_DATE;
-			Raw.u.i = Date.Days;
 		}
-		FValue(FDatetimeValue Moment)
+		FValue(FDatetimeValue Moment) noexcept
+			: Raw(Detail::WholeValue<ST_DATETIME>(Moment.Micros))
 		{
-			Raw.type = ST_DATETIME;
-			Raw.u.i = Moment.Micros;
 		}
 		// Any bytes, for a Binary field. They are not copied here.
-		static FValue Bytes(std::string_view Data)
+		static FValue Bytes(const std::string_view& Data)
 		{
-			FValue Result(Data);
-			Result.Raw.type = ST_BYTES;
-			return Result;
+			return {Detail::TextValue<ST_BYTES>(Data)};
 		}
-		static FValue Ref(st_id Id)
+		static FValue Ref(st_id Id) noexcept
 		{
-			FValue Result;
-			Result.Raw.type = ST_REF;
-			Result.Raw.u.i = Id;
-			return Result;
+			return {Detail::WholeValue<ST_REF>(Id)};
 		}
 		// Values for to-many fields. Ids() replaces the links, Link() adds, Unlink() removes.
 		// The list is not copied here: pass the value on (into vals) before the list goes away.
-		static FValue Ids(const st_id* Ids, uint32_t Count, uint32_t Type = ST_IDS)
+		static FValue Ids(const st_id* Ids, uint32_t Count, uint32_t Type = ST_IDS) noexcept
 		{
-			FValue Result;
+			FValue Result(Detail::IdsValue(Ids, Count));
 			Result.Raw.type = Type;
-			Result.Raw.len = Count;
-			Result.Raw.u.ids = Ids;
 			return Result;
 		}
 		static FValue Ids(std::initializer_list<st_id> List STRATA_NOT_COPIED)
 		{
-			return Ids(List.begin(), static_cast<uint32_t>(List.size()));
+			return Ids(List.begin(), NumberAs<uint32_t>(List.size()));
 		}
 		static FValue Ids(const std::vector<st_id>& List STRATA_NOT_COPIED)
 		{
-			return Ids(List.data(), static_cast<uint32_t>(List.size()));
+			return Ids(List.data(), NumberAs<uint32_t>(List.size()));
 		}
 		static FValue Ids(const FRecordset& Records);
 		static FValue Link(const FRecordset& Records);
 		static FValue Unlink(const FRecordset& Records);
-		bool IsIds() const
+		[[nodiscard]] bool IsIds() const noexcept
 		{
-			return Raw.type == ST_IDS || Raw.type == ST_IDS_ADD || Raw.type == ST_IDS_REMOVE;
+			return Detail::IsOneOf(Raw.type, Detail::IdKinds);
 		}
-		uint32_t Count() const
+		[[nodiscard]] uint32_t Count() const noexcept
 		{
 			return IsIds() ? Raw.len : 0;
 		}
-		st_id IdAt(uint32_t Index) const
+		// The id at a place below Count(): any other is an error, and so is one asked of a value that is no list of ids.
+		[[nodiscard]] st_id IdAt(uint32_t Index) const
 		{
-			return Raw.u.ids[Index];
+			Detail::RequirePlace(Index, Count());
+			return Detail::IdsIn(Raw).at(Index);
 		}
-		bool IsNull() const
+		[[nodiscard]] bool IsNull() const noexcept
 		{
 			return Raw.type == ST_NULL;
 		}
-		bool IsText() const
+		[[nodiscard]] bool IsText() const noexcept
 		{
-			return Raw.type == ST_STR || Raw.type == ST_BYTES;
+			return Detail::IsOneOf(Raw.type, Detail::TextKinds);
 		}
-		bool AsBool() const
+		[[nodiscard]] bool AsBool() const noexcept
 		{
-			return Raw.type == ST_FLOAT ? Raw.u.f != 0 : AsInt() != 0;
+			return Raw.type == ST_FLOAT ? !Detail::IsNothing(Detail::FractionOrZero(Raw)) : AsInt() != 0;
 		}
-		int64_t AsInt() const
+		[[nodiscard]] int64_t AsInt() const noexcept
 		{
 			switch (Raw.type)
 			{
-				case ST_FLOAT: // cut towards zero; past what a whole number holds, the nearest it holds, and not a number is 0
-					return std::isnan(Raw.u.f) ? 0 : Raw.u.f >= 0x1p63 ? INT64_MAX
-					                             : Raw.u.f < -0x1p63   ? INT64_MIN
-					                                                   : static_cast<int64_t>(Raw.u.f);
+				case ST_FLOAT:
+					return NumberCutTo<int64_t>(Detail::FractionOrZero(Raw));
 				case ST_BOOL:
 				case ST_INT:
 				case ST_REF:
 				case ST_DATE:
 				case ST_DATETIME:
-					return Raw.u.i;
+					return Detail::WholeOrZero(Raw);
 				default: // the others hold a pointer or nothing
 					return 0;
 			}
 		}
-		FDateValue AsDate() const
+		[[nodiscard]] FDateValue AsDate() const noexcept
 		{
-			return Raw.type == ST_DATE ? FDateValue{Raw.u.i} : (Raw.type == ST_DATETIME ? FDatetimeValue{Raw.u.i}.Date() : FDateValue{});
+			if (Raw.type == ST_DATETIME)
+			{
+				return FDatetimeValue{Detail::WholeOrZero(Raw)}.Date();
+			}
+			return Raw.type == ST_DATE ? FDateValue{Detail::WholeOrZero(Raw)} : FDateValue{};
 		}
-		FDatetimeValue AsDatetime() const
+		[[nodiscard]] FDatetimeValue AsDatetime() const noexcept
 		{
-			return Raw.type == ST_DATETIME ? FDatetimeValue{Raw.u.i} : (Raw.type == ST_DATE ? FDatetimeValue{Raw.u.i * Detail::MicrosPerDay} : FDatetimeValue{});
+			if (Raw.type == ST_DATE)
+			{
+				return FDatetimeValue{Detail::WholeOrZero(Raw) * Detail::MicrosPerDay};
+			}
+			return Raw.type == ST_DATETIME ? FDatetimeValue{Detail::WholeOrZero(Raw)} : FDatetimeValue{};
 		}
-		double AsFloat() const
+		[[nodiscard]] double AsFloat() const noexcept
 		{
-			return Raw.type == ST_FLOAT ? Raw.u.f : static_cast<double>(AsInt());
+			return Raw.type == ST_FLOAT ? Detail::FractionOrZero(Raw) : static_cast<double>(AsInt());
 		}
-		std::string_view AsStr() const
+		// Refuses a text that has a length and is nowhere, so it may throw.
+		[[nodiscard]] std::string_view AsStr() const
 		{
-			return IsText() ? std::string_view(Raw.u.s, Raw.len) : std::string_view();
+			return IsText() ? Detail::TextIn(Raw) : std::string_view();
 		}
 	};
 	static_assert(sizeof(FValue) == sizeof(st_value), "Value must be layout-compatible with st_value");
@@ -172,21 +181,18 @@ namespace Strata
 	// rule is applied in (Odoo's user.id, user.partner_id.id, company_id and company_ids):
 	//   FDomain{{"user_id", ST_EQ, Strata::UserId}}   FDomain{{"company_id", ST_IN, Strata::UserCompanies}}
 	// Anywhere else (a search, a value to write) they are refused.
-	inline FValue EnvRef(st_envref Which)
+	constexpr FValue EnvRef(st_envref Which) noexcept
 	{
-		st_value Raw{};
-		Raw.type = ST_ENVREF;
-		Raw.u.i = Which;
-		return FValue(Raw);
+		return {Detail::WholeValue<ST_ENVREF>(Which)};
 	}
-	inline const FValue UserId = EnvRef(ST_ENVREF_USER);
-	inline const FValue UserPartner = EnvRef(ST_ENVREF_PARTNER);
-	inline const FValue UserCompany = EnvRef(ST_ENVREF_COMPANY);
+	inline constexpr FValue UserId = EnvRef(ST_ENVREF_USER);
+	inline constexpr FValue UserPartner = EnvRef(ST_ENVREF_PARTNER);
+	inline constexpr FValue UserCompany = EnvRef(ST_ENVREF_COMPANY);
 	// A list: with ST_IN or ST_NOT_IN, or with ST_PARENT_OF for those companies and every one above them.
-	inline const FValue UserCompanies = EnvRef(ST_ENVREF_COMPANIES);
+	inline constexpr FValue UserCompanies = EnvRef(ST_ENVREF_COMPANIES);
 
 	// What may be done to records, for CheckAccess and record rules (Odoo's perm_read, ...).
-	enum class EPerm : uint32_t
+	enum class EPerm : uint8_t
 	{
 		Read = ST_PERM_READ,
 		Write = ST_PERM_WRITE,
@@ -194,7 +200,7 @@ namespace Strata
 		Unlink = ST_PERM_UNLINK,
 		All = ST_PERM_ALL
 	};
-	constexpr EPerm operator|(EPerm Left, EPerm Right)
+	constexpr EPerm operator|(EPerm Left, EPerm Right) noexcept
 	{
 		return static_cast<EPerm>(static_cast<uint32_t>(Left) | static_cast<uint32_t>(Right));
 	}

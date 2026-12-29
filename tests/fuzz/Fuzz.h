@@ -7,11 +7,15 @@
 // replays every saved input (tests/fuzz/seeds/<Key>, tests/fuzz/finds/<Key>) on each check.
 #pragma once
 
+#include "worlds/OfTest.h"
+
 #include <Strata/Host.h>
 #include <Strata/Sdk.h>
 
+#include <exception>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Strata::Fuzz
@@ -24,9 +28,8 @@ namespace Strata::Fuzz
 		FTarget FunctionPointer;
 	};
 
-	// Every target linked into this program, in the order they were added.
-	std::vector<FEntry>& Targets();
-	bool Add(const char* Key, FTarget FunctionPointer);
+	// Every target of this program, by the names of their files: the build writes the list (strata_list_fuzz_targets).
+	TListView<const FEntry* const> Targets() noexcept;
 
 	// Runs one input through a target: Strata::FError is the reader's refusal and passes;
 	// anything else is a find, an FFault too (another exception that came out of a model
@@ -43,25 +46,42 @@ namespace Strata::Fuzz
 		}
 	}
 
-	// The database every target works on, made once per process where `Storage` says, with the
-	// contacts and sale apps and the harness's own app (a model with every kind of field).
-	inline std::string Storage = "memory"; // strata_tests sets the one its tests use: what PostgreSQL gives back is read too
-	void Setup();
+	// Does work in which a reader may refuse the input, for a target that goes on afterwards; whether it was done to its end.
+	template <typename RefusalType, typename WorkType>
+	bool WasTaken(const WorkType& Work)
+	{
+		try
+		{
+			Work();
+			return true;
+		}
+		catch (const RefusalType&)
+		{
+			return false;
+		}
+	}
+
+	// The database every target works on, made once per process where the first call says, with the contacts and sale apps and
+	// the harness's own app (a model with every kind of field). strata_tests names what its tests use: what PostgreSQL gives
+	// back is read too.
+	void Setup(const std::string& Storage = "memory");
 	// Files are kept in a folder of the computer's temporary ones, where nothing else said where.
 	void KeepFiles();
 	// A fresh environment for one input. Whatever it wrote is undone when it goes, so the
 	// store is as the input found it and a find replays the same way.
 	struct FScope
 	{
-		FScope();
+		FScope() noexcept(false);
 		~FScope();
 		FScope(const FScope&) = delete;
 		FScope& operator=(const FScope&) = delete;
-		Strata::FEnv Env() const
+		FScope(FScope&&) = delete;
+		FScope& operator=(FScope&&) = delete;
+		[[nodiscard]] Strata::FEnv Env() const noexcept
 		{
 			return Strata::FEnv(Handle.get());
 		}
-		st_env* Raw() const
+		[[nodiscard]] st_env* Raw() const noexcept
 		{
 			return Handle.get();
 		}
@@ -74,10 +94,12 @@ namespace Strata::Fuzz
 	// keep what they did by themselves.
 	struct FTakenBack
 	{
-		FTakenBack();
+		FTakenBack() noexcept;
 		~FTakenBack();
 		FTakenBack(const FTakenBack&) = delete;
 		FTakenBack& operator=(const FTakenBack&) = delete;
+		FTakenBack(FTakenBack&&) = delete;
+		FTakenBack& operator=(FTakenBack&&) = delete;
 	};
 
 	// The administrator, logged in with a password made for this.
@@ -87,8 +109,8 @@ namespace Strata::Fuzz
 	// A request written as text: "METHOD /path", then a header a line ("Name: value") up to an empty line, then the body.
 	struct FWrittenRequest
 	{
-		std::string Method, Path, Body;
-		std::vector<std::pair<std::string, std::string>> Headers;
+		std::string Method{}, Path{}, Body{};
+		std::vector<std::pair<std::string, std::string>> Headers{};
 	};
 	FWrittenRequest ReadRequest(std::string_view Input);
 
@@ -100,14 +122,29 @@ namespace Strata::Fuzz
 	void ShowView(const Strata::FEnv& Env, const char* Model, int64_t ViewId);
 
 	// Raised in strata_tests instead of aborting, so a replayed find is reported and the run goes on.
-	struct FFound
+	struct FFound : std::exception
 	{
+		explicit FFound(std::string InWhat) noexcept
+			: What(std::move(InWhat))
+		{
+		}
+		[[nodiscard]] const char* what() const noexcept override;
 		std::string What;
 	};
 } // namespace Strata::Fuzz
 
-// Declares a fuzz target: STRATA_FUZZ_TARGET(PyValue) { ... Input ... }
-#define STRATA_FUZZ_TARGET(Key)                                                                  \
-	static void Fuzz##Key(std::string_view Input);                                               \
-	[[maybe_unused]] static const bool Fuzz##Key##Added = ::Strata::Fuzz::Add(#Key, &Fuzz##Key); \
-	static void Fuzz##Key(std::string_view Input)
+// Declares the fuzz target of the file FuzzPyValue.cpp: STRATA_FUZZ_TARGET(PyValue) { ... Input ... }
+#define STRATA_FUZZ_TARGET(Key)                                     \
+	namespace                                                       \
+	{                                                               \
+		struct FTakes##Key                                          \
+		{                                                           \
+			static void Take(std::string_view Input);               \
+		};                                                          \
+	}                                                               \
+	namespace Strata::Fuzz                                          \
+	{                                                               \
+		extern const FEntry Fuzz##Key;                              \
+		constinit const FEntry Fuzz##Key{#Key, &FTakes##Key::Take}; \
+	}                                                               \
+	void FTakes##Key::Take(std::string_view Input)

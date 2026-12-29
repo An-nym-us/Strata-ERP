@@ -1,16 +1,31 @@
 // Fills a layout with a record's values (Print.h: Fill): its words before they are drawn, in the language of the work.
 #include "documents/CompanyPaper.h"
-#include "documents/Print.h"
+#include "Strata/Base.h"
 #include "access/Access.h"
+#include "base/models/res_partner.h"
+#include "basics/Values.h"
+#include "basics/WorkMeasure.h"
+#include "documents/Document.h"
+#include "documents/Print.h"
+#include "models/Field.h"
+#include "models/ModelClass.h"
 
 #include "Strata/BaseModels.h"
-#include <base/models/ir_wording.h>
 #include "basics/PythonText.h"
+#include "basics/XmlMemory.h"
 #include "records/Environment.h"
+#include "views/WholeXml.h"
+#include <base/models/ir_wording.h>
 
 #include <pugixml.hpp>
 
-#include <map>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Strata::Documents
 {
@@ -21,7 +36,7 @@ namespace Strata::Documents
 
 		const Core::FField* FieldOf(const Core::FModelClass* Model, std::string_view Name)
 		{
-			return Model->FieldNamed(Core::FindPermanentName(Name));
+			return RequirePointed(Model).FieldNamed(Core::FindPermanentName(Name));
 		}
 
 		// Whether whoever prints may see every field a dotted path goes through. One that is not there is let through: the
@@ -29,15 +44,15 @@ namespace Strata::Documents
 		bool SeesPath(const FRecordset& Record, std::string_view Path)
 		{
 			const Core::FModelClass* Model = ClassOf(Record);
-			for (std::string_view Rest = Path; Model;)
+			for (std::string_view Rest = Path; Model != nullptr;)
 			{
 				const size_t DotAt = std::min(Rest.find('.'), Rest.size());
 				const Core::FField* const Field = FieldOf(Model, Rest.substr(0, DotAt));
-				if (!Field)
+				if (Field == nullptr)
 				{
 					return true;
 				}
-				if (!Record.Env().IsSudo() && !Core::FieldShown(Core::Owner(Record.Env().Raw()), Model, *Field))
+				if (!Core::FieldShownThrough(Record.Env().Raw(), Model, *Field))
 				{
 					return false;
 				}
@@ -55,10 +70,19 @@ namespace Strata::Documents
 		FValue ValueSaid(const Core::FPythonValue& Said)
 		{
 			using FPythonValue = Core::FPythonValue;
-			return Said.Kind == FPythonValue::Str ? FValue(std::string_view(Said.Text)) : Said.Kind == FPythonValue::Int               ? FValue(Said.Number)
-			                                                                          : Said.Kind == FPythonValue::Float               ? FValue(Said.Real)
-			                                                                          : Said.Kind == FPythonValue::Bool && Said.Number ? FValue(true)
-			                                                                                                                           : FValue();
+			if (Said.Kind == FPythonValue::Str)
+			{
+				return std::string_view(Said.Text);
+			}
+			if (Said.Kind == FPythonValue::Int)
+			{
+				return Said.Number;
+			}
+			if (Said.Kind == FPythonValue::Float)
+			{
+				return Said.Real;
+			}
+			return Said.Kind == FPythonValue::Bool && (Said.Number != 0) ? FValue(true) : FValue();
 		}
 
 		// Whether a record meets the conditions an element has, all of them: [('state', '=', 'draft')]. Asked as the reader: a
@@ -71,27 +95,27 @@ namespace Strata::Documents
 				return true;
 			}
 			const Core::FPythonValue Said = Core::ReadPython(Written.value());
-			FDomain Domain{{"id", ST_EQ, static_cast<int64_t>(Record.Id())}};
+			FDomain Domain{{.Field = "id", .OperatorCode = ST_EQ, .Value = Record.Id()}};
 			for (const Core::FPythonValue& One : Said.Items)
 			{
-				const std::string Way = One.Items.size() == 3 ? One.Items[1].Text : std::string();
-				static const std::map<std::string, st_op> Ways{{"=", ST_EQ}, {"!=", ST_NE}, {">", ST_GT}, {"<", ST_LT}, {">=", ST_GE}, {"<=", ST_LE}};
+				const std::string Way = One.Items.size() == 3 ? One.Items.at(1).Text : std::string();
+				static constexpr auto Ways = FixedMap<std::string_view, st_op>({{"=", ST_EQ}, {"!=", ST_NE}, {">", ST_GT}, {"<", ST_LT}, {">=", ST_GE}, {"<=", ST_LE}});
 				const auto Found = Ways.find(Way);
 				if (Found == Ways.end())
 				{
 					throw FError(std::string("a document's domain is a list of conditions like ('state', '=', 'draft'), which '") + Written.value() + "' is not");
 				}
-				if (!SeesPath(Record, One.Items[0].Text))
+				if (!SeesPath(Record, One.Items.at(0).Text))
 				{
 					return false;
 				}
-				Domain = Domain && FDomain{{One.Items[0].Text, Found->second, ValueSaid(One.Items[2])}};
+				Domain = Domain && FDomain{{.Field = One.Items.at(0).Text, .OperatorCode = Found->second, .Value = ValueSaid(One.Items.at(2))}};
 			}
 			return Base::SearchCount(Record, Domain.WithArchived()) > 0;
 		}
 
 		// Reads the elements of a layout one after the other and writes down what a record says in each.
-		// review: every value a layout names is read as the user; only conditions, the company and the currency are read as the system
+		// Every value and condition a layout names is read as the user; only the company and the currency are read as the system
 		class FFilling
 		{
 		public:
@@ -99,11 +123,16 @@ namespace Strata::Documents
 				: Record(InRecord), Currency(CurrencyOf())
 			{
 			}
+			FFilling(const FFilling&) = delete;
+			FFilling& operator=(const FFilling&) = delete;
+			FFilling(FFilling&&) = delete;
+			FFilling& operator=(FFilling&&) = delete;
+			~FFilling() = default;
 
 			FDocument Read(const pugi::xml_node& Root)
 			{
 				const Core::FField* const Address = FieldOf(ClassOf(Record), Root.attribute("address").value());
-				if (Address && Address->Type == ST_F_MANY2ONE && Shown(*Address)) // a link the user may not see is not followed
+				if ((Address != nullptr) && Address->Type == ST_F_MANY2ONE && Shown(*Address)) // a link the user may not see is not followed
 				{
 					Out.Addressee = AddresseeOf(Record.Related(Core::NameToText(Address->Name)).Seen(), CompanyOf(Record).Related("country_id").Id());
 				}
@@ -121,33 +150,39 @@ namespace Strata::Documents
 		private:
 			const FRecordset Record;
 			const FRecordset Currency;
-			FDocument Out;
+			FDocument Out{};
 
-			FRecordset CurrencyOf() const
+			[[nodiscard]] FRecordset CurrencyOf() const
 			{
 				const bool bOwn = FieldOf(ClassOf(Record), "currency_id") != nullptr;
 				const FRecordset Own = bOwn ? Record.Sudo().Related("currency_id") : CompanyOf(Record).Related("currency_id");
 				return Own.IsEmpty() ? CompanyOf(Record).Related("currency_id") : Own;
 			}
 
-			bool Shown(const Core::FField& Field) const
+			[[nodiscard]] bool Shown(const Core::FField& Field) const
 			{
-				return Record.Env().IsSudo() || Core::FieldShown(Core::Owner(Record.Env().Raw()), ClassOf(Record), Field);
+				return Core::FieldShownThrough(Record.Env().Raw(), ClassOf(Record), Field);
 			}
 
 			// What a <field> shows of a record, in words; nothing where the user may not see it, or where the app that
 			// had the field is gone.
-			std::string ValueOf(const pugi::xml_node& Node, const FRecordset& Of) const
+			[[nodiscard]] std::string ValueOf(const pugi::xml_node& Node, const FRecordset& Of) const
 			{
+				Core::FWorkMeasure::CountAnswer(64); // one with nothing in it takes its place in a table, too
 				const char* const Name = Node.attribute("name").value();
 				if (!Base::LeadsToField(Of.Env(), Of.Env().Hold(Of.Model()), Name))
 				{
 					return {};
 				}
-				const std::string Words(Base::Worded(Of, Name));
+				const std::string_view Said = Base::Worded(Of, Name);
+				Core::FWorkMeasure::CountAnswer(2 * Said.size()); // as it is held until it is drawn, and in the part it stands in
+				const std::string Words(Said);
 				const std::string_view Widget = Words.empty() ? "" : Node.attribute("widget").value(); // what is empty or hidden stays so
-				return Widget == "monetary" ? std::string(Base::WordedMoney(Currency, Of.Get(Name).AsFloat())) : Widget == "date" ? std::string(Base::WordedDay(Of.Env(), Of.Get(Name).AsDatetime()))
-				                                                                                                                  : Words;
+				if (Widget == "monetary")
+				{
+					return std::string(Base::WordedMoney(Currency, Of.Get(Name).AsFloat()));
+				}
+				return Widget == "date" ? std::string(Base::WordedDay(Of.Env(), Of.Get(Name).AsDatetime())) : Words;
 			}
 
 			static std::string LabelOf(const pugi::xml_node& Node, const Core::FModelClass* Model)
@@ -155,23 +190,35 @@ namespace Strata::Documents
 				const pugi::xml_attribute Own = Node.attribute("string");
 				const std::string Name = Node.attribute("name").value();
 				const Core::FField* const Field = FieldOf(Model, Name);
-				return Own ? Own.value() : Field ? Core::DeclaredText(Model, "field." + Name, Field->Label)
-				                                 : Name;
+				if (Own != nullptr)
+				{
+					return Own.value();
+				}
+				return (Field != nullptr) ? Core::DeclaredText(Model, "field." + Name, Field->Label) : Name;
+			}
+
+			// A contact's name on the paper. Counted before it is copied: here, and as one of the lines it is written in.
+			static std::string PrintedName(const FRecordset& Contact)
+			{
+				const std::string_view Name = Base::DisplayName(Contact);
+				Core::FWorkMeasure::CountAnswer(2 * Name.size());
+				return std::string(Name);
 			}
 
 			// `Home`: the country whose name is left out, as in letters within it.
 			static std::vector<std::string> AddresseeOf(const FRecordset& Contact, int64_t Home)
 			{
+				std::vector<std::string> Out;
 				if (Contact.IsEmpty())
 				{
-					return {};
+					return Out;
 				}
-				std::vector<std::string> Out{std::string(Base::DisplayName(Contact))};
+				Out.push_back(PrintedName(Contact));
 				std::string Address(Base::AddressOf(Contact, Home));
 				const FRecordset Above = Contact.Related("parent_id").Seen();
 				if (!Above.IsEmpty())
 				{ // somebody at a company is written to there, unless they have an address of their own
-					Out.emplace_back(Base::DisplayName(Above));
+					Out.push_back(PrintedName(Above));
 					Address = Address.empty() ? std::string(Base::AddressOf(Above, Home)) : Address;
 				}
 				const std::vector<std::string> Rest = LinesIn(Address);
@@ -195,7 +242,7 @@ namespace Strata::Documents
 				{
 					ReadGroup(Node);
 				}
-				else if (Tag == "field" && Node.child("list"))
+				else if (Tag == "field" && (Node.child("list") != nullptr))
 				{
 					ReadTable(Node);
 				}
@@ -225,7 +272,7 @@ namespace Strata::Documents
 					const std::string Value = Meets(Record, Field) ? ValueOf(Field, Record) : std::string();
 					if (!Value.empty())
 					{
-						Part.Facts.push_back({LabelOf(Field, ClassOf(Record)), Value});
+						Part.Facts.push_back({.Label = LabelOf(Field, ClassOf(Record)), .Value = Value});
 					}
 				}
 				const bool bAny = !Part.Facts.empty();
@@ -237,7 +284,7 @@ namespace Strata::Documents
 				FPart Part;
 				Part.Kind = FPart::EKind::Table;
 				const Core::FField* const Link = FieldOf(ClassOf(Record), Node.attribute("name").value());
-				if (!Link || !Core::IsMany(Link->Type) || !Shown(*Link))
+				if ((Link == nullptr) || !Core::IsMany(Link->Type) || !Shown(*Link))
 				{
 					return; // its app is gone, or the user may not see it
 				}
@@ -253,10 +300,10 @@ namespace Strata::Documents
 					if (const Core::FField* const Column = FieldOf(ClassOf(Rows), Field.attribute("name").value()))
 					{ // one whose app is gone is left out
 						Fields.push_back(Field);
-						Part.Columns.push_back({LabelOf(Field, ClassOf(Rows)), Column->Type == ST_F_INT || Column->Type == ST_F_FLOAT || Column->Type == ST_F_MONETARY});
+						Part.Columns.push_back({.Label = LabelOf(Field, ClassOf(Rows)), .bRight = Column->Type == ST_F_INT || Column->Type == ST_F_FLOAT || Column->Type == ST_F_MONETARY});
 					}
 				}
-				for (const FRecordset Row : Rows)
+				for (const FRecordset&& Row : Rows)
 				{
 					std::vector<std::string>& Cells = Part.Rows.emplace_back();
 					for (const pugi::xml_node& Field : Fields)
@@ -272,9 +319,12 @@ namespace Strata::Documents
 
 	FDocument Fill(const FRecordset& Record, const std::string& Layout)
 	{
+		Core::FWorkMeasure::CountAnswer(Layout.size()); // the words it has of its own, in the document again
+		Core::FWorkMeasure::FHeld Held;                 // until it is filled
+		Held.Count(Core::BytesOfReadXml(Layout));
 		pugi::xml_document Document;
 		// fuzzed: Layout
-		Document.load_buffer(Layout.data(), Layout.size());
+		Core::ReadXml(Document, Layout);
 		return FFilling(Record).Read(Document.document_element());
 	}
 

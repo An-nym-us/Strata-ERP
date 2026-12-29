@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 const program = join(dirname(fileURLToPath(import.meta.url)), '..', 'open.mjs')
 
 // Runs open.mjs over a roadmap with these problems: how it ended, what it said, and the problems OPEN.md then lists.
-function listed(problems, ...options) {
+function listed(problems) {
   const notes = mkdtempSync(join(tmpdir(), 'strata-open-'))
   try {
     writeFileSync(join(notes, 'ROADMAP.md'), `# Roadmap\n\n## Problems seen\n\nLast number used: 9\n\n${problems.join('\n\n')}\n\n## Decisions\n`)
@@ -19,7 +19,7 @@ function listed(problems, ...options) {
     const lines = readFileSync(join(notes, 'OPEN.md'), 'utf8').split('\n')
     const from = lines.findIndex((line) => line.startsWith('## Problems open'))
     const checked = run('--check')
-    return { status, stdout, count: lines[from], open: lines.slice(from).filter((line) => /^- \d+\. /.test(line)), checked: checked.status, check: checked.stdout }
+    return { status, stdout, count: lines[from], open: lines.slice(from).filter((line) => /^- \d+\. /u.test(line)), checked: checked.status, check: checked.stdout }
   } finally {
     rmSync(notes, { recursive: true, force: true })
   }
@@ -38,6 +38,6 @@ test('a problem that does not say its state is listed as open, and the run says 
   assert.equal(got.count, '## Problems open: 4 of 9')
   for (const [status, said] of [[got.status, got.stdout], [got.checked, got.check]]) {
     assert.equal(status, 1)
-    assert.deepEqual([...said.matchAll(/problem (\d+) does not say its state/g)].map((found) => found[1]), ['1', '2', '4'])
+    assert.deepEqual([...said.matchAll(/problem (\d+) does not say its state/gu)].map((found) => found[1]), ['1', '2', '4'])
   }
 })

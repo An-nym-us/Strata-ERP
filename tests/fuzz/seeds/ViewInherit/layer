@@ -1,0 +1,3 @@
+<data><xpath expr="//field[@name='name']" position="after" optional="1"><field name="gone"/></xpath><xpath expr="//field[@name='name']" position="attributes"><attribute name="groups">base.group_user</attribute></xpath></data>
+====
+layer:<data><xpath expr="//field[@name='name']" position="replace"><div and_groups="a;b">$0</div></xpath><xpath expr="/form" position="replace"/><xpath expr="//div" position="attributes"><attribute name="and_groups">base.group_system</attribute></xpath><xpath expr="/form" position="inside"><xpath expr="//field[@name='name']" position="move"/></xpath></data>

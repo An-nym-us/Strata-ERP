@@ -16,6 +16,8 @@ export const HISTORY_SENTENCES = {
   password_link_made: 'A link to choose a password was made',
   password_link_asked: 'A link to choose a password was asked for at the login page',
   password_link_ended: 'A link to choose a password was taken back',
+  email_changed: 'The e-mail address was changed: letters still go to the one before',
+  email_confirmed: 'The e-mail address was set or confirmed',
   password_by_link: 'A password was chosen with a link',
   key_made: 'An API key was made',
   key_revoked: 'An API key was taken away',

@@ -10,9 +10,17 @@ const SHAPES = {
   bell: 'M8 1.2c.6 0 1 .4 1 1v.4c2 .5 3.4 2.2 3.4 4.4v3l1.2 1.6v.9H2.4v-.9L3.6 10V7c0-2.2 1.4-3.9 3.4-4.4v-.4c0-.6.4-1 1-1zM6.4 13.2h3.2a1.6 1.6 0 0 1-3.2 0z',
   eye: 'M8 3.2c3.3 0 5.9 2 7 4.8-1.1 2.8-3.7 4.8-7 4.8S2.1 10.8 1 8c1.1-2.8 3.7-4.8 7-4.8zm0 1.9a2.9 2.9 0 1 0 0 5.8 2.9 2.9 0 0 0 0-5.8zm0 1.5a1.4 1.4 0 1 1 0 2.8 1.4 1.4 0 0 1 0-2.8z',
 }
-export default { name: 'ActivityIcon', props: { icon: String }, setup: () => ({ SHAPES }) }
+export default {
+  name: 'ActivityIcon',
+  props: { icon: String },
+
+  setup(_props, { expose }) {
+    expose({})
+    return { SHAPES }
+  },
+}
 </script>
 
 <template>
-<svg class="act-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path :d="SHAPES[icon] || SHAPES.todo" fill="currentColor" fill-rule="evenodd"/></svg>
+  <svg class="act-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path :d="SHAPES[icon] || SHAPES.todo" fill="currentColor" fill-rule="evenodd" /></svg>
 </template>

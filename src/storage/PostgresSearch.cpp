@@ -1,30 +1,51 @@
 // Writes the statements that search, count and total a table (PostgresSearch.h).
 
 #include "storage/PostgresSearch.h"
+#include "basics/Values.h"
+#include "storage/PostgresConnection.h"
+#include "storage/PostgresQuery.h"
+#include "storage/PostgresSql.h"
+#include "storage/Store.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
 
 #include <Strata/Sdk.h>
 
 namespace Strata::Core
 {
 
-	FSql ComparisonSign(uint32_t OperatorCode)
+	FWrittenSql ComparisonSign(uint32_t OperatorCode) noexcept
 	{
-		return OperatorCode == ST_LT ? FSql(" < ") : OperatorCode == ST_LE ? FSql(" <= ")
-		                                         : OperatorCode == ST_GT   ? FSql(" > ")
-		                                                                   : FSql(" >= ");
+		switch (OperatorCode)
+		{
+			case ST_LT:
+				return {" < "};
+			case ST_LE:
+				return {" <= "};
+			case ST_GT:
+				return {" > "};
+			default:
+				return {" >= "};
+		}
 	}
 
-	// Which part of what was found is wanted.
-	static FSql PageText(const FStorePage& Page)
+	namespace
 	{
-		return (Page.Limit ? " LIMIT " + FSql::Number(Page.Limit) : FSql()) + (Page.Offset ? " OFFSET " + FSql::Number(Page.Offset) : FSql());
-	}
+		// Which part of what was found is wanted.
+		FSql PageText(const FStorePage& Page)
+		{
+			return ((Page.Limit != 0U) ? " LIMIT " + FSql::Number(Page.Limit) : FSql()) + ((Page.Offset != 0U) ? " OFFSET " + FSql::Number(Page.Offset) : FSql());
+		}
 
-	// Several parts, with `Between` between each two.
-	static void Append(FSql& Sql, const FSql& Between, const FSql& Part)
-	{
-		Sql += (Sql.IsEmpty() ? FSql() : Between) + Part;
-	}
+		// Several parts, with `Between` between each two.
+		void Append(FSql& Sql, FSqlView Between, FSqlView Part)
+		{
+			Sql += (Sql.IsEmpty() ? FSql() : Between) + Part;
+		}
+	} // namespace
 
 	FSearchText::FSearchText(const FPostgresConnection& InConnection, const std::string& InTable, const std::vector<FStoreTerm>& Terms, FParams& InParams)
 		: Connection(InConnection), Params(InParams), Table(Quoted(InTable)), Where(Conditions(Terms, "t0"))
@@ -32,25 +53,29 @@ namespace Strata::Core
 		Where = Where.IsEmpty() ? FSql() : " WHERE " + Where;
 	}
 
-	// The order of a page to its end, the record's own number last, as it decides between records alike in all the rest. A page
-	// that ends before a record is read backwards: every key turned, which turns where records without a value stand too.
-	static std::vector<FStoreOrder> WholeOrder(const FStorePage& Page)
+	namespace
 	{
-		std::vector<FStoreOrder> Order = Page.Order;
-		if (Order.empty() || Order.back().Column != "id" || !Order.back().Through.empty())
+		// The order of a page to its end, the record's own number last, as it decides between records alike in all the rest. A page
+		// that ends before a record is read backwards: every key turned, which turns where records without a value stand too.
+		std::vector<FStoreOrder> WholeOrder(const FStorePage& Page)
 		{
-			Order.push_back({"id", false, {}});
+			std::vector<FStoreOrder> Order = Page.Order;
+			if (Order.empty() || Order.back().Column != "id" || !Order.back().Through.empty())
+			{
+				Order.push_back({.Column = "id", .bDescending = false, .Through = {}});
+			}
+			for (FStoreOrder& Key : Order)
+			{
+				Key.bDescending = Key.bDescending != Page.bBefore;
+			}
+			return Order;
 		}
-		for (FStoreOrder& Key : Order)
-		{
-			Key.bDescending = Key.bDescending != Page.bBefore;
-		}
-		return Order;
-	}
+	} // namespace
 
 	FSql FSearchText::Records(const FStorePage& Page, const std::vector<std::string>& ColumnList)
 	{
-		FSql Select = "t0.id", Order;
+		FSql Select("t0.id");
+		FSql Order;
 		for (const std::string& Column : ColumnList)
 		{
 			Select += ", t0." + Quoted(Column);
@@ -79,7 +104,7 @@ namespace Strata::Core
 		return "SELECT " + Select + " FROM " + Table + " t0" + Joins + (Where.IsEmpty() ? " WHERE " + Only : Where + " AND " + Only);
 	}
 
-	FSql FSearchText::OneValue(const FSql& ColumnText, uint32_t OperatorCode, const FVal& Value)
+	FSql FSearchText::OneValue(FSqlView ColumnText, uint32_t OperatorCode, const FVal& Value)
 	{
 		FStoreTerm Term;
 		Term.OperatorCode = OperatorCode;
@@ -91,17 +116,18 @@ namespace Strata::Core
 	{
 		// One way for each key: the keys before it as at the start, and it past the start's. Going up, no value is past every
 		// value; going down, every value is past no value.
-		FSql Any, Same;
+		FSql Any;
+		FSql Same;
 		for (size_t Index = 0; Index < Order.size(); ++Index)
 		{
-			const FSql Column = ColumnOf(Order[Index].Through, Order[Index].Column);
-			const FVal& Was = Start[Index];
+			const FSql Column = ColumnOf(Order.at(Index).Through, Order.at(Index).Column);
+			const FVal& Was = Start.at(Index);
 			FSql Past;
-			if (!Order[Index].bDescending && !Was.IsNull())
+			if (!Order.at(Index).bDescending && !Was.IsNull())
 			{
 				Past = "(" + OneValue(Column, ST_GT, Was) + " OR " + Column + " IS NULL)";
 			}
-			else if (Order[Index].bDescending)
+			else if (Order.at(Index).bDescending)
 			{
 				Past = Was.IsNull() ? Column + " IS NOT NULL" : OneValue(Column, ST_LT, Was);
 			}
@@ -123,21 +149,21 @@ namespace Strata::Core
 
 	bool FSearchText::HasOtherSide(const FStorePage& Page, const std::vector<FVal>& Start)
 	{
-		return WholeOrder(Page)[0].bDescending == Start[0].IsNull();
+		return WholeOrder(Page).at(0).bDescending == Start.at(0).IsNull();
 	}
 
 	FSql FSearchText::RecordsFrom(const FStorePage& Page, const std::vector<FVal>& Start, bool bOtherSide)
 	{
 		const std::vector<FStoreOrder> Order = WholeOrder(Page);
-		const FSql First = ColumnOf(Order[0].Through, Order[0].Column);
+		const FSql First = ColumnOf(Order.at(0).Through, Order.at(0).Column);
 		FSql Condition;
 		if (bOtherSide)
 		{ // all of them stand past the start
-			Condition = First + (Order[0].bDescending ? FSql(" IS NOT NULL") : FSql(" IS NULL"));
+			Condition = First + (Order.at(0).bDescending ? FSql(" IS NOT NULL") : FSql(" IS NULL"));
 		}
 		else
 		{ // the side of no value where the start is: the first key alone narrows it, as an index can
-			const FSql Lead = Start[0].IsNull() ? First + " IS NULL" : OneValue(First, Order[0].bDescending ? ST_LE : ST_GE, Start[0]);
+			const FSql Lead = Start.at(0).IsNull() ? First + " IS NULL" : OneValue(First, Order.at(0).bDescending ? ST_LE : ST_GE, Start.at(0));
 			Condition = Lead + " AND " + AfterStart(Order, Start, !Page.bBefore);
 		}
 		FSql OrderText;
@@ -151,22 +177,23 @@ namespace Strata::Core
 	FSql FSearchText::Count(uint32_t Most)
 	{
 		const FSql Rows = " FROM " + Table + " t0" + Where;
-		return Most ? "SELECT count(*) FROM (SELECT 1" + Rows + " LIMIT " + FSql::Number(Most) + ") counted" : "SELECT count(*)" + Rows;
+		return (Most != 0U) ? "SELECT count(*) FROM (SELECT 1" + Rows + " LIMIT " + FSql::Number(Most) + ") counted" : "SELECT count(*)" + Rows;
 	}
 
 	FSql FSearchText::ColumnOf(const FStorePath& Through, const std::string& Column)
 	{
-		FSql Alias = "t0";
+		FSql Alias("t0");
 		std::string Way;
 		for (const FStoreStep& Step : Through)
 		{
 			Way += Step.Column + "/";
 			const FSql From = Alias + "." + Quoted(Step.Column);
-			const auto [Known, bNew] = Joined.try_emplace(Way, "o" + FSql::Number(static_cast<int64_t>(Joined.size())));
+			const auto [Known, bNew] = Joined.try_emplace(Way, "o" + FSql::Number(NumberAs<int64_t>(Joined.size())));
 			Alias = Known->second;
 			if (bNew)
 			{
-				Joins += " LEFT JOIN " + Quoted(Step.Table) + " " + Alias + " ON " + Alias + ".id = " + From;
+				const FSql Meets = Conditions(Step.Terms, Alias);
+				Joins += " LEFT JOIN " + Quoted(Step.Table) + " " + Alias + " ON " + Alias + ".id = " + From + (Meets.IsEmpty() ? FSql() : " AND " + Meets);
 			}
 		}
 		return Alias + "." + Quoted(Column);
@@ -174,19 +201,25 @@ namespace Strata::Core
 
 	// The conditions on the table known as `Alias`. Conditions on linked records become EXISTS
 	// sub-selects, so the whole search stays one statement.
-	FSql FSearchText::Conditions(const std::vector<FStoreTerm>& Terms, const FSql& Alias)
+	FSql FSearchText::Conditions(const std::vector<FStoreTerm>& Terms, FSqlView Alias)
 	{
 		FSql Sql;
 		for (const FStoreTerm& Term : Terms)
 		{
-			Append(Sql, " AND ", Term.Group != FStoreTerm::Leaf ? Combined(Term, Alias) : Term.Link ? OfLinked(*Term.Link, Alias)
-			                                                                                        : Comparison(Term, Alias + "." + Quoted(Term.Column)));
+			if (Term.Group != FStoreTerm::Leaf)
+			{
+				Append(Sql, " AND ", Combined(Term, Alias));
+			}
+			else
+			{
+				Append(Sql, " AND ", Term.Link ? OfLinked(*Term.Link, Alias) : Comparison(Term, Alias + "." + Quoted(Term.Column)));
+			}
 		}
 		return Sql;
 	}
 
 	// All, any or not all of the conditions a term holds.
-	FSql FSearchText::Combined(const FStoreTerm& Term, const FSql& Alias)
+	FSql FSearchText::Combined(const FStoreTerm& Term, FSqlView Alias)
 	{
 		FSql Inner;
 		if (Term.Group == FStoreTerm::Any)
@@ -205,10 +238,12 @@ namespace Strata::Core
 	}
 
 	// "A linked record exists that meets these conditions", or none does.
-	FSql FSearchText::OfLinked(const FStoreLink& Link, const FSql& Alias)
+	FSql FSearchText::OfLinked(const FStoreLink& Link, FSqlView Alias)
 	{
-		const FSql Number = FSql::Number(++Aliases), LinkAlias = "t" + Number;
-		FSql From = Quoted(Link.Table) + " " + LinkAlias, Join;
+		const FSql Number = FSql::Number(++Aliases);
+		const FSql LinkAlias = "t" + Number;
+		FSql From = Quoted(Link.Table) + " " + LinkAlias;
+		FSql Join;
 		if (Link.Kind == FStoreLink::Parent)
 		{
 			Join = LinkAlias + ".id = " + Alias + "." + Quoted(Link.Column);
@@ -227,11 +262,17 @@ namespace Strata::Core
 	}
 
 	// One column beside one value.
-	FSql FSearchText::Comparison(const FStoreTerm& Term, const FSql& ColumnText)
+	FSql FSearchText::Comparison(const FStoreTerm& Term, FSqlView ColumnText)
 	{
 		if (Term.OperatorCode == ST_EQ && Term.Value.IsNull())
 		{
 			return ColumnText + " IS NULL"; // an index answers this and "=", but not IS NOT DISTINCT FROM, which is both
+		}
+		if (!Term.Values.empty())
+		{ // an array of what the column holds, which PostgreSQL tells from the column
+			Params.AddList(Term.Values.size(), [&](size_t Index) -> const FVal&
+			{ return Term.Values.at(Index); });
+			return ColumnText + " = ANY(" + Params.LastPlace() + ")";
 		}
 		const bool bList = Term.OperatorCode == ST_IN || Term.OperatorCode == ST_NOT_IN;
 		const bool bNotPart = Term.OperatorCode == ST_NOT_LIKE || Term.OperatorCode == ST_NOT_ILIKE;
@@ -293,7 +334,8 @@ namespace Strata::Core
 		}
 		else
 		{
-			const FSql Link = "links" + FSql::Number(static_cast<int64_t>(Place)), Holder = ColumnOf(Group.Through, "id");
+			const FSql Link = "links" + FSql::Number(NumberAs<int64_t>(Place));
+			const FSql Holder = ColumnOf(Group.Through, "id");
 			Column = Link + "." + Quoted(Group.RelationTable.LinkedColumn);
 			Joins += " LEFT JOIN " + Quoted(Group.RelationTable.Table) + " " + Link + " ON " + Link + "." + Quoted(Group.RelationTable.HolderColumn) + " = " + Holder;
 			if (Group.Only)
@@ -321,28 +363,34 @@ namespace Strata::Core
 		return Column;
 	}
 
-	// A total of one column, or how many records there are.
-	static FSql TotalOf(const FStoreAggregate& Total, const FSql& Column)
+	namespace
 	{
-		switch (Total.TotalKind)
+		// A total of one column, or how many records there are.
+		FSql TotalOf(const FStoreAggregate& Total, FSqlView Column)
 		{
-			case EAggregate::Sum:
+			if (Total.TotalKind == EAggregate::Sum)
+			{
 				return "sum(" + Column + ")" + (Total.Ftype == ST_F_INT ? FSql("::bigint") : FSql("::float8"));
-			case EAggregate::Average:
+			}
+			if (Total.TotalKind == EAggregate::Average)
+			{
 				return "avg(" + Column + ")::float8";
-			case EAggregate::Least:
+			}
+			if (Total.TotalKind == EAggregate::Least)
+			{
 				return "min(" + Column + ")";
-			case EAggregate::Most:
+			}
+			if (Total.TotalKind == EAggregate::Most)
+			{
 				return "max(" + Column + ")";
-			case EAggregate::Filled:
+			}
+			if (Total.TotalKind == EAggregate::Filled)
+			{
 				return "count(" + Column + ")";
-			case EAggregate::Different:
-				return "count(DISTINCT " + Column + ")";
-			case EAggregate::Records:
-				break;
+			}
+			return Total.TotalKind == EAggregate::Different ? "count(DISTINCT " + Column + ")" : FSql("count(*)");
 		}
-		return "count(*)";
-	}
+	} // namespace
 
 	FSql FSearchText::Totals(const std::vector<FStoreGroup>& By, const std::vector<FStoreAggregate>& Aggregates, const FStorePage& Page)
 	{
@@ -350,11 +398,13 @@ namespace Strata::Core
 		{
 			return TotalsBySets(By, Aggregates, Page);
 		}
-		FSql Select, Keys, Order;
+		FSql Select;
+		FSql Keys;
+		FSql Order;
 		for (size_t Index = 0; Index < By.size(); ++Index)
 		{
-			Append(Select, ", ", GroupColumn(By[Index], Index));
-			Append(Keys, ", ", FSql::Number(static_cast<int64_t>(Index + 1)));
+			Append(Select, ", ", GroupColumn(By.at(Index), Index));
+			Append(Keys, ", ", FSql::Number(NumberAs<int64_t>(Index + 1)));
 		}
 		for (const FStoreAggregate& Total : Aggregates)
 		{
@@ -362,7 +412,7 @@ namespace Strata::Core
 		}
 		for (const auto& [Column, bDescending] : Page.ByResult)
 		{
-			Order += FSql::Number(static_cast<int64_t>(Column) + 1) + (bDescending ? FSql(" DESC NULLS LAST, ") : FSql(", "));
+			Order += FSql::Number(NumberAs<int64_t>(Column) + 1) + (bDescending ? FSql(" DESC NULLS LAST, ") : FSql(", "));
 		}
 		return "SELECT " + (Select.IsEmpty() ? FSql("1") : Select) + " FROM " + Table + " t0" + Joins + Where + (Keys.IsEmpty() ? FSql() : " GROUP BY " + Keys + " ORDER BY " + Order + Keys) + PageText(Page);
 	}
@@ -376,21 +426,24 @@ namespace Strata::Core
 			Used |= Set;
 		}
 		// The records are read once, their groupings and the columns to add up named, and every set is grouped from them.
-		FSql Inner, Shown, Keys, Totals;
+		FSql Inner;
+		FSql Shown;
+		FSql Keys;
+		FSql Totals;
 		for (size_t Index = 0; Index < By.size(); ++Index)
 		{
-			const FSql Name = "g" + FSql::Number(static_cast<int64_t>(Index));
-			Append(Inner, ", ", GroupColumn(By[Index], Index) + " AS " + Name);
-			Append(Shown, ", ", Used >> Index & 1 ? Name : FSql("NULL"));
-			if (Used >> Index & 1)
+			const FSql Name = "g" + FSql::Number(NumberAs<int64_t>(Index));
+			Append(Inner, ", ", GroupColumn(By.at(Index), Index) + " AS " + Name);
+			Append(Shown, ", ", ((Used >> Index & 1U) != 0U) ? Name : FSql("NULL"));
+			if ((Used >> Index & 1U) != 0U)
 			{
 				Append(Keys, ", ", Name);
 			}
 		}
 		for (size_t Index = 0; Index < Aggregates.size(); ++Index)
 		{
-			const FStoreAggregate& Total = Aggregates[Index];
-			const FSql Name = "v" + FSql::Number(static_cast<int64_t>(Index));
+			const FStoreAggregate& Total = Aggregates.at(Index);
+			const FSql Name = "v" + FSql::Number(NumberAs<int64_t>(Index));
 			if (!Total.Column.empty())
 			{
 				Append(Inner, ", ", ColumnOf(Total.Through, Total.Column) + " AS " + Name);
@@ -403,18 +456,20 @@ namespace Strata::Core
 
 	FSql FSearchText::FinestTotals(const std::vector<FStoreGroup>& By, const std::vector<FStoreAggregate>& Aggregates, uint32_t Limit)
 	{
-		FSql Inner, Keys, Ranks;
+		FSql Inner;
+		FSql Keys;
+		FSql Ranks;
 		for (size_t Index = 0; Index < By.size(); ++Index)
 		{
-			const FSql Name = "g" + FSql::Number(static_cast<int64_t>(Index));
-			Append(Inner, ", ", GroupColumn(By[Index], Index) + " AS " + Name);
-			Append(Keys, ", ", FSql::Number(static_cast<int64_t>(Index + 1)));
+			const FSql Name = "g" + FSql::Number(NumberAs<int64_t>(Index));
+			Append(Inner, ", ", GroupColumn(By.at(Index), Index) + " AS " + Name);
+			Append(Keys, ", ", FSql::Number(NumberAs<int64_t>(Index + 1)));
 			Append(Ranks, ", ", "dense_rank() OVER (ORDER BY " + Name + ")"); // as ORDER BY has them: by the database's collation, none last
 		}
 		for (size_t Index = 0; Index < Aggregates.size(); ++Index)
 		{
-			const FStoreAggregate& Total = Aggregates[Index];
-			Append(Inner, ", ", TotalOf(Total, Total.Column.empty() ? FSql() : ColumnOf(Total.Through, Total.Column)) + " AS t" + FSql::Number(static_cast<int64_t>(Index)));
+			const FStoreAggregate& Total = Aggregates.at(Index);
+			Append(Inner, ", ", TotalOf(Total, Total.Column.empty() ? FSql() : ColumnOf(Total.Through, Total.Column)) + " AS t" + FSql::Number(NumberAs<int64_t>(Index)));
 		}
 		FStorePage Page;
 		Page.Limit = Limit;
@@ -425,33 +480,34 @@ namespace Strata::Core
 	// the first the highest; it names those some set uses.
 	FSql FSearchText::SetPlace(const std::vector<uint64_t>& Sets, uint64_t Used, size_t Count)
 	{
-		if (!Used)
+		if (Used == 0U)
 		{
-			return "0"; // the whole alone: one set
+			return FSql("0"); // the whole alone: one set
 		}
-		FSql Keys, Place;
+		FSql Keys;
+		FSql Place;
 		size_t Named = 0;
 		for (size_t Index = 0; Index < Count; ++Index)
 		{
-			if (Used >> Index & 1)
+			if ((Used >> Index & 1U) != 0U)
 			{
-				Append(Keys, ", ", "g" + FSql::Number(static_cast<int64_t>(Index)));
+				Append(Keys, ", ", "g" + FSql::Number(NumberAs<int64_t>(Index)));
 				++Named;
 			}
 		}
 		for (size_t Index = 0; Index < Sets.size(); ++Index)
 		{
-			int64_t Left = 0;
+			uint64_t Left = 0;
 			size_t Bit = 0;
 			for (size_t Key = 0; Key < Count; ++Key)
 			{
-				if (Used >> Key & 1)
+				if ((Used >> Key & 1U) != 0U)
 				{
-					Left |= (Sets[Index] >> Key & 1) ? 0 : int64_t{1} << (Named - 1 - Bit);
+					Left |= ((Sets.at(Index) >> Key & 1U) != 0U) ? 0 : uint64_t{1} << (Named - 1 - Bit);
 					++Bit;
 				}
 			}
-			Place += " WHEN " + FSql::Number(Left) + " THEN " + FSql::Number(static_cast<int64_t>(Index));
+			Place += " WHEN " + FSql::Number(NumberAs<int64_t>(Left)) + " THEN " + FSql::Number(NumberAs<int64_t>(Index));
 		}
 		return "CASE GROUPING(" + Keys + ")" + Place + " END";
 	}
@@ -464,9 +520,9 @@ namespace Strata::Core
 			FSql Own;
 			for (size_t Key = 0; Key < Count; ++Key)
 			{
-				if (Set >> Key & 1)
+				if ((Set >> Key & 1U) != 0U)
 				{
-					Append(Own, ", ", "g" + FSql::Number(static_cast<int64_t>(Key)));
+					Append(Own, ", ", "g" + FSql::Number(NumberAs<int64_t>(Key)));
 				}
 			}
 			Append(Out, ", ", "(" + Own + ")");

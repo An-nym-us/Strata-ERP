@@ -1,0 +1,320 @@
+# Texts of the app 'studio'. Written by `strata gather`.
+# Copy it to <language>.po (fr.po, pt_BR.po) and fill in each msgstr.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+#: app.json
+msgctxt "app.studio,summary"
+msgid "Arrange any screen by dragging, try it in a draft, publish it and take it back"
+msgstr ""
+
+#: Changes.cpp
+msgctxt "Studio,NoSuchChange"
+msgid "This is no change Studio can make."
+msgstr ""
+
+#: Conditions.cpp
+msgctxt "Studio,NoRules"
+msgid "These rules cannot be read."
+msgstr ""
+
+#: Documents.h
+msgctxt "Studio,NotRead"
+msgid "This arrangement cannot be read."
+msgstr ""
+
+#: Screen.cpp
+msgctxt "Studio,OnlySettings"
+msgid "Only a Settings administrator arranges screens."
+msgstr ""
+
+#: Screen.cpp
+msgctxt "Studio,NotSearched"
+msgid "Nothing can be searched by '{0}'."
+msgstr ""
+
+#: Screen.cpp
+msgctxt "Studio,TooMuchLost"
+msgid "So much of what was arranged has no place on this screen any more that Studio cannot tell whether all that is kept to a role would stay hidden. Nothing was changed."
+msgstr ""
+
+#: Screen.cpp
+msgctxt "Studio,KeptToBeSafe"
+msgid "An app changed this screen after something on it was kept to some roles, and Studio cannot tell for sure what that is now. To be safe, whoever does not have those roles does not see this either: {0}. Look whether that is right, and publish the screen again."
+msgstr ""
+
+#: Screen.cpp
+msgctxt "Studio,SomeLost"
+msgid "An app changed this screen, and some of what was arranged has no place on it any more. It comes back with what it was about, unless you publish the screen before."
+msgstr ""
+
+#: Screen.cpp
+msgctxt "Studio,NoScreen"
+msgid "This screen is not there."
+msgstr ""
+
+#: Screen.cpp
+msgctxt "Studio,NoRole"
+msgid "There is no role '{0}'."
+msgstr ""
+
+#: Screen.h
+msgctxt "Studio,RuleOwnDrafts"
+msgid "What is published, and one's own drafts"
+msgstr ""
+
+#: Side.h
+msgctxt "Studio,Screens"
+msgid "Screens"
+msgstr ""
+
+#: Version.cpp
+msgctxt "Studio,Somebody"
+msgid "Somebody"
+msgstr ""
+
+#: Version.cpp
+msgctxt "Studio,LongNote"
+msgid "The note is too long."
+msgstr ""
+
+#: Version.cpp
+msgctxt "Studio,NoDraft"
+msgid "There is no draft to publish."
+msgstr ""
+
+#: Version.cpp
+msgctxt "Studio,Overtaken"
+msgid "{0} published a newer version while you were working. Look at it first; your draft is kept."
+msgstr ""
+
+#: Version.cpp
+msgctxt "Studio,NoVersion"
+msgid "There is no such version."
+msgstr ""
+
+#: model ir.notice
+msgctxt "ir.notice,field.kind"
+msgid "Kind"
+msgstr ""
+
+#: model ir.notice
+msgctxt "ir.notice,selection.kind.job"
+msgid "Failed job"
+msgstr ""
+
+#: model ir.notice
+msgctxt "ir.notice,selection.kind.schedule"
+msgid "Missed schedule"
+msgstr ""
+
+#: model ir.notice
+msgctxt "ir.notice,selection.kind.server"
+msgid "Server error"
+msgstr ""
+
+#: model ir.notice
+msgctxt "ir.notice,selection.kind.certificate"
+msgid "Certificate"
+msgstr ""
+
+#: model ir.notice
+msgctxt "ir.notice,selection.kind.view"
+msgid "Change of a screen"
+msgstr ""
+
+#: model ir.notice
+msgctxt "ir.notice,selection.kind.studio"
+msgid "Arranged screen"
+msgstr ""
+
+#: model studio.version
+msgctxt "studio.version,model"
+msgid "Version of an arrangement"
+msgstr ""
+
+#: model studio.version
+msgctxt "studio.version,field.state"
+msgid "State"
+msgstr ""
+
+#: model studio.version
+msgctxt "studio.version,selection.state.draft"
+msgid "Draft"
+msgstr ""
+
+#: model studio.version
+msgctxt "studio.version,selection.state.published"
+msgid "Published"
+msgstr ""
+
+#: model studio.version
+msgctxt "studio.version,selection.state.past"
+msgid "Past"
+msgstr ""
+
+#: model studio.version
+msgctxt "studio.version,field.number"
+msgid "Number"
+msgstr ""
+
+#: model studio.version
+msgctxt "studio.version,help.number"
+msgid "Counts what was published of one thing; a draft has none."
+msgstr ""
+
+#: model studio.version
+msgctxt "studio.version,field.based_on"
+msgid "Based On"
+msgstr ""
+
+#: model studio.version
+msgctxt "studio.version,help.based_on"
+msgid "The number that was published when the draft began."
+msgstr ""
+
+#: model studio.version
+msgctxt "studio.version,field.times_kept"
+msgid "Times Kept"
+msgstr ""
+
+#: model studio.version
+msgctxt "studio.version,help.times_kept"
+msgid "Tells a draft from what it was when a window read it."
+msgstr ""
+
+#: model studio.version
+msgctxt "studio.version,field.content"
+msgid "Content"
+msgstr ""
+
+#: model studio.version
+msgctxt "studio.version,field.note"
+msgid "Note"
+msgstr ""
+
+#: model studio.version
+msgctxt "studio.version,field.author_id"
+msgid "Author"
+msgstr ""
+
+#: model studio.version
+msgctxt "studio.version,field.published_on"
+msgid "Published On"
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,model"
+msgid "Arranged screen"
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,field.state"
+msgid "State"
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,selection.state.draft"
+msgid "Draft"
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,selection.state.published"
+msgid "Published"
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,selection.state.past"
+msgid "Past"
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,field.number"
+msgid "Number"
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,help.number"
+msgid "Counts what was published of one thing; a draft has none."
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,field.based_on"
+msgid "Based On"
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,help.based_on"
+msgid "The number that was published when the draft began."
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,field.times_kept"
+msgid "Times Kept"
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,help.times_kept"
+msgid "Tells a draft from what it was when a window read it."
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,field.content"
+msgid "Content"
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,field.note"
+msgid "Note"
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,field.author_id"
+msgid "Author"
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,field.published_on"
+msgid "Published On"
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,field.view_id"
+msgid "Screen"
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,field.things"
+msgid "Things"
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,help.things"
+msgid "What stood on the screen when this was kept, and to which roles."
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,field.stands_now"
+msgid "Stands Now"
+msgstr ""
+
+#: model studio.screen
+msgctxt "studio.screen,help.stands_now"
+msgid "What is left of the content since an app changed the screen, and what to look at."
+msgstr ""
+
+#: model studio.side
+msgctxt "studio.side,model"
+msgid "Side of Studio"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,studio.menu_studio"
+msgid "Studio"
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,studio.screen_edit_this"
+msgid "Edit This Screen"
+msgstr ""

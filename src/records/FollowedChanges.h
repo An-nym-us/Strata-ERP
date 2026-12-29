@@ -29,12 +29,12 @@ namespace Strata::Core
 		{
 			Made.insert({Model, Id});
 		}
-		bool IsMade(uint32_t Model, st_id Id) const
+		[[nodiscard]] bool IsMade(uint32_t Model, st_id Id) const
 		{
 			return Made.contains({Model, Id});
 		}
 		// Whether there are changes nobody was told of yet.
-		bool IsWaiting() const
+		[[nodiscard]] bool IsWaiting() const noexcept
 		{
 			return !Waiting.empty();
 		}
@@ -52,7 +52,7 @@ namespace Strata::Core
 			Waiting = std::move(Taken);
 		}
 		// The changes were taken back: nobody is told of them.
-		void Forget()
+		void Forget() noexcept
 		{
 			Waiting.clear();
 		}
@@ -73,37 +73,37 @@ namespace Strata::Core
 				}
 			}
 		}
-		bool WasTold(uint32_t Model, uint32_t Watch, st_id Id) const
+		[[nodiscard]] bool WasTold(uint32_t Model, uint32_t Watch, st_id Id) const
 		{
 			const auto Found = ToldOf.find({Model, Id});
 			return Found != ToldOf.end() && Found->second.contains(Watch);
 		}
 		// Every method was told of everything: what each was told of is of no more use. Only memory is freed: what is told
 		// of next was noted since, and noting a record forgets whom it was told to.
-		void ForgetTold()
+		void ForgetTold() noexcept
 		{
 			ToldOf.clear();
 		}
 		// These records are gone: nobody is told of what changed on them.
 		void ForgetRecords(uint32_t Model, const std::vector<st_id>& Ids);
 		// The transaction is over: what it made is like any other record.
-		void ForgetMade()
+		void ForgetMade() noexcept
 		{
 			Made.clear();
 		}
 		// Whether a method is being told of changes now, so that it may ask what was before.
-		bool IsTelling() const
+		[[nodiscard]] bool IsTelling() const noexcept
 		{
 			return Told != nullptr;
 		}
 		// What the value was before the changes being told of; null when it did not change, or nobody follows it.
-		const FVal* Before(uint32_t Model, uint32_t Slot, st_id Id) const;
+		[[nodiscard]] const FVal* Before(uint32_t Model, uint32_t Slot, st_id Id) const;
 
 		// One round of telling, for as long as it lives. What the methods change in turn is told of in a round inside it.
 		class FTelling
 		{
 		public:
-			explicit FTelling(FFollowedChanges& Of)
+			explicit FTelling(FFollowedChanges& Of) noexcept
 				: Changes(Of), Earlier(Of.Told)
 			{
 				++Changes.Depth;
@@ -114,14 +114,16 @@ namespace Strata::Core
 				--Changes.Depth;
 			}
 			FTelling(const FTelling&) = delete;
+			FTelling(FTelling&&) = delete;
 			FTelling& operator=(const FTelling&) = delete;
+			FTelling& operator=(FTelling&&) = delete;
 			// What the methods called from now on are told of.
-			void Tell(const FBefore& What)
+			void Tell(const FBefore& What) noexcept
 			{
 				Changes.Told = &What;
 			}
 			// Whether the methods go on changing what they are told of, without end.
-			bool IsEndless() const
+			[[nodiscard]] bool IsEndless() const noexcept
 			{
 				constexpr int DeepestTelling = 50;
 				return Changes.Depth > DeepestTelling; // untested (> as >=): one round more or less, of so many
@@ -133,12 +135,13 @@ namespace Strata::Core
 		};
 
 	private:
-		FBefore Waiting;
-		std::set<std::pair<uint32_t, st_id>> Made; // (model index, id), of models whose changes are followed
+		FBefore Waiting{};
+		std::set<std::pair<uint32_t, st_id>> Made{}; // (model index, id), of models whose changes are followed
 		const FBefore* Told = nullptr;
 		int Depth = 0;
-		std::map<std::pair<uint32_t, st_id>, std::set<uint32_t>> ToldOf; // (model index, id): the methods told of it, by place
-																		 // review: 317, that a method told before another refused is not told again, and is again once the record changes
+		// (model index, id): the methods told of it, by place. One told before another refused is not told again until the record
+		// changes again (317).
+		std::map<std::pair<uint32_t, st_id>, std::set<uint32_t>> ToldOf{};
 	};
 
 } // namespace Strata::Core

@@ -89,7 +89,7 @@
         <field name="arch" type="xml">
             <form string="Email to sort" create="0">
                 <header>
-                    <button name="action_place" string="Put it there" type="object" class="oe_highlight" invisible="not target_id or state not in ('unsorted', 'aside')"/>
+                    <button name="action_place" string="Put it there" type="object" class="oe_highlight" invisible="not target_id and not meant_for or state not in ('unsorted', 'aside')"/>
                     <button name="action_make" string="Make it" type="object" class="oe_highlight" invisible="not new_kind or state not in ('unsorted', 'aside')"/>
                     <button name="action_return" string="Send it back" type="object" invisible="state not in ('unsorted', 'aside')" confirm="The sender is told that nobody reads what comes to this address. Go on?"/>
                     <button name="action_put_aside" string="Put aside" type="object" invisible="state != 'unsorted'"/>
@@ -105,15 +105,17 @@
                             <field name="create_date" string="Came on"/>
                         </group>
                         <group name="where" string="Where it belongs">
+                            <field name="meant_for" invisible="not meant_for or state not in ('unsorted', 'aside')"/>
                             <field name="target_id" readonly="state not in ('unsorted', 'aside')"/>
                             <field name="new_kind" invisible="state not in ('unsorted', 'aside')"/>
                             <field name="reason" invisible="not reason"/>
+                            <field name="problem" invisible="not problem"/>
                         </group>
                     </group>
                     <field name="body" nolabel="1"/>
                     <group>
                         <field name="attachment_ids" invisible="not attachment_ids"/>
-                        <field name="earlier" invisible="not earlier"/>
+                        <field name="quoted" invisible="not quoted"/>
                     </group>
                 </sheet>
             </form>
@@ -163,5 +165,5 @@
         <field name="view_mode">list,form</field>
         <field name="context">{'search_default_to_sort': 1}</field>
     </record>
-    <menuitem id="menu_mail_received_root" name="Emails to Sort" action="action_mail_received" sequence="90" groups="mail.group_mail_sorter,base.group_system"/>
+    <menuitem id="menu_mail_received_root" name="Emails to Sort" action="action_mail_received" sequence="90" web_icon="mail,static/icon.svg" groups="mail.group_mail_sorter,base.group_system"/>
 </odoo>

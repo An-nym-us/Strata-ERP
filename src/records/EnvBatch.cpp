@@ -1,10 +1,22 @@
 // Work on many records at once: made together, or gone through a batch at a time. And what lends the transaction it is done in
 // to an environment of its own: those batches, questions about another user's access, an app's data when it goes.
 #include "access/Access.h"
-#include "records/Database.h"
+#include "Strata/Base.h"
+#include "basics/WithoutThrowing.h"
+#include "models/Field.h"
 #include "records/EnvParts.h"
+#include "records/Environment.h"
+#include "records/FilledFields.h"
+#include "storage/Store.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <functional>
+#include <set>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -21,10 +33,11 @@ namespace Strata::Core
 				: Owner(From), Borrower(To), WrittenBefore(To->Access.TimesWritten())
 			{
 				Owner->Transaction.LendTo(Borrower->Transaction);
-				Borrower->Access.StartFrom(Owner->Access, !Uid);
-				if (Uid)
+				Borrower->Access.StartFrom(Owner->Access, Uid == 0);
+				Borrower->bOnlyLooks = Owner->bOnlyLooks;
+				if (Uid != 0)
 				{
-					Borrower->SetWho(FPrincipal{Uid, false});
+					Borrower->SetWho(FPrincipal{.Uid = Uid, .bSystem = false});
 				}
 				else
 				{
@@ -32,16 +45,26 @@ namespace Strata::Core
 					Borrower->SetWho(Owner->Who);
 					Borrower->bAsSystem = Owner->bAsSystem;
 					Borrower->bDraft = Owner->bDraft;
+					Borrower->KeptOut = Owner->KeptOut;
 				}
 			}
 			FLoan(const FLoan&) = delete;
+			FLoan(FLoan&&) = delete;
 			FLoan& operator=(const FLoan&) = delete;
+			FLoan& operator=(FLoan&&) = delete;
 			~FLoan()
 			{
 				Borrower->ForgetWork(); // untested: the one who borrowed goes next, and what waits there with it
 				Borrower->Changes.ForgetMade();
 				Owner->Transaction.TakeBack(Borrower->Transaction);
-				Owner->AfterCommit.TakeOver(Borrower->AfterCommit);
+				// untested (without "WithoutThrowing"): as below; let go of here it would end the whole server
+				WithoutThrowing("what follows a batch was not all noted", [this]() noexcept
+				{ Owner->AfterCommit.TakeOver(Borrower->AfterCommit); });
+				Borrower->AfterCommit.LetBytesStay(); // untested: only memory refused in that very moment leaves any, and they are not the borrower's to take back, as the owner may keep the rows
+				if (Borrower->bDraft)
+				{
+					Owner->KeptOut = std::move(Borrower->KeptOut);
+				}
 				if (Borrower->Access.TimesWritten() != WrittenBefore)
 				{ // a batch changed an access table: the transaction is the owner's to commit, and what the owner held of it is older
 					Owner->Access.NoteWritten();
@@ -61,10 +84,15 @@ namespace Strata::Core
 		public:
 			using FWork = int(STRATA_CALL*)(st_env*, st_rs, void*);
 
-			FBatches(FEnv* InEnv, FModelClass* InModel, const st_domain& InDomain, uint32_t InSize)
+			FBatches(FEnv* InEnv, FModelClass* InModel, const st_domain& InDomain, uint32_t InSize) noexcept
 				: Env(InEnv), Model(InModel), Domain(InDomain), Size(InSize)
 			{
 			}
+			FBatches(const FBatches&) = delete;
+			FBatches(FBatches&&) = delete;
+			FBatches& operator=(const FBatches&) = delete;
+			FBatches& operator=(FBatches&&) = delete;
+			~FBatches() = default;
 
 			// False when there is none after it.
 			bool WorkOnNext(FWork Work, void* User)
@@ -72,61 +100,66 @@ namespace Strata::Core
 				FEnv Child(Env->OwningDatabase, Env->ModelRegistry);
 				const FLoan Loan(Env, &Child);
 				const st_rs Records = FindNext(&Child);
-				if (!Records.n)
+				if (Records.n == 0U)
 				{
 					return false;
 				}
-				if (!Work(Child.Raw(), Records, User))
+				if (RequirePointed(Work)(Child.Raw(), Records, User) == 0)
 				{
 					Child.Rethrow();
 				}
 				Flush(&Child);
-				NoteWhatWasRead(Child.Cache(Model), Records.rows[0]);
+				NoteWhatWasRead(Child.Cache(Model), Detail::RowsOf(Records).at(0));
 				return Records.n == Size;
 			}
 
 		private:
 			st_rs FindNext(FEnv* Child)
 			{
+				st_rs Records{};
 				std::vector<FStoreTerm> Terms = SearchTerms(Child, Model, Domain);
-				const uint64_t AskedIn = Child->Access.Epoch(); // as in BaseSearch
+				const uint64_t AskedIn = RequirePointed(Child).Access.Epoch(); // as in BaseSearch
 				FStoreTerm After;
 				After.Column = "id";
 				After.OperatorCode = ST_GT;
 				After.Value = FVal::OfInt(Last);
 				Terms.push_back(std::move(After));
-				FStorePage Page;
-				Page.Order = {{"id", false, {}}};
+				const bool bLong = std::ranges::any_of(Warm, [this](uint32_t Slot)
+				{ return MayBeLong(Model->Fields.at(Slot)); });
+				FStorePage Page = bLong ? CountedPage(Child) : FStorePage{}; // texts of any length count while they come
+				Page.Order = {{.Column = "id", .bDescending = false, .Through = {}}};
 				Page.Limit = Size;
 				std::vector<st_id> Ids;
 				std::vector<std::vector<FVal>> Values;
 				std::vector<std::string> Columns;
+				Columns.reserve(Warm.size());
 				for (const uint32_t Slot : Warm)
 				{
-					Columns.push_back(Model->Fields[Slot].Column);
+					Columns.push_back(Model->Fields.at(Slot).Column);
 				}
 				Columns.emplace_back(RowStampColumn); // which version of each row this is
 				// access: SearchTerms added the record rules
-				Child->Store().SearchRead(Model->Table, Terms, Page, Columns, Ids, Values);
+				RequirePointed(Child).Store().SearchRead(Model->Table, Terms, Page, Columns, Ids, Values);
+				LayKeptOver(Child, Model, Ids, Columns, Values);
 				if (Ids.empty())
 				{
-					return st_rs{};
+					return Records;
 				}
 				Last = Ids.back();
-				FCache* Cache = Child->Cache(Model);
-				const st_rs Records = Browse(Child, Cache, Ids.data(), static_cast<uint32_t>(Ids.size()));
+				FCache* Cache = RequirePointed(Child).Cache(Model);
+				Records = Browse(Child, Cache, Ids.data(), NumberAs<uint32_t>(Ids.size()));
 				for (uint32_t Index = 0; Index < Records.n; ++Index)
 				{
-					Cache->NoteStamp(Records.rows[Index], Values[Index].back());
-					Values[Index].pop_back(); // untested: a value after the last column asked for is never looked at
+					RequirePointed(Cache).NoteStamp(Detail::RowsOf(Records).at(Index), Values.at(Index).back());
+					Values.at(Index).pop_back(); // untested: a value after the last column asked for is never looked at
 				}
 				MarkSeen(Child, Cache, Records, AskedIn);
 				EmptyLinksOnTheirWayOut(Child, Model, Warm, Values);
 				for (uint32_t Index = 0; Index < Records.n && !Warm.empty(); ++Index)
 				{
-					for (size_t Column = 0; Column < Warm.size() && Column < Values[Index].size(); ++Column)
+					for (size_t Column = 0; Column < Warm.size() && Column < Values.at(Index).size(); ++Column)
 					{
-						SetStored(Cache, Records.rows[Index], Warm[Column], Values[Index][Column]);
+						SetStored(Cache, Detail::RowsOf(Records).at(Index), Warm.at(Column), Values.at(Index).at(Column));
 					}
 				}
 				return Records;
@@ -138,7 +171,7 @@ namespace Strata::Core
 				for (const FField& Field : Model->Fields)
 				{
 					const bool bPlain = Field.Stored() && !Field.bInherited && !IsMany(Field.Type) && Field.Type != ST_F_BINARY;
-					if (bPlain && Cache->States[Field.Slot][Row] != 0 && std::find(Warm.begin(), Warm.end(), Field.Slot) == Warm.end())
+					if (bPlain && Cache->States.at(Field.Slot).at(Row) != 0 && std::ranges::find(Warm, Field.Slot) == Warm.end())
 					{
 						Warm.push_back(Field.Slot);
 					}
@@ -149,8 +182,8 @@ namespace Strata::Core
 			FModelClass* Model;
 			const st_domain& Domain;
 			uint32_t Size;
-			st_id Last = 0;             // of the batch before
-			std::vector<uint32_t> Warm; // fields the function read in the batches so far: they come with the search
+			st_id Last = 0;               // of the batch before
+			std::vector<uint32_t> Warm{}; // fields the function read in the batches so far: they come with the search
 		};
 
 		int STRATA_CALL ApiForEachBatch(st_env* RawEnv, st_rs ModelRs, const st_domain* Domain, uint32_t Batch, FBatches::FWork Work, void* User)
@@ -163,7 +196,7 @@ namespace Strata::Core
 				// speed: a savepoint and its release, two statements more for the whole walk. A walk that changes nothing
 				// would need neither, which is only known once it is over.
 				FUndo AllOrNone(Env, true);
-				FBatches Batches(Env, CacheOf(ModelRs.cache)->ModelClass, *Domain, Batch ? Batch : 1000);
+				FBatches Batches(Env, CacheOf(ModelRs.cache)->ModelClass, RequirePointed(Domain), (Batch != 0U) ? Batch : 1000);
 				while (Batches.WorkOnNext(Work, User))
 				{
 				}
@@ -183,8 +216,8 @@ namespace Strata::Core
 		class FCreatedTogether
 		{
 		public:
-			explicit FCreatedTogether(FEnv* InEnv)
-				: Env(InEnv), bOutermost(!InEnv->CreatedInBatch)
+			explicit FCreatedTogether(FEnv* InEnv) noexcept
+				: Env(InEnv), bOutermost(InEnv->CreatedInBatch == nullptr)
 			{
 				if (bOutermost)
 				{
@@ -199,7 +232,9 @@ namespace Strata::Core
 				}
 			}
 			FCreatedTogether(const FCreatedTogether&) = delete;
+			FCreatedTogether(FCreatedTogether&&) = delete;
 			FCreatedTogether& operator=(const FCreatedTogether&) = delete;
+			FCreatedTogether& operator=(FCreatedTogether&&) = delete;
 			void RequireAllowed() const
 			{
 				for (const auto& [Model, Ids] : Made.ByModel())
@@ -211,24 +246,24 @@ namespace Strata::Core
 		private:
 			FEnv* Env;
 			bool bOutermost;
-			FMadeTogether Made;
+			FMadeTogether Made{};
 		};
 
 		// Makes a record of each of these sets of values, sent to storage a batch to a statement, and settles what follows from
 		// them. Gives the rows they have in the cache.
-		std::vector<uint32_t> CreateEach(FEnv* Env, FCache* Cache, st_vals* const* Values, uint32_t Count)
+		std::vector<uint32_t> CreateEach(FEnv* Env, FCache* Cache, TListView<st_vals* const> Values)
 		{
-			const FRecordset None(Env->Raw(), st_rs{&Cache->Abi, nullptr, 0, 0});
+			const FRecordset None(RequirePointed(Env).Raw(), st_rs{.cache = &Cache->Abi, .rows = nullptr, .n = 0, .reserved = 0});
 			std::vector<uint32_t> Rows;
-			Rows.reserve(Count);
-			IStore& Store = Env->Store();
+			Rows.reserve(Values.size());
+			IStore& Store = RequirePointed(Env).Store();
 			Store.BeginBatch();
 			try
 			{
-				for (uint32_t Index = 0; Index < Count; ++Index)
+				for (st_vals* const Given : Values)
 				{
-					const FRecordset One = Base::Create(None, FVals(Values[Index]));
-					Rows.push_back(One.Raw().rows[0]);
+					const FRecordset One = Base::Create(None, FVals(Given));
+					Rows.push_back(Detail::RowsOf(One.Raw()).at(0));
 				}
 			}
 			catch (...)
@@ -259,7 +294,7 @@ namespace Strata::Core
 				std::vector<uint32_t> Rows;
 				try
 				{
-					Rows = CreateEach(Env, Cache, Values, Count);
+					Rows = CreateEach(Env, Cache, Detail::ListOf(Values, Count));
 					Together.RequireAllowed();
 				}
 				catch (...)
@@ -290,7 +325,7 @@ namespace Strata::Core
 				Among.OperatorCode = ST_IN;
 				for (uint32_t Index = 0; Index < Records.n; ++Index)
 				{
-					Among.Ids.push_back(Records.cache->ids[Records.rows[Index]]);
+					Among.Ids.push_back(Detail::IdAt(Records, Index));
 				}
 				std::vector<st_id> Found;
 				WorkAsUser(*Env, Uid, [&](FEnv& Other)
@@ -303,10 +338,8 @@ namespace Strata::Core
 						Found = Other.Store().Search(Model->Table, Terms, FStorePage{});
 					}
 				});
-				st_id* Out = static_cast<st_id*>(Env->Arena.Alloc(Found.size() * sizeof(st_id) + 1));
-				std::copy(Found.begin(), Found.end(), Out);
-				*Ids = Out;
-				*Count = static_cast<uint32_t>(Found.size());
+				RequirePointed(Ids) = Env->Arena.KeepCopy<st_id>(Found).data();
+				RequirePointed(Count) = NumberAs<uint32_t>(Found.size());
 				return 1;
 			}
 			catch (const std::exception& Exception)
@@ -318,7 +351,7 @@ namespace Strata::Core
 
 	} // namespace
 
-	void FillBatchApi(st_host_api& Api)
+	void FillBatchApi(st_host_api& Api) noexcept
 	{
 		Api.create_many = &ApiCreateMany;
 		Api.for_each_batch = &ApiForEachBatch;
@@ -344,6 +377,38 @@ namespace Strata::Core
 		}
 		AllOrNone.KeepChanges();
 		Owner.Forget(); // what the work changed is read again when asked for
+	}
+
+	namespace
+	{
+		void WorkOutTable(FEnv& Env, uint32_t Model, const std::set<uint32_t>& Slots, FFilledFields& Filling)
+		{
+			// access: none, an upgrade settles a changed stored field for every record
+			Env.Store().ForEachBatch(RequirePointed(Env.ModelRegistry->ModelAt(Model)).Table, {}, [&](const std::vector<st_id>& Ids)
+			{
+				FEnv Child(Env.OwningDatabase, Env.ModelRegistry);
+				const FLoan Loan(&Env, &Child);
+				const Strata::FEnv Work(Child.Raw());
+				const FContextScope Quietly = Work.WithContext({{"tracking_disable", true}});
+				Child.Filling = &Filling;
+				for (const uint32_t Slot : Slots)
+				{
+					Child.Outdated.Add(Model, Slot, Ids);
+				}
+				Flush(&Child);
+			});
+		}
+	} // namespace
+
+	void WorkOutInBatches(FEnv& Env, FFilledFields::FByModel Fields)
+	{
+		Flush(&Env);
+		FFilledFields Filling(std::move(Fields));
+		while (const auto Next = Filling.TakeNext(*Env.ModelRegistry))
+		{
+			WorkOutTable(Env, Next->first, Next->second, Filling);
+		}
+		Env.Forget(); // what the batches changed is read again when asked for
 	}
 
 } // namespace Strata::Core

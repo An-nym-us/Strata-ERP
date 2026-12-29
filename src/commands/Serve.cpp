@@ -1,34 +1,64 @@
 // strata serve: opens the database with its apps, and answers requests and runs background jobs until it is stopped.
 #include "commands/Commands.h"
+#include "Strata/Base.h"
+#include "Strata/Host.h"
+#include "Strata/Model.h"
+#include "basics/MemoryLimits.h"
+#include "basics/WorkMeasure.h"
+#include "crashes/CrashReport.h"
+#include "server/ServerReply.h"
+#include "server/ServerSettings.h"
+#include "wire/RedisTalk.h"
 
+#include "Strata/Sdk.h"
+#include "Strata/Server.h"
+#include "access/PublicDemo.h"
 #include "basics/Crypto.h"
-#include "basics/Secrets.h"
+#include "basics/OutsideText.h"
 #include "basics/Text.h"
+#include "crashes/CrashCatcher.h"
 #include "databases/DatabaseServers.h"
+#include "jobs/Jobs.h"
+#include "login/FirstLogin.h"
 #include "login/Passwords.h"
+#include "login/TwoFactor.h"
+#include "mounting/AppsTurn.h"
+#include "mounting/DatabaseCapitals.h"
+#include "mounting/Runtime.h"
+#include "records/Connections.h"
 #include "records/Environment.h"
 #include "records/Files.h"
 #include "server/AcmeRenewal.h"
-#include "storage/PostgresDatabases.h"
-#include "server/MonitorReport.h"
-#include "server/RedisBridge.h"
-#include "server/CrashSending.h"
-#include "crashes/CrashCatcher.h"
 #include "server/BucketStore.h"
 #include "server/Certificate.h"
+#include "server/CrashSending.h"
+#include "server/MonitorReport.h"
+#include "server/PublicDemo.h"
+#include "server/RedisBridge.h"
 #include "server/ServerCertificate.h"
 #include "server/ServerInput.h"
-#include "Strata/Sdk.h"
-#include "Strata/Server.h"
+#include "storage/PostgresReach.h"
+#include <base/models/ir_job.h>
+#include <base/models/ir_secret.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <filesystem>
-#include <format>
 #include <csignal>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <functional>
 #include <iostream>
+#include <memory>
+#include <optional>
+#include <stop_token>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 namespace Strata::Commands
 {
@@ -36,30 +66,55 @@ namespace Strata::Commands
 	namespace
 	{
 
-		std::atomic<Server::FServer*> GServer{nullptr};
-		void OnStopSignal(int) noexcept
+		// Whether the process was asked to stop. Whoever asks may still run when the server is gone, as a second Ctrl+C or the
+		// thread that saw the front door go: they set this and never touch the server (ROADMAP 839).
+		std::atomic<bool> GStopAsked{false};
+		void OnStopSignal(int /*unused*/) noexcept
 		{
-			if (Server::FServer* const Server = GServer)
-			{
-				Server->RequestStop();
+			GStopAsked = true;
+		}
+
+		void StopAtSignal(int Signal)
+		{
+			if (std::signal(Signal, OnStopSignal) == SIG_ERR)
+			{ // untested: no system refuses the two it is called with
+				std::cerr << "warning: signal " << Signal << " cannot be listened to, and will not end the server in good order\n";
 			}
 		}
 
-		// A database whose server was set up without a language knows capitals of A to Z only: searches that ignore them miss
-		// the rest, without a word (problem 384). Said, never refused.
-		void SayIfCapitalsAreAtoZOnly(const std::string& Storage)
+		// Installs or upgrades what the command line asks for. Another server started at the same moment may have changed the
+		// apps between the opening and this one's turn: what it did is then taken up first, as often as one did.
+		bool ChangeAfterOthers(const std::function<bool(std::string&)>& Change, std::string& ErrorText)
+		{
+			while (!Change(ErrorText))
+			{
+				std::string Why;
+				if (!Core::LookAtStoredApps().bOther || !Host::FollowStoredApps(Why))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+
+		// What a server looks after in the secrets of its database as it starts (476, 606): that its key is the one of the other
+		// servers, and that nothing sealed since a later version is left as it was. It starts whatever comes of it.
+		void LookAfterSecrets()
 		{
 			try
 			{
-				if (!Core::KnowsUnicodeCapitals(Storage))
+				const Host::FEnvPtr Handle = Host::NewEnv();
+				const Strata::FEnv Env(Handle.get());
+				const bool bOurs = Strata::Cast<FIrSecret>(Env["ir.secret"]).CheckKey();
+				Env.Commit();
+				if (bOurs) // with another key than the other servers' it would take the phones' codes from them
 				{
-					std::cerr << "warning: this database knows capitals of A to Z only, so searches that ignore capitals miss letters such as "
-								 "\u00c9 and \u00dc; make it with a language, or on PostgreSQL 17 and later with LOCALE_PROVIDER builtin "
-								 "BUILTIN_LOCALE 'C.UTF-8'\n";
+					Core::Auth::TwoFactor::SealOldSeeds();
 				}
 			}
-			catch (const FError&) // untested: it was opened a moment ago
+			catch (const std::exception& Problem) // untested: a folder of secrets that cannot be written to, or the database gone since it was opened
 			{
+				std::cerr << "strata: the secrets of the database could not be looked after: " << Core::ForLog(Problem) << "\n"; // untested: as above
 			}
 		}
 
@@ -67,13 +122,12 @@ namespace Strata::Commands
 		int OpenToServe(const Server::FServerSettings& Options)
 		{
 			std::string ErrorText;
-			const std::string Folder = Options.AppsFolders.empty() ? "" : Options.AppsFolders.front();
 			// The storage settings may hold a password: they are never printed.
 			if (!Host::Open(Options.Storage, ErrorText))
 			{
 				std::vector<Host::FAppProblem> Problems;
 				std::string Why;
-				if (Host::CheckApps(Options.Storage, Problems, Why) && !SayProblems(Problems, Folder))
+				if (Host::CheckApps(Options.Storage, Problems, Why) && !SayProblems(Problems, Options))
 				{
 					std::cerr << "THE SERVER DOES NOT START.\n";
 					return 1;
@@ -81,12 +135,16 @@ namespace Strata::Commands
 				std::cerr << "could not open the database: " << ErrorText << "\n";
 				return 1;
 			}
-			if (!Options.Install.empty() && !Host::Install(Options.Install, ErrorText))
+			const auto Install = [&](std::string& Why)
+			{ return Host::Install(Options.Install, Why); };
+			const auto Upgrade = [&](std::string& Why)
+			{ return Host::Upgrade(Options.Upgrade, Why); };
+			if (!Options.Install.empty() && !ChangeAfterOthers(Install, ErrorText))
 			{
 				std::cerr << "install failed: " << ErrorText << "\n";
 				return 1;
 			}
-			if (!Options.Upgrade.empty() && !Host::Upgrade(Options.Upgrade, ErrorText))
+			if (!Options.Upgrade.empty() && !ChangeAfterOthers(Upgrade, ErrorText))
 			{
 				std::cerr << "upgrade failed: " << ErrorText << "\n";
 				return 1;
@@ -94,9 +152,10 @@ namespace Strata::Commands
 			std::vector<Host::FAppProblem> Problems;
 			if (Host::CheckApps("", Problems, ErrorText)) // the database in use
 			{
-				SayProblems(Problems, Folder); // it is open, so what is left are warnings and notes
+				SayProblems(Problems, Options); // it is open, so what is left are warnings and notes
 			}
-			SayIfCapitalsAreAtoZOnly(Options.Storage);
+			LookAfterSecrets();
+			Core::SayIfCapitalsAreAtoZOnly(Core::TheRuntime().OwningDatabase().Connections.LiveSchema());
 			return 0;
 		}
 
@@ -117,6 +176,14 @@ namespace Strata::Commands
 					std::cerr << "warning: the certificate given on the Settings screen is not used: " << Problem.what() << "\n";
 				}
 				return std::nullopt;
+			}
+		}
+
+		void SayIfItEnds(const std::string& Certificate, const std::string& Which)
+		{
+			if (const int Days = Core::CertificateDaysLeft(Certificate); Days < Core::RenewDays)
+			{
+				std::cerr << "warning: the certificate " << Which << (Days < 0 ? " has ended: browsers refuse it" : " ends in " + std::to_string(Days) + " days") << "\n";
 			}
 		}
 
@@ -141,46 +208,51 @@ namespace Strata::Commands
 				std::cerr << "warning: " << Old << "\n";
 			}
 			std::cout << (Options.IsLocal() ? "  only this computer can connect (--address 0.0.0.0 lets others in, encrypted)\n" : "  other computers can connect: under this computer's name or address, and those given with --name\n");
+			if (const std::string Code = Core::Auth::FirstLoginCode(); !Code.empty())
+			{ // here alone: whoever reads it is at this computer
+				std::cout << "  the first login is admin with this code as the password: " << Code << "\n  a password is asked for at once, and nothing else can be done before; until then every start makes another code.\n"
+						  << "  With several servers of this database, set the password with `strata passwd admin` instead: each has a code of its own\n";
+			}
+			if (Options.bPublicDemo)
 			{
-				const Host::FEnvPtr Handle = Host::NewEnv();
-				const Strata::FEnv Env(Handle.get());
-				if (Env.Ref("base.user_admin").Get("must_change_password").AsBool())
-				{
-					std::cout << "  the first login is admin with the password admin" << (Options.IsLocal() ? "" : ", on this computer only") << "; a new password is asked for at once\n";
-				}
+				std::cout << "  a public demo: whatever leads out of this database is switched off for everybody\n";
 			}
 			std::cout << "  files are kept in " << (Options.Bucket.Address.empty() ? Options.Files : "the bucket " + Options.Bucket.Bucket + " at " + Options.Bucket.Address) << ": a backup of the database needs a copy of them too\n";
-			std::cout << "  press Ctrl+C to stop" << std::endl;
+			std::cout << "  press Ctrl+C to stop" << "\n"
+					  << std::flush;
 		}
 
-		// Where files and the key of the secrets are kept, for as long as the server runs.
-		struct FFilesFolder
+		// The server of one database shows the certificate given on its Settings screen to who asks for a name that one is made
+		// for, as the front door of many does (F25). Under every other name the server shows what it was started with, so
+		// that an administrator of the database cannot shut out whoever runs the server.
+		void ShowGivenOnScreen(Server::FServer& Server, Server::FServerSettings& Options)
 		{
-			explicit FFilesFolder(Server::FServerSettings& Options)
+			const auto Given = []
 			{
-				Options.Files = Options.Files.empty() ? "strata-files" : Options.Files;
-				Core::SetFileStore(Core::OpenFolderStore(Options.Files));
-				Core::SetSecretsFolder(Options.Secrets.empty() ? Core::OwnCertificateFolder() : Options.Secrets);
-			}
-			~FFilesFolder()
+				std::vector<std::tuple<std::string, std::string, std::string>> Out;
+				if (std::optional<Core::FCertificate> Found = GivenOnScreen())
+				{
+					Out.emplace_back("", std::move(Found->Certificate), std::move(Found->Key));
+				}
+				return Out;
+			};
+			for (const auto& [Database, Certificate, Key] : Given())
 			{
-				Core::SetFileStore(nullptr);
+				SayIfItEnds(Certificate, "given on the Settings screen");
+				const std::vector<std::string> Names = Core::NamesOfCertificate(Certificate);
+				Options.ShownName = Names.empty() ? Options.ShownName : Names.front();
 			}
-			FFilesFolder(const FFilesFolder&) = delete;
-			FFilesFolder& operator=(const FFilesFolder&) = delete;
-		};
-
+			Server.RenewDatabaseCertificatesFrom(Given, [](const std::string&) noexcept
+			{ return std::string(); }); // every name opens the one database there is
+			Server.RenewCertificate();
+		}
 	} // namespace
 
 	bool EncryptServer(Server::FServer& Server, Server::FServerSettings& Options, std::string& ErrorText)
 	{
 		const bool bOwn = Options.Certificate.empty();
-		const auto Look = [bOne = Options.DatabaseFilter.empty(), bOwn, Extra = Options.Names, Certificate = Options.Certificate, Key = Options.Key]
+		const auto Look = [bOwn, Extra = Options.Names, Certificate = Options.Certificate, Key = Options.Key]
 		{
-			if (std::optional<Core::FCertificate> Given = bOne ? GivenOnScreen() : std::nullopt)
-			{
-				return *Given;
-			}
 			std::vector<std::string> Names = Core::NamesOfThisComputer();
 			Names.insert(Names.end(), Extra.begin(), Extra.end());
 			return bOwn ? Core::OwnCertificate(Core::OwnCertificateFolder(), Names) : Core::ReadCertificate(Certificate, Key);
@@ -200,106 +272,111 @@ namespace Strata::Commands
 		{
 			const std::vector<std::string> Names = Core::NamesOfCertificate(Pair.Certificate);
 			Options.ShownName = Names.empty() ? Options.ShownName : Names.front();
-			if (const int Days = Core::CertificateDaysLeft(Pair.Certificate); Days < Core::RenewDays)
-			{
-				std::cerr << "warning: the certificate " << (Options.Certificate.empty() ? std::string("given on the Settings screen") : "in " + Options.Certificate) << (Days < 0 ? " has ended: browsers refuse it" : " ends in " + std::to_string(Days) + " days") << "\n";
-			}
+			SayIfItEnds(Pair.Certificate, "in " + Options.Certificate);
 		}
-		Server.RenewCertificateFrom([Look]
+		Server.RenewCertificateFrom([Find = Look]
 		{
-			const Core::FCertificate Found = Look();
+			const Core::FCertificate Found = Find();
 			return std::pair(Found.Certificate, Found.Key);
 		});
+		if (Options.DatabaseFilter.empty())
+		{
+			ShowGivenOnScreen(Server, Options);
+		}
 		return true;
 	}
 
 	void WaitForStop(Server::FServer& Server)
 	{
-		GServer = &Server;
-		std::signal(SIGINT, OnStopSignal);
-		std::signal(SIGTERM, OnStopSignal);
-		Server.Wait();
-		GServer = nullptr;
-	}
-
-	// A server behind a front door reads the door's secret from its input, and stops when that is closed: the door is gone.
-	static bool StandBehindDoor(Server::FServer& Server, std::string& Secret)
-	{
-		if (!std::getline(std::cin, Secret) || Secret.empty())
+		StopAtSignal(SIGINT);
+		StopAtSignal(SIGTERM);
+		// It ends before this function does, so the server is there as long as it is told anything. Told more than once: a
+		// server that does not run yet does not hear the first.
+		const std::jthread Telling([&Server](const std::stop_token& Over)
 		{
-			std::cerr << Server::BehindFrontDoor << " is for the front door of many databases, which starts this itself\n";
-			return false;
-		}
-		Server.StandBehind(Secret);
-		std::thread([]
-		{
-			std::string Ignored;
-			while (std::getline(std::cin, Ignored))
+			while (!Over.stop_requested())
 			{
+				if (GStopAsked)
+				{
+					Server.RequestStop();
+				}
+				std::this_thread::sleep_for(std::chrono::milliseconds(100)); // untested: without it this thread only spins
 			}
-			for (;;)
-			{ // it may not run yet
-				OnStopSignal(0);
-				std::this_thread::sleep_for(std::chrono::milliseconds(100));
-			}
-		}).detach();
-		return true;
+		});
+		Server.Wait();
 	}
 
-	// Whether the key of the secrets has a folder to be kept in. Without one it would go with the process, and with it every
-	// password kept in the database (282); records in memory go with the process anyway.
-	static bool HasKeyFolder(const Server::FServerSettings& Options)
+	namespace
 	{
-		if (Options.Secrets.empty() && Core::OwnCertificateFolder().empty())
-		{ // untested: only a server with a database and no home folder comes here, and the tests start none such
-			std::cerr << "there is no folder for the key of the secrets, as there is no home folder: name one with --secrets <folder> or secrets_dir in strata.conf\n";
-			return false;
-		}
-		return true;
-	}
-
-	// The database is known now: its files are kept apart from those of others in the same folder. False when they cannot be.
-	static bool KeepsFilesApart(const Server::FServerSettings& Options)
-	{
-		try
+		// A server behind a front door reads the door's secret from its input, then how much memory it may hold whenever that
+		// changes, and stops when its input is closed: the door is gone.
+		bool StandBehindDoor(Server::FServer& Server, std::string& Secret)
 		{
-			Core::SetFileStore(Options.Bucket.Address.empty() ? Core::OpenDatabaseFiles(Options.Files) : Server::OpenDatabaseBucket(Options.Bucket, Options.Files));
+			if (!std::getline(std::cin, Secret) || Secret.empty())
+			{
+				std::cerr << Server::BehindFrontDoor << " is for the front door of many databases, which starts this itself\n";
+				return false;
+			}
+			Server.StandBehind(Secret);
+			std::thread([]
+			{
+				for (std::string Line; std::getline(std::cin, Line);)
+				{
+					if (const std::optional<int> Megabytes = Databases::MemoryIn(Line))
+					{
+						Core::ChangeWholeMemory(NumberAs<size_t>(*Megabytes) * 1024 * 1024);
+					}
+				}
+				GStopAsked = true;
+			}).detach();
 			return true;
 		}
-		catch (const std::exception& Problem)
-		{                                                                                  // untested: a folder that cannot be written to
-			std::cerr << "the place for files cannot be used: " << Problem.what() << "\n"; // untested: as above
-			return false;                                                                  // untested: as above
-		}
-	}
 
-	// Writes into the database that is open what the manager said of it. Throws when it cannot be.
-	static void WriteWhatWasSaid(const Server::FJson& Said)
-	{
-		const Host::FEnvPtr Handle = Host::NewEnv();
-		const Strata::FEnv Env(Handle.get());
-		if (Said.value("silent", false))
-		{ // a copy of a silent copy stays one, whatever is said
-			Env.SetSetting("database_silent", true);
-		}
-		if (!Said.contains("login"))
-		{ // a copy or a restore: its people are those it had
-			Env.Commit();
-			return;
-		}
-		const std::string Login = Said.value("login", "");
-		if (Core::Trimmed(Login).empty())
-		{ // untested: the manager refuses it before (ManagerTests); here so that no new database keeps admin/admin
-			throw FError("the first administrator needs a login");
-		}
-		Base::Write(Env.Ref("base.user_admin"), Env.Vals({{"login", Login}}));
-		Env.Commit();
-		std::string ErrorText;
-		if (!Core::Auth::SetPassword(Login, Said.value("password", ""), ErrorText))
+		// The database is known now: its files are kept apart from those of others in the same folder. False when they cannot be.
+		bool KeepsFilesApart(const Server::FServerSettings& Options)
 		{
-			throw FError(ErrorText);
+			try
+			{
+				Core::SetFileStore(Options.Bucket.Address.empty() ? Core::OpenDatabaseFiles(Options.Files) : Server::OpenDatabaseBucket(Options.Bucket, Options.Files));
+				return true;
+			}
+			catch (const std::exception& Problem)
+			{                                                                                  // untested: a folder that cannot be written to
+				std::cerr << "the place for files cannot be used: " << Problem.what() << "\n"; // untested: as above
+				return false;                                                                  // untested: as above
+			}
 		}
-	}
+
+		// Writes into the database that is open what the manager said of it. Throws when it cannot be.
+		void WriteWhatWasSaid(const Server::FJson& Said)
+		{
+			const Host::FEnvPtr Handle = Host::NewEnv();
+			const Strata::FEnv Env(Handle.get());
+			if (Said.value("silent", false))
+			{ // a copy of a silent copy stays one, whatever is said
+				Env.SetSetting("database_silent", true);
+			}
+			if (!Said.contains("login"))
+			{ // a copy or a restore: its people are those it had, and what waited in the other is not done a second time
+				// review: this comes after the copy was opened and its apps upgraded: that nothing is sent or run before, and what a stop just before leaves
+				Strata::Cast<FIrJob>(Env["ir.job"]).SettleCopy();
+				Env.Commit();
+				return;
+			}
+			const std::string Login = Said.value("login", "");
+			if (Core::Trimmed(Login).empty())
+			{ // the manager refuses it before; here so that no new database is left with an administrator nobody chose
+				throw FError("the first administrator needs a login");
+			}
+			Base::Write(Env.Ref("base.user_admin"), Env.Vals({{"login", Login}}));
+			Env.Commit();
+			std::string ErrorText;
+			if (!Core::Auth::SetPassword(Login, Said.value("password", ""), ErrorText))
+			{
+				throw FError(ErrorText);
+			}
+		}
+	} // namespace
 
 	int PrepareDatabase(const FArguments& Args)
 	{
@@ -310,109 +387,185 @@ namespace Strata::Commands
 		{
 			return Usage();
 		}
+		if (!MayLoadApps(Options))
+		{
+			return 1;
+		}
 		MountAll(Options);
 		if (!HasKeyFolder(Options))
 		{
 			return 1;
 		}
-		const FFilesFolder Files(Options);
+		const FOwnFolders Folders(Options);
 		if (OpenToServe(Options) != 0 || !KeepsFilesApart(Options))
 		{
 			return 1;
 		}
-		std::string Line, ErrorText;
+		std::string Line;
+		std::string ErrorText;
 		std::getline(std::cin, Line);
 		WriteWhatWasSaid(Server::ParseBody(Line));
 		return Host::Close(ErrorText) ? 0 : 1;
 	}
 
-	// Crashes of earlier starts become notices for whoever runs the server, and go where sentry_dsn says; from now on a crash
-	// of this start is caught too. None where nothing is kept on this computer's disk.
-	static std::unique_ptr<Server::FCrashSender> CatchCrashes(const Server::FServerSettings& Options)
+	namespace
 	{
+		// What the notice of it says.
+		std::string SaidOfCrash(const Crashes::FCrashReport& Ended)
+		{
+			const std::string When = Strata::FDatetimeValue{}.AddSeconds(static_cast<double>(std::max<int64_t>(Ended.When, 0))).ToString() + " UTC";
+			const std::string File = "report-" + Ended.Id + ".json";
+			if (Ended.Type == Crashes::EndedSilently)
+			{
+				return FLocText::Format(NSLOCTEXT("Server", "NoticeEndedSilently", "The Strata that began at {0} ended without being able to say why. It was ended from outside, the computer went down, or its memory was broken so badly that the system ended it at once. The report is kept as {1} in the crashes folder of the files."), When, File);
+			}
+			return FLocText::Format(NSLOCTEXT("Server", "NoticeCrashed", "Strata ended unexpectedly at {0}: {1}. {2} The report is kept as {3} in the crashes folder of the files."), When, Core::PlainText(Ended.Type, Core::EReader::Page), Core::PlainText(Ended.Message, Core::EReader::Page), File);
+		}
+	} // namespace
+
+	std::vector<Crashes::FCrashReport> CatchCrashes(const Server::FServerSettings& Options)
+	{
+		std::vector<Crashes::FCrashReport> Out;
 		if (Options.Files.empty())
 		{
-			return nullptr;
+			Crashes::CatchCrashesIntoLog(STRATA_RELEASE);
+			return Out;
 		}
 		const std::filesystem::path Folder = Core::PathFrom(Options.Files);
-		for (const Crashes::FCrashReport& Ended : Crashes::TakeEndedCrashes(Folder))
-		{
-			const std::string When = std::format("{:%F %T} UTC", std::chrono::sys_seconds(std::chrono::seconds(Ended.When)));
-			Host::NoteForOperator("crash", Ended.Id, FLocText::Format(NSLOCTEXT("Server", "NoticeCrashed", "Strata ended unexpectedly at {0}: {1}. {2} The report is kept as {3} in the crashes folder of the files."), When, Ended.Type, Ended.Message, "report-" + Ended.Id + ".json"));
-		}
+		Out = Crashes::TakeEndedCrashes(Folder);
 		Crashes::CatchCrashesInto(Folder, STRATA_RELEASE);
-		return std::make_unique<Server::FCrashSender>(Options.Sentry, Folder);
+		for (const Crashes::FCrashReport& Ended : Out)
+		{
+			std::cerr << "strata: a server that kept its files here ended before with " << Core::PlainText(Ended.Type, Core::EReader::Log) << ": the report is report-" << Ended.Id << ".json in " << Core::Utf8Of(Folder / "crashes") << "\n";
+		}
+		return Out;
 	}
 
-	// Answers requests and runs jobs on the database that is open. Gives what the command ends with.
-	// Says where this server tells others how it goes: the other servers of its database, and the monitor hub.
-	static void SayWhoIsTold(const Server::FServerSettings& Options, bool bThroughRedis)
+	namespace
 	{
-		if (bThroughRedis)
+		// Answers requests and runs jobs on the database that is open. Gives what the command ends with.
+		// Says where this server tells others how it goes: the other servers of its database, and the monitor hub.
+		void SayWhoIsTold(const Server::FServerSettings& Options, bool bThroughRedis)
 		{
-			std::cout << "The servers of this database tell each other through Redis at " << Network::ReadRedisAddress(Options.Redis.Address).Host << "\n";
+			if (bThroughRedis)
+			{
+				std::cout << "The servers of this database tell each other through Redis at " << Network::ReadRedisAddress(Options.Redis.Address).Host << "\n";
+			}
+			if (Options.Monitor.IsOn())
+			{
+				std::cout << "Reports go to the monitor hub at " << Server::SplitMonitorAddress(Options.Monitor.Address).Origin << " every second\n";
+			}
 		}
-		if (Options.Monitor.IsOn())
-		{
-			std::cout << "Reports go to the monitor hub at " << Server::SplitMonitorAddress(Options.Monitor.Address).Origin << " every 10 seconds\n";
-		}
-	}
 
-	static int AnswerUntilStopped(Server::FServerSettings& Options)
-	{
-		std::string ErrorText;
-		Server::FServer Server;
-		Server.TrustProxies(Options.TrustedProxies);
-		if (!Options.Client.empty() && !Server.ServeClient(Options.Client, ErrorText))
+		// That everything stands: to the front door in its own words, to a person in ours.
+		void SayItAnswers(const Server::FServerSettings& Options, const std::string& DoorSecret, int Port)
 		{
-			std::cerr << ErrorText << "\n";
-			return 1;
+			if (Options.bBehind)
+			{
+				if (!Core::Auth::FirstLoginCode().empty())
+				{ // the code itself is not said: what this server prints is in the log of all databases
+					std::cout << "the administrator has no password yet, and nobody can log in as admin: `strata passwd admin -d " << Options.DatabaseName << "` sets one\n";
+				}
+				std::cout << Databases::ReadyLineFor(DoorSecret, Port) << "\n"
+						  << std::flush;
+			}
+			else if (!Options.bAnswers)
+			{
+				std::cout << "Strata runs background jobs, " << Options.Jobs << " at the same time, and answers nobody\n  press Ctrl+C to stop" << "\n"
+						  << std::flush;
+			}
+			else
+			{
+				SayWhatIsServed(Options, Port);
+			}
 		}
-		std::string DoorSecret;
-		if (Options.bBehind && !StandBehindDoor(Server, DoorSecret))
+
+		int AnswerUntilStopped(Server::FServerSettings& Options)
 		{
-			return 1;
-		}
-		Server::FChallengeServer Challenges; // goes before the server: it only answers the certificate authority
-		if (Options.bAnswers && Options.Acme.IsOn())
-		{
-			if (!Challenges.Start(Options.Address, Options.Acme, Options.Port, ErrorText))
+			std::string ErrorText;
+			Server::FServer Server;
+			Server.TrustProxies(Options.TrustedProxies);
+			if (!Options.Client.empty() && !Server.ServeClient(Options.Client, ErrorText))
 			{
 				std::cerr << ErrorText << "\n";
 				return 1;
 			}
-			Server.AskForCertificatesWith([Place = Options.Acme]
-			{ return Server::RenewByAcme(Place); });
-			std::cout << "Certificates for " << Options.Acme.Names.front() << (Options.Acme.Names.size() > 1 ? " and other names" : "") << " are asked for at " << Options.Acme.Directory << ", which checks on port " << Challenges.Port() << "\n";
+			std::string DoorSecret;
+			if (Options.bBehind && !StandBehindDoor(Server, DoorSecret))
+			{
+				return 1;
+			}
+			Server::FChallengeServer Challenges; // goes before the server: it only answers the certificate authority
+			if (Options.bAnswers && Options.Acme.IsOn())
+			{
+				if (!Challenges.Start(Options.Address, Options.Acme, Options.Port, ErrorText))
+				{
+					std::cerr << ErrorText << "\n";
+					return 1;
+				}
+				Server.AskForCertificatesWith([Place = Options.Acme]
+				{ return Server::RenewByAcme(Place); });
+				std::cout << "Certificates for " << Options.Acme.Names.front() << (Options.Acme.Names.size() > 1 ? " and other names" : "") << " are asked for at " << Options.Acme.Directory << ", which checks on port " << Challenges.Port() << "\n";
+			}
+			if (Options.bAnswers && ((Options.bEncrypt && !EncryptServer(Server, Options, ErrorText)) || !Server.Start(Options.Address, Options.Port, ErrorText)))
+			{
+				std::cerr << ErrorText << "\n";
+				return 1;
+			}
+			Server.StartJobs(Options.Jobs);
+			const Server::FCrashSender Crashed(Options.Sentry, Core::PathFrom(Options.Files));
+			// The front door sends no report: each database's server does, as <name>.<database>.
+			const Server::FMonitorSender Reports(Server::WithDatabase(Options.Monitor, Options.bBehind ? Options.DatabaseName : ""), Options.Files, Server::ReadMonitorFacts);
+			const std::unique_ptr<Server::FRedisBridge> Others = Server::BridgeThroughRedis(Options.Redis, Options.DatabaseName.empty() ? "strata" : Options.DatabaseName);
+			SayWhoIsTold(Options, Others != nullptr);
+			SayItAnswers(Options, DoorSecret, Server.Port());
+			WaitForStop(Server);
+			std::cout << "stopped\n";
+			return 0;
 		}
-		if (Options.bAnswers && ((Options.bEncrypt && !EncryptServer(Server, Options, ErrorText)) || !Server.Start(Options.Address, Options.Port, ErrorText)))
+
+		// What a public demo may not leave open, before anything is loaded.
+		std::vector<std::string> LeftOpenAtStart(const Server::FServerSettings& Options)
 		{
-			std::cerr << ErrorText << "\n";
-			return 1;
+			std::vector<std::string> Out = Server::LeftOpenBySettings(Options);
+			if (const std::string List = AllowedListOf(Options); !FileSystem::is_regular_file(Core::PathFrom(List)))
+			{
+				Out.push_back("there is no list of the libraries this server may load: " + List + " is missing. `strata apps allow` writes it.");
+			}
+			return Out;
 		}
-		Server.StartJobs(Options.Jobs);
-		const std::unique_ptr<Server::FCrashSender> Crashed = CatchCrashes(Options);
-		// The front door sends no report: each database's server does, as <name>.<database>.
-		const Server::FMonitorSender Reports(Server::WithDatabase(Options.Monitor, Options.bBehind ? Options.DatabaseName : ""), Options.Files, Server::ReadMonitorFacts);
-		const std::unique_ptr<Server::FRedisBridge> Others = Server::BridgeThroughRedis(Options.Redis, Options.DatabaseName.empty() ? "strata" : Options.DatabaseName);
-		SayWhoIsTold(Options, Others != nullptr);
-		if (Options.bBehind)
+
+		// What a request, a background job and all of them together may take of this computer and of PostgreSQL.
+		void LimitWork(const Server::FServerSettings& Options) noexcept
 		{
-			std::cout << Databases::ReadyLineFor(DoorSecret, Server.Port()) << std::endl;
+			Server::LimitRequestTime(Options.RequestSeconds);
+			Core::Jobs::LimitWork(std::chrono::seconds(Options.JobSeconds));
+			Core::GMemoryLimit = static_cast<size_t>(Options.MemoryMb) * 1024 * 1024;
+			Core::LimitWholeMemory(static_cast<size_t>(Options.AllMemoryMb) * 1024 * 1024);
+			Core::GWholeRequestSeconds = Options.WholeRequestSeconds;
+			Core::GBatchSeconds = Options.BatchSeconds;
+			Core::GMostConnections = Options.MostConnections;
 		}
-		else if (!Options.bAnswers)
+
+		// Mounts the apps and opens the database, with every crash caught from before the first code of an app runs. Crashes of earlier
+		// starts become notices. Gives 0, or what the command ends with.
+		// review: on Windows whoever closes the console window, logs off or shuts the computer down ends the server from outside (only
+		// Ctrl+C is heard, WaitForStop), so that the next start tells of an end without a word
+		int MountAndOpen(const Server::FServerSettings& Options)
 		{
-			std::cout << "Strata runs background jobs, " << Options.Jobs << " at the same time, and answers nobody\n  press Ctrl+C to stop" << std::endl;
+			const std::vector<Crashes::FCrashReport> Ended = CatchCrashes(Options);
+			MountAll(Options);
+			if (const int Wrong = OpenToServe(Options))
+			{
+				return Wrong; // there is nowhere for a notice: what ended before is in the log, and in the crashes folder
+			}
+			for (const Crashes::FCrashReport& One : Ended)
+			{
+				Host::NoteForOperator("server", One.Id, SaidOfCrash(One));
+			}
+			return 0;
 		}
-		else
-		{
-			SayWhatIsServed(Options, Server.Port());
-		}
-		WaitForStop(Server);
-		Crashes::StopCatchingCrashes();
-		std::cout << "stopped\n";
-		return 0;
-	}
+	} // namespace
 
 	int Serve(const FArguments& Args)
 	{
@@ -423,6 +576,17 @@ namespace Strata::Commands
 		{
 			return Usage();
 		}
+		if (Options.bPublicDemo && !MayBePublicDemo(LeftOpenAtStart(Options)))
+		{
+			return 1;
+		}
+		Core::GPublicDemo = Options.bPublicDemo; // untested: a demo starts only where the program is not for the tests' own account to change
+		Server::LimitDemoDisk(Options.DemoDiskMb);
+		Core::SetRoomForFiles(static_cast<uint64_t>(Options.MostFilesMb) << 20U, static_cast<uint64_t>(Options.FreeDiskMb) << 20U); // the front door's too: backups are sent to it
+		if (!MayStart(Options))                                                                                                     // each server behind a front door too: it reads the settings anew when it is started
+		{
+			return 1;
+		}
 		if (!Options.DatabaseFilter.empty())
 		{
 			return ServeMany(Args, Options);
@@ -432,20 +596,27 @@ namespace Strata::Commands
 			std::cerr << "no PostgreSQL database is named: say which with db_name in strata.conf, or -d <name>\n";
 			return 1;
 		}
-		Server::LimitRequestTime(Options.RequestSeconds);
-		if (Options.MemoryMb)
-		{
-			Core::GMemoryLimit = static_cast<size_t>(Options.MemoryMb) * 1024 * 1024;
+		if (!Options.bBehind)
+		{ // the front door has said it
+			WarnOfUnsafeSettings(Options);
 		}
-		MountAll(Options);
+		LimitWork(Options);
 		if (!HasKeyFolder(Options))
 		{
 			return 1;
 		}
-		const FFilesFolder Files(Options);
-		if (const int Wrong = OpenToServe(Options))
+		const FOwnFolders Folders(Options);
+		if (const int Wrong = MountAndOpen(Options))
 		{
 			return Wrong;
+		}
+		if (Options.bPublicDemo && !MayBePublicDemo(Server::LeftOpenInDatabase(Options)))
+		{
+			return 1;
+		}
+		if (std::string Connection, Schema; !Options.bBehind && !Options.bPublicDemo && Core::ParsePostgres(Options.Storage, Connection, Schema))
+		{
+			std::ignore = MayServeAs(Options, Connection); // it says so and goes on: only a public demo ends, and that was asked above
 		}
 		if (!KeepsFilesApart(Options))
 		{

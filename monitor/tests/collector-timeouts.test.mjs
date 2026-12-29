@@ -7,41 +7,27 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import {
-  createWatchPool,
-  guardWatchSockets,
-  historyPoolOptions,
-  watchPoolOptions,
+  DEFAULT_COLLECT_INTERVAL_MS,
   WATCH_CONNECT_TIMEOUT_MS,
   WATCH_QUERY_TIMEOUT_MS,
   WATCH_SOCKET_TIMEOUT_MS,
   WATCH_STATEMENT_TIMEOUT_MS,
+  createWatchPool,
+  guardWatchSockets,
+  historyPoolOptions,
+  watchPoolOptions,
+  watchTimeouts,
 } from '../src/database.mjs'
 import { COLLECT_INTERVAL_MS, startCollectorLoops } from '../src/schedulers.mjs'
+import { withDeadline } from './support/helpers.mjs'
 
 const WATCH = { name: 'erp-db', host: 'localhost', port: 5432, database: 'postgres', user: 'monitor', password: 'test-password' }
-
-// Rejects a test when its promise does not settle within a generous deadline.
-function withDeadline(promise, milliseconds, message) {
-  return new Promise((resolvePromise, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), milliseconds)
-    promise.then(
-      (value) => {
-        clearTimeout(timer)
-        resolvePromise(value)
-      },
-      (error) => {
-        clearTimeout(timer)
-        reject(error)
-      },
-    )
-  })
-}
 
 test("a PostgreSQL away from this computer is read only over TLS with its certificate checked; this computer's as it is", (context) => {
   for (const host of ['localhost', 'LOCALHOST', '127.0.0.1', '127.8.9.1', '::1', '[::1]', '/var/run/postgresql']) {
     assert.equal(watchPoolOptions({ ...WATCH, host }).ssl, false, host)
   }
-  for (const host of ['db.example.com', '10.0.0.5', 'localhost.example.com', '127.0.0.1.example.com', '2001:db8::1']) {
+  for (const host of ['db.example.com', '10.0.0.5', 'localhost.example.com', '127.0.0.1.example.com', '2001:db8::1', 'localho\u017ft']) {
     assert.deepEqual(watchPoolOptions({ ...WATCH, host }).ssl, { rejectUnauthorized: true }, host)
     assert.deepEqual(historyPoolOptions({ dbHost: host }).ssl, { rejectUnauthorized: true }, host)
   }
@@ -51,19 +37,38 @@ test("a PostgreSQL away from this computer is read only over TLS with its certif
   writeFileSync(caFile, 'AUTHORITIES')
   assert.deepEqual(watchPoolOptions({ ...WATCH, host: 'db.example.com', caFile }).ssl, { rejectUnauthorized: true, ca: 'AUTHORITIES' })
   assert.equal(historyPoolOptions({ dbHost: 'localhost', dbCaFile: caFile }).ssl, false) // read only where it is used
-  assert.throws(() => watchPoolOptions({ ...WATCH, host: 'db.example.com', caFile: join(folder, 'none.pem') }), /cannot be read/)
+  assert.throws(() => watchPoolOptions({ ...WATCH, host: 'db.example.com', caFile: join(folder, 'none.pem') }), /cannot be read/u)
 })
 
-test('watched query settings time out below the 10-second poll interval', () => {
+test('watched query settings time out below the 5-second default poll interval and below a configured interval', () => {
   const options = watchPoolOptions(WATCH)
-  assert.equal(options.connectionTimeoutMillis, WATCH_CONNECT_TIMEOUT_MS)
-  assert.equal(options.statement_timeout, WATCH_STATEMENT_TIMEOUT_MS)
-  assert.equal(options.query_timeout, WATCH_QUERY_TIMEOUT_MS)
+  assert.equal(COLLECT_INTERVAL_MS, 5000)
+  assert.equal(DEFAULT_COLLECT_INTERVAL_MS, 5000)
+  assert.equal(options.connectionTimeoutMillis, 4000)
+  assert.equal(options.statement_timeout, 4000)
+  assert.equal(options.query_timeout, 4000)
   assert.equal(options.max, 1)
-  for (const timeout of [WATCH_CONNECT_TIMEOUT_MS, WATCH_STATEMENT_TIMEOUT_MS, WATCH_QUERY_TIMEOUT_MS, WATCH_SOCKET_TIMEOUT_MS]) {
+  assert.equal(watchTimeouts(COLLECT_INTERVAL_MS).socketTimeoutMs, 4500)
+  for (const timeout of [
+    options.connectionTimeoutMillis,
+    options.statement_timeout,
+    options.query_timeout,
+    watchTimeouts(COLLECT_INTERVAL_MS).socketTimeoutMs,
+  ]) {
     assert.ok(timeout > 0, `timeout ${timeout}`)
     assert.ok(timeout < COLLECT_INTERVAL_MS, `timeout ${timeout} is not below the poll interval`)
   }
+  const short = watchPoolOptions(WATCH, 1000)
+  assert.equal(short.connectionTimeoutMillis, 800)
+  assert.equal(short.statement_timeout, 800)
+  assert.equal(short.query_timeout, 800)
+  assert.equal(watchTimeouts(1000).socketTimeoutMs, 900)
+  const long = watchPoolOptions(WATCH, 10000)
+  assert.equal(long.connectionTimeoutMillis, WATCH_CONNECT_TIMEOUT_MS)
+  assert.equal(long.statement_timeout, WATCH_STATEMENT_TIMEOUT_MS)
+  assert.equal(long.query_timeout, WATCH_QUERY_TIMEOUT_MS)
+  assert.equal(watchTimeouts(10000).socketTimeoutMs, WATCH_SOCKET_TIMEOUT_MS)
+  assert.throws(() => watchTimeouts(1), /at least 2 ms/u)
 })
 
 test('the watch socket timeout is armed only while a query is checked out', () => {
@@ -84,7 +89,7 @@ test('the watch socket timeout is armed only while a query is checked out', () =
   assert.deepEqual(timeouts, [1234, 0])
   pool.emit('acquire', client)
   stream.emit('timeout')
-  assert.match(destroyed?.message ?? '', /socket timed out/)
+  assert.match(destroyed?.message ?? '', /socket timed out/u)
   pool.emit('release', new Error('query failed'), client)
   assert.deepEqual(timeouts, [1234, 0, 1234])
   pool.emit('release', null, client)
@@ -105,19 +110,19 @@ test('a watch pool is created with the socket timeout guard attached', async () 
   }
 })
 
-test('a query that never answers times out, clears busy and lets the next tick run', async () => {
+test('a query that never answers keeps the round busy and skips ticks until the query settles', async () => {
   let queryCount = 0
-  let announceSecond
-  const secondQuery = new Promise((resolvePromise) => {
-    announceSecond = resolvePromise
+  let answerFirst
+  const firstQuery = new Promise((resolvePromise) => {
+    answerFirst = resolvePromise
   })
   const pool = {
     query: () => {
       queryCount += 1
-      if (queryCount >= 2) {
-        announceSecond()
+      if (queryCount === 1) {
+        return firstQuery
       }
-      return new Promise(() => {})
+      return Promise.resolve({ rows: [] })
     },
     end: async () => {},
   }
@@ -132,9 +137,49 @@ test('a query that never answers times out, clears busy and lets the next tick r
     log: () => {},
   })
   try {
-    await withDeadline(secondQuery, 5000, 'the collector did not run a second tick')
-    assert.ok(queryCount >= 2)
+    await new Promise((resolvePromise) => {
+      setTimeout(resolvePromise, 180)
+    })
+    assert.equal(queryCount, 1) // the 20 ms race ended, but its PostgreSQL query is still outstanding
     assert.equal(recorded.length, 0)
+    answerFirst({ rows: [] })
+    await withDeadline(
+      new Promise((resolvePromise) => {
+        const timer = setInterval(() => {
+          if (recorded.length > 0) {
+            clearInterval(timer)
+            resolvePromise()
+          }
+        }, 10)
+      }),
+      60000,
+      'the collector did not run a round after the outstanding query settled',
+    )
+    assert.ok(queryCount >= 2)
+  } finally {
+    await loops.stop()
+  }
+})
+
+test('a collector receives the configured collection interval when its pool is made', async () => {
+  const seen = []
+  let recorded
+  const gotSample = new Promise((resolvePromise) => {
+    recorded = resolvePromise
+  })
+  const loops = startCollectorLoops({
+    watches: [WATCH],
+    createPool: (_watch, intervalMs) => {
+      seen.push(intervalMs)
+      return { query: async () => ({ rows: [] }), end: async () => {} }
+    },
+    store: { recordWatchSample: async () => recorded() },
+    intervalMs: 5000,
+    log: () => {},
+  })
+  try {
+    await withDeadline(gotSample, 60000, 'the collector did not complete its first round')
+    assert.deepEqual(seen, [5000])
   } finally {
     await loops.stop()
   }

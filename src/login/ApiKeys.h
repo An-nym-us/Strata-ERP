@@ -17,8 +17,8 @@ namespace Strata::Core::Auth
 	{
 		EResult Result = EResult::Wrong;
 		st_id Id = 0;
-		std::string Key; // shown once; only its hash is kept
-		std::string Name;
+		std::string Key{}; // shown once; only its hash is kept
+		std::string Name{};
 		int64_t Created = 0, Expires = 0; // microseconds since 1970; 0: none
 	};
 	// Makes an API key for a user, who gives their password again. Expires: microseconds since
@@ -26,6 +26,6 @@ namespace Strata::Core::Auth
 	FKey NewKey(const FAsker& By, std::string_view Password, std::string_view Name, int64_t Expires);
 	// A user's keys, without the keys.
 	std::vector<FKey> Keys(st_id Uid);
-	// Deletes a key: the user's own, or anyone's when bAny. False when there is no such key for them.
+	// Deletes a key: the user's own, or with bAny that of a user they may change. False when there is no such key for them.
 	bool RevokeKey(st_id Uid, st_id KeyId, bool bAny);
 } // namespace Strata::Core::Auth

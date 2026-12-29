@@ -1,12 +1,17 @@
 // What changed on followed fields in a transaction: what was before, and what is forgotten with records that are gone.
 #include "records/FollowedChanges.h"
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
+
+#include <cstdint>
+#include <vector>
 
 namespace Strata::Core
 {
 
 	void FFollowedChanges::ForgetRecords(uint32_t Model, const std::vector<st_id>& Ids)
 	{
-		for (auto Change = Waiting.lower_bound({Model, 0}); Change != Waiting.end() && Change->first.first == Model; ++Change)
+		for (auto Change = Waiting.lower_bound({Model, 0U}); Change != Waiting.end() && Change->first.first == Model; ++Change)
 		{
 			for (const st_id Id : Ids)
 			{

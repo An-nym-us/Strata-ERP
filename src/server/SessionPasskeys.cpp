@@ -1,8 +1,14 @@
 // Passkeys, logging in with one among it: /api/session/passkeys. Bytes go over the wire in base64 as URLs take it, as
 // browsers write them.
 #include "basics/Crypto.h"
+#include "Strata/Server.h"
+#include "login/Auth.h"
 #include "login/Passkeys.h"
 #include "server/SessionParts.h"
+
+#include <cstddef>
+#include <optional>
+#include <string>
 
 #include <Strata/Sdk.h>
 
@@ -14,7 +20,7 @@ namespace Strata::Server::Session
 
 		std::string BytesOf(const FAsked& Asked, const char* Name)
 		{
-			constexpr size_t LongestAnswer = size_t(8) * 1024;
+			constexpr size_t LongestAnswer = size_t{8} * 1024;
 			std::string Out;
 			return Core::Crypto::FromBase64(TextOf(Asked.Given, Name, LongestAnswer), Core::Crypto::EBase64::Url, Out) ? Out : std::string();
 		}
@@ -24,11 +30,11 @@ namespace Strata::Server::Session
 		}
 		Auth::Passkeys::FAnswer AnswerOf(const FAsked& Asked)
 		{
-			return {BytesOf(Asked, "id"), BytesOf(Asked, "client_data"), BytesOf(Asked, "authenticator_data"), BytesOf(Asked, "signature")};
+			return {.Id = BytesOf(Asked, "id"), .ClientData = BytesOf(Asked, "client_data"), .AuthenticatorData = BytesOf(Asked, "authenticator_data"), .Signature = BytesOf(Asked, "signature")};
 		}
 		Auth::Passkeys::FSite SiteOf(const FAsked& Asked)
 		{
-			return {Asked.Headers.Of("host-name"), Asked.Headers.Of("page-address")};
+			return {.Name = Asked.Headers.Of("host-name"), .Page = Asked.Headers.Of("page-address")};
 		}
 
 		// POST /api/session/passkeys/question, open to anyone: a question for the browser's passkey to sign, to log in with.
@@ -119,12 +125,12 @@ namespace Strata::Server::Session
 
 	void AddPasskeyRoutes(FRoutes& Routes)
 	{
-		Routes["passkeys"] = {OwnPasskeys, KeepPasskey};
-		Routes["passkeys/question"] = {nullptr, AskPasskey, FRoute::Anyone};
-		Routes["passkeys/login"] = {nullptr, LogInByPasskey, FRoute::Anyone};
-		Routes["passkeys/begin"] = {nullptr, BeginPasskey};
-		Routes["passkeys/remove"] = {nullptr, RemovePasskey};
-		Routes["passkeys/of"] = {nullptr, PasskeysOfAnother};
+		Routes["passkeys"] = {.Get = OwnPasskeys, .Post = KeepPasskey};
+		Routes["passkeys/question"] = {.Get = nullptr, .Post = AskPasskey, .Who = FRoute::EWho::Anyone};
+		Routes["passkeys/login"] = {.Get = nullptr, .Post = LogInByPasskey, .Who = FRoute::EWho::Anyone};
+		Routes["passkeys/begin"] = {.Get = nullptr, .Post = BeginPasskey};
+		Routes["passkeys/remove"] = {.Get = nullptr, .Post = RemovePasskey};
+		Routes["passkeys/of"] = {.Get = nullptr, .Post = PasskeysOfAnother};
 	}
 
 } // namespace Strata::Server::Session

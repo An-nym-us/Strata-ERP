@@ -2,6 +2,11 @@
 // in any other the first line is the tool's name and the rest what it is given. The agent may look at the fuzz app's records and
 // change them, not delete them. Whatever it sends, the answer is JSON (or nothing), and never a fault of the server's own.
 #include "Fuzz.h"
+#include "worlds/OfTest.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <string>
 
 #include <Strata/Server.h>
 
@@ -9,17 +14,25 @@
 
 using namespace Strata;
 
-// The key of an agent of the administrator's.
-static std::string MakeAgentKey()
+namespace
 {
-	const nlohmann::json Asked{{"name", "Fuzzer"}, {"password", Fuzz::Password}, {"apps", {{{"app", "fuzz"}, {"look", true}, {"change", true}}}}};
-	const Server::FReply Made = Server::Handle("POST", "/api/session/agents", Asked.dump(), {{"Cookie", Fuzz::AdministratorsCookie()}});
-	return nlohmann::json::parse(Made.Body).at("key").get<std::string>();
-}
+	// The key of an agent of the administrator's.
+	std::string MakeAgentKey()
+	{
+		const nlohmann::json Asked{{"name", "Fuzzer"}, {"password", Fuzz::Password}, {"apps", {{{"app", "fuzz"}, {"look", true}, {"change", true}}}}};
+		const Server::FReply Made = Server::Handle("POST", "/api/session/agents", Asked.dump(), {{"Cookie", Fuzz::AdministratorsCookie()}});
+		return nlohmann::json::parse(Made.Body).at("key").get<std::string>();
+	}
+} // namespace
 
 STRATA_FUZZ_TARGET(Mcp)
 {
-	static const std::string Key = MakeAgentKey();
+	static constinit TOfTest<std::string> Made;
+	if (Made->empty())
+	{
+		*Made = MakeAgentKey();
+	}
+	const std::string& Key = *Made;
 	std::string Message(Input);
 	if (!Input.starts_with("{"))
 	{

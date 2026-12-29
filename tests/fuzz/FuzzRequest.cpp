@@ -3,6 +3,11 @@
 // and never a fault of the server's own; what would be saved is refused at the end, so that each input finds the
 // same database.
 #include "Fuzz.h"
+#include "Strata/Sdk.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <string>
 
 #include <Strata/Server.h>
 
@@ -14,7 +19,7 @@ STRATA_FUZZ_TARGET(Request)
 {
 	const size_t End = std::min(Input.find('\n'), Input.size());
 	const std::string Action(Input.substr(0, End));
-	if (Action.find("unlink") != std::string::npos)
+	if (Strata::HasPart(Action, "unlink"))
 	{
 		return; // the record the other inputs start from stays
 	}

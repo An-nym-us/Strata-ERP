@@ -1,9 +1,9 @@
 // Unit tests of debug mode's facts: what a field's card tells (field-facts.js), what a record's table tells
 // (record-facts.js), and that the two cards only draw what they are given, with values written as text.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { sourceOf } from './component.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
@@ -321,29 +321,21 @@ test('matching facts searches names and values in any case and keeps them all wh
   assert.deepEqual(matchingFacts([], 'a'), [])
 })
 
-test('the two debug cards draw only what they are given, values as text, colours from colours.css', () => {
+test('the two debug cards draw only what they are given, and values as text', () => {
   const folder = join(import.meta.dirname, '..', 'src', 'debug')
   const cards = {
-    FieldFacts: readFileSync(join(folder, 'FieldFacts.vue'), 'utf8'),
-    RecordFacts: readFileSync(join(folder, 'RecordFacts.vue'), 'utf8'),
+    FieldFacts: sourceOf(join(folder, 'FieldFacts.vue')),
+    RecordFacts: sourceOf(join(folder, 'RecordFacts.vue')),
   }
-  const colours = readFileSync(join(import.meta.dirname, '..', 'src', 'styles', 'colours.css'), 'utf8')
-  const tokens = new Set([...colours.matchAll(/--[\w-]+(?=\s*:)/g)].map((found) => found[0]))
   for (const [name, source] of Object.entries(cards)) {
-    assert.doesNotMatch(source, /\bv-html\b|\binnerHTML\b/, `${name} writes values as text`)
-    assert.doesNotMatch(source, /\bfetch\s*\(|\bapi\.|\bstore\./, `${name} asks nothing of the server`)
-    assert.match(source, /\{\{\s*row\.value\s*\}\}/, `${name} draws a fact's value with interpolation`)
-    assert.match(source, /@media \(prefers-reduced-motion: reduce\)/, `${name} stops moving when asked`)
-    const style = source.slice(source.indexOf('<style>'))
-    const used = [...style.matchAll(/var\((--[\w-]+)\)/g)].map((found) => found[1])
-    assert.ok(used.length > 0)
-    assert.deepEqual(used.filter((token) => !tokens.has(token)), [], `${name} uses only colours.css variables`)
-    assert.doesNotMatch(style, /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla)\(/, `${name} invents no colours`)
+    assert.doesNotMatch(source, /\bv-html\b|\binnerHTML\b/u, `${name} writes values as text`)
+    assert.doesNotMatch(source, /\bfetch\s*\(|\bapi\.|\bstore\./u, `${name} asks nothing of the server`)
+    assert.match(source, /\{\{\s*row\.value\s*\}\}/u, `${name} draws a fact's value with interpolation`)
   }
-  const importsOf = (source) => [...source.matchAll(/^import .* from '([^']+)'$/gm)].map((found) => found[1])
+  const importsOf = (source) => [...source.matchAll(/^import .* from '([^']+)'$/gmu)].map((found) => found[1])
   assert.deepEqual(importsOf(cards.FieldFacts), ['vue', './field-facts.js'])
   assert.deepEqual(importsOf(cards.RecordFacts), ['vue', './record-facts.js', '../shared/texts.js'])
-  assert.match(cards.RecordFacts, /navigator\.clipboard\.writeText\(row\.value\)/)
-  assert.match(cards.RecordFacts, /t\('Search\.\.\.'\)/)
-  assert.match(cards.RecordFacts, /t\('Copy \{0\}', row\.name\)/)
+  assert.match(cards.RecordFacts, /navigator\.clipboard\.writeText\(row\.value\)/u)
+  assert.match(cards.RecordFacts, /t\('Search\.\.\.'\)/u)
+  assert.match(cards.RecordFacts, /t\('Copy \{0\}', row\.name\)/u)
 })

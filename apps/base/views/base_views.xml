@@ -4,7 +4,7 @@
          The Settings app has the screens for users and for roles, for whoever manages users (Access Rights). A role is looked at
          and given to people here; what it may do comes from the apps (the owner, 2026-12-11: "Look and assign"), so its list and
          form offer no New and no Delete, and everything but who holds it is read-only. Three parts are the web client's own
-         widgets: `roles` (a user's roles, one line per heading), `user_access` (change the user's password, their API keys) and
+         widgets: `roles` (a user's roles, one line per heading), `user_access` (the user's password, address and API keys) and
          `role_rights` (the access_summary as a table). -->
     <record id="cron_clear_files" model="ir.cron">
         <field name="name">Clear away files nobody saved</field>
@@ -17,7 +17,7 @@
         <field name="name">res.users.form</field>
         <field name="model">res.users</field>
         <field name="arch" type="xml">
-            <form string="User">
+            <form string="User" smart_buttons="0">
                 <sheet>
                     <field name="image_1920" class="oe_avatar"/>
                     <group>
@@ -25,6 +25,8 @@
                             <field name="name" placeholder="Ada Lovelace" required="1"/>
                             <field name="login" placeholder="ada"/>
                             <field name="email" placeholder="name@example.com"/>
+                            <field name="email_awaits_confirmation" invisible="1"/>
+                            <field name="email_until_confirmed" invisible="not email_awaits_confirmation"/>
                         </group>
                         <group name="where" groups="base.group_multi_company">
                             <field name="all_companies"/>
@@ -74,6 +76,7 @@
             <search>
                 <field name="name"/>
                 <field name="login"/>
+                <filter name="address_awaits" string="Address awaits confirmation" domain="[('email_awaits_confirmation', '=', True)]" groups="base.group_erp_manager"/>
                 <filter name="archived" string="Archived" domain="[('active', '=', False)]"/>
             </search>
         </field>
@@ -138,7 +141,7 @@
         <field name="name">res.company.form</field>
         <field name="model">res.company</field>
         <field name="arch" type="xml">
-            <form string="Company">
+            <form string="Company" smart_buttons="0">
                 <sheet>
                     <field name="logo" class="oe_avatar"/>
                     <group>
@@ -265,6 +268,11 @@
                             <field name="delete_at_once"/>
                         </setting>
                     </block>
+                    <block title="Front page" name="front_page_setting_container">
+                        <setting id="front_page_id">
+                            <field name="front_page_id" domain="[('front_page', '=', True), ('state', '=', 'installed')]"/>
+                        </setting>
+                    </block>
                     <block title="Home screen" name="home_setting_container">
                         <setting id="home_background">
                             <field name="home_background"/>
@@ -318,6 +326,11 @@
                         </setting>
                         <setting id="home_fluid_follows_mouse">
                             <field name="home_fluid_follows_mouse"/>
+                        </setting>
+                    </block>
+                    <block title="Gantt charts" name="own_gantt">
+                        <setting id="gantt_moves_waiting">
+                            <field name="gantt_moves_waiting"/>
                         </setting>
                     </block>
                     <block title="Dates and numbers" name="own_formats">
@@ -509,6 +522,13 @@
         <field name="view_mode">list,form</field>
     </record>
 
+    <record id="cron_clear_printer_jobs" model="ir.cron">
+        <field name="name">Clear away documents no printer took</field>
+        <field name="model">ir.printer.job</field>
+        <field name="method">_cron_clear</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">hours</field>
+    </record>
     <record id="view_ir_printer_list" model="ir.ui.view">
         <field name="name">ir.printer.list</field>
         <field name="model">ir.printer</field>
@@ -550,10 +570,14 @@
         <field name="model">ir.printer.job</field>
         <field name="arch" type="xml">
             <list create="0" edit="0">
+                <header>
+                    <button name="print_again" string="Print again" type="object"/>
+                </header>
                 <field name="name"/>
                 <field name="printer_id"/>
                 <field name="create_uid" string="Sent by"/>
                 <field name="create_date" string="Sent on"/>
+                <field name="aside"/>
             </list>
         </field>
     </record>

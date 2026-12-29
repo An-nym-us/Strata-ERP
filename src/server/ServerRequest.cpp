@@ -1,11 +1,34 @@
 // One request to the remote interface: its environment, and what it may see (ServerRequest.h).
 #include "server/ServerRequest.h"
-#include <Strata/Server.h>
+#include "Strata/Base.h"
+#include "Strata/Host.h"
+#include "access/Access.h"
+#include "basics/Crypto.h"
 #include "basics/Texts.h"
+#include "basics/Values.h"
+#include "basics/WithoutThrowing.h"
+#include "jobs/Jobs.h"
+#include "login/Auth.h"
+#include "models/Field.h"
+#include "models/ModelClass.h"
 #include "models/Registry.h"
+#include "records/Environment.h"
+#include "server/LongAnswer.h"
+#include "server/ServerReply.h"
+#include <Strata/Server.h>
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Strata::Server
 {
+	constinit std::atomic<int> GRequestSeconds{120};
 
 	thread_local Core::FEnv* FRequest::Asking = nullptr;
 
@@ -22,6 +45,11 @@ namespace Strata::Server
 		Asking = OwnEnv; // last: if the above throws, the destructor does not run to take it back
 	}
 
+	void FRequest::LimitAsJob()
+	{
+		OwnEnv->Transaction.LimitTime(NumberAs<int>(Core::Jobs::WorkLimit().count()));
+	}
+
 	void LimitToRequestTime(Core::FEnv* Env)
 	{
 		if (const int Seconds = GRequestSeconds.load(); Seconds > 0)
@@ -30,19 +58,20 @@ namespace Strata::Server
 		}
 	}
 
-	void LimitRequestTime(int Seconds)
+	void LimitRequestTime(int Seconds) noexcept
 	{
 		GRequestSeconds = Seconds;
 	}
 
 	FRequest::~FRequest()
 	{
+		Core::WithoutThrowing("forgetting the last digest", Core::Crypto::ForgetLastDigest);
 		Asking = nullptr; // untested: requests are not made inside one another, and nothing asks outside one; it only leaves no pointer behind
 	}
 
 	FRecordset FRequest::All(FModelClass* Model) const
 	{
-		return FRecordset(OwnEnv->Raw(), st_rs{&OwnEnv->Cache(Model)->Abi, nullptr, 0, 0});
+		return FRecordset(OwnEnv->Raw(), st_rs{.cache = &OwnEnv->Cache(Model)->Abi, .rows = nullptr, .n = 0, .reserved = 0});
 	}
 
 	const std::string& FRequest::DisplayName(FModelClass* Model, st_id Id)
@@ -56,8 +85,13 @@ namespace Strata::Server
 				// user's reach (Odoo reads it under sudo too): a link is not left as a bare number.
 				FoundEntry->second = std::string(Base::DisplayName(FRecordset(OwnEnv->Raw(), Browse(OwnEnv, OwnEnv->Cache(Model), &Id, 1)).Sudo()));
 			}
-			catch (const FError&)
+			catch (const FMissingError&)
 			{ // the record is gone: the link is shown without a name
+				FoundEntry->second.clear();
+			}
+			catch (const FError&)
+			{ // the name could not be made, which keeps nobody from the rest
+				Core::TellInLog("making the name of a record");
 			}
 		}
 		return FoundEntry->second;
@@ -78,15 +112,57 @@ namespace Strata::Server
 			return;
 		}
 		// One recordset: the first name read loads the names of all of them. Under sudo, as DisplayName.
-		const FRecordset Records = FRecordset(OwnEnv->Raw(), Browse(OwnEnv, OwnEnv->Cache(Model), Unknown.data(), static_cast<uint32_t>(Unknown.size()))).Sudo();
-		for (uint32_t Index = 0; Index < Records.Num(); ++Index)
+		const FRecordset Records = FRecordset(OwnEnv->Raw(), Browse(OwnEnv, OwnEnv->Cache(Model), Unknown.data(), NumberAs<uint32_t>(Unknown.size()))).Sudo();
+		size_t Length = 0;
+		for (uint32_t Index = 0; Index < Records.Num() && Length < TextPerPiece; ++Index) // the others are asked for one by one (DisplayName)
 		{
 			try
 			{
-				Names[{Model, Unknown[Index]}] = std::string(Base::DisplayName(Records[Index]));
+				const std::string_view Name = Base::DisplayName(Records[Index]);
+				Length += Name.size();
+				Names[{Model, Unknown.at(Index)}] = std::string(Name);
 			}
 			catch (const FError&)
-			{ // untested: a record gone since its group was counted; DisplayName asks for it alone
+			{          // untested: a record gone since its group was counted; DisplayName asks for it alone
+				break; // untested: as above
+			}
+		}
+	}
+
+	// review: while the work is done elsewhere, every question of what the person may see is asked of that environment, which has
+	// the same person, companies, agent and context; and the request has its own again however the work ends.
+	void FRequest::WorkBeside(const std::function<void()>& Work)
+	{
+		Core::FEnv Other(OwnEnv->OwningDatabase, OwnEnv->ModelRegistry);
+		Core::WorkInTransactionOf(*OwnEnv, Other, [&]
+		{
+			struct FMoved
+			{
+				FRequest& Request;
+				Core::FEnv* const Before;
+				FNames NamesBefore;
+				FMoved(FRequest& InRequest, Core::FEnv* To)
+					: Request(InRequest), Before(std::exchange(InRequest.OwnEnv, To)), NamesBefore(std::exchange(InRequest.Names, {}))
+				{
+					Asking = To;
+				}
+				~FMoved()
+				{
+					Request.Names = std::move(NamesBefore);
+					Request.OwnEnv = Asking = Before;
+				}
+				FMoved(const FMoved&) = delete;
+				FMoved& operator=(const FMoved&) = delete;
+				FMoved(FMoved&&) = delete;
+				FMoved& operator=(FMoved&&) = delete;
+			} const Moved(*this, &Other);
+			Work();
+		});
+		for (const auto& Cache : Other.Caches)
+		{
+			if (Cache)
+			{
+				NoteManyRead(Cache->ModelClass);
 			}
 		}
 	}
@@ -94,6 +170,11 @@ namespace Strata::Server
 	std::vector<st_id>& FRequest::NewIds()
 	{
 		return Lists.emplace_back();
+	}
+
+	std::vector<st_value>& FRequest::NewValues()
+	{
+		return ValueLists.emplace_back();
 	}
 
 	FDomain& FRequest::NewDomain()
@@ -111,16 +192,25 @@ namespace Strata::Server
 		return NSLOCTEXT("Access", "LosesOwnAccess", "After this you can no longer change roles and access yourself: a role of yours forbids it. Save anyway only if someone else can undo it.").ToString();
 	}
 
-	void FRequest::KeepChanges()
+	void FRequest::AskBeforeLosingAccess() const
 	{
-		// review: the rights are asked again of the access as this transaction changed it; whoever changed none keeps them
+		// The rights are asked again of the access as this transaction changed it; whoever changed none keeps them.
 		if (OwnEnv->Access.IsWritten() && !bMayLoseOwnAccess && (Core::RightsOverAccess(OwnEnv) & RightsAtStart) != RightsAtStart)
 		{
-			throw FProblem{409, LosingOwnAccess(), "LosesOwnAccess"};
+			throw FProblem(409, LosingOwnAccess(), "LosesOwnAccess");
 		}
+	}
+
+	void FRequest::KeepChanges()
+	{
+		AskBeforeLosingAccess();
 		try
 		{
 			OwnEnv->Commit();
+		}
+		catch (const FFault&)
+		{ // the database or a bug in an app, not a refusal: for the operator, and the person is told no more than that it failed
+			throw;
 		}
 		catch (const FError& Exception)
 		{
@@ -135,10 +225,14 @@ namespace Strata::Server
 
 	FSpoken::FSpoken(const FJson& In)
 	{
-		static const FJson::json_pointer Lang("/context/lang");
-		if (In.contains(Lang) && In.at(Lang).is_string())
+		const auto Context = In.find("context");
+		if (Context != In.end() && Context->is_object())
 		{
-			Core::GLang = In.at(Lang).get<std::string>();
+			const auto Lang = Context->find("lang");
+			if (Lang != Context->end() && Lang->is_string())
+			{
+				Core::SetLanguage(Lang->get<std::string>());
+			}
 		}
 	}
 
@@ -150,14 +244,14 @@ namespace Strata::Server
 	bool IsAdministrator()
 	{
 		Core::FEnv* const Asking = FRequest::AskingEnv();
-		return Asking && !Asking->Who.Agent && Core::HoldsNamed(Asking, {"base.group_system"});
+		return (Asking != nullptr) && !Asking->Who.Agent && Core::HoldsNamed(Asking, {"base.group_system"});
 	}
 
 	FModelClass* FindModel(const FRequest& ClientRequest, const std::string& Name)
 	{
 		const st_name NameId = FindPermanentName(Name);
-		FModelClass* Model = NameId ? ClientRequest.Env()->ModelRegistry->Get(NameId) : nullptr;
-		if (!Model || !Core::KnowsModel(ClientRequest.Env(), Model))
+		FModelClass* Model = (NameId != 0U) ? ClientRequest.Env()->ModelRegistry->Get(NameId) : nullptr;
+		if ((Model == nullptr) || !Core::KnowsModel(ClientRequest.Env(), Model))
 		{ // a model the user is allowed nothing on is answered as one that does not exist
 			RefuseRequest(404, "there is no model '" + NameForMessage(Name) + "'");
 		}
@@ -171,8 +265,8 @@ namespace Strata::Server
 
 	const Core::FField& FieldOf(const FModelClass* Model, std::string_view Name)
 	{
-		const Core::FField* const Field = Model->FieldNamed(FindPermanentName(Name));
-		if (!Field || !IsVisibleToUser(Model, *Field))
+		const Core::FField* const Field = RequirePointed(Model).FieldNamed(FindPermanentName(Name));
+		if ((Field == nullptr) || !IsVisibleToUser(Model, *Field))
 		{ // every name a request gives comes through here: a secret field (a password, a key, a
 			// token's hash) and one kept for other roles are answered as a field that does not exist
 			RefuseRequest(400, Core::NoSuchField(Model, NameForMessage(Name)));
@@ -182,7 +276,11 @@ namespace Strata::Server
 
 	FModelClass* TargetOf(const FRequest& ClientRequest, const Core::FField& Field)
 	{
-		return Field.LinkedModel ? Field.LinkedModel : (Field.Comodel ? ClientRequest.Env()->ModelRegistry->Get(Field.Comodel) : nullptr);
+		if (Field.LinkedModel != nullptr)
+		{
+			return Field.LinkedModel;
+		}
+		return (Field.Comodel != 0U) ? ClientRequest.Env()->ModelRegistry->Get(Field.Comodel) : nullptr;
 	}
 
 } // namespace Strata::Server

@@ -19,28 +19,30 @@ namespace Pretend
 	{
 	public:
 		// `Password`: none lets anybody in; `User`: none, the default one.
-		explicit FRedis(std::string InPassword = "", std::string InUser = "", bool bTls = false);
+		explicit FRedis(std::string InPassword = "", std::string InUser = "", bool bTls = false) noexcept(false);
 		~FRedis();
 		FRedis(const FRedis&) = delete;
+		FRedis(FRedis&&) = delete;
 		FRedis& operator=(const FRedis&) = delete;
+		FRedis& operator=(FRedis&&) = delete;
 
-		int Port() const;
-		std::string Certificate() const;
+		[[nodiscard]] int Port() const noexcept;
+		[[nodiscard]] std::string Certificate() const;
 		// Every command, as it came, in order; AUTH's password is in it.
-		std::vector<std::vector<std::string>> Heard() const;
+		[[nodiscard]] std::vector<std::vector<std::string>> Heard() const;
 		// Publishes, as another server would.
 		void Say(const std::string& Channel, const std::string& Message);
 		// Sends `Raw` as it is to whoever listens on `Channel`: what Redis might push that is no message.
 		void SayRaw(const std::string& Channel, const std::string& Raw);
 		// Ends every connection now, as a Redis that is started again.
-		void DropEveryone();
+		void DropEveryone() noexcept;
 		// What it answers to a command instead, raw; none: as Redis does.
 		void AnswerInstead(std::function<std::optional<std::string>(const std::vector<std::string>&)> Answer);
 
 	private:
 		struct FState;
 		std::shared_ptr<FState> State;
-		std::unique_ptr<FListener> Listener;
+		std::unique_ptr<FListener> Listener{};
 	};
 
 } // namespace Pretend

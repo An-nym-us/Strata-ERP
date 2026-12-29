@@ -1,9 +1,9 @@
 // Unit tests of paging through huge lists by record: past what one can scroll through, to the end
 // and back to the start, with the pager knowing positions only where the whole count is known.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { loadComponent, moduleOf } from './component.js'
+import { loadComponent, moduleOf, sourceOf } from './component.js'
+import { waitUntil } from './waiting.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
@@ -23,7 +23,7 @@ globalThis.window = {
 }
 
 const listFile = new URL('../src/lists/ListView.vue', import.meta.url)
-const searchStub = moduleOf("export function useSearch(props, load, following) { return globalThis.__listSearch(load, following) }")
+const searchStub = moduleOf("export function useSearch() { return globalThis.__listSearch() }")
 const ListView = await loadComponent(listFile, { '../search/search.js': searchStub })
 
 const fields = {
@@ -66,7 +66,11 @@ function hugeScreen(total) {
       start = at
       count = Math.min(limit, size - at)
       more = at + count < size
-    } else if (body.until !== undefined) {
+    } else if (body.until === undefined) {
+      start = body.offset || 0
+      count = Math.max(0, Math.min(limit, size - start))
+      more = start + count < size
+    } else {
       const at = atId(body.until)
       if (at < 0) {
         return { ids: [], more: false }
@@ -74,10 +78,6 @@ function hugeScreen(total) {
       start = Math.max(0, at - limit)
       count = at - start
       more = start > 0
-    } else {
-      start = body.offset || 0
-      count = Math.max(0, Math.min(limit, size - start))
-      more = start + count < size
     }
     const found = Array.from({ length: count }, (_, index) => idAt(start + index))
     return body.fields ? { ids: found, records: found.map(recordOf), more } : { ids: found, more }
@@ -103,6 +103,7 @@ function hugeScreen(total) {
     domain: () => [],
     grouping: computed(() => null),
     keep: () => {},
+    follow: () => {},
     open: async () => {},
     live: { begin: () => {}, ask, state: { lit: new Set() } },
   })
@@ -113,7 +114,7 @@ function hugeScreen(total) {
     kind: 'list',
     crumbs: [],
   }
-  const warn = console.warn
+  const {warn} = console
   console.warn = () => {}
   let given
   try {
@@ -126,22 +127,12 @@ function hugeScreen(total) {
   return { given, asks, view, searches, written, setTotal: (next) => (sizeNow = next) }
 }
 
-async function until(check) {
-  for (let at = 0; at < 200; at += 1) {
-    if (check()) {
-      return
-    }
-    await new Promise((done) => setTimeout(done, 1))
-  }
-  assert.fail('the list did not get there')
-}
-
 test('paging past MOST asks from the last record held, never by an offset above MOST', async () => {
   const { given, asks, view, searches, written } = hugeScreen(15_000_000)
   view.offset = MOST - 10
   await given.load()
-  await until(() => given.counted.count === 15_000_000 && !given.counted.more)
-  await until(() => !given.rows.value.some((one) => one.kind === 'record' && !one.record))
+  await waitUntil(() => given.counted.count === 15_000_000 && !given.counted.more)
+  await waitUntil(() => !given.rows.value.some((one) => one.kind === 'record' && !one.record))
   assert.equal(given.whole.value.positioned, true)
   assert.equal(given.long.value, true)
   await given.turn(1)
@@ -164,7 +155,7 @@ test('paging past MOST asks from the last record held, never by an offset above 
 test('the end asks for the last records, up from it asks until, and the start asks offset 0', async () => {
   const { given, view, searches, written } = hugeScreen(15_000_000)
   await given.load()
-  await until(() => given.counted.count === 10000 && given.counted.more)
+  await waitUntil(() => given.counted.count === 10000 && given.counted.more)
   await given.countThem()
   assert.deepEqual([given.counted.count, given.counted.more], [15_000_000, false])
   await given.toEnd()
@@ -193,11 +184,11 @@ test('the end asks for the last records, up from it asks until, and the start as
   const up = searches().at(-1)
   assert.equal(up.until, 15_000_000 - CHUNK + 1)
   assert.equal(up.offset, undefined)
-  assert.equal(given.whole.value.base, 15_000_000 - 2 * CHUNK)
+  assert.equal(given.whole.value.base, 15_000_000 - (2 * CHUNK))
   assert.equal(given.whole.value.positioned, true)
   assert.equal(given.whole.value.ends, true)
   assert.equal(view.end, false)
-  assert.equal(written()[0].id, 15_000_000 - 2 * CHUNK + 1)
+  assert.equal(written()[0].id, 15_000_000 - (2 * CHUNK) + 1)
   assert.equal(given.selected.size, CHUNK) // what was picked stays picked while paging
   assert.ok(given.selected.has(15_000_000))
   await given.toStart()
@@ -214,7 +205,7 @@ test('the end asks for the last records, up from it asks until, and the start as
 test('at the end without a whole count the pager gives no place, and counting them all gives it one', async () => {
   const { given, view, searches } = hugeScreen(5_000_000)
   await given.load()
-  await until(() => given.counted.count === 10000 && given.counted.more)
+  await waitUntil(() => given.counted.count === 10000 && given.counted.more)
   assert.equal(given.positioned.value, true)
   await given.toEnd()
   assert.equal(searches().at(-1).last, true)
@@ -234,27 +225,36 @@ test('at the end without a whole count the pager gives no place, and counting th
   await given.countThem()
   assert.deepEqual([given.counted.count, given.counted.more], [5_000_000, false])
   assert.equal(given.positioned.value, true)
-  assert.equal(given.whole.value.base, 5_000_000 - 2 * CHUNK)
+  assert.equal(given.whole.value.base, 5_000_000 - (2 * CHUNK))
   assert.equal(given.whole.value.total, 5_000_000)
-  assert.deepEqual([given.shown.value.first, given.shown.value.last], [5_000_000 - 2 * CHUNK, 5_000_000 - 2 * CHUNK + 20])
-  assert.equal(view.offset, 5_000_000 - 2 * CHUNK)
+  assert.deepEqual([given.shown.value.first, given.shown.value.last], [5_000_000 - (2 * CHUNK), 5_000_000 - (2 * CHUNK) + 20])
+  assert.equal(view.offset, 5_000_000 - (2 * CHUNK))
 })
 
-test('the pager offers the end and the start beside its arrows, and the table hears scrolling up', () => {
-  const source = readFileSync(listFile, 'utf8')
-  assert.match(source, /@click="toStart\(\)"/)
-  assert.match(source, /⇤/)
-  assert.match(source, /@click="toEnd\(\)"/)
-  assert.match(source, /⇥/)
-  assert.match(source, /:title="t\('To the end'\)"/)
-  assert.match(source, /@wheel="wheeled"/)
-  assert.match(source, /<template v-if="positioned">/)
+test('the buttons through a list stand beside the count on a computer and after the last card on a phone, and the table hears scrolling up', () => {
+  const source = sourceOf(listFile)
+  const wired = ':prev="canPrev" :next="canNext" @start="toStart" @turn="turn" @end="toEnd"></list-pages>'
+  assert.ok(source.includes(`<list-pages v-if="!device.phone" ${wired}`))
+  const cards = source.indexOf('<list-cards ')
+  const pages = source.indexOf(`<nav v-if="!grouping && (long || canPrev || canNext)" class="cards-pages" :aria-label="t('Pages')"><list-pages ${wired}`)
+  assert.ok(cards > 0 && pages > cards)
+  assert.match(source, /@wheel="wheeled"/u)
+  assert.match(source, /<template v-if="positioned">/u)
+  const buttons = sourceOf(new URL('../src/lists/ListPages.vue', import.meta.url))
+  const each = buttons.match(/<button .*<\/button>/gu)
+  const said = [`@click="$emit('start')">⇤<`, `@click="$emit('turn', -1)">‹<`, `@click="$emit('turn', 1)">›<`, `@click="$emit('end')">⇥<`]
+  assert.deepEqual(said.map((one, at) => each[at].includes(one)), [true, true, true, true])
+  assert.deepEqual(each.map((one) => /:disabled="(!\w+)"/u.exec(one)?.[1]), [undefined, '!prev', '!next', undefined])
+  assert.deepEqual(each.map((one) => one.includes('v-if="!short"')), [true, false, false, true], 'where only pages are turned there is no way to the ends')
+  const activities = sourceOf(new URL('../src/chatter/ActivityView.vue', import.meta.url))
+  assert.match(activities, /<list-pages v-if="!device\.phone" short :prev="earlier" :next="later" @turn="turn">/u)
+  assert.match(activities, /<nav v-if="device\.phone && \(earlier \|\| later\)" class="cards-pages"[^>]*><list-pages short :prev="earlier" :next="later" @turn="turn">/u)
 })
 
 test('an address that says the end comes back to the last records, and a quiet reload stays there', async () => {
   const { given, view, searches } = hugeScreen(15_000_000)
   await given.load()
-  await until(() => given.counted.count === 10000 && given.counted.more)
+  await waitUntil(() => given.counted.count === 10000 && given.counted.more)
   await given.countThem()
   view.end = true
   view.offset = 1
@@ -273,25 +273,24 @@ test('an address that says the end comes back to the last records, and a quiet r
 })
 
 test('an exact count from another search is not taken for the end of this one', async () => {
-  const { given, view, searches } = hugeScreen(15_000_000)
+  const { given, view, searches, setTotal } = hugeScreen(500)
   await given.load()
-  await until(() => given.counted.count === 10000 && given.counted.more)
-  given.counted.count = 500 // as if an earlier search had been counted whole
-  given.counted.more = false
+  await waitUntil(() => given.counted.count === 500 && !given.counted.more)
+  setTotal(15_000_000)
   view.order = 'name'
   await given.toEnd()
   assert.equal(searches().at(-1).last, true)
   assert.equal(given.positioned.value, false)
   assert.equal(view.end, true)
-  await until(() => given.counted.count === 10000 && given.counted.more)
+  await waitUntil(() => given.counted.count === 10000 && given.counted.more)
   assert.equal(given.positioned.value, false) // the count now says only 10,000+, not where the last page stands
 })
 
 test('a list whose whole count is known does not turn past its last record', async () => {
   const { given, searches } = hugeScreen(100)
   await given.load()
-  await until(() => given.counted.count === 100 && !given.counted.more)
-  await until(() => !given.rows.value.some((one) => one.kind === 'record' && !one.record))
+  await waitUntil(() => given.counted.count === 100 && !given.counted.more)
+  await waitUntil(() => !given.rows.value.some((one) => one.kind === 'record' && !one.record))
   assert.equal(given.long.value, false) // one screen's worth: all drawn
   assert.equal(given.canNext.value, false)
   await given.turn(1)
@@ -301,13 +300,13 @@ test('a list whose whole count is known does not turn past its last record', asy
 test('a live change at a known end moves the last page and its count together', async () => {
   const { given, view, searches, setTotal } = hugeScreen(15_000_000)
   await given.load()
-  await until(() => given.counted.count === 10000 && given.counted.more)
+  await waitUntil(() => given.counted.count === 10000 && given.counted.more)
   await given.countThem()
   await given.toEnd()
-  await until(() => given.whole.value.base === 15_000_000 - CHUNK)
+  await waitUntil(() => given.whole.value.base === 15_000_000 - CHUNK)
   setTotal(15_000_010)
   await given.load(true)
-  await until(() => given.counted.count === 15_000_010 && !given.counted.more)
+  await waitUntil(() => given.counted.count === 15_000_010 && !given.counted.more)
   assert.equal(searches().at(-1).last, true)
   assert.equal(given.whole.value.base, 15_000_010 - CHUNK)
   assert.equal(given.whole.value.total, 15_000_010)

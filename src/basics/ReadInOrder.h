@@ -13,12 +13,13 @@ namespace Strata::Core
 	template <typename TSorted, typename TOrdered>
 	TOrdered InOrder(TSorted& In)
 	{
+		TOrdered Out;
 		if (In.is_object())
 		{
-			TOrdered Out = TOrdered::object();
-			typename TOrdered::object_t& Pairs = Out.template get_ref<typename TOrdered::object_t&>();
+			Out = TOrdered::object();
+			auto& Pairs = Out.template get_ref<typename TOrdered::object_t&>();
 			Pairs.reserve(In.size());
-			typename TSorted::object_t& Sorted = In.template get_ref<typename TSorted::object_t&>();
+			auto& Sorted = In.template get_ref<typename TSorted::object_t&>();
 			while (!Sorted.empty())
 			{
 				auto Pair = Sorted.extract(Sorted.begin());
@@ -28,8 +29,8 @@ namespace Strata::Core
 		}
 		if (In.is_array())
 		{
-			TOrdered Out = TOrdered::array();
-			typename TOrdered::array_t& Items = Out.template get_ref<typename TOrdered::array_t&>();
+			Out = TOrdered::array();
+			auto& Items = Out.template get_ref<typename TOrdered::array_t&>();
 			Items.reserve(In.size());
 			typename TSorted::array_t Read = std::move(In.template get_ref<typename TSorted::array_t&>()); // or it would be put into yet another list to be cleared away
 			for (TSorted& Item : Read)
@@ -41,9 +42,11 @@ namespace Strata::Core
 		}
 		if (In.is_string())
 		{
-			return TOrdered(std::move(In.template get_ref<typename TSorted::string_t&>()));
+			Out = TOrdered(std::move(In.template get_ref<typename TSorted::string_t&>()));
+			return Out;
 		}
-		return TOrdered(In); // a single value: no keys
+		Out = TOrdered(In);
+		return Out; // a single value: no keys
 	}
 
 	// What is no JSON is discarded or, with bThrow, thrown.

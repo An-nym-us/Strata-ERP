@@ -7,11 +7,16 @@ import { tellJob } from './jobs.js'
 import { formatMoment, formatNumber } from '../server/moments.js'
 import { attempt } from '../shared/store.js'
 import { t } from '../shared/texts.js'
+import CountUp from '../shared/CountUp.vue'
+import JobMark from './JobMark.vue'
 
 export default {
   name: 'JobWatch',
+  components: { CountUp, JobMark },
   props: { job: Object },
-  setup(props) {
+
+  setup(props, { expose }) {
+    expose({})
     const began = ref(null) // when the first part was seen done, and how many that were
     const left = ref('')
     watch(() => props.job, (job) => {
@@ -28,19 +33,20 @@ export default {
     }, { immediate: true })
     const again = computed(() => props.job.progress.state === 'waiting' && props.job.failures > 0)
     const stop = () => attempt(() => tellJob(props.job.id, 'stop'))
-    return { left, again, stop, formatNumber, formatMoment }
+    const whole = (done) => formatNumber(Math.round(done))
+    return { left, again, stop, whole, formatNumber, formatMoment, t }
   },
 }
 </script>
 
 <template>
-<div class="job-watch" role="status">
-  <job-mark :progress="job.progress" large></job-mark>
-  <h3>{{ job.name }}</h3>
-  <p v-if="job.progress.total" class="job-count"><count-up :value="job.progress.done" :show="(n) => formatNumber(Math.round(n))"></count-up> {{ t('of {0}', formatNumber(job.progress.total)) }}<span v-if="left" class="muted"> · {{ left }}</span></p>
-  <p v-else-if="again" class="job-problem">{{ t('It did not work: {0}', job.problem) }}<br>{{ t('It is tried again at {0}.', formatMoment(job.nextcall)) }}</p>
-  <p v-else class="muted">{{ job.progress.state === 'waiting' ? t('It starts as soon as its turn comes.') : t('Getting ready...') }}</p>
-  <p class="muted">{{ t('You can close this window: the work goes on, and the top bar shows how far it is.') }}</p>
-  <button class="btn quiet" type="button" :disabled="job.stopping" @click="stop">{{ job.stopping ? t('Stopping...') : t('Stop it') }}</button>
-</div>
+  <div class="job-watch" role="status">
+    <JobMark :progress="job.progress" large />
+    <h3>{{ job.name }}</h3>
+    <p v-if="job.progress.total" class="job-count"><CountUp :value="job.progress.done" :show="whole" /> {{ t('of {0}', formatNumber(job.progress.total)) }}<span v-if="left" class="muted"> · {{ left }}</span></p>
+    <p v-else-if="again" class="job-problem">{{ t('It did not work: {0}', job.problem) }}<br>{{ t('It is tried again at {0}.', formatMoment(job.nextcall)) }}</p>
+    <p v-else class="muted">{{ job.progress.state === 'waiting' ? t('It starts as soon as its turn comes.') : t('Getting ready...') }}</p>
+    <p class="muted">{{ t('You can close this window: the work goes on, and the top bar shows how far it is.') }}</p>
+    <button class="btn quiet" type="button" :disabled="job.stopping" @click="stop">{{ job.stopping ? t('Stopping...') : t('Stop it') }}</button>
+  </div>
 </template>

@@ -1,6 +1,14 @@
 // The types of columns (PostgresColumnTypes.h), asked of PostgreSQL and kept.
 
 #include "storage/PostgresColumnTypes.h"
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
+#include "storage/PostgresQuery.h"
+
+#include <format>
+#include <libpq-fe.h>
+#include <string>
+#include <utility>
 
 namespace Strata::Core
 {
@@ -17,12 +25,12 @@ namespace Strata::Core
 		const FQueryResult Result = Connection.RunPrepared("SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = to_regclass($1) AND attnum > 0 AND NOT attisdropped", Params,
 		                                                   "reading the columns of a table");
 		FTypes Types;
-		for (int Row = 0, RowCount = PQntuples(Result.get()); Row < RowCount; ++Row)
+		for (const int Row : RowNumbers(Result.get()))
 		{
 			const std::string Type = PQgetvalue(Result.get(), Row, 1);
 			if (!FSql::IsPlainTypeName(Type))
 			{
-				throw FFault("table '" + Table + "' has a column of a type Strata does not make: " + Type);
+				throw FFault(std::format("table '{}' has a column of a type Strata does not make: {}", Table, Type));
 			}
 			Types[PQgetvalue(Result.get(), Row, 0)] = Type;
 		}

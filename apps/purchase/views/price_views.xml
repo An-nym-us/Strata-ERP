@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What vendors charge: for all products, and for one on its form. -->
+<odoo>
+    <record id="view_supplierinfo_search" model="ir.ui.view">
+        <field name="name">product.supplierinfo.search</field>
+        <field name="model">product.supplierinfo</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="partner_id"/>
+                <field name="product_id"/>
+                <field name="product_code"/>
+                <field name="product_name"/>
+                <filter name="in_force" string="In Force Today" domain="['|', ('date_start', '=', False), ('date_start', '&lt;=', 'today'), '|', ('date_end', '=', False), ('date_end', '&gt;=', 'today')]"/>
+                <filter name="by_product" string="Product" context="{'group_by': 'product_id'}"/>
+                <filter name="by_vendor" string="Vendor" context="{'group_by': 'partner_id'}"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_supplierinfo_list" model="ir.ui.view">
+        <field name="name">product.supplierinfo.list</field>
+        <field name="model">product.supplierinfo</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="sequence" widget="handle"/>
+                <field name="product_id"/>
+                <field name="partner_id"/>
+                <field name="product_code"/>
+                <field name="min_qty"/>
+                <field name="uom_id" groups="stock.group_uom"/>
+                <field name="price"/>
+                <field name="discount"/>
+                <field name="currency_id"/>
+                <field name="delay"/>
+                <field name="date_start"/>
+                <field name="date_end"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_supplierinfo_form" model="ir.ui.view">
+        <field name="name">product.supplierinfo.form</field>
+        <field name="model">product.supplierinfo</field>
+        <field name="arch" type="xml">
+            <form string="Vendor Pricelist">
+                <sheet>
+                    <group>
+                        <group string="Vendor" name="vendor">
+                            <field name="partner_id"/>
+                            <field name="product_name"/>
+                            <field name="product_code"/>
+                            <field name="delay"/>
+                        </group>
+                        <group string="Pricelist" name="price">
+                            <field name="product_id"/>
+                            <field name="uom_category_id" invisible="1"/>
+                            <field name="min_qty"/>
+                            <field name="uom_id" groups="stock.group_uom"/>
+                            <field name="uom_id" groups="!stock.group_uom" invisible="1"/>
+                            <field name="price"/>
+                            <field name="currency_id"/>
+                            <field name="discount"/>
+                            <field name="date_start"/>
+                            <field name="date_end"/>
+                            <field name="company_id" groups="base.group_multi_company"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_supplierinfo" model="ir.actions.act_window">
+        <field name="name">Vendor Pricelists</field>
+        <field name="res_model">product.supplierinfo</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_supplierinfo_search"/>
+        <field name="help" type="html"><p>No vendor pricelist yet.</p><p>Say what a vendor charges for a product, from which quantity, and how many days they take: the lines of your orders are filled in from it.</p></field>
+    </record>
+    <!-- Who sells a product, on the product's own form. -->
+    <record id="view_product_form_purchase" model="ir.ui.view">
+        <field name="name">product.product.form.purchase</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="stock.view_product_product_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//page[@name='purchase_description']" position="inside">
+                <field name="seller_ids" groups="purchase.group_purchase_user" invisible="not purchase_ok or type == 'combo'" context="{'default_product_id': id}">
+                    <list editable="bottom">
+                        <field name="sequence" widget="handle"/>
+                        <field name="uom_category_id" column_invisible="1"/>
+                        <field name="partner_id"/>
+                        <field name="product_name"/>
+                        <field name="product_code"/>
+                        <field name="min_qty"/>
+                        <field name="uom_id" groups="stock.group_uom"/>
+                        <field name="uom_id" groups="!stock.group_uom" column_invisible="1"/>
+                        <field name="price"/>
+                        <field name="currency_id"/>
+                        <field name="discount"/>
+                        <field name="date_start"/>
+                        <field name="date_end"/>
+                        <field name="delay"/>
+                        <field name="company_id" groups="base.group_multi_company"/>
+                    </list>
+                </field>
+            </xpath>
+        </field>
+    </record>
+
+    <menuitem id="menu_purchase_supplierinfo" parent="menu_purchase_config" action="action_supplierinfo" sequence="10" groups="purchase.group_purchase_manager"/>
+</odoo>

@@ -12,6 +12,7 @@ namespace Strata
 	// at its next start. The key is sealed and never sent; the rest is what any browser is shown anyway.
 	struct FIrCertificate : TModel<FIrCertificate>
 	{
+		STRATA_MODEL_CLASS(FIrCertificate)
 		static constexpr auto _name = "ir.certificate";
 		static constexpr auto _description = "Certificate";
 		static constexpr auto _rec_name = "name";

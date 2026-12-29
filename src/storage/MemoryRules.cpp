@@ -1,6 +1,18 @@
 // The rules of tables in memory (MemoryRules.h): checks on a row, and no two rows alike.
 #include "storage/DatabaseNames.h"
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
 #include "storage/MemoryRules.h"
+#include "storage/MemoryTables.h"
+#include "storage/Store.h"
+
+#include <algorithm>
+#include <functional>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -10,29 +22,57 @@ namespace Strata::Core
 
 		// Does a condition of a rule hold, where one on a missing value neither holds
 		// nor fails, as in SQL: 1 holds, 0 fails, -1 cannot be told.
+		int DoesRuleHold(FMemoryTables& Tables, st_id Id, const FMemoryRow& Row, const FStoreTerm& Term);
+
+		// The same for conditions that must all hold.
+		int HoldAll(FMemoryTables& Tables, st_id Id, const FMemoryRow& Row, const std::vector<FStoreTerm>& Parts)
+		{
+			int All = 1;
+			for (const FStoreTerm& Part : Parts)
+			{
+				const int One = DoesRuleHold(Tables, Id, Row, Part);
+				if (One == 0)
+				{
+					All = 0;
+				}
+				else if (One < 0 && All != 0)
+				{
+					All = -1;
+				}
+			}
+			return All;
+		}
+		// The same for conditions of which one must hold.
+		int HoldsAny(FMemoryTables& Tables, st_id Id, const FMemoryRow& Row, const std::vector<FStoreTerm>& Parts)
+		{
+			int Any = 0;
+			for (const FStoreTerm& Part : Parts)
+			{
+				const int One = DoesRuleHold(Tables, Id, Row, Part);
+				if (One == 1)
+				{
+					Any = 1;
+				}
+				else if (One < 0 && Any != 1)
+				{
+					Any = -1;
+				}
+			}
+			return Any;
+		}
+
 		int DoesRuleHold(FMemoryTables& Tables, st_id Id, const FMemoryRow& Row, const FStoreTerm& Term)
 		{
 			if (Term.Group == FStoreTerm::All || Term.Group == FStoreTerm::Not)
 			{
-				int All = 1;
-				for (const FStoreTerm& Part : Term.Parts)
-				{
-					const int One = DoesRuleHold(Tables, Id, Row, Part);
-					All = One == 0 ? 0 : (All == 0 ? 0 : (One < 0 ? -1 : All));
-				}
+				const int All = HoldAll(Tables, Id, Row, Term.Parts);
 				return Term.Group == FStoreTerm::Not && All >= 0 ? 1 - All : All;
 			}
 			if (Term.Group == FStoreTerm::Any)
 			{
-				int Any = 0;
-				for (const FStoreTerm& Part : Term.Parts)
-				{
-					const int One = DoesRuleHold(Tables, Id, Row, Part);
-					Any = One == 1 ? 1 : (Any == 1 ? 1 : (One < 0 ? -1 : Any));
-				}
-				return Any;
+				return HoldsAny(Tables, Id, Row, Term.Parts);
 			}
-			auto Found = Row.find(Term.Column);
+			const auto Found = Row.find(Term.Column);
 			const bool bMissing = Term.Column != "id" && (Found == Row.end() || Found->second.IsNull());
 			const bool bAsksForNone = Term.Value.IsNull() && (Term.OperatorCode == ST_EQ || Term.OperatorCode == ST_NE);
 			if (bMissing && !bAsksForNone)
@@ -48,16 +88,16 @@ namespace Strata::Core
 		{
 			const std::vector<std::string>& Columns = Rule.Columns;
 			static const FVal None;
-			std::vector<const FVal*> Mine;
+			std::vector<std::reference_wrapper<const FVal>> Mine;
 			for (const std::string& Column : Columns)
 			{
-				auto Found = Row.find(Column);
+				const auto Found = Row.find(Column);
 				const bool bMissing = Found == Row.end() || Found->second.IsNull();
 				if (bMissing && !Rule.bEmptyIsValue)
 				{
 					return false; // a row with a missing value clashes with none, as in SQL
 				}
-				Mine.push_back(bMissing ? &None : &Found->second);
+				Mine.emplace_back(bMissing ? None : Found->second);
 			}
 			for (const auto& [OtherId, Other] : TableData.Rows)
 			{
@@ -65,14 +105,13 @@ namespace Strata::Core
 				{
 					continue;
 				}
-				bool bSame = true;
-				for (size_t Index = 0; bSame && Index < Columns.size(); ++Index)
+				const auto IsSame = [&Other](const std::string& Column, const FVal& Own)
 				{
-					auto Found = Other.find(Columns[Index]);
+					const auto Found = Other.find(Column);
 					const bool bMissing = Found == Other.end() || Found->second.IsNull();
-					bSame = bMissing ? Mine[Index]->IsNull() : !Mine[Index]->IsNull() && Compare(Found->second, *Mine[Index]) == 0;
-				}
-				if (bSame)
+					return bMissing ? Own.IsNull() : !Own.IsNull() && Compare(Found->second, Own) == 0;
+				};
+				if (std::ranges::equal(Columns, Mine, IsSame))
 				{
 					return true;
 				}
@@ -114,7 +153,7 @@ namespace Strata::Core
 			for (int Try = 0; Name.empty(); ++Try)
 			{
 				const std::string Candidate = ClashingName(Base, RuleClashKey(Table, Base), Try);
-				if (!Taken.count(Candidate))
+				if (!Taken.contains(Candidate))
 				{
 					Name = Candidate;
 				}

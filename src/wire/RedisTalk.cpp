@@ -1,12 +1,27 @@
 // Talking to Redis. See RedisTalk.h.
+#include "Strata/Sdk.h"
+#include "wire/OutgoingRule.h"
 #include "wire/RedisTalk.h"
+#include "wire/ServerConnection.h"
 
 #include "basics/Text.h"
 
+#include <Strata/sdk/SdkChecks.h>
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
 #include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Network
 {
+
+	IRedisSource::~IRedisSource() = default;
 
 	namespace
 	{
@@ -28,17 +43,33 @@ namespace Strata::Network
 			return *Count;
 		}
 
+		// The bytes of a value that says it has `Count` of them, and the end of line behind it.
+		std::string ReadValue(IRedisSource& Source, int64_t Count, size_t& Left)
+		{
+			std::string Value = Source.ReadBytes(NumberAs<size_t>(Count));
+			Left -= Value.size();
+			if (!Source.ReadLine(2).empty())
+			{
+				Wrong("a value longer than it said");
+			}
+			return Value;
+		}
+
 		// `Left`: how many bytes the whole answer may still have.
 		FRedisReply ReadOne(IRedisSource& Source, size_t Depth, size_t& Left)
 		{
 			const std::string Line = Source.ReadLine(LineMost);
-			if (Line.empty() || Line.size() > Left)
+			if (Line.empty())
 			{
-				Wrong(Line.empty() ? "an empty line" : "more than Strata asks for");
+				Wrong("an empty line");
+			}
+			if (Line.size() > Left)
+			{
+				Wrong("more than Strata asks for");
 			}
 			Left -= Line.size();
 			FRedisReply Reply;
-			const char Kind = Line[0];
+			const char Kind = Line.front();
 			if (Kind == '+' || Kind == '-')
 			{
 				Reply.Kind = Kind == '+' ? FRedisReply::EKind::Text : FRedisReply::EKind::Problem;
@@ -56,19 +87,14 @@ namespace Strata::Network
 				{
 					return Reply; // nothing
 				}
-				if (static_cast<uint64_t>(Count) > (Kind == '$' ? Left : RedisMostItems) || (Kind == '*' && Depth >= RedisMostDepth)) // below -1: larger than any, unsigned
+				if (Count < 0 || std::cmp_greater(Count, Kind == '$' ? Left : RedisMostItems) || (Kind == '*' && Depth >= RedisMostDepth))
 				{
 					Wrong(Kind == '$' ? "a value bigger than Strata asks for" : "a list too long or too deep");
 				}
 				if (Kind == '$')
 				{
 					Reply.Kind = FRedisReply::EKind::Text;
-					Reply.Text = Source.ReadBytes(static_cast<size_t>(Count));
-					Left -= Reply.Text.size();
-					if (!Source.ReadLine(2).empty())
-					{
-						Wrong("a value longer than it said");
-					}
+					Reply.Text = ReadValue(Source, Count, Left);
 					return Reply;
 				}
 				Reply.Kind = FRedisReply::EKind::List;
@@ -84,7 +110,7 @@ namespace Strata::Network
 			return Reply;
 		}
 
-		bool IsThisComputer(const std::string& Host)
+		bool IsThisComputer(const std::string& Host) noexcept
 		{
 			return Host == "127.0.0.1" || Host == "localhost" || Host == "::1";
 		}
@@ -102,7 +128,7 @@ namespace Strata::Network
 		}
 		Address.bEncrypted = Scheme == "rediss";
 		std::string_view Rest = std::string_view(Url).substr(SchemeEnd + 3);
-		if (Rest.find('@') != std::string_view::npos)
+		if (Strata::HasPart(Rest, '@'))
 		{
 			throw std::invalid_argument("The Redis address holds no name or password: they are the settings redis_user and redis_password.");
 		}
@@ -157,7 +183,7 @@ namespace Strata::Network
 		return ReadOne(Source, 0, Left);
 	}
 
-	FRedisTextSource::FRedisTextSource(std::string InText)
+	FRedisTextSource::FRedisTextSource(std::string InText) noexcept
 		: Text(std::move(InText))
 	{
 	}
@@ -191,14 +217,16 @@ namespace Strata::Network
 	class FRedisConnection::FFromConnection final : public IRedisSource
 	{
 	public:
-		explicit FFromConnection(FConnection& InConnection)
+		explicit FFromConnection(FConnection& InConnection) noexcept
 			: Connection(InConnection)
 		{
 		}
-		std::string ReadLine(size_t Most) override
-		{
-			return Connection.ReadLine(Most);
-		}
+		FFromConnection(const FFromConnection&) = delete;
+		FFromConnection& operator=(const FFromConnection&) = delete;
+		FFromConnection(FFromConnection&&) = delete;
+		FFromConnection& operator=(FFromConnection&&) = delete;
+		~FFromConnection() override = default;
+		std::string ReadLine(size_t Most) override;
 		std::string ReadBytes(size_t Count) override
 		{
 			return Connection.ReadBytes(Count);
@@ -208,8 +236,13 @@ namespace Strata::Network
 		FConnection& Connection;
 	};
 
+	std::string FRedisConnection::FFromConnection::ReadLine(size_t Most)
+	{
+		return Connection.ReadLine(Most);
+	}
+
 	FRedisConnection::FRedisConnection(const FRedisAddress& Address, std::chrono::milliseconds Patience)
-		: Connection(std::make_unique<FConnection>(FServerAddress{Address.Host, Address.Port, Address.bEncrypted ? ESafety::Tls : ESafety::None, Address.Certificate, Patience})),
+		: Connection(std::make_unique<FConnection>(FServerAddress{.Host = Address.Host, .Port = Address.Port, .Safety = Address.bEncrypted ? ESafety::Tls : ESafety::None, .Certificate = Address.Certificate, .Patience = Patience, .Rule = OperatorsOwnRule()})),
 		  Source(std::make_unique<FFromConnection>(*Connection))
 	{
 		if (!Connection->IsPrivate()) // untested (never so): ReadRedisAddress refuses such an address first; this holds whoever made one by hand
@@ -228,6 +261,7 @@ namespace Strata::Network
 		{
 			Ask({"SELECT", std::to_string(Address.Database)});
 		}
+		Connection->KeepOpen();
 	}
 
 	FRedisConnection::~FRedisConnection() = default;

@@ -15,25 +15,6 @@
   height: 100%;
 }
 
-.job-mark circle,
-.job-mark path {
-  fill: none;
-  stroke-width: 4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.job-track {
-  stroke: var(--line-strong);
-}
-
-.job-done {
-  stroke: var(--tone);
-  transform: rotate(-90deg);
-  transform-origin: center;
-  transition: stroke-dasharray var(--dur-slow) var(--ease-out);
-}
-
 .job-sign {
   stroke: var(--tone);
   animation: pop var(--dur-slow) var(--ease-pop);

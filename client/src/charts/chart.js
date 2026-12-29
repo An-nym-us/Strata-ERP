@@ -1,21 +1,21 @@
 // What a chart works out with no screen: what it asks the server for, the bars and colours that
 // come of the answers, and how all of it is written in the address.
 import { and, or, single } from '../shared/domain.js'
-import { conditionOf, COUNT, dimensionFrom, fillDates, groupOf, totalOf } from './measures.js'
+import { COUNT, conditionOf, dimensionFrom, fillDates, groupOf, totalOf } from './measures.js'
 import { t } from '../shared/texts.js'
 
-const MOST = 50 // bars for something other than dates; the rest are added up in one
+export const MOST = 50 // bars for something other than dates; the rest are added up in one
 const MOST_DATES = 1000
 export const SERIES = 8 // colours there are to tell series apart by
 export const OTHERS = '\u2026others' // the key of what was added up; no group's own key starts so
 const KINDS = ['bar', 'line', 'pie']
 
 // The chart an address asks for, "bar,amount_total,date_order:month,partner_id,stacked,desc",
-// or else the one the view describes. `chosen`: the grouping of the search panel, which comes first.
-export function chartFrom(text, parts, fields, measures, chosen = null) {
+// or else the one the view describes. `chosen`: the groupings of the search panel, which come first.
+export function chartFrom(text, parts, fields, measures, chosen = []) {
   const said = String(text || '').split(',')
   const own = text ? said.slice(2, 4) : parts.groups.map((group) => group.text)
-  const groups = [...(chosen ? [chosen] : []), ...own].map((one) => dimensionFrom(one, fields)).filter(Boolean)
+  const groups = [...chosen, ...own].map((one) => dimensionFrom(one, fields)).filter(Boolean)
   const different = groups.filter((one, at) => groups.findIndex((other) => other.name === one.name) === at)
   const has = (name) => measures.some((measure) => measure.name === name)
   const kind = text ? said[0] : parts.attrs.type
@@ -34,7 +34,7 @@ export function chartText(chart) {
   return [chart.kind, chart.measure.name, chart.x ? chart.x.text : '', chart.by ? chart.by.text : '', chart.stacked ? 'stacked' : '', chart.order].join(',')
 }
 
-const isDate = (dimension) => Boolean(dimension.by)
+export const isDate = (dimension) => Boolean(dimension.by)
 const many = (dimension) => dimension.field.type === 'many2many'
 
 // The conditions for what was left out of `shown` groups: none of them. Without a value is said
@@ -45,13 +45,16 @@ function outside(dimension, shown) {
 }
 
 // The groups of one grouping that a chart shows, the largest of them, and whether there were more.
-async function groupsOf(ask, domain, dimension, total, most) {
+export async function groupsOf(ask, domain, dimension, total, most) {
   const dates = isDate(dimension)
   const limit = dates ? MOST_DATES : most
   const got = await ask({ domain, groupby: [dimension.text], aggregates: [total], order: `${dates ? dimension.text : total} desc`, limit: limit + 1 })
   const groups = got.groups.map((row) => ({ ...groupOf(row[0], dimension), total: row[1] || 0 }))
   return { groups: groups.slice(0, limit), cut: groups.length > limit }
 }
+
+// The conditions that leave only these groups of a grouping.
+export const onlyThese = (dimension, groups) => or(...groups.map((group) => conditionOf(dimension, group.value)))
 
 // In the order a person expects: dates one after the other, choices as the field lists them,
 // numbers by size, anything else the largest first. What has no value comes last.
@@ -71,6 +74,7 @@ export function arranged(groups, dimension, order) {
   return sorted
 }
 
+const sumOver = (cells, groups, key) => groups.reduce((sum, group) => sum + (cells.get(JSON.stringify([group.key, key])) || 0), 0)
 // Reads a chart's numbers. `ask` is the server's read_group for the model. The answer:
 // { xs: [{ key, label, total, domain }], series: [{ key, label, values, domain }], cut: 'dates' |
 // 'groups' | '' } where a group without a domain cannot be opened. However many groups there are,
@@ -100,7 +104,7 @@ export async function readChart(ask, domain, { x, by, measure, order }) {
   // A date has no largest: the latest of them stay.
   const shown = isDate(by) ? stacks.groups.slice(0, SERIES) : stacks.groups
   const left = stacks.cut || shown.length < stacks.groups.length
-  const within = and(across.cut ? or(...across.groups.map((group) => conditionOf(x, group.value))) : [], left ? or(...shown.map((group) => conditionOf(by, group.value))) : [])
+  const within = and(across.cut ? onlyThese(x, across.groups) : [], left ? onlyThese(by, shown) : [])
   const crossed = await ask({ domain: and(domain, within), groupby: [x.text, by.text], aggregates: [total] })
   const cells = new Map(crossed.groups.map((row) => [JSON.stringify([groupOf(row[0], x).key, groupOf(row[1], by).key]), row[2] || 0]))
   const series = arranged(shown, by, '').map((group) => ({
@@ -110,13 +114,12 @@ export async function readChart(ask, domain, { x, by, measure, order }) {
     values: xs.map((one) => (one.key === OTHERS ? group.total - sumOver(cells, across.groups, group.key) : cells.get(JSON.stringify([one.key, group.key])) || 0)),
   }))
   if (left && many(by)) {
-    cut = cut || 'groups' // a record counts for each it is linked to, so there is no rest to work out
+    cut ||= 'groups' // a record counts for each it is linked to, so there is no rest to work out
   } else if (left) {
     series.push({ key: OTHERS, label: t('Others'), domain: outside(by, shown), values: xs.map((one, at) => one.total - series.reduce((sum, group) => sum + group.values[at], 0)) })
   }
   return { xs, series, cut }
 }
-const sumOver = (cells, groups, key) => groups.reduce((sum, group) => sum + (cells.get(JSON.stringify([group.key, key])) || 0), 0)
 
 // ---- colours ------------------------------------------------------------------------------
 

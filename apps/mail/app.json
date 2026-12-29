@@ -1,6 +1,6 @@
 {
   "name": "mail",
-  "version": "1.0",
+  "version": "1.1",
   "summary": "Comments, emails, changes and planned activities on any record",
   "depends": [],
   "data": ["security/mail_security.xml", "security/ir.model.access.csv", "data/mail_activity_type_data.xml", "data/ir_cron_data.xml", "data/mail_provider_data.xml", "views/mail_server_views.xml", "views/mail_received_views.xml", "views/mail_template_views.xml", "views/mail_settings_views.xml"]

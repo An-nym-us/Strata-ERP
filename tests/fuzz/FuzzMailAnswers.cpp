@@ -4,12 +4,35 @@
 // server says, the mail app ends in an answer of its own (the letter, or a problem written on the mail server), never in a
 // fault, and never waits longer than the mail_patience setting, which is a few seconds here.
 #include "FuzzMail.h"
+#include "Strata/Sdk.h"
+#include "fuzz/Fuzz.h"
+#include "worlds/OfTest.h"
+
+#include <cstddef>
+#include <cstdint>
 
 using namespace Strata;
 
+namespace
+{
+	struct FAnswers : Fuzz::FPretendMailbox
+	{
+		FAnswers() noexcept(false)
+			: FPretendMailbox("Answers")
+		{
+		}
+		FAnswers(const FAnswers&) = delete;
+		FAnswers& operator=(const FAnswers&) = delete;
+		FAnswers(FAnswers&&) = delete;
+		FAnswers& operator=(FAnswers&&) = delete;
+		~FAnswers() = default;
+	};
+	constinit TOfTest<FAnswers> GAnswers;
+} // namespace
+
 STRATA_FUZZ_TARGET(MailAnswers)
 {
-	static Fuzz::FPretendMailbox Here("Answers");
+	Fuzz::FPretendMailbox& Here = *GAnswers;
 	const size_t End = Input.find('\n');
 	if (End == std::string_view::npos || End == 0)
 	{

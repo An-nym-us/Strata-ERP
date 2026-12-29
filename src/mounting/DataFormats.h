@@ -15,15 +15,20 @@ namespace Strata::Core
 	class IDataFormat
 	{
 	public:
-		virtual ~IDataFormat() = default;
+		IDataFormat() = default;
+		virtual ~IDataFormat();
+		IDataFormat(const IDataFormat&) = delete;
+		IDataFormat& operator=(const IDataFormat&) = delete;
+		IDataFormat(IDataFormat&&) = delete;
+		IDataFormat& operator=(IDataFormat&&) = delete;
 		virtual void LoadRecords(FDataLoad& Load, const FAppDef::FFile& File) const = 0;
 		// Adds the external ids ("app.id") the file of `App` gives records for, or deletes, without loading it.
 		virtual void AddIds(const std::string& App, const FAppDef::FFile& File, std::vector<std::string>& Out) const = 0;
 	};
-	const IDataFormat& XmlFormat(); // Odoo's XML: record, menuitem, function, delete
-	const IDataFormat& CsvFormat(); // a table of records of the model the file is named after
+	const IDataFormat& XmlFormat() noexcept; // Odoo's XML: record, menuitem, function, delete
+	const IDataFormat& CsvFormat() noexcept; // a table of records of the model the file is named after
 	// CSV when the file's name ends in .csv, XML otherwise.
-	const IDataFormat& FormatOf(const std::string& FileName);
+	const IDataFormat& FormatOf(const std::string& FileName) noexcept;
 
 	// "app.id" for an external id of `App` that may be written without its app.
 	std::string FullId(const std::string& App, std::string_view Id);

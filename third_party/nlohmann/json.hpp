@@ -14865,9 +14865,9 @@ class json_pointer
                 // check if reference token is a number
                 const bool nums =
                     std::all_of(reference_token.begin(), reference_token.end(),
-                                [](const unsigned char x)
+                                [](const char x)
                 {
-                    return std::isdigit(x);
+                    return std::isdigit(static_cast<unsigned char>(x));
                 });
 
                 // change value to array for numbers or "-" or to object otherwise
@@ -20582,22 +20582,41 @@ class basic_json // NOLINT(cppcoreguidelines-special-member-functions,hicpp-spec
             }
             if (t == value_t::array || t == value_t::object)
             {
-                // Strata (837): this list needs memory, and a destructor may throw nothing: without the "try" the server ended
-                // where there was none
-                try
-                {
                 // flatten the current json_value to a heap-allocated stack
                 std::vector<basic_json> stack;
+
+                // Strata (837): that stack needs memory, and a destructor may throw nothing: where there was none the server ended.
+                // Room is asked for before anything is moved, so no value is ever cleared while an exception is on its way: Windows
+                // keeps each such exception on the thread's own stack until the last is done, and 64 of them did not fit. Without
+                // room the items stay where they are and clear themselves, one call within the other for each level: nothing the
+                // server reads is nested deeper than Core::DeepestJson.
+                const auto make_room = [&stack](std::size_t more) noexcept
+                {
+                    if (stack.capacity() - stack.size() >= more)
+                    {
+                        return true;
+                    }
+                    try
+                    {
+                        stack.reserve((std::max)(stack.size() + more, 2 * stack.capacity()));
+                        return true;
+                    }
+                    catch (...)
+                    {
+                        return false;
+                    }
+                };
 
                 // move the top-level items to stack
                 if (t == value_t::array)
                 {
-                    stack.reserve(array->size());
-                    std::move(array->begin(), array->end(), std::back_inserter(stack));
+                    if (make_room(array->size()))
+                    {
+                        std::move(array->begin(), array->end(), std::back_inserter(stack));
+                    }
                 }
-                else
+                else if (make_room(object->size()))
                 {
-                    stack.reserve(object->size());
                     for (auto&& it : *object)
                     {
                         stack.push_back(std::move(it.second));
@@ -20614,11 +20633,14 @@ class basic_json // NOLINT(cppcoreguidelines-special-member-functions,hicpp-spec
                     // its children to the stack to be processed later
                     if (current_item.is_array())
                     {
-                        std::move(current_item.m_data.m_value.array->begin(), current_item.m_data.m_value.array->end(), std::back_inserter(stack));
+                        if (make_room(current_item.m_data.m_value.array->size()))
+                        {
+                            std::move(current_item.m_data.m_value.array->begin(), current_item.m_data.m_value.array->end(), std::back_inserter(stack));
 
-                        current_item.m_data.m_value.array->clear();
+                            current_item.m_data.m_value.array->clear();
+                        }
                     }
-                    else if (current_item.is_object())
+                    else if (current_item.is_object() && make_room(current_item.m_data.m_value.object->size()))
                     {
                         for (auto&& it : *current_item.m_data.m_value.object)
                         {
@@ -20630,12 +20652,6 @@ class basic_json // NOLINT(cppcoreguidelines-special-member-functions,hicpp-spec
 
                     // it's now safe that current_item get destructed
                     // since it doesn't have any children
-                }
-                }
-                catch (...)
-                {
-                    // Strata (837): what was moved out is gone by now; what is left clears itself below, one call within the
-                    // other for each level. Nothing the server reads is nested deeper than Core::DeepestJson.
                 }
             }
 

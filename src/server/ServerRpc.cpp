@@ -1,35 +1,63 @@
 // JSON-RPC 2.0 (ServerRpc.h).
 #include "server/ServerRpc.h"
-#include "basics/OutsideJson.h"
+#include "Strata/Sdk.h"
+#include "Strata/Server.h"
+#include "basics/HeldMemory.h"
+#include "basics/OutsideText.h"
+#include "basics/WorkMeasure.h"
+#include "login/Auth.h"
+#include "models/ModelClass.h"
+#include "server/LongAnswer.h"
+#include "server/PublicDemo.h"
 #include "server/ServerActions.h"
 #include "server/ServerApps.h"
 #include "server/ServerDescribe.h"
+#include "server/ServerInput.h"
+#include "server/ServerOutput.h"
+#include "server/ServerReply.h"
 #include "server/ServerRequest.h"
 #include "storage/Store.h"
 
+#include <chrono>
+#include <cstddef>
+#include <exception>
+#include <functional>
 #include <iostream>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace Strata::Server
 {
 
+	namespace
+	{
+		// What JSON-RPC calls a refusal that HTTP has a number for.
+		constexpr int CodeOfStatus(int Status) noexcept
+		{
+			if (Status == 404 || Status == 403)
+			{
+				return -32601;
+			}
+			return Status == 409 ? -32001 : -32602;
+		}
+	} // namespace
+
 	bool RpcGuard(const std::function<void()>& Body, FRpcError& ErrorText)
 	{
 		const auto Broken = [](const std::exception& Exception) // what went wrong is for the log, not for the client
 		{
-			std::cerr << "strata server: a JSON-RPC call failed: " << Exception.what() << "\n";
-			return FRpcError{-32603, "the server could not carry out the call"};
+			std::cerr << "strata server: a JSON-RPC call failed: " << Core::ForLog(Exception) << "\n";
+			return FRpcError{.Code = -32603, .Message = "the server could not carry out the call"};
 		};
 		try
 		{
-			Body();
+			Core::SayingRefusals(Body);
 			return true;
 		}
 		catch (const FProblem& Problem)
 		{
-			ErrorText = {Problem.Status == 404 || Problem.Status == 403 ? -32601 : Problem.Status == 409 ? -32001
-			                                                                                             : -32602,
-			             Problem.Message};
+			ErrorText = {.Code = CodeOfStatus(Problem.Status()), .Message = Problem.what()};
 		}
 		catch (const FFault& Exception)
 		{ // a bug in an app
@@ -37,11 +65,11 @@ namespace Strata::Server
 		}
 		catch (const FError& Exception)
 		{ // a model refused
-			ErrorText = {-32000, Exception.what()};
+			ErrorText = {.Code = -32000, .Message = Exception.what()};
 		}
 		catch (const FJson::exception&)
 		{
-			ErrorText = {-32602, "the params are not shaped the way this method expects"};
+			ErrorText = {.Code = -32602, .Message = "the params are not shaped the way this method expects"};
 		}
 		catch (const std::exception& Exception) // untested (never so): only a bug of the server's own comes here, as an app's comes as an FFault
 		{
@@ -50,11 +78,11 @@ namespace Strata::Server
 		return false;
 	}
 
-	FJson RpcReply(const FJson& Id, const FJson* Result, const FRpcError* ErrorText)
+	FJson RpcReply(const FJson& Id, FJson Result, const FRpcError* ErrorText)
 	{
 		FJson Json = FJson::object();
 		Json["jsonrpc"] = "2.0";
-		if (ErrorText)
+		if (ErrorText != nullptr)
 		{
 			FJson Item = FJson::object();
 			Item["code"] = ErrorText->Code;
@@ -63,7 +91,7 @@ namespace Strata::Server
 		}
 		else
 		{
-			Json["result"] = *Result;
+			Json["result"] = std::move(Result);
 		}
 		Json["id"] = Id;
 		return Json;
@@ -73,11 +101,15 @@ namespace Strata::Server
 	{
 
 		// The calls without a dot in their name: they describe the server.
-		FJson Describe(FRequest& ClientRequest, const std::string& Method, const FJson& Params)
+		FJson Describe(const FRequest& ClientRequest, const std::string& Method, const FJson& Params)
 		{
 			if (Method == "info")
 			{
 				return InfoJson(ClientRequest);
+			}
+			if (Method == "apps")
+			{
+				RefuseInPublicDemo(); // as GET /api/apps is, to everybody
 			}
 			if (Method == "apps" && IsAdministrator())
 			{
@@ -94,7 +126,7 @@ namespace Strata::Server
 				{
 					RefuseRequest(400, "\"model\" is missing: the name of the model to describe");
 				}
-				return ModelJson(FindModel(ClientRequest, Name.get_ref<const std::string&>()));
+				return ModelJson(RequirePointed(FindModel(ClientRequest, Name.get_ref<const std::string&>())));
 			}
 			RefuseRequest(404, "there is no method '" + NameForMessage(Method) + "'; call '<model>.<action>', or info, models or model");
 		}
@@ -104,7 +136,7 @@ namespace Strata::Server
 		{
 			if (!Params.is_object())
 			{
-				RefuseRequest(400, "\"params\" must be an object, like {\"ids\": [1]}");
+				RefuseRequest(400, R"("params" must be an object, like {"ids": [1]})");
 			}
 			const size_t DotAt = Method.rfind('.');
 			if (DotAt == std::string::npos)
@@ -115,24 +147,27 @@ namespace Strata::Server
 			return RunActionInContext(ClientRequest, Model, Method.substr(DotAt + 1), Params);
 		}
 
-		const FJson NoId = nullptr;
-
 		FReply RefuseAll(int Code, std::string Message)
 		{
-			const FRpcError ErrorText{Code, std::move(Message)};
-			return Reply(RpcReply(NoId, nullptr, &ErrorText));
+			const FRpcError ErrorText{.Code = Code, .Message = std::move(Message)};
+			return Reply(RpcReply(nullptr, {}, &ErrorText));
 		}
 
 		// One call of a request, and what came of it.
 		class FRpcCall
 		{
 		public:
-			explicit FRpcCall(const FJson& InCall)
-				: Call(InCall)
+			FRpcCall(const FJson& InCall, bool bInOneOfMany)
+				: Call(&InCall), bOneOfMany(bInOneOfMany)
 			{
 			}
+			FRpcCall(FRpcCall&&) = default; // they stand in a list
+			FRpcCall(const FRpcCall&) = delete;
+			FRpcCall& operator=(const FRpcCall&) = delete;
+			FRpcCall& operator=(FRpcCall&&) = delete;
+			~FRpcCall() = default;
 
-			bool IsDone() const
+			[[nodiscard]] bool IsDone() const noexcept
 			{
 				return bDone;
 			}
@@ -142,16 +177,17 @@ namespace Strata::Server
 			{
 				if (!IsWellFormed())
 				{
-					const auto Given = Call.find("id"); // of a call that is no object, none
-					if (Given != Call.end() && (Given->is_string() || Given->is_number()))
+					const auto Given = Call->find("id"); // of a call that is no object, none
+					if (Given != Call->end() && (Given->is_string() || Given->is_number()))
 					{
 						Id = *Given;
 					}
-					SetError({-32600, "a call looks like {\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"res.partner.search\", \"params\": {}}"});
+					SetError({.Code = -32600, .Message = R"(a call looks like {"jsonrpc": "2.0", "id": 1, "method": "res.partner.search", "params": {}})"});
 					return;
 				}
-				bAnswer = Call.contains("id");
-				Id = Call.value("id", FJson());
+				bAnswer = Call->contains("id");
+				Id = Call->value("id", FJson());
+				AnsweredBefore = Core::FWorkMeasure::Answer();
 				bDone = RpcGuard([&]
 				{
 					if (Shared)
@@ -166,67 +202,93 @@ namespace Strata::Server
 						ClientRequest.KeepChanges();
 					});
 				}, ErrorText);
+				if (!bDone)
+				{
+					LetGoOfResult();
+				}
 			}
 
 			// Whether somebody else changed the same records: then nothing of the transaction it ran in is worth keeping.
-			bool HasClashed() const
+			[[nodiscard]] bool HasClashed() const noexcept
 			{
 				return !bDone && Core::IsClash(ErrorText.Message);
 			}
 
 			// What the call did is not kept, or it was never run.
-			void SetError(FRpcError Why)
+			void SetError(FRpcError Why) noexcept
 			{
 				bDone = false;
+				Result = nullptr;
 				ErrorText = std::move(Why);
 			}
 
-			void AddReply(FJson& Out) const
+			// Its reply joins `Out`; what it answers is then there alone, not here as well.
+			void AddReply(FJson& Out)
 			{
 				if (bAnswer)
 				{
-					Out.push_back(RpcReply(Id, &Result, bDone ? nullptr : &ErrorText));
+					Out.push_back(RpcReply(Id, std::move(Result), bDone ? nullptr : &ErrorText));
 				}
 			}
 
 		private:
-			bool IsWellFormed() const
+			[[nodiscard]] bool IsWellFormed() const
 			{
-				if (!Call.is_object())
+				if (!Call->is_object())
 				{
 					return false;
 				}
-				const FJson GivenId = Call.value("id", FJson());
-				return Call.value("jsonrpc", FJson()) == "2.0" && Call.value("method", FJson()).is_string() && (GivenId.is_string() || GivenId.is_number() || GivenId.is_null());
+				const FJson GivenId = Call->value("id", FJson());
+				return Call->value("jsonrpc", FJson()) == "2.0" && Call->value("method", FJson()).is_string() && (GivenId.is_string() || GivenId.is_number() || GivenId.is_null());
 			}
 
+			// Nothing of it is answered, and what was counted for it is free for the calls after it.
+			void LetGoOfResult() noexcept
+			{
+				Result = nullptr;
+				Core::FWorkMeasure::AnswerIs(AnsweredBefore);
+			}
+
+			// The answers of all calls are held until the last is done, so they count together: a thousand calls hold no more
+			// than one may.
 			void RunWithin(FRequest& ClientRequest)
 			{
-				static const FJson NoParams = FJson::object();
-				Result = RunCall(ClientRequest, Call["method"].get_ref<const std::string&>(), Call.contains("params") ? Call["params"] : NoParams);
+				const FJson NoParams = FJson::object();
+				LetGoOfResult(); // of a try before this one, which a clash ended
+				Result = RunCall(ClientRequest, Call->at("method").get_ref<const std::string&>(), Call->contains("params") ? Call->at("params") : NoParams);
+				if (bOneOfMany) // untested (always so; never so): the answers of a batch are not all held until its last call is done
+				{
+					Result = PutBy(std::move(Result));
+				}
+				Core::FWorkMeasure::AnswerIs(AnsweredBefore); // some of it was counted as it grew; now what is still held of it is, once
+				CountAnswer(Result);
 			}
 
-			const FJson& Call;
-			FJson Id;            // none: null
+			const FJson* Call;
+			bool bOneOfMany;
+			FJson Id{};          // none: null
 			bool bAnswer = true; // false for a notification: a call without "id" gets no reply
 			bool bDone = false;
-			FJson Result;
-			FRpcError ErrorText{0, ""};
+			FJson Result{};
+			size_t AnsweredBefore = 0; // what the calls before it had counted
+			FRpcError ErrorText{.Code = 0, .Message = ""};
 		};
 
 		// Runs the calls one after the other in one transaction, which is kept when all went well; else which one failed. A clash
 		// goes on to the caller, as the whole of it is to be done again.
 		size_t RunInOne(const Core::Auth::FWho& Who, std::vector<FRpcCall>& Calls)
 		{
+			Core::FWorkMeasure::AnswerIs(0); // a try before this one is done again from its first call
 			FRequest ClientRequest(Who);
 			for (size_t Index = 0; Index < Calls.size(); ++Index)
 			{
-				Calls[Index].Run(Who, &ClientRequest);
-				if (Calls[Index].HasClashed())
+				FRpcCall& Call = Calls.at(Index);
+				Call.Run(Who, &ClientRequest);
+				if (Call.HasClashed())
 				{
 					throw FError(std::string(Core::RefusalWords("40001")));
 				}
-				if (!Calls[Index].IsDone())
+				if (!Call.IsDone())
 				{
 					return Index;
 				}
@@ -238,8 +300,9 @@ namespace Strata::Server
 		// Runs the calls in one environment and one transaction: all of them are kept, or none.
 		void RunTogether(const Core::Auth::FWho& Who, std::vector<FRpcCall>& Calls)
 		{
+			const Core::FWorkMeasure::FSooner Ends(std::chrono::seconds(Core::GBatchSeconds.load()), "limit_time_batch"); // all its tries together
 			size_t Failed = Calls.size();
-			FRpcError Stopped{0, ""};
+			FRpcError Stopped{.Code = 0, .Message = ""};
 			const bool bUp = RpcGuard([&]
 			{ DoAgainOnClash([&]
 			  { Failed = RunInOne(Who, Calls); }); }, Stopped);
@@ -247,12 +310,11 @@ namespace Strata::Server
 			{
 				if (!bUp)
 				{ // the environment could not be opened, or the changes could not be saved, or somebody else changed the same records each time
-					Calls[Index].SetError(Stopped);
+					Calls.at(Index).SetError(Stopped);
 				}
 				else if (Failed < Calls.size() && Index != Failed)
 				{
-					Calls[Index].SetError({-32002, std::string(Index < Failed ? "not kept" : "not run") + ": call " + std::to_string(Failed + 1) +
-					                                   " of this batch failed, and the batch is all-or-nothing"});
+					Calls.at(Index).SetError({.Code = -32002, .Message = std::string(Index < Failed ? "not kept" : "not run") + ": call " + std::to_string(Failed + 1) + " of this batch failed, and the batch is all-or-nothing"});
 				}
 			}
 		}
@@ -261,29 +323,34 @@ namespace Strata::Server
 
 	FReply AnswerJsonRpc(const Core::Auth::FWho& Who, const std::string& Body, bool bAtomic)
 	{
+		FReply Answer;
 		FJson In;
 		try
 		{
-			In = Core::ReadOutsideJson(Body, true);
+			In = ReadBody(Body, true);
 		}
 		catch (const FJson::parse_error& Exception)
 		{
-			return RefuseAll(-32700, "the request is not valid JSON (the problem is at character " + std::to_string(Exception.byte) + ")");
+			Answer = RefuseAll(-32700, "the request is not valid JSON (the problem is at character " + std::to_string(Exception.byte) + ")");
+			return Answer;
 		}
 		const bool bBatch = In.is_array();
 		if (bBatch && In.empty())
 		{
-			return RefuseAll(-32600, "a batch needs at least one call");
+			Answer = RefuseAll(-32600, "a batch needs at least one call");
+			return Answer;
 		}
 		constexpr size_t MostCallsInBatch = 1000; // each call keeps its answer until all are done
 		if (bBatch && In.size() > MostCallsInBatch)
 		{
-			return RefuseAll(-32600, "a batch holds at most " + std::to_string(MostCallsInBatch) + " calls; send the rest in another");
+			Answer = RefuseAll(-32600, "a batch holds at most " + std::to_string(MostCallsInBatch) + " calls; send the rest in another");
+			return Answer;
 		}
 		std::vector<FRpcCall> Calls;
+		Calls.reserve((bBatch ? In.size() : 1));
 		for (size_t Index = 0; Index < (bBatch ? In.size() : 1); ++Index)
 		{
-			Calls.emplace_back(bBatch ? In[Index] : In);
+			Calls.emplace_back(bBatch ? In[Index] : In, bBatch);
 		}
 		if (bAtomic)
 		{
@@ -297,17 +364,17 @@ namespace Strata::Server
 			}
 		}
 		FJson Out = FJson::array();
-		for (const FRpcCall& Call : Calls)
+		for (FRpcCall& Call : Calls)
 		{
 			Call.AddReply(Out);
 		}
 		if (Out.empty())
 		{ // only notifications: there is nothing to say
-			FReply None;
-			None.Status = 204;
-			return None;
+			Answer.Status = 204;
+			return Answer;
 		}
-		return Reply(bBatch ? Out : Out[0]);
+		Answer = Reply(bBatch ? Out : Out[0]);
+		return Answer;
 	}
 
 } // namespace Strata::Server

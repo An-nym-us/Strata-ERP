@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Correcting a done transfer: what it said and should have said, with a reason, and the corrections shown on it. -->
+<odoo>
+    <record id="view_stock_correction_list" model="ir.ui.view">
+        <field name="name">stock.correction.list</field>
+        <field name="model">stock.correction</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="name"/>
+                <field name="picking_id"/>
+                <field name="reason"/>
+                <field name="user_id"/>
+                <field name="date_done"/>
+                <field name="state"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_stock_correction_form" model="ir.ui.view">
+        <field name="name">stock.correction.form</field>
+        <field name="model">stock.correction</field>
+        <field name="arch" type="xml">
+            <form string="Correction">
+                <header>
+                    <button name="action_validate" string="Correct" type="object" class="btn-primary" groups="stock.group_stock_manager" invisible="state != 'draft' or not line_ids" help="Make the moves that put the stock right. The transfer stays as it is and shows this correction. When the goods were counted since, you are asked first."/>
+                    <field name="state" widget="statusbar"/>
+                </header>
+                <sheet>
+                    <h1>
+                        <field name="name" readonly="1"/>
+                    </h1>
+                    <group>
+                        <group name="what">
+                            <field name="picking_id" readonly="picking_id"/>
+                            <field name="reason" readonly="state == 'done'" placeholder="e.g. Counted wrong: one box was left behind"/>
+                        </group>
+                        <group name="who" invisible="state != 'done'">
+                            <field name="user_id"/>
+                            <field name="date_done"/>
+                            <field name="company_id" groups="base.group_multi_company"/>
+                        </group>
+                    </group>
+                    <p class="muted" invisible="line_ids">Write the reason and save to see what the transfer moved.</p>
+                    <p class="muted" invisible="state == 'done' or not line_ids">Change what should have been moved. For something else, write 0 here and add a line.</p>
+                    <group string="Counted Since" name="counted" invisible="not count_notice">
+                        <field name="count_notice" readonly="1" nolabel="1"/>
+                    </group>
+                    <field name="line_ids" readonly="state == 'done'" invisible="not line_ids">
+                        <list editable="bottom">
+                            <field name="product_id" domain="[('type', '=', 'consu')]" readonly="quantity_done"/>
+                            <field name="lot_id" groups="stock.group_production_lot" readonly="quantity_done"/>
+                            <field name="package_id" groups="stock.group_tracking_lot" readonly="quantity_done"/>
+                            <field name="result_package_id" groups="stock.group_tracking_lot" readonly="quantity_done"/>
+                            <field name="location_id" groups="stock.group_stock_multi_locations" readonly="quantity_done or not location_id"/>
+                            <field name="location_dest_id" groups="stock.group_stock_multi_locations" readonly="quantity_done or not location_dest_id"/>
+                            <field name="quantity_done" readonly="1"/>
+                            <field name="quantity"/>
+                            <field name="uom_id" groups="stock.group_uom" readonly="1"/>
+                        </list>
+                    </field>
+                    <group string="Moves Made" name="moves" invisible="state != 'done'">
+                        <field name="move_ids" readonly="1" nolabel="1">
+                            <list>
+                                <field name="product_id"/>
+                                <field name="location_id"/>
+                                <field name="location_dest_id"/>
+                                <field name="quantity"/>
+                                <field name="uom_id" groups="stock.group_uom"/>
+                            </list>
+                        </field>
+                    </group>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+    <!-- The same correction as a question, in a window over the form: what was counted since, and a button for each answer
+         (FStockCorrection::ActionValidate). Never the form a correction opens in: its number comes after that one's. -->
+    <record id="view_stock_correction_counted_form" model="ir.ui.view">
+        <field name="name">stock.correction.counted.form</field>
+        <field name="model">stock.correction</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <form string="Was Stock Counted Right?">
+                <sheet>
+                    <p>These goods were counted since the transfer was done. Was the difference there already when they were counted?</p>
+                    <field name="count_notice" readonly="1" nolabel="1" invisible="not count_notice"/>
+                    <p class="muted">Then stock is right as counted, and only what the transfer moved is corrected. Else the count did not see it: put stock right too.</p>
+                </sheet>
+                <footer>
+                    <button name="action_validate_as_counted" string="Stock Is Right as Counted" type="object" class="btn-primary" groups="stock.group_stock_manager" help="What was counted stays on hand as it is. Goods nobody counted since are put right."/>
+                    <button name="action_validate_with_stock" string="Put Stock Right Too" type="object" groups="stock.group_stock_manager" help="Stock is changed although it was counted since."/>
+                    <button string="Discard" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="action_transfer_corrections" model="ir.actions.act_window">
+        <field name="name">Corrections</field>
+        <field name="res_model">stock.correction</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('picking_id', '=', active_id)]</field>
+        <field name="context">{'default_picking_id': active_id}</field>
+        <field name="help" type="html"><p>This transfer was not corrected.</p><p>A done transfer is never changed. When it says something else than what was moved, an Inventory administrator presses New and writes what it should have said, and why.</p></field>
+    </record>
+    <record id="view_picking_form_correct" model="ir.ui.view">
+        <field name="name">stock.picking.form.correct</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="view_picking_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header/field[@name='state']" position="before">
+                <button name="%(action_transfer_corrections)d" string="Correct" type="action" groups="stock.group_stock_manager" invisible="state != 'done'" help="This transfer says something else than what was moved."/>
+            </xpath>
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button type="linked" name="stock.correction.picking_id" string="Corrections" icon="pencil" action="%(action_transfer_corrections)d" invisible="state != 'done'"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

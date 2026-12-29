@@ -10,21 +10,31 @@
   --paper: #1a2029;
   --ground: #11151b;
   --hover: #222a35;
-  /* Copper, the colour of the mark: a core drilled out of layers of rock (bar.css, .brand-mark). */
-  --brand: #e8964a;
-  --accent: #e8964a;
-  --accent-strong: #f2b27a;
-  --accent-ink: #2a1605;
-  --accent-soft: #3d2a17;
-  --accent-soft-ink: #f6cfa6;
+  /* Lapis blue, the colour of the mark: a core drilled out of layers of rock (bar.css, .brand-mark). */
+  --brand: #7ea6ff;
+  --accent: #7ea6ff;
+  --accent-strong: #a9c4ff;
+  --accent-ink: #0b1838;
+  --accent-soft: #1f2d52;
+  --accent-soft-ink: #cfdeff;
   --danger: #f97066;
   --danger-bg: #b42318;
   --ok-bg: #1a7f4b;
   --bar: #0b0f14;
   --tip: #0f141b;
   --radius: 6px;
+  /* What the cards, sheets and the bar of a phone are made from (phone.css). */
+  --tap: 44px; /* the least a finger aims at, either way */
+  --space: 12px; /* from the edge of the screen, and between things on it */
+  --card-radius: 14px;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --sheet-radius: 20px;
+  --sheet-shadow: 0 -12px 40px rgba(0, 0, 0, 0.5);
+  --knob: #ffffff; /* the round part of a switch, in either theme */
+  --low-high: 64px; /* the bar at the bottom; what the phone keeps for itself under it comes on top */
   /* The chevron of a drop-down, in the colour of quiet text, so it is one small mark on every select. */
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239aa5b4' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --more-dots: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='4' viewBox='0 0 14 4' fill='%239aa5b4'%3E%3Ccircle cx='2' cy='2' r='1.5'/%3E%3Ccircle cx='7' cy='2' r='1.5'/%3E%3Ccircle cx='12' cy='2' r='1.5'/%3E%3C/svg%3E");
   /* What tells the parts of a chart apart, in this order and never more: checked for colour-blind
      eyes against the paper of each theme. `rest` is what was added up as "Others". */
   --series-1: #338ced;
@@ -51,15 +61,18 @@
   --paper: #ffffff;
   --ground: #f3f5f7;
   --hover: #f7f9fa;
-  --accent: #9e5018;
-  --accent-strong: #86420f;
+  --accent: #3355c4;
+  --accent-strong: #2743a6;
   --accent-ink: #ffffff;
-  --accent-soft: #f8e6d5;
-  --accent-soft-ink: #6b3409;
+  --accent-soft: #e4ebfd;
+  --accent-soft-ink: #223a8c;
   --danger: #b42318;
   --bar: #26292e;
+  --card-shadow: 0 1px 3px rgba(29, 37, 48, 0.12);
+  --sheet-shadow: 0 -12px 40px rgba(29, 37, 48, 0.25);
   --tip: #ffffff;
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235b6676' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --more-dots: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='4' viewBox='0 0 14 4' fill='%235b6676'%3E%3Ccircle cx='2' cy='2' r='1.5'/%3E%3Ccircle cx='7' cy='2' r='1.5'/%3E%3Ccircle cx='12' cy='2' r='1.5'/%3E%3C/svg%3E");
   --series-1: #257de0;
   --series-2: #f47230;
   --series-3: #00b894;

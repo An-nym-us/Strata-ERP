@@ -1,7 +1,7 @@
 // Who may do what: the rights a user's roles give, the record rules, the companies worked in, and the checks everything else asks.
 #pragma once
 
-#include "access/AccessPlan.h"
+#include "access/AccessPlan.h" // IWYU pragma: export
 #include "records/Environment.h"
 
 #include <cstdint>
@@ -41,17 +41,51 @@ namespace Strata::Core
 	// and what it may touch): made and changed by the login code alone, sudo and the system included (ROADMAP 351), since
 	// one written by hand with a token of the writer's choosing lets the writer in. Ending one is not refused.
 	bool IsKeyToLogIn(const FModelClass* Model);
-	// While one lives on this thread, the login code makes or changes such rows (login/AuthParts.h: MakeKeyRow,
-	// ChangeKeyRows); RequireRight refuses it to everything else.
-	class FMakingKeysToLogIn
+	// While one lives on this thread, code of the host itself does what is refused to everything else, sudo and the system
+	// included. `FWhat` only tells one kind of it from another.
+	template <typename FWhat>
+	class THostAlone
 	{
 	public:
-		FMakingKeysToLogIn();
-		~FMakingKeysToLogIn();
-		FMakingKeysToLogIn(const FMakingKeysToLogIn&) = delete;
-		FMakingKeysToLogIn& operator=(const FMakingKeysToLogIn&) = delete;
-		static bool IsOn();
+		THostAlone() noexcept
+		{
+			++Living();
+		}
+		~THostAlone()
+		{
+			--Living();
+		}
+		THostAlone(const THostAlone&) = delete;
+		THostAlone& operator=(const THostAlone&) = delete;
+		THostAlone(THostAlone&&) = delete;
+		THostAlone& operator=(THostAlone&&) = delete;
+		static bool IsOn() noexcept
+		{
+			return Living() > 0;
+		}
+
+	private:
+		static int& Living() noexcept
+		{
+			thread_local int Count = 0;
+			return Count;
+		}
 	};
+	// The login code makes or changes such rows (login/AuthParts.h: MakeKeyRow, ChangeKeyRows); RequireRight refuses it to
+	// everything else.
+	using FMakingKeysToLogIn = THostAlone<struct FKeysToLogIn>;
+	// What the host keeps about the database itself: the rows of ir.config_parameter whose key begins with "database." (which
+	// files are its own, src/records/FilePlace.h) or "strata." (which of its apps are off or run in spite of a mismatch,
+	// src/mounting/StoredApps.cpp). Written over, a database would take other files for its own, or find none of them, or run
+	// an app its operator never accepted: so they are the host's alone, whoever asks and whichever way, and no user finds them. The host says that it is
+	// the one with an FKeepingHostSettings.
+	using FKeepingHostSettings = THostAlone<struct FHostSettings>;
+	// Throws when a value given to this field of a record is the key of such a row.
+	void RequireNoHostSetting(const FModelClass* Model, const FField& Field, const FVal& Value);
+	// Throws when one of these records is such a row, which is about to be written or deleted.
+	void RequireNoHostSettings(FEnv* Env, const FModelClass* Model, const std::vector<st_id>& Ids);
+	// The condition that leaves such rows out of what a user finds; none for another model, and none under sudo.
+	std::vector<FStoreTerm> NoHostSettings(const FEnv* Env, const FModelClass* Model);
 	// Whether a record rule narrows `Perm` on the model for the environment's user. False under sudo.
 	bool HasRecordRules(FEnv* Env, const FModelClass* Model, uint32_t Perm);
 	bool RulesMayHideRecords(FEnv* Env, const FModelClass* LinkedModel);
@@ -85,7 +119,7 @@ namespace Strata::Core
 	// shares. A model's companies are its company_ids or its one company_id (none: every
 	// company's, and then what it links to must be every company's too). `Slots` are the fields
 	// written, or null for a new record. Throws an FError naming the field and the record.
-	void CheckCompanies(FEnv* Env, FCache* Cache, st_rs Records, const std::vector<uint32_t>* Slots);
+	void CheckCompanies(FEnv* Env, const FCache* Cache, st_rs Records, const std::vector<uint32_t>* Slots);
 	// Throws an FAccessError unless the user may do `Perm` to every one of these records by the
 	// record rules: one query. A record that is missing and one that is out of reach read the same.
 	void RequireRows(FEnv* Env, FModelClass* Model, uint32_t Perm, const std::vector<st_id>& Ids);
@@ -122,6 +156,9 @@ namespace Strata::Core
 	// key, a token's hash: there for nobody outside), and not when it is kept for roles the user
 	// holds none of (FField::Groups). True under sudo: code reads and writes every field.
 	bool FieldShown(FEnv* Env, const FModelClass* Model, const FField& Field);
+	// The same for whoever works through `Raw`, a record set's own environment, sudo or not: not what the last call into the
+	// host left on the environment behind it, which a user's records met inside the system's work would take (414).
+	bool FieldShownThrough(st_env* Raw, const FModelClass* Model, const FField& Field);
 	// The parts of a model's own order whose field the user sees; `bAllShown` is cleared when one is left out (S3).
 	std::string OrderShownTo(FEnv* Env, const FModelClass* Model, bool& bAllShown);
 	// Throws when a checked user searches, sorts, groups or totals by a field that is not there

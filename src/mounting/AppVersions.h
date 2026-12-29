@@ -10,7 +10,7 @@ namespace Strata::Core
 {
 
 	// Why this host cannot run a library that says this of itself; "" when it can: built for this interface or an
-	// earlier one that is still taken, with the same structs, and with a table of functions no longer than the host's.
+	// earlier one that is still taken, with the same structs, and with the very table of functions its interface has.
 	// Only its numbers are looked at; a library too old or too new may have nothing else where it is expected.
 	std::string WhyUnreadable(const st_app_info& Info);
 	// What a library says about itself; nullptr, with the reason, when this host cannot read it.

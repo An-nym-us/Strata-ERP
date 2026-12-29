@@ -1,43 +1,64 @@
 // The database manager's answers (DatabaseManager.h).
 #include "databases/DatabaseManager.h"
+#include "Strata/Sdk.h"
+#include "Strata/Server.h"
+#include "databases/DatabaseServers.h"
+#include "databases/DatabaseWork.h"
+#include "records/Files.h"
+#include "server/ServerSettings.h"
 
+#include "basics/Addresses.h"
 #include "basics/ConfigFile.h"
 #include "basics/Crypto.h"
-#include "basics/OpenFile.h"
+#include "basics/OutsideText.h"
 #include "basics/Secrets.h"
 #include "basics/Text.h"
+#include "basics/WithoutThrowing.h"
 #include "databases/DatabaseNames.h"
+#include "databases/DatabasesTurn.h"
+#include "databases/ManagerState.h"
 #include "login/LoginSlowdown.h"
+#include "login/Sessions.h"
 #include "server/HttpEdge.h"
 #include "server/ServerInput.h"
 #include "server/ServerReply.h"
 #include "server/Session.h"
 #include "server/SessionHeaders.h"
+#include "storage/PostgresConnection.h"
 #include "storage/PostgresDatabases.h"
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <format>
 #include <fstream>
+#include <functional>
+#include <iostream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace Strata::Databases
 {
+
+	const char* FSettingsFileClosed::what() const noexcept
+	{
+		return FError::what();
+	}
 
 	namespace
 	{
 		namespace FileSystem = std::filesystem;
 		using Server::FJson;
-		using FClock = std::chrono::steady_clock;
-
-		constexpr std::chrono::hours PassLasts{1};   // without being used
-		constexpr std::chrono::hours BackupLasts{1}; // until it was to be fetched
-		constexpr std::chrono::hours UploadLasts{6}; // since the last piece
 
 		std::string ValueOf(const Server::FHeaders& In, const std::string& Name)
 		{
@@ -64,9 +85,122 @@ namespace Strata::Databases
 			}
 			return Found->get<bool>();
 		}
+
+		// What anybody is told while what the manager keeps cannot be reached; why is in the log.
+		constexpr const char* Unreachable = "the database manager cannot reach what it keeps: try again in a moment, or ask whoever runs the server";
+
+		// review: what a browser that gave the master password once is known by, in a cookie no script reads: a made-up name
+		// and when that ends, sealed with the sealed master password, which no database and no client ever has. It opens
+		// nothing. It ends when the master password is changed, and tells its guesses from those of strangers (AskerOf).
+		std::string SealOfBrowser(const std::string& Name, const std::string& Until, const std::string& Master)
+		{
+			return Core::Crypto::Sealed(Master, "a browser of the database manager " + Name + " until " + Until);
+		}
+		int64_t SecondsNow() noexcept
+		{
+			return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+		}
+		std::string NewBrowser(const std::string& Master)
+		{
+			const std::string Name = Core::Crypto::Hex(Core::Crypto::RandomBytes(16));
+			const std::string Until = std::to_string(SecondsNow() + Core::Auth::DeviceSeconds);
+			return Name + "." + Until + "." + SealOfBrowser(Name, Until, Master);
+		}
+		// The name a browser was given, when what it sent is whole and not over; else empty.
+		std::string KnownBrowser(const std::string& Sent, const std::string& Master)
+		{
+			const std::vector<std::string> Parts = Core::Split(Sent, '.');
+			const bool bWhole = Parts.size() == 3 && Core::Crypto::SameSecret(Parts.at(2), SealOfBrowser(Parts.at(0), Parts.at(1), Master));
+			return bWhole && Core::WholeNumber(Parts.at(1)).value_or(0) > SecondsNow() ? Parts.at(0) : ""; // untested (> as >=): the very second it is over
+		}
+
+		// How often the sizes of the databases are asked again.
+		constexpr std::chrono::minutes SizesAskedEvery{1};
+
+		// The sizes of databases, as last found. On Windows PostgreSQL may take minutes to say one, as it waits for every file
+		// of the database that is being deleted, so no request waits for them: they are asked by a thread of their own, again
+		// when a database is new to it or a minute went by. A server that stops stops the asking and does not wait for it.
+		class FDatabaseSizes
+		{
+		public:
+			~FDatabaseSizes()
+			{
+				const std::scoped_lock<std::mutex> Lock(Mutex);
+				bStopping = true;
+				if (Stop)
+				{
+					Core::WithoutThrowing("stopping the question for the sizes of the databases", Stop); // untested (never so): a server that stops while sizes are asked
+				}
+			}
+			FDatabaseSizes() = default;
+			FDatabaseSizes(const FDatabaseSizes&) = delete;
+			FDatabaseSizes& operator=(const FDatabaseSizes&) = delete;
+			FDatabaseSizes(FDatabaseSizes&&) = delete;
+			FDatabaseSizes& operator=(FDatabaseSizes&&) = delete;
+			// Gives each the size found last, or -1 while none was; asks again as said above.
+			void Fill(const std::string& Server, std::vector<Core::FKeptDatabase>& Shown)
+			{
+				std::jthread Before; // the one that asked last, which has ended or is about to: let go of outside the lock
+				const std::scoped_lock<std::mutex> Lock(Mutex);
+				bool bNew = false;
+				for (Core::FKeptDatabase& One : Shown)
+				{
+					const auto Size = Sizes.find(One.Number);
+					bNew = bNew || Size == Sizes.end();
+					One.Size = Size == Sizes.end() ? -1 : Size->second;
+				}
+				// untested (never so; left out): only how often PostgreSQL is asked, which nothing else shows
+				if (Shown.empty() || bAsking || (!bNew && std::chrono::steady_clock::now() - Asked < SizesAskedEvery))
+				{
+					return;
+				}
+				Before = std::move(Asking);
+				Asking = std::jthread(Core::ForThread("asking for the sizes of the databases", [this, Where = std::string(Server), Some = Shown]() mutable
+				{ Ask(Where, Some); }));
+				bAsking = true;
+				Asked = std::chrono::steady_clock::now();
+			}
+
+		private:
+			void Ask(const std::string& Server, std::vector<Core::FKeptDatabase>& Some)
+			{
+				try
+				{
+					Core::FPostgresConnection Connection(Server); // with the patience every connection has: ten seconds of its own failed on a busy computer (826)
+					{
+						const std::scoped_lock<std::mutex> Lock(Mutex);
+						Stop = Connection.Stopper();
+						if (bStopping) // untested (never so): as in the destructor
+						{
+							return;
+						}
+					}
+					Core::AddSizes(Connection, Some);
+				}
+				catch (const std::exception& Problem)
+				{ // untested: PostgreSQL away; they are asked again a minute later
+					std::cerr << "strata: the sizes of the databases could not be asked: " << Core::ForLog(Problem) << "\n";
+				}
+				const std::scoped_lock<std::mutex> Lock(Mutex);
+				Stop = nullptr;
+				Sizes.clear(); // those gone go too
+				for (const Core::FKeptDatabase& One : Some)
+				{
+					Sizes[One.Number] = One.Size;
+				}
+				bAsking = false;
+			}
+
+			std::mutex Mutex{}; // of all below but Asking
+			std::map<int64_t, int64_t> Sizes{};
+			std::chrono::steady_clock::time_point Asked{};
+			bool bAsking = false, bStopping = false;
+			std::function<void()> Stop{}; // the statement under way
+			std::jthread Asking{};        // last: it uses the others
+		};
 	} // namespace
 
-	std::string KeepMasterPassword(const std::string& File, const std::string& New)
+	std::string KeepMasterPassword(const std::string& File, const std::string& New, const std::function<void()>& BeforeKept)
 	{
 		if (New.size() < MinMasterPassword)
 		{
@@ -81,178 +215,239 @@ namespace Strata::Databases
 		const std::string Text{std::istreambuf_iterator<char>(In), {}};
 		if (!In)
 		{
-			throw FError("the settings file cannot be read: " + File);
+			throw FSettingsFileClosed("the settings file cannot be read: " + File);
 		}
 		In.close();
-		Core::WritePrivateFile(Core::PathFrom(File), Core::WithConfigValue(Text, "admin_passwd", Sealed));
+		if (BeforeKept)
+		{
+			BeforeKept();
+		}
+		try
+		{
+			Core::RewriteFile(Core::PathFrom(File), Core::WithConfigValue(Text, "admin_passwd", Sealed));
+		}
+		catch (const std::exception& Problem)
+		{
+			throw FSettingsFileClosed("the settings file cannot be written: " + std::string(Problem.what()));
+		}
 		return Sealed;
 	}
 
 	struct FDatabaseManager::FImpl
 	{
-		// What is being done, or was done last.
-		struct FTask
-		{
-			std::string What, Name, Problem;
-			uint64_t Done = 0, Of = 0;
-			bool bGoing = true;
-			std::string Backup; // the word its file is fetched with
-		};
-		struct FKept
-		{
-			FileSystem::path Path;
-			std::string Name;
-			uint64_t Size = 0;
-			FClock::time_point Until;
-		};
-		struct FUpload
-		{
-			FileSystem::path Path;
-			uint64_t Size = 0, Received = 0;
-			FClock::time_point Until;
-		};
+		FImpl() = default;
+		FImpl(const FImpl&) = delete;
+		FImpl& operator=(const FImpl&) = delete;
+		FImpl(FImpl&&) = delete;
+		FImpl& operator=(FImpl&&) = delete;
+		~FImpl() = default;
 
-		FWorkSetup Setup;
-		std::shared_ptr<FDatabaseServers> Servers;
-		Core::Auth::FLoginSlowdown Slowdown;
-		std::mutex Mutex; // of all below but the last three
-		std::string Master;
-		std::map<std::string, FClock::time_point> Passes; // by what SHA-256 makes of them
-		std::map<std::string, FKept> Backups;
-		std::map<std::string, FUpload> Uploads;
-		std::optional<FTask> Task;
-		std::atomic<bool> bStopping{false};
-		std::atomic<int64_t> MinutesAhead{0}; // how far the tests moved the clock
-		std::jthread Worker;                  // last: it uses all the others
-
-		FClock::time_point Now() const
-		{
-			return FClock::now() + std::chrono::minutes(MinutesAhead.load());
-		}
+		const std::string OpeningKey = Core::Crypto::Hex(Core::Crypto::RandomBytes(16)); // of its address on this computer
+		FWorkSetup Setup{};
+		std::shared_ptr<FDatabaseServers> Servers{};
+		std::shared_ptr<FManagerState> State{}; // a backup that is being fetched uses it too
+		Core::Auth::FWaitingPlaces Places{};    // to wait in with a master password
+		FDatabaseSizes Sizes{};
+		std::mutex Mutex{}; // of the three below
+		std::string Master{};
+		std::shared_ptr<FDatabasesTurn> Doing{}; // the work this server does, or did last
+		std::jthread Worker{};                   // last: it uses all the others
 
 		// ---- who it is ----
 
-		static std::string KeyOf(const Server::FHeaders& In)
+		// The work under way and the answers, but for what a stranger is told when PostgreSQL cannot be reached.
+		Server::FReply Answer(const std::string& Method, const std::string& Path, const std::string& Body, const Server::FHeaders& In);
+
+		// What is asked of PostgreSQL before anybody is known. When it cannot be answered, the asker is told only that: what
+		// went wrong, in libpq's words, names the host, the port, the user and the database, and goes to the server's log.
+		template <typename FAsk>
+		static auto BeforeKnown(const FAsk& Ask) -> decltype(Ask())
 		{
-			return Core::Crypto::Sha256Hex(Server::Session::BearerOf(In));
+			try
+			{
+				return Ask();
+			}
+			catch (const Core::FNoConnection&)
+			{ // the log has said why
+				Server::RefuseRequest(503, Unreachable);
+			}
+			catch (const std::exception& Problem)
+			{
+				std::cerr << "strata: the database manager could not reach what it keeps in PostgreSQL: " << Core::ForLog(Problem) << "\n";
+				Server::RefuseRequest(503, Unreachable);
+			}
 		}
+		// Who did what, when and from where, for whoever looks after the server.
+		// review: never a password, a pass or a word; a name in it is one a database may have
+		void WriteDown(const std::string& Address, const std::string& Happened) const
+		{
+			const std::string Now = Strata::FDatetimeValue{Strata::Now().Micros / 1000000 * 1000000}.ToString(); // to the second
+			Setup.WriteDown(std::format("database manager, {} UTC, from {}: {}", Now, Address, Core::PlainText(Happened, Core::EReader::Log)));
+		}
+		// What passes and words are kept under: the sealed master password this server has now, by what SHA-256 makes of it.
+		std::string PassesUnder()
+		{
+			const std::scoped_lock<std::mutex> Lock(Mutex);
+			return Core::Crypto::Sha256Hex(Master);
+		}
+		// Whether the pass sent is one, given under this server's master password: one that cannot be is refused without
+		// asking PostgreSQL.
 		bool HasPass(const Server::FHeaders& In)
 		{
-			const std::lock_guard Lock(Mutex);
-			const auto Found = Passes.find(KeyOf(In));
-			if (Found == Passes.end() || Found->second < Now()) // untested (always so, "<" as "<="): the very nanosecond it ends
+			const std::string Pass = Server::Session::BearerOf(In);
+			return Core::Crypto::IsTokenShaped(Pass) && State->UsePass(Core::Crypto::Sha256Hex(Pass), PassesUnder());
+		}
+		// review: a request that waited out its delay is carried out only when the master password it was checked against is
+		// still this server's, so that one changed meanwhile ends what was asked with the old one. Called under Mutex.
+		void RefuseChangedMaster(const std::string& Checked) const
+		{
+			if (Master != Checked) // untested (never so): guesses wait in turn, so a change asked later is checked later; this is for the moment between
 			{
-				return false;
+				throw Server::FProblem(403, "That is not the master password.", "WrongMasterPassword");
 			}
-			Found->second = Now() + PassLasts;
-			return true;
 		}
 		void RefuseWithoutPass(const Server::FHeaders& In)
 		{
-			if (!HasPass(In))
+			if (!BeforeKnown([&]
+			{ return HasPass(In); }))
 			{
-				throw Server::FProblem{401, "give the master password first", "MasterPasswordRequired"};
+				throw Server::FProblem(401, "give the master password first", "MasterPasswordRequired");
 			}
 		}
-		// review: a guess costs the time an Argon2id hash takes, and each wrong one from anywhere makes the next wait longer.
-		void CheckMaster(const std::string& Given, const Server::FHeaders& In)
+		// Who gives a master password, as guesses are counted and places to wait in are given.
+		struct FAsker
+		{
+			std::string Who{};     // what SHA-256 makes of what tells them apart
+			st_id Known = 0;       // as the places tell them apart; 0: a stranger
+			std::string Network{}; // where a stranger comes from
+		};
+		// review: whoever holds a pass, and a browser that entered before, wait for their own wrong guesses alone and in
+		// places strangers cannot fill. All others are told apart by the network they come from, and wait for each other's
+		// too (CountGuess): the owner at a new browser waits half a minute at the most, and is told to try again in a moment
+		// (429) while strangers from two networks or more keep all four places of this server filled.
+		static FAsker AskerOf(const Server::FHeaders& In, const std::string& Master, bool bPass)
+		{
+			FAsker Out;
+			const std::string Browser = bPass ? "" : KnownBrowser(Server::Session::FSentHeaders(In).ManagerToken(), Master);
+			if (!bPass && Browser.empty())
+			{
+				const std::string Network = Core::NetworkOfAddress(ValueOf(In, Server::RemoteAddress));
+				Out.Who = Core::Crypto::Sha256Hex("network " + Network);
+				Out.Network = Network;
+				return Out;
+			}
+			Out.Who = Core::Crypto::Sha256Hex(bPass ? "pass " + Server::Session::BearerOf(In) : "browser " + Browser);
+			Out.Known = NumberAs<st_id>(std::stoull(Out.Who.substr(0, 15), nullptr, 16)) + 1; // never 0
+			return Out;
+		}
+		// review: a guess costs the time an Argon2id hash takes, and each wrong one makes the next wait longer, on every
+		// server, as it is counted in PostgreSQL before it is looked at. A place to wait in comes first of all: whoever has
+		// none asks nothing of PostgreSQL. Gives the sealed password it was checked against.
+		std::string CheckMaster(const std::string& Given, const Server::FHeaders& In, bool bPass)
 		{
 			std::string Kept;
 			{
-				const std::lock_guard Lock(Mutex);
+				const std::scoped_lock<std::mutex> Lock(Mutex);
 				Kept = Master;
 			}
 			if (Kept.empty())
 			{
-				throw Server::FProblem{403, "no master password is set yet: whoever runs this server sets one with `strata master-password`", "NoMasterPassword"};
+				throw Server::FProblem(403, "no master password is set yet: whoever runs this server sets one with `strata master-password`", "NoMasterPassword");
 			}
-			using Core::Auth::EOutcome;
-			const std::optional<EOutcome> Came = Slowdown.Check("master", 0, ValueOf(In, Server::RemoteAddress), [&]
-			{
-				bool bReplace = false;
-				return Core::Crypto::CheckPassword(Given, Kept, bReplace) ? EOutcome::Right : EOutcome::Wrong;
-			});
-			if (!Came) // untested: too many guesses waiting at once; FLoginSlowdown's own tests fill its queue
+			const FAsker Asker = AskerOf(In, Kept, bPass);
+			const Core::Auth::FHeldPlace Place(Places, Asker.Known, Asker.Network);
+			if (!Place.bMine)
 			{
 				Server::RefuseRequest(429, "others are trying at this moment: try again in a moment");
 			}
-			if (*Came != EOutcome::Right)
+			Setup.WaitOut(BeforeKnown([&]
+			{ return State->CountGuess(Asker.Who, Asker.Known == 0); }));
+			bool bReplace = false;
+			if (!Core::Crypto::CheckPassword(Given, Kept, bReplace))
 			{
-				throw Server::FProblem{403, "That is not the master password.", "WrongMasterPassword"};
+				WriteDown(ValueOf(In, Server::RemoteAddress), "gave a wrong master password");
+				throw Server::FProblem(403, "That is not the master password.", "WrongMasterPassword");
 			}
+			BeforeKnown([&]
+			{ State->TakeBackGuess(Asker.Who, Asker.Known == 0); });
+			return Kept;
 		}
 
 		// ---- the work ----
 
-		// Starts a piece of work, when there is none: `Carry` carries it out. Gives the answer to who asked for it.
-		Server::FReply Start(const std::string& What, const std::string& Name, std::function<void(const FDatabaseWork&)> Carry)
+		// Carries out a piece of work, with the turn it was given.
+		using FCarry = std::function<void(const FDatabaseWork&, FDatabasesTurn&)>;
+
+		// Starts a piece of work, when nobody does one: `Carry` carries it out. Gives the answer to who asked for it.
+		// `To`: the name of what is made of it.
+		Server::FReply Start(const std::string& What, const std::string& Name, const Server::FHeaders& Who, FCarry Carry, const std::string& To = "")
 		{
-			const std::lock_guard Lock(Mutex);
-			if (Task && Task->bGoing) // untested: no test holds a piece of work going without leaning on how quick the computer is
+			const std::string Address = ValueOf(Who, Server::RemoteAddress);
+			const std::string Asked = What + " " + Name + (To.empty() ? "" : " as " + To);
+			std::shared_ptr<FDatabasesTurn> Turn;
+			try
 			{
-				Server::RefuseRequest(409, "one thing at a time: " + Task->Name + " is being worked on");
+				Turn = std::make_shared<FDatabasesTurn>(*State, What, Name, Setup.TurnLease, PassesUnder());
 			}
-			Task = FTask{What, Name, "", 0, 0, true, ""};
-			Worker = std::jthread([this, Work = std::move(Carry)]
+			catch (const FTurnTaken& Taken)
 			{
-				std::string Problem;
-				try
+				Server::RefuseRequest(409, Taken.what());
+			}
+			WriteDown(Address, "asked for: " + Asked);
+			std::shared_ptr<FDatabasesTurn> DoneBefore; // ended outside the lock, below: an earlier worker may still be ending
+			std::jthread WorkedBefore;
+			{
+				const std::scoped_lock<std::mutex> Lock(Mutex);
+				DoneBefore = std::exchange(Doing, Turn);
+				WorkedBefore = std::move(Worker);
+				Worker = std::jthread(Core::ForThread("a piece of work of the database manager", [this, Turn, From = std::string(Address), Wish = std::string(Asked), Work = std::move(Carry)]
 				{
-					Work(FDatabaseWork(Setup, *Servers, [this](uint64_t Done, uint64_t Of)
-					{ NoteProgress(Done, Of); }));
-				}
-				catch (const std::exception& Wrong)
-				{
-					Problem = *Wrong.what() ? Wrong.what() : "it did not go well, and nobody said why";
-				}
-				const std::lock_guard Held(Mutex);
-				Task->bGoing = false;
-				Task->Problem = Problem;
-			});
-			return Server::Reply(FJson{{"work", TaskJson()}}, 202);
+					std::string Problem;
+					try
+					{
+						Work(FDatabaseWork(Setup, *Servers, *Turn), *Turn);
+					}
+					catch (const Core::FNoConnection&)
+					{ // untested: PostgreSQL away in the middle of the work; the log has said why
+						Problem = Unreachable;
+					}
+					catch (const FError& Wrong)
+					{
+						Problem = Wrong.what();
+					}
+					catch (const std::exception& Wrong)
+					{ // the system's own words, which name folders of this computer: for the log
+						std::cerr << "strata: a piece of work of the database manager did not go well: " << Core::ForLog(Wrong) << "\n";
+						Problem = "it did not go well: the server's log says why";
+					}
+					WriteDown(From, (Problem.empty() ? "done: " + Wish : "not done: " + Wish + ": " + Problem));
+					Turn->Finish(Problem);
+				}));
+			}
+			return Server::Reply(FJson{{"work", WorkJson({.What = What, .Name = Name, .Problem = "", .Done = 0, .Of = 0, .bGoing = true, .Backup = "", .Under = PassesUnder()})}}, 202);
 		}
-		void NoteProgress(uint64_t Done, uint64_t Of)
+		// What whoever has a pass is shown of a piece of work.
+		// review: servers with another dbfilter and master password may use the same PostgreSQL user, and so the same turn. Of
+		// what one of them does only that it is at work is said here, never the name nor the backup.
+		FJson WorkJson(const FWorkState& Work)
 		{
-			if (bStopping) // untested: a server stopped in the middle of a piece of work, which only ends sooner for it
+			FJson Out;
+			const std::string Under = PassesUnder();
+			if (Work.What.empty() || Work.Under != Under)
 			{
-				throw FError("the server was stopped");
+				Out = Work.bGoing ? FJson{{"what", "other"}, {"name", ""}, {"going", true}, {"done", 0}, {"of", 0}, {"problem", ""}, {"stopping", false}} : FJson();
+				return Out;
 			}
-			const std::lock_guard Lock(Mutex);
-			if (Task) // untested (always so): progress is told only while a piece of work is under way
-			{
-				Task->Done = Done;
-				Task->Of = Of;
+			Out = FJson{{"what", Work.What}, {"name", Work.Name}, {"going", Work.bGoing}, {"done", Work.Done}, {"of", Work.Of}, {"problem", Work.Problem}, {"stopping", Work.bToStop}};
+			if (Work.What == "restore")
+			{ // how many seconds it may take in all; 0: no limit
+				Out["longest"] = Setup.Options.RestoreSeconds;
 			}
-		}
-		// The caller holds the mutex.
-		FJson TaskJson() const
-		{
-			if (!Task)
+			if (const std::optional<FKeptBackup> Kept = Work.Backup.empty() ? std::nullopt : State->BackupOf(Work.Backup, Under))
 			{
-				return nullptr;
-			}
-			FJson Out{{"what", Task->What}, {"name", Task->Name}, {"going", Task->bGoing}, {"done", Task->Done}, {"of", Task->Of}, {"problem", Task->Problem}};
-			if (const auto Found = Backups.find(Task->Backup); Found != Backups.end())
-			{
-				Out["backup"] = FJson{{"link", std::string(Server::DatabasesPath) + "/backup/" + Found->first}, {"name", Found->second.Name}, {"size", Found->second.Size}};
+				Out["backup"] = FJson{{"name", Kept->Name}, {"size", Kept->Size}};
 			}
 			return Out;
-		}
-
-		// Lets go of what nobody came back for.
-		void ForgetOld()
-		{
-			const std::lock_guard Lock(Mutex);
-			const FClock::time_point At = Now();
-			std::erase_if(Passes, [&](const auto& One)
-			{ return One.second < At; }); // untested (always so): only frees memory, as HasPass refuses an ended pass anyway
-			const auto Gone = [&](const auto& One)
-			{
-				std::error_code Problem;
-				return One.second.Until < At && (FileSystem::remove(One.second.Path, Problem) || !Problem); // one still being read stays for now
-			};
-			std::erase_if(Backups, Gone);
-			std::erase_if(Uploads, Gone);
 		}
 
 		// `bOrHalfRemoved`: or one whose removal was cut off, which can only be removed.
@@ -266,23 +461,23 @@ namespace Strata::Databases
 			}
 			return Name;
 		}
-		std::vector<Core::FKeptDatabase> Kept() const
+		[[nodiscard]] std::vector<Core::FKeptDatabase> Kept() const
 		{
 			return Core::ListDatabases(Server::ConnectionOf(Setup.Options, "postgres"));
 		}
 		// One whose removal was cut off (PostgreSQL stopped in the middle of it), of a name this manager serves.
-		// review: the manager removes a database that no server of it has: only one of its own PostgreSQL user's (ListDatabases),
+		// The manager removes a database that no server of it has: only one of its own PostgreSQL user's (ListDatabases),
 		// that PostgreSQL marked as no longer valid, of a name it would serve
-		bool IsHalfRemoved(const Core::FKeptDatabase& One) const
+		[[nodiscard]] bool IsHalfRemoved(const Core::FKeptDatabase& One) const
 		{
 			return One.bHalfRemoved && WhyNoName(One.Name).empty() && CanBeOpened(Setup.Options.DatabaseFilter, One.Name);
 		}
-		bool IsHalfRemoved(const std::string& Name) const
+		[[nodiscard]] bool IsHalfRemoved(const std::string& Name) const
 		{
 			return std::ranges::any_of(Kept(), [&](const Core::FKeptDatabase& One)
 			{ return One.Name == Name && IsHalfRemoved(One); });
 		}
-		std::string NewName(const FJson& In) const
+		[[nodiscard]] std::string NewName(const FJson& In) const
 		{
 			const std::string Name = TextUnder(In, "name");
 			if (const std::string Why = WhyNotNew(Setup.Options, Name); !Why.empty())
@@ -291,135 +486,132 @@ namespace Strata::Databases
 			}
 			return Name;
 		}
-		FileSystem::path PassingFile() const
-		{
-			Core::MakePrivateFolder(PassingFolder(Setup.Options)); // whole backups wait here
-			return PassingFolder(Setup.Options) / Core::Crypto::Hex(Core::Crypto::RandomBytes(16));
-		}
 
 		// ---- the answers ----
 
+		// POST /enter: anybody may ask; for the master password it gives a pass, which any server sharing this PostgreSQL accepts
+		// for an hour after it was last used. Only what SHA-256 makes of the pass is kept. The browser is known from then on.
 		Server::FReply Enter(const FJson& In, const Server::FHeaders& Who)
 		{
-			CheckMaster(TextUnder(In, "password"), Who);
+			const std::string Checked = CheckMaster(TextUnder(In, "password"), Who, false);
 			const std::string Pass = Core::Crypto::NewToken();
-			const std::lock_guard Lock(Mutex);
-			Passes[Core::Crypto::Sha256Hex(Pass)] = Now() + PassLasts;
-			return Server::Reply(FJson{{"pass", Pass}});
+			const std::scoped_lock<std::mutex> Lock(Mutex); // so that no pass is kept for a password changed meanwhile
+			RefuseChangedMaster(Checked);
+			BeforeKnown([&]
+			{ State->KeepPass(Core::Crypto::Sha256Hex(Pass), Core::Crypto::Sha256Hex(Checked)); });
+			WriteDown(ValueOf(Who, Server::RemoteAddress), "entered");
+			Server::FReply Out = Server::Reply(FJson{{"pass", Pass}});
+			Out.Headers.emplace_back("Set-Cookie", Server::Session::FSentHeaders(Who).ManagerCookie(NewBrowser(Checked), Core::Auth::DeviceSeconds));
+			return Out;
 		}
+		// GET with a pass: the databases this server's filter lets through, with their size, state and address, and the piece of
+		// work under way or done last, by whichever server.
 		Server::FReply List(const Server::FHeaders& Who)
 		{
 			const std::vector<std::string> Names = Servers->Names();
+			std::vector<Core::FKeptDatabase> Shown = Kept();
+			std::erase_if(Shown, [&](const Core::FKeptDatabase& One)
+			{ return std::ranges::find(Names, One.Name) == Names.end() && !IsHalfRemoved(One); });
+			Sizes.Fill(Server::ConnectionOf(Setup.Options, "postgres"), Shown);
 			FJson All = FJson::array();
-			for (const Core::FKeptDatabase& One : Kept())
+			for (const Core::FKeptDatabase& One : Shown)
 			{
 				if (std::ranges::find(Names, One.Name) != Names.end())
 				{
-					All.push_back(FJson{{"name", One.Name}, {"size", One.Size}, {"state", Servers->StateOf(One.Name)}, {"address", AddressOf(Setup.Options.DatabaseFilter, One.Name, ValueOf(Who, Server::HostName))}});
+					All.push_back(FJson{{"name", One.Name}, {"size", One.Size < 0 ? FJson() : FJson(One.Size)}, {"state", Servers->StateOf(One.Name)}, {"address", AddressOf(Setup.Options.DatabaseFilter, One.Name, ValueOf(Who, Server::HostName))}});
 				}
-				else if (IsHalfRemoved(One))
+				else
 				{
 					All.push_back(FJson{{"name", One.Name}, {"size", 0}, {"state", "half-removed"}, {"address", ""}});
 				}
 			}
-			const std::lock_guard Lock(Mutex);
-			return Server::Reply(FJson{{"databases", std::move(All)}, {"work", TaskJson()}});
+			return Server::Reply(FJson{{"databases", std::move(All)}, {"work", WorkJson(ReadWork(*State))}});
 		}
-		Server::FReply Backup(const FJson& In)
+		Server::FReply Backup(const FJson& In, const Server::FHeaders& Who)
 		{
 			const std::string Source = NameThatIsThere(In, "database");
 			const bool bFiles = ChoiceUnder(In, "files");
-			return Start("backup", Source, [this, Source, bFiles](const FDatabaseWork& Work)
+			return Start("backup", Source, Who, [this, Which = std::string(Source), bFiles](const FDatabaseWork& Work, FDatabasesTurn& Turn)
 			{
-				FKept Kept{PassingFile(), Source + "_" + FDateValue::Today().ToString() + ".zip", 0, FClock::time_point::max()};
-				try
-				{
-					Work.Backup(Source, bFiles, Kept.Path);
-				}
-				catch (const std::exception&)
-				{ // untested: a backup that fails half way (a full disk, PostgreSQL gone)
-					std::error_code Ignored;
-					FileSystem::remove(Kept.Path, Ignored);
-					throw;
-				}
-				Kept.Size = FileSystem::file_size(Kept.Path);
-				Kept.Until = Now() + BackupLasts;
-				const std::string Word = Core::Crypto::NewToken();
-				const std::lock_guard Lock(Mutex);
-				Backups[Word] = std::move(Kept);
-				Task->Backup = Word;
+				Work.Backup(Which, bFiles, [&](const FileSystem::path& Made)
+				{ Turn.NoteBackup(State->KeepBackup(Made, Which + "_" + FDateValue::Today().ToString() + ".zip", PassesUnder(), Turn.Teller())); });
 			});
 		}
-		Server::FReply Restore(const FJson& In)
+		Server::FReply Restore(const FJson& In, const Server::FHeaders& Who)
 		{
-			const std::string Name = NewName(In), Id = TextUnder(In, "upload");
-			const bool bCopy = ChoiceUnder(In, "copy"), bSilent = ChoiceUnder(In, "silent");
-			FileSystem::path Path;
+			const std::string Name = NewName(In);
+			const std::string File = Core::Crypto::Sha256Hex(TextUnder(In, "upload"));
+			const bool bCopy = ChoiceUnder(In, "copy");
+			const bool bSilent = ChoiceUnder(In, "silent");
+			const std::optional<uint64_t> Size = State->SizeOfUpload(File);
+			if (!Size)
 			{
-				const std::lock_guard Lock(Mutex);
-				const auto Found = Uploads.find(Id);
-				if (Found == Uploads.end() || Found->second.Received != Found->second.Size)
-				{
-					Server::RefuseRequest(422, "the backup has not arrived whole: send it again");
-				}
-				Path = Found->second.Path;
-				Found->second.Until = FClock::time_point::max(); // it is needed until the work is done; untested: a restore that lasts hours
+				Server::RefuseRequest(422, "the backup has not arrived whole: send it again");
 			}
-			return Start("restore", Name, [this, Name, Id, Path, bCopy, bSilent](const FDatabaseWork& Work)
+			return Start("restore", Name, Who, [this, Called = std::string(Name), Upload = std::string(File), Bytes = *Size, bCopy, bSilent](const FDatabaseWork& Work, FDatabasesTurn& Turn)
 			{
-				const auto Forget = [&]
-				{
-					const std::lock_guard Lock(Mutex);
-					Uploads[Id].Until = Now() + UploadLasts; // it can be tried again, under another name perhaps
-				};
-				try
-				{
-					Work.Restore(Path, Name, bCopy, bSilent);
-				}
-				catch (const std::exception&)
-				{
-					Forget();
-					throw;
-				}
-				Forget();
+				Work.Restore([&](const FileSystem::path& To)
+				{ State->CopyUpload(Upload, Bytes, To, Turn.Teller()); }, Called, bCopy, bSilent);
 			});
 		}
-		Server::FReply ChangeMaster(const FJson& In)
+		Server::FReply ChangeMaster(const FJson& In, const Server::FHeaders& Who, const std::string& Checked)
 		{
-			std::string Sealed;
+			const std::string New = TextUnder(In, "password");
+			const std::scoped_lock<std::mutex> Lock(Mutex);
+			RefuseChangedMaster(Checked);
+			const std::string Before = Master;
+			bool bEnded = false;
+			try
+			{ // the passes end first, once the new one is known to be taken: whoever came in with the old one gives the new one, or nothing changes
+				// review: the order of a change: passes, settings file, memory, and other servers that hold the old one; also when it stops halfway
+				Master = KeepMasterPassword(Setup.Options.File, New, [&]
+				{ State->EndPasses(); bEnded = true; });
+			}
+			catch (const FSettingsFileClosed& Problem)
+			{ // where the file is on this computer is for the log
+				std::cerr << "strata: the master password was not changed: " << Core::ForLog(Problem) << "\n";
+				Server::RefuseRequest(422, std::string("this server cannot read or write its settings file (its log says why): the master password was not changed. Use `strata master-password` on the server. ") +
+				                               (bEnded ? "The passes are ended already: enter again with the old one" : "The passes go on"));
+			}
+			WriteDown(ValueOf(Who, Server::RemoteAddress), "changed the master password");
 			try
 			{
-				Sealed = KeepMasterPassword(Setup.Options.File, TextUnder(In, "password"));
+				State->TakeAlong(Core::Crypto::Sha256Hex(Before), Core::Crypto::Sha256Hex(Master));
 			}
-			catch (const FileSystem::filesystem_error&)
-			{                                                                                                                   // untested: a settings file the server may not write
-				Server::RefuseRequest(422, "the settings file cannot be written by this server: use `strata master-password`"); // untested: as above
+			catch (const std::exception& Problem)
+			{ // untested: PostgreSQL away at that moment; the password is changed all the same
+				std::cerr << "strata: the backups made under the old master password can be fetched no more: " << Core::ForLog(Problem) << "\n";
 			}
-			const std::lock_guard Lock(Mutex);
-			Master = Sealed;
-			Passes.clear(); // whoever came in with the old one gives the new one
 			return Server::Reply(FJson{{"changed", true}});
 		}
 
 		// What changes something: the master password comes with it each time.
 		Server::FReply Change(const std::string& What, const FJson& In, const Server::FHeaders& Who)
 		{
-			CheckMaster(TextUnder(In, "master"), Who);
+			const std::string Checked = CheckMaster(TextUnder(In, "master"), Who, true);
+			if (What != "password")
+			{
+				const std::scoped_lock<std::mutex> Lock(Mutex);
+				RefuseChangedMaster(Checked);
+			}
 			if (What == "create")
 			{
-				const std::string Name = NewName(In), Login = TextUnder(In, "login"), Password = TextUnder(In, "password");
+				const std::string Name = NewName(In);
+				const std::string Login = TextUnder(In, "login");
+				const std::string Password = TextUnder(In, "password");
 				if (Core::Trimmed(Login).empty() || Password.empty())
 				{ // else the first administrator would keep the login admin and the password admin
 					Server::RefuseRequest(422, "the first administrator needs a login and a password");
 				}
-				return Start(What, Name, [Name, Login, Password](const FDatabaseWork& Work)
-				{ Work.Create(Name, Login, Password); });
+				return Start(What, Name, Who, [Called = std::string(Name), Person = std::string(Login), Secret = std::string(Password)](const FDatabaseWork& Work, FDatabasesTurn&)
+				{ Work.Create(Called, Person, Secret); });
 			}
 			if (What == "duplicate")
 			{
-				const std::string Source = NameThatIsThere(In, "database"), Name = NewName(In);
-				return Start(What, Source, [Source, Name, bSilent = ChoiceUnder(In, "silent")](const FDatabaseWork& Work)
-				{ Work.Copy(Source, Name, bSilent); });
+				const std::string Source = NameThatIsThere(In, "database");
+				const std::string Name = NewName(In);
+				return Start(What, Source, Who, [From = std::string(Source), Called = std::string(Name), bSilent = ChoiceUnder(In, "silent")](const FDatabaseWork& Work, FDatabasesTurn&)
+				{ Work.Copy(From, Called, bSilent); }, Name);
 			}
 			if (What == "remove")
 			{
@@ -428,70 +620,93 @@ namespace Strata::Databases
 				{
 					Server::RefuseRequest(422, "type the name of the database again, letter for letter: nothing was removed");
 				}
-				return Start(What, Name, [Name](const FDatabaseWork& Work)
-				{ Work.Remove(Name); });
+				return Start(What, Name, Who, [Called = std::string(Name)](const FDatabaseWork& Work, FDatabasesTurn&)
+				{ Work.Remove(Called); });
 			}
-			return What == "backup" ? Backup(In) : What == "restore" ? Restore(In)
-			                                                         : ChangeMaster(In);
+			if (What == "backup")
+			{
+				return Backup(In, Who);
+			}
+			return What == "restore" ? Restore(In, Who) : ChangeMaster(In, Who, Checked);
 		}
 
 		// A backup that comes in pieces: begun with its size, then each piece from where the last one ended.
-		Server::FReply BeginUpload(const FJson& In)
+		[[nodiscard]] Server::FReply BeginUpload(const FJson& In) const
 		{
 			const std::optional<int64_t> Size = Server::NumberUnder(In, "size", INT64_MAX, "\"size\" has to be how many bytes the backup has");
-			const FileSystem::path Path = PassingFile();
-			if (!Size || static_cast<uint64_t>(*Size) > FileSystem::space(Path.parent_path()).available) // untested (always so, ">" as ">="): a disk with exactly that room
+			MakeWorkFolder(PassingFolder(Setup.Options));                                                    // it is brought back from there
+			if (!Size || std::cmp_greater(*Size, FileSystem::space(PassingFolder(Setup.Options)).available)) // untested (> as >=): a disk with exactly that room
 			{
 				Server::RefuseRequest(422, "there is no room on the server for a backup of this size");
 			}
 			const std::string Id = Core::Crypto::NewToken();
-			const std::lock_guard Lock(Mutex);
-			Uploads[Id] = FUpload{Path, static_cast<uint64_t>(*Size), 0, Now() + UploadLasts};
-			return Server::Reply(FJson{{"id", Id}, {"piece", uint64_t(8) * 1024 * 1024}});
+			if (!State->BeginUpload(Core::Crypto::Sha256Hex(Id), static_cast<uint64_t>(*Size)))
+			{
+				Server::RefuseRequest(429, "as many backups as may be are being sent at this moment: try again once one of them has arrived");
+			}
+			return Server::Reply(FJson{{"id", Id}, {"piece", Core::FilePieceBytes}});
 		}
-		Server::FReply TakePiece(const std::string& Where, const std::string& Bytes)
+		// POST /upload/<id>/<at> with a pass: one piece of a backup being sent, kept where the files are, which only counts where
+		// the last piece ended; any server takes the next one. Says how many bytes have arrived.
+		[[nodiscard]] Server::FReply TakePiece(const std::string& Where, const std::string& Bytes) const
 		{
 			const size_t Slash = Where.find('/');
-			const std::lock_guard Lock(Mutex);
-			const auto Found = Uploads.find(Where.substr(0, Slash));
-			if (Found == Uploads.end() || Slash == std::string::npos)
+			if (Slash == std::string::npos)
 			{
-				Server::RefuseRequest(404, "this backup is not being sent any more: begin again");
+				Server::RefuseRequest(404, UploadGone);
 			}
-			FUpload& Upload = Found->second;
-			if (Where.substr(Slash + 1) != std::to_string(Upload.Received) || Bytes.size() > Upload.Size - Upload.Received)
-			{
-				Server::RefuseRequest(409, "the next piece begins at byte " + std::to_string(Upload.Received));
-			}
-			std::ofstream Out(Upload.Path, std::ios::binary | std::ios::app);
-			Out << Bytes;
-			Out.close(); // untested (always so): it closes going out of scope; here, to ask whether all was written
-			if (!Out)    // untested: a full disk
-			{
-				Server::RefuseRequest(507, "there is no room left on the server"); // untested: a full disk
-			}
-			Upload.Received += Bytes.size();
-			Upload.Until = Now() + UploadLasts;
-			return Server::Reply(FJson{{"received", Upload.Received}});
+			return Server::Reply(FJson{{"received", State->TakePiece(Core::Crypto::Sha256Hex(Where.substr(0, Slash)), Where.substr(Slash + 1), Bytes)}});
 		}
-		Server::FReply SendBackup(const std::string& Word)
+		// POST /stop with a pass: the work under way ends as soon as it notices, and everything is as it was before it.
+		Server::FReply StopWorkUnderWay(const Server::FHeaders& Who)
 		{
-			const std::lock_guard Lock(Mutex);
-			const auto Found = Backups.find(Word);
-			if (Found == Backups.end())
+			if (!StopWork(*State, PassesUnder()))
+			{
+				Server::RefuseRequest(409, "nothing is being done that could be stopped");
+			}
+			WriteDown(ValueOf(Who, Server::RemoteAddress), "stopped the work under way");
+			return Server::Reply(FJson{{"stopping", true}});
+		}
+		// POST /word with a pass: a word that fetches the backup made last, once, within a minute.
+		Server::FReply GiveWord()
+		{
+			const std::string Word = Core::Crypto::NewToken();
+			const std::string File = ReadWork(*State).Backup;
+			const std::string Under = PassesUnder();
+			if (!State->BackupOf(File, Under))
 			{
 				Server::RefuseRequest(404, "this backup is not kept any more: make it again");
 			}
-			const FKept& Kept = Found->second;
-			Server::FReply Out;
-			Out.Headers = {{"Content-Type", "application/zip"}, {"Content-Disposition", "attachment; filename=\"" + Kept.Name + "\""}, {"Cache-Control", "no-store"}}; // a database's name has no letter that means anything there
-			Out.Size = Kept.Size;
-			const std::shared_ptr<std::FILE> File = Core::OpenFile(Kept.Path, "rb");
-			Out.Read = [File](uint64_t At, size_t Most)
+			State->GiveWord(Core::Crypto::Sha256Hex(Word), File, Under);
+			return Server::Reply(FJson{{"word", Word}});
+		}
+		// POST /fetch: the backup, to whoever has that word. The browser itself sends it in a form, as it puts the answer on the
+		// disk while it comes, and can send no pass with it: so the word is in no address, no history and no log. Any server
+		// sends it, from where the files are.
+		Server::FReply SendBackup(const std::string& Form, const Server::FHeaders& Who)
+		{
+			constexpr std::string_view Field = "word=";
+			const std::string Word = Form.starts_with(Field) ? Form.substr(Field.size()) : "";
+			const std::optional<FKeptBackup> Kept = Core::Crypto::IsTokenShaped(Word) ? BeforeKnown([&]
+			{ return State->UseWord(Core::Crypto::Sha256Hex(Word), PassesUnder()); })
+			                                                                          : std::nullopt;
+			if (!Kept)
 			{
-				std::string Piece(Most, '\0');
-				Piece.resize(File && Core::GoTo(File.get(), At) ? std::fread(Piece.data(), 1, Most, File.get()) : 0);
-				return Piece;
+				Server::RefuseRequest(404, "this word was used, or is over: ask for the backup again");
+			}
+			WriteDown(ValueOf(Who, Server::RemoteAddress), "was sent the backup " + Kept->Name);
+			Server::FReply Out;
+			Out.Headers = {{"Content-Type", "application/zip"}, {"Content-Disposition", "attachment; filename=\"" + Kept->Name + "\""}, {"Cache-Control", "no-store"}}; // a database's name has no letter that means anything there
+			Out.Size = Kept->Size;
+			// Kept on while it goes out, however long that takes: said at the first piece, and once a minute.
+			Out.Read = [Keeps = State, File = Kept->File, Held = std::optional<std::chrono::steady_clock::time_point>()](uint64_t At, size_t Most) mutable
+			{
+				if (const auto Now = std::chrono::steady_clock::now(); !Held || Now - *Held > std::chrono::minutes(1)) // untested (after a minute): a download that takes longer than one
+				{
+					Held = Now;
+					Keeps->HoldBackup(File);
+				}
+				return Keeps->Files()->Read(File, At, Most);
 			};
 			return Out;
 		}
@@ -501,82 +716,113 @@ namespace Strata::Databases
 		: Impl(std::make_unique<FImpl>())
 	{
 		Impl->Master = Setup.Options.MasterPassword;
+		Impl->State = std::make_shared<FManagerState>(Setup.Options);
 		Impl->Setup = std::move(Setup);
 		Impl->Servers = std::move(Servers);
 	}
 
+	// What was sent and made stays: another server may answer for it.
 	FDatabaseManager::~FDatabaseManager()
 	{
-		Impl->bStopping = true; // untested: work under way ends sooner
+		{
+			const std::scoped_lock<std::mutex> Lock(Impl->Mutex);
+			if (Impl->Doing)
+			{
+				Impl->Doing->Stop(); // untested: work under way ends sooner
+			}
+		}
 		Impl->Worker = {};
-		std::error_code Ignored;
-		for (const auto& [Word, Kept] : Impl->Backups)
-		{
-			FileSystem::remove(Kept.Path, Ignored);
-		}
-		for (const auto& [Id, Upload] : Impl->Uploads)
-		{
-			FileSystem::remove(Upload.Path, Ignored);
-		}
 	}
 
-	// review: from this computer means over its own address, under its own name, and not passed on by another server in front of
-	// this one, whose every request comes from this computer.
+	const std::string& FDatabaseManager::Key() const noexcept
+	{
+		return Impl->OpeningKey;
+	}
+
+	// review: that a request seems to come from this computer is not believed (462): it also brings the word this start wrote on
+	// its console and in a file of its account's alone.
 	bool FDatabaseManager::IsFor(const Server::FHeaders& In) const
 	{
-		// The same rule as the password a new database begins with: one place says what "here" is (375).
 		// A request that says nothing of where it came from came from no connection, and is not for the manager.
 		const Server::Session::FSentHeaders Sent(In);
-		return Impl->Setup.Options.bDatabaseManager && !Sent.Of("remote-address").empty() && (Impl->Setup.Options.bManagerEverywhere || Sent.IsFromHere());
+		const Server::FServerSettings& Options = Impl->Setup.Options;
+		return Options.bDatabaseManager && !Options.bPublicDemo && !Sent.Of("remote-address").empty() && (Options.bManagerEverywhere || (Sent.IsFromHere() && Core::Crypto::SameSecret(Sent.ManagerKey(), Impl->OpeningKey)));
 	}
 
-	void FDatabaseManager::MoveClockForTests(std::chrono::minutes By)
+	void FDatabaseManager::MoveClockForTests(std::chrono::minutes By) noexcept
 	{
-		Impl->MinutesAhead += By.count();
+		Impl->State->MoveClockForTests(By);
 	}
 
 	bool FDatabaseManager::IsKnown(const Server::FHeaders& In)
 	{
-		return Impl->HasPass(In);
+		try
+		{
+			return Impl->HasPass(In);
+		}
+		catch (const std::exception&)
+		{
+			return false;
+		}
 	}
 
 	Server::FReply FDatabaseManager::Answer(const std::string& Method, const std::string& Path, const std::string& Body, const Server::FHeaders& In)
 	{
 		return Server::AnswerOrProblem("the database manager", [&]
 		{
-			Impl->ForgetOld();
-			const std::string What = Path.size() > std::string_view(Server::DatabasesPath).size() ? Path.substr(std::string_view(Server::DatabasesPath).size() + 1) : "";
-			const bool bPost = Method == "POST";
-			if (!bPost && What.starts_with("backup/"))
-			{ // followed by the browser itself, which sends no pass: the word in it is as good as one
-				return Impl->SendBackup(What.substr(7));
-			}
-			if (bPost && What == "enter")
+			try
 			{
-				return Impl->Enter(Server::ParseBody(Body), In);
+				return Impl->Answer(Method, Path, Body, In);
 			}
-			Impl->RefuseWithoutPass(In);
-			if (!bPost && What.empty())
+			catch (const Core::FNoConnection&)
 			{
-				return Impl->List(In);
+				return Server::Problem(503, Unreachable);
 			}
-			if (bPost && What == "upload")
-			{
-				return Impl->BeginUpload(Server::ParseBody(Body));
-			}
-			if (bPost && What.starts_with("upload/"))
-			{
-				return Impl->TakePiece(What.substr(7), Body);
-			}
-			for (const char* const One : {"create", "duplicate", "backup", "restore", "remove", "password"})
-			{
-				if (bPost && What == One)
-				{
-					return Impl->Change(What, Server::ParseBody(Body), In);
-				}
-			}
-			return Server::Problem(404, "the database manager has nothing here");
 		});
+	}
+
+	Server::FReply FDatabaseManager::FImpl::Answer(const std::string& Method, const std::string& Path, const std::string& Body, const Server::FHeaders& In)
+	{
+		const std::string What = Path.size() > std::string_view(Server::DatabasesPath).size() ? Path.substr(std::string_view(Server::DatabasesPath).size() + 1) : "";
+		const bool bPost = Method == "POST";
+		if (bPost && Path == Server::BackupFetchPath)
+		{ // sent by the browser itself, without a pass: the word in it is as good as one
+			return SendBackup(Body, In);
+		}
+		if (bPost && What == "enter")
+		{
+			return Enter(Server::ParseBody(Body), In);
+		}
+		RefuseWithoutPass(In);
+		State->ForgetOld();
+		if (!bPost && What.empty())
+		{
+			return List(In);
+		}
+		if (bPost && What == "word")
+		{
+			return GiveWord();
+		}
+		if (bPost && What == "stop")
+		{
+			return StopWorkUnderWay(In);
+		}
+		if (bPost && What == "upload")
+		{
+			return BeginUpload(Server::ParseBody(Body));
+		}
+		if (bPost && What.starts_with("upload/"))
+		{
+			return TakePiece(What.substr(7), Body);
+		}
+		for (const char* const One : ManagerChanges)
+		{
+			if (bPost && What == One)
+			{
+				return Change(What, Server::ParseBody(Body), In);
+			}
+		}
+		return Server::Problem(404, "the database manager has nothing here");
 	}
 
 } // namespace Strata::Databases

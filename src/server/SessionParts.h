@@ -21,19 +21,29 @@ namespace Strata::Server::Session
 	// A request to one of the routes: who it is for, what was sent with it, and whether they manage users.
 	struct FAsked
 	{
-		Auth::FWho Who;
+		Auth::FWho Who{};
 		FJson Given;
 		FSentHeaders Headers;
 		bool bManages = false;
 
-		std::string Token() const
+		FAsked(FJson InGiven, const FHeaders& In) noexcept
+			: Given(std::move(InGiven)), Headers(In)
+		{
+		}
+		FAsked(const FAsked&) = delete;
+		FAsked& operator=(const FAsked&) = delete;
+		FAsked(FAsked&&) = delete;
+		FAsked& operator=(FAsked&&) = delete;
+		~FAsked() = default;
+
+		[[nodiscard]] std::string Token() const
 		{
 			return Headers.SessionToken();
 		}
 		// Who gives their own password with it. `bAsManager`: it is for whoever manages users.
-		Auth::FAsker By(bool bAsManager = false) const
+		[[nodiscard]] Auth::FAsker By(bool bAsManager = false) const
 		{
-			return {Who.Uid, Token(), bAsManager};
+			return {.Uid = Who.Uid, .Token = Token(), .bAsManager = bAsManager};
 		}
 	};
 
@@ -64,7 +74,7 @@ namespace Strata::Server::Session
 	// A moment as a person reads it, or null for none.
 	FJson MomentJson(int64_t Micros);
 
-	// What another user has: whoever may take it away may see what there is.
+	// What another user has, for who manages users and sees this one: whoever may take it away may see what there is.
 	FReply OfAnother(const FAsked& Asked, const std::function<FReply(st_id)>& Show);
 
 	// ---- logins (SessionLogin.cpp)
@@ -72,6 +82,10 @@ namespace Strata::Server::Session
 	// What a client is told about the user it works for. Read under sudo: a user may always
 	// know who they are, whatever their roles let them read.
 	FJson Describe(const Auth::FWho& Who);
+
+	// Notes something beside a request whose work is done and saved: a clash is tried again here, by itself, and what cannot be
+	// noted is said to the operator alone. The request must not fail for it, nor be done a second time (728).
+	void NoteBeside(const char* What, const std::function<void()>& Note);
 
 	// Keeps with a login what its request says of where it was made, for its owner to know it by.
 	void NoteWhere(const std::string& Token, const FSentHeaders& Headers);
@@ -90,15 +104,15 @@ namespace Strata::Server::Session
 	// One path under /api/session: what answers GET and POST, and who may ask.
 	struct FRoute
 	{
-		enum EWho
+		enum class EWho : uint8_t
 		{
 			Anyone,  // without being logged in
 			AnyWay,  // logged in, or with an API key
 			Session, // logged in: a key that leaked cannot make itself permanent, so it changes nothing here
 		};
 		FAnswer Get = nullptr, Post = nullptr;
-		EWho Who = Session;
-		EWho WhoGets = Session;
+		EWho Who = EWho::Session;
+		EWho WhoGets = EWho::Session;
 		bool bSettingUp = false; // open to who must set up two-factor login before anything else
 	};
 

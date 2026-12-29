@@ -1,22 +1,41 @@
 // Open screens that follow what others save: POST /api/live, the notes answers come with, the log of changes and who has a
 // record open. That every model is followed is asked in EveryModelTests.cpp, and that every kind of view follows by
 // tools/journeys/live-journeys.mjs.
+#include "Strata/Sdk.h"
+#include "Harness.h"
+#include "Strata/Base.h"
+#include "Strata/Server.h"
+#include "base/models/ir_sequence.h"
 #include "login/AuthParts.h"
+#include "records/Environment.h"
 #include "worlds/LoginWorld.h"
 
+#include "basics/Crypto.h"
 #include "basics/Secrets.h"
 #include "live/ChangeLog.h"
 #include "live/Presence.h"
 
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <deque>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 using namespace Strata;
 using Strata::Server::FHeaders;
 
 // A folder of items, with nothing worked out from its list: what tells a screen of the list is the item itself.
+static constexpr TMethod<std::string_view()> TakeLiveNumber{"t_take_number"};
 STRATA_STATIC_APP(AppTlive, "tlive", "1.0", "")
 {
 	App.Model("t.folder").Field("name", Char()).Field("item_ids", One2many("t.item", "folder_id"));
+	App.Extend("res.partner").Method(TakeLiveNumber, [](TCall<std::string_view()>& Self)
+	{ return Self.Env().Hold(FIrSequence::Next(Self.Env(), "t.live")); });
 	App.Model("t.item").Field("name", Char()).Field("folder_id", Many2one("t.folder"));
 }
 
@@ -27,12 +46,12 @@ namespace
 	{
 		FHeaders Who;
 		std::string Model, Action;
-		FJsonDoc Body, Answer;
-		std::string Note;
+		FJsonDoc Body, Answer{};
+		std::string Note{};
 		bool bMine = false; // the last new answer was said to come of something the person did
 
-		FFollowed(const FHeaders& InWho, const std::string& InModel, const std::string& InAction, const FJsonDoc& InBody)
-			: Who(InWho), Model(InModel), Action(InAction), Body(InBody)
+		FFollowed(FHeaders InWho, std::string InModel, std::string InAction, FJsonDoc InBody)
+			: Who(std::move(InWho)), Model(std::move(InModel)), Action(std::move(InAction)), Body(std::move(InBody))
 		{
 			FJsonDoc Asked = Body;
 			Asked["live"] = true;
@@ -40,7 +59,7 @@ namespace
 			Note = Answer.value("live", "");
 			Answer.erase("live");
 		}
-		FJsonDoc Question() const
+		[[nodiscard]] FJsonDoc Question() const
 		{
 			return {{"model", Model}, {"action", Action}, {"body", Body}, {"basis", Note}};
 		}
@@ -50,7 +69,7 @@ namespace
 			FJsonDoc Questions = FJsonDoc::array({Question()});
 			for (const FFollowed* Other : Beside)
 			{
-				Questions.push_back(Other->Question());
+				Questions.push_back(RequirePointed(Other).Question());
 			}
 			const FRemote Got = AskAs(Who, "POST", "/api/live", {{"questions", Questions}});
 			if (Got.Status != 200)
@@ -67,12 +86,20 @@ namespace
 			CHECK_EQ(Mine.contains("mine"), Mine.contains("answer"));
 			return Mine.value("answer", FJsonDoc());
 		}
+		// The note as it was sealed: with the secret every server of this database has.
+		static std::string KeyOfNotes()
+		{
+			std::string Out;
+			AsSystem([&](FEnv& Env)
+			{ Out = Core::Crypto::SealBytes(Core::Owner(Env.Raw())->Store().KeptSecret("live screens"), "the notes of open screens"); });
+			return Out;
+		}
 		// The note says when its answer was made: as if that were so many milliseconds earlier.
 		int64_t MadeEarlier(int64_t Milliseconds)
 		{
-			FJsonDoc Kept = FJsonDoc::parse(Core::OpenSecret("live", Note));
+			FJsonDoc Kept = FJsonDoc::parse(Core::OpenWith(KeyOfNotes(), "live", Note));
 			Kept[4] = Kept[4].get<int64_t>() - Milliseconds;
-			Note = Core::SealSecret("live", Kept.dump());
+			Note = Core::SealWith(KeyOfNotes(), "live", Kept.dump());
 			return Kept[4];
 		}
 		// Looks again, and says whether the question was asked again for it, rather than its note only moved on.
@@ -80,7 +107,7 @@ namespace
 		{
 			const int64_t Made = MadeEarlier(Earlier);
 			Look();
-			return FJsonDoc::parse(Core::OpenSecret("live", Note))[4].get<int64_t>() != Made;
+			return FJsonDoc::parse(Core::OpenWith(KeyOfNotes(), "live", Note)).at(4).get<int64_t>() != Made;
 		}
 	};
 
@@ -122,11 +149,11 @@ namespace
 	{
 		Run("live: a list is told of a record somebody changed, once, and of nothing else", []
 		{
-			FLoginWorld World;
+			FLoginWorld const World;
 			const FHeaders Sal = LogIn("sal", SalPw);
 			FFollowed List(Sal, "sale.order", "search", {{"domain", FJsonDoc::array()}, {"fields", {"name"}}});
 			CHECK(List.Note.starts_with("sealed") || !List.Note.empty());
-			CHECK(List.Note.find("sale") == std::string::npos); // it tells its holder nothing
+			CHECK(!Strata::HasPart(List.Note, "sale")); // it tells its holder nothing
 			CHECK(List.Look().is_null());
 			WriteAs(World.Own, "O-new name");
 			const FJsonDoc Told = List.Look();
@@ -172,7 +199,7 @@ namespace
 			FFollowed List(Sal, "sale.order", "search", {{"domain", FJsonDoc::array()}, {"fields", {"name"}}});
 			AsSystem([&](FEnv& Env)
 			{
-				Env["sale.order"].ForEachBatch(FDomain{{"id", ST_EQ, static_cast<int64_t>(World.Own)}}, 10, [](const FRecordset& Batch)
+				Env["sale.order"].ForEachBatch(FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = NumberAs<int64_t>(World.Own)}}, 10, [](const FRecordset& Batch)
 				{ Base::Write(Batch, Batch.Env().Vals({{"name", "O-in a batch"}})); });
 				CHECK(List.Look().is_null());
 				Env.Commit();
@@ -181,15 +208,16 @@ namespace
 		});
 		Run("live: a new record is told of where the search finds it, and nowhere else", []
 		{
-			FLoginWorld World;
+			FLoginWorld const World;
 			const FHeaders Sal = LogIn("sal", SalPw);
 			const auto Named = [&](const char* Text)
 			{
 				return FFollowed(Sal, "sale.order", "search", {{"domain", {{"name", "ilike", Text}}}, {"fields", {"name"}}});
 			};
-			FFollowed Mine = Named("fresh"), Elsewhere = Named("other words");
+			FFollowed Mine = Named("fresh");
+			FFollowed Elsewhere = Named("other words");
 			MakeOrderOfSal(World, "O-fresh");
-			CHECK_EQ(Mine.Look()["records"].size(), size_t(1));
+			CHECK_EQ(Mine.Look()["records"].size(), size_t{1});
 			CHECK(!Elsewhere.AskedAgain());
 		});
 		Run("live: what a record shows of others is followed too, and a list it got another line in", []
@@ -208,7 +236,7 @@ namespace
 				Base::Create(Env["sale.order.line"], Env.Vals({{"name", "more"}, {"order_id", FValue::Ref(World.Own)}, {"price", 5.0}}));
 				Env.Commit();
 			});
-			CHECK_EQ(Form.Look()["records"][0]["line_ids"].size(), size_t(2));
+			CHECK_EQ(Form.Look()["records"][0]["line_ids"].size(), size_t{2});
 			CHECK(Form.Look().is_null());
 		});
 		Run("live: a record that is gone, or no longer the person's to see, is said to be gone", []
@@ -223,7 +251,7 @@ namespace
 				Env.Commit();
 			});
 			CHECK_EQ(Form.Look(), "gone");
-			CHECK_EQ(List.Look()["records"].size(), size_t(0));
+			CHECK_EQ(List.Look()["records"].size(), size_t{0});
 			FFollowed Again(Sal, "sale.order", "search", {{"fields", {"name"}}});
 			AsSystem([&](FEnv& Env)
 			{
@@ -234,15 +262,27 @@ namespace
 		});
 		Run("live: totals are counted again every ten seconds at most, or at once beside a list that came out different", []
 		{
-			FLoginWorld World;
+			FLoginWorld const World;
 			const FHeaders Sal = LogIn("sal", SalPw);
 			const FJsonDoc Everything = {{"domain", FJsonDoc::array()}};
-			FFollowed Alone(Sal, "sale.order", "count", Everything), Beside = Alone, List(Sal, "sale.order", "search", {{"fields", {"name"}}});
+			FFollowed Alone(Sal, "sale.order", "count", Everything);
+			FFollowed Beside = Alone;
+			FFollowed const List(Sal, "sale.order", "search", {{"fields", {"name"}}});
 			MakeOrderOfSal(World, "O-2");
 			CHECK(Alone.Look().is_null());
 			CHECK_EQ(Beside.Look({&List})["count"], 2);
 			Alone.MadeEarlier(10'000); // ten seconds later
 			CHECK_EQ(Alone.Look()["count"], 2);
+			// Counted by a server whose clock is ahead, or before this one's was put back: at once, not when that moment comes (730).
+			FFollowed Ahead(Sal, "sale.order", "count", Everything);
+			MakeOrderOfSal(World, "O-2a");
+			Ahead.MadeEarlier(-3'600'000);
+			CHECK_EQ(Ahead.Look()["count"], 3);
+			// And the note is of the clock every server has, not of the one that began with this computer (730).
+			const int64_t Made = Ahead.MadeEarlier(0);
+			const int64_t Seconds = Now().Micros / 1000;
+			const double Later = static_cast<double>(Made) - static_cast<double>(Seconds);
+			CHECK(Later <= 1000 && Later > -3.6e6);
 			// Added up by group, the same.
 			const FJsonDoc ByNothing = {{"groupby", FJsonDoc::array()}, {"aggregates", {"__count"}}};
 			FFollowed Groups(Sal, "sale.order", "read_group", ByNothing);
@@ -293,6 +333,7 @@ namespace
 			FLoginWorld World;
 			const FHeaders Sal = LogIn("sal", SalPw);
 			std::vector<std::string> Crowd;
+			Crowd.reserve(501);
 			for (int Nth = 0; Nth < 501; ++Nth)
 			{
 				Crowd.push_back("Crowd " + std::to_string(Nth));
@@ -300,7 +341,8 @@ namespace
 			MakeContacts(Crowd);
 			const auto Search = [&](const char* Text)
 			{ return FJsonDoc{{"domain", {{"name", "ilike", Text}}}, {"limit", 0}, {"fields", {"name"}}}; };
-			FFollowed Many(Sal, "res.partner", "search", Search("Crowd")), Flood(Sal, "res.partner", "search", Search("Flood"));
+			FFollowed Many(Sal, "res.partner", "search", Search("Crowd"));
+			FFollowed Flood(Sal, "res.partner", "search", Search("Flood"));
 			FJsonDoc Archived = Search("Shelved");
 			Archived["active_test"] = false;
 			FFollowed Shelf(Sal, "res.partner", "search", Archived);
@@ -308,17 +350,17 @@ namespace
 			FFollowed Count(Sal, "sale.order", "count", FJsonDoc::object());
 			AsSystem([&](FEnv& Env)
 			{
-				Base::Write(Base::Search(Env["res.partner"], FDomain{{"name", ST_EQ, "Crowd 7"}}), Env.Vals({{"name", "Gone away"}}));
+				Base::Write(Base::Search(Env["res.partner"], FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = "Crowd 7"}}), Env.Vals({{"name", "Gone away"}}));
 				Env.Commit();
 			});
-			CHECK_EQ(Many.Look()["records"].size(), size_t(500)); // too many to name: any change is looked at
+			CHECK_EQ(Many.Look()["records"].size(), size_t{500}); // too many to name: any change is looked at
 			CHECK(Shelf.Look().is_null());
 			CHECK(Method.Look().is_null());
 			MakeContacts({"Shelved"}, false);
-			CHECK_EQ(Shelf.Look()["records"].size(), size_t(1));
+			CHECK_EQ(Shelf.Look()["records"].size(), size_t{1});
 			CHECK_EQ(Method.Look()["result"], Method.Answer["result"].get<int64_t>() + 1);
 			MakeContacts(std::vector<std::string>(1001, "Flood")); // too many changes to name
-			CHECK_EQ(Flood.Look()["records"].size(), size_t(1001));
+			CHECK_EQ(Flood.Look()["records"].size(), size_t{1001});
 			AsSystem([&](FEnv& Env)
 			{
 				Base::Write(Env["res.users"].Browse({World.Sal}), Env.Vals({{"group_ids", FValue::Ids({Env.Ref("sale.group_sale_salesman_all_leads").Id()})}}));
@@ -333,7 +375,8 @@ namespace
 		Run("live: only one's own notes are good, for questions alone, and for so many", []
 		{
 			FLoginWorld World;
-			const FHeaders Sal = LogIn("sal", SalPw), Admin = LogIn("admin", AdminPw);
+			const FHeaders Sal = LogIn("sal", SalPw);
+			const FHeaders Admin = LogIn("admin", AdminPw);
 			FFollowed List(Sal, "sale.order", "search", {{"fields", {"name"}}});
 			FFollowed Stolen = List;
 			Stolen.Who = Admin;
@@ -343,13 +386,13 @@ namespace
 			CHECK_EQ(Made.Look(), "gone");
 			FFollowed Writes = List;
 			Writes.Action = "write";
-			CHECK(Writes.Look().dump().find("only questions can be asked again") != std::string::npos);
-			for (const auto& [Action, Body] : {std::pair<const char*, FJsonDoc>{"search", FJsonDoc::array()}, {"call/", FJsonDoc::object()}})
+			CHECK(Strata::HasPart(Writes.Look().dump(), "only questions can be asked again"));
+			for (const auto& [Action, Body] : {std::pair<const char*, FJsonDoc>{"search", FJsonDoc(FJsonDoc::value_t::array)}, {"call/", FJsonDoc(FJsonDoc::value_t::object)}})
 			{
 				FFollowed Odd = List;
 				Odd.Action = Action;
 				Odd.Body = Body;
-				CHECK(Odd.Look().dump().find("only questions can be asked again") != std::string::npos);
+				CHECK(Strata::HasPart(Odd.Look().dump(), "only questions can be asked again"));
 			}
 			const FRemote Listless = AskAs(Sal, "POST", "/api/live", {{"questions", "all"}});
 			CHECK(Listless.Status == 400 && Has(Listless.Error(), "is a list of 60 at the most"));
@@ -378,8 +421,8 @@ namespace
 			CHECK(Read.Note.empty() || Read.Answer["result"] == true); // nothing was unread: it had nothing to change
 			const FFollowed Confirmed(Sal, "sale.order", "call/confirm", {{"ids", {World.Own}}});
 			CHECK(Confirmed.Note.empty());
-			CHECK_EQ(On(Sal, "sale.order", "read", {{"ids", {World.Own}}, {"fields", {"state"}}}).Body["records"][0]["state"], "sale"); // asked for, so it was done
-			FFollowed Sly(Sal, "sale.order", "search", {{"fields", {"name"}}});                                                         // its note under a method's name
+			CHECK_EQ(On(Sal, "sale.order", "read", {{"ids", {World.Own}}, {"fields", {"state"}}}).Body.at("records").at(0).at("state"), "sale"); // asked for, so it was done
+			FFollowed Sly(Sal, "sale.order", "search", {{"fields", {"name"}}});                                                                  // its note under a method's name
 			Sly.Action = "call/confirm";
 			Sly.Body = {{"ids", {World.Own}}};
 			AsSystem([&](FEnv& Env)
@@ -388,11 +431,35 @@ namespace
 				Env.Commit();
 			});
 			CHECK_EQ(Sly.Look(), "gone");
-			CHECK_EQ(On(Sal, "sale.order", "read", {{"ids", {World.Own}}, {"fields", {"state"}}}).Body["records"][0]["state"], "draft");
+			CHECK_EQ(On(Sal, "sale.order", "read", {{"ids", {World.Own}}, {"fields", {"state"}}}).Body.at("records").at(0).at("state"), "draft");
+		});
+		Run("live: a method that takes a number is no question: an open screen takes no more of them by itself", []
+		{
+			FLoginWorld const World(true, {"sale", "tlive"});
+			const FHeaders Admin = LogIn("admin", AdminPw);
+			AsSystem([&](FEnv& Env)
+			{
+				Base::Create(Env["ir.sequence"], Env.Vals({{"name", "Live"}, {"code", "t.live"}}));
+				Env.Commit();
+			});
+			const FFollowed Asked(Admin, "res.partner", "call/t_take_number", FJsonDoc::object());
+			CHECK(Asked.Answer["result"] == "1" && Asked.Note.empty());            // asked for, so it was given; not to be followed
+			FFollowed Sly(Admin, "ir.sequence", "search", {{"fields", {"name"}}}); // its note under the method's name
+			Sly.Model = "res.partner";
+			Sly.Action = "call/t_take_number";
+			Sly.Body = FJsonDoc::object();
+			AsSystem([&](FEnv& Env)
+			{
+				Base::Write(Base::Search(Env["ir.sequence"], FDomain{{.Field = "code", .OperatorCode = ST_EQ, .Value = "t.live"}}), Env.Vals({{"name", "Live numbers"}}));
+				Env.Commit();
+			});
+			CHECK_EQ(Sly.Look(), "gone");
+			AsSystem([&](FEnv& Env)
+			{ CHECK_EQ(FIrSequence::Next(Env, "t.live"), std::string("2")); }); // the look took none
 		});
 		Run("live: switched off in the settings, screens follow nothing", []
 		{
-			FLoginWorld World;
+			FLoginWorld const World;
 			const FHeaders Sal = LogIn("sal", SalPw);
 			CHECK(AskAs(Sal, "POST", "/api/live", FJsonDoc::object()).Body.contains("wait"));
 			AsSystem([&](FEnv& Env)
@@ -402,7 +469,7 @@ namespace
 			});
 			const FFollowed List(Sal, "sale.order", "search", {{"fields", {"name"}}});
 			CHECK(List.Note.empty());
-			CHECK_EQ(List.Answer["records"].size(), size_t(1));
+			CHECK_EQ(List.Answer["records"].size(), size_t{1});
 			CHECK_EQ(AskAs(Sal, "POST", "/api/live", FJsonDoc::object()).Body.dump(), R"({"off":true})");
 		});
 		Run("live: a screen left open does not keep its login alive", []
@@ -410,7 +477,7 @@ namespace
 			FLoginWorld World;
 			const FHeaders Sal = LogIn("sal", SalPw);
 			const auto Logins = [&](FEnv& Env)
-			{ return Base::Search(Env["res.users.session"], FDomain{{"user_id", ST_EQ, FValue::Ref(World.Sal)}, {"kind", ST_EQ, "session"}}); };
+			{ return Base::Search(Env["res.users.session"], FDomain{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(World.Sal)}, {.Field = "kind", .OperatorCode = ST_EQ, .Value = "session"}}); };
 			const auto Seen = [&]
 			{
 				int64_t Micros = 0;
@@ -418,7 +485,7 @@ namespace
 				{ Micros = Logins(Env).Get("last_seen").AsDatetime().Micros; });
 				return Micros;
 			};
-			const int64_t LongAgo = Seen() - int64_t(86'400) * 1'000'000;
+			const int64_t LongAgo = Seen() - (int64_t{86'400} * 1'000'000);
 			AsSystem([&](FEnv& Env)
 			{
 				Core::Auth::ChangeKeyRows(Logins(Env), Env.Vals({{"last_seen", FValue(FDatetimeValue{LongAgo})}}));
@@ -451,26 +518,29 @@ namespace
 	{
 		Run("live: who else has a record open is told to those who may see the record and the person", []
 		{
-			FLoginWorld World;
-			const FHeaders Sal = LogIn("sal", SalPw), Nia = LogIn("nia", NiaPw), Admin = LogIn("admin", AdminPw);
+			FLoginWorld const World;
+			const FHeaders Sal = LogIn("sal", SalPw);
+			const FHeaders Nia = LogIn("nia", NiaPw);
+			const FHeaders Admin = LogIn("admin", AdminPw);
 			const auto At = [&](const FHeaders& Who, const char* Model, st_id Id)
 			{
 				return AskAs(Who, "POST", "/api/live", {{"open", {{"model", Model}, {"id", Id}}}});
 			};
-			CHECK_EQ(At(Admin, "sale.order", World.Own).Body["others"].size(), size_t(0));
-			const FJsonDoc Told = At(Sal, "sale.order", World.Own).Body["others"];
-			CHECK_EQ(Told.size(), size_t(1));
+			CHECK_EQ(At(Admin, "sale.order", World.Own).Body.at("others").size(), size_t{0});
+			const FJsonDoc Told = At(Sal, "sale.order", World.Own).Body.at("others");
+			CHECK_EQ(Told.size(), size_t{1});
 			CHECK_EQ(Told[0]["name"], "Administrator");
-			CHECK_EQ(At(Admin, "sale.order", World.Own).Body["others"][0]["id"], World.Sal);
-			CHECK_EQ(At(Admin, "sale.order", World.Other).Body["others"].size(), size_t(0));
-			CHECK_EQ(At(Sal, "sale.order", World.Other).Body["others"].size(), size_t(0));   // the administrator has it open, sal may not see it
-			CHECK_EQ(At(Admin, "sale.order", World.Other).Body["others"].size(), size_t(0)); // and is not shown there either
-			CHECK_EQ(At(Nia, "sale.order", World.Own).Status, 404);                          // a model there is not for nia
+			CHECK_EQ(At(Admin, "sale.order", World.Own).Body.at("others").at(0).at("id"), World.Sal);
+			CHECK_EQ(At(Admin, "sale.order", World.Other).Body.at("others").size(), size_t{0});
+			CHECK_EQ(At(Sal, "sale.order", World.Other).Body.at("others").size(), size_t{0});   // the administrator has it open, sal may not see it
+			CHECK_EQ(At(Admin, "sale.order", World.Other).Body.at("others").size(), size_t{0}); // and is not shown there either
+			CHECK_EQ(At(Nia, "sale.order", World.Own).Status, 404);                             // a model there is not for nia
 		});
 		Run("live: somebody who looks no more is gone after twelve seconds", []
 		{
 			Live::FPresence People;
-			const Live::FOpened Record{"sale.order", 7}, Next{"sale.order", 8};
+			const Live::FOpened Record{"sale.order", 7};
+			const Live::FOpened Next{"sale.order", 8};
 			const Live::FMoment Start = std::chrono::steady_clock::now();
 			const auto After = [&](int Seconds)
 			{ return Start + std::chrono::seconds(Seconds); };
@@ -502,12 +572,14 @@ namespace
 		{
 			Live::FTurns Two(2);
 			{
-				const Live::FTurns::FTurn First(Two), Second(Two), Third(Two);
+				const Live::FTurns::FTurn First(Two);
+				const Live::FTurns::FTurn Second(Two);
+				const Live::FTurns::FTurn Third(Two);
 				CHECK(First.IsMine() && Second.IsMine() && !Third.IsMine());
 			}
 			CHECK(Live::FTurns::FTurn(Two).IsMine());
 
-			FLoginWorld World(true, {"sale"});
+			FLoginWorld const World(true, {"sale"});
 			const FHeaders Sal = LogIn("sal", SalPw);
 			{
 				std::deque<Live::FTurns::FTurn> Crowd;
@@ -564,7 +636,8 @@ namespace
 	{
 		Run("live: the log of changes says what changed after a place, or that it cannot say", []
 		{
-			Live::FChangeLog Log(3), Another(3);
+			Live::FChangeLog Log(3);
+			Live::FChangeLog const Another(3);
 			const std::string Before = Log.Place();
 			const auto Since = [&](const std::string& Place, const char* Model)
 			{
@@ -592,7 +665,7 @@ namespace
 			CHECK_EQ(Since(Middle, "b"), "unknown");
 			CHECK_EQ(Since(Log.Place(), "b"), "0");
 			std::string Forged = Log.Place(); // another log's name, with a place of this one's
-			Forged[0] = Forged[0] == '1' ? '2' : '1';
+			Forged.at(0) = Forged.at(0) == '1' ? '2' : '1';
 			for (const std::string& Wrong : {Forged, Another.Place(), std::string(), Log.Place().substr(0, Log.Place().find('.')), Log.Place().substr(0, Log.Place().find('.') + 1) + "x"})
 			{
 				CHECK_EQ(Since(Wrong, "a"), "unknown");
@@ -624,7 +697,7 @@ namespace
 			Log.Listen();
 			for (int At = 0; At < 12; ++At)
 			{
-				Log.Add({{"a", {At + 1}}});
+				Log.Add({{"a", {NumberAs<st_id>(At) + 1}}});
 			}
 			const std::string Name = Log.Place().substr(0, Log.Place().find('.'));
 			const std::string Valid = Name + ".12";
@@ -682,7 +755,7 @@ namespace
 			AsSystem([&](FEnv& Env)
 			{
 				Base::Write(Env["sale.order"].Browse({World.Own}), Env.Vals({{"name", "taken back"}}));
-				CHECK_EQ(Base::SearchCount(Env["sale.order"], FDomain{{"name", ST_EQ, "taken back"}}), int64_t(1)); // stored
+				CHECK_EQ(Base::SearchCount(Env["sale.order"], FDomain{{"name", ST_EQ, "taken back"}}), int64_t{1}); // stored
 				CHECK(Told("sale.order").empty());
 				Env.Rollback();
 				Env.Commit();
@@ -711,7 +784,7 @@ namespace
 				Env.Commit();
 			});
 			const auto InFolder = Log.Since(Then, "t.folder");
-			CHECK(InFolder && std::count(InFolder->begin(), InFolder->end(), Folder) == 1); // its list has another line
+			CHECK(InFolder && std::ranges::count(*InFolder, Folder) == 1); // its list has another line
 			AsSystem([&](FEnv& Env)
 			{
 				Base::Create(Env["res.partner"], Env.Vals({{"name", "Somebody there"}, {"parent_id", FValue::Ref(World.Partner)}}));
@@ -746,12 +819,15 @@ namespace
 			CHECK((Log.Since(After, "a") == std::vector<int64_t>{3}));
 		});
 	}
+
+	void ServerLiveTestsEach()
+	{
+		FollowTests();
+		AskingTests();
+		PresenceTests();
+		LogTests();
+	}
 } // namespace
 
-static const FArea GArea("live", {&AppTlive}, []
-{
-	FollowTests();
-	AskingTests();
-	PresenceTests();
-	LogTests();
-});
+extern const FArea ServerLiveTests;
+constinit const FArea ServerLiveTests("live", {&AppTlive}, ServerLiveTestsEach);

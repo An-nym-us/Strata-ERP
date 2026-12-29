@@ -5,27 +5,65 @@
 #include <json.hpp>
 
 #include <functional>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace Strata::Server
 {
 	using FJson = nlohmann::ordered_json; // keeps fields in the order they were declared
 
-	struct FProblem
-	{ // a request that cannot be carried out, and the status to answer with
-		int Status;
-		std::string Message;
-		const char* Kind = ""; // what the client is to do about it, when it can do more than show it ("LosesOwnAccess")
-		FJson Details = {};    // what the client needs to do it, answered as the error's "details"; null: none
+	// A request that cannot be carried out, with the status to answer with. It is an std::exception, so that a thread that takes
+	// up what goes wrong takes this up too: let through, it would end the thread, and the server with it.
+	class FProblem : public std::runtime_error
+	{
+	public:
+		FProblem(int InStatus, const std::string& Message, const char* InKind = "", FJson InDetails = {})
+			: std::runtime_error(Message), AnswerStatus(InStatus), KindOfIt(InKind), DetailsOfIt(std::make_shared<const FJson>(std::move(InDetails)))
+		{
+		}
+		FProblem(const FProblem&) = default;
+		FProblem& operator=(const FProblem&) = default;
+		FProblem(FProblem&&) = default;
+		FProblem& operator=(FProblem&&) = default;
+		~FProblem() override = default;
+		[[nodiscard]] const char* what() const noexcept override;
+		[[nodiscard]] int Status() const noexcept
+		{
+			return AnswerStatus;
+		}
+		// What the client is to do about it, when it can do more than show it ("LosesOwnAccess").
+		[[nodiscard]] std::string_view Kind() const noexcept
+		{
+			return KindOfIt;
+		}
+		// What the client needs to do it, answered as the error's "details"; null: none.
+		[[nodiscard]] const FJson& Details() const noexcept
+		{
+			return *DetailsOfIt;
+		}
+
+	private:
+		int AnswerStatus;
+		const char* KindOfIt;
+		std::shared_ptr<const FJson> DetailsOfIt; // shared, as copying what is thrown may not go wrong
 	};
 
-	[[noreturn]] void RefuseRequest(int Status, std::string Message);
+	[[noreturn]] void RefuseRequest(int Status, const std::string& Message);
 
+	// JSON as it is sent.
+	std::string JsonText(const FJson& Json);
 	FReply Reply(const FJson& Json, int Status = 200);
 
 	// `Kind` is the name Odoo gives the refusal ("ValidationError"), for a program that reads the answer.
-	FReply Problem(int Status, const std::string& Message, const char* Kind = "", const FJson& Details = {});
+	FReply Problem(int Status, const std::string& Message, std::string_view Kind = "", const FJson& Details = {});
+	// What somebody is told who should ask again in a moment: nothing of what they asked was done.
+	FReply ComeAgain(const std::string& Why);
+	// What somebody is told whose answer there is no room for. Not "come again": what was asked is done by then, and a
+	// program that sent it again would do it twice.
+	FReply NoRoomForAnswer();
 	// The same text with each run of digits as one "#": requests for different records are one notice for the operator.
 	std::string WithoutNumbers(std::string_view Text);
 

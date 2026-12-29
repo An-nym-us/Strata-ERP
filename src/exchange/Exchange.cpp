@@ -1,13 +1,26 @@
 // Files a person chose as rows, and rows as a file (Exchange.h). The files themselves are read and written by Sheets.h.
 #include "exchange/Exchange.h"
+#include "Strata/Sdk.h"
 #include "basics/Crypto.h"
+#include "basics/WorkMeasure.h"
 #include "exchange/RequestParts.h"
+#include "exchange/Sheets.h"
 
-#include <charconv>
+#include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Server::Exchange
 {
 	using namespace Strata::Core;
+	const char* FMalformed::what() const noexcept
+	{
+		return FError::what();
+	}
+
 	using EKind = Sheets::FCell::EKind;
 
 	FJson ReadFile(const FJson& In)
@@ -22,46 +35,74 @@ namespace Strata::Server::Exchange
 		{
 			RefuseImport("\"separator\" is one character");
 		}
-		Sheets::FBook Book = Sheets::Read(Bytes, TextOf(In, "sheet", ""), Separator.empty() ? char(0) : Separator[0]);
+		Sheets::FBook Book = Sheets::Read(Bytes, TextOf(In, "sheet", ""), Separator.empty() ? '\0' : Separator.front());
 		FJson Out = FJson::object();
 		Out["sheets"] = std::move(Book.Names);
 		Out["sheet"] = std::move(Book.Name);
-		Out["separator"] = Book.Separator ? FJson(std::string(1, Book.Separator)) : FJson(nullptr);
+		Out["separator"] = (Book.Separator != 0) ? FJson(std::string(1, Book.Separator)) : FJson(nullptr);
 		FJson Rows = FJson::array();
 		for (size_t Row = 0; Row < Book.Rows.size(); ++Row)
 		{
 			FJson& Line = Rows.emplace_back(FJson::array());
-			for (size_t Column = 0; Column < Book.Rows[Row].size(); ++Column)
+			std::vector<std::string>& Texts = Book.Rows.at(Row);
+			for (size_t Column = 0; Column < Texts.size(); ++Column)
 			{
-				std::string& Text = Book.Rows[Row][Column];
+				std::string& Text = Texts.at(Column);
 				double Value = 0;
-				const bool bNumber = !Book.Numbers.empty() && Book.Numbers[Row][Column];
-				std::from_chars(Text.data(), Text.data() + (bNumber ? Text.size() : 0), Value);
+				const bool bNumber = !Book.Numbers.empty() && Book.Numbers.at(Row).at(Column);
+				if (bNumber)
+				{
+					ReadNumber(Text, Value);
+				}
 				Line.push_back(bNumber ? FJson(Value) : FJson(std::move(Text)));
 			}
-			Book.Rows[Row] = {};
+			Texts = {};
 		}
 		Out["rows"] = std::move(Rows);
 		return Out;
 	}
 
+	namespace
+	{
+		// A text or a number a client sent, as a cell of a file; an empty one for anything else.
+		Sheets::FCell CellOf(const FJson& Cell)
+		{
+			if (Cell.is_string())
+			{
+				return {.Text = Cell.get<std::string>(), .Kind = EKind::Text};
+			}
+			return Cell.is_number() ? Sheets::FCell{.Text = Sheets::NumberText(Cell.get<double>()), .Kind = EKind::Number} : Sheets::FCell{};
+		}
+	} // namespace
+
 	FJson MakeFile(const FJson& In)
 	{
-		std::vector<Sheets::FRow> Rows;
-		for (const FJson& Row : ListOf(In, "rows", "a list of rows, each a list of texts and numbers"))
+		const FJson& Given = ListOf(In, "rows", "a list of rows, each a list of texts and numbers");
+		size_t Values = 0; // a row with none counts as one
+		for (const FJson& Row : Given)
 		{
 			if (!Row.is_array())
 			{
 				RefuseImport("\"rows\" is a list of rows, each a list of texts and numbers");
 			}
-			Sheets::FRow& Line = Rows.emplace_back();
+			Values += std::max<size_t>(Row.size(), 1); // untested (a row with none): a file of empty rows alone
+		}
+		RequireFewLines(Values, 1);
+		const std::string Name = TextOf(In, "name", "Sheet");
+		const std::string Format = OneOf(In, "format", {"xlsx", "csv"});
+		const std::unique_ptr<Sheets::ISheetWriter> Writer = WriterOf(Name, Given.size(), Format);
+		for (const FJson& Row : Given)
+		{
+			Sheets::FRow Line;
+			FWorkMeasure::FHeld Held; // until it is written
 			for (const FJson& Cell : Row)
 			{
-				Line.push_back(Cell.is_string() ? Sheets::FCell{Cell.get<std::string>(), EKind::Text} : Cell.is_number() ? Sheets::FCell{Sheets::NumberText(Cell.get<double>()), EKind::Number}
-				                                                                                                         : Sheets::FCell{});
+				Held.Count((2 * sizeof(Sheets::FCell)) + (Cell.is_string() ? Cell.get_ref<const std::string&>().size() : 0));
+				Line.push_back(CellOf(Cell));
 			}
+			Writer->Add(std::move(Line));
 		}
-		return FileJson(TextOf(In, "name", "Sheet"), Rows, OneOf(In, "format", {"xlsx", "csv"}));
+		return FileJson(Name + "." + Format, Writer->Finish());
 	}
 
 } // namespace Strata::Server::Exchange

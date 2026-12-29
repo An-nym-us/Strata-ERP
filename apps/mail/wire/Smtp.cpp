@@ -1,21 +1,18 @@
 // Handing letters to a mail server. See Smtp.h.
 #include "Smtp.h"
+#include "Connection.h"
 
 #include "Mime.h"
 
+#include <Strata/sdk/SdkLetters.h>
+
 #include <algorithm>
-#include <cctype>
-#include <vector>
+#include <chrono>
+#include <cstddef>
+#include <string>
 
 namespace Mail::Wire
 {
-
-	bool IsAddress(std::string_view Text)
-	{
-		const size_t At = Text.rfind('@');
-		return At != std::string_view::npos && At > 0 && At + 1 < Text.size() && Text.size() <= 254 && std::none_of(Text.begin(), Text.end(), [](char One)
-		{ return IsControl(One) || One == ' ' || One == '<' || One == '>' || One == ',' || One == ';' || One == '"'; });
-	}
 
 	std::string PermissionText(const FLogin& Login)
 	{
@@ -41,18 +38,12 @@ namespace Mail::Wire
 		{
 			LogIn(Login);
 		}
+		Connection.KeepOpen();
 	}
 
 	FSmtp::~FSmtp()
 	{
-		try
-		{
-			Connection.Write("QUIT\r\n");
-		}
-		catch (const FWireError&)
-		{
-			// untested: it was gone already, which is what was wanted
-		}
+		SayGoodbye(Connection, "QUIT\r\n");
 	}
 
 	FSmtp::FAnswer FSmtp::Read()
@@ -61,9 +52,9 @@ namespace Mail::Wire
 		FAnswer Out;
 		for (int Lines = 0; Lines < 200; ++Lines)
 		{
-			const std::string Line = Connection.ReadLine(), Code = Line.substr(0, 3);
-			if (Code.size() < 3 || !std::all_of(Code.begin(), Code.end(), [](unsigned char One)
-			{ return std::isdigit(One) != 0; }))
+			const std::string Line = Connection.ReadLine();
+			const std::string Code = Line.substr(0, 3);
+			if (Code.size() < 3 || !std::ranges::all_of(Code, Strata::Ascii::IsDigit))
 			{
 				break;
 			}
@@ -88,7 +79,8 @@ namespace Mail::Wire
 	{
 		if (Answer.Code / 100 != Kind)
 		{
-			throw FWireError(Answer.Code / 100 == 4 ? ETrouble::Later : Refused, "The mail server said: " + std::to_string(Answer.Code) + " " + Answer.Text);
+			// The words about a login are not passed on: they may repeat the password they answer, in whatever writing (719).
+			throw FWireError(Answer.Code / 100 == 4 ? ETrouble::Later : Refused, Refused == ETrouble::Login ? "The mail server did not let Strata in (" + std::to_string(Answer.Code) + ")." : "The mail server said: " + std::to_string(Answer.Code) + " " + Answer.Text);
 		}
 	}
 
@@ -102,9 +94,7 @@ namespace Mail::Wire
 	// The name a mail program gives itself when it has none of its own: what this computer is called is nobody's business.
 	void FSmtp::Greet()
 	{
-		std::string Said = Require("EHLO [127.0.0.1]", 2) + "\n";
-		std::transform(Said.begin(), Said.end(), Said.begin(), [](unsigned char One)
-		{ return static_cast<char>(std::toupper(One)); });
+		const std::string Said = Strata::Ascii::Upper(Require("EHLO [127.0.0.1]", 2)) + "\n";
 		Offers.clear();
 		for (size_t At = 0, End = 0; (End = Said.find('\n', At)) != std::string::npos; At = End + 1)
 		{
@@ -120,12 +110,17 @@ namespace Mail::Wire
 		}
 	}
 
-	// review: a password is only ever sent on a connection nobody else can read
+	// A password is only ever sent on a connection nobody else can read, and in a way the server said it takes: what a
+	// server does not understand it may repeat, or write down.
 	void FSmtp::LogIn(const FLogin& Login)
 	{
 		if (!Connection.IsPrivate())
 		{
 			throw FWireError(ETrouble::ForGood, "A password is not sent over a connection that is not encrypted. Choose TLS or STARTTLS for this server.");
+		}
+		if (Login.Token.empty() ? !Offers.contains("AUTH PLAIN") && !Offers.contains("AUTH LOGIN") : !Offers.contains("AUTH XOAUTH2"))
+		{
+			throw FWireError(ETrouble::Login, Login.Token.empty() ? "The mail server takes no login with a password." : "The mail server takes no login with a provider's permission.");
 		}
 		if (!Login.Token.empty())
 		{
@@ -136,7 +131,7 @@ namespace Mail::Wire
 			}
 			RequireKind(Answer, 2, ETrouble::Login);
 		}
-		else if (Offers.contains("AUTH PLAIN") || !Offers.contains("AUTH LOGIN"))
+		else if (Offers.contains("AUTH PLAIN"))
 		{
 			Require("AUTH PLAIN " + ToBase64(std::string(1, '\0') + Login.User + std::string(1, '\0') + Login.Password), 2, ETrouble::Login);
 		}
@@ -168,7 +163,7 @@ namespace Mail::Wire
 		Require("DATA", 3);
 		// A line that begins with a dot would end the letter: it gets a second one, which the server takes off again.
 		std::string Out;
-		Out.reserve(Letter.size() + Letter.size() / 50);
+		Out.reserve(Letter.size() + (Letter.size() / 50));
 		for (size_t At = 0; At < Letter.size();)
 		{
 			const size_t End = Letter.find('\n', At);

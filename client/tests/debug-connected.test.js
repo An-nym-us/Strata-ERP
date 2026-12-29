@@ -2,10 +2,12 @@
 // leaving, the one module that asks the debug server, a refusal, the panels' answer shapes, and
 // that every screen with a model describes itself to the bug menu.
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import { test } from 'node:test'
 import { effectScope, nextTick } from 'vue'
-import { loadComponent, moduleOf } from './component.js'
+import { loadComponent, moduleOf, sourceOf } from './component.js'
+import { inTurn } from '../src/shared/in-turn.js'
+import { settlePromises } from './waiting.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
@@ -123,13 +125,13 @@ test('the switch address says debug=1 or 0 before the hash and leave turns it of
 
       // Leaving: off now, remembered as off for the tab, and the address a reload finds says off.
       assert.equal(applyDebugAddress('?debug=1', '#/a/6?m=2'), true)
-      assert.equal(sessionStorage.getItem('strata.debug'), '1')
+      assert.equal(globalThis.sessionStorage.getItem('strata.debug'), '1')
       const replaced = []
       globalThis.location = { search: '?debug=1', hash: '#/a/6?m=2' }
       globalThis.history = { state: { z: 1 }, replaceState: (state, title, url) => replaced.push([state, title, url]) }
       leaveDebugMode()
       assert.equal(debugMode.on, false)
-      assert.equal(sessionStorage.getItem('strata.debug'), '0')
+      assert.equal(globalThis.sessionStorage.getItem('strata.debug'), '0')
       assert.deepEqual(replaced, [[{ z: 1 }, '', '?debug=0#/a/6?m=2']])
       assert.equal(applyDebugAddress('', '#/a/6'), false) // another screen of the same tab stays off
       assert.equal(applyDebugAddress('', '#/a/6?debug=1'), true) // an address that asks for it still turns it on
@@ -173,7 +175,7 @@ test('debug-api posts the two debug questions as JSON, leaving absent ids out', 
 })
 
 test('a 403 or 404 is a refusal that answers null, and no other request is tried', async () => {
-  for (const status of [403, 404]) {
+  await inTurn([403, 404], async (status) => {
     let count = 0
     await withGlobals(
       {
@@ -189,16 +191,16 @@ test('a 403 or 404 is a refusal that answers null, and no other request is tried
       },
     )
     assert.equal(count, 2) // one request for each call and nothing after the refusal
-  }
+  })
 })
 
 test('another failure keeps the message the server gave, or says the server cannot be reached', async () => {
   await withGlobals({ fetch: async () => reply(500, { error: { message: 'It broke.' } }) }, async () => {
-    await assert.rejects(() => debugScreen({ model: 'x', viewType: 'form' }), /It broke\./)
-    await assert.rejects(() => debugRecord({ model: 'x', id: 1 }), /It broke\./)
+    await assert.rejects(() => debugScreen({ model: 'x', viewType: 'form' }), /It broke\./u)
+    await assert.rejects(() => debugRecord({ model: 'x', id: 1 }), /It broke\./u)
   })
   await withGlobals({ fetch: async () => reply(502, undefined) }, async () => {
-    await assert.rejects(() => debugRecord({ model: 'x', id: 1 }), /The server answered 502/)
+    await assert.rejects(() => debugRecord({ model: 'x', id: 1 }), /The server answered 502/u)
   })
   await withGlobals(
     {
@@ -207,7 +209,7 @@ test('another failure keeps the message the server gave, or says the server cann
       },
     },
     async () => {
-      await assert.rejects(() => debugScreen({ model: 'x', viewType: 'form' }), /cannot be reached/)
+      await assert.rejects(() => debugScreen({ model: 'x', viewType: 'form' }), /cannot be reached/u)
     },
   )
 })
@@ -391,9 +393,7 @@ const DebugPanel = await loadComponent(new URL('../src/debug/DebugPanel.vue', im
 
 // Waits for the panel's immediate load to settle: the stubs' promises and Vue's watchers.
 async function settled() {
-  for (let at = 0; at < 8; at += 1) {
-    await Promise.resolve()
-  }
+  await settlePromises(8)
   await nextTick()
 }
 
@@ -445,7 +445,7 @@ test('the panels draw the answer shapes: fields, view trees, inherited views, se
     access: [{ name: 'Partner', group: 'base.group_user', read: true, write: true, create: true, unlink: false }],
     rules: [{ name: 'Own', groups: ['base.group_user'], domain: "[('id', '=', uid)]", read: true, write: true, create: true, unlink: false }],
   }
-  for (const key of ['view', 'combined', 'inherited', 'search', 'action', 'access', 'rules']) {
+  await inTurn(['view', 'combined', 'inherited', 'search', 'action', 'access', 'rules'], async (key) => {
     apiStub.setAnswers(answer, null)
     const panel = panelWith({ key, label: key }, screenOf(), true)
     await settled()
@@ -466,7 +466,7 @@ test('the panels draw the answer shapes: fields, view trees, inherited views, se
     if (key === 'rules') {
       assert.deepEqual(panel.ruleRows.value, [{ name: 'Own', groups: 'base.group_user', domain: "[('id', '=', uid)]", read: true, write: true, create: true, unlink: false }])
     }
-  }
+  })
 })
 
 test('a refusal shows Not available and nothing else, and no other request is tried', async () => {
@@ -508,91 +508,91 @@ test('a panel reports a failed request in words and keeps what the answer shapes
 
 test('only debug-api.js asks the debug server, and no debug file writes HTML', () => {
   const folder = new URL('../src/debug/', import.meta.url)
-  const names = readdirSync(folder).filter((name) => /\.(js|vue)$/.test(name))
+  const names = readdirSync(folder).filter((name) => /\.(js|vue)$/u.test(name))
   assert.ok(names.includes('debug-api.js'))
   for (const name of names) {
-    const source = readFileSync(new URL(name, folder), 'utf8')
-    assert.doesNotMatch(source, /\bv-html\b|\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b/, `${name} writes text, not HTML`)
+    const source = sourceOf(new URL(name, folder))
+    assert.doesNotMatch(source, /\bv-html\b|\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b/u, `${name} writes text, not HTML`)
     if (name === 'debug-api.js') {
-      assert.equal((source.match(/\bfetch\s*\(/g) || []).length, 1)
+      assert.equal((source.match(/\bfetch\s*\(/gu) || []).length, 1)
     } else {
-      assert.doesNotMatch(source, /\bfetch\s*\(|\bXMLHttpRequest\b/, `${name} asks the server only through debug-api.js`)
+      assert.doesNotMatch(source, /\bfetch\s*\(|\bXMLHttpRequest\b/u, `${name} asks the server only through debug-api.js`)
     }
   }
   // The one caller of debug-api.js is the panel that draws its answers.
-  const callers = names.filter((name) => name !== 'debug-api.js' && readFileSync(new URL(name, folder), 'utf8').includes("from './debug-api.js'"))
+  const callers = names.filter((name) => name !== 'debug-api.js' && sourceOf(new URL(name, folder)).includes("from './debug-api.js'"))
   assert.deepEqual(callers, ['DebugPanel.vue'])
 })
 
 test('the top bar draws the bug button only on, its menu leaves last, and Settings links debug mode', () => {
-  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const read = (path) => sourceOf(new URL(path, import.meta.url))
   const app = read('../src/app/App.vue')
-  assert.match(app, /import BugMenu from '\.\.\/debug\/BugMenu\.vue'/)
-  assert.match(app, /import DebugPanel from '\.\.\/debug\/DebugPanel\.vue'/)
-  assert.match(app, /import \{ debugMode, leaveDebugMode \} from '\.\.\/debug\/debug-mode\.js'/)
-  assert.match(app, /import \{ bugScreen, recordOnScreen \} from '\.\.\/debug\/debug-screen\.js'/)
-  assert.match(app, /<bug-menu v-if="debugMode\.on" :entries="bugMenuEntries" @pick="pickBugEntry"><\/bug-menu>/)
-  assert.match(app, /<debug-panel v-if="debugEntry" :entry="debugEntry" :screen="debugEntry\.screen" :admin="debugEntry\.admin" @close="closeDebugPanel"><\/debug-panel>/)
-  assert.match(app, /<router-view v-else :key="state\.epoch"><\/router-view>/)
-  assert.match(app, /if \(!debugMode\.on\) \{\s*return \[\]\s*\}/)
-  assert.match(app, /if \(key === 'leave'\) \{\s*leaveDebugMode\(\)\s*return\s*\}/)
+  assert.match(app, /import BugMenu from '\.\.\/debug\/BugMenu\.vue'/u)
+  assert.match(app, /import DebugPanel from '\.\.\/debug\/DebugPanel\.vue'/u)
+  assert.match(app, /import \{ debugMode, leaveDebugMode \} from '\.\.\/debug\/debug-mode\.js'/u)
+  assert.match(app, /import \{ bugScreen, recordOnScreen \} from '\.\.\/debug\/debug-screen\.js'/u)
+  assert.match(app, /<bug-menu v-if="debugMode\.on" :entries="bugMenuEntries" @pick="pickBugEntry"><\/bug-menu>/u)
+  assert.match(app, /<debug-panel v-if="debugEntry" :entry="debugEntry" :screen="debugEntry\.screen" :admin="debugEntry\.admin" @close="closeDebugPanel"><\/debug-panel>/u)
+  assert.match(app, /<router-view v-else :key="state\.epoch"><\/router-view>/u)
+  assert.match(app, /if \(!debugMode\.on\) \{\s*return \[\]\s*\}/u)
+  assert.match(app, /if \(key === 'leave'\) \{\s*leaveDebugMode\(\)\s*return\s*\}/u)
 
   const settings = read('../src/settings/SettingsView.vue')
-  assert.match(settings, /import \{ debugAddress, debugMode \} from '\.\.\/debug\/debug-mode\.js'/)
-  assert.match(settings, /const developerTools = props\.model === 'res\.config\.settings'/)
-  assert.match(settings, /<div v-if="developerTools" class="settings-developer">/)
-  assert.match(settings, /<a class="btn link settings-developer-link" :href="debugAddress\(!debugMode\.on\)">\{\{ debugMode\.on \? t\('Deactivate'\) : t\('Activate the developer tools'\) \}\}<\/a>/)
+  assert.match(settings, /import \{ debugAddress, debugMode \} from '\.\.\/debug\/debug-mode\.js'/u)
+  assert.match(settings, /const developerTools = model === 'res\.config\.settings'/u)
+  assert.match(settings, /<div v-if="developerTools" class="settings-developer">/u)
+  assert.match(settings, /<a class="btn link settings-developer-link" :href="debugAddress\(!debugMode\.on\)">\{\{ debugMode\.on \? t\('Deactivate'\) : t\('Activate the developer tools'\) \}\}<\/a>/u)
 
   // Every screen with a model says what the bug menu needs; the view type is its own kind.
   const screens = [
     ['../src/forms/FormView.vue', "viewType: 'form'"],
-    ['../src/lists/ListView.vue', "viewType: props.kind || 'list'"],
-    ['../src/boards/KanbanView.vue', "viewType: props.kind || 'kanban'"],
-    ['../src/charts/PivotView.vue', "viewType: props.kind || 'pivot'"],
-    ['../src/charts/GraphView.vue', "viewType: props.kind || 'graph'"],
-    ['../src/calendar/CalendarView.vue', "viewType: props.kind || 'calendar'"],
-    ['../src/calendar/GanttView.vue', "viewType: props.kind || 'gantt'"],
-    ['../src/chatter/ActivityView.vue', "viewType: props.kind || 'activity'"],
+    ['../src/lists/ListView.vue', "viewType: kind || 'list'"],
+    ['../src/boards/KanbanView.vue', "viewType: kind || 'kanban'"],
+    ['../src/charts/PivotView.vue', "viewType: kind || 'pivot'"],
+    ['../src/charts/GraphView.vue', "viewType: drawnAs || 'graph'"],
+    ['../src/calendar/CalendarView.vue', "viewType: kind || 'calendar'"],
+    ['../src/calendar/GanttView.vue', "viewType: kind || 'gantt'"],
+    ['../src/chatter/ActivityView.vue', "viewType: drawnAs || 'activity'"],
     ['../src/settings/SettingsView.vue', "viewType: 'form'"],
   ]
   for (const [file, type] of screens) {
     const source = read(file)
-    assert.match(source, /import \{ useDebugScreen \} from '\.\.\/debug\/debug-screen\.js'/, `${file} imports the bug menu's screen description`)
-    assert.match(source, /useDebugScreen\(\{/, `${file} describes itself to the bug menu`)
+    assert.match(source, /import \{ useDebugScreen \} from '\.\.\/debug\/debug-screen\.js'/u, `${file} imports the bug menu's screen description`)
+    assert.match(source, /useDebugScreen\((?:\{|\(\) => \(\{)/u, `${file} describes itself to the bug menu`)
     assert.ok(source.includes(type), `${file} tells the bug menu its view type`)
   }
   // The form tells the bug menu about the record it holds, and only once it has read it.
-  assert.match(read('../src/forms/FormView.vue'), /record: \(\) => \(form\.id && version\.value && !missing\.value \? \{ \.\.\.form\.values, id: form\.id \} : null\)/)
-  assert.match(read('../src/forms/FormView.vue'), /fields,\s*record: \(\) =>/)
+  assert.match(read('../src/forms/FormView.vue'), /record: \(\) => \(form\.id && version\.value && !missing\.value \? \{ \.\.\.form\.values, id: form\.id \} : null\)/u)
+  assert.match(read('../src/forms/FormView.vue'), /fields,\s*record: \(\) =>/u)
 })
 
 test('the panel template draws every answer shape with the drawn components, as text and trees only', () => {
-  const source = readFileSync(new URL('../src/debug/DebugPanel.vue', import.meta.url), 'utf8')
-  assert.doesNotMatch(source, /\bv-html\b|\binnerHTML\b|\bfetch\s*\(|\bXMLHttpRequest\b/)
-  assert.match(source, /import \{ debugRecord, debugScreen \} from '\.\/debug-api\.js'/)
-  assert.match(source, /<dialog-box :title="entry\.label" wide tall @close="\$emit\('close'\)">/)
-  assert.match(source, /<p v-if="refused" class="debug-unavailable">\{\{ t\('Not available'\) \}\}<\/p>/)
-  assert.match(source, /<debug-table :columns="fieldsColumns" :rows="fieldsRows"><\/debug-table>/)
-  assert.match(source, /<record-facts :record="factsRecord" :fields="factsFields"><\/record-facts>/)
-  assert.match(source, /<view-tree :arch="answer\.view\.arch \|\| ''"><\/view-tree>/)
-  assert.match(source, /<view-tree v-if="answer\.view" :arch="answer\.view\.combined \|\| ''"><\/view-tree>/)
-  assert.match(source, /<view-tree :arch="answer\.search\.arch \|\| ''"><\/view-tree>/)
-  assert.match(source, /<view-tree :arch="answer\.search\.combined"><\/view-tree>/)
-  assert.match(source, /<view-tree :arch="one\.arch"><\/view-tree>/)
-  assert.match(source, /\{\{ one\.name \}\} <span class="debug-inherited-app muted">\{\{ one\.app \}\}<\/span>/)
-  assert.match(source, /<debug-table v-if="answer\.action" :columns="actionColumns" :rows="actionRows"><\/debug-table>/)
-  assert.match(source, /<debug-table :columns="accessColumns" :rows="accessRows"><\/debug-table>/)
-  assert.match(source, /<debug-table :columns="ruleColumns" :rows="ruleRows"><\/debug-table>/)
+  const source = sourceOf(new URL('../src/debug/DebugPanel.vue', import.meta.url))
+  assert.doesNotMatch(source, /\bv-html\b|\binnerHTML\b|\bfetch\s*\(|\bXMLHttpRequest\b/u)
+  assert.match(source, /import \{ debugRecord, debugScreen \} from '\.\/debug-api\.js'/u)
+  assert.match(source, /<dialog-box :title="entry\.label" wide tall @close="\$emit\('close'\)">/u)
+  assert.match(source, /<p v-if="refused" class="debug-unavailable">\{\{ t\('Not available'\) \}\}<\/p>/u)
+  assert.match(source, /<debug-table :columns="fieldsColumns" :rows="fieldsRows"><\/debug-table>/u)
+  assert.match(source, /<record-facts :record="factsRecord" :fields="factsFields"><\/record-facts>/u)
+  assert.match(source, /<view-tree :arch="answer\.view\.arch \|\| ''"><\/view-tree>/u)
+  assert.match(source, /<view-tree v-if="answer\.view" :arch="answer\.view\.combined \|\| ''"><\/view-tree>/u)
+  assert.match(source, /<view-tree :arch="answer\.search\.arch \|\| ''"><\/view-tree>/u)
+  assert.match(source, /<view-tree :arch="answer\.search\.combined"><\/view-tree>/u)
+  assert.match(source, /<view-tree :arch="one\.arch"><\/view-tree>/u)
+  assert.match(source, /\{\{ one\.name \}\} <span class="debug-inherited-app muted">\{\{ one\.app \}\}<\/span>/u)
+  assert.match(source, /<debug-table v-if="answer\.action" :columns="actionColumns" :rows="actionRows"><\/debug-table>/u)
+  assert.match(source, /<debug-table :columns="accessColumns" :rows="accessRows"><\/debug-table>/u)
+  assert.match(source, /<debug-table :columns="ruleColumns" :rows="ruleRows"><\/debug-table>/u)
   // A refused answer is drawn alone: the later branches only show once no refusal or failure is there.
   assert.ok(source.indexOf('v-if="refused"') < source.indexOf('v-else-if="answer"'))
   // The tables' own answers come from the panel helpers, never from the template.
-  assert.match(source, /const fieldsRows = computed\(\(\) => viewFieldRows\(props\.screen\.fields\)\)/)
-  assert.match(source, /const actionRows = computed\(\(\) => actionFieldRows\(answer\.value && answer\.value\.action\)\)/)
-  assert.match(source, /const accessRows = computed\(\(\) => accessRightRows\(answer\.value && answer\.value\.access\)\)/)
-  assert.match(source, /const ruleRows = computed\(\(\) => recordRuleRows\(answer\.value && answer\.value\.rules\)\)/)
+  assert.match(source, /const fieldsRows = computed\(\(\) => viewFieldRows\(props\.screen\.fields\)\)/u)
+  assert.match(source, /const actionRows = computed\(\(\) => actionFieldRows\(answer\.value && answer\.value\.action\)\)/u)
+  assert.match(source, /const accessRows = computed\(\(\) => accessRightRows\(answer\.value && answer\.value\.access\)\)/u)
+  assert.match(source, /const ruleRows = computed\(\(\) => recordRuleRows\(answer\.value && answer\.value\.rules\)\)/u)
   // Views are read here, never changed: nothing offers Edit until Studio says how views are edited (the owner, 2026-12-19).
-  assert.match(source, /<h3 class="debug-section-name">\{\{ t\('View as written'\) \}\}<\/h3>/)
-  assert.doesNotMatch(source, /startEdit|<xml-editor|saveDebugView|t\('Edit'\)/)
+  assert.match(source, /<h3 class="debug-section-name">\{\{ t\('View as written'\) \}\}<\/h3>/u)
+  assert.doesNotMatch(source, /startEdit|<xml-editor|saveDebugView|t\('Edit'\)/u)
   // The finished view tree follows both written trees and shows the combined XML.
-  assert.match(source, /<h3 class="debug-inherited-name">\{\{ t\('Finished view'\) \}\}<\/h3>\s*<view-tree :arch="answer\.view\.combined"><\/view-tree>/)
+  assert.match(source, /<h3 class="debug-inherited-name">\{\{ t\('Finished view'\) \}\}<\/h3>\s*<view-tree :arch="answer\.view\.combined"><\/view-tree>/u)
 })

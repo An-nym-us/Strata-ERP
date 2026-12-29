@@ -1,24 +1,30 @@
 // Certificates by themselves, for every server of a database. See AcmeRenewal.h.
-#ifdef _WIN32
-#	ifndef NOMINMAX
-#		define NOMINMAX
-#	endif
-#endif
-#include <httplib.h>
+#include "wire/HttpLibrary.h"
 
-#include "server/AcmeRenewal.h"
+#include "Strata/Base.h"
+#include "Strata/Host.h"
 #include "basics/Secrets.h"
-#include "basics/Text.h"
 #include "basics/Values.h"
+#include "basics/WithoutThrowing.h"
 #include "jobs/RunningJobs.h"
 #include "records/Environment.h"
+#include "server/Acme.h"
+#include "server/AcmeRenewal.h"
+#include "server/Certificate.h"
 #include "server/Gate.h"
 #include "server/HttpEdge.h"
 #include "server/ServerCertificate.h"
-#include "Strata/Host.h"
+#include <base/models/ir_secret.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <exception>
 #include <iostream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <thread>
 
 namespace Strata::Server
@@ -33,42 +39,35 @@ namespace Strata::Server
 		constexpr int64_t AskingMinutes = 15, ChallengeMinutes = 15;
 		// After a failure none asks again for an hour, two after the second in a row, and so on up to a day: the authority
 		// counts failures. When it says itself how long to wait, that counts, up to a month.
-		constexpr int64_t FirstWaitMinutes = 60, LongestWaitMinutes = int64_t(24) * 60, LongestAskedWaitMinutes = int64_t(30) * 24 * 60;
+		constexpr int64_t FirstWaitMinutes = 60, LongestWaitMinutes = int64_t{24} * 60, LongestAskedWaitMinutes = int64_t{30} * 24 * 60;
 
-		FDatetimeValue Later(FDatetimeValue From, int64_t Minutes)
+		constexpr FDatetimeValue Later(FDatetimeValue From, int64_t Minutes) noexcept
 		{
-			return FDatetimeValue{From.Micros + Minutes * 60 * 1000000LL};
+			return FDatetimeValue{From.Micros + (Minutes * 60 * int64_t{1000000})};
 		}
 
-		// Whether the certificate kept does for every name, and for long enough.
+		// Whether the certificate kept does for every name, and for long enough. Its key is not asked for: a server that cannot
+		// open it, as its key file is another one, is to be given that file, and not to put a certificate of its own in the
+		// place of the one the others show (606).
 		bool KeptStillDoes(const Strata::FEnv& Env, const Acme::FAcmePlace& Place)
 		{
-			std::optional<Core::FCertificate> Kept;
-			try
-			{
-				Kept = StoredCertificate(Env);
-			}
-			catch (const FError&) // sealed by a server with another key file: of no use here, so a new one is asked for
-			{
-				// untested: a second key file; the server then asks anew, as where none is kept
-				return false;
-			}
+			const std::optional<std::string> Kept = StoredCertificateText(Env);
 			// a new one when a third of its days is left, as Let's Encrypt advises: 30 of 90
-			return Kept && !Core::IsOwnCertificate(Kept->Certificate) && Core::CertificateDaysLeft(Kept->Certificate) * 3 >= Core::CertificateLifetimeDays(Kept->Certificate) &&
-			       std::all_of(Place.Names.begin(), Place.Names.end(), [&](const std::string& Name)
-			{ return Core::IsCertificateFor(Kept->Certificate, Name); });
+			return Kept && !Core::IsOwnCertificate(*Kept) && Core::CertificateDaysLeft(*Kept) * 3 >= Core::CertificateLifetimeDays(*Kept) &&
+			       std::ranges::all_of(Place.Names, [&](const std::string& Name)
+			{ return Core::IsCertificateFor(*Kept, Name); });
 		}
 
 		// The account record of the authority, made when there is none. Two servers that made one at the same time both
 		// go on with the first.
-		st_id AccountRecord(FSystemEnv& System, const Acme::FAcmePlace& Place)
+		st_id AccountRecord(const FSystemEnv& System, const Acme::FAcmePlace& Place)
 		{
 			// access: Strata's own records, which only the server reads and writes
 			const FRecordset Model = System.Env["ir.acme.account"];
-			const FDomain Which{{"directory", ST_EQ, Place.Directory}};
+			const FDomain Which{{.Field = "directory", .OperatorCode = ST_EQ, .Value = Place.Directory}};
 			if (Base::Search(Model, Which).IsEmpty())
 			{
-				Base::Create(Model, System.Env.Vals({{"directory", Place.Directory}, {"sealed_key", Core::SealSecret(AccountKeyPurpose, Acme::NewAcmeKey())}}));
+				Base::Create(Model, System.Env.Vals({{"directory", Place.Directory}, {"sealed_key", Base::SealSecret(System.Env, AccountKeyPurpose, Acme::NewAcmeKey())}}));
 				// untested: only makes short the moment in which two servers that start together both make one
 				System.Env.Commit();
 			}
@@ -79,7 +78,7 @@ namespace Strata::Server
 		// server has the turn, or the last one failed within the hour.
 		std::optional<Acme::FAccount> TakeTurn(const Acme::FAcmePlace& Place)
 		{
-			const FInside Inside;
+			const FInside Inside(Gate());
 			FSystemEnv System;
 			if (KeptStillDoes(System.Env, Place))
 			{
@@ -95,7 +94,7 @@ namespace Strata::Server
 				return std::nullopt;
 			}
 			Base::Write(Account, System.Env.Vals({{"asking_until", Later(Now, AskingMinutes)}}));
-			Acme::FAccount Out{Core::OpenSecret(AccountKeyPurpose, Account.Get("sealed_key").AsStr()), std::string(Account.Get("address").AsStr())};
+			Acme::FAccount Out{.Key = Core::OpenSecret(AccountKeyPurpose, Account.Get("sealed_key").AsStr()), .Address = std::string(Account.Get("address").AsStr())};
 			System.Env.Commit();
 			return Out;
 		}
@@ -103,9 +102,9 @@ namespace Strata::Server
 		// Gives the turn back: with the certificate kept for every server, or with the reason it was not, and a rest.
 		void EndTurn(const Acme::FAcmePlace& Place, const Acme::FAccount& Account, const std::optional<Core::FCertificate>& Got, const std::string& Problem, int64_t AskedSeconds)
 		{
-			const FInside Inside;
+			const FInside Inside(Gate());
 			FSystemEnv System;
-			const FRecordset Record = Base::Search(System.Env["ir.acme.account"], FDomain{{"directory", ST_EQ, Place.Directory}}.Limit(1)).Sudo();
+			const FRecordset Record = Base::Search(System.Env["ir.acme.account"], FDomain{{.Field = "directory", .OperatorCode = ST_EQ, .Value = Place.Directory}}.Limit(1)).Sudo();
 			const int64_t Failures = Got ? 0 : Record.Get("failures").AsInt() + 1;
 			const FValue Until = Got ? FValue() : FValue(Later(System.DatabaseNow(), MinutesToWaitAfter(Failures, AskedSeconds)));
 			Base::Write(Record, System.Env.Vals({{"address", Account.Address}, {"asking_until", Until}, {"last_problem", Problem}, {"failures", Failures}}));
@@ -120,9 +119,15 @@ namespace Strata::Server
 		class FChallengesInDatabase final : public Acme::IChallenges
 		{
 		public:
+			FChallengesInDatabase() = default;
+			FChallengesInDatabase(const FChallengesInDatabase&) = delete;
+			FChallengesInDatabase& operator=(const FChallengesInDatabase&) = delete;
+			FChallengesInDatabase(FChallengesInDatabase&&) = delete;
+			FChallengesInDatabase& operator=(FChallengesInDatabase&&) = delete;
+			~FChallengesInDatabase() override = default;
 			void Publish(const std::string& Token, const std::string& Answer) override
 			{
-				const FInside Inside;
+				const FInside Inside(Gate());
 				FSystemEnv System;
 				// access: Strata's own records, which only the server reads and writes
 				Base::Create(System.Env["ir.acme.challenge"], System.Env.Vals({{"token", Token}, {"answer", Answer}, {"until", Later(System.DatabaseNow(), ChallengeMinutes)}}));
@@ -132,9 +137,9 @@ namespace Strata::Server
 			// Takes away this one, and any left over from a server that stopped while the authority checked.
 			void Withdraw(const std::string& Token) override
 			{
-				const FInside Inside;
+				const FInside Inside(Gate());
 				FSystemEnv System;
-				Base::Unlink(Base::Search(System.Env["ir.acme.challenge"], FDomain{{"token", ST_EQ, Token}} || FDomain{{"until", ST_LT, System.DatabaseNow()}}));
+				Base::Unlink(Base::Search(System.Env["ir.acme.challenge"], FDomain{{.Field = "token", .OperatorCode = ST_EQ, .Value = Token}} || FDomain{{.Field = "until", .OperatorCode = ST_LT, .Value = System.DatabaseNow()}}));
 				System.Env.Commit();
 			}
 		};
@@ -149,8 +154,9 @@ namespace Strata::Server
 
 	int64_t MinutesToWaitAfter(int64_t Failures, int64_t AskedSeconds)
 	{
-		const int64_t Doubled = std::min(FirstWaitMinutes << std::clamp<int64_t>(Failures - 1, 0, 10), LongestWaitMinutes);
-		return std::max(Doubled, std::min((AskedSeconds + 59) / 60, LongestAskedWaitMinutes));
+		const auto Times = NumberCutTo<int64_t>(uint64_t{1} << NumberCutTo<uint32_t>(std::clamp<int64_t>(Failures, 1, 11) - 1)); // twice as long after each
+		const int64_t Doubled = std::min(FirstWaitMinutes * Times, LongestWaitMinutes);
+		return std::max(Doubled, (std::clamp<int64_t>(AskedSeconds, 0, LongestAskedWaitMinutes * 60) + 59) / 60);
 	}
 
 	bool RenewByAcme(const Acme::FAcmePlace& Place)
@@ -166,14 +172,15 @@ namespace Strata::Server
 			const Core::FCertificate Got = Acme::AskForCertificate(Place, *Account, Challenges);
 			EndTurn(Place, *Account, Got, "", 0);
 			std::cout << "a certificate for " << Core::NamesOfCertificateText(Got.Certificate) << " was given out by " << Place.Directory << "; its fingerprint (SHA-256) is\n  "
-					  << Core::CertificateFingerprint(Got.Certificate) << std::endl;
+					  << Core::CertificateFingerprint(Got.Certificate) << "\n"
+					  << std::flush;
 			return true;
 		}
 		catch (const FError& Problem)
 		{
 			// untested: Pebble never says how long to wait; MinutesToWaitAfter is tested by itself
 			const auto* const Refusal = dynamic_cast<const Acme::FAcmeRefusal*>(&Problem);
-			EndTurn(Place, *Account, std::nullopt, Problem.what(), Refusal ? Refusal->Seconds : 0);
+			EndTurn(Place, *Account, std::nullopt, Problem.what(), (Refusal != nullptr) ? Refusal->Seconds : 0);
 			Host::NoteForOperator("certificate", "acme", FLocText::Format(NSLOCTEXT("Server", "NoticeAcmeFailed", "No certificate could be had from {0}: {1}. Strata asks again later, after a longer wait each time."), Place.Directory, Problem.what()));
 			throw;
 		}
@@ -181,10 +188,10 @@ namespace Strata::Server
 
 	std::optional<std::string> ChallengeAnswer(const std::string& Token)
 	{
-		const FInside Inside;
+		const FInside Inside(Gate());
 		const FSystemEnv System;
 		// access: what the authority is shown, which is no secret; only for a token asked about, and not after its time
-		const FRecordset Found = Base::Search(System.Env["ir.acme.challenge"], FDomain{{"token", ST_EQ, Token}, {"until", ST_GE, System.DatabaseNow()}}.Limit(1));
+		const FRecordset Found = Base::Search(System.Env["ir.acme.challenge"], FDomain{{.Field = "token", .OperatorCode = ST_EQ, .Value = Token}, {.Field = "until", .OperatorCode = ST_GE, .Value = System.DatabaseNow()}}.Limit(1));
 		if (Found.IsEmpty())
 		{
 			return std::nullopt;
@@ -194,69 +201,82 @@ namespace Strata::Server
 
 	struct FChallengeServer::FImpl
 	{
-		httplib::Server Http;
-		std::thread Thread;
+		FImpl() = default;
+		FImpl(const FImpl&) = delete;
+		FImpl& operator=(const FImpl&) = delete;
+		FImpl(FImpl&&) = delete;
+		FImpl& operator=(FImpl&&) = delete;
+		~FImpl() = default;
+
+		httplib::Server Http{};
+		std::thread Thread{};
 		int Port = 0;
 	};
 
-	FChallengeServer::FChallengeServer()
-		: Impl(std::make_unique<FImpl>())
-	{
-	}
+	FChallengeServer::FChallengeServer() noexcept = default;
 
 	FChallengeServer::~FChallengeServer()
 	{
-		Stop();
+		Core::WithoutThrowing("ending the answers to the certificate authority", [this]
+		{ Stop(); });
 	}
 
 	bool FChallengeServer::Start(const std::string& Address, const Acme::FAcmePlace& Place, int HttpsPort, std::string& ErrorText)
 	{
+		Impl = std::make_unique<FImpl>();
 		httplib::Server& Http = Impl->Http;
 		ListenAloneOn(Http);
 		// untested (always so): httplib's own is the same; said so that it never depends on that
 		Http.set_read_timeout(std::chrono::seconds(5));
+		// Anybody may connect to it. Only the way that keeps connections goes on when there is no memory for one more (836).
+		Http.set_keep_alive_parking(true);
 		// No route takes a body: one of more than a byte is refused before it is read (0 would mean no limit at all).
 		Http.set_payload_max_length(1);
 		Http.Get(R"(/\.well-known/acme-challenge/([A-Za-z0-9_-]{1,128}))", [](const httplib::Request& Request, httplib::Response& Response)
 		{
-			const std::optional<std::string> Answer = ChallengeAnswer(Request.matches[1].str());
+			const std::optional<std::string> Answer = ChallengeAnswer(Request.matches.str(1));
 			Response.status = Answer ? 200 : 404;
 			Response.set_content(Answer.value_or(""), "text/plain");
 		});
 		Http.Get(".*", [Names = Place.Names, HttpsPort](const httplib::Request& Request, httplib::Response& Response)
 		{
 			const std::string Name = NameAskedFor(Request);
-			if (std::find(Names.begin(), Names.end(), Name) == Names.end())
+			if (std::ranges::find(Names, Name) == Names.end())
 			{ // only to where the certificate is for: this server sends nobody anywhere else
 				Response.status = 404;
 				return;
 			}
 			Response.set_redirect("https://" + Name + (HttpsPort == 443 ? "" : ":" + std::to_string(HttpsPort)) + "/", 301);
 		});
-		Http.set_exception_handler([](const httplib::Request&, httplib::Response& Response, const std::exception_ptr&) { // the database cannot be reached: the authority asks again later
+		Http.set_exception_handler([](const httplib::Request&, httplib::Response& Response, const std::exception_ptr&) noexcept { // the database cannot be reached: the authority asks again later
 			// untested: the database went away while the authority asked
 			Response.status = 503;
 		});
 		const int Port = Place.ChallengePort;
-		const int Bound = Port ? (Http.bind_to_port(Address, Port) ? Port : -1) : Http.bind_to_any_port(Address);
+		const int Bound = TakePort(Http, Address, Port);
 		if (Bound == -1)
 		{
 			ErrorText = "could not listen on " + Address + ":" + std::to_string(Port) + " for the certificate authority (acme_http_port): is another program using that port?";
 			return false;
 		}
 		Impl->Port = Bound;
-		Impl->Thread = std::thread([this]
-		{ Impl->Http.listen_after_bind(); });
+		// untested (always so): nothing a test can do makes httplib throw when it begins to listen; ForVitalThread is tested by itself
+		Impl->Thread = std::thread(Core::ForVitalThread("answering the certificate authority", [this]
+		{ Impl->Http.listen_after_bind(); }));
 		return true;
 	}
 
-	int FChallengeServer::Port() const
+	int FChallengeServer::Port() const noexcept
 	{
-		return Impl->Port;
+		return Impl ? Impl->Port : 0;
 	}
 
 	void FChallengeServer::Stop()
 	{
+		if (!Impl)
+		{
+			return; // it was never started
+		}
 		Impl->Http.stop();
 		if (Impl->Thread.joinable())
 		{

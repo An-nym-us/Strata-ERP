@@ -3,12 +3,18 @@
 // and the rest its body: it is asked as a screen does, and looked at again after something was saved. Whatever is sent, the
 // answer is JSON and never a fault of the server's own, and what was answered once is answered again.
 #include "Fuzz.h"
+#include "worlds/OfTest.h"
 
 #include <Strata/Server.h>
 
 #include <json.hpp>
 
+#include "Strata/Sdk.h"
 #include "live/ChangeLog.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <string>
 
 using namespace Strata;
 
@@ -34,7 +40,12 @@ STRATA_FUZZ_TARGET(Live)
 	const Fuzz::FTakenBack TakenBack;
 	if (Input.starts_with("{"))
 	{
-		static const std::string Note = MakeNote();
+		static constinit TOfTest<std::string> Made;
+		if (Made->empty())
+		{
+			*Made = MakeNote();
+		}
+		const std::string& Note = *Made;
 		std::string Message(Input);
 		for (size_t At = Message.find("NOTE"); At != std::string::npos; At = Message.find("NOTE", At + Note.size()))
 		{
@@ -46,7 +57,7 @@ STRATA_FUZZ_TARGET(Live)
 	const size_t End = std::min(Input.find('\n'), Input.size());
 	const std::string Action(Input.substr(0, End));
 	nlohmann::json Body = nlohmann::json::parse(Input.substr(std::min(End + 1, Input.size())), nullptr, false);
-	if (!Body.is_object() || Action.find("unlink") != std::string::npos)
+	if (!Body.is_object() || Strata::HasPart(Action, "unlink"))
 	{
 		return;
 	}

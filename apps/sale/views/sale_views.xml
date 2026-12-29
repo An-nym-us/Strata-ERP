@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
+    <!-- The orders of the contact it is opened from, and of whoever stands below it: a company's people. -->
+    <record id="action_partner_orders" model="ir.actions.act_window">
+        <field name="name">Orders</field>
+        <field name="res_model">sale.order</field>
+        <field name="view_mode">list,graph,pivot,activity,form</field>
+        <field name="domain">[('partner_id', 'child_of', active_id)]</field>
+        <field name="context">{'default_partner_id': active_id}</field>
+    </record>
+
     <!-- The contacts app's form and list, with what this app adds to a contact. -->
     <record id="view_partner_form_sale" model="ir.ui.view">
         <field name="name">res.partner.form.sale</field>
@@ -7,9 +16,16 @@
         <field name="inherit_id" ref="contacts.view_partner_form"/>
         <field name="arch" type="xml">
             <data>
+                <xpath expr="//div[@name='button_box']" position="inside">
+                    <button type="linked" name="sale.order.partner_id" string="Orders" icon="money" action="%(action_partner_orders)d" groups="sale.group_sale_salesman"/>
+                    <button class="oe_stat_button" type="object" name="action_new_order" string="New Order" groups="sale.group_sale_salesman"/>
+                </xpath>
                 <xpath expr="//group[@name='contact']" position="inside">
-                    <field name="credit_limit"/>
                     <field name="revenue"/>
+                    <field name="show_credit_limit" invisible="1"/>
+                    <field name="credit_to_invoice" invisible="not show_credit_limit"/>
+                    <field name="use_partner_credit_limit" widget="boolean_toggle" invisible="not show_credit_limit or (parent_id and kind != 'company')"/>
+                    <field name="company_credit_limit" invisible="not show_credit_limit or not use_partner_credit_limit or (parent_id and kind != 'company')"/>
                 </xpath>
                 <xpath expr="//sheet" position="inside">
                     <notebook>
@@ -28,15 +44,13 @@
         </field>
     </record>
 
-    <record id="view_partner_list_sale" model="ir.ui.view">
-        <field name="name">res.partner.list.sale</field>
-        <field name="model">res.partner</field>
-        <field name="inherit_id" ref="contacts.view_partner_list"/>
-        <field name="arch" type="xml">
-            <field name="kind" position="after">
-                <field name="credit_limit" groups="sale.group_sale_salesman"/>
-            </field>
-        </field>
+    <!-- Every transfer made for the order it is opened from: the steps before a delivery, the delivery, and what came back. -->
+    <record id="action_order_deliveries" model="ir.actions.act_window">
+        <field name="name">Deliveries</field>
+        <field name="res_model">stock.picking</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('sale_id', '=', active_id)]</field>
+        <field name="help" type="html"><p>Nothing is under way for this order.</p><p>Its deliveries are made when it is confirmed, for the lines that sell goods.</p></field>
     </record>
 
     <record id="view_order_form" model="ir.ui.view">
@@ -45,18 +59,32 @@
         <field name="arch" type="xml">
             <form string="Sales Order">
                 <header>
-                    <button name="confirm" string="Confirm" type="object" class="btn-primary" invisible="state != 'draft'"/>
-                    <field name="state" widget="statusbar"/>
+                    <button name="confirm" string="Confirm" type="object" class="btn-primary" invisible="state != 'draft'" help="The goods are asked of the warehouse: its delivery is made."/>
+                    <button name="action_draft" string="Set to Draft" type="object" invisible="state != 'cancel'"/>
+                    <button name="action_cancel" string="Cancel" type="object" invisible="state == 'cancel'" confirm="Cancel this order? What is not delivered yet is cancelled with it. What was delivered stays delivered."/>
+                    <field name="state" widget="statusbar" statusbar_visible="draft,sale"/>
                 </header>
                 <sheet>
+                    <div name="button_box">
+                        <button class="oe_stat_button" type="action" name="%(action_order_deliveries)d" groups="stock.group_stock_user" invisible="not delivery_count">
+                            <field name="delivery_count" widget="statinfo" string="Deliveries"/>
+                        </button>
+                    </div>
+                    <field name="partner_credit_warning" nolabel="1" decoration-warning="1" invisible="not partner_credit_warning"/>
                     <group>
                         <group name="order">
                             <field name="name" readonly="1"/>
-                            <field name="partner_id"/>
+                            <field name="partner_id" readonly="state != 'draft'"/>
                             <field name="partner_email"/>
                             <field name="date_order"/>
                             <field name="validity_date"/>
                             <field name="company_id" groups="base.group_multi_company"/>
+                        </group>
+                        <group name="delivery">
+                            <field name="partner_shipping_id" readonly="state == 'cancel'"/>
+                            <field name="warehouse_id" readonly="state != 'draft'"/>
+                            <field name="date_confirmed" invisible="not date_confirmed"/>
+                            <field name="delivery_status" invisible="not delivery_status"/>
                         </group>
                         <group name="amounts">
                             <field name="amount"/>
@@ -66,10 +94,20 @@
                     </group>
                     <notebook>
                         <page string="Order Lines" name="lines">
-                            <field name="line_ids" readonly="state != 'draft'">
+                            <field name="line_ids" readonly="state == 'cancel'" context="{'warehouse_id': warehouse_id}">
                                 <list editable="bottom">
+                                    <field name="product_id" domain="[('sale_ok', '=', True)]" readonly="id and parent.state == 'sale'"/>
                                     <field name="name"/>
+                                    <field name="product_uom_qty"/>
+                                    <field name="product_uom_category_id" column_invisible="1"/>
+                                    <field name="product_uom_id" domain="[('category_id', '=', product_uom_category_id)]" readonly="id and parent.state == 'sale'"/>
+                                    <field name="qty_available_today" column_invisible="parent.state == 'cancel'"/>
+                                    <field name="virtual_available_at_date" column_invisible="parent.state == 'cancel'"/>
+                                    <field name="qty_delivered" column_invisible="parent.state == 'draft'"/>
+                                    <field name="customer_lead" optional="hide"/>
                                     <field name="price"/>
+                                    <field name="price_proposed" column_invisible="1"/>
+                                    <field name="price_subtotal" widget="monetary"/>
                                 </list>
                             </field>
                             <field name="note" nolabel="1" placeholder="Terms and conditions"/>
@@ -81,6 +119,19 @@
         </field>
     </record>
 
+    <!-- From a transfer back to the order it was made for. -->
+    <record id="view_picking_form_sale" model="ir.ui.view">
+        <field name="name">stock.picking.form.sale</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="stock.view_picking_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button name="action_view_sale" string="Sales Order" type="object" groups="sale.group_sale_salesman" invisible="not sale_id"/>
+                <field name="sale_id" groups="sale.group_sale_salesman" invisible="1"/>
+            </xpath>
+        </field>
+    </record>
+
     <!-- What a quotation or an order says on paper. -->
     <record id="document_order" model="ir.ui.view">
         <field name="name">sale.order.document</field>
@@ -88,16 +139,21 @@
         <field name="arch" type="xml">
             <document string="Quotation / Order" address="partner_id" lang="partner_id.lang">
                 <title string="Quotation" domain="[('state', '=', 'draft')]"><field name="name"/></title>
-                <title string="Order" domain="[('state', '!=', 'draft')]"><field name="name"/></title>
+                <title string="Order" domain="[('state', '=', 'sale')]"><field name="name"/></title>
+                <title string="Cancelled Order" domain="[('state', '=', 'cancel')]"><field name="name"/></title>
                 <group>
                     <field name="date_order" string="Date" widget="date"/>
                     <field name="validity_date" string="Valid until"/>
                     <field name="user_id"/>
+                    <field name="partner_shipping_id" string="Deliver to"/>
                 </group>
                 <field name="line_ids">
                     <list>
                         <field name="name" string="Description"/>
+                        <field name="product_uom_qty"/>
+                        <field name="product_uom_id"/>
                         <field name="price" widget="monetary"/>
+                        <field name="price_subtotal" widget="monetary"/>
                     </list>
                 </field>
                 <group class="totals">
@@ -120,7 +176,10 @@
                 </header>
                 <field name="name"/>
                 <field name="partner_id"/>
+                <field name="date_order" widget="date"/>
+                <field name="warehouse_id" optional="hide"/>
                 <field name="state"/>
+                <field name="delivery_status" widget="badge" decoration-success="delivery_status == 'full'" decoration-warning="delivery_status == 'partial'" decoration-info="delivery_status in ['pending', 'started']"/>
                 <field name="total_amount" sum="Total"/>
             </list>
         </field>
@@ -133,10 +192,16 @@
             <search>
                 <field name="name"/>
                 <field name="partner_id"/>
+                <field name="warehouse_id"/>
                 <filter name="draft" string="Draft" domain="[('state', '=', 'draft')]"/>
                 <filter name="confirmed" string="Confirmed" domain="[('state', '=', 'sale')]"/>
+                <filter name="to_deliver" string="To Deliver" domain="[('state', '=', 'sale'), ('delivery_status', 'in', ['pending', 'started', 'partial'])]"/>
+                <filter name="delivered" string="Fully Delivered" domain="[('delivery_status', '=', 'full')]"/>
+                <filter name="cancelled" string="Cancelled" domain="[('state', '=', 'cancel')]"/>
                 <filter name="by_customer" string="Customer" context="{'group_by': 'partner_id'}"/>
                 <filter name="by_state" string="Status" context="{'group_by': 'state'}"/>
+                <filter name="by_delivery" string="Delivery Status" context="{'group_by': 'delivery_status'}"/>
+                <filter name="by_warehouse" string="Warehouse" context="{'group_by': 'warehouse_id'}"/>
             </search>
         </field>
     </record>
@@ -173,7 +238,10 @@
             <xpath expr="//form" position="inside">
                 <app name="sale" string="Sales">
                     <block title="Customers" name="customers_setting_container">
-                        <setting id="default_credit">
+                        <setting id="use_credit_limit">
+                            <field name="use_credit_limit"/>
+                        </setting>
+                        <setting id="default_credit" invisible="not use_credit_limit">
                             <field name="default_credit"/>
                         </setting>
                     </block>

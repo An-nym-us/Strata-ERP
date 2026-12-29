@@ -5,7 +5,7 @@
         <field name="name">resource.calendar.form</field>
         <field name="model">resource.calendar</field>
         <field name="arch" type="xml">
-            <form string="Working Hours">
+            <form string="Working Hours" smart_buttons="0">
                 <sheet>
                     <h1>
                         <field name="name" placeholder="e.g. Standard 40 hours/week"/>

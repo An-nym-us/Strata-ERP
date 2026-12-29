@@ -1,0 +1,145 @@
+// The website and its pages, and what an editor works on until it is published. Drafts, publishing and history are Studio's
+// (studio.version); a page says who may arrange it, what it may hold and what publishing does.
+#pragma once
+
+#include "Content.h"
+
+#include <Strata/BaseModels.h>
+#include <Strata/Model.h>
+
+#include <string>
+#include <string_view>
+
+struct FWebsitePage : Strata::TModel<FWebsitePage>
+{
+	STRATA_MODEL_CLASS(FWebsitePage)
+	static constexpr auto _name = "website.page";
+	static constexpr auto _description = "Website page";
+	static constexpr auto _order = "path, id";
+
+	Strata::FChar Name = Char("name").Required();
+	Strata::FChar Path = Char("path").String("Address").Copy(false).Help(R"(Where the page stands: "about-us", or "rides/spring". A new page without one gets it from its name, with a number behind it where that is taken; the page whose address is empty is the front page.)");
+	Strata::FBoolean IsPublished = Boolean("is_published").String("Published").Default(false).Copy(false);
+	Strata::FJson Content = Json("content").Required().Default(Website::EmptyContent);
+	Strata::FDatetime PublishAt = Datetime("publish_at").String("Goes public at").Copy(false).Help("A page published before this moment waits for it, and is then shown by itself.");
+	Strata::FChar Description = Char("description").Help("A sentence or two that search engines and shared links show below the name.");
+	Strata::FChar Picture = Char("picture").String("Sharing picture").Help("The website picture a shared link shows, as pages name it.");
+	Strata::FBoolean IsUnlisted = Boolean("is_unlisted").String("Hidden from search engines").Default(false).Help("Whoever has its address still opens it.");
+
+	Strata::FConstraint PathUnique = Unique("path_uniq", {"path"}, "There is a page at this address already.");
+	Strata::FRecordRule PublishedRule = Rule("website_page_published_rule", NSLOCTEXT("Website", "RulePublished", "Published pages"), Strata::FDomain{{.Field = "is_published", .OperatorCode = ST_EQ, .Value = true}}).OnFor({"base.group_public", "base.group_user"});
+	Strata::FRecordRule EditorRule = Rule("website_page_editor_rule", NSLOCTEXT("Website", "RuleEditor", "Every page"), Strata::FDomain()).OnFor({"website.group_website_editor"});
+
+	// What a page holds and whether it is published change by publishing and taking down alone, so that the history tells it.
+	STRATA_METHOD("create", OnCreate)
+	Strata::FRecordset OnCreate_Implementation(Strata::FSuper Super, Strata::FVals Vals);
+	STRATA_METHOD("write", OnWrite)
+	bool OnWrite_Implementation(Strata::FSuper Super, Strata::FVals Vals);
+	// A copy has a name and an address of its own, holds the same, and is not published.
+	STRATA_METHOD("copy", OnCopy)
+	Strata::FRecordset OnCopy_Implementation(Strata::FSuper Super, Strata::FVals Vals);
+	STRATA_CONSTRAINS("_check_path", CheckPath, "path")
+	void CheckPath_Implementation();
+	// Whatever writes it, a page holds only what it can show.
+	STRATA_CONSTRAINS("_check_page_content", CheckPageContent, "content")
+	void CheckPageContent_Implementation();
+
+	STRATA_CONSTRAINS("_check_shared_as", CheckSharedAs, "name", "description", "picture")
+	void CheckSharedAs_Implementation();
+
+	// Shows the pages whose moment has come. Run by "Website: show pages at their time".
+	STRATA_METHOD("_cron_publish", PublishDue)
+	void PublishDue_Implementation();
+	// Not published any more, nor waiting to be. What it holds and its history stay.
+	STRATA_METHOD("take_down", TakeDown)
+	bool TakeDown_Implementation();
+
+	// This page is the front page from now on; the one that was gets an address from its name.
+	STRATA_METHOD("make_front_page", MakeFrontPage)
+	bool MakeFrontPage_Implementation();
+
+	// "Home", not published, where there is no page at all (data/website_first.xml).
+	STRATA_METHOD("_make_first_page", MakeFirstPage)
+	void MakeFirstPage_Implementation();
+};
+
+// What every page shares: how the website looks, its header with the menu, and its footer. There is one, made with the app.
+struct FWebsite : Strata::TModel<FWebsite>
+{
+	STRATA_MODEL_CLASS(FWebsite)
+	static constexpr auto _name = "website";
+	static constexpr auto _description = "Website";
+
+	Strata::FChar Name = Char("name").Required();
+	Strata::FJson Content = Json("content").Required();
+
+	// The content changes by publishing alone, so that the history tells it.
+	STRATA_METHOD("create", OnCreate)
+	Strata::FRecordset OnCreate_Implementation(Strata::FSuper Super, Strata::FVals Vals);
+	STRATA_METHOD("write", OnWrite)
+	bool OnWrite_Implementation(Strata::FSuper Super, Strata::FVals Vals);
+	STRATA_CONSTRAINS("_check_site_content", CheckSiteContent, "content")
+	void CheckSiteContent_Implementation();
+
+	// The website, with the first page's own look, where there is none yet (data/website_first.xml).
+	STRATA_METHOD("_make_website", MakeWebsite)
+	void MakeWebsite_Implementation();
+};
+
+struct FWebsitePageVersion : Strata::TModel<FWebsitePageVersion>
+{
+	STRATA_MODEL_CLASS(FWebsitePageVersion)
+	static constexpr auto _name = "website.page.version";
+	static constexpr auto _description = "Version of a website page";
+	static constexpr auto _inherit = "studio.version";
+	static constexpr auto _order = "number desc, id desc";
+	static constexpr auto _rec_name = "number";
+	static constexpr bool _by_code = true;
+
+	Strata::TMany2one<FWebsitePage> PageId = Many2one("page_id", "website.page").String("Page").Required().OnDelete(Strata::Cascade).Index();
+
+	Strata::FRecordRule OwnDraftsRule = Rule("website_page_version_own_drafts_rule", NSLOCTEXT("Website", "RuleOwnDrafts", "What is published, and one's own drafts"), Strata::FDomain{{.Field = "state", .OperatorCode = ST_NE, .Value = "draft"}} || Strata::FDomain{{.Field = "author_id", .OperatorCode = ST_EQ, .Value = ::Strata::UserId}}).OnFor({"website.group_website_editor"});
+
+	STRATA_METHOD("_thing_field", ThingField)
+	std::string_view ThingField_Implementation() noexcept(false);
+	STRATA_METHOD("_require_editor", RequireEditor)
+	void RequireEditor_Implementation(int64_t Page);
+	STRATA_METHOD("_check_content", CheckContent)
+	void CheckContent_Implementation(int64_t Page, std::string_view Arrangement);
+	STRATA_METHOD("_put_in_place", PutInPlace)
+	void PutInPlace_Implementation(int64_t Page, std::string_view Arrangement);
+	STRATA_METHOD("_starting_content", StartingContent)
+	std::string StartingContent_Implementation(int64_t Page);
+};
+
+struct FWebsiteVersion : Strata::TModel<FWebsiteVersion>
+{
+	STRATA_MODEL_CLASS(FWebsiteVersion)
+	static constexpr auto _name = "website.version";
+	static constexpr auto _description = "Version of what every page shares";
+	static constexpr auto _inherit = "studio.version";
+	static constexpr auto _order = "number desc, id desc";
+	static constexpr auto _rec_name = "number";
+	static constexpr bool _by_code = true;
+
+	Strata::TMany2one<FWebsite> WebsiteId = Many2one("website_id", "website").String("Website").Required().OnDelete(Strata::Cascade).Index();
+
+	Strata::FRecordRule OwnDraftsRule = Rule("website_version_own_drafts_rule", NSLOCTEXT("Website", "RuleOwnDrafts", "What is published, and one's own drafts"), Strata::FDomain{{.Field = "state", .OperatorCode = ST_NE, .Value = "draft"}} || Strata::FDomain{{.Field = "author_id", .OperatorCode = ST_EQ, .Value = ::Strata::UserId}}).OnFor({"website.group_website_editor"});
+
+	STRATA_METHOD("_thing_field", ThingField)
+	std::string_view ThingField_Implementation() noexcept(false);
+	STRATA_METHOD("_require_editor", RequireEditor)
+	void RequireEditor_Implementation(int64_t Website);
+	STRATA_METHOD("_check_content", CheckContent)
+	void CheckContent_Implementation(int64_t Website, std::string_view Arrangement);
+	STRATA_METHOD("_put_in_place", PutInPlace)
+	void PutInPlace_Implementation(int64_t Website, std::string_view Arrangement);
+	STRATA_METHOD("_starting_content", StartingContent)
+	std::string StartingContent_Implementation(int64_t Website);
+};
+
+namespace Website
+{
+	// What every page shares, as published; as it is in a new website where there is none.
+	Studio::FDocument PublishedSite(const Strata::FEnv& Env);
+} // namespace Website

@@ -1,24 +1,51 @@
 // What create and write both ask of values: whether a field takes one, who changes a record and for which company, how money
 // is rounded, and the methods that check a record.
+#include "Strata/Sdk.h"
 #include "access/Access.h"
 #include "basics/Text.h"
+#include "basics/Values.h"
+#include "models/Field.h"
+#include "models/ModelClass.h"
 #include "records/EnvParts.h"
+#include "records/Environment.h"
+#include "records/Files.h"
+#include "storage/Store.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
 
 	FRecordset ModelOf(FEnv* Env, st_name Name)
 	{
-		FCache* ParentModelClass = Env->Cache(Env->ModelRegistry->Get(Name));
-		return FRecordset(Env->Raw(), st_rs{&ParentModelClass->Abi, nullptr, 0, 0});
+		FCache* ParentModelClass = RequirePointed(Env).Cache(RequirePointed(Env).ModelRegistry->Get(Name));
+		return FRecordset(RequirePointed(Env).Raw(), st_rs{.cache = &ParentModelClass->Abi, .rows = nullptr, .n = 0, .reserved = 0});
 	}
 
 	std::string NotSettable(const FModelClass* Model, const FField& Field)
 	{
 		return "'" + Field.Label + "' on " + Model->Description + " is worked out from other fields and cannot be set directly";
 	}
+
+	namespace
+	{
+		// A link to a record that is not there. Of a file no more is said than of one that is another's (496).
+		[[noreturn]] void RefuseLink(const FField& Field)
+		{
+			if (Field.LinkedModel->bFiles)
+			{
+				RefuseFile();
+			}
+			throw FError("'" + Field.Label + "' links to a record that does not exist");
+		}
+	} // namespace
 
 	void RequireLinkStays(FEnv* Env, const FField& Field, const FVal& Value)
 	{
@@ -30,7 +57,7 @@ namespace Strata::Core
 		DropOnTheirWayOut(Env, Field.LinkedModel, Linked);
 		if (Linked.empty())
 		{
-			throw FError("'" + Field.Label + "' links to a record that does not exist");
+			RefuseLink(Field);
 		}
 	}
 
@@ -42,39 +69,40 @@ namespace Strata::Core
 
 	void RoundMoney(FEnv* Env, st_id Currency, FVal& Amount)
 	{
-		static const st_name ModelName = MakePermanentName("res.currency"), PlacesName = MakePermanentName("decimal_places");
-		FModelClass* Currencies = Env->ModelRegistry->Get(ModelName);
-		const int Places = Currencies ? Currencies->Find(PlacesName) : -1;
+		static const st_name ModelName = MakePermanentName("res.currency");
+		static const st_name PlacesName = MakePermanentName("decimal_places");
+		FModelClass* Currencies = RequirePointed(Env).ModelRegistry->Get(ModelName);
+		const int Places = (Currencies != nullptr) ? Currencies->Find(PlacesName) : -1;
 		if (Places < 0 || Currency <= 0 || Amount.Type != ST_FLOAT)
 		{
 			return;
 		}
-		FCache* Cache = Env->Cache(Currencies);
-		st_value Decimals{};
-		if (!CellGet(Env, Cache, Cache->Row(Currency), static_cast<uint32_t>(Places), &Decimals))
+		FCache* Cache = RequirePointed(Env).Cache(Currencies);
+		st_value Decimals = Detail::NoValue();
+		if (!CellGet(Env, Cache, RequirePointed(Cache).Row(Currency), NumberAs<uint32_t>(Places), &Decimals))
 		{
-			Env->Abi.error = 0; // no such currency: the amount stays as given
+			RequirePointed(Env).Abi.error = 0; // no such currency: the amount stays as given
 			return;
 		}
 		if (Decimals.type == ST_INT)
 		{
-			Amount.FloatValue = RoundDigits(Amount.FloatValue, static_cast<int>(Decimals.u.i));
+			Amount.FloatValue = RoundDigits(Amount.FloatValue, NumberAs<int>(Detail::WholeIn(Decimals)));
 		}
 	}
 
-	void RunChecks(FEnv* Env, FCache* Cache, st_rs Records, const std::vector<uint32_t>* Slots)
+	void RunChecks(FEnv* Env, const FCache* Cache, st_rs Records, const std::vector<uint32_t>* Slots)
 	{
-		FModelClass* Model = Cache->ModelClass;
+		FModelClass const* Model = Cache->ModelClass;
 		if (Env->bDraft)
 		{
 			return; // a form being filled in is checked when it is saved
 		}
 		for (const FModelClass::FCheck& Check : Model->Checks)
 		{
-			bool bWanted = !Slots;
+			bool bWanted = Slots == nullptr;
 			for (size_t Index = 0; !bWanted && Index < Slots->size(); ++Index)
 			{
-				bWanted = std::find(Check.Slots.begin(), Check.Slots.end(), (*Slots)[Index]) != Check.Slots.end();
+				bWanted = std::ranges::find(Check.Slots, Slots->at(Index)) != Check.Slots.end();
 			}
 			if (!bWanted)
 			{
@@ -84,10 +112,10 @@ namespace Strata::Core
 		}
 	}
 
-	FVal ActingUser(const FEnv* Env)
+	FVal ActingUser(const FEnv* Env) noexcept
 	{
 		FVal Who;
-		if (Env->Who.Uid)
+		if (Env->Who.Uid != 0)
 		{
 			Who.Type = ST_REF;
 			Who.IntValue = Env->Who.Uid;
@@ -97,7 +125,7 @@ namespace Strata::Core
 
 	FVals MakeVals(FEnv* Env, const std::vector<std::pair<st_name, st_value>>& Items)
 	{
-		FVals Vals(GApi->vals_new(Env->Raw()));
+		FVals Vals(GApi->vals_new(RequirePointed(Env).Raw()));
 		for (const auto& NameAndValue : Items)
 		{
 			GApi->vals_set(Vals.Raw(), NameAndValue.first, NameAndValue.second);
@@ -121,7 +149,7 @@ namespace Strata::Core
 		{
 			throw FError("field '" + Model->NameText + "." + NameToText(Field.Name) + "' " + ErrorText);
 		}
-		if (Value.Type == ST_STR && (Value.StringValue.find('\0') != std::string::npos || !IsUtf8(Value.StringValue)))
+		if (Value.Type == ST_STR && (Strata::HasPart(Value.StringValue, '\0') || !IsUtf8(Value.StringValue)))
 		{ // neither can be kept by PostgreSQL, nor sent to a client
 			throw FError("field '" + Model->NameText + "." + NameToText(Field.Name) + "' takes UTF-8 text without zero bytes");
 		}
@@ -129,30 +157,32 @@ namespace Strata::Core
 	}
 
 	// The company the work is being done for: the one in the context, else the first there is. 0: there is none.
-	st_id CompanyOf(FEnv* Env)
+	st_id CompanyOf(FEnv* InEnv)
 	{
-		static const st_name Key = MakePermanentName("company_id"), ModelName = MakePermanentName("res.company");
-		if (!Env->Who.bSystem && !Env->Access.IsPlanning())
-		{                                                                    // a user: a company the context names must be one of theirs, and without one it is their own
-			const std::shared_ptr<const FAccessPlan> HeldPlan = PlanOf(Env); // held: a later lookup may replace the one kept
+		FEnv& Env = RequirePointed(InEnv);
+		static const st_name Key = MakePermanentName("company_id");
+		static const st_name ModelName = MakePermanentName("res.company");
+		if (!Env.Who.bSystem && !Env.Access.IsPlanning())
+		{                                                                     // a user: a company the context names must be one of theirs, and without one it is their own
+			const std::shared_ptr<const FAccessPlan> HeldPlan = PlanOf(&Env); // held: a later lookup may replace the one kept
 			const FAccessPlan& Plan = *HeldPlan;
-			if (!Env->bAsSystem && Env->ContextValue(Key))
+			if (!Env.bAsSystem && (Env.ContextValue(Key) != nullptr))
 			{
-				return UserCompany(Env, Plan);
+				return UserCompany(&Env, Plan);
 			}
-			if (!Env->ContextValue(Key) && (Plan.Company || !Env->Access.Companies().empty()))
+			if ((Env.ContextValue(Key) == nullptr) && ((Plan.Company != 0) || !Env.Access.Companies().empty()))
 			{
-				return UserCompany(Env, Plan); // the first of those they are working in, or their own
+				return UserCompany(&Env, Plan); // the first of those they are working in, or their own
 			}
 		}
-		if (const FVal* Set = Env->ContextValue(Key))
+		if (const FVal* Set = Env.ContextValue(Key))
 		{
 			return Set->Type == ST_INT || Set->Type == ST_REF ? Set->IntValue : 0;
 		}
-		if (!Env->DefaultCompany)
+		if (Env.DefaultCompany == 0)
 		{
-			WriteComputed(Env);
-			if (FModelClass* Companies = Env->ModelRegistry->Get(ModelName))
+			WriteComputed(&Env);
+			if (const FModelClass* const Companies = Env.ModelRegistry->Get(ModelName))
 			{
 				FStoreTerm Active;
 				Active.Column = "active";
@@ -160,39 +190,54 @@ namespace Strata::Core
 				Active.Value.Type = ST_BOOL;
 				Active.Value.IntValue = 1;
 				FStorePage Page;
-				Page.Order = {{"sequence", false, {}}, {"id", false, {}}};
+				Page.Order = {{.Column = "sequence", .bDescending = false, .Through = {}}, {.Column = "id", .bDescending = false, .Through = {}}};
 				Page.Limit = 1;
 				// access: none, the framework's own lookup of the first company, for the system
-				const std::vector<st_id> Found = Env->Store().Search(Companies->Table, {Active}, Page);
-				Env->DefaultCompany = Found.empty() ? 0 : Found[0];
+				const std::vector<st_id> Found = Env.Store().Search(Companies->Table, {Active}, Page);
+				Env.DefaultCompany = Found.empty() ? 0 : Found.at(0);
 			}
 		}
-		return Env->DefaultCompany;
+		return Env.DefaultCompany;
 	}
 
-	st_value STRATA_CALL BaseDefaultToday(st_call*) noexcept
+	namespace
 	{
-		return FValue(Today()).Raw;
+		// What a method that gives a default answers with; what goes wrong is the environment's error.
+		template <class WorkType>
+		st_value DefaultFrom(const TCall<FValue()>& Self, WorkType Work) noexcept
+		{
+			const FEntry Env = Enter(Self.RawEnv());
+			try
+			{
+				return Work(Env);
+			}
+			catch (const std::exception& Exception)
+			{
+				Env->Fail(Exception);
+			}
+			return Detail::NoValue();
+		}
+	} // namespace
+
+	st_value STRATA_CALL BaseDefaultToday(st_call* Call) noexcept
+	{
+		return DefaultFrom(TCall<FValue()>(Call), [](FEnv*) noexcept
+		{ return FValue(Today()).Raw; });
 	}
 
-	st_value STRATA_CALL BaseDefaultNow(st_call*) noexcept
+	st_value STRATA_CALL BaseDefaultNow(st_call* Call) noexcept
 	{
-		return FValue(Now()).Raw;
+		return DefaultFrom(TCall<FValue()>(Call), [](FEnv*) noexcept
+		{ return FValue(Now()).Raw; });
 	}
 
 	st_value STRATA_CALL BaseDefaultCompany(st_call* Call) noexcept
 	{
-		const FEntry Env = Enter(Call->env);
-		try
+		return DefaultFrom(TCall<FValue()>(Call), [](FEnv* Env)
 		{
 			const st_id Company = CompanyOf(Env);
-			return Company ? FValue::Ref(Company).Raw : st_value{};
-		}
-		catch (const std::exception& Exception)
-		{
-			Env->Fail(Exception);
-		}
-		return st_value{};
+			return Company ? FValue::Ref(Company).Raw : Detail::NoValue();
+		});
 	}
 
 	// A change the store refused: if it broke one of the model's rules, the rule's own message is given.
@@ -202,16 +247,16 @@ namespace Strata::Core
 		const auto* const Refusal = dynamic_cast<const FStoreRefusal*>(&Problem);
 		for (const FModelClass::FRule& Rule : Model->Rules)
 		{
-			if (Refusal && Refusal->Rule == Rule.Store.Name)
+			if ((Refusal != nullptr) && Refusal->Rule == Rule.Store.Name)
 			{
 				throw FValidationError(DeclaredText(Model, Rule.TextKey, Rule.Message));
 			}
 		}
 		for (const FField& Field : Model->Fields)
 		{ // a link to a record that is not there: the field is named, in the words a search for it uses
-			if (Refusal && Refusal->Kind == "23503" && Refusal->Rule == ReferenceName(Model->Table, Field.Column))
+			if ((Refusal != nullptr) && Refusal->Kind == "23503" && Refusal->Rule == ReferenceName(Model->Table, Field.Column))
 			{
-				throw FError("'" + Field.Label + "' links to a record that does not exist");
+				RefuseLink(Field);
 			}
 		}
 		if (Detail::IsFault(&Problem))

@@ -1,17 +1,19 @@
 // Crash reports for Sentry, the pure part: reading a server's address, writing an envelope that carries one crash,
 // taking personal data out of error words, and reading and writing the JSON file kept between starts.
+#include "Strata/Sdk.h"
 #include "crashes/CrashReport.h"
+#include "json.hpp"
 
 #include "basics/OutsideJson.h"
 #include "basics/Text.h"
 
-#include <Strata/Sdk.h>
-
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <limits>
+#include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,62 +24,21 @@ namespace Strata::Crashes
 	namespace
 	{
 		constexpr size_t MostSentryAddressCharacters = 2000;
-		constexpr size_t MostReportBytes = size_t(1024) * 1024;
+		constexpr size_t MostReportBytes = size_t{1024} * 1024;
 		constexpr size_t MostFrames = 200;
 		constexpr size_t MostTextBytes = 2000;
 		constexpr size_t MostScrubbedCharacters = 300;
 		constexpr size_t LongRunLetters = 20;
 		constexpr size_t NumberDigits = 3;
 		constexpr std::string_view Ellipsis = "\xE2\x80\xA6";
-		constexpr std::string_view ReportFieldNames[] = {"id", "when", "type", "message", "release", "system", "frames"};
-		constexpr std::string_view FrameFieldNames[] = {"module", "offset", "function"};
-
-		// Whether a character is one of the letters of the English alphabet, as used in addresses and names.
-		bool IsAsciiLetter(char Character)
-		{
-			return (Character >= 'a' && Character <= 'z') || (Character >= 'A' && Character <= 'Z');
-		}
-
-		// Whether a character is one of the digits 0 to 9.
-		bool IsAsciiDigit(char Character)
-		{
-			return Character >= '0' && Character <= '9';
-		}
-
-		// Whether a character is an English letter or a digit.
-		bool IsAsciiAlnum(char Character)
-		{
-			return IsAsciiLetter(Character) || IsAsciiDigit(Character);
-		}
+		constexpr auto ReportFieldNames = std::to_array<std::string_view>({"id", "when", "type", "message", "release", "system", "frames"});
+		constexpr auto FrameFieldNames = std::to_array<std::string_view>({"module", "offset", "function"});
 
 		// Whether a character is an ASCII space, a control character or DEL.
-		bool IsSpaceOrControl(char Character)
+		constexpr bool IsSpaceOrControl(char Character) noexcept
 		{
-			const unsigned char Byte = static_cast<unsigned char>(Character);
+			const auto Byte = NumberCutTo<unsigned char>(Character);
 			return Byte <= 0x20 || Byte == 0x7F;
-		}
-
-		// An English capital letter made small; every other character stays as it is.
-		char LowerLetter(char Character)
-		{
-			return Character >= 'A' && Character <= 'Z' ? static_cast<char>(Character - 'A' + 'a') : Character;
-		}
-
-		// Whether a character is one of the small hexadecimal digits Sentry writes an event id with.
-		bool IsLowerHex(char Character)
-		{
-			return IsAsciiDigit(Character) || (Character >= 'a' && Character <= 'f');
-		}
-
-		// A text with its English capital letters made small, other characters left as they are.
-		std::string LowerAscii(std::string_view Text)
-		{
-			std::string Out(Text);
-			for (char& Character : Out)
-			{
-				Character = LowerLetter(Character);
-			}
-			return Out;
 		}
 
 		// Whether a non-empty host is a name of labels of letters, digits and hyphens, no label starting or ending with a hyphen.
@@ -90,15 +51,15 @@ namespace Strata::Crashes
 			size_t LabelStart = 0;
 			for (size_t At = 0; At <= Host.size(); ++At)
 			{
-				if (At == Host.size() || Host[At] == '.')
+				if (At == Host.size() || Host.at(At) == '.')
 				{
-					if (At == LabelStart || Host[LabelStart] == '-' || Host[At - 1] == '-')
+					if (At == LabelStart || Host.at(LabelStart) == '-' || Host.at(At - 1) == '-')
 					{
 						return false;
 					}
 					LabelStart = At + 1;
 				}
-				else if (!IsAsciiAlnum(Host[At]) && Host[At] != '-')
+				else if (!Ascii::IsLetterOrDigit(Host.at(At)) && Host.at(At) != '-')
 				{
 					return false;
 				}
@@ -108,13 +69,13 @@ namespace Strata::Crashes
 
 		// Whether what is written between the brackets of a host is an IPv6 address: hexadecimal digits, colons and
 		// dots, with at least one colon.
-		bool IsIpv6Address(std::string_view Address)
+		bool IsIpv6Address(std::string_view Address) noexcept
 		{
 			bool bHasColon = false;
-			for (char Character : Address)
+			for (const char Character : Address)
 			{
 				bHasColon = bHasColon || Character == ':';
-				if (!IsLowerHex(Character) && Character != ':' && Character != '.')
+				if (!Ascii::IsSmallHexDigit(Character) && Character != ':' && Character != '.')
 				{
 					return false;
 				}
@@ -129,14 +90,14 @@ namespace Strata::Crashes
 			{
 				throw FError("the port is missing");
 			}
-			int Port = 0;
-			for (char Character : PortText)
+			uint32_t Port = 0;
+			for (const char Character : PortText)
 			{
-				if (!IsAsciiDigit(Character))
+				if (!Ascii::IsDigit(Character))
 				{
 					throw FError("the port is not a number");
 				}
-				Port = Port * 10 + (Character - '0');
+				Port = (Port * 10) + NumberCutTo<uint32_t>(Character - '0');
 				if (Port > 65535)
 				{
 					throw FError("the port is outside 1 to 65535");
@@ -146,13 +107,13 @@ namespace Strata::Crashes
 			{
 				throw FError("the port is outside 1 to 65535");
 			}
-			return Port;
+			return NumberCutTo<int>(Port);
 		}
 
 		// The host and port read from the part of an address between @ and the first /.
 		struct FAuthority
 		{
-			std::string Host;
+			std::string Host{};
 			int Port = 0;
 		};
 
@@ -166,14 +127,14 @@ namespace Strata::Crashes
 			}
 			FAuthority Host;
 			Host.Port = DefaultPort;
-			Host.Host = LowerAscii(Authority.substr(0, Close + 1));
+			Host.Host = Ascii::Lower(Authority.substr(0, Close + 1));
 			if (!IsIpv6Address(std::string_view(Host.Host).substr(1, Close - 1)))
 			{
 				throw FError("the host is not an IPv6 address in brackets");
 			}
 			if (Close + 1 < Authority.size())
 			{
-				if (Authority[Close + 1] != ':')
+				if (Authority.at(Close + 1) != ':')
 				{
 					throw FError("the host is not a host name");
 				}
@@ -202,7 +163,7 @@ namespace Strata::Crashes
 			{
 				throw FError("the Sentry address has no host");
 			}
-			Host.Host = LowerAscii(Name);
+			Host.Host = Ascii::Lower(Name);
 			if (!IsHostName(Host.Host))
 			{
 				throw FError("the host is not a host name");
@@ -224,8 +185,8 @@ namespace Strata::Crashes
 		// The scheme, public key and the part after @ of a Sentry address, checked.
 		struct FAddressHead
 		{
-			std::string Scheme, Key;
-			std::string_view AfterKey;
+			std::string Scheme{}, Key{};
+			std::string_view AfterKey{};
 		};
 
 		// Reads the scheme, public key and the text after @, refusing what is wrong without ever quoting the key.
@@ -237,17 +198,17 @@ namespace Strata::Crashes
 				throw FError("the Sentry address must start with https://");
 			}
 			FAddressHead Head;
-			Head.Scheme = LowerAscii(Dsn.substr(0, SchemeEnd));
+			Head.Scheme = Ascii::Lower(Dsn.substr(0, SchemeEnd));
 			if (Head.Scheme != "https" && Head.Scheme != "http")
 			{
 				throw FError("the Sentry address must use https");
 			}
 			const std::string_view Rest = Dsn.substr(SchemeEnd + 3);
-			if (Rest.find('?') != std::string_view::npos)
+			if (Strata::HasPart(Rest, '?'))
 			{
 				throw FError("the Sentry address has a query");
 			}
-			if (Rest.find('#') != std::string_view::npos)
+			if (Strata::HasPart(Rest, '#'))
 			{
 				throw FError("the Sentry address has a fragment");
 			}
@@ -257,13 +218,13 @@ namespace Strata::Crashes
 				throw FError("the Sentry address has no public key");
 			}
 			const std::string_view Key = Rest.substr(0, AtSign);
-			if (Key.find(':') != std::string_view::npos)
+			if (Strata::HasPart(Key, ':'))
 			{
 				throw FError("the Sentry address has a secret; give only the public key");
 			}
-			for (char Character : Key)
+			for (const char Character : Key)
 			{
-				if (!IsAsciiAlnum(Character))
+				if (!Ascii::IsLetterOrDigit(Character))
 				{
 					throw FError("the public key is not letters and digits");
 				}
@@ -274,9 +235,9 @@ namespace Strata::Crashes
 		}
 
 		// Whether a character can stand in the path before /api of a Sentry address: an unreserved address character or /.
-		bool IsSentryPathCharacter(char Character)
+		constexpr bool IsSentryPathCharacter(char Character) noexcept
 		{
-			return IsAsciiAlnum(Character) || Character == '-' || Character == '.' || Character == '_' || Character == '~';
+			return Ascii::IsLetterOrDigit(Character) || Character == '-' || Character == '.' || Character == '_' || Character == '~';
 		}
 
 		// Refuses a path before the project that has an empty part or a character that cannot stand in an address path.
@@ -292,15 +253,15 @@ namespace Strata::Crashes
 			}
 			for (size_t At = 1; At < Path.size(); ++At)
 			{
-				if (Path[At] == '/')
+				if (Path.at(At) == '/')
 				{
-					if (Path[At - 1] == '/')
+					if (Path.at(At - 1) == '/')
 					{
 						throw FError("the Sentry address path has an empty part");
 					}
 					continue;
 				}
-				if (!IsSentryPathCharacter(Path[At]))
+				if (!IsSentryPathCharacter(Path.at(At)))
 				{
 					throw FError("the Sentry address path has a character that does not belong");
 				}
@@ -316,9 +277,9 @@ namespace Strata::Crashes
 			{
 				throw FError("the Sentry address has no project");
 			}
-			for (char Character : Project)
+			for (const char Character : Project)
 			{
-				if (!IsAsciiDigit(Character))
+				if (!Ascii::IsDigit(Character))
 				{
 					throw FError("the project is not digits");
 				}
@@ -331,26 +292,21 @@ namespace Strata::Crashes
 
 		// Whether a word with this character ends what is sent: quotes, brackets, operators and separators of paths and
 		// addresses, or any byte above 0x7F.
-		bool IsScrubStopCharacter(char Character)
+		constexpr bool IsScrubStopCharacter(char Character) noexcept
 		{
-			const unsigned char Byte = static_cast<unsigned char>(Character);
+			const auto Byte = NumberCutTo<unsigned char>(Character);
 			// untested: 0x7F is already a separator, and a valid UTF-8 word's first non-ASCII byte is above 0x80.
 			if (Byte > 0x7F)
 			{
 				return true;
 			}
-			return std::string_view("'\"`([{<=/\\@").find(Character) != std::string_view::npos;
+			return Strata::HasPart(std::string_view("'\"`([{<=/\\@"), Character);
 		}
 
 		// The length of a word without the `.`, `:`, `,` or `;` kept at its end.
-		size_t WordCoreEnd(std::string_view Word)
+		constexpr size_t WordCoreEnd(std::string_view Word) noexcept
 		{
-			size_t End = Word.size();
-			while (End > 0 && std::string_view(".:,;").find(Word[End - 1]) != std::string_view::npos)
-			{
-				--End;
-			}
-			return End;
+			return Word.find_last_not_of(".:,;") + 1; // nothing but those: npos + 1 is 0
 		}
 
 		// Whether a word without its trailing punctuation is replaced by an ellipsis: a host, an IP address or a file
@@ -361,18 +317,18 @@ namespace Strata::Crashes
 			size_t LettersDigits = 0;
 			for (size_t At = 0; At < Core.size(); ++At)
 			{
-				const char Character = Core[At];
-				if (IsAsciiDigit(Character))
+				const char Character = Core.at(At);
+				if (Ascii::IsDigit(Character))
 				{
 					++Digits;
 					++LettersDigits;
 				}
-				else if (IsAsciiLetter(Character))
+				else if (Ascii::IsLetter(Character))
 				{
 					++LettersDigits;
 				}
 				// untested: a word's core never ends in . or :, which WordCoreEnd cut off, so the bound never stops it
-				else if ((Character == '.' || Character == ':') && At > 0 && At + 1 < Core.size() && IsAsciiAlnum(Core[At - 1]) && IsAsciiAlnum(Core[At + 1]))
+				else if ((Character == '.' || Character == ':') && At > 0 && At + 1 < Core.size() && Ascii::IsLetterOrDigit(Core.at(At - 1)) && Ascii::IsLetterOrDigit(Core.at(At + 1)))
 				{
 					return true;
 				}
@@ -383,13 +339,13 @@ namespace Strata::Crashes
 		// A text being scrubbed, stopped once it has the most characters that may be sent.
 		struct FScrubbedText
 		{
-			std::string Text;
+			std::string Text{};
 			size_t Characters = 0;
 
 			// Adds ASCII characters, keeping no more than the most that may be sent.
 			void AddAscii(std::string_view Piece)
 			{
-				for (char Character : Piece)
+				for (const char Character : Piece)
 				{
 					if (Characters >= MostScrubbedCharacters)
 					{
@@ -409,17 +365,16 @@ namespace Strata::Crashes
 		};
 
 		// Refuses an object that lacks one of the expected fields or has another one.
-		template <size_t Count>
-		void CheckExactFields(const nlohmann::ordered_json& Object, const std::string_view (&Expected)[Count], const char* Subject)
+		void CheckExactFields(const nlohmann::ordered_json& Object, TListView<const std::string_view> Expected, const char* Subject)
 		{
-			for (const std::string_view& Name : Expected)
+			for (const std::string_view Name : Expected)
 			{
 				if (!Object.contains(std::string(Name)))
 				{
 					throw FError(std::string(Subject) + " has no '" + std::string(Name) + "'");
 				}
 			}
-			if (Object.size() != Count)
+			if (Object.size() != Expected.size())
 			{
 				throw FError(std::string(Subject) + " has a field that does not belong to it");
 			}
@@ -441,7 +396,7 @@ namespace Strata::Crashes
 		// Whether an id is 32 small hexadecimal digits, as Sentry writes an event id.
 		bool IsReportId(std::string_view Id)
 		{
-			return Id.size() == 32 && std::all_of(Id.begin(), Id.end(), IsLowerHex);
+			return Id.size() == 32 && std::ranges::all_of(Id, Ascii::IsSmallHexDigit);
 		}
 
 		// Refuses a report that cannot be written in the shape of a crash report file.
@@ -464,27 +419,6 @@ namespace Strata::Crashes
 				CheckReportText(Frame.Module, "module");
 				CheckReportText(Frame.Function, "function");
 			}
-		}
-
-		// Whether a JSON value is a whole number that fits an int64_t, and its value.
-		bool ReadSignedWhole(const nlohmann::ordered_json& Value, int64_t& Number)
-		{
-			if (Value.is_number_unsigned())
-			{
-				const uint64_t Large = Value.get<uint64_t>();
-				if (Large > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
-				{
-					return false;
-				}
-				Number = static_cast<int64_t>(Large);
-				return true;
-			}
-			if (Value.is_number_integer())
-			{
-				Number = Value.get<int64_t>();
-				return true;
-			}
-			return false;
 		}
 
 		// Whether a JSON value is a whole number that fits an uint64_t, and its value.
@@ -538,20 +472,10 @@ namespace Strata::Crashes
 
 		// Whether a function name may be sent: every character is an ASCII letter, a digit or one of the punctuation
 		// symbols Sentry shows in a native frame; another byte keeps the name out.
-		bool IsSafeFunctionName(std::string_view Function)
+		bool IsSafeFunctionName(std::string_view Function) noexcept
 		{
-			if (Function.empty())
-			{
-				return false;
-			}
-			for (char Character : Function)
-			{
-				if (!IsAsciiAlnum(Character) && std::string_view("_:~<>,*& ()").find(Character) == std::string_view::npos)
-				{
-					return false;
-				}
-			}
-			return true;
+			return !Function.empty() && std::ranges::all_of(Function, [](char Character) noexcept
+			{ return Ascii::IsLetterOrDigit(Character) || Strata::HasPart(std::string_view("_:~<>,*& ()"), Character); });
 		}
 
 		// An instruction address as Sentry wants it: lowercase hexadecimal, with the 0x prefix.
@@ -573,7 +497,7 @@ namespace Strata::Crashes
 		{
 			throw FError("the Sentry address is longer than 2,000 characters");
 		}
-		for (char Character : Dsn)
+		for (const char Character : Dsn)
 		{
 			if (IsSpaceOrControl(Character))
 			{
@@ -625,15 +549,15 @@ namespace Strata::Crashes
 		if (!Report.Frames.empty())
 		{
 			nlohmann::ordered_json Frames = nlohmann::ordered_json::array();
-			for (auto Frame = Report.Frames.rbegin(); Frame != Report.Frames.rend(); ++Frame)
+			for (const auto& Frame : std::views::reverse(Report.Frames))
 			{
 				nlohmann::ordered_json One;
-				One["package"] = FileNameOf(Frame->Module);
-				if (IsSafeFunctionName(Frame->Function))
+				One["package"] = FileNameOf(Frame.Module);
+				if (IsSafeFunctionName(Frame.Function))
 				{
-					One["function"] = Frame->Function;
+					One["function"] = Frame.Function;
 				}
-				One["instruction_addr"] = HexAddress(Frame->Offset);
+				One["instruction_addr"] = HexAddress(Frame.Offset);
 				Frames.push_back(std::move(One));
 			}
 			nlohmann::ordered_json Stacktrace;
@@ -655,7 +579,10 @@ namespace Strata::Crashes
 		Event["timestamp"] = Report.When;
 		Event["platform"] = "native";
 		Event["level"] = "fatal";
-		Event["release"] = Report.Release;
+		if (!Report.Release.empty())
+		{ // of an end without a word nobody knows it
+			Event["release"] = Report.Release;
+		}
 		Event["contexts"] = std::move(Contexts);
 		Event["exception"] = std::move(ExceptionField);
 		const std::string Payload = DumpJson(Event);
@@ -677,9 +604,9 @@ namespace Strata::Crashes
 		size_t At = 0;
 		while (At < Text.size() && Out.Characters < MostScrubbedCharacters)
 		{
-			if (IsSpaceOrControl(Text[At]))
+			if (IsSpaceOrControl(Text.at(At)))
 			{
-				while (At < Text.size() && IsSpaceOrControl(Text[At]))
+				while (At < Text.size() && IsSpaceOrControl(Text.at(At)))
 				{
 					++At;
 				}
@@ -688,9 +615,9 @@ namespace Strata::Crashes
 			}
 			const size_t Start = At;
 			bool bStops = false;
-			while (At < Text.size() && !IsSpaceOrControl(Text[At]))
+			while (At < Text.size() && !IsSpaceOrControl(Text.at(At)))
 			{
-				bStops = bStops || IsScrubStopCharacter(Text[At]);
+				bStops = bStops || IsScrubStopCharacter(Text.at(At));
 				++At;
 			}
 			const std::string_view Word = std::string_view(Text).substr(Start, At - Start);
@@ -766,10 +693,12 @@ namespace Strata::Crashes
 		}
 		FCrashReport Report;
 		Report.Id = IdValue.get<std::string>();
-		if (!ReadSignedWhole(Json.at(std::string("when")), Report.When))
+		const std::optional<int64_t> When = Core::WholeNumberIn(Json.at(std::string("when")));
+		if (!When)
 		{
 			throw FError("the crash report 'when' is not a whole number in range");
 		}
+		Report.When = *When;
 		Report.Type = ReadStoredText(Json, "type");
 		Report.Message = ReadStoredText(Json, "message");
 		Report.Release = ReadStoredText(Json, "release");

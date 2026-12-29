@@ -1,5 +1,7 @@
 // Strata: passkeys: the questions browsers sign, and the check of what they answer (WebAuthn, level 2).
 #include "login/Passkeys.h"
+#include "Strata/Base.h"
+#include "login/Auth.h"
 #include "records/Environment.h"
 
 #include "basics/Crypto.h"
@@ -10,7 +12,11 @@
 
 #include <Strata/BaseModels.h>
 
-#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace Strata::Core::Auth::Passkeys
 {
@@ -40,16 +46,21 @@ namespace Strata::Core::Auth::Passkeys
 				  Key(Core::Owner(Within.Raw())->Store().KeptSecret("passkey questions")), Database(Core::Owner(Within.Raw())->Store().Fingerprint())
 			{
 			}
+			FQuestions(const FQuestions&) = delete;
+			FQuestions& operator=(const FQuestions&) = delete;
+			FQuestions(FQuestions&&) = delete;
+			FQuestions& operator=(FQuestions&&) = delete;
+			~FQuestions() = default;
 
 			// A question is a random token, the second it is over, and the seal of both with what it is for.
-			std::string Ask(std::string_view For) const
+			[[nodiscard]] std::string Ask(std::string_view For) const
 			{
 				const std::string Question = Crypto::NewToken() + "." + std::to_string(TwoFactor::NowSeconds() + AskedSeconds);
 				return Question + "." + SealOf(Question, For);
 			}
 
 			// The second a question of ours is over; 0 when it is not ours, or was made for something else.
-			int64_t EndOf(std::string_view Question, std::string_view For) const
+			[[nodiscard]] int64_t EndOf(std::string_view Question, std::string_view For) const
 			{
 				const size_t Seal = Question.rfind('.');
 				if (!Crypto::SameSecret(Question.substr(Seal + 1), SealOf(Question.substr(0, Seal), For)))
@@ -61,7 +72,7 @@ namespace Strata::Core::Auth::Passkeys
 
 			// Takes an answered question out of use, in this transaction. False when it was answered before or is over.
 			// Asked with the user locked: the same answer given to two servers at once is taken by one of them.
-			bool UseUp(const std::string& Question, int64_t End) const
+			[[nodiscard]] bool UseUp(const std::string& Question, int64_t End) const
 			{
 				const int64_t Now = TwoFactor::NowSeconds();
 				// untested (>= as >): to the second
@@ -71,8 +82,8 @@ namespace Strata::Core::Auth::Passkeys
 				}
 				const FRecordset Answered = System["res.users.passkey.answered"];
 				// untested (always so): one that is over is refused whether or not it is remembered
-				Base::Unlink(Base::Search(Answered, FDomain{{"ends", ST_LT, Now}}));
-				if (Base::SearchCount(Answered, FDomain{{"question", ST_EQ, Question}}) > 0)
+				Base::Unlink(Base::Search(Answered, FDomain{{.Field = "ends", .OperatorCode = ST_LT, .Value = Now}}));
+				if (Base::SearchCount(Answered, FDomain{{.Field = "question", .OperatorCode = ST_EQ, .Value = Question}}) > 0)
 				{
 					return false;
 				}
@@ -82,7 +93,7 @@ namespace Strata::Core::Auth::Passkeys
 
 		private:
 			// What shows that a question is this database's.
-			std::string SealOf(std::string_view Question, std::string_view For) const
+			[[nodiscard]] std::string SealOf(std::string_view Question, std::string_view For) const
 			{
 				return Crypto::Sealed(Key, std::string(Question) + " " + std::string(For) + " " + Database);
 			}
@@ -100,15 +111,15 @@ namespace Strata::Core::Auth::Passkeys
 			{
 				return !Site.Page.empty() && Origin == Site.Page;
 			}
-			const std::string Page = Origin.rfind("http://", 0) == 0 ? "http://localhost" : "https://localhost";
-			return Origin == Page || (Origin.rfind(Page + ":", 0) == 0 && Origin.find_first_not_of("0123456789", Page.size() + 1) == std::string::npos);
+			const std::string Page = Origin.starts_with("http://") ? "http://localhost" : "https://localhost";
+			return Origin == Page || (Origin.starts_with(Page + ":") && Origin.find_first_not_of("0123456789", Page.size() + 1) == std::string::npos);
 		}
 
 		// The question a browser says it answered, when it was asked by a page of `Site` and for `Kind`; else empty.
 		std::string QuestionOf(const std::string& ClientData, const char* Kind, const FSite& Site)
 		{
 			// fuzzed: Session
-			const nlohmann::json Said = NestedDeeperThan(ClientData, 4) ? nlohmann::json() : nlohmann::json::parse(ClientData, nullptr, false);
+			const nlohmann::json Said = ReadJson(ClientData, 4);
 			const auto Text = [&](const char* Name)
 			{ return Said.is_object() && Said.contains(Name) && Said[Name].is_string() ? Said[Name].get<std::string>() : std::string(); };
 			std::string Question;
@@ -122,26 +133,38 @@ namespace Strata::Core::Auth::Passkeys
 		{
 			bool bSawThePerson = false; // it is for this server, and the device knew the person (not only that somebody touched it)
 			int64_t Count = 0;
-			std::string NewId;
+			std::string NewId{};
 		};
 		FDeviceSays Read(const std::string& Bytes, std::string_view Host)
 		{
-			constexpr size_t Fixed = 37, Make = 16;
-			constexpr unsigned char Touched = 1, Known = 4, HasNew = 64;
+			constexpr size_t Fixed = 37;
+			constexpr size_t Make = 16;
+			constexpr size_t Touched = 1;
+			constexpr size_t Known = 4;
+			constexpr size_t HasNew = 64;
 			FDeviceSays Out;
 			if (Bytes.size() < Fixed)
 			{
 				return Out;
 			}
-			const auto At = [&](size_t Index)
-			{ return static_cast<unsigned char>(Bytes[Index]); };
-			Out.bSawThePerson = Crypto::Hex(std::string_view(Bytes).substr(0, 32)) == Crypto::Sha256Hex(Host) && (At(32) & (Touched | Known)) == (Touched | Known);
-			Out.Count = (int64_t(At(33)) << 24) | (int64_t(At(34)) << 16) | (int64_t(At(35)) << 8) | At(36);
-			const size_t IdAt = Fixed + Make + 2;
-			// untested (>= as >): of that very length it has no id yet
-			if ((At(32) & HasNew) && Bytes.size() >= IdAt)
+			// The number `Size` bytes say from a place on, the largest first.
+			const auto NumberAt = [&Bytes](size_t From, size_t Size)
 			{
-				const size_t Length = size_t(At(IdAt - 2)) << 8 | At(IdAt - 1);
+				size_t Number = 0;
+				for (const char Byte : std::string_view(Bytes).substr(From, Size))
+				{
+					Number = Number << 8U | NumberCutTo<unsigned char>(Byte);
+				}
+				return Number;
+			};
+			const size_t Marks = NumberAt(32, 1);
+			Out.bSawThePerson = Crypto::Hex(std::string_view(Bytes).substr(0, 32)) == Crypto::Sha256Hex(Host) && (Marks & (Touched | Known)) == (Touched | Known);
+			Out.Count = NumberAs<int64_t>(NumberAt(33, 4));
+			constexpr size_t IdAt = Fixed + Make + 2;
+			// untested (>= as >): of that very length it has no id yet
+			if ((Marks & HasNew) != 0 && Bytes.size() >= IdAt)
+			{
+				const size_t Length = NumberAt(IdAt - 2, 2);
 				Out.NewId = Bytes.size() > IdAt + Length ? Bytes.substr(IdAt, Length) : std::string();
 			}
 			return Out;
@@ -149,12 +172,12 @@ namespace Strata::Core::Auth::Passkeys
 
 		FRecordset RowsOf(const Strata::FEnv& System, st_id Uid)
 		{
-			return Base::Search(System["res.users.passkey"], FDomain{{"user_id", ST_EQ, FValue::Ref(Uid)}});
+			return Base::Search(System["res.users.passkey"], FDomain{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Uid)}});
 		}
 
 		// Whether a passkey's count of its uses goes on from the last one: a copy of the key would be behind.
 		// Keys that are kept in step between devices do not count, and say 0.
-		bool GoesOn(int64_t Before, int64_t Now)
+		constexpr bool GoesOn(int64_t Before, int64_t Now) noexcept
 		{
 			return Now > Before || Before == 0;
 		}
@@ -162,24 +185,24 @@ namespace Strata::Core::Auth::Passkeys
 
 	std::string AskToLogIn()
 	{
-		FSystem SystemLogin;
+		FSystem const SystemLogin;
 		return FQuestions(SystemLogin.Env).Ask(ToLogIn);
 	}
 
 	FLogin Login(const FAnswer& Answer, const FSite& Site, std::string_view Device)
 	{
 		FLogin Out;
-		FSystem SystemLogin;
+		FSystem const SystemLogin;
 		const FQuestions Questions(SystemLogin.Env);
 		const std::string Question = QuestionOf(Answer.ClientData, "webauthn.get", Site);
 		const int64_t End = Questions.EndOf(Question, ToLogIn);
 		const FDeviceSays Says = Read(Answer.AuthenticatorData, Site.Name);
 		// untested (without "!End"): UseUp refuses it as well, after more work
-		if (!End || !Says.bSawThePerson)
+		if ((End == 0) || !Says.bSawThePerson)
 		{
 			return Out;
 		}
-		const FRecordset Row = Base::Search(SystemLogin.Env["res.users.passkey"], FDomain{{"credential_id", ST_EQ, InUrl(Answer.Id)}, {"host", ST_EQ, Site.Name}});
+		const FRecordset Row = Base::Search(SystemLogin.Env["res.users.passkey"], FDomain{{.Field = "credential_id", .OperatorCode = ST_EQ, .Value = InUrl(Answer.Id)}, {.Field = "host", .OperatorCode = ST_EQ, .Value = Site.Name}});
 		std::string PublicKey;
 		if (Row.IsEmpty() || !Crypto::FromBase64(Row.Get("public_key").AsStr(), Crypto::EBase64::Url, PublicKey) ||
 		    !Crypto::IsSignedBy(PublicKey, Answer.AuthenticatorData + Crypto::Sha256(Answer.ClientData), Answer.Signature))
@@ -193,8 +216,9 @@ namespace Strata::Core::Auth::Passkeys
 		{
 			return Out;
 		}
-		FSystem Now;
-		const FRecordset Kept = Now.Env["res.users.passkey"].Browse({Row.Id()}).Exists(), Person = Now.Env["res.users"].Browse({User.Id()});
+		FSystem const Now;
+		const FRecordset Kept = Now.Env["res.users.passkey"].Browse({Row.Id()}).Exists();
+		const FRecordset Person = Now.Env["res.users"].Browse({User.Id()});
 		if (Kept.IsEmpty() || !Person.Get("active").AsBool() || !GoesOn(Kept.Get("sign_count").AsInt(), Says.Count))
 		{
 			return Out;
@@ -227,13 +251,13 @@ namespace Strata::Core::Auth::Passkeys
 
 	std::string Keep(st_id Uid, std::string_view Token, const FAnswer& Answer, const std::string& PublicKey, std::string_view Name, const FSite& Site)
 	{
-		FSystem SystemLogin;
+		FSystem const SystemLogin;
 		const FQuestions Questions(SystemLogin.Env);
 		const std::string Question = QuestionOf(Answer.ClientData, "webauthn.create", Site);
 		const int64_t End = Questions.EndOf(Question, ToMake(Uid));
 		const FDeviceSays Says = Read(Answer.AuthenticatorData, Site.Name);
 		// untested (without "!End"): UseUp refuses it as well, after more work
-		if (!End || !Says.bSawThePerson || Says.NewId.empty())
+		if ((End == 0) || !Says.bSawThePerson || Says.NewId.empty())
 		{
 			return "this passkey was not made for this server, or too long ago: begin again";
 		}
@@ -248,7 +272,7 @@ namespace Strata::Core::Auth::Passkeys
 		{
 			return "this passkey was not made for this server, or too long ago: begin again";
 		}
-		if (RowsOf(SystemLogin.Env, Uid).Num() >= MostPasskeys || Base::SearchCount(SystemLogin.Env["res.users.passkey"], FDomain{{"credential_id", ST_EQ, Id}}) > 0)
+		if (RowsOf(SystemLogin.Env, Uid).Num() >= MostPasskeys || Base::SearchCount(SystemLogin.Env["res.users.passkey"], FDomain{{.Field = "credential_id", .OperatorCode = ST_EQ, .Value = Id}}) > 0)
 		{
 			return "you have this passkey already, or " + std::to_string(MostPasskeys) + " others: take one away first";
 		}
@@ -264,14 +288,14 @@ namespace Strata::Core::Auth::Passkeys
 
 	std::vector<FPasskey> Of(st_id Uid)
 	{
-		FSystem SystemLogin;
+		FSystem const SystemLogin;
 		const FRecordset Rows = RowsOf(SystemLogin.Env, Uid);
 		std::vector<FPasskey> Out;
 		for (uint32_t Index = 0; Index < Rows.Num(); ++Index)
 		{
 			const FRecordset One = Rows[Index];
 			const FValue Used = One.Get("last_used");
-			Out.push_back({One.Id(), std::string(One.Get("name").AsStr()), std::string(One.Get("host").AsStr()), One.Get("create_date").AsDatetime().Micros, Used.IsNull() ? 0 : Used.AsDatetime().Micros});
+			Out.push_back({.Id = One.Id(), .Name = std::string(One.Get("name").AsStr()), .Host = std::string(One.Get("host").AsStr()), .Made = One.Get("create_date").AsDatetime().Micros, .Used = Used.IsNull() ? 0 : Used.AsDatetime().Micros});
 		}
 		return Out;
 	}
@@ -280,15 +304,15 @@ namespace Strata::Core::Auth::Passkeys
 	{
 		bool bFound = false;
 		const auto OwnerOf = [](const FRecordset& One) // always the same: nobody writes it
-		{ return One.IsEmpty() ? st_id(0) : One.Related("user_id").Id(); };
+		{ return One.IsEmpty() ? st_id{0} : One.Related("user_id").Id(); };
 		const auto Find = [PasskeyId](const Strata::FEnv& System)
 		{ return System["res.users.passkey"].Browse({PasskeyId}).Exists(); };
 		const st_id About = OwnerOf(Find(FSystem().Env));
-		const EResult Result = WithOwnPassword({By.Uid, By.Token, By.bAsManager, About}, Password, [&](Strata::FEnv& System, const FRecordset&)
+		const EResult Result = WithOwnPassword({.Uid = By.Uid, .Token = By.Token, .bAsManager = By.bAsManager, .About = About}, Password, [&](Strata::FEnv& System, const FRecordset&)
 		{
 			const FRecordset One = Find(System);
 			const st_id Whose = OwnerOf(One);
-			bFound = Whose && (By.bAsManager || Whose == By.Uid);
+			bFound = Whose && MayTakeFrom(System, By.Uid, Whose, By.bAsManager);
 			if (bFound)
 			{
 				EndLoginsBy(System, PasskeyId, By.Token);

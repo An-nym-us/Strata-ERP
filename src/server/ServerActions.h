@@ -5,13 +5,15 @@
 
 #include <cstdint>
 #include <functional>
-#include <set>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace Strata::Server
 {
 	// The actions every model has, by name, besides its methods.
-	const std::set<std::string>& BuiltIn();
+	std::vector<std::string> BuiltIn();
+	bool IsBuiltIn(std::string_view Name);
 
 	// Runs an action: one of BuiltIn(), or "call/<method>".
 	// Any action may come with "context": what travels with the work, as in Odoo
@@ -48,7 +50,7 @@ namespace Strata::Server
 
 	// {"ids"}: deletes those records, for whoever may delete each of them; too many for one go are gone at once and taken
 	// away by a background job, whose id is given as "job".
-	FJson DoUnlink(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
+	FJson DoUnlink(const FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// {"ids", "values"?}: a copy of each record, with the values given in place of its own; for whoever may read them and
 	// create the model's records. Gives the new ids.
@@ -69,12 +71,29 @@ namespace Strata::Server
 	FJson DoCheckSave(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// {"ids"}: those of the ids that are records the person may read; one deleted, or hidden from them, is left out alike.
-	FJson DoExists(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
+	FJson DoExists(const FRequest& ClientRequest, FModelClass* Model, const FJson& In);
+
+	// ---- ServerLinked.cpp
+
+	// {"id", "links": ["sale.order.partner_id", ...]}: how many records link to this one, for each link the person may know of:
+	// {"counts": {"sale.order.partner_id": {"count": 5, "more": false}}}. Only those they may read are counted, by the record
+	// rules and in the companies they work in, archived ones left out as in any list; "more" says that there are others past
+	// the thousand counted. A link that is none, and one kept from them, are left out alike.
+	FJson DoLinkedCounts(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// ---- ServerCall.cpp
 
-	// Calls a method of the model, as an app declared it.
+	// Calls a method of the model, as an app declared it: {"result": what it gave back}; of one that gives values, the action
+	// they are (AnsweredAction), or null.
 	FJson DoCall(FRequest& ClientRequest, FModelClass* Model, const std::string& Name, const FJson& In);
+
+	// ---- ServerAnsweredActions.cpp
+
+	// The action `Values` say to open, which `Method` of an app gave back, checked and in the shape of ActionJson (ServerMenus.h)
+	// with "defaults" and "res_ids" beside it: {"type": "ir.actions.act_window", "res_model" or "id", "view_mode", "target",
+	// "res_id", "default_..."}, {"type": "ir.actions.act_url", "url", "target"} or {"type": "ir.actions.act_window_close"}.
+	// Null for values that are no action, and for one that opens what the person may not read.
+	FJson AnsweredAction(const FRequest& ClientRequest, const std::string& Method, const FValsObj& Values);
 
 	// ---- ServerGroups.cpp
 
@@ -91,7 +110,7 @@ namespace Strata::Server
 
 	// {"ids": [...], "document": id}: the records as a PDF. {"keep": true}: added as a file of the person asking, for a message to
 	// carry, instead of being sent whole.
-	FJson DoPrint(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
+	FJson DoPrint(const FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// ---- ServerBoundActions.cpp
 
@@ -99,8 +118,8 @@ namespace Strata::Server
 	// next (an action, a text, or null)}.
 	FJson DoRunAction(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 	// The server actions the model's lists and forms offer the person in their Actions menu: [{"id", "name", "views"}].
-	FJson BoundActions(FRequest& ClientRequest, const FModelClass* Model);
+	FJson BoundActions(const FRequest& ClientRequest, const FModelClass* Model);
 	// What a menu entry or a result leading to a server, address or client action gives the client: {"model", "id", "name"}
 	// and, by kind, "res_model"; "url" and "target"; or "tag" and "params". Null for one the person may not use, or of no such kind.
-	FJson OtherActionJson(FRequest& ClientRequest, const std::string& Kind, st_id Id);
+	FJson OtherActionJson(const FRequest& ClientRequest, const std::string& Kind, st_id Id);
 } // namespace Strata::Server

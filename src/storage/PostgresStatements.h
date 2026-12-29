@@ -12,32 +12,45 @@ namespace Strata::Core
 	class FStatements
 	{
 	public:
-		FStatements(FPostgresConnection& InConnection, FHeldRows& InHeld)
+		FStatements(FPostgresConnection& InConnection, FHeldRows& InHeld) noexcept
 			: Connection(InConnection), Held(InHeld)
 		{
 		}
+		FStatements(const FStatements&) = delete;
+		FStatements& operator=(const FStatements&) = delete;
+		FStatements(FStatements&&) = delete;
+		FStatements& operator=(FStatements&&) = delete;
+		~FStatements() = default;
 
 		// As the connection's own (FPostgresConnection).
-		void RunStatement(const FSql& Sql, const char* Doing)
+		void RunStatement(FSqlView Sql, const char* Doing)
 		{
 			Held.Send();
 			Connection.RunStatement(Sql, Doing);
 		}
-		FQueryResult RunPrepared(const FSql& Sql, const FParams& Params, const char* Doing, bool bBinary = false)
+		FQueryResult RunPrepared(FSqlView Sql, const FParams& Params, const char* Doing, bool bBinary = false)
 		{
 			Held.Send();
 			return Connection.RunPrepared(Sql, Params, Doing, bBinary);
 		}
 
+		void RunInPieces(FSqlView Sql, const FParams& Params, const char* Doing, const std::function<void(const PGresult*)>& Take, const FPieces& Pieces = {})
+		{
+			Held.Send();
+			Connection.RunInPieces(Sql, Params, Doing, Take, Pieces);
+		}
+
 		// For changes to tables and to the list of installed apps. A table that an
 		// open environment is working on cannot be changed; rather than wait for it
-		// for ever, the change gives up after a while.
+		// for ever, the change gives up after a while. No other time limit of the database ends it: filling a column of a
+		// large table takes as long as it takes.
 		template <class F>
-		void InTransaction(F&& Body)
+		void InTransaction(const F& Body)
 		{
 			RunStatement("BEGIN", "starting a transaction");
 			try
 			{
+				Connection.LiftTimeLimits();
 				RunStatement("SET LOCAL lock_timeout = '10s'", "starting a transaction");
 				Body();
 			}

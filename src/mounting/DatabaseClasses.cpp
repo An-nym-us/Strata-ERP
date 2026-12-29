@@ -1,97 +1,232 @@
 // The model classes of the open database, built anew when its apps change, and the tables brought in line with them.
-#include "basics/AppsChanged.h"
 #include "models/Tables.h"
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
+#include "models/Definitions.h"
+#include "models/ModelClass.h"
+#include "models/Registry.h"
 #include "mounting/AppOrder.h"
+#include "mounting/AppsTurn.h"
 #include "mounting/Runtime.h"
+#include "storage/Store.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <exception>
+#include <memory>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
 
-	// Notes on each model the records that switched-off apps' data files made in it.
-	static void MarkOffRecords(IStore& Store, const FRegistry& Next, const std::set<std::string>& Off)
+	namespace
 	{
-		// What switched-off apps' data files put in the models that stay (views that change other apps'
-		// screens, menus, actions, jobs, records) is kept out of every search until they are back.
-		const FModelClass* ExternalIds = Next.Get(MakePermanentName("ir.model.data"));
-		if (!Off.empty() && ExternalIds)
+		// The records these apps have an external id for, each with the name of its model.
+		std::set<std::pair<std::string, int64_t>> RecordsOf(IStore& Store, const FModelClass& ExternalIds, const std::set<std::string>& Apps)
 		{
-			FStoreTerm OffApps;
-			OffApps.Group = FStoreTerm::Any;
-			for (const std::string& App : Off)
+			FStoreTerm OfApps;
+			OfApps.Group = FStoreTerm::Any;
+			for (const std::string& App : Apps)
 			{
 				FStoreTerm One;
 				One.Column = "module";
 				One.OperatorCode = ST_EQ;
 				One.Value = FVal::OfStr(App);
-				OffApps.Parts.push_back(std::move(One));
+				OfApps.Parts.push_back(std::move(One));
 			}
-			// access: none, the system reads which records switched-off apps made
-			for (const std::vector<FVal>& Row : Store.Read(ExternalIds->Table, Store.Search(ExternalIds->Table, {OffApps}, {}), {"model", "res_id"}))
+			std::set<std::pair<std::string, int64_t>> Out;
+			// access: none, the system reads which records the apps made
+			for (const std::vector<FVal>& Row : Store.Read(ExternalIds.Table, Store.Search(ExternalIds.Table, {OfApps}, {}), {"model", "res_id"}))
 			{
-				FModelClass* Model = Row.size() == 2 && !Row[1].IsNull() ? Next.Get(MakePermanentName(Row[0].Text())) : nullptr;
-				if (Model && Model != ExternalIds)
+				if (Row.size() == 2 && !Row.at(1).IsNull())
 				{
-					Model->OffRecords.push_back(static_cast<st_id>(Row[1].IntValue));
+					Out.emplace(Row.at(0).Text(), Row.at(1).IntValue);
+				}
+			}
+			return Out;
+		}
+
+		// Notes on each model the records that switched-off apps' data files made in it.
+		void MarkOffRecords(IStore& Store, const FRegistry& Next, const std::set<std::string>& Off)
+		{
+			// What switched-off apps' data files put in the models that stay (views that change other apps'
+			// screens, menus, actions, jobs, records) is kept out of every search until they are back.
+			const FModelClass* ExternalIds = Next.Get(MakePermanentName("ir.model.data"));
+			if (Off.empty() || (ExternalIds == nullptr))
+			{
+				return;
+			}
+			// What an app that runs has an external id for as well is its record too, as the row of a model that both extend: that stays (956).
+			std::set<std::string> Running;
+			for (const FAppDef* App : Next.AllApps())
+			{
+				Running.insert(RequirePointed(App).Name);
+			}
+			const std::set<std::pair<std::string, int64_t>> Staying = RecordsOf(Store, *ExternalIds, Running);
+			for (const auto& Record : RecordsOf(Store, *ExternalIds, Off))
+			{
+				FModelClass* Model = Next.Get(MakePermanentName(Record.first));
+				if ((Model != nullptr) && Model != ExternalIds && !Staying.contains(Record))
+				{
+					Model->OffRecords.push_back(Record.second);
 				}
 			}
 		}
-	}
+	} // namespace
 
 	std::shared_ptr<FRegistry> MakeRegistry(const std::set<std::string>& Apps)
 	{
 		auto Made = std::make_shared<FRegistry>();
 		for (const FAppDef* AppDef : SetUpOrder(TheRuntime(), Apps))
 		{
-			Made->AddApp(*AppDef);
+			Made->AddApp(RequirePointed(AppDef));
 		}
 		Made->Setup();
 		return Made;
 	}
 
+	namespace
+	{
+		// In the rows of `Table`, of those with `Of` in `OfColumn` when that is given: `From` becomes `To` in `Column`.
+		void WriteNewName(IStore& Store, const std::string& Table, const std::string& Column, const FMovedColumn& One, const char* OfColumn = nullptr, const std::string& Of = {})
+		{
+			std::vector<FStoreTerm> Terms;
+			const auto Is = [&](const std::string& InColumn, const std::string& Value)
+			{
+				FStoreTerm Term;
+				Term.Column = InColumn;
+				Term.OperatorCode = ST_EQ;
+				Term.Value = FVal::OfStr(Value);
+				Terms.push_back(std::move(Term));
+			};
+			Is(Column, One.From);
+			if (OfColumn != nullptr)
+			{
+				Is(OfColumn, Of);
+			}
+			// access: none, a change of apps gives a field another name for everybody
+			Store.ForEachBatch(Table, Terms, [&](const std::vector<st_id>& Ids)
+			{ Store.Update(Table, Ids, {{Column, FVal::OfStr(One.To)}}); });
+		}
+
+		// The rows that name a renamed field name it by its new name: a file the field it is in, and a record that is about one
+		// field of another (FModelClass::AboutField, as a message that tells of a change) that field. With the old name nobody
+		// would find the file, and nothing would say whom the message is hidden from.
+		void WriteNewNames(IStore& Store, const FRegistry& Registry, const FMovedColumn& One)
+		{
+			for (const auto& Model : Registry.AllModels())
+			{
+				if (Model->bAbstract)
+				{
+					continue;
+				}
+				if (Model->Table == One.Table && std::ranges::any_of(Model->FileSlots, [&](uint32_t Slot)
+				{ return Model->Fields.at(Slot).Column == One.To; }))
+				{
+					WriteNewName(Store, Registry.TableOf("ir.attachment"), "res_field", One, "res_model", Model->NameText);
+				}
+				const FField* const Link = (Model->AboutField != 0U) ? Model->ThroughLink() : nullptr;
+				if ((Link != nullptr) && Link->LinkedModel->Table == One.Table)
+				{
+					WriteNewName(Store, Model->Table, Model->RequireField(Model->AboutField).Column, One);
+				}
+			}
+		}
+	} // namespace
+
+	void FDatabase::NoteMovesDone(IStore& Store, const std::vector<FMovedColumn>& Done) const
+	{
+		Store.NoteMovesDone(Done);
+		for (const FMovedColumn& One : Done)
+		{
+			WriteNewNames(Store, *ModelRegistry, One);
+		}
+	}
+
+	// review: that the dropped column is always the one nobody writes any more: a server of the build before, an app switched off, a stop
 	void FDatabase::FinishMoves(bool bDone)
 	{
-		if (Moved.empty())
+		FStoredParts Old;
+		std::vector<FMovedColumn> InUse; // those whose old column goes
+		for (const FMovedColumn& One : Moved)
+		{
+			const bool bOutOfUse = bDone || One.bOnlyOldLeft; // the one copied from; one in use is never taken away
+			if (!bOutOfUse || Off.empty())
+			{ // else it may be the field of a switched-off app, whose data stays: it goes once no app is switched off
+				Old.Columns.emplace_back(One.Table, bOutOfUse ? One.From : One.To);
+				if (bOutOfUse)
+				{
+					InUse.push_back(One);
+				}
+			}
+		}
+		Moved.clear();
+		if (Old.Columns.empty())
 		{
 			return;
 		}
-		FStoredParts Old;
-		for (const FMovedColumn& One : Moved)
-		{
-			Old.Columns.emplace_back(One.Table, bDone || One.bOnlyOldLeft ? One.From : One.To); // one in use is never taken away
-		}
-		Moved.clear();
-		IStore& Store = Connections.Schema();
-		Store.Begin(); // untested: only so that a failure leaves them all, and the wait for a table ends
+		IStore* Store = nullptr;
 		try
 		{
-			Store.DeleteStored(Old);
-			Store.Commit();
+			// untested (its place in here): no test makes PostgreSQL unreachable between the commit and this
+			Store = &Connections.LiveSchema(); // the apps' own steps may have taken hours since it was used
+			Store->Begin();                    // untested: only so that a failure leaves them all, and the wait for a table ends
+			Store->LiftTimeLimits();
+			Store->DeleteStored(Old);
+			NoteMovesDone(*Store, InUse); // once more, for what a server of the build before wrote by the old names since
+			Store->Commit();
 		}
-		catch (...) // untested: a server that fails just then; both columns are then there, and the next start copies again
+		catch (const std::exception& Problem)
 		{
-			Store.Rollback(); // untested: as above
-			throw;            // untested: as above
+			if (Store != nullptr)
+			{
+				Store->Rollback(); // untested: left out, the next thing asked of it is refused
+			}
+			if (!bDone)
+			{
+				throw; // untested: a table that is worked on just as a change of apps that failed is taken back
+			}
+			// The change is lasting, and the notes say which column is in use: nothing of it is taken back for this.
+			WriteToServerLog("the column a renamed field had before could not be taken away, and goes with the next change of apps or start: " + std::string(Problem.what()));
 		}
 		Connections.NoteTablesGone(); // untested: they may have looked at the table as it was, and plan for it once more
 	}
 
-	void FDatabase::Rebuild(const std::set<std::string>& Want)
+	std::shared_ptr<FRegistry> FDatabase::MakeClasses(const std::set<std::string>& Want)
 	{
 		IStore& Store = Connections.LiveSchema(); // it may have waited for days since the last change of apps
 		FinishMoves(false);                       // of a change of apps that failed
 		const std::shared_ptr<FRegistry> Next = MakeRegistry(Want);
 		EnsureTables(Store, *Next, Moved);
 		MarkOffRecords(Store, *Next, Off);
-		// Everything succeeded: swap. Environments already open keep the old registry.
 		Next->ConnectApps();
+		return Next;
+	}
+
+	void FDatabase::Rebuild(const std::set<std::string>& Want)
+	{
+		std::shared_ptr<FRegistry> Next = MakeClasses(Want);
 		std::set<std::string> Staying = Want; // a switched-off app stays installed
 		Staying.insert(Off.begin(), Off.end());
-		Store.SaveApps(Staying);
-		const std::shared_ptr<FRegistry> Before = std::exchange(ModelRegistry, Next);
+		Connections.Schema().SaveApps(Staying);
+		UseClasses(std::move(Next), Want);
+	}
+
+	void FDatabase::Follow(const std::set<std::string>& Want)
+	{
+		UseClasses(MakeClasses(Want), Want);
+	}
+
+	// Environments already open keep the old registry.
+	void FDatabase::UseClasses(std::shared_ptr<FRegistry> Next, const std::set<std::string>& Want)
+	{
+		const std::shared_ptr<FRegistry> Before = std::exchange(ModelRegistry, std::move(Next));
 		FreeServicesGone(Before.get());
 		Access.NoteChange(); // the models and the rules apps declare changed: every user's access is worked out again
 		Installed = Want;
-		AppsChanged::Tell(); // the others look; one that follows this tells too, and finds nothing new to do
 	}
 
 } // namespace Strata::Core

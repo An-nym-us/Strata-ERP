@@ -2,7 +2,7 @@
 // A number that counts to its new value when it changes. With `arrive` it also counts when
 // it is first drawn: from what was last drawn in the same `place`, or from zero. `show` turns
 // the number into the text to draw (its decimals, its separators).
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeMount, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { countAt, recall, reducedMotion, remember } from './motion.js'
 
@@ -11,11 +11,14 @@ const TIME = 450 // milliseconds a count takes
 export default {
   name: 'CountUp',
   props: { value: Number, show: Function, digits: { type: Number, default: 0 }, arrive: Boolean, place: { type: String, default: '' } },
-  setup(props) {
+
+  setup(props, { expose }) {
+    expose({})
     // Nothing counts where nothing can be seen moving: the number is simply there.
     const still = () => reducedMotion() || (typeof document !== 'undefined' && document.hidden)
-    const first = props.arrive && !still() ? recall(props.place) : props.value
-    const drawn = ref(first)
+    const first = () => (props.arrive && !still() ? recall(props.place) : props.value)
+    const drawn = ref(0)
+    onBeforeMount(() => (drawn.value = first()))
     let frame = 0
     let late = null
     const stop = () => {
@@ -44,7 +47,7 @@ export default {
       () => props.value,
       (next) => count(Number(drawn.value), next),
     )
-    onMounted(() => count(first, props.value))
+    onMounted(() => count(drawn.value, props.value))
     onBeforeUnmount(stop)
     return { drawn }
   },
@@ -52,5 +55,5 @@ export default {
 </script>
 
 <template>
-<span>{{ show ? show(drawn) : drawn }}</span>
+  <span>{{ show ? show(drawn) : drawn }}</span>
 </template>

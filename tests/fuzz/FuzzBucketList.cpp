@@ -2,6 +2,8 @@
 // read as a list or refused.
 #include "Fuzz.h"
 
+#include <string>
+
 #include <server/BucketRequest.h>
 
 STRATA_FUZZ_TARGET(BucketList)

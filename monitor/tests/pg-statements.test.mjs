@@ -61,17 +61,21 @@ test('rule b keeps only permitted prefixes, trims and cuts kept text to 300 char
   const cut = keepStatementText(longAllowed)
   assert.equal(cut.length, 300)
   assert.equal(cut, longAllowed.slice(0, 300))
-  assert.equal(keepStatementText("ALTER ROLE bob PASSWORD 'hunter2'") , null)
+  const atBorder = `SELECT ${'x'.repeat(292)}\u{1F600}` // the last of 300 characters is one of two units
+  assert.equal(keepStatementText(atBorder), atBorder)
+  assert.equal(keepStatementText(`${atBorder}x`), atBorder)
+  assert.equal(keepStatementText('\u017felect 1'), null)
+  assert.equal(keepStatementText("ALTER ROLE bob PASSWORD 'hunter2'"), null)
   assert.equal(keepStatementText(null), null)
   assert.equal(keepStatementText(123), null)
   assert.equal(keepStatementText(''), null)
 })
 
 test('SQL filters pg_stat_statements before limiting and left-cuts to 300 through parameters', () => {
-  assert.match(sql.SQL_TOP_STATEMENTS, /left\s*\(\s*btrim\s*\(\s*query\s*\)\s*,\s*\$2\s*\)/i)
-  assert.match(sql.SQL_TOP_STATEMENTS, /btrim\s*\(\s*query\s*\)\s*~\*\s*\$3/i)
-  assert.match(sql.SQL_TOP_STATEMENTS, /ORDER\s+BY\s+total_exec_time\s+DESC/i)
-  assert.match(sql.SQL_TOP_STATEMENTS, /LIMIT\s+\$1/i)
+  assert.match(sql.SQL_TOP_STATEMENTS, /left\s*\(\s*btrim\s*\(\s*query\s*\)\s*,\s*\$2\s*\)/iu)
+  assert.match(sql.SQL_TOP_STATEMENTS, /btrim\s*\(\s*query\s*\)\s*~\*\s*\$3/iu)
+  assert.match(sql.SQL_TOP_STATEMENTS, /ORDER\s+BY\s+total_exec_time\s+DESC/iu)
+  assert.match(sql.SQL_TOP_STATEMENTS, /LIMIT\s+\$1/iu)
   for (const keyword of ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'WITH']) {
     assert.ok(STATEMENT_START_PATTERN.includes(keyword))
   }
@@ -90,22 +94,22 @@ test('source scan: only fixed SQL is sent, with no interpolation or plus joins',
   }
   for (const sourceName of sourceNames) {
     const text = readFileSync(join(sourceDirectory, sourceName), 'utf8')
-    const withoutComments = text.replace(/\/\/[^\n]*/g, '')
-    for (const found of withoutComments.matchAll(/\.query\s*\(\s*([^,\n)]+)/g)) {
-      assert.match(found[1].trim(), /^[A-Za-z_$][\w$]*$/, `${sourceName} must pass a fixed SQL constant or statement variable`)
+    const withoutComments = text.replace(/\/\/[^\n]*/gu, '')
+    for (const found of withoutComments.matchAll(/\.query\s*\(\s*([^,\n)]+)/gu)) {
+      assert.match(found[1].trim(), /^[A-Za-z_$][\w$]*$/u, `${sourceName} must pass a fixed SQL constant or statement variable`)
     }
   }
 })
 
 test('source scan: pg_stat_activity never asks for the query column or star', () => {
-  const activityStatements = allSqlStatements().filter((statement) => /pg_stat_activity/i.test(statement))
+  const activityStatements = allSqlStatements().filter((statement) => /pg_stat_activity/iu.test(statement))
   assert.equal(activityStatements.length, 1)
-  const activity = activityStatements[0]
-  const selected = /SELECT([\s\S]*?)FROM\s+pg_stat_activity/i.exec(activity)
+  const [activity] = activityStatements
+  const selected = /SELECT([\s\S]*?)FROM\s+pg_stat_activity/iu.exec(activity)
   assert.ok(selected)
-  assert.equal(selected[1].replace(/count\s*\(\s*\*\s*\)/gi, '').includes('*'), false)
-  assert.doesNotMatch(selected[1], /\bquery\b/i)
-  assert.doesNotMatch(activity, /\bquery\b/i)
-  assert.match(activity, /query_start/i)
-  assert.match(activity, /xact_start/i)
+  assert.equal(selected[1].replace(/count\s*\(\s*\*\s*\)/giu, '').includes('*'), false)
+  assert.doesNotMatch(selected[1], /\bquery\b/iu)
+  assert.doesNotMatch(activity, /\bquery\b/iu)
+  assert.match(activity, /query_start/iu)
+  assert.match(activity, /xact_start/iu)
 })

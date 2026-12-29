@@ -2,21 +2,24 @@
 // Super(...), and the rules of a model. Apps include Model.h (or BaseModels.h), never this file.
 #pragma once
 
-#include "Strata/Base.h"
+#include "Strata/Base.h" // IWYU pragma: export
 
 #include <algorithm>
 #include <atomic>
 #include <concepts>
+#include <cstdlib>
 #include <cstring>
-#include <deque>
-#include <mutex>
 #include <exception>
+#include <iterator>
+#include <memory>
+#include <mutex>
+#include <span>
 #include <string>
 #include <tuple>
 #include <vector>
 
 // The small steps of setting up a model object must not become function calls.
-#if defined(_MSC_VER)
+#ifdef _MSC_VER
 #	define STRATA_INLINE __forceinline
 #else
 #	define STRATA_INLINE inline __attribute__((always_inline))
@@ -32,7 +35,7 @@ namespace Strata
 	namespace Detail
 	{
 		// What a field member of a model class points at: one per member, made
-		// once and kept for the life of the program.
+		// once and kept as long as its library is loaded.
 		struct FMemberKeyBase
 		{
 			size_t Offset = 0; // where the member sits inside its model object
@@ -42,36 +45,79 @@ namespace Strata
 		struct TMemberKey : FMemberKeyBase
 		{
 			TField<ValueType> Field;
-			explicit TMemberKey(const char* Name)
-				: Field(Name)
+			explicit TMemberKey(const char* FieldName)
+				: Field(FieldName)
 			{
-				Text = Name;
+				Text = FieldName;
 				Field.Bind();
 			}
 		};
 
-		struct FClassInfo
+		// What the model classes of one library leave behind: made as the first of them names its fields, and given back when the
+		// library is let go or the program ends. One lock for all of them: naming the fields of a class may name those of others.
+		// review: that EndClasses runs when a library is let go, not only at the end of the program (atexit of a library's own).
+		struct FClassesOfLibrary
 		{
-			std::recursive_mutex Mutex;
-			std::atomic<bool> bReady{false};
-			bool bPreparing = false;
-			std::vector<FMemberKeyBase*> Fields;
-			std::deque<std::string> Names;
-			void* Proto = nullptr; // an object of the class that is never used for records: its members name the fields
+			std::recursive_mutex Mutex{};
+			std::vector<std::shared_ptr<const void>> Kept{};
+
+			FClassesOfLibrary() = default;
+			FClassesOfLibrary(const FClassesOfLibrary&) = delete;
+			FClassesOfLibrary& operator=(const FClassesOfLibrary&) = delete;
+			FClassesOfLibrary(FClassesOfLibrary&&) = delete;
+			FClassesOfLibrary& operator=(FClassesOfLibrary&&) = delete;
+			~FClassesOfLibrary() = default;
 		};
 
-		// How the next model object comes to life. A model class has no
-		// constructor of its own, so its base reads this instead.
-		struct FBirth
+		inline void EndClasses() noexcept
 		{
-			st_env* Env = nullptr;
-			st_rs RawRecords{};
-			FModelBuilder* Builder = nullptr; // where declarations go
-			FClassInfo* DeclareFor = nullptr; // set: the object is read for what this class declares
-			FClassInfo* CollectFor = nullptr; // set: the object is the one that names this class's fields
-			bool bSet = false;                // unset: the next object starts out empty
+			const std::unique_ptr<FClassesOfLibrary> Ended(GClasses.exchange(nullptr));
+		}
+		inline FClassesOfLibrary& ClassesOfLibrary()
+		{
+			FClassesOfLibrary* Now = GClasses.load();
+			if (Now == nullptr)
+			{
+				std::unique_ptr<FClassesOfLibrary> Made = std::make_unique<FClassesOfLibrary>();
+				if (GClasses.compare_exchange_strong(Now, Made.get())) // untested (always so): two threads may be the first at once
+				{
+					Now = Made.release();
+					static_cast<void>(std::atexit(&EndClasses)); // untested: only the address sanitizer sees memory that is lost with a library; refused, it stays to the end
+				}
+			}
+			return *Now;
+		}
+
+		// What a model class knows of itself: it stands ready in the library, and what it points to is the library's.
+		struct FClassInfo
+		{
+			std::atomic<bool> bReady{false};
+			bool bPreparing = false;
+			TListView<const FMemberKeyBase* const> Fields{};
+			std::vector<const FMemberKeyBase*>* Found = nullptr; // the same, as they are found
+			const void* Proto = nullptr;                         // an object of the class that is never used for records: its members name the fields
+
+			constexpr FClassInfo() = default;
+			FClassInfo(const FClassInfo&) = delete;
+			FClassInfo& operator=(const FClassInfo&) = delete;
+			FClassInfo(FClassInfo&&) = delete;
+			FClassInfo& operator=(FClassInfo&&) = delete;
+			~FClassInfo() = default;
+
+			// Makes something this library keeps, where it is, as long as it is loaded.
+			template <class T, class... ArgumentTypes>
+			static T& Keep(ArgumentTypes&&... Arguments)
+			{
+				std::shared_ptr<T> Made = std::make_shared<T>(std::forward<ArgumentTypes>(Arguments)...);
+				T& There = *Made;
+				ClassesOfLibrary().Kept.push_back(std::move(Made));
+				return There;
+			}
+			static const char* KeepName(const char* Name)
+			{
+				return Keep<std::string>(Name).c_str();
+			}
 		};
-		inline thread_local FBirth GBirth;
 
 		// The part of a model object that does not depend on its class.
 		class FModelCore : public FRecordset
@@ -84,11 +130,11 @@ namespace Strata
 			// These hold for the class whose members are being set up right now:
 			// a class that extends another is set up in two steps, base first.
 			FModelBuilder* Declaring = nullptr;
-			FClassInfo* Info = nullptr;
+			FClassInfo* SettingUp = nullptr;
 			uint32_t NextField = 0;
 			bool bCollecting = false;
 
-			STRATA_INLINE FModelCore()
+			STRATA_INLINE FModelCore() noexcept
 			{
 				if (GBirth.bSet)
 				{
@@ -102,17 +148,20 @@ namespace Strata
 			}
 			FModelCore(const FModelCore&) = delete;
 			FModelCore& operator=(const FModelCore&) = delete;
+			FModelCore(FModelCore&&) = delete;
+			FModelCore& operator=(FModelCore&&) = delete;
+			~FModelCore() = default;
 
 			// The members that follow belong to the class `Level` describes.
-			STRATA_INLINE void EnterLevel(FClassInfo* Level)
+			STRATA_INLINE void EnterLevel(FClassInfo* Level) noexcept
 			{
-				Info = Level;
+				SettingUp = Level;
 				NextField = 0;
 				bCollecting = CollectFor == Level;
 				Declaring = DeclareFor == Level ? Builder : nullptr;
 			}
 			// Points this object at other records. (Assigning one model object to another is not possible: use this, or a new variable.)
-			STRATA_INLINE void Rebind(const FRecordset& Records)
+			STRATA_INLINE void Rebind(const FRecordset& Records) noexcept
 			{
 				static_cast<FRecordset&>(*this) = Records;
 			}
@@ -122,19 +171,19 @@ namespace Strata
 		template <class ClassType>
 		void PrepareClass(FClassInfo& Info)
 		{
-			std::lock_guard<std::recursive_mutex> Lock(Info.Mutex);
+			const std::scoped_lock<std::recursive_mutex> ClassLock(ClassesOfLibrary().Mutex);
 			if (Info.bReady.load() || Info.bPreparing)
 			{
 				return;
 			}
+			Info.Found = &FClassInfo::Keep<std::vector<const FMemberKeyBase*>>(); // before the mark: without memory for it, the next one tries again
 			Info.bPreparing = true;
-			Info.Fields.clear();
 			GBirth = FBirth{};
 			GBirth.CollectFor = &Info;
 			GBirth.bSet = true;
 			try
 			{
-				Info.Proto = new ClassType();
+				Info.Proto = &FClassInfo::Keep<ClassType>();
 			}
 			catch (...)
 			{
@@ -153,7 +202,7 @@ namespace Strata
 		template <class ClassType>
 		class TRowIterator
 		{
-			ClassType Row;
+			ClassType Row{};
 			FRecordset All;
 			uint32_t Index = 0;
 
@@ -166,7 +215,12 @@ namespace Strata
 					Row.Rebind(All[0]);
 				}
 			}
-			ClassType& operator*()
+			TRowIterator(const TRowIterator&) = delete;
+			TRowIterator& operator=(const TRowIterator&) = delete;
+			TRowIterator(TRowIterator&&) = delete;
+			TRowIterator& operator=(TRowIterator&&) = delete;
+			~TRowIterator() = default;
+			ClassType& operator*() noexcept
 			{
 				return Row;
 			}
@@ -178,7 +232,7 @@ namespace Strata
 				}
 				return *this;
 			}
-			bool operator!=(FRowEnd) const
+			bool operator!=(FRowEnd /*unused*/) const noexcept
 			{
 				return Index < All.Num();
 			}
@@ -189,13 +243,17 @@ namespace Strata
 		{
 			FModelCore* Owner;
 			const char* Name;
-			FFieldSpec* Spec; // only while the class is being declared; the field member that takes this frees it
+			std::unique_ptr<FFieldSpec> Spec; // only while the class is being declared
 
-			STRATA_INLINE TFieldDecl(FModelCore* Core, const char* Text, FFieldSpec* Made)
-				: Owner(Core), Name(Text), Spec(Made)
+			STRATA_INLINE TFieldDecl(FModelCore* Core, const char* Text, std::unique_ptr<FFieldSpec> Made) noexcept
+				: Owner(Core), Name(Text), Spec(std::move(Made))
 			{
 			}
 			TFieldDecl(const TFieldDecl&) = delete;
+			TFieldDecl(TFieldDecl&&) noexcept = default;
+			TFieldDecl& operator=(const TFieldDecl&) = delete;
+			TFieldDecl& operator=(TFieldDecl&&) = delete;
+			~TFieldDecl() = default;
 
 			// The options Odoo's fields take, under the same names where C++ allows.
 			STRATA_INLINE TFieldDecl& Required(bool bOn = true)
@@ -231,11 +289,11 @@ namespace Strata
 				}
 				return *this;
 			}
-			STRATA_INLINE TFieldDecl& Default(FValue Value)
+			STRATA_INLINE TFieldDecl& Default(FValue GivenValue)
 			{
 				if (Spec)
 				{
-					Spec->Default(Value);
+					Spec->Default(GivenValue);
 				}
 				return *this;
 			}
@@ -405,11 +463,11 @@ namespace Strata
 				return *this;
 			}
 			// The ir.config_parameter key a setting takes the place of.
-			STRATA_INLINE TFieldDecl& Replaces(std::string_view Key)
+			STRATA_INLINE TFieldDecl& Replaces(std::string_view ReplacedKey)
 			{
 				if (Spec)
 				{
-					Spec->Replaces(Key);
+					Spec->Replaces(ReplacedKey);
 				}
 				return *this;
 			}
@@ -464,6 +522,14 @@ namespace Strata
 				}
 				return *this;
 			}
+			STRATA_INLINE TFieldDecl& DependsOnModels(std::initializer_list<std::string_view> Models) // since 19
+			{
+				if (Spec)
+				{
+					Spec->DependsOnModels(Models);
+				}
+				return *this;
+			}
 			STRATA_INLINE TFieldDecl& Depends(std::initializer_list<std::string_view> Paths)
 			{
 				if (Spec)
@@ -501,13 +567,8 @@ namespace Strata
 			{
 				if (Spec)
 				{
-					FFieldSpec* Fresh = new FFieldSpec(::Strata::Related(Path));
-					for (const auto& [Key, Value] : Spec->Attributes)
-					{
-						Fresh->Attr(Key, Value);
-					}
-					delete Spec;
-					Spec = Fresh;
+					Spec->Type = ST_F_RELATED; // whatever it was declared as, its kind is that of the field it shows
+					Spec->Attr("related", FValue(Path));
 				}
 				return *this;
 			}
@@ -534,41 +595,42 @@ namespace Strata
 		class TFieldMember
 		{
 		protected:
-			const TMemberKey<ValueType>* Key;
+			const TMemberKey<ValueType>* Key = nullptr;
 
 			template <class Accessor>
-			STRATA_INLINE explicit TFieldMember(TFieldDecl<Accessor>& Declaration)
+			STRATA_INLINE explicit TFieldMember(TFieldDecl<Accessor> Declaration)
 			{
 				FModelCore& Core = *Declaration.Owner;
 				const uint32_t Index = Core.NextField++;
 				if (Core.bCollecting)
 				{
-					auto* Made = new TMemberKey<ValueType>(Core.Info->Names.emplace_back(Declaration.Name).c_str());
-					Made->Offset = static_cast<size_t>(reinterpret_cast<const char*>(this) - reinterpret_cast<const char*>(&Core));
-					Core.Info->Fields.push_back(Made);
+					auto& Made = FClassInfo::Keep<TMemberKey<ValueType>>(FClassInfo::KeepName(Declaration.Name));
+					Made.Offset = BytesBetween(&Core, this);
+					Core.SettingUp->Found->push_back(&Made);
+					Core.SettingUp->Fields = *Core.SettingUp->Found;
 				}
-				Key = static_cast<const TMemberKey<ValueType>*>(Core.Info->Fields[Index]);
+				Key = static_cast<const TMemberKey<ValueType>*>(Core.SettingUp->Fields.at(Index));
 				if (Declaration.Spec)
 				{
 					Core.Declaring->Field(Declaration.Name, *Declaration.Spec);
-					delete Declaration.Spec;
-					Declaration.Spec = nullptr;
+					Declaration.Spec.reset();
 				}
 			}
-			TFieldMember(const TFieldMember&) = delete;
 
 			// The record this member belongs to.
-			const FModelCore& Owner() const
+			[[nodiscard]] const FModelCore& Owner() const noexcept
 			{
-				return *reinterpret_cast<const FModelCore*>(reinterpret_cast<const char*>(this) - Key->Offset);
+				return HolderOf<FModelCore>(this, Key->Offset);
 			}
 
 		public:
-			const TField<ValueType>& FieldKey() const
+			TFieldMember(const TFieldMember&) = delete;
+
+			[[nodiscard]] const TField<ValueType>& FieldKey() const noexcept
 			{
 				return Key->Field;
 			}
-			const char* FieldName() const
+			[[nodiscard]] const char* FieldName() const noexcept
 			{
 				return Key->Text;
 			}
@@ -596,6 +658,29 @@ namespace Strata
 			                                                                       std::conditional_t<std::is_convertible_v<OtherType, std::string_view>, std::string_view,
 			                                                                                          std::conditional_t<std::is_base_of_v<FRecordset, OtherType>, FRecordset, OtherType>>>>>;
 		};
+
+		// What a method is handed, as it came; a text written out in the code as the pointer to its first letter.
+		template <class OtherType>
+		constexpr decltype(auto) AsHanded(OtherType&& Value) noexcept
+		{
+			using FHanded = std::remove_cvref_t<OtherType>;
+			if constexpr (std::is_array_v<FHanded>)
+			{
+				return std::data(Value);
+			}
+			else if constexpr (std::is_same_v<FHanded, std::string_view>)
+			{
+				return std::string_view(Value); // a view is handed on as itself, not as where it stands
+			}
+			else if constexpr (std::is_base_of_v<FRecordset, FHanded>)
+			{
+				return static_cast<const FRecordset&>(Value); // of an object of a model's class the records alone: what it is made of stays here
+			}
+			else
+			{
+				return std::forward<OtherType>(Value);
+			}
+		}
 	} // namespace Detail
 
 	// What Super(...) gives back inside a method. It turns into whatever the
@@ -626,48 +711,51 @@ namespace Strata
 		// The result is not used: run it all the same, whatever it gives back.
 		void RunDiscarded()
 		{
-			const uint64_t Code = MethodSignature & 15;
-			if (Code == TAbi<void>::Code)
+			const uint64_t ResultCode = MethodSignature & 15U;
+			if (ResultCode == TAbi<void>::Code)
 			{
 				Run<void>();
 			}
-			else if (Code == TAbi<bool>::Code)
+			else if (ResultCode == TAbi<bool>::Code)
 			{
-				(void)Run<bool>();
+				std::ignore = Run<bool>();
 			}
-			else if (Code == TAbi<int64_t>::Code)
+			else if (ResultCode == TAbi<int64_t>::Code)
 			{
-				(void)Run<int64_t>();
+				std::ignore = Run<int64_t>();
 			}
-			else if (Code == TAbi<double>::Code)
+			else if (ResultCode == TAbi<double>::Code)
 			{
-				(void)Run<double>();
+				std::ignore = Run<double>();
 			}
-			else if (Code == TAbi<std::string_view>::Code)
+			else if (ResultCode == TAbi<std::string_view>::Code)
 			{
-				(void)Run<std::string_view>();
+				std::ignore = Run<std::string_view>();
 			}
-			else if (Code == TAbi<FValue>::Code)
+			else if (ResultCode == TAbi<FValue>::Code)
 			{
-				(void)Run<FValue>();
+				std::ignore = Run<FValue>();
 			}
-			else if (Code == TAbi<FVals>::Code)
+			else if (ResultCode == TAbi<FVals>::Code)
 			{
-				(void)Run<FVals>();
+				std::ignore = Run<FVals>();
 			}
 			else
 			{
-				(void)Run<FRecordset>();
+				std::ignore = Run<FRecordset>();
 			}
 		}
 
 	public:
 		template <class... ArgTypes>
-		STRATA_INLINE TSuperResult(st_call* Call, uint64_t Code, ArgTypes&&... Values)
+		STRATA_INLINE TSuperResult(st_call* Call, uint64_t Code, ArgTypes&&... Values) noexcept(std::is_nothrow_constructible_v<std::tuple<ArgumentTypes...>, ArgTypes...>)
 			: Frame(Call), MethodSignature(Code), Args(std::forward<ArgTypes>(Values)...)
 		{
 		}
 		TSuperResult(const TSuperResult&) = delete;
+		TSuperResult(TSuperResult&&) = delete;
+		TSuperResult& operator=(const TSuperResult&) = delete;
+		TSuperResult& operator=(TSuperResult&&) = delete;
 		STRATA_INLINE ~TSuperResult() noexcept(false)
 		{
 			if (!bRan && std::uncaught_exceptions() == 0)
@@ -679,27 +767,35 @@ namespace Strata
 			requires requires { TAbi<typename Detail::TWire<ResultType>::FType>::Code; }
 		STRATA_INLINE operator ResultType()
 		{
-			return ResultType(Run<typename Detail::TWire<ResultType>::FType>());
+			using FWire = Detail::TWire<ResultType>::FType;
+			if constexpr (std::is_same_v<ResultType, std::string>)
+			{
+				return ResultType(Run<FWire>()); // the host passes on a view of a text
+			}
+			else
+			{
+				return Run<FWire>();
+			}
 		}
 		// Text joins straight on:  return Super() + "!";
 		friend std::string operator+(TSuperResult&& Left, const char* Right)
 		{
-			std::string Out = Left;
+			std::string Out = std::move(Left);
 			return Out.append(Right);
 		}
 		friend std::string operator+(TSuperResult&& Left, const std::string& Right)
 		{
-			std::string Out = Left;
+			std::string Out = std::move(Left);
 			return Out.append(Right);
 		}
 		friend std::string operator+(const char* Left, TSuperResult&& Right)
 		{
-			std::string Out = Right;
+			std::string Out = std::move(Right);
 			return Left + Out;
 		}
 		friend std::string operator+(const std::string& Left, TSuperResult&& Right)
 		{
-			std::string Out = Right;
+			std::string Out = std::move(Right);
 			return Left + Out;
 		}
 	};
@@ -713,12 +809,12 @@ namespace Strata
 		uint64_t MethodSignature;
 
 	public:
-		FSuper(st_call* Call, uint64_t Code)
+		FSuper(st_call* Call, uint64_t Code) noexcept
 			: Frame(Call), MethodSignature(Code)
 		{
 		}
 		template <class... ArgTypes>
-		STRATA_INLINE TSuperResult<typename Detail::TSuperArg<std::decay_t<ArgTypes>>::FType...> operator()(ArgTypes&&... Args) const
+		STRATA_INLINE TSuperResult<typename Detail::TSuperArg<std::decay_t<ArgTypes>>::FType...> operator()(ArgTypes&&... Args) const noexcept(std::is_nothrow_constructible_v<TSuperResult<typename Detail::TSuperArg<std::decay_t<ArgTypes>>::FType...>, st_call*, uint64_t, ArgTypes...>)
 		{
 			return TSuperResult<typename Detail::TSuperArg<std::decay_t<ArgTypes>>::FType...>(Frame, MethodSignature, std::forward<ArgTypes>(Args)...);
 		}
@@ -760,8 +856,8 @@ namespace Strata
 		{
 			FModelCore& Core;
 			FRecordset Saved;
-			STRATA_INLINE FCallScope(FModelCore& Object, st_call* Call)
-				: Core(Object), Saved(Object)
+			STRATA_INLINE FCallScope(FModelCore& Object, st_call* Call) noexcept
+				: Core(Object), Saved(Object.RawEnv(), Object.Raw())
 			{
 				Core.Rebind(FRecordset(Call->env, Call->self));
 			}
@@ -769,11 +865,15 @@ namespace Strata
 			{
 				Core.Rebind(Saved);
 			}
+			FCallScope(const FCallScope&) = delete;
+			FCallScope(FCallScope&&) = delete;
+			FCallScope& operator=(const FCallScope&) = delete;
+			FCallScope& operator=(FCallScope&&) = delete;
 		};
 		template <class ClassType, class ResultType, class Body>
-		STRATA_INLINE typename TWire<ResultType>::FType RunMember(st_call* Frame, Body&& Call)
+		STRATA_INLINE TWire<ResultType>::FType RunMember(st_call* Frame, const Body& Call)
 		{
-			ClassType& Object = ThreadObject<ClassType>();
+			auto& Object = ThreadObject<ClassType>();
 			const FCallScope Scope(Object, Frame);
 			if constexpr (std::is_void_v<ResultType>)
 			{
@@ -795,8 +895,8 @@ namespace Strata
 		template <auto FunctionPointer, class ClassType, class ResultType, class... ArgumentTypes>
 		struct TMemberCall<FunctionPointer, ResultType (ClassType::*)(ArgumentTypes...)>
 		{
-			using FWireResult = typename TWire<ResultType>::FType;
-			FWireResult operator()(TCall<FWireResult(typename TWire<ArgumentTypes>::FType...)>& Self, typename TWire<ArgumentTypes>::FType... Args) const
+			using FWireResult = TWire<ResultType>::FType;
+			FWireResult operator()(TCall<FWireResult(typename TWire<ArgumentTypes>::FType...)>& Self, TWire<ArgumentTypes>::FType... Args) const
 			{
 				return RunMember<ClassType, ResultType>(Self.Frame, [&](ClassType& Object) -> ResultType
 				{
@@ -807,8 +907,8 @@ namespace Strata
 		template <auto FunctionPointer, class ClassType, class ResultType, class... ArgumentTypes>
 		struct TMemberCall<FunctionPointer, ResultType (ClassType::*)(FSuper, ArgumentTypes...)>
 		{
-			using FWireResult = typename TWire<ResultType>::FType;
-			FWireResult operator()(TCall<FWireResult(typename TWire<ArgumentTypes>::FType...)>& Self, typename TWire<ArgumentTypes>::FType... Args) const
+			using FWireResult = TWire<ResultType>::FType;
+			FWireResult operator()(TCall<FWireResult(typename TWire<ArgumentTypes>::FType...)>& Self, TWire<ArgumentTypes>::FType... Args) const
 			{
 				static constexpr uint64_t MethodSignature = Signature<FWireResult, typename TWire<ArgumentTypes>::FType...>();
 				return RunMember<ClassType, ResultType>(Self.Frame, [&](ClassType& Object) -> ResultType
@@ -838,13 +938,13 @@ namespace Strata
 			std::vector<std::pair<std::string_view, st_rule_mode>> Switches;
 
 			// Holds for every user (Odoo's global rule): typically the company rule.
-			FRuleDecl& Global()
+			FRuleDecl& Global() noexcept
 			{
 				bGlobal = true;
 				return *this;
 			}
 			// The operations it applies to; all four unless said (Odoo).
-			FRuleDecl& Perms(EPerm Which)
+			FRuleDecl& Perms(EPerm Which) noexcept
 			{
 				Ops = Which;
 				return *this;
@@ -852,7 +952,7 @@ namespace Strata
 			// Switched on as an allow for these roles (external ids): their users see what it lets through.
 			FRuleDecl& OnFor(std::initializer_list<std::string_view> Roles)
 			{
-				for (std::string_view Role : Declaring ? Roles : std::initializer_list<std::string_view>())
+				for (std::string_view const Role : Declaring ? Roles : std::initializer_list<std::string_view>())
 				{
 					Switches.emplace_back(Role, ST_RULE_ALLOW);
 				}
@@ -861,7 +961,7 @@ namespace Strata
 			// Switched on as a forbid for these roles: their users, and those of every role built on them, never see it.
 			FRuleDecl& ForbidFor(std::initializer_list<std::string_view> Roles)
 			{
-				for (std::string_view Role : Declaring ? Roles : std::initializer_list<std::string_view>())
+				for (std::string_view const Role : Declaring ? Roles : std::initializer_list<std::string_view>())
 				{
 					Switches.emplace_back(Role, ST_RULE_FORBID);
 				}
@@ -882,12 +982,12 @@ namespace Strata
 	public:
 		STRATA_INLINE FRecordRule(const Detail::FRuleDecl& Declaration)
 		{
-			if (Declaration.Declaring)
+			if (Declaration.Declaring != nullptr)
 			{
 				Declaration.Declaring->Rule(Declaration.Key, Declaration.Sentence, Declaration.Domain, Declaration.Ops, Declaration.bGlobal);
-				for (const auto& [Role, Mode] : Declaration.Switches)
+				for (const auto& Switch : Declaration.Switches)
 				{
-					Declaration.Declaring->RuleOn(Declaration.Key, Role, Mode);
+					Declaration.Declaring->RuleOn(Declaration.Key, Switch.first, Switch.second);
 				}
 			}
 		}

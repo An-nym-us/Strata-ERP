@@ -11,6 +11,7 @@ namespace Strata
 	// everyone see its own (res.config.settings: home_background_forced).
 	struct FResCompanyBackground : TModel<FResCompanyBackground>
 	{
+		STRATA_MODEL_CLASS(FResCompanyBackground)
 		static constexpr auto _name = "res.company.background";
 		static constexpr auto _description = "Home Screen Picture";
 		static constexpr auto _order = "sequence, id";
@@ -21,7 +22,7 @@ namespace Strata
 		FMany2one Picture = Image("image").String("Picture").Required();
 
 		FRecordRule CompanyRule = Rule("res_company_background_rule", FLocText("Base", "RuleBackgroundCompany", "Pictures of the companies the user works in"),
-		                               FDomain{{"company_id", ST_IN, UserCompanies}})
+		                               FDomain{{.Field = "company_id", .OperatorCode = ST_IN, .Value = UserCompanies}})
 		                              .Global();
 
 		STRATA_METHOD("_default_company", DefaultCompany)

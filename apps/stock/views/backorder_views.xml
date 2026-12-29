@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The window a validation asks in (StockBackorder.h): what is not all ready, what is past its expiration date, or both in
+     one, for a transfer, for several and for a pick round. Nothing in it is decided here: the server looks at all of it anew.
+     The same window tells what became of a pick round that did not go as it was asked for. -->
+<odoo>
+    <record id="view_stock_backorder_confirmation_form" model="ir.ui.view">
+        <field name="name">stock.backorder.confirmation.form</field>
+        <field name="model">stock.backorder.confirmation</field>
+        <field name="arch" type="xml">
+            <form string="Create a Backorder?">
+                <sheet>
+                    <field name="told" readonly="1" nolabel="1" invisible="not told"/>
+                    <field name="show_transfers" invisible="1"/>
+                    <field name="is_asked_again" invisible="1"/>
+                    <p invisible="not is_asked_again">Something changed since you were asked. Please look again: nothing was validated yet.</p>
+                    <group string="Past Their Expiration Date" name="expired" invisible="not expired_ids" groups="stock.group_production_lot">
+                        <p>These goods are past their expiration date and would go all the same. To send others, discard this and take another lot.</p>
+                        <field name="expired_ids" readonly="1" nolabel="1">
+                            <list>
+                                <field name="picking_id" column_invisible="not parent.show_transfers"/>
+                                <field name="product_id"/>
+                                <field name="lot_id"/>
+                                <field name="expiration_date"/>
+                                <field name="quantity_ready" string="Quantity"/>
+                                <field name="uom_id" groups="stock.group_uom"/>
+                            </list>
+                        </field>
+                    </group>
+                    <group string="Less Is Ready Than Was Asked For" name="short" invisible="not short_ids">
+                        <p>What is ready moves now. A backorder is a new transfer for the rest, to finish later. Without one, the rest is cancelled.</p>
+                        <field name="short_ids" readonly="1" nolabel="1">
+                            <list>
+                                <field name="picking_id" column_invisible="not parent.show_transfers"/>
+                                <field name="product_id"/>
+                                <field name="quantity_asked"/>
+                                <field name="quantity_ready"/>
+                                <field name="uom_id" groups="stock.group_uom"/>
+                            </list>
+                        </field>
+                    </group>
+                    <group string="Which Get a Backorder" name="transfers" invisible="not line_ids">
+                        <field name="line_ids" nolabel="1">
+                            <list editable="bottom" create="0" delete="0">
+                                <field name="picking_id" readonly="1"/>
+                                <field name="to_backorder"/>
+                            </list>
+                        </field>
+                    </group>
+                </sheet>
+                <footer>
+                    <button name="process" string="Create Backorder" type="object" class="btn-primary" invisible="not short_ids" help="What is ready moves now, and the rest goes to a new transfer."/>
+                    <button name="process" string="Validate All the Same" type="object" class="btn-primary" invisible="short_ids or told" help="The goods go although they are past their expiration date."/>
+                    <button name="process_cancel_backorder" string="No Backorder" type="object" invisible="not short_ids" help="What is ready moves now, and the rest is cancelled: nobody will bring it later."/>
+                    <button string="Discard" special="cancel" invisible="told" help="Nothing moves."/>
+                    <button string="Close" special="cancel" class="btn-primary" invisible="not told"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

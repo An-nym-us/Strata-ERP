@@ -39,6 +39,11 @@ msgctxt "Base,PrinterStationCompany"
 msgid "{0}: the printing account {1} does not work in {2}, so it would not receive what is sent to this printer. Add the company to the account, or choose another account."
 msgstr ""
 
+#: ir_secret.cpp
+msgctxt "Base,NoticeOtherSecretsKey"
+msgid "A server of this database has another secrets.key than the one the database was sealed with, or none: the passwords of mailboxes, the codes of phones and the certificate one of them kept do not open on the other. Copy secrets.key from the first server into the folder of secrets of every other one, and start them again (README.md, \"Several servers\")."
+msgstr ""
+
 #: ir_wording.cpp
 msgctxt "Base,Yes"
 msgid "Yes"
@@ -77,6 +82,11 @@ msgstr ""
 #: WorkingCompanies.cpp
 msgctxt "Access,NotShared"
 msgid "{0}: '{1}' is not shared with every company this record belongs to"
+msgstr ""
+
+#: Serve.cpp
+msgctxt "Server,NoticeEndedSilently"
+msgid "The Strata that began at {0} ended without being able to say why. It was ended from outside, the computer went down, or its memory was broken so badly that the system ended it at once. The report is kept as {1} in the crashes folder of the files."
 msgstr ""
 
 #: Serve.cpp
@@ -170,11 +180,6 @@ msgid "No column is for a field: there is nothing to import"
 msgstr ""
 
 #: Export.cpp
-msgctxt "Exchange,TooMuch"
-msgid "This would be more than {0} values. Choose fewer records or fewer fields."
-msgstr ""
-
-#: Export.cpp
 msgctxt "Exchange,ExternalId"
 msgid "External ID"
 msgstr ""
@@ -200,6 +205,11 @@ msgid "You may not import records. Ask your administrator for the role 'Access t
 msgstr ""
 
 #: RecordFinder.cpp
+msgctxt "Exchange,IdNotUsable"
+msgid "The external id '{0}' cannot be used"
+msgstr ""
+
+#: RecordFinder.cpp
 msgctxt "Exchange,SeveralMatch"
 msgid "There are {0} records named '{1}'; the first one is taken"
 msgstr ""
@@ -207,11 +217,6 @@ msgstr ""
 #: RecordFinder.cpp
 msgctxt "Exchange,NoMatch"
 msgid "There is no '{0}' in {1}"
-msgstr ""
-
-#: RecordFinder.cpp
-msgctxt "Exchange,IdNotUsable"
-msgid "The external id '{0}' cannot be used"
 msgstr ""
 
 #: RecordFinder.cpp
@@ -227,6 +232,11 @@ msgstr ""
 #: RecordReader.cpp
 msgctxt "Exchange,NewLineId"
 msgid "There is no line '{0}'; a new line cannot be given an external id"
+msgstr ""
+
+#: RequestParts.cpp
+msgctxt "Exchange,TooMuch"
+msgid "This would be more than {0} values. Choose fewer records or fewer fields."
 msgstr ""
 
 #: Sheets.cpp
@@ -260,13 +270,13 @@ msgid "There is no sheet '{0}' in this workbook."
 msgstr ""
 
 #: WorkbookWriter.cpp
-msgctxt "Sheets,TooMany"
-msgid "An Excel sheet holds {0} rows and this would be {1}. Choose fewer records, or CSV."
+msgctxt "Sheets,TooManyColumns"
+msgid "An Excel sheet holds {0} columns and this would be {1}. Choose fewer fields, or CSV."
 msgstr ""
 
 #: WorkbookWriter.cpp
-msgctxt "Sheets,TooManyColumns"
-msgid "An Excel sheet holds {0} columns and this would be {1}. Choose fewer fields, or CSV."
+msgctxt "Sheets,TooMany"
+msgid "An Excel sheet holds {0} rows and this would be {1}. Choose fewer records, or CSV."
 msgstr ""
 
 #: DeletionSteps.cpp
@@ -289,9 +299,64 @@ msgctxt "Base,NoticeJobFailed"
 msgid "The background job \"{0}\" failed: {1}"
 msgstr ""
 
+#: JobMethods.cpp
+msgctxt "Base,JobOfTheOriginal"
+msgid "It waited when this database was copied or backed up, and the database it comes from may have done it since. Try it again only if it has to be done here too."
+msgstr ""
+
+#: Jobs.cpp
+msgctxt "Base,NotSchedulable"
+msgid "A scheduled action calls a method that an app made for it: one the model has, whose name starts with _cron_."
+msgstr ""
+
+#: Jobs.cpp
+msgctxt "Base,TooManyKept"
+msgid "Too much of yours is waiting to be done in the background: go on when some of it is over."
+msgstr ""
+
+#: Jobs.cpp
+msgctxt "Base,ResultLetGo"
+msgid "What came of this, like the lines that were left out, was let go of to make room for newer ones. What it saved is saved."
+msgstr ""
+
 #: Schedule.cpp
 msgctxt "Base,NoticeTurnMissed"
 msgid "The scheduled action \"{0}\" was due, but its run before had not ended: this turn was left out."
+msgstr ""
+
+#: DatabaseCapitals.cpp
+msgctxt "Server,NoticeCapitals"
+msgid "Searches in this database miss words with accented letters when capitals differ: PostgreSQL made it without a language, so it knows capitals of A to Z only. Nothing is lost. A new database that knows them all, with a backup of this one brought back into it, finds them (README.md, \"A database that knows accented letters\")."
+msgstr ""
+
+#: LeftOutOfViews.cpp
+msgctxt "Base,ViewChangeLeftOut"
+msgid "The view '{0}' has changes that no longer fit and are left out of the screen:"
+msgstr ""
+
+#: FilePlace.cpp
+msgctxt "Server,NoticePlaceTaken"
+msgid "A copy of the whole PostgreSQL server was started with the files of this one, under {0}. This database has marked them as its own again; the copy takes a place of its own within the hour. Give a copy a data_dir of its own before it is started, and a store of its own when the files are in a bucket."
+msgstr ""
+
+#: FileRounds.cpp
+msgctxt "Server,NoticeFilesMissing"
+msgid "{0} files of the database were not found by the server that looked for them, neither in their place nor where files were kept before. They may be in the data_dir of another server, which then has to run with the same settings until it has brought them over. They are looked for again every day."
+msgstr ""
+
+#: FileRounds.cpp
+msgctxt "Server,NoticeFilesFolder"
+msgid "Files are still in data_dir, in the folder {0} under filestore, though all that the database names are in the bucket. Nothing says that they are this database's alone, so Strata never deletes them, not even those of files that were deleted in Strata. Once you are sure that no other server of Strata uses that folder (a copy of the whole PostgreSQL server may), delete it by hand, on each server that has one. This is said once."
+msgstr ""
+
+#: FileRounds.cpp
+msgctxt "Server,NoticeFilesUnnamed"
+msgid "{0} files that were written since the last look are in the place of this database's files, and no record names them. A server that was stopped while somebody added a file leaves such ones; so does another database that uses the same place. They are kept: Strata deletes only files it was told to delete."
+msgstr ""
+
+#: FileRounds.cpp
+msgctxt "Server,NoticeFilesGoing"
+msgid "{0} deleted files are still kept: {1}. It is tried again every hour."
 msgstr ""
 
 #: AcmeRenewal.cpp
@@ -312,6 +377,11 @@ msgstr ""
 #: ServerCertificate.cpp
 msgctxt "Server,NoticeCertificateEnds"
 msgid "The certificate for {0} ends in {1} days. Give a new one on the Settings screen before then."
+msgstr ""
+
+#: ServerJobs.cpp
+msgctxt "Base,GivenLetGo"
+msgid "What was sent with this was let go of to make room for newer ones: start it anew."
 msgstr ""
 
 #: ServerRequest.cpp
@@ -1132,6 +1202,26 @@ msgstr ""
 #: model res.users
 msgctxt "res.users,help.must_change_password"
 msgid "The user is asked for a new password at the next login and can do nothing else until then."
+msgstr ""
+
+#: model res.users
+msgctxt "res.users,field.email_awaits_confirmation"
+msgid "E-mail address awaits confirmation"
+msgstr ""
+
+#: model res.users
+msgctxt "res.users,help.email_awaits_confirmation"
+msgid "The user's e-mail address was changed. Letters from Strata, links to choose a password among them, keep going to the address before until someone who manages users confirms the new one with their own password."
+msgstr ""
+
+#: model res.users
+msgctxt "res.users,field.email_until_confirmed"
+msgid "Letters still go to"
+msgstr ""
+
+#: model res.users
+msgctxt "res.users,help.email_until_confirmed"
+msgid "The e-mail address before it was changed. Empty: no letter goes out until the new address is confirmed."
 msgstr ""
 
 #: model res.users
@@ -1975,6 +2065,11 @@ msgid "Forgotten password"
 msgstr ""
 
 #: model res.users.password_link
+msgctxt "res.users.password_link,field.email"
+msgid "Email"
+msgstr ""
+
+#: model res.users.password_link
 msgctxt "res.users.password_link,field.expires"
 msgid "Expires"
 msgstr ""
@@ -2305,6 +2400,16 @@ msgid "Link to choose a password taken back by somebody else"
 msgstr ""
 
 #: model res.users.history
+msgctxt "res.users.history,selection.what.email_changed"
+msgid "E-mail address changed; letters keep going to the address before"
+msgstr ""
+
+#: model res.users.history
+msgctxt "res.users.history,selection.what.email_confirmed"
+msgid "E-mail address set or confirmed"
+msgstr ""
+
+#: model res.users.history
 msgctxt "res.users.history,field.create_date"
 msgid "Created on"
 msgstr ""
@@ -2502,6 +2607,11 @@ msgstr ""
 #: model ir.module.module
 msgctxt "ir.module.module,selection.state.to install"
 msgid "To be installed"
+msgstr ""
+
+#: model ir.module.module
+msgctxt "ir.module.module,field.front_page"
+msgid "Has a front page"
 msgstr ""
 
 #: model ir.module.module
@@ -2865,6 +2975,16 @@ msgid "Everyone"
 msgstr ""
 
 #: model res.config.settings
+msgctxt "res.config.settings,field.front_page_id"
+msgid "Front page"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,help.front_page_id"
+msgid "The app whose page is shown at the server's own address, to everybody. Without one it is this program. This program is always at the same address with /web behind it."
+msgstr ""
+
+#: model res.config.settings
 msgctxt "res.config.settings,field.home_background"
 msgid "Home screen background"
 msgstr ""
@@ -2941,7 +3061,7 @@ msgstr ""
 
 #: model res.config.settings
 msgctxt "res.config.settings,help.database_silent"
-msgid "It sends no mail, fetches none and starts no scheduled actions. For a copy of a database that others work in. When this is ended, the letters and actions that wait go ahead: also those that were waiting when the copy was made."
+msgid "It sends no mail, fetches none and starts no scheduled actions. For a copy of a database that others work in. When this is ended, the actions that are due and the letters written here go ahead. Letters and jobs that waited when the copy was made stay put aside, until somebody tries them again."
 msgstr ""
 
 #: model res.config.settings
@@ -3210,6 +3330,16 @@ msgid "Lively"
 msgstr ""
 
 #: model res.users.settings
+msgctxt "res.users.settings,field.gantt_moves_waiting"
+msgid "Move what waits along"
+msgstr ""
+
+#: model res.users.settings
+msgctxt "res.users.settings,help.gantt_moves_waiting"
+msgid "In a Gantt chart, what waits for something moves with it, each keeping its gap."
+msgstr ""
+
+#: model res.users.settings
 msgctxt "res.users.settings,field.home_fluid_follows_mouse"
 msgid "The waves follow the mouse"
 msgstr ""
@@ -3261,7 +3391,7 @@ msgstr ""
 
 #: model ir.cron
 msgctxt "ir.cron,help.method"
-msgid "The method to call, like '_cron_send_reminders'. It takes nothing and is called on the model."
+msgid "The method to call, like '_cron_send_reminders': one an app made for this, whose name starts with _cron_. It takes nothing and is called on the model."
 msgstr ""
 
 #: model ir.cron
@@ -3540,6 +3670,11 @@ msgid "Given"
 msgstr ""
 
 #: model ir.job
+msgctxt "ir.job,field.given_bytes"
+msgid "Given Bytes"
+msgstr ""
+
+#: model ir.job
 msgctxt "ir.job,field.companies"
 msgid "Companies"
 msgstr ""
@@ -3720,6 +3855,21 @@ msgid "Default Filter"
 msgstr ""
 
 #: model ir.filters
+msgctxt "ir.filters,help.is_default"
+msgid "Whether its owner's screens of the model start with it; one of nobody's is everybody's to start with."
+msgstr ""
+
+#: model ir.filters
+msgctxt "ir.filters,field.action_id"
+msgid "Screen"
+msgstr ""
+
+#: model ir.filters
+msgctxt "ir.filters,help.action_id"
+msgid "The window action it was kept on, the only one that starts with it. 0: every screen of the model."
+msgstr ""
+
+#: model ir.filters
 msgctxt "ir.filters,field.active"
 msgid "Active"
 msgstr ""
@@ -3882,6 +4032,16 @@ msgstr ""
 #: model ir.secret
 msgctxt "ir.secret,model"
 msgid "Sealed Secrets"
+msgstr ""
+
+#: model ir.outgoing
+msgctxt "ir.outgoing,model"
+msgid "Connections To Other Servers"
+msgstr ""
+
+#: model ir.apart
+msgctxt "ir.apart,model"
+msgid "Work Saved Apart"
 msgstr ""
 
 #: model ir.certificate
@@ -4227,6 +4387,16 @@ msgstr ""
 #: model ir.ui.view
 msgctxt "ir.ui.view,field.active"
 msgid "Active"
+msgstr ""
+
+#: model ir.ui.view
+msgctxt "ir.ui.view,field.layer"
+msgid "Layer"
+msgstr ""
+
+#: model ir.ui.view
+msgctxt "ir.ui.view,help.layer"
+msgid "The changes of a layer come after those of every other view, one that no longer fits is left out instead of refusing the view, and it can only ask for more roles, never for fewer."
 msgstr ""
 
 #: model ir.ui.view
@@ -4689,6 +4859,111 @@ msgctxt "ir.actions.client,field.write_uid"
 msgid "Last Updated by"
 msgstr ""
 
+#: model ir.client.screen
+msgctxt "ir.client.screen,model"
+msgid "Screen of an app's own"
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,rule.tag_uniq"
+msgid "There is a screen with that tag already."
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,field.name"
+msgid "Name"
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,help.name"
+msgid "What the button says."
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,field.tag"
+msgid "Tag"
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,help.tag"
+msgid "What it is opened by, as a client action's tag is."
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,field.module"
+msgid "Module"
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,help.module"
+msgid "The address of its program, a JavaScript module that a route of an installed app answers: \"/studio/editor.js\"."
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,field.icon"
+msgid "Icon"
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,help.icon"
+msgid "A picture in the app's files, as a menu's: \"studio,static/icon.svg\"."
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,field.bar"
+msgid "Button in the bar"
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,help.bar"
+msgid "Left empty, it has none and is opened by an action."
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,selection.bar.always"
+msgid "Always"
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,selection.bar.view"
+msgid "While records are shown"
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,field.sequence"
+msgid "Sequence"
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,field.group_ids"
+msgid "Groups"
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,help.group_ids"
+msgid "The roles it is for; none: everyone who is logged in."
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,field.create_date"
+msgid "Created on"
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,field.write_date"
+msgid "Last Updated on"
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,field.create_uid"
+msgid "Created by"
+msgstr ""
+
+#: model ir.client.screen
+msgctxt "ir.client.screen,field.write_uid"
+msgid "Last Updated by"
+msgstr ""
+
 #: model ir.printer
 msgctxt "ir.printer,model"
 msgid "Printer"
@@ -4775,6 +5050,11 @@ msgid "PDF"
 msgstr ""
 
 #: model ir.printer.job
+msgctxt "ir.printer.job,field.account_id"
+msgid "Printing account"
+msgstr ""
+
+#: model ir.printer.job
 msgctxt "ir.printer.job,field.station"
 msgid "Station"
 msgstr ""
@@ -4782,6 +5062,21 @@ msgstr ""
 #: model ir.printer.job
 msgctxt "ir.printer.job,field.claimed_until"
 msgid "Kept until"
+msgstr ""
+
+#: model ir.printer.job
+msgctxt "ir.printer.job,field.waits_since"
+msgid "Waiting since"
+msgstr ""
+
+#: model ir.printer.job
+msgctxt "ir.printer.job,field.aside"
+msgid "Put aside"
+msgstr ""
+
+#: model ir.printer.job
+msgctxt "ir.printer.job,help.aside"
+msgid "It waited when this database was copied or backed up, and the database it comes from may have printed it since. It prints here only once somebody says so (Print again)."
 msgstr ""
 
 #: model ir.printer.job
@@ -4832,6 +5127,11 @@ msgstr ""
 #: model ir.notice
 msgctxt "ir.notice,selection.kind.certificate"
 msgid "Certificate"
+msgstr ""
+
+#: model ir.notice
+msgctxt "ir.notice,selection.kind.view"
+msgid "Change of a screen"
 msgstr ""
 
 #: model ir.notice
@@ -5010,6 +5310,11 @@ msgid "Password and keys"
 msgstr ""
 
 #: model res.users
+msgctxt "res.users,view.Address awaits confirmation"
+msgid "Address awaits confirmation"
+msgstr ""
+
+#: model res.users
 msgctxt "res.users,view.Archived"
 msgid "Archived"
 msgstr ""
@@ -5165,6 +5470,11 @@ msgid "Screens"
 msgstr ""
 
 #: model res.config.settings
+msgctxt "res.config.settings,view.Front page"
+msgid "Front page"
+msgstr ""
+
+#: model res.config.settings
 msgctxt "res.config.settings,view.Home screen"
 msgid "Home screen"
 msgstr ""
@@ -5192,6 +5502,11 @@ msgstr ""
 #: model res.users.settings
 msgctxt "res.users.settings,view.Home screen"
 msgid "Home screen"
+msgstr ""
+
+#: model res.users.settings
+msgctxt "res.users.settings,view.Gantt charts"
+msgid "Gantt charts"
 msgstr ""
 
 #: model res.users.settings
@@ -5322,6 +5637,11 @@ msgstr ""
 #: model ir.actions.act_window
 msgctxt "ir.actions.act_window,base.action_ir_printer"
 msgid "Printers"
+msgstr ""
+
+#: model ir.printer.job
+msgctxt "ir.printer.job,view.Print again"
+msgid "Print again"
 msgstr ""
 
 #: model ir.printer.job

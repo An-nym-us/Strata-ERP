@@ -6,13 +6,16 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import DialogActions from './DialogActions.vue'
 import PasswordField from './PasswordField.vue'
 import { t } from '../shared/texts.js'
+import DialogBox from '../shared/DialogBox.vue'
 
 export default {
   name: 'BackupDatabaseDialog',
-  components: { DialogActions, PasswordField },
+  components: { DialogActions, DialogBox, PasswordField },
   props: { source: { type: String, required: true } },
   emits: ['backup', 'close'],
-  setup(props, { emit }) {
+
+  setup(props, { emit, expose }) {
+    expose({})
     const withFiles = ref(true)
     const masterPassword = ref('')
     const clearSecrets = () => {
@@ -31,24 +34,24 @@ export default {
       clearSecrets()
     }
     onBeforeUnmount(clearSecrets)
-    return { withFiles, masterPassword, ready, close, submit }
+    return { withFiles, masterPassword, ready, close, submit, t }
   },
 }
 </script>
 
 <template>
-<dialog-box :title="t('Back up {0}', source)" @close="close">
-  <form id="backup-database-form" class="database-form" @submit.prevent="submit">
-    <fieldset class="database-choice">
-      <legend>{{ t('With files or without') }}</legend>
-      <div class="database-picks">
-        <label class="database-pick"><input v-model="withFiles" type="radio" name="backup-files" :value="true"> {{ t('With files') }}</label>
-        <label class="database-pick"><input v-model="withFiles" type="radio" name="backup-files" :value="false"> {{ t('Without files') }}</label>
-      </div>
-    </fieldset>
-    <p class="database-hint">{{ t('A backup with files also holds the files of records.') }}</p>
-    <password-field v-model="masterPassword" :label="t('Master password')" name="master-password" autocomplete="current-password" focus required></password-field>
-  </form>
-  <template #foot><dialog-actions form="backup-database-form" :label="t('Back up')" :ready="ready" @cancel="close"></dialog-actions></template>
-</dialog-box>
+  <DialogBox :title="t('Back up {0}', source)" @close="close">
+    <form id="backup-database-form" class="database-form" @submit.prevent="submit">
+      <fieldset class="database-choice">
+        <legend>{{ t('With files or without') }}</legend>
+        <div class="database-picks">
+          <label class="database-pick"><input v-model="withFiles" type="radio" name="backup-files" :value="true"> {{ t('With files') }}</label>
+          <label class="database-pick"><input v-model="withFiles" type="radio" name="backup-files" :value="false"> {{ t('Without files') }}</label>
+        </div>
+      </fieldset>
+      <p class="database-hint">{{ t('A backup with files also holds the files of records.') }}</p>
+      <PasswordField v-model="masterPassword" :label="t('Master password')" name="master-password" autocomplete="current-password" focus required />
+    </form>
+    <template #foot><DialogActions form="backup-database-form" :label="t('Back up')" :ready="ready" @cancel="close" /></template>
+  </DialogBox>
 </template>

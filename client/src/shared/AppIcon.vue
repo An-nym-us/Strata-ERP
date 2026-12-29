@@ -6,11 +6,15 @@ import { colorOf } from './appicon.js'
 export default {
   name: 'AppIcon',
   props: { icon: { type: String, default: '' }, name: { type: String, required: true } },
-  setup: () => ({ colorOf }),
+
+  setup(_props, { expose }) {
+    expose({})
+    return { colorOf }
+  },
 }
 </script>
 
 <template>
-<img v-if="icon" class="app-picture" :src="icon" alt="" draggable="false">
-<span v-else aria-hidden="true" :style="{ background: colorOf(name) }">{{ name.slice(0, 1) }}</span>
+  <img v-if="icon" class="app-picture" :src="icon" alt="" draggable="false">
+  <span v-else aria-hidden="true" :style="{background: colorOf(name)}">{{ name.slice(0, 1) }}</span>
 </template>

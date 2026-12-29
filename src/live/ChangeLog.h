@@ -2,7 +2,7 @@
 // This library knows nothing of the rest of Strata. The core hands over the ids once a change is saved for good (FEnv::Commit), and
 // whoever answers screens asks what there was since they last asked (ServerLive.cpp). A server has one of its own, in memory: when
 // it is started again, screens ask their questions anew once.
-// review: several servers on one database do not hear of each other's changes yet.
+// Several servers on one database tell each other through Redis (TellOthersBy, AddFromElsewhere); without it they do not (ROADMAP 604).
 #pragma once
 
 #include <atomic>
@@ -25,10 +25,15 @@ namespace Strata::Live
 	{
 	public:
 		// `MostOfModel`: how many changes of one model are remembered; of older ones it only knows that there were some.
-		explicit FChangeLog(size_t MostOfModel = 10000);
+		explicit FChangeLog(size_t MostOfModel);
+		FChangeLog(const FChangeLog&) = delete;
+		FChangeLog& operator=(const FChangeLog&) = delete;
+		FChangeLog(FChangeLog&&) = delete;
+		FChangeLog& operator=(FChangeLog&&) = delete;
+		~FChangeLog() = default;
 		// Nothing is kept before somebody listens: a program that answers no screens pays nothing.
 		void Listen();
-		bool IsListening() const
+		bool IsListening() const noexcept
 		{
 			return bListening;
 		}
@@ -56,7 +61,7 @@ namespace Strata::Live
 		};
 		struct FOfModel
 		{
-			std::deque<FChange> Changes;
+			std::deque<FChange> Changes{};
 			uint64_t Forgotten = 0; // the latest of which it can no longer say which record it was
 		};
 		// The count a place of this log stands for. Nothing: it is none, or from before anybody listened.
@@ -64,10 +69,10 @@ namespace Strata::Live
 		std::atomic<bool> bListening = false;
 		const size_t Most;
 		const std::string Name; // no other log has it
-		mutable std::mutex Mutex;
+		mutable std::mutex Mutex{};
 		uint64_t Count = 0, Began = 0; // the changes so far, and those before anybody listened
-		std::unordered_map<std::string, FOfModel> Models;
-		std::function<void(const FRecordsOf&, int64_t)> Teller; // none: there are no others, or nobody to tell them
+		std::unordered_map<std::string, FOfModel> Models{};
+		std::function<void(const FRecordsOf&, int64_t)> Teller{}; // none: there are no others, or nobody to tell them
 	};
 
 	// The log of this server.

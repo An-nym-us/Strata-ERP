@@ -5,15 +5,15 @@
 #include "worlds/MailWorld.h"
 #include "worlds/PretendMail.h"
 
-inline Strata::TMethod<void()> FetchLetters{"_cron_fetch"};
+inline constexpr Strata::TMethod<void()> FetchLetters{"_cron_fetch"};
 inline const char* const House = "mail@house.example"; // the address the company writes from
 
 // The chatter's world with a mail server that takes letters, an address to send from, and a customer who has one.
 struct FOutWorld : FMailWorld
 {
-	Pretend::FPostOffice Office;
+	Pretend::FPostOffice Office{};
 	st_id MailServer = 0;
-	explicit FOutWorld(const FStrings& Apps = {"sale", "thide", "tmail"})
+	explicit FOutWorld(const FStrings& Apps = {"sale", "thide", "tmail"}) noexcept(false)
 		: FMailWorld(Apps)
 	{
 		Office.User = "house";
@@ -28,6 +28,11 @@ struct FOutWorld : FMailWorld
 			Env.Commit();
 		});
 	}
+	FOutWorld(const FOutWorld&) = delete;
+	FOutWorld& operator=(const FOutWorld&) = delete;
+	FOutWorld(FOutWorld&&) = delete;
+	FOutWorld& operator=(FOutWorld&&) = delete;
+	~FOutWorld() = default;
 	static st_id AddServer(const Pretend::FPostOffice& At, std::initializer_list<std::pair<std::string_view, Strata::FValue>> More)
 	{
 		st_id Id = 0;
@@ -63,14 +68,14 @@ struct FOutWorld : FMailWorld
 	}
 	static FJsonDoc Receivers(const Strata::Server::FHeaders& Who, st_id Order)
 	{
-		return FJsonDoc::parse(Call(Who, "sale.order", {Order}, "message_recipients").Body["result"].get<std::string>());
+		return FJsonDoc::parse(Call(Who, "sale.order", {Order}, "message_recipients").Body.at("result").get<std::string>());
 	}
 	// Lets the seconds pass in which a letter can be taken back, and the wait for the next try.
 	static void LetTimePass()
 	{
 		AsSystem([](Strata::FEnv& Env)
 		{
-			Strata::Base::Write(Strata::Base::Search(Env["mail.mail"], Strata::FDomain{{"state", ST_EQ, "outgoing"}}), Env.Vals({{"send_at", Strata::Now().AddSeconds(-1)}}));
+			Strata::Base::Write(Strata::Base::Search(Env["mail.mail"], Strata::FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "outgoing"}}), Env.Vals({{"send_at", Strata::Now().AddSeconds(-1)}}));
 			Strata::Base::Write(Strata::Base::Search(Env["ir.cron.trigger"], Strata::FDomain()), Env.Vals({{"call_at", Strata::Now().AddSeconds(-1)}}));
 			Env.Commit();
 		});
@@ -89,7 +94,7 @@ struct FOutWorld : FMailWorld
 		std::vector<std::string> Out;
 		AsSystem([&](Strata::FEnv& Env)
 		{
-			for (const Strata::FRecordset One : Strata::Base::Search(Env["mail.mail"], Strata::FDomain().OrderBy("id")))
+			for (const Strata::FRecordset&& One : Strata::Base::Search(Env["mail.mail"], Strata::FDomain().OrderBy("id")))
 			{
 				Out.push_back(std::string(One.Get("state").AsStr()) + " " + std::to_string(One.Get("tries").AsInt()) + " " + std::string(One.Get("failure_reason").AsStr()));
 			}
@@ -99,7 +104,7 @@ struct FOutWorld : FMailWorld
 	// What somebody sees of where a message went by email.
 	static FJsonDoc Emails(const Strata::Server::FHeaders& Who, st_id Message)
 	{
-		const FJsonDoc Found = On(Who, "sale.order.message", "read", {{"ids", {Message}}, {"fields", {"emails"}}}).Body["records"];
+		const FJsonDoc Found = On(Who, "sale.order.message", "read", {{"ids", {Message}}, {"fields", {"emails"}}}).Body.at("records");
 		return Found.empty() ? FJsonDoc() : Found[0]["emails"];
 	}
 };
@@ -139,7 +144,7 @@ inline int64_t EntriesOf(st_id User)
 {
 	int64_t Count = 0;
 	AsSystem([&](Strata::FEnv& Env)
-	{ Count = Strata::Base::SearchCount(Env["mail.notification"], Strata::FDomain{{"user_id", ST_EQ, Strata::FValue::Ref(User)}}); });
+	{ Count = Strata::Base::SearchCount(Env["mail.notification"], Strata::FDomain{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = Strata::FValue::Ref(User)}}); });
 	return Count;
 }
 
@@ -162,16 +167,16 @@ inline std::string CameBack(const std::string& MessageId)
 
 inline std::string Wrong(const FJsonDoc& Answer)
 {
-	return Answer.contains("error") ? Answer["error"].value("message", std::string()) : std::string();
+	return PartOfError(Answer, "message");
 }
 
 // The same company with a mailbox Strata reads.
 struct FInWorld : FOutWorld
 {
-	Pretend::FMailbox Box;
+	Pretend::FMailbox Box{};
 	st_id MailboxServer = 0;
-	const FKeptFiles Files;
-	explicit FInWorld(const FStrings& Apps = {"sale", "thide", "tmail"})
+	const FKeptFiles Files{};
+	explicit FInWorld(const FStrings& Apps = {"sale", "thide", "tmail"}) noexcept(false)
 		: FOutWorld(Apps)
 	{
 		Box.User = "house";
@@ -184,6 +189,11 @@ struct FInWorld : FOutWorld
 		});
 		Fetch(); // the mailbox as it is now is where it begins
 	}
+	FInWorld(const FInWorld&) = delete;
+	FInWorld& operator=(const FInWorld&) = delete;
+	FInWorld(FInWorld&&) = delete;
+	FInWorld& operator=(FInWorld&&) = delete;
+	~FInWorld() = default;
 	// Fetches what has come.
 	static void Fetch()
 	{
@@ -196,13 +206,12 @@ struct FInWorld : FOutWorld
 	// A letter from outside, as it is put into the mailbox.
 	static Mail::Wire::FLetter Letter(const std::string& From, const std::string& Subject, const std::string& Text, const std::string& To = "answers@house.example")
 	{
-		static int Count = 0;
 		Mail::Wire::FLetter Out;
 		Out.From = Mail::Wire::ParseAddresses(From).at(0);
-		Out.To = {{"", To}};
+		Out.To = {{.Name = "", .Address = To}};
 		Out.Subject = Subject;
 		Out.Text = Text;
-		Out.MessageId = "<letter-" + std::to_string(++Count) + "@outside.example>";
+		Out.MessageId = "<letter-" + std::to_string(NextNumber()) + "@outside.example>";
 		return Out;
 	}
 	// Lets a letter come in and fetches it.
@@ -217,7 +226,7 @@ struct FInWorld : FOutWorld
 		std::vector<std::string> Out;
 		AsSystem([&](Strata::FEnv& Env)
 		{
-			for (const Strata::FRecordset One : Strata::Base::Search(Env.Sudo()["mail.received"], Strata::FDomain().OrderBy("id")))
+			for (const Strata::FRecordset&& One : Strata::Base::Search(Env.Sudo()["mail.received"], Strata::FDomain().OrderBy("id")))
 			{
 				Out.push_back(std::string(One.Get("state").AsStr()) + " " + std::string(One.Get("email_from").AsStr()) + " " + std::string(One.Get("subject").AsStr()));
 			}

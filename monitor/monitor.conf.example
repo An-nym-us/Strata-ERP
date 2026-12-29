@@ -2,13 +2,28 @@
 [options]
 http_interface = 127.0.0.1
 http_port = 8790
-silent_after = 30
-keep_days = 30
+# Seconds between PostgreSQL collection rounds (whole number of at least 1).
+collect_seconds = 5
+# Seconds between database size queries for each watched PostgreSQL (whole number from 1 to 86400).
+database_size_seconds = 60
+# A source is silent after this many seconds without a report or collection round.
+silent_after = 5
+# Days of 1-minute rollups kept (1-second samples are kept 1 hour and 10-second rollups 2 days).
+keep_days = 90
+# Megabytes of these kept for one source; beyond them its oldest go first.
+# keep_megabytes = 300
 db_host = localhost
 db_port = 5432
 db_name = strata_monitor
 db_user = strata_monitor
 db_password = replace-with-the-history-database-password
+
+# On any address other than loopback the hub refuses to start without at least one viewer and a TLS certificate, or the
+# proxy that encrypts in front of it. X-Forwarded-For is believed from the proxies named here and from nobody else: always
+# name one that stands in front. A network (at most /28) must hold proxies and nothing else, since all in it are believed.
+# proxy_from = 10.0.0.5
+# tls_certificate = monitor.crt
+# tls_key = monitor.key
 
 # One section per PostgreSQL server to watch. The section name is the source name.
 [watch:erp-db]
@@ -19,10 +34,12 @@ user = strata_monitor_reader
 password_file = erp-db-password
 
 # One section per Strata server that reports. key_file holds its key (node hub.mjs --new-key), the same as monitor_key in
-# that server's strata.conf.
+# that server's strata.conf. Sections may share one key_file; its holder may then report under all of their names.
 [server:erp-1]
 key_file = erp-1.key
+# Behind its front door, the databases that report as erp-1.<database>:
+# databases = acme, shop
 
-# Who may log in to the page (node hub.mjs --hash-password). Without any, the page is for this computer only.
+# Who may log in to the page (node hub.mjs --hash-password). Without any, nobody sees the page.
 # [viewer:ana]
 # password_hash = scrypt$32768$8$1$...

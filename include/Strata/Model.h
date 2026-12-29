@@ -41,7 +41,9 @@
 // kinds, and no constructor. One object per thread is reused for every call.
 #pragma once
 
-#include "sdk/ModelFields.h"
+#include <algorithm>
+
+#include "sdk/ModelFields.h" // IWYU pragma: export
 
 namespace Strata
 {
@@ -57,12 +59,19 @@ namespace Strata
 		class TTyped : public Parent
 		{
 		public:
+			TTyped() noexcept(false) = default; // naming the fields of a class may fail, at its first object
+			TTyped(const TTyped&) = delete;
+			TTyped& operator=(const TTyped&) = delete;
+			TTyped(TTyped&&) = delete;
+			TTyped& operator=(TTyped&&) = delete;
+			~TTyped() = default;
+
 			using FIterator = Detail::TRowIterator<Self>;
-			FIterator begin() const
+			[[nodiscard]] FIterator begin() const
 			{
 				return FIterator(*this);
 			}
-			Detail::FRowEnd end() const
+			[[nodiscard]] Detail::FRowEnd end() const noexcept
 			{
 				return {};
 			}
@@ -70,7 +79,7 @@ namespace Strata
 			{
 				return Cast<Self>(Base::Create(*this, this->Env().Vals(Values)));
 			}
-			Self Search(const FDomain& Domain) const
+			[[nodiscard]] Self Search(const FDomain& Domain) const
 			{
 				return Cast<Self>(Base::Search(*this, Domain));
 			}
@@ -84,10 +93,11 @@ namespace Strata
 			template <class F>
 			void ForEachBatch(const FDomain& Conditions, uint32_t BatchSize, F&& Body) const
 			{
-				FRecordset::ForEachBatch(Conditions, BatchSize, [&Body](const FRecordset& Batch)
+				auto&& Each = std::forward<F>(Body); // one function for every call, wherever it came from: what it notes in itself stays noted
+				FRecordset::ForEachBatch(Conditions, BatchSize, [&Each](const FRecordset& Batch)
 				{
 					Self Typed = Cast<Self>(Batch);
-					Body(Typed);
+					Each(Typed);
 				});
 			}
 			// A copy of every record: Order.Copy({{"name", "Again"}}).
@@ -95,15 +105,15 @@ namespace Strata
 			{
 				return Cast<Self>(Base::Copy(*this, this->Env().Vals(Values)));
 			}
-			Self Browse(std::initializer_list<st_id> Ids) const
+			[[nodiscard]] Self Browse(std::initializer_list<st_id> Ids) const
 			{
 				return Cast<Self>(FRecordset::Browse(Ids));
 			}
-			Self Exists() const
+			[[nodiscard]] Self Exists() const
 			{
 				return Cast<Self>(FRecordset::Exists());
 			}
-			Self NameSearch(std::string_view Name, const FDomain& Conditions = FDomain(), int64_t Limit = 100) const
+			[[nodiscard]] Self NameSearch(const std::string_view& Name, const FDomain& Conditions = FDomain(), int64_t Limit = 100) const
 			{
 				return Cast<Self>(Base::NameSearch(*this, Name, Conditions, Limit));
 			}
@@ -111,53 +121,57 @@ namespace Strata
 			template <class F>
 			Self Filtered(F&& Keep) const
 			{
+				auto&& IsKept = std::forward<F>(Keep); // as in ForEachBatch
 				std::vector<st_id> Kept;
 				for (auto Row = begin(); Row != end(); ++Row)
 				{
-					if (Keep(*Row))
+					if (std::invoke(IsKept, *Row))
 					{
 						Kept.push_back((*Row).Id());
 					}
 				}
-				return Cast<Self>(FRecordset::Browse(Kept.data(), static_cast<uint32_t>(Kept.size())));
+				return Cast<Self>(FRecordset::Browse(Kept));
 			}
 			// In the order of what the function gives: Orders.Sorted([](FSaleOrder& Order) { return Order.AmountTotal.Get(); }).
 			template <class F>
 				requires std::is_invocable_v<F&, Self&>
-			Self Sorted(F&& Key, bool bDescending = false) const
+			Self Sorted(F&& SortKey, bool bDescending = false) const
 			{
 				using FKeyType = std::decay_t<std::invoke_result_t<F&, Self&>>;
+				auto&& KeyOf = std::forward<F>(SortKey); // as in ForEachBatch
 				std::vector<std::pair<FKeyType, st_id>> Keyed;
 				for (auto Row = begin(); Row != end(); ++Row)
 				{
-					Keyed.emplace_back(Key(*Row), (*Row).Id());
+					Keyed.emplace_back(std::invoke(KeyOf, *Row), (*Row).Id());
 				}
 				std::stable_sort(Keyed.begin(), Keyed.end(), [bDescending](const auto& Left, const auto& Right)
 				{ return bDescending ? Right.first < Left.first : Left.first < Right.first; });
 				std::vector<st_id> Ordered;
+				Ordered.reserve(Keyed.size());
 				for (const auto& Entry : Keyed)
 				{
 					Ordered.push_back(Entry.second);
 				}
-				return Cast<Self>(FRecordset::Browse(Ordered.data(), static_cast<uint32_t>(Ordered.size())));
+				return Cast<Self>(FRecordset::Browse(Ordered));
 			}
-			Self Sorted(std::string_view Field, bool bDescending = false) const
+			[[nodiscard]] Self Sorted(const std::string_view& Field, bool bDescending = false) const
 			{
 				return Cast<Self>(FRecordset::Sorted(Field, bDescending));
 			}
 			// What the function gives for each record, in order: Orders.Mapped([](FSaleOrder& Order) { return Order.Name.Get(); }).
 			template <class F>
 				requires std::is_invocable_v<F&, Self&>
-			auto Mapped(F&& Value) const
+			std::vector<std::decay_t<std::invoke_result_t<F&, Self&>>> Mapped(F&& Value) const
 			{
 				std::vector<std::decay_t<std::invoke_result_t<F&, Self&>>> Out;
+				auto&& ValueOf = std::forward<F>(Value); // as in ForEachBatch
 				for (auto Row = begin(); Row != end(); ++Row)
 				{
-					Out.push_back(Value(*Row));
+					Out.push_back(ValueOf(*Row));
 				}
 				return Out;
 			}
-			FRecordset Mapped(std::string_view Path) const
+			[[nodiscard]] FRecordset Mapped(const std::string_view& Path) const
 			{
 				return FRecordset::Mapped(Path);
 			}
@@ -182,18 +196,18 @@ namespace Strata
 	template <class T>
 	class TModelBase : public Detail::FModelCore
 	{
-		static inline Detail::FClassInfo SharedInfo;
+		static inline constinit Detail::FClassInfo SharedInfo;
 
 		template <class Accessor>
-		STRATA_INLINE Detail::TFieldDecl<Accessor> Declaration(const char* Name, FFieldSpec (*Make)())
+		STRATA_INLINE Detail::TFieldDecl<Accessor> Declaration(const char* FieldName, FFieldSpec (&Make)())
 		{
-			return Detail::TFieldDecl<Accessor>(this, Name, Declaring ? new FFieldSpec(Make()) : nullptr);
+			return Detail::TFieldDecl<Accessor>(this, FieldName, Declaring ? std::make_unique<FFieldSpec>(Make()) : nullptr);
 		}
 
 	public:
 		using ThisClass = T;
 
-		STRATA_INLINE TModelBase()
+		STRATA_INLINE TModelBase() noexcept(false)
 		{
 			EnterLevel(&SharedInfo);
 			if (!SharedInfo.bReady.load(std::memory_order_acquire) && !bCollecting)
@@ -201,8 +215,13 @@ namespace Strata
 				Detail::PrepareClass<T>(SharedInfo);
 			}
 		}
+		TModelBase(const TModelBase&) = delete;
+		TModelBase& operator=(const TModelBase&) = delete;
+		TModelBase(TModelBase&&) = delete;
+		TModelBase& operator=(TModelBase&&) = delete;
+		~TModelBase() = default;
 
-		static Detail::FClassInfo& LevelInfo()
+		static Detail::FClassInfo& LevelInfo() noexcept
 		{
 			return SharedInfo;
 		}
@@ -218,133 +237,133 @@ namespace Strata
 
 		// ---- declaring fields, as in Odoo: Name = Char("name").Required() ----
 
-		STRATA_INLINE Detail::TFieldDecl<FChar> Char(const char* Name)
+		STRATA_INLINE Detail::TFieldDecl<FChar> Char(const char* FieldName)
 		{
-			return Declaration<FChar>(Name, &::Strata::Char);
+			return Declaration<FChar>(FieldName, ::Strata::Char);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FText> Text(const char* Name)
+		STRATA_INLINE Detail::TFieldDecl<FText> Text(const char* FieldName)
 		{
-			return Declaration<FText>(Name, &::Strata::Text);
+			return Declaration<FText>(FieldName, ::Strata::Text);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FInteger> Integer(const char* Name)
+		STRATA_INLINE Detail::TFieldDecl<FInteger> Integer(const char* FieldName)
 		{
-			return Declaration<FInteger>(Name, &::Strata::Integer);
+			return Declaration<FInteger>(FieldName, ::Strata::Integer);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FFloat> Float(const char* Name)
+		STRATA_INLINE Detail::TFieldDecl<FFloat> Float(const char* FieldName)
 		{
-			return Declaration<FFloat>(Name, &::Strata::Float);
+			return Declaration<FFloat>(FieldName, ::Strata::Float);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FBoolean> Boolean(const char* Name)
+		STRATA_INLINE Detail::TFieldDecl<FBoolean> Boolean(const char* FieldName)
 		{
-			return Declaration<FBoolean>(Name, &::Strata::Boolean);
+			return Declaration<FBoolean>(FieldName, ::Strata::Boolean);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FDate> Date(const char* Name)
+		STRATA_INLINE Detail::TFieldDecl<FDate> Date(const char* FieldName)
 		{
-			return Declaration<FDate>(Name, &::Strata::Date);
+			return Declaration<FDate>(FieldName, ::Strata::Date);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FDatetime> Datetime(const char* Name)
+		STRATA_INLINE Detail::TFieldDecl<FDatetime> Datetime(const char* FieldName)
 		{
-			return Declaration<FDatetime>(Name, &::Strata::Datetime);
+			return Declaration<FDatetime>(FieldName, ::Strata::Datetime);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FMonetary> Monetary(const char* Name)
+		STRATA_INLINE Detail::TFieldDecl<FMonetary> Monetary(const char* FieldName)
 		{
-			return Declaration<FMonetary>(Name, &::Strata::Monetary);
+			return Declaration<FMonetary>(FieldName, ::Strata::Monetary);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FHtml> Html(const char* Name)
+		STRATA_INLINE Detail::TFieldDecl<FHtml> Html(const char* FieldName)
 		{
-			return Declaration<FHtml>(Name, &::Strata::Html);
+			return Declaration<FHtml>(FieldName, ::Strata::Html);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FBinary> Binary(const char* Name)
+		STRATA_INLINE Detail::TFieldDecl<FBinary> Binary(const char* FieldName)
 		{
-			return Declaration<FBinary>(Name, &::Strata::Binary);
+			return Declaration<FBinary>(FieldName, ::Strata::Binary);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FJson> Json(const char* Name)
+		STRATA_INLINE Detail::TFieldDecl<FJson> Json(const char* FieldName)
 		{
-			return Declaration<FJson>(Name, &::Strata::Json);
+			return Declaration<FJson>(FieldName, ::Strata::Json);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FSelection> Selection(const char* Name, std::initializer_list<std::pair<std::string_view, std::string_view>> Items)
+		STRATA_INLINE Detail::TFieldDecl<FSelection> Selection(const char* FieldName, std::initializer_list<std::pair<std::string_view, std::string_view>> Items)
 		{
-			return Detail::TFieldDecl<FSelection>(this, Name, Declaring ? new FFieldSpec(::Strata::Selection(Items)) : nullptr);
+			return Detail::TFieldDecl<FSelection>(this, FieldName, Declaring ? std::make_unique<FFieldSpec>(::Strata::Selection(Items)) : nullptr);
 		}
 		// A selection another app defined, to add choices to: Selection("kind").SelectionAdd({...})
-		STRATA_INLINE Detail::TFieldDecl<FSelection> Selection(const char* Name)
+		STRATA_INLINE Detail::TFieldDecl<FSelection> Selection(const char* FieldName)
 		{
-			return Detail::TFieldDecl<FSelection>(this, Name, Declaring ? new FFieldSpec(ST_F_SELECTION) : nullptr);
+			return Detail::TFieldDecl<FSelection>(this, FieldName, Declaring ? std::make_unique<FFieldSpec>(ST_F_SELECTION) : nullptr);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FReference> Reference(const char* Name, std::initializer_list<std::pair<std::string_view, std::string_view>> Models)
+		STRATA_INLINE Detail::TFieldDecl<FReference> Reference(const char* FieldName, std::initializer_list<std::pair<std::string_view, std::string_view>> Models)
 		{
-			return Detail::TFieldDecl<FReference>(this, Name, Declaring ? new FFieldSpec(::Strata::Reference(Models)) : nullptr);
+			return Detail::TFieldDecl<FReference>(this, FieldName, Declaring ? std::make_unique<FFieldSpec>(::Strata::Reference(Models)) : nullptr);
 		}
 		// A reference another app defined, to add models to: Reference("about").SelectionAdd({...})
-		STRATA_INLINE Detail::TFieldDecl<FReference> Reference(const char* Name)
+		STRATA_INLINE Detail::TFieldDecl<FReference> Reference(const char* FieldName)
 		{
-			return Detail::TFieldDecl<FReference>(this, Name, Declaring ? new FFieldSpec(ST_F_REFERENCE) : nullptr);
+			return Detail::TFieldDecl<FReference>(this, FieldName, Declaring ? std::make_unique<FFieldSpec>(ST_F_REFERENCE) : nullptr);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FMany2one> Many2one(const char* Name, std::string_view Comodel)
+		STRATA_INLINE Detail::TFieldDecl<FMany2one> Many2one(const char* FieldName, std::string_view Comodel)
 		{
-			return Detail::TFieldDecl<FMany2one>(this, Name, Declaring ? new FFieldSpec(::Strata::Many2one(Comodel)) : nullptr);
+			return Detail::TFieldDecl<FMany2one>(this, FieldName, Declaring ? std::make_unique<FFieldSpec>(::Strata::Many2one(Comodel)) : nullptr);
 		}
 		// Files: a picture, one file, any number of them (base/models/ir_attachment.h). The record's rights are the files' rights.
-		STRATA_INLINE Detail::TFieldDecl<FMany2one> Image(const char* Name)
+		STRATA_INLINE Detail::TFieldDecl<FMany2one> Image(const char* FieldName)
 		{
-			return Detail::TFieldDecl<FMany2one>(this, Name, Declaring ? new FFieldSpec(::Strata::Image()) : nullptr);
+			return Detail::TFieldDecl<FMany2one>(this, FieldName, Declaring ? std::make_unique<FFieldSpec>(::Strata::Image()) : nullptr);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FMany2one> File(const char* Name)
+		STRATA_INLINE Detail::TFieldDecl<FMany2one> File(const char* FieldName)
 		{
-			return Detail::TFieldDecl<FMany2one>(this, Name, Declaring ? new FFieldSpec(::Strata::File()) : nullptr);
+			return Detail::TFieldDecl<FMany2one>(this, FieldName, Declaring ? std::make_unique<FFieldSpec>(::Strata::File()) : nullptr);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FMany2many> Files(const char* Name)
+		STRATA_INLINE Detail::TFieldDecl<FMany2many> Files(const char* FieldName)
 		{
-			return Detail::TFieldDecl<FMany2many>(this, Name, Declaring ? new FFieldSpec(::Strata::Files()) : nullptr);
+			return Detail::TFieldDecl<FMany2many>(this, FieldName, Declaring ? std::make_unique<FFieldSpec>(::Strata::Files()) : nullptr);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FOne2many> One2many(const char* Name, std::string_view Comodel, std::string_view Inverse = {})
+		STRATA_INLINE Detail::TFieldDecl<FOne2many> One2many(const char* FieldName, std::string_view Comodel, std::string_view Inverse = {})
 		{
-			return Detail::TFieldDecl<FOne2many>(this, Name, Declaring ? new FFieldSpec(::Strata::One2many(Comodel, Inverse)) : nullptr);
+			return Detail::TFieldDecl<FOne2many>(this, FieldName, Declaring ? std::make_unique<FFieldSpec>(::Strata::One2many(Comodel, Inverse)) : nullptr);
 		}
-		STRATA_INLINE Detail::TFieldDecl<FMany2many> Many2many(const char* Name, std::string_view Comodel)
+		STRATA_INLINE Detail::TFieldDecl<FMany2many> Many2many(const char* FieldName, std::string_view Comodel)
 		{
-			return Detail::TFieldDecl<FMany2many>(this, Name, Declaring ? new FFieldSpec(::Strata::Many2many(Comodel)) : nullptr);
+			return Detail::TFieldDecl<FMany2many>(this, FieldName, Declaring ? std::make_unique<FFieldSpec>(::Strata::Many2many(Comodel)) : nullptr);
 		}
 
 		// ---- rules the records must keep ----
 
-		STRATA_INLINE FConstraint Unique(std::string_view Name, std::initializer_list<std::string_view> Fields, std::string_view Message)
+		STRATA_INLINE FConstraint Unique(std::string_view RuleName, std::initializer_list<std::string_view> Fields, std::string_view ErrorText)
 		{
 			if (Declaring)
 			{
-				Declaring->Unique(Name, Fields, Message);
+				Declaring->Unique(RuleName, Fields, ErrorText);
 			}
 			return {};
 		}
-		STRATA_INLINE FConstraint UniqueKey(std::string_view Name, std::initializer_list<std::string_view> Fields, std::string_view Message)
+		STRATA_INLINE FConstraint UniqueKey(std::string_view RuleName, std::initializer_list<std::string_view> Fields, std::string_view ErrorText)
 		{
 			if (Declaring)
 			{
-				Declaring->UniqueKey(Name, Fields, Message);
+				Declaring->UniqueKey(RuleName, Fields, ErrorText);
 			}
 			return {};
 		}
 		template <class DerivedType = FDomain>
-		STRATA_INLINE FConstraint Index(std::string_view Name, std::initializer_list<std::string_view> Fields, DerivedType&& Among = FDomain())
+		STRATA_INLINE FConstraint Index(std::string_view RuleName, std::initializer_list<std::string_view> Fields, DerivedType&& Among = FDomain())
 		{
 			if (Declaring)
 			{
-				Declaring->Index(Name, Fields, FDomain(std::forward<DerivedType>(Among)));
+				Declaring->Index(RuleName, Fields, FDomain(std::forward<DerivedType>(Among)));
 			}
 			return {};
 		}
 		template <class DerivedType>
-		STRATA_INLINE FConstraint Check(std::string_view Name, DerivedType&& MustHold, std::string_view Message)
+		STRATA_INLINE FConstraint Check(std::string_view RuleName, DerivedType&& MustHold, std::string_view ErrorText)
 		{
 			if (Declaring)
 			{
-				Declaring->Check(Name, FDomain(std::forward<DerivedType>(MustHold)), Message);
+				Declaring->Check(RuleName, FDomain(std::forward<DerivedType>(MustHold)), ErrorText);
 			}
 			return {};
 		}
-		STRATA_INLINE Detail::FRuleDecl Rule(std::string_view Key, const FLocText& Sentence, FDomain LetsThrough)
+		STRATA_INLINE Detail::FRuleDecl Rule(std::string_view RuleKey, const FLocText& Sentence, FDomain LetsThrough) noexcept
 		{
-			return Detail::FRuleDecl{Declaring, Key, Sentence, Declaring ? std::move(LetsThrough) : FDomain(), EPerm::All, false, {}};
+			return Detail::FRuleDecl{Declaring, RuleKey, Sentence, Declaring ? std::move(LetsThrough) : FDomain(), EPerm::All, false, {}};
 		}
 		STRATA_INLINE Detail::FMethodMember DeclareOnchange(std::string_view Method, std::initializer_list<std::string_view> Fields)
 		{
@@ -374,14 +393,14 @@ namespace Strata
 		// ---- methods (used through STRATA_METHOD) ----
 
 		template <auto FunctionPointer>
-		STRATA_INLINE Detail::FMethodMember DeclareMethod(const char* Name)
+		STRATA_INLINE Detail::FMethodMember DeclareMethod(const char* MethodName)
 		{
 			using FSig = Detail::TMemberSig<decltype(FunctionPointer)>;
 			if (bCollecting)
 			{
-				auto* Made = new typename FSig::FKey(Info->Names.emplace_back(Name).c_str());
-				Made->Bind();
-				Detail::TMethodSlot<FunctionPointer>::Key = Made;
+				auto& Made = Detail::FClassInfo::Keep<typename FSig::FKey>(Detail::FClassInfo::KeepName(MethodName));
+				Made.Bind();
+				Detail::TMethodSlot<FunctionPointer>::Key = &Made; // for as long as the program runs
 			}
 			if (Declaring)
 			{
@@ -391,25 +410,29 @@ namespace Strata
 		}
 		// Calls the method on these records: the newest override runs first.
 		template <auto FunctionPointer, class... ArgTypes>
-		typename Detail::TMemberSig<decltype(FunctionPointer)>::FResult CallMethod(ArgTypes&&... Args) const
+		[[nodiscard]] Detail::TMemberSig<decltype(FunctionPointer)>::FResult CallMethod(ArgTypes&&... Args) const
 		{
-			using FResult = typename Detail::TMemberSig<decltype(FunctionPointer)>::FResult;
+			using FResult = Detail::TMemberSig<decltype(FunctionPointer)>::FResult;
 			if (!Detail::TMethodSlot<FunctionPointer>::Key)
 			{
 				Detail::TMemberSig<decltype(FunctionPointer)>::FClass::Prototype();
 			}
-			const auto* Key = Detail::TMethodSlot<FunctionPointer>::Key;
-			if (!Key)                                                           // untested (never so): see below
+			const auto* MethodKey = Detail::TMethodSlot<FunctionPointer>::Key;
+			if (!MethodKey)                                                     // untested (never so): see below
 			{                                                                   // untested: every method STRATA_METHOD declares has its key once the prototype is made
 				throw FError("that method is not declared with STRATA_METHOD"); // untested: every method STRATA_METHOD declares has its key once the prototype is made
 			}
 			if constexpr (std::is_void_v<FResult>)
 			{
-				(*Key)(*this, std::forward<ArgTypes>(Args)...);
+				(*MethodKey)(*this, Detail::AsHanded(std::forward<ArgTypes>(Args))...);
+			}
+			else if constexpr (std::is_same_v<FResult, std::string>)
+			{
+				return FResult((*MethodKey)(*this, Detail::AsHanded(std::forward<ArgTypes>(Args))...)); // the host passes on a view of a text
 			}
 			else
 			{
-				return FResult((*Key)(*this, std::forward<ArgTypes>(Args)...));
+				return (*MethodKey)(*this, Detail::AsHanded(std::forward<ArgTypes>(Args))...);
 			}
 		}
 
@@ -423,11 +446,11 @@ namespace Strata
 		{
 			return Base::Unlink(*this);
 		}
-		int64_t SearchCount(const FDomain& Domain) const
+		[[nodiscard]] int64_t SearchCount(const FDomain& Domain) const
 		{
 			return Base::SearchCount(*this, Domain);
 		}
-		std::string DisplayName() const
+		[[nodiscard]] std::string DisplayName() const
 		{
 			return std::string(Base::DisplayName(*this));
 		}
@@ -437,6 +460,13 @@ namespace Strata
 	template <class T>
 	class TModel : public Detail::TTyped<T, TModelBase<T>>
 	{
+	public:
+		TModel() noexcept(false) = default;
+		TModel(const TModel&) = delete;
+		TModel& operator=(const TModel&) = delete;
+		TModel(TModel&&) = delete;
+		TModel& operator=(TModel&&) = delete;
+		~TModel() = default;
 	};
 
 	// Adds to a model whose class another app publishes in a header. It is
@@ -456,13 +486,13 @@ namespace Strata
 	template <class DerivedType, class BuiltUponType>
 	class TExtend : public Detail::TTyped<DerivedType, BuiltUponType>
 	{
-		static inline Detail::FClassInfo SharedInfo;
+		static inline constinit Detail::FClassInfo SharedInfo;
 
 	public:
 		using ThisClass = DerivedType;
 		using FExtends = BuiltUponType;
 
-		STRATA_INLINE TExtend()
+		STRATA_INLINE TExtend() noexcept(false)
 		{
 			this->EnterLevel(&SharedInfo);
 			if (!SharedInfo.bReady.load(std::memory_order_acquire) && !this->bCollecting)
@@ -470,7 +500,12 @@ namespace Strata
 				Detail::PrepareClass<DerivedType>(SharedInfo);
 			}
 		}
-		static Detail::FClassInfo& LevelInfo()
+		TExtend(const TExtend&) = delete;
+		TExtend& operator=(const TExtend&) = delete;
+		TExtend(TExtend&&) = delete;
+		TExtend& operator=(TExtend&&) = delete;
+		~TExtend() = default;
+		static Detail::FClassInfo& LevelInfo() noexcept
 		{
 			return SharedInfo;
 		}
@@ -501,7 +536,7 @@ namespace Strata
 	{
 		// The model a class is about: its own _name, or the one it adds to.
 		template <class ModelType>
-		const char* ModelNameOf()
+		constexpr const char* ModelNameOf() noexcept
 		{
 			if constexpr (requires { typename ModelType::FExtends; })
 			{
@@ -514,60 +549,6 @@ namespace Strata
 			else
 			{
 				return ModelType::_inherit;
-			}
-		}
-
-		// Sends the options a model class states (_description, _order, ...) to the host.
-		template <class ModelType>
-		void DeclareOptions(FModelBuilder& Builder)
-		{
-			if constexpr (requires { ModelType::_description; })
-			{
-				Builder.Description(ModelType::_description);
-			}
-			if constexpr (requires { ModelType::_order; })
-			{
-				Builder.Order(ModelType::_order);
-			}
-			if constexpr (requires { ModelType::_rec_name; })
-			{
-				Builder.RecName(ModelType::_rec_name);
-			}
-			if constexpr (requires { ModelType::_table; })
-			{
-				Builder.Table(ModelType::_table); // untested: a table's name shows in the database alone, where an importer from Odoo will look for it
-			}
-			if constexpr (requires { ModelType::_abstract; })
-			{
-				Builder.Abstract(ModelType::_abstract);
-			}
-			if constexpr (requires { ModelType::_transient; })
-			{
-				Builder.Transient(ModelType::_transient);
-			}
-			if constexpr (requires { ModelType::_by_code; })
-			{
-				Builder.ByCode(ModelType::_by_code);
-			}
-			if constexpr (requires { ModelType::_about_field; })
-			{
-				Builder.AboutField(ModelType::_about_field);
-			}
-			if constexpr (requires { ModelType::_log_access; })
-			{
-				Builder.LogAccess(ModelType::_log_access);
-			}
-			if constexpr (requires { ModelType::_parent_name; })
-			{
-				Builder.ParentName(ModelType::_parent_name);
-			}
-			if constexpr (requires { ModelType::_parent_store; })
-			{
-				Builder.ParentStore(ModelType::_parent_store);
-			}
-			if constexpr (requires { ModelType::_inherits; })
-			{ // {parent model, link field}: part of each record is kept on a parent record
-				Builder.Delegate(ModelType::_inherits.first, ModelType::_inherits.second);
 			}
 		}
 
@@ -605,16 +586,16 @@ namespace Strata
 			}
 			else if constexpr (bNamed && bInherits)
 			{
-				const std::string_view Name = ModelType::_name;
+				const std::string_view ModelName = ModelType::_name;
 				const std::vector<std::string_view> Parents = NamesIn(ModelType::_inherit);
 				// its own name among them: it adds to that model (_inherit = "res.partner, mail.thread")
-				const bool bExtends = std::find(Parents.begin(), Parents.end(), Name) != Parents.end();
-				FModelBuilder Builder = bExtends ? App.Extend(Name) : App.Model(Name);
-				for (const std::string_view Parent : Parents)
+				const bool bExtends = std::ranges::find(Parents, ModelName) != Parents.end();
+				FModelBuilder Builder = bExtends ? App.Extend(ModelName) : App.Model(ModelName);
+				for (const std::string_view ParentName : Parents)
 				{
-					if (Parent != Name)
+					if (ParentName != ModelName)
 					{
-						Builder.Inherit(Parent);
+						Builder.Inherit(ParentName);
 					}
 				}
 				return Builder;
@@ -633,23 +614,103 @@ namespace Strata
 			}
 		}
 
+		// Those of its class's options that say who makes, changes and sees its records (_by_code, _insiders_only, ...).
+		template <class ModelType>
+		void PutAccessOptions(FModelBuilder& Builder) noexcept(false)
+		{
+			if constexpr (requires { ModelType::_by_code; })
+			{
+				Builder.ByCode(ModelType::_by_code);
+			}
+			if constexpr (requires { ModelType::_code_methods; })
+			{
+				Builder.CodeMethods(ModelType::_code_methods);
+			}
+			if constexpr (requires { ModelType::_about_field; })
+			{
+				Builder.AboutField(ModelType::_about_field);
+			}
+			if constexpr (requires { ModelType::_insiders_only; }) // since 19
+			{
+				static_assert(std::is_same_v<decltype(ModelType::_insiders_only), const FInsidersOnly>, "_insiders_only is an FInsidersOnly, like FInsidersOnly{\"kind=note\"}");
+				Builder.InsidersOnly(ModelType::_insiders_only.Which);
+			}
+		}
+
+		// The same, with the options its class states (_description, _order, ...).
+		template <class ModelType>
+		FModelBuilder BuilderWithOptions(FApp& App)
+		{
+			FModelBuilder Builder = BuilderFor<ModelType>(App);
+			if constexpr (requires { ModelType::_description; })
+			{
+				Builder.Description(ModelType::_description);
+			}
+			if constexpr (requires { ModelType::_order; })
+			{
+				Builder.Order(ModelType::_order);
+			}
+			if constexpr (requires { ModelType::_rec_name; })
+			{
+				Builder.RecName(ModelType::_rec_name);
+			}
+			if constexpr (requires { ModelType::_table; })
+			{
+				Builder.Table(ModelType::_table); // untested: a table's name shows in the database alone, where an importer from Odoo will look for it
+			}
+			if constexpr (requires { ModelType::_abstract; })
+			{
+				Builder.Abstract(ModelType::_abstract);
+			}
+			if constexpr (requires { ModelType::_transient; })
+			{
+				Builder.Transient(ModelType::_transient);
+			}
+			PutAccessOptions<ModelType>(Builder);
+			if constexpr (requires { ModelType::_log_access; })
+			{
+				Builder.LogAccess(ModelType::_log_access);
+			}
+			if constexpr (requires { ModelType::_parent_name; })
+			{
+				Builder.ParentName(ModelType::_parent_name);
+			}
+			if constexpr (requires { ModelType::_parent_store; })
+			{
+				Builder.ParentStore(ModelType::_parent_store);
+			}
+			if constexpr (requires { ModelType::_inherits; })
+			{ // {parent model, link field}: part of each record is kept on a parent record
+				Builder.Delegate(ModelType::_inherits.first, ModelType::_inherits.second);
+			}
+			return Builder;
+		}
+
 		// Sends a model class's name, options, fields and methods to the host.
 		template <class ModelType>
 		void DeclareModel(FApp& App)
 		{
-			FModelBuilder Builder = BuilderFor<ModelType>(App);
-			// A class made with TExtend sees the options of the class it extends: those are not its own.
-			if constexpr (!requires { typename ModelType::FExtends; })
+			FModelBuilder Builder = [&App]
 			{
-				DeclareOptions<ModelType>(Builder);
+				if constexpr (requires { typename ModelType::FExtends; })
+				{ // it sees the options of the class it extends: those are not its own
+					return BuilderFor<ModelType>(App);
+				}
+				else
+				{
+					return BuilderWithOptions<ModelType>(App);
+				}
+			}();
+			if constexpr (requires { ModelType::_optional; }) // since 18; also of a class that extends another's
+			{
+				Builder.Optional(ModelType::_optional);
 			}
 			ModelType::Prototype();
 			GBirth = FBirth{};
 			GBirth.Builder = &Builder;
 			GBirth.DeclareFor = &ModelType::LevelInfo();
 			GBirth.bSet = true;
-			ModelType Declared; // its members declare themselves
-			(void)Declared;
+			[[maybe_unused]] const ModelType Declared = ModelType(); // its members declare themselves
 		}
 	} // namespace Detail
 
@@ -661,6 +722,22 @@ namespace Strata
 	}
 
 } // namespace Strata
+
+// The first line of a model class. It says what holds for every model class: an object of one is made empty or by the
+// engine, and never copied. One that leaves the line out works the same; cl at its highest level then notes it (C4625, C4626).
+#define STRATA_MODEL_CLASS(ClassType)                \
+public:                                              \
+	ClassType() = default;                           \
+	~ClassType() = default;                          \
+	ClassType(const ClassType&) = delete;            \
+	ClassType& operator=(const ClassType&) = delete; \
+	ClassType(ClassType&&) = delete;                 \
+	ClassType& operator=(ClassType&&) = delete;
+
+// A name with the line it stands on: what declares a method in a class is then another member than what declares the method
+// it overrides in the class that one extends.
+#define STRATA_JOIN_NAMES(Left, Right) Left##Right
+#define STRATA_NAME_AT(Name, Line) STRATA_JOIN_NAMES(Name, Line)
 
 // Put above a method of a model class, with the name Odoo knows it by:
 //
@@ -674,12 +751,12 @@ namespace Strata
 // in Odoo; the body you write is Confirm_Implementation, the way Unreal splits
 // native events. To override a method and still run what it replaced, take an
 // FSuper as the first parameter and call it: Super(...).
-#define STRATA_METHOD(OdooName, Func)                                                                                         \
-	::Strata::Detail::FMethodMember Func##Member = this->template DeclareMethod<&ThisClass::Func##_Implementation>(OdooName); \
-	template <class... ArgTypes>                                                                                              \
-	auto Func(ArgTypes&&... Args) const                                                                                       \
-	{                                                                                                                         \
-		return this->template CallMethod<&ThisClass::Func##_Implementation>(std::forward<ArgTypes>(Args)...);                 \
+#define STRATA_METHOD(OdooName, Func)                                                                                                                   \
+	::Strata::Detail::FMethodMember STRATA_NAME_AT(Func##Member, __LINE__) = this->template DeclareMethod<&ThisClass::Func##_Implementation>(OdooName); \
+	template <class... ArgTypes>                                                                                                                        \
+	auto Func(ArgTypes&&... Args) const                                                                                                                 \
+	{                                                                                                                                                   \
+		return this->template CallMethod<&ThisClass::Func##_Implementation>(std::forward<ArgTypes>(Args)...);                                           \
 	}
 
 // A method that checks records, as @api.constrains does in Odoo. It is run
@@ -694,8 +771,8 @@ namespace Strata
 //           if (Task.DateEnd.Get() < Task.DateStart.Get()) { throw FError("A task cannot end before it starts"); }
 //       }
 //   }
-#define STRATA_CONSTRAINS(OdooName, Func, ...)                                                      \
-	::Strata::Detail::FMethodMember Func##Watch = this->DeclareConstrains(OdooName, {__VA_ARGS__}); \
+#define STRATA_CONSTRAINS(OdooName, Func, ...)                                                                                \
+	::Strata::Detail::FMethodMember STRATA_NAME_AT(Func##Watch, __LINE__) = this->DeclareConstrains(OdooName, {__VA_ARGS__}); \
 	STRATA_METHOD(OdooName, Func)
 
 // A method run on the record a form is showing, when the user changes one of
@@ -718,8 +795,8 @@ namespace Strata
 //       }
 //       return Env().Vals();
 //   }
-#define STRATA_ONCHANGE(OdooName, Func, ...)                                                      \
-	::Strata::Detail::FMethodMember Func##Watch = this->DeclareOnchange(OdooName, {__VA_ARGS__}); \
+#define STRATA_ONCHANGE(OdooName, Func, ...)                                                                                \
+	::Strata::Detail::FMethodMember STRATA_NAME_AT(Func##Watch, __LINE__) = this->DeclareOnchange(OdooName, {__VA_ARGS__}); \
 	STRATA_METHOD(OdooName, Func)
 
 // A method told of the records on which one of the named fields has changed, whoever changed it and
@@ -734,6 +811,6 @@ namespace Strata
 //           if (Order.State == "sale" && Order.Before("state").AsStr() == "draft") { ... }
 //       }
 //   }
-#define STRATA_AFTER_CHANGE(OdooName, Func, ...)                                                     \
-	::Strata::Detail::FMethodMember Func##Watch = this->DeclareAfterChange(OdooName, {__VA_ARGS__}); \
+#define STRATA_AFTER_CHANGE(OdooName, Func, ...)                                                                               \
+	::Strata::Detail::FMethodMember STRATA_NAME_AT(Func##Watch, __LINE__) = this->DeclareAfterChange(OdooName, {__VA_ARGS__}); \
 	STRATA_METHOD(OdooName, Func)

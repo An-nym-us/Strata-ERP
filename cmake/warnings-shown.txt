@@ -1,0 +1,342 @@
+# Every warning that is said and counted without stopping a build. All others stop it. Each line has the owner's written yes for
+# this name in this place, with its day; nobody else can give one. The build (cmake/StrataWarnings.cmake), the log (tools/shown.mjs),
+# clang-tidy's reader (tools/tidy.mjs) and the quick check "warnings" (tools/rules.mjs) all read them here and nowhere else, so another
+# yes is one more line. tools/tests/shown.test.mjs names them once more, so that a line nobody agreed to is noticed.
+#
+#   place <name> <folders>                     other people's code, kept as it came: what is shown there is so for every target made of it alone
+#   files <name> <files>                       files of our own, one by one: what is shown there is so in that file and in no other
+#   <place> <compiler> <name> <day> <words>    the place everywhere needs no files; names are whole, never a pattern or a group
+#
+# What stands nowhere here stops: a name is one the owner was asked about, and a second name for the same thing is asked about too.
+
+# The code is C++20, which no older C++ would take.
+everywhere clang c++98-compat 2026-12-24 the code is C++20, which C++98 would not take
+everywhere clang c++98-compat-pedantic 2026-12-24 the same, for what most compilers took all the same
+everywhere clang c++98-compat-local-type-template-args 2026-12-24 C++98 would not take a type of one function in a template
+everywhere clang c++98-compat-unnamed-type-template-args 2026-12-24 C++98 would not take a type without a name in a template
+everywhere clang c++98-compat-bind-to-temporary-copy 2026-12-24 C++98 would ask for a copy where a temporary is handed over
+everywhere clang c++98-compat-extra-semi 2026-12-24 C++98 would not take a semicolon that ends nothing
+everywhere clang c++98-c++11-compat-binary-literal 2026-12-24 a compiler of before C++14 would not take a number written in ones and zeros
+everywhere clang pre-c++14-compat 2026-12-24 the code is C++20, which a compiler of before C++14 would not take
+everywhere clang pre-c++17-compat 2026-12-24 the code is C++20, which a compiler of before C++17 would not take
+everywhere clang pre-c++17-compat-pedantic 2026-12-24 the same, for what most compilers took all the same
+everywhere clang pre-c++20-compat 2026-12-24 the code is C++20, which a compiler of before C++20 would not take
+everywhere clang pre-c++20-compat-pedantic 2026-12-24 the same, for what most compilers took all the same
+everywhere clang pre-c++23-compat 2026-12-24 a compiler of before C++23 would not take it
+everywhere clang pre-c++26-compat 2026-12-24 a compiler of before C++26 would not take it
+# clang-tidy says clang's own once more, under names of its own.
+everywhere clang-tidy clang-diagnostic-c++98-compat 2026-12-24 as clang's
+everywhere clang-tidy clang-diagnostic-c++98-compat-pedantic 2026-12-24 as clang's
+everywhere clang-tidy clang-diagnostic-c++98-compat-local-type-template-args 2026-12-24 as clang's
+everywhere clang-tidy clang-diagnostic-c++98-compat-unnamed-type-template-args 2026-12-24 as clang's
+everywhere clang-tidy clang-diagnostic-c++98-compat-bind-to-temporary-copy 2026-12-24 as clang's
+everywhere clang-tidy clang-diagnostic-c++98-compat-extra-semi 2026-12-24 as clang's
+everywhere clang-tidy clang-diagnostic-c++98-c++11-compat-binary-literal 2026-12-24 as clang's
+everywhere clang-tidy clang-diagnostic-pre-c++14-compat 2026-12-24 as clang's
+everywhere clang-tidy clang-diagnostic-pre-c++17-compat 2026-12-24 as clang's
+everywhere clang-tidy clang-diagnostic-pre-c++17-compat-pedantic 2026-12-24 as clang's
+everywhere clang-tidy clang-diagnostic-pre-c++20-compat 2026-12-24 as clang's
+everywhere clang-tidy clang-diagnostic-pre-c++20-compat-pedantic 2026-12-24 as clang's
+everywhere clang-tidy clang-diagnostic-pre-c++23-compat 2026-12-24 as clang's
+everywhere clang-tidy clang-diagnostic-pre-c++26-compat 2026-12-24 as clang's
+# The first two contradict a rule that keeps stopping; the others are house rules of other projects, or for special chips.
+everywhere clang-tidy modernize-use-trailing-return-type 2026-12-24 wants a function's result written behind it
+everywhere clang-tidy llvm-prefer-static-over-anonymous-namespace 2026-12-24 wants static where another rule wants a namespace without a name
+everywhere clang-tidy fuchsia-default-arguments-calls 2026-12-24 wants no call that leaves out what has a default
+everywhere clang-tidy altera-unroll-loops 2026-12-24 wants loops unrolled for a programmable chip
+everywhere clang-tidy llvmlibc-callee-namespace 2026-12-24 wants the names of LLVM's own C library
+everywhere clang-tidy llvmlibc-restrict-system-libc-headers 2026-12-24 wants the headers of LLVM's own C library
+everywhere clang-tidy llvmlibc-inline-function-decl 2026-12-24 wants a word of LLVM's own C library before inline functions
+everywhere clang-tidy llvmlibc-implementation-in-namespace 2026-12-24 wants all code in the namespace of LLVM's own C library
+# Structures have unused bytes so that numbers stand where the processor wants them. No whole structure with such bytes is sent, saved or
+# compared as bytes: the quick check "bytes" sees to that (tools/rules.mjs, include/Strata/sdk/SdkMemory.h).
+everywhere cl 4820 2026-12-24 unused bytes inside a structure
+everywhere clang padded 2026-12-24 unused bytes inside a structure
+everywhere clang padded-bitfield 2026-12-24 unused bits inside a structure, which clang counts to padded
+everywhere gcc padded 2026-12-24 unused bytes inside a structure
+everywhere clang-tidy clang-diagnostic-padded 2026-12-24 as clang's
+everywhere clang-tidy altera-struct-pack-align 2026-12-24 wants a structure without unused bytes
+# gcc reports that C++ is used at all.
+everywhere gcc aggregate-return 2026-12-24 a function gives back a structure
+everywhere gcc namespaces 2026-12-24 there is a namespace
+everywhere gcc templates 2026-12-24 there is a template
+# gcc has an old and a new kind of text, which no program of ours mixes: all of it is built with the new one.
+everywhere gcc abi-tag 2026-12-24 a class or a function has the library's new kind of text, and its name does not say so
+# Not followed, as it would undo a refusal: a function marked so that throws is left out, and its refusal with it, where nobody uses what it
+# gives back (tried with gcc 15 and clang 21 at -O2). And a mark that a later change makes untrue is said by no compiler.
+everywhere gcc suggest-attribute=pure 2026-12-24 a function could be promised to change nothing
+everywhere gcc suggest-attribute=const 2026-12-24 a function could be promised to look at nothing but what it is given
+# How apps are written: Order.State == "draft", Order.partner_id = Partner. What turns into what is tested by itself
+# (tests/models/ConversionTests.cpp).
+everywhere clang-tidy cppcoreguidelines-c-copy-assignment-signature 2026-12-24 the same as misc-unconventional-assign-operator, said with it
+everywhere clang-tidy cppcoreguidelines-macro-usage 2026-12-24 wants no macro where a function or a constant would do
+everywhere clang-tidy fuchsia-overloaded-operator 2026-12-24 wants no operator with a meaning of its own
+everywhere clang-tidy google-explicit-constructor 2026-12-24 wants no type made from another without a word
+everywhere clang-tidy hicpp-explicit-conversions 2026-12-24 the same
+everywhere clang-tidy misc-unconventional-assign-operator 2026-12-24 wants = to give back the thing itself
+# It wants the opposite of gcc's effc++, which stops: a text or a list in a class is given its first value in so many words, {}.
+everywhere clang-tidy readability-redundant-member-init 2026-12-24 a member is given the value it would have anyway
+# && and || of two search conditions (FDomain): these two functions alone, between a push and a pop, which "warnings" compares by the letter.
+files domain_signs include/Strata/sdk/SdkEnv.h
+domain_signs gcc effc++ 2026-12-24 && and || of conditions work out both of their sides
+# Sums and lists of outside code that gcc makes into ours; "only where nothing on our side mends it" is the owner's answer. Each stands between a
+# push and a pop with that code's own #include and nothing else, which "warnings" compares by the letter, so that gcc itself stops at a place of
+# ours, in the same file too (tools/tests/warnings.test.mjs). The other files are those gcc names when it says one.
+files json_library include/Strata/Json.h third_party/nlohmann/json.hpp
+json_library gcc strict-overflow 2026-12-24 a sum of the JSON library is taken never to run over
+files standard_sort include/Strata/TextPatterns.h bits/stl_heap.h
+standard_sort gcc strict-overflow 2026-12-24 the same of the standard library's sort, which httplib and std::regex call and no code of ours does
+files standard_patterns include/Strata/TextPatterns.h bits/regex_executor.h
+standard_patterns gcc alloc-zero 2026-12-24 std::regex may ask for a list with no places
+# What the optimizer did, in the standard library too.
+everywhere gcc inline 2026-12-24 the compiler did not build a function in where it is called, as cl's 4710
+everywhere gcc suggest-final-methods 2026-12-24 a method nobody overrides could say so: gcc sees one file, and those who override stand in others
+everywhere gcc suggest-final-types 2026-12-24 the same of a whole class
+everywhere cl 4514 2026-12-24 a function in a header that this file does not use was left out
+everywhere cl 4710 2026-12-24 the compiler did not build a function in where it is called
+everywhere cl 4711 2026-12-24 the compiler built a function in where it is called by its own choice
+# The guard is off unless the build asks for it (STRATA_SPECTRE), by the owner's word (2026-12-24): README.md, "Sanitizers and protections". cl says this with it as without.
+everywhere cl 5045 2026-12-24 a place the processor could be tricked at (Spectre)
+
+# Other people's code that is built in. Nobody has read these places one by one: a real fault may be among them.
+place third_party third_party/pugixml/ third_party/miniz/ third_party/libharu/
+third_party clang unsafe-buffer-usage 2026-12-24 a pointer is counted or read by a number
+third_party clang unsafe-buffer-usage-in-libc-call 2026-12-24 a function of C is given a bare pointer and a size
+third_party clang old-style-cast 2026-12-24 a cast written as C has it
+third_party clang sign-conversion 2026-12-24 a number changes between with and without a sign
+third_party clang zero-as-null-pointer-constant 2026-12-24 none is written 0 or NULL
+third_party clang implicit-void-ptr-cast 2026-12-24 a pointer to anything becomes one to something without a word
+third_party clang reserved-identifier 2026-12-24 a name begins as only the compiler's own may
+third_party clang reserved-macro-identifier 2026-12-24 a macro's name begins as only the compiler's own may
+third_party clang extra-semi-stmt 2026-12-24 a semicolon that ends nothing
+third_party clang double-promotion 2026-12-24 a float becomes a double without a word
+third_party clang comma 2026-12-24 two things stand in one statement with a comma
+third_party clang missing-prototypes 2026-12-24 a function is not declared before it is written
+third_party clang nrvo 2026-12-24 what a function gives back is copied
+third_party clang switch-enum 2026-12-24 a switch leaves some values to its default
+third_party clang cast-qual 2026-12-24 a cast takes const away
+third_party clang float-equal 2026-12-24 numbers with a fraction are compared for being the same
+third_party clang unused-macros 2026-12-24 a macro is never used
+third_party clang implicit-int-conversion 2026-12-24 a number is put into a smaller type
+third_party clang cast-align 2026-12-24 a pointer is cast to a type that stands on other places
+third_party clang covered-switch-default 2026-12-24 a switch names every value and has a default
+third_party clang unused-member-function 2026-12-24 a function of a class is never called
+third_party clang shorten-64-to-32 2026-12-24 a number of 64 bits is put into 32
+third_party clang bad-function-cast 2026-12-24 what a function gives back is cast to a kind that does not suit it
+third_party clang tautological-unsigned-enum-zero-compare 2026-12-24 a value that is never below zero is asked whether it is
+third_party clang implicit-int-float-conversion 2026-12-24 a whole number becomes one with a fraction and may lose digits
+third_party clang missing-variable-declarations 2026-12-24 a variable all files share is not declared before
+third_party clang used-but-marked-unused 2026-12-24 something said to be unused is used
+third_party clang vla 2026-12-24 a list whose length is only known when it runs
+third_party clang declaration-after-statement 2026-12-24 a variable is declared behind a statement, which old C would not take
+third_party clang unreachable-code-break 2026-12-24 a break that is never come to
+third_party clang nonportable-system-include-path 2026-12-24 a header is named in other capitals than its file
+third_party clang exit-time-destructors 2026-12-24 something is cleared away when the program ends
+third_party clang global-constructors 2026-12-24 something runs before the program starts
+third_party clang assign-enum 2026-12-24 a number that names no value is put into an enumeration
+third_party clang documentation-unknown-command 2026-12-24 a word in a comment that the reader of documentation does not know
+third_party clang shadow 2026-12-24 a name hides one outside it
+third_party clang float-conversion 2026-12-24 a number with a fraction is put into a smaller type
+third_party clang switch-default 2026-12-24 a switch has no default
+third_party clang language-extension-token 2026-12-24 a word only some compilers know
+third_party clang implicit-enum-enum-cast 2026-12-24 one enumeration is turned into another without a word
+third_party gcc sign-conversion 2026-12-24 a number changes between with and without a sign
+third_party gcc suggest-attribute=malloc 2026-12-24 a function could be promised to give new memory
+third_party gcc arith-conversion 2026-12-24 a sum becomes a smaller type
+third_party gcc useless-cast 2026-12-24 a cast to the type it has
+third_party gcc double-promotion 2026-12-24 a float becomes a double without a word
+third_party gcc missing-declarations 2026-12-24 a function is not declared before it is written
+third_party gcc effc++ 2026-12-24 a rule of the book Effective C++
+third_party gcc float-equal 2026-12-24 numbers with a fraction are compared for being the same
+third_party gcc conversion 2026-12-24 a number is put into a type that may not hold it
+third_party gcc switch-enum 2026-12-24 a switch leaves some values to its default
+third_party gcc cast-qual 2026-12-24 a cast takes const away
+third_party gcc strict-overflow 2026-12-24 a sum is taken never to go past what the type holds
+third_party gcc unused-macros 2026-12-24 a macro is never used
+third_party gcc null-dereference 2026-12-24 a pointer that could be none is read
+third_party gcc cast-align 2026-12-24 a pointer is cast to a type that stands on other places
+third_party gcc redundant-tags 2026-12-24 struct is written where the name alone would do
+third_party gcc nrvo 2026-12-24 what a function gives back is copied
+third_party gcc zero-as-null-pointer-constant 2026-12-24 none is written 0 or NULL
+third_party gcc unused-const-variable 2026-12-24 a constant is never used
+third_party gcc redundant-decls 2026-12-24 something is declared twice
+third_party gcc format-truncation 2026-12-24 a written text may be cut off
+third_party gcc switch-default 2026-12-24 a switch has no default
+third_party gcc sign-compare 2026-12-24 numbers with and without a sign are compared
+third_party gcc shadow 2026-12-24 a name hides one outside it
+third_party gcc enum-conversion 2026-12-24 one enumeration is turned into another without a word
+third_party gcc multiple-inheritance 2026-12-24 a type inherits two others
+third_party gcc stack-protector 2026-12-24 a function is not guarded against a buffer that runs over
+third_party cl 4061 2026-12-24 a switch does not name every value
+third_party cl 4127 2026-12-25 a condition is always the same (said by 14.44)
+third_party cl 4242 2026-12-24 a number is put into a smaller type
+third_party cl 4244 2026-12-24 a number is put into a smaller type
+third_party cl 4365 2026-12-24 a number changes between with and without a sign
+third_party cl 4389 2026-12-24 numbers with and without a sign are compared
+third_party cl 4456 2026-12-24 a name hides one outside it
+third_party cl 4464 2026-12-24 a header is named by way of the folder above
+third_party cl 4548 2026-12-24 a part before a comma does nothing
+third_party cl 5039 2026-12-24 a function that may throw is handed to C code
+third_party cl 5286 2026-12-24 one enumeration is turned into another without a word
+
+# Where C and C++ meet and memory is read as another type: "Only in a few files" is the owner's answer, and these are the files, each with
+# only the names it needs; the four rules' other names (26471, 26474, 26490) have no file and stop everywhere, as these do anywhere else. For
+# cl the code they are about stands between
+#   #pragma warning(push)  #pragma warning(default : <numbers>)  ...  #pragma warning(pop)
+# with nothing included in between; the quick check "warnings" takes those lines in the files named here and nowhere else.
+# st_value is a C union beside a number that says which part is set: it is taken apart in one file, and copied by the compiler where it is declared.
+files union_taken_apart include/Strata/sdk/SdkValueParts.h
+union_taken_apart cl 26476 2026-12-24 a union is used in place of a variant
+union_taken_apart clang-tidy cppcoreguidelines-pro-type-union-access 2026-12-24 one of the parts of a union is read
+files union_declared include/Strata/Abi.h
+union_declared clang-tidy cppcoreguidelines-pro-type-union-access 2026-12-24 the compiler's own copying of st_value reads its union
+# open and fcntl of Linux take what they need behind "...": each is called in one shape there, and nowhere else.
+files system_calls src/basics/SystemCalls.h
+system_calls clang-tidy cppcoreguidelines-pro-type-vararg 2026-12-24 a function of C with any number of values is called
+system_calls clang-tidy hicpp-vararg 2026-12-24 the same, said with it
+# clang-tidy's rules that contradict another one that stops, or were made for another kind of program.
+everywhere clang-tidy llvm-header-guard 2026-12-25 wants the full path on the building computer in each header, against #pragma once
+everywhere clang-tidy portability-avoid-pragma-once 2026-12-25 wants a guard of macros in place of #pragma once
+everywhere clang-tidy altera-id-dependent-backward-branch 2026-12-25 made for programs of circuit boards
+everywhere clang-tidy fuchsia-default-arguments-declarations 2026-12-25 wants no parameter with a default
+everywhere clang-tidy misc-use-internal-linkage 2026-12-25 wants a model hidden in its file, where clang stops at it as unused
+everywhere clang-tidy readability-convert-member-functions-to-static 2026-12-25 wants another form for a method than the one the engine calls
+everywhere clang-tidy readability-make-member-function-const 2026-12-25 the same
+everywhere clang-tidy modernize-use-nodiscard 2026-12-25 wants a warning wherever the answer of Create, Write or Call is not used
+# Of style, for the release of base 1.5 alone (asked again by that number, 2026-12-28: "Yes, this release only"); afterwards one name after the other.
+everywhere clang-tidy cppcoreguidelines-avoid-magic-numbers 2026-12-25 a number stands without a name; this release only
+everywhere clang-tidy readability-magic-numbers 2026-12-25 the same; this release only
+everywhere clang-tidy misc-non-private-member-variables-in-classes 2026-12-25 a field is open to everybody; this release only
+everywhere clang-tidy cppcoreguidelines-non-private-member-variables-in-classes 2026-12-25 the same; this release only
+everywhere clang-tidy readability-identifier-length 2026-12-25 a name is shorter than three letters; this release only
+everywhere clang-tidy google-build-using-namespace 2026-12-25 a whole namespace is taken in; this release only
+everywhere clang-tidy misc-no-recursion 2026-12-25 a function calls itself; this release only
+everywhere clang-tidy bugprone-easily-swappable-parameters 2026-12-25 two parameters of one kind stand side by side; this release only
+everywhere clang-tidy cppcoreguidelines-avoid-non-const-global-variables 2026-12-25 a value of the whole program may change; this release only
+everywhere clang-tidy readability-function-cognitive-complexity 2026-12-25 a test or a measurement is long and nested; this release only
+# Single places, each read: in these files alone, and everywhere else the name stops.
+files only_android_cloexec_socket tests/fuzz/FuzzWire.cpp tests/worlds/PretendMail.cpp
+only_android_cloexec_socket clang-tidy android-cloexec-socket 2026-12-25 a switch Windows does not have, in tests
+files only_bugprone_crtp_constructor_accessibility include/Strata/Model.h
+only_bugprone_crtp_constructor_accessibility clang-tidy bugprone-crtp-constructor-accessibility 2026-12-25 wants a constructor hidden that every model needs
+files only_bugprone_exception_escape src/commands/ServeMany.cpp src/records/Env.cpp src/server/MonitorReport.h src/server/ServerLive.cpp tests/Harness.cpp tests/fixtures/LetGo.cpp tests/fixtures/Probe.cpp tests/server/JobTests.cpp
+only_bugprone_exception_escape clang-tidy bugprone-exception-escape 2026-12-25 a move that may ask for memory with the library of cl, or a short text kept in place
+files only_bugprone_macro_parentheses include/Strata/Abi.h include/Strata/Model.h
+only_bugprone_macro_parentheses clang-tidy bugprone-macro-parentheses 2026-12-25 a macro is given a type, which no brackets may stand around
+files only_bugprone_throwing_static_initialization tests/models/RegistryTests.cpp
+only_bugprone_throwing_static_initialization clang-tidy bugprone-throwing-static-initialization 2026-12-25 wrong of it: nothing there throws
+files only_cert_err58_cpp tests/models/RegistryTests.cpp
+only_cert_err58_cpp clang-tidy cert-err58-cpp 2026-12-25 the same
+files only_cert_oop54_cpp include/Strata/sdk/ModelFields.h
+only_cert_oop54_cpp clang-tidy cert-oop54-cpp 2026-12-25 a field given its own value is a write, as in Odoo
+files only_clang_analyzer_core_stackaddressescape tests/server/AcmeAuthorityTests.cpp
+only_clang_analyzer_core_stackaddressescape clang-tidy clang-analyzer-core.StackAddressEscape 2026-12-25 wrong of it: the function is copied
+files only_clang_analyzer_cplusplus_newdeleteleaks src/basics/WithoutThrowing.h src/server/PersonsShare.cpp
+only_clang_analyzer_cplusplus_newdeleteleaks clang-tidy clang-analyzer-cplusplus.NewDeleteLeaks 2026-12-25 wrong of it: std::shared_ptr lets go; the leak check on Linux finds none
+files only_clang_analyzer_optin_core_enumcastoutofrange include/Strata/sdk/SdkValue.h tests/models/RegistryTests.cpp
+only_clang_analyzer_optin_core_enumcastoutofrange clang-tidy clang-analyzer-optin.core.EnumCastOutOfRange 2026-12-25 several rights in one value, and tests of wrong ones
+files only_clang_analyzer_security_arraybound include/Strata/sdk/SdkMemory.h
+only_clang_analyzer_security_arraybound clang-tidy clang-analyzer-security.ArrayBound 2026-12-25 a member finds the whole it lies in by its distance, which the compiler gives
+files only_cppcoreguidelines_avoid_c_arrays include/Strata/sdk/SdkFixed.h src/documents/Paper.cpp src/records/Cache.cpp src/records/Cache.h tests/crashes/CrashCatcherTests.cpp tests/documents/HaruTests.cpp tests/worlds/FixedText.h
+only_cppcoreguidelines_avoid_c_arrays clang-tidy cppcoreguidelines-avoid-c-arrays 2026-12-25 a list of C, as a word between quotes is one
+files only_cppcoreguidelines_pro_type_const_cast include/Strata/sdk/SdkBoundary.h src/server/HttpEdge.cpp
+only_cppcoreguidelines_pro_type_const_cast clang-tidy cppcoreguidelines-pro-type-const-cast 2026-12-25 an interface of C or of httplib gives as const what may be changed
+files only_cppcoreguidelines_special_member_functions include/Strata/sdk/ModelBasics.h
+only_cppcoreguidelines_special_member_functions clang-tidy cppcoreguidelines-special-member-functions 2026-12-25 a base of all fields, which are not copied by themselves
+files only_cppcoreguidelines_use_enum_class include/Strata/Abi.h
+only_cppcoreguidelines_use_enum_class clang-tidy cppcoreguidelines-use-enum-class 2026-12-25 the app interface is plain C, which has no such enum
+files only_google_runtime_int src/basics/Crypto.cpp src/server/ArrivingTurns.cpp tests/server/AcmeTests.cpp
+only_google_runtime_int clang-tidy google-runtime-int 2026-12-25 OpenSSL's own functions take a long
+files only_hicpp_avoid_c_arrays include/Strata/sdk/SdkFixed.h src/documents/Paper.cpp src/records/Cache.cpp src/records/Cache.h tests/crashes/CrashCatcherTests.cpp tests/documents/HaruTests.cpp tests/worlds/FixedText.h
+only_hicpp_avoid_c_arrays clang-tidy hicpp-avoid-c-arrays 2026-12-25 the same
+files only_hicpp_deprecated_headers src/basics/OpenFile.cpp src/basics/Secrets.cpp tests/crashes/CrashCatcherTests.cpp tests/storage/StoreTests.cpp
+only_hicpp_deprecated_headers clang-tidy hicpp-deprecated-headers 2026-12-25 a function of the system stands in C's header alone
+files only_hicpp_exception_baseclass tests/basics/WithoutThrowingTests.cpp
+only_hicpp_exception_baseclass clang-tidy hicpp-exception-baseclass 2026-12-25 a test of an exception that says nothing of itself
+files only_hicpp_special_member_functions include/Strata/sdk/ModelBasics.h
+only_hicpp_special_member_functions clang-tidy hicpp-special-member-functions 2026-12-25 the same
+files only_misc_const_correctness src/mounting/AppBuilds.cpp tests/basics/NoMemoryTests.cpp tests/mounting/StartUpgradeTests.cpp
+only_misc_const_correctness clang-tidy misc-const-correctness 2026-12-25 wrong of it: the value is changed
+files only_misc_header_include_cycle apps/base/models/res_currency.h
+only_misc_header_include_cycle clang-tidy misc-header-include-cycle 2026-12-25 two models that point at each other
+files only_misc_include_cleaner tests/databases/ManagerTests.cpp tests/fixtures/Leaves.cpp
+only_misc_include_cleaner clang-tidy misc-include-cleaner 2026-12-25 wants C's header, which modernize-deprecated-headers refuses
+files only_misc_misleading_bidirectional tests/basics/OutsideTextTests.cpp
+only_misc_misleading_bidirectional clang-tidy misc-misleading-bidirectional 2026-12-25 a test of just such letters
+files only_modernize_avoid_c_arrays include/Strata/sdk/SdkFixed.h src/documents/Paper.cpp src/records/Cache.cpp src/records/Cache.h tests/crashes/CrashCatcherTests.cpp tests/documents/HaruTests.cpp tests/worlds/FixedText.h
+only_modernize_avoid_c_arrays clang-tidy modernize-avoid-c-arrays 2026-12-25 the same
+files only_modernize_deprecated_headers src/basics/OpenFile.cpp src/basics/Secrets.cpp tests/crashes/CrashCatcherTests.cpp tests/storage/StoreTests.cpp
+only_modernize_deprecated_headers clang-tidy modernize-deprecated-headers 2026-12-25 the same
+files only_modernize_return_braced_init_list tests/worlds/EveryWorld.cpp
+only_modernize_return_braced_init_list clang-tidy modernize-return-braced-init-list 2026-12-25 braces would take a constructor that is explicit, or another one
+files only_performance_enum_size include/Strata/Abi.h
+only_performance_enum_size clang-tidy performance-enum-size 2026-12-25 the app interface is plain C, which has no such enum
+files only_performance_unnecessary_value_param apps/helpdesk/HelpdeskTicket.h apps/project/Project.h include/Strata/sdk/SdkBoundary.h tests/fixtures/PassedKeys.cpp tests/models/ClassTests.cpp tests/server/LongAnswerTests.cpp
+only_performance_unnecessary_value_param clang-tidy performance-unnecessary-value-param 2026-12-25 a method takes its parameters as every method does
+files only_readability_avoid_unconditional_preprocessor_if tests/fixtures/keys/key_quiet/App.cpp
+only_readability_avoid_unconditional_preprocessor_if clang-tidy readability-avoid-unconditional-preprocessor-if 2026-12-25 a test of code that is switched off
+files only_readability_redundant_parentheses include/Strata/sdk/SdkChecks.h include/Strata/sdk/SdkDates.h include/Strata/sdk/SdkNumbers.h src/wire/ServerConnection.h
+only_readability_redundant_parentheses clang-tidy readability-redundant-parentheses 2026-12-25 brackets around max and min, which windows.h may have as macros
+files only_readability_suspicious_call_argument src/storage/MemoryTables.cpp
+only_readability_suspicious_call_argument clang-tidy readability-suspicious-call-argument 2026-12-25 wrong of it: the names are alike, the order is ICU's
+# Microsoft's analyzer in pugixml and miniz alone. Those that could be faults were read (2026-12-25): none is one here.
+third_party cl 26481 2026-12-25 a pointer is counted on by a number
+third_party cl 26496 2026-12-25 a variable that never changes is not const
+third_party cl 26446 2026-12-25 a place in a list is not checked
+third_party cl 26440 2026-12-25 a function that throws nothing does not say so
+third_party cl 26482 2026-12-25 a list is asked for a place known only when it runs
+third_party cl 26494 2026-12-25 a variable has no first value
+third_party cl 26485 2026-12-25 a list becomes a bare pointer
+third_party cl 26429 2026-12-25 a pointer is never asked for null
+third_party cl 26472 2026-12-25 a number is cast to another kind of number
+third_party cl 26814 2026-12-25 a value could be known when the program is built
+third_party cl 26438 2026-12-25 a goto
+third_party cl 26819 2026-12-25 one case of a switch runs into the next
+third_party cl 26448 2026-12-25 a goto that leads to the clearing up
+third_party cl 26491 2026-12-25 a cast to a derived class nobody checks
+third_party cl 26461 2026-12-25 what a pointer points at could be const
+third_party cl 26455 2026-12-25 a constructor without parameters may throw
+third_party cl 26462 2026-12-25 what a pointer points at could be const
+third_party cl 26490 2026-12-25 memory is read as another type
+third_party cl 26451 2026-12-25 a sum is made in the smaller type, then widened
+third_party cl 26476 2026-12-25 a union is used in place of a variant
+third_party cl 26447 2026-12-25 a function that says it throws nothing calls one that may
+third_party cl 6326 2026-12-25 two constants are compared
+third_party cl 26495 2026-12-25 a member has no first value
+third_party cl 26457 2026-12-25 an answer is thrown away by a cast
+third_party cl 26497 2026-12-25 a function could be worked out when the program is built
+third_party cl 26432 2026-12-25 a class says some of the five and not the others
+third_party cl 26430 2026-12-25 a pointer is not asked for null on every way
+third_party cl 26492 2026-12-25 a cast takes const away
+third_party cl 26474 2026-12-25 a cast that happens by itself is written out
+third_party cl 26402 2026-12-25 an owner on the heap could stand on the stack
+third_party cl 26831 2026-12-25 a size to ask for may run over
+third_party cl 26471 2026-12-25 a cast from any pointer
+third_party cl 28182 2026-12-25 a pointer that may be null is read
+third_party cl 26408 2026-12-25 memory is asked for with C's malloc
+third_party cl 6386 2026-12-25 more may be written than there is room for
+third_party cl 6054 2026-12-25 a text may have no end
+third_party cl 26818 2026-12-25 a switch has no default
+third_party cl 26493 2026-12-25 a cast as C writes it
+third_party cl 26467 2026-12-25 a fraction becomes a whole number
+third_party cl 26460 2026-12-25 a parameter could be const
+third_party cl 26400 2026-12-25 an owner is a bare pointer
+third_party cl 26051 2026-12-25 jumps into a loop, which the analyzer cannot follow
+files mistake_on_purpose tests/fixtures/Probe.cpp
+mistake_on_purpose cl 26409 2026-12-25 memory is given back by hand, to see that the protections notice who reads it afterwards
+# The app interface of version 18 as it was released, which cannot be changed and stay that: only what the owner let be in the same
+# headers of today (asked by name, 2026-12-28: "Yes, in that copy only"). Any other name in it stops, as does each of these elsewhere.
+files released_18_abi tests/released/18/Strata/Abi.h
+released_18_abi clang-tidy bugprone-macro-parentheses 2026-12-28 a macro is given a type, which no brackets may stand around
+released_18_abi clang-tidy cppcoreguidelines-pro-type-union-access 2026-12-28 the compiler's own copying of st_value reads its union
+released_18_abi clang-tidy cppcoreguidelines-use-enum-class 2026-12-28 the app interface is plain C, which has no such enum
+released_18_abi clang-tidy performance-enum-size 2026-12-28 the app interface is plain C, which has no such enum
+files released_18_model tests/released/18/Strata/Model.h
+released_18_model clang-tidy bugprone-crtp-constructor-accessibility 2026-12-28 apps built against it make their models this way
+released_18_model clang-tidy bugprone-macro-parentheses 2026-12-28 a macro is given a type, which no brackets may stand around
+files released_18_basics tests/released/18/Strata/sdk/ModelBasics.h
+released_18_basics clang-tidy cppcoreguidelines-special-member-functions 2026-12-28 a class says some of its five and not the others
+released_18_basics clang-tidy hicpp-special-member-functions 2026-12-28 the same
+files released_18_boundary tests/released/18/Strata/sdk/SdkBoundary.h
+released_18_boundary clang-tidy cppcoreguidelines-pro-type-const-cast 2026-12-28 a const is taken away where the plain C interface has none
+released_18_boundary clang-tidy performance-unnecessary-value-param 2026-12-28 a parameter is taken by value

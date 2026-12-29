@@ -7,6 +7,9 @@
       "from": "https://github.com/yhirose/cpp-httplib",
       "licence": "MIT",
       "folder": "third_party/httplib",
+      "strataOwn": [
+        "third_party/httplib/httplib.h"
+      ],
       "versionSaid": [
         {
           "file": "third_party/httplib/httplib.h",
@@ -14,7 +17,7 @@
         }
       ],
       "files": {
-        "third_party/httplib/httplib.h": "afeedaf2711c84793bfd09c9a20abf1b67747163f9b0be72f860e93de8ddba55"
+        "third_party/httplib/httplib.h": "32c414bdbf3e13c4f0b52fb03e1918362fe18d97c1b26b732f62b10c21cd1b18"
       }
     },
     {
@@ -39,7 +42,7 @@
       ],
       "files": {
         "third_party/libharu/LICENSE": "860e4e6f467a9c02298e36382a581a2fa31b2d1e7755da08f8cc0f2036b6857d",
-        "third_party/libharu/README.txt": "994c72da2971b326eed8da8b34a74045021b7471069ca51fb86ec86d18ea0406",
+        "third_party/libharu/README.txt": "848443415ad150db9f674d34706d6b1465504cb4d8d1d7948e33c4161a0fe3d5",
         "third_party/libharu/include/hpdf.h": "710cb467946ce8796d22c7302d87e525a27d82e0c947f9a3d7458e92391419cb",
         "third_party/libharu/include/hpdf_3dmeasure.h": "ddc2e19817ea8037af7fde0d4561e5cbffe65d53195e99eb7dfccc6966729314",
         "third_party/libharu/include/hpdf_annotation.h": "212241f586b0e90c26e9ec3a6f76f9eee6c36a3baeeeec64ae2925a3494238ae",
@@ -82,25 +85,25 @@
         "third_party/libharu/src/hpdf_boolean.c": "04109b962e0487cce0e05546dbd320f2dbbfe0dbbe208bea81314786af7453ff",
         "third_party/libharu/src/hpdf_catalog.c": "177797aaab279e04be334249585ca0fb667286a8e488ce6db290b0909c557e1c",
         "third_party/libharu/src/hpdf_destination.c": "2a128298d56d10c7c49b100543a13341b9e7993d894539c2d42582d95ec81653",
-        "third_party/libharu/src/hpdf_dict.c": "3143b4371a2666d19e7cadda7e77dc4371be7853f590423d1656a110a5debf9c",
+        "third_party/libharu/src/hpdf_dict.c": "8a262f0b36e12757e2ef8badc50904ed341b3f96e8fa0b38cb6d8d798eed51e8",
         "third_party/libharu/src/hpdf_direct.c": "cdf34f6593e6b515393cf1d85b65ee89a85237c52e2f2b5d064a89968251e90a",
         "third_party/libharu/src/hpdf_doc.c": "51b300780519222464535a8ae46f7e96fb0dd3e72b623f16ae9247986dce1fd0",
         "third_party/libharu/src/hpdf_doc_png.c": "13f2f7c24694ee3ddf392545c7a76a4424c4e9f6ee40c95d43abd1f000448d6f",
         "third_party/libharu/src/hpdf_encoder.c": "9c3e7c3fc91e53b1cf440ed984357756515954436e11181d89a905957effbe0e",
-        "third_party/libharu/src/hpdf_encoder_utf.c": "78c8dc1f3d32b66ec7a8fb4895d0dafe46974ea5bdc07fab2802f54f7a00f98b",
+        "third_party/libharu/src/hpdf_encoder_utf.c": "3cb9a7fddf5f42aa38dd0c9cd6ddf13b03957aefb222208d6f60e70bc3c988ba",
         "third_party/libharu/src/hpdf_encrypt.c": "9d6d9ac15b5265e36e48dd8325a970cba1fd177006a63e3765894274ff1c3b0b",
         "third_party/libharu/src/hpdf_encryptdict.c": "3dc0097904c43ce1746a7899ab784555917cd0e837449037e813195d2078e8be",
         "third_party/libharu/src/hpdf_error.c": "f7af63f0940fc93d47f663379130baf73ed66d5f4ab2c54f20cb716c3265013b",
         "third_party/libharu/src/hpdf_exdata.c": "50b60805fe884752f1fd5a0bdc5bf9c5373aff05888d2ba59807ed6d6d0e95f8",
         "third_party/libharu/src/hpdf_ext_gstate.c": "274fb47e9ffe0dd0c8ecc43d01f089f11df3472f219a19845c3a501c6c2bcb9b",
         "third_party/libharu/src/hpdf_font.c": "709fdfcf5590e6285a1f6046f65253621b1276e6f21df01d9af57d13d1e12fb1",
-        "third_party/libharu/src/hpdf_font_cid.c": "7f28f48a460f85439592b4588c1b71438c9e6ee5e19770ff738fb5fd2429f2a8",
+        "third_party/libharu/src/hpdf_font_cid.c": "e83f170bf20087f375f5645c0cfe5f13f32b1ab22eb3e884b7309121f3298b2f",
         "third_party/libharu/src/hpdf_font_tt.c": "294ab28aadd068dc9bebc57041df5b34c9138ac1656cc512d1b08bfb72748f8e",
         "third_party/libharu/src/hpdf_font_type1.c": "f699af9ed8930124acbbcf051b8129d759e839c1bb2ed331440517e99e996202",
         "third_party/libharu/src/hpdf_fontdef.c": "4d1dc0b4d256578189b464ce096587fcb56866add53621dc2098bebf0de6fc9e",
         "third_party/libharu/src/hpdf_fontdef_base14.c": "b28101906173d62e2a9b71f957f08973f67c4b4355ce47c0fcf4359fc0b669ba",
         "third_party/libharu/src/hpdf_fontdef_cid.c": "e4d6d9118ae1768d1d2d669f1c7a5ca5362c7478468ac5f19efa0e283e4d9e74",
-        "third_party/libharu/src/hpdf_fontdef_tt.c": "3f312e8f2dc7ce4cabc7f0cc8238664ee1d92e802f97830a9da9f96936338c00",
+        "third_party/libharu/src/hpdf_fontdef_tt.c": "bfb4c937ff79586630589bdd6a755dc17804d53b86f07f5ac15d854529a9b4ae",
         "third_party/libharu/src/hpdf_fontdef_type1.c": "ee1b289bef61e48a7e77fc9a0ad46b980ce1649070150e0ac73cd1d973b92cb7",
         "third_party/libharu/src/hpdf_gstate.c": "b1b3944807684276fbcfd39137dfae5b3f75d8197ce51ffd8ec90ed5d6332796",
         "third_party/libharu/src/hpdf_image.c": "7214520a52f68d507743fe2837d597f4f81fb76926f0e2571f54715b53a6d4a6",
@@ -116,12 +119,12 @@
         "third_party/libharu/src/hpdf_objects.c": "40c41cfa24ae38ad1dc3665c6d8eafe3f7ccdbc02f7ea717349ae08c7c44768a",
         "third_party/libharu/src/hpdf_outline.c": "629d536ab35beaaf440bc859618052cd96e58491002e64a0414f432bc241fefc",
         "third_party/libharu/src/hpdf_page_label.c": "229d4072c0f1cb574c39507456ecac5a38215c6e545b2788e116dbc07cb51265",
-        "third_party/libharu/src/hpdf_page_operator.c": "24553ffb583038c33bdeb0fb75bf9a47cb50f906e90b8616698fa31d9eff0400",
+        "third_party/libharu/src/hpdf_page_operator.c": "653c1c8414836528e30b7a48b1fe1c7ec6a8f56556e91f3d7cd23e5af7baf125",
         "third_party/libharu/src/hpdf_pages.c": "ba732f2f7aa4cca94a1ffa20d48409977fb3bd5383813b2f0d921598c11d8f85",
         "third_party/libharu/src/hpdf_pdfa.c": "66ec1ee6a2c14a3cecad937143dca83a62f23211b121eb943c5f093a1587a2c7",
         "third_party/libharu/src/hpdf_real.c": "6feb8b68b73dac8216ee4807f93b3ed377679349b8f6e750fdc48693693e9d0b",
         "third_party/libharu/src/hpdf_shading.c": "961745ec97fcdf0a970f049bfac987e3d58cecaf93aab11bdc5cef21c01c2bab",
-        "third_party/libharu/src/hpdf_streams.c": "77fbb3cb6a56053c2025a420db27034c02492f3d51a433c6c3fc30cd86ad48c8",
+        "third_party/libharu/src/hpdf_streams.c": "92214cd205630ee8042d091aa5187289511f9735519f274296b9d2b3ff18fdaa",
         "third_party/libharu/src/hpdf_string.c": "2c7a3c33d14aad64c5262b80ba69be9199a1fe56b4e5dc5dbeb31d9fcc6c07c5",
         "third_party/libharu/src/hpdf_u3d.c": "97595ca286deab63bab65670d8bd6ad5e03fe672518d9bc85792a2cdf1f2825c",
         "third_party/libharu/src/hpdf_utils.c": "a05aa067596bd3650a19ff6f33ec80437c921100b3e9e0b2331646de44cf1304",
@@ -135,6 +138,9 @@
       "from": "https://github.com/richgel999/miniz",
       "licence": "MIT",
       "folder": "third_party/miniz",
+      "strataOwn": [
+        "third_party/miniz/miniz.c"
+      ],
       "versionSaid": [
         {
           "file": "third_party/miniz/miniz.h",
@@ -143,7 +149,7 @@
       ],
       "files": {
         "third_party/miniz/LICENSE": "6f20fa7672b00e2e975c291df737cf227addf3ad32e36fef3fe0f416e4664d3d",
-        "third_party/miniz/miniz.c": "9c6d82d684aaa0d63ed13e3b72ebf42c1043452a0f833c59c138fe9423e16a7b",
+        "third_party/miniz/miniz.c": "afbed062787808da521bb3dc77972f1894ef7ba02655b61740e36e5f656e3380",
         "third_party/miniz/miniz.h": "295d1a0041aea09609598c0f1f35c1977ca05ad662acbadcfdaac44c140af37b"
       }
     },
@@ -167,7 +173,7 @@
         }
       ],
       "files": {
-        "third_party/nlohmann/json.hpp": "b056a252e71cb56e2e9ee97556f78c1f7a7a6e80b366a046f5e1dbb8139033cd"
+        "third_party/nlohmann/json.hpp": "5dbfd9619e602f550eb39d66c2256b168eb201436ed2a2bdc6c159e7c1c98ec2"
       }
     },
     {

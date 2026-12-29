@@ -2,14 +2,24 @@
 // A refusal comes before the save where the records as they were tell it, and after it, undoing it, where only the saved
 // ones do.
 #include "access/ShippedRecords.h"
+#include "Strata/Base.h"
 #include "access/RoleRights.h"
+#include "basics/AppHandles.h"
+#include "models/Definitions.h"
+#include "records/Environment.h"
 
 #include <Strata/BaseModels.h>
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
+#include <functional>
 #include <iterator>
 #include <set>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -19,7 +29,7 @@ namespace Strata::Core
 		bool IsInstalledApp(const FRecordset& Records, std::string_view Module)
 		{
 			const std::vector<const FAppDef*>& Apps = HostEnv(Records)->ModelRegistry->AllApps();
-			return std::any_of(Apps.begin(), Apps.end(), [&](const FAppDef* App)
+			return std::ranges::any_of(Apps, [&](const FAppDef* App) noexcept
 			{ return App->Name == Module; });
 		}
 
@@ -27,7 +37,7 @@ namespace Strata::Core
 		// Only the system writes those ids (RequireNotAppIds), so this cannot be faked from outside.
 		std::string AppThatMadeRecord(const FRecordset& Record)
 		{
-			const FRecordset Ids = Base::Search(Record.Env().Sudo()["ir.model.data"], FDomain{{"model", ST_EQ, Record.Model()}, {"res_id", ST_EQ, static_cast<int64_t>(Record.Id())}});
+			const FRecordset Ids = Base::Search(Record.Env().Sudo()["ir.model.data"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = Record.Model()}, {.Field = "res_id", .OperatorCode = ST_EQ, .Value = Record.Id()}});
 			for (uint32_t Index = 0; Index < Ids.Num(); ++Index)
 			{
 				const std::string Module(Ids[Index].Get("module").AsStr());
@@ -36,7 +46,7 @@ namespace Strata::Core
 					return Module;
 				}
 			}
-			return std::string();
+			return {};
 		}
 	} // namespace
 
@@ -46,7 +56,7 @@ namespace Strata::Core
 		for (uint32_t Index = 0; Index < Records.Num(); ++Index)
 		{
 			const FValue Linked = Records[Index].Get(Field);
-			if (Linked.AsBool() && std::find(Out.begin(), Out.end(), Linked.AsInt()) == Out.end())
+			if (Linked.AsBool() && std::ranges::find(Out, Linked.AsInt()) == Out.end())
 			{
 				Out.push_back(Linked.AsInt());
 			}
@@ -56,11 +66,12 @@ namespace Strata::Core
 
 	FRecordset SaveChecked(const FRecordset& Records, const std::function<FRecordset()>& Save, const std::function<void(const FRecordset&)>& Check)
 	{
+		FRecordset Saved;
 		if (IsSuperuser(Records.RawEnv()))
 		{
-			return Save();
+			Saved = Save();
+			return Saved;
 		}
-		FRecordset Saved;
 		Records.Env().Atomic([&]
 		{
 			Saved = Save();
@@ -71,12 +82,12 @@ namespace Strata::Core
 
 	bool WriteChecked(TCall<bool(FVals)>& Self, const FVals& Vals, void (*Check)(const FRecordset&))
 	{
-		Check(Self);
+		RequirePointed(Check)(Self);
 		bool bDone = false;
 		SaveChecked(Self, [&]
 		{
 			bDone = Self.Super(Vals);
-			return FRecordset(Self);
+			return FRecordset(Self.RawEnv(), Self.Raw());
 		}, Check);
 		return bDone;
 	}
@@ -132,7 +143,7 @@ namespace Strata::Core
 			}
 		}
 		const std::vector<st_id> Roles = LinkedIds(Rows, "group_id");
-		const FRecordset Given = Rows.Env()["res.groups"].Browse(Roles.data(), static_cast<uint32_t>(Roles.size()));
+		const FRecordset Given = Rows.Env()["res.groups"].Browse(Roles.data(), NumberAs<uint32_t>(Roles.size()));
 		RequireOwnRoles(Given, false);
 		KeepPublicRights(Given);
 	}
@@ -156,8 +167,8 @@ namespace Strata::Core
 
 	bool OnlyPeople(const FVals& Vals)
 	{
-		const auto* Given = reinterpret_cast<const FValsObj*>(Vals.Raw());
-		return Given && std::all_of(Given->Items.begin(), Given->Items.end(), [](const auto& Item)
+		const auto* Given = HostSide(Vals.Raw());
+		return (Given != nullptr) && std::ranges::all_of(Given->Items, [](const auto& Item)
 		{
 			const std::string Name = NameToText(Item.first);
 			return Name == "user_ids" || Name == "session_days";
@@ -183,8 +194,10 @@ namespace Strata::Core
 	namespace
 	{
 		// Every link "role R is built on role B" with B one of these, as (R, B).
-		std::set<std::pair<st_id, st_id>> BuiltOnLinks(const FRecordset& Bases)
+		std::set<std::pair<st_id, st_id>> BuiltOnLinks(const FRecordset& Roles)
 		{
+			// As the system: whoever has just taken themselves off the Settings role may not read roles any more.
+			const FRecordset Bases = Roles.Sudo();
 			std::set<std::pair<st_id, st_id>> Links;
 			for (uint32_t Index = 0; Index < Bases.Num(); ++Index)
 			{
@@ -200,7 +213,7 @@ namespace Strata::Core
 		std::set<st_id> RootRoles(const FRecordset& Records)
 		{
 			const std::vector<st_id> Held = Records.Env().Sudo()["res.users"].Browse({1}).Related("group_ids").Ids();
-			return std::set<st_id>(Held.begin(), Held.end());
+			return {Held.begin(), Held.end()};
 		}
 
 		// The roles the public user holds with all they are built on, as its access is worked out from them (BuildPlan):
@@ -218,7 +231,7 @@ namespace Strata::Core
 		{
 			const std::set<st_id> RolesSet = PublicRoles(Records);
 			const std::vector<st_id> Roles(RolesSet.begin(), RolesSet.end());
-			const FRecordset Reached = Records.Env().Sudo()["res.groups"].Browse(Roles.data(), static_cast<uint32_t>(Roles.size()));
+			const FRecordset Reached = Records.Env().Sudo()["res.groups"].Browse(Roles.data(), NumberAs<uint32_t>(Roles.size()));
 			std::set<std::pair<st_id, st_id>> Out;
 			for (uint32_t Index = 0; Index < Reached.Num(); ++Index)
 			{
@@ -288,13 +301,14 @@ namespace Strata::Core
 			}
 			const std::set<std::pair<st_id, st_id>> Now = BuiltOnLinks(Saved);
 			std::vector<std::pair<st_id, st_id>> Moved;
-			std::set_symmetric_difference(Was.begin(), Was.end(), Now.begin(), Now.end(), std::back_inserter(Moved));
+			std::ranges::set_symmetric_difference(Was, Now, std::back_inserter(Moved));
 			std::vector<st_id> Roles;
+			Roles.reserve(Moved.size());
 			for (const std::pair<st_id, st_id>& Link : Moved)
 			{
 				Roles.push_back(Link.first);
 			}
-			RequireAppBasesKept(Saved.Env()["res.groups"].Browse(Roles.data(), static_cast<uint32_t>(Roles.size())));
+			RequireAppBasesKept(Saved.Env()["res.groups"].Browse(Roles.data(), NumberAs<uint32_t>(Roles.size())));
 		});
 	}
 
@@ -303,12 +317,12 @@ namespace Strata::Core
 		// The models whose rows only the system writes, and why: Strata itself fills them, or apps
 		// declare them in their code. A change from outside would make them say what is not so (an
 		// ir.model renamed moves every access row and rule that names it to another model).
-		constexpr std::pair<const char*, const char*> SystemKept[] = {
+		constexpr auto SystemKept = std::to_array<std::pair<const char*, const char*>>({
 			{"ir.rule", "record rules are declared by apps, next to their models, and cannot be changed here; switch them on or off for a role instead"},
 			{"ir.model", "ir.model is kept by Strata: a row per model, written as apps are installed and upgraded"},
 			{"ir.module.module", "ir.module.module is kept by Strata: a row per app, written as apps are installed, upgraded and removed"},
 			{"ir.setting", "ir.setting is kept by Strata: a setting is changed on the Settings screen, or with SetSetting() in an app's code"},
-		};
+		});
 
 		// Refuses, unless the environment is the system's, every create, write and delete of a SystemKept model.
 		void RequireSystemKept(const FRecordset& Records)

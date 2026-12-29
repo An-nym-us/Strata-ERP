@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The forecast of a product: how much there is and will be, day by day, and when it runs out. The way to it is the
+     product's Forecasted button, or the menu for any product. -->
+<odoo>
+    <record id="view_stock_forecast_line_graph" model="ir.ui.view">
+        <field name="name">stock.forecast.line.graph</field>
+        <field name="model">stock.forecast.line</field>
+        <field name="arch" type="xml">
+            <graph string="What There Will Be" type="line">
+                <field name="date" interval="day"/>
+                <field name="balance" type="measure"/>
+            </graph>
+        </field>
+    </record>
+    <record id="view_stock_forecast_line_list" model="ir.ui.view">
+        <field name="name">stock.forecast.line.list</field>
+        <field name="model">stock.forecast.line</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" delete="0">
+                <field name="date"/>
+                <field name="incoming_qty"/>
+                <field name="outgoing_qty"/>
+                <field name="balance"/>
+            </list>
+        </field>
+    </record>
+    <record id="action_stock_forecast_days" model="ir.actions.act_window">
+        <field name="name">Forecast by Day</field>
+        <field name="res_model">stock.forecast.line</field>
+        <field name="view_mode">graph,list</field>
+        <field name="domain">[('forecast_id', '=', active_id)]</field>
+    </record>
+    <record id="view_stock_forecast_form" model="ir.ui.view">
+        <field name="name">stock.forecast.form</field>
+        <field name="model">stock.forecast</field>
+        <field name="arch" type="xml">
+            <form string="Forecast">
+                <header>
+                    <button name="action_forecast" string="Show" type="object" class="btn-primary" help="Work it out for what is chosen here, as things are now."/>
+                    <button name="%(action_stock_forecast_days)d" string="Line Chart" type="action" invisible="not worked_out_at"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group name="what">
+                            <field name="product_id"/>
+                            <field name="warehouse_id"/>
+                            <field name="days_ahead"/>
+                            <field name="worked_out_at" invisible="not worked_out_at"/>
+                        </group>
+                        <group name="figures" invisible="not worked_out_at">
+                            <field name="quantity_on_hand"/>
+                            <field name="incoming_qty"/>
+                            <field name="outgoing_qty"/>
+                            <field name="virtual_available"/>
+                            <field name="uom_id"/>
+                        </group>
+                    </group>
+                    <group string="What There Will Be" name="ahead" invisible="not worked_out_at">
+                        <field name="runs_out_on" invisible="not runs_out_on"/>
+                        <p class="muted" invisible="runs_out_on">It does not run out in this time.</p>
+                        <field name="lowest_quantity"/>
+                        <field name="bars" widget="dashboard_graph" nolabel="1" colspan="2"/>
+                    </group>
+                    <p class="muted" invisible="not worked_out_at">Transfers that are confirmed count on their planned day, late ones today. Drafts do not count.</p>
+                    <field name="change_ids" invisible="not worked_out_at">
+                        <list create="0" edit="0" delete="0">
+                            <field name="date"/>
+                            <field name="incoming_qty"/>
+                            <field name="outgoing_qty"/>
+                            <field name="balance"/>
+                        </list>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_stock_forecast" model="ir.actions.act_window">
+        <field name="name">Forecast</field>
+        <field name="res_model">stock.forecast</field>
+        <field name="view_mode">form</field>
+    </record>
+    <menuitem id="menu_stock_forecast" name="Forecast" parent="menu_stock_reporting" action="action_stock_forecast" sequence="15" groups="stock.group_stock_user"/>
+</odoo>

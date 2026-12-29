@@ -1,0 +1,11 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_website_page_public,website.page everybody,model_website_page,base.group_public,1,0,0,0
+access_website_page_user,website.page user,model_website_page,base.group_user,1,0,0,0
+access_website_page_editor,website.page editor,model_website_page,group_website_editor,1,1,1,1
+access_website_page_version_editor,website.page.version editor,model_website_page_version,group_website_editor,1,0,0,0
+access_website_editor,website editor,model_website,group_website_editor,1,1,0,0
+access_website_version_editor,website.version editor,model_website_version,group_website_editor,1,0,0,0
+access_website_picture_editor,website.picture editor,model_website_picture,group_website_editor,1,1,1,1
+access_website_forward_editor,website.forward editor,model_website_forward,group_website_editor,1,0,0,1
+access_website_section_editor,website.section editor,model_website_section,group_website_editor,1,1,1,1
+access_website_message_editor,website.message editor,model_website_message,group_website_editor,1,1,0,1

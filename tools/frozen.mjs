@@ -8,7 +8,7 @@ import { relative, resolve } from 'node:path'
 import { root } from './lib.mjs'
 
 // The branches of app lanes.
-export const APP_BRANCH = /^app\//
+export const APP_BRANCH = /^app\//u
 
 // Whether an app lane may change this file, a path from the top of the project with forward slashes.
 export function appMayChange(path) {
@@ -53,6 +53,6 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(root, 'tools/frozen.
   const branch = git('branch', '--show-current')
   if (APP_BRANCH.test(branch) && !asked.startsWith('..') && !appMayChange(asked)) {
     console.error(`${asked} is the engine's, read-only in an app lane (${branch}): the engine agent changes it in an engine lane`)
-    process.exit(2)
+    process.exitCode = 2
   }
 }

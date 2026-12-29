@@ -9,9 +9,17 @@ const SHAPES = {
   gantt: 'M2 2h7v3H2zM5 6.5h7v3H5zM8 11h6v3H8z',
   activity: 'M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zm-1 3h1.8v3.4l2.4 1.5-.9 1.5L7 9z',
 }
-export default { name: 'ViewIcon', props: { kind: String }, setup: () => ({ SHAPES }) }
+export default {
+  name: 'ViewIcon',
+  props: { kind: String },
+
+  setup(_props, { expose }) {
+    expose({})
+    return { SHAPES }
+  },
+}
 </script>
 
 <template>
-<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path :d="SHAPES[kind]" fill="currentColor" fill-rule="evenodd"/></svg>
+  <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path :d="SHAPES[kind]" fill="currentColor" fill-rule="evenodd" /></svg>
 </template>

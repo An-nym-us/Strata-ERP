@@ -1,0 +1,6 @@
+{
+  "name": "key_lender",
+  "version": "1.0",
+  "summary": "Has the header key_lent is built with",
+  "depends": ["contacts"]
+}

@@ -1,13 +1,18 @@
 // The gate requests go through, so that a change of the apps can be alone (Gate.h).
 #include "server/Gate.h"
+#include "basics/KeptToTheEnd.h"
+#include "basics/WithoutThrowing.h"
 #include "server/ServerReply.h"
+
+#include <chrono>
+#include <mutex>
 
 namespace Strata::Server
 {
 
 	void FGate::Enter()
 	{
-		std::unique_lock Lock(Mutex);
+		std::unique_lock<std::mutex> Lock(Mutex);
 		Moved.wait(Lock, [this]
 		{ return !bAlone; });
 		++Inside;
@@ -15,7 +20,7 @@ namespace Strata::Server
 
 	void FGate::Leave()
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		--Inside;
 		Moved.notify_all();
 	}
@@ -23,7 +28,7 @@ namespace Strata::Server
 	bool FGate::Alone()
 	{
 		const auto Until = std::chrono::steady_clock::now() + std::chrono::milliseconds(Patience);
-		std::unique_lock Lock(Mutex);
+		std::unique_lock<std::mutex> Lock(Mutex);
 		if (!Moved.wait_until(Lock, Until, [this]
 		{ return !bAlone; })) // untested (always so): two changes get this far together only when they pass the gate in the same instant
 		{
@@ -42,40 +47,42 @@ namespace Strata::Server
 
 	void FGate::Open()
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		bAlone = false;
 		Moved.notify_all();
 	}
 
 	bool FGate::IsTaken()
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		return bAlone;
 	}
 
-	void FGate::SetPatience(int Milliseconds)
+	void FGate::SetPatience(int Milliseconds) noexcept
 	{
 		Patience = Milliseconds;
 	}
 
-	FGate& Gate()
+	FGate& Gate() noexcept
 	{
-		static FGate One;
-		return One;
+		static Core::TKeptToTheEnd<FGate> const One; // a request may still be on its way out when the program ends
+		return *One;
 	}
 
 	thread_local bool FInside::bHere = false;
 
-	FInside::FInside()
+	FInside::FInside(FGate& InThrough)
+		: Through(InThrough)
 	{
-		Gate().Enter();
+		Through.Enter();
 		bHere = true;
 	}
 
 	FInside::~FInside()
 	{
 		bHere = false;
-		Gate().Leave();
+		Core::WithoutThrowing("leaving the gate", [this]
+		{ Through.Leave(); });
 	}
 
 	void FInside::WaitOutside(bool bAway)
@@ -94,9 +101,10 @@ namespace Strata::Server
 		}
 	}
 
-	FAlone::FAlone()
+	FAlone::FAlone(FGate& InWithin)
+		: Within(InWithin)
 	{
-		if (!Gate().Alone())
+		if (!Within.Alone())
 		{
 			RefuseRequest(503, "the server is busy with work that takes long, or somebody else is changing the apps: try again in a moment");
 		}
@@ -104,10 +112,11 @@ namespace Strata::Server
 
 	FAlone::~FAlone()
 	{
-		Gate().Open();
+		Core::WithoutThrowing("opening the gate again", [this]
+		{ Within.Open(); });
 	}
 
-	void SetGatePatience(int Milliseconds)
+	void SetGatePatience(int Milliseconds) noexcept
 	{
 		Gate().SetPatience(Milliseconds);
 	}

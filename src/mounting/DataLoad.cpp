@@ -1,26 +1,42 @@
 // The records an app's data files give: found by their external ids, made or updated, and deleted when no file gives them any more.
-#include "mounting/DataLoad.h"
+#include "Strata/Sdk.h"
+#include "Strata/Base.h"
+#include "basics/Values.h"
+#include "models/Definitions.h"
+#include "models/Field.h"
+#include <utility>
+
 #include "mounting/Apps.h"
+#include "mounting/AppsTurn.h"
 #include "mounting/DataFormats.h"
+#include "mounting/DataLoad.h"
 #include "records/Environment.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace Strata::Core
 {
 
+	IDataFormat::~IDataFormat() = default;
+
 	std::string FullId(const std::string& App, std::string_view Id)
 	{
-		return Id.find('.') == std::string_view::npos ? App + "." + std::string(Id) : std::string(Id);
+		return !Strata::HasPart(Id, '.') ? App + "." + std::string(Id) : std::string(Id);
 	}
 
-	const IDataFormat& FormatOf(const std::string& FileName)
+	const IDataFormat& FormatOf(const std::string& FileName) noexcept
 	{
-		const bool bCsv = FileName.size() > 4 && FileName.compare(FileName.size() - 4, 4, ".csv") == 0;
+		const bool bCsv = FileName.size() > 4 && FileName.ends_with(".csv");
 		return bCsv ? CsvFormat() : XmlFormat();
 	}
 
 	void LoadDataFile(FEnv& Env, const std::string& App, const std::string& File, std::string_view Bytes)
 	{
-		FDataLoad(Env, App).LoadFile({File, Bytes});
+		FDataLoad(Env, App).LoadFile({.Name = File, .Bytes = Bytes});
 	}
 
 	std::vector<std::string> DataIds(const FAppDef& App)
@@ -33,8 +49,8 @@ namespace Strata::Core
 		return Out;
 	}
 
-	FDataLoad::FDataLoad(FEnv& LoadingEnv, const std::string& LoadedApp)
-		: Env(LoadingEnv), EnvForApps(&LoadingEnv.Abi), App(LoadedApp)
+	FDataLoad::FDataLoad(FEnv& LoadingEnv, std::string LoadedApp)
+		: Env(LoadingEnv), EnvForApps(&LoadingEnv.Abi), App(std::move(LoadedApp))
 	{
 	}
 
@@ -46,14 +62,23 @@ namespace Strata::Core
 	void FDataLoad::LoadFile(const FAppDef::FFile& File)
 	{
 		Place = File.Name;
+		// A model that keeps something of a record an administrator filled in tells an app's own data by this.
+		const FContextScope Scope = AppEnv().WithContext({{"loading_data", true}});
 		try
 		{
 			FormatOf(File.Name).LoadRecords(*this, File);
+			if (Env.UnfitViews != nullptr)
+			{
+				for (FUnfitView& One : *Env.UnfitViews)
+				{
+					One.From = One.From.empty() ? "app '" + App + "', " + File.Name + ": " : One.From;
+				}
+			}
 		}
 		catch (const FError& Problem)
 		{ // what a model refused (a required field, a rule, a view that does not fit) is said with the file it came from
 			const std::string Why = Problem.what();
-			if (Why.rfind("app '", 0) == 0)
+			if (Why.starts_with("app '"))
 			{
 				throw;
 			}
@@ -65,7 +90,7 @@ namespace Strata::Core
 	const FModelClass* FDataLoad::ModelOf(const std::string& Name, const std::string& Where) const
 	{
 		const FModelClass* Model = Env.ModelRegistry->Get(FindPermanentName(Name));
-		if (!Model || Model->bAbstract)
+		if ((Model == nullptr) || Model->bAbstract)
 		{
 			Fail(Where + ": there is no model '" + Name + "' (is the app that has it in \"depends\"?)");
 		}
@@ -79,7 +104,7 @@ namespace Strata::Core
 	FRecordset FDataLoad::DataRow(const std::string& Full) const
 	{
 		const size_t DotAt = Full.find('.');
-		return Base::Search(AppEnv()["ir.model.data"], FDomain{{"module", ST_EQ, Full.substr(0, DotAt)}, {"name", ST_EQ, Full.substr(DotAt + 1)}});
+		return Base::Search(AppEnv()["ir.model.data"], FDomain{{.Field = "module", .OperatorCode = ST_EQ, .Value = Full.substr(0, DotAt)}, {.Field = "name", .OperatorCode = ST_EQ, .Value = Full.substr(DotAt + 1)}});
 	}
 
 	const FReferred& FDataLoad::RecordOf(std::string_view Id)
@@ -93,7 +118,7 @@ namespace Strata::Core
 			{
 				Fail("there is no record with the external id '" + Full + "'. Files load in the order app.json lists them, and a record must come before what refers to it");
 			}
-			Found = Known.emplace(Full, FReferred{std::string(Row.Get("model").AsStr()), static_cast<st_id>(Row.Get("res_id").AsInt())}).first;
+			Found = Known.emplace(Full, FReferred{.Model = std::string(Row.Get("model").AsStr()), .Id = Row.Get("res_id").AsInt()}).first;
 		}
 		return Found->second;
 	}
@@ -116,7 +141,7 @@ namespace Strata::Core
 			{
 				Fail("the external id '" + Full + "' belongs to a record of " + std::string(Row.Get("model").AsStr()) + ", not of " + Model->NameText);
 			}
-			const FRecordset Record = Records.Browse({static_cast<st_id>(Row.Get("res_id").AsInt())}).Exists();
+			const FRecordset Record = Records.Browse({Row.Get("res_id").AsInt()}).Exists();
 			if (!Record.IsEmpty())
 			{
 				Base::Write(Record, Values);
@@ -137,7 +162,7 @@ namespace Strata::Core
 				MadeRoles.push_back(RecordId);
 			}
 		}
-		Known[Full] = {Model->NameText, RecordId};
+		Known[Full] = {.Model = Model->NameText, .Id = RecordId};
 	}
 
 	void FDataLoad::DeleteRecord(std::string_view Id)
@@ -149,9 +174,9 @@ namespace Strata::Core
 			return;
 		}
 		const std::string ModelName(Row.Get("model").AsStr());
-		if (Env.ModelRegistry->Get(MakePermanentName(ModelName)))
+		if (Env.ModelRegistry->Get(MakePermanentName(ModelName)) != nullptr)
 		{
-			const FRecordset Record = AppEnv()[ModelName].Browse({static_cast<st_id>(Row.Get("res_id").AsInt())}).Exists();
+			const FRecordset Record = AppEnv()[ModelName].Browse({Row.Get("res_id").AsInt()}).Exists();
 			if (!Record.IsEmpty())
 			{
 				Base::Unlink(Record);
@@ -161,15 +186,17 @@ namespace Strata::Core
 		Known.erase(Full);
 	}
 
-	bool FDataLoad::DeleteUnlessNeeded(const FRecordset& Row, const std::string& ModelName) const
+	bool FDataLoad::DeleteUnlessNeeded(const FRecordset& Row, const std::string& ModelName, const char* Why) const
 	{
-		const FRecordset Record = AppEnv()[ModelName].Browse({static_cast<st_id>(Row.Get("res_id").AsInt())}).Exists();
+		const FRecordset Record = AppEnv()[ModelName].Browse({Row.Get("res_id").AsInt()}).Exists();
 		if (!Record.IsEmpty())
 		{
 			try
 			{
 				AppEnv().Atomic([&]
 				{ Base::Unlink(Record); });
+				WriteToServerLog("app '" + App + "': " + ModelName + " " + std::to_string(Row.Get("res_id").AsInt()) + " ('" + App + "." +
+				                 std::string(Row.Get("name").AsStr()) + "') is deleted, " + Why);
 			}
 			catch (const FFault&)
 			{
@@ -185,11 +212,11 @@ namespace Strata::Core
 
 	void FDataLoad::DropUnseen(bool bLeaving)
 	{
-		const FRecordset Rows = Base::Search(AppEnv()["ir.model.data"], FDomain{{"module", ST_EQ, App}}.OrderBy("id", true));
+		const FRecordset Rows = Base::Search(AppEnv()["ir.model.data"], FDomain{{.Field = "module", .OperatorCode = ST_EQ, .Value = App}}.OrderBy("id", true));
 		for (uint32_t Index = 0; Index < Rows.Num(); ++Index)
 		{
 			const FRecordset Row = Rows[Index];
-			if (Seen.count(App + "." + std::string(Row.Get("name").AsStr())) || Row.Get("noupdate").AsBool())
+			if ((Seen.contains(App + "." + std::string(Row.Get("name").AsStr()))) || Row.Get("noupdate").AsBool())
 			{ // still in the files, or made by code and not by a file: the id of a model, say, that other apps have too
 				if (bLeaving)
 				{
@@ -199,8 +226,8 @@ namespace Strata::Core
 			}
 			const std::string ModelName(Row.Get("model").AsStr());
 			const FModelClass* Model = Env.ModelRegistry->Get(MakePermanentName(ModelName));
-			const bool bHasRecords = Model && !Model->bAbstract;
-			if (bHasRecords ? DeleteUnlessNeeded(Row, ModelName) : !bLeaving)
+			const bool bHasRecords = (Model != nullptr) && !Model->bAbstract;
+			if (bHasRecords ? DeleteUnlessNeeded(Row, ModelName, bLeaving ? "as the app leaves" : "as the app's data files no longer have it") : !bLeaving)
 			{
 				Base::Unlink(Row);
 			}

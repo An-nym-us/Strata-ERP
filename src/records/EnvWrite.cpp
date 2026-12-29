@@ -1,10 +1,24 @@
 // The base model's write: the values sorted by where they go, what the records keep themselves, and what follows from it.
 #include "access/Access.h"
-#include "basics/Text.h"
+#include "Strata/Base.h"
+#include "basics/AppHandles.h"
+#include "basics/Values.h"
+#include "models/Field.h"
 #include "records/EnvParts.h"
+#include "records/Environment.h"
 #include "records/Files.h"
+#include "records/GivenValues.h"
+#include "storage/Store.h"
 
 #include <algorithm>
+#include <compare>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <set>
+#include <unordered_set>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -15,6 +29,16 @@ namespace Strata::Core
 		// One write to some records of a model. The steps run in the order Run() has them.
 		struct FWriting
 		{
+			FWriting(FEnv* InEnv, FCache* InCache, st_rs InRecords, const FValsObj* InVals)
+				: Env(InEnv), Cache(InCache), Records(InRecords), Vals(InVals)
+			{
+			}
+			FWriting(const FWriting&) = delete;
+			FWriting& operator=(const FWriting&) = delete;
+			FWriting(FWriting&&) = delete;
+			FWriting& operator=(FWriting&&) = delete;
+			~FWriting() = default;
+
 			FEnv* Env;
 			FCache* Cache;
 			st_rs Records;
@@ -35,7 +59,7 @@ namespace Strata::Core
 			{
 				for (uint32_t Index = 0; Index < Records.n; ++Index)
 				{
-					Ids.push_back(Cache->Ids[Records.rows[Index]]);
+					Ids.push_back(Detail::IdAt(Records, Index));
 				}
 				CheckAccess();
 				// A change may move a record to a company where the user's roles let them change none.
@@ -44,6 +68,11 @@ namespace Strata::Core
 				SortValues();
 				RoundAmounts();
 				NoteWho();
+				NoteAccess();
+				if (Env->bAsSystem)
+				{ // code under sudo may move them out of the user's reach: what it writes is then not theirs to see (FCache::Set)
+					Cache->AskWhoReadsAgain(Records);
+				}
 				WriteParents();
 				if (!Own.empty())
 				{
@@ -53,16 +82,16 @@ namespace Strata::Core
 				{
 					for (const auto& [Slot, Value] : Many)
 					{
-						WriteMany(Env, Cache, Records.rows[Index], Model->Fields[Slot], Value);
+						WriteMany(Env, Cache, Detail::RowsOf(Records).at(Index), Model->Fields.at(Slot), Value);
 					}
 				}
 				for (const auto& [Slot, Value] : Through)
 				{
-					WriteThrough(Model->Fields[Slot], Value);
+					WriteThrough(Model->Fields.at(Slot), Value);
 				}
 				for (const auto& [Slot, Value] : Inversed)
 				{
-					WriteInversed(Model->Fields[Slot], Value);
+					WriteInversed(Model->Fields.at(Slot), Value);
 				}
 				Finish();
 				if (bByCompany)
@@ -72,16 +101,16 @@ namespace Strata::Core
 				Undo.KeepChanges();
 			}
 
-			void CheckAccess()
+			void CheckAccess() const
 			{
 				RequireRight(Env, Model, ST_PERM_WRITE);
 				if (const FField* Link = Env->bAsSystem ? nullptr : Model->ThroughLink())
 				{ // what belongs to a record is moved to another one only by who may change that one too
 					for (const auto& [Name, Value] : Vals->Items)
 					{
-						if (Name == Link->Name && Value.type == ST_REF + 0u) // untested (without "Value.type == ST_REF + 0u"): a link to nothing is refused either way: the field is required
+						if (Name == Link->Name && Value.type == ST_REF + 0U) // untested (without "Value.type == ST_REF + 0u"): a link to nothing is refused either way: the field is required
 						{
-							RequireRows(Env, Link->LinkedModel, ST_PERM_WRITE, {Value.u.i}); // the right to the model is the one asked for above
+							RequireRows(Env, Link->LinkedModel, ST_PERM_WRITE, {Detail::WholeIn(Value)}); // the right to the model is the one asked for above
 						}
 					}
 				}
@@ -92,6 +121,7 @@ namespace Strata::Core
 				{
 					RequireRows(Env, Model, ST_PERM_WRITE, Ids);
 				}
+				RequireNoHostSettings(Env, Model, Ids);
 			}
 
 			void SortValues()
@@ -107,8 +137,8 @@ namespace Strata::Core
 					{
 						continue;
 					}
-					Written.push_back(static_cast<uint32_t>(FieldPosition));
-					SortValue(Model->Fields[static_cast<size_t>(FieldPosition)], NameAndValue.second);
+					Written.push_back(NumberAs<uint32_t>(FieldPosition));
+					SortValue(Model->Fields.at(static_cast<size_t>(FieldPosition)), NameAndValue.second);
 				}
 			}
 			void SortValue(const FField& Field, const st_value& Given)
@@ -119,7 +149,7 @@ namespace Strata::Core
 					return;
 				}
 				const bool bGoesElsewhere = Field.Computed() && !Field.bOverwritable;
-				if (bGoesElsewhere && !Field.bWriteThrough && !Field.InverseId)
+				if (bGoesElsewhere && !Field.bWriteThrough && (Field.InverseId == 0U))
 				{
 					throw FError(NotSettable(Model, Field));
 				}
@@ -130,6 +160,7 @@ namespace Strata::Core
 				}
 				FVal Value = Checked(Model, Field, Given);
 				RequireValue(Env, Model, Field, Value);
+				RequireNoHostSetting(Model, Field, Value);
 				if (bGoesElsewhere && Field.bWriteThrough)
 				{
 					Through.emplace_back(Field.Slot, Given);
@@ -151,21 +182,22 @@ namespace Strata::Core
 			// The currencies an amount is in: the one being written, or those the records have, each once.
 			std::vector<st_id> CurrenciesOf(const FField& Amount)
 			{
-				const uint32_t Currency = static_cast<uint32_t>(Model->Find(Amount.CurrencyName));
+				std::vector<st_id> Out;
+				const uint32_t Currency = Model->RequireSlot(Amount.CurrencyName);
 				for (const auto& [Slot, Value] : Own)
 				{
 					if (Slot == Currency)
 					{
-						return {Value.Type == ST_REF ? Value.IntValue : 0};
+						Out.push_back(Value.Type == ST_REF ? Value.IntValue : 0);
+						return Out;
 					}
 				}
 				const FAsSystem Framework(Env); // the write's own reading: the user may write and not read (75)
-				std::vector<st_id> Out;
 				for (uint32_t Index = 0; Index < Records.n; ++Index)
 				{
-					const st_value Has = ReadCell(Env, Cache, Records.rows[Index], Currency);
-					const st_id Each = Has.type == ST_REF ? Has.u.i : 0;
-					if (std::find(Out.begin(), Out.end(), Each) == Out.end())
+					const st_value Has = ReadCell(Env, Cache, Detail::RowsOf(Records).at(Index), Currency);
+					const st_id Each = Has.type == ST_REF ? Detail::WholeIn(Has) : 0;
+					if (std::ranges::find(Out, Each) == Out.end())
 					{
 						Out.push_back(Each);
 					}
@@ -174,12 +206,12 @@ namespace Strata::Core
 			}
 			// Money is kept to the decimals of its currency. One amount written to records in several currencies must
 			// round alike in each, or the write is refused: kept as it is, it would be wrong in some of them (review F11).
-			// review: Odoo rounds in the first record's currency; refusing is stricter, and splitting the write by currency is the other way
+			// Odoo rounds in the first record's currency; refusing is stricter, and splitting the write by currency is the other way
 			void RoundAmounts()
 			{
 				for (auto& [Slot, Value] : Own)
 				{
-					const FField& Field = Model->Fields[Slot];
+					const FField& Field = Model->Fields.at(Slot);
 					if (Field.Type != ST_F_MONETARY || Value.IsNull() || Model->Find(Field.CurrencyName) < 0)
 					{
 						continue;
@@ -190,8 +222,8 @@ namespace Strata::Core
 					for (size_t Index = 1; Index < Currencies.size(); ++Index)
 					{
 						FVal Other = Given;
-						RoundMoney(Env, Currencies[Index], Other);
-						if (Other.Num() != Value.Num())
+						RoundMoney(Env, Currencies.at(Index), Other);
+						if (std::is_neq(Other.Num() <=> Value.Num())) // both are rounded from one number: the same double, or a different amount
 						{
 							throw FError("'" + NameToText(Field.Name) + "' is written to records in different currencies that round it differently: write it to each currency's records apart");
 						}
@@ -210,10 +242,10 @@ namespace Strata::Core
 			void NoteWho()
 			{
 				static const st_name AsideMark = MakePermanentName("aside");
-				const bool bChanges = std::any_of(Written.begin(), Written.end(), [&](uint32_t Slot)
+				const bool bChanges = std::ranges::any_of(Written, [&](uint32_t Slot)
 				{
-					const std::vector<st_name>& Marks = Model->Fields[Slot].Marks;
-					return std::find(Marks.begin(), Marks.end(), AsideMark) == Marks.end();
+					const std::vector<st_name>& Marks = Model->Fields.at(Slot).Marks;
+					return std::ranges::find(Marks, AsideMark) == Marks.end();
 				});
 				if (Model->WriteDateSlot >= 0 && bChanges) // untested (>= as >): a model's first field is never this one
 				{
@@ -221,13 +253,13 @@ namespace Strata::Core
 					FVal Now;
 					Now.Type = ST_DATETIME;
 					Now.IntValue = Env->Transaction.BeganAt();
-					Stored.emplace_back(Model->Fields[static_cast<size_t>(Model->WriteDateSlot)].Column, Now);
-					Own.emplace_back(static_cast<uint32_t>(Model->WriteDateSlot), std::move(Now));
+					Stored.emplace_back(Model->Fields.at(static_cast<size_t>(Model->WriteDateSlot)).Column, Now);
+					Own.emplace_back(NumberAs<uint32_t>(Model->WriteDateSlot), std::move(Now));
 				}
 				if (Model->WriteUidSlot >= 0 && bChanges) // untested (>= as >): a model's first field is never this one
 				{
-					Stored.emplace_back(Model->Fields[static_cast<size_t>(Model->WriteUidSlot)].Column, ActingUser(Env));
-					Own.emplace_back(static_cast<uint32_t>(Model->WriteUidSlot), ActingUser(Env));
+					Stored.emplace_back(Model->Fields.at(static_cast<size_t>(Model->WriteUidSlot)).Column, ActingUser(Env));
+					Own.emplace_back(NumberAs<uint32_t>(Model->WriteUidSlot), ActingUser(Env));
 				}
 			}
 
@@ -236,19 +268,19 @@ namespace Strata::Core
 			{
 				for (const auto& [Parent, Items] : Passed)
 				{
-					const auto Delegate = std::find_if(Model->Delegates.begin(), Model->Delegates.end(), [Wanted = Parent](const auto& Each)
+					const auto Delegate = std::ranges::find_if(Model->Delegates, [Wanted = Parent](const auto& Each) noexcept
 					{ return Each.first == Wanted; });
-					const uint32_t Link = static_cast<uint32_t>(Model->Find(Delegate->second));
+					const uint32_t Link = Model->RequireSlot(Delegate->second);
 					std::set<st_id> Found;
 					{
 						const FAsSystem Framework(Env); // the write's own reading (75); the parents' write below is the user's
 						for (uint32_t Index = 0; Index < Records.n; ++Index)
 						{
-							Found.insert(ReadCell(Env, Cache, Records.rows[Index], Link).u.i); // every one has its parent: the link is required
+							Found.insert(Detail::WholeIn(ReadCell(Env, Cache, Detail::RowsOf(Records).at(Index), Link))); // every one has its parent: the link is required
 						}
 					}
 					const std::vector<st_id> Parents(Found.begin(), Found.end());
-					Base::Write(ModelOf(Env, Parent).Browse(Parents.data(), static_cast<uint32_t>(Parents.size())), MakeVals(Env, Items));
+					Base::Write(ModelOf(Env, Parent).Browse(Parents.data(), NumberAs<uint32_t>(Parents.size())), MakeVals(Env, Items));
 				}
 			}
 
@@ -260,13 +292,13 @@ namespace Strata::Core
 				bool bLater = Ids.size() == 1 && Model->Rules.empty();
 				for (const auto& [Slot, Value] : Own)
 				{
-					const FField& Field = Model->Fields[Slot];
+					const FField& Field = Model->Fields.at(Slot);
 					if (!Field.Stored())
 					{
 						continue;
 					}
 					// write_uid is a link, but always to the user doing the work, who exists: no rule can refuse it.
-					bLater = bLater && (static_cast<int>(Slot) == Model->WriteUidSlot || IsCertain(Env, Field, Value)); // untested (never so; without "static_cast<int>(Slot) == Model->WriteUidSlot"; without "IsCertain(Env, Field, Value)"): the change then goes out by itself, only slower
+					bLater = bLater && (NumberAs<int>(Slot) == Model->WriteUidSlot || IsCertain(Env, Field, Value)); // untested (never so; without "NumberAs<int>(Slot) == Model->WriteUidSlot"; without "IsCertain(Env, Field, Value)"): the change then goes out by itself, only slower
 					Later.emplace_back(Slot, &Value);
 				}
 				if (!bLater)
@@ -276,7 +308,7 @@ namespace Strata::Core
 				Env->Store(); // the transaction is open from here
 				for (const auto& [Slot, Value] : Later)
 				{
-					Env->Computed.Add(Model->Abi.index, Slot, Ids[0], *Value);
+					Env->Computed.Add(Model->Abi.index, Slot, Ids.at(0), *Value);
 				}
 				if (Env->Computed.IsFull())
 				{
@@ -290,7 +322,7 @@ namespace Strata::Core
 			{
 				for (const auto& [Slot, Value] : Own)
 				{
-					if (static_cast<int>(Slot) == Model->TreeParentSlot)
+					if (NumberAs<int>(Slot) == Model->TreeParentSlot)
 					{
 						MoveInTree(Env, Model, Ids, Value.Type == ST_REF ? Value.IntValue : 0);
 					}
@@ -300,7 +332,7 @@ namespace Strata::Core
 			{
 				for (const auto& [Slot, Value] : Own)
 				{
-					RequireLinkStays(Env, Model->Fields[Slot], Value);
+					RequireLinkStays(Env, Model->Fields.at(Slot), Value);
 				}
 				if (Stored.empty() || PutOff())
 				{
@@ -309,7 +341,7 @@ namespace Strata::Core
 				try
 				{
 					WriteComputed(Env); // what waits goes first, so the order of changes holds
-					Env->StoreToChange(Model, Ids).Update(Model->Table, Ids, Stored);
+					ChangeRows(Env, Model, Ids, Stored);
 				}
 				catch (const std::exception& Problem)
 				{
@@ -324,9 +356,9 @@ namespace Strata::Core
 					FVal Before;
 					{
 						const FAsSystem Framework(Env); // the write's own reading (75); the change is noted as the user's
-						Before = FVal::From(ReadCell(Env, Cache, Records.rows[Index], Field.Slot));
+						Before = FVal::From(ReadCell(Env, Cache, Detail::RowsOf(Records).at(Index), Field.Slot));
 					}
-					NoteChange(Env, Model, Field, Ids[Index], std::move(Before));
+					NoteChange(Env, Model, Field, Ids.at(Index), std::move(Before));
 				}
 			}
 			void WriteOwn()
@@ -338,7 +370,7 @@ namespace Strata::Core
 					{
 						Slots.push_back(Slot);
 					}
-					if (Model->Fields[Slot].bOverwritable)
+					if (Model->Fields.at(Slot).bOverwritable)
 					{
 						Giving.Protect(Model->Abi.index, Slot, Ids);
 					}
@@ -346,7 +378,7 @@ namespace Strata::Core
 				MarkDependentsOutOfDate(Env, Model, Slots, Ids, EWhen::Before);
 				for (const auto& [Slot, Value] : Own)
 				{
-					NoteFollowed(Model->Fields[Slot]);
+					NoteFollowed(Model->Fields.at(Slot));
 				}
 				MoveInOwnTree();
 				StoreOwn();
@@ -354,28 +386,29 @@ namespace Strata::Core
 				{
 					for (uint32_t Index = 0; Index < Records.n; ++Index)
 					{
-						Cache->Set(Records.rows[Index], Slot, Value);
+						Cache->Set(Detail::RowsOf(Records).at(Index), Slot, Value);
 					}
 				}
 				for (const auto& [Slot, Value] : Own)
 				{
-					ParentListChanged(Env, Model->Fields[Slot], Value);
+					ParentListChanged(Env, Model->Fields.at(Slot), Value);
 				}
 				MarkDependentsOutOfDate(Env, Model, Slots, Ids, EWhen::After);
 			}
 			// Follows the path of a related field to the records its value is read from, and writes it there.
-			void WriteThrough(const FField& Field, const st_value& Given)
+			void WriteThrough(const FField& Field, const st_value& Given) const
 			{
 				std::vector<st_id> Targets;
-				FModelClass* TargetModel = Model;
+				std::unordered_set<st_id> Seen; // not looked for among `Targets`: a write may be of very many records (547)
+				FModelClass const* TargetModel = Model;
 				for (uint32_t Index = 0; Index < Records.n; ++Index)
 				{
 					FCache* At = Cache;
-					uint32_t AtRow = Records.rows[Index];
+					uint32_t AtRow = Detail::RowsOf(Records).at(Index);
 					bool bReached = true;
 					for (size_t Step = 0; Step + 1 < Field.Related.size(); ++Step)
 					{
-						const FField& Link = At->ModelClass->Fields[static_cast<size_t>(At->ModelClass->Find(Field.Related[Step]))];
+						const FField& Link = RequirePointed(At).ModelClass->RequireField(Field.Related.at(Step));
 						const st_value Value = ReadCell(Env, At, AtRow, Link.Slot);
 						if (Value.type == ST_NULL)
 						{
@@ -383,20 +416,20 @@ namespace Strata::Core
 							break;
 						}
 						At = Env->Cache(Env->ModelRegistry->Get(Link.Comodel));
-						AtRow = At->Row(Value.u.i);
+						AtRow = RequirePointed(At).Row(Detail::WholeIn(Value));
 					}
 					if (bReached)
 					{
-						TargetModel = At->ModelClass;
-						if (std::find(Targets.begin(), Targets.end(), At->Ids[AtRow]) == Targets.end())
+						TargetModel = RequirePointed(At).ModelClass;
+						if (Seen.insert(RequirePointed(At).Ids.at(AtRow)).second)
 						{
-							Targets.push_back(At->Ids[AtRow]);
+							Targets.push_back(RequirePointed(At).Ids.at(AtRow));
 						}
 					}
 				}
 				if (!Targets.empty())
 				{
-					Base::Write(ModelOf(Env, TargetModel->Name).Browse(Targets.data(), static_cast<uint32_t>(Targets.size())), MakeVals(Env, {{Field.Related.back(), Given}}));
+					Base::Write(ModelOf(Env, TargetModel->Name).Browse(Targets.data(), NumberAs<uint32_t>(Targets.size())), MakeVals(Env, {{Field.Related.back(), Given}}));
 				}
 			}
 
@@ -406,15 +439,35 @@ namespace Strata::Core
 				NoteFollowed(Field);
 				for (uint32_t Index = 0; Index < Records.n; ++Index)
 				{
-					Cache->Set(Records.rows[Index], Field.Slot, Value);
+					Cache->Set(Detail::RowsOf(Records).at(Index), Field.Slot, Value);
 				}
 				if (Field.Stored())
 				{
-					Env->StoreToChange(Model, Ids).Update(Model->Table, Ids, FRow{{Field.Column, Value}});
+					ChangeRows(Env, Model, Ids, FRow{{Field.Column, Value}});
 					Env->Outdated.Remove(Model->Abi.index, Field.Slot, Ids);
 				}
-				RunMethod(Env, Model, Field.InverseId, Records);
+				bool bOutdated = false;
+				{
+					const FCarriedValue Carried(Env->Carried, Model, Field.Slot);
+					RunMethod(Env, Model, Field.InverseId, Records);
+					bOutdated = Carried.IsOutdated();
+				}
+				if (bOutdated)
+				{
+					Invalidate(Env, {{Model, Field.Slot}}); // what the method made of it is read
+				}
 				MarkDependentsOutOfDate(Env, Model, {Field.Slot}, Ids, EWhen::After);
+			}
+
+			// This write changes who may do what: this transaction's own access is worked out by itself from here on, and never
+			// kept for others. Said before the first row is stored and again at the end, as checks may have asked in between.
+			// review: whether every other way to such rows says so too: links, deletes, cascades, statements to storage, a savepoint taken back
+			void NoteAccess()
+			{
+				if (Model->bAccessTable && (Model->AccessSlots.empty() || std::ranges::find_first_of(Written, Model->AccessSlots) != Written.end()))
+				{
+					Env->Access.NoteWritten();
+				}
 			}
 
 			void Finish()
@@ -426,17 +479,8 @@ namespace Strata::Core
 				CheckCompanies(Env, Cache, Records, &Written);
 				SettleFiles(Env, Model, &Written, Ids);
 				AskBeforeReadingAgain(Env, Cache, Records);
-				if (Cache->SeenEpoch == Env->Access.Epoch())
-				{ // whether the user may read these is asked again: the change may have moved them out of reach
-					for (uint32_t Index = 0; Index < Records.n; ++Index)
-					{
-						Cache->Seen[Records.rows[Index]] = 0;
-					}
-				}
-				if (Model->bAccessTable && (Model->AccessSlots.empty() || std::find_first_of(Written.begin(), Written.end(), Model->AccessSlots.begin(), Model->AccessSlots.end()) != Written.end()))
-				{
-					Env->Access.NoteWritten();
-				}
+				Cache->AskWhoReadsAgain(Records);
+				NoteAccess();
 			}
 		};
 
@@ -447,14 +491,14 @@ namespace Strata::Core
 		const FEntry Env = Enter(Call->env);
 		try
 		{
-			if (!RawValues)
+			if (RawValues == nullptr)
 			{
 				throw FError("write needs a set of values");
 			}
 			RequireRowsThere(Call->self);
 			if (Call->self.n != 0)
 			{
-				FWriting{Env, CacheOf(Call->self.cache), Call->self, reinterpret_cast<const FValsObj*>(RawValues)}.Run();
+				FWriting(Env, CacheOf(Call->self.cache), Call->self, HostSide(RawValues)).Run();
 			}
 			return 1;
 		}

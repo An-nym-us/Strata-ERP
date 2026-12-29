@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- The fixed locations Inventory comes with, with Odoo's ids: physical places and virtual ones, shared by every
+         company. -->
+    <record id="stock_location_locations" model="stock.location">
+        <field name="name">Physical Locations</field>
+        <field name="usage">view</field>
+    </record>
+    <record id="stock_location_locations_partner" model="stock.location">
+        <field name="name">Partners</field>
+        <field name="usage">view</field>
+    </record>
+    <record id="stock_location_suppliers" model="stock.location">
+        <field name="name">Vendors</field>
+        <field name="usage">supplier</field>
+        <field name="location_id" ref="stock_location_locations_partner"/>
+    </record>
+    <record id="stock_location_customers" model="stock.location">
+        <field name="name">Customers</field>
+        <field name="usage">customer</field>
+        <field name="location_id" ref="stock_location_locations_partner"/>
+    </record>
+    <record id="stock_location_locations_virtual" model="stock.location">
+        <field name="name">Virtual Locations</field>
+        <field name="usage">view</field>
+    </record>
+    <record id="stock_location_inventory" model="stock.location">
+        <field name="name">Inventory adjustment</field>
+        <field name="usage">inventory</field>
+        <field name="location_id" ref="stock_location_locations_virtual"/>
+    </record>
+    <record id="location_production" model="stock.location">
+        <field name="name">Production</field>
+        <field name="usage">production</field>
+        <field name="location_id" ref="stock_location_locations_virtual"/>
+    </record>
+    <record id="stock_location_inter_company" model="stock.location">
+        <field name="name">Inter-company transit</field>
+        <field name="usage">transit</field>
+        <field name="location_id" ref="stock_location_locations_virtual"/>
+    </record>
+
+    <!-- Each day, what is free is held for the moves whose turn has come, as Odoo's scheduler: goods a cancelled order let go of too. -->
+    <record id="ir_cron_reserve_by_date" model="ir.cron">
+        <field name="name">Inventory: hold stock for what waits</field>
+        <field name="model">stock.move</field>
+        <field name="method">_cron_reserve_by_date</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">days</field>
+    </record>
+</odoo>

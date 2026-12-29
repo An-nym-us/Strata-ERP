@@ -1,15 +1,32 @@
 // What one user may do, worked out once from the access tables and shared by their environments until one of those
 // tables changes: the operations their roles allow and forbid on each model, the record rules that hold for them, the
 // fields kept from them, and how long their login lasts. Access.cpp asks this and refuses.
-#include "access/AccessPlan.h"
+#include "Strata/Sdk.h"
+#include "Strata/Base.h"
 #include "access/AccessParts.h"
+#include "access/AccessPlan.h"
 #include "access/KeptCopies.h"
 #include "access/RoleRights.h"
+#include "basics/Values.h"
+#include "models/Definitions.h"
+#include "models/Field.h"
+#include "models/ModelClass.h"
+#include "records/Database.h"
 #include "records/EnvParts.h"
+#include "records/Environment.h"
 
 #include <Strata/BaseModels.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -21,7 +38,10 @@ namespace Strata::Core
 			uint8_t Bits = 0;
 			for (uint32_t Which = 0; Which < 4; ++Which)
 			{
-				Bits |= Row.Get(Operations[Which].first).AsBool() ? static_cast<uint8_t>(1u << Which) : uint8_t(0);
+				if (Row.Get(Operations.at(Which).first).AsBool())
+				{
+					Bits |= NumberAs<uint8_t>(1U << Which);
+				}
 			}
 			return Bits;
 		}
@@ -29,7 +49,7 @@ namespace Strata::Core
 		// The place in the registry of each model the tables name by its ir.model row.
 		using FModelPlaces = std::map<st_id, uint32_t>;
 
-		FModelPlaces PlacesOfModels(FEnv* Env, const Strata::FEnv& SystemEnv)
+		FModelPlaces PlacesOfModels(const FEnv* Env, const Strata::FEnv& SystemEnv)
 		{
 			FModelPlaces IndexOf;
 			const FRecordset Models = Base::Search(SystemEnv["ir.model"], FDomain());
@@ -63,13 +83,13 @@ namespace Strata::Core
 		// find: one whose module has a dot is read as another module's.
 		std::multimap<st_id, std::string> ExternalIdsOf(const Strata::FEnv& SystemEnv, const char* Model, const std::vector<st_id>* Rows = nullptr)
 		{
-			const FDomain Every{{"model", ST_EQ, Model}};
-			const FRecordset Named = Base::Search(SystemEnv["ir.model.data"], Rows ? FDomain{{"model", ST_EQ, Model}, {"res_id", ST_IN, FValue::Ids(*Rows)}} : Every);
+			const FDomain Every{{.Field = "model", .OperatorCode = ST_EQ, .Value = Model}};
+			const FRecordset Named = Base::Search(SystemEnv["ir.model.data"], (Rows != nullptr) ? FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = Model}, {.Field = "res_id", .OperatorCode = ST_IN, .Value = FValue::Ids(*Rows)}} : Every);
 			std::multimap<st_id, std::string> Out;
 			for (uint32_t Index = 0; Index < Named.Num(); ++Index)
 			{
 				const std::string Module(Named[Index].Get("module").AsStr());
-				if (Module.find('.') == std::string::npos)
+				if (!Strata::HasPart(Module, '.'))
 				{
 					Out.emplace(Named[Index].Get("res_id").AsInt(), Module + "." + std::string(Named[Index].Get("name").AsStr()));
 				}
@@ -114,7 +134,12 @@ namespace Strata::Core
 				HideFields();
 				AddRules();
 			}
-			std::shared_ptr<const FRights> Made() const
+			FRightsMaker(const FRightsMaker&) = delete;
+			FRightsMaker& operator=(const FRightsMaker&) = delete;
+			FRightsMaker(FRightsMaker&&) = delete;
+			FRightsMaker& operator=(FRightsMaker&&) = delete;
+			~FRightsMaker() = default;
+			[[nodiscard]] std::shared_ptr<const FRights> Made() const noexcept
 			{
 				return Rights;
 			}
@@ -125,27 +150,35 @@ namespace Strata::Core
 				FRoleReader Reader(SystemEnv);
 				for (const st_id Held : Roles)
 				{
-					const FRoleRights& OfRole = Reader.RightsOf(Held);
-					AllowedItems.insert(OfRole.Allow.begin(), OfRole.Allow.end());
-					ForbiddenItems.insert(OfRole.Forbid.begin(), OfRole.Forbid.end());
+					const std::shared_ptr<const FRoleRights> OfRole = Reader.RightsOf(Held);
+					AllowedItems.insert(OfRole->Allow.begin(), OfRole->Allow.end());
+					ForbiddenItems.insert(OfRole->Forbid.begin(), OfRole->Forbid.end());
 				}
-				for (const auto& [Items, Give] : {std::pair{&AllowedItems, &FRights::Allow}, std::pair{&ForbiddenItems, &FRights::Forbid}})
+				GiveEach(AllowedItems, [this](uint32_t Place, uint8_t Operation)
+				{ Rights->Allow(Place, Operation); });
+				GiveEach(ForbiddenItems, [this](uint32_t Place, uint8_t Operation)
+				{ Rights->Forbid(Place, Operation); });
+			}
+
+			// Hands on the operations among these items, each with the place of its model; one on a model no app has is left out.
+			template <class FGive>
+			void GiveEach(const std::set<FItem>& Items, const FGive& Give) const
+			{
+				for (const FItem& Item : Items)
 				{
-					for (const FItem& Item : *Items)
+					if (const auto Found = PlaceOf.find(Item.Target); Item.Operation && Found != PlaceOf.end())
 					{
-						if (const auto Found = PlaceOf.find(Item.Target); Item.Operation && Found != PlaceOf.end())
-						{
-							(*Rights.*Give)(Found->second, Item.OperationBit());
-						}
+						Give(Found->second, Item.Operation);
 					}
 				}
 			}
 
-			// Rows with no role hold for every user. A model nobody is given anything on is the administrators'.
+			// Rows with no role hold for every user. A model nobody is given anything on is the administrators': a row that only
+			// forbids a role something, or takes back what a row gave it, gives nobody anything (736).
 			void GiveWhatEverybodyHas()
 			{
 				const size_t Count = Env->ModelRegistry->AllModels().size();
-				std::vector<uint8_t> bHasRows(Count, 0);
+				std::vector<uint8_t> bGiven(Count, 0);
 				const FRecordset Rows = Base::Search(SystemEnv["ir.model.access"], ActiveAccessRows());
 				for (uint32_t Index = 0; Index < Rows.Num(); ++Index)
 				{
@@ -155,7 +188,7 @@ namespace Strata::Core
 					{
 						continue;
 					}
-					bHasRows[Found->second] = 1;
+					bGiven.at(Found->second) = (bGiven.at(Found->second) != 0) || Row.Get("mode").AsStr() == "allow" ? uint8_t{1} : uint8_t{0};
 					if (Row.Related("group_id").IsEmpty())
 					{
 						Rights->Allow(Found->second, BitsOf(Row)); // the table holds no such row that does anything but allow
@@ -166,7 +199,7 @@ namespace Strata::Core
 				{
 					for (uint32_t Place = 0; Place < Count; ++Place)
 					{
-						if (!bHasRows[Place])
+						if (bGiven.at(Place) == 0U)
 						{
 							Rights->Allow(Place, ST_PERM_ALL);
 						}
@@ -221,20 +254,21 @@ namespace Strata::Core
 			}
 
 			// How a rule holds for these roles: for everyone, switched on for one of them, forbidden to one of them, or not at all.
-			std::vector<FRights::FRule::EHow> WaysItHolds(const FRecordset& Row) const
+			[[nodiscard]] std::vector<FRights::FRule::EHow> WaysItHolds(const FRecordset& Row) const
 			{
+				std::vector<FRights::FRule::EHow> Ways;
 				if (Row.Get("global").AsBool())
 				{
-					return {FRights::FRule::Global};
+					Ways.push_back(FRights::FRule::EHow::Global);
+					return Ways;
 				}
-				std::vector<FRights::FRule::EHow> Ways;
-				if (AllowedItems.count({Row.Id(), nullptr}))
+				if (AllowedItems.contains(FItem{.Target = Row.Id(), .Operation = 0}))
 				{
-					Ways.push_back(FRights::FRule::Allow);
+					Ways.push_back(FRights::FRule::EHow::Allow);
 				}
-				if (ForbiddenItems.count({Row.Id(), nullptr}))
+				if (ForbiddenItems.contains(FItem{.Target = Row.Id(), .Operation = 0}))
 				{
-					Ways.push_back(FRights::FRule::Forbid);
+					Ways.push_back(FRights::FRule::EHow::Forbid);
 				}
 				return Ways;
 			}
@@ -242,7 +276,7 @@ namespace Strata::Core
 			FEnv* Env;
 			const Strata::FEnv SystemEnv;
 			const FModelPlaces& PlaceOf;
-			std::set<FItem> AllowedItems, ForbiddenItems; // what the roles say, all together
+			std::set<FItem> AllowedItems{}, ForbiddenItems{}; // what the roles say, all together
 			std::shared_ptr<FRights> Rights;
 		};
 
@@ -250,7 +284,7 @@ namespace Strata::Core
 		int64_t LoginDaysOf(const Strata::FEnv& SystemEnv, const std::set<st_id>& Roles)
 		{
 			const std::vector<st_id> Held(Roles.begin(), Roles.end());
-			const FRecordset Says = Base::Search(SystemEnv["res.groups"], FDomain{{"session_days", ST_GT, FValue(int64_t(0))}, {"id", ST_IN, FValue::Ids(Held)}}.OrderBy("session_days, id").Limit(1));
+			const FRecordset Says = Base::Search(SystemEnv["res.groups"], FDomain{{.Field = "session_days", .OperatorCode = ST_GT, .Value = FValue(int64_t{0})}, {.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(Held)}}.OrderBy("session_days, id").Limit(1));
 			return Says.IsEmpty() ? 0 : Says.Get("session_days").AsInt();
 		}
 
@@ -291,7 +325,7 @@ namespace Strata::Core
 			Plan->Companies = User.Related("company_ids").Ids();
 			Plan->bPublic = IsPublicUser(SystemEnv, User);
 			Plan->bOfRoles = true; // untested: without it has_group asks the database, which answers the same (HasGroup)
-			if (Plan->Company && !Plan->MayWorkIn(Plan->Company))
+			if ((Plan->Company != 0) && !Plan->MayWorkIn(Plan->Company))
 			{
 				Plan->Companies.push_back(Plan->Company);
 			}
@@ -313,27 +347,29 @@ namespace Strata::Core
 		// The access tables are read again from storage: what this environment read of them before may be what changed.
 		void ReadAccessAgain(FEnv* Env)
 		{
-			for (auto& Cache : Env->Caches)
+			for (const auto& Cache : Env->Caches)
 			{
 				if (Cache && Cache->ModelClass->bAccessTable)
 				{
 					for (auto& Column : Cache->States)
 					{
-						std::fill(Column.begin(), Column.end(), uint8_t(0));
+						std::ranges::fill(Column, uint8_t{0});
 					}
-					std::fill(Cache->Gone.begin(), Cache->Gone.end(), uint8_t(0));
+					std::fill(Cache->Gone.begin(), Cache->Gone.end(), uint8_t{0});
 				}
 			}
 		}
 
 	} // namespace
 
-	// review: two splits met here (one plan per question, and the access an environment knows); a rights change by somebody else mid-question
+	// What others change meanwhile: the count of changes is taken before the reading, so a plan read across a commit is not used
+	// again. What this transaction changes itself is noted before its first row is stored (NoteWritten), so that a plan which
+	// has read any of it is never given to others.
 	std::shared_ptr<const FAccessPlan> PlanOf(FEnv* Env)
 	{
 		FDatabase* OwningDatabase = Env->OwningDatabase;
 		const FTablesNow Now(Env);
-		if (Now.StillHolds(Env->Access.Plan()))
+		if (Now.StillHolds(Env->Access.Plan().get()))
 		{
 			return Env->Access.Plan();
 		}
@@ -341,7 +377,7 @@ namespace Strata::Core
 		Env->Access.AskAgain();       // what the user may read is being settled anew
 		if (!Env->Access.IsWritten())
 		{
-			if (const std::shared_ptr<const FAccessPlan> Known = OwningDatabase->Access.PlanOf(Env->Who.Uid); Now.StillHolds(Known))
+			if (const std::shared_ptr<const FAccessPlan> Known = OwningDatabase->Access.PlanOf(Env->Who.Uid); Now.StillHolds(Known.get()))
 			{
 				Env->Access.KeepPlan(Known);
 				return Env->Access.Plan();
@@ -356,7 +392,7 @@ namespace Strata::Core
 		}
 		const FKnownAccess::FPlanning Planning(Env->Access);
 		ReadAccessAgain(Env);
-		std::shared_ptr<FAccessPlan> Built = BuildPlan(Env);
+		std::shared_ptr<FAccessPlan> const Built = BuildPlan(Env);
 		Built->MadeFrom = Now.Seen();
 		Env->Access.KeepPlan(Built);
 		if (!Env->Access.IsWritten())

@@ -3,65 +3,104 @@
 // of its own (tools/tests.mjs), so it starts with nothing installed and sets up what it needs.
 #pragma once
 
-#include <contacts/Contacts.h>
-#include <sale/Sale.h>
+#include <Strata/TextPatterns.h>
+
 #include <Strata/Base.h>
 #include <Strata/BaseModels.h>
-#include <Strata/Model.h>
 #include <Strata/Host.h>
+#include <Strata/Model.h>
 #include <Strata/Sdk.h>
 #include <Strata/Server.h>
+#include <contacts/Contacts.h>
+#include <sale/Sale.h>
 
-#include <login/Auth.h>
 #include <access/Access.h>
-#include <settings/Settings.h>
+#include <basics/Crypto.h>
 #include <basics/Text.h>
 #include <basics/Texts.h>
+#include <basics/WithoutThrowing.h>
+#include <json.hpp>
+#include <login/Auth.h>
+#include <models/Tables.h>
 #include <mounting/Apps.h>
 #include <mounting/Runtime.h>
-#include <models/Tables.h>
+#include <settings/Settings.h>
 #include <views/Views.h>
-#include <basics/Crypto.h>
-#include <json.hpp>
 
-#include <filesystem>
-#include <fstream>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
-#include <mutex>
-#include <set>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <type_traits>
+#include <utility>
 #include <vector>
+
+#include "worlds/FixedText.h"
+#include "worlds/OfTest.h"
 
 // ---- checks and tests ----------------------------------------------------------
 
-inline int GChecks = 0, GFailed = 0;
-inline std::string GTest;                 // the test that runs
-inline std::string GPostgres;             // libpq connection settings; empty: records are kept in memory
-inline std::vector<std::string> GMounted; // the app libraries mounted from disk
+extern int GChecks, GFailed;
+
+// What this program keeps from test to test: main() makes it, and it ends with main().
+struct FTestProgram
+{
+	std::string Test{};                 // the one that runs
+	std::string Postgres{};             // libpq connection settings; empty: records are kept in memory
+	std::string Opened{};               // the storage Start() opened last, for RunByHand
+	std::vector<std::string> Mounted{}; // the app libraries mounted from disk
+	Strata::Server::FHeaders AsAdmin{}; // the tests' own requests are the administrator's, logged in once per database
+};
+FTestProgram& Program() noexcept;
 
 // One area's tests: a function that calls Run() for each, and the apps compiled into the area's
-// file, which every test may install. Made once per area, at file level.
-struct FArea
+// file, which every test may install. Each file of tests has one, called after its folder and itself: tests/apps/SaleTests.cpp
+// has AppsSaleTests, and does not build without it (CMakeLists.txt, EveryArea).
+class FArea
 {
-	FArea(const char* Name, std::vector<st_entry_fn> Apps, void (*Tests)());
+	Strata::TFixedList<st_entry_fn, 96> Entries; // one more than fits does not build
+
+public:
+	const char* Name;
+	void (*Tests)();
+
+	constexpr FArea(const char* InName, const Strata::TFixedList<st_entry_fn, 96>& InApps, void (*InTests)()) noexcept
+		: Entries(InApps), Name(InName), Tests(InTests)
+	{
+	}
+	[[nodiscard]] constexpr std::span<const st_entry_fn> Apps() const
+	{
+		return Entries.All();
+	}
 };
+// The areas of all the files, in a file the build writes.
+Strata::TListView<const FArea* const> EveryArea() noexcept;
 // How many seconds this thread's own code has run (with `bWholeProcess`: all of the process's threads, the system's work for
 // them too), other programs' turns left out: a limit on it holds however busy the computer is.
 double Worked(bool bWholeProcess = false);
+// The most memory this process has held so far, in megabytes: whether some work took more than it may.
+double PeakMegabytes() noexcept;
 // What a test program over its memory (STRATA_TEST_MEMORY) ends with.
 inline constexpr int OverItsMemory = 86;
 // Whether the address sanitizer is in the build, and what a limit in seconds is multiplied by: the sanitizers look at every access to memory, and are
 // there to find wrong ones, not to say how fast the code is.
-#if defined(__SANITIZE_ADDRESS__)
+#ifdef __SANITIZE_ADDRESS__
 inline constexpr bool bAddressSanitized = true;
 #elif defined(__has_feature)
 #	if __has_feature(address_sanitizer)
@@ -73,8 +112,23 @@ inline constexpr bool bAddressSanitized = false;
 inline constexpr bool bAddressSanitized = false;
 #endif
 inline constexpr double Slower = bAddressSanitized ? 10 : 1;
-// Says why a test does nothing here (it needs PostgreSQL, say); a test that checks nothing fails otherwise.
-void Skip(const char* Why);
+// What the library made without protections ("weak") lacks first of what this program has. On Linux a program with the address
+// sanitizer has no control-flow guard itself, as the sanitizer's own part is built without, so it misses none in a library.
+#ifdef _WIN32
+inline constexpr bool bGuardsCalls = true;
+#else
+inline constexpr bool bGuardsCalls = !bAddressSanitized;
+#endif
+inline constexpr const char* FirstLackedByWeak = bGuardsCalls ? "control-flow guard" : "a table of calls nothing can write to";
+// Says why a test does nothing here, or stops half-way, and what it is for want of: tools/tests.mjs counts and lists every one,
+// so that nobody takes it for a pass (621). A test that checks nothing and does not say so fails, and so does one that says it
+// is for want of what this run has.
+inline constexpr const char* WantsPostgres = "PostgreSQL";
+inline constexpr const char* WantsMemory = "records in memory";
+void Skip(const char* Why, const char* Wants = WantsPostgres);
+// Whether what an app writes to std::cerr goes through this program's. Apps the cross round builds for debugging bring a C++
+// library of their own, with a std::cerr of its own: their lines reach the log, but not FHeardLog. It says so when they do not.
+bool HearsApps();
 // Whether something comes true that another thread or program does in its own time: asked again for five minutes at the
 // most. A busy computer may take long; only a fault takes that long, so the wait costs nothing when all is well (315).
 inline bool Becomes(const std::function<bool()>& IsSo)
@@ -91,8 +145,14 @@ inline bool Becomes(const std::function<bool()>& IsSo)
 	return true;
 }
 
-// Arms crash catching into `Folder` and ends as `Kind` says: "fault", "abort", "exception" or "clean" (tests/crashes).
+// Arms crash catching into `Folder` ("none": into the log) and ends as `Kind` says: "fault", "abort", "exception", "silent",
+// "overflow", "overflow of a thread", "vital" or "clean" (tests/crashes).
 int CrashOnPurpose(const std::string& Kind, const std::string& Folder);
+// Makes a program's run, ends it and goes on a little, for tests/basics/FixedTests.cpp, which starts this program again to do it.
+int EndRunOnPurpose();
+
+// A number that nothing else in this program was given.
+int NextNumber() noexcept;
 
 // Runs one test; `Name` says in a sentence what holds. Only the test this process was started for runs.
 void Run(const char* Name, const std::function<void()>& Body);
@@ -100,7 +160,49 @@ void Run(const char* Name, const std::function<void()>& Body);
 inline void Fail(const char* File, int Line, const std::string& What)
 {
 	++GFailed;
-	std::cout << "  FAIL " << GTest << " (" << File << ":" << Line << "): " << What << "\n";
+	std::cout << "  FAIL " << Program().Test << " (" << File << ":" << Line << "): " << What << "\n";
+}
+// Takes down what a test made, in a destructor, which may throw nothing: what goes wrong fails the test and does not end the program.
+template <typename WorkType>
+void TakeDown(const char* What, const WorkType& Work) noexcept
+{
+	Strata::Core::WithoutThrowing(What, [What, &Work]
+	{
+		try
+		{
+			Work();
+		}
+		catch (const std::exception& Problem)
+		{
+			Fail(__FILE__, __LINE__, std::string(What) + ": " + Problem.what());
+		}
+	});
+}
+// Removes a folder a test made, or as much of it as can be: what is loaded stays on Windows.
+inline void DropFolder(const std::filesystem::path& Folder) noexcept
+{
+	TakeDown("removing a folder", [&Folder]
+	{
+		std::error_code Ignored;
+		std::filesystem::remove_all(Folder, Ignored);
+	});
+}
+// What the test goes on with, which has to be there: without it the test fails and ends here.
+template <typename TValue>
+TValue MustBeThere(std::optional<TValue> Given)
+{
+	if (!Given)
+	{
+		throw std::runtime_error("what the test goes on with is not there");
+	}
+	return std::move(*Given);
+}
+// A question of a request that says nothing, blanks and all so many bytes long.
+inline std::string BlankQuestion(size_t Bytes)
+{
+	std::string Out(Bytes, ' ');
+	Out.replace(0, 2, "{}");
+	return Out;
 }
 template <class T>
 inline std::string Show(const T& Value)
@@ -112,7 +214,7 @@ inline std::string Show(const T& Value)
 inline std::string Show(const std::vector<st_id>& Ids)
 {
 	std::string Text = "[";
-	for (st_id Id : Ids)
+	for (const st_id Id : Ids)
 	{
 		Text += (Text.size() > 1 ? ", " : "") + std::to_string(Id);
 	}
@@ -136,16 +238,20 @@ inline std::string Show(const std::vector<std::vector<std::string>>& Rows)
 	}
 	return Text;
 }
-#define CHECK(Condition)                          \
-	do                                            \
-	{                                             \
-		++GChecks;                                \
-		if (!(Condition))                         \
-			Fail(__FILE__, __LINE__, #Condition); \
-	} while (0)
+template <typename ConditionType>
+void CheckHolds(const ConditionType& Condition, const char* File, int Line, const char* What)
+{
+	++GChecks;
+	if (!Condition)
+	{
+		Fail(File, Line, What);
+	}
+}
+#define CHECK(Condition) CheckHolds((Condition), __FILE__, __LINE__, #Condition)
+
 // A value as a test keeps it: a text that is only looked at is copied, since what it looks at may be gone after the line.
 template <typename TValue>
-auto HeldForCheck(TValue&& Value)
+auto HeldForCheck(TValue&& Value) noexcept(std::is_nothrow_constructible_v<std::decay_t<TValue>, TValue> && !std::is_same_v<std::decay_t<TValue>, std::string_view>)
 {
 	if constexpr (std::is_same_v<std::decay_t<TValue>, std::string_view>)
 	{
@@ -156,52 +262,154 @@ auto HeldForCheck(TValue&& Value)
 		return std::decay_t<TValue>(std::forward<TValue>(Value));
 	}
 }
-#define CHECK_EQ(Actual, Expected)                                                                                             \
-	do                                                                                                                         \
-	{                                                                                                                          \
-		++GChecks;                                                                                                             \
-		auto ActualValue = HeldForCheck(Actual);                                                                               \
-		decltype(ActualValue) ExpectedValue((Expected));                                                                       \
-		if (!(ActualValue == ExpectedValue))                                                                                   \
-			Fail(__FILE__, __LINE__, std::string(#Actual) + " is " + Show(ActualValue) + ", expected " + Show(ExpectedValue)); \
-	} while (0)
+// Whether they are the very same: a number with a fraction to its last bit.
+template <typename TActual, typename TExpected>
+bool IsSame(const TActual& Actual, const TExpected& Expected) noexcept(noexcept(Strata::Detail::IsExactly(Actual, Expected)))
+{
+	return Strata::Detail::IsExactly(Actual, Expected);
+}
+// Where a value is checked, and what it is in the code.
+struct FCheckedPlace
+{
+	const char* File;
+	int Line;
+	const char* What;
+};
+// A value that was worked out, and where; what it is compared with is made of the same kind.
+template <typename TValue>
+class TComparedValue
+{
+public:
+	TComparedValue(TValue InActual, const FCheckedPlace& InPlace) noexcept(std::is_nothrow_move_constructible_v<TValue>)
+		: Actual(std::move(InActual)), Place(InPlace)
+	{
+	}
+	void Is(const TValue& Expected) const
+	{
+		++GChecks;
+		if (!IsSame(Actual, Expected))
+		{
+			Fail(Place.File, Place.Line, std::string(Place.What) + " is " + Show(Actual) + ", expected " + Show(Expected));
+		}
+	}
+	template <typename TOther>
+		requires(!std::is_convertible_v<const TOther&, TValue>)
+	void Is(const TOther& Expected) const
+	{
+		Is(TValue(Expected));
+	}
+
+private:
+	TValue Actual;
+	FCheckedPlace Place;
+};
+template <typename TValue>
+TComparedValue(TValue, FCheckedPlace) -> TComparedValue<TValue>; // the kind is left to be told by the value
+#define CHECK_EQ(ActualValue, ExpectedValue) TComparedValue(HeldForCheck(ActualValue), {__FILE__, __LINE__, #ActualValue}).Is(ExpectedValue)
+
+// Whether an error is of this kind, or of one made from it.
+template <typename ErrorType>
+bool IsOfKind(const Strata::FError& Caught) noexcept
+{
+	if constexpr (std::is_same_v<ErrorType, Strata::FError>)
+	{
+		return true;
+	}
+	else
+	{
+		return dynamic_cast<const ErrorType*>(&Caught) != nullptr;
+	}
+}
+// Work that must be refused with this kind of error and a message that contains `Part`. `Kind`: the error, in words.
+template <typename ErrorType, typename WorkType>
+void CheckRefused(const std::string& Kind, const std::string& Part, const char* File, int Line, const WorkType& Work)
+{
+	++GChecks;
+	try
+	{
+		Work();
+		Fail(File, Line, "expected " + Kind + " containing '" + Part + "'");
+	}
+	catch (const Strata::FError& Caught)
+	{
+		if (!IsOfKind<ErrorType>(Caught))
+		{
+			Fail(File, Line, "refused, but not as " + Kind + ": " + Caught.what());
+		}
+		else if (std::string(Caught.what()).find(Part) == std::string::npos)
+		{
+			Fail(File, Line, std::string("wrong words: ") + Caught.what());
+		}
+	}
+}
+// The same of an error of the library's own kinds, which are no FError.
+template <typename ErrorType, typename WorkType>
+void CheckThrows(const std::string& Kind, const std::string& Part, const char* File, int Line, const WorkType& Work)
+{
+	++GChecks;
+	try
+	{
+		Work();
+		Fail(File, Line, "expected a " + Kind + " containing '" + Part + "'");
+	}
+	catch (const ErrorType& Caught)
+	{
+		if (std::string(Caught.what()).find(Part) == std::string::npos)
+		{
+			Fail(File, Line, std::string("wrong words: ") + Caught.what());
+		}
+	}
+}
+#define CHECK_THROWS(Kind, Part, ...) CheckThrows<Kind>(#Kind, Part, __FILE__, __LINE__, [&]() -> decltype(auto) { return __VA_ARGS__; })
 // The call must fail with an error whose message contains `Part`.
-#define CHECK_ERROR(Part, ...)                                                                    \
-	do                                                                                            \
-	{                                                                                             \
-		++GChecks;                                                                                \
-		try                                                                                       \
-		{                                                                                         \
-			__VA_ARGS__;                                                                          \
-			Fail(__FILE__, __LINE__, "expected an error containing '" + std::string(Part) + "'"); \
-		}                                                                                         \
-		catch (const Strata::FError& Caught)                                                      \
-		{                                                                                         \
-			if (std::string(Caught.what()).find(Part) == std::string::npos)                       \
-				Fail(__FILE__, __LINE__, std::string("wrong error: ") + Caught.what());           \
-		}                                                                                         \
-	} while (0)
+#define CHECK_ERROR(Part, ...) CheckRefused<Strata::FError>("an error", Part, __FILE__, __LINE__, [&]() -> decltype(auto) { return __VA_ARGS__; })
+// An app that declares nothing but its files, which cannot fail: STRATA_DATA_APP(AppTshelf, "tshelf", "1.0", "base") { App.Data(...); }
+#define STRATA_DATA_APP(Ident, Name, Version, Depends)                                                                  \
+	namespace                                                                                                           \
+	{                                                                                                                   \
+		struct F##Ident##Made                                                                                           \
+		{                                                                                                               \
+			static void Define(::Strata::FApp& App) noexcept;                                                           \
+		};                                                                                                              \
+		const st_app_info* STRATA_CALL Ident() noexcept                                                                 \
+		{                                                                                                               \
+			static const st_app_info Info = ::Strata::Detail::MakeInfo(                                                 \
+				Name, Version, Depends, "", &::Strata::Detail::TDefineTramp<&F##Ident##Made::Define>::FunctionPointer); \
+			return &Info;                                                                                               \
+		}                                                                                                               \
+	}                                                                                                                   \
+	void F##Ident##Made::Define([[maybe_unused]] ::Strata::FApp& App) noexcept
+// One that has a name, a version and what it needs, and declares nothing at all.
+#define STRATA_EMPTY_APP(Ident, Name, Version, Depends) \
+	STRATA_DATA_APP(Ident, Name, Version, Depends)      \
+	{                                                   \
+	}
 
 // The call must be refused as Odoo's AccessError (an FAccessError), with a message containing `Part`.
-#define CHECK_ACCESS(Part, ...)                                                                             \
-	do                                                                                                      \
-	{                                                                                                       \
-		++GChecks;                                                                                          \
-		try                                                                                                 \
-		{                                                                                                   \
-			__VA_ARGS__;                                                                                    \
-			Fail(__FILE__, __LINE__, "expected an access error containing '" + std::string(Part) + "'");    \
-		}                                                                                                   \
-		catch (const FAccessError& Caught)                                                                  \
-		{                                                                                                   \
-			if (std::string(Caught.what()).find(Part) == std::string::npos)                                 \
-				Fail(__FILE__, __LINE__, std::string("wrong access error: ") + Caught.what());              \
-		}                                                                                                   \
-		catch (const Strata::FError& Caught)                                                                \
-		{                                                                                                   \
-			Fail(__FILE__, __LINE__, std::string("refused, but not as an access error: ") + Caught.what()); \
-		}                                                                                                   \
-	} while (0)
+#define CHECK_ACCESS(Part, ...) CheckRefused<Strata::FAccessError>("an access error", Part, __FILE__, __LINE__, [&]() -> decltype(auto) { return __VA_ARGS__; })
+
+// What only throws, for a function to be given; a lambda that does so has no place to say it before C++23, and clang asks for that.
+template <class ReturnType, class ErrorType>
+struct TThrowing
+{
+	explicit TThrowing(ErrorType InError) noexcept(std::is_nothrow_move_constructible_v<ErrorType>)
+		: Error(std::move(InError))
+	{
+	}
+	template <class... ArgumentTypes>
+	[[noreturn]] ReturnType operator()(ArgumentTypes&&... /*Given*/) const
+	{
+		throw ErrorType(Error);
+	}
+
+private:
+	ErrorType Error;
+};
+template <class ReturnType = void, class ErrorType>
+TThrowing<ReturnType, ErrorType> Throwing(ErrorType Error) noexcept(std::is_nothrow_move_constructible_v<ErrorType>)
+{
+	return TThrowing<ReturnType, ErrorType>(std::move(Error));
+}
 
 // ---- databases -----------------------------------------------------------------
 
@@ -209,8 +417,8 @@ using FStrings = std::vector<std::string>;
 inline bool Install(const FStrings& Apps, std::string* Why = nullptr)
 {
 	std::string ErrorText;
-	bool bOk = Strata::Host::Install(Apps, ErrorText);
-	if (Why)
+	const bool bOk = Strata::Host::Install(Apps, ErrorText);
+	if (Why != nullptr)
 	{
 		*Why = ErrorText;
 	}
@@ -222,16 +430,19 @@ inline bool Install(const FStrings& Apps, std::string* Why = nullptr)
 }
 
 // Starts the database over on the given storage, with nothing installed.
-inline std::string GOpened; // the storage Start() opened last, for RunByHand
-inline bool Start(const std::string& Storage)
+inline bool Start(const std::string& Storage, std::string* Why = nullptr)
 {
-	GOpened = Storage;
+	Program().Opened = Storage;
 	std::string ErrorText;
 	Strata::Host::Close(ErrorText); // it may not be open yet
 	ErrorText.clear();
 	if (!Strata::Host::Open(Storage, ErrorText))
 	{
 		std::cout << "    open: " << ErrorText << "\n";
+		if (Why != nullptr)
+		{
+			*Why = ErrorText;
+		}
 		return false;
 	}
 	return true;
@@ -249,18 +460,39 @@ std::string FreshSchema(const char* Name);
 // a run that was cut off left on the server is cleared after it (tools/tests.mjs). At most 50 bytes: `Word` gives way. A
 // database's files are in a folder of its name: on Windows a path has 260 letters at most, so it is best kept short.
 std::string NameOnServer(const std::string& Word);
+// On PostgreSQL the storages opened while one lives are in a database of the test's own, gone after it; nothing in memory. For
+// a test that asks how large the whole database is, as every request of a public demo may: PostgreSQL looks at each of its files
+// for that, and beside tests that make tables all the time it comes to no end. It stands before the test's world.
+class FOwnDatabase
+{
+public:
+	FOwnDatabase() noexcept(false);
+	~FOwnDatabase();
+	FOwnDatabase(const FOwnDatabase&) = delete;
+	FOwnDatabase& operator=(const FOwnDatabase&) = delete;
+	FOwnDatabase(FOwnDatabase&&) = delete;
+	FOwnDatabase& operator=(FOwnDatabase&&) = delete;
+
+private:
+	std::string OfAllTests; // the settings the other tests go on with
+	std::string Name{};
+};
 // What the connections that hold this run's locks are called in PostgreSQL (application_name): a test that ends them fails.
 std::string RunLockName();
 // The number of the test that runs now, as --only takes it.
-int ThisTestNumber();
+int ThisTestNumber() noexcept;
 // Ends every connection the program has to storage written the way FreshSchema writes it, as a
 // PostgreSQL that restarts does; nothing for any other storage.
 void DropConnections(const std::string& Storage);
-// How many connections of the program to storage written the way FreshSchema writes it are waiting for a lock that another
-// holds, as PostgreSQL says: a test that needs one transaction to wait for another asks this, not the clock.
-int HowManyWaitForALock(const std::string& Storage);
-// Whether at least one of them is.
-bool SomeoneWaitsForALock(const std::string& Storage);
+// How many transactions wait now for a row or a name that another keeps: in storage written the way FreshSchema writes it as
+// PostgreSQL says, in memory as the memory stores count. A test that needs one transaction to wait for another asks this until
+// it is so (Becomes), never the clock. By default of the storage the test started.
+int HowManyWaitForALock(const std::string& Storage = Program().Opened);
+// Whether at least one of them does.
+bool SomeoneWaitsForALock(const std::string& Storage = Program().Opened);
+// How many names (IStore::LockKey) the connections to storage written the way FreshSchema writes it keep now, as PostgreSQL
+// says; 0 for any other storage.
+std::optional<int64_t> NamesKept(const std::string& Storage = Program().Opened);
 // Compares a text with the one kept in tests/snapshots/<Name>.txt, line by line: lines that are new or gone fail the test.
 // Run to accept what is there now, it is written instead.
 void CompareSnapshot(const char* Name, const std::string& Now);
@@ -276,20 +508,57 @@ inline std::filesystem::path OwnTempPath(const std::string& Name)
 {
 	return std::filesystem::temp_directory_path() / ("strata_" + Name + "_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
 }
+// A folder below `In` whose path is as long as Windows lets a folder's be: 247 letters, so that what lies in it is past the 259 it opens
+// without being asked in a way of its own (Core::OfAnyLength).
+inline std::filesystem::path LongFolderIn(const std::filesystem::path& In)
+{
+	const size_t Taken = std::filesystem::absolute(In).native().size();
+	return In / std::string(Taken < 200 ? 240 - Taken : 40, 'l');
+}
 // Where a test keeps its records: in memory, or on PostgreSQL in a schema of its own.
 inline std::string Storage(const char* Name)
 {
-	return GPostgres.empty() ? std::string("memory") : FreshSchema(Name);
+	return Program().Postgres.empty() ? std::string("memory") : FreshSchema(Name);
 }
-inline bool OnPostgres()
+inline bool OnPostgres() noexcept
 {
-	return !GPostgres.empty();
+	return !Program().Postgres.empty();
+}
+// Two pieces of work of the same moment, on PostgreSQL: the first is done and not saved yet while the second runs, on another
+// thread, to its end or until it waits for the first. Gives what the second was refused with, or nothing.
+inline std::string InTheSameMoment(const std::function<void(const Strata::FEnv&)>& First, const std::function<void(const Strata::FEnv&)>& Second)
+{
+	const auto Handle = Strata::Host::NewEnv();
+	const Strata::FEnv Env(Handle.get());
+	First(Env);
+	std::string Refused;
+	std::atomic<bool> bOver = false;
+	std::thread Beside([&]
+	{
+		try
+		{
+			const auto Own = Strata::Host::NewEnv();
+			const Strata::FEnv OwnEnv(Own.get());
+			Second(OwnEnv);
+			OwnEnv.Commit();
+		}
+		catch (const std::exception& Problem)
+		{
+			Refused = Problem.what();
+		}
+		bOver = true;
+	});
+	const bool bMet = Becomes([&]
+	{ return bOver || SomeoneWaitsForALock(Program().Opened); });
+	Env.Commit();
+	Beside.join();
+	return bMet ? Refused : "the second neither ended nor waited";
 }
 // Switches multi-company on or off, as the Settings role would (off in a new database).
 inline void MultiCompany(bool bOn)
 {
 	auto Handle = Strata::Host::NewEnv();
-	Strata::FEnv Env(Handle.get());
+	const Strata::FEnv Env(Handle.get());
 	Env.SetSetting("group_multi_company", bOn);
 	Env.Commit();
 }
@@ -297,23 +566,24 @@ inline void MultiCompany(bool bOn)
 inline void Begin(const FStrings& Apps)
 {
 	std::string Why;
-	if (!Start(Storage("own")) || !Install(Apps, &Why))
+	if (!Start(Storage("own"), &Why) || !Install(Apps, &Why))
 	{
 		throw Strata::FError("the test's database could not be set up: " + Why);
 	}
 }
 FStrings StoredColumns(const std::string& Storage, const std::string& Table);
+FStrings StoredTriggers(const std::string& Storage, const std::string& Table);
 FStrings StoredIndexes(const std::string& Storage, const std::string& Table);
 // The names of the btree indexes a table really has over one column.
 FStrings StoredIndexNames(const std::string& Storage, const std::string& Table, const std::string& Column);
 // The unique and check rules a table really has, by name.
 FStrings StoredRules(const std::string& Storage, const std::string& Table);
-void RunByHand(const std::string& Storage, const std::string& Statement);
+void RunByHand(const std::string& Storage, const std::string& Statement, const std::string& Connecting = Program().Postgres);
 
-inline FStrings NamesOf(Strata::FRecordset Records)
+inline FStrings NamesOf(const Strata::FRecordset& Records)
 {
 	FStrings Out;
-	for (Strata::FRecordset Record : Records)
+	for (const Strata::FRecordset&& Record : Records)
 	{
 		Out.emplace_back(Record.Get("name").AsStr());
 	}
@@ -323,7 +593,7 @@ inline FStrings NamesOf(Strata::FRecordset Records)
 template <typename T>
 std::vector<T> Sorted(std::vector<T> Items)
 {
-	std::sort(Items.begin(), Items.end());
+	std::ranges::stable_sort(Items);
 	return Items;
 }
 inline std::vector<st_id> Sorted(std::initializer_list<st_id> Ids)
@@ -335,23 +605,42 @@ inline std::vector<st_id> Sorted(std::initializer_list<st_id> Ids)
 
 using FJsonDoc = nlohmann::json;
 
+// The text an object has under `Key`, empty where it has none.
+std::string TextUnder(const FJsonDoc& Object, const char* Key);
+// What the error of an answer says under `Key` ("message", "code"); nothing where there is no error, or it does not say.
+std::string PartOfError(const FJsonDoc& Answer, const char* Key);
+
 struct FRemote
 {
-	int Status;
-	FJsonDoc Body;
-	std::string Error() const
+	int Status = 0;
+	FJsonDoc Body{};
+	[[nodiscard]] std::string Error() const
 	{
-		return Body.is_object() && Body.contains("error") ? Body["error"].value("message", std::string()) : std::string();
+		return PartOfError(Body, "message");
+	}
+	[[nodiscard]] std::string Text(const char* Key) const
+	{
+		return TextUnder(Body, Key);
 	}
 };
 inline FJsonDoc ParseJson(const char* Text)
 {
 	return FJsonDoc::parse(Text);
 }
+// Keeps the last answer of the server: said where a test asks it for what it has not (Run), as the answer to a refused request has
+// none of what the test wanted.
+void KeepLastAnswer(const std::string& Asked, int Status, const std::string& Body);
+// The JSON of an answer that came another way than by Remote or AskAs.
+template <typename AnswerType>
+FJsonDoc JsonOf(const AnswerType& Answer)
+{
+	KeepLastAnswer("answered", Answer.Status, Answer.Body);
+	return FJsonDoc::parse(Answer.Body);
+}
 inline FJsonDoc IdList(std::initializer_list<st_id> Ids)
 {
 	FJsonDoc Out = FJsonDoc::array();
-	for (st_id Id : Ids)
+	for (st_id const Id : Ids)
 	{
 		Out.push_back(Id);
 	}
@@ -362,47 +651,70 @@ inline std::string CookieSet(const Strata::Server::FReply& Reply, const std::str
 {
 	for (const auto& [Key, Value] : Reply.Headers)
 	{
-		if (Key == "Set-Cookie" && Value.rfind(Name + "=", 0) == 0)
+		if (Key == "Set-Cookie" && Value.starts_with(Name + "="))
 		{
 			return Value.substr(Name.size() + 1, Value.find(';') - Name.size() - 1);
 		}
 	}
 	return {};
 }
+// Keeps a login of the running test that was refused: said when the test fails (Run), as one that lost its login shows
+// only that later requests were nobody's.
+void KeepRefusedLogin(const std::string& Login, const Strata::Server::FReply& Reply);
+// What there is to a login that was refused, looked at anew: whether the user is found, and how often of three times the
+// password kept is this one. A right password is refused once in thousands of logins (ROADMAP 422): this tells where.
+std::string WhyLoginRefused(const std::string& Login, const std::string& Password);
 // A login answered with an error raised inside it (422), or one the server could not give (5xx): no test expects either, a
 // refused login is 401, 403 or 429. Said with its body, which the test's own check does not show (ROADMAP 422).
-inline Strata::Server::FReply SayWhatBrokeLogin(Strata::Server::FReply Reply)
+inline Strata::Server::FReply SayWhatBrokeLogin(const std::string& Login, Strata::Server::FReply Reply)
 {
 	if (Reply.Status >= 500 || Reply.Status == 422)
 	{
 		std::cout << "  FAIL a login was answered " << Reply.Status << ": " << Reply.Body << "\n";
 	}
+	else if (Reply.Status != 200)
+	{
+		KeepRefusedLogin(Login, Reply);
+	}
 	return Reply;
 }
-// Logs in and gives the headers a request of that user carries. Empty when the login is refused.
+// Logs in and gives the headers a request of that user carries. Empty when the login is refused: with what is printed, and
+// shown (tools/tests.mjs) where the test fails.
 inline Strata::Server::FHeaders LogIn(const std::string& Login, const std::string& Password)
 {
-	const Strata::Server::FReply Reply = SayWhatBrokeLogin(Strata::Server::Handle("POST", "/api/session/login", FJsonDoc{{"login", Login}, {"password", Password}}.dump()));
+	const Strata::Server::FReply Reply = SayWhatBrokeLogin(Login, Strata::Server::Handle("POST", "/api/session/login", FJsonDoc{{"login", Login}, {"password", Password}}.dump()));
 	const std::string Token = CookieSet(Reply, "session_id");
+	if (Token.empty())
+	{
+		std::cout << "  beside: the login of " << Login << " was answered " << Reply.Status << ": " << Reply.Body << "; " << WhyLoginRefused(Login, Password) << "\n";
+	}
 	return Token.empty() ? Strata::Server::FHeaders{} : Strata::Server::FHeaders{{"Cookie", "session_id=" + Token}};
 }
-// The tests' own requests are the administrator's, logged in once per database: the system
-// gives admin a password of the tests' and takes the "must change it" mark off.
-inline const char* AdminPassword = "the tests' own admin password";
-inline Strata::Server::FHeaders GAdmin;
+// The same for a world whose tests all lean on it: a refused login ends the test there, in words, not where something is missing later.
+inline Strata::Server::FHeaders MustLogIn(const std::string& Login, const std::string& Password)
+{
+	const Strata::Server::FHeaders Who = LogIn(Login, Password);
+	if (Who.empty())
+	{
+		throw std::runtime_error("the login of " + Login + " was refused, so there is nothing to try");
+	}
+	return Who;
+}
+// The system gives admin a password of the tests' and takes the "must change it" mark off.
+inline constexpr const char* AdminPassword = "the tests' own admin password";
 inline Strata::Server::FReply Asked(const std::string& Method, const std::string& Path, const std::string& Body)
 {
-	Strata::Server::FReply Reply = Strata::Server::Handle(Method, Path, Body, GAdmin);
-	if (Reply.Status == 401 && Reply.Body.find("login_required") != std::string::npos)
+	Strata::Server::FReply Reply = Strata::Server::Handle(Method, Path, Body, Program().AsAdmin);
+	if (Reply.Status == 401 && Strata::HasPart(Reply.Body, "login_required"))
 	{ // a new database since the last request: log in again
 		{
 			auto Handle = Strata::Host::NewEnv();
-			Strata::FEnv Env(Handle.get());
+			const Strata::FEnv Env(Handle.get());
 			Strata::Base::Write(Env.Ref("base.user_admin"), Env.Vals({{"password", AdminPassword}, {"must_change_password", false}}));
 			Env.Commit();
 		}
-		GAdmin = LogIn("admin", AdminPassword);
-		Reply = Strata::Server::Handle(Method, Path, Body, GAdmin);
+		Program().AsAdmin = LogIn("admin", AdminPassword);
+		Reply = Strata::Server::Handle(Method, Path, Body, Program().AsAdmin);
 	}
 	return Reply;
 }
@@ -410,15 +722,27 @@ inline Strata::Server::FReply Asked(const std::string& Method, const std::string
 inline Strata::Server::FHeaders AdminHeaders(const Strata::Server::FHeaders& More = {})
 {
 	Asked("GET", "/api", "");
-	Strata::Server::FHeaders All = GAdmin;
+	Strata::Server::FHeaders All = Program().AsAdmin;
 	All.insert(All.end(), More.begin(), More.end());
 	return All;
+}
+// What an answer says: its body, or, of one too long to be held, what is read of it while it is sent.
+inline std::string TextOfReply(const Strata::Server::FReply& Reply)
+{
+	std::string Out = Reply.Body;
+	while (Reply.Read && Out.size() < Reply.Size)
+	{
+		Out += Reply.Read(Out.size(), size_t{1} << 20U);
+	}
+	return Out;
 }
 // A request answered in this process, without the network.
 inline FRemote Remote(const char* Method, const std::string& Path, const FJsonDoc& Body = nullptr)
 {
 	const Strata::Server::FReply Reply = Asked(Method, Path, Body.is_null() ? std::string() : Body.dump());
-	return FRemote{Reply.Status, Reply.Body.empty() ? FJsonDoc() : FJsonDoc::parse(Reply.Body)};
+	const std::string Text = TextOfReply(Reply);
+	KeepLastAnswer(Method + (" " + Path), Reply.Status, Text);
+	return FRemote{.Status = Reply.Status, .Body = Text.empty() ? FJsonDoc() : FJsonDoc::parse(Text)};
 }
 inline FRemote Post(const std::string& Path, const FJsonDoc& Body = FJsonDoc::object())
 {
@@ -428,7 +752,7 @@ inline FRemote Get(const std::string& Path)
 {
 	return Remote("GET", Path);
 }
-inline bool Has(const std::string& Text, std::string_view Part)
+inline bool Has(const std::string& Text, std::string_view Part) noexcept
 {
 	return Text.find(Part) != std::string::npos;
 }
@@ -438,7 +762,7 @@ inline bool Has(const std::string& Text, std::string_view Part)
 inline void Refused(int Line, const std::string& Path, const char* Body, int Code, const char* Part)
 {
 	const Strata::Server::FReply Reply = Asked("POST", Path, Body);
-	const FRemote Remote{Reply.Status, FJsonDoc::parse(Reply.Body)};
+	const FRemote Remote{.Status = Reply.Status, .Body = FJsonDoc::parse(Reply.Body)};
 	++GChecks;
 	if (Remote.Status != Code || !Has(Remote.Error(), Part))
 	{
@@ -450,26 +774,30 @@ inline void Refused(int Line, const std::string& Path, const char* Body, int Cod
 inline FRemote AskAs(const Strata::Server::FHeaders& Who, const char* Method, const std::string& Path, const FJsonDoc& Body = nullptr)
 {
 	const Strata::Server::FReply Reply = Strata::Server::Handle(Method, Path, Body.is_null() ? std::string() : Body.dump(), Who);
-	return FRemote{Reply.Status, Reply.Body.empty() ? FJsonDoc() : FJsonDoc::parse(Reply.Body, nullptr, false)};
+	const std::string Text = TextOfReply(Reply);
+	KeepLastAnswer(Method + (" " + Path), Reply.Status, Text);
+	return FRemote{.Status = Reply.Status, .Body = Text.empty() ? FJsonDoc() : FJsonDoc::parse(Text, nullptr, false)};
 }
 inline std::string CodeOf(const FRemote& Answer)
 {
-	return Answer.Body.is_object() && Answer.Body.contains("error") ? Answer.Body["error"].value("code", std::string()) : std::string();
+	return PartOfError(Answer.Body, "code");
 }
 // JSON with each '#' replaced by the next id.
 inline FJsonDoc ParseJsonWithIds(const char* Text, std::initializer_list<st_id> Ids)
 {
 	std::string Out;
-	auto Next = Ids.begin();
-	for (const char* At = Text; *At; ++At)
+	const Strata::TListView<const st_id> Known = Strata::Detail::ListOf(Ids.begin(), Ids.size());
+	size_t Next = 0;
+	for (const char Letter : std::string_view(Text))
 	{
-		if (*At == '#' && Next != Ids.end())
+		if (Letter == '#' && Next < Known.size())
 		{
-			Out += std::to_string(*Next++);
+			Out += std::to_string(Known.at(Next));
+			++Next;
 		}
 		else
 		{
-			Out += *At;
+			Out += Letter;
 		}
 	}
 	return FJsonDoc::parse(Out);
@@ -486,7 +814,7 @@ inline int SameAnswer(const Strata::Server::FHeaders& Who, const char* Method, c
 	{
 		const auto With = [&](std::string Text)
 		{
-			for (size_t At; (At = Text.find('@')) != std::string::npos;)
+			for (size_t At = 0; (At = Text.find('@')) != std::string::npos;)
 			{
 				Text.replace(At, 1, Name);
 			}
@@ -495,7 +823,7 @@ inline int SameAnswer(const Strata::Server::FHeaders& Who, const char* Method, c
 		const FRemote Got = AskAs(Who, Method, With(Path), Body.empty() ? FJsonDoc(nullptr) : ParseJsonWithIds(With(Body).c_str(), Ids));
 		std::string Said = Got.Body.dump();
 		const auto InWord = [&](size_t At)
-		{ return At < Said.size() && (std::isalnum(static_cast<unsigned char>(Said[At])) || Said[At] == '_'); };
+		{ return At < Said.size() && (std::isalnum(static_cast<unsigned char>(Said.at(At))) || Said.at(At) == '_'); };
 		for (size_t At = 0; (At = Said.find(Name, At)) != std::string::npos; ++At)
 		{ // the name itself, not a longer one it is part of ("key" in "apikeys")
 			if (!InWord(At - 1) && !InWord(At + Name.size()))
@@ -505,7 +833,8 @@ inline int SameAnswer(const Strata::Server::FHeaders& Who, const char* Method, c
 		}
 		return std::to_string(Got.Status) + " " + Said;
 	};
-	const std::string Kept = Told(Real), Missing = Told(Made);
+	const std::string Kept = Told(Real);
+	const std::string Missing = Told(Made);
 	CHECK_EQ(Kept, Missing);
 	return std::stoi(Kept);
 }

@@ -12,6 +12,7 @@ namespace Strata
 	// What each user chooses for themselves: the same as res.config.settings, kept per user.
 	struct FResUsersSettings : TModel<FResUsersSettings>
 	{
+		STRATA_MODEL_CLASS(FResUsersSettings)
 		static constexpr auto _name = "res.users.settings";
 		static constexpr auto _description = "User Settings";
 		static constexpr auto _abstract = true;
@@ -27,6 +28,8 @@ namespace Strata
 		FMany2one OwnHomePictureId = Many2one("own_home_picture_id", "res.company.background").String("Picture").Help("One of your company's pictures.");
 		FSelection HomeFluidColours = Selection("home_fluid_colours", {{"dreaming", "Dreaming City"}, {"copper", "Copper"}, {"ocean", "Ocean"}, {"aurora", "Aurora"}}).String("Wave colours").Default("dreaming").Required();
 		FSelection HomeFluidSpeed = Selection("home_fluid_speed", {{"calm", "Calm"}, {"normal", "Normal"}, {"lively", "Lively"}}).String("Wave speed").Default("calm").Required();
+		// The switch over a Gantt chart with links: off, only the record that is dragged moves.
+		FBoolean GanttMovesWaiting = Boolean("gantt_moves_waiting").String("Move what waits along").Help("In a Gantt chart, what waits for something moves with it, each keeping its gap.").Default(true);
 		FBoolean HomeFluidFollowsMouse = Boolean("home_fluid_follows_mouse").String("The waves follow the mouse").Default(false);
 		// Odoo's res.users.tz: a name like America/Chicago. Empty: the clock of the browser.
 		FChar TimeZone = Char("tz").String("Time zone").Help("Times are shown on this clock, such as America/Chicago. Empty: your browser's.");

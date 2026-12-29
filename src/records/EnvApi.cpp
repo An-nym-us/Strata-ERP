@@ -1,14 +1,26 @@
 // The host functions an app calls on an environment (the st_host_api table). Those for groups of records are in EnvGroup.cpp,
 // those that work on many records or for another user in EnvBatch.cpp.
 #include "access/Access.h"
+#include "Strata/Base.h"
+#include "basics/AppHandles.h"
 #include "basics/Texts.h"
+#include "basics/Values.h"
+#include "models/Field.h"
+#include "records/ContextValues.h"
 #include "records/Database.h"
+#include "records/Environment.h"
+#include "records/RunningMethods.h"
 
 #include "records/EnvParts.h"
 
-#include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <exception>
+#include <new>
 #include <optional>
+#include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -20,7 +32,7 @@ namespace Strata::Core
 		{
 			const FEntry Env = Enter(RawEnv);
 			FModelClass* ModelClass = Env->ModelRegistry->Get(Model);
-			if (!ModelClass)
+			if (ModelClass == nullptr)
 			{
 				Env->SetError("there is no model '" + NameToText(Model) + "' (is the app that defines it installed?)");
 				return nullptr;
@@ -44,7 +56,7 @@ namespace Strata::Core
 
 		// A record and a field an app names by their places are there: an app is trusted code, but a wrong place would read or
 		// write memory that is not the record's (273). Two comparisons; a place of none is not asked about.
-		bool IsPlace(const FCache* Cache, uint32_t Row, uint32_t Slot)
+		bool IsPlace(const FCache* Cache, uint32_t Row, uint32_t Slot) noexcept
 		{
 			return Row < Cache->Ids.size() && Slot < Cache->ModelClass->Fields.size();
 		}
@@ -69,19 +81,17 @@ namespace Strata::Core
 				{
 					return 0;
 				}
-				const FField& Field = Cache->ModelClass->Fields[Slot];
-				if (Out->type != ST_IDS || Out->len == 0 || !IsMany(Field.Type) || !Field.LinkedModel)
+				const FField& Field = Cache->ModelClass->Fields.at(Slot);
+				const st_value& Read = RequirePointed(Out);
+				if (Read.type != ST_IDS || Read.len == 0 || !IsMany(Field.Type) || (Field.LinkedModel == nullptr))
 				{
 					return 1;
 				}
 				// a list read as ids shows what following it shows (ReadLinked)
 				if (RulesMayHideRecords(Env, Field.LinkedModel)) // untested (always so): of a model without rules, and without archived records, everything is shown: asked for nothing
 				{
-					const std::vector<st_id> Mine = ShownOf(Env, Field.LinkedModel, std::vector<st_id>(Out->u.ids, Out->u.ids + Out->len));
-					auto* Kept = static_cast<st_id*>(Env->Arena.Alloc(std::max<size_t>(Mine.size(), 1) * sizeof(st_id)));
-					std::copy(Mine.begin(), Mine.end(), Kept);
-					Out->u.ids = Kept;
-					Out->len = static_cast<uint32_t>(Mine.size());
+					const std::vector<st_id> Mine = ShownOf(Env, Field.LinkedModel, IdsIn(Read));
+					RequirePointed(Out) = Detail::IdsValue(Env->Arena.KeepCopy<st_id>(Mine).data(), NumberAs<uint32_t>(Mine.size()));
 				}
 				return 1;
 			}
@@ -113,20 +123,21 @@ namespace Strata::Core
 
 		int STRATA_CALL ApiMadeNow(st_env* RawEnv, st_cache* RawCache, uint32_t Row)
 		{
-			const FCache* Cache = RawCache ? CacheOf(RawCache) : nullptr;
-			if (!Cache || !IsPlace(Cache, Row, 0))
+			const FEntry Env = Enter(RawEnv);
+			const FCache* Cache = (RawCache != nullptr) ? CacheOf(RawCache) : nullptr;
+			if ((Cache == nullptr) || !IsPlace(Cache, Row, 0))
 			{
-				Owner(RawEnv)->SetError(NoPlace);
+				Env->SetError(NoPlace);
 				return 0;
 			}
-			return Owner(RawEnv)->Changes.IsMade(Cache->ModelClass->Abi.index, Cache->Ids[Row]) ? 1 : 0;
+			return Env->Changes.IsMade(Cache->ModelClass->Abi.index, Cache->Ids.at(Row)) ? 1 : 0;
 		}
 
 		int STRATA_CALL ApiValueBefore(st_env* RawEnv, st_cache* RawCache, uint32_t Row, uint32_t Slot, st_value* Out)
 		{
 			const FEntry Env = Enter(RawEnv);
-			FCache* Cache = RawCache ? CacheOf(RawCache) : nullptr;
-			if (!Cache || !IsPlace(Cache, Row, Slot))
+			FCache* Cache = (RawCache != nullptr) ? CacheOf(RawCache) : nullptr;
+			if ((Cache == nullptr) || !IsPlace(Cache, Row, Slot))
 			{
 				Env->SetError(NoPlace);
 				return 0;
@@ -136,7 +147,7 @@ namespace Strata::Core
 				Env->SetError("Before() is for a method that is told of changes (AfterChange), while it runs");
 				return 0;
 			}
-			if (const FVal* const Was = Env->Changes.Before(Cache->ModelClass->Abi.index, Slot, Cache->Ids[Row]))
+			if (const FVal* const Was = Env->Changes.Before(Cache->ModelClass->Abi.index, Slot, Cache->Ids.at(Row)))
 			{
 				*Out = Was->View();
 				return 1;
@@ -145,7 +156,7 @@ namespace Strata::Core
 		}
 
 		// The model a link field leads to (one kept on a delegated parent is a copy of the parent's, its model too).
-		const FModelClass* LinkedModelOf(const FField& Field)
+		FModelClass* LinkedModelOf(const FField& Field) noexcept
 		{
 			return Field.Type == ST_F_MANY2ONE || IsMany(Field.Type) ? Field.LinkedModel : nullptr;
 		}
@@ -161,12 +172,12 @@ namespace Strata::Core
 					throw FError(NoPlace);
 				}
 				RequireDeclared(Env, CacheOf(Cache), Slot);
-				const FModelClass* Linked = LinkedModelOf(CacheOf(Cache)->ModelClass->Fields[Slot]);
-				if (!Linked)
+				FModelClass* const Linked = LinkedModelOf(CacheOf(Cache)->ModelClass->Fields.at(Slot));
+				if (Linked == nullptr)
 				{
-					throw FError("field '" + NameToText(CacheOf(Cache)->ModelClass->Fields[Slot].Name) + "' does not lead to the records of one model");
+					throw FError("field '" + NameToText(CacheOf(Cache)->ModelClass->Fields.at(Slot).Name) + "' does not lead to the records of one model");
 				}
-				return &Env->Cache(const_cast<FModelClass*>(Linked))->Abi;
+				return &Env->Cache(Linked)->Abi;
 			}
 			catch (const std::exception& Exception)
 			{
@@ -195,18 +206,18 @@ namespace Strata::Core
 		// Memory for an app, from the environment's arena: none past the memory limit or past what the computer has.
 		void* STRATA_CALL ApiAlloc(st_env* Env, uint64_t Bytes)
 		{
-			FEnv* const Owning = Owner(Env);
+			const FEntry Owning = Enter(Env);
 			try
 			{
-				Owning->CheckMemory(static_cast<size_t>(Bytes));
-				return Owning->Arena.Alloc(static_cast<size_t>(Bytes));
+				return Owning->Arena.Alloc(Bytes);
 			}
 			catch (const std::bad_alloc&)
 			{
 				return nullptr;
 			}
-			catch (const FError&)
+			catch (const std::exception& Refusal) // more than this work may hold: the app throws it again in these words
 			{
+				Owning->Fail(Refusal);
 				return nullptr;
 			}
 		}
@@ -218,7 +229,7 @@ namespace Strata::Core
 			{
 				FCache* Cache = CacheOf(RawCache);
 				RequirePlace(Cache, Row, Slot);
-				const FField& Field = Cache->ModelClass->Fields[Slot];
+				const FField& Field = Cache->ModelClass->Fields.at(Slot);
 				if (Field.Computed())
 				{ // inside its compute method this is how the value is given
 					if (FRunningMethods::FRun* const Method = Env->Running.Find(Cache->ModelClass, Slot, Field.Compute))
@@ -231,7 +242,7 @@ namespace Strata::Core
 				// a record set, the method chain, the checks of every kind). A plain stored field no
 				// method extends and nothing depends on could be set in the cache and noted for the next
 				// flush directly: this is the inner step of every "for each record, set a field" loop.
-				Base::Write(FRecordset(RawEnv, Env->Rows(Cache, {Row})), MakeVals(Env, {{Cache->ModelClass->Fields[Slot].Name, Value}}));
+				Base::Write(FRecordset(RawEnv, Env->Rows(Cache, {Row})), MakeVals(Env, {{Cache->ModelClass->Fields.at(Slot).Name, Value}}));
 				return 1;
 			}
 			catch (const std::exception& CaughtError)
@@ -325,38 +336,33 @@ namespace Strata::Core
 			const FEntry Env = Enter(RawEnv);
 			Env->Vals.emplace_back();
 			Env->Vals.back().Env = Env;
-			return reinterpret_cast<st_vals*>(&Env->Vals.back());
+			return AppSide<st_vals>(&Env->Vals.back());
 		}
 
 		void STRATA_CALL ApiValsSet(st_vals* Vals, st_name Field, st_value Value)
 		{
-			auto* Pointer = reinterpret_cast<FValsObj*>(Vals);
-			if (Value.type == ST_STR || Value.type == ST_BYTES)
+			FValsObj& Given = RequirePointed(HostSide(Vals));
+			FArena& Arena = Given.Env->Arena; // what the values point at is copied: they may be used after the app has let go of its own
+			const uint32_t Kind = Value.type;
+			Value = WithTextKept(Given.Env, Value);
+			if (Detail::IsOneOf(Kind, Detail::IdKinds) && (Value.len != 0U))
 			{
-				Value.u.s = Pointer->Env->Blob(std::string_view(Value.u.s, Value.len))->data; // keep our own copy
+				Value = Detail::IdsValue(Arena.KeepCopy<st_id>(Detail::IdsIn(Value)).data(), Value.len);
+				Value.type = Kind;
 			}
-			if ((Value.type == ST_IDS || Value.type == ST_IDS_ADD || Value.type == ST_IDS_REMOVE) && Value.len)
+			if (Kind == ST_COMMANDS && (Value.len != 0U))
 			{
-				auto* Copy = static_cast<st_id*>(Pointer->Env->Arena.Alloc(sizeof(st_id) * Value.len));
-				std::copy(Value.u.ids, Value.u.ids + Value.len, Copy);
-				Value.u.ids = Copy;
-			}
-			if (Value.type == ST_COMMANDS && Value.len)
-			{
-				auto* Copy = static_cast<st_command*>(Pointer->Env->Arena.Alloc(sizeof(st_command) * Value.len));
-				std::copy(static_cast<const st_command*>(Value.u.p), static_cast<const st_command*>(Value.u.p) + Value.len, Copy);
-				for (uint32_t Index = 0; Index < Value.len; ++Index)
+				const TListView<st_command> Commands = Arena.KeepCopy<st_command>(Detail::CommandsIn(Value));
+				for (st_command& One : Commands)
 				{
-					if (Copy[Index].ids && Copy[Index].n)
+					if ((One.ids != nullptr) && (One.n != 0U))
 					{
-						auto* Ids = static_cast<st_id*>(Pointer->Env->Arena.Alloc(sizeof(st_id) * Copy[Index].n));
-						std::copy(Copy[Index].ids, Copy[Index].ids + Copy[Index].n, Ids);
-						Copy[Index].ids = Ids;
+						One.ids = Arena.KeepCopy<st_id>(Detail::ListOf(One.ids, One.n)).data();
 					}
 				}
-				Value.u.p = Copy;
+				Value = Detail::PointerValue<ST_COMMANDS>(Commands.data(), Value.len);
 			}
-			for (auto& NameAndValue : Pointer->Items)
+			for (auto& NameAndValue : Given.Items)
 			{
 				if (NameAndValue.first == Field)
 				{
@@ -364,12 +370,12 @@ namespace Strata::Core
 					return;
 				}
 			}
-			Pointer->Items.emplace_back(Field, Value);
+			Given.Items.emplace_back(Field, Value);
 		}
 
-		int STRATA_CALL ApiValsGet(const st_vals* Vals, st_name Field, st_value* Out)
+		int STRATA_CALL ApiValsGet(const st_vals* Vals, st_name Field, st_value* Out) noexcept
 		{
-			const auto* ValsObj = reinterpret_cast<const FValsObj*>(Vals);
+			const FValsObj* const ValsObj = HostSide(Vals);
 			for (const auto& NameAndValue : ValsObj->Items)
 			{
 				if (NameAndValue.first == Field)
@@ -383,48 +389,51 @@ namespace Strata::Core
 
 		uint32_t STRATA_CALL ApiValsCount(const st_vals* Vals)
 		{
-			return static_cast<uint32_t>(reinterpret_cast<const FValsObj*>(Vals)->Items.size());
+			return NumberAs<uint32_t>(HostSide(Vals)->Items.size());
 		}
 
 		void STRATA_CALL ApiValsAt(const st_vals* Vals, uint32_t Index, st_name* Field, st_value* Value)
 		{
-			const auto& NameAndValue = reinterpret_cast<const FValsObj*>(Vals)->Items[Index];
-			*Field = NameAndValue.first;
-			*Value = NameAndValue.second;
+			const auto& NameAndValue = HostSide(Vals)->Items.at(Index);
+			RequirePointed(Field) = NameAndValue.first;
+			RequirePointed(Value) = NameAndValue.second;
 		}
 
-		void STRATA_CALL ApiSetError(st_env* Env, uint32_t Kind, const char* MessageText, uint64_t TextLength)
+		void STRATA_CALL ApiSetError(st_env* Env, uint32_t Kind, const char* MessageText, uint64_t TextLength) noexcept
 		{
-			Owner(Env)->SetError(std::string_view(MessageText, static_cast<size_t>(TextLength)), Kind);
+			const FEntry Host = Enter(Env);
+			Host->SetError(std::string_view(MessageText, TextLength), Kind);
 		}
 
-		st_str STRATA_CALL ApiGetError(st_env* Env)
+		st_str STRATA_CALL ApiGetError(st_env* Env) noexcept
 		{
-			const FEnv* Host = Owner(Env);
-			return st_str{Host->Error.data(), Host->Error.size()};
+			const FEntry Host = Enter(Env);
+			return st_str{.ptr = Host->Error.data(), .len = Host->Error.size()};
 		}
 
-		void STRATA_CALL ApiClearError(st_env* Env)
+		void STRATA_CALL ApiClearError(st_env* Env) noexcept
 		{
-			Owner(Env)->Abi.error = 0;
+			const FEntry Host = Enter(Env);
+			Host->Abi.error = 0;
 		}
 
 		// A context value changes: what was worked out from it is worked out again when next read.
 		void ContextChanged(FEnv* Env, const FContextValues::FFrame& Frame)
 		{
-			static const st_name Lang = MakePermanentName("lang"), Company = MakePermanentName("company_id");
+			static const st_name Lang = MakePermanentName("lang");
+			static const st_name Company = MakePermanentName("company_id");
 			for (const auto& [Key, Value] : Frame)
 			{
 				if (Key == Lang)
 				{
-					const FVal* Now = Env->ContextValue(Lang);
-					GLang = Now && Now->IsText() ? Now->StringValue : std::string();
+					const FVal* Now = RequirePointed(Env).ContextValue(Lang);
+					SetLanguage((Now != nullptr) && Now->IsText() ? std::string_view(Now->StringValue) : std::string_view());
 				}
 				if (Key == Company)
 				{ // rules that name the user's company now choose other records
-					Env->Access.AskAgain();
+					RequirePointed(Env).Access.AskAgain();
 				}
-				if (const FField::FTargets* const Found = Env->ModelRegistry->WorkedOutFromContext(Key))
+				if (const FField::FTargets* const Found = RequirePointed(Env).ModelRegistry->WorkedOutFromContext(Key))
 				{
 					Invalidate(Env, *Found);
 				}
@@ -437,7 +446,7 @@ namespace Strata::Core
 			static const st_name Company = MakePermanentName("company_id");
 			try
 			{
-				if (Key == Company && !Env->bAsSystem && Env->ContextValue(Key))
+				if (Key == Company && !Env->bAsSystem && (Env->ContextValue(Key) != nullptr))
 				{ // a company the context names must be one of the user's (throws otherwise)
 					UserCompany(Env, *PlanOf(Env));
 				}
@@ -450,19 +459,16 @@ namespace Strata::Core
 				{
 					if (const st_id Id = CompanyOf(Env))
 					{
-						*Out = FValue(static_cast<int64_t>(Id)).Raw;
+						*Out = FValue(Id).Raw;
 						return 1;
 					}
 				}
 			}
-			catch (const FAccessError& Refused)
-			{ // a company that is not the user's: the caller is told, not given an empty answer
-				Env->Fail(Refused);
+			catch (const std::exception& Problem)
+			{ // a company that is not the user's, or a database that did not answer: the caller is told, not given an empty answer
+				Env->Fail(Problem);
 			}
-			catch (const std::exception&)
-			{ // no storage to ask: as if not set
-			}
-			*Out = st_value{};
+			*Out = Detail::NoValue();
 			return 0;
 		}
 
@@ -486,12 +492,15 @@ namespace Strata::Core
 		uint32_t STRATA_CALL ApiContextPush(st_env* RawEnv, const st_vals* Values)
 		{
 			const FEntry Env = Enter(RawEnv);
+			static const st_name Lang = MakePermanentName("lang");
 			FContextValues::FFrame Frame;
-			if (Values)
+			if (Values != nullptr)
 			{
-				for (const auto& [Key, Value] : reinterpret_cast<const FValsObj*>(Values)->Items)
+				for (const auto& [Key, Value] : HostSide(Values)->Items)
 				{
-					Frame.emplace_back(Key, FVal::From(Value));
+					FVal Given = FVal::From(Value);
+					const bool bNoLanguage = Key == Lang && !IsLanguageName(Given.StringValue);
+					Frame.emplace_back(Key, bNoLanguage ? FVal() : std::move(Given));
 				}
 			}
 			const uint32_t Pushed = Env->Context.Push(std::move(Frame));
@@ -508,10 +517,10 @@ namespace Strata::Core
 			return Pushed;
 		}
 
-		st_env* STRATA_CALL ApiEnvSudo(st_env* RawEnv, int On)
+		st_env* STRATA_CALL ApiEnvSudo(st_env* RawEnv, int On) noexcept
 		{
-			FEnv* Env = Owner(RawEnv);
-			return On ? &Env->SudoAbi : &Env->Abi;
+			const FEntry Env = Enter(RawEnv);
+			return (On != 0) ? &Env->SudoAbi : &Env->Abi;
 		}
 
 		int STRATA_CALL ApiHasGroup(st_env* RawEnv, st_name Xmlid)
@@ -533,17 +542,18 @@ namespace Strata::Core
 			const FEntry Env = Enter(RawEnv);
 			try
 			{
-				if (!Records.cache)
+				if (Records.cache == nullptr)
 				{
 					throw FError("an access check needs records of a model");
 				}
 				RequireRowsThere(Records);
-				FCache* const Cache = CacheOf(Records.cache);
+				FCache const* const Cache = CacheOf(Records.cache);
 				RequireRight(Env, Cache->ModelClass, Perm);
 				std::vector<st_id> Ids;
+				Ids.reserve(Records.n);
 				for (uint32_t Index = 0; Index < Records.n; ++Index)
 				{
-					Ids.push_back(Records.cache->ids[Records.rows[Index]]);
+					Ids.push_back(Detail::IdAt(Records, Index));
 				}
 				RequireRows(Env, Cache->ModelClass, Perm, Ids);
 				return 1;
@@ -570,10 +580,8 @@ namespace Strata::Core
 						Found.push_back(Field.Name);
 					}
 				}
-				st_name* Out = static_cast<st_name*>(Env->Arena.Alloc(Found.size() * sizeof(st_name) + 1));
-				std::copy(Found.begin(), Found.end(), Out);
-				*Names = Out;
-				*Count = static_cast<uint32_t>(Found.size());
+				RequirePointed(Names) = Env->Arena.KeepCopy<st_name>(Found).data();
+				RequirePointed(Count) = NumberAs<uint32_t>(Found.size());
 				return 1;
 			}
 			catch (const std::exception& Exception)
@@ -586,19 +594,19 @@ namespace Strata::Core
 		int STRATA_CALL ApiCallDynamic(st_env* RawEnv, st_rs Self, st_name Method, const st_value* Args, uint32_t Count, st_value* Returned)
 		{
 			const FEntry Env = Enter(RawEnv);
-			if (!Self.cache)
+			if (Self.cache == nullptr)
 			{
 				Env->SetError("name-based call on a null recordset");
 				return 0;
 			}
-			FModelClass* Model = CacheOf(Self.cache)->ModelClass;
-			uint32_t MethodNumber = MethodFind(Method);
+			const FModelClass* const Model = CacheOf(Self.cache)->ModelClass;
+			const uint32_t MethodNumber = MethodFind(Method);
 			if (!Model->Chains.Has(MethodNumber))
 			{
 				Env->SetError("model '" + Model->NameText + "' has no method '" + NameToText(Method) + "'");
 				return 0;
 			}
-			st_call Call{RawEnv, Self, &Model->Chains.Of(MethodNumber), 0, MethodNumber};
+			st_call Call{.env = RawEnv, .self = Self, .chain = &Model->Chains.Of(MethodNumber), .pos = 0, .method = MethodNumber};
 			return Model->Chains.CallWithValues(Call, Args, Count, Returned);
 		}
 
@@ -610,22 +618,22 @@ namespace Strata::Core
 		{
 			return;
 		}
-		const FCache* Cache = Records.cache && Records.rows ? CacheOf(Records.cache) : nullptr;
-		for (uint32_t Index = 0; Cache && Index < Records.n; ++Index)
+		const FCache* Cache = (Records.cache != nullptr) && (Records.rows != nullptr) ? CacheOf(Records.cache) : nullptr;
+		for (uint32_t Index = 0; (Cache != nullptr) && Index < Records.n; ++Index)
 		{
-			Cache = Records.rows[Index] < Cache->Ids.size() ? Cache : nullptr;
+			Cache = Detail::RowsOf(Records).at(Index) < Cache->Ids.size() ? Cache : nullptr;
 		}
-		if (!Cache)
+		if (Cache == nullptr)
 		{
 			throw FError(NoPlace);
 		}
 	}
 
-	std::string ZoneOf(FEnv* Env)
+	std::string ZoneOf(const FEnv* Env)
 	{
 		static const st_name TimeZone = MakePermanentName("tz");
-		const FVal* Given = Env->ContextValue(TimeZone);
-		const std::string Zone = Given && Given->Type == ST_STR ? Given->StringValue : std::string();
+		const FVal* Given = RequirePointed(Env).ContextValue(TimeZone);
+		const std::string Zone = (Given != nullptr) && Given->Type == ST_STR ? Given->StringValue : std::string();
 		try
 		{
 			return Zone.empty() ? Zone : std::string(std::chrono::locate_zone(Zone)->name());
@@ -636,7 +644,7 @@ namespace Strata::Core
 		}
 	}
 
-	void FillEnvApi(st_host_api& Api)
+	void FillEnvApi(st_host_api& Api) noexcept
 	{
 		Api.env_cache = &ApiEnvCache;
 		Api.browse = &ApiBrowse;

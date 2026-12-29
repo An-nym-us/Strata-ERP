@@ -30,6 +30,13 @@
   background: linear-gradient(158deg, var(--brand) 0 45.5%, transparent 45.5% 55.5%, var(--brand) 55.5%);
 }
 
+/* What the bar holds keeps its size: what has no room goes behind "More" (fitting.js). */
+.bar > :not(.bar-space),
+.bar-menu > * {
+  flex: none;
+  white-space: nowrap;
+}
+
 .bar-menu {
   display: flex;
   align-items: center;
@@ -75,6 +82,7 @@
   z-index: 30;
   min-width: 180px;
   padding: 4px;
+  white-space: normal; /* the bar's own words stay on one line, what opens from it reads on */
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -98,6 +106,23 @@
   background: var(--ground);
 }
 
+/* An app with many entries: its list is scrolled before it leaves the window. */
+.bar-menu .bar-drop-list {
+  max-height: calc(100vh - 52px);
+  overflow-y: auto;
+}
+
+/* Entries under a title of their own: moved in, so that what comes after them is seen to be no part of them. */
+.menu-group > .sp-title {
+  display: block;
+  padding: 8px 10px 4px;
+  color: var(--ink-soft);
+}
+
+.menu-group > :not(.sp-title) {
+  margin-left: 10px;
+}
+
 .bar-user .bar-drop-list,
 .bar-company .bar-drop-list {
   left: auto;
@@ -105,7 +130,7 @@
 }
 
 /* ---- the company picker ---- */
-.company-list {
+.bar-company .bar-drop-list {
   min-width: 260px;
   padding: 8px;
 }
@@ -281,6 +306,36 @@ button.bar-drop-item {
   right: 0;
 }
 
+/* The button of a screen an app brings itself: its picture, or the first letter of its name. */
+.bar-own {
+  width: 30px;
+  height: 28px;
+  margin-right: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.bar-own > * {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+.bar-own:hover {
+  filter: brightness(1.2);
+}
+
+.own-screen-place,
+.own-screen {
+  height: 100%;
+}
+
 .bar-theme {
   width: 30px;
   height: 28px;
@@ -400,7 +455,7 @@ button.bar-drop-item {
   outline: none;
 }
 
-/* A computer starts the search by typing; touch shows its own Search button (phone.css). */
+/* A computer starts the search by typing; touch shows its own Search button (touch.css). */
 .home-search-button {
   display: none;
 }
@@ -410,6 +465,13 @@ button.bar-drop-item {
   flex-wrap: wrap;
   justify-content: center;
   gap: 26px 22px;
+}
+
+button.home-app {
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
 }
 
 .home-app {

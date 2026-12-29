@@ -1,11 +1,23 @@
 // The apps as administrators see and change them (ServerApps.h).
 #include "server/ServerApps.h"
-#include "basics/OutsideJson.h"
+#include "Strata/Host.h"
+#include "Strata/Server.h"
 #include "basics/Texts.h"
+#include "basics/WorkMeasure.h"
+#include "login/Auth.h"
+#include "mounting/AppsTurn.h"
 #include "server/Gate.h"
+#include "server/ServerInput.h"
+#include "server/ServerReply.h"
+#include "server/ServerRequest.h"
 
 #include <algorithm>
+#include <chrono>
+#include <functional>
 #include <iostream>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Server
 {
@@ -13,10 +25,13 @@ namespace Strata::Server
 	namespace
 	{
 
+		// Every request waits behind the shut gate meanwhile: longer is for the administrator to decide, by trying again.
+		constexpr std::chrono::seconds TurnWaitedFor{5};
+
 		// What an app says it is for, in the language of the request.
 		std::string AppSummary(const Host::FAppInfo& App)
 		{
-			return Host::Translate(Core::GLang, "app." + App.Name, "summary", App.Summary);
+			return Host::Translate(std::string(Core::GLang), "app." + App.Name, "summary", App.Summary);
 		}
 
 		// What uninstalling an app would delete, for the question that is asked first: its models that have
@@ -34,7 +49,7 @@ namespace Strata::Server
 			Out["records"] = FJson::array();
 			for (const Host::FDeletedRecords& One : Deleted)
 			{
-				if (One.Count)
+				if (One.Count != 0)
 				{
 					Out["records"].push_back({{"model", One.Model}, {"description", One.Description}, {"count", One.Count}});
 				}
@@ -45,10 +60,10 @@ namespace Strata::Server
 		// Uninstalling deletes all the app keeps, for good: whoever asks for it has to name the app once more.
 		void RequireConfirmed(const std::string& App, const std::string& Body)
 		{
-			const FJson Given = Core::ReadOutsideJson(Body);
+			const FJson Given = ReadBody(Body);
 			if (!Given.contains("confirm") || Given["confirm"] != App)
 			{
-				RefuseRequest(422, "uninstalling '" + App + "' deletes all its records for good: confirm it with its name, {\"confirm\": \"" + App + "\"}");
+				RefuseRequest(422, "uninstalling '" + App + R"(' deletes all its records for good: confirm it with its name, {"confirm": ")" + App + "\"}");
 			}
 		}
 
@@ -57,6 +72,11 @@ namespace Strata::Server
 		{
 			if (Action == "look" && App.empty())
 			{
+				if (!Host::LooksForNewApps())
+				{
+					ErrorText = "this server looks for apps when it starts, and only then (apps_read_once)";
+					return false;
+				}
 				std::vector<std::string> Errors; // each is in the list too, as a refused library
 				Out["found"] = Host::LookAgain(Errors);
 				return true;
@@ -91,7 +111,7 @@ namespace Strata::Server
 			FJson NeededBy = FJson::array(); // of those in use: they keep it from being removed
 			for (const Host::FAppInfo& Other : Apps)
 			{
-				if (Other.State != "uninstalled" && std::find(Other.Depends.begin(), Other.Depends.end(), Info.Name) != Other.Depends.end())
+				if (Other.State != "uninstalled" && std::ranges::find(Other.Depends, Info.Name) != Other.Depends.end())
 				{
 					NeededBy.push_back(Other.Name);
 				}
@@ -107,13 +127,14 @@ namespace Strata::Server
 
 	FReply ChangeApps(const Core::Auth::FWho& Who, const std::string& Method, const std::vector<std::string>& Parts, const std::string& Body)
 	{
-		const std::string Action = Parts.size() > 4 ? "" : Parts.back(), App = Parts.size() == 4 ? Parts[2] : "";
+		const std::string Action = Parts.size() > 4 ? "" : Parts.back();
+		const std::string App = Parts.size() == 4 ? Parts.at(2) : "";
 		{
-			const FInside Inside;
+			const FInside Inside(Gate());
 			const FRequest ClientRequest(Who);
 			if (!IsAdministrator())
 			{
-				RefuseRequest(404, NoSuchPath(Parts[1]));
+				RefuseRequest(404, NoSuchPath(Parts.at(1)));
 			}
 			if (Method != "POST")
 			{
@@ -134,13 +155,15 @@ namespace Strata::Server
 		}
 		FJson Out = FJson::object();
 		std::string ErrorText;
-		const FAlone Alone;
+		const FAlone Alone(Gate());
+		const Core::FTurnPatience Patience(TurnWaitedFor);
+		const Core::FWorkMeasure AsLongAsItTakes; // a change of the apps broken off halfway through (limit_time_request) would only begin anew
 		if (!CarryOut(Action, App, Out, ErrorText))
 		{
 			RefuseRequest(422, ErrorText);
 		}
 		std::cerr << "strata server: user " << Who.Uid << ": apps, " << Action << " " << App << "\n"; // who changed what the server runs
-		const FSpoken Language(Core::ReadOutsideJson(Body));
+		const FSpoken Language(ReadBody(Body));
 		Out["apps"] = AppsJson();
 		return Reply(Out);
 	}

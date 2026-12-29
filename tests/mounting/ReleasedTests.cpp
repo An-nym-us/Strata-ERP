@@ -1,18 +1,44 @@
-// Apps that were built for an earlier Strata, and what they were built on. Each interface that was released
-// has a folder tests/released/<number> with an app (App.cpp), the headers of its day (headers.tar.gz), what
-// that app tells of itself (story.txt) and every method and field the base app had (promise.txt). The app is
-// built with those headers and has to run with this Strata as it did then. `node tools/interface.mjs --release` makes
-// the folder; run with STRATA_ACCEPT the tests write the two texts of a new one, and never touch an older one's.
+// Apps that were built for an earlier Strata, and what they were built on. The app of tests/fixtures/Kept.cpp uses what this Strata
+// offers. At a release `node tools/interface.mjs --release` keeps it in a folder tests/released/<number>, with the headers of that
+// day (headers.tar.gz); run with STRATA_ACCEPT, the tests write there what that app tells of itself (story.txt) and every method and
+// field the base app has (promise.txt), and never touch an older one's. From then on that app, built with those headers, has to
+// run with every later Strata as it did then, and once more, unchanged, with the headers of the later one.
 #include "Harness.h"
+#include "Strata/Host.h"
+#include "Strata/Sdk.h"
+#include "Strata/Server.h"
+#include "basics/Text.h"
+#include "basics/Values.h"
+#include "models/Field.h"
+#include "records/Environment.h"
 
 #include <mounting/AppVersions.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <ios>
+#include <set>
+#include <sstream>
+#include <string>
+#include <string_view>
 
 using namespace Strata;
 
 namespace
 {
+	// What tests/fixtures/Kept.cpp tells of itself, a line for each part of its story.
+	constexpr std::string_view KeptStory =
+		"Ada (kept) in Ghent: 7.000000, then 10.000000, tagged urgent; kept: not that name, still first; finished 1, told 1"
+		" | 5 more; more 4, more 2, done 3 of 10.000000, draft 3 of 0.000000, 2 batches, 1 left"
+		" | not set, set, somebody, sudo, shipped, defaults"
+		" | built 42; kept: not x; kept: that name is taken"
+		" | with many pieces large, with none of them 2, under the root 3; revenue 33.000000, then 36.000000, then 6.000000, of 1"
+		" | 1 made when ready, first shelf 3.000000 in 2 lines, then 2.000000; kept: one line for a shelf and a lot; had 3, then none, left 1; free 1; numbers 7, 12, next 17, again from 40; in the hall 2; 79f076ab"
+		" | stock there, elsewhere not there, its lot there, its color not there; numbers on from 140"
+		" | 2 remarks, 1 of them for somebody from outside, 2 for a colleague";
+
 	// Every method and field of the base app's models, in a line each: what an app may name or build on.
 	std::string PromiseText(const FEnv& Env)
 	{
@@ -28,7 +54,7 @@ namespace
 			}
 			for (const Core::FField& Field : Model->Fields)
 			{
-				Out += "field " + Model->NameText + "." + Core::NameToText(Field.Name) + " of type " + std::to_string(Field.Type) + (Field.Comodel ? " to " + Core::NameToText(Field.Comodel) : "") + "\n";
+				Out += "field " + Model->NameText + "." + Core::NameToText(Field.Name) + " of type " + std::to_string(Field.Type) + ((Field.Comodel != 0U) ? " to " + Core::NameToText(Field.Comodel) : "") + "\n";
 			}
 		}
 		return Out;
@@ -62,101 +88,92 @@ namespace
 		}
 		for (const std::string& Line : KeptLines(File, Now))
 		{
-			if (!Is.count(Line))
+			if (!Is.contains(Line))
 			{
 				Fail(File.string().c_str(), 0, "apps in use rely on this, and it is no longer so: " + Line);
 			}
 		}
 	}
-} // namespace
 
-static const FArea GArea("released", {}, []
-{
-	Run("libraries: one of an earlier interface is read, and one whose structs differ, or that knows more than this host, is not", []
-	{
-		const auto Why = [](uint32_t Version, uint64_t Layout, size_t InfoSize)
-		{
-			st_app_info Info{};
-			Info.abi_version = Version;
-			Info.layout_hash = Layout;
-			Info.struct_size = static_cast<uint32_t>(InfoSize);
-			return Core::WhyUnreadable(Info);
-		};
-		constexpr uint64_t Ours = STRATA_LAYOUT_HASH, OneFunction = uint64_t{sizeof(void*)} << STRATA_LAYOUT_TABLE_BITS;
-		constexpr size_t Size = sizeof(st_app_info);
-		CHECK_EQ(Why(STRATA_ABI_VERSION, Ours, Size), std::string());
-		CHECK_EQ(Why(STRATA_ABI_OLDEST, Ours - OneFunction, Size - sizeof(void*)), std::string()); // before the last function and the last field were added
-		const std::string Differs = "its data layout does not match this host (different SDK headers or struct packing settings)";
-		CHECK_EQ(Why(STRATA_ABI_VERSION, Ours + OneFunction, Size), Differs);
-		CHECK_EQ(Why(STRATA_ABI_VERSION, Ours + 1, Size), Differs);
-		CHECK_EQ(Why(STRATA_ABI_VERSION, Ours ^ (uint64_t{1} << (STRATA_LAYOUT_TABLE_BITS - 1)), Size), Differs);
-		CHECK_EQ(Why(STRATA_ABI_VERSION, Ours, Size + 1), Differs);
-		CHECK(Has(Why(STRATA_ABI_OLDEST - 1, Ours, Size), "it is stale, rebuild it"));
-		CHECK(Has(Why(STRATA_ABI_VERSION + 1, Ours, Size), "it needs a newer Strata"));
-	});
-	Run("released: a stored total of other records goes on in an app built for interface 16, the administrator is warned, and an app of today is refused for it", []
+	// The app that is kept, from its library `File`, installed in a database of its own. `CheckStory` is given what it tells of itself.
+	template <class CheckType>
+	void RunKept(const std::string& File, CheckType CheckStory)
 	{
 		std::string Why;
-		CHECK(Host::LoadApp(STRATA_FIXTURES_DIR "/released-16" STRATA_LIB_EXT, Why));
-		const std::string Storage = GPostgres.empty() ? std::string("memory:released") : FreshSchema("released");
-		const auto Opens = [&]
-		{
-			Host::Close(Why);
-			Why.clear();
-			return Host::Open(Storage, Why);
-		};
-		const auto Found = [&](const std::string& Where)
-		{
-			std::vector<Host::FAppProblem> Out;
-			CHECK(Host::CheckApps(Where, Out, Why));
-			return Out;
-		};
-		const auto IsWarnedOf = [](const Host::FAppProblem& One)
-		{
-			return One.Kind == Host::FAppProblem::Warning && One.App == "kept" && Has(One.Text, "field 'res.partner.kept_revenue' is stored and worked out from 'kept_order_ids.total'") && Has(One.Text, "SumOf(\"kept_order_ids\", \"total\")");
-		};
-		CHECK(Opens() && Install({"kept"}));
-		CHECK(Opens()); // as after an update: it was installed before
-		const std::vector<Host::FAppProblem> InUse = Found("");
-		CHECK(InUse.size() == 1 && IsWarnedOf(InUse[0]));
-		CHECK(!Install({"trg58"}, &Why) && Has(Why, "'t.bad.total' is stored and worked out from 'child_ids.weight'")); // the older app beside it excuses nothing
-		// An app that was fine when it was installed and is built anew with such a total: the check says what the start will.
-		CHECK(Host::Close(Why));
-		Core::MakeStore(Storage)->SaveApps({"base", "kept", "trg58"});
-		const std::vector<Host::FAppProblem> Shut = Found(Storage);
-		CHECK(Shut.size() == 1 && Shut[0].Kind == Host::FAppProblem::Error && Has(Shut[0].Text, "'t.bad.total' is stored and worked out"));
-		CHECK(!Opens() && Has(Why, "'t.bad.total' is stored and worked out"));
-		FStrings Changed;
-		CHECK(Host::ChooseForApp(Storage, "trg58", "off", Changed, Why));
-		const std::vector<Host::FAppProblem> Without = Found(Storage);
-		CHECK(Without.size() == 2 && Without[0].Kind == Host::FAppProblem::Note && IsWarnedOf(Without[1]));
-		CHECK(Opens());
-	});
-	for (const auto& Folder : std::filesystem::directory_iterator(STRATA_SOURCE_DIR "/tests/released"))
-	{
-		const std::string Number = Folder.path().filename().string();
-		const std::string Runs = "released: an app built for interface " + Number + " runs, not built again, as it did then";
-		Run(Runs.c_str(), [&]
-		{
-			std::string Why;
-			CHECK(Host::LoadApp(STRATA_FIXTURES_DIR "/released-" + Number + STRATA_LIB_EXT, Why));
-			CHECK_EQ(Why, std::string());
-			Begin({"kept"});
-			auto Handle = Host::NewEnv();
-			const FEnv Env(Handle.get());
-			CheckStillSo(Folder.path() / "story.txt", std::string(Env["kept.order"].CallDynamic("kept_story").AsStr()));
-			CHECK_EQ(Host::Translate("fr", "Kept", "Word", "kept"), std::string("gard\303\251"));
-			if (std::stoi(Number) >= 17) // the first whose apps answer paths themselves
-			{
-				CHECK_EQ(Server::Handle("GET", "/kept/this", "").Body, std::string("kept answers GET /kept/this"));
-			}
-		});
-		const std::string There = "released: what apps built for interface " + Number + " build on is still there";
-		Run(There.c_str(), [&]
-		{
-			Begin({});
-			auto Handle = Host::NewEnv();
-			CheckStillSo(Folder.path() / "promise.txt", PromiseText(FEnv(Handle.get())));
-		});
+		CHECK(Host::LoadApp(STRATA_FIXTURES_DIR "/" + File + STRATA_LIB_EXT, Why));
+		CHECK_EQ(Why, std::string());
+		Begin({"kept"});
+		auto Handle = Host::NewEnv();
+		CheckStory(std::string(FEnv(Handle.get())["kept.order"].CallDynamic("kept_story").AsStr()));
+		CHECK_EQ(Host::Translate("fr", "Kept", "Word", "kept"), std::string("gard\303\251"));
+		CHECK_EQ(Server::Handle("GET", "/kept/this", "").Body, std::string("kept answers GET /kept/this"));
+		CHECK_EQ(Server::Handle("POST", "/keptform", "name=Ann", {{Server::BodyKind, "application/x-www-form-urlencoded"}, {Server::RemoteAddress, "203.0.113.7"}}).Body, std::string("kept hears Ann from somewhere"));
 	}
-});
+
+	void MountingReleasedTestsEach()
+	{
+		Run("libraries: one of an interface that is taken is read, and none of another, with other structs or another table of functions (407)", []
+		{
+			const auto Why = [](uint32_t Version, uint64_t Layout, size_t InfoSize)
+			{
+				st_app_info Info{};
+				Info.abi_version = Version;
+				Info.layout_hash = Layout;
+				Info.struct_size = NumberAs<uint32_t>(InfoSize);
+				return Core::WhyUnreadable(Info);
+			};
+			constexpr uint64_t Ours = STRATA_LAYOUT_HASH;
+			constexpr unsigned TableBits = STRATA_LAYOUT_TABLE_BITS;
+			constexpr uint64_t OneFunction = uint64_t{sizeof(void*)} << TableBits;
+			constexpr size_t Size = sizeof(st_app_info);
+			CHECK_EQ(Why(STRATA_ABI_VERSION, Ours, Size), std::string());
+			CHECK_EQ(Why(STRATA_ABI_VERSION, Ours, Size - sizeof(void*)), std::string()); // before the last field was added
+			const std::string Differs = "its data layout does not match this host (different SDK headers or struct packing settings)";
+			CHECK_EQ(Why(STRATA_ABI_VERSION, Ours + OneFunction, Size), Differs);
+			CHECK_EQ(Why(STRATA_ABI_VERSION, Ours + 1, Size), Differs);
+			CHECK_EQ(Why(STRATA_ABI_VERSION, Ours ^ (uint64_t{1} << (TableBits - 1)), Size), Differs);
+			CHECK_EQ(Why(STRATA_ABI_VERSION, Ours, Size + 1), Differs);
+			// One built while its interface was still being made: another function may stand where this host's stands.
+			CHECK_EQ(Why(STRATA_ABI_VERSION, Ours - OneFunction, Size), "it was built with a table of host functions its interface was never released with: it has to be rebuilt");
+			CHECK_EQ(Why(STRATA_ABI_OLDEST, Ours, Size), std::string());
+			const auto Refused = [](uint32_t Version, const std::string& Then)
+			{ return "it was built for Strata interface v" + std::to_string(Version) + ", this host speaks v" + std::to_string(STRATA_ABI_VERSION) + Then; };
+			CHECK_EQ(Why(STRATA_ABI_OLDEST - 1, Ours, Size), Refused(STRATA_ABI_OLDEST - 1, ": it has to be rebuilt for this one"));
+			CHECK_EQ(Why(STRATA_ABI_VERSION + 1, Ours, Size), Refused(STRATA_ABI_VERSION + 1, ": it needs a newer Strata, or has to be rebuilt for this one"));
+		});
+		Run("released: the app that is kept at the next release runs, and tells its story", []
+		{
+			RunKept("kept", [](const std::string& Story)
+			{
+				CHECK_EQ(Story, std::string(KeptStory));
+			});
+		});
+		const std::filesystem::path Released = STRATA_SOURCE_DIR "/tests/released"; // not there before the first release
+		if (!std::filesystem::exists(Released))
+		{
+			return;
+		}
+		for (const auto& Folder : std::filesystem::directory_iterator(Released))
+		{
+			const std::string Number = Folder.path().filename().string();
+			const auto CheckStory = [&](const std::string& Story)
+			{ CheckStillSo(Folder.path() / "story.txt", Story); };
+			const std::string Runs = "released: an app built for interface " + Number + " runs, not built again, as it did then";
+			Run(Runs.c_str(), [&]
+			{ RunKept("released-" + Number, CheckStory); });
+			const std::string Again = "released: an app written for interface " + Number + " builds unchanged with today's headers, and then runs as it did";
+			Run(Again.c_str(), [&]
+			{ RunKept("now-" + Number, CheckStory); });
+			const std::string There = "released: what apps built for interface " + Number + " build on is still there";
+			Run(There.c_str(), [&]
+			{
+				Begin({});
+				auto Handle = Host::NewEnv();
+				CheckStillSo(Folder.path() / "promise.txt", PromiseText(FEnv(Handle.get())));
+			});
+		}
+	}
+} // namespace
+
+extern const FArea MountingReleasedTests;
+constinit const FArea MountingReleasedTests("released", {}, MountingReleasedTestsEach);

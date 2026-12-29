@@ -1,6 +1,14 @@
 // What a database keeps about its apps: which are installed, at which version, and what its admin chose about them.
 #include "mounting/StoredApps.h"
+#include "Strata/Sdk.h"
 #include "storage/Store.h"
+
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -8,7 +16,7 @@ namespace Strata::Core
 	namespace
 	{
 
-		const char* ChoicePrefix = "strata.apps."; // ir.config_parameter keys: strata.apps.<app> = "off" or "run anyway: ..."
+		constexpr std::string_view ChoicePrefix = "strata.apps."; // ir.config_parameter keys: strata.apps.<app> = "off" or "run anyway: ..."
 
 		// Keeps the admin's choice for one app in ir.config_parameter ("" takes it away).
 		void KeepChoice(IStore& Store, const std::string& App, const std::string& Value)
@@ -16,7 +24,7 @@ namespace Strata::Core
 			FStoreTerm Term;
 			Term.Column = "key";
 			Term.OperatorCode = ST_EQ;
-			Term.Value = FVal::OfStr(ChoicePrefix + App);
+			Term.Value = FVal::OfStr(std::string(ChoicePrefix) + App);
 			// access: none, the system keeps an administrator's choice about an app
 			const std::vector<st_id> Ids = Store.Search("ir_config_parameter", {Term}, {});
 			if (Value.empty())
@@ -29,46 +37,68 @@ namespace Strata::Core
 			}
 			else
 			{
-				Store.Insert("ir_config_parameter", FRow{{"key", FVal::OfStr(ChoicePrefix + App)}, {"value", FVal::OfStr(Value)}});
+				Store.Insert("ir_config_parameter", FRow{{"key", FVal::OfStr(std::string(ChoicePrefix) + App)}, {"value", FVal::OfStr(Value)}});
 			}
 		}
 
 	} // namespace
 
+	std::string FStoredApps::VersionOf(const std::string& App) const
+	{
+		const auto Version = Versions.find(App);
+		return Version == Versions.end() ? std::string() : Version->second;
+	}
+
 	FStoredApps ReadStoredApps(IStore& Store)
 	{
-		FStoredApps Stored;
+		std::set<std::string> Installed;
+		std::map<std::string, std::string> Versions;
+		std::map<std::string, std::string> Choices;
 		// access: none, the system reads which apps are installed and the choices kept about them, before any user exists
 		for (const std::string& Name : Store.LoadApps())
 		{
-			Stored.Installed.insert(Name);
+			Installed.insert(Name);
 		}
-		if (Stored.Installed.empty())
+		if (Installed.empty())
 		{
-			return Stored; // a new database: its tables are not there yet
+			return {}; // a new database: its tables are not there yet
 		}
 		// access: none, the system reads which apps are installed and the choices kept about them, before any user exists
 		const std::vector<st_id> Modules = Store.Search("ir_module_module", {}, {});
 		for (const std::vector<FVal>& Row : Store.Read("ir_module_module", Modules, {"name", "state", "latest_version"}))
 		{
-			if (Row.size() == 3 && Row[1].Text() == "installed")
+			if (Row.size() == 3 && Row.at(1).Text() == "installed")
 			{
-				Stored.Versions[Row[0].Text()] = Row[2].IsNull() ? "" : Row[2].Text();
+				Versions[Row.at(0).Text()] = Row.at(2).IsNull() ? "" : Row.at(2).Text();
 				// Its own row says installed, the list does not: its removal saved the list and stopped before its deletion was
 				// saved (one transaction with that row). Nothing of it went, and it is installed as it was (problem 272).
-				Stored.Installed.insert(Row[0].Text());
+				Installed.insert(Row.at(0).Text());
 			}
 		}
+		std::map<std::string, std::string> Builds = Store.LoadAppBuilds(); // access: none, as above; no model reaches it
 		// access: none, as above
 		const std::vector<st_id> Parameters = Store.Search("ir_config_parameter", {}, {});
 		for (const std::vector<FVal>& Row : Store.Read("ir_config_parameter", Parameters, {"key", "value"}))
 		{
-			if (Row.size() == 2 && Row[0].Text().rfind(ChoicePrefix, 0) == 0)
+			if (Row.size() == 2 && Row.at(0).Text().starts_with(ChoicePrefix))
 			{
-				Stored.Choices[Row[0].Text().substr(std::string(ChoicePrefix).size())] = Row[1].Text();
+				Choices[Row.at(0).Text().substr(ChoicePrefix.size())] = Row.at(1).Text();
 			}
 		}
-		return Stored;
+		return {.Installed = std::move(Installed), .Versions = std::move(Versions), .Choices = std::move(Choices), .Builds = std::move(Builds)};
+	}
+
+	std::set<std::string> AppsToRun(const FStoredApps& Stored, const std::set<std::string>& Off)
+	{
+		std::set<std::string> Want{"base"};
+		for (const std::string& Name : Stored.Installed)
+		{
+			if (!Off.contains(Name))
+			{
+				Want.insert(Name);
+			}
+		}
+		return Want;
 	}
 
 	void KeepChoices(IStore& Store, const std::map<std::string, std::string>& Choices)

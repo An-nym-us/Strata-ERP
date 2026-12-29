@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Scraps and their reasons: the lists, the form, the slip on paper, and the way to them from a transfer. -->
+<odoo>
+    <record id="view_scrap_reason_list" model="ir.ui.view">
+        <field name="name">stock.scrap.reason.tag.list</field>
+        <field name="model">stock.scrap.reason.tag</field>
+        <field name="arch" type="xml">
+            <list editable="bottom">
+                <field name="sequence" widget="handle"/>
+                <field name="name"/>
+            </list>
+        </field>
+    </record>
+    <record id="action_scrap_reason" model="ir.actions.act_window">
+        <field name="name">Scrap Reasons</field>
+        <field name="res_model">stock.scrap.reason.tag</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html"><p>No reasons yet.</p><p>Write down why goods are scrapped, such as broken in transport or out of date, to see later what costs you the most.</p></field>
+    </record>
+
+    <record id="view_scrap_search" model="ir.ui.view">
+        <field name="name">stock.scrap.search</field>
+        <field name="model">stock.scrap</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="product_id"/>
+                <field name="lot_id" groups="stock.group_production_lot"/>
+                <field name="origin"/>
+                <field name="scrap_reason_tag_ids"/>
+                <filter name="draft" string="Draft" domain="[('state', '=', 'draft')]"/>
+                <filter name="done" string="Done" domain="[('state', '=', 'done')]"/>
+                <group>
+                    <filter name="by_product" string="Product" context="{'group_by': 'product_id'}"/>
+                    <filter name="by_place" string="Source Location" context="{'group_by': 'location_id'}" groups="stock.group_stock_multi_locations"/>
+                    <filter name="by_month" string="Date" context="{'group_by': 'date_done:month'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="view_scrap_list" model="ir.ui.view">
+        <field name="name">stock.scrap.list</field>
+        <field name="model">stock.scrap</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="name"/>
+                <field name="date_done"/>
+                <field name="product_id"/>
+                <field name="scrap_qty"/>
+                <field name="uom_id" groups="stock.group_uom"/>
+                <field name="location_id" groups="stock.group_stock_multi_locations"/>
+                <field name="scrap_location_id" groups="stock.group_stock_multi_locations"/>
+                <field name="scrap_reason_tag_ids" widget="many2many_tags"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+                <field name="state"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_scrap_form" model="ir.ui.view">
+        <field name="name">stock.scrap.form</field>
+        <field name="model">stock.scrap</field>
+        <field name="arch" type="xml">
+            <form string="Scrap">
+                <header>
+                    <button name="action_validate" string="Validate" type="object" class="btn-primary" invisible="state != 'draft'" help="The goods leave the stock."/>
+                    <field name="state" widget="statusbar"/>
+                </header>
+                <sheet>
+                    <h1>
+                        <field name="name" readonly="1"/>
+                    </h1>
+                    <group>
+                        <group name="goods">
+                            <field name="product_id" domain="[('type', '=', 'consu')]" readonly="state == 'done'"/>
+                            <field name="scrap_qty" readonly="state == 'done'"/>
+                            <field name="uom_id" groups="stock.group_uom" readonly="state == 'done'"/>
+                            <field name="lot_id" groups="stock.group_production_lot" readonly="state == 'done'" invisible="state == 'done' and not lot_id"/>
+                            <field name="package_id" groups="stock.group_tracking_lot" readonly="state == 'done'" invisible="state == 'done' and not package_id"/>
+                            <field name="owner_id" groups="stock.group_tracking_owner" readonly="state == 'done'" invisible="state == 'done' and not owner_id"/>
+                            <field name="should_replenish" readonly="state == 'done'"/>
+                            <field name="scrap_reason_tag_ids" widget="many2many_tags"/>
+                        </group>
+                        <group name="places">
+                            <field name="location_id" groups="stock.group_stock_multi_locations" readonly="state == 'done'"/>
+                            <field name="scrap_location_id" groups="stock.group_stock_multi_locations" readonly="state == 'done'"/>
+                            <field name="picking_id" readonly="state == 'done'" invisible="state == 'done' and not picking_id"/>
+                            <field name="origin" readonly="state == 'done'"/>
+                            <field name="date_done" invisible="state != 'done'"/>
+                            <field name="move_id" readonly="1" invisible="state != 'done'"/>
+                            <field name="company_id" groups="base.group_multi_company" readonly="state == 'done'"/>
+                        </group>
+                    </group>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+    <record id="document_scrap" model="ir.ui.view">
+        <field name="name">stock.scrap.document</field>
+        <field name="model">stock.scrap</field>
+        <field name="arch" type="xml">
+            <document string="Scrap Slip">
+                <title string="Scrap"><field name="name"/></title>
+                <group>
+                    <field name="date_done" string="Date"/>
+                    <field name="location_id" string="From"/>
+                    <field name="picking_id"/>
+                    <field name="origin"/>
+                    <field name="scrap_reason_tag_ids" string="Reason"/>
+                </group>
+                <group>
+                    <field name="product_id"/>
+                    <field name="lot_id" groups="stock.group_production_lot"/>
+                    <field name="package_id" groups="stock.group_tracking_lot"/>
+                    <field name="owner_id" groups="stock.group_tracking_owner"/>
+                    <field name="scrap_qty"/>
+                    <field name="uom_id"/>
+                </group>
+            </document>
+        </field>
+    </record>
+
+    <record id="action_stock_scrap" model="ir.actions.act_window">
+        <field name="name">Scrap</field>
+        <field name="res_model">stock.scrap</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_scrap_search"/>
+        <field name="help" type="html"><p>Nothing scrapped.</p><p>Scrapping takes goods that are broken or out of date out of the stock, and says why.</p></field>
+    </record>
+    <record id="action_transfer_scraps" model="ir.actions.act_window">
+        <field name="name">Scrap of the Transfer</field>
+        <field name="res_model">stock.scrap</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('picking_id', '=', active_id)]</field>
+        <field name="context">{'default_picking_id': active_id}</field>
+        <field name="help" type="html"><p>Nothing of this transfer was scrapped.</p><p>Press New when goods of it are broken: they leave the stock, and the transfer shows it.</p></field>
+    </record>
+    <record id="view_picking_form_scrap" model="ir.ui.view">
+        <field name="name">stock.picking.form.scrap</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="view_picking_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button type="linked" name="stock.scrap.picking_id" string="Scrap" icon="trash" action="%(action_transfer_scraps)d" invisible="state in ('draft', 'cancel')" help="What of these goods was scrapped, and scrapping more."/>
+            </xpath>
+        </field>
+    </record>
+
+    <menuitem id="menu_stock_scrap" name="Scrap" parent="menu_stock_operations" action="action_stock_scrap" sequence="70" groups="stock.group_stock_user"/>
+    <menuitem id="menu_stock_scrap_reason" name="Scrap Reasons" parent="menu_stock_configuration" action="action_scrap_reason" sequence="60" groups="stock.group_stock_manager"/>
+</odoo>

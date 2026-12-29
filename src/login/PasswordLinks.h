@@ -1,9 +1,11 @@
 // Strata: links that let somebody choose a password: an invitation for someone new, and one for who forgot theirs. Each works
-// once and for a day (the owner, 2026-12-15); a user has one at a time. The mail app sends them when it has a server to.
+// once and for a day (the owner, 2026-12-15); a user has one at a time, and the one before until the letter with the next went out. The mail app sends them when it has a server to.
 #pragma once
 #include "login/Auth.h"
+#include "login/Passwords.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -16,15 +18,21 @@ namespace Strata::Core::Auth
 	struct FPasswordLink
 	{
 		EResult Result = EResult::Wrong;
-		std::string Why;   // Refused: why not
-		std::string Key;   // the link's key, for whoever asked to pass on; empty when it went out by mail
-		std::string Email; // where it was sent
-		std::string Login; // ChooseWithLink: the login to log in with now
+		std::string Why{};   // Refused: why not
+		std::string Key{};   // the link's key, for whoever asked to pass on; empty when it went out by mail
+		std::string Email{}; // where it is on its way to
+		std::string Login{}; // ChooseWithLink: the login to log in with now
 	};
 
 	// Someone who manages users has a link made for another user, giving their own password again. It goes out by mail
 	// if it can, else its key is in the answer.
 	FPasswordLink MakePasswordLink(const FAsker& By, std::string_view OwnPassword, st_id ToUid);
+	// Someone who manages users says, with their own password, that the e-mail address of this user counts: the links to
+	// choose a password go to it from now on, those made before open nothing, and the address before is told. `Shown` is the
+	// address as they saw it; is the user's another one by now, nothing is confirmed. Refused for a user they may not change.
+	FChange ConfirmAddress(const FAsker& By, std::string_view OwnPassword, st_id Uid, std::string_view Shown);
+	// Where the links of this user go while a new address of theirs awaits that (empty: nowhere); nothing when none waits.
+	std::optional<std::string> AddressUntilConfirmed(st_id Uid);
 	// Someone who manages users takes back the user's link, if there is one and they may see the user, and it is written
 	// down. Nothing to tell either way: the answer is the same whether there was one or not.
 	void EndPasswordLink(st_id ByUid, st_id ToUid);

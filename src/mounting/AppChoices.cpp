@@ -1,10 +1,24 @@
 // What an administrator is told about the apps of a database, and the choices made from it: switch an app off or on, or run
 // it though its library does not match.
+#include "basics/Text.h"
+#include "Strata/Host.h"
+#include "Strata/Sdk.h"
+#include "models/Definitions.h"
+#include "mounting/AppLibraries.h"
 #include "mounting/AppProblems.h"
 #include "mounting/Runtime.h"
 #include "mounting/StoredApps.h"
+#include "storage/Store.h"
 
+#include <exception>
+#include <iostream>
+#include <map>
+#include <memory>
 #include <mutex>
+#include <set>
+#include <shared_mutex>
+#include <string>
+#include <vector>
 
 namespace Strata::Host
 {
@@ -23,13 +37,13 @@ namespace Strata::Host
 				for (const std::string& Other : Installed)
 				{
 					const FAppDef* const App = Apps.Find(Other);
-					if (!App || Other == "base")
+					if ((App == nullptr) || Other == "base")
 					{
 						continue;
 					}
 					for (const std::string& NeededApp : App->Depends)
 					{
-						const bool bLinked = bNeededBy ? Found.count(NeededApp) && !Found.count(Other) : Found.count(Other) && !Found.count(NeededApp) && NeededApp != "base";
+						const bool bLinked = bNeededBy ? (Found.contains(NeededApp)) && (!Found.contains(Other)) : (Found.contains(Other)) && (!Found.contains(NeededApp)) && NeededApp != "base";
 						if (bLinked)
 						{
 							Found.insert(bNeededBy ? Other : NeededApp);
@@ -46,10 +60,10 @@ namespace Strata::Host
 		std::string WhatIsAccepted(const FRuntime& Runtime, const std::string& Name)
 		{
 			const FAppLibraries::FWeak* const Weak = Runtime.Libraries.FindWeak(Name);
-			const FAppDef* const App = Runtime.Apps.Find(Weak ? Weak->App : Name);
-			if (!App)
+			const FAppDef* const App = Runtime.Apps.Find((Weak != nullptr) ? Weak->App : Name);
+			if (App == nullptr)
 			{
-				if (!Weak)
+				if (Weak == nullptr)
 				{
 					throw FError("app '" + Name + "' is not mounted: there is nothing to run");
 				}
@@ -86,7 +100,7 @@ namespace Strata::Host
 			{
 				for (const std::string& Name : LinkedApps(Runtime.Apps, Stored.Installed, App, false))
 				{
-					if (Next.count(Name) && Next[Name] == "off")
+					if ((Next.contains(Name)) && Next[Name] == "off")
 					{
 						Next.erase(Name);
 					}
@@ -98,7 +112,7 @@ namespace Strata::Host
 			}
 			else
 			{
-				throw FError("the choices are \"off\", \"on\" and \"run anyway\"");
+				throw FError(R"(the choices are "off", "on" and "run anyway")");
 			}
 			return Next;
 		}
@@ -109,7 +123,7 @@ namespace Strata::Host
 			std::map<std::string, std::string> Changed;
 			for (const auto& [App, Choice] : Was)
 			{
-				if (!Now.count(App))
+				if (!Now.contains(App))
 				{
 					Changed[App] = "";
 				}
@@ -132,8 +146,8 @@ namespace Strata::Host
 		try
 		{
 			FRuntime& Runtime = TheRuntime();
-			std::unique_lock Lock(Runtime.Mutex);
-			if (!Storage.empty() && Runtime.OpenDatabase())
+			std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
+			if (!Storage.empty() && (Runtime.OpenDatabase() != nullptr))
 			{
 				throw FError("a database is open: check that one with no storage named, or close it first");
 			}
@@ -155,7 +169,7 @@ namespace Strata::Host
 	std::vector<FAppProblem> CheckMountedApps()
 	{
 		FRuntime& Runtime = TheRuntime();
-		std::unique_lock Lock(Runtime.Mutex);
+		std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
 		FStoredApps Stored;
 		for (const FAppDef* App : Runtime.Apps.Mounted())
 		{
@@ -166,7 +180,7 @@ namespace Strata::Host
 		AddClassProblems(Stored, Off, Out);
 		for (const auto& [File, Refusal] : Runtime.Libraries.Refused())
 		{
-			if (!Runtime.Apps.Find(Refusal.App)) // stale or refused: installed, it would keep the database shut
+			if (Runtime.Apps.Find(Refusal.App) == nullptr) // stale or refused: installed, it would keep the database shut
 			{
 				Out.push_back(Problem(FAppProblem::Error, Refusal.App, "library '" + File + "' was not mounted: " + Refusal.Path + ": " + Refusal.Why));
 			}
@@ -179,8 +193,8 @@ namespace Strata::Host
 		try
 		{
 			FRuntime& Runtime = TheRuntime();
-			std::unique_lock Lock(Runtime.Mutex);
-			if (Runtime.OpenDatabase())
+			std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
+			if (Runtime.OpenDatabase() != nullptr)
 			{
 				throw FError("close the database first: a choice is read when it is opened");
 			}
@@ -191,8 +205,8 @@ namespace Strata::Host
 			const std::unique_ptr<IStore> Store = MakeStore(Storage);
 			const FStoredApps Stored = ReadStoredApps(*Store);
 			const FAppLibraries::FWeak* const Weak = Runtime.Libraries.FindWeak(App);
-			const std::string AppName = Weak ? Weak->App : App;
-			if (AppName == "base" || !Stored.Installed.count(AppName))
+			const std::string AppName = (Weak != nullptr) ? Weak->App : App;
+			if (AppName == "base" || (!Stored.Installed.contains(AppName)))
 			{
 				throw FError(AppName == "base" ? "the base app always runs" : "app '" + AppName + "' is not installed in this database");
 			}
@@ -216,20 +230,25 @@ namespace Strata::Host
 		try
 		{
 			FRuntime& Runtime = TheRuntime();
-			std::unique_lock Lock(Runtime.Mutex);
+			std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
 			const FAppLibraries::FWeak* const Weak = Runtime.Libraries.FindWeak(Name);
-			if (!Weak || Weak->bRuns)
+			if ((Weak == nullptr) || Weak->bRuns)
 			{
 				throw FError("there is no library '" + Name + "' that was refused for the protections it was built without");
 			}
 			// The choice is stored first: a library that runs without it would be gone at the next
 			// start, and with it whatever was installed from it meanwhile.
-			const std::string App = Weak->App, Path = Weak->Path, Choice = WeakChoice(Weak->Missing);
+			const std::string App = Weak->App;
+			const std::string Path = Weak->Path;
+			const std::string Choice = WeakChoice(Weak->Missing);
+			const std::string File = Utf8Of(PathFrom(Path).stem());
 			KeepChoices(Runtime.OwningDatabase().Connections.LiveSchema(), {{App, Choice}});
-			if (!Runtime.Libraries.Mount(Path, ErrorText, true)) // untested: the library was read when it was refused; only a file that went away since fails here
-			{
-				KeepChoices(Runtime.OwningDatabase().Connections.LiveSchema(), {{App, std::string()}}); // untested: as above
-				return false;                                                                           // untested: as above
+			if (std::string WithPath; !Runtime.Libraries.Mount(Path, WithPath, true))
+			{ // its file went away, or it is not the one that was looked at, or not allowed any more
+				KeepChoices(Runtime.OwningDatabase().Connections.LiveSchema(), {{App, std::string()}});
+				std::cerr << "strata server: not mounted: " << WithPath << "\n";
+				ErrorText = "'" + Name + "' is not taken: " + Runtime.Libraries.Refused().at(File).Why; // without its path, which is not the asker's business
+				return false;
 			}
 			return true;
 		}

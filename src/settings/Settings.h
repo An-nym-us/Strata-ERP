@@ -16,7 +16,7 @@ namespace Strata::Core
 	// decided where res.config.settings and res.users.settings give their values.
 	FVal ReadSetting(FEnv* Env, st_name Key);
 	// Keeps a value for that company or user. Outside sudo the user must be allowed to change it.
-	void WriteSetting(FEnv* Env, st_name Key, const FVal& Value);
+	void WriteSetting(FEnv* Env, st_name Key, const FVal& Given);
 	// Whether the yes-or-no setting that answers for this role name is on; nothing when none does.
 	std::optional<bool> SwitchFor(FEnv* Env, const std::string& Role);
 	// Brings the rows of ir.setting in line with the settings an app declares now, as it is installed

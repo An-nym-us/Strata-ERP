@@ -1,0 +1,101 @@
+/* A record's smart buttons (SmartButtons.vue): in the line above the form, or a row of their own that scrolls sideways. */
+.smart-buttons {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.smart-buttons .gives-way {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  width: max-content;
+  min-width: 100%;
+}
+
+.smart-buttons.row {
+  margin-bottom: 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.smart-buttons.row .gives-way {
+  justify-content: flex-start;
+}
+
+.btn.smart {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  padding: 0 11px;
+}
+
+.btn.smart:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.smart-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: 10px;
+  color: #fff;
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+svg.smart-icon {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.smart:hover:not(:disabled) .smart-icon {
+  transform: translateY(-1px) scale(1.15);
+}
+
+.smart-count {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  text-align: right;
+  animation: smart-count var(--dur-slow) var(--ease-out);
+}
+
+/* None yet: still there to begin one, but not in the way. */
+.smart.none .smart-count {
+  color: var(--ink-soft);
+  font-weight: 500;
+}
+
+.smart.none svg.smart-icon {
+  stroke: var(--ink-soft);
+}
+
+.sp-item.smart {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+@keyframes smart-count {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* On a phone: as wide as the screen, to its edges, each as tall as a finger needs. */
+:root.is-phone .smart-buttons.row {
+  margin: 0 calc(-1 * var(--space)) var(--space);
+  padding: 0 var(--space);
+}
+
+:root.is-phone .btn.smart {
+  height: var(--tap);
+  border-radius: 12px;
+}

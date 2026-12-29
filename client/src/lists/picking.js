@@ -5,6 +5,9 @@ import { device } from '../shared/device.js'
 
 export const HOLD_MS = 500 // how long a finger rests on a row to pick it
 
+// The menu a long press opens on some phones: not over a row being picked. The right button of a mouse keeps its own.
+export const noMenu = (event) => device.touch && event.preventDefault()
+
 export function usePicking(toggle, picking) {
   let timer = null
   let held = false
@@ -33,7 +36,5 @@ export function usePicking(toggle, picking) {
     }
     return false
   }
-  // The menu a long press opens on some phones: not over a row being picked.
-  const noMenu = (event) => device.touch && event.preventDefault()
-  return { hold, letGo, tookTap, noMenu }
+  return { hold, letGo, tookTap }
 }

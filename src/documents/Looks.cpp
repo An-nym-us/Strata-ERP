@@ -2,9 +2,13 @@
 // and filled; where things stand is the same in all of them, so that a folded letter fits its envelope in each.
 #include "documents/Document.h"
 #include "documents/Pages.h"
+#include "documents/Paper.h"
 #include "documents/TableDrawing.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <string>
+#include <vector>
 
 namespace Strata::Documents
 {
@@ -19,6 +23,11 @@ namespace Strata::Documents
 				: Paper(InPaper), Document(InDocument), Pages(InPaper, Sender, InLook), Look(Pages.LookOf())
 			{
 			}
+			FDrawing(const FDrawing&) = delete;
+			FDrawing& operator=(const FDrawing&) = delete;
+			FDrawing(FDrawing&&) = delete;
+			FDrawing& operator=(FDrawing&&) = delete;
+			~FDrawing() = default;
 
 			void DrawAll(const std::string& PageWords)
 			{
@@ -44,11 +53,7 @@ namespace Strata::Documents
 						DrawWords(Part);
 					}
 				}
-				for (size_t Page = First; Page < Paper.Pages(); ++Page)
-				{
-					Paper.GoToPage(Page);
-					Pages.DrawFoot(PageWords, Page - First + 1, Paper.Pages() - First);
-				}
+				Pages.DrawFeet(PageWords, First);
 			}
 
 		private:
@@ -60,7 +65,8 @@ namespace Strata::Documents
 			// Whom it is for, at the right, as a window envelope shows it; then what it is.
 			void DrawOpening()
 			{
-				const double Wide = Look.Inside * 0.42, FromLeft = Look.Right - Wide;
+				const double Wide = Look.Inside * 0.42;
+				const double FromLeft = Look.Right - Wide;
 				double End = Pages.Down();
 				if (!Document.Addressee.empty())
 				{
@@ -72,8 +78,9 @@ namespace Strata::Documents
 					}
 				}
 				Pages.GoTo(End + 20);
-				Pages.MakeRoom(static_cast<double>(Paper.LinesOf(Document.Title, Look.InPrimary(Look.Shape.TitleSize), Look.Inside).size()) * Step(Look.InPrimary(Look.Shape.TitleSize)));
-				Pages.GoTo(Pages.WriteLines({Document.Title}, Look.Side, Pages.Down(), Look.Inside, Look.InPrimary(Look.Shape.TitleSize)) + 10);
+				const FTextStyle Style = Look.InPrimary(Look.Shape.TitleSize);
+				Pages.MakeRoom(Pages.DeepOf(Document.Title, Look.Inside, Style));
+				Pages.GoTo(Pages.WriteLines({Document.Title}, Look.Side, Pages.Down(), Look.Inside, Style) + 10);
 			}
 
 			// Short ones side by side; one with a lot to say stands below them as a text, which can go on over the pages.
@@ -85,9 +92,9 @@ namespace Strata::Documents
 				for (const FFact& Fact : Part.Facts)
 				{
 					// untested (> as >=): a fact exactly a third of the page high stands well either way
-					if (static_cast<double>(Paper.LinesOf(Fact.Value, Look.Plain, Look.Inside / static_cast<double>(MostBeside) - 12).size()) * Step(Look.Plain) > (Pages.Bottom() - Pages.Top()) / 3)
+					if (Pages.DeepOf(Fact.Value, (Look.Inside / static_cast<double>(MostBeside)) - 12, Look.Plain) > (Pages.Bottom() - Pages.Top()) / 3)
 					{
-						Texts.push_back({FPart::EKind::Words, Fact.Label, Fact.Value, {}, {}, {}});
+						Texts.push_back({.Kind = FPart::EKind::Words, .Heading = Fact.Label, .Text = Fact.Value, .Facts = {}, .Columns = {}, .Rows = {}});
 					}
 					else
 					{
@@ -110,15 +117,15 @@ namespace Strata::Documents
 					double Deep = 0;
 					for (size_t Index = 0; Index < Beside; ++Index)
 					{
-						Deep = std::max(Deep, static_cast<double>(Paper.LinesOf(Facts[First + Index].Value, Look.Plain, Wide - 12).size()) * Step(Look.Plain));
+						Deep = std::max(Deep, Pages.DeepOf(Facts.at(First + Index).Value, Wide - 12, Look.Plain));
 					}
 					Deep += Step(Look.Small);
 					Pages.MakeRoom(Deep + 12);
 					for (size_t Index = 0; Index < Beside; ++Index)
 					{
-						const FFact& Fact = Facts[First + Index];
-						const double FromLeft = Look.Side + Wide * static_cast<double>(Index) + (Look.Shape.bFrames ? 6 : 0);
-						Pages.WriteAt(Fact.Label, FromLeft, Pages.Down(), {8, true, Look.Shape.bStripes || Look.Shape.bBand ? Look.Primary : Quiet});
+						const FFact& Fact = Facts.at(First + Index);
+						const double FromLeft = Look.Side + (Wide * static_cast<double>(Index)) + (Look.Shape.bFrames ? 6 : 0);
+						Pages.WriteAt(Fact.Label, FromLeft, Pages.Down(), {.Size = 8, .bBold = true, .Color = Look.Shape.bStripes || Look.Shape.bBand ? Look.Primary : Quiet});
 						Pages.WriteLines({Fact.Value}, FromLeft, Pages.Down() + Step(Look.Small), Wide - 12, Look.Plain);
 					}
 					if (Look.Shape.bFrames)
@@ -131,13 +138,17 @@ namespace Strata::Documents
 
 			void DrawTotals(const FPart& Part)
 			{
-				const double Wide = Look.Inside * 0.45, FromLeft = Look.Right - Wide;
-				Pages.MakeRoom(static_cast<double>(Part.Facts.size()) * (Step(Look.Plain) + 6) + 10);
+				const double Wide = Look.Inside * 0.45;
+				const double FromLeft = Look.Right - Wide;
+				Pages.MakeRoom((static_cast<double>(Part.Facts.size()) * (Step(Look.Plain) + 6)) + 10);
 				for (size_t Index = 0; Index < Part.Facts.size(); ++Index)
 				{
 					const bool bLast = Index + 1 == Part.Facts.size();
-					const FTextStyle Style = !bLast ? Look.Plain : Look.Shape.bBand ? FTextStyle{11, true, Look.OnPrimary()}
-					                                                                : Look.InPrimary(11);
+					FTextStyle Style = Look.Plain;
+					if (bLast)
+					{
+						Style = Look.Shape.bBand ? FTextStyle{.Size = 11, .bBold = true, .Color = Look.OnPrimary()} : Look.InPrimary(11);
+					}
 					const double Deep = Step(Style) + 6;
 					Pages.MakeRoom(Deep);
 					if (bLast && Look.Shape.bBand)
@@ -148,8 +159,9 @@ namespace Strata::Documents
 					{
 						Paper.DrawLine(FromLeft, Pages.Down(), Look.Right, Pages.Down(), 1, Look.Primary);
 					}
-					Pages.WriteAt(Part.Facts[Index].Label, FromLeft + 7, Pages.Down() + 3, Style);
-					Pages.WriteAt(Part.Facts[Index].Value, Look.Right - 7, Pages.Down() + 3, Style, true);
+					const FFact& Fact = Part.Facts.at(Index);
+					Pages.WriteAt(Fact.Label, FromLeft + 7, Pages.Down() + 3, Style);
+					Pages.WriteAt(Fact.Value, Look.Right - 7, Pages.Down() + 3, Style, true);
 					Pages.MoveDown(Deep);
 				}
 				Pages.MoveDown(16);
@@ -159,7 +171,7 @@ namespace Strata::Documents
 			{
 				if (!Part.Heading.empty())
 				{
-					Pages.MakeRoom(Step(Look.Bold) * 2 + 4);
+					Pages.MakeRoom((Step(Look.Bold) * 2) + 4);
 					Pages.WriteAt(Part.Heading, Look.Side, Pages.Down(), Look.InPrimary(Look.Bold.Size));
 					Pages.MoveDown(Step(Look.Bold) + 2);
 				}

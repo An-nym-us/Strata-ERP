@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- The root product category, as in Odoo. Inventory ships no sample products. -->
+    <record id="product_category_all" model="product.category">
+        <field name="name">All</field>
+    </record>
+</odoo>

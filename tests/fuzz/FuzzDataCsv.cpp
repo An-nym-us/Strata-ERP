@@ -2,6 +2,9 @@
 // file, and so the model ("res.partner.tag.csv"); otherwise it is fuzz.thing's. Undone afterwards.
 #include "Fuzz.h"
 
+#include <cstddef>
+#include <string>
+
 #include <mounting/Apps.h>
 #include <records/Environment.h>
 

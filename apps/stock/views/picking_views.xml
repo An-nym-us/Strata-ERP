@@ -1,0 +1,278 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Transfers: what is received, delivered and moved inside, as a list, a board, a calendar, charts and the form with its
+     moves and their lines. A button shows only when it can work; the server asks the same again (StockScreens.cpp). Other
+     parts of Inventory add to the form by the names of its header, groups, pages and lists: they stay. -->
+<odoo>
+    <record id="view_picking_search" model="ir.ui.view">
+        <field name="name">stock.picking.search</field>
+        <field name="model">stock.picking</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="partner_id"/>
+                <field name="origin"/>
+                <field name="picking_type_id"/>
+                <field name="user_id"/>
+                <filter name="my_transfers" string="My Transfers" domain="[('user_id', '=', uid)]"/>
+                <separator/>
+                <filter name="to_do" string="To Do" domain="[('state', 'not in', ['done', 'cancel'])]"/>
+                <filter name="draft" string="Drafts" domain="[('state', '=', 'draft')]"/>
+                <filter name="ready" string="Ready" domain="[('state', '=', 'assigned')]"/>
+                <filter name="waiting" string="Waiting" domain="[('state', 'in', ['confirmed', 'waiting'])]"/>
+                <filter name="done" string="Done" domain="[('state', '=', 'done')]"/>
+                <filter name="cancelled" string="Cancelled" domain="[('state', '=', 'cancel')]"/>
+                <separator/>
+                <filter name="late" string="Late" domain="[('state', 'in', ['confirmed', 'waiting', 'assigned']), ('scheduled_date', '&lt;', 'now')]"/>
+                <filter name="planned_today" string="Planned Today" domain="[('scheduled_date', '&gt;=', 'today'), ('scheduled_date', '&lt;', 'today +1d')]"/>
+                <separator/>
+                <filter name="receipts" string="Receipts" domain="[('picking_type_id.code', '=', 'incoming')]"/>
+                <filter name="deliveries" string="Deliveries" domain="[('picking_type_id.code', '=', 'outgoing')]"/>
+                <filter name="internal" string="Internal" domain="[('picking_type_id.code', '=', 'internal')]"/>
+                <separator/>
+                <filter name="urgent" string="Urgent" domain="[('priority', '=', '1')]"/>
+                <filter name="backorders" string="Backorders" domain="[('backorder_id', '!=', False)]"/>
+                <filter name="by_state" string="Status" context="{'group_by': 'state'}"/>
+                <filter name="by_type" string="Operation Type" context="{'group_by': 'picking_type_id'}"/>
+                <filter name="by_partner" string="Contact" context="{'group_by': 'partner_id'}"/>
+                <filter name="by_user" string="Responsible" context="{'group_by': 'user_id'}"/>
+                <filter name="by_origin" string="Source Document" context="{'group_by': 'origin'}"/>
+                <filter name="by_day" string="Scheduled Date" context="{'group_by': 'scheduled_date:day'}"/>
+            </search>
+        </field>
+    </record>
+
+    <record id="view_picking_list" model="ir.ui.view">
+        <field name="name">stock.picking.list</field>
+        <field name="model">stock.picking</field>
+        <field name="arch" type="xml">
+            <list>
+                <header>
+                    <button name="action_assign" string="Check Availability" type="object"/>
+                    <button name="action_validate" string="Validate" type="object" help="The stock of the selected transfers is where it goes from now on. What has to be decided first is asked once, for all of them."/>
+                </header>
+                <field name="priority" widget="priority"/>
+                <field name="name"/>
+                <field name="partner_id"/>
+                <field name="picking_type_id"/>
+                <field name="location_id" groups="stock.group_stock_multi_locations"/>
+                <field name="location_dest_id" groups="stock.group_stock_multi_locations"/>
+                <field name="user_id" widget="many2one_avatar_user"/>
+                <field name="scheduled_date"/>
+                <field name="origin"/>
+                <field name="backorder_id"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+                <field name="activity_date_deadline" widget="next_activity"/>
+                <field name="state"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_picking_kanban" model="ir.ui.view">
+        <field name="name">stock.picking.kanban</field>
+        <field name="model">stock.picking</field>
+        <field name="arch" type="xml">
+            <kanban default_group_by="picking_type_id" records_draggable="0" group_create="0" quick_create="0">
+                <field name="state"/>
+                <progressbar field="state" colors='{"assigned": "success", "confirmed": "warning", "waiting": "warning", "draft": "info", "cancel": "danger"}'/>
+                <card>
+                    <field name="name" class="card-name"/>
+                    <field name="partner_id" class="muted" invisible="not partner_id"/>
+                    <span class="muted" invisible="not origin"><field name="origin"/></span>
+                    <span class="muted" invisible="not backorder_id">Backorder of <field name="backorder_id"/></span>
+                    <footer>
+                        <field name="priority" widget="priority"/>
+                        <field name="scheduled_date" widget="remaining_days" invisible="state in ('done', 'cancel')"/>
+                        <field name="activity_date_deadline" widget="next_activity"/>
+                        <div class="ms-auto">
+                            <field name="state"/>
+                            <field name="user_id" widget="many2one_avatar_user"/>
+                        </div>
+                    </footer>
+                </card>
+            </kanban>
+        </field>
+    </record>
+
+    <record id="view_picking_calendar" model="ir.ui.view">
+        <field name="name">stock.picking.calendar</field>
+        <field name="model">stock.picking</field>
+        <field name="arch" type="xml">
+            <calendar string="Transfers" date_start="scheduled_date" color="picking_type_id" mode="week" quick_create="0">
+                <field name="partner_id"/>
+                <field name="picking_type_id"/>
+                <field name="state"/>
+            </calendar>
+        </field>
+    </record>
+
+    <record id="view_picking_graph" model="ir.ui.view">
+        <field name="name">stock.picking.graph</field>
+        <field name="model">stock.picking</field>
+        <field name="arch" type="xml">
+            <graph string="Transfers">
+                <field name="scheduled_date" interval="week"/>
+                <field name="picking_type_id"/>
+            </graph>
+        </field>
+    </record>
+
+    <record id="view_picking_pivot" model="ir.ui.view">
+        <field name="name">stock.picking.pivot</field>
+        <field name="model">stock.picking</field>
+        <field name="arch" type="xml">
+            <pivot string="Transfers">
+                <field name="picking_type_id" type="row"/>
+                <field name="state" type="col"/>
+            </pivot>
+        </field>
+    </record>
+
+    <!-- Where the form's smart buttons lead: before the form, which names them. -->
+    <record id="action_transfer_moves" model="ir.actions.act_window">
+        <field name="name">Moves of the Transfer</field>
+        <field name="res_model">stock.move</field>
+        <field name="view_mode">list,pivot,form</field>
+        <field name="domain">[('picking_id', '=', active_id)]</field>
+    </record>
+    <record id="action_transfer_backorders" model="ir.actions.act_window">
+        <field name="name">Backorders of the Transfer</field>
+        <field name="res_model">stock.picking</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('backorder_id', '=', active_id)]</field>
+        <field name="help" type="html"><p>Nothing was left over.</p><p>When only a part of a transfer is done, the rest goes to a backorder and is found here.</p></field>
+    </record>
+
+    <record id="view_picking_form" model="ir.ui.view">
+        <field name="name">stock.picking.form</field>
+        <field name="model">stock.picking</field>
+        <field name="arch" type="xml">
+            <form string="Transfer">
+                <header>
+                    <button name="action_confirm" string="Confirm" type="object" class="btn-primary" invisible="state != 'draft'" help="Plan the transfer: its moves wait for stock, or hold back what is free."/>
+                    <button name="action_validate" string="Validate" type="object" class="btn-primary" invisible="state in ('draft', 'done', 'cancel') or must_ask_approval or approval_state == 'to_approve'" help="The stock is where it goes from now on. When less is ready than was asked for, or goods are past their expiration date, you are asked first."/>
+                    <button name="action_assign" string="Check Availability" type="object" invisible="state not in ('confirmed', 'waiting', 'assigned') or availability == 'full'" help="Hold back the stock that is free now for this transfer."/>
+                    <button name="do_unreserve" string="Unreserve" type="object" invisible="state not in ('confirmed', 'waiting', 'assigned') or availability == 'none'" help="Let go of the stock held back for this transfer. What is picked stays."/>
+                    <button name="action_cancel" string="Cancel" type="object" invisible="state in ('done', 'cancel')" confirm="Cancel this transfer? The stock held back for it is let go of."/>
+                    <field name="state" widget="statusbar"/>
+                    <field name="has_expired_lots" groups="stock.group_production_lot" invisible="1"/>
+                    <field name="must_ask_approval" invisible="1"/>
+                    <field name="approval_state" invisible="1"/>
+                </header>
+                <sheet>
+                    <p groups="stock.group_production_lot" invisible="not has_expired_lots">Goods past their expiration date would go with this transfer. Detailed Operations shows which: take another lot there, or validate it all the same.</p>
+                    <div name="button_box" class="oe_button_box">
+                        <button type="linked" name="stock.move.picking_id" string="Moves" icon="moves" action="%(action_transfer_moves)d" invisible="state == 'draft'"/>
+                        <button type="linked" name="stock.picking.backorder_id" string="Backorders" icon="clock" action="%(action_transfer_backorders)d" invisible="state != 'done'"/>
+                    </div>
+                    <h1>
+                        <field name="priority" widget="priority"/>
+                        <field name="name" readonly="1" invisible="name == '/'"/>
+                    </h1>
+                    <group>
+                        <group name="main">
+                            <field name="picking_type_id" readonly="state != 'draft' or (name and name != '/')"/>
+                            <field name="partner_id" readonly="state in ('done', 'cancel')"/>
+                            <field name="location_id" groups="stock.group_stock_multi_locations" readonly="state != 'draft'"/>
+                            <field name="location_dest_id" groups="stock.group_stock_multi_locations" readonly="state != 'draft'"/>
+                            <field name="availability" invisible="state in ('draft', 'done', 'cancel')"/>
+                        </group>
+                        <group name="schedule">
+                            <field name="scheduled_date" readonly="state in ('done', 'cancel')"/>
+                            <field name="date_deadline" readonly="state in ('done', 'cancel')"/>
+                            <field name="date_done" invisible="state != 'done'"/>
+                            <field name="origin" placeholder="e.g. PO0032"/>
+                            <field name="backorder_id" readonly="1" invisible="not backorder_id"/>
+                            <field name="return_id" readonly="1" invisible="not return_id"/>
+                        </group>
+                    </group>
+                    <notebook name="transfer_pages">
+                        <page string="Operations" name="operations">
+                            <field name="move_ids" readonly="state in ('done', 'cancel')">
+                                <list editable="bottom">
+                                    <field name="product_id" domain="[('type', '=', 'consu')]" readonly="state and state != 'draft'"/>
+                                    <field name="description_picking" readonly="state and state != 'draft'"/>
+                                    <field name="product_uom_qty" readonly="state and state != 'draft'"/>
+                                    <field name="quantity" readonly="not state or state in ('draft', 'done', 'cancel')" column_invisible="parent.state == 'draft'"/>
+                                    <field name="uom_id" groups="stock.group_uom" readonly="not uom_id or (state and state != 'draft')"/>
+                                    <field name="state" readonly="1"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Detailed Operations" name="detailed_operations" invisible="state == 'draft'">
+                            <p class="muted" invisible="state in ('done', 'cancel')">Change a quantity when less or more is there, and add a line for what nobody asked for. Tick Picked on what is ready: once one line is ticked, only the ticked lines go.</p>
+                            <field name="move_line_ids" readonly="state in ('done', 'cancel')">
+                                <list editable="bottom">
+                                    <field name="product_id" domain="[('type', '=', 'consu')]" readonly="state"/>
+                                    <field name="location_id" groups="stock.group_stock_multi_locations" readonly="not location_id"/>
+                                    <field name="location_dest_id" groups="stock.group_stock_multi_locations" readonly="not location_dest_id"/>
+                                    <field name="quantity"/>
+                                    <field name="uom_id" groups="stock.group_uom" readonly="not uom_id"/>
+                                    <field name="picked"/>
+                                    <field name="state" column_invisible="1"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Additional Info" name="additional_info">
+                            <group>
+                                <group name="who">
+                                    <field name="user_id"/>
+                                    <field name="company_id" groups="base.group_multi_company" readonly="1"/>
+                                    <field name="owner_id" groups="stock.group_tracking_owner" readonly="state in ('done', 'cancel')"/>
+                                </group>
+                                <group name="how">
+                                    <field name="move_type" readonly="state in ('done', 'cancel')"/>
+                                    <field name="create_backorder"/>
+                                </group>
+                            </group>
+                            <!-- Printed for whoever gets the slip. What colleagues tell each other stands in the messages beside the form. -->
+                            <separator string="Text on the Printed Slip"/>
+                            <field name="note"/>
+                        </page>
+                    </notebook>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_picking_receipts" model="ir.actions.act_window">
+        <field name="name">Receipts</field>
+        <field name="res_model">stock.picking</field>
+        <field name="view_mode">list,kanban,calendar,graph,pivot,activity,form</field>
+        <field name="domain">[('picking_type_id.code', '=', 'incoming')]</field>
+        <field name="context">{'default_picking_type_code': 'incoming', 'search_default_to_do': 1}</field>
+        <field name="search_view_id" ref="view_picking_search"/>
+        <field name="help" type="html"><p>Nothing to receive.</p><p>Create a receipt when goods arrive that nobody announced: say what came and from whom, and validate it once it is on the shelf.</p></field>
+    </record>
+    <record id="action_picking_deliveries" model="ir.actions.act_window">
+        <field name="name">Deliveries</field>
+        <field name="res_model">stock.picking</field>
+        <field name="view_mode">list,kanban,calendar,graph,pivot,activity,form</field>
+        <field name="domain">[('picking_type_id.code', '=', 'outgoing')]</field>
+        <field name="context">{'default_picking_type_code': 'outgoing', 'search_default_to_do': 1}</field>
+        <field name="search_view_id" ref="view_picking_search"/>
+        <field name="help" type="html"><p>Nothing to deliver.</p><p>Create a delivery to send goods to a contact: confirming it holds back the stock, validating it takes the stock off the shelf.</p></field>
+    </record>
+    <record id="action_picking_internal" model="ir.actions.act_window">
+        <field name="name">Internal Transfers</field>
+        <field name="res_model">stock.picking</field>
+        <field name="view_mode">list,kanban,calendar,graph,pivot,activity,form</field>
+        <field name="domain">[('picking_type_id.code', '=', 'internal')]</field>
+        <field name="context">{'default_picking_type_code': 'internal', 'search_default_to_do': 1}</field>
+        <field name="search_view_id" ref="view_picking_search"/>
+        <field name="help" type="html"><p>Nothing to move inside.</p><p>An internal transfer brings goods from one of your places to another: from a shelf to the packing zone, or to another warehouse.</p></field>
+    </record>
+    <record id="action_picking_all" model="ir.actions.act_window">
+        <field name="name">Transfers</field>
+        <field name="res_model">stock.picking</field>
+        <field name="view_mode">list,kanban,calendar,graph,pivot,activity,form</field>
+        <field name="search_view_id" ref="view_picking_search"/>
+        <field name="help" type="html"><p>No transfers yet.</p><p>Everything received, delivered or moved inside is a transfer.</p></field>
+    </record>
+
+    <menuitem id="menu_stock_operations" name="Operations" parent="menu_stock_root" sequence="8" groups="stock.group_stock_user"/>
+    <menuitem id="menu_picking_receipts" name="Receipts" parent="menu_stock_operations" action="action_picking_receipts" sequence="10" groups="stock.group_stock_user"/>
+    <menuitem id="menu_picking_deliveries" name="Deliveries" parent="menu_stock_operations" action="action_picking_deliveries" sequence="20" groups="stock.group_stock_user"/>
+    <menuitem id="menu_picking_internal" name="Internal Transfers" parent="menu_stock_operations" action="action_picking_internal" sequence="30" groups="stock.group_stock_multi_locations"/>
+    <menuitem id="menu_picking_all" name="All Transfers" parent="menu_stock_operations" action="action_picking_all" sequence="40" groups="stock.group_stock_user"/>
+</odoo>

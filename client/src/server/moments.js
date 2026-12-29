@@ -15,24 +15,24 @@ export function setFormats(settings) {
   shows.tz = said.tz || ''
 }
 
-// How the person writes days and numbers, as an import asks for it: { dates: 'iso' | 'dmy' | 'mdy', decimal: '.' | ',' }.
-export const usualWays = () => ({ dates: shows.date.slice(0, 3), decimal: (MARKS[shows.number] || MARKS.comma_dot)[1] })
-
 // The marks a number format puts between thousands and before the decimals.
 const MARKS = { comma_dot: [',', '.'], dot_comma: ['.', ','], space_comma: ['\u00a0', ','], apostrophe_dot: ["'", '.'] }
+
+// How the person writes days and numbers, as an import asks for it: { dates: 'iso' | 'dmy' | 'mdy', decimal: '.' | ',' }.
+export const usualWays = () => ({ dates: shows.date.slice(0, 3), decimal: (MARKS[shows.number] || MARKS.comma_dot)[1] })
 
 // A number with `digits` decimals, its thousands set apart: 1234567.5 -> "1,234,567.50".
 export function formatNumber(value, digits = 0) {
   const [group, point] = MARKS[shows.number] || MARKS.comma_dot
   const [whole, decimals] = Math.abs(Number(value)).toFixed(digits).split('.')
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, group)
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/gu, group)
   const negative = Number(value) < 0 && Number(whole + (decimals || '')) !== 0
   return (negative ? '-' : '') + grouped + (decimals ? point + decimals : '')
 }
 
 // A day, "2026-12-31", as the person reads dates. What is no such text is given back as it is.
 export function formatDate(value) {
-  const found = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value))
+  const found = /^(\d{4})-(\d{2})-(\d{2})/u.exec(String(value))
   if (!found) {
     return String(value)
   }
@@ -51,8 +51,8 @@ export function formatDate(value) {
 
 // The UTC moment a server text names, in milliseconds; NaN when it names none.
 function utcOf(text) {
-  const found = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(text))
-  return found ? Date.UTC(+found[1], +found[2] - 1, +found[3], +found[4], +found[5], +(found[6] || 0)) : NaN
+  const found = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/u.exec(String(text))
+  return found ? Date.UTC(Number(found[1]), Number(found[2]) - 1, Number(found[3]), Number(found[4]), Number(found[5]), Number(found[6] || 0)) : NaN
 }
 
 // The time zone days are counted in for this person, by its name: theirs, or the browser's.
@@ -151,27 +151,27 @@ export function toBox(value) {
   return `${pad(wall.year, 4)}-${pad(wall.month)}-${pad(wall.day)}T${pad(wall.hour)}:${pad(wall.minute)}:${pad(wall.second)}`
 }
 
-// What the box holds, as the server takes it: UTC, to the second. Null for an empty or unreadable box.
-export function fromBox(text) {
-  const found = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(text || ''))
-  if (!found) {
-    return null
-  }
-  return toServerText(momentOf({ year: +found[1], month: +found[2], day: +found[3], hour: +found[4], minute: +found[5], second: +(found[6] || 0) }))
-}
-
 // A moment as the server takes it: UTC, to the second.
 export function toServerText(millis) {
   return new Date(millis).toISOString().slice(0, 19).replace('T', ' ')
 }
 
+// What the box holds, as the server takes it: UTC, to the second. Null for an empty or unreadable box.
+export function fromBox(text) {
+  const found = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/u.exec(String(text || ''))
+  if (!found) {
+    return null
+  }
+  return toServerText(momentOf({ year: Number(found[1]), month: Number(found[2]), day: Number(found[3]), hour: Number(found[4]), minute: Number(found[5]), second: Number(found[6] || 0) }))
+}
+
 // The last second of a day the person chose ("2026-12-31") where they are, as the server takes a moment: UTC, to the second.
 export function endOfDay(day) {
-  const found = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ''))
+  const found = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(String(day || ''))
   if (!found) {
     return ''
   }
-  return toServerText(momentOf({ year: +found[1], month: +found[2], day: +found[3], hour: 23, minute: 59, second: 59 }))
+  return toServerText(momentOf({ year: Number(found[1]), month: Number(found[2]), day: Number(found[3]), hour: 23, minute: 59, second: 59 }))
 }
 
 // A moment's place on the person's clock as one number, and back. Boards, calendars and bars count

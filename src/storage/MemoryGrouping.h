@@ -17,11 +17,13 @@ namespace Strata::Core
 		{
 			for (size_t Index = 0; Index < Left.size(); ++Index)
 			{
-				if (Left[Index].IsNull() != Right[Index].IsNull())
+				const FVal& One = Left.at(Index);
+				const FVal& Other = Right.at(Index);
+				if (One.IsNull() != Other.IsNull())
 				{
-					return Right[Index].IsNull();
+					return Other.IsNull();
 				}
-				const int Order = Left[Index].IsNull() ? 0 : Compare(Left[Index], Right[Index]);
+				const int Order = One.IsNull() ? 0 : Compare(One, Other);
 				if (Order != 0)
 				{
 					return Order < 0;
@@ -44,7 +46,7 @@ namespace Strata::Core
 			}
 			++Filled;
 			Whole += Value.Type == ST_FLOAT ? 0 : Value.IntValue;
-			Sum += Value.Type == ST_FLOAT ? Value.FloatValue : static_cast<double>(Value.IntValue);
+			Sum += Value.Type == ST_FLOAT ? Value.FloatValue : NumberCutTo<double>(Value.IntValue);
 			if (Least.IsNull() || Compare(Value, Least) < 0) // untested (< as <=): one as small is the same
 			{
 				Least = Value;
@@ -60,33 +62,41 @@ namespace Strata::Core
 		}
 
 		// The total asked for; none over no values, except of how many there were.
-		FVal Result(const FStoreAggregate& Asked) const
+		[[nodiscard]] FVal Result(const FStoreAggregate& Asked) const
 		{
-			switch (Asked.TotalKind)
+			if (Asked.TotalKind == EAggregate::Filled)
 			{
-				case EAggregate::Filled:
-					return FVal::OfInt(Filled);
-				case EAggregate::Different:
-					return FVal::OfInt(static_cast<int64_t>(Seen.size()));
-				case EAggregate::Least:
-					return Least;
-				case EAggregate::Most:
-					return Most;
-				case EAggregate::Average:
-					return Filled ? FVal::From(FValue(Sum / static_cast<double>(Filled)).Raw) : FVal{};
-				case EAggregate::Sum:
-					return !Filled ? FVal{} : (Asked.Ftype == ST_F_INT ? FVal::OfInt(Whole) : FVal::From(FValue(Sum).Raw));
-				case EAggregate::Records:
-					break; // the group's, not a column's
+				return FVal::OfInt(Filled);
 			}
-			return FVal{};
+			if (Asked.TotalKind == EAggregate::Different)
+			{
+				return FVal::OfInt(NumberAs<int64_t>(Seen.size()));
+			}
+			if (Asked.TotalKind == EAggregate::Least)
+			{
+				return Least;
+			}
+			if (Asked.TotalKind == EAggregate::Most)
+			{
+				return Most;
+			}
+			if (Asked.TotalKind == EAggregate::Average)
+			{
+				return (Filled != 0) ? FVal::From(FValue(Sum / NumberCutTo<double>(Filled)).Raw) : FVal{};
+			}
+			// The sum; how many records there are is the group's to say, not a column's.
+			if (Filled == 0)
+			{
+				return FVal{};
+			}
+			return Asked.Ftype == ST_F_INT ? FVal::OfInt(Whole) : FVal::From(FValue(Sum).Raw);
 		}
 
 	private:
 		int64_t Filled = 0, Whole = 0;
 		double Sum = 0;
-		FVal Least, Most;
-		std::set<std::vector<FVal>, FGroupOrder> Seen;
+		FVal Least{}, Most{};
+		std::set<std::vector<FVal>, FGroupOrder> Seen{};
 	};
 
 	// One question for groups: the records it is about are added one by one, then it gives its lines.
@@ -94,6 +104,11 @@ namespace Strata::Core
 	{
 	public:
 		FMemoryGrouping(FMemoryTables& InTables, const std::vector<FStoreGroup>& InBy, const std::vector<FStoreAggregate>& InAggregates);
+		FMemoryGrouping(const FMemoryGrouping&) = delete;
+		FMemoryGrouping& operator=(const FMemoryGrouping&) = delete;
+		FMemoryGrouping(FMemoryGrouping&&) = delete;
+		FMemoryGrouping& operator=(FMemoryGrouping&&) = delete;
+		~FMemoryGrouping() = default;
 
 		void Add(st_id Id, const FMemoryRow& Row);
 		// One line per group: its values, then its totals; those on the page.
@@ -103,7 +118,7 @@ namespace Strata::Core
 		struct FGroupTotals
 		{
 			int64_t Records = 0;
-			std::vector<FRunningTotal> Each;
+			std::vector<FRunningTotal> Each{};
 		};
 
 		using FLinks = std::map<st_id, std::vector<FVal>>; // a record, and those it is linked to
@@ -113,8 +128,8 @@ namespace Strata::Core
 		FMemoryTables& Tables;
 		const std::vector<FStoreGroup>& By;
 		const std::vector<FStoreAggregate>& Aggregates;
-		std::vector<FLinks> Links; // beside By; empty where that is a column
-		std::map<std::vector<FVal>, FGroupTotals, FGroupOrder> Groups;
+		std::vector<FLinks> Links{}; // beside By; empty where that is a column
+		std::map<std::vector<FVal>, FGroupTotals, FGroupOrder> Groups{};
 	};
 
 } // namespace Strata::Core

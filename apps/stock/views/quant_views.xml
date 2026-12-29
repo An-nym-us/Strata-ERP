@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stock on hand: how much of each product is where, to look at and add up. Read only: the engine alone writes it. -->
+<odoo>
+    <record id="view_quant_search" model="ir.ui.view">
+        <field name="name">stock.quant.search</field>
+        <field name="model">stock.quant</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="product_id"/>
+                <field name="lot_id" groups="stock.group_production_lot"/>
+                <field name="package_id" groups="stock.group_tracking_lot"/>
+                <field name="owner_id" groups="stock.group_tracking_owner"/>
+                <field name="location_id"/>
+                <field name="product_categ_id"/>
+                <filter name="in_warehouses" string="In Warehouses" domain="[('location_id.warehouse_id', '!=', False)]"/>
+                <filter name="in_transit" string="In Transit" domain="[('location_id.usage', '=', 'transit')]"/>
+                <separator/>
+                <filter name="on_hand" string="On Hand" domain="[('quantity', '&gt;', 0)]"/>
+                <filter name="below_zero" string="Below Zero" domain="[('quantity', '&lt;', 0)]"/>
+                <filter name="held" string="Held Back" domain="[('reserved_quantity', '&gt;', 0)]"/>
+                <separator/>
+                <filter name="own" string="Our Own" domain="[('owner_id', '=', False)]" groups="stock.group_tracking_owner"/>
+                <filter name="of_others" string="Owned by Others" domain="[('owner_id', '!=', False)]" groups="stock.group_tracking_owner"/>
+                <separator/>
+                <filter name="long_there" string="Here for 90 Days" domain="[('in_date', '&lt;', 'today -90d')]"/>
+                <filter name="by_product" string="Product" context="{'group_by': 'product_id'}"/>
+                <filter name="by_lot" string="Lot/Serial Number" context="{'group_by': 'lot_id'}" groups="stock.group_production_lot"/>
+                <filter name="by_package" string="Package" context="{'group_by': 'package_id'}" groups="stock.group_tracking_lot"/>
+                <filter name="by_owner" string="Owner" context="{'group_by': 'owner_id'}" groups="stock.group_tracking_owner"/>
+                <filter name="by_location" string="Location" context="{'group_by': 'location_id'}"/>
+                <filter name="by_category" string="Product Category" context="{'group_by': 'product_categ_id'}"/>
+                <filter name="by_month" string="Incoming Date" context="{'group_by': 'in_date:month'}"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_quant_list" model="ir.ui.view">
+        <field name="name">stock.quant.list</field>
+        <field name="model">stock.quant</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" delete="0">
+                <field name="product_id"/>
+                <field name="lot_id" groups="stock.group_production_lot"/>
+                <field name="owner_id" groups="stock.group_tracking_owner"/>
+                <field name="product_categ_id"/>
+                <field name="location_id"/>
+                <field name="quantity" string="On Hand" sum="Total"/>
+                <field name="reserved_quantity" string="Held Back" sum="Total"/>
+                <field name="available_quantity" string="Available"/>
+                <field name="in_date"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_quant_form" model="ir.ui.view">
+        <field name="name">stock.quant.form</field>
+        <field name="model">stock.quant</field>
+        <field name="arch" type="xml">
+            <form string="Stock on Hand" create="0" edit="0" delete="0">
+                <sheet>
+                    <group>
+                        <group name="what">
+                            <field name="product_id" readonly="1"/>
+                            <field name="product_categ_id"/>
+                            <field name="lot_id" groups="stock.group_production_lot" readonly="1"/>
+                            <field name="location_id" readonly="1"/>
+                            <field name="package_id" groups="stock.group_tracking_lot" readonly="1"/>
+                            <field name="owner_id" groups="stock.group_tracking_owner" readonly="1"/>
+                            <field name="company_id" groups="base.group_multi_company" readonly="1"/>
+                        </group>
+                        <group name="how_much">
+                            <field name="quantity" string="On Hand" readonly="1"/>
+                            <field name="reserved_quantity" string="Held Back" readonly="1"/>
+                            <field name="available_quantity" string="Available"/>
+                            <field name="in_date" readonly="1"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_quant_pivot" model="ir.ui.view">
+        <field name="name">stock.quant.pivot</field>
+        <field name="model">stock.quant</field>
+        <field name="arch" type="xml">
+            <pivot string="Stock on Hand">
+                <field name="product_categ_id" type="row"/>
+                <field name="product_id" type="row"/>
+                <field name="location_id" type="col"/>
+                <field name="quantity" type="measure"/>
+            </pivot>
+        </field>
+    </record>
+    <record id="view_quant_graph" model="ir.ui.view">
+        <field name="name">stock.quant.graph</field>
+        <field name="model">stock.quant</field>
+        <field name="arch" type="xml">
+            <graph string="Stock on Hand">
+                <field name="product_id"/>
+                <field name="location_id"/>
+                <field name="quantity" type="measure"/>
+            </graph>
+        </field>
+    </record>
+
+    <record id="action_quants" model="ir.actions.act_window">
+        <field name="name">Stock on Hand</field>
+        <field name="res_model">stock.quant</field>
+        <field name="view_mode">list,pivot,graph,form</field>
+        <field name="context">{'search_default_in_warehouses': 1}</field>
+        <field name="search_view_id" ref="view_quant_search"/>
+        <field name="help" type="html"><p>There is no stock yet.</p><p>Stock appears here once a receipt is validated.</p></field>
+    </record>
+    <record id="action_product_quants" model="ir.actions.act_window">
+        <field name="name">Stock of the Product</field>
+        <field name="res_model">stock.quant</field>
+        <field name="view_mode">list,pivot,graph,form</field>
+        <field name="domain">[('product_id', '=', active_id)]</field>
+        <field name="context">{'search_default_in_warehouses': 1}</field>
+        <field name="search_view_id" ref="view_quant_search"/>
+        <field name="help" type="html"><p>There is none of this product.</p><p>It appears here once a receipt of it is validated.</p></field>
+    </record>
+
+    <menuitem id="menu_quants" name="Stock on Hand" parent="menu_stock_reporting" action="action_quants" sequence="10" groups="stock.group_stock_user"/>
+</odoo>

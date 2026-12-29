@@ -4,6 +4,9 @@ import { request as httpRequest } from 'node:http'
 
 import { createMonitorHttpServer } from '../../src/http-server.mjs'
 
+// How long a test waits for what must come: long enough for a computer that is busy with everything else.
+const PATIENCE_MS = 120 * 1000
+
 export const EXPECTED_SECURITY_HEADERS = {
   'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
   'x-content-type-options': 'nosniff',
@@ -64,19 +67,22 @@ export function makeStubStore(overrides = {}) {
   }
 }
 
-// The report key every server has in these tests, unless a test gives its own reportKeys.
+// The report key of the servers these tests report as, unless a test gives its own reportKeys.
 export const TEST_KEY = 'test-report-key-0123456789-abcdefghijklmnop'
-export const EVERY_SERVER_HAS_TEST_KEY = { get: () => TEST_KEY, has: () => true }
+export const TEST_REPORT_KEYS = new Map(['erp-1', 'host-1', 'rate-a', 'rate-b', 'same-server', 'size-ok', 'retry-1'].map((name) => [name, TEST_KEY]))
 
-// Starts the monitor HTTP server on an ephemeral loopback port.
-export async function startMonitorServer({ store = makeStubStore(), clock, silentAfterSeconds, reportKeys = EVERY_SERVER_HAS_TEST_KEY, logins, tls } = {}) {
-  const server = createMonitorHttpServer({ store, clock, silentAfterSeconds, reportKeys, logins, tls })
+// Logins of a test that is not about them: every request is a viewer's. access.test.mjs has the real ones.
+export const EVERYBODY_LOGGED_IN = { any: true, sessionOf: () => ({ login: 'ana', id: 'session-of-ana' }) }
+
+// Starts the monitor HTTP server on an ephemeral loopback port; `rest` goes to createMonitorHttpServer as it is.
+export async function startMonitorServer({ store = makeStubStore(), reportKeys = TEST_REPORT_KEYS, logins = EVERYBODY_LOGGED_IN, ...rest } = {}) {
+  const server = createMonitorHttpServer({ store, reportKeys, logins, ...rest })
   await new Promise((resolvePromise, reject) => {
     server.once('error', reject)
     server.once('listening', resolvePromise)
     server.listen(0, '127.0.0.1')
   })
-  const port = server.address().port
+  const {port} = server.address()
   return {
     server,
     port,
@@ -113,7 +119,7 @@ export function rawRequest({ port, method = 'GET', path = '/', headers = {}, bod
         })
       })
     })
-    request.setTimeout(10000, () => request.destroy(new Error(`request timed out: ${method} ${path}`)))
+    request.setTimeout(PATIENCE_MS, () => request.destroy(new Error(`request timed out: ${method} ${path}`)))
     request.on('error', reject)
     request.end(payload ?? undefined)
   })
@@ -125,7 +131,7 @@ export function runNodeScript(scriptPath, argumentsList, input = '') {
     const child = spawn(process.execPath, [scriptPath, ...argumentsList], { stdio: ['pipe', 'pipe', 'pipe'] })
     let stdout = ''
     let stderr = ''
-    const timer = setTimeout(() => child.kill(), 15000)
+    const timer = setTimeout(() => child.kill(), PATIENCE_MS)
     child.stdout.on('data', (chunk) => {
       stdout += chunk
     })
@@ -152,5 +158,22 @@ export function postReport(port, report, key = TEST_KEY) {
     path: '/report',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
     body: JSON.stringify(report),
+  })
+}
+
+// Rejects a test when its promise does not settle within a generous deadline.
+export function withDeadline(promise, milliseconds, message) {
+  return new Promise((resolvePromise, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), milliseconds)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolvePromise(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
   })
 }

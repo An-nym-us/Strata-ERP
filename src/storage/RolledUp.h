@@ -14,5 +14,5 @@ namespace Strata::Core
 	// for each finest group, its groupings (those of `Used`, in the order of `By`), its FineTotals, then for each grouping
 	// the rank of its value among them, as the database orders them. Each set's lines stand in the order of their values.
 	std::vector<std::vector<FVal>> RollUp(const std::vector<std::vector<FVal>>& Fine, uint64_t Used, size_t ByCount, const std::vector<FStoreAggregate>& Aggregates,
-	                                      const std::vector<uint64_t>& Sets, uint32_t Limit);
+	                                      const FStorePage& Page);
 } // namespace Strata::Core

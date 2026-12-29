@@ -5,46 +5,81 @@
 // 2026-12-15; ROADMAP 314). Values travel beside the statement, in FParams.
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
-#include <algorithm>
-#include <cctype>
 #include <cstdint>
+#include <iostream>
 #include <memory>
 #include <string>
 #include <string_view>
 
 #include <libpq-fe.h>
 
+#include "Strata/sdk/SdkLetters.h"
 #include "Strata/sdk/SdkText.h"
 
 namespace Strata::Core
 {
 
+	class FSql;
+
+	// SQL written in the code and nothing else, so it lasts as long as the program: what a function gives back and what is kept.
+	class FWrittenSql
+	{
+	public:
+		FWrittenSql() = default;
+		consteval FWrittenSql(const char* Written) noexcept
+			: Read(Written)
+		{
+		}
+
+		[[nodiscard]] constexpr std::string_view Text() const noexcept
+		{
+			return Read;
+		}
+
+	private:
+		std::string_view Read;
+	};
+
+	// SQL to read: text written in the code, or an FSql that lasts as long as this is read. What takes SQL takes one of these by value.
+	// A class of its own beside FSql, and one with nothing to give back: cl before 14.51 refuses, or stops with a fault of its own at,
+	// a consteval constructor of a class that has.
+	class FSqlView
+	{
+	public:
+		FSqlView() = default;
+		// `consteval`: a pointer known only while the program runs, to text from a request, a file or the database, is refused
+		// by the compiler.
+		// review: that no way to make an FSqlView or an FSql (this, Name, Quoted, Parameter, Number, Fraction, joining) lets text from outside become SQL
+		consteval FSqlView(const char* Written) noexcept
+			: Read(Written)
+		{
+		}
+		constexpr FSqlView(FWrittenSql Written) noexcept
+			: Read(Written.Text())
+		{
+		}
+		FSqlView(const FSql& Made) noexcept;
+
+		[[nodiscard]] std::string_view Text() const noexcept
+		{
+			return Read;
+		}
+		friend FSql operator+(FSqlView Left, FSqlView Right);
+
+	private:
+		std::string_view Read;
+	};
+
 	class FSql
 	{
 	public:
 		FSql() = default;
-		FSql(const FSql& Other)
-			: Literal(Other.Literal), Built(Other.Built ? std::make_unique<std::string>(*Other.Built) : nullptr)
-		{
-		}
-		FSql(FSql&&) noexcept = default;
-		FSql& operator=(const FSql& Other)
-		{
-			if (this != &Other)
-			{
-				Literal = Other.Literal;
-				Built = Other.Built ? std::make_unique<std::string>(*Other.Built) : nullptr;
-			}
-			return *this;
-		}
-		FSql& operator=(FSql&&) noexcept = default;
-		~FSql() = default;
-		// Text written in the code. `consteval`: a pointer known only while the program runs, to text from a request,
-		// a file or the database, is refused by the compiler.
-		consteval FSql(const char* Written)
-			: Literal(Written)
+		explicit FSql(FSqlView Start)
+			: Built(Start.Text())
 		{
 		}
 
@@ -60,9 +95,9 @@ namespace Strata::Core
 			{
 				throw FError("a number that is not finite has no place in SQL");
 			}
-			char Digits[32];
-			const std::to_chars_result Written = std::to_chars(Digits, Digits + sizeof(Digits), Value);
-			return Made(std::string(Digits, Written.ptr));
+			std::array<char, 32> Digits{};
+			const std::to_chars_result Written = std::to_chars(Digits.data(), std::to_address(Digits.end()), Value);
+			return Made(std::string(Digits.data(), Written.ptr));
 		}
 		// A table's or column's name, quoted by libpq: whatever the name, it stays one name.
 		static FSql Name(PGconn* Connection, std::string_view Text)
@@ -76,10 +111,9 @@ namespace Strata::Core
 		}
 		// The shape PostgreSQL gives the types Strata makes: words, digits and the sizes in brackets, as "numeric(16,2)" or
 		// "timestamp without time zone".
-		static bool IsPlainTypeName(std::string_view Text)
+		static bool IsPlainTypeName(std::string_view Text) noexcept
 		{
-			return !Text.empty() && Text.size() < 64 && std::ranges::all_of(Text, [](char Letter)
-			{ return std::isalnum(static_cast<unsigned char>(Letter)) || std::string_view(" _(),[]").find(Letter) != std::string_view::npos; });
+			return !Text.empty() && Text.size() < 64 && Ascii::AreLettersDigitsOr(Text, " _(),[]");
 		}
 		// A column's type as PostgreSQL names it, of that shape; anything else is refused.
 		static FSql TypeName(std::string_view Text)
@@ -96,61 +130,68 @@ namespace Strata::Core
 			return Made("$" + std::to_string(Place));
 		}
 
-		std::string_view Text() const
+		[[nodiscard]] std::string_view Text() const noexcept
 		{
-			return Literal ? std::string_view(Literal) : Built ? std::string_view(*Built)
-			                                                   : std::string_view();
+			return Built;
 		}
-		bool IsEmpty() const
+		[[nodiscard]] bool IsEmpty() const noexcept
 		{
 			return Text().empty();
 		}
 
-		FSql& operator+=(const FSql& More)
+		FSql& operator+=(FSqlView More)
 		{
-			if (!Built)
-			{
-				Built = std::make_unique<std::string>(Text());
-				Literal = nullptr;
-			}
-			*Built += More.Text();
+			Built += More.Text();
 			return *this;
+		}
+		friend FSql operator+(FSql Left, FSqlView Right)
+		{
+			Left += Right;
+			return Left;
+		}
+		friend FSql operator+(FSqlView Left, const FSql& Right)
+		{
+			return FSql(Left) += Right;
 		}
 		friend FSql operator+(FSql Left, const FSql& Right)
 		{
 			Left += Right;
 			return Left;
 		}
-		friend bool operator==(const FSql& Left, const FSql& Right)
+		friend bool operator==(const FSql& Left, const FSql& Right) noexcept
 		{
-			return Left.Text() == Right.Text();
+			return Left.Built == Right.Built;
 		}
 
 	private:
-		static FSql FromLibpq(PGconn* Connection, char* Quoted)
+		static FSql FromLibpq(const PGconn* Connection, char* Quoted)
 		{
-			if (!Quoted)
+			if (Quoted == nullptr)
 			{
-				throw FFault(std::string("database error while quoting: ") + PQerrorMessage(Connection)); // untested: only for text that is no UTF-8, or no memory
+				std::cerr << "strata database: while quoting: " << PQerrorMessage(Connection);            // untested: only for text that is no UTF-8, or no memory
+				throw FFault("the database could not quote a name or a text: the server's log says why"); // untested: as above
 			}
 			FSql Out = Made(Quoted);
 			PQfreemem(Quoted);
 			return Out;
 		}
-		static FSql Made(std::string Safe)
+		static FSql Made(std::string Safe) noexcept
 		{
 			FSql Out;
-			Out.Built = std::make_unique<std::string>(std::move(Safe));
+			Out.Built = std::move(Safe);
 			return Out;
 		}
 
-		const char* Literal = nullptr;
-		// None while the text is only written text: a string there, even empty, points into itself with libstdc++, and
-		// a constant made by the consteval constructor may not. Not a std::optional: Microsoft's marks an empty one's
-		// bytes as not to be read, and its address sanitizer then refused a read of the string just put there (2026-12-18,
-		// in FPostgresSchema::EnsureWatched; a small program of the same shape did not show it).
-		// review: why Microsoft's address sanitizer saw a read of an optional<string> right after emplace as poisoned
-		std::unique_ptr<std::string> Built;
+		std::string Built;
 	};
+
+	inline FSqlView::FSqlView(const FSql& Made) noexcept
+		: Read(Made.Text())
+	{
+	}
+	inline FSql operator+(FSqlView Left, FSqlView Right)
+	{
+		return FSql(Left) += Right;
+	}
 
 } // namespace Strata::Core

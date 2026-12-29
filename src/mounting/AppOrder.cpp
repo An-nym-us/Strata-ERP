@@ -1,11 +1,20 @@
 // Putting apps in the order they are set up in: what each needs is there and fits, and nothing goes round in a circle.
 #include "mounting/AppOrder.h"
+#include "Strata/Host.h"
+#include "Strata/Sdk.h"
+#include "models/Definitions.h"
 #include "mounting/AppProblems.h"
 #include "mounting/AppVersions.h"
 #include "mounting/Runtime.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <map>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -21,6 +30,11 @@ namespace Strata::Core
 				: Apps(MountedApps), Want(WantedApps)
 			{
 			}
+			FCircleSearch(const FCircleSearch&) = delete;
+			FCircleSearch& operator=(const FCircleSearch&) = delete;
+			FCircleSearch(FCircleSearch&&) = delete;
+			FCircleSearch& operator=(FCircleSearch&&) = delete;
+			~FCircleSearch() = default;
 
 			std::vector<Host::FAppProblem> Find()
 			{
@@ -35,7 +49,7 @@ namespace Strata::Core
 			}
 
 		private:
-			enum class EState
+			enum class EState : uint8_t
 			{
 				New,
 				Walking,
@@ -49,7 +63,7 @@ namespace Strata::Core
 				const FAppDef* const App = Apps.Find(Name);
 				for (const std::string& Next : App ? AppsToSetUpBefore(*App, Want) : std::vector<std::string>())
 				{
-					if (!Want.count(Next) || !Apps.Find(Next) || State[Next] == EState::Done)
+					if ((!Want.contains(Next)) || (Apps.Find(Next) == nullptr) || State[Next] == EState::Done)
 					{
 						continue;
 					}
@@ -68,7 +82,7 @@ namespace Strata::Core
 			void AddCircle(const std::string& Name)
 			{
 				std::string Circle;
-				for (auto At = std::find(Path.begin(), Path.end(), Name); At != Path.end(); ++At)
+				for (auto At = std::ranges::find(Path, Name); At != Path.end(); ++At)
 				{
 					Circle += *At + " -> ";
 				}
@@ -77,20 +91,20 @@ namespace Strata::Core
 
 			const FMountedApps& Apps;
 			const std::set<std::string>& Want;
-			std::map<std::string, EState> State;
-			std::vector<std::string> Path;
-			std::vector<Host::FAppProblem> Found;
+			std::map<std::string, EState> State{};
+			std::vector<std::string> Path{};
+			std::vector<Host::FAppProblem> Found{};
 		};
 
 		// What is wrong with one thing an app needs; "" when it is there and fits.
 		std::string NeedProblem(const FMountedApps& Apps, const std::set<std::string>& Want, const std::string& Name, const FAppDef::FNeed& Need)
 		{
 			const FAppDef* const NeededApp = Apps.Find(Need.App);
-			if (!NeededApp)
+			if (NeededApp == nullptr)
 			{
 				return "app '" + Name + "' depends on '" + Need.App + "', which is not mounted";
 			}
-			if (!Want.count(Need.App))
+			if (!Want.contains(Need.App))
 			{
 				return "app '" + Name + "' needs app '" + Need.App + "'";
 			}
@@ -108,7 +122,7 @@ namespace Strata::Core
 		std::vector<std::string> Out = App.Depends;
 		for (const std::string& Other : App.After)
 		{
-			if (Want.count(Other))
+			if (Want.contains(Other))
 			{
 				Out.push_back(Other);
 			}
@@ -122,7 +136,7 @@ namespace Strata::Core
 		for (const std::string& Name : Want)
 		{
 			const FAppDef* const App = Runtime.Apps.Find(Name);
-			if (!App)
+			if (App == nullptr)
 			{
 				Out.push_back(Problem(Host::FAppProblem::Error, Name, NotMounted(Runtime, Name) + ". Put it back, or open the database without the app: strata apps check --off " + Name));
 				continue;
@@ -161,23 +175,42 @@ namespace Strata::Core
 			const FAppDef* Next = nullptr;
 			for (const std::string& Name : Want) // in the order of their names
 			{
-				const FAppDef* App = Runtime.Apps.Find(Name);
-				const std::vector<std::string> Before = AppsToSetUpBefore(*App, Want);
-				const bool bReady = !Placed.count(Name) && (Name == "base" || !Want.count("base") || Placed.count("base")) &&
-				                    std::all_of(Before.begin(), Before.end(), [&](const std::string& Other)
-				{ return Placed.count(Other) != 0; });
+				const FAppDef& App = RequirePointed(Runtime.Apps.Find(Name));
+				const std::vector<std::string> Before = AppsToSetUpBefore(App, Want);
+				const bool bReady = (!Placed.contains(Name)) && (Name == "base" || (!Want.contains("base")) || (Placed.contains("base"))) &&
+				                    std::ranges::all_of(Before, [&](const std::string& Other)
+				{ return Placed.contains(Other); });
 				if (bReady)
 				{
-					Next = App;
+					Next = &App;
 					break;
 				}
 			}
-			if (!Next)
+			if (Next == nullptr)
 			{
 				throw FError("the apps cannot be put in order"); // NeedsProblems finds every circle first
 			}
 			Placed.insert(Next->Name);
 			Out.push_back(Next);
+		}
+		return Out;
+	}
+
+	std::set<std::string> WithInheriting(const FMountedApps& Apps, const std::set<std::string>& Names, const std::set<std::string>& Installed)
+	{
+		std::set<std::string> Out = Names;
+		for (size_t Had = 0; Had != Out.size();) // until none joins: one may inherit through an app that joined just now
+		{
+			Had = Out.size();
+			for (const std::string& Name : Installed)
+			{
+				const std::vector<std::string>& Inherited = Apps.Find(Name)->Depends; // every installed app is mounted
+				if ((Out.contains("base")) || std::ranges::any_of(Inherited, [&](const std::string& Other)
+				{ return Out.contains(Other); }))
+				{
+					Out.insert(Name);
+				}
+			}
 		}
 		return Out;
 	}

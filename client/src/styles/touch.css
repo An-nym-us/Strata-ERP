@@ -1,0 +1,267 @@
+/* What a finger needs, on a phone and on any other screen that is touched: every rule is under `is-touch` (device.js). Read
+   last. */
+
+/* ---- touch: every tappable control has a target of 44 by 44 ---- */
+/* The target is laid invisibly over the drawing, so the drawing keeps its size and the row keeps its height. It says
+   where it stands from its own button (:where counts for nothing: a button placed by its own screen keeps that place). */
+:where(:root.is-touch :is(button, a[class], .file-tools a)),
+:root.is-touch .rel-open.inline {
+  position: relative;
+}
+
+:root.is-touch :is(button, a[class], .file-tools a)::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--tap));
+  height: max(100%, var(--tap));
+  content: '';
+  transform: translate(-50%, -50%);
+}
+
+/* Stars stand side by side, so each is as wide as its target: laid over the drawing, one star's target would take the taps of
+   the star before it. On a card and in a table there is room for 32. */
+:root.is-touch .stars.may .star {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  font-size: 18px;
+}
+
+:root.is-touch :is(.f-value, .f-wide) .stars.may .star {
+  width: var(--tap);
+  min-height: var(--tap);
+  font-size: 24px;
+}
+
+:root.is-touch :is(.f-value, .f-wide) .stars.may {
+  margin-left: -10px; /* the first star stands where the other fields begin */
+}
+
+:root.is-touch .stars.may .star::after {
+  width: 100%;
+}
+
+:root.is-touch .card .stars.may {
+  margin-left: -8px;
+}
+
+/* The arrow and the cross of a field that points at a record stand beside each other, each as wide as its target. */
+:root.is-touch :is(.rel-open:not(.inline), .rel-clear) {
+  top: 0;
+  right: 0;
+  width: var(--tap);
+  height: var(--tap);
+  font-size: 20px;
+}
+
+:root.is-touch .rel-open:not(.inline, .alone) {
+  right: var(--tap);
+}
+
+:root.is-touch .rel.opens .f-input {
+  padding-right: calc(2 * var(--tap));
+}
+
+/* Open and remove at the end of a line of a form: beside each other too, each as wide as its target, so that none reaches out of
+   the frame the lines are scrolled in. */
+:root.is-touch .grid.inner .line-x {
+  width: calc(2 * var(--tap));
+  padding: 0;
+}
+
+:root.is-touch .grid.inner .line-x > * {
+  width: var(--tap);
+}
+
+:root.is-touch .grid.inner .grip-cell {
+  width: var(--tap);
+  padding: 0;
+  text-align: center;
+}
+
+:root.is-touch .grid.ordered .check {
+  width: calc(2 * var(--tap));
+}
+
+:root.is-touch .row-grip {
+  min-width: var(--tap);
+}
+
+/* What only shows something takes no press from what it stands on. */
+:root.is-touch :is(.stars:not(.may), .state:has(> .state-mark:disabled)) {
+  pointer-events: none;
+}
+
+/* A finger has no letter key to start the home search: a button above the apps opens the same box. */
+:root.is-touch .home-search-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  min-height: 44px;
+  margin: 0 auto 18px;
+  padding: 0 18px;
+  border: 1px solid rgba(242, 143, 208, 0.45);
+  border-radius: 22px;
+  background: rgba(20, 14, 46, 0.72);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* A segmented switch clips what hangs out of it, so its buttons hold the whole 44 themselves. */
+:root.is-touch .kind {
+  min-width: var(--tap);
+  min-height: var(--tap);
+}
+
+/* Rows with a small button in each are as high as its target, or one would lie over the next. */
+:root.is-touch :is(.pivot tr, .export-line, .export-chosen, .export-line label) {
+  height: var(--tap);
+}
+
+:root.is-touch .export-line .pivot-open {
+  margin: 0 12px;
+}
+
+:root.is-touch .export-line label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+:root.is-touch .export-chosen .tag-x {
+  width: var(--tap);
+  height: var(--tap);
+}
+
+:root.is-touch .export-chosen {
+  gap: 0;
+  padding-block: 0;
+}
+
+:root.is-touch .export-grip {
+  margin-right: 8px;
+}
+
+/* What is typed in is 44 high; a tick box keeps its mark small inside a 44 square. */
+:root.is-touch :is(select, textarea, input:not([type='checkbox'], [type='radio'], [type='hidden'])) {
+  min-height: var(--tap);
+}
+
+/* A tick box is drawn at its own size: the cell or label around it is what a finger aims at. */
+:root.is-touch :is(input[type='checkbox']:not(.f-check), input[type='radio']) {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  vertical-align: middle;
+}
+
+/* Yes or no in a form is a switch, drawn in the middle of its target. */
+:root.is-touch .f-check {
+  display: block;
+  position: relative;
+  width: 48px;
+  height: var(--tap);
+  margin: 0;
+  appearance: none;
+  cursor: pointer;
+}
+
+:root.is-touch .f-check::before,
+:root.is-touch .f-check::after {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  width: 48px;
+  height: 28px;
+  border-radius: 14px;
+  background: var(--line-strong);
+  content: '';
+  transition: background var(--dur-base), transform var(--dur-base) var(--ease-out);
+}
+
+:root.is-touch .f-check::after {
+  top: 11px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  background: var(--knob);
+}
+
+:root.is-touch .f-check:checked::before {
+  background: var(--accent);
+}
+
+:root.is-touch .f-check:checked::after {
+  transform: translateX(20px);
+}
+
+:root.is-touch .f-check:disabled {
+  opacity: 0.5;
+}
+
+:root.is-touch .f-check:focus-visible {
+  border-radius: 22px;
+  outline: 2px solid var(--accent);
+}
+
+/* As phone lists do (Odoo's too): no tick boxes until a long press picks a row, and a long press selects no text. */
+:root.is-touch .grid:not(.picking) .check {
+  display: none;
+}
+
+:root.is-touch .record-row {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+:root.is-touch .grid .check {
+  width: var(--tap);
+  padding-right: 0;
+  padding-left: 0;
+}
+
+/* A row that is itself pressed is 44 high: a table line, a menu line, a card. */
+:root.is-touch .grid td,
+:root.is-touch .grid th {
+  padding-top: 14px;
+  padding-bottom: 14px;
+}
+
+:root.is-touch :is(.sp-item, .bar-drop-item, .company-name, .rel-item, .k-link, .state-item) {
+  min-height: var(--tap);
+}
+
+/* Colour swatches make room for the larger squares. */
+:root.is-touch .swatches {
+  grid-template-columns: repeat(6, var(--tap));
+  grid-auto-rows: var(--tap);
+  align-items: center;
+  gap: 0;
+}
+
+/* The progress bar of a board column is 44 high for the finger and 8 of them are painted. */
+:root.is-touch .column-bar {
+  height: auto;
+  min-height: var(--tap);
+  align-items: center;
+}
+
+:root.is-touch .bar-part {
+  min-width: min(var(--tap), 16%); /* six kinds fit; a small share is drawn a little wider than it is */
+  height: var(--tap);
+  padding: 18px 0;
+  background-clip: content-box;
+}
+
+/* No hover is there to reveal what a pointer would: the tools stay in sight. */
+:root.is-touch :is(.column-tools, .card-more, .msg-tools, .picture-tools, .grid.inner .line-x > *) {
+  opacity: 1;
+  transform: none;
+}
+
+:root.is-touch .act-cell.none {
+  opacity: 0.5;
+}

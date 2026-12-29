@@ -20,6 +20,12 @@ namespace Strata::Core
 		return Crypto::NameForDatabase(Table + "_" + RuleName);
 	}
 
+	// The trigger that carries what is written to a column over to the one that takes its place.
+	inline std::string CarryName(const std::string& Column)
+	{
+		return Crypto::NameForDatabase("strata_carry_" + Column);
+	}
+
 	// What tells an index's clash tag apart from another's: the table and the column, which a name cut short
 	// may no longer tell apart.
 	inline std::string IndexClashKey(const std::string& Table, const std::string& Column)

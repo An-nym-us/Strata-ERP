@@ -47,7 +47,8 @@
   border-radius: 10px;
   background: color-mix(in srgb, var(--accent) 12%, var(--paper));
 }
-.newer.losing-access {
+.newer.losing-access,
+.newer.from-link {
   border-color: var(--danger);
   background: color-mix(in srgb, var(--danger) 12%, var(--paper));
 }

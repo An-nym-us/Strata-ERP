@@ -1,39 +1,47 @@
 // What every model can do that is written with the same tools apps use: copying records, the values a new one starts
 // with, and finding records by name. (Creating, reading and changing them is in src/records.)
 #include "records/CommonMethods.h"
+#include "Strata/Base.h"
+#include "basics/AppHandles.h"
+#include "basics/Values.h"
+#include "models/Definitions.h"
+#include "models/Field.h"
+#include "models/ModelClass.h"
+#include "records/Environment.h"
+#include "storage/Store.h"
 
 #include <Strata/BaseModels.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace Strata::Core
 {
 	namespace
 	{
-		bool IsDelegateLink(const FModelClass* Model, const FField& Field)
+		bool IsDelegateLink(const FModelClass& Model, const FField& Field) noexcept
 		{
-			for (const auto& [Parent, Link] : Model->Delegates)
-			{
-				if (Link == Field.Name)
-				{
-					return true;
-				}
-			}
-			return false;
+			return std::ranges::any_of(Model.Delegates, [&](const auto& Delegate) noexcept
+			{ return Delegate.second == Field.Name; });
 		}
 
 		// Whether a copy is given what this field holds: not what is worked out (also on the record it delegates to), nor the
 		// lines, which are copied one by one.
-		bool IsGivenToCopy(const FModelClass* Model, const FField& Field)
+		bool IsGivenToCopy(const FModelClass& Model, const FField& Field)
 		{
 			FStorePath Through;
-			// untested (without "!Model->IsKeptByHost(static_cast<int>(Field.Slot))"): those the host adds are marked so; this is for an app that declares one itself
-			return Field.bCopy && !KeptField(Model, Field, Through).Computed() && !Model->IsKeptByHost(static_cast<int>(Field.Slot)) && Field.Type != ST_F_ONE2MANY && !IsDelegateLink(Model, Field);
+			// untested (without "!Model.IsKeptByHost(NumberAs<int>(Field.Slot))"): those the host adds are marked so; this is for an app that declares one itself
+			return Field.bCopy && !KeptField(&Model, Field, Through).Computed() && !Model.IsKeptByHost(NumberAs<int>(Field.Slot)) && Field.Type != ST_F_ONE2MANY && !IsDelegateLink(Model, Field);
 		}
 
 		// What a copy of a record is made with: its own values, and over them those the caller gave.
-		FVals ValuesForCopy(const FModelClass* Model, const FRecordset& Record, const FVals& Overrides)
+		FVals ValuesForCopy(const FModelClass& Model, const FRecordset& Record, const FVals& Overrides)
 		{
 			FVals Vals = Record.Env().Vals();
-			for (const FField& Field : Model->Fields)
+			for (const FField& Field : Model.Fields)
 			{
 				if (!IsGivenToCopy(Model, Field))
 				{
@@ -49,8 +57,8 @@ namespace Strata::Core
 					Vals.Set(Name, Record.Get(Name));
 				}
 			}
-			const FValsObj* Given = Overrides.Raw() ? reinterpret_cast<const FValsObj*>(Overrides.Raw()) : nullptr;
-			if (Given)
+			const FValsObj* Given = HostSide(Overrides.Raw());
+			if (Given != nullptr)
 			{
 				for (const auto& [Key, Value] : Given->Items)
 				{
@@ -65,7 +73,7 @@ namespace Strata::Core
 		{
 			for (const FField& Field : Model->Fields)
 			{
-				if (Field.Type != ST_F_ONE2MANY || !Field.bCopy || Field.Computed() || Field.bInherited || !Field.Inverse)
+				if (Field.Type != ST_F_ONE2MANY || !Field.bCopy || Field.Computed() || Field.bInherited || (Field.Inverse == 0U))
 				{
 					continue;
 				}
@@ -77,7 +85,7 @@ namespace Strata::Core
 			}
 		}
 
-		FRecordset CopyRecords(TCall<FRecordset(FVals)>& Self, const FVals& Overrides)
+		FRecordset CopyRecords(const TCall<FRecordset(FVals)>& Self, const FVals& Overrides)
 		{
 			const FModelClass* Model = ClassOf(Self);
 			const FRecordset None = Self.Browse(nullptr, 0);
@@ -85,40 +93,40 @@ namespace Strata::Core
 			for (uint32_t Index = 0; Index < Self.Num(); ++Index)
 			{
 				const FRecordset Record = Self[Index];
-				const FRecordset New = Base::Create(None, ValuesForCopy(Model, Record, Overrides));
+				const FRecordset New = Base::Create(None, ValuesForCopy(RequirePointed(Model), Record, Overrides));
 				CopyLines(Model, Record, New);
 				Made.push_back(New.Id());
 			}
-			return Self.Browse(Made.data(), static_cast<uint32_t>(Made.size()));
+			return Self.Browse(Made.data(), NumberAs<uint32_t>(Made.size()));
 		}
 
-		FVals DefaultValues(TCall<FVals()>& Self)
+		FVals DefaultValues(const TCall<FVals()>& Self)
 		{
-			const FModelClass* Model = ClassOf(Self);
-			FEnv* Env = HostEnv(Self);
+			const FModelClass& Model = RequirePointed(ClassOf(Self));
+			const FEntry Env = Enter(Self.RawEnv()); // a sudo set's defaults are worked out as sudo (414)
 			FVals Vals = Self.Env().Vals();
 			const FRecordset None = Self.Browse(nullptr, 0);
-			for (const FField& Field : Model->Fields)
+			for (const FField& Field : Model.Fields)
 			{
-				if (Field.Computed() || Model->IsKeptByHost(static_cast<int>(Field.Slot)))
+				if (Field.Computed() || Model.IsKeptByHost(NumberAs<int>(Field.Slot)))
 				{
 					continue;
 				}
-				st_value Value{};
-				if (const FVal* FromContext = ContextDefault(Env, Model, Field))
+				st_value Value = Detail::NoValue();
+				if (const FVal* FromContext = ContextDefault(Env, &Model, Field))
 				{
 					Value = FromContext->View();
 				}
-				else if (Field.DefaultMethodId)
+				else if (Field.DefaultMethodId != 0U)
 				{
-					if (!GApi->call_dynamic(Env->Raw(), None.Raw(), MethodName(Field.DefaultMethodId), nullptr, 0, &Value))
+					if (GApi->call_dynamic(Env->Raw(), None.Raw(), MethodName(Field.DefaultMethodId), nullptr, 0, &Value) == 0)
 					{
 						Detail::Raise(Env->Raw());
 					}
 				}
 				else if (Field.bHasDefault)
 				{
-					Value = Model->Defaults[Field.Slot].View();
+					Value = Model.Defaults.at(Field.Slot).View();
 				}
 				else
 				{
@@ -128,26 +136,26 @@ namespace Strata::Core
 			}
 			return Vals;
 		}
-
-		FRecordset SearchByName(TCall<FRecordset(std::string_view, FDomain, int64_t)>& Self, std::string_view Name, FDomain Conditions, int64_t Limit)
-		{
-			const FModelClass* Model = ClassOf(Self);
-			FDomain All = Conditions;
-			if (!Name.empty())
-			{
-				if (!Model->RecName)
-				{
-					throw FError("model '" + Model->NameText + "' has no name field to search by");
-				}
-				All = FDomain{{NameToText(Model->RecName), ST_ILIKE, FValue(Name)}} && Conditions;
-			}
-			if (Limit > 0)
-			{
-				All.Limit(static_cast<uint32_t>(Limit));
-			}
-			return Base::Search(Self.Browse(nullptr, 0), All);
-		}
 	} // namespace
+
+	FDomain SearchOfName(const FModelClass* Model, std::string_view Name, const FDomain& Conditions, int64_t Limit)
+	{
+		FDomain All = Conditions;
+		if (!Name.empty())
+		{
+			if (Model->RecName == 0U)
+			{
+				throw FError("model '" + Model->NameText + "' has no name field to search by");
+			}
+			const std::string Field = NameToText(Model->RecName);
+			All = FDomain{{.Field = Field, .OperatorCode = ST_ILIKE, .Value = FValue(Name)}} && Conditions;
+		}
+		if (Limit > 0)
+		{
+			All.Limit(NumberAs<uint32_t>(std::min(Limit, int64_t{UINT32_MAX}))); // an app may ask for more than there can be, meaning all
+		}
+		return All;
+	}
 
 	void DefineCommonMethods(FAppDef& App)
 	{
@@ -156,8 +164,8 @@ namespace Strata::Core
 		{ return CopyRecords(Self, Overrides); })
 			.Method(Base::DefaultGet, [](TCall<FVals()>& Self)
 		{ return DefaultValues(Self); })
-			.Method(Base::NameSearch, [](TCall<FRecordset(std::string_view, FDomain, int64_t)>& Self, std::string_view Name, FDomain Conditions, int64_t Limit)
-		{ return SearchByName(Self, Name, Conditions, Limit); })
+			.Method(Base::NameSearch, [](TCall<FRecordset(std::string_view, FDomain, int64_t)>& Self, std::string_view Name, const FDomain& Conditions, int64_t Limit)
+		{ return Base::Search(Self.Browse(nullptr, 0), SearchOfName(ClassOf(Self), Name, Conditions, Limit)); })
 			.Method(Base::Onchange, [](TCall<FVals(FVals, std::string_view)>& Self, FVals Values, std::string_view Changed)
 		{ return FormChanged(Self, Values, Changed); });
 	}

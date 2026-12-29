@@ -1,13 +1,37 @@
 // Letters and the servers they go to (apps/mail/wire): how one is written and read, with whom a connection is encrypted,
 // and what becomes of a letter a server does not take.
 #include "Harness.h"
+#include "Strata/Sdk.h"
+#include "mail/wire/Connection.h"
+#include "mail/wire/Mime.h"
+#include "mail/wire/Smtp.h"
+#include "worlds/FixedText.h"
 #include "worlds/PretendMail.h"
 
 #include <mail/wire/Imap.h>
 
 #include <openssl/conf.h>
 #include <openssl/err.h>
-#include <openssl/ssl.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <functional>
+#include <mutex>
+#include <openssl/prov_ssl.h>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 using namespace Mail::Wire;
 
@@ -17,8 +41,8 @@ namespace
 	FLetter Simple()
 	{
 		FLetter Out;
-		Out.From = {"Ada Lovelace (My Company)", "mail@my.example"};
-		Out.To = {{"", "bob@there.example"}};
+		Out.From = {.Name = "Ada Lovelace (My Company)", .Address = "mail@my.example"};
+		Out.To = {{.Name = "", .Address = "bob@there.example"}};
 		Out.Subject = "Your order";
 		Out.MessageId = "<one@my.example>";
 		Out.Text = "Hello Bob,\n\nit is on its way.";
@@ -38,22 +62,22 @@ namespace
 
 	FServerAddress AddressOf(const Pretend::FPostOffice& Office, ESafety Safety)
 	{
-		return {Office.Address(), Office.Port(), Safety, Office.Certificate(), Unhurried};
+		return {.Host = Office.Address(), .Port = Office.Port(), .Safety = Safety, .Certificate = Office.Certificate(), .Patience = Unhurried};
 	}
 
 	FServerAddress AddressOf(const Pretend::FListener& Server, ESafety Safety)
 	{
-		return {Server.Address, Server.Port, Safety, Server.Certificate, Unhurried};
+		return {.Host = Server.Address, .Port = Server.Port, .Safety = Safety, .Certificate = Server.Certificate, .Patience = Unhurried};
 	}
 
 	// Whether one of the lines begins with `Start`.
 	bool AnyBeginsWith(const std::vector<std::string>& Lines, const std::string& Start)
 	{
-		return std::any_of(Lines.begin(), Lines.end(), [&Start](const std::string& One)
+		return std::ranges::any_of(Lines, [&Start](const std::string& One) noexcept
 		{ return One.starts_with(Start); });
 	}
 
-	// What an attempt comes to: nothing when it worked, else the trouble's number and its words.
+	// What an attempt comes to: nothing when it worked, else the trouble's number and what the server's log says of it.
 	std::string TroubleOf(const std::function<void()>& Work)
 	{
 		try
@@ -62,7 +86,7 @@ namespace
 		}
 		catch (const FWireError& Problem)
 		{
-			return std::to_string(static_cast<int>(Problem.Trouble)) + " " + Problem.what();
+			return std::to_string(static_cast<int>(Problem.Trouble())) + " " + Problem.Reason();
 		}
 		return {};
 	}
@@ -76,7 +100,20 @@ namespace
 		}
 		return Out;
 	}
-	const std::string Later = std::to_string(static_cast<int>(ETrouble::Later)), ForGood = std::to_string(static_cast<int>(ETrouble::ForGood)), Unsure = std::to_string(static_cast<int>(ETrouble::Unsure)), Login = std::to_string(static_cast<int>(ETrouble::Login));
+	// What a failure is told as: the number of its kind, and then its words.
+	consteval std::array<char, 4> NumbersOfKinds()
+	{
+		std::array<char, 4> Out{};
+		std::ranges::generate(Out, [Next = '0']() mutable noexcept
+		{ return Next++; });
+		return Out;
+	}
+	constexpr std::array<char, 4> Numbers = NumbersOfKinds();
+	consteval FFixedText NumberOf(ETrouble Kind)
+	{
+		return FFixedText(std::string_view(Numbers.data(), Numbers.size()).substr(static_cast<size_t>(Kind), 1));
+	}
+	constexpr FFixedText Later = NumberOf(ETrouble::Later), ForGood = NumberOf(ETrouble::ForGood), Unsure = NumberOf(ETrouble::Unsure), Login = NumberOf(ETrouble::Login);
 
 	void WritingTests()
 	{
@@ -84,15 +121,15 @@ namespace
 		{
 			FLetter Sent = Simple();
 			Sent.Date = std::chrono::sys_days(std::chrono::year(2026) / 3 / 9) + std::chrono::hours(14);
-			Sent.CopiesTo = {{"\"The\" \\ Boss", "boss@there.example"}};
-			Sent.ReplyTo = {{"", "catch@my.example"}, {"Ada", "ada@my.example"}};
+			Sent.CopiesTo = {{.Name = R"("The" \ Boss)", .Address = "boss@there.example"}};
+			Sent.ReplyTo = {{.Name = "", .Address = "catch@my.example"}, {.Name = "Ada", .Address = "ada@my.example"}};
 			Sent.References = {"<zero@there.example>", "<half@there.example>"};
 			Sent.Text = "Grüße = 5 €\n.\n..two dots\n" + std::string(200, 'x') + "\nends with a blank \nlast";
 			Sent.Html = "<p>Gr&uuml;&szlig;e</p>";
 			Sent.Subject = "Größe und " + std::string(120, 'y') + " 漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字";
-			Sent.Files = {{"Angebot für \"Bob\".pdf", "application/pdf", std::string("%PDF\0\x01\xFF", 7) + std::string(5000, 'z')}, {"", "bad\r\nX: y", "", "pic"}};
+			Sent.Files = {{.Name = "Angebot für \"Bob\".pdf", .Kind = "application/pdf", .Bytes = std::string("%PDF\0\x01\xFF", 7) + std::string(5000, 'z')}, {.Name = "", .Kind = "bad\r\nX: y", .Bytes = "", .ContentId = "pic"}};
 			const std::string Raw = Compose(Sent);
-			CHECK(std::all_of(Raw.begin(), Raw.end(), [](char One)
+			CHECK(std::ranges::all_of(Raw, [](char One) noexcept
 			{ return static_cast<unsigned char>(One) < 128; }));
 			CHECK_EQ(Raw.substr(0, 39), std::string("Date: Mon, 09 Mar 2026 14:00:00 +0000\r\n"));
 			for (size_t At = 0; At < Raw.size(); At = Raw.find("\r\n", At) + 2)
@@ -100,8 +137,8 @@ namespace
 				CHECK(Raw.find("\r\n", At) - At <= 300);
 			}
 			const FLetter Came = Parse(Raw);
-			CHECK(Came.From.Name == Sent.From.Name && Came.From.Address == Sent.From.Address && Came.CopiesTo[0].Name == Sent.CopiesTo[0].Name);
-			CHECK(Came.To.size() == 1 && Came.To[0].Address == "bob@there.example" && Came.ReplyTo.size() == 2 && Came.ReplyTo[1].Name == "Ada");
+			CHECK(Came.From.Name == Sent.From.Name && Came.From.Address == Sent.From.Address && Came.CopiesTo.at(0).Name == Sent.CopiesTo.at(0).Name);
+			CHECK(Came.To.size() == 1 && Came.To.at(0).Address == "bob@there.example" && Came.ReplyTo.size() == 2 && Came.ReplyTo.at(1).Name == "Ada");
 			CHECK_EQ(Came.Subject, Sent.Subject);
 			CHECK_EQ(Came.MessageId, Sent.MessageId);
 			CHECK_EQ(Came.References.back(), std::string("<half@there.example>"));
@@ -109,8 +146,8 @@ namespace
 			CHECK_EQ(Came.Text, Sent.Text);
 			CHECK_EQ(Came.Html, Sent.Html);
 			CHECK_EQ(Came.Files.size(), size_t(2));
-			CHECK(Came.Files[0].Name == Sent.Files[0].Name && Came.Files[0].Kind == "application/pdf" && Came.Files[0].Bytes == Sent.Files[0].Bytes);
-			CHECK(Came.Files[1].Kind == "application/octet-stream" && Came.Files[1].ContentId == "pic" && Came.Files[1].Bytes.empty());
+			CHECK(Came.Files.at(0).Name == Sent.Files.at(0).Name && Came.Files.at(0).Kind == "application/pdf" && Came.Files.at(0).Bytes == Sent.Files.at(0).Bytes);
+			CHECK(Came.Files.at(1).Kind == "application/octet-stream" && Came.Files.at(1).ContentId == "pic" && Came.Files.at(1).Bytes.empty());
 			CHECK(!Came.bAutomatic && !Came.bBounce);
 		});
 		Run("letters: nothing in a name or a subject becomes a header of its own", []
@@ -118,7 +155,7 @@ namespace
 			FLetter Bad = Simple();
 			Bad.Subject = "Hello\r\nBcc: everybody@there.example";
 			Bad.From.Name = "Ada\nX-Evil: 1";
-			Bad.Files = {{"a\r\nX-Evil: 1", "text/plain", "x"}};
+			Bad.Files = {{.Name = "a\r\nX-Evil: 1", .Kind = "text/plain", .Bytes = "x"}};
 			const std::string Raw = Compose(Bad);
 			CHECK(Line(Raw, "Bcc").empty() && Line(Raw, "X-Evil").empty());
 			CHECK_EQ(Line(Raw, "Subject"), std::string("Subject: Hello  Bcc: everybody@there.example"));
@@ -172,14 +209,15 @@ namespace
 			const std::string LongAddress = std::string(240, 'a') + "@house.example"; // 254 bytes
 			CHECK_EQ(LongAddress.size(), size_t(254));
 			Letter.From.Address = LongAddress;
-			for (const size_t NameBytes : {size_t(899), size_t(900)})
+			for (const size_t NameBytes : {size_t{899}, size_t{900}})
 			{
 				Letter.From.Name = std::string(NameBytes, 'x');
-				Letter.To = {{Letter.From.Name, LongAddress}};
+				Letter.To = {{.Name = Letter.From.Name, .Address = LongAddress}};
 				const std::string Raw = Compose(Letter);
 				for (size_t At = 0; At < Raw.size();)
 				{
-					const size_t End = Raw.find("\r\n", At), Stop = End == std::string::npos ? Raw.size() : End;
+					const size_t End = Raw.find("\r\n", At);
+					const size_t Stop = End == std::string::npos ? Raw.size() : End;
 					CHECK(Stop - At <= 998);
 					At = Stop + 2;
 				}
@@ -189,17 +227,17 @@ namespace
 				CHECK_EQ(Came.To.size(), size_t(1));
 				if (!Came.To.empty())
 				{
-					CHECK_EQ(Came.To[0].Name, Letter.From.Name);
-					CHECK_EQ(Came.To[0].Address, LongAddress);
+					CHECK_EQ(Came.To.at(0).Name, Letter.From.Name);
+					CHECK_EQ(Came.To.at(0).Address, LongAddress);
 				}
 			}
 			Letter.From.Name = std::string(733, 'x'); // with this header and address, exactly 998 bytes as it is
-			Letter.To = {{"Ada", LongAddress}};
+			Letter.To = {{.Name = "Ada", .Address = LongAddress}};
 			const std::string Fits = Compose(Letter);
 			CHECK_EQ(Line(Fits, "From").size(), size_t(998));
 			CHECK_EQ(Parse(Fits).From.Name, Letter.From.Name);
 			Letter.From.Name = "Ada";
-			Letter.To = {{"Bob", LongAddress}};
+			Letter.To = {{.Name = "Bob", .Address = LongAddress}};
 			const std::string Short = Compose(Letter);
 			CHECK_EQ(Line(Short, "From"), "From: \"Ada\" <" + LongAddress + ">");
 			CHECK_EQ(Line(Short, "To"), "To: \"Bob\" <" + LongAddress + ">");
@@ -209,7 +247,7 @@ namespace
 			const auto Written = [](const std::string& Name, const std::string& Kind)
 			{
 				FLetter Letter = Simple();
-				Letter.Files = {{Name, Kind, "x"}};
+				Letter.Files = {{.Name = Name, .Kind = Kind, .Bytes = "x"}};
 				const std::string Raw = Compose(Letter);
 				const size_t At = Raw.rfind("Content-Type: ");
 				return Raw.substr(At, Raw.find("\r\n\r\n", At) - At);
@@ -274,8 +312,7 @@ namespace
 				}
 				return Parse(Raw + "Subject: last\n\n").Subject;
 			};
-			CHECK_EQ(Behind(499), "last");
-			CHECK_EQ(Behind(500), "");
+			CHECK_EQ(Behind(5000), "last"); // those nobody reads take no place
 			const FLetter Cut = Parse("Message-ID: <no-end\nReferences: <a@b> <c\n\n");
 			CHECK(Cut.MessageId.empty() && Cut.References == std::vector<std::string>{"<a@b>"});
 		});
@@ -309,7 +346,7 @@ namespace
 			CHECK_EQ(Listed("(a \\) b) x@y.example"), "|x@y.example");
 			CHECK_EQ(Listed("Bob) <b@c.example>, d@e.example"), "Bob)|b@c.example, |d@e.example");
 			CHECK_EQ(Listed("\"a@b.example\\"), "|a@b.example");
-			CHECK(Listed("<x,<hidden@b.example>").find("|hidden@b.example") == std::string::npos); // within the brackets a comma begins no other
+			CHECK(!Strata::HasPart(Listed("<x,<hidden@b.example>"), "|hidden@b.example")); // within the brackets a comma begins no other
 			std::string Many;
 			for (int Nth = 0; Nth < 501; ++Nth)
 			{
@@ -328,7 +365,7 @@ namespace
 			                           "Content-Type: text/plain; charset=\"windows-1252\"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nA soft=\r\n break, 5 =80, a =ZZ stays\r\n");
 			CHECK_EQ(Came.From.Name, std::string("André Dupont"));
 			CHECK_EQ(Came.To.size(), size_t(3));
-			CHECK(Came.To[0].Name == "Lovelace, Ada" && Came.To[1].Address == "bob@my.example" && Came.To[2].Address == "catch@my.example");
+			CHECK(Came.To.at(0).Name == "Lovelace, Ada" && Came.To.at(1).Address == "bob@my.example" && Came.To.at(2).Address == "catch@my.example");
 			CHECK_EQ(Came.Subject, std::string("Café and more"));
 			CHECK_EQ(Came.Text, std::string("A soft break, 5 €, a =ZZ stays\n"));
 			CHECK(Came.bAutomatic && !Came.bBounce && Came.References == std::vector<std::string>{"<x@y>"});
@@ -349,18 +386,18 @@ namespace
 			CHECK_EQ(Parse("Content-Type: text/plain; nothing\n\nHi").Text, "Hi");
 			CHECK_EQ(Parse("Content-Type: text/plain; boundary=x\n\n--x\n\nHi").Text, "--x\n\nHi");
 			const FLetter NoBorder = Parse("Content-Type: multipart/mixed\n\nHi");
-			CHECK(NoBorder.Files.size() == 1 && NoBorder.Files[0].Bytes == "Hi");
+			CHECK(NoBorder.Files.size() == 1 && NoBorder.Files.at(0).Bytes == "Hi");
 			const FLetter Unnamed = Parse("Content-Disposition: attachment\n\nnotes");
-			CHECK(Unnamed.Text.empty() && Unnamed.Files.size() == 1 && Unnamed.Files[0].Bytes == "notes");
+			CHECK(Unnamed.Text.empty() && Unnamed.Files.size() == 1 && Unnamed.Files.at(0).Bytes == "notes");
 			const FLetter Named = Parse("Content-Type: text/plain; name=notes.txt\n\nnotes");
-			CHECK(Named.Text.empty() && Named.Files.size() == 1 && Named.Files[0].Name == "notes.txt");
+			CHECK(Named.Text.empty() && Named.Files.size() == 1 && Named.Files.at(0).Name == "notes.txt");
 		});
 		Run("letters: the name of a file, however it is written, and never with a folder", []
 		{
 			const auto FileNameFrom = [](const std::string& Header)
 			{
 				const FLetter Came = Parse("Content-Type: application/pdf\r\nContent-Disposition: attachment; " + Header + "\r\n\r\nx");
-				return Came.Files.size() == 1 ? Came.Files[0].Name : std::string("none");
+				return Came.Files.size() == 1 ? Came.Files.at(0).Name : std::string("none");
 			};
 			CHECK_EQ(FileNameFrom("filename=\"a b.pdf\""), std::string("a b.pdf"));
 			CHECK_EQ(FileNameFrom("filename=plain.pdf; size=3"), std::string("plain.pdf"));
@@ -379,7 +416,7 @@ namespace
 		});
 		Run("letters: one that is broken or means harm is read as far as it goes", []
 		{
-			std::string Nested = "Content-Type: multipart/mixed; boundary=b\r\n\r\n";
+			std::string const Nested = "Content-Type: multipart/mixed; boundary=b\r\n\r\n";
 			std::string Deep;
 			for (int Level = 0; Level < 100; ++Level)
 			{
@@ -392,7 +429,7 @@ namespace
 				for (int Level = 0; Level < Levels; ++Level)
 				{
 					const std::string Border = "b" + std::to_string(Level);
-					Raw = "Content-Type: multipart/mixed; boundary=" + Border + "\n\n--" + Border + "\n" + Raw + "\n--" + Border + "--\n";
+					Raw = std::format("Content-Type: multipart/mixed; boundary={0}\n\n--{0}\n{1}\n--{0}--\n", Border, Raw);
 				}
 				return Parse(Raw).Text;
 			};
@@ -403,7 +440,7 @@ namespace
 			{
 				Many += "--b\r\nContent-Type: image/png\r\n\r\nx\r\n";
 			}
-			CHECK_EQ(Parse(Many).Files.size(), size_t(199));
+			CHECK_EQ(Parse(Many).Files.size(), size_t(200)); // the letter itself is the last: it has more parts than are read
 			const FLetter CutOff = Parse(Nested + "before\r\n--b\r\n\r\nfirst\r\n--b\r\n\r\nsecond, cut o");
 			CHECK_EQ(CutOff.Text, std::string("first\nsecond, cut o"));
 			const FLetter Ended = Parse(Nested + "--b\r\n\r\nfirst\r\n--b--\r\nafter");
@@ -422,7 +459,7 @@ namespace
 			{
 				for (const FAddress& One : ParseAddresses(Bad))
 				{
-					CHECK(std::none_of(One.Address.begin(), One.Address.end(), [](char Letter)
+					CHECK(std::ranges::none_of(One.Address, [](char Letter) noexcept
 					{ return static_cast<unsigned char>(Letter) <= ' ' || Letter == '<' || Letter == '>'; }));
 				}
 			}
@@ -454,14 +491,15 @@ namespace
 		Run("letters: quotes within quotes are marked twenty deep, and the words of a page are not many times the page", []
 		{
 			const std::string Deepest = Repeated("> ", 20);
+			const std::string Shown = Deepest + "a\n" + Deepest + "\nb";
 			for (const size_t Depth : {size_t{20}, size_t{21}, size_t{5000}})
 			{
-				CHECK_EQ(TextOfHtml(Repeated("<blockquote>", Depth) + "a" + Repeated("</blockquote>", Depth) + "b"), Deepest + "a\n" + Deepest + "\nb");
+				CHECK_EQ(TextOfHtml(Repeated("<blockquote>", Depth) + "a" + Repeated("</blockquote>", Depth) + "b"), Shown);
 			}
 			CHECK_EQ(TextOfHtml(Repeated("<blockquote>", 19) + "a"), Repeated("> ", 19) + "a");
 			const std::string Page = Repeated("<blockquote>", 20) + Repeated("x<br>", 1000);
 			const size_t Words = TextOfHtml(Page).size();
-			CHECK(Words >= 4 * Page.size() && Words <= 4 * Page.size() + 44);
+			CHECK(Words >= 4 * Page.size() && Words <= (4 * Page.size()) + 44);
 			CHECK_EQ(TextOfHtml(Repeated("<blockquote>", 20) + Repeated("x<br>", 57)).size(), size_t(2100));  // fifty lines are four times that page to the letter
 			CHECK_EQ(TextOfHtml(Repeated("<blockquote>", 4) + Repeated("x<br>", 1000)).size(), size_t(9999)); // what is within the most is whole
 			for (size_t Lines = 100; Lines < 104; ++Lines)
@@ -470,7 +508,7 @@ namespace
 				CHECK(ToUtf8(Cut, "utf-8") == Cut);
 			}
 			const std::string Hostile = Repeated("<blockquote>", 40000) + Repeated("x<br>", 100000); // a megabyte that became gigabytes
-			CHECK(TextOfHtml(Hostile).size() <= 4 * Hostile.size() + 44);
+			CHECK(TextOfHtml(Hostile).size() <= (4 * Hostile.size()) + 44);
 		});
 		Run("letters: of a text with a great many lines nothing is told apart", []
 		{
@@ -571,13 +609,197 @@ namespace
 			}
 		});
 
+		Run("letters: a long text becomes a page by going through it once for each thing that is looked for, whatever it is made of", []
+		{
+			for (const char* Of : {"\n", "http://a.example ", "https://a.example\n", "x", "http://", "."})
+			{ // counted, not timed: looked for again at every line, a megabyte of line ends was some 10^12 bytes
+				const std::string Text = "a" + Repeated(Of, 100000) + "a";
+				size_t BytesRead = 0;
+				const std::string Page = HtmlOfText(Text, &BytesRead);
+				CHECK(Page.size() >= Text.size() && BytesRead >= Text.size() && BytesRead <= 3 * Text.size());
+			}
+		});
 		Run("letters: a person's text as HTML shows just that", []
 		{
 			CHECK_EQ(HtmlOfText("a < b & \"c\"\r\n<script>\nsee https://x.example/?a=1&b=2, or (http://y.example)."), std::string("a &lt; b &amp; &quot;c&quot;<br>&lt;script&gt;<br>see <a href=\"https://x.example/?a=1&amp;b=2\">https://x.example/?a=1&amp;b=2</a>, or (<a href=\"http://y.example\">http://y.example</a>)."));
 			CHECK_EQ(HtmlOfText(""), std::string());
 			CHECK_EQ(HtmlOfText("https://a.example\"onclick=x"), std::string("<a href=\"https://a.example\">https://a.example</a>&quot;onclick=x"));
-			const std::string One = MakeMessageId("mail@my.example"), Other = MakeMessageId("nothing");
+			CHECK_EQ(HtmlOfText("http://a.example\nhttps://b.example\n\nhttp://c.example"), std::string("<a href=\"http://a.example\">http://a.example</a><br><a href=\"https://b.example\">https://b.example</a><br><br><a href=\"http://c.example\">http://c.example</a>"));
+			const std::string One = MakeMessageId("mail@my.example");
+			const std::string Other = MakeMessageId("nothing");
 			CHECK(One.ends_with("@my.example>") && One.size() == 63 && Other.ends_with(">") && One != MakeMessageId("mail@my.example"));
+		});
+	}
+
+	void CharacterSetTests()
+	{
+		Run("letters: each character set Strata reads is read as its own", []
+		{
+			const std::vector<std::tuple<const char*, const char*, const char*>> Each = {
+				{"", "\xC3\xA9", "é"}, {"UTF-8", "\xC3\xA9", "é"}, {"utf8", "\xC3\xA9", "é"}, {"us-ascii", "\xC3\xA9", "é"}, {"ASCII", "\xC3\xA9", "é"}, {"ISO-8859-1", "\xE9 \x80", "é €"}, {"latin1", "\xE9 \x80", "é €"}, {"iso-8859-2", "\xB1", "ą"}, {"iso-8859-3", "\xA1", "Ħ"}, {"iso-8859-4", "\xA1", "Ą"}, {"iso-8859-5", "\xB0", "А"}, {"iso-8859-6", "\xC7", "ا"}, {"iso-8859-7", "\xC1", "Α"}, {"iso-8859-8", "\xE0", "א"}, {"iso-8859-9", "\xDD", "İ"}, {"iso-8859-10", "\xA1", "Ą"}, {"iso-8859-11", "\xA1", "ก"}, {"iso-8859-13", "\xC0", "Ą"}, {"iso-8859-14", "\xA1", "Ḃ"}, {"iso-8859-15", "\xA4", "€"}, {"windows-1250", "\xA5", "Ą"}, {"Windows-1251", "\xC0", "А"}, {"windows-1252", "\x80", "€"}, {"windows-1253", "\xC1", "Α"}, {"windows-1254", "\xDD", "İ"}, {"windows-1255", "\xE0", "א"}, {"windows-1256", "\xC7", "ا"}, {"windows-1257", "\xC0", "Ą"}, {"windows-1258", "\xD0", "Đ"}, {"KOI8-R", "\xE1", "А"}, {"koi8-u", "\xA4", "є"}, {"Shift_JIS", "\x82\xA0", "あ"}, {"euc-jp", "\xA4\xA2", "あ"}, {"iso-2022-jp", "\x1B$B$\"\x1B(B", "あ"}, {"gbk", "\xD6\xD0", "中"}, {"gb2312", "\xD6\xD0", "中"}, {"gb18030", "\xD6\xD0", "中"}, {"big5", "\xA4\xA4", "中"}, {"euc-kr", "\xB0\xA1", "가"}, {"ks_c_5601-1987", "\xB0\xA1", "가"}, {"windows-874", "\xA1", "ก"}, {"TIS-620", "\xA1", "ก"}, {"iso-8859-8-i", "\xE0", "א"}, {"x-sjis", "\x82\xA0", "あ"}, {"windows-31j", "\x82\xA0", "あ"}, {"cp1250", "\xA5", "Ą"}, {"CP1252", "\x80", "€"}, {"cp1258", "\xD0", "Đ"}};
+			for (const auto& [Set, Bytes, Text] : Each)
+			{
+				CHECK_EQ(std::string(Set) + ": " + ToUtf8(Bytes, Set), std::string(Set) + ": " + Text);
+				CHECK(ReadsCharacterSet(Set));
+			}
+			CHECK_EQ(ToUtf8(std::string("a\0b", 3), "utf-8"), std::string("ab"));
+			// Linux holds a Hebrew letter back until it knows what follows: it comes before the mark for a byte that is none, and
+			// the last one of a text is not lost.
+			CHECK_EQ(ToUtf8("\xF9\xEC\xE5\xED", "windows-1255"), std::string("שלום"));
+			CHECK_EQ(ToUtf8("\xE0\xFF\xE1", "windows-1255"), std::string("א\xEF\xBF\xBDב"));
+		});
+
+		Run("letters: a stranger's letter chooses no converter but those, and is then read as most mail with a wrong name is", []
+		{
+			for (const char* Set : {"ISO-2022-CN-EXT", "ISO-2022-CN", "UTF-7", "IBM930", "SCSU", "BOCU-1", "LMBCS-1", "HZ", "utf-16", "utf-32", "iso-8859-0", "iso-8859-12", "iso-8859-16", "iso-8859-02", "iso-8859-2x", "iso-8859-", "iso-8859", "windows-1259", "windows-12511", "windows-125", "cp1259", "cp12511", "cp125", "cp874", "utf-8//TRANSLIT", " utf-8", "utf-8 ", "../../utf-8", "no-such-set"})
+			{
+				CHECK_EQ(std::string(Set) + (ReadsCharacterSet(Set) ? " is read" : ""), std::string(Set));
+				CHECK_EQ(std::string(Set) + ": " + ToUtf8("A\xE9+AGE- ~{VP~}", Set), std::string(Set) + ": Aé+AGE- ~{VP~}");
+			}
+			const std::string Endless(100000, 'x');
+			CHECK(!ReadsCharacterSet(Endless) && ToUtf8("A", Endless) == "A");
+		});
+
+		Run("letters: of one text at most four megabytes are read", []
+		{
+			constexpr size_t Most = size_t{4} << 20U;
+			CHECK_EQ(ToUtf8(std::string(Most, 'x'), "utf-8").size(), Most);
+			CHECK_EQ(ToUtf8(std::string(Most + 1, 'x'), "utf-8").size(), Most);
+			CHECK(ToUtf8(std::string(100000, 'x'), "utf-8").capacity() < 110000); // and no more memory is held than the text takes
+		});
+	}
+
+	// "text/page/cut/not text/files" of a letter of which this many bytes are kept.
+	std::string KeptOf(const std::string& Raw, size_t Most)
+	{
+		const FLetter Came = Parse(Raw, Most);
+		std::string Out = std::to_string(Came.Text.size()) + "/" + std::to_string(Came.Html.size()) + (Came.bCut ? "/cut" : "") + (Came.bNotText ? "/not text" : "");
+		for (const FEnclosed& File : Came.Files)
+		{
+			const bool bWhole = File.Name == WholeLetterName && File.Bytes == Raw && File.Kind == "message/rfc822";
+			Out += "/" + File.Name + (bWhole ? " whole" : "");
+		}
+		return Out;
+	}
+
+	void SizeTests()
+	{
+		Run("letters: of a text no more than the most is kept, and what is cut is one of the letter's files", []
+		{
+			const std::string Html = "Content-Type: text/html\n\n";
+			const std::string Base64 = "Content-Transfer-Encoding: base64\n\n";
+			const std::string Quoted = "Content-Transfer-Encoding: quoted-printable\n\n";
+			CHECK_EQ(KeptOf("\n", 100), "0/0");
+			CHECK_EQ(KeptOf("\n" + std::string(100, 'x'), 100), "100/0");
+			CHECK_EQ(KeptOf("\n" + std::string(101, 'x'), 100), "100/0/cut/original.eml whole");
+			CHECK_EQ(KeptOf("\n" + std::string(5000, 'x'), 100), "100/0/cut/original.eml whole");
+			CHECK_EQ(KeptOf("\n" + std::string(98, 'x') + "é", 100), "100/0");
+			CHECK_EQ(KeptOf("Content-Type: text/plain; charset=iso-8859-1\n\nx" + std::string(50, '\xE9'), 100), "99/0/cut/original.eml whole"); // longer here than it came, and cut between two letters
+			CHECK_EQ(KeptOf(Base64 + ToBase64(std::string(100, 'x')), 100), "100/0");
+			CHECK_EQ(KeptOf(Base64 + ToBase64(std::string(101, 'x')), 100), "100/0/cut/original.eml whole");
+			CHECK_EQ(KeptOf(Quoted + Repeated("=41", 100), 100), "100/0");
+			CHECK_EQ(KeptOf(Quoted + Repeated("=41", 101), 100), "100/0/cut/original.eml whole");
+			CHECK_EQ(KeptOf(Html + std::string(100, 'x'), 100), "100/100");
+			CHECK_EQ(KeptOf(Html + std::string(101, 'x'), 100), "100/100/cut/original.eml whole");
+			const std::string Page = Repeated("<blockquote>", 20) + Repeated("x<br>", 200); // its words are longer than it is
+			CHECK_EQ(KeptOf(Html + Page, Page.size()), "1240/1240/cut/original.eml whole");
+			CHECK(!Parse(Html + Page, (4 * Page.size()) + 44).bCut);
+		});
+
+		Run("letters: the parts of a text are counted together, and the page apart from them", []
+		{
+			const auto Of = [](const std::vector<std::string>& Parts)
+			{
+				std::string Raw = "Content-Type: multipart/mixed; boundary=b\n\n";
+				for (const std::string& One : Parts)
+				{
+					Raw += "--b\n" + One + "\n";
+				}
+				return Raw + "--b--\n";
+			};
+			const std::string Sixty = "\n" + std::string(60, 'x');
+			const std::string Hundred = "\n" + std::string(100, 'x');
+			CHECK_EQ(KeptOf(Of({Sixty, "\n" + std::string(39, 'x')}), 100), "100/0");
+			CHECK_EQ(KeptOf(Of({Sixty, "\n" + std::string(40, 'x')}), 100), "100/0/cut/original.eml whole");
+			const std::string Full = Of({Sixty, "\n" + std::string(39, 'x'), "\n"});
+			const std::string Fits = Of({Sixty, "\n" + std::string(38, 'x'), "\n"});
+			CHECK(Parse(Full, 100).bCut && !Parse(Fits, 100).bCut && Parse(Fits, 100).Text == Parse(Fits).Text); // an empty part's line counts like any other
+			CHECK_EQ(KeptOf(Of({Hundred, "\nx"}), 100), "100/0/cut/original.eml whole");
+			for (const size_t Before : {size_t{98}, size_t{97}}) // room for one byte, or two, of a character of three
+			{
+				const std::string Text = Parse(Of({"\n" + std::string(Before, 'x'), "\n€"}), 100).Text;
+				CHECK_EQ(Text, std::string(Before, 'x') + "\n");
+			}
+			CHECK_EQ(KeptOf(Of({Hundred, "Content-Type: text/html\n\n" + std::string(100, 'y')}), 100), "100/100");
+			CHECK_EQ(KeptOf(Of({Sixty, "Content-Disposition: attachment; filename=big.txt\n\n" + std::string(5000, 'x')}), 100), "60/0/big.txt"); // a file is whole
+			CHECK(KeptOf(Of(std::vector<std::string>(300, "Content-Type: application/x\n\nx")), 100).starts_with("0/0/cut/"));                    // more parts than are read
+		});
+
+		Run("letters: one in a character set Strata does not read says so, and is one of its own files", []
+		{
+			CHECK_EQ(KeptOf("Content-Type: text/plain; charset=utf-7\n\n+AOk-", 100), "5/0/not text/original.eml whole");
+			CHECK_EQ(KeptOf("Content-Type: text/plain; charset=koi8-r\n\nabc", 100), "3/0");
+			CHECK_EQ(KeptOf("Content-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: text/plain; charset=utf-7\n\nx\n--b\n\ny\n--b--\n", 100), "3/0/not text/original.eml whole");
+			// Also when only its subject, its writer's name or a file's name is in one.
+			CHECK_EQ(KeptOf("Subject: =?utf-7?Q?+AOk-?=\n\nabc", 100), "3/0/not text/original.eml whole");
+			CHECK_EQ(KeptOf("Subject: =?koi8-r?Q?=E1?= =?utf-7?Q?x?= b\n\nabc", 100), "3/0/not text/original.eml whole");
+			CHECK_EQ(KeptOf("From: =?utf-7?Q?+AOk-?= <a@b.example>\n\nabc", 100), "3/0/not text/original.eml whole");
+			CHECK_EQ(KeptOf("Subject: =?windows-874?Q?=A1?=\nFrom: =?iso-8859-1?Q?=E9?= <a@b.example>\n\nabc", 100), "3/0");
+			const auto WithFile = [](const std::string& Kind, const std::string& Place)
+			{ return "Content-Type: application/x" + Kind + "\nContent-Disposition: attachment" + Place + "\n\nabc"; };
+			CHECK(Parse(WithFile("", "; filename=\"=?utf-7?Q?a?=\"")).bNotText);
+			CHECK(Parse(WithFile("; name=\"=?utf-7?Q?a?=\"", "")).bNotText);
+			CHECK(Parse(WithFile("", "; filename*=utf-7''a")).bNotText);
+			CHECK(!Parse(WithFile("; name=\"=?koi8-r?Q?a?=\"", "; filename*=koi8-r''a")).bNotText);
+			CHECK(Parse("Subject: =?utf-7?Q?a?=\n" + WithFile("", "; filename*=koi8-r''a")).bNotText); // one that is read after it changes nothing
+		});
+
+		Run("letters: the copy of one that is not shown whole names no letter and nobody it went to, and holds no file twice", []
+		{
+			const std::string File(3000, 'x');
+			const std::string Within = "Message-ID: <inner@our.example>\r\nSubject: Before\r\nReferences:\r\n\t<first@our.example>\r\n <second@our.example>\r\nTo: Ada <ada@our.example>\r\n\r\nReferences: see page 4\r\nIn-Reply-To: <deep@our.example>\r\nThe end\r\n";
+			const std::string Long(200, 'y');
+			const FLetter Came = Parse("Received: from there\r\nMessage-ID: <own@outside.example>\r\nFrom: Bob <bob@customer.example>\r\nTo: ours@our.example,\r\n secret@our.example\r\nCc: copy@our.example\r\nDelivered-To: tray@our.example\r\nSubject: Hello\r\n there\r\nIn-Reply-To: <ours@our.example>\r\nReferences: <ours@our.example>\r\nContent-Type: multipart/mixed; boundary=b\r\nX-Other: <ours@our.example>\r\n\r\n--b\r\n\r\n" + Long + "\r\n--b\r\nContent-Type: application/x; name=a.x\r\n\r\n" + File + "\r\n--b\r\nContent-Type: message/rfc822\r\n\r\n" + Within + "\r\n--b\r\n\r\nLast\r\n--b--\r\n", 100);
+			CHECK(Came.bCut && Came.MessageId == "<own@outside.example>" && Came.References == std::vector<std::string>{"<ours@our.example>"});
+			CHECK_EQ(Came.Files.size(), 3U);
+			CHECK_EQ(Came.Files.at(0).Bytes, File);
+			CHECK_EQ(Came.Files.at(1).Bytes, "Subject: Before\r\nTo: Ada <ada@our.example>\r\n\r\nReferences: see page 4\r\nThe end\r\n");
+			CHECK_EQ(Came.Files.at(2).Bytes, "From: Bob <bob@customer.example>\r\nSubject: Hello\r\n there\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\n" + Long + "\r\n--b\r\nContent-Type: application/x; name=a.x\r\n\r\n\r\n--b\r\nContent-Type: message/rfc822\r\n\r\n\r\n--b\r\n\r\nLast\r\n--b--\r\n");
+			// What stood above the text of one that came back is a letter's too.
+			CHECK_EQ(Parse("Content-Type: text/rfc822-headers\n\nMessage-ID: <a@b>\nDate: today").Files.at(0).Bytes, "Date: today");
+			CHECK_EQ(Parse("Content-Type: application/x\n\nMessage-ID: <a@b>").Files.at(0).Bytes, "Message-ID: <a@b>"); // no letter: as it came
+		});
+
+		Run("letters: of what stands above a letter only the headers read here take memory, however many there are", []
+		{
+			std::string Raw;
+			for (int At = 0; At < 600; ++At)
+			{
+				Raw += "X-" + std::to_string(At) + ": <x>\n";
+			}
+			CHECK_EQ(Parse(Raw + "Message-ID: <a@b>\nSubject: Hello\n\nabc").MessageId + Parse(Raw + "Subject: Hello\n\nabc").Subject, "<a@b>Hello"); // they push none out that is read
+			std::string Large;
+			Large.reserve(size_t{51} << 20U);
+			for (int At = 0; At < 500; ++At)
+			{
+				Large.append("X-" + std::to_string(At) + ": ").append(100000, 'x').append("\n");
+			}
+			const double Before = PeakMegabytes();
+			CHECK(Parse(Large).Text.empty());
+			CHECK(PeakMegabytes() - Before < 25); // half of what they are long
+			CHECK_EQ(Parse("Subject: one\nSubject: two\n\n").Subject, "one");
+			CHECK_EQ(Parse("Subject: " + std::string(150000, 'x') + "\n y\n\n").Subject.size(), 100000U);
+			CHECK_EQ(Parse("Subject: " + std::string(99999, 'x') + "\n yz\n\n").Subject.size(), 100000U);
+		});
+
+		Run("letters: a megabyte of a text is kept unless said otherwise, and a subject longer than is shown says so", []
+		{
+			constexpr size_t Megabyte = size_t{1} << 20U;
+			CHECK(!Parse("\n" + std::string(Megabyte, 'x')).bCut);
+			const FLetter Long = Parse("\n" + std::string(Megabyte + 1, 'x'));
+			CHECK(Long.bCut && Long.Text.size() == Megabyte);
+			CHECK_EQ(KeptOf("Subject: " + std::string(1000, 'x') + "\n\nHello", 100), "5/0");
+			CHECK_EQ(KeptOf("Subject: " + std::string(1001, 'x') + "\n\nHello", 100), "5/0/cut/original.eml whole");
 		});
 	}
 
@@ -594,30 +816,30 @@ namespace
 				Office.Token = "a-token";
 				const FServerAddress Address = AddressOf(Office, Ours);
 				{
-					FSmtp Smtp(Address, {"ada", "secret", ""});
+					FSmtp Smtp(Address, {.User = "ada", .Password = "secret", .Token = ""});
 					Smtp.Send("mail@my.example", "bob@there.example", Compose(Simple()));
 					FLetter Dots = Simple();
 					Dots.Text = ".hidden\n.\n..";
 					Smtp.Send("mail@my.example", "eve@there.example", Compose(Dots)); // a second one on the same connection
 				}
 				Office.Offers = "AUTH LOGIN XOAUTH2";
-				FSmtp(Address, {"ada", "secret", ""}).Send("mail@my.example", "c@there.example", "Subject: no end");
-				FSmtp(Address, {"ada", "", "a-token"}).Send("mail@my.example", "d@there.example", "x\r\n");
+				FSmtp(Address, {.User = "ada", .Password = "secret", .Token = ""}).Send("mail@my.example", "c@there.example", "Subject: no end");
+				FSmtp(Address, {.User = "ada", .Password = "", .Token = "a-token"}).Send("mail@my.example", "d@there.example", "x\r\n");
 				const std::vector<Pretend::FTaken> Taken = Office.Taken();
 				CHECK_EQ(Taken.size(), size_t(4));
-				CHECK(Taken[0].From == "mail@my.example" && Taken[0].To == "bob@there.example" && Taken[0].Letter().Text == "Hello Bob,\n\nit is on its way.\n");
-				CHECK_EQ(Taken[1].Letter().Text, std::string(".hidden\n.\n..\n"));
-				CHECK_EQ(Taken[2].Raw, std::string("Subject: no end\r\n"));
-				CHECK_EQ(Taken[3].Raw, std::string("x\r\n"));
+				CHECK(Taken.at(0).From == "mail@my.example" && Taken.at(0).To == "bob@there.example" && Taken.at(0).Letter().Text == "Hello Bob,\n\nit is on its way.\n");
+				CHECK_EQ(Taken.at(1).Letter().Text, std::string(".hidden\n.\n..\n"));
+				CHECK_EQ(Taken.at(2).Raw, std::string("Subject: no end\r\n"));
+				CHECK_EQ(Taken.at(3).Raw, std::string("x\r\n"));
 				CHECK(TroubleOf([&]
-				{ FSmtp(Address, {"ada", "wrong", ""}); })
-				          .starts_with(Login + " The mail server said: 535"));
+				{ std::ignore = FSmtp(Address, {"ada", "wrong", ""}); })
+				          .starts_with(Login + " The mail server did not let Strata in (535)"));
 				CHECK(TroubleOf([&]
-				{ FSmtp(Address, {"ada", "", "old"}); })
+				{ std::ignore = FSmtp(Address, {"ada", "", "old"}); })
 				          .starts_with(Login));
 				Office.Offers = "AUTH PLAIN";
 				CHECK(TroubleOf([&]
-				{ FSmtp(Address, {"ada", "wrong", ""}); })
+				{ std::ignore = FSmtp(Address, {"ada", "wrong", ""}); })
 				          .starts_with(Login));
 			}
 		});
@@ -634,11 +856,11 @@ namespace
 			};
 			const Pretend::FListener Server(true, Serve);
 			CHECK_EQ(TroubleOf([&]
-			{ FSmtp(AddressOf(Server, ESafety::Tls), {}, std::chrono::milliseconds(200)); }),
+			{ std::ignore = FSmtp(AddressOf(Server, ESafety::Tls), {}, std::chrono::milliseconds(200)); }),
 			         Later + " " + Server.Address + " takes too long to answer.");
-			CHECK(TroubleOf([&]
-			{ FSmtp(AddressOf(Server, ESafety::Tls), {}); })
-			          .find("too long") == std::string::npos); // with time enough, the greeting is read and it goes on
+			CHECK(!Strata::HasPart(TroubleOf([&]
+			{ std::ignore = FSmtp(AddressOf(Server, ESafety::Tls), {}); }),
+			                       "too long")); // with time enough, the greeting is read and it goes on
 		});
 		Run("sending: what a server refuses, and what it only puts off", []
 		{
@@ -693,21 +915,53 @@ namespace
 			const auto Enter = [&](const FLogin& Who)
 			{
 				return TroubleOf([&]
-				{ FSmtp(AddressOf(Office, ESafety::Tls), Who); });
+				{ std::ignore = FSmtp(AddressOf(Office, ESafety::Tls), Who); });
 			};
 			Office.Offers = "AUTH LOGIN\r\n250-NOPLAIN"; // the second line speaks of no login
 			CHECK_EQ(Enter({"ada", "secret", ""}), "");
 			Office.Offers = "AUTH PLAIN LOGIN";
 			CHECK_EQ(Enter({"ada", "secret", ""}), "");
 			CHECK(AnyBeginsWith(Office.Heard(), "AUTH PLAIN "));
-			Office.Offers = "AUTH CRAM-MD5"; // none that is known here: the one every server has is tried
-			CHECK_EQ(Enter({"ada", "secret", ""}), Login + " The mail server said: 504 5.5.4 no login by PLAIN");
 			Office.Token = "a-token";
+			Office.Offers = "AUTH XOAUTH2";
 			for (const bool bAsks : {true, false})
 			{
 				Office.bAsksWhy = bAsks;
-				CHECK_EQ(Enter({"ada", "", "old"}), Login + " The mail server said: 535 5.7.8 wrong name or password");
+				CHECK_EQ(Enter({"ada", "", "old"}), Login + " The mail server did not let Strata in (535).");
 				CHECK_EQ(Enter({"ada", "", "a-token"}), "");
+			}
+		});
+		Run("sending: no password goes to a server that offers no login, and none is repeated in what is said of a refusal (719)", []
+		{
+			Pretend::FPostOffice Office;
+			Office.User = "ada";
+			Office.Password = "secret";
+			Office.Token = "a-token";
+			const auto Enter = [&](const FLogin& Who)
+			{
+				return TroubleOf([&]
+				{ std::ignore = FSmtp(AddressOf(Office, ESafety::Tls), Who); });
+			};
+			Office.Offers = "AUTH CRAM-MD5"; // none that is known here
+			CHECK_EQ(Enter({"ada", "secret", ""}), Login + " The mail server takes no login with a password.");
+			CHECK_EQ(Enter({"ada", "", "a-token"}), Login + " The mail server takes no login with a provider's permission.");
+			Office.Offers = "AUTH XOAUTH2";
+			CHECK_EQ(Enter({"ada", "secret", ""}), Login + " The mail server takes no login with a password.");
+			Office.Offers = "AUTH PLAIN LOGIN";
+			CHECK_EQ(Enter({"ada", "", "a-token"}), Login + " The mail server takes no login with a provider's permission.");
+			CHECK(!AnyBeginsWith(Office.Heard(), "AUTH")); // nothing was sent to any of them
+			// Whatever it answers a login with, and in whatever writing it repeats what it was sent: the number alone is passed on.
+			const std::string Password = "secret";
+			const std::string Backwards(Password.rbegin(), Password.rend());
+			for (const std::string& Words : {Password, ToBase64(Password), Backwards, std::string("5.7.8 736563726574")})
+			{
+				Office.Offers = "AUTH PLAIN";
+				Office.Says = {{"AUTH", std::format("535-{0}\r\n535 {0}\r\n", Words)}};
+				CHECK_EQ(Enter({"ada", Password, ""}), Login + " The mail server did not let Strata in (535).");
+				Office.Offers = "AUTH LOGIN XOAUTH2";
+				CHECK_EQ(Enter({"ada", Password, ""}), Login + " The mail server did not let Strata in (535).");
+				Office.Says = {{"AUTH", "454 later, " + Words}};
+				CHECK_EQ(Enter({"ada", "", Password}), Later + " The mail server did not let Strata in (454).");
 			}
 		});
 		Run("sending: what can be an address in a letter", []
@@ -726,10 +980,10 @@ namespace
 			Pretend::FPostOffice Office;
 			Office.Offers = "SMTPUTF8";
 			FSmtp(AddressOf(Office, ESafety::Tls), {}).Send("a@my.example", "jürgen@there.example", "x");
-			CHECK_EQ(Office.Taken()[0].To, std::string("jürgen@there.example"));
-			CHECK(Office.Taken()[0].bLetters);
+			CHECK_EQ(Office.Taken().at(0).To, std::string("jürgen@there.example"));
+			CHECK(Office.Taken().at(0).bLetters);
 			FSmtp(AddressOf(Office, ESafety::Tls), {}).Send("a@my.example", "bob@there.example", "x");
-			CHECK(!Office.Taken()[1].bLetters); // said only where it is so: not every server on the way takes it
+			CHECK(!Office.Taken().at(1).bLetters); // said only where it is so: not every server on the way takes it
 			Pretend::FPostOffice Less(Pretend::FPostOffice::ESafety::StartTls);
 			Less.OffersOpen = "SMTPUTF8"; // what was said before the encryption, by whomever, counts for nothing
 			FSmtp Smtp(AddressOf(Less, ESafety::StartTls), {});
@@ -746,32 +1000,32 @@ namespace
 	{
 		Run("connections: only with the server that was meant, and only encrypted", []
 		{
-			Pretend::FPostOffice Office;
+			Pretend::FPostOffice const Office;
 			FServerAddress Address = AddressOf(Office, ESafety::Tls);
 			Address.Host = "localhost"; // the certificate is for this name too
 			FSmtp(Address, {}).Send("a@my.example", "b@there.example", "x");
 			FServerAddress Stranger = Address;
 			Stranger.Certificate.clear(); // nobody this computer trusts has signed it
 			CHECK(TroubleOf([&]
-			{ FSmtp(Stranger, {}); })
+			{ std::ignore = FSmtp(Stranger, {}); })
 			          .starts_with(ForGood + " No encrypted connection to localhost: its certificate is not trusted"));
 			Stranger.Certificate = "nonsense";
 			CHECK(TroubleOf([&]
-			{ FSmtp(Stranger, {}); })
+			{ std::ignore = FSmtp(Stranger, {}); })
 			          .starts_with(ForGood + " What was given as the server's certificate is none."));
 			const Pretend::FPostOffice Other(Pretend::FPostOffice::ESafety::Tls, "127.0.0.2"); // shows the certificate of 127.0.0.1
-			CHECK(TroubleOf([&]
-			{ FSmtp(AddressOf(Other, ESafety::Tls), {}); })
-			          .find("mismatch") != std::string::npos);
+			CHECK(Strata::HasPart(TroubleOf([&]
+			{ std::ignore = FSmtp(AddressOf(Other, ESafety::Tls), {}); }),
+			                      "mismatch"));
 			CHECK_EQ(Office.Taken().size(), size_t(1));
 		});
 		Run("connections: what somebody in between slips in before the encryption is not read", []
 		{
 			Pretend::FPostOffice Office(Pretend::FPostOffice::ESafety::StartTls);
 			Office.Injected = "250 AUTH PLAIN\r\n";
-			CHECK(TroubleOf([&]
-			{ FSmtp(AddressOf(Office, ESafety::StartTls), {"ada", "secret", ""}); })
-			          .find("spoke before") != std::string::npos);
+			CHECK(Strata::HasPart(TroubleOf([&]
+			{ std::ignore = FSmtp(AddressOf(Office, ESafety::StartTls), {"ada", "secret", ""}); }),
+			                      "spoke before"));
 		});
 		Run("connections: a certificate is asked for the server's name, and only that", []
 		{
@@ -779,7 +1033,7 @@ namespace
 			std::vector<std::string> Names;
 			const auto Serve = [&](Pretend::FTalk& Talk)
 			{
-				const std::lock_guard Lock(Mutex);
+				const std::scoped_lock<std::mutex> Lock(Mutex);
 				Names.push_back(Talk.AskedName());
 				Talk.Write("hello\n");
 			};
@@ -797,9 +1051,9 @@ namespace
 			}
 			CHECK_EQ(Names, (std::vector<std::string>{"localhost", ""})); // an address is no name to ask for
 			const Pretend::FListener Another(true, Serve, "127.0.0.1", Pretend::ShownFor({"other.example"}));
-			CHECK(Enter(Another, "localhost").find("ostname mismatch") != std::string::npos);
+			CHECK(Strata::HasPart(Enter(Another, "localhost"), "ostname mismatch"));
 			const Pretend::FListener Part(true, Serve, "127.0.0.1", Pretend::ShownFor({"ma*.host.localhost"})); // only a whole part of a name may be left open
-			CHECK(Enter(Part, "mail.host.localhost").find("ostname mismatch") != std::string::npos);
+			CHECK(Strata::HasPart(Enter(Part, "mail.host.localhost"), "ostname mismatch"));
 			const Pretend::FListener Whole(true, Serve, "127.0.0.1", Pretend::ShownFor({"*.host.localhost"}));
 			CHECK_EQ(Enter(Whole, "mail.host.localhost"), "");
 		});
@@ -857,7 +1111,7 @@ namespace
 				Talk.Write("one\ntwo\n");
 				for (std::string Line; Talk.ReadLine(Line);)
 				{
-					const std::lock_guard Lock(Mutex);
+					const std::scoped_lock<std::mutex> Lock(Mutex);
 					Lines.push_back(Line);
 				}
 				Ends += Talk.SaidItEnds() ? 1 : 100;
@@ -872,7 +1126,7 @@ namespace
 				Connection.Write("H");
 				Connection.Write("i\r\n");
 			}
-			CHECK(Becomes([&]
+			CHECK(Becomes([&]() noexcept
 			{ return Ends > 0; }));
 			CHECK_EQ(Ends.load(), 1); // it says that it ends: the other side knows that nothing was cut off
 			CHECK_EQ(Lines, std::vector<std::string>{"Hi"});
@@ -897,7 +1151,7 @@ namespace
 				std::string Line;
 				Talk.ReadLine(Line);
 				Talk.Write("\nhello!");
-				Becomes([&]
+				Becomes([&]() noexcept
 				{ return bOver.load(); }); // not for ever: a test that stops early would wait for this server without end
 			});
 			FConnection Connection(AddressOf(Server, ESafety::None));
@@ -909,13 +1163,13 @@ namespace
 			         ForGood + " 127.0.0.1 sent a line without an end.");
 			// One that takes nothing of what is written to it, however long: only for it is the patience short.
 			const Pretend::FListener Deaf(false, [&](Pretend::FTalk&)
-			{ Becomes([&]
+			{ Becomes([&]() noexcept
 			  { return bOver.load(); }); });
 			FServerAddress Impatient = AddressOf(Deaf, ESafety::None);
 			Impatient.Patience = std::chrono::milliseconds(500);
 			FConnection Unread(Impatient);
 			CHECK_EQ(TroubleOf([&]
-			{ Unread.Write(std::string(size_t{256} << 20, 'x')); }),
+			{ Unread.Write(std::string(size_t{256} << 20U, 'x')); }),
 			         Later + " The connection to 127.0.0.1 broke.");
 			bOver = true;
 		});
@@ -955,63 +1209,65 @@ namespace
 				{ FConnection Never({"127.0.0.1", Nobody.Port, ESafety::None, "", std::chrono::milliseconds(10)}); })
 				          .starts_with(Later));
 			}
-			CHECK(Pretend::OpenHandles() < Before + 20);
+			CHECK(Pretend::OpenHandles() - Before < 20);
 		});
 		Run("connections: a server that is not there, is none, or does not answer", []
 		{
 			// Nobody there, a name that is none, and one that says nothing: what comes of these is the same however late
 			// it comes, so the patience is short.
+			Pretend::AllowPretendServers();
 			const Pretend::FNobody Nobody;
-			FServerAddress Address{"127.0.0.1", Nobody.Port, ESafety::None, "", std::chrono::milliseconds(300)};
+			FServerAddress Address{.Host = "127.0.0.1", .Port = Nobody.Port, .Safety = ESafety::None, .Certificate = "", .Patience = std::chrono::milliseconds(300)};
 			CHECK(TroubleOf([&]
-			{ FSmtp(Address, {}); })
+			{ std::ignore = FSmtp(Address, {}); })
 			          .starts_with(Later + " 127.0.0.1 does not answer"));
 			Address.Host = "no-such-host.invalid";
 			CHECK(TroubleOf([&]
-			{ FSmtp(Address, {}); })
+			{ std::ignore = FSmtp(Address, {}); })
 			          .starts_with(Later + " There is no server called"));
 			const Pretend::FListener Silent(false, [](Pretend::FTalk& Talk)
 			{ std::string Line; Talk.ReadLine(Line); });
-			Address = {"127.0.0.1", Silent.Port, ESafety::None, "", std::chrono::milliseconds(300)};
+			Address = {.Host = "127.0.0.1", .Port = Silent.Port, .Safety = ESafety::None, .Certificate = "", .Patience = std::chrono::milliseconds(300)};
 			CHECK(TroubleOf([&]
-			{ FSmtp(Address, {}); })
+			{ std::ignore = FSmtp(Address, {}); })
 			          .starts_with(Later + " 127.0.0.1 stopped answering"));
 			Address.Patience = Unhurried; // from here on the servers answer, and are waited for (it failed once on a busy computer)
 			const Pretend::FListener Web(false, [](Pretend::FTalk& Talk)
 			{ Talk.Write("HTTP/1.1 400 Bad Request\r\n"); });
 			Address.Port = Web.Port;
 			CHECK(TroubleOf([&]
-			{ FSmtp(Address, {}); })
+			{ std::ignore = FSmtp(Address, {}); })
 			          .starts_with(ForGood + " What answers there is no mail server"));
 			for (const std::string Hello : {"", "25", "2x0 hello", "220"})
 			{
 				Pretend::FPostOffice Short(Pretend::FPostOffice::ESafety::None);
 				Short.Hello = Hello;
 				CHECK_EQ(TroubleOf([&]
-				{ FSmtp(AddressOf(Short, ESafety::None), {}); }),
+				{ std::ignore = FSmtp(AddressOf(Short, ESafety::None), {}); }),
 				         Hello == "220" ? "" : ForGood + " What answers there is no mail server.");
 			}
-			const Pretend::FListener Leaving(false, [](Pretend::FTalk&) {});
+			const Pretend::FListener Leaving(false, [](Pretend::FTalk&) noexcept {});
 			Address.Port = Leaving.Port;
 			CHECK_EQ(TroubleOf([&]
-			{ FSmtp(Address, {}); }),
+			{ std::ignore = FSmtp(Address, {}); }),
 			         Later + " 127.0.0.1 closed the connection.");
 			const Pretend::FListener Endless(false, [](Pretend::FTalk& Talk)
 			{ for (int Part = 0; Part < 100; ++Part) { Talk.Write(std::string(4096, 'x')); } });
 			Address.Port = Endless.Port;
 			CHECK_EQ(TroubleOf([&]
-			{ FSmtp(Address, {}); }),
+			{ std::ignore = FSmtp(Address, {}); }),
 			         ForGood + " 127.0.0.1 sent a line without an end.");
 			Pretend::FPostOffice Full(Pretend::FPostOffice::ESafety::None);
 			Full.Hello = "421 full";
 			Address.Port = Full.Port();
 			CHECK(TroubleOf([&]
-			{ FSmtp(Address, {}); })
+			{ std::ignore = FSmtp(Address, {}); })
 			          .starts_with(Later + " The mail server does not take letters now: full"));
 		});
 		Run("connections: no password goes to another computer unencrypted", []
 		{
-			const Pretend::FPostOffice Office(Pretend::FPostOffice::ESafety::None), Other(Pretend::FPostOffice::ESafety::None, "127.0.0.2"); // the second stands in for another computer
+			const Pretend::FPostOffice Office(Pretend::FPostOffice::ESafety::None);
+			const Pretend::FPostOffice Other(Pretend::FPostOffice::ESafety::None, "127.0.0.2"); // the second stands in for another computer
 			{
 				const FConnection Here(AddressOf(Office, ESafety::None));
 				CHECK(Here.IsPrivate() && !Here.IsEncrypted());
@@ -1019,11 +1275,11 @@ namespace
 				CHECK(FConnection(AddressOf(Long, ESafety::None)).IsPrivate()); // this computer by its other address
 			}
 			CHECK(TroubleOf([&]
-			{ FSmtp(AddressOf(Other, ESafety::None), {"ada", "secret", ""}); })
+			{ std::ignore = FSmtp(AddressOf(Other, ESafety::None), {"ada", "secret", ""}); })
 			          .starts_with(ForGood + " A password is not sent"));
 			const Pretend::FMailbox Box(Pretend::FPostOffice::ESafety::None, "127.0.0.2");
 			CHECK(TroubleOf([&]
-			{ FImap({"127.0.0.2", Box.Port(), ESafety::None, "", Unhurried}, {"in", "secret", ""}); })
+			{ std::ignore = FImap({"127.0.0.2", Box.Port(), ESafety::None, "", Unhurried}, {"in", "secret", ""}); })
 			          .starts_with(ForGood + " A password is not sent"));
 			CHECK(!AnyBeginsWith(Other.Heard(), "AUTH") && Box.Heard().size() == 1);
 		});
@@ -1031,7 +1287,7 @@ namespace
 
 	FServerAddress AddressOf(const Pretend::FMailbox& Box, ESafety Safety)
 	{
-		return {"localhost", Box.Port(), Safety, Box.Certificate(), Unhurried};
+		return {.Host = "localhost", .Port = Box.Port(), .Safety = Safety, .Certificate = Box.Certificate(), .Patience = Unhurried};
 	}
 
 	void MailboxTests()
@@ -1049,13 +1305,13 @@ namespace
 				}
 				const std::string Second = "Subject: two\r\n\r\n" + std::string(100000, 'x');
 				Box.Put("Subject: before\r\n\r\n");
-				FImap Reader(AddressOf(Box, Ours), {"in", "secret", ""});
+				FImap Reader(AddressOf(Box, Ours), {.User = "in", .Password = "secret", .Token = ""});
 				CHECK(Reader.Edition == 7 && Reader.Next == 2 && Reader.CanListen());
 				CHECK(Reader.From(Reader.Next).empty()); // though the server names the last one
 				Box.Put(First);
 				Box.Put(Second);
 				const std::vector<FImap::FWaiting> Waiting = Reader.From(2);
-				CHECK(Waiting.size() == 2 && Waiting[0].Number == 2 && Waiting[0].Bytes == First.size() && Waiting[1].Number == 3);
+				CHECK(Waiting.size() == 2 && Waiting.at(0).Number == 2 && Waiting.at(0).Bytes == First.size() && Waiting.at(1).Number == 3);
 				CHECK(Reader.Fetch(2) == First && Reader.Fetch(3) == Second && Reader.Fetch(3, true) == "Subject: two\r\n\r\n");
 				CHECK(Box.Read().empty());
 				Reader.MarkRead(3);
@@ -1067,7 +1323,7 @@ namespace
 		Run("mailbox: it says by itself when a letter comes", []
 		{
 			Pretend::FMailbox Box;
-			FImap Reader(AddressOf(Box, ESafety::Tls), {"in", "secret", ""});
+			FImap Reader(AddressOf(Box, ESafety::Tls), {.User = "in", .Password = "secret", .Token = ""});
 			Reader.BeginListening();
 			CHECK(!Reader.Hears(std::chrono::milliseconds(30)));
 			Box.Put("Subject: one\r\n\r\n");
@@ -1086,7 +1342,7 @@ namespace
 		Run("mailbox: what it says before it listens, that it does not, and how one leaves", []
 		{
 			Pretend::FMailbox Box;
-			const FLogin Who{"in", "secret", ""};
+			const FLogin Who{.User = "in", .Password = "secret", .Token = ""};
 			CHECK(FImap(AddressOf(Box, ESafety::Tls), Who).CanListen());
 			CHECK(Becomes([&]
 			{ return Box.Heard().back().ends_with(" LOGOUT"); }));
@@ -1108,7 +1364,7 @@ namespace
 		Run("mailbox: of a server's answers only what is a letter that was asked for", []
 		{
 			Pretend::FMailbox Box;
-			FImap Reader(AddressOf(Box, ESafety::Tls), {"in", "secret", ""});
+			FImap Reader(AddressOf(Box, ESafety::Tls), {.User = "in", .Password = "secret", .Token = ""});
 			Box.Says["UID FETCH"] = "* 3 FETCH (UID 7 RFC822.SIZE 70)\r\n* 1 FETCH (UID 5 RFC822.SIZE 50)\r\n* 2 FETCH (UID 6 RFC822.SIZE 60)\r\n* 4 FETCH (UID 8 FLAGS ())\r\n* 5 FETCH (RFC822.SIZE 90)\r\n* 6 FETCH (UID 4 RFC822.SIZE 40)\r\n% OK UID 9 RFC822.SIZE 99\r\n";
 			std::string Found;
 			for (const FImap::FWaiting& One : Reader.From(5))
@@ -1116,6 +1372,25 @@ namespace
 				Found += std::to_string(One.Number) + ":" + std::to_string(One.Bytes) + " ";
 			}
 			CHECK_EQ(Found, "5:50 6:60 7:70 ");
+			// 4294967301 cut to 32 bits would be letter 5.
+			Box.Says["UID FETCH"] = "* 1 FETCH (UID 4294967301 RFC822.SIZE 50)\r\n% OK\r\n";
+			CHECK_EQ(TroubleOf([&]
+			{ Reader.From(5); }),
+			         ForGood + " The mailbox gave a number larger than mailboxes have.");
+			Box.Says["UID FETCH"] = "* 1 FETCH (UID 4294967295 RFC822.SIZE 50)\r\n% OK\r\n";
+			CHECK_EQ(Reader.From(5).at(0).Number, UINT32_MAX);
+			// A mailbox's own number is only compared, so one past 32 bits keeps nobody from reading it; the number of its next letter does.
+			const auto Opened = [](const std::string& Edition, const std::string& Next)
+			{
+				Pretend::FMailbox Numbered; // one of its own: a mailbox speaks with one at a time
+				Numbered.Says["SELECT"] = "* OK [UIDVALIDITY " + Edition + "] same numbers\r\n* OK [UIDNEXT " + Next + "] next\r\n% OK\r\n";
+				const FImap Again(AddressOf(Numbered, ESafety::Tls), {.User = "in", .Password = "secret", .Token = ""});
+				return std::to_string(Again.Edition) + " " + std::to_string(Again.Next);
+			};
+			CHECK_EQ(Opened("4294967303", "4294967295"), "7 4294967295");
+			CHECK_EQ(TroubleOf([&]
+			{ Opened("7", "4294967296"); }),
+			         ForGood + " The mailbox gave a number larger than mailboxes have.");
 			Box.Says["UID FETCH"] = "* 2 FETCH (UID 2 FLAGS (\\Seen))\r\n* 1 FETCH (UID 9 BODY[] {5}\r\nother)\r\n* 2 FETCH (UID 2 BODY[] {3}\r\nown)\r\n% OK\r\n";
 			CHECK_EQ(Reader.Fetch(2), "own");
 			Box.Says["UID FETCH"] = "+ more?\r\n* 2 FETCH (UID 2 BODY[] {3}\r\nown)\r\n% OK\r\n";
@@ -1123,15 +1398,16 @@ namespace
 		});
 		Run("mailbox: more than a letter can be is not read, however it is cut", []
 		{
-			constexpr size_t Most = size_t{64} << 20;
+			constexpr size_t Most = size_t{64} << 20U;
 			Pretend::FMailbox Box;
 			const auto Fetched = [&](const std::string& Answer)
 			{
 				Box.Says["UID FETCH"] = Answer;
 				return TroubleOf([&]
-				{ FImap(AddressOf(Box, ESafety::Tls), {"in", "secret", ""}).Fetch(1); });
+				{ FImap(AddressOf(Box, ESafety::Tls), {.User = "in", .Password = "secret", .Token = ""}).Fetch(1); });
 			};
-			const std::string Before = "* 1 FETCH (UID 1 BODY[] {", TooMuch = ForGood + " The mailbox sent more than a letter can be.";
+			const std::string Before = "* 1 FETCH (UID 1 BODY[] {";
+			const std::string TooMuch = ForGood + " The mailbox sent more than a letter can be.";
 			const size_t Line = Before.size() + std::to_string(Most).size() + 3; // with its "}" and its end
 			CHECK_EQ(Fetched(Before + std::to_string(Most - Line + 1) + "}\r\n"), TooMuch);
 			CHECK_EQ(Fetched(Before + std::to_string(~size_t{0}) + "}\r\n"), TooMuch);
@@ -1146,7 +1422,7 @@ namespace
 		Run("mailbox: a letter of exactly the most there can be is read", []
 		{
 			Pretend::FMailbox Box(EPretend::None);
-			const size_t Most = (size_t{64} << 20) - std::string("* 1 FETCH (UID 1 BODY[] {67108864}\r\n)\r\ns5 OK fetched\r\n").size();
+			const size_t Most = (size_t{64} << 20U) - std::string("* 1 FETCH (UID 1 BODY[] {67108864}\r\n)\r\ns5 OK fetched\r\n").size();
 			Box.Put(std::string(Most, 'x'));
 			CHECK_EQ(FImap(AddressOf(Box, ESafety::None), {"in", "secret", ""}).Fetch(1).size(), Most);
 		});
@@ -1155,7 +1431,7 @@ namespace
 			const std::string TooMuch = ForGood + " The mailbox sent more than a letter can be.";
 			Pretend::FMailbox Box;
 			Box.Put(std::string(1000, 'x'));
-			const FLogin Who{"in", "secret", ""};
+			const FLogin Who{.User = "in", .Password = "secret", .Token = ""};
 			const size_t Whole = std::string("* 1 FETCH (UID 1 BODY[] {1000}\r\n)\r\ns5 OK fetched\r\n").size() + 1000;
 			for (const size_t Given : {Whole, Whole - 1})
 			{
@@ -1199,13 +1475,13 @@ namespace
 				}
 			};
 			{
-				FImap Reader(AddressOf(Box, ESafety::Tls), {"in", "secret", ""});
+				FImap Reader(AddressOf(Box, ESafety::Tls), {.User = "in", .Password = "secret", .Token = ""});
 				Reader.CommandTime = std::chrono::milliseconds(200);
 				CHECK_EQ(TroubleOf([&]
 				{ Reader.Fetch(1); }),
 				         Later + " localhost takes too long to answer.");
 			}
-			FImap Patient(AddressOf(Box, ESafety::Tls), {"in", "secret", ""}); // each command has its own time
+			FImap Patient(AddressOf(Box, ESafety::Tls), {.User = "in", .Password = "secret", .Token = ""}); // each command has its own time
 			CHECK_EQ(Patient.Fetch(1), "Subject: one\r\n\r\n");
 			CHECK_EQ(std::string(FWireError(ETrouble::Later, "The mailbox said: NO caf\xE9 \xFF").what()).substr(0, 24), "The mailbox said: NO caf");
 			CHECK(FJsonDoc(std::string(FWireError(ETrouble::Later, "NO caf\xE9 \xFF").what())).dump().size() > 8); // writing it out fails on anything that is not UTF-8
@@ -1216,9 +1492,20 @@ namespace
 			const auto Enter = [&](const FLogin& Who, ESafety Safety = ESafety::Tls)
 			{
 				return TroubleOf([&]
-				{ FImap(AddressOf(Box, Safety), Who); });
+				{ std::ignore = FImap(AddressOf(Box, Safety), Who); });
 			};
-			CHECK(Enter({"in", "wrong", ""}).starts_with(Login + " The mailbox said: NO [AUTH"));
+			CHECK(Enter({"in", "wrong", ""}).starts_with(Login + " The mailbox did not let Strata in."));
+			// Whatever it says of a login, it may repeat the password it answers: none of its words are passed on (719).
+			for (const std::string& Way : {std::string("LOGIN "), std::string("AUTHENTICATE ")})
+			{
+				for (const auto& [Says, Trouble] : {std::pair{"% NO ", Login}, std::pair{"% NO [UNAVAILABLE] ", Later}, std::pair{"% BAD ", Login}})
+				{
+					const std::string Said = Says + ToBase64("secret") + " secret\r\n";
+					Box.Says = {{Way, Said}};
+					CHECK_EQ(Enter(Way == "LOGIN " ? FLogin{"in", "secret", ""} : FLogin{"in", "", "secret"}), Trouble + " The mailbox did not let Strata in.");
+				}
+			}
+			Box.Says.clear();
 			for (const char* Odd : {"two\r\nlines", "jürgen", "a\x7F"})
 			{
 				CHECK_EQ(Enter({Odd, "secret", ""}), Login + " This mail server takes plain letters only in a name or a password.");
@@ -1229,23 +1516,23 @@ namespace
 			CHECK_EQ(Enter({"in", " ~", ""}), "");
 			Box.Password = "with \\ and \"";
 			CHECK(Enter({"in", "with \\ and \"", ""}).starts_with(Login)); // the pretend one compares what is sent
-			Box.Password = "with \\\\ and \\\"";
+			Box.Password = R"(with \\ and \")";
 			CHECK_EQ(Enter({"in", "with \\ and \"", ""}), "");
 			Box.Token = "a-token";
 			CHECK_EQ(Enter({"in", "", "a-token"}), "");
 			CHECK(Enter({"in", "", "old"}).starts_with(Login));
 			Box.Offers = "IDLE LOGINDISABLED";
-			CHECK(Enter({"in", "secret", ""}).find("takes no password") != std::string::npos);
+			CHECK(Strata::HasPart(Enter({"in", "secret", ""}), "takes no password"));
 			Box.Offers = "";
 			Box.Password = "secret";
-			Box.LieAboutSize = size_t{1} << 40;
+			Box.LieAboutSize = size_t{1} << 40U;
 			Box.Put("Subject: one\r\n\r\n");
-			CHECK(TroubleOf([&]
-			{ FImap(AddressOf(Box, ESafety::Tls), {"in", "secret", ""}).Fetch(1); })
-			          .find("more than a letter can be") != std::string::npos);
+			CHECK(Strata::HasPart(TroubleOf([&]
+			{ FImap(AddressOf(Box, ESafety::Tls), {"in", "secret", ""}).Fetch(1); }),
+			                      "more than a letter can be"));
 			const Pretend::FPostOffice Other;
 			CHECK(TroubleOf([&]
-			{ FImap(AddressOf(Other, ESafety::Tls), {"in", "secret", ""}); })
+			{ std::ignore = FImap(AddressOf(Other, ESafety::Tls), {"in", "secret", ""}); })
 			          .starts_with(Later + " The mailbox cannot be opened"));
 		});
 
@@ -1255,7 +1542,7 @@ namespace
 			for (const char* Odd : {"two\r\nlines", "j\xC3\xBCrgen", "a\x7F"})
 			{
 				CHECK_EQ(TroubleOf([&]
-				{ FImap(AddressOf(Box, ESafety::Tls), {Odd, "secret", ""}); }),
+				{ std::ignore = FImap(AddressOf(Box, ESafety::Tls), {Odd, "secret", ""}); }),
 				         Login + " This mail server takes plain letters only in a name or a password.");
 			}
 			CHECK(!AnyBeginsWith(Box.Heard(), "lines"));
@@ -1267,7 +1554,7 @@ namespace
 			Box.User = "a \\\" name";
 			Box.Password = "p \\\\ w";
 			CHECK_EQ(TroubleOf([&]
-			{ FImap(AddressOf(Box, ESafety::Tls), {"a \" name", "p \\ w", ""}); }),
+			{ std::ignore = FImap(AddressOf(Box, ESafety::Tls), {"a \" name", "p \\ w", ""}); }),
 			         "");
 		});
 
@@ -1281,9 +1568,9 @@ namespace
 					Talk.Write(Line.substr(0, Line.find(' ')) + " NO nope\r\n");
 				}
 			});
-			const FServerAddress Address{"127.0.0.1", Server.Port, ESafety::None, "", Unhurried};
+			const FServerAddress Address{.Host = "127.0.0.1", .Port = Server.Port, .Safety = ESafety::None, .Certificate = "", .Patience = Unhurried};
 			CHECK_EQ(TroubleOf([&]
-			{ FImap(Address, {}); }),
+			{ std::ignore = FImap(Address, {}); }),
 			         Later + " The mailbox cannot be opened now.");
 		});
 
@@ -1292,19 +1579,23 @@ namespace
 			Pretend::FMailbox Box;
 			Box.Offers = "IDLE LOGINDISABLED";
 			CHECK_EQ(TroubleOf([&]
-			{ FImap(AddressOf(Box, ESafety::Tls), {"in", "secret", ""}); }),
+			{ std::ignore = FImap(AddressOf(Box, ESafety::Tls), {"in", "secret", ""}); }),
 			         Login + " This mailbox takes no password. Sign in with the provider instead.");
 		});
 	}
 
+	void AppsLetterTestsEach()
+	{
+		WritingTests();
+		HeaderTests();
+		ReadingTests();
+		CharacterSetTests();
+		SizeTests();
+		SendingTests();
+		ConnectionTests();
+		MailboxTests();
+	}
 } // namespace
 
-static const FArea GArea("letters", {}, []
-{
-	WritingTests();
-	HeaderTests();
-	ReadingTests();
-	SendingTests();
-	ConnectionTests();
-	MailboxTests();
-});
+extern const FArea AppsLetterTests;
+constinit const FArea AppsLetterTests("letters", {}, AppsLetterTestsEach);

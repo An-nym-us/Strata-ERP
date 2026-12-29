@@ -5,9 +5,9 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { nextTick } from 'vue'
 import { createApp } from './drawing.js'
-import { loadComponent, moduleOf } from './component.js'
+import { loadComponent, moduleOf, sourceOf } from './component.js'
 
-const componentFile = new URL('../src/app/Home.vue', import.meta.url)
+const componentFile = new URL('../src/app/HomeScreen.vue', import.meta.url)
 
 globalThis.__home = {
   router: { push() {} },
@@ -18,10 +18,12 @@ globalThis.__home = {
 const Home = await loadComponent(componentFile, {
   'vue-router': moduleOf('export function useRouter() { return globalThis.__home.router }'),
   '../server/api.js': moduleOf('export const session = globalThis.__home.session'),
+  '../shared/actions.js': moduleOf('export function followMenu(deed) { globalThis.__home.followed = deed }'),
   '../shared/motion.js': moduleOf('export function staggerOf(at) { return at }'),
   '../shared/store.js': moduleOf(`
     export const state = { get menus() { return globalThis.__home.menus } }
-    export function menuRoute(menu) { return { name: 'app-' + menu.id } }
+    export function menuRoute(menu) { return menu.action ? null : { name: 'app-' + menu.id } }
+    export function firstDeed(menu) { return menu.action || null }
   `),
   '../shared/texts.js': moduleOf('export function t(text) { return text }'),
   './apps.svg': moduleOf('export default "apps.svg"'),
@@ -115,15 +117,30 @@ test('typing a letter on a computer still opens the focused search without the b
   }
 })
 
+test('an app that lists no records has a tile too, which does what its menu does', async () => {
+  const { app, state } = await openHome()
+  const deed = { model: 'ir.actions.act_url', url: '/site' }
+  try {
+    globalThis.__home.menus = [{ id: 2, name: 'Website', action: deed }, { id: 3, name: 'Empty', action: null }]
+    globalThis.__home.session.user = { is_admin: false, settings: null, again: true }
+    await nextTick()
+    assert.deepEqual(state.all.map((one) => [one.menu.name, one.deed]), [['Website', deed], ['Empty', null]])
+    state.openFirst()
+    assert.equal(globalThis.__home.followed, deed)
+  } finally {
+    app.unmount()
+  }
+})
+
 test('the Search button calls openSearch and touch is the only thing that shows it', () => {
-  const view = readFileSync(componentFile, 'utf8')
-  assert.match(view, /<button class="home-search-button" type="button" :aria-label="t\('Search\.\.\.'\)" @click="openSearch">/)
-  assert.match(view, /\{\{ t\('Search'\) \}\}/)
+  const view = sourceOf(componentFile)
+  assert.match(view, /<button class="home-search-button" type="button" :aria-label="t\('Search\.\.\.'\)" @click="openSearch">/u)
+  assert.match(view, /\{\{ t\('Search'\) \}\}/u)
   assert.ok(view.indexOf('class="home-search-button"') < view.indexOf('class="home-grid"'), 'the button sits beside the app tiles')
   const bar = readFileSync(new URL('../src/app/bar.css', import.meta.url), 'utf8')
-  assert.match(bar, /\.home-search-button \{\s*display: none;\s*\}/)
-  const phone = readFileSync(new URL('../src/styles/phone.css', import.meta.url), 'utf8')
-  assert.match(phone, /:root\.is-touch \.home-search-button \{\s*display: flex;[\s\S]*?min-height: 44px;/)
+  assert.match(bar, /\.home-search-button \{\s*display: none;\s*\}/u)
+  const phone = readFileSync(new URL('../src/styles/touch.css', import.meta.url), 'utf8')
+  assert.match(phone, /:root\.is-touch \.home-search-button \{\s*display: flex;[\s\S]*?min-height: 44px;/u)
 })
 
 test('an administrator sees the Apps tile after the apps of the menus, and nobody else sees it', async () => {

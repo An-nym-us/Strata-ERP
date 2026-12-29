@@ -16,7 +16,7 @@ test('database names: one is needed and it has 1 to 63 letters', () => {
 })
 
 test('database names: every letter outside letters, digits, _, - and . is refused', () => {
-  const allowed = /[A-Za-z0-9_.-]/
+  const allowed = /[A-Za-z0-9_.-]/u
   for (let code = 32; code <= 126; code += 1) {
     const letter = String.fromCharCode(code)
     if (!allowed.test(letter)) {

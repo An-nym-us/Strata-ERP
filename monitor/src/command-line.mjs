@@ -1,7 +1,7 @@
 // Shared option-value checks and interval waiting for the host agent and fake Strata sender.
 import { readFileSync } from 'node:fs'
 
-import { isReportKey, LEAST_KEY_LENGTH, MOST_KEY_LENGTH } from './keys.mjs'
+import { LEAST_KEY_LENGTH, MOST_KEY_LENGTH, isReportKey } from './keys.mjs'
 import { isValidSourceName } from './names.mjs'
 
 // The host names that mean this computer for a plain HTTP report URL, matching Strata's own sender.
@@ -29,7 +29,7 @@ export function readSourceName(value) {
 
 // Reads a whole number of seconds from 1 upward.
 export function readIntervalSeconds(value) {
-  if (!/^\d+$/.test(value) || Number(value) < 1 || !Number.isSafeInteger(Number(value))) {
+  if (!/^\d+$/u.test(value) || Number(value) < 1 || !Number.isSafeInteger(Number(value))) {
     throw new Error('--interval must be a whole number of seconds from 1 upward')
   }
   return Number(value)
@@ -37,14 +37,16 @@ export function readIntervalSeconds(value) {
 
 // Waits between reports without spinning the CPU.
 export function waitForSeconds(seconds) {
-  return new Promise((resolvePromise) => setTimeout(resolvePromise, seconds * 1000))
+  return new Promise((resolvePromise) => {
+    setTimeout(resolvePromise, seconds * 1000)
+  })
 }
 
 // Reads the report key from --key-file: the one line that the hub's [server:<name>] key_file holds too.
 export function readKeyFile(path) {
   let line
   try {
-    line = readFileSync(path, 'utf8').replace(/[\r\n]+$/, '')
+    line = readFileSync(path, 'utf8').replace(/[\r\n]+$/u, '')
   } catch {
     throw new Error('--key-file cannot be read')
   }
@@ -52,6 +54,12 @@ export function readKeyFile(path) {
     throw new Error(`--key-file must hold one key of ${LEAST_KEY_LENGTH} to ${MOST_KEY_LENGTH} letters, digits or signs, no spaces`)
   }
   return line
+}
+
+// Says on the error output what stopped `program`, and lets it end with 1.
+export function endWithFailure(program, error) {
+  console.error(`${program}: ${error.message}`)
+  process.exitCode = 1
 }
 
 // Posts one report with its server's key and treats anything other than 204 as a refused delivery.

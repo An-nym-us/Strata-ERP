@@ -52,15 +52,22 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: client packages, which apps with an editor of their own are built with
+        working-directory: client
+        run: npm ci
       - name: configure and build, with Visual Studio's own tools
         shell: pwsh
         run: |
           $studio = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           Import-Module (Join-Path $studio 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
-          Enter-VsDevShell -VsInstallPath $studio -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $toolset = node tools/toolset.mjs # the newest whose compiler makes right programs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Enter-VsDevShell -VsInstallPath $studio -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64 -vcvars_ver=$toolset"
           cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DPostgreSQL_ROOT=$env:PGROOT"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build
+          node tools/shown.mjs build/warnings-shown.txt cmake --build build
       - name: libpq where the programs find it
         shell: pwsh
         run: Add-Content $env:GITHUB_PATH $env:PGBIN
@@ -99,10 +106,13 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git clang-21 cmake ninja-build \
             libicu-dev libssl-dev libpq-dev postgresql-18 nodejs npm
       - uses: actions/checkout@v7
+      - name: client packages, which apps with an editor of their own are built with
+        working-directory: client
+        run: npm ci
       - name: configure and build
         run: |
           cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21
-          cmake --build build
+          node tools/shown.mjs build/warnings-shown.txt cmake --build build
       - name: a PostgreSQL of the tests' own
         run: |
           # PostgreSQL refuses to run as root: a user of its own, and its tools on the path for the backup tests

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A product's stock on its own screens: what there is, what is free, what comes and goes, and the way to each. -->
+<odoo>
+    <record id="view_product_form_stock" model="ir.ui.view">
+        <field name="name">product.product.form.stock</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="view_product_product_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <field name="counts_stock" invisible="1"/>
+                <button class="oe_stat_button" name="%(action_product_quants)d" type="action" icon="cube" invisible="type != 'consu' or not id" groups="stock.group_stock_user">
+                    <field name="qty_available" widget="statinfo" string="On Hand"/>
+                </button>
+                <button class="oe_stat_button" name="action_product_forecast_report" type="object" icon="chart" invisible="not counts_stock or not id" groups="stock.group_stock_user">
+                    <field name="virtual_available" widget="statinfo" string="Forecasted"/>
+                </button>
+                <button type="linked" name="stock.move.product_id" string="Moves" icon="moves" action="%(action_product_moves)d" invisible="type != 'consu'" groups="stock.group_stock_user"/>
+                <button type="linked" name="stock.move.line.product_id" invisible="1"/>
+                <button type="linked" name="stock.scrap.product_id" invisible="1"/>
+            </xpath>
+            <xpath expr="//notebook" position="before">
+                <group string="Stock" name="stock_part" invisible="type != 'consu' or not id" groups="stock.group_stock_user">
+                    <group name="stock_figures">
+                        <field name="free_qty"/>
+                    </group>
+                    <group name="stock_on_its_way">
+                        <field name="incoming_qty"/>
+                        <field name="outgoing_qty"/>
+                    </group>
+                </group>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_product_list_stock" model="ir.ui.view">
+        <field name="name">product.product.list.stock</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="view_product_product_list"/>
+        <field name="arch" type="xml">
+            <field name="list_price" position="after">
+                <field name="qty_available" groups="stock.group_stock_user"/>
+                <field name="virtual_available" groups="stock.group_stock_user"/>
+            </field>
+        </field>
+    </record>
+    <record id="view_product_kanban_stock" model="ir.ui.view">
+        <field name="name">product.product.kanban.stock</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="view_product_product_kanban"/>
+        <field name="arch" type="xml">
+            <field name="list_price" position="after">
+                <span class="muted" invisible="type != 'consu'" groups="stock.group_stock_user">On hand: <field name="qty_available"/> <field name="uom_id"/></span>
+                <field name="type" invisible="1"/>
+            </field>
+        </field>
+    </record>
+</odoo>

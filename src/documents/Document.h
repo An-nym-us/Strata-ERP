@@ -4,6 +4,8 @@
 
 #include "documents/Paper.h"
 
+#include <cstdint>
+
 namespace Strata::Documents
 {
 
@@ -21,7 +23,7 @@ namespace Strata::Documents
 	// One part of it, in the order the layout has them.
 	struct FPart
 	{
-		enum class EKind
+		enum class EKind : uint8_t
 		{
 			Facts,  // "Date: 14 December 2026", side by side
 			Table,  // lines under headings
@@ -29,32 +31,32 @@ namespace Strata::Documents
 			Words   // a text, with a heading or none
 		};
 		EKind Kind = EKind::Words;
-		std::string Heading, Text;
-		std::vector<FFact> Facts; // of Facts and Totals
-		std::vector<FColumn> Columns;
-		std::vector<std::vector<std::string>> Rows;
+		std::string Heading{}, Text{};
+		std::vector<FFact> Facts{}; // of Facts and Totals
+		std::vector<FColumn> Columns{};
+		std::vector<std::vector<std::string>> Rows{};
 	};
 
 	struct FDocument
 	{
-		std::string Title; // "Quotation S00012"
-		std::vector<std::string> Addressee;
-		std::vector<FPart> Parts;
+		std::string Title{}; // "Quotation S00012"
+		std::vector<std::string> Addressee{};
+		std::vector<FPart> Parts{};
 	};
 
 	// Whose documents they are, as printed on every page.
 	struct FSender
 	{
-		std::string Name, Tagline;
-		std::vector<std::string> Lines; // the address, and how to reach them
-		std::string Footer;
-		std::optional<FPicture> Logo;
+		std::string Name{}, Tagline{};
+		std::vector<std::string> Lines{}; // the address, and how to reach them
+		std::string Footer{};
+		std::optional<FPicture> Logo{};
 	};
 
 	struct FLook
 	{
 		std::string Name = "light"; // "light", "boxed", "bold" or "striped"
-		FColor Primary{0.12f, 0.31f, 0.47f}, Secondary{0.42f, 0.47f, 0.55f};
+		FColor Primary{.Red = 0.12F, .Green = 0.31F, .Blue = 0.47F}, Secondary{.Red = 0.42F, .Green = 0.47F, .Blue = 0.55F};
 		ELetters Letters = ELetters::Sans;
 	};
 

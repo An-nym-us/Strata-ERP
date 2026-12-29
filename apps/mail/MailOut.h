@@ -9,6 +9,7 @@
 
 #include <mail/wire/Mime.h>
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <string>
@@ -31,24 +32,25 @@ namespace Mail
 	// In whose name letters go out, and through which mailbox; 0: through the company's server.
 	struct FSender
 	{
-		std::string Name, Address, ReplyTo;
+		std::string Name{}, Address{}, ReplyTo{};
 		st_id Mailbox = 0;
 	};
 
 	// What the letters of one message have in common.
 	struct FWords
 	{
-		std::string_view Kind, Reason; // "customer", "automatic" when nobody wrote it, or "colleague" and why they are told
+		std::string_view Kind, Reason; // "customer", "automatic" when nobody wrote it, or "colleague" and why they are told ("password": FMailMail::Reason)
 		std::string Subject, Body, Page;
 		std::string Answers = {}; // the name of the letter it answers, where that is none of ours
 		bool bToStranger = false; // it goes out by itself, to an address nobody here has written to
+		st_id Author = 0;         // who hears of it when it does not go out; 0: whoever is at work
 	};
 
 	// The company a record is of; that of the work being done when it is of none.
 	inline Strata::FRecordset CompanyOf(const Strata::FRecordset& Record)
 	{
 		const std::vector<std::string> Links = Record.Sudo().FieldsWith("->res.company");
-		const bool bOfOne = std::find(Links.begin(), Links.end(), "company_id") != Links.end();
+		const bool bOfOne = std::ranges::find(Links, "company_id") != Links.end();
 		const Strata::FRecordset Own = bOfOne ? Record.Sudo().Related("company_id") : Record.Env().Sudo().Company();
 		return Own.IsEmpty() ? Record.Env().Sudo().Company() : Own;
 	}
@@ -64,22 +66,40 @@ namespace Mail
 	// The first server that sends for an address; none when there is none.
 	inline Strata::FRecordset ServerFor(const Strata::FEnv& Env, std::string_view Address)
 	{
-		const Strata::FRecordset Servers = Env.Sudo()["ir.mail_server"];
-		for (const Strata::FRecordset Server : Strata::Base::Search(Servers, Strata::FDomain()))
+		const Strata::FEnv System = Env.Sudo();
+		for (const Strata::FRecordset&& Server : Strata::Base::Search(System["ir.mail_server"], Strata::FDomain()))
 		{
 			if (Strata::Cast<FIrMailServer>(Server).SendsFor(Address))
 			{
 				return Server;
 			}
 		}
-		return Servers;
+		return System["ir.mail_server"];
+	}
+
+	// The mailbox answers to a company's letters come to: the first with an address of the domain the company writes from,
+	// else the first there is, as all are read by the same job. Empty: Strata reads none.
+	inline std::string MailboxOf(const Strata::FRecordset& Company)
+	{
+		const std::string Domain = Strata::Ascii::Lower(DomainOf(AddressOf(Company)));
+		std::string First;
+		for (const Strata::FRecordset&& Mailbox : Strata::Base::Search(Company.Env().Sudo()["fetchmail.server"], Strata::FDomain()))
+		{
+			const std::string Address(Trimmed(Mailbox.Get("email").AsStr()));
+			if (Strata::Ascii::Lower(DomainOf(Address)) == Domain)
+			{
+				First = Address;
+				break;
+			}
+			First = First.empty() ? Address : First;
+		}
+		return First;
 	}
 
 	// Where answers are to go: to whoever wrote, and to the mailbox Strata reads, which puts them on the record.
-	inline std::string AnswersTo(const Strata::FEnv& Root, const std::string& Writer)
+	inline std::string AnswersTo(const Strata::FRecordset& Company, const std::string& Writer)
 	{
-		const Strata::FRecordset Mailbox = Strata::Base::Search(Root["fetchmail.server"], Strata::FDomain().Limit(1));
-		const std::string Read(Mailbox.IsEmpty() ? std::string_view() : Trimmed(Mailbox.Get("email").AsStr()));
+		const std::string Read = MailboxOf(Company);
 		const std::string Own = Wire::IsAddress(Writer) && Writer != Read ? Writer : "";
 		return Own + (Own.empty() || Read.empty() ? "" : ", ") + Read;
 	}
@@ -95,16 +115,19 @@ namespace Mail
 	inline FSender SenderOf(const Strata::FRecordset& Record, bool bOwnMailbox)
 	{
 		const Strata::FEnv Root = Record.Env().Sudo();
-		const Strata::FRecordset Author = Root["res.users"].Browse({Record.Env().Uid()}), Company = CompanyOf(Record);
+		const Strata::FRecordset Author = Root["res.users"].Browse({Record.Env().Uid()});
+		const Strata::FRecordset Company = CompanyOf(Record);
 		const std::string Name(Author.Get("name").AsStr());
 		const Strata::FRecordset Own = Strata::Cast<FMailMailbox>(Record.Env()["mail.mailbox"]).ConnectedMailbox();
 		if (bOwnMailbox && !Own.IsEmpty())
 		{
-			const std::string Address(Own.Get("email").AsStr()), Answers = AnswersTo(Root, Address);
-			return {Name, Address, Answers == Address ? "" : Answers, Own.Id()};
+			const std::string Address(Own.Get("email").AsStr());
+			const std::string Answers = AnswersTo(Company, Address);
+			return {.Name = Name, .Address = Address, .ReplyTo = Answers == Address ? "" : Answers, .Mailbox = Own.Id()};
 		}
-		const std::string Address = AddressOf(Company), Answers(Trimmed(Author.Get("email").AsStr()));
-		return {Name + " (" + std::string(Company.Get("name").AsStr()) + ")", SendingAddress(Root, Address), AnswersTo(Root, Answers)};
+		const std::string Address = AddressOf(Company);
+		const std::string Answers(Trimmed(Strata::FResUsers::EmailInUse(Author)));
+		return {.Name = Name + " (" + std::string(Company.Get("name").AsStr()) + ")", .Address = SendingAddress(Root, Address), .ReplyTo = AnswersTo(Company, Answers)};
 	}
 
 	// In the name of a company itself, for what goes out without anybody writing it. No address: none can be sent.
@@ -112,10 +135,10 @@ namespace Mail
 	{
 		const std::string Address = AddressOf(Company);
 		const Strata::FEnv Root = Company.Env().Sudo();
-		return {std::string(Company.Get("name").AsStr()), SendingAddress(Root, Address), AnswersTo(Root, "")};
+		return {.Name = std::string(Company.Get("name").AsStr()), .Address = SendingAddress(Root, Address), .ReplyTo = AnswersTo(Company, "")};
 	}
 
-	inline Strata::TMethod<bool(int64_t, int64_t, std::string_view, std::string_view, std::string_view)> SendAutomatic{"_message_automatic"}; // MailWrite.h
+	inline constexpr Strata::TMethod<bool(int64_t, int64_t, std::string_view, std::string_view)> SendAutomatic{"_message_automatic"}; // MailWrite.h
 
 	// Something to press in a letter: what stands on it, and where it leads.
 	struct FButton
@@ -139,6 +162,7 @@ namespace Mail
 
 struct FMailMail : Strata::TModel<FMailMail>
 {
+	STRATA_MODEL_CLASS(FMailMail)
 	static constexpr auto _name = "mail.mail";
 	static constexpr auto _description = "Outgoing Email";
 	static constexpr auto _order = "id desc";
@@ -157,11 +181,16 @@ struct FMailMail : Strata::TModel<FMailMail>
 	Strata::FText References = Text("references").Secret();
 	Strata::FInteger Takes = Integer("takes").Default(0).Secret(); // how often somebody took it, to send it or to take it back
 
-	Strata::FChar Reason = Char("reason").Secret(); // of one to a colleague: why they are told, as in mail.notification
+	// When it was noted as gone, until it is known what came of it: left over, a server stopped in between (723).
+	Strata::FDatetime TakenAt = Datetime("taken_at").Copy(false).Index().Secret();
+
+	// Of one to a colleague: why they are told, as in mail.notification. Of one with a link to choose a password: the sum of
+	// its key, by which the link is kept (res.users.password_link).
+	Strata::FChar Reason = Char("reason").Secret();
 	// It went out by itself to an address nobody here had written to: of those only so many go out an hour (MailWrite.h).
 	Strata::FBoolean ToStranger = Boolean("to_stranger").Default(false).Secret();
 
-	Strata::FSelection Kind = Selection("kind", {{"customer", "To a customer"}, {"automatic", "To a customer, by itself"}, {"colleague", "To a colleague"}, {"returned", "Sent back"}, {"password", "A link to choose a password"}}).Required();
+	Strata::FSelection Kind = Selection("kind", {{"customer", "To a customer"}, {"automatic", "To a customer, by itself"}, {"colleague", "To a colleague"}, {"returned", "Sent back"}, {"password", "A link to choose a password"}, {"address", "Another address for links to choose a password"}}).Required();
 	Strata::FMany2one AuthorId = Many2one("author_id", "res.users").String("Written by").OnDelete(Strata::SetNull);
 	Strata::FMany2one PartnerId = Many2one("partner_id", "res.partner").String("Contact").OnDelete(Strata::SetNull).Index();
 	Strata::FMany2one UserId = Many2one("user_id", "res.users").String("Colleague").OnDelete(Strata::Cascade);
@@ -176,15 +205,27 @@ struct FMailMail : Strata::TModel<FMailMail>
 	Strata::FDatetime SendAt = Datetime("send_at").String("Goes out").Required().Index();
 	Strata::FInteger Tries = Integer("tries").String("Tried").Default(0);
 	Strata::FText FailureReason = Text("failure_reason").String("What went wrong");
+	// A letter that came in says this one was not delivered. Anybody can send such a letter, so it is kept apart from what
+	// the mail server said when this one was handed over (`state`), and noted once (558).
+	Strata::FBoolean CameBack = Boolean("came_back").String("Reported as not delivered").Default(false);
 
 	// Those that surely did not go out are tried again, from now on. One that may have arrived, or is being sent at this
-	// moment, is left as it is (`takes` is not 0): sent again, it could reach its readers twice (F64).
+	// moment, is left as it is (`takes` is not 0): sent again, it could reach its readers twice (F64). So is one with a link
+	// to choose a password, which is not kept: who needs one has a new one made (722).
 	STRATA_METHOD("retry", Retry)
 	bool Retry_Implementation()
 	{
-		CheckAccess(Strata::EPerm::Write);
-		const Strata::FRecordset Failed = Strata::Base::Search(Sudo(), Strata::FDomain{{"id", ST_IN, Strata::FValue::Ids(Ids())}, {"state", ST_EQ, "exception"}, {"takes", ST_EQ, int64_t{0}}});
-		if (Failed.IsEmpty() && Strata::Base::SearchCount(Sudo(), Strata::FDomain{{"id", ST_IN, Strata::FValue::Ids(Ids())}, {"state", ST_EQ, "exception"}}) > 0)
+		// The letters are code's to write (_by_code), so the right to write them is nobody's: trying one again is for whoever holds
+		// Settings, where the button stands, and for the writer through the message (under sudo).
+		CheckAccess(Env().IsSudo() || Env().HasGroup("base.group_system") ? Strata::EPerm::Read : Strata::EPerm::Write);
+		const Strata::FDomain Chosen{{.Field = "id", .OperatorCode = ST_IN, .Value = Strata::FValue::Ids(*this)}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "exception"}};
+		Strata::Base::Search(Sudo(), Chosen).LockForChange(); // two who try at once do it one after the other, and a letter that goes meanwhile is not taken back
+		const Strata::FRecordset Failed = Strata::Base::Search(Sudo(), Chosen && Strata::FDomain{{.Field = "takes", .OperatorCode = ST_EQ, .Value = int64_t{0}}, {.Field = "kind", .OperatorCode = ST_NE, .Value = "password"}});
+		if (Failed.IsEmpty() && Strata::Base::SearchCount(Sudo(), Chosen && Strata::FDomain{{.Field = "kind", .OperatorCode = ST_EQ, .Value = "password"}}) > 0)
+		{
+			throw Strata::FError(LOCTEXT("LinkNotKept", "The link in it is not kept, so it is not sent again. Send the person a new link to choose a password instead."));
+		}
+		if (Failed.IsEmpty() && Strata::Base::SearchCount(Sudo(), Chosen) > 0)
 		{
 			throw Strata::FError(LOCTEXT("MayHaveArrived", "It may have arrived already, so it is not sent again: if it did not, write it anew."));
 		}
@@ -220,6 +261,7 @@ struct FMailMail : Strata::TModel<FMailMail>
 			return Id > 0 ? Strata::FValue::Ref(Id) : Strata::FValue();
 		};
 		std::vector<Strata::FVals> Rows;
+		Rows.reserve(To.size());
 		for (const Mail::FReceiver& One : To)
 		{
 			Rows.push_back(Root.Vals({{"res_model", Root.Hold(Record.Model())},
@@ -231,7 +273,7 @@ struct FMailMail : Strata::TModel<FMailMail>
 			                          {"subject", Root.Hold(Words.Subject)},
 			                          {"body", Root.Hold(Words.Body)},
 			                          {"page", Root.Hold(Words.Page)},
-			                          {"author_id", Link(Env().Uid())},
+			                          {"author_id", Link((Words.Author != 0) ? Words.Author : Env().Uid())},
 			                          {"message_ref", Root.Hold(Mail::Wire::MakeMessageId(Sender.Address))},
 			                          {"references", Root.Hold(Words.Answers.empty() ? Earlier(Record, One.Address) : Words.Answers + " ")},
 			                          {"mailbox_id", Link(Sender.Mailbox)},
@@ -256,14 +298,14 @@ struct FMailMail : Strata::TModel<FMailMail>
 	// Tells colleagues by email what would otherwise stand in their inbox: those who chose that, who have an address, and
 	// who may open the record, for a letter says what the message says. Gives who was told; the others' inbox has it.
 	STRATA_METHOD("_tell_colleagues", TellColleagues)
-	std::string TellColleagues_Implementation(std::string_view Of, int64_t Record, int64_t Message, std::string_view Reason, Strata::FValue People);
+	std::string TellColleagues_Implementation(std::string_view Of, int64_t Record, int64_t Message, std::string_view Why, Strata::FValue People);
 
 private:
 	// The last letters about a record to an address: mail programs show the new one under them.
-	std::string Earlier(const Strata::FRecordset& Record, std::string_view Address) const
+	[[nodiscard]] std::string Earlier(const Strata::FRecordset& Record, std::string_view Address) const
 	{
 		std::string Out;
-		for (const Strata::FRecordset One : Strata::Base::Search(Sudo(), Strata::FDomain{{"res_model", ST_EQ, Env().Hold(Record.Model())}, {"res_id", ST_EQ, Record.Id()}, {"email_to", ST_EQ, Env().Hold(Address)}}.Limit(10)))
+		for (const Strata::FRecordset&& One : Strata::Base::Search(Sudo(), Strata::FDomain{{.Field = "res_model", .OperatorCode = ST_EQ, .Value = Env().Hold(Record.Model())}, {.Field = "res_id", .OperatorCode = ST_EQ, .Value = Record.Id()}, {.Field = "email_to", .OperatorCode = ST_EQ, .Value = Env().Hold(Address)}}.Limit(10)))
 		{
 			Out.insert(0, std::string(One.Get("message_ref").AsStr()) + " ");
 		}
@@ -274,10 +316,13 @@ private:
 // Users get the links to choose a password by mail (src/login/PasswordLinks.cpp): an invitation, or one for who forgot theirs.
 struct FMailUsers : Strata::TExtend<FMailUsers, Strata::FResUsers>
 {
+	STRATA_MODEL_CLASS(FMailUsers)
 	// The letter goes out in the name of the user's company, to their own address. False when there is none of either, and
 	// whoever asked passes the link on themselves.
 	STRATA_METHOD("_send_password_link", SendPasswordLink)
 	bool SendPasswordLink_Implementation(Strata::FSuper Super, std::string_view Address, std::string_view Kind);
+	STRATA_METHOD("_send_address_changed", SendAddressChanged)
+	void SendAddressChanged_Implementation(Strata::FSuper Super, std::string_view Former);
 	STRATA_METHOD("_sends_password_links", SendsPasswordLinks)
 	bool SendsPasswordLinks_Implementation(Strata::FSuper Super);
 };

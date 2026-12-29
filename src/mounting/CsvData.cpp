@@ -3,11 +3,20 @@
 // a column "field/id" (or "field:id") names other records by theirs. An empty
 // cell leaves the field alone.
 #include "basics/Text.h"
+#include "Strata/Sdk.h"
+#include "basics/KeptToTheEnd.h"
+#include "models/Definitions.h"
+#include "models/Field.h"
+#include "models/ModelClass.h"
 #include "mounting/DataFormats.h"
 #include "mounting/DataLoad.h"
 #include "mounting/GivenRecord.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -37,7 +46,7 @@ namespace Strata::Core
 		// What a cell gives the record, in the column of this name.
 		void LoadCell(FDataLoad& Load, FGivenRecord& Record, std::string Name, const std::string& Cell)
 		{
-			const bool bById = Name.size() > 3 && (Name.compare(Name.size() - 3, 3, "/id") == 0 || Name.compare(Name.size() - 3, 3, ":id") == 0);
+			const bool bById = Name.size() > 3 && (Name.ends_with("/id") || Name.ends_with(":id"));
 			if (bById)
 			{
 				Name.resize(Name.size() - 3);
@@ -67,13 +76,13 @@ namespace Strata::Core
 			std::string Id;
 			for (size_t Column = 0; Column < Header.size() && Column < Line.size(); ++Column)
 			{
-				const std::string Name(Trimmed(Header[Column]));
+				const std::string Name(Trimmed(Header.at(Column)));
 				if (Name == "id")
 				{
-					Id = std::string(Trimmed(Line[Column]));
+					Id = std::string(Trimmed(Line.at(Column)));
 					continue;
 				}
-				LoadCell(Load, Record, Name, Line[Column]);
+				LoadCell(Load, Record, Name, Line.at(Column));
 			}
 			Record.Save(Id);
 		}
@@ -81,6 +90,12 @@ namespace Strata::Core
 		class FCsvFormat final : public IDataFormat
 		{
 		public:
+			FCsvFormat() = default;
+			FCsvFormat(const FCsvFormat&) = delete;
+			FCsvFormat& operator=(const FCsvFormat&) = delete;
+			FCsvFormat(FCsvFormat&&) = delete;
+			FCsvFormat& operator=(FCsvFormat&&) = delete;
+			~FCsvFormat() override = default;
 			void LoadRecords(FDataLoad& Load, const FAppDef::FFile& File) const override
 			{
 				std::string ModelName = File.Name.substr(File.Name.find_last_of("/\\") + 1);
@@ -90,20 +105,20 @@ namespace Strata::Core
 				for (size_t RowIndex = 1; RowIndex < Rows.size(); ++RowIndex)
 				{
 					Load.NowAt(File.Name + " line " + std::to_string(RowIndex + 1)); // good enough to find it: a cell with a line break in it counts as one
-					LoadLine(Load, Model, Rows[0], Rows[RowIndex]);
+					LoadLine(Load, Model, Rows.at(0), Rows.at(RowIndex));
 				}
 			}
 
 			void AddIds(const std::string& App, const FAppDef::FFile& File, std::vector<std::string>& Out) const override
 			{
 				const std::vector<FCells> Rows = ParseCsv(File.Bytes);
-				for (size_t Column = 0; !Rows.empty() && Column < Rows[0].size(); ++Column)
+				for (size_t Column = 0; !Rows.empty() && Column < Rows.at(0).size(); ++Column)
 				{
-					for (size_t Row = 1; Trimmed(Rows[0][Column]) == "id" && Row < Rows.size(); ++Row)
+					for (size_t Row = 1; Trimmed(Rows.at(0).at(Column)) == "id" && Row < Rows.size(); ++Row)
 					{
-						if (Column < Rows[Row].size() && !Trimmed(Rows[Row][Column]).empty())
+						if (Column < Rows.at(Row).size() && !Trimmed(Rows.at(Row).at(Column)).empty())
 						{
-							Out.push_back(FullId(App, Trimmed(Rows[Row][Column])));
+							Out.push_back(FullId(App, Trimmed(Rows.at(Row).at(Column))));
 						}
 					}
 				}
@@ -112,10 +127,10 @@ namespace Strata::Core
 
 	} // namespace
 
-	const IDataFormat& CsvFormat()
+	const IDataFormat& CsvFormat() noexcept
 	{
-		static const FCsvFormat Format;
-		return Format;
+		static TKeptToTheEnd<FCsvFormat> const Format; // it holds nothing
+		return *Format;
 	}
 
 } // namespace Strata::Core

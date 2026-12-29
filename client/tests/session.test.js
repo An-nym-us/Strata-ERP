@@ -3,6 +3,7 @@
 // The server is played by a function; there is no browser.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { rememberValues } from './waiting.js'
 
 // What the client keeps in the browser, to see that no password or session ever goes there.
 const kept = new Map()
@@ -58,7 +59,7 @@ function oneUser({ mustChange = false } = {}) {
     if (must) {
       return refusal(403, 'password_change_required')
     }
-    return path === '/api' ? [200, { languages: ['fr'] }] : path === '/api/menus' ? [200, [{ id: 1, name: 'Sales', children: [] }]] : [200, { ids: [] }]
+    return path === '/api' ? [200, { languages: ['fr'] }] : path === '/api/menus' ? [200, [{ id: 1, name: 'Sales', children: [] }]] : path === '/api/screens' ? [200, [{ tag: 'map', name: 'Map' }]] : [200, { ids: [] }]
   }
 }
 
@@ -93,9 +94,10 @@ test('a login reads who it is and the menu, and keeps nothing of it in the brows
   assert.equal(session.user.name, 'Ada')
   assert.equal(state.ready, true)
   assert.equal(state.menus.length, 1)
-  assert.deepEqual(asked, ['POST /api/session/login', 'GET /api/session', 'GET /api', 'GET /api/menus'])
+  assert.equal(state.ownScreens[0].tag, 'map')
+  assert.deepEqual(asked, ['POST /api/session/login', 'GET /api/session', 'GET /api', 'GET /api/menus', 'GET /api/screens'])
   assert.ok(!asked.join(' ').includes('correct')) // the password travels in the body, never in an address
-  assert.ok(![...kept.keys(), ...kept.values()].some((text) => /correct|session|ada/i.test(text)))
+  assert.ok(![...kept.keys(), ...kept.values()].some((text) => /correct|session|ada/iu.test(text)))
 })
 
 test('a session that ended brings the login screen back', async () => {
@@ -110,7 +112,7 @@ test('a user who must choose a new password sees no menu until they have', async
   await logIn('ada', 'correct horse')
   assert.equal(session.user.must_change_password, true)
   assert.equal(state.ready, false)
-  assert.ok(!asked.includes('GET /api/menus'))
+  assert.ok(!asked.includes('GET /api/menus') && !asked.includes('GET /api/screens'))
   await assert.rejects(changePassword('', 'short'), { code: 'weak_password' })
   assert.equal(state.ready, false)
   await changePassword('', 'long enough now') // the old one is not asked, nor sent
@@ -157,11 +159,11 @@ test('logging out forgets what was read for the user', async () => {
 })
 
 test('a question asks its first sentence large, and answers whether to go on', async () => {
-  const asked = sure('Delete this record? This cannot be undone.', 'Delete', true)
+  const decided = sure('Delete this record? This cannot be undone.', 'Delete', true)
   const { title, text, go, hard, reply } = state.question
   assert.deepEqual([title, text, go, hard], ['Delete this record?', 'This cannot be undone.', 'Delete', true])
   reply(false)
-  assert.equal(await asked, false)
+  assert.equal(await decided, false)
   assert.equal(state.question, null)
   const again = sure('Take it away?', 'Go on')
   assert.equal(state.question.text, '')
@@ -170,7 +172,7 @@ test('a question asks its first sentence large, and answers whether to go on', a
 })
 
 test('what a window asks by itself says so, and what a person asks does not', async () => {
-  const usual = globalThis.fetch
+  const putBack = rememberValues(globalThis, 'fetch')
   const sent = []
   globalThis.fetch = async (url, { headers }) => {
     sent.push(headers['Asked-By-Itself'])
@@ -180,7 +182,7 @@ test('what a window asks by itself says so, and what a person asks does not', as
   await api.model('res.partner', 'count', {}, true)
   await api.model('res.partner', 'count', {})
   await api.beginFile('a.png', 5) // quiet, but the person's own doing
-  globalThis.fetch = usual
+  putBack()
   assert.deepEqual(sent, ['1', '1', undefined, undefined])
 })
 
@@ -196,19 +198,24 @@ test('a password screen asks for the fewest characters the server says, and befo
   session.user = before
 })
 
-test('a page names the person it shows, and loads again when the server says somebody else logged in since (problem 364)', async () => {
-  const before = session.user
-  let reloads = 0
-  globalThis.location = { reload: () => (reloads += 1) }
+test('a page that shows nobody yet names nobody', async () => {
+  const putBack = rememberValues(session, 'user')
   session.user = null
   server = () => [200, {}]
   await api.whoami()
-  assert.equal(headersSent['Asked-For-User'], undefined) // nobody shown yet
+  assert.equal(headersSent['Asked-For-User'], undefined)
+  putBack()
+})
+
+test('a page names the person it shows, and loads again when the server says somebody else logged in since (problem 364)', async () => {
+  const putBack = rememberValues(session, 'user')
+  let reloads = 0
+  globalThis.location = { reload: () => (reloads += 1) }
   session.user = { uid: 7 }
   server = () => refusal(409, 'user_changed')
   await assert.rejects(api.whoami())
   assert.equal(headersSent['Asked-For-User'], '7')
   assert.equal(reloads, 1)
   delete globalThis.location
-  session.user = before
+  putBack()
 })

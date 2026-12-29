@@ -3,8 +3,10 @@
 #	ifndef NOMINMAX
 #		define NOMINMAX
 #	endif
-#	include <winsock2.h>
-#	include <ws2tcpip.h>
+#	include <WinSock2.h>
+
+#	include "basics/WindowsNames.h"
+#	include <WS2tcpip.h>
 #else
 #	include <ifaddrs.h>
 #	include <netdb.h>
@@ -12,12 +14,17 @@
 #	include <unistd.h>
 #endif
 
+#include "Strata/Sdk.h"
+#include "basics/KeptToTheEnd.h"
+#include "basics/OpenSslLists.h"
+#include "basics/Values.h"
 #include "server/Certificate.h"
 #include "server/OpenSslParts.h"
-#include "basics/Values.h"
 
 #include "basics/Secrets.h"
 #include "basics/Text.h"
+#include "basics/WithoutThrowing.h"
+#include "wire/ServerConnection.h"
 
 #include <openssl/bio.h>
 #include <openssl/err.h>
@@ -28,14 +35,30 @@
 #include <openssl/x509v3.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
-#include <cstdio>
-#include <ctime>
+#include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
+#include <format>
 #include <fstream>
+#include <functional>
+#include <ios>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <openssl/asn1.h>
+#include <openssl/bn.h>
+#include <openssl/crypto.h>
+#include <openssl/obj_mac.h>
+#include <openssl/tls1.h>
+#include <openssl/x509.h>
+#include <openssl/x509_vfy.h>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -44,34 +67,24 @@ namespace Strata::Core
 	std::string ReadWholeFile(const std::filesystem::path& File)
 	{
 		std::ifstream In(File, std::ios::binary);
-		return std::string(std::istreambuf_iterator<char>(In), {});
+		std::string Whole(std::istreambuf_iterator<char>(In), {});
+		return Whole;
 	}
 
 	namespace
 	{
-		// OpenSSL's list of certificates, by a name that reads as a type (tools/breaks.mjs takes a macro for a call).
-		using FCertificateList = STACK_OF(X509);
-		void FreeChain(FCertificateList* Chain) noexcept
-		{
-			while (X509* const One = sk_X509_pop(Chain))
-			{
-				// untested: what is left out gives memory back, which no test sees
-				X509_free(One);
-			}
-			// untested: what is left out gives memory back, which no test sees
-			sk_X509_free(Chain);
-		}
-		using FChain = std::unique_ptr<FCertificateList, TFree<FreeChain>>;
+		using FCertificateList = TListOf<X509>::Type;
+		using FChain = std::unique_ptr<FCertificateList, TFree<FreeList<X509, X509_free>>>;
 
 		FX509 ParseCertificate(const std::string& Text)
 		{
-			const FMemory Memory(BIO_new_mem_buf(Text.data(), static_cast<int>(Text.size())));
+			const FMemory Memory = MemoryOver(Text);
 			FX509 Out(PEM_read_bio_X509(Memory.get(), nullptr, nullptr, nullptr));
 			Require(Out != nullptr, "the certificate cannot be read");
 			return Out;
 		}
 
-		bool IsAddress(const std::string& Name)
+		bool IsAddress(const std::string& Name) noexcept
 		{
 			ASN1_OCTET_STRING* const Bytes = a2i_IPADDRESS(Name.c_str());
 			// untested: what is left out gives memory back, which no test sees
@@ -104,7 +117,7 @@ namespace Strata::Core
 				return false;
 			}
 			return CertificateDaysLeft(Kept.Certificate) >= RenewDays &&
-			       std::all_of(Names.begin(), Names.end(), [&](const std::string& Name)
+			       std::ranges::all_of(Names, [&](const std::string& Name)
 			{ return IsCertificateFor(Kept.Certificate, Name); });
 		}
 	} // namespace
@@ -119,14 +132,14 @@ namespace Strata::Core
 		// A number nobody can guess, as browsers ask: 127 random bits, so that it is never negative.
 		const std::unique_ptr<BIGNUM, TFree<BN_free>> Serial(BN_new());
 		// untested: only a computer out of memory comes here
-		Require(Serial && BN_rand(Serial.get(), 127, BN_RAND_TOP_ONE, BN_RAND_BOTTOM_ANY) == 1 && BN_to_ASN1_INTEGER(Serial.get(), X509_get_serialNumber(Made)), "the certificate cannot be made");
+		Require(Serial && BN_rand(Serial.get(), 127, BN_RAND_TOP_ONE, BN_RAND_BOTTOM_ANY) == 1 && (BN_to_ASN1_INTEGER(Serial.get(), X509_get_serialNumber(Made)) != nullptr), "the certificate cannot be made");
 		X509_set_version(Made, X509_VERSION_3);
 		X509_gmtime_adj(X509_getm_notBefore(Made), -60 * 60); // the other computer's clock may be a little behind
 		X509_time_adj_ex(X509_getm_notAfter(Made), Days, 0, nullptr);
 		X509_set_pubkey(Made, Key.get());
 		X509_NAME* const Subject = X509_get_subject_name(Made);
 		// untested (left out): the name is for people who look at it
-		Require(X509_NAME_add_entry_by_txt(Subject, "CN", MBSTRING_UTF8, reinterpret_cast<const unsigned char*>("Strata"), -1, -1, 0) == 1, "the certificate cannot be made");
+		Require(X509_NAME_add_entry_by_txt(Subject, "CN", MBSTRING_UTF8, Detail::BytesOf("Strata").data(), -1, -1, 0) == 1, "the certificate cannot be made");
 		X509_set_issuer_name(Made, Subject);
 		std::string For;
 		for (const std::string& Name : Names)
@@ -143,15 +156,19 @@ namespace Strata::Core
 		AddExtension(Made, NID_ext_key_usage, "serverAuth");
 		Require(X509_sign(Made, Key.get(), EVP_sha256()) > 0, "the certificate cannot be signed");
 
-		const FMemory CertificateText(BIO_new(BIO_s_mem())), KeyText(BIO_new(BIO_s_mem()));
+		const FMemory CertificateText(BIO_new(BIO_s_mem()));
+		const FMemory KeyText(BIO_new(BIO_s_mem()));
 		Require(PEM_write_bio_X509(CertificateText.get(), Made) == 1 && PEM_write_bio_PrivateKey(KeyText.get(), Key.get(), nullptr, nullptr, 0, nullptr, nullptr) == 1, "the certificate cannot be written");
-		return {TextOf(CertificateText.get()), TextOf(KeyText.get())};
+		return {.Certificate = TextOf(CertificateText.get()), .Key = TextOf(KeyText.get())};
 	}
 
-	static bool IsMadeFor(X509* Certificate, const std::string& Name)
+	namespace
 	{
-		return X509_check_host(Certificate, Name.data(), Name.size(), 0, nullptr) == 1 || X509_check_ip_asc(Certificate, Name.c_str(), 0) == 1;
-	}
+		bool IsMadeFor(X509* Certificate, const std::string& Name) noexcept
+		{
+			return X509_check_host(Certificate, Name.data(), Name.size(), 0, nullptr) == 1 || X509_check_ip_asc(Certificate, Name.c_str(), 0) == 1;
+		}
+	} // namespace
 
 	bool IsCertificateFor(const std::string& Certificate, const std::string& Name)
 	{
@@ -162,14 +179,14 @@ namespace Strata::Core
 	{
 		const std::unique_ptr<GENERAL_NAMES, TFree<GENERAL_NAMES_free>> Names(static_cast<GENERAL_NAMES*>(X509_get_ext_d2i(ParseCertificate(Certificate).get(), NID_subject_alt_name, nullptr, nullptr)));
 		std::vector<std::string> Out;
-		for (int Index = 0; Index < sk_GENERAL_NAME_num(Names.get()); ++Index)
+		for (int Index = 0; Index < CountInList<GENERAL_NAME>(Names.get()); ++Index)
 		{
 			const FMemory Memory(BIO_new(BIO_s_mem()));
-			GENERAL_NAME_print(Memory.get(), sk_GENERAL_NAME_value(Names.get(), Index)); // "DNS:localhost", "IP Address:127.0.0.1"
+			GENERAL_NAME_print(Memory.get(), InList<GENERAL_NAME>(Names.get(), Index)); // "DNS:localhost", "IP Address:127.0.0.1"
 			const std::string Text = TextOf(Memory.get());
 			for (const std::string_view Kind : {"DNS:", "IP Address:"})
 			{
-				if (Text.rfind(Kind, 0) == 0)
+				if (Text.starts_with(Kind))
 				{
 					Out.push_back(Text.substr(Kind.size()));
 				}
@@ -190,7 +207,8 @@ namespace Strata::Core
 
 	int CertificateDaysLeft(const std::string& Certificate)
 	{
-		int Days = 0, Seconds = 0;
+		int Days = 0;
+		int Seconds = 0;
 		Require(ASN1_TIME_diff(&Days, &Seconds, nullptr, X509_get0_notAfter(ParseCertificate(Certificate).get())) == 1, "the certificate cannot be read");
 		return Seconds < 0 ? Days - 1 : Days;
 	}
@@ -198,7 +216,8 @@ namespace Strata::Core
 	int CertificateLifetimeDays(const std::string& Certificate)
 	{
 		const FX509 Parsed = ParseCertificate(Certificate);
-		int Days = 0, Seconds = 0;
+		int Days = 0;
+		int Seconds = 0;
 		Require(ASN1_TIME_diff(&Days, &Seconds, X509_get0_notBefore(Parsed.get()), X509_get0_notAfter(Parsed.get())) == 1, "the certificate cannot be read");
 		return Days;
 	}
@@ -210,18 +229,18 @@ namespace Strata::Core
 
 	std::string CertificateFingerprint(const std::string& Certificate)
 	{
-		unsigned char Digest[EVP_MAX_MD_SIZE];
+		std::array<unsigned char, EVP_MAX_MD_SIZE> Digest{};
 		unsigned int Size = 0;
-		Require(X509_digest(ParseCertificate(Certificate).get(), EVP_sha256(), Digest, &Size) == 1, "the certificate cannot be read");
-		const std::unique_ptr<char, decltype([](char* Text)
+		Require(X509_digest(ParseCertificate(Certificate).get(), EVP_sha256(), Digest.data(), &Size) == 1, "the certificate cannot be read");
+		const std::unique_ptr<char, decltype([](char* Text) noexcept
 		{ OPENSSL_free(Text); })> // untested: what is left out gives memory back, which no test sees
-			Text(OPENSSL_buf2hexstr(Digest, static_cast<long>(Size)));
+			Text(OPENSSL_buf2hexstr(Digest.data(), NumberAs<int32_t>(Size)));
 		return Text ? Text.get() : "";
 	}
 
 	FCertificate ReadCertificate(const std::string& CertificateFile, const std::string& KeyFile)
 	{
-		const FCertificate Out{ReadWholeFile(PathFrom(CertificateFile)), ReadWholeFile(PathFrom(KeyFile))};
+		const FCertificate Out{.Certificate = ReadWholeFile(PathFrom(CertificateFile)), .Key = ReadWholeFile(PathFrom(KeyFile))};
 		for (const auto& [Text, File] : {std::pair(&Out.Certificate, &CertificateFile), std::pair(&Out.Key, &KeyFile)})
 		{
 			if (Text->empty())
@@ -243,20 +262,30 @@ namespace Strata::Core
 		using FStoreContext = std::unique_ptr<X509_STORE_CTX, TFree<X509_STORE_CTX_free>>;
 
 		std::mutex GTrustedForTests;
-		std::string TrustedForTests;
+		std::string& TrustedForTests() noexcept
+		{
+			static Core::TKeptToTheEnd<std::string> const Trusted;
+			return *Trusted; // certificates, which are no secret
+		}
+
+		// The password a key was given with, as OpenSSL hands it on to GivePassword.
+		struct FGivenPassword
+		{
+			std::string_view Text;
+		};
 
 		// Hands OpenSSL the password a key was given with.
-		int GivePassword(char* Buffer, int Size, int, void* Given) noexcept
+		int GivePassword(char* Buffer, int Size, int /*unused*/, void* Given) noexcept
 		{
-			const std::string& Password = *static_cast<const std::string*>(Given);
-			if (Password.empty() || Password.size() > static_cast<size_t>(Size))
+			const std::string_view Password = static_cast<const FGivenPassword*>(Given)->Text;
+			if (Password.empty() || std::cmp_greater(Password.size(), Size))
 			{
 				return -1;
 			}
-			return static_cast<int>(Password.copy(Buffer, static_cast<size_t>(Size)));
+			return NumberCutTo<int>(Password.copy(Buffer, Password.size()));
 		}
 
-		std::string PemOf(X509* Certificate)
+		std::string PemOf(const X509* Certificate)
 		{
 			const FMemory Memory(BIO_new(BIO_s_mem()));
 			Require(Memory && PEM_write_bio_X509(Memory.get(), Certificate) == 1, "the certificate cannot be written");
@@ -267,10 +296,11 @@ namespace Strata::Core
 		// The key in a PEM text, opened with the password where it has one.
 		FPrivateKey OpenKey(const std::string& Text, const std::string& Password)
 		{
-			const FMemory Memory(BIO_new_mem_buf(Text.data(), static_cast<int>(Text.size())));
-			FPrivateKey Out(PEM_read_bio_PrivateKey(Memory.get(), nullptr, GivePassword, const_cast<std::string*>(&Password)));
+			const FMemory Memory = MemoryOver(Text);
+			FGivenPassword Given{Password};
+			FPrivateKey Out(PEM_read_bio_PrivateKey(Memory.get(), nullptr, GivePassword, &Given));
 			ERR_clear_error();
-			if (!Out && Text.find("ENCRYPTED") != std::string::npos)
+			if (!Out && Strata::HasPart(Text, "ENCRYPTED"))
 			{
 				throw FError(Password.empty() ? "the key is protected by a password: type it in" : "the password does not open the key");
 			}
@@ -292,7 +322,7 @@ namespace Strata::Core
 			std::vector<FX509> Placed;
 			for (X509* Last = Own; X509_self_signed(Last, 0) != 1;)
 			{
-				const auto Signer = std::find_if(Others.begin(), Others.end(), [Last](const FX509& One)
+				const auto Signer = std::ranges::find_if(Others, [Last](const FX509& One) noexcept
 				{ return X509_check_issued(One.get(), Last) == X509_V_OK; });
 				if (Signer == Others.end())
 				{
@@ -310,7 +340,7 @@ namespace Strata::Core
 		// The certificates in a PEM text, one more than may be chained at the most.
 		std::vector<FX509> ReadChain(const std::string& Text)
 		{
-			const FMemory Memory(BIO_new_mem_buf(Text.data(), static_cast<int>(Text.size())));
+			const FMemory Memory = MemoryOver(Text);
 			std::vector<FX509> Out;
 			while (Out.size() <= MostChainedCertificates)
 			{
@@ -333,19 +363,19 @@ namespace Strata::Core
 				throw FError("there is no certificate in the file: it has to be a PEM text (BEGIN CERTIFICATE) or a .pfx file");
 			}
 			const std::string& KeyFrom = Second.empty() ? First : Second;
-			if (KeyFrom.find("PRIVATE KEY") == std::string::npos)
+			if (!Strata::HasPart(KeyFrom, "PRIVATE KEY"))
 			{
 				throw FError(Second.empty() ? "the key is missing: give its file too" : "there is no key in the key file");
 			}
-			FX509 Own = std::move(All.front());
+			FX509 const Own = std::move(All.front());
 			All.erase(All.begin());
-			return {ChainText(Own.get(), std::move(All)), PemOf(OpenKey(KeyFrom, Password).get())};
+			return {.Certificate = ChainText(Own.get(), std::move(All)), .Key = PemOf(OpenKey(KeyFrom, Password).get())};
 		}
 
 		FCertificate FromPfx(const std::string& Bytes, const std::string& Password)
 		{
-			const unsigned char* At = reinterpret_cast<const unsigned char*>(Bytes.data());
-			const FPfx File(d2i_PKCS12(nullptr, &At, static_cast<long>(Bytes.size())));
+			const unsigned char* At = Detail::BytesOf(Bytes).data();
+			const FPfx File(d2i_PKCS12(nullptr, &At, NumberAs<int32_t>(Bytes.size())));
 			EVP_PKEY* Key = nullptr;
 			X509* Own = nullptr;
 			FCertificateList* Others = nullptr;
@@ -363,52 +393,48 @@ namespace Strata::Core
 			{
 				throw FError(Password.empty() ? "the file is protected by a password: type it in" : "the password does not open the file");
 			}
-			if (!bOpened) // review: an old .pfx (RC2) wants OpenSSL's legacy provider, which is left off
+			if (!bOpened) // Note: an old .pfx (RC2) wants OpenSSL's legacy provider, which is left off
 			{
 				throw FError("the file is protected in an old way this server does not read: export it again with AES (AES256-SHA256)");
 			}
-			if (!Own || !Key)
+			if ((Own == nullptr) || (Key == nullptr))
 			{
 				throw FError("the file holds no certificate with its key");
 			}
 			std::vector<FX509> Signers;
-			for (int Index = 0; Others && Index < sk_X509_num(Others); ++Index)
+			for (int Index = 0; (Others != nullptr) && Index < CountInList<X509>(Others); ++Index)
 			{
-				X509* const One = sk_X509_value(Others, Index);
+				X509* const One = InList<X509>(Others, Index);
 				Require(X509_up_ref(One) == 1, "the certificate cannot be read");
 				Signers.emplace_back(One);
 			}
-			return {ChainText(Own, std::move(Signers)), PemOf(Key)};
+			return {.Certificate = ChainText(Own, std::move(Signers)), .Key = PemOf(Key)};
 		}
 
 		// "2026-12-31": a day of a certificate's, as people read it.
 		std::string DayOf(const ASN1_TIME* Time)
 		{
 			std::tm Parts{};
-			char Text[16] = "";
-			ASN1_TIME_to_tm(Time, &Parts);
-			std::snprintf(Text, sizeof(Text), "%04d-%02d-%02d", Parts.tm_year + 1900, Parts.tm_mon + 1, Parts.tm_mday);
-			return Text;
+			Require(ASN1_TIME_to_tm(Time, &Parts) == 1, "the certificate cannot be read");
+			return std::format("{:04}-{:02}-{:02}", Parts.tm_year + 1900, Parts.tm_mon + 1, Parts.tm_mday);
 		}
 
-		std::string NameIn(X509_NAME* Name, int Kind)
+		std::string NameIn(const X509_NAME* Name, int Kind)
 		{
-			char Text[256] = "";
-			return X509_NAME_get_text_by_NID(Name, Kind, Text, sizeof(Text)) > 0 ? Text : "";
+			std::array<char, 256> Text{};
+			return X509_NAME_get_text_by_NID(Name, Kind, Text.data(), NumberAs<int>(Text.size())) > 0 ? Text.data() : "";
 		}
 
 		// What this computer trusts, as its browsers do: the system's own authorities, and what a test adds.
+		// review: of a root Windows trusts only up to a date the date is not read. A certificate from before it is good and has to
+		// be taken; one signed after it is taken too, although browsers on Windows refuse it.
 		FStore TrustedStore()
 		{
 			FStore Out(X509_STORE_new());
 			Require(Out != nullptr, "the certificate cannot be checked");
-#ifdef _WIN32
-			X509_STORE_load_store(Out.get(), "org.openssl.winstore://");
-#else
-			X509_STORE_set_default_paths(Out.get());
-#endif
-			const std::lock_guard Lock(GTrustedForTests);
-			const FMemory Memory(BIO_new_mem_buf(TrustedForTests.data(), static_cast<int>(TrustedForTests.size())));
+			Network::AddRootsOfThisComputer(Out.get(), Network::ELimitedRoots::TakeToo);
+			const std::scoped_lock<std::mutex> Lock(GTrustedForTests);
+			const FMemory Memory = MemoryOver(TrustedForTests());
 			while (const FX509 One{PEM_read_bio_X509(Memory.get(), nullptr, nullptr, nullptr)})
 			{
 				X509_STORE_add_cert(Out.get(), One.get());
@@ -422,7 +448,7 @@ namespace Strata::Core
 		{
 			for (size_t Index = 0; Index < Chain.size(); ++Index)
 			{
-				X509* const One = Chain[Index].get();
+				const X509* const One = Chain.at(Index).get();
 				const std::string Whose = Index == 0 ? "it" : "a certificate it was signed by (" + NameIn(X509_get_subject_name(One), NID_commonName) + ")";
 				if (X509_cmp_current_time(X509_get0_notBefore(One)) > 0)
 				{
@@ -442,7 +468,8 @@ namespace Strata::Core
 			const FChain Others(sk_X509_new_null());
 			for (size_t Index = 1; Others && Index < Chain.size(); ++Index)
 			{
-				Require(sk_X509_push(Others.get(), Chain[Index].get()) > 0 && X509_up_ref(Chain[Index].get()) == 1, "the certificate cannot be checked");
+				X509* const One = Chain.at(Index).get();
+				Require(AddToList<X509>(Others.get(), One) && X509_up_ref(One) == 1, "the certificate cannot be checked");
 			}
 			const FStoreContext Context(X509_STORE_CTX_new());
 			Require(Others && Context && X509_STORE_CTX_init(Context.get(), Trusted.get(), Chain.front().get(), Others.get()) == 1, "the certificate cannot be checked");
@@ -455,7 +482,7 @@ namespace Strata::Core
 			{
 				return;
 			}
-			X509* const Top = Chain.back().get();
+			const X509* const Top = Chain.back().get();
 			switch (Error)
 			{
 				case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY:
@@ -463,13 +490,13 @@ namespace Strata::Core
 					Out.push_back("one in between is missing: put the certificates it was signed by (the chain or bundle file of " + NameIn(X509_get_issuer_name(Top), NID_commonName) + ") after it");
 					break;
 				case X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT:
-					Out.push_back("it is signed by itself, so every browser warns about it: without a file, Strata's own does the same");
+					Out.emplace_back("it is signed by itself, so every browser warns about it: without a file, Strata's own does the same");
 					break;
 				case X509_V_ERR_SELF_SIGNED_CERT_IN_CHAIN:
 					Out.push_back("it is given out by an authority this computer does not trust (" + NameIn(X509_get_subject_name(Top), NID_commonName) + ")");
 					break;
 				case X509_V_ERR_INVALID_PURPOSE:
-					Out.push_back("it is not made for web servers (TLS Web Server Authentication)");
+					Out.emplace_back("it is not made for web servers (TLS Web Server Authentication)");
 					break;
 				default:
 					Out.push_back(std::string("it cannot be followed to an authority: ") + X509_verify_cert_error_string(Error));
@@ -488,7 +515,7 @@ namespace Strata::Core
 		{
 			throw FError("no certificate was given");
 		}
-		if (First.find("-----BEGIN") != std::string::npos)
+		if (Strata::HasPart(First, "-----BEGIN"))
 		{
 			return FromPem(First, Second, Password);
 		}
@@ -499,25 +526,35 @@ namespace Strata::Core
 		return FromPfx(First, Password);
 	}
 
+	namespace
+	{
+		// The key in the text, or none when it holds none that opens without a password.
+		FPrivateKey KeyIfItIsOne(const std::string& Text)
+		{
+			try
+			{
+				return OpenKey(Text, "");
+			}
+			catch (const FError&)
+			{
+				return {};
+			}
+		}
+	} // namespace
+
 	std::vector<std::string> CertificateProblems(const FCertificate& Pair, const std::string& Name)
 	{
+		std::vector<std::string> Out;
 		std::vector<FX509> Chain = ReadChain(Pair.Certificate);
 		if (Chain.empty())
 		{
-			return {"this is not a certificate"};
+			Out.emplace_back("this is not a certificate");
+			return Out;
 		}
-		std::vector<std::string> Out;
-		FPrivateKey Key;
-		try
-		{
-			Key = OpenKey(Pair.Key, "");
-		}
-		catch (const FError&)
-		{
-		}
+		const FPrivateKey Key = KeyIfItIsOne(Pair.Key);
 		if (!Key || X509_check_private_key(Chain.front().get(), Key.get()) != 1)
 		{
-			Out.push_back("the key is not the one this certificate was made for");
+			Out.emplace_back("the key is not the one this certificate was made for");
 		}
 		else if (EVP_PKEY_get_base_id(Key.get()) == EVP_PKEY_RSA && EVP_PKEY_get_bits(Key.get()) < 2048)
 		{
@@ -536,23 +573,24 @@ namespace Strata::Core
 	std::string CertificateIssuer(const std::string& Certificate)
 	{
 		const auto Parsed = ParseCertificate(Certificate); // the name lives inside it: it is kept until the name was read
-		X509_NAME* const Issuer = X509_get_issuer_name(Parsed.get());
+		const X509_NAME* const Issuer = X509_get_issuer_name(Parsed.get());
 		const std::string Organisation = NameIn(Issuer, NID_organizationName);
 		return Organisation.empty() ? NameIn(Issuer, NID_commonName) : Organisation;
 	}
 
 	int64_t CertificateEndsAt(const std::string& Certificate)
 	{
-		int Days = 0, Seconds = 0;
+		int Days = 0;
+		int Seconds = 0;
 		Require(ASN1_TIME_diff(&Days, &Seconds, nullptr, X509_get0_notAfter(ParseCertificate(Certificate).get())) == 1, "the certificate cannot be read");
 		const int64_t Now = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-		return Now + (int64_t(Days) * 86400 + Seconds) * 1000000;
+		return Now + (((NumberAs<int64_t>(Days) * 86400) + Seconds) * 1000000);
 	}
 
 	void TrustAlsoForTests(const std::string& Authorities)
 	{
-		const std::lock_guard Lock(GTrustedForTests);
-		TrustedForTests = Authorities;
+		const std::scoped_lock<std::mutex> Lock(GTrustedForTests);
+		TrustedForTests() = Authorities;
 	}
 
 	FCertificate OwnCertificate(const std::string& Folder, const std::vector<std::string>& Names)
@@ -561,8 +599,10 @@ namespace Strata::Core
 		{
 			throw FError("there is no folder to keep Strata's own certificate in: this user has no data folder (LOCALAPPDATA on Windows, HOME on Linux). Set it, or name a certificate with --certificate and --key");
 		}
-		const std::filesystem::path In = PathFrom(Folder), CertificateFile = In / "strata.crt", KeyFile = In / "strata.key";
-		FCertificate Kept{ReadWholeFile(CertificateFile), ReadWholeFile(KeyFile)};
+		const std::filesystem::path In = PathFrom(Folder);
+		const std::filesystem::path CertificateFile = In / "strata.crt";
+		const std::filesystem::path KeyFile = In / "strata.key";
+		FCertificate Kept{.Certificate = ReadWholeFile(CertificateFile), .Key = ReadWholeFile(KeyFile)};
 		std::vector<std::string> All = Names;
 		try
 		{
@@ -573,7 +613,7 @@ namespace Strata::Core
 			const std::vector<std::string> Known = NamesOfCertificate(MakeCertificate(Names).Certificate); // as a certificate writes them
 			for (const std::string& Name : NamesOfCertificate(Kept.Certificate))
 			{
-				if (All.size() < MostCertificateNames && std::find(Known.begin(), Known.end(), Name) == Known.end())
+				if (All.size() < MostCertificateNames && std::ranges::find(Known, Name) == Known.end())
 				{
 					All.push_back(Name);
 				}
@@ -581,12 +621,16 @@ namespace Strata::Core
 		}
 		catch (const FError&)
 		{ // what is kept there is no certificate: a new one takes its place
+			if (!Kept.Certificate.empty())
+			{
+				TellInLog("reading Strata's own certificate, which is made anew,");
+			}
 		}
-		const FCertificate Made = MakeCertificate(All);
+		Kept = MakeCertificate(All);
 		MakePrivateFolder(In);
-		WritePrivateFile(KeyFile, Made.Key);
-		WritePrivateFile(CertificateFile, Made.Certificate);
-		return Made;
+		WritePrivateFile(KeyFile, Kept.Key);
+		WritePrivateFile(CertificateFile, Kept.Certificate);
+		return Kept;
 	}
 
 	std::string OwnCertificateFolder()
@@ -604,14 +648,15 @@ namespace Strata::Core
 	{
 		std::string AddressText(const sockaddr* Address, size_t Size)
 		{
-			char Text[NI_MAXHOST];
-			return getnameinfo(Address, static_cast<socklen_t>(Size), Text, sizeof Text, nullptr, 0, NI_NUMERICHOST) == 0 ? Text : "";
+			std::array<char, NI_MAXHOST> Text{};
+			return getnameinfo(Address, NumberAs<socklen_t>(Size), Text.data(), NI_MAXHOST, nullptr, 0, NI_NUMERICHOST) == 0 ? Text.data() : "";
 		}
 
 		// The computer's name, and then the addresses of its network cards.
 		std::vector<std::string> NameAndAddresses()
 		{
-			char Called[256] = "";
+			constexpr int LongestName = 255;
+			std::array<char, LongestName + 1> Called{}; // one more than is asked for: the last stays a zero
 			std::vector<std::string> Out;
 #ifdef _WIN32
 			WSADATA Unused;
@@ -620,13 +665,13 @@ namespace Strata::Core
 			{
 				return Out;
 			}
-			gethostname(Called, sizeof Called - 1);
-			Out.emplace_back(Called);
+			gethostname(Called.data(), LongestName);
+			Out.emplace_back(Called.data());
 			addrinfo* All = nullptr;
 			// untested (always so; never so): a computer that cannot find its own name has no network, and so no address
-			if (getaddrinfo(Called, nullptr, nullptr, &All) == 0)
+			if (getaddrinfo(Called.data(), nullptr, nullptr, &All) == 0)
 			{
-				for (const addrinfo* One = All; One; One = One->ai_next)
+				for (const addrinfo* One = All; One != nullptr; One = One->ai_next)
 				{
 					// untested: which addresses there are is the computer's, and may be none
 					Out.push_back(One->ai_family == AF_INET ? AddressText(One->ai_addr, One->ai_addrlen) : "");
@@ -637,8 +682,8 @@ namespace Strata::Core
 			// untested: what is left out gives memory back, which no test sees
 			WSACleanup();
 #else
-			gethostname(Called, sizeof Called - 1);
-			Out.emplace_back(Called);
+			gethostname(Called.data(), LongestName);
+			Out.emplace_back(Called.data());
 			ifaddrs* All = nullptr;
 			if (getifaddrs(&All) == 0)
 			{
@@ -660,7 +705,7 @@ namespace Strata::Core
 		{
 			const std::string Name = Lower(Found);
 			// untested (without "std::find(Out.begin(), Out.end(), Name) == Out.end()"): a name said twice is the same name
-			if (!Name.empty() && std::find(Out.begin(), Out.end(), Name) == Out.end())
+			if (!Name.empty() && std::ranges::find(Out, Name) == Out.end())
 			{
 				Out.push_back(Name);
 			}
@@ -671,22 +716,30 @@ namespace Strata::Core
 	// A certificate as OpenSSL holds it: read once, shown many times.
 	struct FServedCertificate::FLoaded
 	{
-		std::string Text;
-		FX509 Own;
-		FChain SignedBy; // the ones it was signed by, as they follow it in the text: a browser wants to see them too
-		FPrivateKey Key;
+		FLoaded() = default;
+		FLoaded(const FLoaded&) = delete;
+		FLoaded& operator=(const FLoaded&) = delete;
+		FLoaded(FLoaded&&) = default;
+		FLoaded& operator=(FLoaded&&) = default;
+		~FLoaded() = default;
+
+		std::string Text{};
+		FX509 Own{};
+		bool bSignedByItself = false;
+		FChain SignedBy{}; // the ones it was signed by, as they follow it in the text: a browser wants to see them too
+		FPrivateKey Key{};
 	};
 
 	struct FServedCertificate::FByDatabase
 	{
-		std::map<std::string, std::shared_ptr<const FLoaded>> Loaded;
-		std::function<std::string(const std::string&)> DatabaseOf;
+		std::map<std::string, std::shared_ptr<const FLoaded>> Loaded{};
+		std::function<std::string(const std::string&)> DatabaseOf{};
 	};
 
 	void FServedCertificate::Take(const FCertificate& Pair)
 	{
 		std::shared_ptr<const FLoaded> Loaded = Load(Pair);
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		Held = std::move(Loaded);
 	}
 
@@ -706,7 +759,7 @@ namespace Strata::Core
 				Problems.push_back(Database + ": " + Problem.what());
 			}
 		}
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		Databases = std::move(Made);
 		return Problems;
 	}
@@ -715,7 +768,7 @@ namespace Strata::Core
 	{
 		std::shared_ptr<const FByDatabase> Known;
 		{
-			const std::lock_guard Lock(Mutex);
+			const std::scoped_lock<std::mutex> Lock(Mutex);
 			Known = Databases;
 		}
 		if (Known && !Name.empty())
@@ -733,22 +786,23 @@ namespace Strata::Core
 	{
 		auto Loaded = std::make_shared<FLoaded>();
 		Loaded->Text = Pair.Certificate;
-		const FMemory Memory(BIO_new_mem_buf(Pair.Certificate.data(), static_cast<int>(Pair.Certificate.size())));
+		const FMemory Memory = MemoryOver(Pair.Certificate);
 		Loaded->Own.reset(PEM_read_bio_X509(Memory.get(), nullptr, nullptr, nullptr));
 		Loaded->Key = ParseKey(Pair.Key);
 		Loaded->SignedBy.reset(sk_X509_new_null());
 		Require(Loaded->Own && Loaded->SignedBy && X509_check_private_key(Loaded->Own.get(), Loaded->Key.get()) == 1, "the key is not the one the certificate was made for");
 		while (X509* const Next = PEM_read_bio_X509(Memory.get(), nullptr, nullptr, nullptr))
 		{
-			Require(sk_X509_push(Loaded->SignedBy.get(), Next) > 0, "the certificate cannot be read");
+			Require(AddToList<X509>(Loaded->SignedBy.get(), Next), "the certificate cannot be read");
 		}
+		Loaded->bSignedByItself = IsOwnCertificate(Pair.Certificate);
 		ERR_clear_error(); // the end of the text
 		return Loaded;
 	}
 
 	std::shared_ptr<const FServedCertificate::FLoaded> FServedCertificate::Now() const
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		return Held;
 	}
 
@@ -757,27 +811,43 @@ namespace Strata::Core
 		return Now()->Text;
 	}
 
+	std::vector<std::string> FServedCertificate::Certificates() const
+	{
+		const std::scoped_lock<std::mutex> Lock(Mutex);
+		std::vector<std::string> Out{Held->Text};
+		if (Databases)
+		{
+			for (const auto& [Database, Loaded] : Databases->Loaded)
+			{
+				Out.push_back(Loaded->Text);
+			}
+		}
+		return Out;
+	}
+
+	bool FServedCertificate::IsSignedByOthers(const std::string& Name) const
+	{
+		return !For(Lower(Name))->bSignedByItself;
+	}
+
 	bool FServedCertificate::IsFor(const std::string& Name) const
 	{
 		return IsMadeFor(For(Lower(Name))->Own.get(), Name);
 	}
 
-	int FServedCertificate::Show(void* Ssl, void* Self)
+	int FServedCertificate::Show(void* Ssl, void* Self) noexcept
 	{
 		const char* const Asked = SSL_get_servername(static_cast<SSL*>(Ssl), TLSEXT_NAMETYPE_host_name);
-		std::shared_ptr<const FLoaded> Loaded;
-		try
+		int Shown = 0;
+		WithoutThrowing("showing the certificate", [&] // untested (always so): only memory running out; the handshake must not throw
 		{
-			Loaded = static_cast<const FServedCertificate*>(Self)->For(Asked ? Lower(Asked) : std::string());
-		}
-		catch (...) // untested (always so): only memory running out; the handshake must not throw
-		{
-			return 0;
-		}
-		return SSL_use_cert_and_key(static_cast<SSL*>(Ssl), Loaded->Own.get(), Loaded->Key.get(), Loaded->SignedBy.get(), 1);
+			const std::shared_ptr<const FLoaded> Loaded = RequirePointed(static_cast<const FServedCertificate*>(Self)).For(Asked ? Lower(Asked) : std::string());
+			Shown = SSL_use_cert_and_key(static_cast<SSL*>(Ssl), Loaded->Own.get(), Loaded->Key.get(), Loaded->SignedBy.get(), 1);
+		});
+		return Shown;
 	}
 
-	void FServedCertificate::ServeWith(void* SslContext)
+	void FServedCertificate::ServeWith(void* SslContext) noexcept
 	{
 		SSL_CTX_set_cert_cb(static_cast<SSL_CTX*>(SslContext), [](SSL* Ssl, void* Self) noexcept
 		{ return Show(Ssl, Self); }, this);

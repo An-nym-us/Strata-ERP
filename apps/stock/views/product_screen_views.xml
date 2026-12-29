@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What a product and a category have on their screens beside their stock: tags, words for receipts and deliveries, the
+     customer's lead time, and the ways on to putaway rules and a category's products. -->
+<odoo>
+    <record id="action_product_putaway" model="ir.actions.act_window">
+        <field name="name">Putaway Rules of the Product</field>
+        <field name="res_model">stock.putaway.rule</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_putaway_search"/>
+        <field name="help" type="html"><p>No rule is for this product or its category.</p><p>One says on which shelf it goes when it arrives. Until then the rules for every product hold.</p></field>
+    </record>
+    <record id="action_category_products" model="ir.actions.act_window">
+        <field name="name">Products of the Category</field>
+        <field name="res_model">product.product</field>
+        <field name="view_mode">kanban,list,form</field>
+        <field name="domain">[('categ_id', 'child_of', active_id)]</field>
+        <field name="context">{'default_categ_id': active_id}</field>
+        <field name="search_view_id" ref="view_product_product_search"/>
+        <field name="help" type="html"><p>There is no product in this category yet.</p></field>
+    </record>
+    <record id="action_category_putaway" model="ir.actions.act_window">
+        <field name="name">Putaway Rules of the Category</field>
+        <field name="res_model">stock.putaway.rule</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('category_id', '=', active_id)]</field>
+        <field name="context">{'default_category_id': active_id}</field>
+        <field name="search_view_id" ref="view_putaway_search"/>
+        <field name="help" type="html"><p>No rule is for this category.</p><p>One says on which shelf its products go when they arrive.</p></field>
+    </record>
+
+    <record id="view_product_form_screen" model="ir.ui.view">
+        <field name="name">product.product.form.screen</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="view_product_form_stock"/>
+        <field name="arch" type="xml">
+            <data>
+                <xpath expr="//div[@name='button_box']" position="inside">
+                    <button class="oe_stat_button" name="action_view_related_putaway_rules" type="object" icon="list" invisible="type != 'consu' or not id" groups="stock.group_stock_multi_locations" and_groups="stock.group_stock_user">
+                        <field name="putaway_rule_count" widget="statinfo" string="Putaway Rules"/>
+                    </button>
+                </xpath>
+                <xpath expr="//field[@name='categ_id']" position="after">
+                    <field name="product_tag_ids" widget="many2many_tags"/>
+                </xpath>
+                <xpath expr="//field[@name='sale_ok']" position="after">
+                    <field name="sale_delay" invisible="not sale_ok"/>
+                </xpath>
+                <xpath expr="//notebook" position="inside">
+                    <page string="Transfers" name="transfer_notes" invisible="type == 'service'">
+                        <group>
+                            <field name="description_pickingin" placeholder="e.g. Look for broken glass before you sign"/>
+                            <field name="description_pickingout" placeholder="e.g. Wrap in two layers"/>
+                            <field name="description_picking" placeholder="e.g. Two people to lift it"/>
+                        </group>
+                    </page>
+                </xpath>
+            </data>
+        </field>
+    </record>
+    <record id="view_product_list_screen" model="ir.ui.view">
+        <field name="name">product.product.list.screen</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="view_product_product_list"/>
+        <field name="arch" type="xml">
+            <field name="categ_id" position="after">
+                <field name="product_tag_ids" widget="many2many_tags"/>
+            </field>
+        </field>
+    </record>
+    <record id="view_product_search_screen" model="ir.ui.view">
+        <field name="name">product.product.search.screen</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="view_product_product_search"/>
+        <field name="arch" type="xml">
+            <xpath expr="//filter[@name='archived']" position="before">
+                <filter name="in_stock" string="In Stock" domain="[('stock_quant_ids', 'any', [('location_id.warehouse_id', '!=', False), ('quantity', '&gt;', 0)])]" groups="stock.group_stock_user"/>
+                <filter name="below_zero" string="Below Zero" domain="[('stock_quant_ids', 'any', [('location_id.warehouse_id', '!=', False), ('quantity', '&lt;', 0)])]" groups="stock.group_stock_user"/>
+                <separator/>
+                <filter name="numbered" string="By Lot or Serial Number" domain="[('store_by', 'in', ['lot', 'serial'])]" groups="stock.group_production_lot"/>
+                <filter name="not_counted" string="Quantity Not Tracked" domain="[('type', '=', 'consu'), ('is_storable', '=', False)]"/>
+                <separator/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_product_category_form_screen" model="ir.ui.view">
+        <field name="name">product.category.form.screen</field>
+        <field name="model">product.category</field>
+        <field name="inherit_id" ref="view_product_category_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet/group" position="before">
+                <div name="button_box" class="oe_button_box">
+                    <button class="oe_stat_button" name="%(action_category_products)d" type="action" icon="cube" invisible="not id">
+                        <field name="product_count" widget="statinfo" string="Products"/>
+                    </button>
+                    <button class="oe_stat_button" name="%(action_category_putaway)d" type="action" icon="list" invisible="not id" groups="stock.group_stock_multi_locations" and_groups="stock.group_stock_user">
+                        <field name="putaway_rule_count" widget="statinfo" string="Putaway Rules"/>
+                    </button>
+                    <button type="linked" name="stock.count.categ_ids" invisible="1"/>
+                </div>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="view_product_tag_list" model="ir.ui.view">
+        <field name="name">product.tag.list</field>
+        <field name="model">product.tag</field>
+        <field name="arch" type="xml">
+            <list editable="bottom">
+                <field name="name"/>
+                <field name="color" widget="color_picker"/>
+            </list>
+        </field>
+    </record>
+    <record id="action_product_tags" model="ir.actions.act_window">
+        <field name="name">Product Tags</field>
+        <field name="res_model">product.tag</field>
+        <field name="view_mode">list</field>
+        <field name="help" type="html"><p>There is no tag yet.</p><p>A tag puts products of different categories together: fragile, seasonal, new.</p></field>
+    </record>
+
+    <menuitem id="menu_product_tags" name="Product Tags" parent="menu_stock_configuration" action="action_product_tags" sequence="35" groups="stock.group_stock_manager"/>
+</odoo>

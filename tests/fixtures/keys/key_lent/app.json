@@ -1,0 +1,6 @@
+{
+  "name": "key_lent",
+  "version": "1.0",
+  "summary": "Calls a method by a wrong key of an app it needs",
+  "depends": ["contacts", "key_lender"]
+}

@@ -1,0 +1,11 @@
+<data>
+	<xpath expr="//group[@name='main']" position="replace"><group name="main"><div class="w">$0</div></group></xpath>
+	<xpath expr="(//field | //group)[last()]" position="after"><xpath expr="(//group)[1]" position="move"/></xpath>
+	<xpath expr="//div[hasclass('w')]/.. | //header" position="inside"><xpath expr="//field[contains(@name, 'na')]" position="move"/></xpath>
+	<field name="code" position="replace"><field name="code" position="move"/></field>
+</data>
+====
+layer:<data>
+	<field name="name" position="after"><xpath expr="//group" position="move"/></field>
+	<xpath expr="((//field)[2] | //page/@name)[1]" position="before"><field name="name" position="move"/></xpath>
+</data>

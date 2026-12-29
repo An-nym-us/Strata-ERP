@@ -31,8 +31,8 @@ namespace Strata::Core
 	// it is installed along, as Odoo's upgrade does.
 	std::vector<Host::FAppProblem> StartProblems(const FRuntime& Runtime, FStoredApps& Stored, std::set<std::string>& Off);
 	// Adds to `Problems` what shows only once the classes of the installed apps that are not `Off` are put together: why
-	// they cannot be, and what an older app goes on with though a newer one is refused for it. With an Error already
-	// among them nothing is looked at: those apps cannot be put together.
+	// they cannot be, or what each of them leaves out. With an Error already among them nothing is looked at: those apps
+	// cannot be put together.
 	void AddClassProblems(const FStoredApps& Stored, const std::set<std::string>& Off, std::vector<Host::FAppProblem>& Problems);
 
 } // namespace Strata::Core

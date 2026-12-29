@@ -16,9 +16,11 @@ namespace Strata::Server::Exchange
 	// One of a few words; the first is what nothing said means.
 	std::string OneOf(const FJson& In, const char* Key, std::initializer_list<const char*> Words);
 	const FJson& ListOf(const FJson& In, const char* Key, const char* What);
-	// Rows as the bytes of a file of this format, "xlsx" or "csv".
-	std::string FileBytes(const std::string& Name, const std::vector<Core::Sheets::FRow>& Rows, const std::string& Format);
-	// Rows as a file a client can save: {"name", "data" (base64)}.
-	FJson FileJson(const std::string& Name, const std::vector<Core::Sheets::FRow>& Rows, const std::string& Format);
+	// Refuses more values than one file may have (Sheets::MostWritten), before they are made.
+	void RequireFewLines(size_t Lines, size_t Width);
+	// Writes a file of this format, "xlsx" or "csv", for so many rows.
+	std::unique_ptr<Core::Sheets::ISheetWriter> WriterOf(const std::string& Name, size_t Rows, const std::string& Format);
+	// A file a client can save: {"name", "data" (base64)}, counted before it is made.
+	FJson FileJson(const std::string& Name, std::string_view Bytes);
 
 } // namespace Strata::Server::Exchange

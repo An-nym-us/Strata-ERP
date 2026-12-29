@@ -29,6 +29,23 @@
   width: min(980px, 100%);
 }
 
+/* A small question in the middle of a computer's screen; on a phone it is a sheet like the others (phone.css). */
+.dialog-ground:has(> .middle) {
+  place-items: center;
+}
+
+.dialog.middle {
+  width: min(440px, 100%);
+}
+
+.middle > :is(.dialog-head, .dialog-foot) {
+  border: 0;
+}
+
+.middle .tag-x {
+  display: none;
+}
+
 /* A sheet whose content opens and closes (the debug trees): its height stays, and what is inside scrolls. */
 .dialog.tall {
   height: min(860px, 100%);
@@ -67,6 +84,29 @@
   padding: 14px 16px;
   overflow-y: auto;
   white-space: pre-line;
+}
+
+/* A form in a window: the sheet is the paper, and its buttons stay in sight at the foot. */
+.dialog-body > .form-page {
+  white-space: normal;
+}
+
+.dialog-body .f-sheet {
+  padding: 0 0 14px;
+  border: 0;
+}
+
+.window-foot {
+  position: sticky;
+  bottom: -14px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 -16px -14px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
 }
 
 .dialog-lead {

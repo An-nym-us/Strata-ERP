@@ -8,7 +8,7 @@
 //                                                   changed and keeps their checksums and the version. README.md, "The code
 //                                                   Strata is built on", says how a security fix is taken in.
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -20,7 +20,7 @@ const registry = 'https://registry.npmjs.org/'
 // A file's checksum; text as git keeps it (line ends as "\n"), so a checkout on Windows gives the same.
 function checksumOf(file) {
   const bytes = readFileSync(join(root, file))
-  const kept = bytes.includes(0) ? bytes : Buffer.from(bytes.toString('latin1').replace(/\r\n/g, '\n'), 'latin1')
+  const kept = bytes.includes(0) ? bytes : Buffer.from(bytes.toString('latin1').replace(/\r\n/gu, '\n'), 'latin1')
   return createHash('sha256').update(kept).digest('hex')
 }
 
@@ -67,20 +67,20 @@ function packageProblems(folder) {
   const direct = { ...wanted.dependencies, ...wanted.devDependencies }
   const locked = { ...lock.packages[''].dependencies, ...lock.packages[''].devDependencies }
   for (const [name, version] of Object.entries(direct)) {
-    if (!/^\d+\.\d+\.\d+$/.test(version)) {
+    if (!/^\d+\.\d+\.\d+$/u.test(version)) {
       problems.push(`${folder}/package.json: ${name} "${version}" is not one exact version`)
     }
     if (locked[name] !== version || lock.packages[`node_modules/${name}`]?.version !== version) {
       problems.push(`${folder}/package-lock.json: ${name} is not ${version}: run npm install in ${folder}/ and read what changed`)
     }
   }
-  for (const [place, entry] of Object.entries(lock.packages).filter(([place, entry]) => place && !entry.link)) {
+  for (const [place, entry] of Object.entries(lock.packages).filter(([name, { link }]) => name && !link)) {
     if (!entry.resolved?.startsWith(registry) || !entry.integrity?.startsWith('sha512-')) {
       problems.push(`${folder}/package-lock.json: ${place} does not come from the npm registry with its SHA-512`)
     }
   }
   const settings = existsSync(join(root, `${folder}/.npmrc`)) ? readFileSync(join(root, `${folder}/.npmrc`), 'utf8') : ''
-  if (!/^ignore-scripts=true$/m.test(settings)) {
+  if (!/^ignore-scripts=true$/mu.test(settings)) {
     problems.push(`${folder}/.npmrc: packages may run scripts when installed (ignore-scripts=true is missing)`)
   }
   return problems
@@ -100,7 +100,7 @@ function accept(name, version) {
   const files = Object.fromEntries(filesIn(library.folder).map((file) => [file, checksumOf(file)]))
   for (const file of new Set([...Object.keys(library.files), ...Object.keys(files)])) {
     if (library.files[file] !== files[file]) {
-      console.log(`${!library.files[file] ? 'added  ' : !files[file] ? 'gone   ' : 'changed'} ${file}`)
+      console.log(`${library.files[file] ? (files[file] ? 'changed' : 'gone   ') : 'added  '} ${file}`)
     }
   }
   Object.assign(library, { version, files })

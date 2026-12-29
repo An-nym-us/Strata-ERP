@@ -2,16 +2,27 @@
 // password, my API keys ...). The routes are in the Session*.cpp files beside this one, the checking itself is src/login's.
 #include "server/Session.h"
 #include "Strata/Host.h"
-#include "basics/OutsideJson.h"
+#include "Strata/Server.h"
+#include "basics/FairTurns.h"
+#include "basics/KeptToTheEnd.h"
 #include "basics/Values.h"
 #include "login/ApiKeys.h"
+#include "login/Auth.h"
 #include "login/Sessions.h"
-#include "server/BodyMemory.h"
+#include "server/PersonsShare.h"
+#include "server/ServerInput.h"
+#include "server/SessionHeaders.h"
 #include "server/SessionParts.h"
 
 #include <Strata/Sdk.h>
 
+#include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Server::Session
 {
@@ -34,12 +45,15 @@ namespace Strata::Server::Session
 
 	std::optional<FReply> RefusedBeforeAnything(const Core::Auth::FWho& Who, const FHeaders& In)
 	{
-		if (!Who.Uid || Who.bMustChange || Who.bMustSetUp)
+		if (Who.Uid == 0)
 		{
-			return !Who.Uid ? LoginFirst() : Who.bMustChange ? ChangeFirst()
-			                                                 : SetUpFirst();
+			return LoginFirst();
 		}
-		return RefusedForSomebodyElse(In, Who.Uid);
+		if (Who.bMustChange)
+		{
+			return ChangeFirst();
+		}
+		return Who.bMustSetUp ? SetUpFirst() : RefusedForSomebodyElse(In, Who.Uid);
 	}
 
 	std::optional<FReply> RefusedForSomebodyElse(const FHeaders& In, st_id Uid)
@@ -89,14 +103,14 @@ namespace Strata::Server::Session
 			{
 				return FJson::object();
 			}
-			FJson In = Core::ReadOutsideJson(Body);
+			FJson const In = ReadBody(Body);
 			return In.is_object() ? In : FJson::object();
 		}
 
 		// Why a person, or nobody, is not let through to a route; nothing when they are. `Needed`: who may ask it.
 		std::optional<FReply> RefusedTo(const Auth::FWho& Who, const std::string& What, FRoute::EWho Needed, bool bSettingUp)
 		{
-			if (!Who.Uid)
+			if (Who.Uid == 0)
 			{
 				return LoginFirst();
 			}
@@ -108,7 +122,7 @@ namespace Strata::Server::Session
 			{
 				return SetUpFirst();
 			}
-			if (Who.bKey && Needed == FRoute::Session)
+			if (Who.bKey && Needed == FRoute::EWho::Session)
 			{
 				return Refuse(403, "an API key cannot change the password, the keys or the agents, nor see where its owner is logged in: log in with the password", "session_required");
 			}
@@ -117,16 +131,49 @@ namespace Strata::Server::Session
 
 		const FRoutes& Routes()
 		{
-			static const FRoutes All = []
+			static const Core::TKeptToTheEnd<FRoutes> All([]
 			{
 				FRoutes Made;
-				for (const auto Add : {AddLoginRoutes, AddPasswordRoutes, AddKeyRoutes, AddOpenLoginRoutes, AddTwoFactorRoutes, AddPasskeyRoutes, AddAgentRoutes})
-				{
-					Add(Made);
-				}
+				AddLoginRoutes(Made);
+				AddPasswordRoutes(Made);
+				AddKeyRoutes(Made);
+				AddOpenLoginRoutes(Made);
+				AddTwoFactorRoutes(Made);
+				AddPasskeyRoutes(Made);
+				AddAgentRoutes(Made);
 				return Made;
-			}();
-			return All;
+			}());
+			return *All; // the routes there are, and what answers each
+		}
+
+		// Who asks for a route that is not open to anyone, or why they are not let through to it.
+		std::optional<FReply> FindWho(FAsked& Asked, const std::string& What, const FRoute& Path, FRoute::EWho Needed, const FHeaders& In)
+		{
+			Asked.Who = Identify(In);
+			std::optional<FReply> Refused = RefusedTo(Asked.Who, What, Needed, Path.bSettingUp);
+			if (!Refused && (Asked.Who.Uid != 0))
+			{ // a password, companies or keys changed from a tab still showing somebody else would be the new person's (364)
+				Refused = RefusedForSomebodyElse(In, Asked.Who.Uid);
+			}
+			return Refused;
+		}
+
+		// Whose turn a request to these routes takes: the person's, or, where nobody has to be logged in, that of the login it
+		// came with, which it may end. 0 for one without: a login is slowed down by itself (LoginSlowdown.h).
+		Core::FTurnHolder HolderOf(const FAsked& Asked, const FHeaders& In)
+		{
+			const std::string Token = (Asked.Who.Uid != 0) ? std::string() : Asked.Token();
+			return Token.empty() ? PersonsHolder(Asked.Who.Uid, In) : -1 - NumberCutTo<int64_t>(std::hash<std::string>{}(Token) >> 1U);
+		}
+
+		// What to use in place of a method a path does not take.
+		const char* MethodsTaken(const FRoute& Path) noexcept
+		{
+			if (Path.Get == nullptr)
+			{
+				return "use POST";
+			}
+			return (Path.Post == nullptr) ? "use GET" : "use GET or POST";
 		}
 
 	} // namespace
@@ -146,7 +193,7 @@ namespace Strata::Server::Session
 		std::string What;
 		for (size_t Index = 2; Index < Parts.size(); ++Index)
 		{
-			What += (What.empty() ? "" : "/") + Parts[Index];
+			What += (What.empty() ? "" : "/") + Parts.at(Index);
 		}
 		const auto Found = Routes().find(What);
 		if (Found == Routes().end())
@@ -159,38 +206,45 @@ namespace Strata::Server::Session
 			return Refuse(404, "under /api/session there are: " + All);
 		}
 		const FRoute& Path = Found->second;
-		const bool bGet = Method == "GET", bPost = Method == "POST";
-		const FAnswer Does = bGet ? Path.Get : bPost ? Path.Post
-		                                             : nullptr;
-		if (!Does)
+		const bool bGet = Method == "GET";
+		const bool bPost = Method == "POST";
+		const FAnswer Posted = bPost ? Path.Post : nullptr;
+		const FAnswer Does = bGet ? Path.Get : Posted;
+		if (Does == nullptr)
 		{
-			return Refuse(405, !Path.Get ? "use POST" : !Path.Post ? "use GET"
-			                                                       : "use GET or POST");
+			return Refuse(405, MethodsTaken(Path));
 		}
-		if (Body.size() > SmallBody)
+		if (Body.size() > MostBody)
 		{ // FEdge refuses it before it has come
 			return Refuse(413, TooLargeBody);
 		}
-		FAsked Asked{{}, FJson::object(), FSentHeaders(In)};
+		FAsked Asked(FJson::object(), In);
 		const FRoute::EWho Who = bGet ? Path.WhoGets : Path.Who;
-		if (Who != FRoute::Anyone)
+		const bool bAnyone = Who == FRoute::EWho::Anyone;
+		if (std::optional<FReply> Refused = bAnyone ? std::nullopt : FindWho(Asked, What, Path, Who, In))
 		{
-			Asked.Who = Identify(In);
-			std::optional<FReply> Refused = RefusedTo(Asked.Who, What, Who, Path.bSettingUp);
-			if (!Refused && Asked.Who.Uid)
-			{ // a password, companies or keys changed from a tab still showing somebody else would be the new person's (364)
-				Refused = RefusedForSomebodyElse(In, Asked.Who.Uid);
-			}
-			if (Refused)
-			{
-				return *Refused;
+			return std::move(*Refused);
+		}
+		// review: these are not counted with what the person does otherwise, and what they wait for (a row another request of
+		// theirs holds) they wait for with a connection taken: so only a few of them get that far.
+		const Core::FTurnHolder Holder = HolderOf(Asked, In);
+		bool bWaited = false;
+		const FHeldTurn Turn = (Holder.Number != 0) ? TakeTurn(SessionTurns(), Holder, EWhenFull::Wait, &bWaited) : nullptr;
+		if ((Holder.Number != 0) && !Turn)
+		{
+			return Busy();
+		}
+		if (!bAnyone)
+		{
+			if (std::optional<FReply> Refused = bWaited ? FindWho(Asked, What, Path, Who, In) : std::nullopt)
+			{ // their login ended while they waited
+				return std::move(*Refused);
 			}
 			Asked.bManages = Strata::FEnv(Host::NewEnvAs(Asked.Who.Uid).get()).HasGroup("base.group_erp_manager"); // nothing stays open while a wrong password is waited out
 		}
-		if (bPost)
-		{ // only now: nothing is made of what somebody sent who may not ask this
-			Asked.Given = BodyOf(Body);
-		}
+		// Now that it is their turn: all that one person sends at once would otherwise be read beside each other (840).
+		// untested: read sooner it is answered the same, and its memory only taken sooner
+		Asked.Given = bPost ? BodyOf(Body) : FJson::object();
 		return Does(Asked);
 	}
 } // namespace Strata::Server::Session

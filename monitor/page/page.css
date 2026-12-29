@@ -111,6 +111,21 @@ main,
   text-transform: uppercase;
 }
 
+.alpha-mark {
+  display: inline-block;
+  margin-left: 0.6rem;
+  padding: 0.1rem 0.6rem;
+  border: 1px solid var(--late);
+  border-radius: 999px;
+  color: var(--late);
+  letter-spacing: 0.08em;
+}
+
+.apology {
+  margin-bottom: 0.55rem;
+  color: var(--late);
+}
+
 .lede {
   max-width: 46rem;
   margin-bottom: 0;
@@ -367,6 +382,8 @@ main {
 
 .range-controls {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   padding: 0.18rem;
   border: 1px solid var(--border);
   border-radius: 0.7rem;
@@ -416,6 +433,32 @@ main {
 .range-button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.remove-dialog {
+  max-width: 28rem;
+  padding: 1.1rem 1.2rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.8rem;
+  color: var(--text);
+  background: var(--panel-raised);
+}
+
+.remove-dialog::backdrop {
+  background: rgba(4, 8, 16, 0.6);
+}
+
+.remove-dialog form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  justify-content: flex-end;
+}
+
+.remove-dialog p {
+  flex: 0 0 100%;
+  margin: 0 0 0.5rem;
+  overflow-wrap: anywhere;
 }
 
 .detail-summary {

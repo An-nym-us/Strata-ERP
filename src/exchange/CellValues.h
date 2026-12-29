@@ -12,10 +12,15 @@ namespace Strata::Server::Exchange
 	{
 	public:
 		// `InDates`: "iso", "dmy" or "mdy". `InDecimal`: "." or ",". `InClock`: whose clock the times are on; null: UTC.
-		FCellValues(std::string InDates, std::string InDecimal, const std::chrono::time_zone* InClock)
+		FCellValues(std::string InDates, std::string InDecimal, const std::chrono::time_zone* InClock) noexcept
 			: Dates(std::move(InDates)), Decimal(std::move(InDecimal)), Clock(InClock)
 		{
 		}
+		FCellValues(const FCellValues&) = delete;
+		FCellValues& operator=(const FCellValues&) = delete;
+		FCellValues(FCellValues&&) = delete;
+		FCellValues& operator=(FCellValues&&) = delete;
+		~FCellValues() = default;
 
 		// The value of a field that links to no other record, the way a client would send it. `bNumber`: the cell is a number
 		// in the file itself. Throws an FError that says what the text is not.
@@ -25,10 +30,10 @@ namespace Strata::Server::Exchange
 		const std::string Dates, Decimal;
 		const std::chrono::time_zone* const Clock;
 
-		double Number(const std::string& Said, bool bPlain) const;
-		int64_t Whole(const std::string& Said, bool bPlain) const;
-		std::string Day(const std::string& Said) const;
-		std::string Moment(const std::string& Said) const;
+		[[nodiscard]] double Number(const std::string& Said, bool bPlain) const;
+		[[nodiscard]] int64_t Whole(const std::string& Said, bool bPlain) const;
+		[[nodiscard]] std::string Day(const std::string& Said) const;
+		[[nodiscard]] std::string Moment(const std::string& Said) const;
 	};
 
 } // namespace Strata::Server::Exchange

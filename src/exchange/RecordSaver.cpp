@@ -1,6 +1,18 @@
 // Saving what an import has read (RecordSaver.h): as many records in one step as the database likes, one by one after an error.
 #include "exchange/RecordSaver.h"
+#include "Strata/Base.h"
+#include "base/models/ir_model.h"
+#include "exchange/Exchange.h"
+#include "exchange/ImportParts.h"
+#include "exchange/RecordFinder.h"
 #include "storage/Store.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include <Strata/BaseModels.h>
 
@@ -37,9 +49,13 @@ namespace Strata::Server::Exchange
 			for (uint32_t Index = 0; Index < New; ++Index)
 			{
 				Done.push_back(Made.Id(Index));
-				if (!Of[Index]->NewExternalId.empty())
-				{
-					FIrModelData::Assign(Work.Sudo(), Of[Index]->NewExternalId, Made[Index]);
+				if (const std::string& Id = Of.at(Index)->NewExternalId; !Id.empty())
+				{ // looked for again: whoever gives ids without holding them (an app's code) may have given it since the file was read
+					if (IsIdHeld(Work.Ref(Id, false)))
+					{
+						RefuseExternalId(Id);
+					}
+					FIrModelData::Assign(Work.Sudo(), Id, Made[Index]);
 				}
 			}
 		});
@@ -99,7 +115,7 @@ namespace Strata::Server::Exchange
 				Waiting.clear();
 				if (Progress)
 				{
-					Progress(static_cast<int64_t>(One.Row) + 1, static_cast<int64_t>(Lines));
+					Progress(NumberAs<int64_t>(One.Row) + 1, NumberAs<int64_t>(Lines));
 				}
 			}
 		}

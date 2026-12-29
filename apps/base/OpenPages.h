@@ -10,7 +10,7 @@ namespace Strata::Core::OpenPages
 	struct FPage
 	{
 		int Status = 200;
-		std::string Html;
+		std::string Html{};
 	};
 
 	// The page a link leads to. `Choice`: the answer pressed in the email, which is only marked: programs that look into

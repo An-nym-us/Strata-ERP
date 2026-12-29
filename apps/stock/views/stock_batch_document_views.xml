@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The pick list on paper, for a round walked without a phone: the slots, then the stops in walking order. -->
+<odoo>
+    <record id="document_picking_batch" model="ir.ui.view">
+        <field name="name">stock.picking.batch.document</field>
+        <field name="model">stock.picking.batch</field>
+        <field name="arch" type="xml">
+            <document string="Pick List">
+                <title string="Pick List"><field name="name"/></title>
+                <group>
+                    <field name="picking_type_id"/>
+                    <field name="user_id"/>
+                    <field name="scheduled_date"/>
+                    <field name="state"/>
+                </group>
+                <field name="note"/>
+                <p>Slots</p>
+                <field name="picking_ids">
+                    <list>
+                        <field name="batch_slot"/>
+                        <field name="name" string="Transfer"/>
+                        <field name="partner_id"/>
+                        <field name="origin"/>
+                    </list>
+                </field>
+                <p domain="[('line_count', '&gt;', 0)]">To pick</p>
+                <field name="line_ids">
+                    <list>
+                        <field name="walk_name"/>
+                        <field name="product_id"/>
+                        <field name="lot_id" groups="stock.group_production_lot"/>
+                        <field name="package_id" groups="stock.group_tracking_lot"/>
+                        <field name="quantity"/>
+                        <field name="uom_id"/>
+                        <field name="slots"/>
+                    </list>
+                </field>
+            </document>
+        </field>
+    </record>
+</odoo>

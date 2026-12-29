@@ -61,7 +61,7 @@
         <field name="arch" type="xml">
             <form string="Email" create="0" edit="0">
                 <header>
-                    <button name="retry" string="Try again" type="object" invisible="state != 'exception'"/>
+                    <button name="retry" string="Try again" type="object" invisible="state != 'exception' or kind == 'password'"/>
                     <field name="state" widget="statusbar"/>
                 </header>
                 <sheet>

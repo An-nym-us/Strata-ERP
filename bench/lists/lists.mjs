@@ -4,7 +4,10 @@
 //   node bench/lists/lists.mjs <http://127.0.0.1:port> [rounds]
 //
 // The server serves the app in this folder (biglist) on PostgreSQL, with big_entry filled. The password of admin comes
-// from STRATA_BENCH_PASSWORD; on a new database it is set to that.
+// from STRATA_BENCH_PASSWORD; on a new database it is set to that, with the code of the first login, which the server says on its
+// console, in STRATA_BENCH_FIRST.
+import { inTurn } from '../../client/src/shared/in-turn.js'
+
 const [site, rounds = '5'] = process.argv.slice(2)
 const password = process.env.STRATA_BENCH_PASSWORD
 if (!site || !password) {
@@ -12,20 +15,24 @@ if (!site || !password) {
   process.exit(1)
 }
 
-let cookie = ''
+// The session: an answer that brings a new cookie changes it, most bring none.
+const session = { cookie: '' }
+const keepSession = (answer) => {
+  session.cookie = answer.headers.getSetCookie().map((one) => one.split(';')[0]).join('; ') || session.cookie
+}
 async function ask(path, body) {
-  const answer = await fetch(`${site}/api${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) }, body: JSON.stringify(body) })
+  const answer = await fetch(`${site}/api${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(session.cookie ? { Cookie: session.cookie } : {}) }, body: JSON.stringify(body) })
   const got = await answer.json()
   if (!answer.ok) {
     throw new Error(`${path}: ${answer.status} ${JSON.stringify(got)}`)
   }
-  cookie = answer.headers.getSetCookie().map((one) => one.split(';')[0]).join('; ') || cookie
+  keepSession(answer)
   return got
 }
 try {
   await ask('/session/login', { login: 'admin', password })
 } catch {
-  await ask('/session/login', { login: 'admin', password: 'admin' })
+  await ask('/session/login', { login: 'admin', password: process.env.STRATA_BENCH_FIRST || '' })
   await ask('/session/password', { new: password })
 }
 
@@ -55,13 +62,13 @@ const steps = {
   'count every one': () => model('count', { domain: [] }),
 }
 console.log(`big.entry over HTTP, the middle of ${rounds}`)
-for (const [name, step] of Object.entries(steps)) {
-  const took = []
-  for (let round = 0; round < Number(rounds); round += 1) {
+// One at a time: what is measured is one person's request, with the server doing nothing else.
+await inTurn(Object.entries(steps), async ([name, step]) => {
+  const took = await inTurn(Array(Number(rounds)).keys(), async () => {
     const began = performance.now()
     await step()
-    took.push(performance.now() - began)
-  }
+    return performance.now() - began
+  })
   took.sort((one, other) => one - other)
   console.log(`  ${name.padEnd(52)} ${took[Math.floor(took.length / 2)].toFixed(1).padStart(9)} ms`)
-}
+})

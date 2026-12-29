@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- What the steps of a chain show on a transfer: the inspection of its lines, what comes before it, and that it is late. -->
+    <record id="view_picking_form_steps" model="ir.ui.view">
+        <field name="name">stock.picking.form.steps</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="view_picking_form"/>
+        <field name="arch" type="xml">
+            <data>
+                <xpath expr="//header/field[@name='state']" position="before">
+                    <button name="action_accept_all" string="Accept All" type="object" invisible="step != 'inspect' or state != 'assigned'" help="Every line not decided on yet is accepted. What is rejected goes to quarantine, and its return is proposed."/>
+                </xpath>
+                <xpath expr="//div[@name='button_box']" position="inside">
+                    <button class="oe_stat_button" name="action_next_transfer" type="object" string="Next Transfer" icon="truck" invisible="not show_next_pickings"/>
+                </xpath>
+                <xpath expr="//group[@name='schedule']" position="inside">
+                    <field name="show_next_pickings" invisible="1"/>
+                    <field name="step" invisible="1"/>
+                    <field name="delay_alert_date" string="Expected Late, On" readonly="1" invisible="not delay_alert_date"/>
+                </xpath>
+                <!-- An inspection has a page of its own instead of the detailed operations: what is asked there is another thing. -->
+                <xpath expr="//page[@name='detailed_operations']" position="attributes">
+                    <attribute name="invisible">state == 'draft' or step == 'inspect'</attribute>
+                </xpath>
+                <xpath expr="//page[@name='detailed_operations']" position="after">
+                    <page string="Inspection" name="inspection" invisible="state == 'draft' or step != 'inspect'">
+                        <p class="muted" invisible="state in ('done', 'cancel')">Say of each line whether its goods are accepted. When part of a line is not, lower its quantity and add a line for the rest.</p>
+                        <field name="move_line_ids" readonly="state in ('done', 'cancel')">
+                            <list editable="bottom">
+                                <field name="product_id" domain="[('type', '=', 'consu')]" readonly="state"/>
+                                <field name="lot_id" groups="stock.group_production_lot" domain="[('product_id', '=', product_id)]"/>
+                                <field name="package_id" groups="stock.group_tracking_lot"/>
+                                <field name="result_package_id" groups="stock.group_tracking_lot"/>
+                                <field name="quantity"/>
+                                <field name="uom_id" groups="stock.group_uom" readonly="not uom_id"/>
+                                <field name="inspection_result"/>
+                                <field name="picked"/>
+                                <field name="state" column_invisible="1"/>
+                            </list>
+                        </field>
+                    </page>
+                </xpath>
+            </data>
+        </field>
+    </record>
+    <record id="view_picking_search_steps" model="ir.ui.view">
+        <field name="name">stock.picking.search.steps</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="view_picking_search"/>
+        <field name="arch" type="xml">
+            <xpath expr="//filter[@name='late']" position="after">
+                <filter name="late_before" string="Late Before It" domain="[('state', 'in', ['confirmed', 'waiting', 'assigned']), ('delay_alert_date', '!=', False)]"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

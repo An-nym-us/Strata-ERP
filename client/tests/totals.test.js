@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { reactive } from 'vue'
 import { loadComponent, moduleOf } from './component.js'
+import { inTurn } from '../src/shared/in-turn.js'
 
 globalThis.localStorage = { getItem: () => null, setItem: () => {} }
 const { arranged, chartFrom, chartText, coloursOf, OTHERS, readChart, SERIES, slicesOf } = await import('../src/charts/chart.js')
@@ -76,23 +77,8 @@ function meets(record, domain) {
   }
   return done.every((one) => one === true)
 }
-let questions = 0
-// The server's read_group, with grouping sets read as each on its own; a list of links is refused in a set, as there.
-const ask = async ({ domain, groupby, aggregates, order, limit, grouping_sets: sets }) => {
-  if (sets) {
-    questions += 1
-    if (groupby.includes('tags')) {
-      throw new Error('grouping sets do not group by a list of links')
-    }
-    const each = await Promise.all(sets.map((set) => askOnce({ domain, groupby: set, aggregates })))
-    questions -= sets.length // one question, however many sets
-    const lines = each.reduce((all, got) => all + got.groups.length, 0)
-    return { sets: each.map((got) => got.groups), more: Boolean(limit) && lines > limit }
-  }
-  return askOnce({ domain, groupby, aggregates, order, limit })
-}
-const askOnce = async ({ domain, groupby, aggregates, order, limit }) => {
-  questions += 1
+// The groups of one question, as the server's read_group gives them.
+const answerOf = ({ domain, groupby, aggregates, order, limit }) => {
   const groups = new Map()
   for (const record of records.filter((one) => meets(one, domain))) {
     for (const key of groupby.reduce((keys, spec) => keys.flatMap((start) => valuesOf(record, spec).map((value) => [...start, value])), [[]])) {
@@ -105,6 +91,27 @@ const askOnce = async ({ domain, groupby, aggregates, order, limit }) => {
   const column = order ? [...groupby, ...aggregates].indexOf(order.replace(' desc', '')) : 0
   const rows = [...groups.values()].sort((one, other) => (one[column] === null ? 1 : other[column] === null ? -1 : (one[column] < other[column] ? -1 : one[column] > other[column] ? 1 : 0) * (order ? -1 : 1)))
   return { groups: limit ? rows.slice(0, limit) : rows }
+}
+// The questions asked, and the server's read_group, with grouping sets read as each on its own; a list of links is refused in
+// a set, as there.
+const questions = []
+const ask = async ({ domain, groupby, aggregates, order, limit, grouping_sets: sets }) => {
+  questions.push(groupby)
+  if (!sets) {
+    return answerOf({ domain, groupby, aggregates, order, limit })
+  }
+  if (groupby.includes('tags')) {
+    throw new Error('grouping sets do not group by a list of links')
+  }
+  const each = sets.map((set) => answerOf({ domain, groupby: set, aggregates }))
+  const lines = each.reduce((all, got) => all + got.groups.length, 0)
+  return { sets: each.map((got) => got.groups), more: Boolean(limit) && lines > limit }
+}
+// What `read` found, and how many questions it asked for it.
+const countAsks = async (read) => {
+  const before = questions.length
+  const found = await read()
+  return { found, asks: questions.length - before }
 }
 const sum = (numbers) => numbers.reduce((total, one) => total + one, 0)
 const whole = sum(records.map((one) => one.amount))
@@ -142,7 +149,7 @@ test('view: measures, groupings and what is hidden', () => {
   assert.deepEqual(parts.hidden, ['size', 'state'])
   const chart = chartFrom('', parts, fields, measures)
   assert.equal(chartText(chart), 'line,amount,who,day:week,stacked,')
-  assert.equal(chartText(chartFrom('', parts, fields, measures, 'state')), 'line,amount,state,who,stacked,')
+  assert.equal(chartText(chartFrom('', parts, fields, measures, ['state', 'day:week'])), 'line,amount,state,day:week,stacked,')
   assert.equal(chartText(chartFrom(chartText(chart), parts, fields, measures)), chartText(chart))
   assert.equal(chartText(chartFrom('odd,nothing,nobody,who,,up', parts, fields, measures)), 'bar,amount,who,,,')
   assert.deepEqual(measureParts(null, fields).groups, [])
@@ -177,9 +184,8 @@ test('groups: dates with nothing in them are filled in', () => {
 
 test('chart: however many groups there are, the bars add up to the whole, and each opens what it counts', async () => {
   const chart = { x: dim('who'), by: dim('state'), measure: amount, order: '' }
-  questions = 0
-  const { xs, series, cut } = await readChart(ask, [], chart)
-  assert.ok(questions <= 4)
+  const { found: { xs, series, cut }, asks } = await countAsks(() => readChart(ask, [], chart))
+  assert.ok(asks <= 4)
   assert.equal(cut, '')
   assert.equal(xs.length, 51)
   assert.equal(xs[50].key, OTHERS)
@@ -251,7 +257,7 @@ test('pivot: what the view and the address say', () => {
   const pivot = pivotFrom('', parts, fields, measures)
   assert.equal(pivotText(pivot), `amount+${COUNT},who,day:month`)
   assert.equal(pivotText(pivotFrom(pivotText(pivot), parts, fields, measures)), pivotText(pivot))
-  assert.equal(pivotText(pivotFrom('', parts, fields, measures, 'state')), `amount+${COUNT},state+who,day:month`)
+  assert.equal(pivotText(pivotFrom('', parts, fields, measures, ['state', 'late'])), `amount+${COUNT},state+late+who,day:month`)
   assert.equal(pivotText(pivotFrom(`${COUNT},state+state,state`, parts, fields, measures)), `${COUNT},state,`)
   assert.equal(pivotText(pivotFrom('', measureParts(parseXml('<pivot/>'), fields), fields, measures)), `${COUNT},,`)
 })
@@ -313,25 +319,23 @@ test('pivot: a level with too many columns is cut, and the totals still count ev
 test('pivot: one question where grouping sets can be asked, the same table as level by level, and level by level where not', async () => {
   const levelByLevel = (body) => (body.grouping_sets ? Promise.reject(new Error('no sets here')) : ask(body))
   const shown = (read) => {
-    const columns = columnsOf(read.column).columns
+    const {columns} = columnsOf(read.column)
     return rowsOf(read.row, read.cells, null).map((row) => [row.key, ...columns.map((column) => JSON.stringify(read.cells.get(cellKey(row, column)) || null))].join(' '))
   }
-  for (const [pivot, opened] of [
+  await inTurn([
     [{ measures: [amount, count], rows: [dim('state'), dim('who')], cols: [dim('day')] }, new Map()],
     [{ measures: [count], rows: [dim('state'), dim('who')], cols: [] }, new Map([['["a"]', false], ['["b"]', true]])],
     [{ measures: [count], rows: [dim('state')], cols: [dim('who')] }, new Map()], // a cut level
     [{ measures: [count], rows: [], cols: [] }, new Map()],
-  ]) {
-    questions = 0
-    const once = await readPivot(ask, [['amount', '>', 1]], pivot, opened)
-    assert.equal(questions, 1)
+  ], async ([pivot, opened]) => {
+    const { found: once, asks } = await countAsks(() => readPivot(ask, [['amount', '>', 1]], pivot, opened))
+    assert.equal(asks, 1)
     const levels = await readPivot(levelByLevel, [['amount', '>', 1]], pivot, opened)
     assert.deepEqual(shown(once), shown(levels))
     assert.equal(once.cut, levels.cut)
-  }
-  questions = 0
-  const linked = await readPivot(ask, [], { measures: [count], rows: [dim('tags')], cols: [] }, new Map())
-  assert.ok(questions > 1) // refused in a set: asked level by level
+  })
+  const { found: linked, asks } = await countAsks(() => readPivot(ask, [], { measures: [count], rows: [dim('tags')], cols: [] }, new Map()))
+  assert.ok(asks > 1) // refused in a set: asked level by level
   assert.equal(sum(linked.row.children.map((node) => linked.cells.get(cellKey(node, linked.column))[0])) >= records.length, true)
 })
 
@@ -354,15 +358,16 @@ function pivotView(table) {
     parts: measureParts(parseXml('<pivot/>'), fields),
     measures,
     dimensions: [dim('who'), dim('state'), dim('day')],
-    grouping: () => null,
+    groupings: () => [],
     data,
     load: async () => {
       loads += 1
     },
     linked: true,
+    follow() {},
   }
   globalThis.pivotViewUseTotals = () => state
-  const warn = console.warn
+  const {warn} = console
   console.warn = () => {} // setup() has no mounted component to register its hooks with here
   try {
     return { given: PivotView.setup({ action: { id: 1, res_model: 'sale.order' }, screens: { pivot: '' } }), search, data, loads: () => loads }

@@ -1,15 +1,16 @@
 # Strata Source-Available License
 
-Version 1.0. Copyright © 2026 Jonathan Gunderson. All rights reserved except as granted below.
+Version 1.1. Copyright © 2026 Jonathan Gunderson. All rights reserved except as granted below.
 
 ## Summary
 
-Strata is free to use, modify, and self-host for your own organization, within three limits. This summary is a convenience and is not part of the License; Sections 1 to 9 control.
+Strata is free to use, modify, and self-host for your own organization, within limits. This summary is a convenience and is not part of the License; Sections 1 to 9 control.
 
 **You may**
 
 - Run the Software for your own organization’s internal operations, at no charge.
 - Read, copy, and modify the source code.
+- Charge other for consulting and implementing strata
 - Host it yourself, on infrastructure you own or rent.
 - Share copies and modified versions with others for free, under this same License.
 

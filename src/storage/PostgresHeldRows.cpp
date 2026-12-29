@@ -1,8 +1,20 @@
 // Rows and links held back (PostgresHeldRows.h): how they are put together, changed while they wait, and sent.
 
 #include "storage/PostgresHeldRows.h"
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
+#include "storage/PostgresQuery.h"
+#include "storage/PostgresSql.h"
+#include "storage/PostgresWire.h"
+#include "storage/Store.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -37,9 +49,10 @@ namespace Strata::Core
 		{
 			Line.push_back(Value);
 		}
-		Places[Table][Id] = {At, Groups[At].Rows.size()};
-		Groups[At].Rows.push_back(std::move(Line));
-		if (Groups[At].Rows.size() >= MostHeld) // untested: how much memory is used meanwhile, and nothing else
+		std::vector<std::vector<FVal>>& Rows = Groups.at(At).Rows;
+		Places[Table][Id] = {.Group = At, .Row = Rows.size()};
+		Rows.push_back(std::move(Line));
+		if (Rows.size() >= MostHeld) // untested: how much memory is used meanwhile, and nothing else
 		{
 			Send();
 		}
@@ -57,11 +70,12 @@ namespace Strata::Core
 		}
 		for (size_t Back = Groups.size(); Back-- > 0;) // untested: only more groups, so slower
 		{
-			if (Groups[Back].Table == Table && Groups[Back].Shape == Shape) // untested (never so): only more groups, so slower
+			const FRowGroup& Earlier = Groups.at(Back);
+			if (Earlier.Table == Table && Earlier.Shape == Shape) // untested (never so): only more groups, so slower
 			{
 				return Back; // untested: only more groups, so slower
 			}
-			if (std::find(Links.begin(), Links.end(), Groups[Back].Table) != Links.end()) // untested (always so): only more groups, so slower
+			if (std::ranges::find(Links, Earlier.Table) != Links.end()) // untested (always so): only more groups, so slower
 			{
 				break;
 			}
@@ -85,16 +99,16 @@ namespace Strata::Core
 		{
 			return false;
 		}
-		FRowGroup& Group = Groups[At->second.Group];
+		FRowGroup& Group = Groups.at(At->second.Group);
 		std::vector<size_t> Positions; // beside Columns; the id is the row's first value
 		for (const std::string& Column : Columns)
 		{
-			const auto Found = std::find(Group.Columns.begin(), Group.Columns.end(), Column);
+			const auto Found = std::ranges::find(Group.Columns, Column);
 			if (Found == Group.Columns.end()) // untested: a held row carries every stored column of its model
 			{
 				return false; // untested: a held row carries every stored column of its model
 			}
-			Positions.push_back(static_cast<size_t>(Found - Group.Columns.begin()) + 1);
+			Positions.push_back(NumberAs<size_t>(Found - Group.Columns.begin()) + 1);
 		}
 		for (const FVal& Value : Values)
 		{
@@ -103,9 +117,10 @@ namespace Strata::Core
 				return false;
 			}
 		}
+		std::vector<FVal>& Row = Group.Rows.at(At->second.Row);
 		for (size_t Index = 0; Index < Positions.size(); ++Index)
 		{
-			Group.Rows[At->second.Row][Positions[Index]] = Values[Index];
+			Row.at(Positions.at(Index)) = Values.at(Index);
 		}
 		return true;
 	}
@@ -113,25 +128,21 @@ namespace Strata::Core
 	// Is the value a link to a row that goes out after those of this group? Both have to be there first.
 	bool FHeldRows::IsLinkedLater(const FVal& Value, size_t Group) const
 	{
-		for (const auto& [OtherTable, Others] : Places)
+		return Value.Type == ST_REF && std::ranges::any_of(Places, [&](const auto& Table)
 		{
-			const auto Linked = Value.Type == ST_REF ? Others.find(Value.IntValue) : Others.end();
-			const size_t LinkedGroup = Linked == Others.end() ? 0 : Linked->second.Group;
-			if (LinkedGroup > Group) // untested (always so; > as >=): the rows are then sent and changed in the database, which is only slower
-			{
-				return true;
-			}
-		}
-		return false;
+			const auto Linked = Table.second.find(Value.IntValue);
+			const size_t LinkedGroup = Linked == Table.second.end() ? 0 : Linked->second.Group;
+			return LinkedGroup > Group; // untested (always so; > as >=): the rows are then sent and changed in the database, which is only slower
+		});
 	}
 
 	void FHeldRows::AddLinks(const FRelSpec& RelationTable, st_id FirstId, const std::vector<st_id>& SecondIds)
 	{
-		auto Group = std::find_if(LinkGroups.begin(), LinkGroups.end(), [&](const FLinkGroup& One)
+		auto Group = std::ranges::find_if(LinkGroups, [&](const FLinkGroup& One) noexcept
 		{ return One.RelationTable.Table == RelationTable.Table && One.RelationTable.HolderColumn == RelationTable.HolderColumn; }); // untested (never so): only more groups, so slower
 		if (Group == LinkGroups.end())                                                                                               // untested (always so): only more groups, so slower
 		{
-			Group = LinkGroups.insert(Group, FLinkGroup{RelationTable, {}, {}});
+			Group = LinkGroups.insert(Group, FLinkGroup{.RelationTable = RelationTable, .FirstIds = {}, .SecondIds = {}});
 		}
 		Group->FirstIds.insert(Group->FirstIds.end(), SecondIds.size(), FirstId);
 		Group->SecondIds.insert(Group->SecondIds.end(), SecondIds.begin(), SecondIds.end());
@@ -158,7 +169,7 @@ namespace Strata::Core
 	// The columns of a held group, the id first, as a statement names them.
 	FSql FHeldRows::NamesOf(const FRowGroup& Group) const
 	{
-		FSql Names = "id";
+		FSql Names("id");
 		for (const std::string& Column : Group.Columns)
 		{
 			Names += "," + Connection.QuotedName(Column);
@@ -171,11 +182,13 @@ namespace Strata::Core
 	void FHeldRows::InsertRows(const FRowGroup& Group)
 	{
 		const size_t Width = Group.Columns.size() + 1;
-		FSql Select = "v.c0::bigint", Aliases = "c0", Arrays = "$1::text[]";
+		FSql Select("v.c0::bigint");
+		FSql Aliases("c0");
+		FSql Arrays("$1::text[]");
 		for (size_t Column = 1; Column < Width; ++Column)
 		{
-			const FSql Alias = "c" + FSql::Number(static_cast<int64_t>(Column));
-			Select += ", v." + Alias + Types.CastTo(Group.Table, Group.Columns[Column - 1]);
+			const FSql Alias = "c" + FSql::Number(NumberAs<int64_t>(Column));
+			Select += ", v." + Alias + Types.CastTo(Group.Table, Group.Columns.at(Column - 1));
 			Aliases += ", " + Alias;
 			Arrays += ", " + FSql::Parameter(Column + 1) + "::text[]";
 		}
@@ -201,16 +214,16 @@ namespace Strata::Core
 		std::string Data("PGCOPY\n\377\r\n\0\0\0\0\0\0\0\0\0", 19);
 		for (const std::vector<FVal>& Row : Group.Rows)
 		{
-			Wire::Put(Data, static_cast<int16_t>(Row.size()));
+			Wire::Put(Data, NumberAs<int16_t>(Row.size()));
 			for (size_t Column = 0; Column < Row.size(); ++Column)
 			{
-				if (!Wire::PutValue(Data, Forms[Column], Row[Column])) // untested (always so): the other way is taken, with the same rows
+				if (!Wire::PutValue(Data, Forms.at(Column), Row.at(Column))) // untested (always so): the other way is taken, with the same rows
 				{
 					return false;
 				}
 			}
 		}
-		Wire::Put(Data, int16_t(-1)); // untested: PostgreSQL takes the end of the data for the end as well
+		Wire::Put(Data, int16_t{-1}); // untested: PostgreSQL takes the end of the data for the end as well
 		Connection.CopyIn("COPY " + Connection.QuotedName(Group.Table) + " (" + NamesOf(Group) + ") FROM STDIN (FORMAT binary)", Data, "inserting records");
 		return true;
 	}

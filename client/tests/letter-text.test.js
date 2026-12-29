@@ -29,9 +29,9 @@ test('a text is cut into words and fields, and only whole pairs of braces make o
 test('a field is called what its form calls it, through links, and by its path where it is not there', async () => {
   assert.equal(await labelOf('order', 'partner_id.name'), 'Customer › Name')
   assert.equal(await labelOf('order', 'amount'), 'Amount')
-  for (const path of ['nothing', 'amount.name', 'secret_id.name', '']) {
+  await Promise.all(['nothing', 'amount.name', 'secret_id.name', ''].map(async (path) => {
     assert.equal(await labelOf('order', path), path)
-  }
+  }))
 })
 
 test('what can be chosen: what a person can read, and what stands behind a link they may follow', async () => {
@@ -51,7 +51,7 @@ test('what stands in the box is the text the server keeps, however the browser w
 
 test('a language by its name, and nothing for what is none', () => {
   assert.equal(languageName('fr', 'en'), 'French')
-  assert.match(languageName('fr_BE', 'en'), /French/)
+  assert.match(languageName('fr_BE', 'en'), /French/u)
   for (const wrong of ['', null, 'xx', 'not a language']) {
     assert.equal(languageName(wrong, 'en'), '')
   }

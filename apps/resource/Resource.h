@@ -6,6 +6,8 @@
 
 #include <Strata/BaseModels.h>
 
+#include <tuple>
+
 #define LOCTEXT_NAMESPACE "Resource"
 
 namespace Resource
@@ -13,13 +15,14 @@ namespace Resource
 	// For the record rules of what is part of a calendar: those of the companies the user works in, and of none.
 	inline Strata::FDomain OfSeenCalendar()
 	{
-		return Strata::FDomain{{"calendar_id.company_id", ST_EQ, Strata::FValue()}} || Strata::FDomain{{"calendar_id.company_id", ST_IN, Strata::UserCompanies}};
+		return Strata::FDomain{{.Field = "calendar_id.company_id", .OperatorCode = ST_EQ, .Value = Strata::FValue()}} || Strata::FDomain{{.Field = "calendar_id.company_id", .OperatorCode = ST_IN, .Value = Strata::UserCompanies}};
 	}
 } // namespace Resource
 
 // The calendar: the hours of a week.
 struct FResourceCalendar : Strata::TModel<FResourceCalendar>
 {
+	STRATA_MODEL_CLASS(FResourceCalendar)
 	static constexpr auto _name = "resource.calendar";
 	static constexpr auto _description = "Working Hours";
 	static constexpr auto _order = "name, id";
@@ -33,7 +36,7 @@ struct FResourceCalendar : Strata::TModel<FResourceCalendar>
 	Strata::FFloat HoursPerWeek = Float("hours_per_week").String("Hours per Week").Compute("_compute_hours_per_week").Depends({"attendance_ids.hour_from", "attendance_ids.hour_to", "attendance_ids.dayofweek"});
 
 	Strata::FRecordRule CompanyRule = Rule("resource_calendar_comp_rule", LOCTEXT("RuleCalendar", "Working hours of the companies the user works in, and those of none"),
-	                                       Strata::FDomain{{"company_id", ST_EQ, Strata::FValue()}} || Strata::FDomain{{"company_id", ST_IN, Strata::UserCompanies}})
+	                                       Strata::FDomain{{.Field = "company_id", .OperatorCode = ST_EQ, .Value = Strata::FValue()}} || Strata::FDomain{{.Field = "company_id", .OperatorCode = ST_IN, .Value = Strata::UserCompanies}})
 	                                      .Global();
 
 	// The clock of whoever makes it; for what the server makes by itself, the one of its own computer.
@@ -51,7 +54,7 @@ struct FResourceCalendar : Strata::TModel<FResourceCalendar>
 		{
 			try
 			{
-				Resource::FWorkingTime(Calendar.Get("tz").AsStr());
+				std::ignore = Resource::FWorkingTime(Calendar.Get("tz").AsStr());
 			}
 			catch (const std::runtime_error&)
 			{
@@ -65,7 +68,7 @@ struct FResourceCalendar : Strata::TModel<FResourceCalendar>
 	void ComputeHoursPerWeek_Implementation()
 	{
 		const Strata::FDatetimeValue Monday = Strata::FDatetimeValue::Of(2024, 1, 1);
-		for (FResourceCalendar& Calendar : *this)
+		for (const FResourceCalendar& Calendar : *this)
 		{
 			Resource::FWorkingTime Week;
 			Calendar.AddHoursTo(Week);
@@ -74,14 +77,14 @@ struct FResourceCalendar : Strata::TModel<FResourceCalendar>
 	}
 
 	// The hours and the closed times of this calendar; of none, every hour counts.
-	Resource::FWorkingTime WorkingTime() const
+	[[nodiscard]] Resource::FWorkingTime WorkingTime() const
 	{
 		Resource::FWorkingTime Out(IsEmpty() ? std::string_view() : Get("tz").AsStr());
 		if (!IsEmpty())
 		{
 			AddHoursTo(Out);
 			// speed: every closed time there ever was is read; those of years ago need not be.
-			for (const Strata::FRecordset Closed : Related("leave_ids"))
+			for (const Strata::FRecordset&& Closed : Related("leave_ids"))
 			{
 				Out.AddClosed(Closed.Get("date_from").AsDatetime(), Closed.Get("date_to").AsDatetime());
 			}
@@ -92,11 +95,12 @@ struct FResourceCalendar : Strata::TModel<FResourceCalendar>
 private:
 	void AddHoursTo(Resource::FWorkingTime& Out) const
 	{
-		for (const Strata::FRecordset Hours : Related("attendance_ids"))
+		for (const Strata::FRecordset&& Hours : Related("attendance_ids"))
 		{
-			if (Hours.Get("hour_to").AsFloat() > Hours.Get("hour_from").AsFloat()) // a line just added on the form has none yet
+			const std::string_view Day = Hours.Get("dayofweek").AsStr();
+			if (!Day.empty() && Hours.Get("hour_to").AsFloat() > Hours.Get("hour_from").AsFloat()) // a line on the form can miss either
 			{
-				Out.AddHours(Hours.Get("dayofweek").AsStr().front() - '0', Hours.Get("hour_from").AsFloat(), Hours.Get("hour_to").AsFloat());
+				Out.AddHours(Day.front() - '0', Hours.Get("hour_from").AsFloat(), Hours.Get("hour_to").AsFloat());
 			}
 		}
 	}
@@ -105,6 +109,7 @@ private:
 // One stretch of work on a weekday.
 struct FResourceCalendarAttendance : Strata::TModel<FResourceCalendarAttendance>
 {
+	STRATA_MODEL_CLASS(FResourceCalendarAttendance)
 	static constexpr auto _name = "resource.calendar.attendance";
 	static constexpr auto _description = "Work Detail";
 	static constexpr auto _order = "dayofweek, hour_from";
@@ -116,7 +121,7 @@ struct FResourceCalendarAttendance : Strata::TModel<FResourceCalendarAttendance>
 	Strata::FFloat HourFrom = Float("hour_from").String("From").Required().Default(8.0);
 	Strata::FFloat HourTo = Float("hour_to").String("To").Required().Default(17.0);
 
-	Strata::FConstraint InOrder = Check("check_hours", Strata::FDomain{{"hour_from", ST_GE, 0.0}, {"hour_from", ST_LT, 24.0}, {"hour_to", ST_GT, 0.0}, {"hour_to", ST_LE, 24.0}}, "Hours are from 0:00 to 24:00.");
+	Strata::FConstraint InOrder = Check("check_hours", Strata::FDomain{{.Field = "hour_from", .OperatorCode = ST_GE, .Value = 0.0}, {.Field = "hour_from", .OperatorCode = ST_LT, .Value = 24.0}, {.Field = "hour_to", .OperatorCode = ST_GT, .Value = 0.0}, {.Field = "hour_to", .OperatorCode = ST_LE, .Value = 24.0}}, "Hours are from 0:00 to 24:00.");
 
 	STRATA_CONSTRAINS("_check_order", CheckOrder, "hour_from", "hour_to")
 	void CheckOrder_Implementation()
@@ -134,6 +139,7 @@ struct FResourceCalendarAttendance : Strata::TModel<FResourceCalendarAttendance>
 // A time nobody works, though the hours of the week say so: a holiday.
 struct FResourceCalendarLeaves : Strata::TModel<FResourceCalendarLeaves>
 {
+	STRATA_MODEL_CLASS(FResourceCalendarLeaves)
 	static constexpr auto _name = "resource.calendar.leaves";
 	static constexpr auto _description = "Closed Days";
 	static constexpr auto _order = "date_from desc, id desc";
@@ -160,6 +166,7 @@ struct FResourceCalendarLeaves : Strata::TModel<FResourceCalendarLeaves>
 // Each company has its working hours.
 struct FResourceCompany : Strata::TExtend<FResourceCompany, Strata::FResCompany>
 {
+	STRATA_MODEL_CLASS(FResourceCompany)
 	static constexpr auto _inherit = "res.company";
 	Strata::FMany2one ResourceCalendarId = Many2one("resource_calendar_id", "resource.calendar").String("Working Hours").OnDelete(Strata::Restrict).DefaultFrom("_default_resource_calendar");
 

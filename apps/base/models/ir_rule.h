@@ -17,6 +17,7 @@ namespace Strata
 	// remove_rule_ids). Rows are written by Strata only.
 	struct FIrRule : TModel<FIrRule>
 	{
+		STRATA_MODEL_CLASS(FIrRule)
 		static constexpr auto _name = "ir.rule";
 		static constexpr auto _description = "Record Rule";
 		static constexpr auto _order = "model_id desc, id";

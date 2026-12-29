@@ -6,6 +6,9 @@ export function isMany(field) {
   return field.type === 'one2many' || field.type === 'many2many'
 }
 
+// Whether a value leaves nothing to show. No is said by leaving it out.
+export const saysNothing = (value) => value === null || value === undefined || value === '' || value === false || (Array.isArray(value) && !value.length)
+
 export function isNumber(field) {
   return field.type === 'integer' || field.type === 'float' || field.type === 'monetary'
 }
@@ -13,6 +16,15 @@ export function isNumber(field) {
 // How many decimals a number field is shown with.
 export function digitsOf(field) {
   return field.type === 'integer' ? 0 : Number.isInteger(field.digits) ? field.digits : 2
+}
+
+// Of a number kept with many decimals, those that say something, and never less than two: 5.0000 reads 5.00, 0.1250 reads 0.125.
+function neededDigits(value, digits) {
+  let needed = digits
+  while (needed > 2 && Number(Number(value).toFixed(needed - 1)) === Number(Number(value).toFixed(digits))) {
+    needed -= 1
+  }
+  return needed
 }
 
 // How exact a view wants a moment shown: precision="minute" on the field (second, minute, hour,
@@ -23,47 +35,47 @@ export function precisionOf(attrs) {
     return said.precision
   }
   const options = String(said.options || '')
-  if (/['"]show_time['"]\s*:\s*(false|False|0)/.test(options)) {
+  if (/['"]show_time['"]\s*:\s*(false|False|0)/u.test(options)) {
     return 'day'
   }
-  return /['"]show_seconds['"]\s*:\s*(false|False|0)/.test(options) ? 'minute' : 'second'
+  return /['"]show_seconds['"]\s*:\s*(false|False|0)/u.test(options) ? 'minute' : 'second'
 }
+
+// The files of a field that holds files, and of any other how many records it has.
+function manyText(value, field) {
+  if (field.file) {
+    return (value || []).map((file) => file.name).join(', ')
+  }
+  return Array.isArray(value) ? `${value.length} record${value.length === 1 ? '' : 's'}` : ''
+}
+
+const numbered = (value) => value.name || `#${value.id}`
+
+// How a value that says something reads, by the type of its field; any other type as it is written.
+const READS = new Map(Object.entries({
+  boolean: (value) => (value ? 'Yes' : 'No'),
+  float: (value, field) => formatNumber(value, neededDigits(value, digitsOf(field))),
+  monetary: (value, field) => formatNumber(value, digitsOf(field)),
+  integer: (value) => formatNumber(value, 0),
+  selection: (value, field) => {
+    const choice = (field.selection || []).find((item) => item.value === value)
+    return choice ? choice.label : String(value)
+  },
+  reference: numbered,
+  many2one: (value) => (typeof value === 'object' ? numbered(value) : `#${value}`),
+  one2many: manyText,
+  many2many: manyText,
+  datetime: (value, field, precision) => formatMoment(value, precision),
+  date: (value) => formatDate(value),
+}))
 
 // `precision` is for moments alone: how exact the time is shown.
 export function formatValue(value, field, precision = 'second') {
   if (value === null || value === undefined || value === false) {
     return field && field.type === 'boolean' ? 'No' : ''
   }
-  switch (field ? field.type : '') {
-    case 'boolean':
-      return value ? 'Yes' : 'No'
-    case 'float':
-    case 'monetary': {
-      return formatNumber(value, digitsOf(field))
-    }
-    case 'integer':
-      return formatNumber(value, 0)
-    case 'selection': {
-      const choice = (field.selection || []).find((item) => item.value === value)
-      return choice ? choice.label : String(value)
-    }
-    case 'reference':
-      return value.name || `#${value.id}`
-    case 'many2one':
-      return typeof value === 'object' ? value.name || `#${value.id}` : `#${value}`
-    case 'one2many':
-    case 'many2many':
-      if (field.file) {
-        return (value || []).map((file) => file.name).join(', ')
-      }
-      return Array.isArray(value) ? `${value.length} record${value.length === 1 ? '' : 's'}` : ''
-    case 'datetime':
-      return formatMoment(value, precision)
-    case 'date':
-      return formatDate(value)
-    default:
-      return String(value)
-  }
+  const read = field && READS.get(field.type)
+  return read ? read(value, field, precision) : String(value)
 }
 
 // Hours and minutes of a number of hours, and back: 8.5 is "8:30" (the widget "float_time"). What is typed may also be
@@ -76,11 +88,11 @@ export function hoursText(value) {
   return `${value < 0 && minutes ? '-' : ''}${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`
 }
 export function hoursFrom(text) {
-  const parts = /^\s*(-?)(\d+)(?:[:h]([0-5]?\d)?|[.,](\d+))?\s*$/.exec(text)
+  const parts = /^\s*(-?)(\d+)(?:[:h]([0-5]?\d)?|[.,](\d+))?\s*$/u.exec(text)
   if (!parts) {
     return null
   }
-  const hours = Number(parts[4] ? `${parts[2]}.${parts[4]}` : parts[2]) + Number(parts[3] || 0) / 60
+  const hours = Number(parts[4] ? `${parts[2]}.${parts[4]}` : parts[2]) + (Number(parts[3] || 0) / 60)
   return parts[1] ? -hours : hours
 }
 

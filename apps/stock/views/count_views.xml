@@ -1,0 +1,419 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The screens of counts: the documents, the cards somebody counts with on a phone, what differs and what it is worth, how
+     often stock was right, and the ways to all of it from a product, a place and the settings. -->
+<odoo>
+    <!-- Lines: the counting cards, the differences, history -->
+    <record id="view_count_line_search" model="ir.ui.view">
+        <field name="name">stock.count.line.search</field>
+        <field name="model">stock.count.line</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="find_text"/>
+                <field name="note"/>
+                <filter name="to_count" string="To Count" domain="[('counted_at', '=', False)]"/>
+                <filter name="counted" string="Counted" domain="[('counted_at', '!=', False)]"/>
+                <filter name="unexpected" string="Not on the List" domain="[('unexpected', '=', True)]"/>
+                <separator/>
+                <filter name="counting" string="Being Counted" domain="[('state', '=', 'in_progress')]"/>
+                <filter name="posted" string="Posted" domain="[('state', '=', 'posted')]"/>
+                <separator/>
+                <filter name="wrong" string="Stock Was Wrong" domain="[('outcome', 'in', ['missing', 'found'])]"/>
+                <filter name="last_year" string="Last 12 Months" domain="[('date_posted', '&gt;=', 'today -365d')]"/>
+                <filter name="by_count" string="Count" context="{'group_by': 'count_id'}"/>
+                <filter name="by_location" string="Location" context="{'group_by': 'location_id'}"/>
+                <filter name="by_product" string="Product" context="{'group_by': 'product_id'}"/>
+                <filter name="by_person" string="Counted By" context="{'group_by': 'counted_by_id'}"/>
+                <filter name="by_outcome" string="Outcome" context="{'group_by': 'outcome'}"/>
+                <filter name="by_month" string="Posted On" context="{'group_by': 'date_posted:month'}"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_count_line_kanban" model="ir.ui.view">
+        <field name="name">stock.count.line.kanban</field>
+        <field name="model">stock.count.line</field>
+        <field name="arch" type="xml">
+            <kanban records_draggable="0" group_create="0" quick_create="0">
+                <field name="state"/>
+                <field name="counted_at"/>
+                <card>
+                    <field name="location_id" class="muted"/>
+                    <field name="product_id" class="card-name"/>
+                    <span class="muted" groups="stock.group_production_lot" invisible="not lot_id">Lot <field name="lot_id"/></span>
+                    <span class="muted" groups="stock.group_tracking_lot" invisible="not package_id">In <field name="package_id"/></span>
+                    <span class="muted" groups="stock.group_tracking_owner" invisible="not owner_id">Of <field name="owner_id"/></span>
+                    <div class="card-numbers">
+                        <span invisible="counted_at">Not counted yet</span>
+                        <span invisible="not counted_at"><field name="qty_counted"/> <field name="uom_id"/> counted</span>
+                    </div>
+                    <span class="muted" invisible="not unexpected">Found: was not on the list</span>
+                    <footer invisible="state != 'in_progress'">
+                        <button name="action_one_more" string="+1" type="object" class="btn-primary"/>
+                        <button name="action_none_here" string="None Here" type="object" invisible="counted_at"/>
+                        <div class="ms-auto">
+                            <a type="open">Type a Number</a>
+                        </div>
+                    </footer>
+                </card>
+            </kanban>
+        </field>
+    </record>
+    <record id="view_count_line_list" model="ir.ui.view">
+        <field name="name">stock.count.line.list</field>
+        <field name="model">stock.count.line</field>
+        <field name="arch" type="xml">
+            <list>
+                <header>
+                    <button name="action_as_expected" string="As Expected" type="object" confirm="Write down for the selected lines that there is as much as stock says?"/>
+                    <button name="action_none_here" string="None Here" type="object" confirm="Write down for the selected lines that there is none?"/>
+                    <button name="action_count_again" string="Count Again" type="object" groups="stock.group_stock_manager" confirm="Have the selected lines counted again? What was counted on them is taken back."/>
+                </header>
+                <field name="product_id"/>
+                <field name="qty_counted"/>
+                <field name="location_id"/>
+                <field name="qty_difference"/>
+                <field name="lot_id" groups="stock.group_production_lot"/>
+                <field name="package_id" groups="stock.group_tracking_lot"/>
+                <field name="owner_id" groups="stock.group_tracking_owner"/>
+                <field name="qty_expected"/>
+                <field name="uom_id"/>
+                <field name="difference_value"/>
+                <field name="counted_by_id" widget="many2one_avatar_user"/>
+                <field name="counted_at"/>
+                <field name="changed_while_counted"/>
+                <field name="note"/>
+                <field name="state"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_count_line_form" model="ir.ui.view">
+        <field name="name">stock.count.line.form</field>
+        <field name="model">stock.count.line</field>
+        <field name="arch" type="xml">
+            <form string="Counted Line">
+                <header>
+                    <button name="action_one_more" string="+1" type="object" class="btn-primary" invisible="state != 'in_progress' or not id"/>
+                    <button name="action_none_here" string="None Here" type="object" invisible="state != 'in_progress' or not id"/>
+                    <button name="action_as_expected" string="As Expected" type="object" invisible="state != 'in_progress' or not id or qty_expected == False"/>
+                    <button name="action_count_again" string="Count Again" type="object" groups="stock.group_stock_manager" invisible="state != 'to_approve'" confirm="Have this line counted again? The count goes back to those who count."/>
+                    <field name="state" widget="statusbar"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group name="counted">
+                            <field name="qty_counted" readonly="state not in ('draft', 'in_progress')"/>
+                            <field name="uom_id"/>
+                            <field name="note" readonly="state not in ('draft', 'in_progress')"/>
+                        </group>
+                        <group name="what">
+                            <field name="count_id" readonly="id"/>
+                            <field name="location_id" readonly="id"/>
+                            <field name="product_id" readonly="id" domain="[('type', '=', 'consu'), ('is_storable', '=', True)]"/>
+                            <field name="lot_id" groups="stock.group_production_lot" readonly="id" domain="[('product_id', '=', product_id)]" invisible="id and not lot_id"/>
+                            <field name="lot_name" groups="stock.group_production_lot" readonly="id" invisible="id or lot_id"/>
+                            <field name="package_id" groups="stock.group_tracking_lot" readonly="id" invisible="id and not package_id"/>
+                            <field name="owner_id" groups="stock.group_tracking_owner" readonly="id" invisible="id and not owner_id"/>
+                        </group>
+                    </group>
+                    <group name="result" invisible="not id">
+                        <group>
+                            <field name="qty_expected"/>
+                            <field name="qty_difference"/>
+                            <field name="difference_value"/>
+                            <field name="outcome" invisible="not outcome"/>
+                            <field name="move_id" invisible="not move_id"/>
+                        </group>
+                        <group>
+                            <field name="counted_by_id"/>
+                            <field name="counted_at"/>
+                            <field name="date_posted" invisible="not date_posted"/>
+                            <field name="unexpected"/>
+                            <field name="changed_while_counted"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_count_line_graph" model="ir.ui.view">
+        <field name="name">stock.count.line.graph</field>
+        <field name="model">stock.count.line</field>
+        <field name="arch" type="xml">
+            <graph string="Accuracy">
+                <field name="date_posted" interval="month"/>
+                <field name="outcome"/>
+            </graph>
+        </field>
+    </record>
+    <record id="view_count_line_pivot" model="ir.ui.view">
+        <field name="name">stock.count.line.pivot</field>
+        <field name="model">stock.count.line</field>
+        <field name="arch" type="xml">
+            <pivot string="Accuracy">
+                <field name="location_id" type="row"/>
+                <field name="outcome" type="col"/>
+            </pivot>
+        </field>
+    </record>
+
+    <record id="action_count_lines_counting" model="ir.actions.act_window">
+        <field name="name">Counting</field>
+        <field name="res_model">stock.count.line</field>
+        <field name="view_mode">kanban,list,form</field>
+        <field name="domain">[('count_id', '=', active_id)]</field>
+        <field name="context">{'default_count_id': active_id, 'search_default_to_count': 1}</field>
+        <field name="search_view_id" ref="view_count_line_search"/>
+        <field name="help" type="html"><p>Everything on the list is counted.</p><p>Is there something else on the shelf? Create a line for it.</p></field>
+    </record>
+    <record id="action_count_lines_all" model="ir.actions.act_window">
+        <field name="name">Lines of the Count</field>
+        <field name="res_model">stock.count.line</field>
+        <field name="view_mode">list,kanban,pivot,form</field>
+        <field name="domain">[('count_id', '=', active_id)]</field>
+        <field name="context">{'default_count_id': active_id}</field>
+        <field name="search_view_id" ref="view_count_line_search"/>
+        <field name="help" type="html"><p>No lines yet.</p><p>Starting the count makes a line of everything stock says is there.</p></field>
+    </record>
+    <record id="action_count_lines_mine" model="ir.actions.act_window">
+        <field name="name">Count Now</field>
+        <field name="res_model">stock.count.line</field>
+        <field name="view_mode">kanban,list,form</field>
+        <field name="domain">[('state', '=', 'in_progress')]</field>
+        <field name="context">{'search_default_to_count': 1}</field>
+        <field name="search_view_id" ref="view_count_line_search"/>
+        <field name="help" type="html"><p>Nothing to count.</p><p>Lines show here once a count is started. Scan a shelf or a product in the search box to find its lines.</p></field>
+    </record>
+    <record id="action_count_accuracy" model="ir.actions.act_window">
+        <field name="name">Count Accuracy</field>
+        <field name="res_model">stock.count.line</field>
+        <field name="view_mode">graph,pivot,list,form</field>
+        <field name="domain">[('outcome', '!=', False)]</field>
+        <field name="context">{'search_default_last_year': 1}</field>
+        <field name="search_view_id" ref="view_count_line_search"/>
+        <field name="help" type="html"><p>No count is posted yet.</p><p>Each month shows on how many lines stock was right, and on how many something was missing or too much.</p></field>
+    </record>
+    <record id="action_product_counts" model="ir.actions.act_window">
+        <field name="name">Counts of the Product</field>
+        <field name="res_model">stock.count.line</field>
+        <field name="view_mode">list,graph,pivot,form</field>
+        <field name="domain">[('product_id', '=', active_id)]</field>
+        <field name="search_view_id" ref="view_count_line_search"/>
+        <field name="help" type="html"><p>This product was never counted.</p></field>
+    </record>
+    <record id="action_location_counts" model="ir.actions.act_window">
+        <field name="name">Counts of the Location</field>
+        <field name="res_model">stock.count.line</field>
+        <field name="view_mode">list,graph,pivot,form</field>
+        <field name="domain">[('location_id', 'child_of', active_id)]</field>
+        <field name="search_view_id" ref="view_count_line_search"/>
+        <field name="help" type="html"><p>Nothing was counted here yet.</p></field>
+    </record>
+
+    <!-- Counts -->
+    <record id="view_count_search" model="ir.ui.view">
+        <field name="name">stock.count.search</field>
+        <field name="model">stock.count</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <filter name="mine" string="My Counts" domain="[('user_id', '=', uid)]"/>
+                <separator/>
+                <filter name="open" string="Open" domain="[('state', 'in', ['draft', 'in_progress', 'to_approve'])]"/>
+                <filter name="to_approve" string="To Approve" domain="[('state', '=', 'to_approve')]"/>
+                <filter name="posted" string="Posted" domain="[('state', '=', 'posted')]"/>
+                <separator/>
+                <filter name="cycle" string="Cycle Counts" domain="[('kind', '=', 'cycle')]"/>
+                <filter name="by_state" string="Status" context="{'group_by': 'state'}"/>
+                <filter name="by_warehouse" string="Warehouse" context="{'group_by': 'warehouse_id'}"/>
+                <filter name="by_user" string="Responsible" context="{'group_by': 'user_id'}"/>
+                <filter name="by_month" string="Posted On" context="{'group_by': 'date_posted:month'}"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_count_list" model="ir.ui.view">
+        <field name="name">stock.count.list</field>
+        <field name="model">stock.count</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="name"/>
+                <field name="state"/>
+                <field name="progress" widget="percentpie"/>
+                <field name="kind"/>
+                <field name="warehouse_id"/>
+                <field name="line_count"/>
+                <field name="difference_count"/>
+                <field name="difference_value"/>
+                <field name="accuracy"/>
+                <field name="user_id" widget="many2one_avatar_user"/>
+                <field name="date_start"/>
+                <field name="date_posted"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_count_pivot" model="ir.ui.view">
+        <field name="name">stock.count.pivot</field>
+        <field name="model">stock.count</field>
+        <field name="arch" type="xml">
+            <pivot string="Counts">
+                <field name="warehouse_id" type="row"/>
+                <field name="kind" type="col"/>
+                <field name="value_lost" type="measure"/>
+                <field name="value_found" type="measure"/>
+            </pivot>
+        </field>
+    </record>
+    <record id="action_count_tiles" model="ir.actions.act_window">
+        <field name="name">Counts</field>
+        <field name="res_model">stock.count</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_count_search"/>
+    </record>
+    <record id="view_count_kanban" model="ir.ui.view">
+        <field name="name">stock.count.kanban</field>
+        <field name="model">stock.count</field>
+        <field name="arch" type="xml">
+            <kanban records_draggable="0" group_create="0" quick_create="0">
+                <field name="state"/>
+                <tiles>
+                    <tile string="Being Counted" action="%(action_count_tiles)d" domain="[('state', '=', 'in_progress')]" tone="info"/>
+                    <tile string="To Approve" action="%(action_count_tiles)d" domain="[('state', '=', 'to_approve')]" tone="warning"/>
+                    <tile string="Stock right, 30 days (%)" action="%(action_count_tiles)d" domain="[('state', '=', 'posted'), ('date_posted', '&gt;=', 'today -30d')]" measure="accuracy:avg" tone="success"/>
+                    <tile string="Missing, 30 days" action="%(action_count_tiles)d" domain="[('state', '=', 'posted'), ('date_posted', '&gt;=', 'today -30d')]" measure="value_lost:sum" tone="danger"/>
+                </tiles>
+                <card>
+                    <field name="name" class="card-name"/>
+                    <span class="muted"><field name="kind"/> count <field name="warehouse_id"/></span>
+                    <div invisible="state not in ('in_progress', 'to_approve')"><field name="progress" widget="percentpie"/> <span class="muted"><field name="counted_count"/> of <field name="line_count"/> lines</span></div>
+                    <div class="card-numbers" invisible="state != 'posted'">
+                        <span><field name="accuracy"/> % right</span>
+                    </div>
+                    <footer>
+                        <a type="action" name="%(action_count_lines_counting)d" invisible="state != 'in_progress'">Count</a>
+                        <div class="ms-auto">
+                            <field name="state"/>
+                            <field name="user_id" widget="many2one_avatar_user"/>
+                        </div>
+                    </footer>
+                </card>
+            </kanban>
+        </field>
+    </record>
+    <record id="view_count_form" model="ir.ui.view">
+        <field name="name">stock.count.form</field>
+        <field name="model">stock.count</field>
+        <field name="arch" type="xml">
+            <form string="Count">
+                <header>
+                    <button name="action_start" string="Start Counting" type="object" class="btn-primary" invisible="state != 'draft' or not id" help="Make a line of everything stock says is there."/>
+                    <button name="%(action_count_lines_counting)d" string="Count" type="action" class="btn-primary" invisible="state != 'in_progress'"/>
+                    <button name="action_finish" string="Finish" type="object" invisible="state != 'in_progress' and (state != 'to_approve' or uses_approvals)" confirm="Finish counting? Lines nobody counted change nothing. What differs is posted, or goes to an administrator first."/>
+                    <button name="action_zero_rest" string="The Rest Is Not There" type="object" invisible="state != 'in_progress'" confirm="Write down for every line nobody counted that there is none of it?"/>
+                    <button name="action_approve" string="Approve and Post" type="object" class="btn-primary" invisible="state != 'to_approve'" groups="stock.group_stock_manager" confirm="Post this count? Stock becomes what was counted, with what moved since."/>
+                    <button name="action_send_back" string="Send Back" type="object" invisible="state != 'to_approve'" groups="stock.group_stock_manager" help="Those who count go on: numbers stay until they are counted again."/>
+                    <button name="action_cancel" string="Cancel" type="object" invisible="state not in ('draft', 'in_progress')" confirm="Cancel this count? Nothing of it changes stock."/>
+                    <button name="action_cancel" string="Discard" type="object" invisible="state != 'to_approve'" groups="stock.group_stock_manager" confirm="Cancel this count? Nothing of it changes stock."/>
+                    <field name="state" widget="statusbar"/>
+                    <field name="uses_approvals" invisible="1"/>
+                </header>
+                <sheet>
+                    <div name="button_box">
+                        <button type="linked" name="stock.count.line.count_id" string="Lines" icon="list" action="%(action_count_lines_all)d" invisible="state == 'draft'"/>
+                    </div>
+                    <h1><field name="name" readonly="1"/></h1>
+                    <field name="progress" widget="percentpie" nolabel="1" invisible="state not in ('in_progress', 'to_approve')"/>
+                    <group>
+                        <group name="scope">
+                            <field name="kind" readonly="state != 'draft'"/>
+                            <field name="warehouse_id" readonly="state != 'draft'"/>
+                            <field name="location_ids" widget="many2many_tags" readonly="state != 'draft'" domain="[('usage', 'in', ['internal', 'transit', 'view'])]" groups="stock.group_stock_multi_locations"/>
+                            <field name="product_ids" widget="many2many_tags" readonly="state != 'draft'" domain="[('type', '=', 'consu')]"/>
+                            <field name="categ_ids" widget="many2many_tags" readonly="state != 'draft'"/>
+                            <field name="company_id" readonly="state != 'draft'" groups="base.group_multi_company"/>
+                        </group>
+                        <group name="who">
+                            <field name="user_id" readonly="state in ('posted', 'cancel')"/>
+                            <field name="blind" readonly="state in ('posted', 'cancel')"/>
+                            <field name="counted_at" readonly="state != 'in_progress'" invisible="state in ('draft', 'cancel') or (state != 'in_progress' and not counted_at)"/>
+                            <field name="date_start" invisible="state == 'draft'"/>
+                            <field name="date_posted" invisible="state != 'posted'"/>
+                            <field name="posted_by_id" invisible="state != 'posted'"/>
+                            <field name="approved_by_id" invisible="not approved_by_id"/>
+                        </group>
+                    </group>
+                    <group string="Result" name="result" invisible="state == 'draft'">
+                        <group>
+                            <field name="line_count"/>
+                            <field name="counted_count"/>
+                            <field name="difference_count"/>
+                            <field name="difference_value"/>
+                        </group>
+                        <group invisible="state != 'posted'">
+                            <field name="accuracy"/>
+                            <field name="value_lost"/>
+                            <field name="value_found"/>
+                        </group>
+                    </group>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+    <record id="action_counts" model="ir.actions.act_window">
+        <field name="name">Counts</field>
+        <field name="res_model">stock.count</field>
+        <field name="view_mode">kanban,list,pivot,form</field>
+        <field name="context">{'search_default_open': 1}</field>
+        <field name="search_view_id" ref="view_count_search"/>
+        <field name="help" type="html"><p>Nothing is being counted.</p><p>Create a count of a warehouse or a few places. Nobody has to stop working: what moves while you count is taken into account.</p></field>
+    </record>
+
+    <!-- What counts add to other screens -->
+    <record id="view_product_form_counts" model="ir.ui.view">
+        <field name="name">product.product.form.counts</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="view_product_form_stock"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='default_code']" position="after">
+                <field name="barcode"/>
+            </xpath>
+            <xpath expr="//field[@name='list_price']" position="after">
+                <field name="count_value"/>
+            </xpath>
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button type="linked" name="stock.count.line.product_id" string="Counts" icon="tasks" action="%(action_product_counts)d" invisible="type != 'consu' or not id" groups="stock.group_stock_user"/>
+                <button type="linked" name="stock.count.product_ids" invisible="1"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_location_form_counts" model="ir.ui.view">
+        <field name="name">stock.location.form.counts</field>
+        <field name="model">stock.location</field>
+        <field name="inherit_id" ref="view_location_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button type="linked" name="stock.count.line.location_id" string="Counts" icon="tasks" action="%(action_location_counts)d" groups="stock.group_stock_user"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="res_config_settings_view_form_counts" model="ir.ui.view">
+        <field name="name">res.config.settings.form.stock.counts</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//app[@name='stock']" position="inside">
+                <block title="Approvals" name="approvals_setting_container">
+                    <setting id="stock_approvals">
+                        <field name="stock_approvals"/>
+                    </setting>
+                    <setting id="count_approval_value" invisible="not stock_approvals">
+                        <field name="count_approval_value"/>
+                    </setting>
+                </block>
+            </xpath>
+        </field>
+    </record>
+
+    <menuitem id="menu_stock_counts" name="Counts" parent="menu_stock_operations" action="action_counts" sequence="80" groups="stock.group_stock_user"/>
+    <menuitem id="menu_stock_count_now" name="Count Now" parent="menu_stock_operations" action="action_count_lines_mine" sequence="90" groups="stock.group_stock_user"/>
+    <menuitem id="menu_stock_count_accuracy" name="Count Accuracy" parent="menu_stock_reporting" action="action_count_accuracy" sequence="60" groups="stock.group_stock_user"/>
+</odoo>

@@ -1,0 +1,7 @@
+{
+  "name": "stock",
+  "version": "1.2",
+  "summary": "Inventory: units of measure, product categories and products, where stock lives, and the transfers that move it",
+  "depends": ["contacts"],
+  "data": ["security/stock_security.xml", "security/ir.model.access.csv", "data/uom_data.xml", "data/product_data.xml", "data/stock_data.xml", "data/stock_batch_data.xml", "data/stock_company_data.xml", "data/stock_route_data.xml", "data/lot_data.xml", "data/package_data.xml", "views/uom_views.xml", "views/product_views.xml", "views/stock_config_views.xml", "views/lot_views.xml", "views/picking_views.xml", "views/backorder_views.xml", "views/move_views.xml", "views/lot_transfer_views.xml", "views/quant_views.xml", "views/overview_views.xml", "views/stock_product_views.xml", "views/stock_partner_views.xml", "views/picking_document_views.xml", "views/stock_batch_views.xml", "views/stock_batch_document_views.xml", "views/stock_batch_transfer_views.xml", "data/count_data.xml", "views/count_views.xml", "views/approval_views.xml", "views/count_document_views.xml", "views/scrap_views.xml", "views/return_views.xml", "views/correct_views.xml", "views/putaway_views.xml", "views/steps_views.xml", "views/package_views.xml", "views/product_screen_views.xml", "views/stock_report_views.xml", "views/forecast_views.xml", "views/put_in_pack_views.xml"]
+}

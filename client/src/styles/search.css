@@ -1,0 +1,369 @@
+/* The search field over a view (SearchBox.vue), what its arrow opens (SearchPanel.vue), custom filters and kept searches. */
+
+.cp-search {
+  position: relative;
+}
+
+.searchbox {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 34px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+
+.searchbox:focus-within {
+  border-color: var(--accent);
+}
+
+.searchbox .search {
+  flex: 1;
+  min-width: 90px;
+  width: auto;
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  outline: none;
+}
+
+.facets {
+  display: contents;
+}
+
+.facet {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 4px 0 8px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-soft-ink);
+  font-size: 12.5px;
+  white-space: nowrap;
+  gap: 5px;
+  max-width: 340px;
+  outline: none;
+  animation: chip-in var(--dur-fast) var(--ease-out);
+}
+
+.facet:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.facet.opens {
+  cursor: pointer;
+}
+
+.facet.opens:hover {
+  filter: brightness(1.08);
+}
+
+.facet-icon {
+  flex: none;
+}
+
+.facet.star .facet-icon {
+  color: var(--accent);
+}
+
+.facet-label {
+  flex: none;
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.facet-label::after {
+  content: ':';
+}
+
+.facet-words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes chip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+
+/* The lines under what is typed: what it could be looked for in. */
+.search-offers {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 25;
+  max-height: min(60vh, 420px);
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3);
+  list-style: none;
+  animation: drop-in var(--dur-fast) var(--ease-out);
+}
+
+.search-offer {
+  position: relative;
+  padding: 7px 10px 7px 30px;
+  overflow: hidden;
+  border-radius: 4px;
+  cursor: pointer;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-offer.deep {
+  padding-left: 48px;
+}
+
+.search-offer.on {
+  background: var(--hover);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.search-offer.none {
+  color: var(--ink-soft);
+  cursor: default;
+}
+
+.offer-more {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 26px;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.offer-more.open {
+  transform: rotate(90deg);
+}
+
+.facet.group {
+  background: var(--hover);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+.search-toggle {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: none;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.search-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 24;
+}
+
+.search-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  width: max(100%, min(740px, 92vw)); /* three columns need more room than the field has */
+  max-height: min(72vh, 660px);
+  margin-left: calc(max(100%, min(740px, 92vw)) / -2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: 25;
+  display: flex;
+  gap: 8px;
+  padding: 10px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3);
+}
+
+.sp-col {
+  flex: 1;
+  min-width: 0;
+}
+
+.sp-col + .sp-col {
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+
+.sp-title .facet-icon {
+  margin-right: 6px;
+  color: var(--accent);
+  vertical-align: -2px;
+}
+
+/* Filters between two lines are one set: any of them is enough. */
+.sp-set + .sp-set:not(:empty) {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.sp-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.sp-item.broken {
+  color: var(--ink-soft);
+  text-decoration: line-through;
+  cursor: default;
+}
+
+/* A date: its months, quarters and years, or its steps, under it. */
+.sp-opens {
+  display: flex;
+  justify-content: space-between;
+}
+
+.sp-steps {
+  margin: 0 0 4px 14px;
+  border-left: 2px solid var(--line-soft);
+  animation: drop-in var(--dur-fast) var(--ease-out);
+}
+
+/* Custom filters and groupings (CustomFilter.vue, RuleGroup.vue): rules as lines of choices. */
+.sp-add {
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 4px 4px;
+  color: var(--accent);
+}
+
+.sp-custom-group {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.rule-group {
+  display: grid;
+  gap: 8px;
+}
+
+.rule-group.inner {
+  padding: 10px 12px;
+  border-left: 2px solid var(--accent-soft);
+  background: var(--hover);
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+
+.rule-mode select {
+  width: auto;
+}
+
+.rule-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 8px;
+  align-items: start;
+}
+
+.rule-line > .rule-group {
+  grid-column: 1;
+}
+
+.rule-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rule-field,
+.rule-op {
+  flex: 0 1 220px;
+  min-width: 140px;
+}
+
+.rule-value {
+  flex: 1 1 200px;
+  min-width: 140px;
+}
+
+.rule-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  align-items: center;
+}
+
+.rule-x {
+  grid-column: 2;
+  grid-row: 1;
+  margin-top: 6px;
+}
+
+.rule-add {
+  display: flex;
+  gap: 8px;
+}
+
+.rule-code {
+  width: 100%;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 13px;
+}
+
+.rule-archived,
+.rule-write {
+  display: inline-block;
+  margin-top: 10px;
+}
+
+/* A saved search, with its × where it is one's own; the name of the one being saved. */
+.sp-saved {
+  display: flex;
+  align-items: center;
+}
+.sp-saved .sp-item {
+  flex: 1;
+}
+.sp-name {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 8px;
+}
+.sp-name .f-input {
+  min-width: 0;
+}
+.sp-share {
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  cursor: pointer;
+  padding: 0 4px;
+}
+.sp-share:hover {
+  color: var(--accent);
+}
+.share-search {
+  display: grid;
+  gap: 8px;
+  min-width: 380px;
+}
+.share-first {
+  display: block;
+}

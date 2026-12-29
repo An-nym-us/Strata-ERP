@@ -1,6 +1,20 @@
 // Reading what a request to the exchange says (RequestParts.h).
 #include "exchange/RequestParts.h"
 #include "basics/Crypto.h"
+#include "basics/WorkMeasure.h"
+#include "exchange/Exchange.h"
+#include "exchange/Sheets.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <memory>
+#include <string>
+#include <string_view>
+
+#include <Strata/Sdk.h>
+
+#define LOCTEXT_NAMESPACE "Exchange"
 
 namespace Strata::Server::Exchange
 {
@@ -50,21 +64,32 @@ namespace Strata::Server::Exchange
 
 	const FJson& ListOf(const FJson& In, const char* Key, const char* What)
 	{
-		if (!In.contains(Key) || !In[Key].is_array()) // untested (without "!In.contains(Key)"): a name that is not there would be read
+		if (!In.contains(Key) || !In[Key].is_array())
 		{
 			RefuseImport("\"" + std::string(Key) + "\" is " + What);
 		}
 		return In[Key];
 	}
 
-	std::string FileBytes(const std::string& Name, const std::vector<Sheets::FRow>& Rows, const std::string& Format)
+	void RequireFewLines(size_t Lines, size_t Width)
 	{
-		return Format == "csv" ? Sheets::ToCsv(Rows) : Sheets::ToXlsx(Name, Rows);
+		if (Lines * Width > Sheets::MostWritten) // untested (> as >=): one value more or less
+		{
+			throw FError(FLocText::Format(LOCTEXT("TooMuch", "This would be more than {0} values. Choose fewer records or fewer fields."), static_cast<int64_t>(Sheets::MostWritten)));
+		}
 	}
 
-	FJson FileJson(const std::string& Name, const std::vector<Sheets::FRow>& Rows, const std::string& Format)
+	std::unique_ptr<Sheets::ISheetWriter> WriterOf(const std::string& Name, size_t Rows, const std::string& Format)
 	{
-		return FJson{{"name", Name + "." + Format}, {"data", Crypto::ToBase64(FileBytes(Name, Rows, Format), Crypto::EBase64::Standard)}};
+		return Format == "csv" ? Sheets::WriteCsv() : Sheets::WriteXlsx(Name, Rows);
+	}
+
+	FJson FileJson(const std::string& Name, std::string_view Bytes)
+	{
+		FWorkMeasure::CountAnswer(2 * ((Bytes.size() / 3 * 4) + 4)); // the text, and once more in the answer as it is sent
+		return FJson{{"name", Name}, {"data", Crypto::ToBase64(Bytes, Crypto::EBase64::Standard)}};
 	}
 
 } // namespace Strata::Server::Exchange
+
+#undef LOCTEXT_NAMESPACE

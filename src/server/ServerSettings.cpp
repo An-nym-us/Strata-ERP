@@ -1,20 +1,42 @@
 // The server's settings: one table says for each where it may be given and what it means; the command line, the settings file,
 // the list of options and the file to begin with are all read from it.
+#include <Strata/TextPatterns.h>
+
 #include "server/ServerSettings.h"
 #include "crashes/CrashReport.h"
+#include "server/Acme.h"
+#include "server/BucketRequest.h"
+#include "server/CrashSending.h"
+#include "server/MonitorReport.h"
+#include "server/RedisBridge.h"
+#include "wire/OutgoingRule.h"
+#include "wire/RedisTalk.h"
 
+#include "basics/ComputerMemory.h"
 #include "basics/ConfigFile.h"
 #include "basics/Text.h"
 #include "basics/Values.h"
+#include "storage/PostgresReach.h"
 
 #include <Strata/Sdk.h>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <ios>
 #include <iterator>
 #include <optional>
-#include <regex>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <thread>
+#include <utility>
+#include <vector>
 
 namespace Strata::Server
 {
@@ -28,14 +50,14 @@ namespace Strata::Server
 
 		// The settings' own place for one of them.
 		template <auto Member>
-		auto& PlaceOf(FServerSettings& Settings)
+		auto& PlaceOf(FServerSettings& Settings) noexcept
 		{
 			return Settings.*Member;
 		}
 
 		// A member of one part of the settings (the bucket, where certificates are asked for, the monitor hub, Sentry).
 		template <auto Part, auto Member>
-		auto& PartOf(FServerSettings& Settings)
+		auto& PartOf(FServerSettings& Settings) noexcept
 		{
 			return (Settings.*Part).*Member;
 		}
@@ -48,99 +70,114 @@ namespace Strata::Server
 			FNumberMember Number = nullptr;
 			FChoiceMember Choice = nullptr;
 
-			FTarget(FTextMember To) : Text(To)
+			constexpr FTarget() = default;
+			constexpr FTarget(FTextMember To) noexcept : Text(To)
 			{
 			}
-			FTarget(FListMember To) : List(To)
+			constexpr FTarget(FListMember To) noexcept : List(To)
 			{
 			}
-			FTarget(FNumberMember To) : Number(To)
+			constexpr FTarget(FNumberMember To) noexcept : Number(To)
 			{
 			}
-			FTarget(FChoiceMember To) : Choice(To)
+			constexpr FTarget(FChoiceMember To) noexcept : Choice(To)
 			{
 			}
 		};
 
 		struct FSetting
 		{
-			const char* Name;     // in the file; empty: only on the command line
-			const char* Options;  // on the command line, a space between them; empty: only in the file
-			const char* Variable; // the environment variable that counts before the file; empty: none
-			FTarget To;           // where its value goes
-			const char* About;    // what it is for
-			const char* Example;  // in the file to begin with
-			bool bPath = false;   // a file or folder: in the file it is meant from the folder the file is in
+			const char* Name{};     // in the file; empty: only on the command line
+			const char* Options{};  // on the command line, a space between them; empty: only in the file
+			const char* Variable{}; // the environment variable that counts before the file; empty: none
+			FTarget To{};           // where its value goes
+			const char* About{};    // what it is for
+			const char* Example{};  // in the file to begin with
+			bool bPath = false;     // a file or folder: in the file it is meant from the folder the file is in
 			int Least = 0, Most = 0;
 		};
 
+		constexpr int MostMegabytes = 1024 * 1024; // the most memory a setting takes, said in them
+
 		// The names are Odoo's where Odoo has the setting, and so are the variables (PostgreSQL's own).
-		const FSetting Settings[] = {
-			{"addons_path", "--addons-path", "", &PlaceOf<&FServerSettings::AppsFolders>, "the folders with the apps, a comma between them", "apps", true},
-			{"db_host", "--db_host", "PGHOST", &PlaceOf<&FServerSettings::DatabaseHost>, "the computer PostgreSQL runs on", "localhost"},
-			{"db_port", "--db_port", "PGPORT", &PlaceOf<&FServerSettings::DatabasePort>, "the port PostgreSQL answers on", "5432", false, 1, 65535},
-			{"db_user", "-r --db_user", "PGUSER", &PlaceOf<&FServerSettings::DatabaseUser>, "the PostgreSQL user", "strata"},
-			{"db_password", "", "PGPASSWORD", &PlaceOf<&FServerSettings::DatabasePassword>, "that user's password. Keep this file to yourself once it is in here", ""},
-			{"db_name", "-d --database", "", &PlaceOf<&FServerSettings::DatabaseName>, "the database that keeps the records", "strata"},
-			{"dbfilter", "--db-filter", "", &PlaceOf<&FServerSettings::DatabaseFilter>,
-		     "many databases in place of db_name, each under web addresses of its own: %d is the first part of the address (acme.example.com opens acme), %h all of it", "%d"},
-			{"list_db", "--no-database-list", "", &PlaceOf<&FServerSettings::bDatabaseManager>,
-		     "no: there is no database manager. With dbfilter it is at /#/databases of an address that opens no database, and makes, copies, backs up, brings back and removes databases", "True"},
-			{"admin_passwd", "", "", &PlaceOf<&FServerSettings::MasterPassword>, "the master password of the database manager, sealed: `strata master-password` asks for one and writes it here. Without it the manager does nothing", ""},
-			{"db_manager_everywhere", "", "", &PlaceOf<&FServerSettings::bManagerEverywhere>, "the database manager answers other computers too, and not this one alone", "False"},
-			{"pg_path", "--pg_path", "", &PlaceOf<&FServerSettings::PostgresPrograms>, "the folder with PostgreSQL's pg_dump and pg_restore, which backups need, when the system does not find them by itself", "", true},
-			{"db_sslmode", "--db_sslmode", "PGSSLMODE", &PlaceOf<&FServerSettings::DatabaseEncryption>,
-		     "how the connection to PostgreSQL is encrypted: disable, allow, prefer, require, verify-ca or verify-full", "prefer"},
-			{"", "--db", "STRATA_DATABASE", &PlaceOf<&FServerSettings::Storage>, "the same in one text, for example postgres:dbname=mydb", ""},
-			{"data_dir", "-D --data-dir", "", &PlaceOf<&FServerSettings::DataFolder>, "where the files people add are kept, in filestore/<database>. A backup needs them too", "data", true},
-			{"files_dir", "--files", "", &PlaceOf<&FServerSettings::Files>, "another folder for those files. Several servers of one database share one", "", true},
-			{"s3_endpoint", "--s3-endpoint", "", &PartOf<&FServerSettings::Bucket, &FBucketPlace::Address>,
-		     "the address of an S3 store, to keep those files there instead: for several servers that share no folder. Files already in the folder are brought over", ""},
-			{"s3_region", "--s3-region", "AWS_REGION", &PartOf<&FServerSettings::Bucket, &FBucketPlace::Region>, "the store's region, as its provider calls it", "us-east-1"},
-			{"s3_bucket", "--s3-bucket", "", &PartOf<&FServerSettings::Bucket, &FBucketPlace::Bucket>, "the bucket in it, made beforehand and closed to the public. Several databases can share one", ""},
-			{"s3_access_key", "", "AWS_ACCESS_KEY_ID", &PartOf<&FServerSettings::Bucket, &FBucketPlace::AccessKey>, "the name of the key that may read, write, list and delete in the bucket, and nothing else", ""},
-			{"s3_secret_key", "", "AWS_SECRET_ACCESS_KEY", &PartOf<&FServerSettings::Bucket, &FBucketPlace::SecretKey>, "that key's secret. Keep this file to yourself once it is in here", ""},
-			{"s3_certificates", "", "", &PartOf<&FServerSettings::Bucket, &FBucketPlace::Certificates>, "a PEM file with who signed the store's certificate, when it is your own", "", true},
-			{"secrets_dir", "--secrets", "", &PlaceOf<&FServerSettings::Secrets>,
-		     "where the key is kept that seals the passwords of mailboxes: this user's own data unless said. A backup needs it too, and several servers of one database need the same", "", true},
-			{"http_interface", "--http-interface --address", "", &PlaceOf<&FServerSettings::Address>,
-		     "127.0.0.1: only this computer connects. 0.0.0.0 or one address of this computer: others may too, always encrypted", "127.0.0.1"},
-			{"http_port", "-p --http-port --port", "", &PlaceOf<&FServerSettings::Port>, "the port people connect to", "8700", false, 1, 65535},
-			{"http_enable", "--no-http --only-jobs", "", &PlaceOf<&FServerSettings::bAnswers>, "no: it only runs background jobs, beside another server of the same database", "True"},
-			{"https", "--https", "", &PlaceOf<&FServerSettings::bEncrypt>, "encrypt connections from this computer as well", "False"},
-			{"certificate", "--certificate", "", &PlaceOf<&FServerSettings::Certificate>, "the certificate connections are encrypted with, instead of Strata's own", "", true},
-			{"certificate_key", "--key", "", &PlaceOf<&FServerSettings::Key>, "the key that certificate was made for", "", true},
-			{"server_names", "--name", "", &PlaceOf<&FServerSettings::Names>, "other names people reach the server under, for its own certificate", ""},
-			{"proxy_from", "--proxy-from", "", &PlaceOf<&FServerSettings::TrustedProxies>,
-		     "the addresses of the proxies or tunnels in front of this server (127.0.0.1 for one on this computer): only from them is X-Forwarded-For believed, so that logins are recorded and slowed by the visitor's own address", ""},
-			{"acme_directory", "--acme-directory", "", &PartOf<&FServerSettings::Acme, &Acme::FAcmePlace::Directory>,
-		     "a certificate authority's ACME directory, to have certificates given out and renewed by themselves: https://acme-v02.api.letsencrypt.org/directory is Let's Encrypt's", ""},
-			{"acme_names", "--acme-names", "", &PartOf<&FServerSettings::Acme, &Acme::FAcmePlace::Names>, "the names of the internet the certificate is for, a comma between them: each reaches this server from outside, on port 80 too", ""},
-			{"acme_email", "--acme-email", "", &PartOf<&FServerSettings::Acme, &Acme::FAcmePlace::Email>, "whom the certificate authority tells when something is wrong with the certificates; may stay empty", ""},
-			{"acme_agree_terms", "", "", &PartOf<&FServerSettings::Acme, &Acme::FAcmePlace::AgreedTerms>, "the address of the certificate authority's terms, once read: agrees to them. When they change, Strata says so and asks for none until this is changed too", ""},
-			{"acme_http_port", "--acme-http-port", "", &PartOf<&FServerSettings::Acme, &Acme::FAcmePlace::ChallengePort>, "where the certificate authority asks whether this server answers under its names (plain HTTP): 80 unless something in front passes it on from there", "80", false, 1, 65535},
-			{"acme_ca_file", "", "", &PartOf<&FServerSettings::Acme, &Acme::FAcmePlace::TrustedFile>, "a PEM file with who signed the certificate authority's own certificate, for an authority of your own; empty: the system's", "", true},
-			{"monitor_url", "--monitor-url", "", &PartOf<&FServerSettings::Monitor, &FMonitorPlace::Address>, "where the monitor hub beside Strata takes this server's reports (monitor/README.md): https://, or http:// to this computer", ""},
-			{"monitor_key", "", "", &PartOf<&FServerSettings::Monitor, &FMonitorPlace::Key>, "this server's report key, the one in its [server:<name>] key_file of the hub", ""},
-			{"monitor_name", "", "", &PartOf<&FServerSettings::Monitor, &FMonitorPlace::Name>, "what the monitor hub calls this server; empty: the computer's name", ""},
-			{"monitor_ca_file", "", "", &PartOf<&FServerSettings::Monitor, &FMonitorPlace::TrustedFile>, "a PEM file with who signed the monitor hub's certificate, for one of your own; empty: the system's", "", true},
-			{"sentry_dsn", "", "", &PartOf<&FServerSettings::Sentry, &FSentrySetting::Address>, "where crash reports go, as Sentry gives it (https://<key>@<host>/<project>), its own servers or one of yours; empty: nowhere. What leaves is in the README", ""},
-			{"sentry_ca_file", "", "", &PartOf<&FServerSettings::Sentry, &FSentrySetting::TrustedFile>, "a PEM file with who signed that server's certificate, for one of your own; empty: the system's", "", true},
-			{"redis_url", "--redis", "", &PartOf<&FServerSettings::Redis, &FRedisSetting::Address>,
-		     "a Redis the servers of this database share, so they tell each other at once of changes and new jobs: redis://localhost:6379/0, or rediss:// to encrypt, as it has to be to another computer. Optional: without it they learn of them from the database, a little later", ""},
-			{"redis_user", "", "", &PartOf<&FServerSettings::Redis, &FRedisSetting::User>, "the name Redis knows Strata by, when it has users (ACL)", ""},
-			{"redis_password", "", "REDISCLI_AUTH", &PartOf<&FServerSettings::Redis, &FRedisSetting::Password>, "its password. Keep this file to yourself once it is in here", ""},
-			{"redis_ca_file", "", "", &PartOf<&FServerSettings::Redis, &FRedisSetting::TrustedFile>, "a PEM file with who signed Redis's certificate, for one of your own; empty: the system's", "", true},
-			{"client_dir", "--client", "", &PlaceOf<&FServerSettings::Client>, "the folder with the built web client", "client/dist", true},
-			{"max_cron_threads", "--max-cron-threads --jobs", "", &PlaceOf<&FServerSettings::Jobs>, "how many background jobs run at the same time, 0 for none here", "2", false, 0, 64},
-			{"limit_time_real", "--limit-time-real", "", &PlaceOf<&FServerSettings::RequestSeconds>, "how many seconds a request may keep the database working on one statement, 0 for no limit; background jobs have none", "120", false, 0, 86400},
-			{"limit_memory_mb", "--limit-memory-mb", "STRATA_MEMORY_MB", &PlaceOf<&FServerSettings::MemoryMb>, "how many MB of records one request may hold, 0 for no limit", "0", false, 0, 1 << 20},
-			{"", "-i --init --install", "", &PlaceOf<&FServerSettings::Install>, "install these apps first, a comma between them", ""},
-			{"", "-u --update --upgrade", "", &PlaceOf<&FServerSettings::Upgrade>, "load these apps' data files again", ""},
-		};
+		constexpr auto Settings = std::to_array<FSetting>({
+			{.Name = "addons_path", .Options = "--addons-path", .Variable = "", .To = &PlaceOf<&FServerSettings::AppsFolders>, .About = "the folders with the apps, a comma between them", .Example = "apps", .bPath = true},
+			{.Name = "db_host", .Options = "--db_host", .Variable = "PGHOST", .To = &PlaceOf<&FServerSettings::DatabaseHost>, .About = "the computer PostgreSQL runs on", .Example = "localhost"},
+			{.Name = "db_port", .Options = "--db_port", .Variable = "PGPORT", .To = &PlaceOf<&FServerSettings::DatabasePort>, .About = "the port PostgreSQL answers on", .Example = "5432", .bPath = false, .Least = 1, .Most = 65535},
+			{.Name = "db_user", .Options = "-r --db_user", .Variable = "PGUSER", .To = &PlaceOf<&FServerSettings::DatabaseUser>, .About = "the PostgreSQL user", .Example = "strata"},
+			{.Name = "db_password", .Options = "", .Variable = "PGPASSWORD", .To = &PlaceOf<&FServerSettings::DatabasePassword>, .About = "that user's password. Keep this file to yourself once it is in here", .Example = ""},
+			{.Name = "db_name", .Options = "-d --database", .Variable = "", .To = &PlaceOf<&FServerSettings::DatabaseName>, .About = "the database that keeps the records", .Example = "strata"},
+			{.Name = "dbfilter", .Options = "--db-filter", .Variable = "", .To = &PlaceOf<&FServerSettings::DatabaseFilter>, .About = "many databases in place of db_name, each under web addresses of its own: %d is the first part of the address (acme.example.com opens acme), %h all of it", .Example = "%d"},
+			{.Name = "list_db", .Options = "--no-database-list", .Variable = "", .To = &PlaceOf<&FServerSettings::bDatabaseManager>, .About = "no: there is no database manager. With dbfilter it is at /#/databases of an address that opens no database, and makes, copies, backs up, brings back and removes databases", .Example = "True"},
+			{.Name = "admin_passwd", .Options = "", .Variable = "", .To = &PlaceOf<&FServerSettings::MasterPassword>, .About = "the master password of the database manager, sealed: `strata master-password` asks for one and writes it here. Without it the manager does nothing", .Example = ""},
+			{.Name = "db_manager_everywhere", .Options = "", .Variable = "", .To = &PlaceOf<&FServerSettings::bManagerEverywhere>, .About = "the database manager answers other computers too, and not this one alone", .Example = "False"},
+			{.Name = "db_restore_user", .Options = "", .Variable = "", .To = &PlaceOf<&FServerSettings::RestoreUser>, .About = "the PostgreSQL user a backup is brought back as, one for that alone: create role strata_restore login password '...'; grant strata_restore to strata; Without it the database manager brings no backup back", .Example = ""},
+			{.Name = "db_restore_password", .Options = "", .Variable = "", .To = &PlaceOf<&FServerSettings::RestorePassword>, .About = "that user's password. Keep this file to yourself once it is in here", .Example = ""},
+			{.Name = "pg_path", .Options = "--pg_path", .Variable = "", .To = &PlaceOf<&FServerSettings::PostgresPrograms>, .About = "the folder with PostgreSQL's pg_dump and pg_restore, which backups need, as a whole path: they are started from there and nowhere else", .Example = "", .bPath = true},
+			{.Name = "db_sslmode", .Options = "--db_sslmode", .Variable = "PGSSLMODE", .To = &PlaceOf<&FServerSettings::DatabaseEncryption>, .About = "how the connection to PostgreSQL is encrypted: disable, allow, prefer, require, verify-ca or verify-full. To another computer it is verify-full unless this file says less, which every start warns of: then others on the way can read and change everything", .Example = "verify-full"},
+			{.Name = "db_sslrootcert", .Options = "--db_sslrootcert", .Variable = "PGSSLROOTCERT", .To = &PlaceOf<&FServerSettings::DatabaseSigner>, .About = "the whole path of a PEM file with who signed PostgreSQL's certificate, or system for the authorities this computer trusts; empty: root.crt, where PostgreSQL's own programs look for it", .Example = ""},
+			{.Name = "", .Options = "--db", .Variable = "STRATA_DATABASE", .To = &PlaceOf<&FServerSettings::Storage>, .About = "the same in one text, for example postgres:dbname=mydb", .Example = ""},
+			{.Name = "data_dir", .Options = "-D --data-dir", .Variable = "", .To = &PlaceOf<&FServerSettings::DataFolder>, .About = "where the files people add are kept, in filestore/<database>. A backup needs them too", .Example = "data", .bPath = true},
+			{.Name = "files_dir", .Options = "--files", .Variable = "", .To = &PlaceOf<&FServerSettings::Files>, .About = "another folder for those files. Several servers of one database share one", .Example = "", .bPath = true},
+			{.Name = "files_most_mb", .Options = "--files-most-mb", .Variable = "", .To = &PlaceOf<&FServerSettings::MostFilesMb>, .About = "how many MB the files of one database may have together, saved on records or not yet; a picture's small copy counts as 400 KB. Past it no file is added until others are deleted. 0: as many as there is room for", .Example = "0", .bPath = false, .Least = 0, .Most = 1024 * MostMegabytes},
+			{.Name = "files_free_mb", .Options = "--files-free-mb", .Variable = "", .To = &PlaceOf<&FServerSettings::FreeDiskMb>, .About = "how many MB files always leave free of the disk their folder is on, for the other databases, the backups and PostgreSQL: where there is less no file is added, and everything else goes on. 0: files may fill it", .Example = "512", .bPath = false, .Least = 0, .Most = 1024 * MostMegabytes},
+			{.Name = "s3_endpoint", .Options = "--s3-endpoint", .Variable = "", .To = &PartOf<&FServerSettings::Bucket, &FBucketPlace::Address>, .About = "the address of an S3 store, to keep those files there instead: for several servers that share no folder. Files already in the folder are brought over", .Example = ""},
+			{.Name = "s3_region", .Options = "--s3-region", .Variable = "AWS_REGION", .To = &PartOf<&FServerSettings::Bucket, &FBucketPlace::Region>, .About = "the store's region, as its provider calls it", .Example = "us-east-1"},
+			{.Name = "s3_bucket", .Options = "--s3-bucket", .Variable = "", .To = &PartOf<&FServerSettings::Bucket, &FBucketPlace::Bucket>, .About = "the bucket in it, made beforehand and closed to the public. Several databases can share one", .Example = ""},
+			{.Name = "s3_access_key", .Options = "", .Variable = "AWS_ACCESS_KEY_ID", .To = &PartOf<&FServerSettings::Bucket, &FBucketPlace::AccessKey>, .About = "the name of the key that may read, write, list and delete in the bucket, and nothing else", .Example = ""},
+			{.Name = "s3_secret_key", .Options = "", .Variable = "AWS_SECRET_ACCESS_KEY", .To = &PartOf<&FServerSettings::Bucket, &FBucketPlace::SecretKey>, .About = "that key's secret. Keep this file to yourself once it is in here", .Example = ""},
+			{.Name = "s3_certificates", .Options = "", .Variable = "", .To = &PartOf<&FServerSettings::Bucket, &FBucketPlace::Certificates>, .About = "a PEM file with who signed the store's certificate, when it is your own", .Example = "", .bPath = true},
+			{.Name = "secrets_dir", .Options = "--secrets", .Variable = "", .To = &PlaceOf<&FServerSettings::Secrets>, .About = "where the key is kept that seals the passwords of mailboxes: this user's own data unless said. A backup needs it too, and several servers of one database need the same", .Example = "", .bPath = true},
+			{.Name = "http_interface", .Options = "--http-interface --address", .Variable = "", .To = &PlaceOf<&FServerSettings::Address>, .About = "127.0.0.1: only this computer connects. 0.0.0.0 or one address of this computer: others may too, always encrypted", .Example = "127.0.0.1"},
+			{.Name = "http_port", .Options = "-p --http-port --port", .Variable = "", .To = &PlaceOf<&FServerSettings::Port>, .About = "the port people connect to", .Example = "8700", .bPath = false, .Least = 1, .Most = 65535},
+			{.Name = "http_enable", .Options = "--no-http --only-jobs", .Variable = "", .To = &PlaceOf<&FServerSettings::bAnswers>, .About = "no: it only runs background jobs, beside another server of the same database", .Example = "True"},
+			{.Name = "https", .Options = "--https", .Variable = "", .To = &PlaceOf<&FServerSettings::bEncrypt>, .About = "encrypt connections from this computer as well", .Example = "False"},
+			{.Name = "public_demo", .Options = "--public-demo", .Variable = "", .To = &PlaceOf<&FServerSettings::bPublicDemo>, .About = "strangers are let in, as administrators too: whatever leads out of the one database is switched off for everybody, and the server does not start while something of it is left open (README.md, A public demo)", .Example = "False"},
+			{.Name = "certificate", .Options = "--certificate", .Variable = "", .To = &PlaceOf<&FServerSettings::Certificate>, .About = "the certificate connections are encrypted with, instead of Strata's own", .Example = "", .bPath = true},
+			{.Name = "certificate_key", .Options = "--key", .Variable = "", .To = &PlaceOf<&FServerSettings::Key>, .About = "the key that certificate was made for", .Example = "", .bPath = true},
+			{.Name = "server_names", .Options = "--name", .Variable = "", .To = &PlaceOf<&FServerSettings::Names>, .About = "other names people reach the server under, for its own certificate", .Example = ""},
+			{.Name = "proxy_from", .Options = "--proxy-from", .Variable = "", .To = &PlaceOf<&FServerSettings::TrustedProxies>, .About = "the addresses of the proxies or tunnels in front of this server (127.0.0.1 for one on this computer): only from them is X-Forwarded-For believed, so that logins are recorded and slowed by the visitor's own address", .Example = ""},
+			{.Name = "acme_directory", .Options = "--acme-directory", .Variable = "", .To = &PartOf<&FServerSettings::Acme, &Acme::FAcmePlace::Directory>, .About = "a certificate authority's ACME directory, to have certificates given out and renewed by themselves: https://acme-v02.api.letsencrypt.org/directory is Let's Encrypt's", .Example = ""},
+			{.Name = "acme_names", .Options = "--acme-names", .Variable = "", .To = &PartOf<&FServerSettings::Acme, &Acme::FAcmePlace::Names>, .About = "the names of the internet the certificate is for, a comma between them: each reaches this server from outside, on port 80 too", .Example = ""},
+			{.Name = "acme_email", .Options = "--acme-email", .Variable = "", .To = &PartOf<&FServerSettings::Acme, &Acme::FAcmePlace::Email>, .About = "whom the certificate authority tells when something is wrong with the certificates; may stay empty", .Example = ""},
+			{.Name = "acme_agree_terms", .Options = "", .Variable = "", .To = &PartOf<&FServerSettings::Acme, &Acme::FAcmePlace::AgreedTerms>, .About = "the address of the certificate authority's terms, once read: agrees to them. When they change, Strata says so and asks for none until this is changed too", .Example = ""},
+			{.Name = "acme_http_port", .Options = "--acme-http-port", .Variable = "", .To = &PartOf<&FServerSettings::Acme, &Acme::FAcmePlace::ChallengePort>, .About = "where the certificate authority asks whether this server answers under its names (plain HTTP): 80 unless something in front passes it on from there", .Example = "80", .bPath = false, .Least = 1, .Most = 65535},
+			{.Name = "acme_ca_file", .Options = "", .Variable = "", .To = &PartOf<&FServerSettings::Acme, &Acme::FAcmePlace::TrustedFile>, .About = "a PEM file with who signed the certificate authority's own certificate, for an authority of your own; empty: the system's", .Example = "", .bPath = true},
+			{.Name = "monitor_url", .Options = "--monitor-url", .Variable = "", .To = &PartOf<&FServerSettings::Monitor, &FMonitorPlace::Address>, .About = "where the monitor hub beside Strata takes this server's reports (monitor/README.md): https://, or http:// to this computer", .Example = ""},
+			{.Name = "monitor_key", .Options = "", .Variable = "", .To = &PartOf<&FServerSettings::Monitor, &FMonitorPlace::Key>, .About = "this server's report key, the one in its [server:<name>] key_file of the hub", .Example = ""},
+			{.Name = "monitor_name", .Options = "", .Variable = "", .To = &PartOf<&FServerSettings::Monitor, &FMonitorPlace::Name>, .About = "what the monitor hub calls this server; empty: the computer's name", .Example = ""},
+			{.Name = "monitor_ca_file", .Options = "", .Variable = "", .To = &PartOf<&FServerSettings::Monitor, &FMonitorPlace::TrustedFile>, .About = "a PEM file with who signed the monitor hub's certificate, for one of your own; empty: the system's", .Example = "", .bPath = true},
+			{.Name = "sentry_dsn", .Options = "", .Variable = "", .To = &PartOf<&FServerSettings::Sentry, &FSentrySetting::Address>, .About = "where crash reports go, as Sentry gives it (https://<key>@<host>/<project>), its own servers or one of yours; empty: nowhere. What leaves is in the README", .Example = ""},
+			{.Name = "sentry_ca_file", .Options = "", .Variable = "", .To = &PartOf<&FServerSettings::Sentry, &FSentrySetting::TrustedFile>, .About = "a PEM file with who signed that server's certificate, for one of your own; empty: the system's", .Example = "", .bPath = true},
+			{.Name = "redis_url", .Options = "--redis", .Variable = "", .To = &PartOf<&FServerSettings::Redis, &FRedisSetting::Address>, .About = "a Redis the servers of this database share, so they tell each other at once of changes and new jobs: redis://localhost:6379/0, or rediss:// to encrypt, as it has to be to another computer. Optional: without it they learn of them from the database, a little later", .Example = ""},
+			{.Name = "redis_user", .Options = "", .Variable = "", .To = &PartOf<&FServerSettings::Redis, &FRedisSetting::User>, .About = "the name Redis knows Strata by, when it has users (ACL)", .Example = ""},
+			{.Name = "redis_password", .Options = "", .Variable = "REDISCLI_AUTH", .To = &PartOf<&FServerSettings::Redis, &FRedisSetting::Password>, .About = "its password. Keep this file to yourself once it is in here", .Example = ""},
+			{.Name = "redis_ca_file", .Options = "", .Variable = "", .To = &PartOf<&FServerSettings::Redis, &FRedisSetting::TrustedFile>, .About = "a PEM file with who signed Redis's certificate, for one of your own; empty: the system's", .Example = "", .bPath = true},
+			{.Name = "client_dir", .Options = "--client", .Variable = "", .To = &PlaceOf<&FServerSettings::Client>, .About = "the folder with the built web client", .Example = "client/dist", .bPath = true},
+			{.Name = "max_cron_threads", .Options = "--max-cron-threads --jobs", .Variable = "", .To = &PlaceOf<&FServerSettings::Jobs>, .About = "how many background jobs run at the same time, 0 for none here", .Example = "2", .bPath = false, .Least = 0, .Most = 64},
+			{.Name = "limit_time_real", .Options = "--limit-time-real", .Variable = "", .To = &PlaceOf<&FServerSettings::RequestSeconds>, .About = "how many seconds a request may keep the database working on one statement, 0 for no limit", .Example = "120", .bPath = false, .Least = 0, .Most = 86400},
+			{.Name = "db_maxconn", .Options = "--db_maxconn", .Variable = "", .To = &PlaceOf<&FServerSettings::MostConnections>, .About = "how many requests of this server work with PostgreSQL at once; the others wait their turn. PostgreSQL's max_connections has to have room for this many of every server, and some more. 0 for no bound", .Example = "64", .bPath = false, .Least = 0, .Most = 10000},
+			{.Name = "limit_time_cpu_cron", .Options = "--limit-time-cpu-cron", .Variable = "", .To = &PlaceOf<&FServerSettings::JobSeconds>, .About = "how many seconds of the processor's time one background job may use, and how long the database may work on one statement of it, 0 for no limit", .Example = "3600", .bPath = false, .Least = 0, .Most = 86400},
+			{.Name = "limit_memory_mb", .Options = "--limit-memory-mb", .Variable = "STRATA_MEMORY_MB", .To = &PlaceOf<&FServerSettings::MemoryMb>, .About = "how many MB of records one request may hold, or one background job. Unless said, half of the computer's memory is shared among as many as run at once, 512 at the least. 0: no limit, which every start warns of", .Example = "1024", .bPath = false, .Least = 0, .Most = MostMegabytes},
+			{.Name = "limit_memory_all_mb", .Options = "--limit-memory-all-mb", .Variable = "", .To = &PlaceOf<&FServerSettings::AllMemoryMb>, .About = "how many MB all requests and background jobs of this server may hold together; past it a request is asked to come again in a moment. Unless said, half of the computer's memory. With dbfilter it is shared among the databases. 0: no limit", .Example = "8192", .bPath = false, .Least = 0, .Most = MostMegabytes},
+			{.Name = "limit_time_request", .Options = "--limit-time-request", .Variable = "", .To = &PlaceOf<&FServerSettings::WholeRequestSeconds>, .About = "how many seconds a whole request may take, all the calls it brings together, 0 for no limit. Unless said, an hour, and 120 in a public demo. Installing and upgrading apps takes as long as it does", .Example = "3600", .bPath = false, .Least = 0, .Most = 86400},
+			{.Name = "limit_time_batch", .Options = "--limit-time-batch", .Variable = "", .To = &PlaceOf<&FServerSettings::BatchSeconds>, .About = "how many seconds an all-or-nothing batch (/api/rpc/atomic) may take, all its calls together: the records it changed wait for its end. 0 for no limit but limit_time_request", .Example = "600", .bPath = false, .Least = 0, .Most = 86400},
+			{.Name = "limit_time_restore", .Options = "--limit-time-restore", .Variable = "", .To = &PlaceOf<&FServerSettings::RestoreSeconds>, .About = "how many seconds the database manager may take to bring one backup back, in all; past that it is given up, and nothing of it is left. Unless said, three days; a backup of many hundred gigabytes may need more. 0: no limit", .Example = "259200", .bPath = false, .Least = 0, .Most = 2592000},
+			{.Name = "demo_disk_mb", .Options = "--demo-disk-mb", .Variable = "", .To = &PlaceOf<&FServerSettings::DemoDiskMb>, .About = "how many MB the database and files of a public demo may take: past it nothing new is written until the demo is put back to its beginning, and files made for visitors (exports, prints) take a quarter of it at the most", .Example = "2048", .bPath = false, .Least = 1, .Most = MostMegabytes},
+			{.Name = "", .Options = "-i --init --install", .Variable = "", .To = &PlaceOf<&FServerSettings::Install>, .About = "install these apps first, a comma between them", .Example = ""},
+			{.Name = "", .Options = "-u --update --upgrade", .Variable = "", .To = &PlaceOf<&FServerSettings::Upgrade>, .About = "load these apps' data files again", .Example = ""},
+			{.Name = "mail_connections", .Options = "", .Variable = "", .To = &PlaceOf<&FServerSettings::bMailConnections>, .About = "no: Strata connects to nothing that people name in the mail settings, inside or outside: it sends and fetches no mail and asks no provider for permissions. For a server strangers may log in to as administrators, such as a demonstration", .Example = "True"},
+			{.Name = "mail_inside_addresses", .Options = "", .Variable = "", .To = &PlaceOf<&FServerSettings::InsideMail>, .About = "mail servers inside this computer or its network that the mail settings may name, a comma between them: a name or an address, with :port for another port than mail's usual ones (mail.inside.example, 10.0.0.5:2525). Empty: Strata connects to no address inside, whatever an administrator writes into the mail settings", .Example = ""},
+			{.Name = "mail_refused_addresses", .Options = "", .Variable = "", .To = &PlaceOf<&FServerSettings::RefusedMail>, .About = "further addresses and networks that count as inside, a comma between them, for those this computer cannot tell by itself: the public address of its router or its Docker host, a network of the company elsewhere (203.0.113.5, 198.51.100.0/24, 2001:db8:1::/48). mail_inside_addresses can still name one place in them", .Example = ""},
+			// What the server loads (465).
+			{.Name = "apps_allowed", .Options = "--apps-allowed", .Variable = "STRATA_APPS_ALLOWED", .To = &PlaceOf<&FServerSettings::AllowedApps>, .About = "the list of the app libraries this server may load, each with its SHA-256: `strata apps allow` writes it, apps.allowed beside this file unless said. Only whoever runs the computer should be able to change it", .Example = "apps.allowed", .bPath = true},
+			{.Name = "apps_trust_folder", .Options = "--apps-trust-folder", .Variable = "", .To = &PlaceOf<&FServerSettings::bTrustAppsFolder>, .About = "yes: every library in the apps folders is loaded, listed or not, as a developer's own computer needs it. Whoever can put a file there then runs code in the server, so it needs allow_unsafe_start too", .Example = "False"},
+			{.Name = "allow_unsafe_start", .Options = "--allow-unsafe-start", .Variable = "", .To = &PlaceOf<&FServerSettings::bAllowUnsafeStart>, .About = "yes: it starts although its own account, or another ordinary one, can change the program, the apps folders, the list, the web client or this file, or although it has an administrator's rights: for a computer that only you use. Said in this file, it counts while no other account can change the file. No: it says what is wrong and does not start", .Example = "False"},
+			{.Name = "apps_read_once", .Options = "--apps-read-once", .Variable = "", .To = &PlaceOf<&FServerSettings::bReadAppsOnce>, .About = "yes: the apps folders and the list are read when the server starts, and only then: for a server strangers use. No: a new version put beside a running server is found within half a minute", .Example = "False"},
+		});
 
 		// The options that take no value and say no.
-		bool IsNo(const std::string& Option)
+		bool IsNo(const std::string& Option) noexcept
 		{
 			return Option == "--no-http" || Option == "--only-jobs" || Option == "--no-database-list";
 		}
@@ -149,7 +186,7 @@ namespace Strata::Server
 		class FSettingsReader
 		{
 		public:
-			FServerSettings Found;
+			FServerSettings Found{};
 
 			// The folder a path in the settings file is meant from; empty: as it stands.
 			void SetFolder(const std::filesystem::path& Of)
@@ -159,22 +196,22 @@ namespace Strata::Server
 			// `Said` names the setting as whoever gave it wrote it.
 			void Take(const FSetting& Setting, const std::string& Said, const std::string& Value)
 			{
-				if (Setting.To.Text)
+				if (Setting.To.Text != nullptr)
 				{
-					TakeText(Setting.To.Text, Setting.bPath ? Placed(Value) : Value);
+					TakeText(Setting.To.Text(Found), Setting.bPath ? Placed(Value) : Value);
 				}
-				else if (Setting.To.List)
+				else if (Setting.To.List != nullptr)
 				{
-					TakeList(Setting.To.List, Value, Setting.bPath);
+					TakeList(Setting.To.List(Found), Value, Setting.bPath);
 				}
-				else if (Setting.To.Number)
+				else if (Setting.To.Number != nullptr)
 				{
-					const std::optional<int64_t> Read = Core::WholeNumber(Value);
+					const std::optional<int64_t> Read = Core::WholeNumber(Core::Trimmed(Value)); // as MemoryLimits.cpp takes the variable they share
 					if (!Read || *Read < Setting.Least || *Read > Setting.Most)
 					{
 						throw FError(Said + " takes a number from " + std::to_string(Setting.Least) + " to " + std::to_string(Setting.Most));
 					}
-					Setting.To.Number(Found) = static_cast<int>(*Read);
+					Setting.To.Number(Found) = NumberAs<int>(*Read);
 				}
 				else
 				{
@@ -183,25 +220,23 @@ namespace Strata::Server
 			}
 
 		private:
-			std::filesystem::path Folder;
+			std::filesystem::path Folder{};
 
-			std::string Placed(const std::string& Path) const
+			[[nodiscard]] std::string Placed(const std::string& Path) const
 			{
 				return Core::Utf8Of((Folder / Core::PathFrom(Path)).lexically_normal()); // a whole path stays as it is
 			}
 			// A database named in one text takes the place of one named by db_name; the other way round, Complete makes the text anew.
-			void TakeText(FTextMember Text, const std::string& Value)
+			void TakeText(std::string& Place, const std::string& Value)
 			{
-				std::string& Place = Text(Found);
 				Place = Value;
 				if (&Place == &Found.Storage)
 				{
 					Found.DatabaseName.clear();
 				}
 			}
-			void TakeList(FListMember List, const std::string& Value, bool bPath)
+			void TakeList(std::vector<std::string>& Place, const std::string& Value, bool bPath) const
 			{
-				std::vector<std::string>& Place = List(Found);
 				Place.clear();
 				for (size_t At = 0; At <= Value.size();)
 				{
@@ -213,10 +248,9 @@ namespace Strata::Server
 					At = End + 1;
 				}
 			}
-			static bool YesOrNo(const std::string& Said, std::string Value)
+			static bool YesOrNo(const std::string& Said, std::string_view Given)
 			{
-				std::ranges::transform(Value, Value.begin(), [](unsigned char Letter)
-				{ return static_cast<char>(std::tolower(Letter)); });
+				const std::string Value = Core::Lower(Given);
 				const bool bYes = Value == "true" || Value == "yes" || Value == "on" || Value == "1";
 				if (!bYes && Value != "false" && Value != "no" && Value != "off" && Value != "0")
 				{
@@ -227,9 +261,22 @@ namespace Strata::Server
 		};
 
 		// A file's setting left as Odoo writes one that is not set.
-		bool IsUnset(const FSetting& Setting, const std::string& Value)
+		bool IsUnset(const FSetting& Setting, const std::string& Value) noexcept
 		{
-			return Value.empty() || Value == "None" || (Value == "False" && !Setting.To.Choice);
+			return Value.empty() || Value == "None" || (Value == "False" && (Setting.To.Choice == nullptr));
+		}
+
+		// The setting of this name in a file; none, when it is no setting of Strata's.
+		const FSetting* SettingNamed(std::string_view Name) noexcept
+		{
+			for (const FSetting& One : Settings)
+			{
+				if (Name == One.Name)
+				{
+					return &One;
+				}
+			}
+			return nullptr;
 		}
 
 		void ReadFile(FSettingsReader& Reader, const std::filesystem::path& File, std::vector<std::string>& Warnings)
@@ -248,11 +295,10 @@ namespace Strata::Server
 				for (const Core::FConfigEntry& Entry : Core::ReadConfigText(Text))
 				{
 					const std::string Where = "line " + std::to_string(Entry.Line) + ": " + Entry.Name;
-					const auto Setting = std::ranges::find_if(Settings, [&Entry](const FSetting& One)
-					{ return Entry.Name == One.Name; });
-					if (Setting == std::end(Settings))
+					const FSetting* const Setting = SettingNamed(Entry.Name);
+					if (Setting == nullptr)
 					{
-						Warnings.push_back(Named + ", " + Where + " is no setting of Strata's, and left out");
+						Warnings.push_back(std::string(Named).append(", ").append(Where).append(" is no setting of Strata's, and left out"));
 					}
 					else if (!IsUnset(*Setting, Entry.Value))
 					{
@@ -275,24 +321,24 @@ namespace Strata::Server
 				const FSetting* Setting;
 				std::string Option, Value;
 			};
-			std::vector<FOne> Given;
-			std::string File;
+			std::vector<FOne> Given{};
+			std::string File{};
 
 			FGivenOptions(const std::vector<std::string>& Words, std::vector<std::string>& Left)
 			{
 				for (size_t At = 0; At < Words.size(); ++At)
 				{
-					const std::string& Word = Words[At];
+					const std::string& Word = Words.at(At);
 					const bool bFile = Word == "-c" || Word == "--config";
 					const FSetting* const Setting = SettingOf(Word);
-					if (!bFile && !Setting)
+					if (!bFile && (Setting == nullptr))
 					{
 						Left.push_back(Word);
 						continue;
 					}
-					if (Setting && Setting->To.Choice)
+					if ((Setting != nullptr) && (Setting->To.Choice != nullptr))
 					{
-						Given.push_back({Setting, Word, IsNo(Word) ? "False" : "True"});
+						Given.push_back({.Setting = Setting, .Option = Word, .Value = IsNo(Word) ? "False" : "True"});
 						continue;
 					}
 					if (At + 1 == Words.size())
@@ -301,10 +347,11 @@ namespace Strata::Server
 					}
 					if (bFile)
 					{
-						File = Words[++At];
+						File = Words.at(++At);
 						continue;
 					}
-					Given.push_back({Setting, Word, Words[++At]});
+					++At;
+					Given.push_back({.Setting = Setting, .Option = Word, .Value = Words.at(At)});
 				}
 			}
 
@@ -335,6 +382,34 @@ namespace Strata::Server
 				Text += Letter == '\'' || Letter == '\\' ? std::string("\\") + Letter : std::string(1, Letter);
 			}
 			Text += "'";
+		}
+
+		// What passes between this server and PostgreSQL is everything there is: to another computer it goes encrypted, and to
+		// that computer alone. Less is the owner's to choose, in the settings file (`InFile`: the db_sslmode there), where no
+		// variable or word a program was started with can take their place (516).
+		// review: the only place this is decided; pg_dump and pg_restore are given the same mode and signer (FDatabaseWork).
+		void CheckDatabaseReach(FServerSettings& Found, const std::string& InFile)
+		{
+			std::string Connecting = ConnectionOf(Found, Found.DatabaseName);
+			std::string Schema;
+			const bool bOneText = Found.DatabaseName.empty() && Core::ParsePostgres(Found.Storage, Connecting, Schema);
+			const Core::FPostgresReach Reach = Core::ReachOfPostgres(Connecting);
+			if (Reach.bHere)
+			{
+				return;
+			}
+			const std::string Said = Reach.Encryption.empty() ? Found.DatabaseEncryption : Reach.Encryption;
+			const std::string Checked = "verify-full";
+			Found.DatabaseEncryption = Said.empty() ? Checked : Said;
+			Found.bUncheckedDatabase = Found.DatabaseEncryption != Checked;
+			if (Found.bUncheckedDatabase && Found.DatabaseEncryption != InFile)
+			{
+				throw FError("PostgreSQL is on another computer: the connection has to be encrypted and its certificate checked (db_sslmode = verify-full). Less than that is taken only from the settings file: db_sslmode = " + Found.DatabaseEncryption);
+			}
+			if (bOneText && Reach.Encryption.empty())
+			{
+				Found.Storage += Core::EncryptionPart(Connecting, Found.DatabaseEncryption);
+			}
 		}
 
 		// A bucket is named in full, or not at all. The keys alone may be in the environment for something else.
@@ -379,7 +454,7 @@ namespace Strata::Server
 			{
 				throw FError("acme_names: the names of the internet the certificate is for");
 			}
-			static const std::regex Name(R"(([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?)");
+			const std::regex Name(R"(([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?)");
 			for (std::string& One : Place.Names)
 			{
 				One = Core::Lower(One);
@@ -388,7 +463,7 @@ namespace Strata::Server
 					throw FError("acme_names: '" + One + "' is not a name of the internet, which a certificate authority could reach");
 				}
 			}
-			if (!Place.Email.empty() && (std::count(Place.Email.begin(), Place.Email.end(), '@') != 1 || Place.Email.find_first_of(" ,;:<>\"\r\n") != std::string::npos))
+			if (!Place.Email.empty() && (std::ranges::count(Place.Email, '@') != 1 || Place.Email.find_first_of(" ,;:<>\"\r\n") != std::string::npos))
 			{
 				throw FError("acme_email: '" + Place.Email + "' is not an email address");
 			}
@@ -405,7 +480,8 @@ namespace Strata::Server
 			{
 				throw FError("monitor_url has to be an https:// address (http:// only to localhost, 127.0.0.1 or [::1]), without anything but a path");
 			}
-			static const std::regex Key("[\\x21-\\x7e]{32,512}"), Name("[A-Za-z0-9._-]{1,64}");
+			const std::regex Key("[\\x21-\\x7e]{32,512}");
+			const std::regex Name("[A-Za-z0-9._-]{1,64}");
 			if (!std::regex_match(Place.Key, Key))
 			{
 				throw FError("monitor_key: the key of this server's key_file at the monitor hub, at least 32 letters, digits or signs");
@@ -448,6 +524,19 @@ namespace Strata::Server
 			}
 		}
 
+		// Places that can be read, or none.
+		void CheckInsideMail(const FServerSettings& Found)
+		{
+			try
+			{
+				static_cast<void>(OutgoingRuleOf(Found));
+			}
+			catch (const std::invalid_argument& Problem)
+			{
+				throw FError(Problem.what());
+			}
+		}
+
 		// The server of one of many databases: what people connect to is its front door's business.
 		void StandBehind(FServerSettings& Found)
 		{
@@ -461,8 +550,25 @@ namespace Strata::Server
 			Found.Upgrade.clear();
 		}
 
+		// The limits nobody named, as they suit this computer and what the server is for.
+		void CompleteLimits(FServerSettings& Found)
+		{
+			if (Found.MemoryMb < 0)
+			{ // as many threads answer as httplib starts
+				Found.MemoryMb = UsualMemoryMb(Core::MemoryOfComputer(), std::max(8U, std::thread::hardware_concurrency()) + static_cast<size_t>(Found.Jobs));
+			}
+			if (Found.AllMemoryMb < 0)
+			{
+				Found.AllMemoryMb = static_cast<int>(std::clamp<size_t>(Core::MemoryOfComputer() >> 21U, 1, MostMegabytes)); // half of it
+			}
+			if (Found.WholeRequestSeconds < 0)
+			{
+				Found.WholeRequestSeconds = Found.bPublicDemo ? 120 : 3600; // as long as a job may use the processor, and a front door waits
+			}
+		}
+
 		// Puts together what follows from the settings, and refuses what cannot go together.
-		void Complete(FServerSettings& Found)
+		void Complete(FServerSettings& Found, const std::string& EncryptionInFile)
 		{
 			if (!Found.DatabaseFilter.empty())
 			{ // also for the server of one of them, which is told the same: their folders are beside each other, each under its name
@@ -477,6 +583,7 @@ namespace Strata::Server
 			{
 				StandBehind(Found);
 			}
+			CheckDatabaseReach(Found, EncryptionInFile);
 			if (!Found.DatabaseName.empty())
 			{
 				Found.Storage = "postgres:" + ConnectionOf(Found, Found.DatabaseName);
@@ -494,11 +601,16 @@ namespace Strata::Server
 			{ // beside the settings, wherever the server is started from
 				Found.Files = Core::Utf8Of(std::filesystem::absolute(Core::PathFrom(Found.File)).parent_path() / "strata-files");
 			}
+			if (Found.bTrustAppsFolder && !Found.AllowedApps.empty())
+			{ // so that a list named where only the operator can is not made nothing by a word in a file others can write
+				throw FError("apps_trust_folder loads every library there is: it does not go with a list of the allowed ones (apps_allowed)");
+			}
 			CheckBucket(Found);
 			CheckAcme(Found);
 			CheckMonitor(Found.Monitor);
 			CheckSentry(Found.Sentry);
 			CheckRedis(Found.Redis);
+			CheckInsideMail(Found);
 			if (Found.Certificate.empty() != Found.Key.empty())
 			{
 				throw FError("--certificate and --key (certificate and certificate_key in the settings file) go together: the certificate, and the key it was made for");
@@ -507,20 +619,36 @@ namespace Strata::Server
 			{
 				throw FError("--name (server_names) is for Strata's own certificate; the one given says itself what it is for");
 			}
+			CompleteLimits(Found);
 			// A certificate asked for is one to be used: until it comes, the server's own encrypts (F24).
 			Found.bEncrypt = Found.bEncrypt || !Found.Certificate.empty() || !Found.IsLocal() || Found.Acme.IsOn();
 		}
 	} // namespace
 
+	int UsualMemoryMb(size_t BytesOfComputer, size_t AtOnce)
+	{
+		const size_t Megabytes = BytesOfComputer >> 20U;
+		const size_t Share = std::clamp<size_t>(Megabytes / 2 / AtOnce, 512, MostMegabytes);
+		return NumberAs<int>(std::clamp<size_t>(Megabytes / 4, 1, Share));
+	}
+
+	// review: a share is a megabyte at the least, as 0 would be no limit: only with more programs than megabytes is that more
+	// together than was said
+	int ShareOfMemoryMb(int AllMb, size_t Programs) noexcept
+	{
+		return AllMb == 0 ? 0 : std::max(1, NumberCutTo<int>(NumberCutTo<size_t>(AllMb) / std::max<size_t>(Programs, 1)));
+	}
+
 	std::string ConnectionOf(const FServerSettings& To, const std::string& Database)
 	{
 		std::string Text;
 		AddPart(Text, "host", To.DatabaseHost);
-		AddPart(Text, "port", To.DatabasePort ? std::to_string(To.DatabasePort) : "");
+		AddPart(Text, "port", (To.DatabasePort != 0) ? std::to_string(To.DatabasePort) : "");
 		AddPart(Text, "user", To.DatabaseUser);
 		AddPart(Text, "password", To.DatabasePassword);
 		AddPart(Text, "dbname", Database);
 		AddPart(Text, "sslmode", To.DatabaseEncryption);
+		AddPart(Text, "sslrootcert", To.DatabaseSigner);
 		return Text;
 	}
 
@@ -545,10 +673,12 @@ namespace Strata::Server
 		{
 			ReadFile(Reader, Usual, Warnings);
 		}
+		const std::string EncryptionInFile = Reader.Found.DatabaseEncryption;
+		Reader.Found.bFileAllowsUnsafeStart = std::exchange(Reader.Found.bAllowUnsafeStart, false);
 		const bool bHalf = !(Reader.Found.DatabaseHost + Reader.Found.DatabaseUser + Reader.Found.DatabasePassword).empty() && Reader.Found.DatabaseFilter.empty();
 		for (const FSetting& Setting : Settings)
 		{
-			if (const std::string Value = *Setting.Variable ? Environment(Setting.Variable) : ""; !Value.empty())
+			if (const std::string Value = ((*Setting.Variable) != 0) ? Environment(Setting.Variable) : ""; !Value.empty())
 			{
 				Reader.Take(Setting, Setting.Variable, Value);
 			}
@@ -556,14 +686,46 @@ namespace Strata::Server
 		for (const FGivenOptions::FOne& One : Options.Given)
 		{
 			Reader.Take(*One.Setting, One.Option, One.Value);
+			if (One.Option == "--db" && Core::HoldsPassword(One.Value))
+			{
+				Warnings.emplace_back("--db says a password: whoever lists the programs of this computer reads it there. Write it as db_password into strata.conf, which only the server's account may read, or into the variable PGPASSWORD");
+			}
 		}
 		if (bHalf && Reader.Found.Storage.empty() && Reader.Found.DatabaseName.empty())
 		{ // said here, where the name of the file is known
 			throw FError(Reader.Found.File + " says how to reach PostgreSQL and not which database: db_name is missing");
 		}
 		Reader.Found.bBehind = bBehind;
-		Complete(Reader.Found);
+		Complete(Reader.Found, EncryptionInFile);
 		return std::move(Reader.Found);
+	}
+
+	Network::FOutgoingRule OutgoingRuleOf(const FServerSettings& Given)
+	{
+		Network::FOutgoingRule Rule;
+		// Reads one of the two lists, and says of which it is what cannot be read.
+		const auto Take = [](const char* Setting, const std::vector<std::string>& Texts, const auto& TakeOne)
+		{
+			try
+			{
+				if (Texts.size() > Network::MostInsidePlaces)
+				{
+					throw std::invalid_argument("more places than " + std::to_string(Network::MostInsidePlaces));
+				}
+				std::ranges::for_each(Texts, TakeOne);
+			}
+			catch (const std::invalid_argument& Problem)
+			{
+				throw std::invalid_argument(std::string(Setting) + ": " + Problem.what());
+			}
+		};
+		Take("mail_inside_addresses", Given.InsideMail, [&Rule](const std::string& Place)
+		{ Rule.Inside.push_back(Network::ReadInsidePlace(Place)); });
+		Take("mail_refused_addresses", Given.RefusedMail, [&Rule](const std::string& Text)
+		{ Rule.Refused.push_back(Network::ReadNetwork(Text)); });
+		Rule.bConnections = Given.bMailConnections;
+		Rule.SoonestRefusal = std::chrono::seconds(3);
+		return Rule;
 	}
 
 	std::string ExplainOptions()
@@ -572,12 +734,12 @@ namespace Strata::Server
 						   "                                         (or STRATA_RC names it). `strata config <file>` writes one to begin with\n";
 		for (const FSetting& Setting : Settings)
 		{
-			if (*Setting.Options)
+			if ((*Setting.Options) != 0)
 			{
 				std::string Line = std::string("      ") + Setting.Options;
-				Line += Setting.To.Choice ? "" : " <value>";
+				Line += (Setting.To.Choice != nullptr) ? "" : " <value>";
 				Line.resize(std::max<size_t>(Line.size() + 1, 41), ' ');
-				Text += Line + Setting.About + (*Setting.Variable ? std::string(" (or ") + Setting.Variable + ")" : "") + "\n";
+				Text += Line + Setting.About + (((*Setting.Variable) != 0) ? std::string(" (or ") + Setting.Variable + ")" : "") + "\n";
 			}
 		}
 		return Text;
@@ -589,7 +751,7 @@ namespace Strata::Server
 						   "[options]\n";
 		for (const FSetting& Setting : Settings)
 		{
-			if (*Setting.Name)
+			if ((*Setting.Name) != 0)
 			{
 				Text += std::string("\n# ") + Setting.About + "\n# " + Setting.Name + " = " + Setting.Example + "\n";
 			}

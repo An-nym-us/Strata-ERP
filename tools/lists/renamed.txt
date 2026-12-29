@@ -265,4 +265,11 @@ Tz TimeZone ^apps/base/models/res_users_settings\.h$
 LetIdleOnesGo NoteTablesGone
 RollBack EndTransaction ^src/storage/
 IsLogField IsKeptByHost
+Timed ParamsWithTestClock ^src/databases/(ManagerState|DatabasesTurn)
+NameBytes RequireBytesStillNamed ^(src/records/Files\.(h|cpp)|apps/base/models/ir_attachment\.(h|cpp))$
+KeysIn KeysInValues
+Hold HoldStoreLock ^src/storage/StoreMemory\.cpp$
 KeepRootRoles KeepSystemAndPublicRoles
+FAppWarning FAppNote
+AllWarnings AllNotes
+DeclareAgain DeclareMethod

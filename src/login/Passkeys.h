@@ -43,8 +43,8 @@ namespace Strata::Core::Auth::Passkeys
 	struct FOffer
 	{
 		EResult Result = EResult::Wrong;
-		std::string Question;
-		std::vector<std::string> Known; // the passkeys the user has: their device makes no second one
+		std::string Question{};
+		std::vector<std::string> Known{}; // the passkeys the user has: their device makes no second one
 	};
 	// For a user who gives their password.
 	FOffer Offer(const FAsker& By, std::string_view Password);
@@ -59,7 +59,7 @@ namespace Strata::Core::Auth::Passkeys
 		int64_t Made = 0, Used = 0; // microseconds since 1970; 0: never
 	};
 	std::vector<FPasskey> Of(st_id Uid);
-	// Takes one away, by its user or (bAsManager) who manages users, who gives their own password, and ends the logins it
+	// Takes one away, by its user or (bAsManager) who manages users and may change this one, who gives their own password, and ends the logins it
 	// opened but for the one at work. Refused when there is none such.
 	EResult Remove(const FAsker& By, std::string_view Password, st_id PasskeyId);
 } // namespace Strata::Core::Auth::Passkeys

@@ -1,21 +1,66 @@
 <script>
-import { computed, inject, provide, reactive } from 'vue'
+import { computed, inject, onBeforeMount, provide, reactive, ref } from 'vue'
 
-import { isNumber } from '../shared/format.js'
+import { reactions } from '../forms/editing.js'
+import { cellLook } from '../lists/cut-text.js'
+import { showWarning } from '../shared/store.js'
+import { isCellEmpty } from '../views/views.js'
+import { t } from '../shared/texts.js'
+import DialogBox from '../shared/DialogBox.vue'
+import FieldWidget from './FieldWidget.vue'
+import LineFields from '../forms/LineFields.vue'
+import RecordCard from '../lists/RecordCard.vue'
 
-// One line: its cells are fields like any others, working on the line's values.
+// One line: its cells are fields like any others, working on the line's values. The model reacts to what is typed (its
+// onchange methods), so the unit of a product is there before anything is saved. On a phone (`card` says what stands
+// where) it is a card, and a press opens a sheet with its fields one under the other; a line just made `starts` in it.
+// The line is its list's: `change(line, values)` puts values into it, also when an answer comes after the row left the screen.
 export default {
   name: 'X2manyRow',
-  props: { line: Object, columns: Array, fields: Object, model: String, editable: Boolean, removable: Boolean },
-  emits: ['remove'],
-  setup(props) {
+
+  components: {
+    DialogBox, RecordCard,
+
+    get FieldWidget() {
+      return FieldWidget // each draws the other: it is there once both are read
+    },
+
+    get LineFields() {
+      return LineFields // each draws the other: it is there once both are read
+    },
+  },
+
+  props: {
+    line: Object, change: Function, columns: Array, fields: Object, model: String, editable: Boolean, removable: Boolean,
+    beside: Object, // what its record's list gives its reactions (editing.js)
+    card: Object, starts: Boolean, picking: Boolean, picked: Boolean,
+  },
+
+  emits: ['remove', 'pick'],
+
+  setup(props, { emit, expose }) {
+    expose({})
     const parent = inject('form')
+    // What the model sets in answer to the field `name`; saving the record waits for it.
+    function react(name) {
+      const { line } = props
+      const answered = reactions(props.model, line.id, line.values, props.fields, Object.keys(line.values), name, props.beside)
+        .then(({ values, warning }) => {
+          if (!line.removed) {
+            props.change(line, values)
+            showWarning(warning)
+          }
+        })
+      const settled = () => answered
+      parent.waits.add(settled)
+      return answered.finally(() => parent.waits.delete(settled)) // whatever became of it, it holds up no saving
+    }
     provide(
       'form',
       reactive({
-        model: props.model,
-        fields: props.fields,
-        values: props.line.values,
+        model: computed(() => props.model),
+        fields: computed(() => props.fields),
+        values: computed(() => props.line.values),
         parent,
         locked: computed(() => !props.editable),
         inLine: true, // a line's numbers do not count up from zero when it is drawn
@@ -24,10 +69,9 @@ export default {
         lineFields: {},
         tabs: {},
         setValue(name, value) {
-          props.line.values[name] = value
-          parent.touched += 1
+          props.change(props.line, { [name]: value })
         },
-        commit() {},
+        commit: react,
         press() {},
       }),
     )
@@ -35,14 +79,30 @@ export default {
     const opens = computed(() => Boolean(props.line.id && parent.openLink))
     const open = () => parent.openLink(props.model, props.line.id)
     const press = () => opens.value && !props.editable && open()
-    return { isNumber, opens, open, press }
+    const typing = ref(false) // its sheet is open
+    onBeforeMount(() => (typing.value = Boolean(props.starts)))
+    const tap = () => (opens.value && !props.editable ? open() : (typing.value = true))
+    const remove = () => {
+      typing.value = false
+      emit('remove')
+    }
+    const names = computed(() => ({ ...props.line.values, parent: parent.values })) // what the condition of a cell may name
+    return { isCellEmpty, cellLook, names, opens, open, press, typing, tap, remove, t }
   },
 }
 </script>
 
 <template>
-<tr :class="{ 'record-row': opens && !editable }" @click="press">
-  <td v-for="column in columns" :key="column.name" :class="{ num: isNumber(column.field) }"><field-widget :node="column.node"></field-widget></td>
-  <td v-if="editable" class="line-x"><button v-if="opens" class="rel-open inline" type="button" :title="t('Open')" :aria-label="t('Open')" @click="open">→</button><button v-if="removable" class="tag-x" type="button" aria-label="Remove line" @click="$emit('remove')">×</button></td>
-</tr>
+  <RecordCard v-if="card" :card="card" :record="names" :picking="picking" :picked="picked" @click="tap" @keyup.enter.self="tap">
+    <button v-if="picking" class="list-card-pick" type="button" :aria-label="t('Select')" @click.stop="$emit('pick')" />
+    <DialogBox v-if="typing" :title="line.id ? t('Line') : t('New line')" @close="typing = false">
+      <LineFields :columns="columns.filter((column) => !isCellEmpty(column, names))" :values="line.values" />
+      <template #foot><button v-if="removable && editable" class="btn danger quiet" type="button" @click="remove">{{ t('Remove') }}</button><button v-if="opens" class="btn" type="button" @click="open">{{ t('Open') }}</button><button class="btn primary" type="button" @click="typing = false">{{ t('Done') }}</button></template>
+    </DialogBox>
+  </RecordCard>
+  <tr v-else :class="{'record-row': opens && !editable}" @click="press">
+    <slot />
+    <td v-for="column in columns" :key="column.name" :class="cellLook(column.field)"><FieldWidget v-if="!isCellEmpty(column, names)" :node="column.node" /></td>
+    <td v-if="editable" class="line-x"><button v-if="opens" class="inline rel-open" type="button" :title="t('Open')" :aria-label="t('Open')" @click="open">→</button><button v-if="removable" class="tag-x" type="button" :aria-label="t('Remove line')" @click="$emit('remove')">×</button></td>
+  </tr>
 </template>

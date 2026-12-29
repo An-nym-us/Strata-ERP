@@ -1,14 +1,15 @@
 // The countries and their states as a new database gets them, with their names in a language (res_country.h).
-#include <base/models/res_country.h>
+#include "Strata/Sdk.h"
 #include "base/BaseParts.h"
-#include "records/Environment.h"
-
-#ifdef _WIN32
-#	include <icu.h>
-#else
-#	include <unicode/uloc.h>
-#	include <unicode/ustring.h>
-#endif
+#include "basics/UnicodeLibrary.h"
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace Strata
 {
@@ -88,12 +89,11 @@ CA-SK Saskatchewan
 CA-YT Yukon
 )";
 
-		std::string InSmallLetters(std::string_view Text)
+		// A code as a part of an external id: "US-AL" is us_al.
+		std::string NameOfCode(std::string_view Code)
 		{
-			std::string Out(Text);
-			std::transform(Out.begin(), Out.end(), Out.begin(), [](char One)
-			{ return One == '-' ? '_' : One >= 'A' && One <= 'Z' ? static_cast<char>(One - 'A' + 'a')
-				                                                 : One; });
+			std::string Out = Ascii::Lower(Code);
+			std::ranges::replace(Out, '-', '_');
 			return Out;
 		}
 
@@ -102,9 +102,10 @@ CA-YT Yukon
 		{
 			FRecordset Made = Env[Model].CreateMany(Values);
 			std::vector<FVals> Ids;
+			Ids.reserve(Made.Num());
 			for (uint32_t Index = 0; Index < Made.Num(); ++Index)
 			{
-				Ids.push_back(Env.Vals({{"module", "base"}, {"name", Names[Index]}, {"model", Model}, {"res_id", static_cast<int64_t>(Made[Index].Id())}, {"noupdate", true}}));
+				Ids.push_back(Env.Vals({{"module", "base"}, {"name", Names.at(Index)}, {"model", Model}, {"res_id", Made[Index].Id()}, {"noupdate", true}}));
 			}
 			Env["ir.model.data"].CreateMany(Ids);
 			return Made;
@@ -114,33 +115,33 @@ CA-YT Yukon
 
 	std::string Core::CountryIn(const std::string& Lang, std::string_view Code)
 	{
-		UChar Room[256];
-		char Out[1024];
+		std::array<UChar, 256> Room{};
+		std::array<char, 1024> Out{};
 		int32_t Bytes = 0;
 		UErrorCode Trouble = U_ZERO_ERROR;
-		const int32_t Length = uloc_getDisplayCountry(("und_" + std::string(Code)).c_str(), Lang.c_str(), Room, 256, &Trouble);
-		u_strToUTF8(Out, sizeof Out, &Bytes, Room, Length, &Trouble);
+		const int32_t Length = uloc_getDisplayCountry(("und_" + std::string(Code)).c_str(), Lang.c_str(), Room.data(), NumberAs<int32_t>(Room.size()), &Trouble);
+		u_strToUTF8(Out.data(), NumberAs<int32_t>(Out.size()), &Bytes, Room.data(), Length, &Trouble);
 		if (Code == "EH" && Length == 2)
 		{
 			return "Western Sahara"; // the one country Windows' own ICU has no name for, in any language
 		}
-		return U_FAILURE(Trouble) ? std::string(Code) : std::string(Out, static_cast<size_t>(Bytes));
+		return (U_FAILURE(Trouble) != 0) ? std::string(Code) : std::string(Out.data(), NumberAs<size_t>(Bytes));
 	}
 
 	void Core::MakeCountries(const Strata::FEnv& Env)
 	{
 		std::vector<FVals> Values;
 		std::vector<std::string> Names;
-		for (const char* const* Code = uloc_getISOCountries(); *Code; ++Code)
+		for (const char* const* Code = uloc_getISOCountries(); (Code != nullptr) && ((*Code) != nullptr); Code = std::next(Code))
 		{
 			const std::string Name = CountryIn("en", *Code);
 			if (Name == *Code)
 			{ // newer ICUs list DG, EA and IC, parts of other countries, without a name: Odoo has none of them either
 				continue;
 			}
-			const bool bAfter = ZipAfterCity.find(*Code) != std::string_view::npos;
+			const bool bAfter = Strata::HasPart(ZipAfterCity, *Code);
 			Values.push_back(Env.Vals({{"code", *Code}, {"name", Name}, {"zip_place", bAfter ? "after" : "before"}}));
-			Names.push_back(InSmallLetters(*Code));
+			Names.push_back(NameOfCode(*Code));
 		}
 		MakeNamed(Env, "res.country", Values, Names);
 		Values.clear();
@@ -148,8 +149,8 @@ CA-YT Yukon
 		for (std::string_view Rest = States; !Rest.empty();)
 		{
 			const std::string_view Line = Rest.substr(0, Rest.find('\n'));
-			Values.push_back(Env.Vals({{"country_id", FValue::Ref(Env.Ref("base." + InSmallLetters(Line.substr(0, 2))).Id())}, {"code", Line.substr(3, 2)}, {"name", Line.substr(6)}}));
-			Names.push_back("state_" + InSmallLetters(Line.substr(0, 5)));
+			Values.push_back(Env.Vals({{"country_id", FValue::Ref(Env.Ref("base." + NameOfCode(Line.substr(0, 2))).Id())}, {"code", Line.substr(3, 2)}, {"name", Line.substr(6)}}));
+			Names.push_back("state_" + NameOfCode(Line.substr(0, 5)));
 			Rest.remove_prefix(Line.size() + 1);
 		}
 		MakeNamed(Env, "res.country.state", Values, Names);

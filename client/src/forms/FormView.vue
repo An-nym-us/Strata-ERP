@@ -1,40 +1,61 @@
 <script>
 // One record, drawn from the model's form view. The form is always open for
 // typing; Save and Discard appear once something changed. Above it, the breadcrumbs: the
-// screens the person came through, each a way back.
+// screens the person came through, each a way back. The same form stands in a window over a
+// screen (`inWindow`, ActionWindow.vue): without all that, with its buttons at the foot.
 import { computed, markRaw, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { api, session } from '../server/api.js'
 import { useDebugScreen } from '../debug/debug-screen.js'
-import { changedValues, defaultsOf, missingFields, reactions, startingValues } from './editing.js'
-import { registerUnsaved } from './leaving.js'
-import { formOverflow } from './overflow.js'
+import FormNode from './FormNode.vue'
+import { canPress, headerButtons, isHidden, wordsOf } from './buttons.js'
+import { changedValues, defaultsOf, missingFields, proposedBy, reactions, startingValues } from './editing.js'
+import { registerUnsaved, settleUnsaved } from './leaving.js'
+import { IN_BAR, formOverflow, mainFirst } from './overflow.js'
 import { device } from '../shared/device.js'
 import { isMany, sameValue, toServer } from '../shared/format.js'
 import { useLive } from '../server/live.js'
 import { formatNumber } from '../server/moments.js'
-import { pageIn } from '../chatter/sign-in.js'
+import { leaveFor, pageIn } from '../chatter/sign-in.js'
+import { smartButtons } from './smart-buttons.js'
 import { print, printing } from '../documents/printing.js'
-import { boundTo, runServerAction } from '../shared/actions.js'
-import { attempt, flashSaved, forgetPictures, notify, rememberName, selfMayHaveChanged, showWarning, state, sure } from '../shared/store.js'
+import { boundTo, followAction, linkedAction, openAction, runServerAction } from '../shared/actions.js'
+import { attempt, flashSaved, forgetPictures, loadAction, notify, rememberName, selfMayHaveChanged, showWarning, state, sure } from '../shared/store.js'
 import { t } from '../shared/texts.js'
+import { questions } from '../shared/newest.js'
+import { partFor } from '../shared/own-parts.js'
 import { valuesAsShown } from '../shared/shown-values.js'
-import { depthOfTrail, listOf, openedFor, routeOf, startsWith, wayBack, withLink, withRecord } from '../shared/trail.js'
+import { depthOfTrail, listOf, madeHere, routeOf, sameScreen, startsWith, typedBefore, wayBack, withLink, withRecord } from '../shared/trail.js'
 import { fieldNames, offered } from '../views/views.js'
+import { findAll } from '../views/xml.js'
+import { givenForLife } from '../shared/for-life.js'
+import DialogBox from '../shared/DialogBox.vue'
+import FaceMark from '../shared/FaceMark.vue'
+import FieldValue from '../fields/FieldValue.vue'
+import GearMenu from '../search/GearMenu.vue'
+import LowBar from '../shared/LowBar.vue'
+import SmartButtons from './SmartButtons.vue'
+
+// The forms on screen by the record they show. A button on a new record saves it first, which puts that record's own form in
+// this one's place: what the button did is read there.
+const onScreen = new Map()
 
 const copy = (value) => JSON.parse(JSON.stringify(value))
 
 export default {
   name: 'FormView',
+  components: { DialogBox, FaceMark, FieldValue, GearMenu, LowBar, RouterLink, SmartButtons },
   // action: the window action the record was opened in, or nothing for a record reached through a link
-  props: { model: String, screens: Object, recordId: Number, action: Object, trail: Object, crumbs: Array },
-  setup(props) {
+  props: { model: String, screens: Object, recordId: Number, action: Object, trail: Object, crumbs: Array, inWindow: Boolean },
+  emits: ['done'],
+
+  // in a window: it is closed, with what is to be shown next (actions.js) or nothing
+  setup(props, { emit, expose }) {
     const route = useRoute()
     const router = useRouter()
-    const model = props.model
-    const fields = props.screens.fields
-    const arch = props.screens.form
+    const { model, screens, recordId, inWindow, action } = givenForLife(props, 'model', 'screens', 'recordId', 'inWindow', 'action')
+    const { fields, form: arch } = screens
     const names = fieldNames(arch).filter((name) => fields[name])
     // A model whose records can be archived: the form reads `active` too, for its Archive button.
     const archivable = Boolean(fields.active) && fields.active.type === 'boolean'
@@ -43,145 +64,74 @@ export default {
     }
     const version = ref(0) // the form is drawn afresh after each load
     // What the action gives new records: {'default_kind': 'company'}, as in Odoo.
-    const { n, ...query } = route.query // `n`: what this new record starts with (trail.js)
-    const starts = Object.entries(startsWith({ n })).map(([key, value]) => [`default_${key}`, value])
-    const defaults = { ...defaultsOf(props.action), ...Object.fromEntries(starts) }
+    const { n, ...query } = inWindow ? {} : route.query // `n`: what this new record starts with (trail.js)
+    // What a screen of this page put there is given as the action's own is. Anything else came with a link somebody sent
+    // (problem 518): a proposal, laid over the form and named above it, that reaches the server only when the person
+    // presses Save. A form of users, roles or rights takes nothing from an address at all.
+    const said = screens.guardsAccess ? {} : startsWith({ n })
+    const own = madeHere({ n })
+    const starts = Object.entries(own ? said : {}).map(([key, value]) => [`default_${key}`, value])
+    const defaults = { ...defaultsOf(action), ...Object.fromEntries(starts) }
+    const fromLink = ref([]) // the fields a link filled in, while the record is not saved
     const missing = ref(false)
     let original = {}
+    let begun = {} // what a new record showed when its form opened: not yet a change of the person's
+    let chosen = new Set() // the fields of a new record given a value since then, typed or set by the model's reactions
     const newer = ref(null) // the record was saved since, by someone else or elsewhere while typing here: { who }
     // A save the server refused because somebody saved since: { message, by, theirs: { field: value } }.
     // The fields keep what was typed here until the person chooses theirs or mine for each.
     const clash = ref(null)
-    const live = useLive(() => load(), {
-      open: () => (form.id && !missing.value ? { model, id: form.id } : null),
-      skip: () => form.busy, // its own save: read again in a moment
-      news: (answers) => {
-        // Of the record, only what the form shows; of its lines, anything.
-        const differs = ({ action, answer, before, model: of }) => of !== model || action !== 'read' || !answer || !answer.records.length || names.some((name) => !sameValue(before.records[0][name], answer.records[0][name], fields[name]))
-        const [record] = answers.filter((one) => one.model === model && one.answer && one.answer.records.length).map((one) => one.answer.records[0])
-        const different = answers.filter(differs)
-        if (!different.length) {
-          return
-        }
-        const writer = record && record.write_uid
-        const was = answers.find((one) => one.model === model && one.before && one.before.records.length)?.before.records[0].write_uid
-        const another = Boolean(writer) && writer.id !== session.user?.uid && writer.id !== was?.id // saved by someone else as well
-        // What the person did themselves (this save, a line, a button, another tab) is no news to them: it is simply shown.
-        // While they are typing here that would throw it away: then saving or discarding reads the record again.
-        if (different.every((one) => one.mine) && !another) {
-          if (!dirty.value) {
-            load(true)
-          }
-          return
-        }
-        newer.value = { who: writer && session.user && writer.id !== session.user.uid ? writer.name || '' : '' }
-      },
-    })
+    const live = useLive()
     let leaving = false
-    const may = offered(arch, props.screens.may) // what the user may do with these records, and the form offers
+    const may = offered(arch, screens.may) // what the user may do with these records, and the form offers
 
-    // What the fields and buttons inside the form work with.
+    const boxed = smartButtons(arch)
+
+    // What the fields and buttons inside the form work with; what they may do is added where it is defined, further down.
     const form = reactive({
       model,
       fields,
       arch, // the view's tree: a <label for="..."> finds the attributes of the field it names there
       values: {},
-      id: props.recordId,
+      id: recordId,
       // Nothing can be typed into a record the user may not change, or a new one they may not make.
       locked: computed(() => (form.id ? !may.write : !may.create)),
+      lifted: markRaw(new Set(boxed.map(({ node }) => node))), // the smart buttons: drawn above the form and not in it
       busy: true,
       touched: 0,
       lines: {}, // one2many field -> [{ key, id, values, original, removed }]
       lineFields: {}, // one2many field -> the fields of its lines
       waits: markRaw(new Set()), // what saving waits for: files on their way, asked by calling each
-      tabs: (state.pages[route.path] = state.pages[route.path] || {}),
+      inWindow,
+      tabs: inWindow ? {} : (state.pages[route.path] ||= {}),
       setValue(name, value) {
         form.values[name] = value
         form.touched += 1
+        chosen.add(name)
       },
-      documents: props.screens.documents || [], // what the record can be printed as
-      commit: (name) => onchange(name),
-      // A press that is a whole change by itself (the next stage): the record is saved with it.
-      settle: async (name) => {
-        await onchange(name)
-        return form.id ? await save() : true
-      },
-      press: (node) => press(node),
-      openLink: (linked, id) => openLink(linked, id),
+      documents: screens.documents || [], // what the record can be printed as
       ask: live.ask, // for what the form shows of other records, its lines: followed as the record is
     })
-    provide('form', form)
-    // The bug menu's view of this form: the fields and view it was given, and the record it holds.
-    useDebugScreen({
-      model,
-      viewType: 'form',
-      viewId: (props.screens.ids && props.screens.ids.form) || 0,
-      actionId: props.action ? Number(props.action.id) || 0 : 0,
-      fields,
-      record: () => (form.id && version.value && !missing.value ? { ...form.values, id: form.id } : null),
-    })
-
-    const dirty = computed(() => {
-      void form.touched
-      if (names.some((name) => !isOne2many(name) && !sameValue(form.values[name], original[name], fields[name]))) {
-        return true
+    const linkNote = computed(() => {
+      if (fromLink.value.length) {
+        return t('The link you opened filled in: {0}. Look at it: nothing is saved until you press Save.', fromLink.value.map((name) => fields[name].label).join(', '))
       }
-      return Object.keys(form.lines).some((name) => lineCommands(name).length > 0)
+      return !form.id && n && !own && version.value ? t('The link you opened wanted to fill in this form. Nothing was taken from it.') : ''
     })
-    // What the record is called: its name, or else the first text the form shows of it.
-    const title = computed(() => {
-      const texts = ['name', 'display_name', ...names.filter((name) => fields[name].type === 'char')].map((name) => form.values[name])
-      return texts.find((text) => typeof text === 'string' && text) || (form.id ? `#${form.id}` : t('New'))
-    })
+    // The bug menu's view of this form: the fields and view it was given, and the record it holds.
+    if (!inWindow) { // the bug menu is about the screen under a window
+      useDebugScreen({
+        model,
+        viewType: 'form',
+        viewId: (screens.ids && screens.ids.form) || 0,
+        actionId: action ? Number(action.id) || 0 : 0,
+        fields,
+        record: () => (form.id && version.value && !missing.value ? { ...form.values, id: form.id } : null),
+      })
+    }
 
     function isOne2many(name) {
       return fields[name].type === 'one2many'
-    }
-
-    let shown = false // read once already: a later read is a re-read
-    async function load(mine) { // `mine`: for what the person changed themselves
-      form.busy = true
-      newer.value = null
-      clash.value = null
-      live.begin()
-      const typedBefore = !shown || dirty.value
-      await attempt(async () => {
-        let values
-        if (form.id) {
-          // A record that is gone and one the person may not read (another company's, say) are
-          // answered alike, and shown alike: it is not there.
-          const got = await live.ask(model, 'read', { ids: [form.id], fields: [...new Set([...names, ...(fields.write_uid ? ['write_uid'] : [])])] }).catch((problem) => (problem.status === 403 || problem.status === 404 ? { records: [] } : Promise.reject(problem)))
-          if (got.records.length === 0) {
-            missing.value = true
-            return
-          }
-          if (dirty.value && !typedBefore) {
-            // Typed into while it was read again (news of a save came as the person began): what they typed stays, and
-            // they are told the record changed.
-            newer.value = mine ? null : { who: '' }
-            return
-          }
-          values = got.records[0]
-          names.filter((name) => values[name] === undefined).forEach((name) => (values[name] = isMany(fields[name]) ? [] : null))
-          original = copy(values)
-        } else {
-          const start = await startingValues(model, fields, names, defaults)
-          values = start.values
-          original = copy(start.own)
-        }
-        for (const key of Object.keys(form.values)) {
-          delete form.values[key]
-        }
-        Object.assign(form.values, values)
-        form.lines = {}
-        form.touched = 0
-        shown = true
-        version.value += 1
-        if (form.id) {
-          rememberName(model, form.id, title.value) // what a breadcrumb leading back here says
-        }
-      })
-      form.busy = false
     }
 
     // What changed in the lines of a one2many field, as the server takes it.
@@ -208,25 +158,184 @@ export default {
         if (!line.id) {
           commands.push([0, 0, changed])
         } else if (Object.keys(changed).length) {
+          // review: says nothing of what the screen had shown of the line, as the record's own save does: two people on one order's lines
           commands.push([1, line.id, changed])
         }
       }
       return commands
     }
 
+    const dirty = computed(() => {
+      void form.touched
+      if (names.some((name) => !isOne2many(name) && !sameValue(form.values[name], (form.id ? original : begun)[name], fields[name]))) {
+        return true
+      }
+      return Object.keys(form.lines).some((name) => lineCommands(name).length > 0)
+    })
+    // What the record is called: its name, or else the first text the form shows of it. A mark alone ("/", before a number is given) is no name.
+    const title = computed(() => {
+      const texts = ['name', 'display_name', ...names.filter((name) => fields[name].type === 'char')].map((name) => form.values[name])
+      return texts.find((text) => typeof text === 'string' && /[\p{L}\p{N}]/u.test(text)) || (form.id ? `#${form.id}` : t('New'))
+    })
+
+    const setBusy = (on) => {
+      form.busy = on
+    }
+    const reads = questions()
+    let shown = false // read once already: a later read is a re-read
+    async function load(mine) { // `mine`: for what the person changed themselves
+      const isWanted = reads.begin()
+      setBusy(true)
+      newer.value = null
+      clash.value = null
+      live.begin()
+      const wasTyped = !shown || dirty.value
+      await attempt(async () => {
+        let values
+        if (form.id) {
+          // A record that is gone and one the person may not read (another company's, say) are
+          // answered alike, and shown alike: it is not there.
+          const got = await live.ask(model, 'read', { ids: [form.id], fields: [...new Set([...names, ...(fields.write_uid ? ['write_uid'] : [])])] }).catch((problem) => (problem.status === 403 || problem.status === 404 ? { records: [] } : Promise.reject(problem)))
+          if (!isWanted()) {
+            return
+          }
+          if (got.records.length === 0) {
+            missing.value = true
+            return
+          }
+          if (dirty.value && !wasTyped) {
+            // Typed into while it was read again (news of a save came as the person began): what they typed stays, and
+            // they are told the record changed.
+            newer.value = mine ? null : { who: '' }
+            return
+          }
+          [values] = got.records
+          names.filter((name) => values[name] === undefined).forEach((name) => (values[name] = isMany(fields[name]) ? [] : null))
+          original = copy(values)
+        } else {
+          const start = await startingValues(model, fields, names, defaults)
+          if (!isWanted()) {
+            return
+          }
+          const proposed = own ? {} : proposedBy(said, fields, names, arch, start.values)
+          values = { ...start.values, ...proposed }
+          original = copy(start.own)
+          begun = copy(values)
+          typedBefore({ n }).forEach((name) => (begun[name] = null)) // typed on the screen before: not to be lost by leaving
+          fromLink.value = Object.keys(proposed)
+          showWarning(start.warning)
+        }
+        for (const key of Object.keys(form.values)) {
+          delete form.values[key]
+        }
+        Object.assign(form.values, values)
+        chosen = new Set(form.id ? [] : typedBefore({ n }))
+        form.lines = {}
+        form.touched = 0
+        shown = true
+        version.value += 1
+        if (form.id) {
+          rememberName(model, form.id, title.value) // what a breadcrumb leading back here says
+        }
+      })
+      if (isWanted()) {
+        setBusy(false)
+      }
+    }
+
     function changes() {
       const lines = names.filter(isOne2many).map((name) => [name, lineCommands(name)])
-      return { ...changedValues(form.values, original, fields, names), ...Object.fromEntries(lines.filter(([, commands]) => commands.length)) }
+      return { ...changedValues(form.values, original, fields, names, form.id ? undefined : new Set([...chosen, ...fromLink.value])), ...Object.fromEntries(lines.filter(([, commands]) => commands.length)) }
     }
 
     // One save at a time: a second press, or leaving while one is under way, waits for that one, so
     // that a new record is never made twice. `goingOn`: the person is on their way to another screen.
     let saving = null
     let goingOn = false
+    // A form of roles or access: what saving it would take from the person is said while they fill it in, and asked once more
+    // when they save (the server refuses such a save until they say to save anyway).
+    const accessNote = ref('')
+    const losing = ref('') // what the server said when it refused the save
+    let anyway = false
+    function showClash(problem) {
+      const details = problem.details || {}
+      clash.value = { message: problem.message, by: details.by || null, theirs: details.theirs || {} }
+    }
+    // Saves the values, or says the server wants the person asked first.
+    async function send(values) {
+      const asked = anyway ? { lose_own_access: true } : {}
+      try {
+        if (!form.id) {
+          return await api.model(model, 'create', { values, context: { ...defaults, ...asked } }) // never what a link proposed: that is in `values`, as the person saved it
+        }
+        if (Object.keys(values).length) {
+          await api.model(model, 'write', { ids: [form.id], values, was: valuesAsShown(values, original, fields), ...(anyway ? { context: asked } : {}) })
+        }
+        return {}
+      } catch (problem) {
+        if (problem.kind === 'ChangedMeanwhile') {
+          showClash(problem)
+          return null
+        }
+        if (problem.kind !== 'LosesOwnAccess') {
+          throw problem
+        }
+        losing.value = problem.message
+        return null
+      }
+    }
+
+    // The model's own reactions to a change (its onchange methods): what they set is taken over,
+    // then what they warned is shown. What a link proposed and the person left as it was is not told to the model, nor
+    // changed by it: it goes to the server with Save alone.
+    let reacting = null // the last of them, while it is under way: saving waits for what it sets
+    async function keep() {
+      setBusy(true)
+      const arrived = await Promise.all([...form.waits].map((settled) => settled()))
+      await reacting
+      setBusy(false)
+      if (arrived.includes(false)) {
+        notify(t('A file did not arrive: try it again, or take it off'))
+        return false
+      }
+      const empty = missingFields(form.values, fields, names, arch)
+      if (empty.length) {
+        notify(t('Fill in: {0}', empty.map((name) => fields[name].label).join(', ')))
+        return false
+      }
+      setBusy(true)
+      let saved = false
+      let clashed = false
+      await attempt(async () => {
+        const made = await send(changes())
+        if (!made) {
+          clashed = clash.value !== null
+          return
+        }
+        const first = !form.id
+        form.id ||= made.id
+        fromLink.value = [] // the person saved it: it is theirs now
+        if (goingOn) {
+          // another screen comes
+        } else if (first && !inWindow) {
+          leaving = true
+          await router.replace(routeOf(withRecord(props.trail, made.id), query))
+        } else {
+          await load()
+        }
+        saved = true
+        accessNote.value = ''
+        forgetPictures(model)
+        flashSaved()
+        await selfMayHaveChanged(model)
+      })
+      setBusy(false)
+      // A clash keeps what was typed: it is not a refusal that puts a widget's value back.
+      return clashed ? undefined : saved
+    }
     function save(staying = true) {
-      goingOn = goingOn || !staying
-      saving =
-        saving ||
+      goingOn ||= !staying
+      saving ||=
         keep().finally(() => {
           saving = null
           goingOn = false
@@ -235,24 +344,25 @@ export default {
     }
     // Logging out, changing the password, the language or the companies replaces the form without
     // the router asking: these ask about its edits through the same question.
-    onBeforeUnmount(registerUnsaved(() => dirty.value && !form.locked, () => save()))
-    // A form of roles or access: what saving it would take from the person is said while they fill it in, and asked once more
-    // when they save (the server refuses such a save until they say to save anyway).
-    const accessNote = ref('')
-    const losing = ref('') // what the server said when it refused the save
-    let anyway = false
+    if (!inWindow) {
+      onBeforeUnmount(registerUnsaved(() => dirty.value && !form.locked, () => save()))
+    }
     let checking = 0
+    const checks = questions()
     watch(
       () => [form.touched, dirty.value],
       () => {
         clearTimeout(checking)
-        if (!props.screens.guardsAccess || !dirty.value) {
+        const isWanted = checks.begin() // what an earlier change would have taken is not said of this one
+        if (!screens.guardsAccess || !dirty.value) {
           accessNote.value = ''
           return
         }
         checking = setTimeout(async () => {
           const got = await api.model(model, 'check_save', { ...(form.id ? { id: form.id } : {}), values: changes() }).catch(() => null)
-          accessNote.value = (got && dirty.value && got.warning) || ''
+          if (isWanted()) {
+            accessNote.value = (got && got.warning) || ''
+          }
         }, 400)
       },
     )
@@ -277,6 +387,7 @@ export default {
       if (!clash.value || !Object.hasOwn(clash.value.theirs, name)) {
         return
       }
+      // review: a third person's save between the question and the answer: that what counts as seen is what the person was shown
       original[name] = copy(clash.value.theirs[name])
       form.touched += 1
       forgetClash(name)
@@ -312,79 +423,14 @@ export default {
       }
       clash.value = null
     }
-    function showClash(problem) {
-      const details = problem.details || {}
-      clash.value = { message: problem.message, by: details.by || null, theirs: details.theirs || {} }
-    }
-    // Saves the values, or says the server wants the person asked first.
-    async function send(values) {
-      const asked = anyway ? { lose_own_access: true } : {}
-      try {
-        if (!form.id) {
-          return await api.model(model, 'create', { values, context: { ...defaults, ...asked } })
-        }
-        if (Object.keys(values).length) {
-          await api.model(model, 'write', { ids: [form.id], values, was: valuesAsShown(values, original, fields), ...(anyway ? { context: asked } : {}) })
-        }
-        return {}
-      } catch (problem) {
-        if (problem.kind === 'ChangedMeanwhile') {
-          showClash(problem)
-          return null
-        }
-        if (problem.kind !== 'LosesOwnAccess') {
-          throw problem
-        }
-        losing.value = problem.message
-        return null
-      }
-    }
-    async function keep() {
-      form.busy = true
-      const arrived = await Promise.all([...form.waits].map((settled) => settled()))
-      await reacting
-      form.busy = false
-      if (arrived.includes(false)) {
-        notify(t('A file did not arrive: try it again, or take it off'))
-        return false
-      }
-      const empty = missingFields(form.values, fields, names, arch)
-      if (empty.length) {
-        notify(t('Fill in: {0}', empty.map((name) => fields[name].label).join(', ')))
-        return false
-      }
-      form.busy = true
-      let saved = false
-      let clashed = false
-      await attempt(async () => {
-        const made = await send(changes())
-        if (!made) {
-          clashed = clash.value !== null
-          return
-        }
-        if (!form.id) {
-          form.id = made.id
-          if (!goingOn) {
-            leaving = true
-            await router.replace(routeOf(withRecord(props.trail, made.id), query))
-          }
-        } else {
-          if (!goingOn) {
-            await load()
-          }
-        }
-        saved = true
-        accessNote.value = ''
-        forgetPictures(model)
-        flashSaved()
-        await selfMayHaveChanged(model)
-      })
-      form.busy = false
-      // A clash keeps what was typed: it is not a refusal that puts a widget's value back.
-      return clashed ? undefined : saved
-    }
+
+    // One screen back along the trail: the list, or the record this one was reached from.
+    const back = () => router.push(wayBack(props.trail, depthOfTrail(props.trail) - 1, route.query))
 
     async function discard() {
+      if (inWindow) {
+        return emit('done')
+      }
       if (!form.id) {
         leaving = true
         return back()
@@ -434,88 +480,179 @@ export default {
       }
     }
     const settled = computed(() => Boolean(form.id) && !missing.value && !dirty.value && !form.busy)
+
+    // The screen as it stands, for what a button or an action opens next.
+    const opening = () => ({ trail: props.trail, id: form.id, query: route.query, reload: () => (onScreen.get(`${model},${form.id}`) || load)() })
     const gear = computed(() => [
-      ...(settled.value ? [printing(model, form.documents, [form.id], props.screens.printers)] : []),
+      ...(settled.value ? [printing(model, form.documents, [form.id], screens.printers)] : []),
       {
         items:
-          !settled.value
-            ? []
-            : [...(may.create && props.action ? [{ label: t('Duplicate'), run: duplicate }] : []), ...(archivable && may.write ? [{ label: form.values.active === false ? t('Unarchive') : t('Archive'), run: archive }] : [])],
+          settled.value
+            ? [...(may.create && action ? [{ label: t('Duplicate'), run: duplicate }] : []), ...(archivable && may.write ? [{ label: form.values.active === false ? t('Unarchive') : t('Archive'), run: archive }] : [])]
+            : [],
       },
       // The server actions offered for this model's forms: run on this record, then the form is read again.
-      { items: !settled.value ? [] : boundTo(props.screens.actions, 'form').map((one) => ({ label: one.name, run: () => runServerAction(model, one.id, [form.id], { reload: load }) })) },
+      { items: settled.value ? boundTo(screens.actions, 'form').map((one) => ({ label: one.name, run: () => runServerAction(model, one.id, [form.id], opening()) })) : [] },
     ])
 
-    // A button of the view: <button name="confirm" type="object"/> calls the model's method on this record.
+    // A new record a link filled in is saved by nothing but Save: a button or a link of the form says so and does nothing.
+    function waitsForSave() {
+      if (fromLink.value.length) {
+        notify(t('A link filled in part of this record. Look at it and press Save first.'))
+      }
+      return fromLink.value.length > 0
+    }
+
+    // A button of the view: <button name="confirm" type="object"/> calls the model's method on this record; special="cancel"
+    // drops what was typed and special="save" keeps it, each closing a window it stands in.
     async function press(node) {
+      if (node.attrs.special === 'cancel') {
+        discard()
+        return
+      }
       if (node.attrs.confirm && !(await sure(node.attrs.confirm, node.attrs.string || t('Go on')))) {
         return
       }
-      if ((dirty.value || !form.id) && !(await save())) {
+      if (waitsForSave() || ((dirty.value || !form.id) && !(await save()))) {
         return
       }
-      if (node.attrs.type === 'action') {
-        await router.push(openedFor(props.trail, form.id, node.attrs.name, route.query))
+      if (node.attrs.special === 'save') {
+        emit('done')
         return
       }
-      form.busy = true
+      if (node.attrs.type === 'action' || node.attrs.type === 'linked') {
+        const next = await attempt(() => (node.attrs.type === 'linked' ? linkedAction(node.attrs, form.id, title.value) : loadAction(Number(node.attrs.name))))
+        await (next && (inWindow ? emit('done', next) : openAction(next, opening())))
+        return
+      }
+      setBusy(true)
       const told = await attempt(() => api.model(model, `call/${encodeURIComponent(node.attrs.name)}`, { ids: [form.id] }))
       if (told && pageIn(told.result)) {
-        location.assign(pageIn(told.result))
+        if (!(await leaveFor(told.result))) {
+          await load()
+        }
         return
       }
-      await load()
-      if (told && typeof told.result === 'string' && told.result) {
-        notify(told.result, 'ok', null, null, 6) // what the action has to say for itself
+      setBusy(false)
+      if (told && inWindow) {
+        emit('done', told.result)
+        return
       }
+      await followAction(told && told.result, opening())
     }
 
-    // The model's own reactions to a change (its onchange methods): what they set is taken over,
-    // then what they warned is shown.
-    let reacting = null // the last of them, while it is under way: saving waits for what it sets
+    // A button for lines of the record that were ticked: their own model's method, once what was typed is saved. A window
+    // stays, and is read again, unless the method has something to open.
+    async function pressLines(node, linked, ids) {
+      if (node.attrs.confirm && !(await sure(node.attrs.confirm, node.attrs.string || t('Go on')))) {
+        return
+      }
+      if (waitsForSave() || ((dirty.value || !form.id) && !(await save()))) {
+        return
+      }
+      const told = await attempt(() => api.model(linked, `call/${encodeURIComponent(node.attrs.name)}`, { ids }))
+      if (told && inWindow && told.result && told.result.type) {
+        emit('done', told.result)
+        return
+      }
+      await followAction(told && told.result, { ...opening(), ...(inWindow ? { reload: load } : {}) })
+    }
     function onchange(name) {
       const asked = version.value
-      reacting = reactions(model, form.id, form.values, fields, names, name).then(({ values, warning }) => {
+      reacting = reactions(model, form.id, form.values, fields, names.filter((key) => chosen.has(key) || !fromLink.value.includes(key)), name).then(({ values, warning }) => {
         if (version.value === asked) { // else the record was read again since: this is about what it was before
           Object.assign(form.values, values)
+          Object.keys(values).forEach((key) => chosen.add(key))
           showWarning(warning)
         }
       })
       return reacting
     }
-
-    // One screen back along the trail: the list, or the record this one was reached from.
-    const back = () => router.push(wayBack(props.trail, depthOfTrail(props.trail) - 1, route.query))
     // The records of the list this one was opened from: one before it and one after it, and from the last back to the first.
-    const around = computed(() => (props.action && form.id && state.around.list === listOf(props.trail) ? state.around.ids : []))
+    const around = computed(() => (action && form.id && state.around.list === listOf(props.trail) ? state.around.ids : []))
     const place = computed(() => around.value.indexOf(form.id))
     const step = (by) => router.replace(routeOf(withRecord(props.trail, around.value[(place.value + by + around.value.length) % around.value.length]), query))
+    // On a phone the buttons are in the bar at the bottom: Save and Discard while there is something to save, else the first
+    // two of the view's header, or a new record where it has none. Everything else is in the one menu beside them.
+    const headers = headerButtons(arch)
+    const placeOf = new Map(headers.map(({ node }, at) => [node, at])) // two buttons may call the same method
+    const unsaved = computed(() => (dirty.value || !form.id) && !form.locked)
+    const pressable = computed(() => (missing.value || !version.value ? [] : mainFirst(headers.filter((one) => !isHidden(one, form.values)).map((one) => one.node))))
+    const inBar = computed(() => (unsaved.value ? [] : pressable.value.slice(0, IN_BAR)))
     const another = () => router.push(routeOf(withRecord(props.trail, 'new'), query))
-    // On a phone the top row's secondary actions all live under one overflow: the pager, Delete, print and the gear.
+    const mayAdd = computed(() => Boolean(form.id && may.create && action))
     const overflow = computed(() =>
       formOverflow({
+        busy: form.busy,
+        buttons: pressable.value.filter((node) => !inBar.value.includes(node)).map((node) => ({ label: wordsOf(node, fields, form.values), run: () => press(node), disabled: !canPress(node) })),
+        add: mayAdd.value && !unsaved.value && inBar.value.length > 0 ? { label: t('New'), run: another } : null,
         steps: place.value >= 0 && around.value.length > 1 ? { text: `${formatNumber(place.value + 1)} / ${formatNumber(around.value.length)}`, previous: () => step(-1), next: () => step(1) } : null,
-        remove: form.id && !missing.value && may.unlink ? { label: t('Delete'), run: remove } : null,
-        print: form.documents.length === 1 && form.id && !missing.value ? { label: t('Print'), run: () => print(form.model, [form.id], form.documents[0].id), disabled: !settled.value } : null,
+        remove: form.id && !missing.value && may.unlink ? { label: t('Delete'), run: remove, danger: true } : null,
         gear: gear.value,
       }),
     )
     // One screen deeper: the record a link field points at. What was typed here is saved
     // first, as in Odoo, so that nothing is lost and the way back finds the record as left.
     async function openLink(linked, id) {
-      if ((dirty.value || !form.id) && !(await save())) {
+      if (waitsForSave() || ((dirty.value || !form.id) && !(await save()))) {
         return
       }
       const from = props.trail.record === 'new' ? withRecord(props.trail, form.id) : props.trail
       await router.push(routeOf(withLink(from, linked, id), route.query))
     }
+    Object.assign(form, {
+      commit: onchange,
+      // A press that is a whole change by itself (the next stage): the record is saved with it.
+      settle: async (name) => {
+        await onchange(name)
+        return form.id ? save() : true
+      },
+      press,
+      refresh: () => (dirty.value ? null : load()), // a widget changed the record on the server: read again, unless something is typed here
+      pressLines,
+      openLink: inWindow ? null : openLink,
+    })
+    provide('form', form)
+    live.follow(() => load(), {
+      open: () => (form.id && !missing.value ? { model, id: form.id } : null),
+      skip: () => form.busy, // its own save: read again in a moment
+      news: (answers) => {
+        // Of the record, only what the form shows; of its lines, anything.
+        const differs = ({ action: how, answer, before, model: of }) => of !== model || how !== 'read' || !answer || !answer.records.length || names.some((name) => !sameValue(before.records[0][name], answer.records[0][name], fields[name]))
+        const [record] = answers.filter((one) => one.model === model && one.answer && one.answer.records.length).map((one) => one.answer.records[0])
+        const different = answers.filter(differs)
+        if (!different.length) {
+          return
+        }
+        const writer = record && record.write_uid
+        const was = answers.find((one) => one.model === model && one.before && one.before.records.length)?.before.records[0].write_uid
+        const bySomebodyElse = Boolean(writer) && writer.id !== session.user?.uid && writer.id !== was?.id // saved by someone else as well
+        // What the person did themselves (this save, a line, a button, another tab) is no news to them: it is simply shown.
+        // While they are typing here that would throw it away: then saving or discarding reads the record again.
+        if (different.every((one) => one.mine) && !bySomebodyElse) {
+          if (!dirty.value) {
+            load(true)
+          }
+          return
+        }
+        newer.value = { who: writer && session.user && writer.id !== session.user.uid ? writer.name || '' : '' }
+      },
+    })
     // Leaving a record with changes saves them, as Odoo does. What cannot be saved (a field
-    // still empty, a refusal) keeps the person on it, told why; Discard is how changes are dropped.
-    const guard = async () => leaving || !dirty.value || form.locked || (await save(false))
-    onBeforeRouteLeave(guard)
-    onBeforeRouteUpdate(guard)
+    // still empty, a refusal) keeps the person on it, told why; Discard is how changes are dropped. A new record nobody
+    // typed in is not saved, whatever it was given to start with; one a link filled in is asked about first.
+    const guard = async () => leaving || !dirty.value || form.locked || (fromLink.value.length ? settleUnsaved(() => save(false)) : save(false))
+    if (!inWindow) {
+      onBeforeRouteLeave(guard)
+      onBeforeRouteUpdate((to, from) => sameScreen(to, from) || guard()) // Back to the same address (sheets.js): the form stays, with what was typed
+    }
     // A new record asked for by its address, by someone who may not make one: back to the list.
-    onMounted(() => (!form.id && !may.create ? back() : load()))
+    onMounted(() => (!form.id && !may.create && !inWindow ? back() : load()))
+    onMounted(() => form.id && !inWindow && onScreen.set(`${model},${form.id}`, load))
+    onBeforeUnmount(() => onScreen.get(`${model},${form.id}`) === load && onScreen.delete(`${model},${form.id}`))
+    // The buttons at the foot of a window: the view's own, or Save and Discard.
+    const foot = findAll(arch, 'footer')
+    const keepAndClose = async () => (((dirty.value || !form.id) && !(await save())) ? undefined : emit('done'))
 
     // Puts the newer version in place of this one. What was typed here goes with it, so that is asked first.
     const showNewer = async () => {
@@ -524,73 +661,89 @@ export default {
       }
     }
 
-    return { live: live.state, newer, showNewer, accessNote, losing, saveAnyway, clash, clashFields, keepMine, takeTheirs, keepAllMine, takeAllTheirs, arch, form, version, missing, dirty, title, may, state, gear, overflow, device, settled, print, save, discard, remove, back, another, around, place, step, formatNumber }
+    expose({ dirty, form })
+    return { boxed, foot, ViewNode: partFor('FormNode', FormNode), keepAndClose, live: live.state, newer, showNewer, linkNote, accessNote, losing, saveAnyway, clash, clashFields, keepMine, takeTheirs, keepAllMine, takeAllTheirs, arch, form, version, missing, dirty, title, may, state, gear, overflow, unsaved, inBar, placeOf, mayAdd, device, settled, print, save, discard, remove, back, another, around, place, step, formatNumber, t }
   },
 }
 </script>
 
 <template>
-<div class="form-page">
-  <div class="cp">
-    <div class="cp-left">
-    <!-- Save and Discard stand where New stands, before the breadcrumbs: a button never moves with the length of a name. -->
-    <template v-if="(dirty || !form.id) && !form.locked">
-      <button class="btn primary" :disabled="form.busy" @click="save()">{{ t('Save') }}</button>
-      <button class="btn" :disabled="form.busy" @click="discard">{{ t('Discard') }}</button>
-    </template>
-    <button v-else-if="form.id && may.create && action" class="btn primary" :disabled="form.busy" @click="another">{{ t('New') }}</button>
-    <h1 class="title crumbs"><template v-for="(crumb, at) in crumbs" :key="at"><router-link class="crumb" :to="crumb.to">{{ crumb.label }}</router-link><span class="crumb-sep">/</span></template><span class="crumb-here">{{ title }}</span></h1>
-    <span v-if="dirty && !form.locked" class="muted unsaved">{{ t('Unsaved changes') }}</span>
-    <span v-if="state.saved && !dirty" class="saved-tick" role="status">✓ {{ t('Saved') }}</span>
-    </div>
-    <div class="cp-right">
-    <transition-group name="others" tag="span" class="faces others" :aria-label="t('Also here')"><face-mark v-for="one in live.others" :key="one.id" :name="one.name" model="res.users" :id="one.id" :title="t('{0} has this record open', one.name)"></face-mark></transition-group>
-    <template v-if="!device.phone">
-    <span v-if="place >= 0 && around.length > 1" class="pager">
-      <span class="pager-text">{{ formatNumber(place + 1) }} / {{ formatNumber(around.length) }}</span>
-      <button class="btn icon" :disabled="form.busy" @click="step(-1)" :aria-label="t('Previous record')" :title="t('Previous record')">‹</button>
-      <button class="btn icon" :disabled="form.busy" @click="step(1)" :aria-label="t('Next record')" :title="t('Next record')">›</button>
-    </span>
-    <button v-if="form.id && !missing && may.unlink" class="btn danger quiet" :disabled="form.busy" @click="remove">{{ t('Delete') }}</button>
-    <button v-if="form.documents.length === 1 && form.id && !missing" class="btn icon print-record" type="button" :disabled="!settled" :title="t('Print')" :aria-label="t('Print')" @click="print(form.model, [form.id], form.documents[0].id)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.500 6V2h7v4M4.500 11.500h-2V6.500h11v5h-2M4.500 9.500h7V14h-7z"/></svg></button>
-    <gear-menu :parts="gear"></gear-menu>
-    </template>
-    <gear-menu v-else class="form-overflow" :parts="overflow" more></gear-menu>
-    </div>
-  </div>
-  <transition name="news"><div v-if="newer && !missing" class="newer" role="status"><span>{{ newer.who ? t('{0} saved this record just now.', newer.who) : t('This record was changed just now.') }}</span><button class="btn primary" type="button" :disabled="form.busy" @click="showNewer">{{ t('Show the new version') }}</button></div></transition>
-  <transition name="news"><div v-if="clash && !missing" class="newer clash" role="alert">
-    <div class="clash-top">
-      <div>
-        <div>{{ clash.by && clash.by.name ? t('{0} saved this record since it was shown here.', clash.by.name) : clash.message }}</div>
+  <div class="form-page">
+    <div v-if="!inWindow" class="cp" :class="{'with-smart': boxed.length}">
+      <div class="cp-left">
+        <!-- Save and Discard stand where New stands, before the breadcrumbs: a button never moves with the length of a name. -->
+        <LowBar>
+          <template v-if="unsaved">
+            <button class="btn primary" type="button" :disabled="form.busy" @click="save()">{{ t('Save') }}</button>
+            <button class="btn" type="button" :disabled="form.busy" @click="discard">{{ t('Discard') }}</button>
+          </template>
+          <template v-else-if="device.phone && inBar.length"><component :is="ViewNode" v-for="node in inBar" :key="placeOf.get(node)" :node="node" /></template>
+          <!-- On a phone the one filled button is what is done with this record; another record is not that. -->
+          <button v-else-if="mayAdd" class="btn" type="button" :class="{primary: !device.phone}" :disabled="form.busy" @click="another">{{ t('New') }}</button>
+          <GearMenu v-if="device.phone" class="form-overflow" :parts="overflow" :label="t('More actions')"><span class="more-mark" aria-hidden="true">⋯</span></GearMenu>
+        </LowBar>
+        <h1 class="crumbs title"><template v-for="(crumb, at) in crumbs" :key="at"><RouterLink class="crumb" :to="crumb.to">{{ crumb.label }}</RouterLink><span class="crumb-sep">/</span></template><span class="crumb-here">{{ title }}</span></h1>
+        <span v-if="dirty && !form.locked" class="muted unsaved">{{ t('Unsaved changes') }}</span>
+        <span v-if="state.saved && !dirty" class="saved-tick" role="status">✓ {{ t('Saved') }}</span>
       </div>
-      <span class="clash-actions">
-        <button class="btn" type="button" :disabled="form.busy" @click="keepAllMine">{{ t('Keep mine for all') }}</button>
-        <button class="btn" type="button" :disabled="form.busy" @click="takeAllTheirs">{{ t('Take theirs for all') }}</button>
-      </span>
+      <SmartButtons v-if="boxed.length && !device.phone && !missing" :buttons="boxed" />
+      <div class="cp-right">
+        <transition-group name="others" tag="span" class="faces others" :aria-label="t('Also here')"><FaceMark v-for="one in live.others" :id="one.id" :key="one.id" :name="one.name" model="res.users" :title="t('{0} has this record open', one.name)" /></transition-group>
+        <template v-if="!device.phone">
+          <span v-if="place >= 0 && around.length > 1" class="pager">
+            <span class="pager-text">{{ formatNumber(place + 1) }} / {{ formatNumber(around.length) }}</span>
+            <button class="btn icon" type="button" :disabled="form.busy" :aria-label="t('Previous record')" :title="t('Previous record')" @click="step(-1)">‹</button>
+            <button class="btn icon" type="button" :disabled="form.busy" :aria-label="t('Next record')" :title="t('Next record')" @click="step(1)">›</button>
+          </span>
+          <button v-if="form.id && !missing && may.unlink" class="btn danger quiet" type="button" :disabled="form.busy" @click="remove">{{ t('Delete') }}</button>
+          <button v-if="form.documents.length === 1 && form.id && !missing" class="btn icon print-record" type="button" :disabled="!settled" :title="t('Print')" :aria-label="t('Print')" @click="print(form.model, [form.id], form.documents[0].id)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.500 6V2h7v4M4.500 11.500h-2V6.500h11v5h-2M4.500 9.500h7V14h-7z" /></svg></button>
+          <GearMenu :parts="gear" />
+        </template>
+      </div>
     </div>
-    <div class="clash-fields">
-      <div v-for="name in clashFields" :key="name" class="clash-field">
-        <b>{{ screens.fields[name] ? screens.fields[name].label : name }}</b>
-        <span class="clash-value"><span class="muted">{{ t('Theirs') }}</span><field-value :field="screens.fields[name]" :value="clash.theirs[name]"></field-value></span>
-        <span class="clash-value"><span class="muted">{{ t('Mine') }}</span><field-value :field="screens.fields[name]" :value="form.values[name]"></field-value></span>
+    <!-- On a phone a row of their own under the name; a window has no such line, there they stand at its top. -->
+    <SmartButtons v-if="boxed.length && (device.phone || inWindow) && !missing" :buttons="boxed" row />
+    <transition name="news"><div v-if="newer && !missing" class="newer" role="status"><span>{{ newer.who ? t('{0} saved this record just now.', newer.who) : t('This record was changed just now.') }}</span><button class="btn primary" type="button" :disabled="form.busy" @click="showNewer">{{ t('Show the new version') }}</button></div></transition>
+    <transition name="news"><div v-if="clash && !missing" class="clash newer" role="alert">
+      <div class="clash-top">
+        <div>
+          <div>{{ clash.by && clash.by.name ? t('{0} saved this record since it was shown here.', clash.by.name) : clash.message }}</div>
+        </div>
         <span class="clash-actions">
-          <button class="btn" type="button" :disabled="form.busy" @click="keepMine(name)">{{ t('Keep mine') }}</button>
-          <button class="btn" type="button" :disabled="form.busy" @click="takeTheirs(name)">{{ t('Take theirs') }}</button>
+          <button class="btn" type="button" :disabled="form.busy" @click="keepAllMine">{{ t('Keep mine for all') }}</button>
+          <button class="btn" type="button" :disabled="form.busy" @click="takeAllTheirs">{{ t('Take theirs for all') }}</button>
         </span>
       </div>
+      <div class="clash-fields">
+        <div v-for="name in clashFields" :key="name" class="clash-field">
+          <b>{{ screens.fields[name] ? screens.fields[name].label : name }}</b>
+          <span class="clash-value"><span class="muted">{{ t('Theirs') }}</span><FieldValue :field="screens.fields[name]" :value="clash.theirs[name]" /></span>
+          <span class="clash-value"><span class="muted">{{ t('Mine') }}</span><FieldValue :field="screens.fields[name]" :value="form.values[name]" /></span>
+          <span class="clash-actions">
+            <button class="btn" type="button" :disabled="form.busy" @click="keepMine(name)">{{ t('Keep mine') }}</button>
+            <button class="btn" type="button" :disabled="form.busy" @click="takeTheirs(name)">{{ t('Take theirs') }}</button>
+          </span>
+        </div>
+      </div>
+    </div></transition>
+    <transition name="news"><div v-if="linkNote" class="from-link newer" role="alert"><span>{{ linkNote }}</span></div></transition>
+    <transition name="news"><div v-if="accessNote && !missing" class="losing-access newer" role="alert"><span>{{ accessNote }}</span></div></transition>
+    <DialogBox v-if="losing" question :title="t('Take away your own access?')" @close="losing = ''">
+      <p>{{ losing }}</p>
+      <template #foot><span class="grow" /><button class="btn quiet" type="button" @click="losing = ''">{{ t('Cancel') }}</button><button class="btn danger" type="button" @click="saveAnyway">{{ t('Save anyway') }}</button></template>
+    </DialogBox>
+    <div v-if="missing" class="empty"><p class="empty-title">{{ t('This record no longer exists.') }}</p></div>
+    <!-- While it is saved and read again nothing can be typed or pressed in it: what was would be lost under what comes back. -->
+    <div v-else-if="version" class="form-body" :class="{busy: form.busy}" :inert="form.busy">
+      <component :is="ViewNode" :key="version" :node="arch" />
     </div>
-  </div></transition>
-  <transition name="news"><div v-if="accessNote && !missing" class="newer losing-access" role="alert"><span>{{ accessNote }}</span></div></transition>
-  <dialog-box v-if="losing" :title="t('Take away your own access?')" @close="losing = ''">
-    <p>{{ losing }}</p>
-    <template #foot><span class="grow"></span><button class="btn quiet" type="button" @click="losing = ''">{{ t('Cancel') }}</button><button class="btn danger" type="button" @click="saveAnyway">{{ t('Save anyway') }}</button></template>
-  </dialog-box>
-  <div v-if="missing" class="empty"><p class="empty-title">{{ t('This record no longer exists.') }}</p></div>
-  <!-- While it is saved and read again nothing can be typed or pressed in it: what was would be lost under what comes back. -->
-  <div v-else-if="version" class="form-body" :class="{ busy: form.busy }" :inert="form.busy">
-    <form-node :key="version" :node="arch"></form-node>
+    <div v-else class="empty">{{ t('Cooking...') }}</div>
+    <div v-if="inWindow" class="window-foot" :inert="form.busy">
+      <template v-if="foot.length"><component :is="ViewNode" v-for="(node, at) in foot.flatMap((one) => one.children)" :key="at" :node="node" /></template>
+      <template v-else>
+        <button v-if="!form.locked" class="btn primary" type="button" @click="keepAndClose">{{ t('Save') }}</button>
+        <button class="btn" type="button" @click="discard">{{ t('Discard') }}</button>
+      </template>
+    </div>
   </div>
-  <div v-else class="empty">{{ t('Cooking...') }}</div>
-</div>
 </template>

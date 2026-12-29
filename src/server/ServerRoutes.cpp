@@ -1,5 +1,9 @@
 // From a path under /api to what answers it (ServerRoutes.h).
 #include "server/ServerRoutes.h"
+#include "Strata/Sdk.h"
+#include "Strata/Server.h"
+#include "login/Auth.h"
+#include "models/ModelClass.h"
 #include "server/ServerActions.h"
 #include "server/ServerApps.h"
 #include "server/ServerDebug.h"
@@ -7,12 +11,19 @@
 #include "server/ServerInput.h"
 #include "server/ServerLive.h"
 #include "server/ServerMenus.h"
+#include "server/ServerReply.h"
 #include "server/ServerRequest.h"
 #include "server/ServerRpc.h"
+#include "server/ServerScreens.h"
 #include "server/ServerSheets.h"
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace Strata::Server
 {
@@ -33,11 +44,16 @@ namespace Strata::Server
 		return Parts;
 	}
 
-	const std::map<std::string, std::vector<std::string>>& KnownPaths()
+	TListView<const FKnownPath> KnownPaths()
 	{
-		static const std::map<std::string, std::vector<std::string>> Names{
-			{"actions", {"/<id>"}}, {"certificate", {"", "/forget"}}, {"debug", {"/screen", "/record", "/view"}}, {"apps", {"", "/look", "/<app>/install", "/<app>/upgrade", "/<app>/what_goes", "/<app>/uninstall", "/<app>/run_anyway"}}, {"files", {"", "/<id>", "/<id>/<what>"}}, {"live", {""}}, {"mcp", {""}}, {"menus", {""}}, {"models", {"", "/<model>", "/<model>/call/<method>"}}, {"rpc", {"", "/atomic"}}, {"sheets", {"/read", "/write"}}};
-		return Names;
+		static constexpr auto Names = std::to_array<FKnownPath>({{.First = "actions", .Rest = {"/<id>"}}, {.First = "certificate", .Rest = {"", "/forget"}}, {.First = "debug", .Rest = {"/screen", "/record", "/view"}}, {.First = "apps", .Rest = {"", "/look", "/<app>/install", "/<app>/upgrade", "/<app>/what_goes", "/<app>/uninstall", "/<app>/run_anyway"}}, {.First = "files", .Rest = {"", "/<id>", "/<id>/<what>"}}, {.First = "live", .Rest = {""}}, {.First = "mcp", .Rest = {""}}, {.First = "menus", .Rest = {""}}, {.First = "models", .Rest = {"", "/<model>", "/<model>/call/<method>"}}, {.First = "rpc", .Rest = {"", "/atomic"}}, {.First = "screens", .Rest = {""}}, {.First = "sheets", .Rest = {"/read", "/write"}}});
+		return Detail::ListOf(Names.data(), Names.size());
+	}
+
+	bool IsKnownPath(std::string_view First)
+	{
+		return std::ranges::any_of(KnownPaths(), [First](const FKnownPath& Known) noexcept
+		{ return Known.First == First; });
 	}
 
 	namespace
@@ -46,7 +62,7 @@ namespace Strata::Server
 		// JSON-RPC, at /api/rpc and /api/rpc/atomic.
 		FReply AnswerRpcPath(const Core::Auth::FWho& Who, bool bPost, const std::vector<std::string>& Parts, const std::string& Body)
 		{
-			const bool bAtomic = Parts.size() == 3 && Parts[2] == "atomic";
+			const bool bAtomic = Parts.size() == 3 && Parts.at(2) == "atomic";
 			if (Parts.size() > 2 && !bAtomic)
 			{
 				RefuseRequest(404, "JSON-RPC lives at /api/rpc and /api/rpc/atomic");
@@ -63,35 +79,42 @@ namespace Strata::Server
 		{
 			const FJson In = bPost && !Body.empty() ? ParseBody(Body) : FJson::object();
 			const FSpoken Language(In);
-			FRequest ClientRequest(Who);
-			if (Parts[1] == "apps" && !IsAdministrator())
+			FRequest const ClientRequest(Who);
+			if (Parts.at(1) == "apps" && !IsAdministrator())
 			{
-				RefuseRequest(404, NoSuchPath(Parts[1]));
+				RefuseRequest(404, NoSuchPath(Parts.at(1)));
 			}
-			return Reply(Parts[1] == "menus" ? MenusJson(ClientRequest) : Parts[1] == "apps" ? AppsJson()
-			                                                                                 : ActionJson(ClientRequest, Parts[2]));
+			if (Parts.at(1) == "screens")
+			{
+				return Reply(ScreensJson(ClientRequest.Env()));
+			}
+			if (Parts.at(1) == "menus")
+			{
+				return Reply(MenusJson(ClientRequest));
+			}
+			return Reply(Parts.at(1) == "apps" ? AppsJson() : ActionJson(ClientRequest, Parts.at(2)));
 		}
 
 		// Descriptions of what there is: nothing changes.
 		FReply AnswerDescriptions(const Core::Auth::FWho& Who, bool bGet, const std::vector<std::string>& Parts)
 		{
-			FRequest ClientRequest(Who);
+			FRequest const ClientRequest(Who);
 			FJson Out;
 			if (Parts.size() == 1)
 			{
 				Out = InfoJson(ClientRequest);
 			}
-			else if (Parts.size() == 2 && Parts[1] == "models")
+			else if (Parts.size() == 2 && Parts.at(1) == "models")
 			{
 				Out = ModelsJson(ClientRequest);
 			}
-			else if (Parts[1] == "models")
+			else if (Parts.at(1) == "models")
 			{
-				Out = ModelJson(FindModel(ClientRequest, Parts[2]));
+				Out = ModelJson(RequirePointed(FindModel(ClientRequest, Parts.at(2))));
 			}
 			else
 			{
-				RefuseRequest(404, NoSuchPath(Parts[1]));
+				RefuseRequest(404, NoSuchPath(Parts.at(1)));
 			}
 			if (!bGet)
 			{
@@ -103,7 +126,7 @@ namespace Strata::Server
 		// An action on a model's records.
 		FReply AnswerAction(const Core::Auth::FWho& Who, bool bPost, const std::vector<std::string>& Parts, const std::string& Body)
 		{
-			if (Parts[1] == "models" && bPost)
+			if (Parts.at(1) == "models" && bPost)
 			{
 				if (std::optional<FReply> Followed = AnswerAsLive(Who, Parts, Body))
 				{
@@ -111,18 +134,18 @@ namespace Strata::Server
 				}
 			}
 			FRequest ClientRequest(Who);
-			if (Parts[1] != "models")
+			if (Parts.at(1) != "models")
 			{
-				RefuseRequest(404, NoSuchPath(Parts[1]));
+				RefuseRequest(404, NoSuchPath(Parts.at(1)));
 			}
 
-			FModelClass* Model = FindModel(ClientRequest, Parts[2]);
-			const std::string& Action = Parts[3];
+			FModelClass* Model = FindModel(ClientRequest, Parts.at(2));
+			const std::string& Action = Parts.at(3);
 			const bool bCall = Action == "call" && Parts.size() == 5;
-			const bool bPlainAction = Parts.size() == 4 && BuiltIn().count(Action) > 0;
+			const bool bPlainAction = Parts.size() == 4 && IsBuiltIn(Action);
 			if (!bCall && !bPlainAction)
 			{
-				RefuseRequest(404, "a model has search, search_read, count, read, create, write, unlink, copy, default_get, fields_get, get_views, name_search, onchange, check_save, exists, read_group, resequence, export, import, print and call/<method>; there is no '" + NameForMessage(Action) + "'");
+				RefuseRequest(404, "a model has search, search_read, count, read, create, write, unlink, copy, default_get, fields_get, get_views, linked_counts, name_search, onchange, check_save, exists, read_group, resequence, export, import, print and call/<method>; there is no '" + NameForMessage(Action) + "'");
 			}
 			if (!bPost)
 			{
@@ -130,7 +153,7 @@ namespace Strata::Server
 			}
 
 			const FJson In = ParseBody(Body);
-			const FJson Out = RunActionInContext(ClientRequest, Model, bCall ? "call/" + Parts[4] : Action, In); // a call takes a context like any action
+			const FJson Out = RunActionInContext(ClientRequest, Model, bCall ? "call/" + Parts.at(4) : Action, In); // a call takes a context like any action
 			ClientRequest.KeepChanges();
 			return Reply(Out);
 		}
@@ -140,22 +163,23 @@ namespace Strata::Server
 	FReply Route(const Core::Auth::FWho& Who, const std::string& Method, const std::string& Path, const std::string& Body)
 	{
 		const std::vector<std::string> Parts = SplitPath(Path);
-		const bool bGet = Method == "GET", bPost = Method == "POST";
+		const bool bGet = Method == "GET";
+		const bool bPost = Method == "POST";
 		if (!bGet && !bPost)
 		{
 			RefuseRequest(405, "use GET or POST");
 		}
 		// A path missing from KnownPaths() is never reached, so no path can be left off the list the tests walk.
 		// untested: the code below says the same of every path that is in neither
-		if (Parts.size() >= 2 && !KnownPaths().count(Parts[1]))
+		if (Parts.size() >= 2 && !IsKnownPath(Parts.at(1)))
 		{
-			RefuseRequest(404, NoSuchPath(Parts[1])); // untested: as above
+			RefuseRequest(404, NoSuchPath(Parts.at(1))); // untested: as above
 		}
-		if (Parts.size() >= 2 && Parts[1] == "rpc")
+		if (Parts.size() >= 2 && Parts.at(1) == "rpc")
 		{
 			return AnswerRpcPath(Who, bPost, Parts, Body);
 		}
-		if (Parts.size() == 2 && Parts[1] == "live")
+		if (Parts.size() == 2 && Parts.at(1) == "live")
 		{
 			if (!bPost)
 			{
@@ -164,19 +188,19 @@ namespace Strata::Server
 			return AnswerLive(Who, Body);
 		}
 
-		if ((Parts.size() == 2 && (Parts[1] == "menus" || Parts[1] == "apps")) || (Parts.size() == 3 && Parts[1] == "actions"))
+		if ((Parts.size() == 2 && (Parts.at(1) == "menus" || Parts.at(1) == "screens" || Parts.at(1) == "apps")) || (Parts.size() == 3 && Parts.at(1) == "actions"))
 		{
 			return AnswerFirstScreens(Who, bPost, Parts, Body);
 		}
 
-		if (Parts.size() >= 2 && Parts[1] == "debug")
+		if (Parts.size() >= 2 && Parts.at(1) == "debug")
 		{
 			return AnswerDebug(Who, bPost, Parts, Body);
 		}
 
-		if (Parts.size() == 3 && Parts[1] == "sheets" && (Parts[2] == "read" || Parts[2] == "write"))
+		if (Parts.size() == 3 && Parts.at(1) == "sheets" && (Parts.at(2) == "read" || Parts.at(2) == "write"))
 		{
-			return AnswerSheets(bPost, Parts, Body);
+			return AnswerSheets(Who, bPost, Parts, Body);
 		}
 
 		if (Parts.size() <= 3)

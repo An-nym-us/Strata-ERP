@@ -1,8 +1,19 @@
 // Groups and totals in memory (MemoryGrouping.h), in the order PostgreSQL gives them.
 #include "storage/MemoryGrouping.h"
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
+#include "storage/MemoryTables.h"
+#include "storage/Store.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -13,11 +24,12 @@ namespace Strata::Core
 		// Puts lines in the order asked for by their columns, those without a value last, and leaves the page wanted.
 		void SortAndCut(std::vector<std::vector<FVal>>& Lines, const FStorePage& Page)
 		{
-			std::stable_sort(Lines.begin(), Lines.end(), [&](const std::vector<FVal>& Left, const std::vector<FVal>& Right)
+			std::ranges::stable_sort(Lines, [&](const std::vector<FVal>& Left, const std::vector<FVal>& Right)
 			{
 				for (const auto& [Column, bDescending] : Page.ByResult)
 				{
-					const FVal &One = Left[Column], &Other = Right[Column];
+					const FVal& One = Left.at(Column);
+					const FVal& Other = Right.at(Column);
 					if (One.IsNull() != Other.IsNull())
 					{
 						return Other.IsNull(); // without a value: last, whichever way
@@ -30,21 +42,23 @@ namespace Strata::Core
 				}
 				return false;
 			});
-			Lines.erase(Lines.begin(), Lines.begin() + static_cast<std::ptrdiff_t>(std::min<size_t>(Page.Offset, Lines.size())));
-			if (Page.Limit && Lines.size() > Page.Limit) // untested (> as >=): a list already as long as asked keeps its length
+			Lines.erase(Lines.begin(), Lines.begin() + NumberAs<std::ptrdiff_t>(std::min<size_t>(Page.Offset, Lines.size())));
+			if ((Page.Limit != 0U) && Lines.size() > Page.Limit) // untested (> as >=): a list already as long as asked keeps its length
 			{
 				Lines.resize(Page.Limit);
 			}
 		}
 
 		// The start of the hour, day, week, month, quarter or year a date falls in, on the clock of `Zone` (none: UTC).
-		FVal StartOfPeriod(FVal Value, const std::string& To, const std::string& Zone)
+		FVal StartOfPeriod(const FVal& Moment, const std::string& To, const std::string& Zone)
 		{
+			FVal Value = Moment;
 			if (To.empty() || Value.IsNull())
 			{
 				return Value;
 			}
-			constexpr int64_t DayMicros = 86400000000LL, HourMicros = 3600000000LL;
+			constexpr int64_t DayMicros = 86400000000;
+			constexpr auto HourMicros = int64_t{3600000000};
 			const bool bTime = Value.Type == ST_DATETIME;
 			if (!Zone.empty())
 			{
@@ -56,7 +70,11 @@ namespace Strata::Core
 				Value.IntValue -= ((Value.IntValue % HourMicros) + HourMicros) % HourMicros;
 				return Value;
 			}
-			int64_t Days = bTime ? (Value.IntValue >= 0 ? Value.IntValue / DayMicros : -((-Value.IntValue + DayMicros - 1) / DayMicros)) : Value.IntValue;
+			int64_t Days = Value.IntValue;
+			if (bTime)
+			{
+				Days = Value.IntValue >= 0 ? Value.IntValue / DayMicros : -((-Value.IntValue + DayMicros - 1) / DayMicros);
+			}
 			const FDateValue Day{Days};
 			if (To == "week")
 			{
@@ -68,15 +86,14 @@ namespace Strata::Core
 			}
 			else if (To == "quarter")
 			{
-				Days = FDateValue::Of(Day.Year(), (Day.Month() - 1) / 3 * 3 + 1, 1).Days;
+				Days = FDateValue::Of(Day.Year(), ((Day.Month() - 1) / 3 * 3) + 1, 1).Days;
 			}
 			else if (To == "year")
 			{
 				Days = FDateValue::Of(Day.Year(), 1, 1).Days;
 			}
-			FVal Out = Value;
-			Out.IntValue = bTime ? Days * DayMicros : Days;
-			return Out;
+			Value.IntValue = bTime ? Days * DayMicros : Days;
+			return Value;
 		}
 
 		// The records each record is linked to, for grouping by them.
@@ -88,15 +105,16 @@ namespace Strata::Core
 				return Out;
 			}
 			const std::set<st_id> Only(By.Only ? By.Only->begin() : std::vector<st_id>::const_iterator(), By.Only ? By.Only->end() : std::vector<st_id>::const_iterator());
-			bool bSwapped;
-			for (const auto& [First, Second] : Tables.Relation(By.RelationTable, bSwapped).Pairs)
+			bool bSwapped = false;
+			Tables.ForEachSeen(Tables.Relation(By.RelationTable, bSwapped), [&](const FMemoryPair& Pair)
 			{
-				const st_id Mine = bSwapped ? Second : First, Other = bSwapped ? First : Second;
+				const st_id Mine = bSwapped ? Pair.second : Pair.first;
+				const st_id Other = bSwapped ? Pair.first : Pair.second;
 				if (!By.Only || Only.contains(Other))
 				{
 					Out[Mine].push_back(FVal::OfInt(Other));
 				}
-			}
+			});
 			return Out;
 		}
 
@@ -118,9 +136,10 @@ namespace Strata::Core
 			FGroupTotals& Totals = Groups[Key];
 			Totals.Each.resize(Aggregates.size());
 			++Totals.Records;
-			for (size_t Index = 0; Index < Aggregates.size(); ++Index)
+			auto Total = Totals.Each.begin();
+			for (const FStoreAggregate& Asked : Aggregates)
 			{
-				Totals.Each[Index].Add(Tables.CellAt(Id, Row, Aggregates[Index].Through, Aggregates[Index].Column), Aggregates[Index].TotalKind == EAggregate::Different);
+				(Total++)->Add(Tables.CellAt(Id, Row, Asked.Through, Asked.Column), Asked.TotalKind == EAggregate::Different);
 			}
 		}
 	}
@@ -129,20 +148,22 @@ namespace Strata::Core
 	std::vector<std::vector<FVal>> FMemoryGrouping::GroupsOf(st_id Id, const FMemoryRow& Row)
 	{
 		std::vector<std::vector<FVal>> Out(1);
-		for (size_t Index = 0; Index < By.size(); ++Index)
+		auto LinksOfOne = Links.begin();
+		for (const FStoreGroup& One : By)
 		{
-			const FStoreGroup& One = By[Index];
+			const FLinks& Linked = *LinksOfOne++;
 			std::vector<FVal> Values(1); // no link: the group for none
 			if (One.RelationTable.Table.empty())
 			{
 				const bool bNone = !One.NoneWhere.empty() && Tables.MeetsConditions(Id, Row, One.NoneWhere);
-				Values[0] = bNone ? FVal{} : StartOfPeriod(Tables.CellAt(Id, Row, One.Through, One.Column), One.Granularity, One.Zone);
-				if (One.Ftype == ST_F_BOOL && Values[0].IsNull())
+				FVal& Value = Values.front();
+				Value = bNone ? FVal{} : StartOfPeriod(Tables.CellAt(Id, Row, One.Through, One.Column), One.Granularity, One.Zone);
+				if (One.Ftype == ST_F_BOOL && Value.IsNull())
 				{
-					Values[0] = FVal::From(FValue(false).Raw); // never set is not true: one group, as a search has it
+					Value = FVal::From(FValue(false).Raw); // never set is not true: one group, as a search has it
 				}
 			}
-			else if (const auto Found = Links[Index].find(Tables.CellAt(Id, Row, One.Through, "id").IntValue); Found != Links[Index].end())
+			else if (const auto Found = Linked.find(Tables.CellAt(Id, Row, One.Through, "id").IntValue); Found != Linked.end())
 			{
 				Values = Found->second;
 			}
@@ -170,9 +191,11 @@ namespace Strata::Core
 		for (const auto& [Key, Totals] : Groups)
 		{
 			std::vector<FVal> Line = Key;
-			for (size_t Index = 0; Index < Aggregates.size(); ++Index)
+			auto Total = Totals.Each.begin();
+			for (const FStoreAggregate& Asked : Aggregates)
 			{
-				Line.push_back(Aggregates[Index].TotalKind == EAggregate::Records ? FVal::OfInt(Totals.Records) : Totals.Each[Index].Result(Aggregates[Index]));
+				const FRunningTotal& One = *Total++;
+				Line.push_back(Asked.TotalKind == EAggregate::Records ? FVal::OfInt(Totals.Records) : One.Result(Asked));
 			}
 			Out.push_back(std::move(Line));
 		}

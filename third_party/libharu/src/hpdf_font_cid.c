@@ -648,7 +648,8 @@ TextWidth  (HPDF_Font         font,
             tw.numspace++;
         }
 
-        tw.width += w;
+        /* a text wider than can be said is as wide as can be said, not narrow */
+        tw.width = (tw.width > 0xFFFFFFFFu - w) ? 0xFFFFFFFFu : tw.width + w;
         i++;
     }
 

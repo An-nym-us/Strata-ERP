@@ -4,11 +4,11 @@
 
 using namespace Strata;
 
-void StrataAppFiles(Strata::FApp&);
-void StrataAppFiles(Strata::FApp&)
-{
-}
 STRATA_APP()
 {
 	App.Extend("res.partner").Field("fixture_note", Char());
+}
+
+void StrataAppFiles(Strata::FApp& /*unused*/) noexcept(false)
+{
 }

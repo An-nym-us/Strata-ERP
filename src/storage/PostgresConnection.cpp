@@ -2,13 +2,39 @@
 // Nothing here speaks the database protocol itself; every statement goes through libpq.
 
 #include "storage/PostgresConnection.h"
+#include "Strata/Sdk.h"
+#include "basics/HeldMemory.h"
+#include "basics/OutsideText.h"
+#include "basics/Text.h"
+#include "basics/Values.h"
+#include "storage/OwnFunctions.h"
+#include "storage/PostgresQuery.h"
+#include "storage/PostgresReach.h"
+#include "storage/PostgresSql.h"
+#include "storage/Store.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <functional>
 #include <iostream>
+#include <libpq-fe.h>
+#include <memory>
+#include <postgres_ext.h>
+#include <string>
+#include <tuple>
+#include <utility>
 
 namespace Strata::Core
 {
+
+	const char* FNoConnection::what() const noexcept
+	{
+		return FError::what();
+	}
 
 	namespace
 	{
@@ -18,20 +44,27 @@ namespace Strata::Core
 		// computer has: in some encodings a byte of a letter is a quote or a backslash.
 		PGconn* OpenInUtf8(const std::string& Settings)
 		{
-			const char* const Keywords[] = {"dbname", "client_encoding", nullptr};
-			const char* const Values[] = {Settings.c_str(), "UTF8", nullptr};
-			PGconn* Made = PQconnectdbParams(Keywords, Values, 1);
-			ConnectionsOpen += Made != nullptr; // one that failed is held, and finished, all the same
+			// A server that is gone without a word is found out, at the connect and while a connection waits for an answer,
+			// unless `Settings` say otherwise (537): what they hold comes after these, and is taken instead.
+			// review: whether every form of settings that leads to another computer is encrypted and checked: a host list, a service, the environment
+			const std::string Encryption = EncryptionToAdd(Settings);
+			const std::string Waited = EnvironmentValue("PGCONNECT_TIMEOUT");
+			const std::string Patience = Waited.empty() ? "30" : Waited; // libpq's own word for it; untested: it shows only with a server that is slow to let anybody in
+			const std::array<const char*, 9> Keywords{{"connect_timeout", "keepalives", "keepalives_idle", "keepalives_interval", "keepalives_count", "dbname", "client_encoding", Encryption.empty() ? nullptr : "sslmode", nullptr}};
+			const std::array<const char*, 9> Values{{Patience.c_str(), "1", "60", "10", "6", Settings.c_str(), "UTF8", Encryption.c_str(), nullptr}};
+			PGconn* Made = PQconnectdbParams(Keywords.data(), Values.data(), 1);
+			PQsetErrorVerbosity(Made, PQERRORS_TERSE);                // the log gets what went wrong, and not the values of the row it went wrong with (476)
+			ConnectionsOpen += static_cast<int64_t>(Made != nullptr); // one that failed is held, and finished, all the same
 			return Made;
 		}
 	} // namespace
 
-	int64_t PostgresConnectionsOpen()
+	int64_t PostgresConnectionsOpen() noexcept
 	{
 		return ConnectionsOpen;
 	}
 
-	void FPostgresConnection::NoteConnectionClosed()
+	void FPostgresConnection::NoteConnectionClosed() noexcept
 	{
 		--ConnectionsOpen;
 	}
@@ -40,8 +73,9 @@ namespace Strata::Core
 		: Handle(OpenInUtf8(Settings))
 	{
 		if (PQstatus(Handle.get()) != CONNECTION_OK)
-		{
-			throw FError("could not connect to PostgreSQL: " + Message());
+		{ // libpq's words name the host, the port, the user and the database: the log has them, nobody it is told to (463)
+			std::cerr << "strata database: could not connect: " << Message() << "\n";
+			throw FNoConnection("could not connect to PostgreSQL: the server's log says why");
 		}
 		RunStatement("SET client_min_messages TO warning; SET application_name TO 'strata'; SET search_path TO pg_catalog", "preparing the connection");
 	}
@@ -54,14 +88,30 @@ namespace Strata::Core
 		{ // PostgreSQL cuts longer names short without a word, and two databases of Strata would then share one schema
 			throw FError("the name of a database has " + std::to_string(63 - std::string_view("strata:").size()) + " bytes at the most");
 		}
+		// The schema also names the connection in pg_stat_activity: whoever looks after the server sees whose it is.
+		// untested (always so): one without a schema of its own would only be named "strata:"
+		if (!Schema.empty())
+		{
+			RunStatement("SET application_name TO " + QuotedName("strata:" + Schema), "selecting the schema");
+		}
+		if (bFirst)
+		{
+			// Servers that open one database at once prepare it in turn: two that replace one function at the same moment fail
+			// ("tuple concurrently updated"), as do two that make one schema or table. A lock of the transaction, which holds
+			// through a PgBouncer in transaction mode, for this schema alone; no time limit of the database cuts the wait short.
+			RunStatement("BEGIN", "preparing the database");
+			LiftTimeLimits();
+			FParams Key;
+			Key.Add(FVal::OfStr("strata: preparing the schema " + Schema));
+			RunPrepared("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1::text, 0))", Key, "waiting for another server to prepare its database");
+		}
 		if (!Schema.empty())
 		{
 			if (bFirst)
 			{
 				RunStatement("CREATE SCHEMA IF NOT EXISTS " + QuotedName(Schema), "creating the schema");
 			}
-			// The schema also names the connection in pg_stat_activity: whoever looks after the server sees whose it is.
-			RunStatement("SET search_path TO " + QuotedName(Schema) + "; SET application_name TO " + QuotedName("strata:" + Schema), "selecting the schema");
+			RunStatement("SET search_path TO " + QuotedName(Schema), "selecting the schema");
 		}
 		RefuseSchemasOthersMayWrite();
 		if (bFirst)
@@ -69,9 +119,14 @@ namespace Strata::Core
 			RunStatement("CREATE TABLE IF NOT EXISTS strata_app (name text PRIMARY KEY)", "preparing the database");
 			// The database's own secrets (IStore::KeptSecret): made by whichever server asks first.
 			RunStatement("CREATE TABLE IF NOT EXISTS strata_secret (name text PRIMARY KEY, value text NOT NULL)", "preparing the database");
-			// The columns a change of apps that was made lasting gave new names, while their old ones are still there (FMovedColumn).
+			// By a name a column had, the column that holds its values (RenamedColumns.h): no model reaches it.
 			RunStatement("CREATE TABLE IF NOT EXISTS strata_moved_column (table_name text, from_column text, to_column text, PRIMARY KEY (table_name, from_column, to_column))", "preparing the database");
-			PrepareNotes();
+			// The build each app was set up with (IStore::LoadAppBuilds): no model reaches it.
+			RunStatement("CREATE TABLE IF NOT EXISTS strata_app_build (name text PRIMARY KEY, build text NOT NULL)", "preparing the database");
+			// Where the triggers of a watched table write (FPostgresSchema::EnsureWatched).
+			RunStatement("CREATE TABLE IF NOT EXISTS strata_change (transaction bigint PRIMARY KEY)", "preparing the database");
+			PrepareFunctions();
+			RunStatement("COMMIT", "preparing the database");
 		}
 		PrepareNoted();
 	}
@@ -79,6 +134,7 @@ namespace Strata::Core
 	// Statements name tables and functions without a schema, and PostgreSQL looks for them along the search path: where
 	// anybody may create one, anybody could put a function there that is taken before PostgreSQL's own (CVE-2018-1058;
 	// "public" on PostgreSQL 14 and older). Strata's own schemas are written by Strata alone; any other is refused.
+	// review: only what everybody may do is asked, not what another named role may, nor who owns the schema: is it enough on a shared server
 	void FPostgresConnection::RefuseSchemasOthersMayWrite()
 	{
 		const FQueryResult Open = RunPrepared("SELECT s FROM unnest(current_schemas(false)) AS s WHERE has_schema_privilege('public', s, 'CREATE')", FParams(), "checking who may write into the schema");
@@ -88,15 +144,12 @@ namespace Strata::Core
 		}
 	}
 
-	// Where the triggers of a watched table write (FPostgresSchema::EnsureWatched).
-	void FPostgresConnection::PrepareNotes()
+	void FPostgresConnection::PrepareFunctions()
 	{
-		RunStatement("CREATE TABLE IF NOT EXISTS strata_change (transaction bigint PRIMARY KEY)", "preparing the database");
-		RunStatement("CREATE OR REPLACE FUNCTION strata_note_change() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$ BEGIN "
-		             "INSERT INTO strata_change VALUES (pg_current_xact_id()::text::bigint) ON CONFLICT DO NOTHING; "
-		             "DELETE FROM strata_change WHERE transaction IN (SELECT transaction FROM strata_change WHERE transaction <> pg_current_xact_id()::text::bigint FOR UPDATE SKIP LOCKED); "
-		             "RETURN NULL; END $$",
-		             "preparing the database");
+		for (const FOwnFunction& One : OwnFunctions)
+		{
+			RunStatement("CREATE OR REPLACE FUNCTION " + One.Name + "() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$ " + One.Body + " $$", "preparing the database");
+		}
 	}
 
 	void FPostgresConnection::PrepareNoted()
@@ -108,7 +161,7 @@ namespace Strata::Core
 	void FPostgresConnection::Begin()
 	{
 		const FQueryResult Result = TryStatement("BEGIN; EXECUTE strata_noted");
-		Check(Result, "starting a transaction");
+		Check(Result.get(), "starting a transaction");
 		Noted.clear();
 		for (int Row = 0; Row < PQntuples(Result.get()); ++Row)
 		{
@@ -116,41 +169,101 @@ namespace Strata::Core
 		}
 	}
 
-	void FPostgresConnection::RunStatement(const FSql& Sql, const char* Doing)
+	// Those this PostgreSQL does not know (transaction_timeout is new in 17) are not in pg_settings.
+	void FPostgresConnection::LiftTimeLimits()
 	{
-		Check(TryStatement(Sql), Doing);
+		RunPrepared("SELECT pg_catalog.set_config(name, '0', true) FROM pg_catalog.pg_settings WHERE name IN "
+		            "('lock_timeout', 'statement_timeout', 'idle_in_transaction_session_timeout', 'transaction_timeout')",
+		            FParams{}, "lifting the time limits");
 	}
 
-	bool FPostgresConnection::RunStatementUnless(const FSql& Sql, std::string_view SqlState, const char* Doing)
+	void FPostgresConnection::RunStatement(FSqlView Sql, const char* Doing)
+	{
+		Check(TryStatement(Sql).get(), Doing);
+	}
+
+	bool FPostgresConnection::RunStatementUnless(FSqlView Sql, std::string_view SqlState, const char* Doing)
 	{
 		const FQueryResult Done = TryStatement(Sql);
 		const char* const Said = Done ? PQresultErrorField(Done.get(), PG_DIAG_SQLSTATE) : nullptr;
-		if (Said && Said == SqlState)
+		if ((Said != nullptr) && Said == SqlState)
 		{
 			return false;
 		}
-		Check(Done, Doing);
+		Check(Done.get(), Doing);
 		return true;
 	}
 
-	FQueryResult FPostgresConnection::RunPrepared(const FSql& Sql, const FParams& Params, const char* Doing, bool bBinary)
+	FQueryResult FPostgresConnection::RunPrepared(FSqlView Sql, const FParams& Params, const char* Doing, bool bBinary)
 	{
+		Params.RequireFewEnough();
+		FQueryResult Result;
 		if (Params.bPlanEachTime) // untested (always so): the same answer, only slower or faster
 		{
-			FQueryResult Result(PQexecParams(Handle.get(), std::string(Sql.Text()).c_str(), Params.Count(), nullptr, Params.Pointer.data(), Params.Length.data(), Params.Format.data(), bBinary));
-			Check(Result, Doing);
+			Result = CountedResult(PQexecParams(Handle.get(), std::string(Sql.Text()).c_str(), Params.Count(), nullptr, Params.Pointers().data(), Params.Length.data(), Params.Format.data(), static_cast<int>(bBinary)));
+			Check(Result.get(), Doing);
 			return Result;
 		}
 		const std::string& Name = PreparedName(Sql, Doing);
-		FQueryResult Result(PQexecPrepared(Handle.get(), Name.c_str(), Params.Count(), Params.Pointer.data(), Params.Length.data(), Params.Format.data(), bBinary));
-		Check(Result, Doing);
+		Result = CountedResult(PQexecPrepared(Handle.get(), Name.c_str(), Params.Count(), Params.Pointers().data(), Params.Length.data(), Params.Format.data(), static_cast<int>(bBinary)));
+		Check(Result.get(), Doing);
 		return Result;
 	}
 
-	// The name the server knows a statement by, which it is given here the first time.
-	const std::string& FPostgresConnection::PreparedName(const FSql& Sql, const char* Doing)
+	void FPostgresConnection::RunInPieces(FSqlView Sql, const FParams& Params, const char* Doing, const std::function<void(const PGresult*)>& Take, const FPieces& Pieces)
 	{
-		if (const std::string* Name = Prepared.Find(std::string(Sql.Text())))
+		Params.RequireFewEnough();
+		const bool bSent = Params.bPlanEachTime // untested (always so): the same answer, only slower or faster
+		                       ? PQsendQueryParams(Handle.get(), std::string(Sql.Text()).c_str(), Params.Count(), nullptr, Params.Pointers().data(), Params.Length.data(), Params.Format.data(), static_cast<int>(Pieces.bBinary)) == 1
+		                       : PQsendQueryPrepared(Handle.get(), PreparedName(Sql, Doing).c_str(), Params.Count(), Params.Pointers().data(), Params.Length.data(), Params.Format.data(), static_cast<int>(Pieces.bBinary)) == 1;
+		if (bSent) // untested (always so): only when the connection breaks
+		{
+#ifdef LIBPQ_HAS_CHUNK_MODE
+			PQsetChunkedRowsMode(Handle.get(), Pieces.Rows); // untested: the same lines, however many come at a time
+#else
+			PQsetSingleRowMode(Handle.get());
+#endif
+		}
+		std::exception_ptr Stopped;
+		FQueryResult Last;
+		while (FQueryResult Piece = CountedResult(PQgetResult(Handle.get())))
+		{
+			const ExecStatusType Status = PQresultStatus(Piece.get());
+#ifdef LIBPQ_HAS_CHUNK_MODE
+			const bool bPiece = Status == PGRES_SINGLE_TUPLE || Status == PGRES_TUPLES_CHUNK;
+#else
+			const bool bPiece = Status == PGRES_SINGLE_TUPLE;
+#endif
+			if (!bPiece)
+			{
+				Last = std::move(Piece); // the end of the answer, or why there is none
+				continue;
+			}
+			try
+			{
+				if (!Stopped)
+				{
+					FHeldMemory::Check();
+					Take(Piece.get());
+				}
+			}
+			catch (...)
+			{
+				Stopped = std::current_exception();
+			}
+		}
+		if (Stopped)
+		{
+			std::rethrow_exception(Stopped);
+		}
+		Check(Last.get(), Doing);
+	}
+
+	// The name the server knows a statement by, which it is given here the first time.
+	const std::string& FPostgresConnection::PreparedName(FSqlView Sql, const char* Doing)
+	{
+		const std::string Text(Sql.Text());
+		if (const std::string* const Name = Prepared.Find(Text))
 		{
 			return *Name;
 		}
@@ -160,59 +273,85 @@ namespace Strata::Core
 			Prepared.Clear();
 			PrepareNoted();
 		}
-		const FQueryResult Made(PQprepare(Handle.get(), Prepared.NextName().c_str(), std::string(Sql.Text()).c_str(), 0, nullptr));
-		Check(Made, Doing);
-		return Prepared.Add(std::string(Sql.Text()));
+		// Noted first: were memory for that refused afterwards, the server would know a name that is given to the next one again.
+		const std::string& Name = Prepared.Add(Text);
+		const FQueryResult Made(PQprepare(Handle.get(), Name.c_str(), Text.c_str(), 0, nullptr));
+		if (PQresultStatus(Made.get()) != PGRES_COMMAND_OK)
+		{
+			Prepared.Forget(Text);
+		}
+		Check(Made.get(), Doing);
+		return Name;
 	}
 
-	void FPostgresConnection::CopyIn(const FSql& Sql, const std::string& Data, const char* Doing)
+	void FPostgresConnection::CopyIn(FSqlView Sql, const std::string& Data, const char* Doing)
 	{
 		const FQueryResult Ready = TryStatement(Sql);
 		if (PQresultStatus(Ready.get()) != PGRES_COPY_IN)
 		{
-			Check(Ready, Doing);
+			Check(Ready.get(), Doing);
 		}
-		constexpr size_t Piece = size_t(1) << 20;
+		constexpr size_t Piece = size_t{1} << 20U;
+		const TListView<const char> Bytes = Detail::ListOf(Data.data(), Data.size());
 		bool bSent = true;
-		for (size_t At = 0; bSent && At < Data.size(); At += Piece)
+		for (size_t At = 0; bSent && At < Bytes.size(); At += Piece)
 		{
-			bSent = PQputCopyData(Handle.get(), Data.data() + At, static_cast<int>(std::min(Piece, Data.size() - At))) == 1;
+			const TListView<const char> Left = Bytes.subspan(At);
+			bSent = PQputCopyData(Handle.get(), Left.data(), NumberAs<int>(std::min(Piece, Left.size()))) == 1;
 		}
 		bSent = PQputCopyEnd(Handle.get(), nullptr) == 1 && bSent; // untested: only when the connection breaks
 		const FQueryResult Done(PQgetResult(Handle.get()));
 		const FQueryResult Nothing(PQgetResult(Handle.get())); // the end of the answer: the connection is free again
 		if (!bSent)                                            // untested (never so): only when the connection breaks
 		{
-			throw FError(std::string("database error while ") + Doing + ": " + Message()); // untested: the connection broke
+			std::cerr << "strata database: while " << Doing << ": " << Message() << "\n";     // untested: the connection broke
+			throw FError(std::string("the connection to the database broke while ") + Doing); // untested: as above
 		}
-		Check(Done, Doing);
+		Check(Done.get(), Doing);
 	}
 
-	void FPostgresConnection::Check(const FQueryResult& Result, const char* Doing) const
+	void FPostgresConnection::Check(const PGresult* Result, const char* Doing) const
 	{
-		const ExecStatusType Status = Result ? PQresultStatus(Result.get()) : PGRES_FATAL_ERROR;
+		const ExecStatusType Status = (Result != nullptr) ? PQresultStatus(Result) : PGRES_FATAL_ERROR;
 		if (Status == PGRES_COMMAND_OK || Status == PGRES_TUPLES_OK)
 		{
 			return;
 		}
-		std::cerr << "strata database: while " << Doing << ": " << Message() << "\n"; // untested: the log is for people to read
-		const char* const SqlState = Result ? PQresultErrorField(Result.get(), PG_DIAG_SQLSTATE) : nullptr;
-		if (!SqlState || RefusalWords(SqlState).empty())
+		std::cerr << "strata database: while " << Doing << ": " << Message() << "\n";
+		const char* const SqlState = (Result != nullptr) ? PQresultErrorField(Result, PG_DIAG_SQLSTATE) : nullptr;
+		if ((SqlState == nullptr) || RefusalWords(SqlState).empty())
 		{
 			throw FFault(std::string("the database could not carry out ") + Doing);
 		}
-		const char* const Rule = PQresultErrorField(Result.get(), PG_DIAG_CONSTRAINT_NAME);
-		throw FStoreRefusal(SqlState, Rule ? Rule : "");
+		const char* const Rule = PQresultErrorField(Result, PG_DIAG_CONSTRAINT_NAME);
+		throw FStoreRefusal(SqlState, (Rule != nullptr) ? Rule : "");
+	}
+
+	std::string FPostgresConnection::SealedPassword(const std::string& User, const std::string& Password)
+	{
+		const std::unique_ptr<char, decltype(&PQfreemem)> Sealed(PQencryptPasswordConn(Handle.get(), Password.c_str(), User.c_str(), nullptr), &PQfreemem);
+		if (!Sealed)
+		{                                                                                    // untested: PostgreSQL away at that moment
+			std::cerr << "strata database: while sealing a password: " << Message() << "\n"; // untested: as above
+			throw FFault("a password could not be sealed for the database");                 // untested: as above
+		}
+		return Sealed.get();
+	}
+
+	std::function<void()> FPostgresConnection::Stopper() const
+	{
+		const std::shared_ptr<PGcancel> Cancel(PQgetCancel(Handle.get()), [](PGcancel* Made) noexcept
+		{ PQfreeCancel(Made); });
+		return [Cancel]() noexcept
+		{
+			std::array<char, 256> Why{};
+			std::ignore = PQcancel(Cancel.get(), Why.data(), NumberCutTo<int>(Why.size())); // untested (never so): a stop that did not arrive leaves the statement to end by itself
+		};
 	}
 
 	std::string FPostgresConnection::Message() const
 	{
-		std::string Message = Handle ? PQerrorMessage(Handle.get()) : "out of memory";
-		while (!Message.empty() && (Message.back() == '\n' || Message.back() == '\r'))
-		{
-			Message.pop_back();
-		}
-		return Message;
+		return Handle ? PlainText(PQerrorMessage(Handle.get()), EReader::Log) : "out of memory";
 	}
 
 	FSql FPostgresConnection::QuotedName(const std::string& Name) const

@@ -6,7 +6,7 @@ import { test } from 'node:test'
 globalThis.localStorage = { getItem: () => null, setItem: () => {} }
 const { setFormats } = await import('../src/server/moments.js')
 const {
-  DAY, dayOfTimes, divisions, faceFrom, firstWeekday, ganttRows, HOUR, inWindow, MINUTE, packLanes, perDay, placeFrom, placeText, pushedBy, rowOf, SCALES, snapped, spanText, stepped, timeParts, timesOf, tintFor, valuesAt, weeksOf, windowName, windowOf,
+  DAY, dayOfTimes, divisions, faceFrom, firstWeekday, ganttRows, HOUR, inWindow, MINUTE, namedEvery, packLanes, perDay, placeFrom, placeText, pushedBy, rowOf, SCALES, scrolledTo, snapped, spanText, stepped, timeParts, timesOf, tintFor, valuesAt, windowName, windowOf,
 } = await import('../src/calendar/timeline.js')
 const { parseXml } = await import('../src/views/xml.js')
 const { listQuery, listState, newWith, startsWith, wayBack, trailOf } = await import('../src/shared/trail.js')
@@ -62,6 +62,22 @@ test('divisions: they fill the window without a gap', () => {
   assert.equal(divisions('hour', windowOf('hour', face('2026-12-11T15:00:00'))).cells.length, 12)
 })
 
+test('a chart wider than the screen opens with now in the middle of what is in sight, another time at its beginning', () => {
+  assert.equal(scrolledTo(400, 300), 250)
+  assert.equal(scrolledTo(151, 300), 1)
+  assert.equal(scrolledTo(149, 300), 0) // never before its beginning
+  assert.equal(scrolledTo(null, 300), 0)
+})
+
+test('divisions: on a narrow screen so many columns stay unnamed that every name has room', () => {
+  const cells = Array.from({ length: 28 }, () => ({ label: '12 AM' })) // a week in quarters of days: 35 pixels each name
+  assert.equal(namedEvery(cells, 28 * 35), 1)
+  assert.equal(namedEvery(cells, (28 * 35) - 1), 2)
+  assert.equal(namedEvery(cells, 28 * 20), 2)
+  assert.equal(namedEvery(cells, 28 * 7), 6) // five would name other hours each day
+  assert.equal(namedEvery(cells, 28), 12)
+})
+
 test('places in an address: a day, or a day with its hour', () => {
   assert.equal(placeText(face('2026-12-11')), '2026-12-11')
   assert.equal(placeText(face('2026-12-11T14:20:00')), '2026-12-11T14')
@@ -107,7 +123,7 @@ test('times: of moments, of days, with a length, with only one end; and what a d
   const long = partsOf('<calendar date_start="from" date_delay="hours" all_day="all"/>')
   const call = { from: '2026-12-11 15:00:00', hours: 1.5, all: false }
   assert.equal(timesOf(call, long).stop - timesOf(call, long).start, 1.5 * HOUR)
-  assert.deepEqual(valuesAt(long, { ...timesOf(call, long), stop: timesOf(call, long).start + 2 * HOUR }, call), { from: '2026-12-11 15:00:00', hours: 2 })
+  assert.deepEqual(valuesAt(long, { ...timesOf(call, long), stop: timesOf(call, long).start + (2 * HOUR) }, call), { from: '2026-12-11 15:00:00', hours: 2 })
   assert.equal(timesOf({ ...call, all: true }, long).whole, true)
   assert.equal(valuesAt(long, { start: 0, stop: DAY, whole: true }).all, true)
 
@@ -142,23 +158,23 @@ test('lanes: no bar lies on another, and no more lanes than overlap', () => {
 
 test('a week of a month: every record is drawn or counted as hidden on each of its days', () => {
   const start = face('2026-12-07')
-  const events = Array.from({ length: 30 }, (_, at) => ({ id: at, start: start + ((at * 5) % 9 - 1) * DAY + 9 * HOUR, stop: start + ((at * 5) % 9 - 1 + (at % 4)) * DAY + 12 * HOUR }))
+  const events = Array.from({ length: 30 }, (_, at) => ({ id: at, start: start + ((((at * 5) % 9) - 1) * DAY) + (9 * HOUR), stop: start + ((((at * 5) % 9) - 1 + (at % 4)) * DAY) + (12 * HOUR) }))
   for (const most of [1, 2, 3, 50]) {
     const { bars, hidden } = rowOf(events, start, 7, most)
     for (let index = 0; index < 7; index += 1) {
-      const there = events.filter((event) => event.start < start + (index + 1) * DAY && event.stop > start + index * DAY).length
+      const there = events.filter((event) => event.start < start + ((index + 1) * DAY) && event.stop > start + (index * DAY)).length
       const drawn = bars.filter((bar) => bar.from <= index && index < bar.from + bar.span)
       assert.equal(drawn.length + hidden[index], there, `${most} ${index}`)
       assert.ok(drawn.length + (hidden[index] ? 1 : 0) <= most)
     }
   }
-  const alone = rowOf([{ id: 1, start, stop: start + DAY }], start, 7, 3).bars[0]
+  const [alone] = rowOf([{ id: 1, start, stop: start + DAY }], start, 7, 3).bars
   assert.deepEqual([alone.from, alone.span, alone.begins, alone.ends], [0, 1, true, true]) // until midnight is not the day after
 })
 
 test('a day of hours: what overlaps is side by side', () => {
   const start = face('2026-12-11')
-  const at = (from, to) => ({ start: start + from * HOUR, stop: start + to * HOUR })
+  const at = (from, to) => ({ start: start + (from * HOUR), stop: start + (to * HOUR) })
   const blocks = dayOfTimes([at(9, 11), at(10, 12), at(11, 13), at(14, 15), at(16, 16), at(-5, 1), at(23, 30), at(30, 31)], start, 30 * MINUTE)
   assert.deepEqual(blocks.map((block) => [block.column, block.columns]), [[0, 1], [0, 2], [1, 2], [0, 2], [0, 1], [0, 1], [0, 1]])
   assert.equal(blocks[0].begins, false)
@@ -169,7 +185,7 @@ test('a day of hours: what overlaps is side by side', () => {
 
 test('a Gantt chart: rows as high as their lanes, bars where their times are', () => {
   const window = windowOf('day', face('2026-12-11'))
-  const at = (id, from, to, rows) => ({ id, rows, start: window.start + from * HOUR, stop: window.start + to * HOUR })
+  const at = (id, from, to, rows) => ({ id, rows, start: window.start + (from * HOUR), stop: window.start + (to * HOUR) })
   const events = [at(1, 0, 12, ['a']), at(2, 6, 18, ['a', 'b']), at(3, -6, 3, ['b']), at(4, 23, 23, ['b'])]
   const rows = ganttRows(events, window, 2400, (event) => event.rows.map((key) => ({ key, label: key })), { lane: 10, pad: 2, least: 5 })
   assert.deepEqual(rows.map((row) => [row.key, row.lanes, row.top, row.height]), [['a', 2, 0, 24], ['b', 1, 24, 14]])

@@ -1,10 +1,11 @@
 // Fields that point at other records: one (many2one) or several shown as tags
 // (many2many). Records are found by typing: a few matches are asked for, never
 // the whole table.
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 
 import { api } from '../server/api.js'
 import { and } from './domain.js'
+import { questions } from './newest.js'
 
 const MATCHES = 8
 
@@ -14,22 +15,23 @@ export function useMatches(model, exclude, within = () => []) {
   const state = reactive({ open: false, typed: '', found: [], at: 0 })
   let timer = null
   let hiding = null
-  let asked = 0
+  const asked = questions()
+  // Another kind of record is linked to by now: a match found, or still asked for, of the kind before would be linked under its name.
+  watch(model, () => {
+    asked.leave()
+    state.found = []
+  }, { flush: 'sync' })
   const ask = () => {
     clearTimeout(timer)
     timer = setTimeout(async () => {
-      const mine = ++asked
+      const isWanted = asked.begin()
+      const show = (seen) => isWanted() && Object.assign(state, seen)
       try {
         const ids = exclude()
         const got = await api.model(model(), 'name_search', { name: state.typed, limit: MATCHES, domain: and(within(), ids.length ? [['id', 'not in', ids]] : []) })
-        if (mine === asked) {
-          state.found = got.result
-          state.at = 0
-        }
+        show({ found: got.result, at: 0 })
       } catch {
-        if (mine === asked) {
-          state.found = []
-        }
+        show({ found: [] })
       }
     }, 150)
   }

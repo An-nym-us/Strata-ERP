@@ -3,15 +3,16 @@ import os from 'node:os'
 import { statfs } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 
-import { readSenderOption, sendReport, waitForSeconds } from './src/command-line.mjs'
+import { again } from './src/again.mjs'
+import { endWithFailure, readSenderOption, sendReport, waitForSeconds } from './src/command-line.mjs'
 
 export const DEFAULT_REPORT_URL = 'http://127.0.0.1:8790/report'
-export const DEFAULT_AGENT_INTERVAL_SECONDS = 10
+export const DEFAULT_AGENT_INTERVAL_SECONDS = 1
 const USAGE = 'usage: node agent.mjs --key-file <file> [--url <report-url>] [--server <name>] [--interval <seconds>] [--path <filesystem-path>] [--help]'
 
 // Turns a hostname into a valid source name without changing ordinary host names.
 export function normalizedServerName(hostname) {
-  const cleaned = String(hostname ?? '').replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 64)
+  const cleaned = String(hostname ?? '').replace(/[^A-Za-z0-9._-]/gu, (sign) => '-'.repeat(sign.length)).slice(0, 64)
   return cleaned || 'host-agent'
 }
 
@@ -20,7 +21,7 @@ export function totalCpuTimes(cpuList) {
   let idle = 0
   let total = 0
   for (const cpu of cpuList) {
-    const times = cpu.times
+    const {times} = cpu
     idle += Number(times.idle) || 0
     total += (Number(times.user) || 0) + (Number(times.nice) || 0) + (Number(times.sys) || 0) + (Number(times.idle) || 0) + (Number(times.irq) || 0)
   }
@@ -34,7 +35,7 @@ export function cpuPercentBetween(before, after) {
   if (!(totalDelta > 0)) {
     return 0
   }
-  const percent = Math.min(100, Math.max(0, 100 * (1 - idleDelta / totalDelta)))
+  const percent = Math.min(100, Math.max(0, 100 * (1 - (idleDelta / totalDelta))))
   return Number(percent.toFixed(2))
 }
 
@@ -99,9 +100,8 @@ export function readAgentOptions(argumentsList) {
 export async function runAgent(options) {
   let previousCpus = os.cpus()
   console.log(`Strata agent "${options.server}" reporting to ${options.url} every ${options.intervalSeconds} s`)
-  for (;;) {
-    await waitForSeconds(options.intervalSeconds)
-    const currentCpus = os.cpus()
+  const cpusAfterInterval = () => waitForSeconds(options.intervalSeconds).then(() => os.cpus())
+  for await (const currentCpus of again(cpusAfterInterval)) {
     try {
       const host = await readHostSnapshot({ previousCpus, currentCpus, filesystemPath: options.filesystemPath })
       const report = buildAgentReport({ server: options.server, host, sentAt: new Date() })
@@ -123,8 +123,7 @@ async function runAgentProgram() {
     }
     await runAgent(options)
   } catch (error) {
-    console.error(`monitor agent: ${error.message}`)
-    process.exitCode = 1
+    endWithFailure('monitor agent', error)
   }
 }
 

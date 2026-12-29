@@ -1,10 +1,23 @@
 // Strata: checking and changing passwords.
 #include "login/Passwords.h"
+#include "Strata/Base.h"
+#include "Strata/Host.h"
+#include "basics/FixedLetters.h"
+#include "basics/Values.h"
+#include "login/Auth.h"
+#include "login/SessionRows.h"
 
 #include "basics/Crypto.h"
 #include "login/AuthParts.h"
 #include "login/LoginSlowdown.h"
 #include "login/PasswordLine.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
 
 #include <Strata/BaseModels.h>
 #include <algorithm>
@@ -19,10 +32,10 @@ namespace Strata::Core::Auth
 
 		// A kept password nobody has: checking against it takes as long as checking a real one,
 		// so an unknown login cannot be told from a wrong password by the clock.
-		const std::string& NobodysPassword()
+		std::string NobodysPassword()
 		{
-			static const std::string Kept = Crypto::HashPassword(Crypto::NewToken());
-			return Kept;
+			static const TFixedLetters<200> Kept(Crypto::HashPassword(Crypto::NewToken()));
+			return std::string(std::string_view(Kept));
 		}
 
 		// One run of the password hash, counted (tests see that every refusal ran one).
@@ -32,36 +45,35 @@ namespace Strata::Core::Auth
 			return Crypto::CheckPassword(Password, Kept, bReplace);
 		}
 
-		// The password was right, but what was asked was not acceptable: Why says so.
-		FChange Settled(FChange Out)
-		{
-			if (!Out.Why.empty())
-			{
-				Out.Result = EResult::Refused;
-			}
-			return Out;
-		}
-
 		// Keeps a password the user chose. Writing it ends every session of theirs (res.users'
 		// write), so the one at work, of `Token`, starts anew under the token this leaves in Out.
-		void Renew(Strata::FEnv& Env, const FRecordset& User, std::string_view Token, std::string_view New, FChange& Out)
+		void Renew(const Strata::FEnv& Env, const FRecordset& User, std::string_view Token, std::string_view New, FChange& Out)
 		{
 			const FSessionRows Sessions(Env);
 			const FRecordset Passkey = Sessions.Login(Token).Related("passkey_id");
 			Base::Write(User, Env.Vals({{"password", New}, {"must_change_password", false}}));
-			Out.Token = Sessions.AddLogin(User.Id(), {Sessions.LifeOf(User.Id()), 0, Passkey.IsEmpty() ? 0 : Passkey.Id(), {}}).Token;
+			Out.Token = Sessions.AddLogin(User.Id(), {.Seconds = Sessions.LifeOf(User.Id()), .Device = 0, .Passkey = Passkey.IsEmpty() ? 0 : Passkey.Id(), .Where = {}}).Token;
 			Note(Env, User.Id(), "password_changed", User.Id());
 			Env.Commit();
 		}
 	} // namespace
 
+	FChange Settled(FChange Out) noexcept
+	{
+		if (!Out.Why.empty())
+		{
+			Out.Result = EResult::Refused;
+		}
+		return Out;
+	}
+
 	std::string PasswordProblem(const Strata::FEnv& Env, std::string_view Login, std::string_view New)
 	{
 		// What the settings ask for, and never under MinPassword whatever is kept there.
-		const size_t Least = static_cast<size_t>(std::max<int64_t>(MinPassword, Env.Setting("password_minlength").AsInt()));
-		const size_t Characters = static_cast<size_t>(std::count_if(New.begin(), New.end(), [](unsigned char Character)
+		const auto Least = NumberAs<size_t>(std::max<int64_t>(MinPassword, Env.Setting("password_minlength").AsInt()));
+		const auto Characters = NumberAs<size_t>(std::ranges::count_if(New, [](char Character) noexcept
 		{
-			return (Character & 0xC0) != 0x80; // a UTF-8 character's first byte
+			return (NumberCutTo<unsigned char>(Character) & 0xC0U) != 0x80; // a UTF-8 character's first byte
 		}));
 		if (Characters < Least)
 		{
@@ -79,7 +91,7 @@ namespace Strata::Core::Auth
 		NobodysPassword();
 	}
 
-	uint64_t PasswordChecks()
+	uint64_t PasswordChecks() noexcept
 	{
 		return GChecks.exchange(0);
 	}
@@ -96,22 +108,17 @@ namespace Strata::Core::Auth
 		return IsPasswordRight(Password, Kept.empty() || Password.empty() ? NobodysPassword() : Kept, bReplace);
 	}
 
-	bool IsPasswordOf(const FRecordset& User, std::string_view Password, bool& bReplace)
-	{
-		return IsPasswordKept(Password, KeptPasswordOf(User), bReplace);
-	}
-
 	namespace
 	{
 		// Whether `Password` is the user's own: then `Right` is what the user was as it was read. Read in a transaction that
 		// ends before the hash, which runs with a turn of the line for it (PasswordLine.h) and nothing open, as a login's
-		// does. Gives whether it had a turn.
-		bool CheckOwnPassword(st_id Uid, std::string_view Password, std::optional<FUserAsChecked>& Right)
+		// does. `ToHash`, when there is one, is hashed in the same turn after a right one, into `Ahead`. Gives whether it had a turn.
+		bool CheckOwnPassword(st_id Uid, std::string_view Password, std::string_view ToHash, std::optional<FUserAsChecked>& Right, std::optional<Crypto::FHashedAhead>& Ahead)
 		{
 			std::optional<FUserAsChecked> Checked;
 			std::string Kept;
 			{
-				FSystem Before;
+				FSystem const Before;
 				const FRecordset User = Before.Env["res.users"].Browse({Uid}).Exists();
 				Kept = KeptPasswordOf(User);
 				if (!User.IsEmpty())
@@ -119,7 +126,7 @@ namespace Strata::Core::Auth
 					Checked.emplace(User);
 				}
 			}
-			const FPasswordTurn Turn({Uid, {}}, nullptr);
+			const FPasswordTurn Turn({.Known = Uid, .From = {}}, nullptr);
 			if (Turn.Got != ETurn::Mine)
 			{
 				return false;
@@ -129,18 +136,23 @@ namespace Strata::Core::Auth
 			if (IsPasswordKept(Password, Kept, bReplace) && Checked)
 			{
 				Right.emplace(*Checked);
+				if (!ToHash.empty()) // untested (always so): a hash more that nobody uses
+				{
+					Ahead.emplace(ToHash);
+				}
 			}
 			return true;
 		}
 	} // namespace
 
-	EResult WithOwnPassword(const FAsker& By, std::string_view Password, const std::function<void(Strata::FEnv&, const FRecordset&)>& Then)
+	EResult WithOwnPassword(const FAsker& By, std::string_view Password, const std::function<void(Strata::FEnv&, const FRecordset&)>& Then, std::string_view ToHash)
 	{
 		EResult Right = EResult::Ok;                                                                               // what comes of a right password
 		const std::optional<EOutcome> Outcome = Slowdown().Check("own\n" + std::to_string(By.Uid), By.Uid, {}, [&] // a logged-in person waits in places of their own, wherever they are
 		{
 			std::optional<FUserAsChecked> Checked;
-			if (!CheckOwnPassword(By.Uid, Password, Checked))
+			std::optional<Crypto::FHashedAhead> Ahead; // of ToHash, for Then
+			if (!CheckOwnPassword(By.Uid, Password, ToHash, Checked, Ahead))
 			{
 				Right = EResult::Busy;
 				return EOutcome::Half; // nothing was checked: no failure
@@ -171,8 +183,11 @@ namespace Strata::Core::Auth
 			}
 			return EOutcome::Right;
 		});
-		return !Outcome ? EResult::Busy : *Outcome == EOutcome::Wrong ? EResult::Wrong
-		                                                              : Right;
+		if (!Outcome)
+		{
+			return EResult::Busy;
+		}
+		return *Outcome == EOutcome::Wrong ? EResult::Wrong : Right;
 	}
 
 	FChange ChangePassword(const FAsker& By, std::string_view Old, std::string_view New)
@@ -185,56 +200,96 @@ namespace Strata::Core::Auth
 			{
 				Renew(Env, User, By.Token, New, Out);
 			}
-		});
+		}, New == Old ? std::string_view() : New); // untested (always so): the old one again is refused, hashed or not
 		return Settled(Out);
 	}
+
+	namespace
+	{
+		// Somebody who must choose a password, read before the hash in a transaction of its own: nothing is open while it runs.
+		struct FChoosing
+		{
+			FChoosing() = default;
+			FChoosing(FChoosing&&) = default;
+			FChoosing(const FChoosing&) = delete;
+			FChoosing& operator=(const FChoosing&) = delete;
+			FChoosing& operator=(FChoosing&&) = delete;
+			~FChoosing() = default;
+
+			std::optional<FUserAsChecked> Checked{};
+			std::string Kept{}, Why{}; // the password they came with, as kept; why the new one is refused already
+		};
+
+		FChoosing ReadChoosing(st_id Uid, std::string_view New)
+		{
+			FChoosing Out;
+			FSystem const Before;
+			const FRecordset User = Before.Env["res.users"].Browse({Uid}).Exists();
+			if (User.IsEmpty() || !User.Get("must_change_password").AsBool())
+			{ // read here, not taken from the request: without the old password nobody else's is changed
+				Out.Why = "this password was chosen already: log in with it";
+				return Out;
+			}
+			Out.Why = PasswordProblem(Before.Env, User.Get("login").AsStr(), New);
+			Out.Kept = KeptPasswordOf(User);
+			Out.Checked.emplace(User);
+			return Out;
+		}
+	} // namespace
 
 	FChange ChooseFirstPassword(st_id Uid, std::string_view Token, std::string_view New)
 	{
 		FChange Out;
 		Out.Result = EResult::Refused;
-		FSystem SystemLogin;
-		const FRecordset User = SystemLogin.Env["res.users"].Browse({Uid}).Exists();
-		if (User.IsEmpty() || !User.Get("must_change_password").AsBool())
-		{ // read here, not taken from the request: without the old password nobody else's is changed
-			Out.Why = "this password was chosen already: log in with it";
+		const FChoosing Before = ReadChoosing(Uid, New);
+		if (!Before.Why.empty() || !Before.Checked) // untested (without "!Before.Checked"): what was not read says why
+		{
+			Out.Why = Before.Why;
 			return Out;
 		}
-		Out.Why = PasswordProblem(SystemLogin.Env, User.Get("login").AsStr(), New);
-		bool bReplace = false;
-		if (Out.Why.empty() && IsPasswordOf(User, New, bReplace))
+		std::optional<Crypto::FHashedAhead> Ahead;
 		{
-			Out.Why = SameAsBefore;
+			const FPasswordTurn Turn({.Known = Uid, .From = {}}, nullptr);
+			if (Turn.Got != ETurn::Mine)
+			{
+				Out.Result = EResult::Busy;
+				return Out;
+			}
+			bool bReplace = false;
+			if (IsPasswordKept(New, Before.Kept, bReplace))
+			{
+				Out.Why = SameAsBefore;
+				return Out;
+			}
+			Ahead.emplace(New);
 		}
 		// Their login ended with the password it was made with: only whoever came in by the one that counts now goes on.
-		// untested (without "Out.Why.empty()"): it is refused for either reason
-		if (Out.Why.empty() && (!FUserAsChecked(User).StillHolds(SystemLogin.Env) || FSessionRows(SystemLogin.Env).Login(Token).IsEmpty()))
+		FSystem const SystemLogin;
+		if (!Before.Checked->StillHolds(SystemLogin.Env) || FSessionRows(SystemLogin.Env).Login(Token).IsEmpty())
 		{
 			Out.Why = "this password was changed meanwhile: log in again";
+			return Out;
 		}
-		if (Out.Why.empty())
-		{
-			Renew(SystemLogin.Env, User, Token, New, Out);
-			Out.Result = EResult::Ok;
-		}
+		Renew(SystemLogin.Env, SystemLogin.Env["res.users"].Browse({Uid}), Token, New, Out);
+		Out.Result = EResult::Ok;
 		return Out;
 	}
 
 	FChange GivePassword(const FAsker& By, std::string_view OwnPassword, st_id ToUid, std::string_view New)
 	{
 		FChange Out;
-		Out.Result = WithOwnPassword({By.Uid, By.Token, true, ToUid}, OwnPassword, [&](Strata::FEnv& Env, const FRecordset&)
+		Out.Result = WithOwnPassword({.Uid = By.Uid, .Token = By.Token, .bAsManager = true, .About = ToUid}, OwnPassword, [&](Strata::FEnv& Env, const FRecordset&)
 		{
-			const FRecordset User = Env["res.users"].Browse({ToUid}).Exists();
+			const FRecordset User = UserToChange(Env, By.Uid, ToUid);
 			const bool bNobodys = ToUid == 1 || ToUid == Env.Ref("base.user_public", false).Id(); // the system's and the stranger's
-			Out.Why = User.IsEmpty() || bNobodys ? "there is no such user who can log in" : PasswordProblem(Env, User.Get("login").AsStr(), New);
+			Out.Why = User.IsEmpty() || bNobodys ? NoSuchUser : PasswordProblem(Env, User.Get("login").AsStr(), New);
 			if (Out.Why.empty())
 			{
 				Base::Write(User, Env.Vals({{"password", New}, {"must_change_password", true}}));
 				Note(Env, ToUid, "password_given", By.Uid);
 				Env.Commit();
 			}
-		});
+		}, New);
 		return Settled(Out);
 	}
 
@@ -243,19 +298,32 @@ namespace Strata::Core::Auth
 		return Crypto::Hex(Crypto::RandomBytes(8));
 	}
 
+	namespace
+	{
+		// The user of this login, when they may be given this password from the console; none otherwise, and why.
+		FRecordset UserToSet(const Strata::FEnv& System, std::string_view Login, std::string_view New, std::string& Why)
+		{
+			const FRecordset User = UserByLogin(System, Login);
+			Why = User.IsEmpty() || User.Id() == 1 ? "there is no user with the login '" + std::string(Login) + "' who can log in" : PasswordProblem(System, Login, New);
+			return Why.empty() ? User : System["res.users"];
+		}
+	} // namespace
+
 	bool SetPassword(std::string_view Login, std::string_view New, std::string& ErrorText)
 	{
-		FSystem SystemLogin;
-		const FRecordset User = UserByLogin(SystemLogin.Env, Login);
-		if (User.IsEmpty() || User.Id() == 1)
 		{
-			ErrorText = "there is no user with the login '" + std::string(Login) + "' who can log in";
-			return false;
+			const FSystem Before;
+			if (UserToSet(Before.Env, Login, New, ErrorText).IsEmpty())
+			{
+				return false;
+			}
 		}
-		ErrorText = PasswordProblem(SystemLogin.Env, Login, New);
-		if (!ErrorText.empty())
+		const Crypto::FHashedAhead Ahead(New); // with nothing open: a server may be at work on the same database
+		FSystem const SystemLogin;
+		const FRecordset User = UserToSet(SystemLogin.Env, Login, New, ErrorText);
+		if (User.IsEmpty())
 		{
-			return false;
+			return false; // untested: renamed or taken away in the tenth of a second the hash took
 		}
 		LockUser(SystemLogin.Env, User.Id());
 		Base::Write(User, SystemLogin.Env.Vals({{"password", New}, {"must_change_password", false}}));

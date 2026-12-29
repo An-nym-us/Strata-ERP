@@ -1,18 +1,19 @@
 // What a field can hold: a value brought to the type its field keeps, or refused with a reason.
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
 #include "models/Field.h"
 
 #include <algorithm>
-#include <charconv>
-#include <chrono>
-#include <cmath>
+#include <cstdint>
 #include <cstring>
-#include <optional>
-#include <random>
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace Strata::Core
 {
 
-	const char* TypeName(uint32_t Type)
+	const char* TypeName(uint32_t Type) noexcept
 	{
 		switch (Type)
 		{
@@ -55,11 +56,11 @@ namespace Strata::Core
 
 	bool HasChoice(const FField& Field, std::string_view Choice)
 	{
-		return std::any_of(Field.Selection.begin(), Field.Selection.end(), [&](const auto& ValueAndLabel)
+		return std::ranges::any_of(Field.Selection, [&](const auto& ValueAndLabel) noexcept
 		{ return ValueAndLabel.first == Choice; });
 	}
 
-	char KindLetter(uint32_t Type)
+	char KindLetter(uint32_t Type) noexcept
 	{
 		switch (Type)
 		{
@@ -94,30 +95,43 @@ namespace Strata::Core
 		const std::string_view Number = Text.substr(Comma + 1);
 		Out.Model = Text.substr(0, Comma);
 		Out.Id = 0; // and stays so when the number is none, or too big
-		return std::from_chars(Number.data(), Number.data() + Number.size(), Out.Id).ptr == Number.data() + Number.size() && Out.Id > 0;
+		return ReadNumber(Number, Out.Id).bWholeText && Out.Id > 0;
 	}
 
 	// The kinds of value ConvertToFieldType() tells apart. Each gives false, and why, for what does not fit.
 	namespace
 	{
-		bool Refused(std::string& ErrorText, std::string Why)
+		bool Refused(std::string& ErrorText, std::string Why) noexcept
 		{
 			ErrorText = std::move(Why);
 			return false;
 		}
 
+		// What a field that holds a whole number says of a value that is none.
+		const char* WholeWanted(uint32_t Type) noexcept
+		{
+			if (Type == ST_F_BOOL)
+			{
+				return "expects true or false";
+			}
+			return Type == ST_F_INT ? "expects a whole number" : "expects a record id";
+		}
+
 		bool ConvertWhole(uint32_t Type, const FVal& In, FVal& Out, std::string& ErrorText)
 		{
-			const bool bBeyondWhole = In.Type == ST_FLOAT && !(In.FloatValue >= -0x1p63 && In.FloatValue < 0x1p63); // and not a number
-			if (In.Type == ST_STR || (Type == ST_F_MANY2ONE && In.Type == ST_FLOAT) || (Type == ST_F_INT && bBeyondWhole))
+			const bool bWithinWhole = In.FloatValue >= -0x1p63 && In.FloatValue < 0x1p63; // what is no number is not
+			const bool bBeyondWhole = In.Type == ST_FLOAT && !bWithinWhole;
+			// A link is given as a record's number, or as false for none (as Odoo writes it). Whatever else holds a number, a
+			// true above all, is no record's: read as one it would link record 1, unasked (530).
+			const bool bNoRecord = Type == ST_F_MANY2ONE && In.Type != ST_INT && In.Type != ST_REF && (In.Type != ST_BOOL || In.IntValue != 0);
+			if (In.Type == ST_STR || bNoRecord || (Type == ST_F_INT && bBeyondWhole))
 			{
-				return Refused(ErrorText, Type == ST_F_BOOL ? "expects true or false" : Type == ST_F_INT ? "expects a whole number"
-				                                                                                         : "expects a record id");
+				return Refused(ErrorText, WholeWanted(Type));
 			}
 			if (Type == ST_F_BOOL)
 			{
 				Out.Type = ST_BOOL;
-				Out.IntValue = In.Type == ST_FLOAT ? In.FloatValue != 0 : In.IntValue != 0;
+				Out.IntValue = static_cast<int64_t>(In.Type == ST_FLOAT ? !Detail::IsNothing(In.FloatValue) : In.IntValue != 0);
 			}
 			else if (Type == ST_F_INT)
 			{
@@ -205,17 +219,17 @@ namespace Strata::Core
 			{
 				return Refused(ErrorText, "expects text");
 			}
-			if (In.StringValue.find('\0') != std::string::npos)
+			if (Strata::HasPart(In.StringValue, '\0'))
 			{ // PostgreSQL would keep it only up to there, with no word of it: said here for a default that is declared too
 				return Refused(ErrorText, "takes UTF-8 text without zero bytes");
 			}
 			Out = In;
-			if (Field.Size && Out.StringValue.size() > Field.Size)
+			if ((Field.Size != 0U) && Out.StringValue.size() > Field.Size)
 			{ // cut to its size, counted in characters, never inside one
 				size_t At = 0;
 				for (uint32_t Count = 0; At < Out.StringValue.size() && Count < Field.Size; ++Count)
 				{
-					for (++At; At < Out.StringValue.size() && (static_cast<unsigned char>(Out.StringValue[At]) & 0xC0) == 0x80; ++At)
+					for (++At; At < Out.StringValue.size() && (static_cast<unsigned char>(Out.StringValue.at(At)) & 0xC0U) == 0x80; ++At)
 					{
 					}
 				}

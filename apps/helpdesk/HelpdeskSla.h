@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <string_view>
 
 #define LOCTEXT_NAMESPACE "Helpdesk"
 
@@ -22,6 +23,7 @@ namespace Helpdesk
 
 struct FHelpdeskSla : Strata::TModel<FHelpdeskSla>
 {
+	STRATA_MODEL_CLASS(FHelpdeskSla)
 	static constexpr auto _name = "helpdesk.sla";
 	static constexpr auto _description = "Time Promise";
 	static constexpr auto _order = "name, id";
@@ -36,20 +38,22 @@ struct FHelpdeskSla : Strata::TModel<FHelpdeskSla>
 	Strata::FFloat Time = Float("time").String("Within").Required().Default(8.0).Help("Working hours from the moment the ticket came.");
 	Strata::FMany2many ExcludeStageIds = Many2many("exclude_stage_ids", "helpdesk.stage").Relation("helpdesk_sla_exclude_stage_rel", "sla_id", "stage_id").String("Except in").Help("The time a ticket spends in these stages does not count, such as while the customer is asked something.");
 
-	Strata::FConstraint SomeTime = Check("check_time", Strata::FDomain{{"time", ST_GT, 0.0}}, "A promise leaves some time to keep it.");
+	Strata::FConstraint SomeTime = Check("check_time", Strata::FDomain{{.Field = "time", .OperatorCode = ST_GT, .Value = 0.0}}, "A promise leaves some time to keep it.");
 
-	Strata::FRecordRule TeamRule = Rule("helpdesk_sla_comp_rule", LOCTEXT("RuleSla", "Promises of the teams of the user's companies"), Strata::FDomain{{"team_id.company_id", ST_IN, Strata::UserCompanies}}).Global();
+	Strata::FRecordRule TeamRule = Rule("helpdesk_sla_comp_rule", LOCTEXT("RuleSla", "Promises of the teams of the user's companies"), Strata::FDomain{{.Field = "team_id.company_id", .OperatorCode = ST_IN, .Value = Strata::UserCompanies}}).Global();
 	Strata::FRecordRule VisibleRule = Rule("helpdesk_sla_visibility_rule", LOCTEXT("RuleSlaVisible", "Promises of the teams the user sees"), Helpdesk::OfSeenTeam()).OnFor({"helpdesk.group_helpdesk_user"});
 	Strata::FRecordRule AllRule = Rule("helpdesk_sla_manager_rule", LOCTEXT("RuleSlaAll", "Every promise"), Strata::FDomain()).OnFor({"helpdesk.group_helpdesk_manager"});
 
 	// Whether the promise is for this ticket.
-	bool IsFor(const Strata::FRecordset& Ticket) const
+	[[nodiscard]] bool IsFor(const Strata::FRecordset& Ticket) const
 	{
-		const Strata::FRecordset Tags = Related("tag_ids"), Customers = Related("partner_ids"), Customer = Ticket.Related("partner_id");
+		const Strata::FRecordset Tags = Related("tag_ids");
+		const Strata::FRecordset Customers = Related("partner_ids");
+		const Strata::FRecordset Customer = Ticket.Related("partner_id");
 		const auto HasOneOf = [](const Strata::FRecordset& Wanted, const Strata::FRecordset& Some)
 		{
 			const std::vector<st_id> Ids = Some.Ids();
-			return Wanted.IsEmpty() || std::any_of(Ids.begin(), Ids.end(), [&Wanted](st_id Id)
+			return Wanted.IsEmpty() || std::ranges::any_of(Ids, [&Wanted](st_id Id)
 			{ return Wanted.Contains(Id); });
 		};
 		return Get("priority").AsStr() == Ticket.Get("priority").AsStr() && HasOneOf(Tags, Ticket.Related("tag_ids")) && HasOneOf(Customers, Customer);
@@ -59,6 +63,7 @@ struct FHelpdeskSla : Strata::TModel<FHelpdeskSla>
 // How a ticket stands with one promise. Only the code below writes it.
 struct FHelpdeskSlaStatus : Strata::TModel<FHelpdeskSlaStatus>
 {
+	STRATA_MODEL_CLASS(FHelpdeskSlaStatus)
 	static constexpr auto _name = "helpdesk.sla.status";
 	static constexpr auto _description = "Ticket and Promise";
 	static constexpr auto _order = "deadline, id";
@@ -78,9 +83,9 @@ struct FHelpdeskSlaStatus : Strata::TModel<FHelpdeskSlaStatus>
 
 	Strata::FConstraint OneEach = Unique("ticket_sla_unique", {"ticket_id", "sla_id"}, "A ticket stands once with each promise.");
 
-	Strata::FRecordRule CompanyRule = Rule("helpdesk_sla_status_comp_rule", LOCTEXT("RuleStatusCompany", "How tickets of the user's companies stand"), Strata::FDomain{{"team_id.company_id", ST_IN, Strata::UserCompanies}}).Global();
+	Strata::FRecordRule CompanyRule = Rule("helpdesk_sla_status_comp_rule", LOCTEXT("RuleStatusCompany", "How tickets of the user's companies stand"), Strata::FDomain{{.Field = "team_id.company_id", .OperatorCode = ST_IN, .Value = Strata::UserCompanies}}).Global();
 	Strata::FRecordRule VisibleRule = Rule("helpdesk_sla_status_visibility_rule", LOCTEXT("RuleStatusVisible", "How the tickets stand that the user sees"),
-	                                       Helpdesk::OfSeenTeam() || Strata::FDomain{{"user_id", ST_EQ, Strata::UserId}})
+	                                       Helpdesk::OfSeenTeam() || Strata::FDomain{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = Strata::UserId}})
 	                                      .OnFor({"helpdesk.group_helpdesk_user"});
 	Strata::FRecordRule AllRule = Rule("helpdesk_sla_status_manager_rule", LOCTEXT("RuleStatusAll", "How every ticket stands"), Strata::FDomain()).OnFor({"helpdesk.group_helpdesk_manager"});
 
@@ -106,41 +111,53 @@ namespace Helpdesk
 		}
 
 		// What was promised and is for this ticket has a row; what is not for it any more has none, unless that was settled before.
-		Strata::FRecordset Rows() const
+		[[nodiscard]] Strata::FRecordset Rows() const
 		{
 			const Strata::FRecordset All = Ticket.Env()["helpdesk.sla.status"];
-			const Strata::FDomain Own{{"ticket_id", ST_EQ, Strata::FValue::Ref(Ticket.Id())}};
-			std::vector<st_id> Had, Over;
-			for (const Strata::FRecordset Row : Strata::Base::Search(All, Own))
+			const Strata::FDomain Own{{.Field = "ticket_id", .OperatorCode = ST_EQ, .Value = Strata::FValue::Ref(Ticket.Id())}};
+			std::vector<st_id> Had;
+			std::vector<st_id> Over;
+			for (const Strata::FRecordset&& Row : Strata::Base::Search(All, Own))
 			{
 				const Strata::FRecordset Policy = Row.Related("sla_id");
 				const bool bStays = Row.Get("status").AsStr() != "ongoing" || (IsWanted(Policy) && Strata::Cast<FHelpdeskSla>(Policy).IsFor(Ticket));
 				(bStays ? Had : Over).push_back(bStays ? Policy.Id() : Row.Id());
 			}
 			Strata::Base::Unlink(All.Browse(Over));
-			for (const Strata::FRecordset Policy : Strata::Base::Search(Ticket.Env()["helpdesk.sla"], Strata::FDomain{{"team_id", ST_EQ, Strata::FValue::Ref(Team.Id())}}))
+			for (const Strata::FRecordset&& Policy : Strata::Base::Search(Ticket.Env()["helpdesk.sla"], Strata::FDomain{{.Field = "team_id", .OperatorCode = ST_EQ, .Value = Strata::FValue::Ref(Team.Id())}}))
 			{
-				if (IsWanted(Policy) && Strata::Cast<FHelpdeskSla>(Policy).IsFor(Ticket) && std::find(Had.begin(), Had.end(), Policy.Id()) == Had.end())
+				if (IsWanted(Policy) && Strata::Cast<FHelpdeskSla>(Policy).IsFor(Ticket) && std::ranges::find(Had, Policy.Id()) == Had.end())
 				{
 					Strata::Base::Create(All, Ticket.Env().Vals({{"ticket_id", Strata::FValue::Ref(Ticket.Id())}, {"sla_id", Strata::FValue::Ref(Policy.Id())}}));
 				}
 			}
 			return Strata::Base::Search(All, Own);
 		}
-		bool IsWanted(const Strata::FRecordset& Policy) const
+		[[nodiscard]] bool IsWanted(const Strata::FRecordset& Policy) const
 		{
 			return Team.Get("use_sla").AsBool() && Policy.Get("active").AsBool() && Policy.Related("team_id").Id() == Team.Id();
 		}
 
+		// When what is reached now was reached: the first time that was seen.
+		[[nodiscard]] Strata::FValue FirstReached(const Strata::FRecordset& Row) const
+		{
+			const Strata::FValue Before = Row.Get("reached_datetime");
+			return Before.IsNull() ? Strata::FValue(At) : Before;
+		}
+
 		void Update(const Strata::FRecordset& Row) const
 		{
-			const Strata::FRecordset Policy = Row.Related("sla_id"), Stage = Ticket.Related("stage_id");
+			const Strata::FRecordset Policy = Row.Related("sla_id");
+			const Strata::FRecordset Stage = Ticket.Related("stage_id");
 			const std::string Was(Row.Get("status").AsStr());
-			const bool bPaused = Policy.Related("exclude_stage_ids").Contains(Stage.Id()), bThere = !bPaused && IsThereOrPast(Stage, Policy.Related("stage_id"));
-			if (Was == "reached" && bThere)
+			const bool bStops = Policy.Related("exclude_stage_ids").Contains(Stage.Id());
+			const bool bPast = IsThereOrPast(Stage, Policy.Related("stage_id"));
+			if (Was == "reached" && bPast)
 			{
-				return; // kept is kept
+				return; // kept is kept, in a stage whose time does not count as in any other
 			}
+			const bool bPaused = bStops;
+			const bool bThere = !bStops && bPast; // one not kept yet is not kept by a stage that only waits
 			Strata::FVals Vals = Row.Env().Vals();
 			double NotCounted = Row.Get("paused_hours").AsFloat();
 			const Strata::FValue Since = Row.Get("paused_since");
@@ -156,10 +173,13 @@ namespace Helpdesk
 			}
 			const std::optional<Strata::FDatetimeValue> Deadline = bPaused ? std::nullopt : Hours.After(Ticket.Get("opened_on").AsDatetime(), Policy.Get("time").AsFloat() + NotCounted);
 			const bool bLate = Was == "failed" || (Deadline && At.Micros > Deadline->Micros); // untested (> as >=): the very instant its time is over
-			Vals.Set("reached_datetime", !bThere ? Strata::FValue() : Row.Get("reached_datetime").IsNull() ? Strata::FValue(At)
-			                                                                                               : Row.Get("reached_datetime"));
-			Vals.Set("status", bLate ? "failed" : bThere ? "reached"
-			                                             : "ongoing");
+			Vals.Set("reached_datetime", bThere ? FirstReached(Row) : Strata::FValue());
+			std::string_view Status = bThere ? std::string_view("reached") : std::string_view("ongoing");
+			if (bLate)
+			{
+				Status = "failed";
+			}
+			Vals.Set("status", Status);
 			if (Was != "failed")
 			{ // of a broken one it stays, to show by how much
 				Vals.Set("deadline", Deadline ? Strata::FValue(*Deadline) : Strata::FValue());
@@ -172,14 +192,19 @@ namespace Helpdesk
 			: Ticket(InTicket.Sudo()), Team(Ticket.Related("team_id")), Hours(HoursOf(Team))
 		{
 		}
+		FPromises(const FPromises&) = delete;
+		FPromises& operator=(const FPromises&) = delete;
+		FPromises(FPromises&&) = delete;
+		FPromises& operator=(FPromises&&) = delete;
+		~FPromises() = default;
 
-		// review: promises are paused, kept, broken and taken back in every order of stages a ticket may go through
 		void Settle() const
 		{
 			std::optional<Strata::FDatetimeValue> Next;
-			bool bFailed = false, bOngoing = false;
+			bool bFailed = false;
+			bool bOngoing = false;
 			const Strata::FRecordset All = Rows();
-			for (const Strata::FRecordset Row : All)
+			for (const Strata::FRecordset&& Row : All)
 			{
 				Update(Row);
 				const std::string_view Is = Row.Get("status").AsStr();
@@ -191,8 +216,11 @@ namespace Helpdesk
 					Next = std::min(Next.value_or(Deadline.AsDatetime()), Deadline.AsDatetime());
 				}
 			}
-			const std::string_view State = bFailed ? "failed" : bOngoing ? "ongoing"
-			                                                             : "reached";
+			std::string_view State = bOngoing ? std::string_view("ongoing") : std::string_view("reached");
+			if (bFailed)
+			{
+				State = "failed";
+			}
 			Strata::Base::Write(Ticket, Ticket.Env().Vals({{"sla_deadline", Next ? Strata::FValue(*Next) : Strata::FValue()}, {"sla_state", All.IsEmpty() ? Strata::FValue() : Strata::FValue(State)}}));
 		}
 	};

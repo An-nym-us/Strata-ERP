@@ -1,0 +1,6 @@
+{
+  "name": "key_base",
+  "version": "1.0",
+  "summary": "Calls a method of the base app by a wrong key",
+  "depends": []
+}

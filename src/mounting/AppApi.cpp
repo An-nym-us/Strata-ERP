@@ -1,13 +1,27 @@
 // The functions an app's library calls in the host to say what it brings (models, fields, methods, data files) and to ask
 // for what is not about records: texts, services, events, settings, the log. Those about records are in records/EnvApi.cpp and what it names.
 #include "settings/Settings.h"
+#include "Strata/Sdk.h"
+#include "basics/Addresses.h"
+#include "basics/AppHandles.h"
 #include "basics/Crypto.h"
 #include "basics/Texts.h"
+#include "basics/Values.h"
+#include "basics/WithoutThrowing.h"
+#include "models/Definitions.h"
 #include "mounting/Runtime.h"
 #include "records/Environment.h"
+#include "records/RouteCall.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <iostream>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -15,13 +29,13 @@ namespace Strata::Core
 	namespace
 	{
 
-		FAppDef* AppDefinitionOf(st_appdef* AppDef)
+		FAppDef* AppDefinitionOf(st_appdef* AppDef) noexcept
 		{
-			return reinterpret_cast<FAppDef*>(AppDef);
+			return HostSide(AppDef);
 		}
-		FModelDef* ModelDefinitionOf(st_modeldef* ModelDef)
+		FModelDef* ModelDefinitionOf(st_modeldef* ModelDef) noexcept
 		{
-			return reinterpret_cast<FModelDef*>(ModelDef);
+			return HostSide(ModelDef);
 		}
 
 		// ---- host functions: definitions ----------------------------------------------------
@@ -36,7 +50,7 @@ namespace Strata::Core
 			}
 			catch (...) // untested: memory that runs out twice in a row cannot be brought about in a test
 			{
-				App->Error.assign("out of memory");
+				App->Error.swap(App->WithoutMemory);
 			}
 		}
 
@@ -50,7 +64,8 @@ namespace Strata::Core
 			}
 			catch (const std::exception& Problem)
 			{
-				RefuseDefinition(App, Problem.what());
+				WithoutThrowing("an app's definition was refused", [&]
+				{ RefuseDefinition(App, Problem.what()); });
 			}
 			catch (...) // untested: the host's own code throws only standard exceptions
 			{
@@ -66,14 +81,14 @@ namespace Strata::Core
 			{
 				return Work();
 			}
-			catch (const std::exception& Problem) // untested: needs memory to run out while a name is made
+			catch (...) // untested: needs memory to run out while a name is made
 			{
-				std::fprintf(stderr, "strata: an app's call to the host failed: %s\n", Problem.what());
+				TellInLog("an app's call to the host failed");
 				return Otherwise;
 			}
 		}
 
-		st_name STRATA_CALL ApiIntern(const char* Text, uint64_t TextLength)
+		st_name STRATA_CALL ApiIntern(const char* Text, uint64_t TextLength) noexcept
 		{
 			return Answering(st_name{0}, [&]
 			{ return MakePermanentName(std::string_view(Text, static_cast<size_t>(TextLength))); });
@@ -82,17 +97,16 @@ namespace Strata::Core
 		{
 			return NameToTextView(Name);
 		}
-		uint32_t STRATA_CALL ApiMethodId(st_name Name, uint64_t MethodSignature)
+		uint32_t STRATA_CALL ApiMethodId(st_name Name, uint64_t MethodSignature) noexcept
 		{
 			return Answering(uint32_t{0}, [&]
 			{ return MethodId(Name, MethodSignature); });
 		}
 
-		st_modeldef* STRATA_CALL ApiDefModel(st_appdef* AppDef, st_name Name, int Extends)
+		st_modeldef* STRATA_CALL ApiDefModel(st_appdef* AppDef, st_name Name, int Extends) noexcept
 		{
 			FAppDef* const App = AppDefinitionOf(AppDef);
-			static thread_local FModelDef Discarded; // what an app that is refused goes on giving; read by nobody
-			FModelDef* Made = &Discarded;
+			FModelDef* Made = &App->Discarded;
 			Defining(App, [&]
 			{
 				Made = &App->Models.emplace_back();
@@ -100,28 +114,28 @@ namespace Strata::Core
 				Made->bExtends = Extends != 0;
 			});
 			Made->App = App;
-			return reinterpret_cast<st_modeldef*>(Made);
+			return AppSide<st_modeldef>(Made);
 		}
-		void STRATA_CALL ApiDefInherit(st_modeldef* ModelDef, st_name Parent)
+		void STRATA_CALL ApiDefInherit(st_modeldef* ModelDef, st_name Parent) noexcept
 		{
 			FModelDef* const Model = ModelDefinitionOf(ModelDef);
 			Defining(Model->App, [&]
 			{ Model->Inherit.push_back(Parent); });
 		}
-		void STRATA_CALL ApiDefDelegate(st_modeldef* ModelDef, st_name Parent, st_name Link)
+		void STRATA_CALL ApiDefDelegate(st_modeldef* ModelDef, st_name Parent, st_name Link) noexcept
 		{
 			FModelDef* const Model = ModelDefinitionOf(ModelDef);
 			Defining(Model->App, [&]
 			{ Model->Delegates.emplace_back(Parent, Link); });
 		}
-		void STRATA_CALL ApiDefAttr(st_modeldef* ModelDef, st_name Key, st_value Value)
+		void STRATA_CALL ApiDefAttr(st_modeldef* ModelDef, st_name Key, st_value Value) noexcept
 		{
 			FModelDef* const Model = ModelDefinitionOf(ModelDef);
 			Defining(Model->App, [&]
 			{ Model->Attributes.emplace_back(Key, FVal::From(Value)); });
 		}
 		void STRATA_CALL ApiDefConstraint(st_modeldef* ModelDef, uint32_t Kind, st_name Name, const st_name* Fields, uint32_t FieldCount, const st_domain* Check,
-		                                  const char* Message, uint64_t Length)
+		                                  const char* Message, uint64_t Length) noexcept
 		{
 			FModelDef* const Model = ModelDefinitionOf(ModelDef);
 			Defining(Model->App, [&]
@@ -137,14 +151,15 @@ namespace Strata::Core
 				FConstraintDef Rule;
 				Rule.Kind = Kind;
 				Rule.Name = Name;
-				Rule.Fields.assign(Fields, Fields + FieldCount);
+				const auto Named = Detail::ListOf(Fields, FieldCount);
+				Rule.Fields.assign(Named.begin(), Named.end());
 				Rule.Message.assign(Message ? Message : "", Message ? static_cast<size_t>(Length) : 0);
 				Rule.Check = KeepConditions(Check);
 				Model->Constraints.push_back(std::move(Rule));
 			});
 		}
 		void STRATA_CALL ApiDefRule(st_modeldef* ModelDef, st_name Key, st_name TextKey, const char* Sentence, uint64_t Length, const st_domain* Domain, uint32_t Perms,
-		                            uint32_t Flags)
+		                            uint32_t Flags) noexcept
 		{
 			FModelDef* const Model = ModelDefinitionOf(ModelDef);
 			Defining(Model->App, [&]
@@ -159,13 +174,13 @@ namespace Strata::Core
 				Model->RecordRules.push_back(std::move(Rule)); // checked when the registry is built
 			});
 		}
-		void STRATA_CALL ApiDefRuleOn(st_modeldef* ModelDef, st_name Key, st_name Role, uint32_t Mode)
+		void STRATA_CALL ApiDefRuleOn(st_modeldef* ModelDef, st_name Key, st_name Role, uint32_t Mode) noexcept
 		{
 			FModelDef* const Model = ModelDefinitionOf(ModelDef);
 			Defining(Model->App, [&]
-			{ Model->RuleSwitches.push_back({NameToText(Key), NameToText(Role), Mode}); }); // the role is looked up when the app is installed
+			{ Model->RuleSwitches.push_back({.Rule = NameToText(Key), .Role = NameToText(Role), .Mode = Mode}); }); // the role is looked up when the app is installed
 		}
-		void STRATA_CALL ApiDefField(st_modeldef* ModelDef, st_name Field, uint32_t Type)
+		void STRATA_CALL ApiDefField(st_modeldef* ModelDef, st_name Field, uint32_t Type) noexcept
 		{
 			FModelDef* const Model = ModelDefinitionOf(ModelDef);
 			Defining(Model->App, [&]
@@ -177,131 +192,171 @@ namespace Strata::Core
 				}
 			});
 		}
-		void STRATA_CALL ApiDefFieldAttr(st_modeldef* ModelDef, st_name Field, st_name Key, st_value Value)
+		void STRATA_CALL ApiDefFieldAttr(st_modeldef* ModelDef, st_name Field, st_name Key, st_value Value) noexcept
 		{
 			FModelDef* const Model = ModelDefinitionOf(ModelDef);
 			Defining(Model->App, [&]
 			{ Model->Field(Field).Attributes.emplace_back(Key, FVal::From(Value)); });
 		}
-		void STRATA_CALL ApiDefMethod(st_modeldef* ModelDef, uint32_t Method, void* FunctionPointer, st_thunk Thunk)
+		void STRATA_CALL ApiDefMethod(st_modeldef* ModelDef, uint32_t Method, void* FunctionPointer, st_thunk Thunk) noexcept
 		{
 			FModelDef* const Model = ModelDefinitionOf(ModelDef);
-			if (!Method || !FunctionPointer || !Thunk)
+			if ((Method == 0U) || (FunctionPointer == nullptr) || (Thunk == nullptr))
 			{
 				RefuseDefinition(Model->App, "a method was registered without a valid key or implementation");
 				return;
 			}
 			Defining(Model->App, [&]
-			{ Model->Methods.push_back({Method, FunctionPointer, Thunk}); });
+			{
+				if (!DeclareMethod(Method))
+				{
+					throw FError("a method it defines is already declared with a different signature");
+				}
+				Model->Methods.push_back({.Method = Method, .FunctionPointer = FunctionPointer, .Thunk = Thunk});
+			});
 		}
-		void STRATA_CALL ApiDefService(st_appdef* AppDef, st_name Name, uint32_t Scope, st_service_new Make, st_service_free Free)
+		void STRATA_CALL ApiDefService(st_appdef* AppDef, st_name Name, uint32_t Scope, st_service_new Make, st_service_free Free) noexcept
 		{
 			FAppDef* const App = AppDefinitionOf(AppDef);
 			Defining(App, [&]
-			{ App->Services.push_back({Name, Scope, Make, Free}); });
+			{ App->Services.push_back({.Name = Name, .Scope = Scope, .Make = Make, .Free = Free}); });
 		}
-		void STRATA_CALL ApiDefHook(st_appdef* AppDef, uint32_t Kind, st_hook_fn FunctionPointer)
+		void STRATA_CALL ApiDefHook(st_appdef* AppDef, uint32_t Kind, st_hook_fn FunctionPointer) noexcept
 		{
 			FAppDef* const App = AppDefinitionOf(AppDef);
 			Defining(App, [&]
-			{ App->Hooks.push_back({Kind, FunctionPointer}); });
+			{ App->Hooks.push_back({.Kind = Kind, .FunctionPointer = FunctionPointer}); });
 		}
-		// review: fable: apps register HTTP prefixes through one generic hook; validate the prefix and access here
+		// Apps register HTTP prefixes through one generic hook; the prefix and the access are checked here,
 		// so a malformed route cannot shadow the interface or run with the wrong identity.
-		void STRATA_CALL ApiDefRoute(st_appdef* AppDef, const char* Prefix, uint64_t PrefixLen, uint32_t Access, st_route_fn FunctionPointer)
+		// Whether a route's prefix is a path, and it has something to answer with.
+		bool IsCleanRoute(std::string_view Prefix, st_route_fn FunctionPointer)
+		{
+			return (FunctionPointer != nullptr) && Prefix.size() >= 2 && Prefix.size() <= 200 && Prefix.front() == '/' && std::ranges::none_of(Prefix, [](char Letter) noexcept
+			{ return Letter <= ' ' || Letter > '~' || Letter == '?' || Letter == '#'; });
+		}
+
+		void STRATA_CALL ApiDefRoute(st_appdef* AppDef, const char* Prefix, uint64_t PrefixLen, uint32_t Access, st_route_fn FunctionPointer) noexcept
 		{
 			FAppDef* const App = AppDefinitionOf(AppDef);
 			Defining(App, [&]
 			{
 				const std::string_view Given = Prefix ? std::string_view(Prefix, static_cast<size_t>(PrefixLen)) : std::string_view();
-				if (!FunctionPointer || Given.size() < 2 || Given.size() > 200 || Given.front() != '/' || (Access != ST_ROUTE_USER && Access != ST_ROUTE_PUBLIC) ||
-				    std::any_of(Given.begin(), Given.end(), [](unsigned char Letter)
-				{ return Letter <= 0x20 || Letter >= 0x7f || Letter == '?' || Letter == '#'; }))
+				if (!IsCleanRoute(Given, FunctionPointer) || (Access != ST_ROUTE_USER && Access != ST_ROUTE_PUBLIC))
 				{
 					RefuseDefinition(App, "a route needs a clean path prefix and a valid access");
 					return;
 				}
-				App->Routes.push_back({std::string(Given), Access, FunctionPointer});
+				App->Routes.push_back({.Prefix = std::string(Given), .Access = Access, .FunctionPointer = FunctionPointer});
 			});
 		}
-		void STRATA_CALL ApiDefSubscribe(st_appdef* AppDef, st_name Event, st_event_fn FunctionPointer, void* User)
+		// Whether what a public route says of itself is something the host keeps: flags there are, a size with forms alone, and
+		// a limit of so many in so long, or none.
+		bool IsKeepable(const FRouteDef& Route) noexcept
+		{
+			constexpr uint32_t Day = 24 * 60 * 60;
+			const bool bForms = HasFlag(Route.Flags, ST_ROUTE_FORMS);
+			const bool bLimit = Route.MostRequests > 0 && Route.WithinSeconds > 0 && Route.WithinSeconds <= Day;
+			return !HasFlag(Route.Flags, ~(uint32_t{ST_ROUTE_FRONT_PAGE} | uint32_t{ST_ROUTE_FORMS})) && bForms == (Route.MostFormBytes > 0) && Route.MostFormBytes <= LargestForm &&
+			       (bLimit || (Route.MostRequests == 0 && Route.WithinSeconds == 0));
+		}
+		void STRATA_CALL ApiDefPublicRoute(st_appdef* AppDef, const char* Prefix, uint64_t PrefixLen, uint32_t Flags, uint64_t MostFormBytes, uint32_t MostRequests, uint32_t Seconds, st_route_fn FunctionPointer) noexcept
 		{
 			FAppDef* const App = AppDefinitionOf(AppDef);
 			Defining(App, [&]
-			{ App->Subs.push_back({Event, FunctionPointer, User}); });
+			{
+				const FRouteDef Route{.Prefix = Prefix ? std::string(Prefix, static_cast<size_t>(PrefixLen)) : std::string(), .Access = ST_ROUTE_PUBLIC, .FunctionPointer = FunctionPointer, .Flags = Flags, .MostFormBytes = MostFormBytes, .MostRequests = MostRequests, .WithinSeconds = Seconds};
+				if (!IsCleanRoute(Route.Prefix, FunctionPointer))
+				{
+					RefuseDefinition(App, "a route needs a clean path prefix and a valid access");
+					return;
+				}
+				if (!IsKeepable(Route))
+				{
+					RefuseDefinition(App, "a public route takes forms of 1 byte to 10 MB, and limits a sender to one request or more within a second to a day");
+					return;
+				}
+				App->Routes.push_back(Route);
+			});
 		}
-		void STRATA_CALL ApiDefFail(st_appdef* AppDef, const char* MessageText, uint64_t TextLength)
+		void STRATA_CALL ApiDefSubscribe(st_appdef* AppDef, st_name Event, st_event_fn FunctionPointer, void* User) noexcept
+		{
+			FAppDef* const App = AppDefinitionOf(AppDef);
+			Defining(App, [&]
+			{ App->Subs.push_back({.Event = Event, .FunctionPointer = FunctionPointer, .User = User}); });
+		}
+		void STRATA_CALL ApiDefFail(st_appdef* AppDef, const char* MessageText, uint64_t TextLength) noexcept
 		{
 			FAppDef* const App = AppDefinitionOf(AppDef);
 			Defining(App, [&]
 			{ App->Error.assign(MessageText, static_cast<size_t>(TextLength)); });
 		}
-		void STRATA_CALL ApiDefData(st_appdef* AppDef, const char* Name, uint64_t NameLen, const char* Bytes, uint64_t TextLength)
+		void STRATA_CALL ApiDefData(st_appdef* AppDef, const char* Name, uint64_t NameLen, const char* Bytes, uint64_t TextLength) noexcept
 		{
 			FAppDef* const App = AppDefinitionOf(AppDef);
 			Defining(App, [&]
 			{
-				const FAppDef::FFile File{std::string(Name, static_cast<size_t>(NameLen)), std::string_view(Bytes, static_cast<size_t>(TextLength))};
-				(File.Name.rfind("static/", 0) == 0 ? App->Pictures : App->Data).push_back(File);
+				const FAppDef::FFile File{.Name = std::string(Name, static_cast<size_t>(NameLen)), .Bytes = std::string_view(Bytes, static_cast<size_t>(TextLength))};
+				(File.Name.starts_with("static/") ? App->Pictures : App->Data).push_back(File);
 			});
 		}
-		void STRATA_CALL ApiDefTexts(st_appdef* AppDef, const char* Lang, uint64_t LangLen, const char* Bytes, uint64_t TextLength)
+		void STRATA_CALL ApiDefTexts(st_appdef* AppDef, const char* Lang, uint64_t LangLen, const char* Bytes, uint64_t TextLength) noexcept
 		{
 			FAppDef* const App = AppDefinitionOf(AppDef);
 			Defining(App, [&]
-			{ App->Texts.push_back({std::string(Lang, static_cast<size_t>(LangLen)), std::string_view(Bytes, static_cast<size_t>(TextLength))}); });
+			{ App->Texts.push_back({.Name = std::string(Lang, static_cast<size_t>(LangLen)), .Bytes = std::string_view(Bytes, static_cast<size_t>(TextLength))}); });
 		}
-		void STRATA_CALL ApiDefMigration(st_appdef* AppDef, const char* Version, uint64_t TextLength, st_hook_fn FunctionPointer)
+		void STRATA_CALL ApiDefMigration(st_appdef* AppDef, const char* Version, uint64_t TextLength, st_hook_fn FunctionPointer) noexcept
 		{
 			FAppDef* const App = AppDefinitionOf(AppDef);
 			Defining(App, [&]
-			{ App->Migrations.push_back({std::string(Version, static_cast<size_t>(TextLength)), FunctionPointer}); });
+			{ App->Migrations.push_back({.Version = std::string(Version, static_cast<size_t>(TextLength)), .FunctionPointer = FunctionPointer}); });
 		}
 		st_str STRATA_CALL ApiTranslate(st_env* RawEnv, const char* Namespace, uint64_t NamespaceLen, const char* Key, uint64_t KeyLen, const char* Source, uint64_t SourceLen)
 		{
 			static const st_name LangKey = MakePermanentName("lang");
 			std::string_view Lang = GLang;
-			if (RawEnv)
+			if (RawEnv != nullptr)
 			{
-				const FVal* Set = Owner(RawEnv)->ContextValue(LangKey);
-				Lang = Set && Set->IsText() ? std::string_view(Set->StringValue) : std::string_view();
+				const FEntry Env = Enter(RawEnv);
+				const FVal* const Set = Env->ContextValue(LangKey);
+				Lang = (Set != nullptr) && Set->IsText() ? std::string_view(Set->StringValue) : std::string_view();
 			}
 			if (!Lang.empty())
 			{
-				if (const std::string* Text = TextFor(Lang, std::string_view(Namespace, static_cast<size_t>(NamespaceLen)), std::string_view(Key, static_cast<size_t>(KeyLen)),
-				                                      std::string_view(Source, static_cast<size_t>(SourceLen))))
+				if (const std::string* Text = TextFor(Lang, std::string_view(Namespace, NamespaceLen), std::string_view(Key, KeyLen),
+				                                      std::string_view(Source, SourceLen)))
 				{
-					return st_str{Text->data(), Text->size()};
+					return st_str{.ptr = Text->data(), .len = Text->size()};
 				}
 			}
-			return st_str{Source, SourceLen};
+			return st_str{.ptr = Source, .len = SourceLen};
 		}
 		st_str STRATA_CALL ApiSha256Hex(const char* Text, uint64_t Length)
 		{
-			static thread_local std::string Digest;
-			Digest = Crypto::Sha256Hex(std::string_view(Text ? Text : "", static_cast<size_t>(Length)));
-			return st_str{Digest.data(), Digest.size()};
+			const std::string_view Letters = Crypto::DigestForApp(std::string_view((Text != nullptr) ? Text : "", Length));
+			return st_str{.ptr = Letters.data(), .len = Letters.size()};
 		}
 
 		// ---- host functions: services, events, settings ---------------------------------------
 
 		// The service of that name in this environment, made on first use; none, with the error set, when there is none.
-		void* ServiceFor(const FEntry& Env, st_name Name)
+		void* ServiceFor(FEnv& Env, st_name Name)
 		{
-			if (auto FoundEntry = Env->Services.find(Name); FoundEntry != Env->Services.end())
+			if (const auto FoundEntry = Env.Services.find(Name); FoundEntry != Env.Services.end())
 			{
 				return FoundEntry->second.first;
 			}
-			const FServiceDef* const Found = Env->ModelRegistry->ServiceOf(Name);
-			if (!Found)
+			const FServiceDef* const Found = Env.ModelRegistry->ServiceOf(Name);
+			if (Found == nullptr)
 			{
-				Env->SetError("no installed app provides the service '" + NameToText(Name) + "'");
+				Env.SetError("no installed app provides the service '" + NameToText(Name) + "'");
 				return nullptr;
 			}
-			void* const Pointer = TheRuntime().Services.FindOrMake(*Env, *Found);
-			if (!Pointer)
+			void* const Pointer = TheRuntime().Services.FindOrMake(Env, *Found);
+			if (Pointer == nullptr)
 			{
-				Env->SetError("service '" + NameToText(Name) + "' could not be created");
+				Env.SetError("service '" + NameToText(Name) + "' could not be created");
 			}
 			return Pointer;
 		}
@@ -311,7 +366,7 @@ namespace Strata::Core
 			const FEntry Env = Enter(RawEnv);
 			try
 			{
-				return ServiceFor(Env, Name);
+				return ServiceFor(*Env, Name);
 			}
 			catch (const std::exception& Problem) // untested: needs memory to run out while a service is made
 			{
@@ -323,14 +378,14 @@ namespace Strata::Core
 		{
 			const FEntry Env = Enter(RawEnv);
 			const std::vector<FSubDef>* const Subscribers = Env->ModelRegistry->SubscribersOf(Event);
-			if (!Subscribers)
+			if (Subscribers == nullptr)
 			{
 				return;
 			}
 			for (const FSubDef& Sub : *Subscribers)
 			{
 				Sub.FunctionPointer(RawEnv, Sub.User, Args, Count);
-				if (Env->Abi.error)
+				if (Env->Abi.error != 0U)
 				{
 					return;
 				}
@@ -346,7 +401,8 @@ namespace Strata::Core
 				*Out = Value.View();
 				if (Value.IsText())
 				{
-					Out->u.s = Env->Blob(Value.StringValue)->data; // the caller's own copy
+					*Out = Detail::TextValue(std::string_view(std::data(Env->Blob(Value.StringValue)->data), Value.StringValue.size())); // the caller's own copy
+					Out->type = Value.Type;
 				}
 				return 1;
 			}
@@ -371,14 +427,56 @@ namespace Strata::Core
 			}
 		}
 
-		void STRATA_CALL ApiLog(int Level, const char* MessageText, uint64_t TextLength)
+		// The request a public route is answering in this environment: who sent it, and the form it brought.
+		int STRATA_CALL ApiRouteSender(st_env* RawEnv, st_str* Name)
 		{
-			std::fprintf(stderr, "[strata %s] %.*s\n", Level >= 2 ? "error" : "info", static_cast<int>(TextLength), MessageText);
+			const FEntry Env = Enter(RawEnv);
+			try
+			{
+				const auto Today = std::chrono::floor<FDays>(std::chrono::system_clock::now()).time_since_epoch().count();
+				const std::string Said = (Env->RouteCall != nullptr) && !Env->RouteCall->Address.empty() ? SenderOnDay(Env->RouteCall->Address, Today) : std::string();
+				const st_blob* const Kept = Env->Blob(Said);
+				*Name = {.ptr = std::data(Kept->data), .len = Said.size()};
+				return 1;
+			}
+			catch (const std::exception& Problem) // the key that names are made with cannot be read
+			{
+				Env->Fail(Problem);
+				return 0;
+			}
+		}
+		int STRATA_CALL ApiRouteForm(st_env* RawEnv, const st_form_field** Fields, uint32_t* Count)
+		{
+			const FEntry Env = Enter(RawEnv);
+			try
+			{
+				const TListView<const FFormField> Form = (Env->RouteCall != nullptr) ? TListView<const FFormField>(Env->RouteCall->Form) : TListView<const FFormField>();
+				auto* const Out = static_cast<st_form_field*>(Env->Arena.Alloc((Form.size() * sizeof(st_form_field)) + 1));
+				auto Next = Detail::ListOf(Out, Form.size()).begin();
+				for (const FFormField& Field : Form)
+				{
+					*Next++ = {.name = Field.Name.data(), .name_len = Field.Name.size(), .value = Field.Value.data(), .value_len = Field.Value.size(), .file_name = Field.FileName.empty() ? nullptr : Field.FileName.data(), .file_name_len = Field.FileName.size(), .content_type = Field.ContentType.data(), .content_type_len = Field.ContentType.size()};
+				}
+				RequirePointed(Fields) = Out;
+				RequirePointed(Count) = NumberAs<uint32_t>(Form.size());
+				return 1;
+			}
+			catch (const std::exception& Problem)
+			{
+				Env->Fail(Problem); // untested: only when there is no memory left
+				return 0;           // untested: as above
+			}
+		}
+
+		void STRATA_CALL ApiLog(int Level, const char* MessageText, uint64_t TextLength) noexcept
+		{
+			WithoutThrowing("an app's line for the log could not be written", [&]
+			{ std::cerr << std::string(Level >= 2 ? "[strata error] " : "[strata info] ").append(MessageText, static_cast<size_t>(TextLength)).append("\n"); });
 		}
 
 	} // namespace
 
-	void FillAppApi(st_host_api& Api)
+	void FillAppApi(st_host_api& Api) noexcept
 	{
 		Api.abi_version = STRATA_ABI_VERSION;
 		Api.struct_size = sizeof(st_host_api);
@@ -398,6 +496,9 @@ namespace Strata::Core
 		Api.def_service = &ApiDefService;
 		Api.def_hook = &ApiDefHook;
 		Api.def_route = &ApiDefRoute;
+		Api.def_public_route = &ApiDefPublicRoute;
+		Api.route_sender = &ApiRouteSender;
+		Api.route_form = &ApiRouteForm;
 		Api.def_subscribe = &ApiDefSubscribe;
 		Api.def_fail = &ApiDefFail;
 		Api.def_data = &ApiDefData;

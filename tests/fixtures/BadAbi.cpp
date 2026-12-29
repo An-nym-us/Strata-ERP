@@ -1,14 +1,17 @@
-// Claims an interface version this host does not speak: a newer one (99), or with
-// FIXTURE_ABI set by the build, an older one, as a library built before the host was.
+// Says it was built for an interface this host does not take: the one after today's or, with FIXTURE_ABI set by the build, the one
+// before the oldest.
 #include <Strata/Abi.h>
 #ifndef FIXTURE_ABI
-#	define FIXTURE_ABI 99
+#	define FIXTURE_ABI (STRATA_ABI_VERSION + 1u)
 #	define FIXTURE_NAME "badabi"
 #endif
-static int STRATA_CALL Define(const st_host_api*, st_appdef*)
+namespace
 {
-	return 1;
-}
+	int STRATA_CALL Define(const st_host_api* /*unused*/, st_appdef* /*unused*/) noexcept
+	{
+		return 1;
+	}
+} // namespace
 extern "C" STRATA_EXPORT const st_app_info* STRATA_CALL strata_app_entry(void);
 extern "C" STRATA_EXPORT const st_app_info* STRATA_CALL strata_app_entry(void)
 {

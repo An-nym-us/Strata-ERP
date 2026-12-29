@@ -1,19 +1,42 @@
 // The threads that run background jobs, and the requests that are carried out as one.
 #include "basics/AppsChanged.h"
+#include "Strata/Base.h"
 #include "Strata/Host.h"
-#include "server/ServerJobs.h"
+#include "Strata/Model.h"
+#include "Strata/Server.h"
+#include "basics/FairTurns.h"
 #include "basics/JobBell.h"
-#include <base/models/ir_job.h>
+#include "basics/KeptToTheEnd.h"
+#include "basics/MemoryLimits.h"
+#include "basics/WithoutThrowing.h"
+#include "basics/WorkMeasure.h"
 #include "jobs/Jobs.h"
+#include "login/Auth.h"
 #include "login/PasswordLinks.h"
+#include "mounting/AppsTurn.h"
+#include "records/Connections.h"
 #include "records/Environment.h"
 #include "server/Gate.h"
+#include "server/ServerInput.h"
+#include "server/ServerJobs.h"
+#include "server/ServerReply.h"
+#include "server/ServerRequest.h"
 #include "server/ServerSheets.h"
+#include <base/models/ir_job.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <functional>
 #include <iostream>
+#include <mutex>
 #include <optional>
+#include <string>
+#include <thread>
+#include <utility>
 
 namespace Strata::Server
 {
@@ -36,20 +59,85 @@ namespace Strata::Server
 		}
 	}
 
+	void TryJobInside(const std::function<void(std::string&)>& Job)
+	{
+		TryJob([&Job](std::string& Problems)
+		{
+			const FInside Inside(Gate());
+			if (!Core::IsLeftBehind())
+			{
+				Job(Problems);
+			}
+		});
+	}
+
+	namespace
+	{
+		// Takes the change up once the requests at work have ended. Gives why it could not, "" when it could; `bBusy`: they did not end.
+		std::string FollowAlone(bool& bBusy)
+		{
+			std::string Why;
+			try
+			{
+				const FAlone Alone(Gate());
+				Host::FollowStoredApps(Why); // what it met is in Why
+			}
+			catch (const FProblem& Busy)
+			{
+				bBusy = true;
+				Why = Busy.what();
+			}
+			return Why;
+		}
+	} // namespace
+
+	// review: from when it is known that the change cannot be taken up nobody is let in, also while another server goes on changing
+	// the apps; between the change and this look (half a minute, less with Redis) requests are still answered with the older
+	// classes, and so they are while a change that can be taken up waits for that server's turn to end
+	bool FollowOtherServers(std::string& Problems)
+	{
+		static Core::TKeptToTheEnd<std::string> const LastSaid;
+		std::string& Said = *LastSaid; // what the last look met, by the planner's thread alone: words
+		const Core::FAppsLook Look = Core::LookAtStoredApps();
+		std::string Why = Look.WhyNot;
+		bool bSoonAgain = Look.bTurnHeld;
+		bool bOther = Look.bOther;
+		if (Look.CanFollow())
+		{
+			Why = FollowAlone(bSoonAgain);
+			bOther = !Why.empty() || Core::LookAtStoredApps().bOther; // it may have been another server's turn: nothing is known then
+		}
+		if (!Why.empty() || !bOther)
+		{
+			Core::NoteLeftBehind(bOther);
+		}
+		if (!Why.empty() && Why != Said)
+		{
+			Problems = "nobody is answered from the database until this server can take up the change of apps that another server made: " + Why;
+		}
+		Said = std::move(Why);
+		return bSoonAgain;
+	}
+
 	namespace
 	{
 
 		// How many seconds pass between two rounds of the hourly work.
 		constexpr int64_t FollowAppsAfter = 30; // seconds, when no other server said it changed the apps
-		std::atomic<int64_t>& HourlyWorkAfter()
+		std::atomic<int64_t>& HourlyWorkAfter() noexcept
 		{
 			static std::atomic<int64_t> Seconds{3600};
 			return Seconds;
 		}
-		std::atomic<int64_t>& LookAgainAfter()
+		std::atomic<int64_t>& LookAgainAfter() noexcept
 		{
 			static std::atomic<int64_t> Seconds{5};
 			return Seconds;
+		}
+		std::atomic<FJobThreads::FWork>& BeforeEachBeat() noexcept
+		{
+			static std::atomic<FJobThreads::FWork> Work = nullptr;
+			return Work;
 		}
 
 		// The lines of an import that were not saved, under what the columns are called in the file: what a person needs to
@@ -67,17 +155,22 @@ namespace Strata::Server
 		// Carries out a request that was kept: as the person who made it, with every check it would have had then.
 		void RunKeptRequest(const FTaken& Job, const Core::Jobs::FFinish& Finish)
 		{
+			if (Job.Given.empty())
+			{
+				throw Core::Jobs::FNoUse(NSLOCTEXT("Base", "GivenLetGo", "What was sent with this was let go of to make room for newer ones: start it anew.").ToString());
+			}
+			const Core::FWorkMeasure Measure; // a file it makes counts as an answer does; how long it may take is a job's own (WorkLimit)
 			Core::Auth::FWho Who;
+			// review: what of the first request does not come along: roles and companies changed since, a key or an agent with narrower rights
 			Who.Uid = Job.User;
 			Who.Companies = Job.Companies;
 			FRequest ClientRequest(Who);
-			ClientRequest.LiftTimeLimit();
+			ClientRequest.LimitAsJob();
 			try
 			{
 				const Strata::FEnv Env(ClientRequest.Env()->Raw());
 				const FContextScope Lang = Env.WithContext({{"lang", Job.Lang.empty() ? FValue() : FValue(Env.Hold(Job.Lang))}});
-				// not fuzzed: written by this server when it took the job in, from a request that ParseBody had read
-				const FJson In = FJson::parse(Job.Given);
+				const FJson In = ReadBody(Job.Given, true); // written by this server when it took the job in, and counted as the request it was
 				FModelClass* const Model = FindModel(ClientRequest, Job.Model);
 				if (Job.Method == "/export")
 				{
@@ -89,131 +182,158 @@ namespace Strata::Server
 				{
 					Result["lines"] = LinesNotSaved(In, Result);
 				}
+				ClientRequest.AskBeforeLosingAccess(); // nobody is there to be asked: the job fails, says so, and saves nothing
 				Finish(ClientRequest.Env(), Result.dump());
 			}
 			catch (const FProblem& Problem)
 			{ // what was asked cannot be done: not later either
-				throw Core::Jobs::FNoUse(Problem.Message);
+				throw Core::Jobs::FNoUse(Problem.what());
+			}
+			catch (const Core::FTooLargeToRead& Problem)
+			{ // nor is it any smaller later
+				throw Core::Jobs::FNoUse(Problem.what());
 			}
 		}
 
 	} // namespace
 
-	FJson KeepForLater(FRequest& ClientRequest, FModelClass* Model, const char* Path, const std::string& Name, const FJson& In)
+	FJson KeepForLater(const FRequest& ClientRequest, FModelClass* Model, const char* Path, const std::string& Name, const FJson& In)
 	{
-		if (ClientRequest.Env()->Who.Agent)
-		{
-			RefuseRequest(403, "an agent does its work at once: nothing is left to run on after it");
-		}
 		Core::Jobs::SetRequestRunner(RunKeptRequest);
 		const Strata::FEnv Env(ClientRequest.Env()->Raw());
-		const FRecordset Job = FRecordset(Cast<FIrJob>(Env["ir.job"]).Plan(ClientRequest.All(Model), Path, Name)).Sudo();
-		Base::Write(Job, Job.Env().Vals({{"given", Job.Env().Hold(In.dump())}}));
+		const std::string Given = In.dump();
+		const auto Bytes = NumberAs<int64_t>(Given.size());
+		if (!Core::Jobs::HasRoomToKeep(Env.Sudo(), ClientRequest.Env()->Who.Uid, Bytes))
+		{
+			RefuseRequest(429, Core::Jobs::TooManyKept());
+		}
+		const FRecordset Job = Cast<FIrJob>(Env["ir.job"]).Plan(ClientRequest.All(Model), Path, Name).Sudo();
+		Base::Write(Job, Job.Env().Vals({{"given", Job.Env().Hold(Given)}, {"given_bytes", Bytes}}));
 		return FJson{{"job", Job.Id()}};
 	}
 
-	void FJobThreads::SetHourlyWorkAfter(int64_t Seconds)
+	void FJobThreads::SetHourlyWorkAfter(int64_t Seconds) noexcept
 	{
 		HourlyWorkAfter() = Seconds;
 	}
 
-	void FJobThreads::SetLookAgainAfter(int64_t Seconds)
+	void FJobThreads::SetLookAgainAfter(int64_t Seconds) noexcept
 	{
 		LookAgainAfter() = Seconds;
+	}
+
+	void FJobThreads::SetBeforeEachBeat(FWork Work) noexcept
+	{
+		BeforeEachBeat() = Work;
 	}
 
 	FJobThreads::FJobThreads(int EverySeconds, int Workers, std::function<void()> Hourly)
 	{
 		Core::Jobs::SetRequestRunner(RunKeptRequest);
-		Threads.emplace_back([this, EverySeconds, EachHour = std::move(Hourly)]
+		Core::Jobs::LimitEach(std::max(2, Workers) - 1);
+		Begin("planning the jobs", [this, EverySeconds, EachHour = std::move(Hourly)]
 		{ Plan(EverySeconds, EachHour); });
-		Threads.emplace_back([this] { // a thread of its own, which nothing slow shares: jobs whose server stays silent are taken over (problem 293)
-			while (!Pause(1000))
-			{
-				// Whoever changes the apps waits for the running work to end: a long job starts over after it. Said here, as
-				// the planner may itself be waiting for that change.
-				Core::Jobs::Interrupt(IsChangeWaiting());
-				TryJob([](std::string&)
-				{ Core::Jobs::Beat(); });
-			}
-		});
+		Begin("keeping the running jobs alive", [this]
+		{ KeepJobsAlive(); });
 		for (int Worker = 0; Worker < Workers; ++Worker)
 		{
-			Threads.emplace_back([this]
+			Begin("doing the jobs", [this]
 			{ Work(false); });
 		}
 		if (Workers > 0)
 		{
-			Threads.emplace_back([this]
+			Begin("doing the jobs of the server", [this]
 			{ Work(true); });
 		}
+	}
+
+	void FJobThreads::Begin(const char* Doing, std::function<void()> Work)
+	{
+		Threads.emplace_back(Core::ForLastingThread(Doing, std::move(Work), [this](std::chrono::milliseconds Rest)
+		{ return Pause(Rest); }));
 	}
 
 	FJobThreads::~FJobThreads()
 	{
 		{
-			const std::lock_guard Lock(Mutex);
+			const std::scoped_lock<std::mutex> Lock(Mutex);
 			bStop = true;
+			Core::WithoutThrowing("breaking the running jobs off", [] // in one step: the beat asks for bStop before it says anything else (KeepJobsAlive)
+			{ Core::Jobs::Interrupt(true); });
 		}
 		Stopped.notify_all(); // untested: without it a stop only waits out the rest of the second the planner pauses
-		Core::Jobs::Interrupt(true);
 		for (std::thread& Thread : Threads)
 		{
-			Core::JobBell::Ring();
-			Thread.join();
+			Core::WithoutThrowing("waking the threads of the jobs", Core::JobBell::RingHere); // these alone: telling other servers may ask for memory, which nobody could be told is missing here
+			Core::WithoutThrowing("ending a thread of the jobs", [&Thread]
+			{ Thread.join(); });
 		}
-		Core::Jobs::Interrupt(false);
+		Core::WithoutThrowing("leaving the jobs to whoever comes next", []
+		{
+			Core::Jobs::Interrupt(false);
+			Core::Jobs::LimitEach(Core::FTurnRules::NoBound);
+		});
 	}
 
-	bool FJobThreads::Pause(int Milliseconds)
+	bool FJobThreads::Pause(std::chrono::milliseconds Rest)
 	{
-		std::unique_lock Lock(Mutex);
-		return Stopped.wait_for(Lock, std::chrono::milliseconds(Milliseconds), [this]
+		std::unique_lock<std::mutex> Lock(Mutex);
+		return Stopped.wait_for(Lock, Rest, [this]() noexcept
 		{ return bStop; });
+	}
+
+	void FJobThreads::KeepJobsAlive()
+	{
+		const Core::FWithoutHurry Patient;
+		while (!Pause(std::chrono::seconds(1)))
+		{
+			if (const FWork Before = BeforeEachBeat())
+			{
+				Before();
+			}
+			// Whoever changes the apps waits for the running work to end: a long job starts over after it. Said here, as the
+			// planner may itself be waiting for that change. One begun with classes that are not the database's any more starts
+			// over as well, here or on a server that has them (531).
+			const bool bApps = IsChangeWaiting() || Core::IsLeftBehind();
+			{ // a stop that was asked for meanwhile is not taken back
+				const std::scoped_lock<std::mutex> Lock(Mutex);
+				Core::Jobs::Interrupt(bStop || bApps);
+			}
+			TryJob([](std::string&)
+			{ Core::Jobs::Beat(); });
+		}
 	}
 
 	void FJobThreads::Plan(int EverySeconds, const std::function<void()>& Hourly)
 	{
+		const Core::FWithoutHurry Patient;
 		using FClock = std::chrono::steady_clock;
-		FClock::time_point Planned = FClock::now(), Cleaned = Planned, Followed = Planned;
-		while (!Pause(1000))
+		FClock::time_point Planned = FClock::now();
+		FClock::time_point Cleaned = Planned;
+		FClock::time_point Followed = Planned;
+		bool bFollowSoon = false;
+		while (!Pause(std::chrono::seconds(1)))
 		{
 			const FClock::time_point Moment = FClock::now();
-			TryJob([](std::string&)
-			{
-				const FInside Inside;
-				Core::Auth::SendForgotLinks();
-			});
+			TryJobInside([](std::string&)
+			{ Core::Auth::SendForgotLinks(); });
 			bool bAsked = false;
-			TryJob([&bAsked](std::string&)
-			{
-				const FInside Inside;
-				bAsked = Core::Jobs::HasDueTrigger();
-			});
+			TryJobInside([&bAsked](std::string&)
+			{ bAsked = Core::Jobs::HasDueTrigger(); });
 			if (bAsked || Moment - Planned >= std::chrono::seconds(EverySeconds)) // untested (>= as >): a moment later does not matter
 			{
 				Planned = Moment;
-				TryJob([](std::string& Problems)
-				{
-					const FInside Inside;
-					Core::Jobs::PlanDueActions(Problems);
-				});
+				TryJobInside([](std::string& Problems)
+				{ Core::Jobs::PlanDueActions(Problems); });
 				Core::JobBell::Ring();
 			}
 			// Another server of the database changed its apps: at once when it said so, within a while when it could not (318).
-			// untested: this server's own planning thread, which no test drives; FollowStoredApps and the word through Redis are tested by themselves
-			if (Core::AppsChanged::TakeHeard() || Moment - Followed >= std::chrono::seconds(FollowAppsAfter)) // untested: every 30 s, which no test waits for; FollowStoredApps is tested by itself
+			// untested: this server's own planning thread, which no test drives; FollowOtherServers and the word through Redis are tested by themselves
+			if (Core::AppsChanged::TakeHeard() || bFollowSoon || Moment - Followed >= std::chrono::seconds(FollowAppsAfter)) // untested: every 30 s, which no test waits for; FollowOtherServers is tested by itself
 			{
-				Followed = Moment; // untested: as above
-				TryJob([](std::string& Problems)
-				{
-					std::string Why;
-					if (!Host::FollowStoredApps(Why)) // untested: as above
-					{
-						Problems = // untested: as above
-							"the change of apps that another server made was not taken up: " + Why;
-					}
-				});
+				Followed = Moment;                                // untested: as above
+				TryJob([&bFollowSoon](std::string& Problems)      // untested: as above
+				{ bFollowSoon = FollowOtherServers(Problems); }); // untested: as above
 			}
 			if (Moment - Cleaned >= std::chrono::seconds(HourlyWorkAfter())) // untested (>= as >): a moment later does not matter
 			{
@@ -225,12 +345,12 @@ namespace Strata::Server
 
 	void FJobThreads::Work(bool bListens)
 	{
-		while (!Pause(0))
+		const Core::FWithoutHurry Patient; // a job that found no connection in a minute would be a job that failed
+		while (!Pause(std::chrono::milliseconds(0)))
 		{
 			bool bTook = false;
-			TryJob([&bTook, bListens](std::string& Problems)
+			TryJobInside([&bTook, bListens](std::string& Problems)
 			{
-				const FInside Inside;
 				const std::optional<FTaken> Job = Core::Jobs::TakeNext(bListens);
 				bTook = Job.has_value();
 				if (Job)
@@ -238,7 +358,8 @@ namespace Strata::Server
 					Core::Jobs::RunTaken(*Job, Problems);
 				}
 			});
-			if (!bTook) // untested (never so): without the wait the thread only asks again at once
+			Core::GiveFreedBack(); // what the job took is gone by now
+			if (!bTook)            // untested (never so): without the wait the thread only asks again at once
 			{
 				Core::JobBell::Wait(std::chrono::seconds(LookAgainAfter())); // untested: as above
 			}

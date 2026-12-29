@@ -42,8 +42,11 @@
         <field name="name">helpdesk.stage.form</field>
         <field name="model">helpdesk.stage</field>
         <field name="arch" type="xml">
-            <form string="Ticket Stage">
+            <form string="Ticket Stage" smart_buttons="0">
                 <sheet>
+                    <div name="button_box">
+                        <button type="linked" name="helpdesk.ticket.stage_id" string="Tickets" icon="ticket"/>
+                    </div>
                     <group>
                         <group>
                             <field name="name"/>
@@ -185,6 +188,9 @@
         <field name="arch" type="xml">
             <form string="Helpdesk Team">
                 <sheet>
+                    <div name="button_box">
+                        <button type="linked" name="helpdesk.ticket.team_id" string="Tickets" icon="ticket"/>
+                    </div>
                     <h1>
                         <field name="name" placeholder="Customer Care"/>
                     </h1>

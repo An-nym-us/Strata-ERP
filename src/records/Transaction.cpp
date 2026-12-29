@@ -1,8 +1,16 @@
 // The transaction of an environment: its start, its savepoints, its end, and lending it to another environment.
 #include "records/Transaction.h"
+#include "Strata/Sdk.h"
+#include "records/Connections.h"
 #include "records/Database.h"
+#include "storage/Store.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <utility>
 
 namespace Strata::Core
 {
@@ -13,22 +21,28 @@ namespace Strata::Core
 		{
 			throw FError("these records belong to the work around a batch that is being processed; inside it, use the batch itself");
 		}
-		if (!Connection)
-		{
-			Connection = Database->Connections.Take(TablesThen);
-		}
 		if (!bOpen)
 		{
-			Database->Connections.Begin(Connection, TablesThen);
-			bOpen = true;
-			Noted = Connection->ChangesNoted();
-			Began = FDatetimeValue::Now().Micros;
-			if (TimeLimit > 0)
-			{
-				Connection->LimitTime(TimeLimit);
-			}
+			Open();
 		}
 		return *Connection;
+	}
+
+	// Takes a turn and a connection and begins on it. Where any of that fails, neither is kept: the next use starts anew.
+	void FTransaction::Open()
+	{
+		FConnectionTurn Mine = Database->Connections.TakeTurn();
+		std::unique_ptr<IStore> Taken = Database->Connections.Take(TablesThen);
+		Database->Connections.Begin(Taken, TablesThen);
+		if (TimeLimit > 0)
+		{
+			Taken->LimitTime(TimeLimit);
+		}
+		Turn = std::move(Mine);
+		Connection = std::move(Taken);
+		bOpen = true;
+		Noted = Connection->ChangesNoted();
+		Began = FDatetimeValue::Now().Micros;
 	}
 
 	void FTransaction::LimitTime(int Milliseconds)
@@ -42,24 +56,23 @@ namespace Strata::Core
 
 	void FTransaction::End(bool bKeep)
 	{
+		const FConnectionTurn Leaving = std::move(Turn); // left when this ends, a commit that throws too
 		std::unique_ptr<IStore> Ending = std::move(Connection);
-		const bool bWasOpen = std::exchange(bOpen, false);
+		bOpen = false;
 		There.clear(); // from here others may delete them
 		Savepoints.clear();
+		HeldBytesGroups.clear();
 		if (!Ending)
 		{
 			return;
 		}
-		if (bWasOpen)
+		if (bKeep)
 		{
-			if (bKeep)
-			{
-				Ending->Commit(); // if this throws, the connection is dropped
-			}
-			else
-			{
-				Ending->Rollback();
-			}
+			Ending->Commit(); // if this throws, the connection is dropped
+		}
+		else
+		{
+			Ending->Rollback();
 		}
 		Database->Connections.GiveBack(std::move(Ending), TablesThen);
 	}
@@ -72,11 +85,14 @@ namespace Strata::Core
 		}
 	}
 
-	// What the database knows the savepoint with this number by.
-	static std::string SavepointName(uint32_t Number)
+	namespace
 	{
-		return "sp" + std::to_string(Number);
-	}
+		// What the database knows the savepoint with this number by.
+		std::string SavepointName(uint32_t Number)
+		{
+			return "sp" + std::to_string(Number);
+		}
+	} // namespace
 
 	uint32_t FTransaction::SetSavepoint()
 	{
@@ -93,7 +109,7 @@ namespace Strata::Core
 		{ // one set before the loan is the lender's: it ends after the last batch; the borrower's own are its to end
 			RequireUnshared();
 		}
-		const auto Found = std::find(Savepoints.begin(), Savepoints.end(), Number);
+		const auto Found = std::ranges::find(Savepoints, Number);
 		if (!bOpen || Found == Savepoints.end())
 		{
 			throw FError("that savepoint is not open any more");
@@ -109,36 +125,39 @@ namespace Strata::Core
 		Borrower.bBorrowed = true;
 		Borrower.Began = Began;
 		Borrower.LastSavepoint = LastSavepoint;
+		Borrower.HeldBytesGroups = HeldBytesGroups;
 		Borrower.Noted = Noted; // untested: without it what it says of is only worked out again
 		bLent = true;
 	}
 
-	void FTransaction::TakeBack(FTransaction& Borrower)
+	void FTransaction::TakeBack(FTransaction& Borrower) noexcept
 	{
 		Connection = std::move(Borrower.Connection);
 		Borrower.bOpen = false;
 		Borrower.bBorrowed = false;
 		Borrower.Savepoints.clear();
 		LastSavepoint = Borrower.LastSavepoint;
+		HeldBytesGroups.swap(Borrower.HeldBytesGroups); // what it was lent is among them; no memory is asked for
+		Borrower.HeldBytesGroups.clear();
 		bLent = false;
 	}
 
 	bool FTransaction::IsThere(const FModelClass* Model, st_id Id) const
 	{
-		return Model->Abi.index < There.size() && There[Model->Abi.index].count(Id); // untested (never so; < as <=): not known only means the database is asked at once; and no model comes after the last
+		return Model->Abi.index < There.size() && (There.at(Model->Abi.index).contains(Id)); // untested (never so; < as <=): not known only means the database is asked at once; and no model comes after the last
 	}
 
 	void FTransaction::NoteThere(const FModelClass* Model, st_id Id)
 	{
-		There.resize(std::max<size_t>(There.size(), Model->ModelRegistry->AllModels().size()));
-		There[Model->Abi.index].insert(Id); // untested: not noted, the database is asked at once, which only takes longer
+		There.resize(std::max<size_t>(There.size(), RequirePointed(Model).ModelRegistry->AllModels().size()));
+		There.at(RequirePointed(Model).Abi.index).insert(Id); // untested: not noted, the database is asked at once, which only takes longer
 	}
 
 	void FTransaction::ForgetThere(const FModelClass* Model)
 	{
 		if (Model->Abi.index < There.size()) // untested (< as <=): no model comes after the last
 		{
-			There[Model->Abi.index].clear();
+			There.at(Model->Abi.index).clear();
 		}
 	}
 

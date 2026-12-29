@@ -30,20 +30,16 @@ namespace Strata::Core
 				Domain = MakePermanentName("domain"), DefaultMethod = MakePermanentName("default_method"), GroupExpand = MakePermanentName("group_expand"), SearchMethod = MakePermanentName("search_method"), RenamedFrom = MakePermanentName("renamed_from"), LogAccess = MakePermanentName("log_access"),
 				CreateDate = MakePermanentName("create_date"), WriteDate = MakePermanentName("write_date"), Active = MakePermanentName("active"),
 				CreateUid = MakePermanentName("create_uid"), WriteUid = MakePermanentName("write_uid"), ResUsers = MakePermanentName("res.users"),
-				InverseMethod = MakePermanentName("inverse_method"), DependsContext = MakePermanentName("depends_context"), Secret = MakePermanentName("secret"),
+				InverseMethod = MakePermanentName("inverse_method"), DependsContext = MakePermanentName("depends_context"), DependsOnModels = MakePermanentName("depends_on_models"), Secret = MakePermanentName("secret"),
 				Groups = MakePermanentName("groups"), CheckCompany = MakePermanentName("check_company"),
 				ForDatabase = MakePermanentName("for_database"), Replaces = MakePermanentName("replaces"), ImpliedGroup = MakePermanentName("implied_group"),
-				ModelsWith = MakePermanentName("models_with"), OwnTable = MakePermanentName("own_table"), Through = MakePermanentName("access_through"), AboutField = MakePermanentName("about_field"), ByCode = MakePermanentName("by_code"), ParentStore = MakePermanentName("parent_store"), ParentPath = MakePermanentName("parent_path"), ParentId = MakePermanentName("parent_id"), ParentName = MakePermanentName("parent_name"), ResId = MakePermanentName("res_id");
+				ModelsWith = MakePermanentName("models_with"), OwnTable = MakePermanentName("own_table"), Through = MakePermanentName("access_through"), AboutField = MakePermanentName("about_field"), InsidersOnly = MakePermanentName("insiders_only"), ByCode = MakePermanentName("by_code"), CodeMethods = MakePermanentName("code_methods"), Optional = MakePermanentName("optional"), ParentStore = MakePermanentName("parent_store"), ParentPath = MakePermanentName("parent_path"), ParentId = MakePermanentName("parent_id"), ParentName = MakePermanentName("parent_name"), ResId = MakePermanentName("res_id");
 	};
-	inline const FKeys& AttributeNames()
-	{
-		static FKeys Keys;
-		return Keys;
-	}
+	const FKeys& AttributeNames();
 
-	inline bool IsTrue(const FVal& Value)
+	inline bool IsTrue(const FVal& Value) noexcept
 	{
-		return Value.Type == ST_FLOAT ? Value.FloatValue != 0 : (Value.Type != ST_NULL && Value.Type != ST_STR && Value.IntValue != 0);
+		return Value.Type == ST_FLOAT ? !Detail::IsNothing(Value.FloatValue) : (Value.Type != ST_NULL && Value.Type != ST_STR && Value.IntValue != 0);
 	}
 
 	// The model a list declared OwnTable() holds its records in, for the model `Owner` that has the
@@ -68,11 +64,11 @@ namespace Strata::Core
 	{
 	public:
 		// The model itself is the first. Throws when it takes from itself, or its bases cannot be put in one order.
-		const std::vector<FNode>& OrderOf(FModelClass* Model);
+		std::vector<FNode> OrderOf(FModelClass* Model);
 
 	private:
-		std::map<const FModelClass*, std::vector<FNode>> Known; // of the models asked for so far
-		std::set<const FModelClass*> Busy;                      // those being worked out now
+		std::map<const FModelClass*, std::vector<FNode>> Known{}; // of the models asked for so far
+		std::set<const FModelClass*> Busy{};                      // those being worked out now
 	};
 
 	// One definition of a field: an app's, with the model definition it stands in.
@@ -92,9 +88,8 @@ namespace Strata::Core
 	void SetupRelations(const FRegistry& Registry);
 	void CheckThroughLinks(const FRegistry& Registry);
 	// Finds the methods fields name, and leaves a note (a trigger) on each field a computed one depends on. Gives the computed
-	// fields that are worked out from a value of the context, by its key. `Warnings` gets what an older app goes on with
-	// though an app of today is refused for it.
-	std::unordered_map<st_name, FField::FTargets> SetupComputed(const FRegistry& Registry, std::vector<FAppWarning>& Warnings);
+	// fields that are worked out from a value of the context, by its key.
+	std::unordered_map<st_name, FField::FTargets> SetupComputed(const FRegistry& Registry);
 	// What each model's records must keep to, and the methods that are run or told when some of its fields change.
 	void SetupConstraints(const FRegistry& Registry);
 	// Marks the models and fields everyone's access is worked out from, and the fields that hold files.

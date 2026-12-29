@@ -19,10 +19,15 @@ namespace Strata::Core
 	{
 	public:
 		FGivenRecord(FDataLoad& In, const FModelClass* Of);
+		FGivenRecord(const FGivenRecord&) = delete;
+		FGivenRecord& operator=(const FGivenRecord&) = delete;
+		FGivenRecord(FGivenRecord&&) = delete;
+		FGivenRecord& operator=(FGivenRecord&&) = delete;
+		~FGivenRecord() = default;
 
-		const FField& FieldOf(std::string_view Name) const; // fails when the model has none of that name
+		[[nodiscard]] const FField& FieldOf(std::string_view Name) const; // fails when the model has none of that name
 		// "field 'name' of res.partner", for what goes wrong with it.
-		std::string WhichField(const FField& Field) const;
+		[[nodiscard]] std::string WhichField(const FField& Field) const;
 
 		void Set(std::string_view Name, const FValue& Value)
 		{
@@ -41,16 +46,16 @@ namespace Strata::Core
 		void Save(const std::string& Id);
 
 	private:
-		void Give(const FField& Field, const FValue& Value);
-		FValue TextValue(const FField& Field, std::string_view Given) const;
-		FValue PythonValue(const FField& Field, const FPythonValue& Python) const;
+		void Give(const FField& Field, const FValue& Value) noexcept(false); // what a value views is copied, which may need memory
+		[[nodiscard]] FValue TextValue(const FField& Field, std::string_view Given) const;
+		[[nodiscard]] FValue PythonValue(const FField& Field, const FPythonValue& Python) const;
 		// Commands for a field that lists records: Odoo's [(0, 0, {...}), (4, id), (6, 0, [ids])],
 		// Command.create({...}) and the rest, or a plain list of ids (these records and no others).
-		FValue PythonCommands(const FField& Field, const FPythonValue& Python) const;
-		st_command PythonCommand(const FField& Field, const FPythonValue& Item) const;
-		st_command SetCommand(const FField& Field, const FPythonValue& List) const;
-		st_command SetCommand(const std::vector<st_id>& Ids) const;
-		FValue CommandsValue(const std::vector<st_command>& Commands) const;
+		[[nodiscard]] FValue PythonCommands(const FField& Field, const FPythonValue& Python) const;
+		[[nodiscard]] st_command PythonCommand(const FField& Field, const FPythonValue& Item) const;
+		[[nodiscard]] st_command SetCommand(const FField& Field, const FPythonValue& List) const;
+		[[nodiscard]] st_command SetCommand(const std::vector<st_id>& Ids) const;
+		[[nodiscard]] FValue CommandsValue(const std::vector<st_command>& Commands) const;
 		// The values of a record a command makes or changes: {'field': value, ...}.
 		st_vals* NestedValues(const FModelClass* Of, const FPythonValue& Dict) const;
 

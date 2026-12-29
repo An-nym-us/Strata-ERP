@@ -1,6 +1,7 @@
 // Unit tests of lists of any length: what is read when, what is drawn, and how the list is kept in step.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { doTimes, rememberValues } from './waiting.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
@@ -28,7 +29,7 @@ const clone = (value) => JSON.parse(JSON.stringify(value))
 
 test('a long list asks once for its ids, and then for the chunks looked at and no others', async () => {
   const { asked } = serve(1000)
-  const { need } = stretchReader((...asked) => api.model(...asked), 'm', ['name'])
+  const { need } = stretchReader((...given) => api.model(...given), 'm', ['name'])
   const stretch = newStretch({ domain: [], total: 1000, records: Array.from({ length: CHUNK }, (_, at) => record(at + 1)) })
   await Promise.all([need(stretch, 500, 520), need(stretch, 505, 525)])
   assert.equal(asked.length, 2) // the ids, and one chunk for both
@@ -57,21 +58,21 @@ test('what came or went since the list was opened is put right by its ids; a rec
 
 test('a list goes on after a failure: the next look asks again', async () => {
   serve(300)
-  const answer = api.model
+  const putBack = rememberValues(api, 'model')
   api.model = async () => {
     throw new Error('not now')
   }
   const { need } = stretchReader((...asked) => api.model(...asked), 'm', ['name'])
   const stretch = newStretch({ domain: [], total: 300 })
-  await assert.rejects(need(stretch, 0, 10), /not now/)
-  api.model = answer
+  await assert.rejects(need(stretch, 0, 10), /not now/u)
+  putBack()
   await need(stretch, 0, 10)
   assert.equal(stretch.loaded.get(9).id, 10)
 })
 
 test('ids are found from the record a stretch starts at, never by an offset above what one can scroll', async () => {
   let asked = []
-  const original = api.model
+  const putBack = rememberValues(api, 'model')
   api.model = async (model, action, body) => {
     asked.push(clone(body))
     return { ids: [7, 8], more: true }
@@ -99,7 +100,7 @@ test('ids are found from the record a stretch starts at, never by an offset abov
   const tail = newStretch({ domain: [], base: 0, total: CHUNK, first: 7, positioned: false })
   await readIds(tail)
   assert.equal(asked.at(-1).offset, undefined) // a place not counted has no offset to fall back on either
-  api.model = original
+  putBack()
 })
 
 test('only so many lines can be scrolled through, and only so many records are held', async () => {
@@ -108,10 +109,8 @@ test('only so many lines can be scrolled through, and only so many records are h
   const stretch = newStretch({ domain: [], total: 10000 })
   await need(stretch, 0, 10)
   assert.deepEqual([lengthOf(stretch), stretch.more], [MOST, true])
-  for (let at = 0; at < 100 * CHUNK; at += CHUNK) {
-    await need(stretch, at, at + CHUNK)
-  }
-  assert.ok(stretch.loaded.size <= 4000 + CHUNK && !stretch.loaded.has(0) && stretch.loaded.has(100 * CHUNK - 1))
+  await doTimes(100, (chunk) => need(stretch, chunk * CHUNK, (chunk + 1) * CHUNK))
+  assert.ok(stretch.loaded.size <= 4000 + CHUNK && !stretch.loaded.has(0) && stretch.loaded.has((100 * CHUNK) - 1))
 })
 
 test('the lines of groups: a head each, their records when open, an empty one for what is not read yet', () => {

@@ -25,14 +25,14 @@ const lines = text.split('\n')
 const work = new Map()
 let heading = ''
 for (let at = 0; at < lines.length; at += 1) {
-  const head = /^#{2,3} (.*)$/.exec(lines[at])
+  const head = /^#{2,3} (.*)$/u.exec(lines[at])
   if (head) {
-    heading = head[1]
+    [, heading] = head
   }
-  const box = /^\s*- \[ \] (.*)$/.exec(lines[at])
+  const box = /^\s*- \[ \] (.*)$/u.exec(lines[at])
   if (box) {
-    let said = box[1]
-    while (at + 1 < lines.length && /^\s{4,}\S/.test(lines[at + 1]) && !/^\s*- \[/.test(lines[at + 1])) {
+    let [, said] = box
+    while (at + 1 < lines.length && /^\s{4,}\S/u.test(lines[at + 1]) && !/^\s*- \[/u.test(lines[at + 1])) {
       at += 1
       said += ` ${lines[at].trim()}`
     }
@@ -44,10 +44,10 @@ for (let at = 0; at < lines.length; at += 1) {
 // one with no positive number or no title is named and stops the run before OPEN.md can silently leave it out.
 const malformed = []
 const problems = problemEntries(text).map((entry) => {
-  const first = entry.split('\n')[0]
-  const number = Number(/^(\d+)\./.exec(entry)[1])
-  const plainTitle = first.replace(/^\d+\.\s*/, '').replace(/\s*State:(?:\s+(?:Open|Fixed|Kept|Done)\.?)?\s*$/, '')
-  const title = (/^\d+\. \*\*(.*?)\*\*/s.exec(entry) || [null, plainTitle])[1].replace(/\s+/g, ' ')
+  const [first] = entry.split('\n')
+  const number = Number(/^(\d+)\./u.exec(entry)[1])
+  const plainTitle = first.replace(/^\d+\.\s*/u, '').replace(/\s*State:(?:\s+(?:Open|Fixed|Kept|Done)\.?)?\s*$/u, '')
+  const title = (/^\d+\. \*\*(.*?)\*\*/su.exec(entry) || [null, plainTitle])[1].replace(/\s+/gu, ' ')
   const state = stateOf(entry)
   if (!(number > 0)) {
     malformed.push(`ROADMAP.md: problem ${number} under "Problems seen" is not a positive number`)
@@ -62,7 +62,7 @@ if (malformed.length) {
   console.log(malformed.join('\n'))
   process.exit(1)
 }
-const lastNumber = Number((/Last number used: (\d+)/.exec(text) || [null, 0])[1])
+const lastNumber = Number((/Last number used: (\d+)/u.exec(text) || [null, 0])[1])
 const everSeen = Math.max(lastNumber, ...problems.map((one) => one.number))
 
 const out = ['# What is open', '', 'Written by `node tools/open.mjs` from ROADMAP.md. Do not edit: change ROADMAP.md and run it again.', '']
@@ -79,7 +79,7 @@ const marked = projectFiles()
   .flatMap((file) =>
     read(file)
       .split('\n')
-      .map((line) => /\/\/ review: (.*)$/.exec(line.trimEnd()))
+      .map((line) => /\/\/ review: (.*)$/u.exec(line.trimEnd()))
       .filter(Boolean)
       .map((found) => `- ${file}: ${found[1]}`),
   )
@@ -89,7 +89,7 @@ const unsaidWords = unsaid.map((one) => `problem ${one.number} does not say its 
 
 if (process.argv.includes('--check')) {
   const said = [...unsaidWords]
-  let have = ''
+  let have
   try {
     have = readNote('OPEN.md')
   } catch {
@@ -102,11 +102,12 @@ if (process.argv.includes('--check')) {
     said.push(`ROADMAP.md: the last problem is ${everSeen}; write "Last number used: ${everSeen}" under "Problems seen"`)
   }
   console.log(said.join('\n'))
-  process.exit(said.length ? 1 : 0)
-}
-writeFileSync(join(notes, 'OPEN.md'), made)
-console.log(`OPEN.md: ${count} items of work, ${open.length} problems open of ${everSeen}`)
-if (unsaid.length) {
-  console.log(unsaidWords.join('\n'))
-  process.exit(1)
+  process.exitCode = said.length ? 1 : 0
+} else {
+  writeFileSync(join(notes, 'OPEN.md'), made)
+  console.log(`OPEN.md: ${count} items of work, ${open.length} problems open of ${everSeen}`)
+  if (unsaid.length) {
+    console.log(unsaidWords.join('\n'))
+    process.exitCode = 1
+  }
 }

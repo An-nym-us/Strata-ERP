@@ -1,0 +1,555 @@
+/* The kinds of screen on a phone, made from what phone.css has: the form, settings, home, boards, charts and calendars. Every
+   rule is under `is-phone`, or for a part only a phone shows. */
+
+/* ---- the form: one column ---- */
+:root.is-phone .form-page .cp-right {
+  display: flex;
+  flex: none;
+}
+
+/* The way back is the first of the trail; the name of the record has a line of its own. */
+:root.is-phone .form-page .crumbs {
+  flex-wrap: nowrap;
+  font-size: 15px;
+  line-height: var(--tap);
+}
+
+:root.is-phone .form-page .crumb {
+  flex: none;
+  max-width: 45%;
+}
+
+:root.is-phone .form-page .crumb-here {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root.is-phone .form-page .cp {
+  flex-wrap: nowrap;
+  min-height: var(--tap);
+  margin: -6px 0 4px;
+}
+
+:root.is-phone .f-header {
+  padding: 0 0 var(--space);
+  border: 0;
+  background: none;
+}
+
+:root.is-phone .f-header .f-wide {
+  flex: 1;
+  margin: 0;
+}
+
+:root.is-phone .f-sheet {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+:root.is-phone :is(.g-outer, .g-leaf) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+:root.is-phone .f-label {
+  display: block;
+  margin: 12px 2px 4px;
+  font-size: 13.5px;
+}
+
+:root.is-phone .f-value > .f-read {
+  margin-left: 2px; /* under its label */
+}
+
+/* The picture of a record stands over its fields, not beside them. */
+:root.is-phone .f-wide:has(> .oe_avatar) {
+  display: block;
+}
+
+:root.is-phone .oe_avatar {
+  float: none;
+  width: 96px;
+  height: 96px;
+  margin: 4px 0 8px;
+}
+
+:root.is-phone :is(.f-value, .f-wide) + .f-wide {
+  margin-top: 8px;
+}
+
+:root.is-phone .f-sheet h1 {
+  margin: 4px 0 8px;
+}
+
+:root.is-phone :is(.g-title, .f-separator) {
+  margin: 22px 0 6px;
+  font-size: 16px;
+}
+
+/* What is typed in: high enough for a finger, and letters of 16 pixels, or the phone zooms in on it. */
+:root.is-phone :is(.f-input, .search, select, textarea) {
+  font-size: 16px;
+}
+
+:root.is-phone .f-input {
+  text-overflow: ellipsis;
+  min-height: 48px;
+  padding: 8px 12px;
+  border-radius: 10px;
+}
+
+:root.is-phone .f-read {
+  min-height: 32px;
+  font-size: 16px;
+}
+
+:root.is-phone .f-read.num {
+  text-align: left;
+}
+
+:root.is-phone .f-input.num {
+  text-align: left;
+}
+
+/* A tick and its label are one line, the tick at the thumb's end of it. */
+:root.is-phone .g-leaf > .f-label:has(+ .f-value > .f-check) {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap);
+  margin: 6px 0 0;
+  padding-right: 60px;
+  color: var(--ink);
+  font-size: 16px;
+}
+
+:root.is-phone .g-leaf > .f-label + .f-value:has(> .f-check) {
+  display: grid;
+  justify-content: end;
+  align-items: center;
+  height: var(--tap);
+  margin-top: calc(-1 * var(--tap));
+}
+
+:root.is-phone .tags .tag {
+  height: 34px;
+  padding: 0 4px 0 12px;
+  border-radius: 17px;
+  font-size: 14px;
+  line-height: 34px;
+}
+
+:root.is-phone .tags .tag-x {
+  width: 30px;
+  height: 34px;
+  padding: 0;
+}
+
+/* ---- settings: each block is a card under its name ---- */
+:root.is-phone .settings {
+  min-height: 0;
+  overflow: visible;
+  border: 0;
+  background: none;
+}
+
+:root.is-phone .settings-body {
+  padding: 0;
+}
+
+:root.is-phone .settings-found {
+  margin: 18px 2px 4px;
+}
+
+:root.is-phone .settings-block-title {
+  margin: 18px 2px 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 16px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+:root.is-phone .settings-grid {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius);
+  background: var(--paper);
+  box-shadow: var(--card-shadow);
+}
+
+/* A setting's switch is at the thumb's end of its words. */
+:root.is-phone .setting {
+  flex-direction: row-reverse;
+}
+
+:root.is-phone .setting-label {
+  font-size: 16px;
+}
+
+:root.is-phone .setting-fields {
+  max-width: none;
+}
+
+/* The step a record is at, and how far along that is. */
+.stage-now {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 14px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+
+.stage-name {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 16px;
+}
+
+.stage-name b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stage-steps {
+  display: flex;
+  gap: 4px;
+}
+
+.stage-steps i {
+  flex: 1;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line-strong);
+  opacity: 0.6;
+  transition: background var(--dur-slow);
+}
+
+.stage-steps i.past {
+  background: color-mix(in srgb, var(--accent) 55%, var(--paper));
+  opacity: 1;
+}
+
+.stage-steps i.on {
+  background: var(--accent);
+  opacity: 1;
+}
+
+/* Rows that are wider than the screen scroll inside themselves: smart buttons, tabs, the tools of a chart. */
+:root.is-phone :is(.oe_button_box, .tabs, .chart-tools, .tiles) {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+:root.is-phone .oe_button_box {
+  justify-content: flex-start;
+  margin: 0 calc(-1 * var(--space)) var(--space);
+  padding: 0 var(--space);
+}
+
+:root.is-phone .btn.stat {
+  flex: none;
+  align-items: center;
+  height: var(--tap);
+  border-radius: 12px;
+}
+
+:root.is-phone .btn.stat .stat-part {
+  align-items: center;
+}
+
+:root.is-phone .btn.stat .f-read {
+  min-height: 0;
+}
+
+/* A link to one of several kinds of record: the kind, and under it the record, each as wide as any other field. */
+:root.is-phone .reference {
+  flex-wrap: wrap;
+}
+
+:root.is-phone .reference > * {
+  flex: 1 0 100%;
+}
+
+:root.is-phone .tabs {
+  margin: 0 calc(-1 * var(--space));
+  padding: 0 var(--space);
+}
+
+:root.is-phone .tab {
+  flex: none;
+  min-height: var(--tap);
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: none;
+  font-size: 15.5px;
+  white-space: nowrap;
+}
+
+:root.is-phone .tab.on {
+  margin: 0;
+  border-color: var(--accent);
+}
+
+:root.is-phone .add-line {
+  width: 100%;
+  height: 48px;
+  margin-top: 8px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--card-radius);
+  font-size: 16px;
+}
+
+:root.is-phone .access {
+  grid-template-columns: 1fr;
+}
+
+/* ---- logging in ---- */
+:root.is-phone .entry-go {
+  min-height: 48px;
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* ---- home ---- */
+/* The apps are two or three across whatever the phone's width: three at 375, two on the narrowest screens. */
+:root.is-phone .home-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 20px 10px;
+  padding: 0 4px;
+}
+
+:root.is-phone .home-app {
+  width: auto;
+  min-width: 0;
+}
+
+/* ---- boards ---- */
+/* One column fills the board; it stays in place and the next one comes in a swipe or an arrow. */
+:root.is-phone .column {
+  flex-basis: 100%;
+  scroll-snap-align: start;
+}
+
+:root.is-phone .board:not(.lifting) {
+  scroll-snap-type: x mandatory;
+}
+
+:root.is-phone .board-page {
+  height: calc(100dvh - 52px - env(safe-area-inset-top) - var(--space) - var(--low-room));
+}
+
+:root.is-phone .page:has(> .board-page:not(.time-page)) {
+  padding-bottom: 0;
+}
+
+/* A card is as high as what it holds: a grid of a set height would press them all together. */
+.board.plain .column-cards {
+  grid-auto-rows: max-content;
+}
+
+:root.is-phone .board-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+:root.is-phone .board-nav-text {
+  min-width: 54px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* ---- charts ---- */
+:root.is-phone .chart-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  margin: 0 calc(-1 * var(--space)) var(--space);
+  padding: 0 var(--space);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+:root.is-phone .chart-bar > * {
+  flex: none;
+}
+
+:root.is-phone .chart-bar .chart-tools {
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+:root.is-phone :is(.chart-bar, .time-bar) .btn {
+  height: var(--tap);
+}
+
+:root.is-phone .chart-draw.pie {
+  flex-direction: column;
+}
+
+:root.is-phone .chart-draw.pie .legend {
+  flex: none;
+  width: 100%;
+}
+
+:root.is-phone .chart-tools {
+  flex: 1 1 100%;
+  margin: 0 calc(-1 * var(--space));
+  padding: 0 var(--space);
+}
+
+/* Lying bars say how high they are, and their sheet is no higher. */
+:root.is-phone .chart-sheet:has(.lying),
+.chart-canvas.lying {
+  flex: none;
+  min-height: 0;
+}
+
+:root.is-phone .chart-tools > * {
+  flex: none;
+}
+
+/* A pivot's sheet ends where its table does. */
+:root.is-phone .chart-sheet:has(> .pivot-scroll) {
+  flex: none;
+}
+
+:root.is-phone .pivot-scroll {
+  min-height: 0;
+}
+
+:root.is-phone .pivot-name {
+  min-width: 140px;
+  max-width: 180px;
+}
+
+/* ---- calendars and Gantt charts ---- */
+:root.is-phone .time-title {
+  flex: 1;
+  margin: 0;
+}
+
+:root.is-phone .time-legend {
+  flex-wrap: nowrap;
+  margin: 0 calc(-1 * var(--space)) 6px;
+  padding: 0 var(--space) 0 calc(var(--space) - 10px); /* its buttons are 10 wider than what they show */
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+:root.is-phone .time-legend li {
+  flex: none;
+}
+
+:root.is-phone .gantt {
+  --names: 110px;
+  --least: 560px;
+}
+
+:root.is-phone .cal-heads,
+:root.is-phone .cal-tops,
+:root.is-phone .cal-hours {
+  grid-template-columns: 52px repeat(var(--days), minmax(0, 1fr));
+}
+
+:root.is-phone .time-sheet {
+  min-height: 380px;
+}
+
+:root.is-phone .time-page {
+  height: auto;
+  margin-bottom: 0;
+}
+
+/* The calendar opens as an agenda: the records under each other, the soonest first. */
+:root.is-phone .time-sheet:has(> .agenda) {
+  overflow: visible;
+  border: 0;
+  background: none;
+}
+
+:root.is-phone .agenda {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+:root.is-phone .agenda-day {
+  position: sticky;
+  top: calc(52px + env(safe-area-inset-top));
+  z-index: 3;
+  margin: 0 calc(-1 * var(--space));
+  padding: 10px calc(var(--space) + 2px) 4px;
+  background: var(--ground);
+  color: var(--ink-soft);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+:root.is-phone .agenda-earlier {
+  width: 100%;
+  min-height: var(--tap);
+}
+
+:root.is-phone .agenda-day.today {
+  color: var(--accent);
+}
+
+:root.is-phone .agenda-row {
+  display: grid;
+  grid-template-columns: 4px minmax(0, 1fr);
+  gap: 2px 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 12px 14px;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+
+:root.is-phone .agenda-row .tint-mark {
+  grid-row: 1 / span 2;
+  border-radius: 2px;
+}
+
+:root.is-phone .agenda-name {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 16.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+:root.is-phone .agenda-when {
+  font-size: 14px;
+}
+
+/* How a number of two compared times changed (compared.js). */
+.change-less {
+  color: var(--danger);
+}

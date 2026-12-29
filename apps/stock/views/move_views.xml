@@ -1,0 +1,238 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What moved, what moves and what will: the moves (what was asked for) and their lines (which shelf, lot and package it
+     really was), for looking back and adding up. Nobody makes or changes one here: they are typed on their transfer. -->
+<odoo>
+    <record id="view_move_search" model="ir.ui.view">
+        <field name="name">stock.move.search</field>
+        <field name="model">stock.move</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="product_id"/>
+                <field name="reference"/>
+                <field name="origin"/>
+                <field name="picking_id"/>
+                <field name="partner_id"/>
+                <field name="location_id"/>
+                <field name="location_dest_id"/>
+                <filter name="to_do" string="To Do" domain="[('state', 'not in', ['draft', 'done', 'cancel'])]"/>
+                <filter name="ready" string="Available" domain="[('state', '=', 'assigned')]"/>
+                <filter name="done" string="Done" domain="[('state', '=', 'done')]"/>
+                <separator/>
+                <filter name="incoming" string="Incoming" domain="[('location_id.warehouse_id', '=', False), ('location_dest_id.warehouse_id', '!=', False)]"/>
+                <filter name="outgoing" string="Outgoing" domain="[('location_id.warehouse_id', '!=', False), ('location_dest_id.warehouse_id', '=', False)]"/>
+                <separator/>
+                <filter name="last_30_days" string="Last 30 Days" domain="[('date', '&gt;=', 'today -30d')]"/>
+                <filter name="by_product" string="Product" context="{'group_by': 'product_id'}"/>
+                <filter name="by_state" string="Status" context="{'group_by': 'state'}"/>
+                <filter name="by_transfer" string="Transfer" context="{'group_by': 'picking_id'}"/>
+                <filter name="by_type" string="Operation Type" context="{'group_by': 'picking_type_id'}"/>
+                <filter name="by_from" string="From" context="{'group_by': 'location_id'}"/>
+                <filter name="by_to" string="To" context="{'group_by': 'location_dest_id'}"/>
+                <filter name="by_month" string="Date" context="{'group_by': 'date:month'}"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_move_list" model="ir.ui.view">
+        <field name="name">stock.move.list</field>
+        <field name="model">stock.move</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" delete="0">
+                <field name="date"/>
+                <field name="picking_id"/>
+                <field name="reference"/>
+                <field name="origin"/>
+                <field name="product_id"/>
+                <field name="location_id" groups="stock.group_stock_multi_locations"/>
+                <field name="location_dest_id" groups="stock.group_stock_multi_locations"/>
+                <field name="product_uom_qty"/>
+                <field name="quantity"/>
+                <field name="uom_id" groups="stock.group_uom"/>
+                <field name="partner_id"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+                <field name="state"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_move_form" model="ir.ui.view">
+        <field name="name">stock.move.form</field>
+        <field name="model">stock.move</field>
+        <field name="arch" type="xml">
+            <form string="Stock Move" smart_buttons="0" create="0" edit="0" delete="0">
+                <header>
+                    <field name="state" widget="statusbar"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group name="main">
+                            <field name="product_id" readonly="1"/>
+                            <field name="product_uom_qty" readonly="1"/>
+                            <field name="quantity" readonly="1"/>
+                            <field name="uom_id" groups="stock.group_uom" readonly="1"/>
+                            <field name="location_id" readonly="1"/>
+                            <field name="location_dest_id" readonly="1"/>
+                        </group>
+                        <group name="why">
+                            <field name="picking_id" readonly="1"/>
+                            <field name="picking_type_id" readonly="1"/>
+                            <field name="partner_id" readonly="1"/>
+                            <field name="date" readonly="1"/>
+                            <field name="origin" readonly="1"/>
+                            <field name="reference" readonly="1"/>
+                            <field name="company_id" groups="base.group_multi_company" readonly="1"/>
+                        </group>
+                    </group>
+                    <notebook name="move_pages">
+                        <page string="Lines" name="lines">
+                            <field name="move_line_ids" readonly="1">
+                                <list>
+                                    <field name="product_id"/>
+                                    <field name="location_id"/>
+                                    <field name="location_dest_id"/>
+                                    <field name="quantity"/>
+                                    <field name="uom_id" groups="stock.group_uom"/>
+                                    <field name="picked"/>
+                                    <field name="state"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_move_pivot" model="ir.ui.view">
+        <field name="name">stock.move.pivot</field>
+        <field name="model">stock.move</field>
+        <field name="arch" type="xml">
+            <pivot string="Moves">
+                <field name="product_id" type="row"/>
+                <field name="date" type="col" interval="month"/>
+                <field name="product_qty" type="measure"/>
+            </pivot>
+        </field>
+    </record>
+    <record id="view_move_graph" model="ir.ui.view">
+        <field name="name">stock.move.graph</field>
+        <field name="model">stock.move</field>
+        <field name="arch" type="xml">
+            <graph string="Moves">
+                <field name="date" interval="week"/>
+                <field name="picking_type_id"/>
+                <field name="product_qty" type="measure"/>
+            </graph>
+        </field>
+    </record>
+
+    <record id="view_move_line_search" model="ir.ui.view">
+        <field name="name">stock.move.line.search</field>
+        <field name="model">stock.move.line</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="product_id"/>
+                <field name="lot_id" groups="stock.group_production_lot"/>
+                <field name="package_id" groups="stock.group_tracking_lot"/>
+                <field name="picking_id"/>
+                <field name="reference"/>
+                <field name="location_id"/>
+                <field name="location_dest_id"/>
+                <filter name="done" string="Done" domain="[('state', '=', 'done')]"/>
+                <filter name="to_do" string="To Do" domain="[('state', 'not in', ['draft', 'done', 'cancel'])]"/>
+                <separator/>
+                <filter name="incoming" string="Incoming" domain="[('location_id.warehouse_id', '=', False), ('location_dest_id.warehouse_id', '!=', False)]"/>
+                <filter name="outgoing" string="Outgoing" domain="[('location_id.warehouse_id', '!=', False), ('location_dest_id.warehouse_id', '=', False)]"/>
+                <separator/>
+                <filter name="last_30_days" string="Last 30 Days" domain="[('date', '&gt;=', 'today -30d')]"/>
+                <filter name="by_product" string="Product" context="{'group_by': 'product_id'}"/>
+                <filter name="by_lot" string="Lot/Serial Number" context="{'group_by': 'lot_id'}" groups="stock.group_production_lot"/>
+                <filter name="by_transfer" string="Transfer" context="{'group_by': 'picking_id'}"/>
+                <filter name="by_from" string="From" context="{'group_by': 'location_id'}"/>
+                <filter name="by_to" string="To" context="{'group_by': 'location_dest_id'}"/>
+                <filter name="by_day" string="Date" context="{'group_by': 'date:day'}"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_move_line_list" model="ir.ui.view">
+        <field name="name">stock.move.line.list</field>
+        <field name="model">stock.move.line</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" delete="0">
+                <field name="date"/>
+                <field name="picking_id"/>
+                <field name="reference"/>
+                <field name="product_id"/>
+                <field name="lot_id" groups="stock.group_production_lot"/>
+                <field name="location_id"/>
+                <field name="location_dest_id"/>
+                <field name="quantity"/>
+                <field name="uom_id" groups="stock.group_uom"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+                <field name="state"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_move_line_form" model="ir.ui.view">
+        <field name="name">stock.move.line.form</field>
+        <field name="model">stock.move.line</field>
+        <field name="arch" type="xml">
+            <form string="Moved Goods" create="0" edit="0" delete="0">
+                <sheet>
+                    <group>
+                        <group name="main">
+                            <field name="product_id" readonly="1"/>
+                            <field name="quantity" readonly="1"/>
+                            <field name="uom_id" groups="stock.group_uom" readonly="1"/>
+                            <field name="picked" readonly="1"/>
+                            <field name="state"/>
+                        </group>
+                        <group name="where">
+                            <field name="location_id" readonly="1"/>
+                            <field name="location_dest_id" readonly="1"/>
+                            <field name="date" readonly="1"/>
+                            <field name="picking_id" readonly="1"/>
+                            <field name="move_id" readonly="1"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_move_line_pivot" model="ir.ui.view">
+        <field name="name">stock.move.line.pivot</field>
+        <field name="model">stock.move.line</field>
+        <field name="arch" type="xml">
+            <pivot string="Moved Goods">
+                <field name="product_id" type="row"/>
+                <field name="location_dest_id" type="col"/>
+                <field name="quantity_product_uom" type="measure"/>
+            </pivot>
+        </field>
+    </record>
+
+    <record id="action_moves" model="ir.actions.act_window">
+        <field name="name">Moves Analysis</field>
+        <field name="res_model">stock.move</field>
+        <field name="view_mode">pivot,graph,list,form</field>
+        <field name="context">{'search_default_done': 1}</field>
+        <field name="search_view_id" ref="view_move_search"/>
+        <field name="help" type="html"><p>Nothing has moved yet.</p><p>Here you see which products moved, how much, when, and by which operation.</p></field>
+    </record>
+    <record id="action_move_lines" model="ir.actions.act_window">
+        <field name="name">Move History</field>
+        <field name="res_model">stock.move.line</field>
+        <field name="view_mode">list,pivot,form</field>
+        <field name="context">{'search_default_done': 1}</field>
+        <field name="search_view_id" ref="view_move_line_search"/>
+        <field name="help" type="html"><p>Nothing has moved yet.</p><p>Every quantity that left one place for another is kept here, and never changes afterwards.</p></field>
+    </record>
+    <record id="action_product_moves" model="ir.actions.act_window">
+        <field name="name">Moves of the Product</field>
+        <field name="res_model">stock.move</field>
+        <field name="view_mode">list,pivot,form</field>
+        <field name="domain">[('product_id', '=', active_id)]</field>
+        <field name="search_view_id" ref="view_move_search"/>
+        <field name="help" type="html"><p>This product has not moved yet.</p></field>
+    </record>
+
+    <menuitem id="menu_move_history" name="Move History" parent="menu_stock_reporting" action="action_move_lines" sequence="20" groups="stock.group_stock_user"/>
+    <menuitem id="menu_moves_analysis" name="Moves Analysis" parent="menu_stock_reporting" action="action_moves" sequence="30" groups="stock.group_stock_user"/>
+</odoo>

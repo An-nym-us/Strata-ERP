@@ -1,10 +1,20 @@
 // Debug mode's two questions: a screen's views, action, rights and rules for Settings, and a record's kept data.
 #include "server/ServerDebug.h"
+#include "Strata/Base.h"
+#include "Strata/Server.h"
+#include "login/Auth.h"
+#include "models/ModelClass.h"
 #include "server/ServerActions.h"
 #include "server/ServerInput.h"
 #include "server/ServerMenus.h"
+#include "server/ServerReply.h"
+#include "server/ServerRequest.h"
 
+#include <cstdint>
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Server
 {
@@ -20,7 +30,7 @@ namespace Strata::Server
 		// A record's external id, "module.name", or none.
 		FJson ExternalIdOf(const Strata::FEnv& System, const std::string& Model, st_id Id)
 		{
-			const FRecordset Row = Base::Search(System["ir.model.data"], FDomain{{"model", ST_EQ, Model}, {"res_id", ST_EQ, Id}}.Limit(1));
+			const FRecordset Row = Base::Search(System["ir.model.data"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = Model}, {.Field = "res_id", .OperatorCode = ST_EQ, .Value = Id}}.Limit(1));
 			return Row.IsEmpty() ? FJson(nullptr) : FJson(TextIn(Row, "module") + "." + TextIn(Row, "name"));
 		}
 
@@ -32,17 +42,17 @@ namespace Strata::Server
 		}
 
 		// A view as written and as finished, and every view that changes it, those that change them too, in turn.
-		FJson ViewJson(FRequest& ClientRequest, FModelClass* Model, st_id Wanted, const std::string& Type)
+		FJson ViewJson(const FRequest& ClientRequest, FModelClass* Model, st_id Wanted, const std::string& Type)
 		{
 			const Strata::FEnv System = Strata::FEnv(ClientRequest.Env()->Raw()).Sudo(); // access: Settings only, who reads every view anyway
-			if (Wanted && TextIn(System["ir.ui.view"].Browse({Wanted}).Exists(), "model") != Model->NameText)
+			if ((Wanted != 0) && TextIn(System["ir.ui.view"].Browse({Wanted}).Exists(), "model") != Model->NameText)
 			{
 				RefuseRequest(400, "view " + std::to_string(Wanted) + " is not a view of '" + Model->NameText + "'");
 			}
 			const FVals Got = Base::GetView(ClientRequest.All(Model), Wanted, Type); // the default view where none is asked for
 			const st_id Id = Got.Get("id").AsInt();
-			FJson Out = {{"id", Id ? FJson(Id) : FJson(nullptr)}, {"name", ""}, {"arch", ""}, {"combined", std::string(Got.Get("arch").AsStr())}, {"inherited", FJson::array()}};
-			if (!Id)
+			FJson Out = {{"id", (Id != 0) ? FJson(Id) : FJson(nullptr)}, {"name", ""}, {"arch", ""}, {"combined", std::string(Got.Get("arch").AsStr())}, {"inherited", FJson::array()}};
+			if (Id == 0)
 			{
 				return Out; // made by Strata from the fields: nothing is written
 			}
@@ -53,9 +63,9 @@ namespace Strata::Server
 			std::set<st_id> ListedViews{Id};
 			while (!Next.empty())
 			{
-				const FRecordset Changing = Base::Search(System["ir.ui.view"], FDomain{{"inherit_id", ST_IN, FValue::Ids(Next)}}.OrderBy("priority, id"));
+				const FRecordset Changing = Base::Search(System["ir.ui.view"], FDomain{{.Field = "inherit_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Next)}}.OrderBy("priority, id"));
 				Next.clear();
-				for (const FRecordset One : Changing)
+				for (const FRecordset&& One : Changing)
 				{
 					if (ListedViews.insert(One.Id()).second) // untested (always so): a view changes one view, so none comes twice unless written round in a ring
 					{
@@ -72,17 +82,17 @@ namespace Strata::Server
 		{
 			const Strata::FEnv System = Strata::FEnv(ClientRequest.Env()->Raw()).Sudo(); // access: Settings only
 			FJson Access = FJson::array();
-			for (const FRecordset Row : Base::Search(System["ir.model.access"], FDomain{{"model_id.model", ST_EQ, Model->NameText}}))
+			for (const FRecordset&& Row : Base::Search(System["ir.model.access"], FDomain{{.Field = "model_id.model", .OperatorCode = ST_EQ, .Value = Model->NameText}}))
 			{
 				const FRecordset Group = Row.Related("group_id");
 				Access.push_back({{"name", TextIn(Row, "name")}, {"group", Group.IsEmpty() ? std::string() : TextIn(Group, "name")}, {"mode", TextIn(Row, "mode")}, {"read", Row.Get("perm_read").AsBool()}, {"write", Row.Get("perm_write").AsBool()}, {"create", Row.Get("perm_create").AsBool()}, {"unlink", Row.Get("perm_unlink").AsBool()}});
 			}
 			Out["access"] = std::move(Access);
 			FJson Rules = FJson::array();
-			for (const FRecordset Rule : Base::Search(System["ir.rule"], FDomain{{"model_id.model", ST_EQ, Model->NameText}}))
+			for (const FRecordset&& Rule : Base::Search(System["ir.rule"], FDomain{{.Field = "model_id.model", .OperatorCode = ST_EQ, .Value = Model->NameText}}))
 			{
 				FJson Groups = FJson::array();
-				for (const FRecordset Group : Rule.Related("groups"))
+				for (const FRecordset&& Group : Rule.Related("groups"))
 				{
 					Groups.push_back(TextIn(Group, "name"));
 				}
@@ -113,26 +123,28 @@ namespace Strata::Server
 			return Found->get<st_id>();
 		}
 
-		FJson ScreenJson(FRequest& ClientRequest, const FJson& In)
+		FJson ScreenJson(const FRequest& ClientRequest, const FJson& In)
 		{
 			RefuseUnknownKeys(In, {"model", "view_type", "view_id", "action_id"}, "debug/screen");
 			if (!IsAdministrator())
 			{
 				RefuseRequest(403, "a screen's views, rights and rules are shown to Settings alone");
 			}
-			const std::string *ModelName = TextUnder(In, "model"), *ViewType = TextUnder(In, "view_type");
-			if (!ModelName || !ViewType)
+			const std::string* ModelName = TextUnder(In, "model");
+			const std::string* ViewType = TextUnder(In, "view_type");
+			if ((ModelName == nullptr) || (ViewType == nullptr))
 			{
-				RefuseRequest(400, "\"model\" and \"view_type\" are texts, like \"res.partner\" and \"form\"");
+				RefuseRequest(400, R"("model" and "view_type" are texts, like "res.partner" and "form")");
 			}
 			FModelClass* Model = FindModel(ClientRequest, *ModelName);
-			const st_id ViewId = IdUnder(In, "view_id", false), ActionId = IdUnder(In, "action_id", false);
+			const st_id ViewId = IdUnder(In, "view_id", false);
+			const st_id ActionId = IdUnder(In, "action_id", false);
 			FJson Out = FJson::object();
 			Out["view"] = ViewJson(ClientRequest, Model, ViewId, *ViewType);
 			FJson Search = ViewJson(ClientRequest, Model, 0, "search");
 			Search.erase("inherited");
 			Out["search"] = std::move(Search);
-			Out["action"] = ActionId ? ActionJson(ClientRequest, std::to_string(ActionId)) : FJson(nullptr);
+			Out["action"] = (ActionId != 0) ? ActionJson(ClientRequest, std::to_string(ActionId)) : FJson(nullptr);
 			RightsJson(ClientRequest, Model, Out);
 			return Out;
 		}
@@ -141,13 +153,13 @@ namespace Strata::Server
 		{
 			RefuseUnknownKeys(In, {"model", "id"}, "debug/record");
 			const std::string* ModelName = TextUnder(In, "model");
-			if (!ModelName)
+			if (ModelName == nullptr)
 			{
-				RefuseRequest(400, "\"model\" is a text, like \"res.partner\"");
+				RefuseRequest(400, R"("model" is a text, like "res.partner")");
 			}
 			FModelClass* Model = FindModel(ClientRequest, *ModelName);
 			const st_id Id = IdUnder(In, "id", true);
-			if (Base::Search(ClientRequest.All(Model), FDomain{{"id", ST_EQ, Id}}).IsEmpty())
+			if (Base::Search(ClientRequest.All(Model), FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = Id}}).IsEmpty())
 			{ // one that is not there, and one the person may not read, alike
 				RefuseRequest(404, "there is no such record");
 			}
@@ -172,17 +184,18 @@ namespace Strata::Server
 	FReply AnswerDebug(const Core::Auth::FWho& Who, bool bPost, const std::vector<std::string>& Parts, const std::string& Body)
 	{
 		// A view's XML is not changed from debug mode until Studio's plan says how views are edited (the owner, 2026-12-19).
-		if (Parts.size() != 3 || (Parts[2] != "screen" && Parts[2] != "record"))
+		const std::string Asked = Parts.size() == 3 ? Parts.at(2) : "";
+		if (Asked != "screen" && Asked != "record")
 		{
 			RefuseRequest(404, "debug mode asks /api/debug/screen and /api/debug/record");
 		}
 		if (!bPost)
 		{
-			RefuseRequest(405, "use POST for debug/" + Parts[2]);
+			RefuseRequest(405, "use POST for debug/" + Asked);
 		}
 		const FJson In = ParseBody(Body);
 		FRequest ClientRequest(Who);
-		return Reply(Parts[2] == "screen" ? ScreenJson(ClientRequest, In) : RecordJson(ClientRequest, In));
+		return Reply(Asked == "screen" ? ScreenJson(ClientRequest, In) : RecordJson(ClientRequest, In));
 	}
 
 } // namespace Strata::Server

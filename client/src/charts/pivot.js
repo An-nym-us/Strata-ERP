@@ -2,6 +2,7 @@
 // the server for, and the cells where they cross.
 import { and, or } from '../shared/domain.js'
 import { COUNT, conditionOf, dimensionFrom, groupOf, totalOf } from './measures.js'
+import { firstInTurn } from '../shared/in-turn.js'
 import { t } from '../shared/texts.js'
 
 const MOST_ROWS = 500 // of one level
@@ -10,7 +11,7 @@ const OPENED = 30 // a level with no more groups than this starts with all of th
 
 // The table an address asks for, "amount_total+__count,partner_id+state,date_order:month" (its
 // measures, rows and columns), or the one the view describes.
-export function pivotFrom(text, parts, fields, measures, chosen = null) {
+export function pivotFrom(text, parts, fields, measures, chosen = []) {
   const said = String(text || '').split(',').map((list) => list.split('+').filter(Boolean))
   const named = text ? said[0] : parts.measures
   const counts = !text && (!named.length || ['1', 'true', 'True'].includes(parts.attrs.display_quantity))
@@ -20,7 +21,7 @@ export function pivotFrom(text, parts, fields, measures, chosen = null) {
     texts
       .map((one) => dimensionFrom(one, fields))
       .filter((one) => one && !used.has(one.text) && used.add(one.text))
-  const rows = dimensions([...(chosen ? [chosen] : []), ...(text ? said[1] || [] : parts.groups.filter((group) => group.type !== 'col').map((group) => group.text))])
+  const rows = dimensions([...chosen, ...(text ? said[1] || [] : parts.groups.filter((group) => group.type !== 'col').map((group) => group.text))])
   return { measures: shown.length ? shown : [measures[0]], rows, cols: dimensions(text ? said[2] || [] : parts.groups.filter((group) => group.type === 'col').map((group) => group.text)) }
 }
 export function pivotText(pivot) {
@@ -34,13 +35,36 @@ export const cellKey = (row, column) => `${row.key}|${column.key}`
 
 const ONE_GO = 20000 // lines of all levels and crossings asked at once; a table with more asks level by level
 
-// Reads the table. `opened`: for the key of a row or a column, whether the person opened or closed
-// it. The answer: { row, column: the trees' roots, cells: Map of cellKey -> numbers, cut }. Every level and crossing is
-// asked in one pass over the records where it can be (grouping sets), and level by level where not: too many lines, or a
-// grouping by a list of links, which the server refuses to put in a set.
-export async function readPivot(ask, domain, pivot, opened) {
-  const whole = await attemptOneGo(ask, domain, pivot, opened)
-  return whole || readByLevels(ask, domain, pivot, opened)
+// A tree from the lines of each level that are already read: under each open group the groups of the next level, and a
+// level with more than `most` cut, as level by level.
+function treeOf(dimensions, most, opened, linesAt) {
+  const root = nodeOf([], [], [])
+  let level = [root]
+  let cut = false
+  for (let depth = 0; depth < dimensions.length; depth += 1) {
+    for (const node of level) {
+      const said = opened.get(node.key)
+      node.open = said === undefined ? depth === 0 || level.length <= OPENED : said
+    }
+    const parents = new Map(level.filter((node) => node.open).map((node) => [node.key, node]))
+    if (!parents.size) {
+      break
+    }
+    const used = dimensions.slice(0, depth + 1)
+    const lines = linesAt(depth + 1).filter((line) => parents.has(JSON.stringify(used.slice(0, -1).map((one, at) => groupOf(line[at], one).key))))
+    cut ||= lines.length > most
+    const next = []
+    for (const line of lines.slice(0, most)) {
+      const groups = used.map((one, at) => groupOf(line[at], one))
+      const parent = parents.get(JSON.stringify(groups.slice(0, -1).map((group) => group.key)))
+      const own = groups[depth]
+      const node = nodeOf([...parent.path, own.key], [...parent.names, own.label], and(parent.domain, conditionOf(used[depth], own.value)))
+      parent.children.push(node)
+      next.push(node)
+    }
+    level = next
+  }
+  return { root, cut }
 }
 
 // Each of the row levels with each of the column levels, the whole among them: the lines of each, or null.
@@ -76,38 +100,6 @@ async function attemptOneGo(ask, domain, { measures, rows, cols }, opened) {
   return { row: across.root, column: over.root, cells, cut: across.cut || over.cut, most: { rows: MOST_ROWS, columns: MOST_COLUMNS } }
 }
 
-// A tree from the lines of each level that are already read: under each open group the groups of the next level, and a
-// level with more than `most` cut, as level by level.
-function treeOf(dimensions, most, opened, linesAt) {
-  const root = nodeOf([], [], [])
-  let level = [root]
-  let cut = false
-  for (let depth = 0; depth < dimensions.length; depth += 1) {
-    for (const node of level) {
-      const said = opened.get(node.key)
-      node.open = said === undefined ? depth === 0 || level.length <= OPENED : said
-    }
-    const parents = new Map(level.filter((node) => node.open).map((node) => [node.key, node]))
-    if (!parents.size) {
-      break
-    }
-    const used = dimensions.slice(0, depth + 1)
-    const lines = linesAt(depth + 1).filter((line) => parents.has(JSON.stringify(used.slice(0, -1).map((one, at) => groupOf(line[at], one).key))))
-    cut = cut || lines.length > most
-    const next = []
-    for (const line of lines.slice(0, most)) {
-      const groups = used.map((one, at) => groupOf(line[at], one))
-      const parent = parents.get(JSON.stringify(groups.slice(0, -1).map((group) => group.key)))
-      const own = groups[depth]
-      const node = nodeOf([...parent.path, own.key], [...parent.names, own.label], and(parent.domain, conditionOf(used[depth], own.value)))
-      parent.children.push(node)
-      next.push(node)
-    }
-    level = next
-  }
-  return { root, cut }
-}
-
 // The table asked level by level: only what stands under an open group, then the crossings of what is shown.
 async function readByLevels(ask, domain, { measures, rows, cols }, opened) {
   const aggregates = measures.map(totalOf)
@@ -115,22 +107,23 @@ async function readByLevels(ask, domain, { measures, rows, cols }, opened) {
   // A tree's groups, level by level: only what stands under a group that is open is asked for.
   async function tree(dimensions, most, keep) {
     const root = nodeOf([], [], [])
-    let level = [root]
-    const levels = [level]
+    const levels = [[root]]
     let cut = false
-    for (let depth = 0; depth < dimensions.length; depth += 1) {
+    // Each level asks for what stands under the one before; without an open group there is no next one.
+    await firstInTurn(dimensions, async (_dimension, depth) => {
+      const level = levels.at(-1)
       for (const node of level) {
         const said = opened.get(node.key)
         node.open = said === undefined ? depth === 0 || level.length <= OPENED : said
       }
       const parents = new Map(level.filter((node) => node.open).map((node) => [node.key, node]))
       if (!parents.size) {
-        break
+        return true
       }
       const within = depth === 0 ? [] : or(...[...parents.values()].map((node) => node.domain))
       const used = dimensions.slice(0, depth + 1)
       const got = await ask({ domain: and(domain, within), groupby: used.map((one) => one.text), aggregates, limit: most + 1 })
-      cut = cut || got.groups.length > most
+      cut ||= got.groups.length > most
       const next = new Map()
       for (const row of got.groups.slice(0, most)) {
         const groups = used.map((one, at) => groupOf(row[at], one))
@@ -146,9 +139,9 @@ async function readByLevels(ask, domain, { measures, rows, cols }, opened) {
           cells.set(keep(node, root), row.slice(used.length))
         }
       }
-      level = [...next.values()]
-      levels.push(level)
-    }
+      levels.push([...next.values()])
+      return false
+    })
     return { root, levels, cut }
   }
   const [all, across, over] = await Promise.all([
@@ -176,6 +169,15 @@ async function readByLevels(ask, domain, { measures, rows, cols }, opened) {
     }),
   )
   return { row: across.root, column: over.root, cells, cut: across.cut || over.cut, most: { rows: MOST_ROWS, columns: MOST_COLUMNS } }
+}
+
+// Reads the table. `opened`: for the key of a row or a column, whether the person opened or closed
+// it. The answer: { row, column: the trees' roots, cells: Map of cellKey -> numbers, cut }. Every level and crossing is
+// asked in one pass over the records where it can be (grouping sets), and level by level where not: too many lines, or a
+// grouping by a list of links, which the server refuses to put in a set.
+export async function readPivot(ask, domain, pivot, opened) {
+  const whole = await attemptOneGo(ask, domain, pivot, opened)
+  return whole || readByLevels(ask, domain, pivot, opened)
 }
 
 // The rows of the table from top to bottom: the whole first, each group's own under it, sorted

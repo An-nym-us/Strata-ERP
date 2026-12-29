@@ -31,3 +31,6 @@ export function placeFieldCard(trigger, card, windowSize) {
   }
   return { left, top: trigger.top - GAP - Math.min(card.height, above), maxHeight: Math.max(0, above) }
 }
+
+// Such a place as a style: a browser takes no bare number for a length.
+export const styleOfPlace = (place) => Object.fromEntries(Object.entries(place).map(([name, length]) => [name, `${length}px`]))

@@ -1,8 +1,8 @@
 // What a new database may be called, and the next free name for a copy of one. The texts here are
 // the client's English sources, so the screen can pass them through t() without a browser session.
 const MOST_LETTERS = 63
-const FIRST_LETTER = /^[A-Za-z0-9]/
-const EVERY_LETTER = /^[A-Za-z0-9_.-]+$/
+const FIRST_LETTER = /^[A-Za-z0-9]/u
+const EVERY_LETTER = /^[A-Za-z0-9_.-]+$/u
 
 // Why a new database cannot take `name`: '' when it can; the taken names are read without regard to capitals.
 export function whyNoName(name, taken = []) {
@@ -27,8 +27,8 @@ export function whyNoName(name, taken = []) {
 // The part of a name a suffix may be put after: what a valid name already is, or a usable stem for wrong input.
 function nameStem(name) {
   const cleaned = String(name ?? '')
-    .replace(/[^A-Za-z0-9_.-]/g, '')
-    .replace(/^[^A-Za-z0-9]+/, '')
+    .replace(/[^A-Za-z0-9_.-]/gu, '')
+    .replace(/^[^A-Za-z0-9]+/u, '')
   return cleaned || 'database'
 }
 

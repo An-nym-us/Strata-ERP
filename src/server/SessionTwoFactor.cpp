@@ -1,7 +1,14 @@
 // Two-factor login, as its owner and whoever manages users see and change it: /api/session/twofactor.
 #include "Strata/Host.h"
+#include "Strata/Base.h"
+#include "Strata/Server.h"
+#include "login/Auth.h"
 #include "login/TwoFactor.h"
 #include "server/SessionParts.h"
+
+#include <optional>
+#include <string>
+#include <utility>
 
 #include <Strata/Sdk.h>
 
@@ -21,7 +28,7 @@ namespace Strata::Server::Session
 			FJson Lately = FJson::array();
 			for (const Auth::TwoFactor::FEvent& One : State.Lately)
 			{
-				const bool bNamed = One.By && One.By != Uid && Base::SearchCount(Users, FDomain{{"id", ST_EQ, FValue(One.By)}}) > 0;
+				const bool bNamed = (One.By != 0) && One.By != Uid && Base::SearchCount(Users, FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = FValue(One.By)}}) > 0;
 				Lately.push_back({{"what", One.What}, {"when", FDatetimeValue{One.When}.ToString()}, {"own", One.By == Uid}, {"by", bNamed ? FJson(std::string(Base::DisplayName(Users.Browse({One.By})))) : FJson()}, {"at_server", One.By == 0}});
 			}
 			return Answer({{"on", State.bOn}, {"required", State.bRequired}, {"codes_left", State.CodesLeft}, {"lately", std::move(Lately)}});
@@ -69,7 +76,7 @@ namespace Strata::Server::Session
 			{
 				return Refuse(403, "only someone who manages users (Access Rights) switches another user's two-factor login off");
 			}
-			const std::optional<FReply> Refused = RefusedFor(Auth::TwoFactor::TurnOff(Asked.By(), TextOf(Asked.Given, "password"), Whose));
+			const std::optional<FReply> Refused = RefusedFor(Auth::TwoFactor::TurnOff(Asked.By(), TextOf(Asked.Given, "password"), Whose), "the password is wrong", Auth::NoSuchUser);
 			return Refused ? *Refused : Answer(FJson::object());
 		}
 
@@ -91,12 +98,12 @@ namespace Strata::Server::Session
 
 	void AddTwoFactorRoutes(FRoutes& Routes)
 	{
-		Routes["twofactor"] = {OwnTwoFactor, nullptr, FRoute::Session, FRoute::Session, true};
-		Routes["twofactor/begin"] = {nullptr, BeginTwoFactor, FRoute::Session, FRoute::Session, true};
-		Routes["twofactor/confirm"] = {nullptr, ConfirmTwoFactor, FRoute::Session, FRoute::Session, true};
-		Routes["twofactor/codes"] = {nullptr, NewCodes};
-		Routes["twofactor/off"] = {nullptr, EndTwoFactor};
-		Routes["twofactor/of"] = {nullptr, TwoFactorOfAnother};
+		Routes["twofactor"] = {.Get = OwnTwoFactor, .Post = nullptr, .Who = FRoute::EWho::Session, .WhoGets = FRoute::EWho::Session, .bSettingUp = true};
+		Routes["twofactor/begin"] = {.Get = nullptr, .Post = BeginTwoFactor, .Who = FRoute::EWho::Session, .WhoGets = FRoute::EWho::Session, .bSettingUp = true};
+		Routes["twofactor/confirm"] = {.Get = nullptr, .Post = ConfirmTwoFactor, .Who = FRoute::EWho::Session, .WhoGets = FRoute::EWho::Session, .bSettingUp = true};
+		Routes["twofactor/codes"] = {.Get = nullptr, .Post = NewCodes};
+		Routes["twofactor/off"] = {.Get = nullptr, .Post = EndTwoFactor};
+		Routes["twofactor/of"] = {.Get = nullptr, .Post = TwoFactorOfAnother};
 	}
 
 } // namespace Strata::Server::Session

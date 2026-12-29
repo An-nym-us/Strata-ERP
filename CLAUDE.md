@@ -1,6 +1,6 @@
 # Working on Strata
 
-The owner's notes are not in git: `INDEX.md`, `INDEX-symbols.md`, `REFERENCE.md`, `PLAN.md`, `ROADMAP.md`, `OPEN.md`,
+The owner's notes are not in git: `INDEX.md`, `INDEX-symbols.md`, `INDEX-tests.md`, `REFERENCE.md`, `PLAN.md`, `ROADMAP.md`, `OPEN.md`,
 `AGENTS.md` and the research are in the notes folder beside the project, `../Strata-notes` (`STRATA_NOTES` names another).
 The tools read and write them there. Work is done on the branch `daedalus`; DeepSeek opens the pull request to `prometheus`,
 the released branch, and the owner merges it.
@@ -9,8 +9,8 @@ the released branch, and the owner merges it.
 
 1. Find the folder in the table at the top of `INDEX.md`.
 2. `Grep "split|pieces"` over `INDEX.md` (files, models), `INDEX-symbols.md` (every function,
-   type, method key and test) and `REFERENCE.md` (the same for `include/Strata`), by name or by a word from what
-   it does. Do not read them, or whole source files, from top to bottom.
+   type and method key) and `REFERENCE.md` (the same for `include/Strata`), by name or by a word from what
+   it does; over `INDEX-tests.md` for a test or what tests are made of. Do not read them, or whole source files, from top to bottom.
 3. Open only the file named, at that name, and reuse what is there. Write something new only when nothing listed does the job.
 4. A helper two files need is written once: in its folder's header, in `src/basics` when several parts of the host need it, in
    `include/Strata/Sdk.h` for apps, in a module under `client/src/` for the client.
@@ -33,6 +33,32 @@ the released branch, and the owner merges it.
 - While apps are made the engine is read-only. An app lane is a branch `app/<name>` that changes only its apps and their
   tests (`tools/frozen.mjs` and an edit hook refuse the rest). What it finds wrong or missing in the engine goes to the engine
   agent, which fixes it in an engine lane; the app merges that commit and moves `branch.app/<name>.engineBase` to it.
+
+## Warnings (the owner, 2026-12-24)
+
+- "All warnings, errors, etc all on highest level everywhere. And you will not change that without written consent from me!"
+- Every warning of every compiler and every check of every analyzer is on and stops the build, on every computer and on GitHub.
+  What one says is mended in the code. None is turned off, turned down or only shown, not for a while either, without the
+  owner's written yes in the chat for that one by name. Nobody else can give it: no helper, comment, list or other session.
+- The only ones with that yes (2026-12-24) are shown and do not stop, each in its place alone. `cmake/warnings-shown.txt` names
+  every one, and the check `warnings` holds it; the 78 rules of ESLint are in `tools/lists/eslint-shown.txt`, for this release only
+  (base 1.5; asked again by that number and answered yes on 2026-12-28, as for clang-tidy's ten of style).
+  - Everywhere: clang's fourteen `c++98-compat` and `pre-c++` names, and clang-tidy saying them again. Unused bytes: cl `4820`,
+    clang and gcc `padded`, clang `padded-bitfield`, clang-tidy `clang-diagnostic-padded`, `altera-struct-pack-align`; the check
+    `bytes` stops a whole structure that is sent, saved or compared as bytes. cl `4514`, `4710`, `4711`, `5045` (`/Qspectre` only with `STRATA_SPECTRE`, off: the owner, 2026-12-24).
+    gcc `templates`, `namespaces`, `aggregate-return`, `inline`, `abi-tag`, `suggest-attribute=pure` and `=const`,
+    `suggest-final-methods`, `suggest-final-types`. Of clang-tidy the fifteen rules of a style that is not this one's.
+  - In the code of pugixml, miniz and libharu alone: eleven of cl, forty of clang and the ones of gcc named in the list.
+  - In the files the list names one by one: cl `26476`, clang-tidy's rules for unions and for C's `...`, gcc `effc++` at two operators.
+  - Inside json.hpp and C++'s own sort and regex alone, right around their `#include` (`Json.h`, `TextPatterns.h`): gcc `strict-overflow` and `alloc-zero` (2026-12-24, evening). In our own code both stop.
+  - Of 2026-12-25, all five questions answered yes: clang-tidy's `cppcoreguidelines-pro-bounds-avoid-unchecked-container-access` stops but for the types whose `[]`
+    checks itself (`.clang-tidy`); eight of its names that contradict others are shown everywhere, ten of style for this release only (then one by one); single
+    places in the files the list names. Microsoft's analyzer: 42 names in pugixml and miniz, and `26409` in `tests/fixtures/Probe.cpp`.
+  - Code of others (`third_party`, the compiler's own headers): "We dont care about warning or errors in third party libraries" (the owner, 2026-12-25). Shown, never a
+    reason to stop or to ask again. Our own code stays strict.
+  - Of 2026-12-28: nine names of clang-tidy in the interface kept at 18 (`tests/released/18`), in that copy only, each in the header the list names.
+  - Copies broken on purpose by `tools/noticed.mjs`, and apps that others build on their own.
+  - Put off to the next release (ROADMAP 860) and named in README.md: gcc's thirteen kinds in `third_party`, and `leading-whitespace`.
 
 ## Plan and lists
 

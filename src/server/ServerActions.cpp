@@ -1,12 +1,29 @@
 // The actions every model has for the remote interface (ServerActions.h): search, read, create, write, unlink and the rest.
 #include "server/ServerActions.h"
+#include "Strata/Base.h"
+#include "Strata/Server.h"
 #include "access/Access.h"
-#include "models/Registry.h"
+#include "basics/AppHandles.h"
+#include "basics/OutsideJson.h"
+#include "basics/Values.h"
+#include "models/Field.h"
+#include "records/CommonMethods.h"
+#include "records/Environment.h"
+#include "server/LongAnswer.h"
 #include "server/ServerInput.h"
 #include "server/ServerOutput.h"
+#include "server/ServerReply.h"
+#include "server/ServerRequest.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <map>
+#include <optional>
+#include <set>
+#include <utility>
+#include <vector>
 
 namespace Strata::Server
 {
@@ -17,7 +34,7 @@ namespace Strata::Server
 		// {"id": 7, "values": {...}}: a record and what changes on it. With "was", what the screen showed of those fields.
 		bool IsChange(const FJson& One)
 		{
-			return One.contains("id") && One["id"].is_number_integer() && One.contains("values"); // untested (without "One.contains("id")"): a name that is not there would be read
+			return One.contains("id") && Core::WholeNumberIn(One["id"]) && One.contains("values");
 		}
 
 		// The same as a write of that one record: {"ids": [7], "values": {...}}.
@@ -30,9 +47,16 @@ namespace Strata::Server
 		}
 
 		// Whether a field holds what a screen showed of it, by the kind of field. A link is the record it points at, whatever
-		// that one is called by now: for a reference, of which model too. Anything else is its whole value.
+		// that one is called by now: for a reference, of which model too. A list is the records in it, in whatever order they
+		// come by now. Anything else is its whole value.
 		bool IsAsShown(const Core::FField& Field, const FJson& Now, const FJson& OnScreen)
 		{
+			if (Core::IsMany(Field.Type) && OnScreen.is_array())
+			{
+				const std::multiset<FJson> LinkedNow(Now.begin(), Now.end());
+				const std::multiset<FJson> LinkedOnScreen(OnScreen.begin(), OnScreen.end());
+				return LinkedNow == LinkedOnScreen;
+			}
 			const bool bReference = Field.Type == ST_F_REFERENCE;
 			if (Field.Type != ST_F_MANY2ONE && !bReference)
 			{
@@ -55,35 +79,51 @@ namespace Strata::Server
 		// Where one of those fields holds something else by now, the save is refused, and the answer says what each such field
 		// holds and who saved last, for the person to choose. What others changed in fields this save leaves alone is no
 		// clash: both changes stay.
-		void RefuseChangedMeanwhile(FRequest& ClientRequest, FModelClass* Model, const FRecordset& Records, const FJson& Was)
+		void RefuseChangedMeanwhile(FRequest& ClientRequest, const FModelClass& Model, const FRecordset& Records, const FJson& Was)
 		{
 			if (!Was.is_object() || Records.Num() != 1)
 			{
-				RefuseRequest(400, "\"was\" goes with one record: what the screen showed of the fields that change, like {\"name\": \"Ada\"}");
+				RefuseRequest(400, R"("was" goes with one record: what the screen showed of the fields that change, like {"name": "Ada"})");
 			}
 			FJson Names = FJson::array();
 			for (const auto& [Name, OnScreen] : Was.items())
 			{
 				Names.push_back(Name);
 			}
-			const Core::FField* const Writer = Model->FieldNamed(FindPermanentName("write_uid"));
-			if (Writer && IsVisibleToUser(Model, *Writer) && !Was.contains("write_uid")) // untested: every model has write_uid, none of the tests' hides it, and one asked twice is answered once
+			const Core::FField* const Writer = Model.FieldNamed(FindPermanentName("write_uid"));
+			if ((Writer != nullptr) && IsVisibleToUser(&Model, *Writer) && !Was.contains("write_uid")) // untested: every model has write_uid, none of the tests' hides it, and one asked twice is answered once
 			{
 				Names.push_back("write_uid");
 			}
-			const FJson Now = RecordsJson(ClientRequest, Records.Raw(), SlotsFrom(Model, &Names)).at(0);
+			FJson Now;
+			WriteRecords(ClientRequest, Records.Raw(), SlotsFrom(&Model, &Names), [&](FJson One) noexcept
+			{
+				Now = std::move(One);
+				return true;
+			});
 			FJson Theirs = FJson::object();
 			for (const auto& [Name, OnScreen] : Was.items())
 			{
-				if (!IsAsShown(*Model->FieldNamed(FindPermanentName(Name)), Now.at(Name), OnScreen)) // there: it was read just now
+				// review: how each kind is compared: rounded numbers, times, another language, fields worked out anew. Too loose loses another's save
+				if (!IsAsShown(RequirePointed(Model.FieldNamed(FindPermanentName(Name))), Now.at(Name), OnScreen)) // there: it was read just now
 				{
-					Theirs[Name] = Now.at(Name);
+					Theirs[std::string_view(Name)] = Now.at(Name);
 				}
 			}
 			if (!Theirs.empty())
 			{
 				const FJson Details{{"theirs", std::move(Theirs)}, {"by", Now.contains("write_uid") ? Now["write_uid"] : FJson()}};
-				throw FProblem{409, NSLOCTEXT("Server", "ChangedMeanwhile", "Somebody else saved this record since it was shown here.").ToString(), "ChangedMeanwhile", Details};
+				throw FProblem(409, NSLOCTEXT("Server", "ChangedMeanwhile", "Somebody else saved this record since it was shown here.").ToString(), "ChangedMeanwhile", Details);
+			}
+		}
+
+		// Refuses a field the records of `Model` cannot be put in order by.
+		void RequireOrderField(const FModelClass* Model, const std::string& Name)
+		{
+			const Core::FField* const Field = RequirePointed(Model).FieldNamed(FindPermanentName(Name));
+			if ((Field == nullptr) || Field->Type != ST_F_INT || !IsVisibleToUser(Model, *Field))
+			{
+				RefuseRequest(400, "model '" + RequirePointed(Model).NameText + "' keeps no order in a whole number field '" + NameForMessage(Name) + "'");
 			}
 		}
 
@@ -97,38 +137,152 @@ namespace Strata::Server
 			return Number + Step;
 		}
 
+		// One value of those.
+		FJson GivenJson(FRequest& ClientRequest, const FField& Field, const st_value& Value)
+		{
+			if (Field.Type == ST_F_REFERENCE)
+			{
+				return ReferredJson(ClientRequest, Value);
+			}
+			return Value.type == ST_IDS ? IdArray(Detail::IdsIn(Value)) : ValueToJson(Value);
+		}
+
 		// Values a method gave for a record of `Model` (defaults, what an onchange sets), without the
 		// fields that are not there for the person asking.
-		FJson ValsJson(FRequest& ClientRequest, const FModelClass* Model, const FVals& Vals)
+		FJson ValsJson(FRequest& ClientRequest, const FModelClass& Model, const FVals& Vals)
 		{
 			FJson Out = FJson::object();
-			if (Vals.Raw()) // untested (always so): only an app's own default_get or onchange that answers nothing at all, not even what it was given
+			if (Vals.Raw() != nullptr) // untested (always so): only an app's own default_get or onchange that answers nothing at all, not even what it was given
 			{
-				for (const auto& [Key, Value] : reinterpret_cast<const FValsObj*>(Vals.Raw())->Items)
+				for (const auto& [Key, Value] : Core::HostSide(Vals.Raw())->Items)
 				{
-					const int FieldPosition = Model->Find(Key);
-					if (FieldPosition < 0 || !IsVisibleToUser(Model, Model->Fields[static_cast<size_t>(FieldPosition)])) // untested (without "FieldPosition < 0"): the values of a record are its fields'
+					const FField* const Field = Model.FieldNamed(Key);
+					if ((Field == nullptr) || !IsVisibleToUser(&Model, *Field)) // untested (without "!Field"): the values of a record are its fields'
 					{
 						continue;
 					}
-					const FField& Field = Model->Fields[static_cast<size_t>(FieldPosition)];
-					Out[NameToText(Key)] = Field.Type == ST_F_REFERENCE ? ReferredJson(ClientRequest, Value) : Value.type == ST_IDS ? IdArray(Value.u.ids, Value.len)
-					                                                                                                                : ValueToJson(Value);
+					Out[std::string_view(NameToText(Key))] = GivenJson(ClientRequest, *Field, Value);
 				}
 			}
 			return Out;
 		}
 
-		FVals ValsOrNone(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
+		FVals ValsOrNone(FRequest& ClientRequest, const FModelClass* Model, const FJson& In)
 		{
 			return In.contains("values") ? ValsFrom(ClientRequest, Model, In["values"], "\"values\"") : FVals(GApi->vals_new(ClientRequest.Env()->Raw()));
 		}
 
 		// The values of a form that is still being filled in: a read-only field among them is no harm, as nothing is saved.
-		FVals FormVals(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
+		FVals FormVals(FRequest& ClientRequest, const FModelClass* Model, const FJson& In)
 		{
 			const FRequest::FFillingIn Filling(ClientRequest);
 			return ValsOrNone(ClientRequest, Model, In);
+		}
+
+		// Where the search a request asks for starts, when it says so. True: its page ends there, or where the records do, and so
+		// is read from its end.
+		bool StartFrom(const FRequest& ClientRequest, const FModelClass* Model, const FJson& In)
+		{
+			// A page from a record on, or up to it, wherever it stands in the order, without the rows before it being counted (243).
+			for (const char* Key : {"from", "until"})
+			{
+				if (const std::optional<int64_t> At = NumberUnder(In, Key, INT64_MAX, R"("from" and "until" are the id of a record the search finds)"))
+				{
+					if (In.contains("offset") || (In.contains("from") && In.contains("until")))
+					{
+						RefuseRequest(400, "a page starts at a record or after skipping some, and either from it or up to it");
+					}
+					ClientRequest.Env()->SearchStart = {.Model = Model, .Id = *At, .bBefore = std::string_view(Key) == "until"};
+				}
+			}
+			// The last page, however long the list: read from its end, without the rows before it being counted.
+			if (In.contains("last"))
+			{
+				if (In["last"] != true || In.contains("offset") || In.contains("from") || In.contains("until"))
+				{
+					RefuseRequest(400, "\"last\" is true, alone: the page that ends where the records do");
+				}
+				ClientRequest.Env()->SearchStart = {.Model = Model, .Id = 0, .bBefore = true};
+			}
+			return In.contains("until") || In.contains("last");
+		}
+
+		// Whether apps have a say in a method: then it is theirs that is called, and what it gives is taken as it is.
+		template <class FMethod>
+		bool IsOverridden(const FModelClass* Model, const FMethod& Method)
+		{
+			return Model->Chains.Of(Method.Numbers().Method).len > 1;
+		}
+
+		Core::FFoundIds FindIds(const FRequest& ClientRequest, FModelClass* Model, const FDomain& Domain)
+		{
+			if (IsOverridden(Model, Base::Search))
+			{
+				return {.Ids = Base::Search(ClientRequest.All(Model), Domain).Ids(), .AskedIn = std::nullopt};
+			}
+			return Core::SearchIds(ClientRequest.Env(), Model, Domain.Raw());
+		}
+
+		// The records of a piece of what was found, in the order they were found in. When that is all of it, they are the ones
+		// just found; of a longer list, those that are still there for the person by the time their turn comes.
+		st_rs RecordsOfPiece(const FRequest& ClientRequest, FModelClass* Model, const Core::FFoundIds& Found, size_t At, size_t Many)
+		{
+			if (Many == Found.Ids.size())
+			{
+				// review: taken as readable without asking again: searches an app overrides, which may find as the system, and rights changed in between
+				return Core::RecordsFound(ClientRequest.Env(), Model, Found);
+			}
+			const TListView<const st_id> Here = TListView<const st_id>(Found.Ids).subspan(At).first(Many);
+			std::vector<st_id> Piece(Here.begin(), Here.end());
+			const std::vector<st_id> There = Base::Search(ClientRequest.All(Model), FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(Piece)}}.OrderBy("id").WithArchived()).Ids();
+			std::erase_if(Piece, [Still = std::set<st_id>(There.begin(), There.end())](st_id Id)
+			{ return !Still.contains(Id); });
+			return Browse(ClientRequest.Env(), ClientRequest.Env()->Cache(Model), Piece.data(), NumberAs<uint32_t>(Piece.size()));
+		}
+
+		// The place after this record, which stands at `From` or later: those between, not sent, are gone.
+		size_t PlaceAfter(const std::vector<st_id>& Ids, size_t From, st_id Id)
+		{
+			return NumberAs<size_t>(std::find(Ids.begin() + NumberAs<std::ptrdiff_t>(From), Ids.end(), Id) - Ids.begin()) + 1;
+		}
+
+		// Record ids as a list of the answer.
+		FJson IdsInPieces(const std::vector<st_id>& Ids)
+		{
+			return ListInPieces(nullptr, Ids.size(), RecordsPerPiece, [&](size_t At, size_t Many, const FTakeOne& Take)
+			{
+				const size_t End = At + Many;
+				for (; At < End; ++At)
+				{
+					Take(Ids.at(At)); // a thousand of them are no long text
+				}
+				return End;
+			});
+		}
+
+		// How many records of a model are held at once to write these fields of them: few where one of them is a picture or a file.
+		size_t PerPiece(const FModelClass* Model, const std::vector<uint32_t>& Slots)
+		{
+			const bool bLarge = std::ranges::any_of(Slots, [&](uint32_t Slot)
+			{ return Model->Fields.at(Slot).Type == ST_F_BINARY; });
+			return bLarge ? RecordsPerPiece / 20 : RecordsPerPiece; // untested (always so; never so): only how much memory it takes
+		}
+
+		// Does what changes these records. An app's own version of it may look at them as the system first, and then says of
+		// one that is not there what it would not say of a hidden one (491): both get the answer to a user who lacks the right
+		// `Perm` to them, or anyone could ask which numbers exist.
+		bool ChangeRecords(const FRequest& ClientRequest, FModelClass* Model, const FRecordset& Records, uint32_t Perm, const std::function<bool()>& Change)
+		{
+			try
+			{
+				return Change();
+			}
+			catch (const FMissingError&)
+			{
+				Core::RequireRight(ClientRequest.Env(), Model, Perm);
+				Core::RequireRows(ClientRequest.Env(), Model, Perm, Records.Ids());
+				throw;
+			}
 		}
 
 	} // namespace
@@ -136,54 +290,53 @@ namespace Strata::Server
 	FJson DoSearch(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
 	{
 		RefuseUnknownKeys(In, {"domain", "limit", "offset", "order", "fields", "active_test", "from", "until", "last"}, "search");
-		const uint32_t Limit = static_cast<uint32_t>(NumberUnder(In, "limit", 1000000000, "\"limit\" is a whole number; 0 means no limit").value_or(DefaultLimit));
+		const auto Limit = NumberAs<uint32_t>(NumberUnder(In, "limit", 1000000000, "\"limit\" is a whole number; 0 means no limit").value_or(DefaultLimit));
 		// One record more than asked for is fetched, to tell whether there are more.
-		FDomain& Domain = DomainUnder(ClientRequest, Model, In, Limit ? Limit + 1 : 0);
+		FDomain& Domain = DomainUnder(ClientRequest, Model, In, (Limit != 0U) ? Limit + 1 : 0);
 		if (const std::optional<int64_t> Offset = NumberUnder(In, "offset", 4000000000, "\"offset\" is a whole number: how many records to skip"))
 		{
-			Domain.Offset(static_cast<uint32_t>(*Offset));
+			Domain.Offset(NumberAs<uint32_t>(*Offset));
 		}
 		OrderFrom(Domain, In);
-		// A page from a record on, or up to it, wherever it stands in the order, without the rows before it being counted (243).
-		for (const char* Key : {"from", "until"})
-		{
-			if (const std::optional<int64_t> At = NumberUnder(In, Key, INT64_MAX, "\"from\" and \"until\" are the id of a record the search finds"))
-			{
-				if (In.contains("offset") || (In.contains("from") && In.contains("until")))
-				{
-					RefuseRequest(400, "a page starts at a record or after skipping some, and either from it or up to it");
-				}
-				ClientRequest.Env()->SearchStart = {Model, *At, Key[0] == 'u'};
-			}
-		}
-		// The last page, however long the list: read from its end, without the rows before it being counted.
-		const bool bLast = In.contains("last");
-		if (bLast)
-		{
-			if (In["last"] != true || In.contains("offset") || In.contains("from") || In.contains("until"))
-			{
-				RefuseRequest(400, "\"last\" is true, alone: the page that ends where the records do");
-			}
-			ClientRequest.Env()->SearchStart = {Model, 0, true};
-		}
-		st_rs Found = Base::Search(ClientRequest.All(Model), Domain).Raw();
-		const bool bMore = Limit && Found.n > Limit;
+		const bool bFromEnd = StartFrom(ClientRequest, Model, In);
+		Core::FFoundIds Found = FindIds(ClientRequest, Model, Domain);
+		std::vector<st_id>& Ids = Found.Ids;
+		const bool bMore = (Limit != 0U) && Ids.size() > Limit;
 		if (bMore)
 		{
-			Found.rows += In.contains("until") || bLast ? Found.n - Limit : 0; // up to a record or the end: the one more lies farthest from it
-			Found.n = Limit;
+			Ids.erase(bFromEnd ? Ids.begin() : Ids.begin() + Limit, bFromEnd ? Ids.end() - Limit : Ids.end()); // up to a record or the end: the one more lies farthest from it
+		}
+		FJson Records;
+		if (In.contains("fields"))
+		{
+			const std::vector<uint32_t> Slots = SlotsFrom(Model, &In["fields"]);
+			std::vector<st_id> Sent; // the ids and the records of an answer are of the same ones
+			Records = ListInPieces(&ClientRequest, Ids.size(), PerPiece(Model, Slots), [&](size_t At, size_t Many, const FTakeOne& Take)
+			{
+				const st_rs Piece = RecordsOfPiece(ClientRequest, Model, Found, At, Many);
+				const uint32_t Taken = WriteRecords(ClientRequest, Piece, Slots, Take);
+				for (uint32_t Index = 0; Index < Taken; ++Index)
+				{
+					Sent.push_back(Detail::IdAt(Piece, Index));
+				}
+				return Taken == Piece.n ? At + Many : PlaceAfter(Ids, At, Sent.back());
+			});
+			Ids = std::move(Sent);
+		}
+		else if (Ids.size() > RecordsPerPiece)
+		{
+			ClientRequest.NoteManyRead(Model);
+		}
+		else
+		{ // a screen that follows the answer hears of a change to any of them
+			Core::RecordsFound(ClientRequest.Env(), Model, Found);
 		}
 		FJson Out = FJson::object();
-		FJson Ids = FJson::array();
-		for (uint32_t Index = 0; Index < Found.n; ++Index)
-		{
-			Ids.push_back(Found.cache->ids[Found.rows[Index]]);
-		}
-		Out["ids"] = std::move(Ids);
+		Out["ids"] = IdsInPieces(Ids);
 		Out["more"] = bMore; // the next page: the same search with "offset" raised, or with ["id", ">", <last id>] when in id order
 		if (In.contains("fields"))
 		{
-			Out["records"] = RecordsJson(ClientRequest, Found, SlotsFrom(Model, &In["fields"]));
+			Out["records"] = std::move(Records);
 		}
 		return Out;
 	}
@@ -208,9 +361,15 @@ namespace Strata::Server
 	FJson DoRead(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
 	{
 		RefuseUnknownKeys(In, {"ids", "fields"}, "read");
-		const FRecordset Records = RecordsFrom(ClientRequest, Model, In, true);
+		const std::vector<st_id> Ids = IdsFrom(In, true); // each once, or one long text named a million times is a million texts
+		const std::vector<uint32_t> Slots = SlotsFrom(Model, In.contains("fields") ? &In["fields"] : nullptr);
 		FJson Out = FJson::object();
-		Out["records"] = RecordsJson(ClientRequest, Records.Raw(), SlotsFrom(Model, In.contains("fields") ? &In["fields"] : nullptr));
+		Out["records"] = ListInPieces(&ClientRequest, Ids.size(), PerPiece(Model, Slots), [&](size_t At, size_t Many, const FTakeOne& Take)
+		{
+			const st_rs Piece = Browse(ClientRequest.Env(), ClientRequest.Env()->Cache(Model), TListView<const st_id>(Ids).subspan(At).data(), NumberAs<uint32_t>(Many));
+			const uint32_t Taken = WriteRecords(ClientRequest, Piece, Slots, Take);
+			return At + (Taken == Piece.n ? Many : Taken); // a model without a table has none of them
+		});
 		return Out;
 	}
 
@@ -221,6 +380,7 @@ namespace Strata::Server
 		{
 			RefuseRequest(400, "\"values\" is missing: the field values of the new record");
 		}
+		FJson Out = FJson::object();
 		if (In["values"].is_array())
 		{ // a list of records: they are made together
 			std::vector<st_vals*> Raw;
@@ -228,44 +388,44 @@ namespace Strata::Server
 			{
 				Raw.push_back(ValsFrom(ClientRequest, Model, One, "each of \"values\"").Raw());
 			}
-			const st_rs Several = GApi->create_many(ClientRequest.Env()->Raw(), ClientRequest.All(Model).Raw(), Raw.data(), static_cast<uint32_t>(Raw.size()));
-			if (ClientRequest.Env()->Abi.error)
+			const st_rs Several = GApi->create_many(ClientRequest.Env()->Raw(), ClientRequest.All(Model).Raw(), Raw.data(), NumberAs<uint32_t>(Raw.size()));
+			if (ClientRequest.Env()->Abi.error != 0U)
 			{
 				ClientRequest.ThrowPendingError();
 			}
 			FJson Ids = FJson::array();
 			for (uint32_t Index = 0; Index < Several.n; ++Index)
 			{
-				Ids.push_back(Several.cache->ids[Several.rows[Index]]);
+				Ids.push_back(Detail::IdAt(Several, Index));
 			}
-			FJson Out = FJson::object();
 			Out["ids"] = std::move(Ids);
 			return Out;
 		}
-		FJson Out = FJson::object();
 		Out["id"] = Base::Create(ClientRequest.All(Model), ValsFrom(ClientRequest, Model, In["values"], "\"values\"")).Id();
 		return Out;
 	}
 
 	FJson DoWrite(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
 	{
+		FJson Out = FJson::object();
 		if (In.contains("each"))
 		{
 			RefuseUnknownKeys(In, {"each"}, "write");
 			if (!In["each"].is_array())
 			{
-				RefuseRequest(400, "\"each\" is a list of records and what changes on them, like [{\"id\": 7, \"values\": {\"name\": \"Ada\"}}]");
+				RefuseRequest(400, R"("each" is a list of records and what changes on them, like [{"id": 7, "values": {"name": "Ada"}}])");
 			}
 			bool bAll = true;
 			for (const FJson& One : In["each"])
 			{
 				if (One.size() != (One.contains("was") ? 3U : 2U) || !IsChange(One))
 				{
-					RefuseRequest(400, "each of \"each\" is a record and what changes on it, like {\"id\": 7, \"values\": {\"name\": \"Ada\"}}");
+					RefuseRequest(400, R"(each of "each" is a record and what changes on it, like {"id": 7, "values": {"name": "Ada"}})");
 				}
 				bAll = DoWrite(ClientRequest, Model, WriteOfOne(One))["ok"].get<bool>() && bAll; // untested: only an app whose write answers false
 			}
-			return FJson{{"ok", bAll}};
+			Out["ok"] = bAll;
+			return Out;
 		}
 		RefuseUnknownKeys(In, {"ids", "values", "was"}, "write");
 		if (!In.contains("values"))
@@ -273,61 +433,68 @@ namespace Strata::Server
 			RefuseRequest(400, "\"values\" is missing: the field values to change");
 		}
 		const FRecordset Records = RecordsFrom(ClientRequest, Model, In, true);
+		const FRequest::FReadingFor Each(ClientRequest, std::max(Records.Num(), 1U));
 		if (In.contains("was"))
 		{
-			RefuseChangedMeanwhile(ClientRequest, Model, Records, In["was"]);
+			RefuseChangedMeanwhile(ClientRequest, RequirePointed(Model), Records, In["was"]);
 		}
-		FJson Out = FJson::object();
-		Out["ok"] = static_cast<bool>(Base::Write(Records, ValsFrom(ClientRequest, Model, In["values"], "\"values\"")));
+		Out["ok"] = ChangeRecords(ClientRequest, Model, Records, ST_PERM_WRITE, [&]
+		{ return Base::Write(Records, ValsFrom(ClientRequest, Model, In["values"], "\"values\"")); });
 		return Out;
 	}
 
-	FJson DoResequence(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
+	namespace
 	{
-		RefuseUnknownKeys(In, {"ids", "field", "moved"}, "resequence");
-		st_id Dragged = 0;
-		if (In.contains("moved"))
+		// Writes what changes on the record that was dragged, and says which it is; 0 where none was.
+		st_id WriteDragged(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
 		{
+			if (!In.contains("moved"))
+			{
+				return 0;
+			}
 			const FJson& Moved = In["moved"];
 			if (!IsChange(Moved))
 			{
-				RefuseRequest(400, "\"moved\" is the record dragged and what changes on it, like {\"id\": 7, \"values\": {\"stage_id\": 3}}");
+				RefuseRequest(400, R"("moved" is the record dragged and what changes on it, like {"id": 7, "values": {"stage_id": 3}})");
 			}
-			Dragged = Moved["id"].get<st_id>();
 			if (!Moved["values"].empty()) // untested (always so): no values change nothing
 			{
 				DoWrite(ClientRequest, Model, WriteOfOne(Moved));
 			}
+			return Moved["id"].get<st_id>();
 		}
+	} // namespace
+
+	FJson DoResequence(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
+	{
+		RefuseUnknownKeys(In, {"ids", "field", "moved"}, "resequence");
+		const st_id Dragged = WriteDragged(ClientRequest, Model, In);
 		const std::string Name = In.contains("field") && In["field"].is_string() ? In["field"].get<std::string>() : "sequence";
 		const FRecordset Records = RecordsFrom(ClientRequest, Model, In, false);
-		const Core::FField* const Field = Model->FieldNamed(FindPermanentName(Name));
-		if (!Field || Field->Type != ST_F_INT || !IsVisibleToUser(Model, *Field))
-		{
-			RefuseRequest(400, "model '" + Model->NameText + "' keeps no order in a whole number field '" + NameForMessage(Name) + "'");
-		}
+		RequireOrderField(Model, Name);
 		const std::vector<st_id> Ids = Records.Ids();
 		const FContextScope Archived = Records.Env().WithContext({{"active_test", false}});
 		std::map<st_id, size_t> Place; // where each stands now
-		for (const st_id Id : Base::Search(Records, FDomain{{"id", ST_IN, FValue::Ids(Records)}}).Ids())
+		for (const st_id Id : Base::Search(Records, FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(Records)}}).Ids())
 		{
 			Place.emplace(Id, Place.size());
 		}
-		int64_t Below = 0, BelowWas = 0; // the number the next one down has now, and had
+		int64_t Below = 0;
+		int64_t BelowWas = 0; // the number the next one down has now, and had
 		for (uint32_t Index = Records.Num(); Index-- > 0;)
 		{
 			const int64_t Was = Records[Index].Get(Name).AsInt();
 			int64_t Number = Was;
 			if (Index + 1 == Records.Num())
 			{
-				if (Index > 0 && Ids[Index] == Dragged)
+				if (Index > 0 && Ids.at(Index) == Dragged)
 				{ // dragged to the very end: after the one that was last
 					Number = std::max(Was, NeighbourNumber(Records[Index - 1].Get(Name).AsInt(), 1));
 				}
 			}
 			else
 			{
-				const bool bInOrder = Place[Ids[Index]] < Place[Ids[Index + 1]];
+				const bool bInOrder = Place[Ids.at(Index)] < Place[Ids.at(NumberAs<size_t>(Index) + 1)];
 				if (Was > Below || (Was == Below && !bInOrder))
 				{
 					Number = Was == BelowWas && bInOrder ? Below : NeighbourNumber(Below, -1);
@@ -343,12 +510,13 @@ namespace Strata::Server
 		return FJson{{"ok", true}};
 	}
 
-	FJson DoUnlink(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
+	FJson DoUnlink(const FRequest& ClientRequest, FModelClass* Model, const FJson& In)
 	{
 		RefuseUnknownKeys(In, {"ids"}, "unlink");
 		const FRecordset Records = RecordsFrom(ClientRequest, Model, In, true);
 		FJson Out = FJson::object();
-		Out["ok"] = static_cast<bool>(Base::Unlink(Records));
+		Out["ok"] = ChangeRecords(ClientRequest, Model, Records, ST_PERM_UNLINK, [&]
+		{ return Base::Unlink(Records); });
 		if (const st_id Job = ClientRequest.Env()->DeletionJob)
 		{ // too many to delete in one go: they are gone, and this job removes them in the background
 			Out["job"] = Job;
@@ -360,6 +528,7 @@ namespace Strata::Server
 	{
 		RefuseUnknownKeys(In, {"ids", "values"}, "copy");
 		const FRecordset Records = RecordsFrom(ClientRequest, Model, In, true);
+		const FRequest::FReadingFor Each(ClientRequest, std::max(Records.Num(), 1U));
 		FJson Out = FJson::object();
 		Out["ids"] = IdsJson(Base::Copy(Records, ValsOrNone(ClientRequest, Model, In)));
 		return Out;
@@ -369,7 +538,7 @@ namespace Strata::Server
 	{
 		RefuseUnknownKeys(In, {}, "default_get");
 		FJson Out = FJson::object();
-		Out["values"] = ValsJson(ClientRequest, Model, Base::DefaultGet(ClientRequest.All(Model)));
+		Out["values"] = ValsJson(ClientRequest, RequirePointed(Model), Base::DefaultGet(ClientRequest.All(Model)));
 		return Out;
 	}
 
@@ -387,14 +556,21 @@ namespace Strata::Server
 		}
 		const int64_t Limit = NumberUnder(In, "limit", 1000000000, "\"limit\" is a whole number; 0 means no limit").value_or(100);
 		const FDomain& Conditions = DomainUnder(ClientRequest, Model, In, 0);
-		const FRecordset Found = Base::NameSearch(ClientRequest.All(Model), Name, Conditions, Limit);
+		const Core::FFoundIds Found = IsOverridden(Model, Base::NameSearch) ? Core::FFoundIds{.Ids = Base::NameSearch(ClientRequest.All(Model), Name, Conditions, Limit).Ids(), .AskedIn = std::nullopt}
+		                                                                    : FindIds(ClientRequest, Model, Core::SearchOfName(Model, Name, Conditions, Limit));
 		FJson Out = FJson::object();
-		FJson Pairs = FJson::array();
-		for (uint32_t Index = 0; Index < Found.Num(); ++Index)
+		Out["result"] = ListInPieces(&ClientRequest, Found.Ids.size(), RecordsPerPiece, [&](size_t At, size_t Many, const FTakeOne& Take)
 		{
-			Pairs.push_back(FJson::array({Found.Id(Index), std::string(Base::DisplayName(Found[Index]))}));
-		}
-		Out["result"] = std::move(Pairs);
+			const FRecordset Records(ClientRequest.Env()->Raw(), RecordsOfPiece(ClientRequest, Model, Found, At, Many));
+			for (uint32_t Index = 0; Index < Records.Num(); ++Index)
+			{
+				if (!Take(FJson::array({Records.Id(Index), std::string(Base::DisplayName(Records[Index]))})))
+				{
+					return PlaceAfter(Found.Ids, At, Records.Id(Index));
+				}
+			}
+			return At + Many;
+		});
 		return Out;
 	}
 
@@ -404,12 +580,12 @@ namespace Strata::Server
 		FRecordset Record = ClientRequest.All(Model);
 		if (In.contains("id") && !In["id"].is_null())
 		{
-			if (!In["id"].is_number_integer())
+			const std::optional<int64_t> Id = Core::WholeNumberIn(In["id"]);
+			if (!Id)
 			{
 				RefuseRequest(400, "\"id\" is the id of the record being edited; leave it out for a new record");
 			}
-			const st_id Id = In["id"].get<int64_t>();
-			Record = FRecordset(ClientRequest.Env()->Raw(), Browse(ClientRequest.Env(), ClientRequest.Env()->Cache(Model), &Id, 1));
+			Record = FRecordset(ClientRequest.Env()->Raw(), Browse(ClientRequest.Env(), ClientRequest.Env()->Cache(Model), &*Id, 1));
 		}
 		std::string Field;
 		if (In.contains("field"))
@@ -425,7 +601,7 @@ namespace Strata::Server
 		const FVals Answered = Base::Onchange(Record, Held, Field);
 		const std::optional<FOnchangeWarning> Warning = ClientRequest.Env()->TakeOnchangeWarning();
 		FJson Out = FJson::object();
-		Out["value"] = ValsJson(ClientRequest, Model, Answered);
+		Out["value"] = ValsJson(ClientRequest, RequirePointed(Model), Answered);
 		if (Warning)
 		{
 			Out["warning"] = FJson{{"title", Warning->Title}, {"message", Warning->Message}, {"type", Warning->bDialog ? "dialog" : "notification"}};
@@ -433,51 +609,66 @@ namespace Strata::Server
 		return Out;
 	}
 
+	namespace
+	{
+		// Tries to save it: a form that cannot be saved yet says why when it is saved.
+		bool CanBeSaved(FRequest& ClientRequest, FModelClass* Model, const FJson& In, const FJson& Values)
+		{
+			try
+			{
+				if (In.contains("id") && !In["id"].is_null())
+				{
+					DoWrite(ClientRequest, Model, FJson{{"ids", FJson::array({In["id"]})}, {"values", Values}});
+				}
+				else
+				{
+					DoCreate(ClientRequest, Model, FJson{{"values", Values}});
+				}
+				return true;
+			}
+			catch (const FError&)
+			{
+				return false;
+			}
+			catch (const FProblem&)
+			{                 // untested: as above, for values the server could not take at all
+				return false; // untested: as above
+			}
+		}
+	} // namespace
+
 	FJson DoCheckSave(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
 	{
 		RefuseUnknownKeys(In, {"id", "values"}, "check_save");
 		FJson Out = FJson{{"warning", ""}};
-		Core::FEnv* Env = ClientRequest.Env();
-		const uint8_t Before = Model->bAccessTable ? RightsOverAccess(Env) : uint8_t(0);
-		if (!Before)
+		Core::FEnv& Env = RequirePointed(ClientRequest.Env());
+		const uint8_t Before = Model->bAccessTable ? RightsOverAccess(&Env) : uint8_t{0};
+		if (Before == 0U)
 		{
 			return Out; // nothing it could take
 		}
 		const FJson Values = In.contains("values") ? In["values"] : FJson::object();
-		const uint32_t Mark = Env->Savepoint();
+		const uint32_t Mark = Env.Savepoint();
 		try
 		{
-			if (In.contains("id") && !In["id"].is_null())
-			{
-				DoWrite(ClientRequest, Model, FJson{{"ids", FJson::array({In["id"]})}, {"values", Values}});
-			}
-			else
-			{
-				DoCreate(ClientRequest, Model, FJson{{"values", Values}});
-			}
-			if ((RightsOverAccess(Env) & Before) != Before)
+			if (CanBeSaved(ClientRequest, Model, In, Values) && (RightsOverAccess(&Env) & Before) != Before)
 			{
 				Out["warning"] = FRequest::LosingOwnAccess();
 			}
 		}
-		catch (const FError&)
-		{ // a form that cannot be saved yet says why when it is saved
-		}
-		catch (const FProblem&)
-		{ // untested: as above, for values the server could not take at all
-		}
 		catch (...)
 		{
-			Env->SavepointEnd(Mark, false); // untested: only a bug of the server's own comes here
-			throw;                          // untested: as above
+			Env.SavepointGiveUp(Mark); // untested: only a bug of the server's own comes here
+			throw;                     // untested: as above
 		}
-		Env->SavepointEnd(Mark, false);
-		Env->Access.Forget(); // what was worked out from the change taken back
-		Env->Access.AskAgain();
+		// review: what an app does in a save tried here that no savepoint takes back: files, jobs woken, other connections, memory
+		Env.SavepointEnd(Mark, false);
+		Env.Access.Forget(); // what was worked out from the change taken back
+		Env.Access.AskAgain();
 		return Out;
 	}
 
-	FJson DoExists(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
+	FJson DoExists(const FRequest& ClientRequest, FModelClass* Model, const FJson& In)
 	{
 		RefuseUnknownKeys(In, {"ids"}, "exists");
 		FJson Out = FJson::object();

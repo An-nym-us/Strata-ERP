@@ -5,17 +5,17 @@ import { postOffice } from './mail-journeys.mjs'
 
 // The text of a letter as it was sent: its first part, the way it is written there undone.
 function textOf(letter) {
-  const [, coding, body] = /Content-Transfer-Encoding: (\S+)[\s\S]*?\n\n([\s\S]*?)(?=\n--|$)/i.exec(letter)
-  if (/base64/i.test(coding)) {
+  const [, coding, body] = /Content-Transfer-Encoding: (\S+)[\s\S]*?\n\n([\s\S]*?)(?=\n--|$)/iu.exec(letter)
+  if (/base64/iu.test(coding)) {
     return Buffer.from(body, 'base64').toString('utf8')
   }
-  return body.replace(/=\n/g, '').replace(/=([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+  return body.replace(/[=]\n/gu, '').replace(/[=]([0-9A-F]{2})/gu, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
 }
 
 async function makeDesk({ page, boss, ask }) {
   const make = async (model, values) => (await ask(boss, `/models/${model}/create`, { values })).id
   const find = async (model, domain, fields = ['name']) => (await ask(boss, `/models/${model}/search`, { domain, fields })).records
-  const office = await postOffice()
+  const office = postOffice()
   await ask(boss, '/models/res.config.settings/call/set_values', { args: [{ mail_from: 'mail@walked.example' }] })
   const server = await make('ir.mail_server', { name: 'Walked desk', smtp_host: '127.0.0.1', smtp_port: office.port, smtp_encryption: 'none' })
   await make('ir.config_parameter', { key: 'web.base.url', value: await page.run('location.origin') }) // learned from encrypted logins only
@@ -25,25 +25,24 @@ async function makeDesk({ page, boss, ask }) {
   await make('helpdesk.sla', { name: 'Solved within a day', team_id: team.id, stage_id: stages.Solved, time: 8 })
   await make('helpdesk.sla', { name: 'Urgent ones within the hour', team_id: team.id, stage_id: stages['In Progress'], time: 1, priority: '3' })
   const tag = await make('helpdesk.tag', { name: 'Printers', color: 4 })
-  const ticket = (name, more) => make('helpdesk.ticket', { name, team_id: team.id, ...more })
-  for (const [at, name] of ['The invoice has the wrong address', 'Where is my order?', 'A key on the keyboard is stuck'].entries()) {
-    await ticket(name, { priority: String(at), stage_id: stages[['New', 'In Progress', 'On Hold'][at]], partner_name: ['Ada', 'Ben', 'Cleo'][at] })
-  }
-  return { office, server, team, ticket: await ticket('The printer smokes', { priority: '3', tag_ids: [tag], partner_name: 'Dora', partner_email: 'dora@walked.example' }) }
+  const others = [['The invoice has the wrong address', 'New', 'Ada'], ['Where is my order?', 'In Progress', 'Ben'], ['A key on the keyboard is stuck', 'On Hold', 'Cleo']]
+  await make('helpdesk.ticket', others.map(([name, stage, person], at) => ({ name, team_id: team.id, priority: String(at), stage_id: stages[stage], partner_name: person })))
+  const ticket = await make('helpdesk.ticket', { name: 'The printer smokes', team_id: team.id, priority: '3', tag_ids: [tag], partner_name: 'Dora', partner_email: 'dora@walked.example' })
+  return { office, server, team, ticket }
 }
 
 async function lookOver({ page, menus, until }, { team }) {
-  page.where = 'the help desk at a glance'
+  page.at('the help desk at a glance')
   const { action } = menus.find((one) => one.name === 'Helpdesk').children.find((one) => one.name === 'Overview')
   await page.go(`/a/${action.id ?? action}`)
   await until('the numbers', async () => (await page.count('.tile')) === 6 && !(await page.count('.tile.asked')))
   await until('them to have counted up', () => page.run(`document.querySelectorAll('.tile-number')[1].textContent === '4'`))
   await page.look('.tile-ring')
-  page.where = 'the tickets behind a number'
+  page.at('the tickets behind a number')
   await page.click('.tile', 2)
   await until('the urgent ticket alone', async () => (await page.count('.record-row')) === 1)
   await page.look('.sheet-table')
-  page.where = 'the board of a team'
+  page.at('the board of a team')
   await page.run('history.back()')
   await until('the overview', () => page.count('.card'))
   await page.run(`[...document.querySelectorAll('.card')].find((one) => one.textContent.includes(${valueInCode(team.name)})).click()`)
@@ -52,7 +51,7 @@ async function lookOver({ page, menus, until }, { team }) {
 }
 
 async function solve({ page, boss, ask, until }, { ticket, office }) {
-  page.where = 'solving a ticket'
+  page.at('solving a ticket')
   await page.go(`/a/helpdesk.ticket/${ticket}`)
   await until('the button to take it', () => page.run(`[...document.querySelectorAll('.form-page .btn')].some((one) => one.textContent.trim() === 'Assign to me')`))
   await page.look('.form-body')
@@ -66,14 +65,14 @@ async function solve({ page, boss, ask, until }, { ticket, office }) {
   await page.run(`${step}.click()`)
   await until('it to be solved', async () => (await kept(['close_date'])).close_date)
   await page.look('.form-body')
-  const solved = () => office.letters.find((one) => /Subject: Solved/.test(one))
+  const solved = () => office.letters.find((one) => /Subject: Your request is solved/u.test(one))
   await until('the letter that asks for a rating', solved)
-  return /https?:\S+\/open\/\S+\/good/.exec(textOf(solved()))[0]
+  return /https?:\S+\/open\/\S+\/good/u.exec(textOf(solved()))[0]
 }
 
 // The page is opened as from a mail program: the whole address, and nothing of the client around it.
 async function rate({ page, until }, link, site) {
-  page.where = 'rating a ticket'
+  page.at('rating a ticket')
   await page.send('Page.navigate', { url: link })
   await until('the faces', async () => (await page.run(`document.readyState === 'complete' && document.forms.length`)) > 0)
   await page.look('form')
@@ -92,7 +91,7 @@ export async function answerTicket(world) {
   const site = await page.run('location.origin')
   const link = await solve(world, desk)
   await rate(world, link, site)
-  page.where = 'a ticket that was rated'
+  page.at('a ticket that was rated')
   await page.go(`/a/helpdesk.ticket/${desk.ticket}`)
   await until('what the customer said', () => page.run(`document.querySelector('.form-page')?.textContent.includes('Quick and kind')`))
   await page.look('.form-body')

@@ -2,7 +2,7 @@
 // Apps include Model.h (or BaseModels.h), never this file.
 #pragma once
 
-#include "ModelBasics.h"
+#include "ModelBasics.h" // IWYU pragma: export
 
 namespace Strata
 {
@@ -16,14 +16,17 @@ namespace Strata
 	{
 	public:
 		STRATA_INLINE TValueField(Detail::TFieldDecl<TValueField>& Declaration)
-			: Detail::TFieldMember<ValueType>(Declaration)
+			: Detail::TFieldMember<ValueType>(std::move(Declaration))
 		{
 		}
 		STRATA_INLINE TValueField(Detail::TFieldDecl<TValueField>&& Declaration)
-			: Detail::TFieldMember<ValueType>(Declaration)
+			: Detail::TFieldMember<ValueType>(std::move(Declaration))
 		{
 		}
-		ValueType Get() const
+		TValueField(const TValueField&) = delete;
+		TValueField(TValueField&&) = delete;
+		~TValueField() = default;
+		[[nodiscard]] ValueType Get() const
 		{
 			return this->Owner().Get(this->Key->Field);
 		}
@@ -31,24 +34,32 @@ namespace Strata
 		{
 			return Get();
 		}
-		const TValueField& operator=(std::type_identity_t<ValueType> Value) const
+		const TValueField& operator=(std::type_identity_t<ValueType> NewValue) const
 		{
-			this->Owner().Set(this->Key->Field, Value);
+			this->Owner().Set(this->Key->Field, NewValue);
 			return *this;
 		}
-		const TValueField& operator=(const TValueField& Other) const
+		template <Detail::CNoValueOf<ValueType> OtherType>
+		const TValueField& operator=(const OtherType& Value) const = delete;
+		// Between two of the same field. Where the record's variable is const, the first one above takes the value.
+		TValueField& operator=(const TValueField& Other)
 		{
-			return *this = Other.Get();
+			this->operator=(Other.Get()); // onto itself too: that is a write, as in Odoo
+			return *this;
+		}
+		TValueField& operator=(TValueField&& Other) noexcept(false)
+		{
+			return *this = std::as_const(Other);
 		}
 		template <class OtherType>
 			requires(!std::derived_from<OtherType, Detail::TFieldMember<ValueType>>) && requires(ValueType Mine, const OtherType& Theirs) { Mine == Theirs; }
 		friend bool operator==(const TValueField& Left, const OtherType& Right)
 		{
-			return Left.Get() == Right;
+			return Detail::IsExactly(Left.Get(), Right);
 		}
 		friend bool operator==(const TValueField& Left, const TValueField& Right)
 		{
-			return Left.Get() == Right.Get();
+			return Detail::IsExactly(Left.Get(), Right.Get());
 		}
 
 		// Text fields join with text:  "Hello " + Partner.Name
@@ -96,14 +107,17 @@ namespace Strata
 	{
 	public:
 		STRATA_INLINE FMany2one(Detail::TFieldDecl<FMany2one>& Declaration)
-			: Detail::TFieldMember<FRecordset>(Declaration)
+			: Detail::TFieldMember<FRecordset>(std::move(Declaration))
 		{
 		}
 		STRATA_INLINE FMany2one(Detail::TFieldDecl<FMany2one>&& Declaration)
-			: Detail::TFieldMember<FRecordset>(Declaration)
+			: Detail::TFieldMember<FRecordset>(std::move(Declaration))
 		{
 		}
-		FRecordset Get() const
+		FMany2one(const FMany2one&) = delete;
+		FMany2one(FMany2one&&) = delete;
+		~FMany2one() = default;
+		[[nodiscard]] FRecordset Get() const
 		{
 			return Owner().Get(Key->Field);
 		}
@@ -112,7 +126,7 @@ namespace Strata
 			return Get();
 		}
 		// The linked record's id; 0 when there is none.
-		st_id Id() const
+		[[nodiscard]] st_id Id() const
 		{
 			const FRecordset Linked = Get();
 			return Linked.IsEmpty() ? 0 : Linked.Id();
@@ -129,12 +143,22 @@ namespace Strata
 		}
 		const FMany2one& operator=(const FRecordset& Record) const
 		{
+			if (!Record.IsEmpty())
+			{
+				Record.EnsureOne(); // two are not one: refused, as in Odoo
+			}
 			Owner().Set(Key->Text, Record.IsEmpty() ? FValue() : FValue::Ref(Record.Id()));
 			return *this;
 		}
-		const FMany2one& operator=(const FMany2one& Other) const
+		// Between two of the same field. Where the record's variable is const, the one above takes the value.
+		FMany2one& operator=(const FMany2one& Other)
 		{
-			return *this = Other.Get();
+			this->operator=(Other.Get()); // onto itself too: that is a write, as in Odoo
+			return *this;
+		}
+		FMany2one& operator=(FMany2one&& Other) noexcept(false)
+		{
+			return *this = std::as_const(Other);
 		}
 	};
 
@@ -146,7 +170,17 @@ namespace Strata
 		struct FHolder
 		{
 			ModelType Record;
-			ModelType* operator->()
+
+			explicit FHolder(const FRecordset& Linked)
+				: Record(Cast<ModelType>(Linked))
+			{
+			}
+			FHolder(const FHolder&) = delete;
+			FHolder& operator=(const FHolder&) = delete;
+			FHolder(FHolder&&) = delete;
+			FHolder& operator=(FHolder&&) = delete;
+			~FHolder() = default;
+			ModelType* operator->() noexcept
 			{
 				return &Record;
 			}
@@ -158,14 +192,26 @@ namespace Strata
 		{
 		}
 		STRATA_INLINE TMany2one(Detail::TFieldDecl<FMany2one>&& Declaration)
-			: FMany2one(Declaration)
+			: FMany2one(std::move(Declaration))
 		{
 		}
+		TMany2one(const TMany2one&) = delete;
+		TMany2one(TMany2one&&) = delete;
+		~TMany2one() = default;
 		FHolder operator->() const
 		{
-			return FHolder{Cast<ModelType>(Get())};
+			return FHolder(Get());
 		}
 		using FMany2one::operator=;
+		TMany2one& operator=(const TMany2one& Other)
+		{
+			this->operator=(Other.Get());
+			return *this;
+		}
+		TMany2one& operator=(TMany2one&& Other) noexcept(false)
+		{
+			return *this = std::as_const(Other);
+		}
 	};
 
 	// A link to one record of any of the models the field names. Reads as that record: empty when there
@@ -174,14 +220,17 @@ namespace Strata
 	{
 	public:
 		STRATA_INLINE FReference(Detail::TFieldDecl<FReference>& Declaration)
-			: Detail::TFieldMember<FRecordset>(Declaration)
+			: Detail::TFieldMember<FRecordset>(std::move(Declaration))
 		{
 		}
 		STRATA_INLINE FReference(Detail::TFieldDecl<FReference>&& Declaration)
-			: Detail::TFieldMember<FRecordset>(Declaration)
+			: Detail::TFieldMember<FRecordset>(std::move(Declaration))
 		{
 		}
-		FRecordset Get() const
+		FReference(const FReference&) = delete;
+		FReference(FReference&&) = delete;
+		~FReference() = default;
+		[[nodiscard]] FRecordset Get() const
 		{
 			return Owner().Related(Key->Text);
 		}
@@ -195,13 +244,23 @@ namespace Strata
 		}
 		const FReference& operator=(const FRecordset& Record) const
 		{
+			if (!Record.IsEmpty())
+			{
+				Record.EnsureOne();
+			}
 			const std::string To = Record.IsEmpty() ? std::string() : Record.Model() + "," + std::to_string(Record.Id());
 			Owner().Set(Key->Text, To.empty() ? FValue() : FValue(std::string_view(To)));
 			return *this;
 		}
-		const FReference& operator=(const FReference& Other) const
+		// Between two of the same field. Where the record's variable is const, the one above takes the value.
+		FReference& operator=(const FReference& Other)
 		{
-			return *this = Other.Get();
+			this->operator=(Other.Get()); // onto itself too: that is a write, as in Odoo
+			return *this;
+		}
+		FReference& operator=(FReference&& Other) noexcept(false)
+		{
+			return *this = std::as_const(Other);
 		}
 	};
 
@@ -211,14 +270,17 @@ namespace Strata
 	{
 	public:
 		STRATA_INLINE TManyField(Detail::TFieldDecl<TManyField>& Declaration)
-			: Detail::TFieldMember<FRecordset>(Declaration)
+			: Detail::TFieldMember<FRecordset>(std::move(Declaration))
 		{
 		}
 		STRATA_INLINE TManyField(Detail::TFieldDecl<TManyField>&& Declaration)
-			: Detail::TFieldMember<FRecordset>(Declaration)
+			: Detail::TFieldMember<FRecordset>(std::move(Declaration))
 		{
 		}
-		FRecordset Get() const
+		TManyField(const TManyField&) = delete;
+		TManyField(TManyField&&) = delete;
+		~TManyField() = default;
+		[[nodiscard]] FRecordset Get() const
 		{
 			return Owner().Get(Key->Field);
 		}
@@ -226,11 +288,11 @@ namespace Strata
 		{
 			return Get();
 		}
-		uint32_t Num() const
+		[[nodiscard]] uint32_t Num() const
 		{
 			return Get().Num();
 		}
-		bool IsEmpty() const
+		[[nodiscard]] bool IsEmpty() const
 		{
 			return Get().IsEmpty();
 		}
@@ -241,10 +303,10 @@ namespace Strata
 			return Cast<ModelType>(Get());
 		}
 		// The total of one of their fields, by name: Order.LineIds.Sum("price")
-		double Sum(std::string_view Field) const
+		[[nodiscard]] double Sum(const std::string_view& Field) const
 		{
 			double Total = 0;
-			for (FRecordset Record : Get())
+			for (const FRecordset&& Record : Get())
 			{
 				Total += Record.Get(Field).AsFloat();
 			}
@@ -256,9 +318,15 @@ namespace Strata
 			Owner().Set(Key->Text, FValue::Ids(Records));
 			return *this;
 		}
-		const TManyField& operator=(const TManyField& Other) const
+		// Between two of the same field. Where the record's variable is const, the one above takes the value.
+		TManyField& operator=(const TManyField& Other)
 		{
-			return *this = Other.Get();
+			this->operator=(Other.Get()); // onto itself too: that is a write, as in Odoo
+			return *this;
+		}
+		TManyField& operator=(TManyField&& Other) noexcept(false)
+		{
+			return *this = std::as_const(Other);
 		}
 	};
 	using FOne2many = TManyField<ST_F_ONE2MANY>;
@@ -276,24 +344,40 @@ namespace Strata
 		{
 		}
 		STRATA_INLINE TTypedMany(Detail::TFieldDecl<TManyField<Kind>>&& Declaration)
-			: TManyField<Kind>(Declaration)
+			: TManyField<Kind>(std::move(Declaration))
 		{
 		}
-		auto begin() const
+		TTypedMany(const TTypedMany&) = delete;
+		TTypedMany(TTypedMany&&) = delete;
+		~TTypedMany() = default;
+		[[nodiscard]] auto begin() const
 		{
 			return Detail::TRowIterator<ModelType>(this->Get());
 		}
-		auto end() const
+		[[nodiscard]] auto end() const noexcept
 		{
 			return Detail::FRowEnd{};
 		}
 		// Straight from the column: no record is visited one by one.
-		double Sum(FFloat ModelType::* Member) const
+		[[nodiscard]] double Sum(FFloat ModelType::* Member) const
 		{
+			if (!static_cast<bool>(Member))
+			{
+				Detail::NothingPointedAt();
+			}
 			return this->Get().Sum((ModelType::Prototype().*Member).FieldKey());
 		}
 		using TManyField<Kind>::Sum;
 		using TManyField<Kind>::operator=;
+		TTypedMany& operator=(const TTypedMany& Other)
+		{
+			this->operator=(Other.Get());
+			return *this;
+		}
+		TTypedMany& operator=(TTypedMany&& Other) noexcept(false)
+		{
+			return *this = std::as_const(Other);
+		}
 	};
 	template <class ModelType>
 	using TOne2many = TTypedMany<ModelType, ST_F_ONE2MANY>;

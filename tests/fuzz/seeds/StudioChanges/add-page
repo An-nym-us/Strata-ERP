@@ -1,0 +1,1 @@
+[{"do":"add","new":{"tag":"field","name":"count"},"where":"after","at":{"tag":"field","name":"code","nth":1}},{"do":"add","new":{"tag":"group","name":"studio_more"},"where":"inside","at":{"tag":"sheet","nth":1}},{"do":"set","what":{"tag":"field","name":"code","nth":1},"attribute":"invisible","value":"1"}]

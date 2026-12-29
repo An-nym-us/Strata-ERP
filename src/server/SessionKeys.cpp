@@ -1,6 +1,12 @@
 // The API keys of a person: /api/session/apikeys.
 #include "login/ApiKeys.h"
+#include "Strata/Sdk.h"
+#include "Strata/Server.h"
 #include "server/SessionParts.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
 
 namespace Strata::Server::Session
 {
@@ -82,9 +88,9 @@ namespace Strata::Server::Session
 
 	void AddKeyRoutes(FRoutes& Routes)
 	{
-		Routes["apikeys"] = {OwnKeys, MakeKey, FRoute::Session, FRoute::AnyWay};
-		Routes["apikeys/of"] = {nullptr, KeysOfAnother};
-		Routes["apikeys/revoke"] = {nullptr, RevokeKey};
+		Routes["apikeys"] = {.Get = OwnKeys, .Post = MakeKey, .Who = FRoute::EWho::Session, .WhoGets = FRoute::EWho::AnyWay};
+		Routes["apikeys/of"] = {.Get = nullptr, .Post = KeysOfAnother};
+		Routes["apikeys/revoke"] = {.Get = nullptr, .Post = RevokeKey};
 	}
 
 } // namespace Strata::Server::Session

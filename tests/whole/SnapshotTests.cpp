@@ -4,27 +4,37 @@
 // A change that is meant is accepted with `tools\test.ps1 -Accept`, and then shows
 // as changed lines in the commit, to be read there.
 #include "Harness.h"
+#include "Strata/Base.h"
+#include "Strata/Host.h"
 #include "access/Access.h"
+#include "basics/Values.h"
+#include "records/Environment.h"
 
-#include <regex>
+#include <array>
+#include <cstdint>
+#include <set>
+#include <string>
+#include <utility>
+
+#include <Strata/TextPatterns.h>
 
 using namespace Strata;
 
 namespace
 {
 	// The apps that are shipped; the snapshots are of a database that has them all.
-	const FStrings Shipped{"contacts", "sale", "loyalty", "project", "resource", "helpdesk"};
+	constexpr std::array<const char*, 10> Shipped{{"contacts", "sale", "loyalty", "project", "resource", "helpdesk", "stock", "purchase", "studio", "website"}};
 
 	// The external id of a record, or its name in quotes where it has none.
-	std::string IdOf(FEnv& Env, const FRecordset& Record)
+	std::string IdOf(const FEnv& Env, const FRecordset& Record)
 	{
-		const FRecordset Row = Base::Search(Env["ir.model.data"], FDomain{{"model", ST_EQ, Record.Model()}, {"res_id", ST_EQ, static_cast<int64_t>(Record.Id())}}.Limit(1));
+		const FRecordset Row = Base::Search(Env["ir.model.data"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = Record.Model()}, {.Field = "res_id", .OperatorCode = ST_EQ, .Value = NumberAs<int64_t>(Record.Id())}}.Limit(1));
 		return Row.IsEmpty() ? "\"" + std::string(Base::DisplayName(Record)) + "\"" : std::string(Row.Get("module").AsStr()) + "." + std::string(Row.Get("name").AsStr());
 	}
-	std::string IdsText(FEnv& Env, const FRecordset& Records)
+	std::string IdsText(const FEnv& Env, const FRecordset& Records)
 	{
 		std::set<std::string> Names;
-		for (const FRecordset Record : Records)
+		for (const FRecordset&& Record : Records)
 		{
 			Names.insert(IdOf(Env, Record));
 		}
@@ -44,18 +54,18 @@ namespace
 		}
 		return Out.empty() ? "nothing" : Out;
 	}
-	FRecordset Every(FEnv& Env, const char* Model)
+	FRecordset Every(const FEnv& Env, const char* Model)
 	{
 		return Base::Search(Env[Model], FDomain().WithArchived());
 	}
 
 	// Everything that decides who may do what, one line each.
-	std::string AccessText(FEnv& Env)
+	std::string AccessText(const FEnv& Env)
 	{
 		std::set<std::string> Lines;
 		const auto Off = [](const FRecordset& Row)
 		{ return std::string(Row.Get("active").AsBool() ? "" : " (off)"); };
-		for (const FRecordset Role : Every(Env, "res.groups"))
+		for (const FRecordset&& Role : Every(Env, "res.groups"))
 		{
 			Lines.insert("role    " + IdOf(Env, Role) + " includes [" + IdsText(Env, Role.Related("implied_ids")) + "] held by [" + IdsText(Env, Role.Related("user_ids")) + "]");
 		}
@@ -63,39 +73,39 @@ namespace
 		// it is taken away at the end of the sync that gave it (KeepPublicUserAsShipped, ROADMAP 458); the snapshot world
 		// fails on the notice that says so, so that it is seen.
 		Lines.insert("public  whoever is not logged in holds [" + IdsText(Env, Env.Ref("base.user_public").Related("group_ids")) + "]");
-		for (const FRecordset Row : Every(Env, "ir.model.access"))
+		for (const FRecordset&& Row : Every(Env, "ir.model.access"))
 		{
 			const FRecordset Role = Row.Related("group_id");
 			Lines.insert("right   " + std::string(Row.Related("model_id").Get("model").AsStr()) + ": " + (Role.IsEmpty() ? "everyone" : IdOf(Env, Role)) + " " + std::string(Row.Get("mode").AsStr()) + " " + Perms(Row) + Off(Row));
 		}
-		for (const FRecordset Rule : Every(Env, "ir.rule"))
+		for (const FRecordset&& Rule : Every(Env, "ir.rule"))
 		{ // a rule a role forbids or removes says so: shown as "for []" alone it would read as one for everybody
 			std::string Switched;
 			for (const auto& [Field, Words] : {std::pair{"forbid_rule_ids", " forbidden for ["}, std::pair{"remove_rule_ids", " removed for ["}})
 			{
-				const FRecordset Roles = Base::Search(Env["res.groups"], FDomain{{Field, ST_EQ, FValue::Ref(Rule.Id())}});
+				const FRecordset Roles = Base::Search(Env["res.groups"], FDomain{{.Field = Field, .OperatorCode = ST_EQ, .Value = FValue::Ref(Rule.Id())}});
 				Switched += Roles.IsEmpty() ? "" : Words + IdsText(Env, Roles) + "]";
 			}
 			Lines.insert("rule    " + std::string(Rule.Related("model_id").Get("model").AsStr()) + ": " + IdOf(Env, Rule) + " for [" + IdsText(Env, Rule.Related("groups")) + "]" + Switched + " " + Perms(Rule) + " where " +
 			             std::string(Rule.Get("domain_force").AsStr()) + Off(Rule));
 		}
-		for (const FRecordset View : Every(Env, "ir.ui.view"))
+		for (const FRecordset&& View : Every(Env, "ir.ui.view"))
 		{
 			const std::string Arch(View.Get("arch").AsStr());
-			static const std::regex Named("groups=\"([^\"]*)\"");
+			const std::regex Named("groups=\"([^\"]*)\"");
 			for (std::sregex_iterator At(Arch.begin(), Arch.end(), Named), End; At != End; ++At)
 			{
-				Lines.insert("shown   a part of " + IdOf(Env, View) + " to [" + (*At)[1].str() + "]");
+				Lines.insert("shown   a part of " + IdOf(Env, View) + " to [" + At->str(1) + "]");
 			}
 		}
 		std::set<std::string> WithRows; // models that rows of ir.model.access speak of
-		for (const FRecordset Row : Every(Env, "ir.model.access"))
+		for (const FRecordset&& Row : Every(Env, "ir.model.access"))
 		{
 			WithRows.insert(std::string(Row.Related("model_id").Get("model").AsStr()));
 		}
 		for (const auto& Model : Core::Owner(Env.Raw())->ModelRegistry->AllModels())
 		{
-			if (!Model->bAbstract && !Model->bByCode && !Model->Through && !WithRows.contains(Model->NameText))
+			if (!Model->bAbstract && !Model->bByCode && (Model->Through == 0U) && !WithRows.contains(Model->NameText))
 			{
 				Lines.insert("model   " + Model->NameText + " has no rows of rights: Settings may do everything on it");
 			}
@@ -105,7 +115,7 @@ namespace
 				{
 					continue;
 				}
-				for (const FRecordset Row : Every(Env, Model->NameText.c_str()))
+				for (const FRecordset&& Row : Every(Env, Model->NameText.c_str()))
 				{
 					const FRecordset Roles = Row.Related(Core::NameToText(Field.Name));
 					if (!Roles.IsEmpty())
@@ -122,7 +132,7 @@ namespace
 			{
 				Lines.insert("model   " + Model->NameText + " is written by its own methods alone, whatever the rights say");
 			}
-			if (!Model->bAbstract && Model->Through)
+			if (!Model->bAbstract && (Model->Through != 0U))
 			{
 				Lines.insert("model   " + Model->NameText + " is for whoever may open, or change, the record in its " + Core::NameToText(Model->Through));
 			}
@@ -133,7 +143,7 @@ namespace
 				{
 					Roles += (Roles.empty() ? "" : ", ") + Role;
 				}
-				const bool bSecret = (Field.Flags & ST_FF_SECRET) != 0;
+				const bool bSecret = (Field.Flags & static_cast<uint32_t>(ST_FF_SECRET)) != 0;
 				if ((bSecret || !Roles.empty()) && !Field.bInherited)
 				{
 					Lines.insert("field   " + Model->NameText + "." + Core::NameToText(Field.Name) + (bSecret ? " is never sent" : " for [" + Roles + "]"));
@@ -150,10 +160,10 @@ namespace
 
 	// Every column and relation table the database keeps: a line that goes or changes is data that
 	// a database in use would lose.
-	std::string StoredText(FEnv& Env)
+	std::string StoredText(const FEnv& Env)
 	{
-		static const std::map<uint32_t, const char*> Types{{ST_F_BOOL, "boolean"}, {ST_F_INT, "integer"}, {ST_F_FLOAT, "float"}, {ST_F_CHAR, "char"}, {ST_F_TEXT, "text"}, {ST_F_SELECTION, "selection"}, {ST_F_MANY2ONE, "link"}, {ST_F_MANY2MANY, "links"}, {ST_F_DATE, "date"}, {ST_F_DATETIME, "datetime"}, {ST_F_MONETARY, "monetary"}, {ST_F_HTML, "html"}, {ST_F_BINARY, "binary"}, {ST_F_JSON, "json"}, {ST_F_REFERENCE, "reference"}};
-		static const std::map<uint32_t, const char*> Gone{{ST_OD_CASCADE, "goes with it"}, {ST_OD_RESTRICT, "keeps it from being deleted"}, {ST_OD_SET_NULL, "is cleared"}};
+		static constexpr auto Types = FixedMap<uint32_t, std::string_view>({{ST_F_BOOL, "boolean"}, {ST_F_INT, "integer"}, {ST_F_FLOAT, "float"}, {ST_F_CHAR, "char"}, {ST_F_TEXT, "text"}, {ST_F_SELECTION, "selection"}, {ST_F_MANY2ONE, "link"}, {ST_F_MANY2MANY, "links"}, {ST_F_DATE, "date"}, {ST_F_DATETIME, "datetime"}, {ST_F_MONETARY, "monetary"}, {ST_F_HTML, "html"}, {ST_F_BINARY, "binary"}, {ST_F_JSON, "json"}, {ST_F_REFERENCE, "reference"}});
+		static constexpr auto Gone = FixedMap<uint32_t, std::string_view>({{ST_OD_CASCADE, "goes with it"}, {ST_OD_RESTRICT, "keeps it from being deleted"}, {ST_OD_SET_NULL, "is cleared"}});
 		std::set<std::string> Lines;
 		for (const auto& Model : Core::Owner(Env.Raw())->ModelRegistry->AllModels())
 		{
@@ -163,15 +173,15 @@ namespace
 				{
 					continue;
 				}
-				std::string Line = Model->NameText + "." + Core::NameToText(Field.Name) + " " + Types.at(Field.Type);
+				std::string Line = Model->NameText + "." + Core::NameToText(Field.Name) + " " + std::string(Types.at(Field.Type));
 				if (Field.Type == ST_F_MANY2MANY)
 				{
 					Line += " to " + Core::NameToText(Field.Comodel) + " in " + Field.RelationTableName + "(" + Field.RelationColumn1 + ", " + Field.RelationColumn2 + ")";
 				}
 				else
 				{
-					Line += Field.Type == ST_F_MANY2ONE ? " to " + Core::NameToText(Field.Comodel) + ", " + Gone.at(Field.Ondelete) : "";
-					Line += Field.Size ? " of " + std::to_string(Field.Size) : "";
+					Line += Field.Type == ST_F_MANY2ONE ? " to " + Core::NameToText(Field.Comodel) + ", " + std::string(Gone.at(Field.Ondelete)) : "";
+					Line += (Field.Size != 0U) ? " of " + std::to_string(Field.Size) : "";
 					Line += Field.Required() ? ", required" : "";
 					Line += Field.bIndex ? ", indexed" : "";
 					Line += Field.bTextIndex ? ", any part of it indexed" : "";
@@ -194,24 +204,27 @@ namespace
 		}
 		return Out;
 	}
+
+	void WholeSnapshotTestsEach()
+	{
+		Run("snapshot: who may do what is what was last reviewed", [&]
+		{
+			Begin({Shipped.begin(), Shipped.end()});
+			auto Handle = Host::NewEnv();
+			const FEnv Env(Handle.get());
+			CompareSnapshot("access", AccessText(Env));
+			// The shipped apps give the public user nothing that the sync had to take away (its line above cannot show it).
+			CHECK(Base::Search(Env["ir.notice"], FDomain{{"key", ST_EQ, "base.user_public"}}).IsEmpty());
+		});
+		Run("snapshot: what the database keeps is what was last reviewed", [&]
+		{
+			Begin({Shipped.begin(), Shipped.end()});
+			auto Handle = Host::NewEnv();
+			const FEnv Env(Handle.get());
+			CompareSnapshot("stored", StoredText(Env));
+		});
+	}
 } // namespace
 
-static const FArea GArea("snapshots", {}, []
-{
-	Run("snapshot: who may do what is what was last reviewed", [&]
-	{
-		Begin(Shipped);
-		auto Handle = Host::NewEnv();
-		FEnv Env(Handle.get());
-		CompareSnapshot("access", AccessText(Env));
-		// The shipped apps give the public user nothing that the sync had to take away (its line above cannot show it).
-		CHECK(Base::Search(Env["ir.notice"], FDomain{{"key", ST_EQ, "base.user_public"}}).IsEmpty());
-	});
-	Run("snapshot: what the database keeps is what was last reviewed", [&]
-	{
-		Begin(Shipped);
-		auto Handle = Host::NewEnv();
-		FEnv Env(Handle.get());
-		CompareSnapshot("stored", StoredText(Env));
-	});
-});
+extern const FArea WholeSnapshotTests;
+constinit const FArea WholeSnapshotTests("snapshots", {}, WholeSnapshotTestsEach);

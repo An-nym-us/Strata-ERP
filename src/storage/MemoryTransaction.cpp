@@ -1,17 +1,52 @@
 // Savepoints, taking changes back, and waiting for a row (MemoryTransaction.h).
 #include "storage/MemoryTransaction.h"
+#include "Strata/Sdk.h"
+#include "storage/MemoryTables.h"
+#include "storage/Store.h"
 
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <string>
 
 namespace Strata::Core
 {
+	namespace
+	{
+		std::atomic<int64_t> WaitingInEveryStore = 0; // TransactionsWaitingInMemory
+
+		// Counts a transaction as waiting for as long as it is.
+		struct FCountedWait
+		{
+			FCountedWait() noexcept
+			{
+				++WaitingInEveryStore;
+			}
+			~FCountedWait()
+			{
+				--WaitingInEveryStore;
+			}
+			FCountedWait(const FCountedWait&) = delete;
+			FCountedWait& operator=(const FCountedWait&) = delete;
+			FCountedWait(FCountedWait&&) = delete;
+			FCountedWait& operator=(FCountedWait&&) = delete;
+		};
+	} // namespace
+
+	int64_t TransactionsWaitingInMemory() noexcept
+	{
+		return WaitingInEveryStore;
+	}
 
 	void FMemoryUndo::TakeBackTo(const std::string& Name, FMemoryTables& Tables)
 	{
 		const size_t Found = FindSavepoint(Name);
 		if (Found < Savepoints.size()) // untested (always so; < as <=): only a savepoint that was set is ever asked for
 		{
-			TakeBackStepsAfter(Savepoints[Found].second, Tables);
+			TakeBackStepsAfter(Savepoints.at(Found).second, Tables);
 			Savepoints.resize(Found + 1);
 		}
 	}
@@ -34,7 +69,7 @@ namespace Strata::Core
 	{
 		for (size_t Index = Savepoints.size(); Index-- > 0;)
 		{
-			if (Savepoints[Index].first == Name)
+			if (Savepoints.at(Index).first == Name)
 			{
 				return Index;
 			}
@@ -42,63 +77,77 @@ namespace Strata::Core
 		return Savepoints.size();
 	}
 
+	// Whom one waits for is whoever keeps the row it waits for now: a row let go of meanwhile, whose waiter has yet to wake,
+	// ends the line, also when the one that let go of it keeps others (418).
 	bool FMemoryRowLocks::WouldWaitForever(const IStore* Holder, const IStore* Owner) const
 	{
-		for (auto Next = Waiting.find(Holder); Next != Waiting.end(); Next = Waiting.find(Next->second))
+		for (auto Next = Waiting.find(Holder); Next != Waiting.end();)
 		{
-			if (Next->second == Owner)
+			const auto Keeping = Owners.find(Next->second);
+			if (Keeping == Owners.end()) // untested: without it the end of the map is read past, which only the sanitizers see
+			{
+				return false;
+			}
+			if (Keeping->second == Owner)
 			{
 				return true;
 			}
+			Next = Waiting.find(Keeping->second);
 		}
 		return false;
 	}
 
-	void FMemoryRowLocks::Take(std::unique_lock<std::mutex>& StoreLock, const std::string& Table, st_id Id, const IStore* Owner)
+	FMemoryRowLocks::EKept FMemoryRowLocks::Take(std::unique_lock<std::mutex>& StoreLock, const std::string& Table, st_id Id, const IStore* Owner)
 	{
-		const auto Until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		// As long as a test waits for what is to come (Becomes in tests/Harness.h): the memory store is the tests' alone, and a
+		// busy computer must not end a wait a test is about to end itself.
+		const auto Until = std::chrono::steady_clock::now() + std::chrono::minutes(5);
 		for (;;)
 		{
-			const IStore*& Holder = Owners[{Table, Id}];
-			if (!Holder || Holder == Owner)
+			if (const EKept Kept = TakeIfFree(Table, Id, Owner); Kept != EKept::ByOthers)
 			{
-				Holder = Owner;
-				return;
+				return Kept;
 			}
+			const IStore* Holder = Owners[{Table, Id}];
 			if (WouldWaitForever(Holder, Owner))
 			{
 				throw FError("Somebody else changed the same records at the same time: try again");
 			}
-			Waiting[Owner] = Holder;
-			const std::cv_status Woken = Released.wait_until(StoreLock, Until);
+			Waiting[Owner] = {Table, Id};
+			const std::cv_status Woken = [&]
+			{
+				const FCountedWait Counted;
+				return Released.wait_until(StoreLock, Until);
+			}();
 			Waiting.erase(Owner);
-			if (Woken == std::cv_status::timeout) // untested: a test would wait the thirty seconds
+			if (Woken == std::cv_status::timeout) // untested: a test would wait the five minutes
 			{
 				throw FError("this record is being changed by somebody else: try again"); // untested: as above
 			}
 		}
 	}
 
-	bool FMemoryRowLocks::TakeIfFree(const std::string& Table, st_id Id, const IStore* Owner)
+	FMemoryRowLocks::EKept FMemoryRowLocks::TakeIfFree(const std::string& Table, st_id Id, const IStore* Owner)
 	{
 		const IStore*& Holder = Owners[{Table, Id}];
-		if (Holder && Holder != Owner)
+		if (Holder != nullptr)
 		{
-			return false;
+			return Holder == Owner ? EKept::Before : EKept::ByOthers;
 		}
 		Holder = Owner;
-		return true;
+		return EKept::Now;
+	}
+
+	void FMemoryRowLocks::LetGoOfOne(const std::string& Table, st_id Id)
+	{
+		Owners.erase({Table, Id});
+		Released.notify_all();
 	}
 
 	void FMemoryRowLocks::LetGo(const IStore* Owner)
 	{
 		std::erase_if(Owners, [Owner](const auto& One)
 		{ return One.second == Owner; });
-		// Whoever waited for this one waits for nobody from now on, though their thread has yet to wake: this owner may be
-		// back for a row of theirs before that, and it is no circle.
-		std::erase_if(Waiting, [Owner](const auto& One)
-		{ return One.second == Owner; });
-		// untested: who waits looks for themselves as well, only later
 		Released.notify_all();
 	}
 

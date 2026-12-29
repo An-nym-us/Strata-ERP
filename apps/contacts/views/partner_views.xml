@@ -8,6 +8,11 @@
         <field name="arch" type="xml">
             <form string="Contact">
                 <sheet>
+                    <!-- Smart buttons of other apps go in here: how many of their records belong to the contact. -->
+                    <div name="button_box" class="oe_button_box">
+                        <button type="linked" name="res.company.partner_id" invisible="1"/>
+                        <button type="linked" name="mail.mail.partner_id" invisible="1"/>
+                    </div>
                     <field name="image_1920" class="oe_avatar"/>
                     <group>
                         <group name="main">

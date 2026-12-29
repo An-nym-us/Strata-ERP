@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A contact's transfers, and what is said to whoever makes one for them; and the switch for it on the Settings screen. -->
+<odoo>
+    <record id="action_partner_transfers" model="ir.actions.act_window">
+        <field name="name">Transfers of the Contact</field>
+        <field name="res_model">stock.picking</field>
+        <field name="view_mode">list,kanban,calendar,form</field>
+        <field name="domain">[('partner_id', 'child_of', active_id)]</field>
+        <field name="context">{'default_partner_id': active_id}</field>
+        <field name="search_view_id" ref="view_picking_search"/>
+        <field name="help" type="html"><p>Nothing was received from this contact or delivered to them yet.</p></field>
+    </record>
+    <record id="view_partner_form_stock" model="ir.ui.view">
+        <field name="name">res.partner.form.stock</field>
+        <field name="model">res.partner</field>
+        <field name="inherit_id" ref="contacts.view_partner_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button type="linked" name="stock.picking.partner_id" string="Transfers" icon="truck" action="%(action_partner_transfers)d" groups="stock.group_stock_user"/>
+                <!-- Links to a contact that nobody looks for on it: whose goods these are, and what the transfers show. -->
+                <button type="linked" name="stock.warehouse.partner_id" invisible="1"/>
+                <button type="linked" name="stock.rule.partner_address_id" invisible="1"/>
+                <button type="linked" name="stock.quant.owner_id" invisible="1"/>
+                <button type="linked" name="stock.move.line.owner_id" invisible="1"/>
+                <button type="linked" name="stock.move.partner_id" invisible="1"/>
+                <button type="linked" name="stock.scrap.owner_id" invisible="1"/>
+            </xpath>
+            <xpath expr="//sheet" position="inside">
+                <group string="Inventory" name="inventory" groups="stock.group_stock_user">
+                    <field name="property_stock_customer" groups="stock.group_stock_multi_locations"/>
+                    <field name="property_stock_supplier" groups="stock.group_stock_multi_locations"/>
+                    <field name="picking_warn" groups="stock.group_warning_stock"/>
+                    <field name="picking_warn_msg" groups="stock.group_warning_stock" invisible="picking_warn == 'no-message'" required="picking_warn != 'no-message'"/>
+                </group>
+            </xpath>
+        </field>
+    </record>
+    <!-- The warehouse a user works in: on their form for who keeps the users, and in their own Preferences. -->
+    <record id="view_users_form_stock" model="ir.ui.view">
+        <field name="name">res.users.form.stock</field>
+        <field name="model">res.users</field>
+        <field name="inherit_id" ref="base.view_users_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet/group" position="inside">
+                <group string="Inventory" name="inventory" groups="stock.group_stock_user">
+                    <field name="property_warehouse_id"/>
+                </group>
+            </xpath>
+        </field>
+    </record>
+    <record id="res_users_settings_view_form_stock" model="ir.ui.view">
+        <field name="name">res.users.settings.form.stock</field>
+        <field name="model">res.users.settings</field>
+        <field name="inherit_id" ref="base.res_users_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//app[@name='preferences']" position="inside">
+                <block title="Inventory" name="inventory" groups="stock.group_stock_user">
+                    <setting id="property_warehouse_id">
+                        <field name="property_warehouse_id"/>
+                    </setting>
+                </block>
+            </xpath>
+        </field>
+    </record>
+    <record id="res_config_settings_view_form_screens" model="ir.ui.view">
+        <field name="name">res.config.settings.form.stock.screens</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="base.res_config_settings_view_form"/>
+        <field name="priority">20</field>
+        <field name="arch" type="xml">
+            <xpath expr="//app[@name='stock']" position="inside">
+                <block title="Operations" name="operations_setting_container">
+                    <setting id="group_warning_stock">
+                        <field name="group_warning_stock"/>
+                    </setting>
+                </block>
+            </xpath>
+        </field>
+    </record>
+</odoo>

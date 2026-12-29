@@ -1,5 +1,15 @@
 // What the routes under /api/session share (SessionParts.h).
 #include "server/SessionParts.h"
+#include "Strata/Server.h"
+#include "basics/OutsideJson.h"
+#include "login/Auth.h"
+#include "server/Session.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <utility>
 
 #include <Strata/Sdk.h>
 
@@ -18,7 +28,7 @@ namespace Strata::Server::Session
 	{
 		FJson Error = FJson::object();
 		Error["message"] = Message;
-		if (Code)
+		if (Code != nullptr)
 		{
 			Error["code"] = Code;
 		}
@@ -40,13 +50,13 @@ namespace Strata::Server::Session
 		{
 			return {};
 		}
-		const std::string& Text = In[Name].get_ref<const std::string&>();
+		const auto& Text = In[Name].get_ref<const std::string&>();
 		return Text.size() > Longest ? std::string() : Text;
 	}
 
 	std::optional<st_id> IdOf(const FJson& Given)
 	{
-		return Given.contains("id") && Given["id"].is_number_integer() ? std::optional<st_id>(Given["id"].get<st_id>()) : std::nullopt;
+		return Given.contains("id") ? Core::WholeNumberIn(Given["id"]) : std::nullopt;
 	}
 
 	std::optional<int64_t> UntilOf(const FJson& Given)
@@ -89,7 +99,7 @@ namespace Strata::Server::Session
 
 	FJson MomentJson(int64_t Micros)
 	{
-		return Micros ? FJson(FDatetimeValue{Micros}.ToString()) : FJson();
+		return (Micros != 0) ? FJson(FDatetimeValue{Micros}.ToString()) : FJson();
 	}
 
 	FReply OfAnother(const FAsked& Asked, const std::function<FReply(st_id)>& Show)
@@ -99,7 +109,11 @@ namespace Strata::Server::Session
 			return Refuse(403, "only someone who manages users (Access Rights) sees another user's keys and logins");
 		}
 		const std::optional<st_id> Whose = IdOf(Asked.Given);
-		return Whose ? Show(*Whose) : Refuse(422, "say whose: {\"id\": <the user's id>}");
+		if (!Whose)
+		{
+			return Refuse(422, "say whose: {\"id\": <the user's id>}");
+		}
+		return Show(Auth::MaySeeUser(Asked.Who.Uid, *Whose) ? *Whose : 0); // a user hidden from them has what nobody has
 	}
 
 } // namespace Strata::Server::Session

@@ -9,6 +9,7 @@
 
 struct FHelpdeskTicket : Strata::TModel<FHelpdeskTicket>
 {
+	STRATA_MODEL_CLASS(FHelpdeskTicket)
 	static constexpr auto _name = "helpdesk.ticket";
 	static constexpr auto _inherit = "mail.thread, mail.activity.mixin, mail.alias.mixin, ir.open.page";
 	static constexpr auto _description = "Helpdesk Ticket";
@@ -51,9 +52,9 @@ struct FHelpdeskTicket : Strata::TModel<FHelpdeskTicket>
 	Strata::FText RatingText = Text("rating_text").String("What they said").Readonly().Copy(false);
 	Strata::FDatetime RatingDate = Datetime("rating_date").String("Rated on").Readonly().Copy(false).Index();
 
-	Strata::FRecordRule CompanyRule = Rule("helpdesk_ticket_comp_rule", LOCTEXT("RuleTicketCompany", "Tickets of the companies the user works in"), Strata::FDomain{{"company_id", ST_IN, Strata::UserCompanies}}).Global();
+	Strata::FRecordRule CompanyRule = Rule("helpdesk_ticket_comp_rule", LOCTEXT("RuleTicketCompany", "Tickets of the companies the user works in"), Strata::FDomain{{.Field = "company_id", .OperatorCode = ST_IN, .Value = Strata::UserCompanies}}).Global();
 	Strata::FRecordRule VisibleRule = Rule("helpdesk_ticket_visibility_rule", LOCTEXT("RuleTicketVisible", "Tickets of the teams the user sees, and those assigned to them"),
-	                                       Helpdesk::OfSeenTeam() || Strata::FDomain{{"user_id", ST_EQ, Strata::UserId}})
+	                                       Helpdesk::OfSeenTeam() || Strata::FDomain{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = Strata::UserId}})
 	                                      .OnFor({"helpdesk.group_helpdesk_user"});
 	Strata::FRecordRule AllRule = Rule("helpdesk_ticket_manager_rule", LOCTEXT("RuleTicketAll", "Every ticket of every team"), Strata::FDomain()).OnFor({"helpdesk.group_helpdesk_manager"});
 
@@ -61,7 +62,8 @@ struct FHelpdeskTicket : Strata::TModel<FHelpdeskTicket>
 	STRATA_METHOD("_default_team", DefaultTeam)
 	Strata::FValue DefaultTeam_Implementation()
 	{
-		const Strata::FRecordset Teams = Env()["helpdesk.team"], Own = Strata::Base::Search(Teams, Strata::FDomain{{"member_ids", ST_EQ, Strata::FValue::Ref(Env().Uid())}}.Limit(1));
+		const Strata::FRecordset Teams = Env()["helpdesk.team"];
+		const Strata::FRecordset Own = Strata::Base::Search(Teams, Strata::FDomain{{.Field = "member_ids", .OperatorCode = ST_EQ, .Value = Strata::FValue::Ref(Env().Uid())}}.Limit(1));
 		const Strata::FRecordset First = Own.IsEmpty() ? Strata::Base::Search(Teams, Strata::FDomain().Limit(1)) : Own;
 		return First.IsEmpty() ? Strata::FValue() : Strata::FValue::Ref(First.Id());
 	}
@@ -74,9 +76,9 @@ struct FHelpdeskTicket : Strata::TModel<FHelpdeskTicket>
 		const Strata::FValue Team = Domain.Fixed("team_id");
 		if (!Team.IsNull())
 		{
-			return Strata::Base::Search(Env()["helpdesk.stage"], Strata::FDomain{{"team_ids", ST_EQ, Team}});
+			return Strata::Base::Search(Env()["helpdesk.stage"], Strata::FDomain{{.Field = "team_ids", .OperatorCode = ST_EQ, .Value = Team}});
 		}
-		return Strata::Base::Search(Env()["helpdesk.stage"], Strata::FDomain{{"team_ids", ST_NE, Strata::FValue()}});
+		return Strata::Base::Search(Env()["helpdesk.stage"], Strata::FDomain{{.Field = "team_ids", .OperatorCode = ST_NE, .Value = Strata::FValue()}});
 	}
 
 	STRATA_METHOD("create", OnCreate)
@@ -114,7 +116,7 @@ struct FHelpdeskTicket : Strata::TModel<FHelpdeskTicket>
 
 private:
 	// The stage tickets of a team start in; none for a team without stages.
-	Strata::FValue FirstStageOf(st_id Team) const;
+	[[nodiscard]] Strata::FValue FirstStageOf(st_id Team) const;
 	// Hands the ticket out, and brings its times and promises in line with what it is now.
 	void Settle(const Strata::FRecordset& Ticket, bool bStageChanged) const;
 	void UpdateTimes(const Strata::FRecordset& Ticket, bool bStageChanged) const;

@@ -1,12 +1,196 @@
 // The connections to storage that requests take turns with: one each while they work, kept open in between.
 #include "records/Connections.h"
+#include "Strata/Sdk.h"
+#include "basics/FairTurns.h"
+#include "basics/KeptToTheEnd.h"
+#include "basics/WithoutThrowing.h"
+#include "storage/Store.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <ratio>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
+	constinit std::atomic<int> GTurnPatienceMs{60000};
+	constinit std::atomic<int> GMostConnections{64};
 
 	namespace
 	{
 		constexpr size_t MostTakeTimes = 4096; // more in 10 seconds are taken, not timed
+		// How many turns each thread took that are not given back, by a number no other thread ever has: a turn may outlive the
+		// thread that took it, and be given back by another.
+		class FHeldByThread
+		{
+		public:
+			FHeldByThread() = default;
+			FHeldByThread(const FHeldByThread&) = delete;
+			FHeldByThread(FHeldByThread&&) = delete;
+			FHeldByThread& operator=(const FHeldByThread&) = delete;
+			FHeldByThread& operator=(FHeldByThread&&) = delete;
+			~FHeldByThread() = delete; // kept to the program's end
+			// How many it held before this one.
+			int Add(uint64_t Thread)
+			{
+				const std::scoped_lock<std::mutex> Lock(Mutex);
+				return Held[Thread]++;
+			}
+			void Take(uint64_t Thread)
+			{
+				const std::scoped_lock<std::mutex> Lock(Mutex);
+				const auto Found = Held.find(Thread);
+				if (Found != Held.end() && --Found->second == 0) // untested (always so): only a turn that was added is given back
+				{
+					Held.erase(Found);
+				}
+			}
+			size_t Threads()
+			{
+				const std::scoped_lock<std::mutex> Lock(Mutex);
+				return Held.size();
+			}
+
+		private:
+			std::mutex Mutex{};
+			std::unordered_map<uint64_t, int> Held{};
+		};
+		FHeldByThread& HeldByThread()
+		{
+			static TKeptToTheEnd<FHeldByThread> const Held;
+			return *Held; // numbers
+		}
+		// One turn of a thread fewer. Where that fails the thread counts as having one for good, and is never kept waiting.
+		void TakeFromThread(uint64_t Thread) noexcept
+		{
+			WithoutThrowing("a thread still counts as having a turn at the connections", [Thread]
+			{ HeldByThread().Take(Thread); });
+		}
+		uint64_t ThisThread() noexcept
+		{
+			static constinit std::atomic<uint64_t> Threads{0};
+			static constinit thread_local uint64_t Number = 0;
+			Number = (Number != 0U) ? Number : ++Threads;
+			return Number;
+		}
+		// A thread counted before it has its turn: the count is taken back when no turn comes, by an exception as well.
+		struct FCountedHere
+		{
+			uint64_t Thread;
+			bool bCounted = false;
+
+			explicit FCountedHere(uint64_t InThread) noexcept
+				: Thread(InThread)
+			{
+			}
+			~FCountedHere()
+			{
+				if (bCounted)
+				{
+					TakeFromThread(Thread);
+				}
+			}
+			FCountedHere(const FCountedHere&) = delete;
+			FCountedHere(FCountedHere&&) = delete;
+			FCountedHere& operator=(const FCountedHere&) = delete;
+			FCountedHere& operator=(FCountedHere&&) = delete;
+		};
+		std::atomic<int> MostOnOneThread{0};
+		thread_local bool bWithoutHurry = false; // FWithoutHurry
+		constexpr int64_t TheServer = 0;         // holds every turn at a connection: they are not counted by person
+	} // namespace
+
+	size_t ThreadsWithTurns()
+	{
+		return HeldByThread().Threads();
+	}
+
+	int MostTurnsOnOneThreadSince() noexcept
+	{
+		return MostOnOneThread.exchange(0);
+	}
+
+	FConnectionTurn::FConnectionTurn(FConnectionTurn&& Other) noexcept
+		: Of(std::exchange(Other.Of, nullptr)), TakenBy(Other.TakenBy)
+	{
+	}
+
+	FConnectionTurn& FConnectionTurn::operator=(FConnectionTurn&& Other) noexcept
+	{
+		const FConnectionTurn Before = std::move(*this); // left at the end
+		Of = std::exchange(Other.Of, nullptr);
+		TakenBy = Other.TakenBy;
+		return *this;
+	}
+
+	FConnectionTurn::~FConnectionTurn()
+	{
+		Leave();
+	}
+
+	void FConnectionTurn::Leave() noexcept
+	{
+		if (FConnections* Leaving = std::exchange(Of, nullptr))
+		{
+			TakeFromThread(TakenBy);
+			Leaving->Turns.Leave(TheServer);
+		}
+	}
+
+	FWithoutHurry::FWithoutHurry() noexcept
+		: bBefore(std::exchange(bWithoutHurry, true))
+	{
+	}
+
+	FWithoutHurry::~FWithoutHurry()
+	{
+		bWithoutHurry = bBefore;
+	}
+
+	FTurnRules FConnections::TurnRules() noexcept
+	{
+		const int Most = GMostConnections.load();
+		return {.Most = Most > 0 ? Most : FTurnRules::NoBound};
+	}
+
+	FConnectionTurn FConnections::TakeTurn()
+	{
+		const std::chrono::milliseconds Patience = bWithoutHurry ? std::chrono::hours(24) : std::chrono::milliseconds(GTurnPatienceMs.load());
+		FCountedHere Here{ThisThread()};
+		const int Now = HeldByThread().Add(Here.Thread) + 1;
+		Here.bCounted = true;
+		if (Now > 1)
+		{
+			Turns.TakeAnyway(TheServer);
+		}
+		else if (Turns.Take(TheServer, Patience) != ECame::Mine)
+		{
+			throw FError(NoTurnCame);
+		}
+		Here.bCounted = false; // from here on the turn itself takes it back
+		for (int Most = MostOnOneThread.load(); Now > Most && !MostOnOneThread.compare_exchange_weak(Most, Now);)
+		{
+		}
+		FConnectionTurn Turn;
+		Turn.Of = this;
+		Turn.TakenBy = Here.Thread;
+		return Turn;
+	}
+
+	int FConnections::TurnsHeld()
+	{
+		return Turns.Held();
+	}
+
+	int FConnections::WaitingForTurn()
+	{
+		return Turns.Waiting();
 	}
 
 	std::unique_ptr<IStore> FConnections::Take(uint64_t& TablesThen)
@@ -15,15 +199,16 @@ namespace Strata::Core
 		const auto Timed = [&](std::unique_ptr<IStore> Connection)
 		{
 			const float Took = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - Began).count();
-			std::lock_guard Lock(Mutex);
+			std::scoped_lock<std::mutex> const Lock(Mutex);
 			if (TakeTimes.size() < MostTakeTimes)
 			{
 				TakeTimes.push_back(Took);
 			}
 			return Connection;
 		};
+		std::shared_ptr<IStore> OpenedFrom;
 		{
-			std::unique_lock Lock(Mutex);
+			std::unique_lock<std::mutex> Lock(Mutex);
 			TablesThen = TablesGone; // untested: without it every connection taken after tables went is let go when it comes back, which is only slower
 			if (!Idle.empty())
 			{
@@ -32,33 +217,43 @@ namespace Strata::Core
 				Lock.unlock();
 				return Timed(std::move(Connection));
 			}
+			OpenedFrom = SchemaStore; // kept while the new one opens, should LiveSchema() put another in its place meanwhile
 		}
-		return Timed(SchemaStore->Connect());
+		return Timed(OpenedFrom->Connect());
 	}
 
 	size_t FConnections::WaitingNow()
 	{
-		std::lock_guard Lock(Mutex);
+		std::scoped_lock<std::mutex> const Lock(Mutex);
 		return Idle.size();
 	}
 
 	std::vector<float> FConnections::TakeTimesSince()
 	{
 		std::vector<float> Times;
-		std::lock_guard Lock(Mutex);
+		std::scoped_lock<std::mutex> const Lock(Mutex);
 		Times.swap(TakeTimes);
 		return Times;
 	}
 
+	IStore& FConnections::Schema()
+	{
+		std::scoped_lock<std::mutex> const Lock(Mutex);
+		return *SchemaStore;
+	}
+
 	IStore& FConnections::LiveSchema()
 	{
-		if (!SchemaStore->Alive()) // untested (always so): a new connection every time would only take longer
+		IStore& Now = Schema();
+		if (Now.Alive()) // untested (never so): a new connection every time would only take longer
 		{
-			SchemaStore = SchemaStore->Connect();
-			std::lock_guard Lock(Mutex);
-			Idle.clear();
+			return Now;
 		}
-		return *SchemaStore;
+		std::shared_ptr<IStore> const Again = Now.Connect();
+		std::scoped_lock<std::mutex> const Lock(Mutex);
+		SchemaStore = Again;
+		Idle.clear();
+		return *Again;
 	}
 
 	// Connections kept waiting. Opening one takes PostgreSQL longer than most requests, so there are as many as a busy moment
@@ -91,7 +286,7 @@ namespace Strata::Core
 
 	void FConnections::NoteTablesGone()
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		++TablesGone;
 		Idle.clear();
 	}
@@ -104,14 +299,14 @@ namespace Strata::Core
 		}
 		const auto Now = std::chrono::steady_clock::now();
 		std::vector<FIdle> Closed; // closed after the lock is let go: that takes a moment each
-		std::lock_guard Lock(Mutex);
+		std::scoped_lock<std::mutex> const Lock(Mutex);
 		if (TablesThen != TablesGone) // untested (always so): no connection would wait for the next environment then, which is only slower
 		{
 			return; // it remembers tables as they were
 		}
 		if (Idle.size() < KeptIdle) // untested: more of them only cost PostgreSQL memory
 		{
-			Idle.push_back({std::move(Connection), Now});
+			Idle.emplace_back(std::move(Connection), Now);
 		}
 		if (Idle.size() > KeptQuiet && Now - Idle.front().Since > KeptFor) // untested: as above
 		{

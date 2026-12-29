@@ -1,14 +1,21 @@
 // Reads the small part of Python that data files and views use (PythonText.h), and writes plain values of it as JSON.
+#include "Strata/Sdk.h"
 #include "basics/PythonText.h"
 
 #include "basics/Text.h"
-#include "basics/Values.h"
 
-#include <cctype>
-#include <cerrno>
+#include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <format>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -16,7 +23,7 @@ namespace Strata::Core
 	{
 		class FPyReader
 		{
-			const std::function<int64_t(std::string_view)>& RecordId;
+			const std::function<int64_t(std::string_view)>* RecordId;
 			std::string_view SourceText;
 			size_t At = 0;
 
@@ -27,7 +34,7 @@ namespace Strata::Core
 			}
 			void Skip()
 			{
-				while (At < SourceText.size() && std::isspace(static_cast<unsigned char>(SourceText[At])))
+				while (At < SourceText.size() && Ascii::IsSpace(SourceText.at(At)))
 				{
 					++At;
 				}
@@ -35,7 +42,7 @@ namespace Strata::Core
 			bool SkipCharacterIf(char Character)
 			{
 				Skip();
-				if (At < SourceText.size() && SourceText[At] == Character)
+				if (At < SourceText.size() && SourceText.at(At) == Character)
 				{
 					++At;
 					return true;
@@ -61,11 +68,11 @@ namespace Strata::Core
 			}
 			// A value inside a value inside a value: each level is a call inside a call, and a
 			// text made of a hundred thousand brackets would run the program out of stack.
-			int Depth = 0;
+			size_t Depth = 0;
 			struct FDeeper
 			{
-				int& Depth;
-				explicit FDeeper(int& In)
+				size_t& Depth;
+				explicit FDeeper(size_t& In) noexcept
 					: Depth(In)
 				{
 					++Depth;
@@ -74,16 +81,20 @@ namespace Strata::Core
 				{
 					--Depth;
 				}
+				FDeeper(const FDeeper&) = delete;
+				FDeeper& operator=(const FDeeper&) = delete;
+				FDeeper(FDeeper&&) = delete;
+				FDeeper& operator=(FDeeper&&) = delete;
 			};
 			// Goes past the digits at `End`, with a '_' between two of them as Python allows; says how many there were.
 			size_t SkipDigits(size_t& End) const
 			{
 				const auto IsDigit = [this](size_t Place)
-				{ return Place < SourceText.size() && std::isdigit(static_cast<unsigned char>(SourceText[Place])); };
+				{ return Place < SourceText.size() && Ascii::IsDigit(SourceText.at(Place)); };
 				size_t Count = 0;
-				while (IsDigit(End) || (Count && End < SourceText.size() && SourceText[End] == '_' && IsDigit(End + 1)))
+				while (IsDigit(End) || ((Count != 0U) && End < SourceText.size() && SourceText.at(End) == '_' && IsDigit(End + 1)))
 				{
-					Count += IsDigit(End) ? 1 : 0;
+					Count += IsDigit(End) ? size_t{1} : size_t{0};
 					++End;
 				}
 				return Count;
@@ -92,32 +103,37 @@ namespace Strata::Core
 			FPythonValue Number()
 			{
 				const auto Is = [this](size_t Place, std::string_view Any)
-				{ return Place < SourceText.size() && Any.find(SourceText[Place]) != std::string_view::npos; };
+				{ return Place < SourceText.size() && Strata::HasPart(Any, SourceText.at(Place)); };
 				size_t End = At + (Is(At, "+-") ? 1 : 0);
-				const size_t Whole = End, WholeDigits = SkipDigits(End);
+				const size_t Whole = End;
+				const size_t WholeDigits = SkipDigits(End);
 				const bool bPoint = Is(End, ".");
 				End += bPoint ? 1 : 0;
-				bool bNumber = (bPoint ? SkipDigits(End) : 0) + WholeDigits > 0;
+				const size_t DigitsAfter = bPoint ? SkipDigits(End) : 0;
+				bool bNumber = WholeDigits > 0 || DigitsAfter > 0;
 				const bool bPower = bNumber && Is(End, "eE");
 				if (bPower)
 				{
-					End += Is(End + 1, "+-") ? 2 : 1;
+					End += Is(End + 1, "+-") ? size_t{2} : size_t{1};
 					bNumber = SkipDigits(End) > 0;
 				}
 				std::string Written(SourceText.substr(At, End - At));
 				std::erase(Written, '_');
 				FPythonValue Out;
 				Out.Kind = bPoint || bPower ? FPythonValue::Float : FPythonValue::Int;
-				Out.Real = std::strtod(Written.c_str(), nullptr);
-				const bool bTooBig = !std::isfinite(Out.Real);
-				errno = 0;
-				Out.Number = Out.Kind == FPythonValue::Int ? std::strtoll(Written.c_str(), nullptr, 10) : 0;
-				bNumber = bNumber && !(Out.Number && SourceText[Whole] == '0');
-				if (!bNumber || (End < SourceText.size() && (std::isalnum(static_cast<unsigned char>(SourceText[End])) || Is(End, "._"))))
+				const std::string_view Digits = std::string_view(Written).substr(Written.starts_with('+') ? 1 : 0);
+				Out.Real = DecimalNumber(Digits);
+				bool bTooBig = !std::isfinite(Out.Real);
+				if (Out.Kind == FPythonValue::Int)
+				{
+					bTooBig = ReadNumber(Digits, Out.Number).Error == std::errc::result_out_of_range || bTooBig;
+				}
+				bNumber = bNumber && ((Out.Number == 0) || SourceText.at(Whole) != '0');
+				if (!bNumber || (End < SourceText.size() && (Ascii::IsLetterOrDigit(SourceText.at(End)) || Is(End, "._"))))
 				{
 					RefuseText("'" + std::string(SourceText.substr(At, End + 1 - At)) + "' is not a number");
 				}
-				if (bTooBig || errno == ERANGE)
+				if (bTooBig)
 				{ // a number held as "inf" or cut to the largest there is would not be the one written
 					RefuseText("the number " + Written + " is too big");
 				}
@@ -149,22 +165,29 @@ namespace Strata::Core
 				}
 				return Out;
 			}
+			// What a letter behind a backslash stands for: the end of a line, a tab, or itself.
+			static constexpr char MeantBy(char Letter) noexcept
+			{
+				if (Letter == 'n')
+				{
+					return '\n';
+				}
+				return Letter == 't' ? '\t' : Letter;
+			}
 			// A text in quotes, from the first quote to the one that closes it.
 			FPythonValue QuotedText(char Quote)
 			{
 				FPythonValue Out;
 				Out.Kind = FPythonValue::Str;
-				for (++At; At < SourceText.size() && SourceText[At] != Quote; ++At)
+				for (++At; At < SourceText.size() && SourceText.at(At) != Quote; ++At)
 				{
-					if (SourceText[At] == '\\' && At + 1 < SourceText.size())
+					if (SourceText.at(At) == '\\' && At + 1 < SourceText.size())
 					{
-						const char Next = SourceText[++At];
-						Out.Text += Next == 'n' ? '\n' : Next == 't' ? '\t'
-						                                             : Next;
+						Out.Text += MeantBy(SourceText.at(++At));
 					}
 					else
 					{
-						Out.Text += SourceText[At];
+						Out.Text += SourceText.at(At);
 					}
 				}
 				if (At >= SourceText.size())
@@ -179,7 +202,7 @@ namespace Strata::Core
 			{
 				FPythonValue Out;
 				size_t End = At;
-				while (End < SourceText.size() && (std::isalnum(static_cast<unsigned char>(SourceText[End])) || SourceText[End] == '_' || SourceText[End] == '.'))
+				while (End < SourceText.size() && (Ascii::IsLetterOrDigit(SourceText.at(End)) || SourceText.at(End) == '_' || SourceText.at(End) == '.'))
 				{
 					++End;
 				}
@@ -188,13 +211,17 @@ namespace Strata::Core
 				if (Name == "True" || Name == "False")
 				{
 					Out.Kind = FPythonValue::Bool;
-					Out.Number = Name == "True";
-					return Out;
+					Out.Number = static_cast<int64_t>(Name == "True");
 				}
-				if (Name == "None")
+				else if (Name != "None")
 				{
-					return Out;
+					ReadCall(Name, Out);
 				}
+				return Out;
+			}
+			// `name(...)`, of which the name was read; ref("external id") gives the number of the record.
+			void ReadCall(const std::string& Name, FPythonValue& Out)
+			{
 				if (!SkipCharacterIf('('))
 				{
 					RefuseText("'" + Name + "' is not known");
@@ -204,20 +231,19 @@ namespace Strata::Core
 				Out.Items = Sequence(')');
 				if (Name == "ref")
 				{
-					if (!RecordId)
+					if (!*RecordId)
 					{
 						RefuseText("ref() is for data files");
 					}
-					if (Out.Items.size() != 1 || Out.Items[0].Kind != FPythonValue::Str)
+					if (Out.Items.size() != 1 || Out.Items.at(0).Kind != FPythonValue::Str)
 					{
 						RefuseText("ref takes one external id in quotes");
 					}
-					FPythonValue Id;
-					Id.Kind = FPythonValue::Int;
-					Id.Number = RecordId(Out.Items[0].Text);
-					return Id;
+					const auto Id = (*RecordId)(Out.Items.at(0).Text);
+					Out = FPythonValue();
+					Out.Kind = FPythonValue::Int;
+					Out.Number = Id;
 				}
-				return Out;
 			}
 			FPythonValue Value()
 			{
@@ -231,10 +257,10 @@ namespace Strata::Core
 				{
 					RefuseText("it ends too soon");
 				}
-				const char Character = SourceText[At];
-				FPythonValue Out;
+				const char Character = SourceText.at(At);
 				if (Character == '[' || Character == '(')
 				{
+					FPythonValue Out;
 					++At;
 					Out.Kind = FPythonValue::List;
 					Out.Items = Sequence(Character == '[' ? ']' : ')');
@@ -248,11 +274,11 @@ namespace Strata::Core
 				{
 					return QuotedText(Character);
 				}
-				if (std::isdigit(static_cast<unsigned char>(Character)) || Character == '-' || Character == '+' || Character == '.')
+				if (Ascii::IsDigit(Character) || Character == '-' || Character == '+' || Character == '.')
 				{
 					return Number();
 				}
-				if (std::isalpha(static_cast<unsigned char>(Character)) || Character == '_')
+				if (Ascii::IsLetter(Character) || Character == '_')
 				{
 					return Word();
 				}
@@ -260,8 +286,8 @@ namespace Strata::Core
 			}
 
 		public:
-			FPyReader(std::string_view Source, const std::function<int64_t(std::string_view)>& InRecordId)
-				: RecordId(InRecordId), SourceText(Source)
+			FPyReader(std::string_view Source, const std::function<int64_t(std::string_view)>& InRecordId) noexcept
+				: RecordId(&InRecordId), SourceText(Source)
 			{
 			}
 			FPythonValue ReadWholeText()
@@ -286,11 +312,9 @@ namespace Strata::Core
 					Out += '\\';
 					Out += Character;
 				}
-				else if (static_cast<unsigned char>(Character) < 0x20)
+				else if (NumberCutTo<unsigned char>(Character) < 0x20)
 				{
-					char Code[8];
-					std::snprintf(Code, sizeof(Code), "\\u%04x", static_cast<unsigned>(Character));
-					Out += Code;
+					Out += std::format("\\u{:04x}", NumberCutTo<unsigned>(Character));
 				}
 				else
 				{
@@ -303,39 +327,49 @@ namespace Strata::Core
 		std::string PyJson(const FPythonValue& Python)
 		{
 			std::string Out;
-			char Number[40];
-			switch (Python.Kind)
+			if (Python.Kind == FPythonValue::None)
 			{
-				case FPythonValue::None:
-					return "null";
-				case FPythonValue::Bool:
-					return Python.Number ? "true" : "false";
-				case FPythonValue::Int:
-					return std::to_string(Python.Number);
-				case FPythonValue::Float:
-					return std::string(Number, std::to_chars(Number, Number + sizeof(Number), Python.Real).ptr);
-				case FPythonValue::Str:
-					return JsonText(Python.Text);
-				case FPythonValue::List:
-					for (const FPythonValue& Item : Python.Items)
-					{
-						Out += (Out.empty() ? "" : ",") + PyJson(Item);
-					}
-					return "[" + Out + "]";
-				case FPythonValue::Dict:
-					for (size_t Index = 0; Index + 1 < Python.Items.size(); Index += 2)
-					{
-						if (Python.Items[Index].Kind != FPythonValue::Str)
-						{
-							throw FError("a key is not a text");
-						}
-						Out += (Out.empty() ? "" : ",") + JsonText(Python.Items[Index].Text) + ":" + PyJson(Python.Items[Index + 1]);
-					}
-					return "{" + Out + "}";
-				case FPythonValue::Call:
-					break;
+				return "null";
 			}
-			throw FError("not a plain value");
+			if (Python.Kind == FPythonValue::Bool)
+			{
+				return (Python.Number != 0) ? "true" : "false";
+			}
+			if (Python.Kind == FPythonValue::Int)
+			{
+				return std::to_string(Python.Number);
+			}
+			if (Python.Kind == FPythonValue::Float)
+			{
+				std::array<char, 40> Number{};
+				return {Number.data(), std::to_chars(Number.data(), std::to_address(Number.end()), Python.Real).ptr};
+			}
+			if (Python.Kind == FPythonValue::Str)
+			{
+				return JsonText(Python.Text);
+			}
+			if (Python.Kind == FPythonValue::List)
+			{
+				for (const FPythonValue& Item : Python.Items)
+				{
+					Out += (Out.empty() ? "" : ",") + PyJson(Item);
+				}
+				return "[" + Out + "]";
+			}
+			if (Python.Kind != FPythonValue::Dict)
+			{
+				throw FError("not a plain value"); // a call
+			}
+			for (size_t Index = 0; Index + 1 < Python.Items.size(); Index += 2)
+			{
+				const FPythonValue& Key = Python.Items.at(Index);
+				if (Key.Kind != FPythonValue::Str)
+				{
+					throw FError("a key is not a text");
+				}
+				Out += (Out.empty() ? "" : ",") + JsonText(Key.Text) + ":" + PyJson(Python.Items.at(Index + 1));
+			}
+			return "{" + Out + "}";
 		}
 	} // namespace
 

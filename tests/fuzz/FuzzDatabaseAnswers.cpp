@@ -3,10 +3,16 @@
 // comes out or the reading is refused, and nothing is read beyond them.
 
 #include "Fuzz.h"
+#include "Strata/Sdk.h"
+#include "storage/PostgresQuery.h"
 
 #include "storage/PostgresValues.h"
 
+#include <array>
+#include <cstdint>
 #include <iterator>
+#include <libpq-fe.h>
+#include <string>
 
 STRATA_FUZZ_TARGET(DatabaseAnswers)
 {
@@ -15,24 +21,19 @@ STRATA_FUZZ_TARGET(DatabaseAnswers)
 	{
 		return;
 	}
-	const uint8_t Choice = static_cast<uint8_t>(Input[0]);
-	const std::string Bytes(Input.substr(1));
+	const auto Choice = Strata::NumberCutTo<uint8_t>(Input.at(0));
+	std::string Bytes(Input.substr(1));
+	std::array<char, 6> Name{{"value"}};
 	PGresAttDesc Column{};
-	Column.name = const_cast<char*>("value");
-	Column.typid = ReadTypes[(Choice >> 1) % std::size(ReadTypes)];
-	Column.format = Choice & 1; // 1: binary
+	Column.name = Name.data();
+	Column.typid = Strata::Detail::ListOf(ReadTypes.data(), std::size(ReadTypes)).at((Choice >> 1U) % std::size(ReadTypes));
+	Column.format = Choice % 2; // 1: binary
 	Column.typlen = -1;
 	Column.atttypmod = -1;
 	const FQueryResult Answer(PQmakeEmptyPGresult(nullptr, PGRES_TUPLES_OK));
-	if (!Answer || !PQsetResultAttrs(Answer.get(), 1, &Column) || !PQsetvalue(Answer.get(), 0, 0, const_cast<char*>(Bytes.data()), static_cast<int>(Bytes.size())))
+	if (!Answer || (PQsetResultAttrs(Answer.get(), 1, &Column) == 0) || (PQsetvalue(Answer.get(), 0, 0, Bytes.data(), Strata::NumberAs<int>(Bytes.size())) == 0))
 	{
 		Strata::Fuzz::Found("libpq could not make an answer");
 	}
-	try
-	{
-		(void)ValueAt(Answer.get(), 0, 0);
-	}
-	catch (const Strata::FError&)
-	{ // refused: a value Strata never writes
-	}
+	static_cast<void>(ValueAt(Answer.get(), 0, 0)); // refused: a value Strata never writes
 }

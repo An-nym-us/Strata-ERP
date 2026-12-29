@@ -1,6 +1,7 @@
 // Unit tests of typing in a list's rows (rowediting.js) and of what changes to a record have in common (editing.js).
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { afterEach, test } from 'node:test'
+import { rememberValues } from './waiting.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
@@ -20,6 +21,10 @@ const fields = {
   line_ids: { name: 'line_ids', label: 'Lines', type: 'one2many', model: 'l' },
 }
 const names = Object.keys(fields)
+
+afterEach(() => {
+  state.message = null
+})
 
 // A server of one table, and a list on it; `asked` holds what was asked to be written.
 function list() {
@@ -54,7 +59,8 @@ function list() {
   }
   const records = [structuredClone(table.get(1)), structuredClone(table.get(2))]
   const saved = []
-  const editing = rowEditing({ model: 'm', fields, names, defaults: { default_color: 3 }, records: () => records, added: (record) => records.push(record), saved: () => saved.push(1) })
+  const editing = rowEditing({ model: 'm', fields, names, defaults: { default_color: 3 }, records: () => records, added: (record) => records.push(record) })
+  editing.whenSaved(() => saved.push(1))
   return { editing, records, asked, saved }
 }
 
@@ -89,6 +95,50 @@ test('a new record starts with the model values, then those of the action', asyn
   const start = await startingValues('m', fields, names, { default_color: 3, default_nothing: 1 })
   assert.deepEqual(start.own, { name: null, color: 7, code: null, tag_ids: [], line_ids: [] })
   assert.deepEqual(start.values, { ...start.own, color: 3 })
+})
+
+test('a new record starts with what the model makes of its first values, never against what the action gives', async () => {
+  const asked = []
+  let answer = { value: { color: 9, code: 'worked out', tag_ids: [4], unknown: 1 }, warning: { title: 'Careful', message: 'Look', type: 'dialog' } }
+  api.model = async (model, action, body) => {
+    asked.push([action, body])
+    return action === 'default_get' ? { values: { name: 'First', color: 7 } } : answer
+  }
+  const start = await startingValues('m', fields, names, { default_name: 'Given', other: 1 }, { parent_id: 5 })
+  // Told: what there is a value for; one that is empty is left to the model. No field is named: nothing was changed.
+  assert.deepEqual(asked[1], ['onchange', { values: { name: 'Given', color: 7, parent_id: 5 }, context: { default_name: 'Given', other: 1 } }])
+  assert.deepEqual(start.own, { name: 'First', color: 7, code: null, tag_ids: [], line_ids: [] })
+  assert.deepEqual(start.values, { name: 'Given', color: 9, code: 'worked out', tag_ids: [], line_ids: [] })
+  assert.equal(start.warning.message, 'Look')
+  answer = { value: { name: 'Other' } }
+  assert.equal((await startingValues('m', fields, names, { default_name: 'Given' })).values.name, 'Given')
+  answer = Promise.reject(new Error('no'))
+  assert.deepEqual((await startingValues('m', fields, names, {})).values, { name: 'First', color: 7, code: null, tag_ids: [], line_ids: [] })
+})
+
+test('a new row left as it opened is dropped, whatever it started with', async () => {
+  const { editing, asked } = list()
+  await editing.add()
+  assert.equal(editing.row.value.values.color, 3)
+  assert.equal(editing.dirty(), false)
+  assert.equal(await editing.leave(), true)
+  assert.deepEqual([editing.row.value, asked], [null, []])
+})
+
+test('a new row says what was chosen for it, also where the model starts with the same; a saved row only what changed', async () => {
+  const { editing, records, asked } = list()
+  await editing.add()
+  editing.set('name', 'Red')
+  await editing.react('name')
+  assert.equal(editing.row.value.values.color, 5)
+  editing.set('color', 7) // what the model starts with, chosen again after its reaction made it another
+  assert.equal(await editing.leave(), true)
+  assert.deepEqual(asked.map(([action, body]) => [action, body.values]), [['create', { name: 'Red', color: 7 }]])
+  await editing.edit(records[0])
+  editing.set('color', 1) // as it was
+  editing.set('name', 'Other')
+  assert.equal(await editing.leave(), true)
+  assert.deepEqual(asked[1][1].values, { name: 'Other' })
 })
 
 test('reactions keeps only the fields the form shows of the values, and passes the warning on with them', async () => {
@@ -149,7 +199,7 @@ test('what cannot be saved stays open, and Escape drops it', async () => {
   editing.set('name', '')
   await editing.edit(records[1])
   assert.equal(editing.row.value.id, 1)
-  assert.match(state.message.text, /Name/)
+  assert.match(state.message.text, /Name/u)
   editing.set('name', 'refused')
   assert.equal(await editing.leave(), false)
   assert.equal(editing.row.value.values.name, 'refused')
@@ -164,8 +214,8 @@ test('a row changed meanwhile is put back, read again and says why', async () =>
   const asked = []
   const records = [structuredClone(table.get(1))]
   const saved = []
-  const actual = api.model
-  const actualSetTimeout = globalThis.setTimeout
+  const putBack = rememberValues(api, 'model')
+  const putBackTimer = rememberValues(globalThis, 'setTimeout')
   globalThis.setTimeout = () => 0 // the message bar's timer would keep the test process waiting
   api.model = async (model, action, body) => {
     asked.push([action, structuredClone(body)])
@@ -186,20 +236,20 @@ test('a row changed meanwhile is put back, read again and says why', async () =>
     throw new Error(`unexpected ${action}`)
   }
   try {
-    const editing = rowEditing({ model: 'm', fields, names, defaults: {}, records: () => records, saved: () => saved.push(1) })
+    const editing = rowEditing({ model: 'm', fields, names, defaults: {}, records: () => records })
+    editing.whenSaved(() => saved.push(1))
     await editing.edit(records[0])
     editing.set('name', 'Mine')
     assert.equal(await editing.leave(), false)
     assert.equal(editing.row.value, null, 'the row being typed in is put back')
     assert.equal(records[0].name, 'Theirs', 'the record is read again')
     assert.equal(saved.length, 0)
-    assert.match(state.message.text, /Somebody else saved this record since it was shown here/)
+    assert.match(state.message.text, /Somebody else saved this record since it was shown here/u)
     assert.deepEqual(asked[0], ['write', { ids: [1], values: { name: 'Mine' }, was: { name: 'One' } }])
     assert.deepEqual(asked[1], ['read', { ids: [1], fields: names }])
   } finally {
-    globalThis.setTimeout = actualSetTimeout
-    api.model = actual
-    state.message = null
+    putBackTimer()
+    putBack()
   }
 })
 
@@ -297,8 +347,8 @@ test('an inline row is held to the required and hidden conditions of its list vi
   const saved = []
   const records = []
   const asked = []
-  const actual = api.model
-  const actualSetTimeout = globalThis.setTimeout
+  const putBack = rememberValues(api, 'model')
+  const putBackTimer = rememberValues(globalThis, 'setTimeout')
   globalThis.setTimeout = () => 0 // the message bar's timer would keep the test process waiting
   api.model = async (model, action, body) => {
     if (action === 'default_get') {
@@ -316,7 +366,7 @@ test('an inline row is held to the required and hidden conditions of its list vi
     return {}
   }
   try {
-    const editing = rowEditing({ model: 'm', fields: viewFields, names: ['name', 'type', 'code', 'note'], arch: listArch, defaults: {}, records: () => records, added: (record) => records.push(record), saved: () => {} })
+    const editing = rowEditing({ model: 'm', fields: viewFields, names: ['name', 'type', 'code', 'note'], arch: listArch, defaults: {}, records: () => records, added: (record) => records.push(record) })
     await editing.add()
     editing.set('type', 'contact')
     state.message = null
@@ -327,13 +377,12 @@ test('an inline row is held to the required and hidden conditions of its list vi
     editing.set('name', 'Ada')
     assert.equal(await editing.leave(), true)
     assert.equal(editing.row.value, null)
-    assert.deepEqual(asked.map(([action]) => action), ['create', 'read'])
-    assert.deepEqual(asked[0][1].values, { name: 'Ada', type: 'contact' })
+    assert.deepEqual(asked.map(([action]) => action), ['onchange', 'create', 'read'])
+    assert.deepEqual(asked[1][1].values, { name: 'Ada', type: 'contact' })
     assert.equal(records[0].name, 'Ada')
   } finally {
-    globalThis.setTimeout = actualSetTimeout
-    api.model = actual
-    state.message = null
+    putBackTimer()
+    putBack()
   }
 })
 

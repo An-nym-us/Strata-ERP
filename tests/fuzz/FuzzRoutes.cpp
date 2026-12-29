@@ -4,6 +4,10 @@
 // Logins, apps and live screens are left to their own targets. Whatever is asked, the server answers, never with a fault of
 // its own, and in JSON where it is not sending a file.
 #include "Fuzz.h"
+#include "Strata/Sdk.h"
+#include "worlds/OfTest.h"
+
+#include <string>
 
 #include <Strata/Base.h>
 #include <Strata/Server.h>
@@ -18,30 +22,27 @@ namespace
 {
 	// The cookie of an internal user made for this, once per process; and a folder for the files sent, in the process's own
 	// folder for temporary files, where none was given.
-	const std::string& UsersCookie()
+	std::string LogInUser()
 	{
-		static const std::string Cookie = []
+		Fuzz::KeepFiles();
 		{
-			Fuzz::KeepFiles();
+			const Fuzz::FScope Scope;
+			Base::Create(Scope.Env()["res.users"], Scope.Env().Vals({{"name", "Fuzzer"}, {"login", "fuzzer"}}));
+			Scope.Env().Commit();
+		}
+		std::string Why;
+		Fuzz::Expect(Core::Auth::SetPassword("fuzzer", Fuzz::Password, Why), "the fuzzing user has no password");
+		const nlohmann::json Body = {{"login", "fuzzer"}, {"password", Fuzz::Password}};
+		for (const auto& [Name, Value] : Server::Handle("POST", "/api/session/login", Body.dump()).Headers)
+		{
+			if (Name == "Set-Cookie")
 			{
-				const Fuzz::FScope Scope;
-				Base::Create(Scope.Env()["res.users"], Scope.Env().Vals({{"name", "Fuzzer"}, {"login", "fuzzer"}}));
-				Scope.Env().Commit();
+				return Value.substr(0, Value.find(';'));
 			}
-			std::string Why;
-			Fuzz::Expect(Core::Auth::SetPassword("fuzzer", Fuzz::Password, Why), "the fuzzing user has no password");
-			const nlohmann::json Body = {{"login", "fuzzer"}, {"password", Fuzz::Password}};
-			for (const auto& [Name, Value] : Server::Handle("POST", "/api/session/login", Body.dump()).Headers)
-			{
-				if (Name == "Set-Cookie")
-				{
-					return Value.substr(0, Value.find(';'));
-				}
-			}
-			Fuzz::Found("the fuzzing user cannot log in");
-		}();
-		return Cookie;
+		}
+		Fuzz::Found("the fuzzing user cannot log in");
 	}
+	constinit TOfTest<std::string> GUsersCookie;
 } // namespace
 
 STRATA_FUZZ_TARGET(Routes)
@@ -54,11 +55,17 @@ STRATA_FUZZ_TARGET(Routes)
 			return;
 		}
 	}
-	if (!Asked.Path.starts_with("/api/") || Input.find("res.users") != std::string_view::npos)
+	if (!Asked.Path.starts_with("/api/") || Strata::HasPart(Input, "res.users"))
 	{
 		return; // a user's own record holds their password: changing it ends the login the inputs share
 	}
-	Asked.Headers.push_back({"Cookie", UsersCookie()});
+	if (GUsersCookie->empty())
+	{
+		*GUsersCookie = LogInUser();
+	}
+	std::erase_if(Asked.Headers, [](const auto& Header)
+	{ return Strata::Ascii::Lower(Header.first) == "cookie"; }); // the wire passes one on at the most
+	Asked.Headers.emplace_back("Cookie", *GUsersCookie);
 	const Fuzz::FTakenBack TakenBack;
 	const Server::FReply Reply = Server::Handle(Asked.Method, Asked.Path, Asked.Body, Asked.Headers);
 	Fuzz::Expect(Reply.Status != 401, "the session was lost");

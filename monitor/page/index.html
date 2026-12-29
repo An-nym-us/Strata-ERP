@@ -4,15 +4,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Strata monitor</title>
+  <title>Strata monitor (alpha)</title>
   <link rel="stylesheet" href="/page.css">
   <script type="module" src="/page.js"></script>
 </head>
 <body>
   <header class="page-header">
     <div class="header-copy">
-      <p class="eyebrow">Strata monitor</p>
+      <p class="eyebrow">Strata monitor <span class="alpha-mark">Alpha testing</span></p>
       <h1>Live system overview</h1>
+      <p class="apology">Sorry, I know this is AI slop, and I apologize. It's really just for testing.</p>
       <p class="lede">Strata servers push their state. Watched PostgreSQL servers are read directly. History stays in the monitor's own database.</p>
     </div>
     <div class="refresh-box">
@@ -47,6 +48,9 @@
             <button type="button" class="range-button" data-minutes="60" aria-pressed="false">1 hour</button>
             <button type="button" class="range-button" data-minutes="360" aria-pressed="false">6 hours</button>
             <button type="button" class="range-button" data-minutes="1440" aria-pressed="false">24 hours</button>
+            <button type="button" class="range-button" data-minutes="10080" aria-pressed="false">7 days</button>
+            <button type="button" class="range-button" data-minutes="43200" aria-pressed="false">30 days</button>
+            <button type="button" class="range-button" data-minutes="129600" aria-pressed="false">90 days</button>
           </div>
           <button id="remove-source" class="remove-button" type="button">Remove source</button>
         </div>
@@ -60,8 +64,16 @@
     </section>
   </main>
 
+  <dialog id="remove-dialog" class="remove-dialog" aria-labelledby="remove-question">
+    <form method="dialog">
+      <p id="remove-question"></p>
+      <button class="range-button" value="" autofocus>Keep it</button>
+      <button class="remove-button" value="remove">Remove it</button>
+    </form>
+  </dialog>
+
   <footer class="page-footer">
-    <p>Strata monitor · refreshes every 5 seconds · lines use one vertical axis per chart</p>
+    <p>Strata monitor · refreshes every second · lines use one vertical axis per chart</p>
   </footer>
 </body>
 </html>

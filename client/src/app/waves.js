@@ -1,6 +1,8 @@
 // The home screen's moving background: a field of small dots that rolls slowly in waves, seen from above, with light
 // where the waves crest, on a dark ground (the owner's picture, 2026-12-16: an ambient flow, calm enough for an
 // office). Drawn with WebGL, all on the graphics card: each dot's height is worked out there from the time.
+// Without a graphics card (a remote desktop, a virtual computer) the processors draw it, and kept ten of them busy for as long
+// as the home screen was open: there one picture of it stands still.
 // startWaves() gives { change, stop }, or null where WebGL cannot draw it (a still gradient shows then).
 
 // The colours each choice paints with, across the screen from left to right (red, green, blue from 0 to 1).
@@ -87,7 +89,7 @@ function makeDots(gl, program) {
   const places = new Float32Array(ACROSS * DEEP * 2)
   for (let row = 0; row < DEEP; row += 1) {
     for (let column = 0; column < ACROSS; column += 1) {
-      const at = (row * ACROSS + column) * 2
+      const at = ((row * ACROSS) + column) * 2
       places[at] = column / (ACROSS - 1)
       places[at + 1] = row / (DEEP - 1)
     }
@@ -100,7 +102,9 @@ function makeDots(gl, program) {
 }
 
 export function startWaves(canvas, choice) {
-  const gl = canvas.getContext('webgl', { alpha: false, antialias: false, preserveDrawingBuffer: false })
+  const drawnWith = (more) => canvas.getContext('webgl', { alpha: false, antialias: false, preserveDrawingBuffer: false, ...more })
+  const card = drawnWith({ failIfMajorPerformanceCaveat: true }) // nothing where the processors would draw
+  const gl = card || drawnWith({})
   const program = gl && makeProgram(gl)
   if (!program) {
     return null
@@ -131,6 +135,11 @@ export function startWaves(canvas, choice) {
     gl.uniform3f(where.pointer, run.pointer.x, run.pointer.y, run.choice.followsMouse ? run.pointer.lift : 0)
     gl.drawArrays(gl.POINTS, 0, ACROSS * DEEP)
   }
+  const schedule = (picture) => {
+    if (!run.frame && !document.hidden && card && !still.matches) {
+      run.frame = requestAnimationFrame(picture)
+    }
+  }
   const frame = (now) => {
     run.frame = 0
     const seconds = Math.min((now - run.last) / 1000, 0.1)
@@ -140,26 +149,21 @@ export function startWaves(canvas, choice) {
       run.pointer[key] += (run.aimed[key] - run.pointer[key]) * Math.min(1, seconds * 3)
     }
     draw()
-    schedule()
-  }
-  const schedule = () => {
-    if (!run.frame && !document.hidden && !still.matches) {
-      run.frame = requestAnimationFrame(frame)
-    }
+    schedule(frame)
   }
   const moved = (event) => {
     const box = canvas.getBoundingClientRect()
-    run.aimed = { x: ((event.clientX - box.left) / box.width) * 2 - 1, y: 1 - ((event.clientY - box.top) / box.height) * 2, lift: 1 }
+    run.aimed = { x: (((event.clientX - box.left) / box.width) * 2) - 1, y: 1 - (((event.clientY - box.top) / box.height) * 2), lift: 1 }
   }
   const shown = () => {
     run.last = performance.now()
-    schedule()
+    schedule(frame)
   }
   window.addEventListener('pointermove', moved, { passive: true })
   document.addEventListener('visibilitychange', shown)
   window.addEventListener('resize', draw)
   draw() // a first picture, also for who wants no motion
-  schedule()
+  schedule(frame)
   return {
     change(next) {
       run.choice = next

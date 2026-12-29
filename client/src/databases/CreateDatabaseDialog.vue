@@ -7,13 +7,18 @@ import DialogActions from './DialogActions.vue'
 import PasswordField from './PasswordField.vue'
 import { whyNoName } from './database-names.js'
 import { t } from '../shared/texts.js'
+import { focus } from '../shared/focus.js'
+import DialogBox from '../shared/DialogBox.vue'
 
 export default {
   name: 'CreateDatabaseDialog',
-  components: { DialogActions, PasswordField },
+  directives: { focus },
+  components: { DialogActions, DialogBox, PasswordField },
   props: { taken: { type: Array, default: () => [] } },
   emits: ['create', 'close'],
-  setup(props, { emit }) {
+
+  setup(props, { emit, expose }) {
+    expose({})
     const name = ref('')
     const login = ref('')
     const password = ref('')
@@ -51,29 +56,29 @@ export default {
       masterPassword.value = ''
     }
     onBeforeUnmount(clearSecrets)
-    return { name, login, password, again, masterPassword, nameProblem, passwordsDiffer, ready, close, submit }
+    return { name, login, password, again, masterPassword, nameProblem, passwordsDiffer, ready, close, submit, t }
   },
 }
 </script>
 
 <template>
-<dialog-box :title="t('Create a database')" @close="close">
-  <form id="create-database-form" class="database-form" @submit.prevent="submit">
-    <label class="database-field">
-      <span>{{ t('Database name') }}</span>
-      <input v-model="name" class="f-input" name="database-name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" v-focus required>
-    </label>
-    <p class="database-hint">{{ t('1 to 63 letters, digits, dots, hyphens and underscores, beginning with a letter or a digit.') }}</p>
-    <p v-if="nameProblem" class="database-problem" role="alert">{{ t(nameProblem) }}</p>
-    <label class="database-field">
-      <span>{{ t('Administrator login') }}</span>
-      <input v-model="login" class="f-input" name="administrator-login" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required>
-    </label>
-    <password-field v-model="password" :label="t('Administrator password')" name="administrator-password" autocomplete="new-password" required></password-field>
-    <password-field v-model="again" :label="t('Administrator password, again')" name="administrator-password-again" autocomplete="new-password" required></password-field>
-    <p v-if="passwordsDiffer" class="database-problem" role="alert">{{ t('The two passwords are not the same.') }}</p>
-    <password-field v-model="masterPassword" :label="t('Master password')" name="master-password" autocomplete="current-password" required></password-field>
-  </form>
-  <template #foot><dialog-actions form="create-database-form" :label="t('Create database')" :ready="ready" @cancel="close"></dialog-actions></template>
-</dialog-box>
+  <DialogBox :title="t('Create a database')" @close="close">
+    <form id="create-database-form" class="database-form" @submit.prevent="submit">
+      <label class="database-field">
+        <span>{{ t('Database name') }}</span>
+        <input v-model="name" v-focus class="f-input" name="database-name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+      </label>
+      <p class="database-hint">{{ t('1 to 63 letters, digits, dots, hyphens and underscores, beginning with a letter or a digit.') }}</p>
+      <p v-if="nameProblem" class="database-problem" role="alert">{{ t(nameProblem) }}</p>
+      <label class="database-field">
+        <span>{{ t('Administrator login') }}</span>
+        <input v-model="login" class="f-input" name="administrator-login" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+      </label>
+      <PasswordField v-model="password" :label="t('Administrator password')" name="administrator-password" autocomplete="new-password" required />
+      <PasswordField v-model="again" :label="t('Administrator password, again')" name="administrator-password-again" autocomplete="new-password" required />
+      <p v-if="passwordsDiffer" class="database-problem" role="alert">{{ t('The two passwords are not the same.') }}</p>
+      <PasswordField v-model="masterPassword" :label="t('Master password')" name="master-password" autocomplete="current-password" required />
+    </form>
+    <template #foot><DialogActions form="create-database-form" :label="t('Create database')" :ready="ready" @cancel="close" /></template>
+  </DialogBox>
 </template>

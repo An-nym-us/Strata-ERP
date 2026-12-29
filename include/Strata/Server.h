@@ -55,13 +55,15 @@ namespace Strata::Server
 
 	struct FReply
 	{
-		int Status = 200; // 0 from Request(): the server could not be reached, and `Body` says why
-		std::string Body; // JSON
+		int Status = 200;   // 0 from Request(): the server could not be reached, and `Body` says why
+		std::string Body{}; // JSON
 		// A file, in place of `Body`: its length, and what gives up to `Most` bytes of it from a place on. Read while it is sent.
 		std::function<std::string(uint64_t At, size_t Most)> Read = {};
 		uint64_t Size = 0;
-		FHeaders Headers; // from Handle(): the cookies to set and when to try again; from Request(): everything the server sent
-		std::string Header(const std::string& Name) const;
+		FHeaders Headers{}; // from Handle(): the cookies to set and when to try again; from Request(): everything the server sent
+		// What a long answer holds until the last of it is sent: its reader's turn at being sent one. Let go of with it.
+		std::shared_ptr<void> Held = {};
+		[[nodiscard]] std::string Header(const std::string& Name) const;
 	};
 
 	// What the network address a request came from is called among its headers: the server writes it, never the client.
@@ -82,6 +84,8 @@ namespace Strata::Server
 	// And the query string as it was sent, what followed the first '?' ("a=1&b=%26"): the path Handle() is given is without
 	// it, so a '?' of the path itself, sent as %3F, stays part of the path. Only app routes read it (FApp::Route).
 	inline constexpr const char* QueryString = "Query-String";
+	// And the Content-Type of its body, which says how a form is written. Only app routes read it.
+	inline constexpr const char* BodyKind = "Body-Kind";
 
 	// Answers one request without any network involved. This is what the HTTP
 	// server calls for each request it accepts.
@@ -97,7 +101,7 @@ namespace Strata::Server
 	// How long a change of the apps waits for the work that is going on to end before it is refused.
 	inline constexpr int GatePatience = 30'000; // milliseconds
 	// For tests: a shorter wait.
-	void SetGatePatience(int Milliseconds);
+	void SetGatePatience(int Milliseconds) noexcept;
 	// For tests: whether a change of the apps waits for the work going on, or is being made.
 	bool IsChangeWaiting();
 
@@ -109,10 +113,12 @@ namespace Strata::Server
 	class FServer
 	{
 	public:
-		FServer();
-		~FServer(); // stops it
+		FServer() noexcept(false); // throws where there is no memory
+		~FServer();                // stops it
 		FServer(const FServer&) = delete;
 		FServer& operator=(const FServer&) = delete;
+		FServer(FServer&&) = delete;
+		FServer& operator=(FServer&&) = delete;
 
 		// Before Start(): connections are encrypted (HTTPS) with this certificate and its key (PEM texts). The server then
 		// answers under the names and addresses the certificate is for, and no other.
@@ -120,20 +126,20 @@ namespace Strata::Server
 		// Where to look whether there is a newer certificate and key: once an hour (StartJobs), and at once after one was
 		// given on the Settings screen of this server, so that one that ends, or one given on another server, is
 		// replaced while the server runs. `Look` throws when there is nothing usable; the one in use then stays.
-		void RenewCertificateFrom(std::function<std::pair<std::string, std::string>()> Look);
+		void RenewCertificateFrom(std::function<std::pair<std::string, std::string>()> Look) noexcept;
 		// For a front door, before Start(): where to look, with the server's own certificate, for those given on the
 		// Settings screens of the databases behind it (database, certificate, key), and which database a name opens.
 		// A connection that asks for a name is shown its database's certificate when that one is made for the name.
 		void RenewDatabaseCertificatesFrom(std::function<std::vector<std::tuple<std::string, std::string, std::string>>()> Look,
-		                                   std::function<std::string(const std::string&)> DatabaseOf);
+		                                   std::function<std::string(const std::string&)> DatabaseOf) noexcept;
 		// Looks now. True: connections from here on get another certificate than before.
 		bool RenewCertificate();
 		// Before Start(): asks for a certificate with `Ask` a few seconds after the start and then once an hour, on a thread
 		// of its own (asking may take minutes), and takes up at once what it says is new. Stops with the server.
-		void AskForCertificatesWith(std::function<bool()> Ask);
+		void AskForCertificatesWith(std::function<bool()> Ask) noexcept;
 		// Before Start(), for a server that runs no jobs (the front door of many databases): looks for a newer certificate a
 		// few seconds after the start and then once an hour, on a thread of its own, and says when the one in use ends soon.
-		void LookForCertificatesHourly();
+		void LookForCertificatesHourly() noexcept;
 
 		// Starts answering requests on background threads. Without Encrypt() only addresses of this
 		// computer are accepted ("127.0.0.1", "localhost", "::1"): passwords and records never cross a
@@ -141,24 +147,24 @@ namespace Strata::Server
 		// `Port` 0 picks a free one. It refuses to start when the password hash (Argon2id)
 		// fails its self-test against RFC 9106's published value.
 		bool Start(const std::string& Address, int Port, std::string& ErrorText);
-		int Port() const;
+		[[nodiscard]] int Port() const noexcept;
 		// Before Start(): also serve the web client's built pages (client/dist) at "/".
 		bool ServeClient(const std::string& Folder, std::string& ErrorText);
 		// Before Start(), for a front door: others answer its requests (src/server/HttpEdge.h).
-		void AnswerWith(std::shared_ptr<IAnswers> Answers);
+		void AnswerWith(std::shared_ptr<IAnswers> Answers) noexcept;
 		// Before Start(): it answers a front door alone, which says this secret with every request.
 		void StandBehind(const std::string& Secret);
 		// Before Start(): the addresses of the proxies trusted to say who a request came from (proxy_from).
-		void TrustProxies(std::vector<std::string> Addresses);
+		void TrustProxies(std::vector<std::string> Addresses) noexcept;
 		// Runs the background jobs (ir.job), this many at the same time, plans those that are scheduled (ir.cron)
 		// every so often, and once an hour does DoHourlyWork(). Stops with the server. Without Start() the
 		// server does nothing else: one of several that share a database.
 		void StartJobs(int Workers = 2, int EverySeconds = 60);
 		// Clears out wizards' records and looks for a newer certificate, now.
 		void DoHourlyWork();
-		void Wait();        // returns once the server has stopped
-		void Stop();        // stops it and waits until it has
-		void RequestStop(); // only asks it to stop: for a signal handler, while another thread is in Wait()
+		void Wait();                 // returns once the server has stopped
+		void Stop();                 // stops it and waits until it has
+		void RequestStop() noexcept; // only asks it to stop: for a signal handler, while another thread is in Wait()
 
 	private:
 		struct FImpl;
@@ -170,7 +176,7 @@ namespace Strata::Server
 
 	// How many seconds a statement a request sends to the database may take before it is stopped and the request refused (as
 	// Odoo's limit_time_real, 120 unless said); 0: as long as it takes. Background jobs have no limit.
-	void LimitRequestTime(int Seconds);
+	void LimitRequestTime(int Seconds) noexcept;
 
 	// A request to a server, for tests and small tools. `Trusted`: the certificate the connection is encrypted with, which
 	// has to be for `Address`; empty for a plain one.

@@ -18,6 +18,11 @@ namespace Strata::Core
 			: Connection(InConnection)
 		{
 		}
+		FColumnTypes(const FColumnTypes&) = delete;
+		FColumnTypes& operator=(const FColumnTypes&) = delete;
+		FColumnTypes(FColumnTypes&&) = delete;
+		FColumnTypes& operator=(FColumnTypes&&) = delete;
+		~FColumnTypes() = default;
 
 		// Of all columns; none when there is no such table.
 		const FTypes& TypesOf(const std::string& Table);
@@ -29,14 +34,14 @@ namespace Strata::Core
 			return "::" + FSql::TypeName(TypeOf(Table, Column));
 		}
 		// The table's columns may change, or it may go and come back with others.
-		void Forget(const std::string& Table)
+		void Forget(const std::string& Table) noexcept
 		{
 			Known.erase(Table);
 		}
 
 	private:
 		FPostgresConnection& Connection; // asked without sending the rows held back first: the answer does not depend on them
-		std::unordered_map<std::string, FTypes> Known;
+		std::unordered_map<std::string, FTypes> Known{};
 	};
 
 } // namespace Strata::Core

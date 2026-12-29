@@ -1,66 +1,37 @@
 // The file store in a folder of this computer, or one several servers share. Each database keeps its files in a folder of its
-// own there, marked with what tells it apart from every other database, a copy of it too: a copy takes a folder of its own
-// and only reads the one it came from (the owner, 2026-12-15).
+// own there, and a copy only reads the one it came from (the owner, 2026-12-15); whose a folder is, says FilePlace.h.
 #include "records/Files.h"
-#include "Strata/BaseModels.h"
-#include "Strata/Host.h"
-#include "basics/Crypto.h"
+#include "Strata/Sdk.h"
 #include "basics/OpenFile.h"
 #include "basics/Secrets.h"
 #include "basics/Text.h"
-#include "records/Environment.h"
+#include "records/FilePlace.h"
 
+#include <algorithm>
 #include <cerrno>
+#include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
-
-#ifdef _WIN32
-#	include <io.h>
-#else
-#	include <fcntl.h>
-#	include <unistd.h>
-#endif
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <thread>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
 	namespace FileSystem = std::filesystem;
 
-	bool IsDatabaseId(std::string_view Id)
-	{
-		return Id.size() == 36 && Id.find_first_not_of("0123456789abcdef-") == std::string_view::npos;
-	}
-
 	namespace
 	{
 
-		// Everything written is on the disk itself, not on its way there.
-		bool OnDisk(std::FILE* File)
-		{
-#ifdef _WIN32
-			return std::fflush(File) == 0 && _commit(_fileno(File)) == 0; // untested: only a power cut shows what was not on the disk yet
-#else
-			return std::fflush(File) == 0 && fsync(fileno(File)) == 0;
-#endif
-		}
-
-		// A file just made is in its folder on the disk itself too: on Linux the folder's entry is written apart from the file.
-		bool NamedOnDisk([[maybe_unused]] const FileSystem::path& Folder)
-		{
-#ifdef _WIN32
-			return true; // the file system writes a new name with the file
-#else
-			const int Opened = open(Folder.c_str(), O_RDONLY | O_DIRECTORY); // untested: Linux only
-			const bool bDone = Opened >= 0 && fsync(Opened) == 0;            // untested: Linux only
-			if (Opened >= 0)                                                 // untested: Linux only
-			{
-				close(Opened); // untested: Linux only
-			}
-			return bDone; // untested: Linux only
-#endif
-		}
-
 		// Two letters of the key make a folder: no folder then holds millions of files.
-		FileSystem::path Place(const FileSystem::path& Folder, const std::string& Key)
+		FileSystem::path PathOfFile(const FileSystem::path& Folder, const std::string& Key)
 		{
 			if (!IsFileKey(Key))
 			{
@@ -69,57 +40,238 @@ namespace Strata::Core
 			return Folder / Key.substr(0, 2) / Key;
 		}
 
-		// review: keeping bytes safely on a disk (flushing, a full disk, a folder that several servers share)
+		// The notes of places in a folder. Another server may be reading or writing one at that moment, which Windows refuses:
+		// it is tried for a second.
+		class FFolderNotes : public IPlaceNotes
+		{
+		public:
+			FFolderNotes(const FFolderNotes&) = delete;
+			FFolderNotes& operator=(const FFolderNotes&) = delete;
+			FFolderNotes(FFolderNotes&&) = delete;
+			FFolderNotes& operator=(FFolderNotes&&) = delete;
+			~FFolderNotes() override = default;
+			explicit FFolderNotes(const std::string& Folder)
+				: Root(OfAnyLength(PathFrom(Folder)))
+			{
+			}
+			[[nodiscard]] std::optional<std::string> Read(const std::string& Place, const std::string& Note) const override
+			{
+				const FileSystem::path Path = PathOf(Place, Note);
+				std::string Said;
+				bool bThere = true;
+				Try("read", Path, [&]
+				{
+					std::error_code Problem;
+					Said.assign(MostNoteBytes, '\0');
+					bThere = FileSystem::status(Path, Problem).type() != FileSystem::file_type::not_found;
+					const FOpenFile Kept = bThere ? OpenFile(Path, "rb") : FOpenFile(nullptr, &std::fclose);
+					const std::optional<size_t> Read = Kept ? ReadBytes(Kept.get(), TListView<char>(Said)) : std::nullopt;
+					Said.resize(Read.value_or(0));
+					return !bThere || Read.has_value();
+				});
+				return bThere ? std::optional(Said) : std::nullopt;
+			}
+			bool Make(const std::string& Place, const std::string& Note, const std::string& Text) override
+			{
+				const FileSystem::path Path = PathOf(Place, Note);
+				std::error_code Problem;
+				FileSystem::create_directories(Path.parent_path(), Problem);
+				if (!FileSystem::exists(Path, Problem))
+				{
+					if (FOpenFile const Made = OpenFile(Path, "wbx"))
+					{ // the first: nobody else can have made it in between
+						Fill(Path, Made.get(), Text);
+						return true;
+					}
+				}
+				if (!FileSystem::exists(Path, Problem))
+				{
+					throw FError("the folder for files cannot be written to: " + Utf8Of(Path));
+				}
+				return false;
+			}
+			void Write(const std::string& Place, const std::string& Note, const std::string& Text) override
+			{
+				const FileSystem::path Path = PathOf(Place, Note);
+				const FileSystem::path Beside = PathOf(Place, "new-" + Note); // no name NotesOf() is asked for
+				Try("written", Path, [&]
+				{
+					FOpenFile Made = OpenFile(Beside, "wb");
+					if (!Made)
+					{
+						return false; // untested: as above, and the server's user may not write there
+					}
+					Fill(Beside, Made.get(), Text);
+					Made.reset();
+					std::error_code Problem;
+					FileSystem::rename(Beside, Path, Problem);
+					return !Problem;
+				});
+			}
+			void Remove(const std::string& Place, const std::string& Note) override
+			{
+				const FileSystem::path Path = PathOf(Place, Note);
+				Try("removed", Path, [&]() noexcept
+				{
+					std::error_code Problem;
+					FileSystem::remove(Path, Problem);
+					return !Problem || Problem == std::errc::no_such_file_or_directory; // untested: as above
+				});
+			}
+			[[nodiscard]] std::vector<std::string> NotesOf(const std::string& Place, const std::string& Beginning) const override
+			{
+				std::vector<std::string> Out;
+				for (const FileSystem::directory_entry& One : FileSystem::directory_iterator(PathOf(Place, ""))) // throws when it cannot be told
+				{
+					if (const std::string Name = Utf8Of(One.path().filename()); Name.starts_with(Beginning))
+					{
+						Out.push_back(Name);
+					}
+				}
+				return Out;
+			}
+
+		private:
+			static constexpr size_t MostNoteBytes = 1000;
+
+			// A place is a database's id and never a path, whoever wrote it wherever it was read from (467).
+			[[nodiscard]] FileSystem::path PathOf(const std::string& Place, const std::string& Note) const
+			{
+				RequireDatabaseId(Place);
+				return Root / Place / Note;
+			}
+			static void Fill(const FileSystem::path& Path, std::FILE* Into, const std::string& Text)
+			{
+				if (!WriteBytes(Into, Text) || !OnDisk(Into) || !NamedOnDisk(Path.parent_path()))
+				{
+					throw FError("the folder for files cannot be written to: " + Utf8Of(Path)); // untested: a full disk
+				}
+			}
+			static void Try(const char* What, const FileSystem::path& Path, const std::function<bool()>& Work)
+			{
+				for (int Left = 20; !Work(); --Left)
+				{
+					if (Left == 0) // untested (another number): it is only given up sooner or later
+					{
+						throw FError(std::string("the note that says whose the files are cannot be ") + What + ": " + Utf8Of(Path));
+					}
+					std::this_thread::sleep_for(std::chrono::milliseconds(50));
+				}
+			}
+
+			FileSystem::path Root;
+		};
+
+		// Files in a folder that several servers may share. What is put is on the disk itself before anybody is told so, a full
+		// disk is said as what it is, and nothing outside its own folder is changed but what lies where all files were before.
 		class FFolderStore : public IFileStore
 		{
-			FileSystem::path Root;                        // the folder as given: before folders per database, every file was here
-			FileSystem::path Home;                        // this database's own folder in it; Root itself for a store of no database
-			std::vector<FileSystem::path> EarlierFolders; // folders this database used before it was found to be a copy: read, never changed
+		public:
+			FFolderStore(const FFolderStore&) = delete;
+			FFolderStore& operator=(const FFolderStore&) = delete;
+			FFolderStore(FFolderStore&&) = delete;
+			FFolderStore& operator=(FFolderStore&&) = delete;
+			~FFolderStore() override = default;
+
+		private:
+			FileSystem::path Root;                          // the folder as given: before folders per database, every file was here
+			FileSystem::path Home;                          // this database's own folder in it; Root itself for a store of no database
+			std::vector<FileSystem::path> EarlierFolders{}; // folders this database used before it was found to be a copy: read, never changed
+			bool bSharedIsOurs = true;                      // false: it is a copy, and what lies in Root itself is the first's
+			std::function<bool()> LetsGo;                   // whether files may go from its own folder; none: whoever deletes has asked
 
 			// Where the bytes of a key are: at home, where a file of the shared layout is moved first; else in a folder of before.
-			FileSystem::path Found(const std::string& Key) const
+			// To a copy the shared layout is such a folder too: the first may not have brought its files home yet (566).
+			// review: of two copies that both never ran since there are folders of their own neither has a name yet, so that none can
+			// be told to be the copy: whichever comes first moves the files. Such copies need a data_dir each
+			[[nodiscard]] FileSystem::path Found(const std::string& Key) const
 			{
-				FileSystem::path Path = Place(Home, Key);
+				FileSystem::path Path = PathOfFile(Home, Key);
 				std::error_code Problem;
 				if (Home == Root || FileSystem::exists(Path, Problem))
 				{
 					return Path;
 				}
-				FileSystem::path Shared = Place(Root, Key);
+				const FileSystem::path Shared = PathOfFile(Root, Key);
 				if (FileSystem::exists(Shared, Problem))
 				{
+					if (!bSharedIsOurs)
+					{
+						Path = Shared;
+						return Path;
+					}
 					FileSystem::create_directories(Path.parent_path(), Problem);
 					FileSystem::rename(Shared, Path, Problem); // another server may have moved it already; one being read stays for now
-					return FileSystem::exists(Path, Problem) ? Path : Shared;
+					if (!FileSystem::exists(Path, Problem))
+					{
+						Path = Shared;
+					}
+					return Path;
 				}
 				for (const FileSystem::path& Folder : EarlierFolders)
 				{
-					if (FileSystem::exists(Place(Folder, Key), Problem))
+					if (FileSystem::exists(PathOfFile(Folder, Key), Problem))
 					{
-						return Place(Folder, Key);
+						Path = PathOfFile(Folder, Key);
+						break;
 					}
 				}
 				return Path;
 			}
 
-			// Where bytes are written: at home, where what is found elsewhere is brought first (a copy, from a folder of before).
-			FileSystem::path ForWriting(const std::string& Key) const
+			// Whether the files in a folder of before are this database's alone: the database manager brought them beside the copy
+			// it made, and says so there. A copy of the whole server may use the same folder, and has a note of its own there while
+			// it reads it.
+			[[nodiscard]] bool IsForThisAlone(const FileSystem::path& Folder) const
+			{
+				if (!FileSystem::exists(Folder / CopiedNote))
+				{
+					return false;
+				}
+				return WhoStillReads(FFolderNotes(Utf8Of(Root)), Utf8Of(Folder.filename()), Utf8Of(Home.filename())).empty();
+			}
+
+			// Whether the folders of before are there to be asked for a file. One that is away looks like one without the file: the
+			// system says "there is none" of all in it, and on Linux an empty folder stands where it was mounted. They stand side by
+			// side, so one that can be read shows that all are there: another beside it that says nothing went with its database, or
+			// is from before there were marks, and holds nothing back.
+			// review: beside a bucket (LetsGo) a server may never have had a folder of before, so there only the folder as a whole
+			// is asked for; a server started without its shared folder, with an empty one in its place, is not told from that
+			[[nodiscard]] bool AreEarlierThere() const
+			{
+				std::error_code Problem;
+				if (!FileSystem::is_directory(Home, Problem)) // made when this store was opened
+				{
+					return false;
+				}
+				const FFolderNotes Notes(Utf8Of(Root));
+				return LetsGo || EarlierFolders.empty() || std::ranges::any_of(EarlierFolders, [&](const FileSystem::path& Folder)
+				{ return SaysWhose(Notes, Utf8Of(Folder.filename())); });
+			}
+
+			// Where bytes are written: at home, in a file of its own. One found in a folder of before is copied first, and so is
+			// one that has another name as well (a copy of the database, a backup being made): that one stays as it is.
+			[[nodiscard]] FileSystem::path ForWriting(const std::string& Key) const
 			{
 				const FileSystem::path Where = Found(Key);
-				FileSystem::path Path = Place(Home, Key);
+				FileSystem::path Path = PathOfFile(Home, Key);
 				std::error_code Problem;
-				if (Where != Path) // untested: a file that was being added in pieces when its database was found to be a copy
+				if (FileSystem::exists(Where, Problem) && (Where != Path || FileSystem::hard_link_count(Where, Problem) > 1))
 				{
-					FileSystem::create_directories(Path.parent_path(), Problem);                          // untested: as above
-					FileSystem::copy_file(Where, Path, FileSystem::copy_options::skip_existing, Problem); // untested: as above
+					FileSystem::create_directories(Path.parent_path(), Problem);
+					CopyToDisk(Where, Path);
 				}
 				return Path;
 			}
 
 		public:
-			FFolderStore(const std::string& Folder, const std::string& Own, const std::vector<std::string>& Earlier)
-				: Root(PathFrom(Folder)), Home(Own.empty() ? Root : Root / Own)
+			FFolderStore(const std::string& Folder, const std::string& Own, const std::vector<std::string>& Earlier, std::function<bool()> InLetsGo)
+				: Root(OfAnyLength(PathFrom(Folder))), Home(Own.empty() ? Root : Root / Own), LetsGo(std::move(InLetsGo))
 			{
+				if (!Own.empty())
+				{
+					RequireDatabaseId(Own);
+				}
 				std::error_code Problem;
 				MakePrivateFolder(Root); // what the files hold is for the server alone (247)
 				FileSystem::create_directories(Home, Problem);
@@ -131,11 +283,16 @@ namespace Strata::Core
 				{
 					EarlierFolders.push_back(Root / One);
 				}
+				bSharedIsOurs = Earlier.empty();
 			}
 			void Put(const std::string& Key, uint64_t At, std::string_view Bytes) override
 			{
-				const FileSystem::path Path = ForWriting(Key);
 				std::error_code Problem;
+				if (FileSystem::space(Home, Problem).available < AlwaysFreeOnDisk() + Bytes.size()) // as much as a number goes where it cannot be told
+				{
+					throw FStoreFull();
+				}
+				const FileSystem::path Path = ForWriting(Key);
 				FileSystem::create_directories(Path.parent_path(), Problem);
 				errno = 0; // untested: what an earlier call left there would only be read after a full disk
 				const bool bNew = !FileSystem::exists(Path, Problem);
@@ -143,18 +300,18 @@ namespace Strata::Core
 				{ // its first piece was written, and it has gone since: a new file would start with zeros
 					throw FError("The file is not there any more. Add it again.");
 				}
-				FOpenFile File = OpenFile(Path, bNew ? "wb" : "r+b");
-				if (File && GoTo(File.get(), At) && std::fwrite(Bytes.data(), 1, Bytes.size(), File.get()) == Bytes.size() && OnDisk(File.get()) && (!bNew || NamedOnDisk(Path.parent_path()))) // untested (without "OnDisk(File.get())"): as OnDisk
+				FOpenFile const File = OpenFile(Path, bNew ? "wb" : "r+b");
+				if (File && GoTo(File.get(), At) && WriteBytes(File.get(), Bytes) && OnDisk(File.get()) && (!bNew || NamedOnDisk(Path.parent_path()))) // untested (without "OnDisk(File.get())"): as OnDisk
 				{
 					return;
 				}
 				if (errno == ENOSPC || FileSystem::space(Home, Problem).available < Bytes.size()) // untested: no test fills a disk
 				{
-					throw FStoreFull("There is no room left for files on the server. The file was not added."); // untested: as above
+					throw FStoreFull(); // untested: as above
 				}
 				throw FError("Files cannot be kept right now. The file was not added.");
 			}
-			std::string Read(const std::string& Key, uint64_t At, size_t Most) const override
+			[[nodiscard]] std::string Read(const std::string& Key, uint64_t At, size_t Most) const override
 			{
 				std::string Out(Most, '\0');
 				const FOpenFile File = OpenFile(Found(Key), "rb");
@@ -162,178 +319,160 @@ namespace Strata::Core
 				{
 					throw FError("The file cannot be read right now.");
 				}
-				Out.resize(std::fread(Out.data(), 1, Most, File.get()));
+				const std::optional<size_t> Read = ReadBytes(File.get(), TListView<char>(Out));
+				if (!Read) // untested: a disk that fails, or a share that is gone in the middle of it
+				{
+					throw FError("The file cannot be read right now."); // untested: as above; fewer bytes would pass for the end of the file
+				}
+				Out.resize(*Read);
 				return Out;
 			}
-			// A folder of before is left as it is: the database it was found to be a copy of may still name the file.
+			[[nodiscard]] std::optional<uint64_t> SizeOf(const std::string& Key) const override
+			{
+				std::error_code Problem;
+				const FileSystem::path Where = Found(Key);
+				const uint64_t Size = FileSystem::file_size(Where, Problem);
+				return Problem ? std::nullopt : std::optional(Size);
+			}
+			// A folder of before is left as it is, and for a copy the shared layout: the database it was found to be a copy of may
+			// still name the file. But not one whose files were only brought here for this database.
 			void Remove(const std::string& Key) override
 			{
-				FileSystem::remove(Place(Home, Key)); // throws when it is there and cannot go
-				FileSystem::remove(Place(Root, Key));
-			}
-			void TakeHome(const std::string& Key) override
-			{
-				(void)Found(Key);
-			}
-			std::vector<std::string> KeysWritten(FTime After, FTime Before, size_t Most) const override;
-		};
-
-		// Files of this database's own folder last written in that time. The shared folder of before is never gone through:
-		// what is there may be another database's.
-		std::vector<std::string> FFolderStore::KeysWritten(FTime After, FTime Before, size_t Most) const
-		{
-			std::vector<std::string> Out;
-			std::error_code Problem;
-			if (Home == Root)
-			{
-				return Out;
-			}
-			for (FileSystem::recursive_directory_iterator One(Home, FileSystem::directory_options::skip_permission_denied, Problem), End; One != End && Out.size() < Most; One.increment(Problem))
-			{
-				const std::string Name = One->path().filename().string();
-				if (!One->is_regular_file(Problem) || !IsFileKey(Name))
+				// review: whether one earlier folder brought here for this database is reason enough to delete from the shared one, for a copy above all
+				const bool bShared = bSharedIsOurs || std::ranges::any_of(EarlierFolders, [&](const FileSystem::path& Folder)
+				{ return IsForThisAlone(Folder); }); // all of it was brought here for this one
+				const FileSystem::path Own = PathOfFile(Home, Key);
+				const FileSystem::path Shared = bShared ? PathOfFile(Root, Key) : Own;
+				if (!LetsGo || ((FileSystem::exists(Own) || FileSystem::exists(Shared)) && LetsGo())) // untested (without "exists"): only asked for nothing
 				{
-					continue;
+					FileSystem::remove(Own); // throws when it is there and cannot go
+					FileSystem::remove(Shared);
 				}
-				const FTime Written = std::chrono::time_point_cast<FTime::duration>(std::chrono::clock_cast<std::chrono::system_clock>(One->last_write_time(Problem)));
-				if (Written >= After && Written < Before)
+				for (const FileSystem::path& Folder : EarlierFolders)
 				{
-					Out.push_back(Name);
+					if (IsForThisAlone(Folder))
+					{
+						FileSystem::remove(PathOfFile(Folder, Key));
+					}
 				}
 			}
-			return Out;
-		}
-
-		std::string NewDatabaseId()
-		{
-			const std::string Hex = Crypto::Hex(Crypto::RandomBytes(16));
-			return Hex.substr(0, 8) + "-" + Hex.substr(8, 4) + "-" + Hex.substr(12, 4) + "-" + Hex.substr(16, 4) + "-" + Hex.substr(20);
-		}
-
-		// The folder is this database's: marked with `Mark` now, or by it before. False: another database marked it.
-		bool MarkFolder(const FileSystem::path& Home, const std::string& Mark)
-		{
-			std::error_code Problem;
-			FileSystem::create_directories(Home, Problem);
-			const FileSystem::path Path = Home / "database";
-			if (FOpenFile Made = OpenFile(Path, "wbx"))
-			{ // the first: nobody else can have made it in between
-				if (std::fwrite(Mark.data(), 1, Mark.size(), Made.get()) != Mark.size() || !OnDisk(Made.get()) || !NamedOnDisk(Home))
+			// review: the shared layout is one of the places a file may still be, for a copy above all (Found): one that is there and
+			// was not said to be would let the copy take its note away, and the first delete the bytes. It is asked before the
+			// folders, as the first moves its files from there into its own: one moved meanwhile is found in the one or the other.
+			// Whether they are there is asked last: a folder that goes away in between has then said nothing
+			[[nodiscard]] bool IsLeftBehind(const std::string& Key) const override
+			{
+				const auto MayBeIn = [&](const FileSystem::path& Folder)
 				{
-					throw FError("the folder for files cannot be marked: " + Home.string()); // untested: a full disk
+					std::error_code Problem; // another than "there is none" is no answer
+					return FileSystem::status(PathOfFile(Folder, Key), Problem).type() != FileSystem::file_type::not_found;
+				};
+				return MayBeIn(Root) || std::ranges::any_of(EarlierFolders, MayBeIn) || !AreEarlierThere();
+			}
+			// From a folder of before it gets a second name here, or a copy where a disk has no second names.
+			bool TakeHome(const std::string& Key) override
+			{
+				const FileSystem::path Where = Found(Key);
+				const FileSystem::path Path = PathOfFile(Home, Key);
+				std::error_code Problem;
+				if (Where == Path || (bSharedIsOurs && Where == PathOfFile(Root, Key))) // the latter: somebody reads it, and it is moved the next time
+				{
+					return FileSystem::exists(Path, Problem);
+				}
+				FileSystem::create_directories(Path.parent_path(), Problem);
+				FileSystem::create_hard_link(Where, Path, Problem);
+				if (Problem) // untested (always so): a copy only takes more room
+				{
+					CopyToDisk(Where, Path); // untested: a disk whose files have one name each
 				}
 				return true;
 			}
-			const FOpenFile Kept = OpenFile(Path, "rb");
-			std::string Said(Mark.size() + 1, '\0');
-			Said.resize(Kept ? std::fread(Said.data(), 1, Said.size(), Kept.get()) : 0);
-			return Said == Mark;
+			[[nodiscard]] std::string HomeName() const override
+			{ // a copy says whose files are here: it inherits from the database it came from that they are all home
+				return EarlierFolders.empty() ? PlaceName() : PlaceName() + " " + Home.filename().string();
+			}
+			[[nodiscard]] std::vector<std::string> KeysWritten(FTime After, FTime Before, size_t Most) const override;
+			void ClearHalfCopies(FTime Before) override;
+
+		private:
+			// Goes through the files in this database's own folder, until `Look` says that it is enough. The shared folder of
+			// before is never gone through: what is there may be another database's.
+			void EachOfOwn(const std::function<bool(const FileSystem::directory_entry& File, const std::string& Name)>& Look) const;
+		};
+
+		// When a file was written last, by the clock of the computer.
+		IFileStore::FTime LastWritten(const FileSystem::directory_entry& File)
+		{
+			std::error_code Problem;
+			return std::chrono::time_point_cast<IFileStore::FTime::duration>(std::chrono::clock_cast<std::chrono::system_clock>(File.last_write_time(Problem)));
 		}
 
-		std::vector<std::string> EarlierIds(const std::string& Text)
+		void FFolderStore::EachOfOwn(const std::function<bool(const FileSystem::directory_entry&, const std::string&)>& Look) const
 		{
-			std::vector<std::string> Out;
-			for (const std::string& One : Split(Text, ','))
+			std::error_code Problem;
+			if (Home == Root)
 			{
-				if (IsDatabaseId(One))
+				return;
+			}
+			for (FileSystem::recursive_directory_iterator One(Home, FileSystem::directory_options::skip_permission_denied, Problem), End; One != End; One.increment(Problem))
+			{
+				if (One->is_regular_file(Problem) && !Look(*One, Utf8Of(One->path().filename())))
 				{
-					Out.emplace_back(One);
+					return;
 				}
 			}
+		}
+
+		// Files of this database's own folder last written in that time.
+		std::vector<std::string> FFolderStore::KeysWritten(FTime After, FTime Before, size_t Most) const
+		{
+			std::vector<std::string> Out;
+			EachOfOwn([&](const FileSystem::directory_entry& File, const std::string& Name)
+			{
+				if (IsFileKey(Name) && LastWritten(File) >= After && LastWritten(File) < Before)
+				{
+					Out.push_back(Name);
+				}
+				return Out.size() < Most;
+			});
 			return Out;
 		}
 
-	} // namespace
-
-	bool IsFileKey(std::string_view Key)
-	{
-		return Key.size() == 64 && Key.find_first_not_of("0123456789abcdef") == std::string_view::npos;
-	}
-
-	std::shared_ptr<IFileStore> OpenFolderStore(const std::string& Folder, const std::string& Own, const std::vector<std::string>& Before)
-	{
-		return std::make_shared<FFolderStore>(Folder, Own, Before);
-	}
-
-	namespace
-	{
-		// The id of the database is there: made the first time. Of two servers that make it at once, one gives way and reads it.
-		void MakeDatabaseId()
+		// speed: all names in the folder are read once more a day
+		void FFolderStore::ClearHalfCopies(FTime Before)
 		{
-			for (int Try = 1;; ++Try)
+			std::vector<FileSystem::path> Old;
+			EachOfOwn([&](const FileSystem::directory_entry& File, const std::string& Name)
 			{
-				try
+				if (IsHalfCopy(Name) && LastWritten(File) < Before)
 				{
-					const Host::FEnvPtr Handle = Host::NewEnv();
-					Strata::FEnv System{Handle.get()};
-					FIrConfigParameter Parameters = Cast<FIrConfigParameter>(System.Sudo()["ir.config_parameter"]);
-					if (!IsDatabaseId(Parameters.GetParam("database.uuid", "")))
-					{
-						Parameters.SetParam("database.uuid", NewDatabaseId());
-					}
-					System.Commit();
-					return;
+					Old.push_back(File.path());
 				}
-				catch (const std::exception&)
-				{
-					if (Try == 2) // untested: two servers of one database started at the same moment
-					{
-						throw; // untested: as above
-					}
-				}
+				return true;
+			});
+			for (const FileSystem::path& One : Old)
+			{
+				std::error_code Ignored; // one still open stays until the next time
+				FileSystem::remove(One, Ignored);
 			}
 		}
+
 	} // namespace
 
-	// Files put into a bucket are only there: a server started without it, or with another, would find none of them and say
-	// of each that it cannot be read.
-	static void RememberPlace(FIrConfigParameter& Parameters, const IFileStore& Store)
+	std::shared_ptr<IPlaceNotes> NotesInFolder(const std::string& Folder)
 	{
-		const std::string Kept = Parameters.GetParam("database.files_place", "yes"), Now = Store.PlaceName();
-		if (Kept != "yes" && Kept != Now)
-		{
-			throw FError("the files of this database are in the " + Kept + ": the s3_ settings have to name it");
-		}
-		Parameters.SetParam("database.files_place", Now);
+		return std::make_shared<FFolderNotes>(Folder);
+	}
+
+	std::shared_ptr<IFileStore> OpenFolderStore(const std::string& Folder, const std::string& Own, const std::vector<std::string>& Before, const std::function<bool()>& LetsGo)
+	{
+		return std::make_shared<FFolderStore>(Folder, Own, Before, LetsGo);
 	}
 
 	std::shared_ptr<IFileStore> OpenDatabaseFiles(const std::string& Folder)
 	{
-		const FileSystem::path Root = PathFrom(Folder);
-		return OpenMarkedFiles([&](const std::string& Own, const std::string& Mark)
-		{ return MarkFolder(Root / Own, Mark); },
-		                       [&](const std::string& Own, const std::vector<std::string>& Before)
-		{ return OpenFolderStore(Folder, Own, Before); });
-	}
-
-	std::shared_ptr<IFileStore> OpenMarkedFiles(const std::function<bool(const std::string&, const std::string&)>& Mark,
-	                                            const std::function<std::shared_ptr<IFileStore>(const std::string&, const std::vector<std::string>&)>& Open)
-	{
-		MakeDatabaseId();
-		const Host::FEnvPtr Handle = Host::NewEnv();
-		Strata::FEnv System{Handle.get()};
-		FEnv* const Env = Owner(System.Raw());
-		FIrConfigParameter Parameters = Cast<FIrConfigParameter>(System.Sudo()["ir.config_parameter"]);
-		const FRecordset Held = Base::Search(Parameters, FDomain{{"key", ST_EQ, "database.uuid"}}.Limit(1));
-		Env->Store().LockRow(ClassOf(Held)->Table, Held.Id()); // access: the system's own setting; the servers of a copy take one id together
-		Env->Forget();                                         // what is read from here on is as the one before left it
-		std::string Own = Parameters.GetParam("database.uuid", "");
-		std::string Earlier = Parameters.GetParam("database.files_before", "");
-		if (!Mark(Own, Env->Store().Fingerprint()))
-		{ // a copy of the database whose folder it is, or that one of this: from now on apart
-			Earlier += (Earlier.empty() ? "" : ",") + Own;
-			Own = NewDatabaseId();
-			Parameters.SetParam("database.uuid", Own);
-			Parameters.SetParam("database.files_before", Earlier);
-			if (!Mark(Own, Env->Store().Fingerprint())) // untested (never so): a new id is never taken
-			{
-				throw FError("the place for files cannot be marked: " + Own); // untested: a new id is never taken
-			}
-		}
-		const std::shared_ptr<IFileStore> Store = Open(Own, EarlierIds(Earlier));
-		RememberPlace(Parameters, *Store);
-		System.Commit();
-		return Store;
+		return OpenMarkedFiles(NotesInFolder(Folder), [Around = std::string(Folder)](const std::string& Own, const std::vector<std::string>& Before)
+		{ return OpenFolderStore(Around, Own, Before); });
 	}
 
 } // namespace Strata::Core

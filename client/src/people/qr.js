@@ -20,7 +20,7 @@ function times(left, right) {
 function checkBytes(block) {
   const divisor = new Array(CHECK).fill(0)
   divisor[CHECK - 1] = 1
-  for (let step = 0, root = 1; step < CHECK; step += 1, root = times(root, 2)) {
+  for (let root = 1, step = 0; step < CHECK; step += 1, root = times(root, 2)) {
     for (let at = 0; at < CHECK; at += 1) {
       divisor[at] = times(divisor[at], root) ^ (divisor[at + 1] || 0)
     }
@@ -129,10 +129,9 @@ export function qrPath(text) {
 export function phoneAddress(login, secret) {
   const rest = `?secret=${secret}&issuer=Strata`
   const start = 'otpauth://totp/Strata:'
-  let name = encodeURIComponent(login)
-  while ((start + name + rest).length > LONGEST) {
-    login = [...login].slice(0, -1).join('')
-    name = encodeURIComponent(login)
+  const signs = [...login]
+  while ((start + encodeURIComponent(signs.join('')) + rest).length > LONGEST) {
+    signs.pop()
   }
-  return start + name + rest
+  return start + encodeURIComponent(signs.join('')) + rest
 }

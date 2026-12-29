@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- The route a product or a category names to be ordered for each demand instead of taken from stock, with Odoo's id.
+         Each warehouse has a rule in it; those there were before this version are given theirs. -->
+    <record id="route_warehouse0_mto" model="stock.route">
+        <field name="name">Make To Order</field>
+        <field name="sequence">5</field>
+        <field name="product_selectable" eval="True"/>
+        <field name="product_categ_selectable" eval="True"/>
+        <field name="warehouse_selectable" eval="False"/>
+    </record>
+    <function model="stock.warehouse" name="_apply_chain_routes"/>
+    <!-- The numbering and places of operation types made by hand before this version. -->
+    <function model="stock.picking.type" name="_bring_up_to_date"/>
+</odoo>

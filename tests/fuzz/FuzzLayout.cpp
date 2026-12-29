@@ -3,6 +3,8 @@
 // domains, widgets, lists, the language and address it names. Whatever it says, what comes out is a PDF or a refusal.
 #include "Fuzz.h"
 
+#include <string>
+
 #include <Strata/Base.h>
 
 #include <documents/Print.h>

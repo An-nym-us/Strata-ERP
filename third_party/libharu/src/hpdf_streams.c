@@ -247,6 +247,10 @@ HPDF_Stream_Write  (HPDF_Stream      stream,
         return HPDF_THIS_FUNC_WAS_SKIPPED;
     */
 
+    /* places in a stream are signed numbers of 32 bits (HPDF_Stream_Tell) */
+    if (stream->size > 0x7FFFFFFFu || size > 0x7FFFFFFFu - stream->size)
+        return HPDF_SetError(stream->error, HPDF_FILE_IO_ERROR, 0);
+
     ret = stream->write_fn(stream, ptr, size);
 
     if (ret != HPDF_OK)

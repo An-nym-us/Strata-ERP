@@ -22,6 +22,13 @@ namespace Strata::Live
 	class FPresence
 	{
 	public:
+		FPresence() = default;
+		FPresence(const FPresence&) = delete;
+		FPresence& operator=(const FPresence&) = delete;
+		FPresence(FPresence&&) = delete;
+		FPresence& operator=(FPresence&&) = delete;
+		~FPresence() = default;
+
 		static constexpr std::chrono::seconds Lasts{12};   // longer than two looks of a screen are ever apart
 		static constexpr std::chrono::seconds Trusted{30}; // how long after a check that they may read it, the next one is due
 		// The person still has the record open. False when they were not known to, or their right to it was last checked a while
@@ -32,13 +39,13 @@ namespace Strata::Live
 		std::vector<int64_t> Others(const FOpened& Record, int64_t Person, FMoment At) const;
 
 	private:
-		mutable std::mutex Mutex;
+		mutable std::mutex Mutex{};
 		struct FStay
 		{
-			FMoment Until;   // when they count as gone
-			FMoment Checked; // that they may read the record
+			FMoment Until{};   // when they count as gone
+			FMoment Checked{}; // that they may read the record
 		};
-		std::map<FOpened, std::map<int64_t, FStay>> Open; // who is on which record
+		std::map<FOpened, std::map<int64_t, FStay>> Open{}; // who is on which record
 		FMoment Swept{};
 	};
 
@@ -46,12 +53,19 @@ namespace Strata::Live
 	class FPace
 	{
 	public:
+		FPace() = default;
+		FPace(const FPace&) = delete;
+		FPace& operator=(const FPace&) = delete;
+		FPace(FPace&&) = delete;
+		FPace& operator=(FPace&&) = delete;
+		~FPace() = default;
+
 		static constexpr int Soonest = 1000, Latest = 4000; // milliseconds
 		static constexpr double MostASecond = 1250;         // looks the server takes on before it spreads them out
 		int Next(FMoment At);
 
 	private:
-		std::mutex Mutex;
+		std::mutex Mutex{};
 		FMoment Began{};
 		double Asked = 0;      // since `Began`
 		double Wait = Soonest; // what screens are told now
@@ -62,15 +76,20 @@ namespace Strata::Live
 	class FTurns
 	{
 	public:
-		explicit FTurns(int InMost)
+		explicit FTurns(int InMost) noexcept
 			: Most(InMost)
 		{
 		}
+		FTurns(const FTurns&) = delete;
+		FTurns& operator=(const FTurns&) = delete;
+		FTurns(FTurns&&) = delete;
+		FTurns& operator=(FTurns&&) = delete;
+		~FTurns() = default;
 		// One look's turn, for as long as it lives.
 		class FTurn
 		{
 		public:
-			explicit FTurn(FTurns& InTurns)
+			explicit FTurn(FTurns& InTurns) noexcept
 				: Turns(InTurns), bMine(Turns.Taken.fetch_add(1) < Turns.Most)
 			{
 			}
@@ -80,7 +99,9 @@ namespace Strata::Live
 			}
 			FTurn(const FTurn&) = delete;
 			FTurn& operator=(const FTurn&) = delete;
-			bool IsMine() const
+			FTurn(FTurn&&) = delete;
+			FTurn& operator=(FTurn&&) = delete;
+			[[nodiscard]] bool IsMine() const noexcept
 			{
 				return bMine;
 			}
@@ -95,6 +116,6 @@ namespace Strata::Live
 		int Most;
 	};
 	// Of this server: as many as the computer has cores. A look waits for the database most of its time.
-	FTurns& Looks();
+	FTurns& Looks() noexcept;
 
 } // namespace Strata::Live

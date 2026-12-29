@@ -2,10 +2,12 @@
 // for as long as it lasts.
 #pragma once
 
+#include "records/Connections.h"
 #include "storage/Store.h"
 
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -25,15 +27,18 @@ namespace Strata::Core
 		}
 		FTransaction(const FTransaction&) = delete;
 		FTransaction& operator=(const FTransaction&) = delete;
+		FTransaction(FTransaction&&) = delete;
+		FTransaction& operator=(FTransaction&&) = delete;
+		~FTransaction() = default;
 
 		// The connection, with the transaction open on it: both start at the first use of storage and last until End().
 		IStore& Store();
-		bool IsOpen() const
+		[[nodiscard]] bool IsOpen() const noexcept
 		{
 			return bOpen;
 		}
 		// When it began: every record it touches gets this time.
-		int64_t BeganAt() const
+		[[nodiscard]] int64_t BeganAt() const noexcept
 		{
 			return Began;
 		}
@@ -59,7 +64,7 @@ namespace Strata::Core
 		uint32_t SetSavepoint();
 		// The number of the one set last, open or not; 0: none was. Whatever is done now is undone by going back to that one or
 		// to one before it.
-		uint32_t LatestSavepoint() const
+		[[nodiscard]] uint32_t LatestSavepoint() const noexcept
 		{
 			return LastSavepoint;
 		}
@@ -78,13 +83,23 @@ namespace Strata::Core
 		// Another environment goes on in this transaction, on this connection, until it is taken back: nothing else reaches
 		// storage from here meanwhile.
 		void LendTo(FTransaction& Borrower);
-		void TakeBack(FTransaction& Borrower);
+		void TakeBack(FTransaction& Borrower) noexcept;
+
+		// The groups of the bytes of files it holds (HoldBytes in Files.h).
+		[[nodiscard]] const std::set<int>& BytesGroups() const noexcept
+		{
+			return HeldBytesGroups;
+		}
+		void NoteBytesGroup(int Group)
+		{
+			HeldBytesGroups.insert(Group);
+		}
 
 		// Records that are there until the transaction ends: it made them, or the database let a row link to them and keeps
 		// them since. A link to one cannot be refused.
 		bool IsThere(const FModelClass* Model, st_id Id) const;
 		void NoteThere(const FModelClass* Model, st_id Id);
-		void ForgetThere()
+		void ForgetThere() noexcept
 		{
 			There.clear();
 		}
@@ -92,18 +107,22 @@ namespace Strata::Core
 		void ForgetThere(const FModelClass* Model);
 
 	private:
+		void Open();
+
 		FDatabase* Database;
-		std::unique_ptr<IStore> Connection;
+		FConnectionTurn Turn{}; // held from the first connection to the end of the transaction; declared first, left last
+		std::unique_ptr<IStore> Connection{};
+		int TimeLimit = 0; // milliseconds a statement may take; 0: no limit
+		uint32_t LastSavepoint = 0;
 		bool bOpen = false;
 		bool bLent = false;
 		bool bBorrowed = false;
 		int64_t Began = 0;
-		int TimeLimit = 0;       // milliseconds a statement may take; 0: no limit
 		uint64_t TablesThen = 0; // how often tables had gone when the connection was taken (FConnections)
-		std::string Noted;
-		std::vector<uint32_t> Savepoints; // the open ones, oldest first
-		uint32_t LastSavepoint = 0;
-		std::vector<std::unordered_set<st_id>> There; // by the model's place in the registry
+		std::string Noted{};
+		std::vector<uint32_t> Savepoints{}; // the open ones, oldest first
+		std::set<int> HeldBytesGroups{};
+		std::vector<std::unordered_set<st_id>> There{}; // by the model's place in the registry
 	};
 
 } // namespace Strata::Core

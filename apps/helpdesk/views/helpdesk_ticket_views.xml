@@ -302,4 +302,16 @@
         <field name="search_view_id" ref="helpdesk_tickets_view_search"/>
         <field name="help" type="html"><p>No ratings yet. Customers are asked when their ticket is solved.</p></field>
     </record>
+    <!-- What a contact has of this app, one press away on the contact's form. -->
+    <record id="view_partner_form_helpdesk" model="ir.ui.view">
+        <field name="name">res.partner.form.helpdesk</field>
+        <field name="model">res.partner</field>
+        <field name="inherit_id" ref="contacts.view_partner_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button type="linked" name="helpdesk.ticket.partner_id" string="Tickets" icon="ticket"/>
+                <button type="linked" name="helpdesk.sla.partner_ids" invisible="1"/>
+            </xpath>
+        </field>
+    </record>
 </odoo>

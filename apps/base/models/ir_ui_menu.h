@@ -10,6 +10,7 @@ namespace Strata
 	//     _name = 'ir.ui.menu'
 	struct FIrUiMenu : TModel<FIrUiMenu>
 	{
+		STRATA_MODEL_CLASS(FIrUiMenu)
 		static constexpr auto _name = "ir.ui.menu";
 		static constexpr auto _description = "Menu";
 		static constexpr auto _order = "sequence, id";

@@ -17,10 +17,10 @@ namespace Strata::Server::Exchange
 	// One record read from the table, before anything is saved.
 	struct FParsed
 	{
-		size_t Row = 0;            // its first line
-		FJson Values;              // as a client would send them
-		st_id Update = 0;          // the record to change; 0: a new one
-		std::string NewExternalId; // the external id a new one gets
+		size_t Row = 0;              // its first line
+		FJson Values{};              // as a client would send them
+		st_id Update = 0;            // the record to change; 0: a new one
+		std::string NewExternalId{}; // the external id a new one gets
 		bool bGood = true;
 	};
 
@@ -33,17 +33,22 @@ namespace Strata::Server::Exchange
 	public:
 		// `In` is the request, and has to stay for as long as this.
 		explicit FImportRows(const FJson& In);
+		FImportRows(const FImportRows&) = delete;
+		FImportRows& operator=(const FImportRows&) = delete;
+		FImportRows(FImportRows&&) = delete;
+		FImportRows& operator=(FImportRows&&) = delete;
+		~FImportRows() = default;
 
-		size_t Num() const
+		[[nodiscard]] size_t Num() const noexcept
 		{
 			return Rows.size();
 		}
 		// Whether a cell is a number in the file itself, and not a text that reads as one.
-		bool IsNumber(FPlace Place) const;
+		[[nodiscard]] bool IsNumber(FPlace Place) const;
 		// What a cell says, without the spaces around it.
-		std::string Text(FPlace Place) const;
+		[[nodiscard]] std::string Text(FPlace Place) const;
 		// Whether a row says something in one of these columns.
-		bool Fills(size_t Row, const std::vector<FColumn>& Wanted) const;
+		[[nodiscard]] bool Fills(size_t Row, const std::vector<FColumn>& Wanted) const;
 
 	private:
 		const FJson& Rows;
@@ -60,11 +65,11 @@ namespace Strata::Server::Exchange
 		{
 			Failed.insert(FirstRow);
 		}
-		bool HasFailed(size_t FirstRow) const
+		[[nodiscard]] bool HasFailed(size_t FirstRow) const
 		{
 			return Failed.contains(FirstRow);
 		}
-		bool AnyFailed() const
+		[[nodiscard]] bool AnyFailed() const noexcept
 		{
 			return !Failed.empty();
 		}
@@ -74,7 +79,7 @@ namespace Strata::Server::Exchange
 	private:
 		FJson Problems = FJson::array();
 		size_t ProblemCount = 0;
-		std::set<size_t> Failed;
+		std::set<size_t> Failed{};
 	};
 
 } // namespace Strata::Server::Exchange

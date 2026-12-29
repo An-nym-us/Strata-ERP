@@ -5,9 +5,27 @@
 import { readFileSync } from 'node:fs'
 import { compile, createRenderer } from 'vue'
 
+import './client-loader.mjs' // a part imports the parts it draws
+
 // What a leaving transition reads to make the browser lay the page out again.
 const ownerDocument = { body: { offsetHeight: 0 } }
-const nodeOf = (fields) => ({ parent: null, children: [], classList: { add() {}, remove() {} }, style: {}, ownerDocument, ...fields })
+export const nodeOf = (fields) => ({
+  parent: null,
+  children: [],
+  getRootNode() {
+    return this.parent ? this.parent.getRootNode() : this
+  },
+  classList: { add() {}, remove() {} },
+  focus() {},
+  addEventListener() {},
+  querySelector: () => null,
+  matches: () => false,
+  scrollWidth: 0,
+  clientWidth: 0,
+  style: {},
+  ownerDocument,
+  ...fields,
+})
 
 function takeOut(node) {
   const { parent } = node
@@ -47,14 +65,16 @@ const nodeOps = {
     nodeOps.insert(node, parent, anchor)
     return [node, node]
   },
-  patchProp() {},
+  patchProp(node, name, _before, value) {
+    node.given = { ...node.given, [name]: value }
+  },
 }
 
 export const { createApp } = createRenderer(nodeOps)
 
 // The render function of a single-file component's <template>, as the build makes it.
 export function templateOf(componentFile) {
-  return compile(/<template>([\s\S]*)<\/template>/.exec(readFileSync(componentFile, 'utf8'))[1])
+  return compile(/<template>([\s\S]*)<\/template>/u.exec(readFileSync(componentFile, 'utf8'))[1])
 }
 
 // Gives a function that lists what went wrong while `app` drew, leaving out the components a unit test does not register.
@@ -62,4 +82,33 @@ export function watchDrawing(app) {
   const said = []
   app.config.warnHandler = (message) => said.push(message)
   return () => said.filter((one) => !one.startsWith('Failed to resolve component'))
+}
+
+// A single-file component as the browser gets it, its script with its imports (`stubs`: some of them by another module) and
+// its template. `file` is seen from the tests' folder. Of what it draws inside itself it gets only what the test registers by
+// name (app.component), its own or one of pretence.
+export async function partOf(file, stubs = {}) {
+  const place = new URL(file, import.meta.url)
+  const [, script] = /<script>([\s\S]*?)<\/script>/u.exec(readFileSync(place, 'utf8'))
+  const code = script.replace(/from '([^']+)'/gu, (whole, spec) => `from '${stubs[spec] || (spec.startsWith('.') ? new URL(spec, place).href : import.meta.resolve(spec))}'`)
+  return { ...(await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)).default, components: {}, render: templateOf(place) }
+}
+
+// Everything a drawn node says, in the order it is read.
+export const textOf = (node) => (node.text || '') + (node.children || []).map(textOf).join(' ')
+
+// What a component's setup() gives, on a page of its own; `around` is what the parts above it provide.
+export function opened(component, props = {}, around = {}, emit = () => {}) {
+  let got = null
+  const app = createApp({
+    name: 'PageOfItsOwn',
+
+    setup: () => {
+      got = component.setup(props, { emit, expose() {} })
+      return () => null
+    },
+  })
+  Reflect.ownKeys(around).forEach((name) => app.provide(name, around[name]))
+  app.mount({})
+  return { got, close: () => app.unmount() }
 }

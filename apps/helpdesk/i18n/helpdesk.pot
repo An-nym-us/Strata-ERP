@@ -30,6 +30,11 @@ msgid "How did we do?"
 msgstr ""
 
 #: Helpdesk.cpp
+msgctxt "Helpdesk,RateAbout"
+msgid "Your request {0}"
+msgstr ""
+
+#: Helpdesk.cpp
 msgctxt "Helpdesk,RateComment"
 msgid "Is there anything you would like to add?"
 msgstr ""
@@ -1044,6 +1049,11 @@ msgctxt "ir.actions.act_window,helpdesk.helpdesk_rating_action"
 msgid "Customer Ratings"
 msgstr ""
 
+#: model res.partner
+msgctxt "res.partner,view.Tickets"
+msgid "Tickets"
+msgstr ""
+
 #: model helpdesk.tag
 msgctxt "helpdesk.tag,view.Tags"
 msgid "Tags"
@@ -1052,6 +1062,11 @@ msgstr ""
 #: model helpdesk.stage
 msgctxt "helpdesk.stage,view.Ticket Stage"
 msgid "Ticket Stage"
+msgstr ""
+
+#: model helpdesk.stage
+msgctxt "helpdesk.stage,view.Tickets"
+msgid "Tickets"
 msgstr ""
 
 #: model helpdesk.sla
@@ -1152,6 +1167,11 @@ msgstr ""
 #: model helpdesk.team
 msgctxt "helpdesk.team,view.Helpdesk Team"
 msgid "Helpdesk Team"
+msgstr ""
+
+#: model helpdesk.team
+msgctxt "helpdesk.team,view.Tickets"
+msgid "Tickets"
 msgstr ""
 
 #: model helpdesk.team

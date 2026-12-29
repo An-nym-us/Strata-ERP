@@ -2,6 +2,7 @@
 // Python with the names an action gives, days a condition names, groups of dates, a board's
 // columns and bars, and the way back through an action opened from a record.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
@@ -174,7 +175,7 @@ test('filters between separators are one set, and a date is grouped by a part of
     ['late', 1, [['day', '<', 'today']]],
   ])
   assert.deepEqual(parts.groups.map((group) => [group.field, group.by]), [['day', 'week'], ['day', 'month']])
-  assert.deepEqual(searchParts(null, FIELDS), { textFields: [], filters: [], groups: [] })
+  assert.deepEqual(searchParts(null, FIELDS), { textFields: [], fields: [], filters: [], dates: [], groups: [] })
 })
 
 test('an action opened for a record works out its conditions for it, and knows the way back', () => {
@@ -207,4 +208,11 @@ test('an action opened for a record works out its conditions for it, and knows t
 
 test('a state is marked by what its value says', () => {
   assert.deepEqual(['1_done', '1_canceled', '03_approved', '02_changes_requested', '04_waiting_normal', '01_in_progress', null].map((value) => markOf(value).tone), ['success', 'danger', 'ready', 'warning', 'info', 'plain', 'plain'])
+})
+
+test('what a card of a shipped app puts at the end of its line stands there', () => {
+  const styles = readFileSync(new URL('../src/boards/boards.css', import.meta.url), 'utf8')
+  const project = readFileSync(new URL('../../apps/project/views/project_views.xml', import.meta.url), 'utf8')
+  assert.match(project, /class="[^"]*\bms-auto\b/u)
+  assert.match(styles, /\n\.card \.ms-auto \{\n {2}margin-left: auto;\n\}/u)
 })

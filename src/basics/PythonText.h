@@ -12,7 +12,7 @@ namespace Strata::Core
 {
 	struct FPythonValue
 	{
-		enum EKind
+		enum class EKind : std::uint8_t
 		{
 			None,
 			Bool,
@@ -22,11 +22,13 @@ namespace Strata::Core
 			List,
 			Dict,
 			Call
-		} Kind = None;
+		};
+		using enum EKind;
+		EKind Kind = None;
 		int64_t Number = 0;
 		double Real = 0;
-		std::string Text;                // Str: the text; Call: the function's name
-		std::vector<FPythonValue> Items; // List: its items; Dict: key, value, key, value; Call: what it is given
+		std::string Text{};                // Str: the text; Call: the function's name
+		std::vector<FPythonValue> Items{}; // List: its items; Dict: key, value, key, value; Call: what it is given
 	};
 
 	// What a text says; an FError says where it is not the Python that is understood. ref('app.id') is the number

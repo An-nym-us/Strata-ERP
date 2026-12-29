@@ -55,7 +55,9 @@ A few names used throughout:
 
 - The toast "Sent to {printer}."; if the printer was off, "It prints once its machine is on."
 - The station shows **Waiting for documents** or **Printing...**, and "For {printer}. Leave this page open; what is sent here prints at once."
-- Up to 50 documents may wait. The 51st is refused with "The printer has 50 documents waiting: send this again once it has printed some."
+- Up to 50 documents may wait. The 51st is refused with "The printer has 50 documents waiting: send this again once it has printed some." One sender has at most 25 of these places.
+- **Undo** in the toast takes the document back, as long as no station is printing it. One nobody prints is deleted after a week.
+- In a copied or restored database, documents that waited are marked **Put aside** in **Settings → Documents to Print** and do not print: tick them, then **Actions → Print again**.
 
 **Why it may not work:**
 
@@ -344,15 +346,16 @@ A few names used throughout:
 
 ## The database manager
 
-**Where:** the address of the server ending in `/#/databases`. It exists only when the server runs with several databases (`dbfilter` in `strata.conf`); a normal one-database demo has no manager there. It answers the server's own computer alone unless `db_manager_everywhere = True`; `list_db = False` turns it off. No person logs in: it opens with a master password, set once on the server with `strata master-password` (at least 12 characters).
+**Where:** the address of the server ending in `/#/databases`. It exists only when the server runs with several databases (`dbfilter` in `strata.conf`); a normal one-database demo has no manager there. It answers the server's own computer alone, at an address with a key that is new at each start, unless `db_manager_everywhere = True`; `list_db = False` turns it off. No person logs in: it opens with a master password, set once on the server with `strata master-password` (at least 12 characters).
 
 **Who:** no group and no login: whoever knows the master password. It is not the `admin` login password. The gate stays open for an hour without use; every change asks for the master password again.
 
 **Steps:**
 
 1. Check that the server was started with several databases and that a master password was set with `strata master-password`. (not checked whether the running demo is set up this way.)
-2. On the server's own computer, open the server's address ending in `/#/databases`. The gate asks for **Master password**; click **Continue**.
+2. On the server's own computer, open the address the server wrote on its console when it started (`/#/databases?key=...`; also in `database-manager.txt` in `data_dir`). The gate asks for **Master password**; click **Continue**.
 3. The **Databases** page lists a card per database, with **Open**, **Duplicate**, **Back up**, **Remove**; at the top are **Create database**, **Restore database** and **Change master password**.
+   While something is being made, copied, backed up or brought back, its card has **Stop**: it says **Stopping...**, then "it was stopped, as somebody asked: nothing of it is left".
 4. Back up: on a card click **Back up**, choose **With files** or **Without files**, type the **Master password**, click **Back up**. When it ends, "The backup is ready: {name}" appears with **Download**; the browser also downloads the zip. It is kept an hour.
 5. Create: click **Create database**, fill **Database name**, **Administrator login**, **Administrator password** twice and **Master password**, click **Create database**. The card shows **Working** and **Creating...**, then **Ready**; **Open** opens it in a new tab.
 6. Try **Duplicate** (new name, **A silent copy** on by default, master password), **Restore database** (backup file, database name, **This is a copy** / **This is the same one moved**, master password) or **Remove** (type the name again and the master password). Only one change runs at a time.
@@ -361,14 +364,20 @@ A few names used throughout:
 
 - Database cards with name, address, state, size and a progress line (**Copying...**, **Backing up...**, **Restoring...**, **Removing...**), and the green **Ready**.
 - A copy is silent: it sends no mail, fetches none and starts no scheduled actions, and its screens say **Silent copy**.
-- Errors appear in the page banner or on the card. Changing the master password ends every open gate and returns to it.
+- Errors appear in the page banner or on the card. Changing the master password ends every open gate, on every server, and returns to it.
 
 **Why it may not work:**
 
 - The address is not found, or opens no manager: the server has only one database, `list_db = False`, or you opened it from another computer while `db_manager_everywhere` is off.
 - "no master password is set yet: whoever runs this server sets one with `strata master-password`" means exactly that. "That is not the master password." is shown for a wrong one. Repeated guesses are slowed with "others are trying at this moment: try again in a moment". The gate ends after an hour unused.
-- Backup and restore need `pg_dump` and `pg_restore` on the server's computer (`pg_path` names their folder). A backup with files is refused while files live in an S3 store. There must be room for the file. Restore refuses a PostgreSQL user who is a superuser. Only bring back a backup you trust.
-- A second change while one runs says "one thing at a time: {name} is being worked on".
+- Backup and restore need `pg_dump` and `pg_restore` on the server's computer (`pg_path` names their folder as a whole path; without it there is no backup). A backup with files is refused while files live in an S3 store. There must be room for the file. Only bring back a backup you trust.
+- Restore needs a PostgreSQL user of its own in `strata.conf` (`db_restore_user`, `db_restore_password`): without one it says how to make it, in psql: `create role strata_restore login password '...'; grant strata_restore to strata; alter role strata_restore set temp_file_limit = '50GB'; alter role strata_restore set log_min_messages = 'fatal';`. It is also refused while Strata's own user (`db_user`) is a superuser, may make roles or replicate, or has one of PostgreSQL's own roles (`pg_...`), and for a backup with something in it that Strata never makes.
+- When Strata's user may not make databases (no `createdb`), the manager cannot make its own, `strata manager <user>`: it says "the database manager cannot reach what it keeps", and the server's log has the statement that makes it.
+- A second change while one runs says "one thing at a time: {name} is being worked on", also when another server sharing the same PostgreSQL runs it.
+- With several servers behind one address any of them answers: the open gates, the work under way and the backups sent or made are kept in PostgreSQL, in a database of the manager's own (`strata manager <user>`, which no address opens), and their bytes in the S3 store or in the `passing` folder of the data folder, which the servers must then share. No pooler in front of PostgreSQL has been tried with that database yet. A backup is brought back from a copy on the computer that restores it, which needs room for it. The master password is in each server's `strata.conf`: changed on one, the others keep asking for the old one until their settings are changed too and they are started again.
+- The manager makes that database itself when Strata's PostgreSQL user may make databases (`createuser --createdb`), and lets no other user connect to it. For a user that may not, nothing of the manager works, the gate included, until whoever runs PostgreSQL makes it once for that user; the server's log gives the statement for psql, with the names quoted as PostgreSQL reads them (`CREATE DATABASE "strata manager <user>" OWNER <user> ENCODING 'UTF8' TEMPLATE template0;`, the name shortened for a user's name of more than 48 bytes). It is refused while anything in it, the database itself included, belongs to another user of PostgreSQL, looked at on every new connection: the log then gives the statements that remove it and make it again for Strata's user, to be run together, or with CREATEDB taken from the other user first, who could otherwise make it again in between.
+- Servers of one installation carry the same `admin_passwd` line: a pass, and a link to a backup, are kept under the sealed master password they were given for, and a server knows only those of its own. A pass ends an hour after it was last used, and a day after it was given however often it is.
+- `strata master-password` changes the password in the settings file, makes nothing, and ends the passes given for the old one, on every server where the manager's database is there; when PostgreSQL cannot be reached it warns and still succeeds. A server that runs lets the old password in until it is started again; what it gives then is known by no server started with the new one.
 
 ## Who else has a record open
 

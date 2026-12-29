@@ -10,6 +10,7 @@
 #include <Strata/Abi.h>
 
 #include "basics/Crypto.h"
+#include "basics/WithoutThrowing.h"
 
 #include <condition_variable>
 #include <cstdint>
@@ -23,7 +24,7 @@ namespace Strata::Core::Auth
 {
 	// How many logins may wait for the hash at once, those hashing apart; the next one is answered "busy". Each waits
 	// at most this many hashes divided by Argon2idAtOnce, a second or two.
-	inline constexpr size_t MostInLine = size_t(4) * Crypto::Argon2idAtOnce;
+	inline constexpr size_t MostInLine = size_t{4} * Crypto::Argon2idAtOnce;
 	// Of the places to wait in, how many are kept for people at browsers they logged in from before (FWaiter::Known):
 	// everybody else together holds the others at the most.
 	inline constexpr size_t KeptForKnown = MostInLine / 2;
@@ -50,11 +51,11 @@ namespace Strata::Core::Auth
 	struct FWaiter
 	{
 		st_id Known = 0;
-		std::string From;
+		std::string From = {};
 	};
 
 	// What came of waiting for the hash.
-	enum class ETurn
+	enum class ETurn : uint8_t
 	{
 		Mine, // the hash may run now
 		Full, // no place: the line, the places of a kind, or those of this person and network are taken
@@ -64,6 +65,13 @@ namespace Strata::Core::Auth
 	class FPasswordLine
 	{
 	public:
+		FPasswordLine() = default;
+		FPasswordLine(const FPasswordLine&) = delete;
+		FPasswordLine& operator=(const FPasswordLine&) = delete;
+		FPasswordLine(FPasswordLine&&) = delete;
+		FPasswordLine& operator=(FPasswordLine&&) = delete;
+		~FPasswordLine() = default;
+
 		// Waits for a turn at the hash, after those that came before, in a place for `Who`. `HasGone`, when given, is asked
 		// now and then while it waits, never while the line is held, and once more with the turn in hand: one whose asker
 		// went by then, waiting here or sleeping out a delay before, is not checked. Whatever way Take ends, by an
@@ -83,17 +91,17 @@ namespace Strata::Core::Auth
 	private:
 		class FPlace; // a place taken in the line (PasswordLine.cpp)
 
-		ETurn WaitInLine(std::unique_lock<std::mutex>& Lock, const FWaiter& Who, const std::function<bool()>& HasGone);
-		bool HasPlaceFor(const std::string& Holder, bool bKnown) const;
+		ETurn WaitInLine(const FWaiter& Who, const std::function<bool()>& HasGone);
+		[[nodiscard]] bool HasPlaceFor(const std::string& Holder, bool bKnown) const;
 
-		std::mutex Mutex; // of all below
-		std::condition_variable Moved;
-		std::deque<uint64_t> Line;          // the tickets of those waiting, the first come first
-		std::map<std::string, size_t> Held; // the places taken, by person ("person\n<id>") and by network ("network\n<it>")
-		size_t Strangers = 0;               // the places taken as somebody not known
+		std::mutex Mutex{}; // of all below
+		std::condition_variable Moved{};
+		std::deque<uint64_t> Line{};          // the tickets of those waiting, the first come first
+		std::map<std::string, size_t> Held{}; // the places taken, by person ("person\n<id>") and by network ("network\n<it>")
+		size_t Strangers = 0;                 // the places taken as somebody not known
 		uint64_t LastTicket = 0, Left = 0;
 		int Hashing = 0;
-		FLineSize Size;
+		FLineSize Size{};
 	};
 
 	// The one of this process.
@@ -111,11 +119,14 @@ namespace Strata::Core::Auth
 		{
 			if (Got == ETurn::Mine)
 			{
-				PasswordLine().Give();
+				WithoutThrowing("a turn at the password hash was not given back", []
+				{ PasswordLine().Give(); });
 			}
 		}
 		FPasswordTurn(const FPasswordTurn&) = delete;
 		FPasswordTurn& operator=(const FPasswordTurn&) = delete;
+		FPasswordTurn(FPasswordTurn&&) = delete;
+		FPasswordTurn& operator=(FPasswordTurn&&) = delete;
 		const ETurn Got;
 	};
 } // namespace Strata::Core::Auth

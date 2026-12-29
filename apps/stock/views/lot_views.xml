@@ -1,0 +1,324 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Lots and serial numbers: their screens, how a product is stored, which stock goes out first, where a lot came from
+         and went, the consignment used up, and stock at a past date. The screens on move lines come after the everyday
+         ones (priority 90): they are opened by the actions that name them. -->
+
+    <!-- Where a lot came from and went -->
+    <record id="view_lot_history_list" model="ir.ui.view">
+        <field name="name">stock.move.line.lot.history</field>
+        <field name="model">stock.move.line</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" delete="0">
+                <field name="date"/>
+                <field name="reference"/>
+                <field name="picking_id"/>
+                <field name="lot_id"/>
+                <field name="location_id"/>
+                <field name="location_dest_id"/>
+                <field name="quantity"/>
+                <field name="uom_id"/>
+                <field name="owner_id" groups="stock.group_tracking_owner"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_line_trace_form" model="ir.ui.view">
+        <field name="name">stock.move.line.trace</field>
+        <field name="model">stock.move.line</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <form string="Traceability" create="0" edit="0" delete="0">
+                <sheet>
+                    <group>
+                        <group name="what">
+                            <field name="product_id"/>
+                            <field name="lot_id" groups="stock.group_production_lot"/>
+                            <field name="quantity"/>
+                            <field name="uom_id"/>
+                        </group>
+                        <group name="where">
+                            <field name="date"/>
+                            <field name="picking_id"/>
+                            <field name="location_id"/>
+                            <field name="location_dest_id"/>
+                        </group>
+                    </group>
+                    <notebook name="trace">
+                        <page string="Came From" name="came_from">
+                            <field name="came_from_line_ids" readonly="1">
+                                <list>
+                                    <field name="date"/>
+                                    <field name="picking_id"/>
+                                    <field name="location_id"/>
+                                    <field name="location_dest_id"/>
+                                    <field name="quantity"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Went To" name="went_to">
+                            <field name="went_to_line_ids" readonly="1">
+                                <list>
+                                    <field name="date"/>
+                                    <field name="picking_id"/>
+                                    <field name="location_id"/>
+                                    <field name="location_dest_id"/>
+                                    <field name="quantity"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_lot_history" model="ir.actions.act_window">
+        <field name="name">Traceability</field>
+        <field name="res_model">stock.move.line</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_id" ref="view_lot_history_list"/>
+        <field name="domain">[('lot_id', '=', active_id), ('state', '=', 'done')]</field>
+        <field name="help" type="html"><p>This lot or serial number was not moved yet.</p></field>
+    </record>
+
+    <!-- Lots -->
+    <record id="view_lot_search" model="ir.ui.view">
+        <field name="name">stock.lot.search</field>
+        <field name="model">stock.lot</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="ref"/>
+                <field name="product_id"/>
+                <filter name="with_dates" string="With an Expiration Date" domain="[('expiration_date', '!=', False)]"/>
+                <filter name="alert_given" string="Alert Given" domain="[('expiry_reminded', '=', True)]"/>
+                <filter name="by_product" string="Product" context="{'group_by': 'product_id'}"/>
+                <filter name="by_expiration" string="Expiration Month" context="{'group_by': 'expiration_date:month'}"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_lot_list" model="ir.ui.view">
+        <field name="name">stock.lot.list</field>
+        <field name="model">stock.lot</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="name"/>
+                <field name="ref"/>
+                <field name="product_id"/>
+                <field name="product_qty"/>
+                <field name="expiration_date"/>
+                <field name="company_id"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_lot_form" model="ir.ui.view">
+        <field name="name">stock.lot.form</field>
+        <field name="model">stock.lot</field>
+        <field name="arch" type="xml">
+            <form string="Lot/Serial Number" smart_buttons="0">
+                <sheet>
+                    <div name="button_box">
+                        <button name="%(stock.action_lot_history)d" string="Traceability" type="action" icon="moves"/>
+                    </div>
+                    <group>
+                        <group name="main">
+                            <field name="name" placeholder="e.g. LOT-0001"/>
+                            <field name="ref"/>
+                            <field name="product_id"/>
+                            <field name="product_qty"/>
+                            <field name="company_id"/>
+                        </group>
+                        <group name="dates" string="Dates" invisible="not use_expiration_date and not expiration_date">
+                            <field name="use_expiration_date" invisible="1"/>
+                            <field name="expiration_date"/>
+                            <field name="use_date"/>
+                            <field name="removal_date"/>
+                            <field name="alert_date"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Where It Is" name="where">
+                            <field name="quant_ids" readonly="1">
+                                <list>
+                                    <field name="location_id"/>
+                                    <field name="package_id" groups="stock.group_tracking_lot"/>
+                                    <field name="owner_id" groups="stock.group_tracking_owner"/>
+                                    <field name="quantity"/>
+                                    <field name="reserved_quantity"/>
+                                    <field name="in_date"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Description" name="description">
+                            <field name="note"/>
+                        </page>
+                    </notebook>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_stock_lot" model="ir.actions.act_window">
+        <field name="name">Lots/Serial Numbers</field>
+        <field name="res_model">stock.lot</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_lot_search"/>
+        <field name="help" type="html"><p>No lots or serial numbers yet. They are made when products stored by lot or serial number are received.</p></field>
+    </record>
+
+    <record id="action_product_lots" model="ir.actions.act_window">
+        <field name="name">Lots of the Product</field>
+        <field name="res_model">stock.lot</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('product_id', '=', active_id)]</field>
+        <field name="context">{'default_product_id': active_id}</field>
+        <field name="help" type="html"><p>This product has no lot or serial number yet.</p><p>They are made as it is received, or here beforehand.</p></field>
+    </record>
+
+    <!-- How a product is stored, and which stock goes out first -->
+    <record id="view_product_form_lots" model="ir.ui.view">
+        <field name="name">product.product.form.lots</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="view_product_product_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button type="linked" name="stock.lot.product_id" icon="list" action="%(action_product_lots)d" invisible="type != 'consu' or store_by not in ('lot', 'serial')" groups="stock.group_production_lot"/>
+            </xpath>
+            <xpath expr="//group[@name='sales_purchase']" position="after">
+                <group name="storage" string="Storage" invisible="type != 'consu'">
+                    <field name="is_storable" groups="!stock.group_production_lot"/>
+                    <field name="store_by" groups="stock.group_production_lot"/>
+                    <field name="serial_prefix_format" groups="stock.group_production_lot" invisible="store_by not in ('lot', 'serial')" placeholder="e.g. LOT-%(year)s-"/>
+                    <field name="use_expiration_date" groups="stock.group_production_lot" invisible="store_by not in ('lot', 'serial')"/>
+                    <field name="expiration_time" groups="stock.group_production_lot" invisible="not use_expiration_date"/>
+                    <field name="use_time" groups="stock.group_production_lot" invisible="not use_expiration_date"/>
+                    <field name="removal_time" groups="stock.group_production_lot" invisible="not use_expiration_date"/>
+                    <field name="alert_time" groups="stock.group_production_lot" invisible="not use_expiration_date"/>
+                    <field name="responsible_id" groups="stock.group_production_lot" invisible="not use_expiration_date"/>
+                </group>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_product_category_form_removal" model="ir.ui.view">
+        <field name="name">product.category.form.removal</field>
+        <field name="model">product.category</field>
+        <field name="inherit_id" ref="view_product_category_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='complete_name']" position="after">
+                <field name="removal_strategy_id"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_location_form_removal" model="ir.ui.view">
+        <field name="name">stock.location.form.removal</field>
+        <field name="model">stock.location</field>
+        <field name="inherit_id" ref="view_location_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='allow_negative']" position="after">
+                <field name="removal_strategy_id"/>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- The switch -->
+    <record id="res_config_settings_view_form_lots" model="ir.ui.view">
+        <field name="name">res.config.settings.form.stock.lots</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//app[@name='stock']" position="inside">
+                <block title="Traceability" name="lots_setting_container">
+                    <setting id="group_stock_production_lot">
+                        <field name="group_stock_production_lot"/>
+                    </setting>
+                    <setting id="group_lot_on_delivery_slip" invisible="not group_stock_production_lot">
+                        <field name="group_lot_on_delivery_slip"/>
+                    </setting>
+                    <setting id="group_stock_tracking_owner">
+                        <field name="group_stock_tracking_owner"/>
+                    </setting>
+                </block>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- Consignment -->
+    <record id="view_partner_form_consignment" model="ir.ui.view">
+        <field name="name">res.partner.form.consignment</field>
+        <field name="model">res.partner</field>
+        <field name="inherit_id" ref="contacts.view_partner_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//group[@name='contact']" position="inside">
+                <field name="consignment_vendor" groups="stock.group_tracking_owner" and_groups="stock.group_stock_user"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_consignment_pivot" model="ir.ui.view">
+        <field name="name">stock.move.line.consignment.pivot</field>
+        <field name="model">stock.move.line</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <pivot string="Consignment Used">
+                <field name="owner_id" type="row"/>
+                <field name="product_id" type="row"/>
+                <field name="date" type="col" interval="month"/>
+                <field name="consigned_quantity" type="measure"/>
+            </pivot>
+        </field>
+    </record>
+    <record id="action_consignment_report" model="ir.actions.act_window">
+        <field name="name">Consignment Used</field>
+        <field name="res_model">stock.move.line</field>
+        <field name="view_mode">pivot,list</field>
+        <field name="view_id" ref="view_consignment_pivot"/>
+        <field name="domain">[('state', '=', 'done'), ('consigned_quantity', '!=', 0)]</field>
+        <field name="help" type="html"><p>No stock of a consignment vendor was used yet.</p></field>
+    </record>
+
+    <!-- Stock at a past date -->
+    <record id="view_stock_at_date_form" model="ir.ui.view">
+        <field name="name">stock.at.date.form</field>
+        <field name="model">stock.at.date</field>
+        <field name="arch" type="xml">
+            <form string="Stock at a Date">
+                <header>
+                    <button name="action_count" string="Show" type="object" class="oe_highlight"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group name="when">
+                            <field name="moment"/>
+                            <field name="detail"/>
+                            <field name="counted_at" invisible="not counted_at"/>
+                        </group>
+                        <group name="what">
+                            <field name="location_id"/>
+                            <field name="categ_id"/>
+                            <field name="product_id"/>
+                        </group>
+                    </group>
+                    <field name="line_ids" invisible="not counted_at">
+                        <list>
+                            <field name="product_id"/>
+                            <field name="location_id"/>
+                            <field name="lot_id" groups="stock.group_production_lot"/>
+                            <field name="owner_id" groups="stock.group_tracking_owner"/>
+                            <field name="quantity"/>
+                            <field name="uom_id"/>
+                        </list>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_stock_at_date" model="ir.actions.act_window">
+        <field name="name">Stock at a Date</field>
+        <field name="res_model">stock.at.date</field>
+        <field name="view_mode">form</field>
+    </record>
+
+    <menuitem id="menu_stock_lot" name="Lots/Serial Numbers" parent="menu_stock_products" action="action_stock_lot" sequence="20" groups="stock.group_production_lot"/>
+    <menuitem id="menu_stock_at_date" name="Stock at a Date" parent="menu_stock_reporting" action="action_stock_at_date" sequence="40" groups="stock.group_stock_user"/>
+    <menuitem id="menu_stock_consignment" name="Consignment Used" parent="menu_stock_reporting" action="action_consignment_report" sequence="50" groups="stock.group_tracking_owner"/>
+</odoo>

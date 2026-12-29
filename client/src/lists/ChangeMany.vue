@@ -8,16 +8,22 @@ import { isMany, toServer } from '../shared/format.js'
 import { formatNumber } from '../server/moments.js'
 import { attempt, notify, offerUndo } from '../shared/store.js'
 import { t } from '../shared/texts.js'
+import DialogBox from '../shared/DialogBox.vue'
+import FieldMenu from '../charts/FieldMenu.vue'
+import FieldWidget from '../fields/FieldWidget.vue'
 
 export default {
   name: 'ChangeMany',
+  components: { DialogBox, FieldMenu, FieldWidget },
   props: { model: String, fields: Object, ids: Array },
   emits: ['close', 'done'],
-  setup(props, { emit }) {
-    const options = Object.values(props.fields).filter((field) => !field.readonly && !['one2many', 'binary', 'json'].includes(field.type) && field.name !== 'active').map((field) => ({ name: field.name, label: field.label })).sort((one, other) => one.label.localeCompare(other.label))
+
+  setup(props, { emit, expose }) {
+    expose({})
+    const options = computed(() => Object.values(props.fields).filter((field) => !field.readonly && !['one2many', 'binary', 'json'].includes(field.type) && field.name !== 'active').map((field) => ({ name: field.name, label: field.label })).sort((one, other) => one.label.localeCompare(other.label)))
     const name = ref('')
     const busy = ref(false)
-    const form = reactive({ model: props.model, fields: props.fields, values: {}, id: 0, locked: false, setValue: (field, value) => (form.values[field] = value), commit: () => {} })
+    const form = reactive({ model: computed(() => props.model), fields: computed(() => props.fields), values: {}, id: 0, locked: false, setValue: (field, value) => (form.values[field] = value), commit: () => {} })
     provide('form', form)
     const pick = (field) => {
       name.value = field
@@ -49,22 +55,23 @@ export default {
         emit('close')
       }
     }
-    return { options, name, busy, pick, node, save, formatNumber }
+    const chosen = computed(() => [name.value])
+    return { options, chosen, name, busy, pick, node, save, formatNumber, t }
   },
 }
 </script>
 
 <template>
-<dialog-box :title="t('Change {0} record(s)', formatNumber(ids.length))" :busy="busy" @close="$emit('close')">
-  <div class="change-line">
-    <field-menu :options="options" :chosen="[name]" @pick="pick">{{ name ? fields[name].label : t('Choose a field') }} ▾</field-menu>
-    <span v-if="name" class="import-arrow" aria-hidden="true">→</span>
-    <div v-if="name" :key="name" class="change-value"><field-widget :node="node"></field-widget></div>
-  </div>
-  <template #foot>
-    <span class="grow"></span>
-    <button class="btn quiet" type="button" :disabled="busy" @click="$emit('close')">{{ t('Cancel') }}</button>
-    <button class="btn primary" type="button" :disabled="busy || !name" @click="save">{{ t('Change them') }}</button>
-  </template>
-</dialog-box>
+  <DialogBox :title="t('Change {0} record(s)', formatNumber(ids.length))" :busy="busy" @close="$emit('close')">
+    <div class="change-line">
+      <FieldMenu :options="options" :chosen="chosen" @pick="pick">{{ name ? fields[name].label : t('Choose a field') }} ▾</FieldMenu>
+      <span v-if="name" class="import-arrow" aria-hidden="true">→</span>
+      <div v-if="name" :key="name" class="change-value"><FieldWidget :node="node" /></div>
+    </div>
+    <template #foot>
+      <span class="grow" />
+      <button class="btn quiet" type="button" :disabled="busy" @click="$emit('close')">{{ t('Cancel') }}</button>
+      <button class="btn primary" type="button" :disabled="busy || !name" @click="save">{{ t('Change them') }}</button>
+    </template>
+  </DialogBox>
 </template>

@@ -14,8 +14,10 @@ import { builtInAddress, builtInPictures } from './HomeBackground.vue'
 export default {
   name: 'HomeLook',
   emits: ['preview', 'close'],
-  setup(_, { emit }) {
-    const home = session.user.settings.home
+
+  setup(_, { emit, expose }) {
+    expose({})
+    const {home} = session.user.settings
     const picked = reactive({
       kind: home.own_kind || '',
       picture: home.own_picture_id || home.company_picture_id || null,
@@ -34,14 +36,6 @@ export default {
     ]
     const pictureNames = { strata: t('Rock strata'), copper_glow: t('Copper glow'), dusk: t('Dusk') }
     const kindOn = (key) => (key === 'pictures' ? isPictureKind(picked.kind) : picked.kind === key)
-    const chooseKind = (key) => choose('kind', key === 'pictures' ? (isPictureKind(picked.kind) ? picked.kind : 'strata') : key)
-    const choosePicture = (id) => {
-      picked.picture = id
-      choose('kind', 'picture')
-    }
-    const speeds = [{ key: 'calm', label: t('Calm') }, { key: 'normal', label: t('Normal') }, { key: 'lively', label: t('Lively') }]
-    const colourNames = { dreaming: t('Dreaming City'), copper: t('Copper'), ocean: t('Ocean'), aurora: t('Aurora') }
-    const swatch = (key) => `linear-gradient(135deg, ${waveColours[key].map((part) => `rgb(${part.map((one) => Math.round(one * 255)).join(',')})`).join(', ')})`
     // What the screen would show with this choice, in the shape the server sends it (picture: the file's id).
     const look = computed(() => {
       const kind = picked.kind || home.company_kind || 'fluid'
@@ -57,6 +51,14 @@ export default {
       picked[what] = value
       show()
     }
+    const chooseKind = (key) => choose('kind', key === 'pictures' ? (isPictureKind(picked.kind) ? picked.kind : 'strata') : key)
+    const choosePicture = (id) => {
+      picked.picture = id
+      choose('kind', 'picture')
+    }
+    const speeds = [{ key: 'calm', label: t('Calm') }, { key: 'normal', label: t('Normal') }, { key: 'lively', label: t('Lively') }]
+    const colourNames = { dreaming: t('Dreaming City'), copper: t('Copper'), ocean: t('Ocean'), aurora: t('Aurora') }
+    const swatch = (key) => `linear-gradient(135deg, ${waveColours[key].map((part) => `rgb(${part.map((one) => Math.round(one * 255)).join(',')})`).join(', ')})`
     onMounted(async () => {
       await attempt(async () => {
         // asked once: the panel is open for moments, and what is picked is checked again when it is saved
@@ -85,42 +87,42 @@ export default {
       emit('close')
     }
     return { home, picked, pictures, busy, kinds, speeds, colourNames, swatch, choose, save, cancel, addressOf, t,
-      isPictureKind, pictureNames, kindOn, chooseKind, choosePicture, builtInAddress }
+             isPictureKind, pictureNames, kindOn, chooseKind, choosePicture, builtInAddress }
   },
 }
 </script>
 
 <template>
-<aside class="home-look" role="dialog" :aria-label="t('Home screen background')">
-  <h2 class="home-look-title">{{ t('Home screen background') }}</h2>
-  <p v-if="home.forced" class="muted">{{ t('Your company shows everyone the same background.') }}</p>
-  <template v-else>
-    <div class="home-look-kinds" role="radiogroup" :aria-label="t('Background')">
-      <button v-for="kind in kinds" :key="kind.key" type="button" class="chip" role="radio" :aria-checked="kindOn(kind.key)" :class="{ on: kindOn(kind.key) }" @click="chooseKind(kind.key)">{{ kind.label }}</button>
-    </div>
-    <div v-if="isPictureKind(picked.kind)" class="home-look-pictures">
-      <button v-for="(name, key) in pictureNames" :key="key" type="button" class="home-look-picture" :class="{ on: picked.kind === key }" :title="name" :aria-pressed="picked.kind === key" @click="choose('kind', key)">
-        <img :src="builtInAddress(key)" :alt="name" loading="lazy" draggable="false">
-      </button>
-      <button v-for="one in pictures" :key="one.id" type="button" class="home-look-picture" :class="{ on: picked.kind === 'picture' && picked.picture === one.id }" :title="one.name" :aria-pressed="picked.kind === 'picture' && picked.picture === one.id" @click="choosePicture(one.id)">
-        <img v-if="one.image" :src="addressOf(one.image, 'small')" :alt="one.name" loading="lazy" draggable="false">
-      </button>
-    </div>
-    <template v-if="picked.kind === 'fluid' || (!picked.kind && (home.company_kind || 'fluid') === 'fluid')">
-      <h3 class="home-look-sub">{{ t('Colours') }}</h3>
-      <div class="home-look-swatches" role="radiogroup" :aria-label="t('Colours')">
-        <button v-for="(name, key) in colourNames" :key="key" type="button" class="home-look-swatch" role="radio" :aria-checked="picked.colours === key" :class="{ on: picked.colours === key }" :style="{ background: swatch(key) }" :title="name" @click="choose('colours', key)"><span>{{ name }}</span></button>
+  <aside class="home-look" role="dialog" :aria-label="t('Home screen background')">
+    <h2 class="home-look-title">{{ t('Home screen background') }}</h2>
+    <p v-if="home.forced" class="muted">{{ t('Your company shows everyone the same background.') }}</p>
+    <template v-else>
+      <div class="home-look-kinds" role="radiogroup" :aria-label="t('Background')">
+        <button v-for="kind in kinds" :key="kind.key" type="button" class="chip" role="radio" :aria-checked="kindOn(kind.key)" :class="{on: kindOn(kind.key)}" @click="chooseKind(kind.key)">{{ kind.label }}</button>
       </div>
-      <h3 class="home-look-sub">{{ t('Speed') }}</h3>
-      <div class="home-look-kinds" role="radiogroup" :aria-label="t('Speed')">
-        <button v-for="speed in speeds" :key="speed.key" type="button" class="chip" role="radio" :aria-checked="picked.speed === speed.key" :class="{ on: picked.speed === speed.key }" @click="choose('speed', speed.key)">{{ speed.label }}</button>
+      <div v-if="isPictureKind(picked.kind)" class="home-look-pictures">
+        <button v-for="(name, key) in pictureNames" :key="key" type="button" class="home-look-picture" :class="{on: picked.kind === key}" :title="name" :aria-pressed="picked.kind === key" @click="choose('kind', key)">
+          <img :src="builtInAddress(key)" :alt="name" loading="lazy" draggable="false">
+        </button>
+        <button v-for="one in pictures" :key="one.id" type="button" class="home-look-picture" :class="{on: picked.kind === 'picture' && picked.picture === one.id}" :title="one.name" :aria-pressed="picked.kind === 'picture' && picked.picture === one.id" @click="choosePicture(one.id)">
+          <img v-if="one.image" :src="addressOf(one.image, 'small')" :alt="one.name" loading="lazy" draggable="false">
+        </button>
       </div>
-      <label class="home-look-check"><input type="checkbox" :checked="picked.follows_mouse" @change="choose('follows_mouse', $event.target.checked)"> {{ t('The waves follow the mouse') }}</label>
+      <template v-if="picked.kind === 'fluid' || !picked.kind && (home.company_kind || 'fluid') === 'fluid'">
+        <h3 class="home-look-sub">{{ t('Colours') }}</h3>
+        <div class="home-look-swatches" role="radiogroup" :aria-label="t('Colours')">
+          <button v-for="(name, key) in colourNames" :key="key" type="button" class="home-look-swatch" role="radio" :aria-checked="picked.colours === key" :class="{on: picked.colours === key}" :style="{background: swatch(key)}" :title="name" @click="choose('colours', key)"><span>{{ name }}</span></button>
+        </div>
+        <h3 class="home-look-sub">{{ t('Speed') }}</h3>
+        <div class="home-look-kinds" role="radiogroup" :aria-label="t('Speed')">
+          <button v-for="speed in speeds" :key="speed.key" type="button" class="chip" role="radio" :aria-checked="picked.speed === speed.key" :class="{on: picked.speed === speed.key}" @click="choose('speed', speed.key)">{{ speed.label }}</button>
+        </div>
+        <label class="home-look-check"><input type="checkbox" :checked="picked.follows_mouse" @change="choose('follows_mouse', $event.target.checked)"> {{ t('The waves follow the mouse') }}</label>
+      </template>
     </template>
-  </template>
-  <div class="home-look-buttons">
-    <button v-if="!home.forced" class="btn primary" type="button" :disabled="busy" @click="save">{{ t('Save') }}</button>
-    <button class="btn" type="button" @click="cancel">{{ home.forced ? t('Close') : t('Cancel') }}</button>
-  </div>
-</aside>
+    <div class="home-look-buttons">
+      <button v-if="!home.forced" class="btn primary" type="button" :disabled="busy" @click="save">{{ t('Save') }}</button>
+      <button class="btn" type="button" @click="cancel">{{ home.forced ? t('Close') : t('Cancel') }}</button>
+    </div>
+  </aside>
 </template>

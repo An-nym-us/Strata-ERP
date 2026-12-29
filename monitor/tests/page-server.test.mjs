@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-import { makeStubStore, missingSecurityHeaders, rawRequest, sampleStrataReport, startMonitorServer } from './support/helpers.mjs'
+import { makeStubStore, missingSecurityHeaders, rawRequest, startMonitorServer } from './support/helpers.mjs'
+import { inTurn } from '../../client/src/shared/in-turn.js'
 
 test('only the three fixed page files are served and every answer carries security headers', async () => {
   const running = await startMonitorServer({ store: makeStubStore() })
@@ -13,13 +14,13 @@ test('only the three fixed page files are served and every answer carries securi
       ['/page.js', 'text/javascript'],
       ['/page.css', 'text/css'],
     ]
-    for (const [path, contentType] of allowed) {
+    await Promise.all(allowed.map(async ([path, contentType]) => {
       const answer = await rawRequest({ port: running.port, path })
       assert.equal(answer.status, 200, path)
       assert.ok(answer.headers['content-type'].startsWith(contentType), path)
       assert.deepEqual(missingSecurityHeaders(answer.headers), [], path)
       assert.ok(answer.body.length > 100, path)
-    }
+    }))
     const refused = [
       '/package.json',
       '/hub.mjs',
@@ -31,12 +32,12 @@ test('only the three fixed page files are served and every answer carries securi
       '/page/%2e%2e/hub.mjs',
       '/missing',
     ]
-    for (const path of refused) {
+    await inTurn(refused, async (path) => {
       const answer = await rawRequest({ port: running.port, path })
       assert.equal(answer.status, 404, path)
       assert.deepEqual(missingSecurityHeaders(answer.headers), [], path)
       assert.equal(answer.body.includes('monitor_sample'), false, path)
-    }
+    })
   } finally {
     await running.close()
   }
@@ -53,7 +54,7 @@ test('overview passes through states and series validates minutes and thins to 2
       assert.equal(kind, 'strata')
       assert.equal(minutes, 15)
       return Array.from({ length: 2500 }, (_, index) => ({
-        taken_at: new Date(requestNow.getTime() - 2500000 + index * 1000).toISOString(),
+        taken_at: new Date(requestNow.getTime() - 2500000 + (index * 1000)).toISOString(),
         data: { index },
       }))
     },
@@ -70,14 +71,15 @@ test('overview passes through states and series validates minutes and thins to 2
     const series = await rawRequest({ port: running.port, path: '/api/series?source=erp-1&kind=strata&minutes=15' })
     assert.equal(series.status, 200)
     const seriesBody = JSON.parse(series.body)
+    assert.equal(seriesBody.resolution_seconds, 1)
     assert.equal(seriesBody.points.length, 2000)
     assert.equal(seriesBody.points[0].data.index, 0)
     assert.equal(seriesBody.points[1999].data.index, 2499)
-    for (const minutes of ['0', '1441', 'abc', '1.5', '']) {
+    await Promise.all(['0', '129601', 'abc', '1.5', ''].map(async (minutes) => {
       const invalid = await rawRequest({ port: running.port, path: `/api/series?source=erp-1&kind=strata&minutes=${minutes}` })
       assert.equal(invalid.status, 400, minutes)
       assert.deepEqual(missingSecurityHeaders(invalid.headers), [])
-    }
+    }))
     const wrongKind = await rawRequest({ port: running.port, path: '/api/series?source=erp-1&kind=other&minutes=15' })
     assert.equal(wrongKind.status, 400)
   } finally {
@@ -97,11 +99,11 @@ test('DELETE removes a source by name and rejects wrong methods or names', async
     assert.equal(removed.status, 204)
     assert.deepEqual(missingSecurityHeaders(removed.headers), [])
     assert.deepEqual(store.deleted, ['erp-1'])
-    for (const dotPath of ['/api/source/.', '/api/source/..', '/api/source/%2e', '/api/source/%2e%2e']) {
+    await Promise.all(['/api/source/.', '/api/source/..', '/api/source/%2e', '/api/source/%2e%2e'].map(async (dotPath) => {
       const dotName = await rawRequest({ port: running.port, method: 'DELETE', path: dotPath })
       assert.equal(dotName.status, 400, dotPath)
       assert.deepEqual(missingSecurityHeaders(dotName.headers), [], dotPath)
-    }
+    }))
     assert.deepEqual(store.deleted, ['erp-1'])
     const missing = await rawRequest({ port: running.port, method: 'DELETE', path: '/api/source/other' })
     assert.equal(missing.status, 404)
@@ -116,19 +118,23 @@ test('DELETE removes a source by name and rejects wrong methods or names', async
   }
 })
 
-test('page code never uses markup parsing sinks and includes SVG charts, legends, tooltips and 5 s refresh', () => {
+test('page code never uses markup parsing sinks and includes SVG charts, legends, tooltips and 1 s refresh', () => {
   const script = readFileSync(new URL('../page/page.js', import.meta.url), 'utf8')
   const style = readFileSync(new URL('../page/page.css', import.meta.url), 'utf8')
   const markup = readFileSync(new URL('../page/index.html', import.meta.url), 'utf8')
-  assert.doesNotMatch(script, /\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/)
-  assert.match(script, /createElementNS\(/)
-  assert.match(script, /textContent/)
-  assert.match(script, /REFRESH_INTERVAL_MS = 5000/)
-  assert.match(script, /setInterval\(\(\) => void refreshAll\(\), REFRESH_INTERVAL_MS\)/)
-  assert.match(script, /chart-legend/)
-  assert.match(script, /chart-tooltip/)
-  assert.match(style, /\.chart-line\s*\{[^}]*stroke-width:\s*2px/s)
-  assert.match(style, /\.chart-grid\s*\{[^}]*stroke:/s)
-  assert.match(markup, /<script type="module" src="\/page\.js"><\/script>/)
-  assert.doesNotMatch(markup, /\sstyle=/i)
+  assert.doesNotMatch(script, /\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/u)
+  assert.match(script, /createElementNS\(/u)
+  assert.match(script, /textContent/u)
+  assert.match(script, /REFRESH_INTERVAL_MS = 1000/u)
+  assert.match(script, /setInterval\(\(\) => void refreshAll\(\), REFRESH_INTERVAL_MS\)/u)
+  assert.match(script, /chart-legend/u)
+  assert.match(script, /chart-tooltip/u)
+  assert.match(style, /\.chart-line\s*\{[^}]*stroke-width:\s*2px/su)
+  assert.match(style, /\.chart-grid\s*\{[^}]*stroke:/su)
+  assert.match(markup, /<script type="module" src="\/page\.js"><\/script>/u)
+  assert.doesNotMatch(markup, /\sstyle=/iu)
+  assert.match(markup, /data-minutes="10080"/u)
+  assert.match(markup, /data-minutes="43200"/u)
+  assert.match(markup, /data-minutes="129600"/u)
+  assert.match(markup, /refreshes every second/u)
 })

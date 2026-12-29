@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What counts come with: their numbering, the daily job that makes the counts whose turn it is, and "Request a Count" in
+     the Actions menu of stock. -->
+<odoo>
+    <record id="seq_stock_count" model="ir.sequence">
+        <field name="name">Stock Count</field>
+        <field name="code">stock.count</field>
+        <field name="prefix">CNT/</field>
+        <field name="padding">5</field>
+        <field name="company_id" eval="False"/>
+    </record>
+    <record id="ir_cron_cycle_counts" model="ir.cron">
+        <field name="name">Inventory: make the counts that are due</field>
+        <field name="model">stock.count</field>
+        <field name="method">_cron_make_cycle_counts</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">days</field>
+    </record>
+    <record id="action_server_request_count" model="ir.actions.server">
+        <field name="name">Request a Count</field>
+        <field name="model_id" ref="model_stock_quant"/>
+        <field name="state">method</field>
+        <field name="method">action_request_count</field>
+        <field name="binding_model_id" ref="model_stock_quant"/>
+        <field name="binding_view_types">list,form</field>
+        <field name="group_ids" eval="[Command.link(ref('group_stock_user'))]"/>
+    </record>
+</odoo>

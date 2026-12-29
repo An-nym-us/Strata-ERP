@@ -26,8 +26,9 @@ namespace Strata::Server::Session
 	std::string BearerOf(const FHeaders& In);
 	// What follows /api/session/ in the paths there are ("" is /api/session itself).
 	std::vector<std::string> Known();
-	// What a larger request to one of them is told (BodyMemory.h, SmallBody): passwords, keys, a passkey's answer, the numbers of
-	// companies, whoever sends them.
+	// The most bytes a request to one of them has, whoever sends it: passwords, keys, a passkey's answer, the numbers of companies.
+	// A larger one is refused before it is read (840).
+	inline constexpr size_t MostBody = size_t{64} * 1024;
 	inline constexpr const char* TooLargeBody = "a request to this address is no larger than 64 KB";
 	// Answers a request under /api/session. `Parts` are the pieces of its path.
 	FReply Route(const std::string& Method, const std::vector<std::string>& Parts, const std::string& Body, const FHeaders& In);

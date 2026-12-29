@@ -30,19 +30,21 @@ namespace Strata::Server
 	class FChallengeServer
 	{
 	public:
-		FChallengeServer();
+		FChallengeServer() noexcept;
 		~FChallengeServer();
 		FChallengeServer(const FChallengeServer&) = delete;
 		FChallengeServer& operator=(const FChallengeServer&) = delete;
+		FChallengeServer(FChallengeServer&&) = delete;
+		FChallengeServer& operator=(FChallengeServer&&) = delete;
 
 		// `HttpsPort`: where the encrypted server listens, for those sent there. False, with the reason, when the port
 		// cannot be listened on.
 		bool Start(const std::string& Address, const Acme::FAcmePlace& Place, int HttpsPort, std::string& ErrorText);
-		int Port() const;
+		[[nodiscard]] int Port() const noexcept; // 0 before Start()
 		void Stop();
 
 	private:
 		struct FImpl;
-		std::unique_ptr<FImpl> Impl;
+		std::unique_ptr<FImpl> Impl{}; // from Start() on
 	};
 } // namespace Strata::Server

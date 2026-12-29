@@ -1,0 +1,201 @@
+/* What the debug mode adds to a screen: the bug and its menu, the panels and the card of a field. */
+
+/* ---- the facts of one field ---- */
+.field-facts {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+}
+.field-facts-row {
+  display: grid;
+  grid-template-columns: minmax(92px, auto) minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+}
+.field-facts dt {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+.field-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12.5px;
+}
+@keyframes field-facts-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* ---- the card they stand on ---- */
+.field-card-anchor:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.field-card {
+  position: fixed;
+  z-index: 65;
+  display: block;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 24px));
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  animation: field-facts-in 0.25s ease both; /* the card moves, not what is in it: that would need a scrollbar on the way */
+  border-radius: var(--radius);
+  box-shadow: 0 12px 30px color-mix(in srgb, var(--bar) 45%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-card {
+    animation: none;
+  }
+}
+
+/* ---- the bug and its menu ---- */
+.bug-menu svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
+.bug-menu .btn.on { border-color: var(--accent); color: var(--accent); }
+.bug-menu .bug-list { width: 310px; max-height: 420px; overflow-y: auto; gap: 2px; }
+.bug-menu .bug-part { padding: 6px 8px 2px; }
+.bug-menu .bug-entry { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding-left: 8px; }
+.bug-menu .bug-label { color: var(--ink); }
+.bug-menu .bug-hint { color: var(--ink-soft); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { .bug-menu .bug-list { animation: none; } }
+
+/* ---- a table of a panel ---- */
+.debug-table { display: flex; flex-direction: column; gap: 8px; }
+.debug-search { max-width: 280px; }
+.debug-table .debug-grid th { padding: 0; }
+.debug-sort { display: flex; align-items: center; gap: 4px; width: 100%; padding: 9px 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.debug-sort:hover { background: var(--hover); }
+.debug-grid th.num .debug-sort { justify-content: flex-end; text-align: right; }
+.debug-mark { color: var(--accent); font-size: 10px; }
+.debug-grid code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+.debug-yes { color: var(--accent); font-weight: 600; }
+.debug-yes.no { color: var(--ink-soft); font-weight: 400; }
+.debug-more { align-self: flex-start; }
+
+/* ---- the facts of one record ---- */
+.record-facts {
+  display: grid;
+  gap: 8px;
+  animation: record-facts-in 0.25s ease both;
+}
+.record-facts-bar {
+  display: flex;
+}
+.record-facts-search {
+  max-width: 280px;
+}
+.record-facts-sheet {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+}
+.record-facts-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.record-facts-table th {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+}
+.record-facts-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  vertical-align: top;
+}
+.record-facts-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.record-facts-table tbody tr:hover {
+  background: var(--hover);
+}
+.record-facts-table code {
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.record-facts-value {
+  min-width: 160px;
+}
+.record-facts-act {
+  width: 1%;
+  white-space: nowrap;
+}
+.record-facts-copy {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.record-facts-none {
+  margin: 0;
+  padding: 10px;
+}
+@keyframes record-facts-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .record-facts {
+    animation: none;
+  }
+}
+
+/* ---- a view as a tree ---- */
+.view-tree { display: flex; flex-direction: column; gap: 8px; min-width: 0; color: var(--ink); font-family: Consolas, 'Cascadia Mono', Menlo, monospace; font-size: 13px; line-height: 1.55; }
+.view-tree-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.view-tree-search { width: 260px; max-width: 100%; }
+.view-tree-count { min-width: 72px; color: var(--ink-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+.view-tree-rows { border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); overflow: auto; }
+.view-tree-row { position: relative; display: flex; align-items: flex-start; gap: 4px; min-height: 24px; padding: 2px 8px 2px calc(8px + var(--depth, 0) * 18px); border-bottom: 1px solid var(--line-soft); animation: view-tree-open var(--dur-fast) var(--ease-out); }
+.view-tree-row:last-child { border-bottom: 0; }
+.view-tree-row:hover { background: var(--hover); }
+/* Rainbow guides: each level of the tree its own colour, the same as its tags, six in turn, so a deep tree reads level by level. */
+.view-tree-row::before { content: ''; position: absolute; top: 0; bottom: 0; left: 8px; width: calc(var(--depth, 0) * 18px); pointer-events: none; opacity: 0.55; background-image: repeating-linear-gradient(to right, var(--series-1) 0 1px, transparent 1px 18px, var(--series-2) 18px 19px, transparent 19px 36px, var(--series-3) 36px 37px, transparent 37px 54px, var(--series-4) 54px 55px, transparent 55px 72px, var(--series-5) 72px 73px, transparent 73px 90px, var(--series-6) 90px 91px, transparent 91px 108px); }
+.view-tree-row.view-tree-found { background: var(--accent-soft); }
+.view-tree-row.view-tree-current { box-shadow: inset 2px 0 0 var(--accent); }
+.view-tree-fold, .view-tree-fold-space { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; }
+.view-tree-fold { margin: 1px 0 0; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--ink-soft); font: inherit; line-height: 1; cursor: pointer; }
+.view-tree-fold:hover { background: var(--hover); color: var(--accent); }
+.view-tree-fold:focus-visible, .view-tree-copy:focus-visible, .view-tree-search:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.view-tree-code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.view-tree-punct { color: var(--ink-soft); }
+.view-tree-tag { color: var(--hue, var(--accent)); font-weight: 600; }
+.view-tree-attr { margin-left: 5px; color: var(--ink-soft); }
+.view-tree-value { color: var(--series-7); }
+.view-tree-text { color: var(--ink); white-space: pre-wrap; }
+.view-tree-copy { flex: none; margin: 0 0 0 8px; padding: 1px 6px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--ink-soft); font: inherit; font-size: 12px; line-height: 1.5; white-space: nowrap; cursor: pointer; }
+.view-tree-copy:hover { border-color: var(--line); background: var(--hover); color: var(--ink); }
+.view-tree-copy.done { color: var(--accent); }
+.view-tree-copy.failed { color: var(--danger); }
+.view-tree-problem { display: grid; gap: 8px; }
+.view-tree-problem p { margin: 0; color: var(--danger); }
+.view-tree-raw { margin: 0; max-height: 360px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); color: var(--ink); font: inherit; white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; }
+@keyframes view-tree-open { from { opacity: 0; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .view-tree-row { animation: none; } }
+
+/* ---- a panel ---- */
+.debug-panel { display: flex; flex-direction: column; gap: 10px; white-space: normal; }
+.debug-unavailable { margin: 0; color: var(--ink-soft); }
+.debug-problem { margin: 0; color: var(--danger); }
+.debug-view-name { margin: 0; font-size: 12px; }
+.debug-view-head { display: flex; align-items: center; gap: 8px; }
+.debug-section-name { margin: 0; font-size: 13px; }
+.debug-inherited-view { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.debug-inherited-name { margin: 0; font-size: 14px; }
+.debug-inherited-app { margin-left: 6px; font-size: 12px; font-weight: 400; }

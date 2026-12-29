@@ -18,18 +18,23 @@ namespace Strata::Core
 			: Env(InEnv), Generation(InEnv->OwningDatabase->Access.Generation()), Noted(InEnv->Transaction.NotedChanges())
 		{
 		}
+		FTablesNow(const FTablesNow&) = delete;
+		FTablesNow& operator=(const FTablesNow&) = delete;
+		FTablesNow(FTablesNow&&) = delete;
+		FTablesNow& operator=(FTablesNow&&) = delete;
+		~FTablesNow() = default;
 		// Whether there is a copy and it says what the tables say now. While this transaction has changed them itself its own copy holds.
 		template <class FCopy>
-		bool StillHolds(const std::shared_ptr<const FCopy>& Copy) const
+		[[nodiscard]] bool StillHolds(const FCopy* Copy) const noexcept
 		{
 			// An environment opened before an install may meet the settings of after it: reading them a second time costs only time.
 			// untested (without "Env->Access.IsWritten()"): the plan would be worked out again at every question, to the same end
-			return Copy && Copy->MadeFrom.ModelRegistry == Env->ModelRegistry.get() && (Env->Access.IsWritten() || (Copy->MadeFrom.Generation == Generation && Copy->MadeFrom.Noted == Noted));
+			return Copy != nullptr && Copy->MadeFrom.ModelRegistry == Env->ModelRegistry.get() && (Env->Access.IsWritten() || (Copy->MadeFrom.Generation == Generation && Copy->MadeFrom.Noted == Noted));
 		}
 		// What a copy made now is made from.
-		FTablesSeen Seen() const
+		[[nodiscard]] FTablesSeen Seen() const
 		{
-			return {Generation, Noted, Env->ModelRegistry.get()};
+			return {.Generation = Generation, .Noted = Noted, .ModelRegistry = Env->ModelRegistry.get()};
 		}
 
 	private:

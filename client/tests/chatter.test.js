@@ -1,12 +1,16 @@
 // Unit tests of what a chatter works out with no screen: names in a text, days, changes, how near a
 // thing to do is, and where a record told of in the top bar is opened.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { reactive } from 'vue'
+
+import { loadComponent } from './component.js'
+import { opened } from './drawing.js'
+import { rememberValues } from './waiting.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
-const { addressIn, changesOf, clockOf, cutNames, daysOf, dueOf, emailsOf, gathered, letterFor, mentionAt, newLetter, sameReceiver, namedIn, today, withMention } = await import('../src/chatter/chatter.js')
+const { addressIn, cameByEmail, changesOf, clockOf, cutNames, daysOf, dueOf, emailsOf, gathered, letterFor, mentionAt, newLetter, sameReceiver, namedIn, today, whoWrote, withMention } = await import('../src/chatter/chatter.js')
 
 test('the changes of one save, written one for each field, are shown as one, in the order they were written', () => {
   const at = '2026-12-12 04:10:09'
@@ -46,11 +50,42 @@ test('names: a text is cut at the names in it, the longest first, and nothing of
   assert.deepEqual(namedIn('for @Ann only', people), [1])
 })
 
-test('a writer names people chosen after a send, when the parent has handed it a fresh list', () => {
-  const writer = readFileSync(new URL('../src/chatter/ChatterWriter.vue', import.meta.url), 'utf8')
-  assert.doesNotMatch(writer, /const picked = props\.people/, 'the people chosen are not kept from the first draft')
-  assert.match(writer, /props\.people\.push\(one\)/, 'a chosen person goes into the list the parent has then')
-  assert.match(writer, /namedIn\(props\.modelValue, props\.people\)/, 'a send names the people the parent has then')
+test('a writer tells whom a text names, and sends those its parent has then, also after a send', async () => {
+  const ChatterWriter = await loadComponent(new URL('../src/chatter/ChatterWriter.vue', import.meta.url))
+  const [ann, bob] = [{ id: 1, name: 'Ann' }, { id: 2, name: 'Bob' }]
+  const props = reactive({ modelValue: '', people: [] })
+  const sent = []
+  const emit = (event, given) => {
+    if (event === 'update:modelValue') {
+      props.modelValue = given
+    } else if (event === 'mention') {
+      props.people.push(given)
+    } else {
+      sent.push(given)
+    }
+  }
+  const box = { value: '', selectionStart: 0, style: {}, focus: () => null, setSelectionRange: () => null }
+  const withItsBox = {
+    setup(...given) {
+      const made = ChatterWriter.setup(...given)
+      made.box.value = box // there when it is mounted, as on a page
+      return made
+    },
+  }
+  const { got, close } = opened(withItsBox, props, {}, emit)
+  const type = (text) => {
+    Object.assign(box, { value: text, selectionStart: text.length })
+    got.typing()
+  }
+  type('for @An')
+  await got.pick(ann)
+  await got.send()
+  Object.assign(props, { modelValue: '', people: [] }) // what was sent is gone, and its parent begins anew
+  type('and @Bo')
+  await got.pick(bob)
+  await got.send()
+  close()
+  assert.deepEqual(sent.map(({ text, people }) => [text.trim(), people]), [['for @Ann', [1]], ['and @Bob', [2]]])
 })
 
 test('messages are grouped by the day they were written on the person\'s clock', () => {
@@ -98,9 +133,11 @@ test('a record told of opens under the menu entry that lists its model, or by it
 
 test('the top bar: an answer for someone who has logged out since is dropped, and nothing of theirs stays', async () => {
   globalThis.document = { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible' }
-  const before = api.call
+  const putBack = rememberValues(api, 'call')
   const answers = []
-  api.call = () => new Promise((resolve) => answers.push(resolve))
+  api.call = () => new Promise((resolve) => {
+    answers.push(resolve)
+  })
   const said = JSON.stringify({ unread: 3, late: 1, today: 0, planned: 2, activities: [{ model: 'x' }] })
   state.inbox = true
   session.user = { uid: 5 }
@@ -117,7 +154,7 @@ test('the top bar: an answer for someone who has logged out since is dropped, an
     await late
     assert.deepEqual([inbox.unread, inbox.late, inbox.planned, inbox.activities.length], [0, 0, 0, 0])
   } finally {
-    api.call = before
+    putBack()
     session.user = null
     state.inbox = false
     delete globalThis.document
@@ -141,4 +178,19 @@ test('email: how far each one is, and why one waits longer or was not sent', () 
   const tones = emailsOf({ emails: [{ name: 'a', state: 'outgoing', problem: '' }, { name: 'b', state: 'outgoing', problem: 'busy' }, { name: 'c', state: 'sent', problem: '' }, { name: 'd', state: 'exception', problem: 'no such box' }] })
   assert.deepEqual(tones.map((one) => [one.tone, one.words]), [['waiting', 'waiting'], ['waiting', 'waiting, tried before: busy'], ['sent', 'sent'], ['failed', 'not sent: no such box']])
   assert.deepEqual(emailsOf({}), [])
+  // one that went out and was reported back is neither "sent" nor "not sent", and has no words of the report
+  assert.deepEqual(emailsOf({ emails: [{ name: 'e', state: 'returned', problem: '' }] }), [{ name: 'e', tone: 'returned', words: 'sent; an email that came later says it did not arrive' }])
+})
+
+test('email: who wrote a message that came by email is its address, never the name the email gave itself', () => {
+  const admin = { id: 2, name: 'Mitchell Admin' }
+  assert.equal(whoWrote({ author_id: admin }, 'The system'), 'Mitchell Admin')
+  assert.equal(whoWrote({}, 'The system'), 'The system')
+  assert.equal(whoWrote({ from_name: 'My Company' }, 'The system'), 'My Company') // a letter that went out by itself
+  // a stranger's email that calls itself the administrator
+  assert.equal(whoWrote({ by_email: true, email_from: 'eve@evil.example', from_name: 'Mitchell Admin' }, 'The system'), 'eve@evil.example')
+  assert.equal(whoWrote({ by_email: true, email_from: '', from_name: 'Mitchell Admin' }, 'The system'), 'An email without a sender address')
+  // one kept before the server said how it came: its address says so
+  assert.equal(whoWrote({ email_from: 'bob@customer.example', from_name: 'Bob' }, 'The system'), 'bob@customer.example')
+  assert.deepEqual([cameByEmail({ by_email: true }), cameByEmail({ email_from: 'a@b.example' }), cameByEmail({ author_id: admin }), cameByEmail({ by_email: false, email_from: '' })], [true, true, false, false])
 })

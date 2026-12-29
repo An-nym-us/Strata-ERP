@@ -2,10 +2,10 @@
 // that was bought or given out. All of the work is OpenSSL's; this file only says what is in a certificate and where it is kept.
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
-#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -19,8 +19,8 @@ namespace Strata::Core
 	// A certificate and its private key, as PEM texts.
 	struct FCertificate
 	{
-		std::string Certificate; // with those it was signed by, if there are any
-		std::string Key;         // secret: never printed, and kept where only this user can read it
+		std::string Certificate{}; // with those it was signed by, if there are any
+		std::string Key{};         // secret: never printed, and kept where only this user can read it
 	};
 
 	// How long a certificate Strata makes is good for, and how long before the end a new one is made.
@@ -56,7 +56,7 @@ namespace Strata::Core
 	// Throws an FError that says in plain words what is wrong.
 	FCertificate OpenCertificateFiles(const std::string& First, const std::string& Second, const std::string& Password);
 	// What keeps a certificate from being shown to people who come under `Name`, in plain words: none when nothing does.
-	// review: the chain is checked against what this computer trusts, as a browser on it would
+	// The chain is checked against what this computer trusts, as a browser on it would
 	std::vector<std::string> CertificateProblems(const FCertificate& Pair, const std::string& Name);
 	// Who gave it out: the organisation of its issuer, or the issuer's name.
 	std::string CertificateIssuer(const std::string& Certificate);
@@ -80,9 +80,20 @@ namespace Strata::Core
 	class FServedCertificate
 	{
 	public:
+		FServedCertificate() = default;
+		FServedCertificate(const FServedCertificate&) = delete;
+		FServedCertificate& operator=(const FServedCertificate&) = delete;
+		FServedCertificate(FServedCertificate&&) = delete;
+		FServedCertificate& operator=(FServedCertificate&&) = delete;
+		~FServedCertificate() = default;
+
 		// Throws an FError, and goes on with the one before, when the two cannot be used together.
 		void Take(const FCertificate& Pair);
 		std::string Certificate() const;
+		// This one and those of the databases (TakeForDatabases).
+		std::vector<std::string> Certificates() const;
+		// Whether who asks for this name is shown one that somebody else signed: not Strata's own.
+		bool IsSignedByOthers(const std::string& Name) const;
 		// Whether a connection that asks for this name is shown a certificate made for it, its database's or this one.
 		bool IsFor(const std::string& Name) const;
 		// For a front door: the certificates given on the Settings screens of the databases behind it, by database. One is
@@ -90,7 +101,7 @@ namespace Strata::Core
 		// that the administrator of one database cannot take the names of another (F25). Says, for each it cannot use, why.
 		std::vector<std::string> TakeForDatabases(const std::map<std::string, FCertificate>& ByDatabase, std::function<std::string(const std::string&)> DatabaseOf);
 		// Has an SSL_CTX show it. This object has to live as long as the context.
-		void ServeWith(void* SslContext);
+		void ServeWith(void* SslContext) noexcept;
 
 	private:
 		struct FLoaded;
@@ -98,9 +109,9 @@ namespace Strata::Core
 		static std::shared_ptr<const FLoaded> Load(const FCertificate& Pair);
 		std::shared_ptr<const FLoaded> Now() const;
 		std::shared_ptr<const FLoaded> For(const std::string& Name) const;
-		static int Show(void* Ssl, void* Self);
-		mutable std::mutex Mutex;
-		std::shared_ptr<const FLoaded> Held;
-		std::shared_ptr<const FByDatabase> Databases;
+		static int Show(void* Ssl, void* Self) noexcept;
+		mutable std::mutex Mutex{};
+		std::shared_ptr<const FLoaded> Held{};
+		std::shared_ptr<const FByDatabase> Databases{};
 	};
 } // namespace Strata::Core

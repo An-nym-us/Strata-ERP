@@ -2,66 +2,14 @@
 // somebody else saved first: the typed value stays, theirs can be kept or taken, and the next save
 // says which value it showed. The form's own template is drawn, so a name it uses that the form does not give fails here.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { nextTick } from 'vue'
-import { createApp, templateOf, watchDrawing } from './drawing.js'
-import { loadComponent, moduleOf } from './component.js'
+import { componentFile, mountForm } from './form-screen.js'
+import { sourceOf } from './component.js'
+import { waitUntil } from './waiting.js'
 
-Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
-// As much of a browser as the form's transitions need: no frames to wait for, and nothing that takes time to change.
-const unmoving = { transitionDelay: '', transitionDuration: '', animationDelay: '', animationDuration: '' }
-globalThis.window = { addEventListener() {}, removeEventListener() {}, getComputedStyle: () => unmoving }
-globalThis.requestAnimationFrame = (then) => setImmediate(then)
-
-const componentFile = new URL('../src/forms/FormView.vue', import.meta.url)
-const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
-
-const FormView = await loadComponent(componentFile, {
-  'vue-router': moduleOf(`
-    export function useRoute() { return globalThis.__form.route }
-    export function useRouter() { return globalThis.__form.router }
-    export function onBeforeRouteLeave() {}
-    export function onBeforeRouteUpdate() {}
-  `),
-  '../server/api.js': moduleOf(`
-    export const api = { model: (...args) => globalThis.__form.model(...args) }
-    export const session = { user: { uid: 1, name: 'Me' }, lang: '' }
-  `),
-  '../server/live.js': moduleOf(`
-    export function useLive() {
-      return { ask: (...args) => globalThis.__form.model(...args), begin() {}, state: { waiting: null, others: [], lit: new Set() } }
-    }
-  `),
-  '../shared/store.js': moduleOf(`
-    export const state = { saved: false, message: null, names: {}, tints: {}, pictures: {}, pages: {}, around: { list: '', ids: [] }, question: null }
-    export async function attempt(work) {
-      try { return await work() } catch (problem) { globalThis.__form.notices.push(problem.message || String(problem)); return undefined }
-    }
-    export function flashSaved() {}
-    export function forgetPictures() {}
-    export function notify(text, kind = 'error') { globalThis.__form.notices.push(text); state.message = { kind, text } }
-    export function rememberName() {}
-    export async function selfMayHaveChanged() {}
-    export function showWarning() {}
-    export function sure() { return Promise.resolve(true) }
-  `),
-  '../shared/texts.js': moduleOf(`
-    export function t(source, ...args) {
-      return source.replace(/\\{(\\d+)\\}/g, (whole, index) => (index < args.length ? String(args[index]) : whole))
-    }
-  `),
-  '../debug/debug-screen.js': moduleOf('export function useDebugScreen() {}'),
-  './overflow.js': moduleOf('export function formOverflow() { return {} }'),
-  '../chatter/sign-in.js': moduleOf("export function pageIn() { return '' }"),
-  '../documents/printing.js': moduleOf('export function print() {} export function printing() { return { title: "Print", items: [] } }'),
-  '../shared/actions.js': moduleOf('export function boundTo() { return [] } export function runServerAction() {}'),
-})
-
-FormView.render = templateOf(componentFile)
+const read = (path) => sourceOf(new URL(path, import.meta.url))
 const { parseXml } = await import('../src/views/xml.js')
-// The texts as they are written: which language is shown is not what is tested here.
-const t = (text, ...values) => text.replace(/\{(\d+)\}/g, (whole, at) => String(values[at]))
 
 const fields = {
   name: { name: 'name', label: 'Name', type: 'char' },
@@ -76,7 +24,7 @@ function serverOf(record, clash = null) {
   const table = new Map([[record.id, structuredClone(record)]])
   const calls = []
   let pending = clash
-  const model = async (model, action, body) => {
+  const answer = async (_model, action, body) => {
     calls.push([action, structuredClone(body)])
     if (action === 'read') {
       return { records: table.has(body.ids[0]) ? [structuredClone(table.get(body.ids[0]))] : [] }
@@ -104,7 +52,7 @@ function serverOf(record, clash = null) {
   return {
     table,
     calls,
-    model,
+    model: answer,
     writes: () => calls.filter(([action]) => action === 'write'),
     clashNext: (theirs, by) => {
       pending = { theirs, by }
@@ -112,38 +60,17 @@ function serverOf(record, clash = null) {
   }
 }
 
-async function openForm({ record, clash = null }) {
+async function openForm({ record, clash = null, form = arch }) {
   const server = serverOf(record, clash)
-  globalThis.__form = {
-    model: server.model,
-    notices: [],
-    route: { query: {}, path: '/f' },
-    router: { replace: async () => {}, push: async () => {} },
-  }
   const props = {
     model: 'm',
-    screens: { fields, form: arch, may: { create: true, write: true, unlink: true }, actions: [], documents: [], printers: [] },
+    screens: { fields, form, may: { create: true, write: true, unlink: true }, actions: [], documents: [], printers: [] },
     recordId: record.id,
     action: null,
     trail: { action: 1, record: record.id, links: [], from: null },
     crumbs: [],
   }
-  const app = createApp(FormView, props)
-  app.config.globalProperties.t = t
-  app.directive('focus', {})
-  const drawingWentWrong = watchDrawing(app)
-  app.mount({})
-  const state = app._instance.setupState
-  for (let tries = 0; tries < 200; tries += 1) {
-    await Promise.resolve()
-    await nextTick()
-    if (state.version && !state.form.busy) {
-      break
-    }
-    await new Promise((resolve) => setImmediate(resolve))
-  }
-  assert.ok(state.version && !state.form.busy, 'the form was read')
-  return { app, state, server, form: state.form, drawingWentWrong }
+  return { ...(await mountForm(props, server)), server }
 }
 
 const original = { id: 1, name: 'Original', parent_id: { id: 7, name: 'Seven' }, note: null }
@@ -266,18 +193,18 @@ test('Keep all mine and Take all theirs settle every clashing field at once', as
 })
 
 test('the clash panel sits in the form like the newer note and names both sides and both choices', () => {
-  const source = readFileSync(componentFile, 'utf8')
-  assert.match(source, /<transition name="news"><div v-if="clash && !missing" class="newer clash" role="alert">/)
-  assert.match(source, /: clash\.message \}\}/)
-  assert.match(source, /t\('\{0\} saved this record since it was shown here\.', clash\.by\.name\)/)
-  assert.match(source, /t\('Theirs'\)[\s\S]*?<field-value :field="screens\.fields\[name\]" :value="clash\.theirs\[name\]"><\/field-value>/)
-  assert.match(source, /t\('Mine'\)[\s\S]*?<field-value :field="screens\.fields\[name\]" :value="form\.values\[name\]"><\/field-value>/)
+  const source = sourceOf(componentFile)
+  assert.match(source, /<transition name="news"><div v-if="clash && !missing" class="clash newer" role="alert">/u)
+  assert.match(source, /: clash\.message \}\}/u)
+  assert.match(source, /t\('\{0\} saved this record since it was shown here\.', clash\.by\.name\)/u)
+  assert.match(source, /t\('Theirs'\)[\s\S]*?<field-value :field="screens\.fields\[name\]" :value="clash\.theirs\[name\]"><\/field-value>/u)
+  assert.match(source, /t\('Mine'\)[\s\S]*?<field-value :field="screens\.fields\[name\]" :value="form\.values\[name\]"><\/field-value>/u)
   for (const [handler, label] of [['keepMine(name)', 'Keep mine'], ['takeTheirs(name)', 'Take theirs'], ['keepAllMine', 'Keep mine for all'], ['takeAllTheirs', 'Take theirs for all']]) {
     assert.ok(source.includes(`@click="${handler}">{{ t('${label}') }}</button>`), `${label} has its button`)
   }
   const css = read('../src/server/live.css')
-  assert.match(css, /\.newer\.clash \{\s*display: grid;/)
-  assert.match(css, /\.clash-field \{\s*display: flex;/)
+  assert.match(css, /\.newer\.clash \{\s*display: grid;/u)
+  assert.match(css, /\.clash-field \{\s*display: flex;/u)
 })
 
 test('the clash panel is drawn with the field it names, and drawing the form says nothing is missing', async () => {
@@ -292,4 +219,46 @@ test('the clash panel is drawn with the field it names, and drawing the form say
   } finally {
     app.unmount()
   }
+})
+
+test('the bar of a phone holds two buttons of the header, the rest and New are in the menu, and unsaved changes give way to Save alone', async () => {
+  const header = '<header><button name="one" string="One" type="object"/><button name="gone" string="Gone" type="object" invisible="name == \'Original\'"/><button name="two" string="Two" type="object"/><button name="three" string="Three" type="object"/><field name="note"/></header>'
+  const { app, state, form, drawingWentWrong } = await openForm({ record: original, form: parseXml(`<form>${header}<field name="name"/></form>`) })
+  const held = () => [state.inBar.map((node) => node.attrs.name), state.overflow[0].buttons.map((one) => one.label)]
+  try {
+    assert.deepEqual(held(), [['one', 'two'], ['Three']], 'a hidden button is in neither')
+    assert.equal(state.unsaved, false)
+    form.setValue('name', 'Mine')
+    assert.deepEqual(held(), [[], ['One', 'Gone', 'Two', 'Three']])
+    assert.equal(state.unsaved, true)
+    assert.deepEqual(drawingWentWrong(), [])
+  } finally {
+    app.unmount()
+  }
+})
+
+test('a new record is the filled button of a computer, and on a phone a quiet one: there the filled one is for this record', () => {
+  assert.match(sourceOf(componentFile), /<button v-else-if="mayAdd" class="btn" type="button" :class="\{ primary: !device\.phone \}"/u)
+})
+
+test('somebody else\'s save is offered to a form, one of the person\'s own shows at once unless they are typing', async (own) => {
+  const { app, state, form, server } = await openForm({ record: original })
+  own.after(() => app.unmount())
+  const { reload, options } = globalThis.__form.follows
+  assert.deepEqual([options.open(), options.skip()], [{ model: 'm', id: 1 }, false])
+  const savedNow = (changes, more = {}) => {
+    const before = { records: [{ ...original, write_uid: { id: 1, name: 'Me' } }] }
+    server.table.set(1, { ...original, ...changes })
+    options.news([{ model: 'm', action: 'read', before, answer: { records: [{ ...before.records[0], ...changes }] }, mine: false, ...more }])
+    return waitUntil(() => !form.busy, 'the form to be read')
+  }
+  await savedNow({ name: 'Theirs', write_uid: { id: 2, name: 'Ada' } })
+  assert.deepEqual([state.newer, form.values.name], [{ who: 'Ada' }, 'Original'])
+  await reload(true)
+  assert.deepEqual([state.newer, form.values.name], [null, 'Theirs'])
+  await savedNow({ name: 'Mine' }, { mine: true })
+  assert.deepEqual([state.newer, form.values.name], [null, 'Mine'])
+  form.setValue('name', 'Being typed')
+  await savedNow({ name: 'Mine as well' }, { mine: true })
+  assert.deepEqual([state.newer, form.values.name], [null, 'Being typed'])
 })

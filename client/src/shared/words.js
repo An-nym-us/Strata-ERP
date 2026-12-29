@@ -4,6 +4,20 @@ import { formatValue } from './format.js'
 import { faceOf, faceOfValue, formatDate, formatMomentFace } from '../server/moments.js'
 import { t } from './texts.js'
 
+// The Thursday of a day's week: the year that one is in is the year the week is counted in.
+function thursdayOf(day) {
+  const thursday = new Date(day)
+  thursday.setUTCDate(day.getUTCDate() + 3 - ((day.getUTCDay() + 6) % 7))
+  return thursday
+}
+
+// The number of the week a day is in, as the calendar standard (ISO 8601) counts them.
+export function weekOf(day) {
+  const thursday = thursdayOf(day)
+  const first = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 4))
+  return 1 + Math.round((((thursday - first) / 86400000) - 3 + ((first.getUTCDay() + 6) % 7)) / 7)
+}
+
 // What a group of records is called: the linked record's name, the choice's label, or the part of
 // the calendar a date was grouped by ("December 2026", "Q4 2026", "W50 2026"). '' for no value.
 export function formatGroup(key, field, by = '') {
@@ -30,17 +44,10 @@ export function formatGroup(key, field, by = '') {
   if (by === 'quarter') {
     return `Q${Math.floor(day.getUTCMonth() / 3) + 1} ${year}`
   }
-  return by === 'week' ? `W${weekOf(day)} ${year}` : String(year)
+  return by === 'week' ? `W${weekOf(day)} ${thursdayOf(day).getUTCFullYear()}` : String(year)
 }
 
-// The number of the week a day is in, as the calendar standard (ISO 8601) counts them.
-export function weekOf(day) {
-  const thursday = new Date(day)
-  thursday.setUTCDate(day.getUTCDate() + 3 - ((day.getUTCDay() + 6) % 7))
-  const first = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 4))
-  return 1 + Math.round(((thursday - first) / 86400000 - 3 + ((first.getUTCDay() + 6) % 7)) / 7)
-}
-
+const valueDay = (value) => new Date(faceOfValue(value)).toISOString().slice(0, 10)
 // How far away a day is, in words: { text: "Tomorrow", late, soon }. '' for no date.
 export function remaining(value, now = Date.now()) {
   if (!value) {
@@ -52,4 +59,3 @@ export function remaining(value, now = Date.now()) {
   const text = near || (Math.abs(days) >= 100 ? formatDate(valueDay(value)) : days > 0 ? t('In {0} days', days) : t('{0} days ago', -days))
   return { text, late: days < 0, soon: days === 0 }
 }
-const valueDay = (value) => new Date(faceOfValue(value)).toISOString().slice(0, 10)

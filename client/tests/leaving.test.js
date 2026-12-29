@@ -1,8 +1,9 @@
 // Unit tests of the question asked before leaving a screen with unsaved edits, and of the four
 // ways that replace the screen: logging out, changing the password, the language and the companies.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { sourceOf } from './component.js'
+import { rememberValues } from './waiting.js'
 
 const kept = new Map()
 Object.defineProperty(globalThis, 'localStorage', {
@@ -15,7 +16,7 @@ const { answerUnsaved, registerUnsaved, unsavedQuestion } = await import('../src
 const { appsChanged, logOut, setLanguage, startPasswordChange, state, workIn } = await import('../src/shared/store.js')
 const { activityKinds } = await import('../src/chatter/chatter.js')
 
-const sourceOf = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
+const sourceIn = (file) => sourceOf(new URL(file, import.meta.url))
 
 // Puts the shared state back as if Ada had just logged in, and counts what each action asks of the
 // server. The test at the end of each case checks what did not happen found nothing.
@@ -44,6 +45,7 @@ function arrange() {
     sent.menus += 1
     return [{ id: 1, name: 'Sales', children: [] }]
   }
+  api.screens = async () => [{ tag: 'map', name: 'Map' }]
   api.companies = async (ids) => {
     sent.companies.push(ids)
     return { ...session.user, allowed_company_ids: ids }
@@ -239,31 +241,40 @@ test('a failing save stops the screens after it and keeps the action from going 
 
 test('changing the language, logging out or changing apps forgets names and activity kinds', async () => {
   const sent = arrange()
-  const actualModel = api.model
-  const actualWho = api.whoami
-  const actualInfo = api.info
+  const putBack = rememberValues(api, 'model', 'whoami', 'info')
   let asked = 0
-  api.model = async (model, action) => ({ records: [{ id: asked += 1, name: `Kind ${asked}`, icon: 'clock', delay_count: 0 }] })
+  api.model = async () => {
+    asked += 1
+    return { records: [{ id: asked, name: `Kind ${asked}`, icon: 'clock', delay_count: 0 }] }
+  }
   api.whoami = async () => ({ ...session.user, settings: {} })
   api.info = async () => ({ languages: ['de'], inbox: false })
+  const nameSomeone = () => {
+    state.names = { 'res.partner': { 4: 'Someone' } }
+  }
+  const nameNobody = () => {
+    state.names = {}
+  }
   const stop = registerUnsaved(() => false, async () => true)
   try {
     const first = await activityKinds()
     assert.equal(asked, 1)
     assert.deepEqual(first.map((one) => one.name), ['Kind 1'])
-    state.names = { 'res.partner': { 4: 'Someone' } }
+    nameSomeone()
     assert.equal(await setLanguage('fr'), true)
     assert.deepEqual(state.names, {})
     assert.deepEqual((await activityKinds()).map((one) => one.name), ['Kind 2'])
     assert.equal(asked, 2)
 
-    state.names = { 'res.partner': { 4: 'Someone' } }
+    nameSomeone()
+    assert.equal(state.ownScreens.length, 1) // each in the language chosen
     assert.equal(await logOut(), true)
+    assert.deepEqual(state.ownScreens, [])
     assert.deepEqual(state.names, {})
     assert.deepEqual((await activityKinds()).map((one) => one.name), ['Kind 3'])
     assert.equal(asked, 3)
 
-    state.names = { 'res.partner': { 4: 'Someone' } }
+    nameSomeone()
     await appsChanged()
     assert.equal(session.lang, '') // the language there is may differ now
     assert.deepEqual((await activityKinds()).map((one) => one.name), ['Kind 4'])
@@ -271,36 +282,35 @@ test('changing the language, logging out or changing apps forgets names and acti
     assert.equal(sent.menus, 3)
   } finally {
     stop()
-    api.model = actualModel
-    api.whoami = actualWho
-    api.info = actualInfo
-    state.names = {}
+    putBack()
+    nameNobody()
   }
 })
 
 test('the app frame draws the one unsaved-changes question with save, stay and discard', () => {
-  const app = sourceOf('../src/app/App.vue')
-  assert.match(app, /v-if="unsavedQuestion\.answer"/)
-  assert.match(app, /<h2 class="modal-title">\{\{ t\('Unsaved changes'\) \}\}<\/h2>/)
-  assert.match(app, /<p>\{\{ t\('Would you like to save your changes\?'\) \}\}<\/p>/)
+  const app = sourceIn('../src/app/App.vue')
+  assert.match(app, /<dialog-box v-if="unsavedQuestion\.answer" question middle :title="t\('Unsaved changes'\)" @close="answerUnsaved\('stay'\)">/u, 'closed in any other way, it stays')
+  assert.match(app, /<p>\{\{ t\('Would you like to save your changes\?'\) \}\}<\/p>/u)
   for (const [answer, label] of [['save', 'Save'], ['stay', 'Stay Here'], ['discard', 'Discard']]) {
     assert.ok(app.includes(`@click="answerUnsaved('${answer}')">{{ t('${label}') }}</button>`), `${label} answers the question`)
   }
-  assert.doesNotMatch(sourceOf('../src/settings/SettingsView.vue'), /Would you like to save your changes\?/, 'the settings screen uses the shared question')
+  assert.doesNotMatch(sourceIn('../src/settings/SettingsView.vue'), /Would you like to save your changes\?/u, 'the settings screen uses the shared question')
 })
 
 test('the bar puts the language and company boxes back when the action does not go on', () => {
-  assert.match(sourceOf('../src/app/App.vue'), /if \(!\(await setLanguage\(event\.target\.value\)\)\) \{\s*event\.target\.value = session\.lang\s*\}/)
-  const picker = sourceOf('../src/app/CompanyPicker.vue')
-  assert.match(picker, /@change="tick\(company, \$event\)"/)
-  assert.ok(picker.includes('event.target.checked = working.value.includes(company.id)'))
+  const app = sourceIn('../src/app/App.vue')
+  assert.match(app, /@change="chooseLanguage"/u)
+  assert.match(app, /await setLanguage\(target\.value\)[^]*?Object\.assign\(target, \{ value: session\.lang \}\)/u)
+  const picker = sourceIn('../src/app/CompanyPicker.vue')
+  assert.match(picker, /@change="tick\(company, \$event\)"/u)
+  assert.ok(picker.includes('Object.assign(target, { checked: working.value.includes(company.id) })'))
 })
 
 test('every screen with unsaved edits signs up for the question', () => {
   for (const file of ['../src/forms/FormView.vue', '../src/settings/SettingsView.vue', '../src/lists/rowediting.js']) {
-    assert.match(sourceOf(file), /registerUnsaved\(/, file)
+    assert.match(sourceIn(file), /registerUnsaved\(/u, file)
   }
-  for (const file of ['../src/app/App.vue', '../src/people/Account.vue', '../src/people/UserAccess.vue']) {
-    assert.doesNotMatch(sourceOf(file), /session\.changing\s*=\s*true/, `${file} asks the shared guard before changing the password screen`)
+  for (const file of ['../src/app/App.vue', '../src/people/AccountScreen.vue', '../src/people/UserAccess.vue']) {
+    assert.doesNotMatch(sourceIn(file), /session\.changing\s*=\s*true/u, `${file} asks the shared guard before changing the password screen`)
   }
 })

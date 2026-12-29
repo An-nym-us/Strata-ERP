@@ -1,8 +1,10 @@
 // The tools' own unit tests: PowerShell quoting for the paths noticed.mjs builds its command from, the bounded time a
-// retry gets so a hanging break cannot stall the check for hours, when a test is stopped (427), and what its run came to.
+// retry gets so a hanging break cannot stall the check for hours, when a test is stopped (427), what its run came to, and
+// which lines only Linux builds.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { isWatched, linuxLines, testsAt } from '../breaks.mjs'
 import { powerShellLiteral } from '../lib.mjs'
 import { asksAgain, ceilingForBreak, ceilingOf, keptOut, limit, outcomeOf, retryLimit, retryTimeouts, stopOf, stopWhy, testFailed } from '../tests.mjs'
 
@@ -19,6 +21,23 @@ test('every apostrophe is doubled, so a path cannot end the PowerShell string', 
   assert.equal(powerShellLiteral("a'b'c"), "a''b''c")
 })
 
+test('the lines only Linux builds are those under the other half of a question for Windows, whichever way it is asked', () => {
+  const linesOf = (...lines) => [...linuxLines(lines.join('\n'))]
+  assert.deepEqual(linesOf('#ifdef _WIN32', 'windows', '#else', 'linux', '#endif', 'both'), [4])
+  assert.deepEqual(linesOf('#ifndef _WIN32', 'linux', '#else', 'windows', '#endif', 'both'), [2])
+  assert.deepEqual(linesOf('#if !defined(_WIN32)', 'linux', '#endif', '#if defined(_WIN32)', 'windows', '#endif'), [2])
+  assert.deepEqual(linesOf('#ifndef NDEBUG', 'both', '#else', 'both', '#endif'), [])
+  assert.deepEqual(linesOf('#ifndef _WIN32', '#  ifdef NDEBUG', 'linux', '#  else', 'linux', '#  endif', '#endif'), [3, 5])
+})
+
+test('the tests a change touched are found however deep they stand in their file', () => {
+  const text = 'static void Tests()\n{\n\tRun("one", []\n\t{\n\t});\n\tfor (;;)\n\t{\n\t\tRun("say \\"two\\"", []\n\t\t{\n\t\t});\n\t}\n}'
+  assert.deepEqual([...testsAt(text, new Set([4]))], ['one'])
+  assert.deepEqual([...testsAt(text, new Set([9]))], ['say "two"'])
+  assert.deepEqual([...testsAt(text, new Set([1]))], [])
+  assert.deepEqual([...testsAt(text, null)], ['one', 'say "two"'])
+})
+
 test('a normal first run keeps the generous retry time it had', () => {
   assert.deepEqual(retryTimeouts(0, false), { retry: 15_000, afterCrash: 60_000 })
   assert.deepEqual(retryTimeouts(1_000, false), { retry: 23_000, afterCrash: 80_000 })
@@ -26,7 +45,7 @@ test('a normal first run keeps the generous retry time it had', () => {
 
 test('a slow first run gets longer, but no retry passes three normal limits', () => {
   assert.equal(retryLimit, 3 * limit)
-  assert.deepEqual(retryTimeouts(limit / 10, false), { retry: (limit / 10) * 8 + 15_000, afterCrash: (limit / 10) * 20 + 60_000 })
+  assert.deepEqual(retryTimeouts(limit / 10, false), { retry: ((limit / 10) * 8) + 15_000, afterCrash: ((limit / 10) * 20) + 60_000 })
   assert.deepEqual(retryTimeouts(limit * 2, false), { retry: retryLimit, afterCrash: retryLimit })
 })
 
@@ -103,4 +122,13 @@ test('a test over its memory was stopped by it, as the test program says so on a
   assert.equal(stopOf('', '  FAIL x: over its memory, said a test\n'), '')
   assert.equal(stopOf('', ''), '')
   assert.deepEqual(outcomeOf('\n  over its memory\n', 86, 'memory'), { checks: 0, failed: 1, crashed: true, hung: true })
+})
+
+test('the command line is asked about as all code that ships, and only that', () => {
+  for (const file of ['src/Cli.cpp', 'src/commands/Serve.cpp', 'src/commands/NewApp.cpp', 'src/records/EnvRead.cpp', 'include/Strata/Sdk.h', 'apps/sale/Sale.cpp']) {
+    assert.equal(isWatched(file), true, file)
+  }
+  for (const file of ['tests/Harness.cpp', 'src/CMakeLists.txt', 'client/src/main.js', 'tools/breaks.mjs', 'apps/project_demo/ProjectDemo.cpp']) {
+    assert.equal(isWatched(file), false, file)
+  }
 })

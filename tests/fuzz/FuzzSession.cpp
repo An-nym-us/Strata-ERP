@@ -5,9 +5,11 @@
 // and in JSON under /api/. Failed logins are not waited for here (the slowdown's clock sleeps not at all), and each input
 // starts with none counted.
 #include "Fuzz.h"
+#include "Strata/Sdk.h"
 
 #include <Strata/Server.h>
 
+#include <basics/WithoutThrowing.h>
 #include <login/LoginSlowdown.h>
 
 #include <json.hpp>
@@ -19,23 +21,26 @@ namespace
 	// While it lives, a failed login waits for nothing, and those before it are forgotten.
 	struct FNoWaiting
 	{
-		FNoWaiting()
+		FNoWaiting() noexcept(false)
 		{
-			Core::Auth::Slowdown().SetClock(nullptr, [](double) {});
+			Core::Auth::Slowdown().SetClock(nullptr, [](double) noexcept {});
 		}
 		~FNoWaiting()
 		{
-			Core::Auth::Slowdown().SetClock(nullptr, nullptr);
+			Core::WithoutThrowing("giving the waiting after a failed login its clock back", []
+			{ Core::Auth::Slowdown().SetClock(nullptr, nullptr); });
 		}
 		FNoWaiting(const FNoWaiting&) = delete;
 		FNoWaiting& operator=(const FNoWaiting&) = delete;
+		FNoWaiting(FNoWaiting&&) = delete;
+		FNoWaiting& operator=(FNoWaiting&&) = delete;
 	};
 } // namespace
 
 STRATA_FUZZ_TARGET(Session)
 {
 	const Fuzz::FWrittenRequest Asked = Fuzz::ReadRequest(Input);
-	if (!Asked.Path.starts_with('/') || Asked.Path.find("logout") != std::string::npos)
+	if (!Asked.Path.starts_with('/') || Strata::HasPart(Asked.Path, "logout"))
 	{
 		return; // a path of none; ending a login could end the administrator's, which the other targets use
 	}

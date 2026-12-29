@@ -10,6 +10,8 @@
 #   cmake -S apps/<name> -B <build dir> -DSTRATA_ROOT=<path to strata>
 set(STRATA_SDK_INCLUDE "${CMAKE_CURRENT_LIST_DIR}/../include" CACHE INTERNAL "")
 include(CheckCXXSourceCompiles)
+include("${CMAKE_CURRENT_LIST_DIR}/StrataWarnings.cmake")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${STRATA_SHOWN_LIST}")
 
 # The switches every Strata build shares, the host's and each app's alike, so the two cannot drift
 # apart. Each is set with -D when a build folder is made:
@@ -19,15 +21,20 @@ include(CheckCXXSourceCompiles)
 #                              clang-cl use RelWithDebInfo.
 #   STRATA_PROTECT             the compiler and linker protections: all (the default), none, or a list
 #                              of guard ehcont cet stack sdl aslr stl (what each is: strata_target_flags).
-#                              The default keeps all seven: none costs more than 5% alone on the
-#                              million-row benchmark, the owner's rule (README.md, "Sanitizers and protections")
+#                              The default keeps all: none costs more than 5% alone on the million-row
+#                              benchmark, the owner's rule (README.md, "Sanitizers and protections")
+#   STRATA_SPECTRE             ON: the processor may not run ahead past a check with a number the check would refuse, which can give
+#                              away what other memory holds: a fence stands behind each such check (/Qspectre, cl's alone). OFF by
+#                              the owner's word (2026-12-24): it makes work in memory much slower (README.md, "Sanitizers and protections")
 #   STRATA_WARNINGS_AS_ERRORS  ON: a compiler warning stops the build. ON in the host's own build (its
-#                              programs and the sample apps built with it). For an app built on its own
-#                              it is OFF until the owner answers whether a warning should stop an app
-#                              author's build (ROADMAP.md, "Night 1: blocked"): the warnings show, the
-#                              build goes on. An app may set it either way above strata_add_app().
+#                              programs and the sample apps built with it). OFF for an app built on
+#                              its own, with the owner's yes (2026-12-24): somebody who writes an app
+#                              sees every warning, and it stops the build only where they ask for that
+#                              (-DSTRATA_WARNINGS_AS_ERRORS=ON, or set above strata_add_app()).
+#                              Strata's own stop, with the host and alone (tools/test.ps1 -Cross).
 set(STRATA_SANITIZE "" CACHE STRING "Sanitizers: address, undefined, thread (a list), or empty")
 set(STRATA_PROTECT "all" CACHE STRING "Protections: all, none, or a list of guard ehcont cet stack sdl aslr stl")
+option(STRATA_SPECTRE "The guard against Spectre, slower (cl alone)" OFF)
 option(STRATA_ANALYZE "cl's static analyzer reads the code while it is built (tools/test.ps1 -Analyze)" OFF)
 if(PROJECT_NAME STREQUAL "strata")
   option(STRATA_WARNINGS_AS_ERRORS "A compiler warning stops the build" ON)
@@ -35,39 +42,54 @@ else()
   option(STRATA_WARNINGS_AS_ERRORS "A compiler warning stops the build" OFF)
 endif()
 
+# A warning is mended in the code, never switched off around the build (the owner, 2026-12-23): not in the variables cl reads its
+# options from, nor in the flags a build folder is made with. The project leaves out none itself, and what is said without stopping
+# the build stands by name and place in cmake/warnings-shown.txt.
+foreach(around "$ENV{CL}" "$ENV{_CL_}" "$ENV{CXXFLAGS}" "$ENV{CFLAGS}" "${CMAKE_CXX_FLAGS}" "${CMAKE_C_FLAGS}")
+  if(" ${around} " MATCHES "[ \"'][/-](wd[0-9]+|w|w[1-4o][0-9]+|W0|WX-|Wno-[^ \"']+)[ \"']")
+    message(FATAL_ERROR "Strata: a warning is switched off around this build (${CMAKE_MATCH_1}). Take it away and mend what the compiler says.")
+  endif()
+endforeach()
+
+# A compiler that makes wrong programs builds nothing here (996): cl 19.51 and 19.52 lose what an object holds. The program is run once for
+# each build folder and compiler. A folder also keeps the toolset it was made with: another one's headers beside it would be a mix.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND NOT CMAKE_CROSSCOMPILING)
+  string(REGEX MATCH "^19\\.[0-9]+" of_compiler "${CMAKE_CXX_COMPILER_VERSION}")
+  string(REGEX REPLACE "^14(\\.[0-9][0-9]).*" "19\\1" of_toolset "$ENV{VCToolsVersion}")
+  if(of_toolset AND NOT of_toolset STREQUAL of_compiler)
+    message(FATAL_ERROR "Strata: this build folder was made with cl ${CMAKE_CXX_COMPILER_VERSION}, and the toolset at work is $ENV{VCToolsVersion}. Make a new build folder for it.")
+  endif()
+  string(MAKE_C_IDENTIFIER "STRATA_COMPILER_RIGHT_${CMAKE_CXX_COMPILER_VERSION}" trust)
+  if(NOT DEFINED ${trust})
+    set(CMAKE_TRY_COMPILE_CONFIGURATION Release)
+    try_run(answers compiles "${CMAKE_BINARY_DIR}/CompilerTrust" "${CMAKE_CURRENT_LIST_DIR}/CompilerTrust.cpp" COMPILE_DEFINITIONS /O2 /sdl)
+    unset(CMAKE_TRY_COMPILE_CONFIGURATION)
+    if(compiles AND answers EQUAL 0)
+      set(${trust} TRUE CACHE INTERNAL "cmake/CompilerTrust.cpp gave the right answers")
+    endif()
+    unset(answers CACHE)
+    unset(compiles CACHE)
+  endif()
+  if(NOT ${trust})
+    message(FATAL_ERROR "Strata: this compiler (cl ${CMAKE_CXX_COMPILER_VERSION}) makes wrong programs: it loses what an object holds (cmake/CompilerTrust.cpp). "
+                        "Use another toolset in a new build folder: vcvars64.bat -vcvars_ver=14.50, or 14.44; the Visual Studio Installer has them under \"Individual components\".")
+  endif()
+endif()
+
 # Copies files next to a target's output after it is built: what a program loads at start
 # (OpenSSL's library, a sanitizer's runtime) is found there on Windows.
 function(strata_copy_beside target)
-  foreach(file ${ARGN})
-    add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${file}" "$<TARGET_FILE_DIR:${target}>")
-  endforeach()
+  if(ARGN)
+    add_custom_command(TARGET ${target} POST_BUILD VERBATIM
+      COMMAND ${CMAKE_COMMAND} "-DFILES=${ARGN}" "-DINTO=$<TARGET_FILE_DIR:${target}>" "-DLOCK=${CMAKE_BINARY_DIR}/copy-beside.lock" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/CopyBeside.cmake")
+  endif()
 endfunction()
 
-# Every warning clang has (-Weverything), but for those that tell a fact and not a fault, or ask for
-# another language than C++20. The list of what is off is the whole list: nothing else is quiet.
-#   *c++98* *pre-c++*             code that an older C++ would not take
-#   padded                        padding was added to a struct
-#   unsafe-buffer-usage           any pointer or array at all; the plain-C interface is made of them
-#   global-constructors exit-time-destructors unique-object-duplication  the keys of Sdk.h: one set in each library, on purpose
-#   ctad-maybe-unsupported        std::lock_guard Lock(Mutex), as the standard means it
-#   nrvo                          a return that copies where it could have built in place
-#   switch-default                the opposite of switch-enum, which is on
-#   float-equal                   exact comparisons of numbers that were rounded, or set, to be the same
-#   shadow-field                  a model class that changes a field of the one it extends declares it again
-#   missing-noreturn nonportable-system-include-path  advice, not about this code's meaning
-#   missing-field-initializers    {"x", 1} leaves the fields after them at the defaults written in the struct, as C++ means it
-#   missing-designated-field-initializers  {.Name = "x"} leaves the other fields at the defaults written in the struct, as C++20 means it
-#   weak-vtables                  a class whose functions are all in its header has its table in each library that uses it (Linux)
-#   used-but-marked-unused disabled-macro-expansion  how glibc, OpenSSL and ICU write their own functions: snprintf, sk_X509_*, u_*
-function(strata_clang_warnings out)
-  set(flags -Weverything)
-  foreach(fact c++98-compat c++98-compat-pedantic pre-c++17-compat pre-c++20-compat padded unsafe-buffer-usage global-constructors
-          exit-time-destructors unique-object-duplication ctad-maybe-unsupported nrvo switch-default float-equal shadow-field
-          missing-noreturn nonportable-system-include-path missing-designated-field-initializers unknown-warning-option weak-vtables missing-field-initializers
-          used-but-marked-unused disabled-macro-expansion)
-    list(APPEND flags -Wno-${fact})
-  endforeach()
-  set(${out} ${flags} PARENT_SCOPE)
+# Has a program look for its libraries in its own folder first and then where the system does, and nowhere else: the build
+# folder itself is what a release is made of (tools/release.mjs), and a path of the computer that built it would be one on
+# the server where others might put a library. Windows looks beside the program by itself.
+function(strata_looks_beside target)
+  set_target_properties(${target} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN")
 endfunction()
 
 # Gives a target the warning level, sanitizers and protections the switches above ask for;
@@ -85,9 +107,12 @@ endfunction()
 #           _CONTAINER_DEBUG_LEVEL on toolsets before 14.44)
 # On Windows a name left out is switched off, also where the compiler would have it on by itself
 # (/GS-, /DYNAMICBASE:NO ...), so `none` is really none and each protection can be measured alone.
-# Linux (gcc and clang), the same names: guard and cet -fcf-protection; stack -fstack-protector-strong
-# -fstack-clash-protection; sdl -D_FORTIFY_SOURCE=3; aslr PIE, full RELRO, no executable stack;
-# stl _GLIBCXX_ASSERTIONS and libc++'s fast hardening mode; ehcont has none.
+# Linux (gcc and clang), the same names: guard and cet -fcf-protection (on ARM -mbranch-protection); stack
+# -fstack-protector-strong -fstack-clash-protection; sdl -D_FORTIFY_SOURCE=3 and -ftrivial-auto-var-init=zero
+# (clang-cl has the second too): a local variable read before it is set is zero, not what the stack held before; aslr PIE,
+# full RELRO, no executable stack; stl _GLIBCXX_ASSERTIONS and libc++'s fast hardening mode. ehcont is Windows' alone:
+# `all` leaves it out here. A protection asked for that has no switch for the processor or the system stops the build: it is
+# never left out without a word (474). One not asked for is switched off here too, but for the stack that never runs as code.
 function(strata_target_flags target)
   cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "PROTECT")
   get_target_property(type ${target} TYPE)
@@ -100,37 +125,55 @@ function(strata_target_flags target)
     set(protect ${arg_PROTECT})
   endif()
   if(protect STREQUAL "all")
-    set(protect guard ehcont cet stack sdl aslr stl)
+    set(protect guard cet stack sdl aslr stl)
+    if(MSVC)
+      list(APPEND protect ehcont)
+    endif()
   elseif(protect STREQUAL "none")
     set(protect "")
   endif()
   set(compile "")
   set(link "")
   set(defines "")
+  if(STRATA_SPECTRE AND (NOT MSVC OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang"))
+    message(FATAL_ERROR "Strata: STRATA_SPECTRE is cl's alone: this compiler has no such guard")
+  endif()
+  strata_place_of(${target} place) # whose code it is, for the warnings that are only said there
 
   if(MSVC)
-    list(APPEND compile /utf-8 /permissive-)
+    list(APPEND compile /utf-8 /permissive- /bigobj) # bigobj: room for as many sections as a file needs, no other code
     if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-      strata_clang_warnings(warnings)
-      list(APPEND compile /external:W0 ${warnings})
+      # What a precompiled header throws loses its copy constructor with clang on Windows (22.1.3): an error that is kept and
+      # the one it was caught as then own one text, and it is freed twice (828; tests/basics/ExceptionTests.cpp).
+      set_target_properties(${target} PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
+      strata_shown_options(clang ${place} shown)
+      list(APPEND compile /external:W0 -Weverything ${shown})
     else()
-      # Every warning cl has (/Wall), but for those that tell a fact and not a fault:
-      #   4514 4710 4711  a function was left out, not inlined, or inlined
-      #   4820            padding was added to a struct
-      #   4623 4625 4626 5026 5027  a class that may not be copied has no copy
-      #   4866 4868       cl may pass trivial arguments in another order than written; none here depends on it
-      #   5045            where /Qspectre would add a fence (a server answers its users; it runs no code of theirs)
-      # Headers included with <...> that are not ours (the system's, third_party's) are not looked at.
-      list(APPEND compile /Wall /external:anglebrackets /external:W0)
-      foreach(fact 4514 4710 4711 4820 4623 4625 4626 5026 5027 4866 4868 5045)
-        list(APPEND compile /wd${fact})
-      endforeach()
+      if(CMAKE_CXX_COMPILER_VERSION VERSION_LESS 19.50)
+        # 14.44 stops with a fault of its own (C1001) at more than half of the files that begin with the tests' precompiled header (996).
+        set_target_properties(${target} PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
+      endif()
+      # Every warning cl has, in every header of ours too. Those of the compiler and of Windows (the folders in INCLUDE) and of
+      # other libraries (CMake's SYSTEM folders) are not ours to mend.
+      list(APPEND compile /Wall /external:env:INCLUDE /external:W0)
       if(STRATA_ANALYZE)
-        list(APPEND compile $<$<COMPILE_LANGUAGE:CXX>:/analyze> $<$<COMPILE_LANGUAGE:CXX>:/analyze:external->) # the C here is third_party's
+        strata_cl_rules(rules)
+        foreach(option /analyze /analyze:external- "/analyze:plugin" "EspXEngine.dll" "/analyze:ruleset${rules}")
+          list(APPEND compile $<$<COMPILE_LANGUAGE:CXX>:${option}>) # the C here is third_party's
+        endforeach()
       endif()
     endif()
     if(STRATA_WARNINGS_AS_ERRORS)
-      list(APPEND compile /WX)
+      if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        list(APPEND compile /WX)
+      else()
+        strata_cl_stops(${place} stops)
+        list(APPEND compile "@${stops}")
+      endif()
+      list(APPEND link /WX) # the linker's own
+      if(type STREQUAL "STATIC_LIBRARY")
+        set_property(TARGET ${target} APPEND PROPERTY STATIC_LIBRARY_OPTIONS /WX)
+      endif()
     endif()
     if("guard" IN_LIST protect)
       # Windows checks the calls only in a file it may load at a random address: built without
@@ -153,6 +196,13 @@ function(strata_target_flags target)
     if("cet" IN_LIST protect)
       list(APPEND link /CETCOMPAT)
     endif()
+    if(STRATA_SPECTRE)
+      list(APPEND compile /Qspectre)
+    endif()
+    # What it is linked with is looked for beside the program and in Windows' folder, never in the folder it is started from or in
+    # PATH (466): LOAD_LIBRARY_SEARCH_APPLICATION_DIR and LOAD_LIBRARY_SEARCH_SYSTEM32. No switch leaves it out.
+    # review: which folders Windows searches on an installed server, for the program and for each app's library, and who may write there
+    list(APPEND link /DEPENDENTLOADFLAG:0xA00)
     if("stack" IN_LIST protect)
       list(APPEND compile /GS)
     elseif(NOT "sdl" IN_LIST protect OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
@@ -161,7 +211,7 @@ function(strata_target_flags target)
     endif()
     if("sdl" IN_LIST protect)
       if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-        set(sdl -Werror=deprecated-declarations -Werror=uninitialized)
+        set(sdl -Werror=deprecated-declarations -Werror=uninitialized /clang:-ftrivial-auto-var-init=zero)
       else()
         set(sdl /sdl)
       endif()
@@ -191,34 +241,66 @@ function(strata_target_flags target)
     endif()
   else()
     if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-      strata_clang_warnings(warnings)
-      list(APPEND compile ${warnings})
+      strata_shown_options(clang ${place} shown)
+      list(APPEND compile -Weverything ${shown})
     else()
-      list(APPEND compile -Wall -Wextra -Wshadow=local -Wnon-virtual-dtor -Wold-style-cast -Wcast-align -Woverloaded-virtual -Wsign-conversion -Wformat=2 -Wlogical-op -Wduplicated-cond -Wimplicit-fallthrough)
+      strata_gcc_warnings(${place} warnings)
+      # gcc reads -Wstrict-flex-arrays only beside -fstrict-flex-arrays, which also changes what it makes of an array at the end of
+      # a structure. At 1 such an array of one, of none and without a size may all still be longer than it says, as st_blob's is, where
+      # every text lives (Abi.h): never 2 or 3 here. gcc 15 heeds both in C alone; a later one may do so in C++, and take such a text for one letter.
+      # review: that st_blob and every structure ending in an array mean the same with each gcc in use, and for apps built apart
+      strata_shown_options(gcc ${place} shown)
+      list(APPEND compile ${warnings} ${shown} -fstrict-flex-arrays=1)
+      # gcc marks what an inline function or a template keeps once for the whole program, and the system lets go of no library with such
+      # a mark: an app let go of would stay (tests/fixtures/LetGo.cpp). Clang and Microsoft's compiler never made such marks, so nothing
+      # of ours can lean on them.
+      list(APPEND compile -fno-gnu-unique)
     endif()
     if(STRATA_WARNINGS_AS_ERRORS)
       list(APPEND compile -Werror)
+      list(APPEND link -Wl,--fatal-warnings) # the linker's own; ar, which makes the static libraries, has no such switch
     endif()
-    set(branches "")
-    if("guard" IN_LIST protect)
-      list(APPEND branches branch)
+    # What a debugger reads is most of a library here (stock.so with gcc: 118 MB, and 4 without it), and the host takes no library of more
+    # than 64 MB (MostLibraryBytes). Pressed together it is a third of that, and debuggers read it as it is.
+    if(type STREQUAL "SHARED_LIBRARY") # a program has no such limit, and pressing the tests' takes minutes
+      list(APPEND link -gz)
     endif()
-    if("cet" IN_LIST protect)
-      list(APPEND branches return)
+    if("ehcont" IN_LIST protect)
+      message(FATAL_ERROR "Strata: the protection ehcont is Windows' alone: leave it out of STRATA_PROTECT here")
     endif()
-    if(branches AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
-      list(LENGTH branches count)
-      if(count EQUAL 2)
-        set(branches full)
-      endif()
-      list(APPEND compile -fcf-protection=${branches})
+    # The processor's own checks of where a call lands (guard) and of returns (cet).
+    set(branches none)
+    if("guard" IN_LIST protect AND "cet" IN_LIST protect)
+      set(branches both)
+    elseif("guard" IN_LIST protect)
+      set(branches guard)
+    elseif("cet" IN_LIST protect)
+      set(branches cet)
+    endif()
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+      set(words "both=full" "guard=branch" "cet=return" "none=none")
+      set(switch -fcf-protection)
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+      set(words "both=standard" "guard=bti" "cet=pac-ret" "none=none")
+      set(switch -mbranch-protection)
+    elseif(NOT branches STREQUAL "none")
+      message(FATAL_ERROR "Strata: the protections guard and cet have no switch for the processor ${CMAKE_SYSTEM_PROCESSOR}: name the others in STRATA_PROTECT to build without these two")
+    endif()
+    if(switch)
+      list(FILTER words INCLUDE REGEX "^${branches}=")
+      string(REGEX REPLACE "^.*=" "=" word "${words}")
+      list(APPEND compile ${switch}${word})
     endif()
     if("stack" IN_LIST protect)
       list(APPEND compile -fstack-protector-strong -fstack-clash-protection)
+    else()
+      list(APPEND compile -fno-stack-protector -fno-stack-clash-protection)
     endif()
     if("sdl" IN_LIST protect)
       # The C library's checked functions need the optimizer; without it the compiler warns.
-      list(APPEND compile $<$<NOT:$<CONFIG:Debug>>:-U_FORTIFY_SOURCE> $<$<NOT:$<CONFIG:Debug>>:-D_FORTIFY_SOURCE=3>)
+      list(APPEND compile -ftrivial-auto-var-init=zero $<$<NOT:$<CONFIG:Debug>>:-U_FORTIFY_SOURCE> $<$<NOT:$<CONFIG:Debug>>:-D_FORTIFY_SOURCE=3>)
+    else()
+      list(APPEND compile -U_FORTIFY_SOURCE)
     endif()
     if("aslr" IN_LIST protect)
       set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -226,6 +308,8 @@ function(strata_target_flags target)
         list(APPEND link -pie)
       endif()
       list(APPEND link -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack)
+    else()
+      list(APPEND link -Wl,-z,norelro -Wl,-z,lazy)
     endif()
     if("stl" IN_LIST protect)
       list(APPEND defines _GLIBCXX_ASSERTIONS _LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST)
@@ -339,14 +423,16 @@ function(strata_pack_files out dir data texts)
       endif()
       set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
       file(READ "${path}" hex HEX)
+      string(LENGTH "${hex}" size)
+      math(EXPR size "${size} / 2")
       string(REGEX REPLACE "(................................................................)" "\\1\n" hex "${hex}")
       string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
-      string(APPEND arrays "const unsigned char File${index}[] = {\n${bytes}0};\n")
-      string(APPEND calls "\tApp.${call}(\"${label}\", std::string_view(reinterpret_cast<const char*>(File${index}), sizeof(File${index}) - 1));\n")
+      string(APPEND arrays "constexpr std::array<unsigned char, ${size}> File${index} = {{\n${bytes}}};\n")
+      string(APPEND calls "\tApp.${call}(\"${label}\", ::Strata::Detail::TextFrom(File${index}.data(), File${index}.size()));\n")
       math(EXPR index "${index} + 1")
     endforeach()
   endforeach()
-  set(text "// Written by the build (cmake/StrataApp.cmake): the files that travel inside this app.\n#include <Strata/Sdk.h>\n\nnamespace\n{\n${arrays}} // namespace\n\nvoid ${function}(::Strata::FApp& App);\nvoid ${function}([[maybe_unused]] ::Strata::FApp& App)\n{\n${calls}}\n")
+  set(text "// Written by the build (cmake/StrataApp.cmake): the files that travel inside this app.\n#include <Strata/Sdk.h>\n\n#include <array>\n\nnamespace\n{\n${arrays}} // namespace\n\nvoid ${function}(::Strata::FApp& App);\nvoid ${function}([[maybe_unused]] ::Strata::FApp& App) noexcept(false)\n{\n${calls}}\n")
   if(EXISTS "${out}")
     file(READ "${out}" had)
   else()
@@ -361,7 +447,7 @@ endfunction()
 # compiler reads it eight times as fast as single bytes. The array is named after the file, with _ for -, and its size beside it.
 function(strata_pack_font from out)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${from}")
-  if(EXISTS "${out}" AND NOT "${from}" IS_NEWER_THAN "${out}")
+  if(EXISTS "${out}" AND NOT "${from}" IS_NEWER_THAN "${out}" AND NOT "${CMAKE_CURRENT_FUNCTION_LIST_FILE}" IS_NEWER_THAN "${out}")
     return()
   endif()
   get_filename_component(name "${from}" NAME_WE)
@@ -371,7 +457,7 @@ function(strata_pack_font from out)
   math(EXPR missing "(8 - ${size} % 8) % 8")
   string(REPEAT "00" ${missing} zeros)
   string(REGEX REPLACE "(..)(..)(..)(..)(..)(..)(..)(..)" "0x\\8\\7\\6\\5\\4\\3\\2\\1,\n" numbers "${hex}${zeros}")
-  file(WRITE "${out}" "// Written by the build (cmake/StrataApp.cmake) from ${name}.ttf.\n#include <cstddef>\n#include <cstdint>\nnamespace Strata::Documents\n{\nextern const uint64_t ${name}[];\nextern const size_t ${name}Size;\nconst uint64_t ${name}[] = {\n${numbers}};\nconst size_t ${name}Size = ${size};\n} // namespace Strata::Documents\n")
+  file(WRITE "${out}" "// Written by the build (cmake/StrataApp.cmake) from ${name}.ttf.\n#include <cstddef>\n#include <cstdint>\nnamespace Strata::Documents\n{\nextern const uint64_t ${name}[];\nextern const size_t ${name}Size;\nconst uint64_t ${name}[] = {\n${numbers}};\nconstexpr size_t ${name}Size = ${size};\n} // namespace Strata::Documents\n")
 endfunction()
 
 # The fingerprint of an app's interface: its headers, and the interfaces of the apps
@@ -432,6 +518,16 @@ function(strata_app_needs dir out)
   set(${out} "${items}" PARENT_SCOPE)
 endfunction()
 
+# What a library of an app takes of the memory is on the account of the work it does for the host (src/basics/HeldMemory.h). On
+# Windows each library has a new and delete of its own: these are built into it and tell the host. On Linux it uses the host's.
+function(strata_count_memory target)
+  if(WIN32)
+    target_sources(${target} PRIVATE "${STRATA_SDK_INCLUDE}/../cmake/AppMemory.cpp" "${STRATA_SDK_INCLUDE}/../src/basics/MemoryOperators.cpp")
+    # This one file finds the host's headers, and no other of the app does.
+    set_source_files_properties("${STRATA_SDK_INCLUDE}/../cmake/AppMemory.cpp" TARGET_DIRECTORY ${target} PROPERTIES INCLUDE_DIRECTORIES "${STRATA_SDK_INCLUDE}/../src")
+  endif()
+endfunction()
+
 function(strata_add_app)
   set(dir "${CMAKE_CURRENT_SOURCE_DIR}")
   file(READ "${dir}/app.json" json)
@@ -472,6 +568,7 @@ function(strata_add_app)
   file(GLOB sources CONFIGURE_DEPENDS "${dir}/*.cpp")
   set(target "app_${name}")
   add_library(${target} SHARED ${sources} "${packed}")
+  strata_count_memory(${target})
   if(NOT STRATA_APPS_OUT)
     set(STRATA_APPS_OUT "${CMAKE_BINARY_DIR}/apps")
   endif()
@@ -490,10 +587,15 @@ function(strata_add_app)
   target_include_directories(${target} PRIVATE "${STRATA_SDK_INCLUDE}" "${dir}/.." "${STRATA_SDK_INCLUDE}/../apps")
   # Connections to other servers (src/wire) are built into an app that needs them (mail), and nothing else of the host is seen.
   target_include_directories(${target} PRIVATE "${STRATA_SDK_INCLUDE}/../src/wire")
-  target_include_directories(${target} SYSTEM PRIVATE "${STRATA_SDK_INCLUDE}/../third_party/nlohmann") # <json.hpp>, for an app that reads or writes JSON
+  target_include_directories(${target} SYSTEM PRIVATE "${STRATA_SDK_INCLUDE}/../third_party") # <json.hpp>, for an app that reads or writes JSON
   target_compile_definitions(${target} PRIVATE
     STRATA_APP_NAME="${name}" STRATA_APP_VERSION="${version}"
     STRATA_APP_DEPENDS="${deps_csv}" STRATA_APP_SUMMARY="${summary}")
   strata_target_flags(${target})
+  set(host "${STRATA_SDK_INCLUDE}/../src/mounting/LibraryFile.h")
+  if(EXISTS "${host}") # not for an app built on its own with the headers alone: there the server says it
+    add_custom_command(TARGET ${target} POST_BUILD VERBATIM
+      COMMAND ${CMAKE_COMMAND} -D "library=$<TARGET_FILE:${target}>" -D "host=${host}" -P "${STRATA_SDK_INCLUDE}/../cmake/LibrarySize.cmake")
+  endif()
   set_property(GLOBAL APPEND PROPERTY STRATA_APP_TARGETS ${target})
 endfunction()

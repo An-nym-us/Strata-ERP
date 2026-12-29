@@ -1,15 +1,26 @@
 // The certificate given on the Settings screen. See ServerCertificate.h.
 #include "server/ServerCertificate.h"
+#include "Strata/Base.h"
+#include "Strata/Host.h"
+#include "Strata/Server.h"
 #include "basics/Crypto.h"
 #include "basics/Secrets.h"
-#include "basics/Text.h"
+#include "basics/Values.h"
+#include "login/Auth.h"
+#include "server/Certificate.h"
 #include "server/ServerInput.h"
+#include "server/ServerReply.h"
 #include "server/ServerRequest.h"
 #include "server/SessionHeaders.h"
 #include "storage/PostgresDatabases.h"
-#include "Strata/Host.h"
+#include <base/models/ir_secret.h>
 
 #include <iostream>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Strata::Server
 {
@@ -18,9 +29,21 @@ namespace Strata::Server
 		// What a sealed key opens for: nothing else that is sealed opens as a certificate's key, nor this as anything else.
 		constexpr std::string_view KeyPurpose = "certificate key";
 
-		FRecordset Kept(const Strata::FEnv& Env)
+		// Every one kept: there is one at the most, but for what a server before 733 left.
+		FRecordset AllKept(const Strata::FEnv& Env)
 		{
 			return Base::Search(Env.Sudo()["ir.certificate"], FDomain{});
+		}
+		// The one that counts, as the front door takes it too (GivenCertificateIn): the one given last.
+		FRecordset Kept(const Strata::FEnv& Env)
+		{
+			return Base::Search(Env.Sudo()["ir.certificate"], FDomain{}.OrderBy("id desc").Limit(1));
+		}
+
+		// Of two who give or forget one at the same moment the second waits here, and finds what the first left.
+		void KeepOneAtATime(const Strata::FEnv& Env)
+		{
+			Env.LockKey("the certificate given on the Settings screen");
 		}
 
 		// A file the screen sent, as base64; empty when it sent none.
@@ -32,7 +55,7 @@ namespace Strata::Server
 			{
 				return Out;
 			}
-			if (!Given.is_string() || Given.get_ref<const std::string&>().size() > Core::MostCertificateBytes / 3 * 4 + 4)
+			if (!Given.is_string() || Given.get_ref<const std::string&>().size() > (Core::MostCertificateBytes / 3 * 4) + 4)
 			{
 				RefuseRequest(400, std::string(Key) + ": a file as base64, of " + std::to_string(Core::MostCertificateBytes / 1024) + " KB at the most");
 			}
@@ -124,7 +147,8 @@ namespace Strata::Server
 		{
 			return TakeGiven(ClientRequest, Body, In);
 		}
-		Base::Unlink(Kept(Env));
+		KeepOneAtATime(Env);
+		Base::Unlink(AllKept(Env));
 		ClientRequest.KeepChanges();
 		std::cerr << "strata server: user " << Who.Uid << ": the certificate given on the Settings screen is forgotten\n";
 		return Reply(Described(Env));
@@ -133,8 +157,15 @@ namespace Strata::Server
 	void KeepCertificate(const Strata::FEnv& Env, const Core::FCertificate& Pair)
 	{
 		const std::vector<std::string> Names = Core::NamesOfCertificate(Pair.Certificate);
-		Base::Unlink(Kept(Env));
-		Base::Create(Env.Sudo()["ir.certificate"], Env.Vals({{"name", Names.empty() ? std::string("?") : Names.front()}, {"names", Core::NamesOfCertificateText(Pair.Certificate)}, {"certificate", Pair.Certificate}, {"sealed_key", Core::SealSecret(KeyPurpose, Pair.Key)}, {"fingerprint", Core::CertificateFingerprint(Pair.Certificate)}, {"issuer", Core::CertificateIssuer(Pair.Certificate)}, {"ends_at", FValue(FDatetimeValue{Core::CertificateEndsAt(Pair.Certificate)})}}));
+		KeepOneAtATime(Env);
+		Base::Unlink(AllKept(Env));
+		Base::Create(Env.Sudo()["ir.certificate"], Env.Vals({{"name", Names.empty() ? std::string("?") : Names.front()}, {"names", Core::NamesOfCertificateText(Pair.Certificate)}, {"certificate", Pair.Certificate}, {"sealed_key", Base::SealSecret(Env, KeyPurpose, Pair.Key)}, {"fingerprint", Core::CertificateFingerprint(Pair.Certificate)}, {"issuer", Core::CertificateIssuer(Pair.Certificate)}, {"ends_at", FValue(FDatetimeValue{Core::CertificateEndsAt(Pair.Certificate)})}}));
+	}
+
+	std::optional<std::string> StoredCertificateText(const Strata::FEnv& Env)
+	{
+		const FRecordset Row = Kept(Env);
+		return Row.IsEmpty() ? std::nullopt : std::optional(std::string(Row.Get("certificate").AsStr()));
 	}
 
 	std::optional<Core::FCertificate> StoredCertificate(const Strata::FEnv& Env)
@@ -144,7 +175,7 @@ namespace Strata::Server
 		{
 			return std::nullopt;
 		}
-		return Core::FCertificate{std::string(Row.Get("certificate").AsStr()), Core::OpenSecret(KeyPurpose, Row.Sudo().Get("sealed_key").AsStr())};
+		return Core::FCertificate{.Certificate = std::string(Row.Get("certificate").AsStr()), .Key = Core::OpenSecret(KeyPurpose, Row.Sudo().Get("sealed_key").AsStr())};
 	}
 	std::optional<Core::FCertificate> StoredCertificateIn(const std::string& Connection)
 	{
@@ -153,7 +184,7 @@ namespace Strata::Server
 		{
 			return std::nullopt;
 		}
-		return Core::FCertificate{std::move(Found->first), Core::OpenSecret(KeyPurpose, Found->second)};
+		return Core::FCertificate{.Certificate = std::move(Found->first), .Key = Core::OpenSecret(KeyPurpose, Found->second)};
 	}
 
 	void NoteIfCertificateEnds(const std::string& Certificate)

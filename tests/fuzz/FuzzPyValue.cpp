@@ -2,6 +2,8 @@
 // read by Core::PythonToJson. What it accepts must be JSON nlohmann reads, as the server reads it.
 #include "Fuzz.h"
 
+#include <string>
+
 #include <basics/PythonText.h>
 #include <json.hpp>
 

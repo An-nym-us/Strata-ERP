@@ -2,17 +2,29 @@
 #include <base/OpenPages.h>
 
 #include "Strata/BaseModels.h"
+#include "Strata/Base.h"
 #include "Strata/Host.h"
-#include <base/models/ir_open_page.h>
+#include "Strata/Model.h"
 #include "basics/Crypto.h"
+#include "basics/OutsideText.h"
 #include "basics/Text.h"
+#include "basics/Values.h"
 #include "records/Environment.h"
+#include <base/models/ir_open_page.h>
 
+#include <algorithm>
 #include <json.hpp>
 #include <pugixml.hpp>
 
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <initializer_list>
 #include <iostream>
 #include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
 
 #define LOCTEXT_NAMESPACE "OpenPages"
 
@@ -71,7 +83,7 @@ button:hover { background: #4338ca }
 		pugi::xml_node Begin(pugi::xml_document& Page, const std::string& Title)
 		{
 			Page.append_child(pugi::node_doctype).set_value("html");
-			const pugi::xml_node Html = Add(Page, "html");
+			const pugi::xml_node Html = Page.append_child("html");
 			const pugi::xml_node Head = Add(Html, "head");
 			Add(Head, "meta", {{"charset", "utf-8"}});
 			Add(Head, "meta", {{"name", "viewport"}, {"content", "width=device-width, initial-scale=1"}});
@@ -90,20 +102,32 @@ button:hover { background: #4338ca }
 			return Out.str();
 		}
 
+		const char* MouthOf(std::string_view Face) noexcept
+		{
+			if (Face == "good")
+			{
+				return "M20 38q12 14 24 0";
+			}
+			if (Face == "bad")
+			{
+				return "M20 46q12-14 24 0";
+			}
+			return "M21 42h22";
+		}
+
 		// A round face that smiles, looks ahead or frowns.
 		void DrawFace(pugi::xml_node To, const std::string& Face)
 		{
 			const pugi::xml_node Picture = Add(To, "svg", {{"viewBox", "0 0 64 64"}, {"fill", "none"}, {"stroke", "currentColor"}, {"stroke-width", "4"}, {"stroke-linecap", "round"}, {"aria-hidden", "true"}});
 			Add(Picture, "circle", {{"cx", "32"}, {"cy", "32"}, {"r", "28"}});
 			Add(Picture, "path", {{"d", "M23 25v2M41 25v2"}});
-			Add(Picture, "path", {{"d", Face == "good" ? "M20 38q12 14 24 0" : Face == "bad" ? "M20 46q12-14 24 0"
-			                                                                                 : "M21 42h22"}});
+			Add(Picture, "path", {{"d", MouthOf(Face)}});
 		}
 
 		bool IsOffered(const FQuestion& Question, std::string_view Choice)
 		{
 			const FQuestion Choices = Question.value("choices", FQuestion::array());
-			return std::any_of(Choices.begin(), Choices.end(), [Choice](const FQuestion& One)
+			return std::ranges::any_of(Choices, [Choice](const FQuestion& One)
 			{ return TextIn(One, "value") == Choice; });
 		}
 
@@ -136,7 +160,7 @@ button:hover { background: #4338ca }
 		{
 			pugi::xml_document Page;
 			Add(Begin(Page, Title), "p", {}, Text);
-			return {Status, Written(Page)};
+			return {.Status = Status, .Html = Written(Page)};
 		}
 
 		// The same words for a link that ended, one whose record is gone and one that never was.
@@ -153,9 +177,9 @@ button:hover { background: #4338ca }
 		};
 		FLinked Follow(const Strata::FEnv& System, std::string_view Secret)
 		{
-			const FRecordset Link = Base::Search(System["ir.open.link"], FDomain{{"key_hash", ST_EQ, Crypto::Sha256Hex(Secret)}, {"until", ST_GT, Now()}}.Limit(1));
+			const FRecordset Link = Base::Search(System["ir.open.link"], FDomain{{.Field = "key_hash", .OperatorCode = ST_EQ, .Value = Crypto::Sha256Hex(Secret)}, {.Field = "until", .OperatorCode = ST_GT, .Value = Now()}}.Limit(1));
 			const FModelClass* Model = Link.IsEmpty() ? nullptr : Owner(System.Raw())->ModelRegistry->Get(FindPermanentName(Link.Get("res_model").AsStr()));
-			return Model ? FLinked{Link, System[Model->NameText].Browse({Link.Get("res_id").AsInt()}).Exists()} : FLinked{};
+			return (Model != nullptr) ? FLinked{.Link = Link, .Record = System[Model->NameText].Browse({Link.Get("res_id").AsInt()}).Exists()} : FLinked{};
 		}
 
 		// The page was answered before: thanked again, and nothing is taken.
@@ -168,7 +192,7 @@ button:hover { background: #4338ca }
 		bool StillOpen(const FRecordset& Link)
 		{
 			Owner(Link.Env().Raw())->Store().LockRow(ClassOf(Link)->Table, Link.Id()); // access: the system's own link row, found by its secret
-			return !Base::Search(Link, FDomain{{"id", ST_EQ, FValue(Link.Id())}, {"answered", ST_EQ, FValue()}}).IsEmpty();
+			return !Base::Search(Link, FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = FValue(Link.Id())}, {.Field = "answered", .OperatorCode = ST_EQ, .Value = FValue()}}).IsEmpty();
 		}
 
 		// What `Make` gives for the record of a link, in an environment of the system's own. What goes wrong is for the log.
@@ -178,19 +202,19 @@ button:hover { background: #4338ca }
 			try
 			{
 				const Host::FEnvPtr Handle = Host::NewEnv();
-				Strata::FEnv System{Handle.get()};
+				const Strata::FEnv System{Handle.get()};
 				const FLinked Found = Follow(System, Secret);
-				if (Found.Record.IsEmpty())
+				FPage Out = NoSuchPage();
+				if (!Found.Record.IsEmpty())
 				{
-					return NoSuchPage();
+					Out = Make(Cast<FIrOpenPage>(Found.Record), Found.Link);
+					System.Commit();
 				}
-				const FPage Out = Make(Cast<FIrOpenPage>(Found.Record), Found.Link);
-				System.Commit();
 				return Out;
 			}
 			catch (const std::exception& Problem)
 			{
-				std::cerr << "strata server: a page opened from an email failed: " << Problem.what() << "\n";
+				std::cerr << "strata server: a page opened from an email failed: " << ForLog(Problem) << "\n";
 				return Say(500, LOCTEXT("Failed", "That did not work").ToString(), LOCTEXT("FailedWhy", "Please try again in a moment.").ToString());
 			}
 		}
@@ -201,16 +225,18 @@ button:hover { background: #4338ca }
 	{
 		return For(Secret, [&](const FIrOpenPage& Record, const FRecordset& Link)
 		{
+			// not fuzzed: written by the app whose question it is
 			const FQuestion Question = FQuestion::parse(Record.OpenPage());
-			return Link.Get("answered").IsNull() ? FPage{200, DrawQuestion(Question, Choice, Secret)} : AnsweredBefore(Question, 200);
+			return Link.Get("answered").IsNull() ? FPage{.Status = 200, .Html = DrawQuestion(Question, Choice, Secret)} : AnsweredBefore(Question, 200);
 		});
 	}
 
-	// review: what somebody without a login can send: one of the answers offered, and a text of a limited length, for one record
+	// What somebody without a login can send: one of the answers offered, and a text of a limited length, for one record
 	FPage Take(std::string_view Secret, std::string_view Choice, std::string_view Comment)
 	{
 		return For(Secret, [&](const FIrOpenPage& Record, const FRecordset& Link)
 		{
+			// not fuzzed: written by the app whose question it is
 			const FQuestion Question = FQuestion::parse(Record.OpenPage());
 			if (!StillOpen(Link))
 			{
@@ -218,7 +244,7 @@ button:hover { background: #4338ca }
 			}
 			if (!IsOffered(Question, Choice) || Comment.size() > MostCommentBytes || !IsUtf8(Comment))
 			{
-				return FPage{400, DrawQuestion(Question, Choice, Secret)};
+				return FPage{.Status = 400, .Html = DrawQuestion(Question, Choice, Secret)};
 			}
 			Record.TakeAnswer(Choice, Comment);
 			Base::Write(Link, Link.Env().Vals({{"answered", Now()}}));
@@ -233,7 +259,7 @@ namespace Strata
 
 	std::string_view FIrOpenLink::GiveOut_Implementation(std::string_view Of, int64_t RecordId, int64_t Days)
 	{
-		Base::Unlink(Base::Search(*this, FDomain{{"until", ST_LT, Now()}}.Limit(1000)));
+		Base::Unlink(Base::Search(*this, FDomain{{.Field = "until", .OperatorCode = ST_LT, .Value = Now()}}.Limit(1000)));
 		const std::string Address = Cast<FIrConfigParameter>(Env()["ir.config_parameter"]).GetParam("web.base.url", "");
 		if (Address.empty())
 		{

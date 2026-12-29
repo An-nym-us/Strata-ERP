@@ -1,9 +1,28 @@
 // AI agents: their keys, what their person lets them touch, stopping them, and the list of what they did. Who asks for
 // what over the wire is in SessionAgents.cpp (the person) and ServerMcp.cpp (the agent).
 #include "login/Agents.h"
+#include "Strata/Base.h"
+#include "Strata/Host.h"
 #include "access/Access.h"
+#include "access/AgentLimits.h"
 #include "basics/Crypto.h"
+#include "login/Auth.h"
 #include "login/AuthParts.h"
+#include "models/ModelClass.h"
+#include "records/Environment.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core::Auth::Agents
 {
@@ -33,7 +52,7 @@ namespace Strata::Core::Auth::Agents
 			const auto There = AppsFor(Row.Related("user_id").Id());
 			for (const FTick& One : Ticks)
 			{
-				if (There.count(One.App)) // the app may have been uninstalled while the password was waited for
+				if (There.contains(One.App)) // the app may have been uninstalled while the password was waited for
 				{
 					MakeKeyRow(System, "res.users.agent.app", System.Vals({{"agent_id", FValue::Ref(Agent)}, {"app", One.App}, {"may_look", One.bLook}, {"may_change", One.bChange}, {"may_delete", One.bDelete}}));
 				}
@@ -44,9 +63,10 @@ namespace Strata::Core::Auth::Agents
 		{
 			const FRecordset Rows = Agent.Related("app_ids");
 			std::vector<FTick> Out;
+			Out.reserve(Rows.Num());
 			for (uint32_t Index = 0; Index < Rows.Num(); ++Index)
 			{
-				Out.push_back({std::string(Rows[Index].Get("app").AsStr()), Rows[Index].Get("may_look").AsBool(), Rows[Index].Get("may_change").AsBool(), Rows[Index].Get("may_delete").AsBool()});
+				Out.push_back({.App = std::string(Rows[Index].Get("app").AsStr()), .bLook = Rows[Index].Get("may_look").AsBool(), .bChange = Rows[Index].Get("may_change").AsBool(), .bDelete = Rows[Index].Get("may_delete").AsBool()});
 			}
 			return Out;
 		}
@@ -57,8 +77,9 @@ namespace Strata::Core::Auth::Agents
 			Out->Agent = Agent.Id();
 			for (const FTick& One : TicksOf(Agent))
 			{ // what it may not look at it may not change either
-				const uint32_t Change = One.bChange ? ST_PERM_WRITE | ST_PERM_CREATE : 0u, Delete = One.bDelete ? uint32_t(ST_PERM_UNLINK) : 0u;
-				Out->Apps[One.App] = One.bLook ? ST_PERM_READ | Change | Delete : 0u;
+				const uint32_t Change = One.bChange ? uint32_t{ST_PERM_WRITE} | uint32_t{ST_PERM_CREATE} : 0U;
+				const uint32_t Delete = One.bDelete ? uint32_t{ST_PERM_UNLINK} : 0U;
+				Out->Apps[One.App] = One.bLook ? uint32_t{ST_PERM_READ} | Change | Delete : 0U;
 			}
 			return Out;
 		}
@@ -86,7 +107,8 @@ namespace Strata::Core::Auth::Agents
 		{
 			const auto Shared = [&](const char* Field, const std::string& Text)
 			{ return Line.Get(Field).AsStr() == Text ? Text : std::string(); };
-			const std::string Ids = Shared("record_ids", Deed.Ids), Fields = Shared("fields", Deed.Fields);
+			const std::string Ids = Shared("record_ids", Deed.Ids);
+			const std::string Fields = Shared("fields", Deed.Fields);
 			Base::Write(Line, Line.Env().Vals({{"times", Line.Get("times").AsInt() + 1}, {"records", Line.Get("records").AsInt() + Deed.Records}, {"record_ids", Ids}, {"fields", Fields}}));
 		}
 
@@ -113,8 +135,9 @@ namespace Strata::Core::Auth::Agents
 		bool bRoom = false;
 		Out.Result = WithOwnPassword(By, Password, [&](Strata::FEnv& System, const FRecordset&)
 		{
-			const FDomain Endless{{"expiration_date", ST_EQ, FValue()}}, ToCome{{"expiration_date", ST_GT, FValue(FDatetimeValue::Now())}};
-			bRoom = Base::SearchCount(System["res.users.agent"], FDomain{{"user_id", ST_EQ, FValue::Ref(By.Uid)}, {"stopped", ST_EQ, FValue()}} && (Endless || ToCome)) < static_cast<int64_t>(MostAgents);
+			const FDomain Endless{{.Field = "expiration_date", .OperatorCode = ST_EQ, .Value = FValue()}};
+			const FDomain ToCome{{.Field = "expiration_date", .OperatorCode = ST_GT, .Value = FValue(FDatetimeValue::Now())}};
+			bRoom = Base::SearchCount(System["res.users.agent"], FDomain{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(By.Uid)}, {.Field = "stopped", .OperatorCode = ST_EQ, .Value = FValue()}} && (Endless || ToCome)) < int64_t{MostAgents};
 			if (!bRoom)
 			{
 				return;
@@ -151,10 +174,10 @@ namespace Strata::Core::Auth::Agents
 
 	bool Stop(st_id ByUid, st_id AgentId, bool bAny)
 	{
-		FSystem SystemLogin;
+		FSystem const SystemLogin;
 		const FRecordset Agent = KeptAgent(SystemLogin.Env, SystemLogin, AgentId); // what it was doing is saved by now, or never
 		const st_id Whose = Agent.IsEmpty() ? 0 : Agent.Related("user_id").Id();
-		if (!Whose || (!bAny && Whose != ByUid))
+		if ((Whose == 0) || !MayTakeFrom(SystemLogin.Env, ByUid, Whose, bAny))
 		{
 			return false;
 		}
@@ -175,7 +198,7 @@ namespace Strata::Core::Auth::Agents
 		for (const auto& Model : Env->ModelRegistry->AllModels())
 		{
 			const std::string& App = AppOf(Model.get());
-			if (!Model->bAbstract && !Model->bTransient && !Model->ThroughLink() && AgentMay({0, {{App, ST_PERM_ALL}}}, Model.get()) && KnowsModel(Env, Model.get()))
+			if (!Model->bAbstract && !Model->bTransient && (Model->ThroughLink() == nullptr) && (AgentMay({.Agent = 0, .Apps = {{App, ST_PERM_ALL}}}, Model.get()) != 0U) && KnowsModel(Env, Model.get()))
 			{
 				Out[App].push_back(DeclaredText(Model.get(), "model", Model->Description));
 			}
@@ -186,14 +209,15 @@ namespace Strata::Core::Auth::Agents
 	std::vector<FAgent> Of(st_id Uid)
 	{
 		const FSystem SystemLogin;
-		const FRecordset Rows = Base::Search(SystemLogin.Env["res.users.agent"], FDomain{{"user_id", ST_EQ, FValue::Ref(Uid)}}.OrderBy("id desc"));
+		const FRecordset Rows = Base::Search(SystemLogin.Env["res.users.agent"], FDomain{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Uid)}}.OrderBy("id desc"));
 		std::vector<FAgent> Out;
 		for (uint32_t Index = 0; Index < Rows.Num(); ++Index)
 		{
-			const FRecordset One = Rows[Index], Last = DeedRows(SystemLogin.Env, {{"agent_id", ST_EQ, FValue::Ref(One.Id())}}, 1);
-			Out.push_back({One.Id(), std::string(One.Get("name").AsStr()), MomentOf(One, "create_date"), MomentOf(One, "expiration_date"), Last.IsEmpty() ? 0 : MomentOf(Last, "write_date"), MomentOf(One, "stopped"), TicksOf(One)});
+			const FRecordset One = Rows[Index];
+			const FRecordset Last = DeedRows(SystemLogin.Env, {{.Field = "agent_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(One.Id())}}, 1);
+			Out.push_back({.Id = One.Id(), .Name = std::string(One.Get("name").AsStr()), .Made = MomentOf(One, "create_date"), .Expires = MomentOf(One, "expiration_date"), .Used = Last.IsEmpty() ? 0 : MomentOf(Last, "write_date"), .Stopped = MomentOf(One, "stopped"), .Ticks = TicksOf(One)});
 		}
-		std::stable_partition(Out.begin(), Out.end(), [](const FAgent& One)
+		std::ranges::stable_partition(Out, [](const FAgent& One) noexcept
 		{ return One.Stopped == 0; });
 		return Out;
 	}
@@ -201,13 +225,13 @@ namespace Strata::Core::Auth::Agents
 	std::vector<FDeed> DeedsOf(st_id Uid, st_id AgentId, st_id Before)
 	{
 		const FSystem SystemLogin;
-		std::vector<FDeed> Out;
+		std::map<std::pair<int64_t, st_id>, FDeed, std::greater<>> NewestFirst;
 		for (const bool bChanged : {true, false})
 		{
-			FDomain Which{{"agent_id", ST_EQ, FValue::Ref(AgentId)}, {"agent_id.user_id", ST_EQ, FValue::Ref(Uid)}, {"changed", ST_EQ, bChanged}};
-			if (Before)
+			FDomain Which{{.Field = "agent_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(AgentId)}, {.Field = "agent_id.user_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Uid)}, {.Field = "changed", .OperatorCode = ST_EQ, .Value = bChanged}};
+			if (Before != 0)
 			{
-				Which = Which && FDomain{{"id", ST_LT, Before}, {"changed", ST_EQ, true}};
+				Which = Which && FDomain{{.Field = "id", .OperatorCode = ST_LT, .Value = Before}, {.Field = "changed", .OperatorCode = ST_EQ, .Value = true}};
 			}
 			const FRecordset Rows = DeedRows(SystemLogin.Env, Which, MostDeeds);
 			for (uint32_t Index = 0; Index < Rows.Num(); ++Index)
@@ -215,41 +239,43 @@ namespace Strata::Core::Auth::Agents
 				const FRecordset One = Rows[Index];
 				const auto Text = [&](const char* Field)
 				{ return std::string(One.Get(Field).AsStr()); };
-				Out.push_back({Text("tool"), Text("model"), Text("record_ids"), Text("fields"), One.Get("records").AsInt(), One.Get("times").AsInt(), One.Get("refused").AsBool(), MomentOf(One, "write_date"), One.Id()});
+				const int64_t At = MomentOf(One, "write_date");
+				NewestFirst.emplace(std::pair(At, One.Id()), FDeed{.Tool = Text("tool"), .Model = Text("model"), .Ids = Text("record_ids"), .Fields = Text("fields"), .Records = One.Get("records").AsInt(), .Times = One.Get("times").AsInt(), .bRefused = One.Get("refused").AsBool(), .At = At, .Id = One.Id()});
 			}
 		}
-		std::stable_sort(Out.begin(), Out.end(), [](const FDeed& Left, const FDeed& Right)
-		{ return std::pair(Left.At, Left.Id) > std::pair(Right.At, Right.Id); }); // untested (> as >=): no two have one id
+		std::vector<FDeed> Out;
+		std::ranges::copy(NewestFirst | std::views::values, std::back_inserter(Out));
 		return Out;
 	}
 
 	FWho ByKey(std::string_view Key)
 	{
-		if (Key.substr(0, KeyStart.size()) != KeyStart)
+		FWho Who; // nobody, until a key is found that counts
+		if (!Key.starts_with(KeyStart))
 		{
-			return {};
+			return Who;
 		}
 		const FSystem SystemLogin;
-		const FRecordset Rows = Base::Search(SystemLogin.Env["res.users.agent"], FDomain{{"index", ST_EQ, Key.substr(KeyStart.size(), IndexLength)}});
+		const FRecordset Rows = Base::Search(SystemLogin.Env["res.users.agent"], FDomain{{.Field = "index", .OperatorCode = ST_EQ, .Value = Key.substr(KeyStart.size(), IndexLength)}});
 		const std::string Hash = Crypto::Sha256Hex(Key);
 		for (uint32_t Index = 0; Index < Rows.Num(); ++Index)
 		{
-			const FRecordset Agent = Rows[Index], User = Agent.Related("user_id");
+			const FRecordset Agent = Rows[Index];
+			const FRecordset User = Agent.Related("user_id");
 			if (!Crypto::SameSecret(Agent.Get("key_hash").AsStr(), Hash))
 			{
 				continue;
 			}
 			if (!IsRunning(Agent) || !User.Get("active").AsBool() || User.Get("must_change_password").AsBool())
 			{
-				return {};
+				return Who;
 			}
-			FWho Who;
 			Who.Uid = User.Id();
 			Who.bKey = true;
 			Who.Agent = LimitsOf(Agent);
 			return Who;
 		}
-		return {};
+		return Who;
 	}
 
 	void NoteDeed(const Strata::FEnv& System, const FAgentLimits& Agent, const FDeed& Deed)
@@ -265,7 +291,7 @@ namespace Strata::Core::Auth::Agents
 
 	void NoteLook(const FAgentLimits& Agent, const FDeed& Deed)
 	{
-		FSystem SystemLogin;
+		FSystem const SystemLogin;
 		const Strata::FEnv& System = SystemLogin.Env;
 		const FRecordset Row = KeptAgent(System, SystemLogin, Agent.Agent);
 		if (!Deed.bRefused)
@@ -277,9 +303,9 @@ namespace Strata::Core::Auth::Agents
 		{
 			return; // untested: an agent goes only with its person
 		}
-		constexpr int64_t Day = int64_t(24) * 60 * 60 * 1000000;
+		constexpr int64_t Day = int64_t{24} * 60 * 60 * 1000000;
 		const FDatetimeValue Today{FDatetimeValue::Now().Micros / Day * Day};
-		const FRecordset Line = DeedRows(System, {{"agent_id", ST_EQ, FValue::Ref(Agent.Agent)}, {"tool", ST_EQ, Deed.Tool}, {"model", ST_EQ, Deed.Model.empty() ? FValue() : FValue(Deed.Model)}, {"refused", ST_EQ, Deed.bRefused}, {"changed", ST_EQ, false}, {"create_date", ST_GE, FValue(Today)}}, 1);
+		const FRecordset Line = DeedRows(System, {{.Field = "agent_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Agent.Agent)}, {.Field = "tool", .OperatorCode = ST_EQ, .Value = Deed.Tool}, {.Field = "model", .OperatorCode = ST_EQ, .Value = Deed.Model.empty() ? FValue() : FValue(Deed.Model)}, {.Field = "refused", .OperatorCode = ST_EQ, .Value = Deed.bRefused}, {.Field = "changed", .OperatorCode = ST_EQ, .Value = false}, {.Field = "create_date", .OperatorCode = ST_GE, .Value = FValue(Today)}}, 1);
 		if (Line.IsEmpty())
 		{
 			Write(System, Agent.Agent, Deed, false);

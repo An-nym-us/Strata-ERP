@@ -1,13 +1,13 @@
 // Unit tests of a list's screen: what is picked stays only while it is still in the result, an
 // inline save reads the list's own page again, and the small widgets respect a readonly field or view.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { loadComponent, moduleOf } from './component.js'
+import { loadComponent, moduleOf, sourceOf } from './component.js'
+import { rememberValues, waitUntil } from './waiting.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
-const { computed, reactive } = await import('vue')
+const { computed, reactive, ref } = await import('vue')
 const { api } = await import('../src/server/api.js')
 const { setFormats } = await import('../src/server/moments.js')
 const { parseXml } = await import('../src/views/xml.js')
@@ -28,11 +28,11 @@ const fieldValueFile = new URL('../src/fields/FieldValue.vue', import.meta.url)
 
 // useSearch is the one part of the list that needs the router; the test gives it the state a
 // route would and the list's own load/reload callback it would hand to live.js.
-const searchStub = moduleOf("export function useSearch(props, load, following) { return globalThis.__listSearch(load, following) }")
+const searchStub = moduleOf("export function useSearch() { return globalThis.__listSearch() }")
 const ListView = await loadComponent(listFile, { '../search/search.js': searchStub })
 const FieldValue = await loadComponent(fieldValueFile)
-const listSource = readFileSync(listFile, 'utf8')
-const fieldValueSource = readFileSync(fieldValueFile, 'utf8')
+const listSource = sourceOf(listFile)
+const fieldValueSource = sourceOf(fieldValueFile)
 
 const fields = {
   id: { name: 'id', label: 'ID', type: 'integer', sortable: true },
@@ -60,7 +60,7 @@ const byName = (one, other) => String(one.name || '').localeCompare(String(other
 
 // A list whose server is a small table in memory. It answers the list's search, count and
 // read_group as the server does, and keeps what inline row edits write and create.
-function listScreen({ rows, list = '<list editable="bottom"><field name="name"/><field name="active"/><field name="amount" sum="Sum"/></list>', domain = () => [], order = '', defaults = {}, may = { read: true, write: true, create: true, unlink: true } } = {}) {
+function listScreen({ rows, list = '<list editable="bottom"><field name="name"/><field name="active"/><field name="amount" sum="Sum"/></list>', domain = () => [], order = '', defaults = {}, may = { read: true, write: true, create: true, unlink: true }, answer = null, grouping = null, groups = null } = {}) {
   const table = rows.map((row) => ({ active: true, amount: 0, ...clone(row) }))
   const asks = []
   const calls = []
@@ -69,7 +69,7 @@ function listScreen({ rows, list = '<list editable="bottom"><field name="name"/>
   const found = (where) => {
     const matching = table.filter((record) => matches(record, where))
     if (view.order) {
-      const [name, direction] = view.order.split(' ')
+      const [, direction] = view.order.split(' ')
       matching.sort((one, other) => (direction === 'desc' ? -1 : 1) * byName(one, other))
     }
     return matching
@@ -95,7 +95,7 @@ function listScreen({ rows, list = '<list editable="bottom"><field name="name"/>
       return { count: found(body.domain).length }
     }
     if (action === 'read_group') {
-      return { groups: [totals(body)] }
+      return { groups: body.groupby && body.groupby.length ? await groups(body.groupby[0]) : [totals(body)] }
     }
     throw new Error(`the list asked something else: ${action}`)
   }
@@ -118,6 +118,12 @@ function listScreen({ rows, list = '<list editable="bottom"><field name="name"/>
     if (action === 'read') {
       return { records: clone(table.filter((record) => body.ids.includes(record.id))) }
     }
+    if (action === 'exists') {
+      return { ids: body.ids }
+    }
+    if (action.startsWith('call/')) {
+      return { result: answer }
+    }
     if (action === 'search') {
       return ask(model, action, body)
     }
@@ -129,14 +135,6 @@ function listScreen({ rows, list = '<list editable="bottom"><field name="name"/>
     }
     throw new Error(`the list wrote something else: ${action}`)
   }
-  globalThis.__listSearch = () => ({
-    view,
-    domain,
-    grouping: computed(() => null),
-    keep: () => {},
-    open: async () => {},
-    live: { begin: () => {}, ask, state: { lit: new Set() } },
-  })
   const props = {
     action: { id: 1, active: 0, res_model: 'm', name: 'Records', names: { uid: 1 }, context: {} },
     screens: { fields, list: parseXml(list), may, actions: [] },
@@ -144,7 +142,20 @@ function listScreen({ rows, list = '<list editable="bottom"><field name="name"/>
     kind: 'list',
     crumbs: [],
   }
-  const warn = console.warn
+  globalThis.__listSearch = () => ({
+    view,
+    domain,
+    fields,
+    facets: computed(() => []),
+    grouping: computed(() => (grouping ? grouping.value : null)),
+    groupings: computed(() => (grouping ? [grouping.value].flat() : [])),
+    keep: () => {},
+    follow: () => {},
+    open: async () => {},
+    opening: (id, reload) => ({ trail: props.trail, id, query: {}, reload }),
+    live: { begin: () => {}, ask, state: { lit: new Set() } },
+  })
+  const {warn} = console
   console.warn = () => {}
   let given
   try {
@@ -155,18 +166,6 @@ function listScreen({ rows, list = '<list editable="bottom"><field name="name"/>
   const written = () => given.rows.value.filter((one) => one.kind === 'record' && one.record).map((one) => one.record)
   const searches = () => asks.filter(([action]) => action === 'search').length
   return { given, table, asks, calls, view, written, searches, ask }
-}
-
-// Waits for the list's own reading of its page to come back, without leaning on a timed promise:
-// the work is short and nothing here waits on anything but the microtasks and one tick.
-async function until(check) {
-  for (let at = 0; at < 100; at += 1) {
-    if (check()) {
-      return
-    }
-    await new Promise((done) => setTimeout(done, 1))
-  }
-  assert.fail('the list did not reload')
 }
 
 test('a quiet reload keeps picked rows that are still there and drops those that left', async () => {
@@ -192,6 +191,45 @@ test('a non-quiet reload clears the pick', async () => {
   assert.equal(given.selected.size, 0)
 })
 
+test('what is picked while another search is being read stays picked only where the new list has it', async () => {
+  let asked = () => {}
+  const domain = () => {
+    asked()
+    return []
+  }
+  const { given, table } = listScreen({ rows: [{ id: 1, name: 'One' }, { id: 2, name: 'Two' }], domain })
+  await given.load()
+  asked = () => { // the lines of before are on the screen until the new ones are answered
+    asked = () => {}
+    given.toggle(1)
+    given.toggle(2)
+    table.splice(0, 1)
+  }
+  await given.load()
+  assert.deepEqual([...given.selected], [2])
+})
+
+test('a group is opened by what it is a group of, also when the list is to be grouped by another field already', async () => {
+  const grouping = ref({ field: 'state', by: '' })
+  let answered = () => {}
+  const later = new Promise((done) => {
+    answered = done
+  })
+  const groups = (field) => (field === 'state' ? [['draft', 2, 0], ['done', 1, 0]] : later)
+  const { given, asks } = listScreen({ rows: [{ id: 1, name: 'One', state: 'draft' }, { id: 2, name: 'Two', state: 'draft' }, { id: 3, name: 'Three', state: 'done' }], grouping, groups })
+  await given.load()
+  const [draft] = given.data.parts
+  assert.deepEqual([draft.group.label, draft.group.count], ['Draft', 2])
+  grouping.value = { field: 'priority', by: '' }
+  const reading = given.load()
+  await given.toggleGroup(draft)
+  assert.deepEqual(asks.findLast(([action]) => action === 'search')[1].domain, [['state', '=', 'draft']])
+  assert.equal(draft.stretch.total, 2)
+  answered([['1', 3, 0]])
+  await reading
+  assert.deepEqual(given.data.parts.map((part) => [part.group.label, part.group.count]), [['Normal', 3]])
+})
+
 test('an inline edit reloads the same page, so a row that stops matching leaves and the totals follow', async () => {
   const { given, written, searches } = listScreen({
     rows: [{ id: 1, name: 'Alpha', active: true, amount: 1 }, { id: 2, name: 'Beta', active: true, amount: 2 }],
@@ -204,10 +242,10 @@ test('an inline edit reloads the same page, so a row that stops matching leaves 
   given.editing.set('name', 'Zulu')
   given.editing.set('active', false)
   assert.equal(await given.editing.leave(), true)
-  await until(() => searches() > before && given.data.parts.length && written().length === 1)
+  await waitUntil(() => searches() > before && given.data.parts.length && written().length === 1)
   assert.deepEqual(written().map((one) => one.name), ['Beta'])
   assert.equal(given.counted.count, 1)
-  await until(() => given.data.sums.amount === 2)
+  await waitUntil(() => given.data.sums.amount === 2)
   assert.equal(given.data.sums.amount, 2)
 })
 
@@ -222,7 +260,7 @@ test('an inline edit reloads the page in the active order', async () => {
   await given.editing.edit(written()[0])
   given.editing.set('name', 'Zulu')
   assert.equal(await given.editing.leave(), true)
-  await until(() => searches() > before && written()[0]?.name === 'Beta')
+  await waitUntil(() => searches() > before && written()[0]?.name === 'Beta')
   assert.deepEqual(written().map((one) => one.name), ['Beta', 'Zulu'])
 })
 
@@ -238,7 +276,7 @@ test('an inline create reloads the page, so a new row outside the filter adds ne
   given.editing.set('name', 'Aardvark')
   given.editing.set('amount', 5)
   assert.equal(await given.editing.leave(), true)
-  await until(() => searches() > before && given.data.sums.amount === 3)
+  await waitUntil(() => searches() > before && given.data.sums.amount === 3)
   assert.deepEqual(written().map((one) => one.name), ['Alpha', 'Beta'])
   assert.equal(given.counted.count, 2)
   assert.equal(given.data.sums.amount, 3)
@@ -256,10 +294,10 @@ test('an inline create reloads the page, so a matching new row is in order and c
   given.editing.set('name', 'Aardvark')
   given.editing.set('amount', 7)
   assert.equal(await given.editing.leave(), true)
-  await until(() => searches() > before && written()[0]?.name === 'Aardvark')
+  await waitUntil(() => searches() > before && written()[0]?.name === 'Aardvark')
   assert.deepEqual(written().map((one) => one.name), ['Aardvark', 'Alpha', 'Beta'])
   assert.equal(given.counted.count, 3)
-  await until(() => given.data.sums.amount === 10)
+  await waitUntil(() => given.data.sums.amount === 10)
   assert.equal(given.data.sums.amount, 10)
 })
 
@@ -269,8 +307,9 @@ test('a value changed in the table says what it showed, and a clash reads the re
     list: '<list><field name="name"/><field name="active"/><field name="amount"/></list>',
   })
   await given.load()
+  const putBack = rememberValues(api, 'model')
+  const putBackTimer = rememberValues(globalThis, 'setTimeout')
   const actual = api.model
-  const actualSetTimeout = globalThis.setTimeout
   globalThis.setTimeout = () => 0
   let sentWrite
   api.model = async (model, action, body) => {
@@ -285,21 +324,21 @@ test('a value changed in the table says what it showed, and a clash reads the re
     return actual(model, action, body)
   }
   try {
-    const record = written()[0]
+    const [record] = written()
     await given.change(record, { name: 'name' }, 'Mine')
     assert.deepEqual(sentWrite, { ids: [1], values: { name: 'Mine' }, was: { name: 'One' } })
     assert.equal(record.name, 'Theirs', 'the row shows what the server has now')
     assert.ok(calls.some(([action, body]) => action === 'read' && body.ids[0] === 1))
   } finally {
-    globalThis.setTimeout = actualSetTimeout
-    api.model = actual
+    putBackTimer()
+    putBack()
   }
 })
 
 // The widgets FieldValue lets a person change in place: stars, a state list and the colour swatches.
 function valueWith(props) {
   const events = []
-  const warn = console.warn
+  const {warn} = console
   console.warn = () => {}
   try {
     const given = FieldValue.setup({ field: fields.priority, attrs: {}, value: '0', record: {}, may: true, ...props }, { emit: (name, value) => events.push([name, value]) })
@@ -312,7 +351,7 @@ function valueWith(props) {
 test('a priority widget changes only what is neither readonly in the field nor in the view', () => {
   const free = valueWith({})
   free.given.star(0)
-  assert.deepEqual(free.events, [['change', '1']])
+  assert.deepEqual(free.events, [['edit', '1']])
   const fieldReadonly = valueWith({ field: { ...fields.priority, readonly: true } })
   fieldReadonly.given.star(0)
   assert.deepEqual(fieldReadonly.events, [])
@@ -322,7 +361,7 @@ test('a priority widget changes only what is neither readonly in the field nor i
   assert.deepEqual(viewReadonly.events, [])
   const viewEditable = valueWith({ attrs: { readonly: "state == 'done'" }, record: { state: 'draft' } })
   viewEditable.given.star(0)
-  assert.deepEqual(viewEditable.events, [['change', '1']])
+  assert.deepEqual(viewEditable.events, [['edit', '1']])
   assert.equal(holds("state == 'done'", { state: 'draft' }), false)
 })
 
@@ -332,7 +371,7 @@ test('a state widget opens, closes and changes only while it may be changed', ()
   assert.equal(free.given.open.value, true)
   free.given.set('done')
   assert.equal(free.given.open.value, false)
-  assert.deepEqual(free.events, [['change', 'done']])
+  assert.deepEqual(free.events, [['edit', 'done']])
   const nowReadonly = valueWith({ field: { ...fields.state, readonly: true }, attrs: { widget: 'state_selection' }, value: 'draft' })
   nowReadonly.given.toggle()
   assert.equal(nowReadonly.given.open.value, false)
@@ -343,7 +382,7 @@ test('a state widget opens, closes and changes only while it may be changed', ()
 test('a colour widget sets a colour only while it may be changed', () => {
   const free = valueWith({ field: fields.color, attrs: { widget: 'kanban_color_picker' }, value: 0 })
   free.given.set(3)
-  assert.deepEqual(free.events, [['change', 3]])
+  assert.deepEqual(free.events, [['edit', 3]])
   const viewReadonly = valueWith({ field: fields.color, attrs: { widget: 'kanban_color_picker', readonly: '1' }, value: 0 })
   viewReadonly.given.set(3)
   assert.deepEqual(viewReadonly.events, [])
@@ -354,8 +393,50 @@ test('a colour widget sets a colour only while it may be changed', () => {
 })
 
 test('the list passes each field its column attributes, and the widgets bind their enabled state to canChange', () => {
-  assert.match(listSource, /:attrs="column\.node\.attrs"/)
-  assert.doesNotMatch(fieldValueSource, /:disabled="!may"/)
-  assert.match(fieldValueSource, /:disabled="!canChange"/)
-  assert.match(fieldValueSource, /:class="\{ may: canChange \}"/)
+  assert.match(listSource, /:attrs="column\.node\.attrs"/u)
+  assert.doesNotMatch(fieldValueSource, /:disabled="!may"/u)
+  assert.match(fieldValueSource, /:disabled="!canChange"/u)
+  assert.match(fieldValueSource, /:class="\{ may: canChange \}"/u)
+})
+
+test('a button for the rows picked follows what its method said: read again, or an action opened from the one row', async () => {
+  const list = '<list><header><button name="pack" type="object" string="Pack"/></header><field name="name"/></list>'
+  const press = async (answer, ids) => {
+    const { given, calls, searches } = listScreen({ rows: [{ id: 1, name: 'One' }, { id: 2, name: 'Two' }], list, answer })
+    await given.load()
+    ids.forEach((id) => given.toggle(id))
+    const before = searches()
+    globalThis.location = { hash: '' }
+    await given.acts.value.find((one) => one.label === 'Pack').run()
+    assert.deepEqual(calls.filter(([action]) => action.startsWith('call/')), [['call/pack', { ids }]])
+    return { hash: globalThis.location.hash, readAgain: searches() > before }
+  }
+  assert.deepEqual(await press(null, [1, 2]), { hash: '', readAgain: true })
+  const action = { type: 'ir.actions.act_window', id: 9, name: 'Packs', res_model: 'pack', view_mode: ['list'], views: [], target: 'current' }
+  assert.equal((await press(action, [2])).hash, '#/a/1/2/t/9?b=') // under the row it was for
+  assert.equal((await press(action, [1, 2])).hash, '#/a/9') // of several there is none
+})
+
+test('a list draws the columns ticked and reads what a cell\'s condition names', async () => {
+  const { given, asks } = listScreen({ rows: [{ id: 1, name: 'One', state: 'draft' }], list: `<list><field name="name"/><field name="amount" optional="hide" invisible="state == 'draft'"/><field name="state" column_invisible="1"/></list>` })
+  await given.load()
+  assert.deepEqual(asks.find(([action]) => action === 'search')[1].fields, ['name', 'amount', 'state'])
+  assert.deepEqual(given.inTable.value.map((column) => column.name), ['name'])
+  given.toggleColumn('amount')
+  assert.deepEqual(given.inTable.value.map((column) => column.name), ['name', 'amount'])
+  assert.equal(given.isCellEmpty(given.inTable.value[1], given.rows.value[0].record), true)
+})
+
+test('rows have grips only for whoever may change them, in the order of the grip\'s number', async () => {
+  const ranked = { rows: [{ id: 1, name: 'One', amount: 1 }], list: '<list><field name="amount" widget="handle"/><field name="name"/></list>' }
+  const { given, view } = listScreen(ranked)
+  await given.load()
+  assert.deepEqual([given.ordered.value, given.inTable.value.map((column) => column.name)], [true, ['name']])
+  view.order = 'name'
+  assert.equal(given.ordered.value, false)
+  view.order = 'amount'
+  assert.equal(given.ordered.value, true)
+  assert.equal(listScreen({ ...ranked, may: { read: true } }).given.ordered.value, false)
+  assert.equal(listScreen({ rows: ranked.rows, list: '<list><field name="name"/></list>' }).given.ordered.value, false)
+  assert.equal(listScreen({ ...ranked, grouping: { value: { name: 'name' } } }).given.ordered.value, false)
 })

@@ -5,47 +5,53 @@ import { computed, onBeforeUnmount, onMounted, provide, reactive } from 'vue'
 
 import { api } from '../server/api.js'
 import { and, inGroup } from '../shared/domain.js'
-import { sameValue, toServer } from '../shared/format.js'
+import { toServer } from '../shared/format.js'
 import { formatNumber } from '../server/moments.js'
 import { useSearch } from '../search/search.js'
 import { attempt, offerUndo, sure, tintOf } from '../shared/store.js'
+import { saveToTakeBack } from '../shared/taking-back.js'
 import { t } from '../shared/texts.js'
-import { inWindow, MOST, nowFace, placeFrom, placeText, SCALES, spanText, stepped, timeParts, timesOf, tintFor, valuesAt, windowOf } from './timeline.js'
+import { changeOf } from './changes.js'
+import { MOST, SCALES, inWindow, nowFace, placeFrom, placeText, spanText, stepped, timeParts, timesOf, tintFor, valuesAt, windowOf } from './timeline.js'
 import { offered } from '../views/views.js'
 import { formatGroup } from '../shared/words.js'
 
 const COLOURS = ['many2one', 'selection']
 
 // `props` are the view's, `arch` its XML, `first` the day weeks begin with. `points`: a record with
-// only one of its two times is shown as well. `grouped()` gives what the numbers are counted by, when there
-// are too many records: { by: 'day', rows: a field's name or '' }. `widen(window)` gives the time to read.
+// only one of its two times is shown as well. `grouped(what)` gives what the numbers are counted by, when there are too many
+// records: { by: 'day', rows: a field's name or '' }; `what` is { search, parts, scale }: what is searched for, what the XML says
+// and the scale shown. `widen(window, what)` gives the time to read, `reads(what)` the fields read besides those of the view.
+// `holdWhile(busy)` says when the view is in the middle of something that reading again would disturb.
 export function useTimes(props, arch, { first, scales, points, grouped, widen = (window) => window, reads = () => [] }) {
   const { fields } = props.screens
   const model = props.action.res_model
   const parts = timeParts(arch, fields)
   const may = offered(arch, props.screens.may)
-  const search = useSearch(props, () => load(), { busy: () => Boolean(data.open || data.making) })
+  const search = useSearch(props)
   const offers = scales.filter((scale) => !parts.scales.length || parts.scales.includes(scale))
   const data = reactive({ events: [], count: 0, over: null, loose: 0, ready: false, now: nowFace(), open: null, off: [], making: null })
 
   const scale = computed(() => (offers.includes(search.view.scale) ? search.view.scale : offers.includes(parts.scale) ? parts.scale : offers[0]))
+  const what = { search, parts, scale }
   const place = computed(() => placeFrom(search.view.at) ?? nowFace())
   const window = computed(() => windowOf(scale.value, place.value, first))
 
   // ---- the records ------------------------------------------------------------------------
 
   const tint = computed(() => (Object.hasOwn(fields, search.view.tint) ? search.view.tint : search.view.tint === '-' ? '' : parts.tint))
-  const names = computed(() => [...new Set([...parts.names, ...(tint.value ? [tint.value] : []), ...reads()])].filter((name) => Object.hasOwn(fields, name)))
+  const names = computed(() => [...new Set([...parts.names, ...(tint.value ? [tint.value] : []), ...reads(what)])].filter((name) => Object.hasOwn(fields, name)))
   const eventOf = (record) => {
     const times = timesOf(record, parts, points)
     return times && { id: record.id, record, ...times }
   }
   let asked = 0
   async function load() {
-    const mine = ++asked
+    asked += 1
+    const mine = asked
     search.live.begin()
     const { ask } = search.live
-    const domain = and(search.domain(), inWindow(parts, widen(window.value), points))
+    const domain = and(search.domain(), inWindow(parts, widen(window.value, what), points))
     await attempt(async () => {
       const body = { domain, fields: names.value, limit: MOST + 1, order: `${parts.start}, id` }
       const loose = parts.stop && !points ? ask(model, 'count', { domain: and(search.domain(), ['|', [parts.start, '=', false], [parts.stop, '=', false]]) }) : { count: 0 }
@@ -53,9 +59,9 @@ export function useTimes(props, arch, { first, scales, points, grouped, widen = 
       let over = null
       let count = got.records.length
       if (count > MOST) {
-        const { by, rows } = grouped()
-        const [counted, numbers] = await Promise.all([ask(model, 'count', { domain }), ask(model, 'read_group', { domain, groupby: [...(rows ? [rows] : []), `${parts.start}:${by}`], aggregates: ['__count'] })])
-        count = counted.count
+        const { by, rows } = grouped(what)
+        const [{ count: all }, numbers] = await Promise.all([ask(model, 'count', { domain }), ask(model, 'read_group', { domain, groupby: [...(rows ? [rows] : []), `${parts.start}:${by}`], aggregates: ['__count'] })])
+        count = all
         over = { by, rows, groups: numbers.groups }
       }
       if (mine === asked) {
@@ -63,6 +69,8 @@ export function useTimes(props, arch, { first, scales, points, grouped, widen = 
       }
     })
   }
+  let busy = () => false
+  search.follow(load, { busy: () => Boolean(data.open || data.making) || busy() })
   const goTo = (face, closer = scale.value) => {
     search.view.at = placeText(face)
     search.view.scale = closer
@@ -115,32 +123,31 @@ export function useTimes(props, arch, { first, scales, points, grouped, widen = 
   // ---- moving and making -----------------------------------------------------------------------
 
   const movable = may.write && !fields[parts.start].readonly && (!parts.stop || !fields[parts.stop].readonly)
-  // Puts new values on records, reads back what else that changed, and gives what takes it back.
+  // Puts new values on records, all of them or none, reads back what else that changed, and gives what takes it back.
+  // Each of `changes` is { id, values, was } (changes.js): `was`, what the screen showed, for the server to refuse the change
+  // where somebody saved something else since.
   async function put(changes) {
-    const ids = changes.map((one) => one.id)
-    const before = new Map(data.events.filter((event) => ids.includes(event.id)).map((event) => [event.id, event.record]))
-    const done = await attempt(() => api.model(model, 'write', { each: changes.map(({ id, values }) => ({ id, values })) }).then(() => true))
+    const each = changes.map(({ id, values, was }) => ({ id, values, ...(was ? { was } : {}) }))
+    const back = await attempt(() => saveToTakeBack([model, 'write', { each }], changes, names.value, fields))
     await load()
-    if (!done) {
+    const event = data.open && data.events.find((one) => one.id === data.open.event.id)
+    if (event) {
+      data.open = { ...data.open, event } // its card says what is saved now
+    }
+    if (!back) {
       return null
     }
     return async () => {
-      const now = new Map(data.events.map((event) => [event.id, event.record]))
-      const each = changes.map(({ id, values, back }) => {
-        const was = before.get(id)
-        const is = now.get(id)
-        // What the move changed besides (a state, a stage) goes back with it.
-        const also = was && is ? names.value.filter((name) => !fields[name].readonly && !sameValue(was[name], is[name], fields[name])) : []
-        const own = was ? Object.keys(values).filter((name) => Object.hasOwn(was, name)) : []
-        return { id, values: { ...Object.fromEntries([...also, ...own].map((name) => [name, toServer(was[name], fields[name])])), ...back } }
-      })
-      await api.model(model, 'write', { each })
-      await load()
+      try {
+        await api.model(model, 'write', { each: back })
+      } finally {
+        await load()
+      }
     }
   }
   // One record to other times, and, by `values`, to another row. `after(undo)` says it; without it the usual words do.
   async function move(event, times, values = {}, after = null) {
-    const back = await put([{ id: event.id, values: { ...valuesAt(parts, times, event.record), ...values } }])
+    const back = await put([changeOf({ fields, parts }, event, times, values)])
     if (back) {
       const say = () => offerUndo(t('Moved to {0}', spanText(times)), back)
       await (after ? after(back, say) : say())
@@ -157,16 +164,21 @@ export function useTimes(props, arch, { first, scales, points, grouped, widen = 
     data.making = { times, values: all, at, name: '' }
     return undefined
   }
-  const makeWhole = () => search.openNew({ ...data.making.values, ...(data.making.name ? { name: data.making.name } : {}) })
+  const makeWhole = () => (data.making.name ? search.openNew({ ...data.making.values, name: data.making.name }, ['name']) : search.openNew(data.making.values))
   async function make() {
-    const { values, name } = data.making
-    if (!name.trim()) {
-      return
+    const { making } = data
+    const { values, name } = making
+    if (!name.trim() || making.busy) {
+      return // Enter pressed twice makes one record
     }
+    making.busy = true
     const context = Object.fromEntries(Object.entries(props.action.context).filter(([key]) => key.startsWith('default_')))
     const made = await attempt(() => api.model(model, 'create', { values: { ...values, name: name.trim() }, context }))
+    making.busy = false
     if (made) {
-      data.making = null
+      if (data.making === making) {
+        data.making = null
+      }
       await load()
     }
   }
@@ -184,14 +196,7 @@ export function useTimes(props, arch, { first, scales, points, grouped, widen = 
     data.open = data.open && data.open.event.id === event.id ? null : { event, at: { x: press.clientX, y: press.clientY } }
   }
   // A star or a state changed on the card: saved at once.
-  const change = async (record, name, value) => {
-    const back = await put([{ id: record.id, values: { [name]: toServer(value, fields[name]) } }])
-    const event = data.events.find((one) => one.id === record.id)
-    if (data.open && event) {
-      data.open = { ...data.open, event }
-    }
-    return back
-  }
+  const change = (record, name, value) => put([{ id: record.id, values: { [name]: toServer(value, fields[name]) } }])
   provide('board', { fields, may, names: props.action.names, change, press: () => null })
 
   // ---- the keys, and the clock ------------------------------------------------------------------------
@@ -208,7 +213,7 @@ export function useTimes(props, arch, { first, scales, points, grouped, widen = 
   let clock = 0
   onMounted(() => {
     globalThis.addEventListener('keydown', key)
-    clock = setInterval(() => (data.now = nowFace()), 20000)
+    clock = setInterval(() => busy() || (data.now = nowFace()), 20000) // it stands while a bar is held: what goes late then changes the chart
     load()
   })
   onBeforeUnmount(() => {
@@ -220,5 +225,5 @@ export function useTimes(props, arch, { first, scales, points, grouped, widen = 
   // The records behind a number: those of one part of the time, and of a row.
   const openPart = (value, label, more = []) => search.openWithin(and(inGroup(parts.start, value, data.over.by, fields[parts.start].type), more), label)
   const openLoose = () => search.openWithin(['|', [parts.start, '=', false], [parts.stop, '=', false]], t('Without dates'))
-  return { search, model, fields, parts, may, data, scale, scales: offers.filter((one) => SCALES.includes(one)), place, window, first, load, goTo, step, today, look, zoom, keep, tint, colours, tintOfEvent, legend, shown, putOut, movable, put, move, startMaking, make, makeWhole, remove, openCard, change, tooMany, openPart, openLoose }
+  return { holdWhile: (isBusy) => (busy = isBusy), search, model, fields, names, parts, may, data, scale, scales: offers.filter((one) => SCALES.includes(one)), place, window, first, load, goTo, step, today, look, zoom, keep, tint, colours, tintOfEvent, legend, shown, putOut, movable, put, move, startMaking, make, makeWhole, remove, openCard, change, tooMany, openPart, openLoose }
 }

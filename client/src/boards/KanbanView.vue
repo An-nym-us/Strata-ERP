@@ -3,56 +3,74 @@
 // group: cards are dragged between them and into a new order, columns fold, move, and are made and
 // renamed by whoever may. A column loads more cards as one scrolls it, and a board one comes back
 // to is as it was left. Not grouped, the cards fill the screen.
-import { computed, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref } from 'vue'
+import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef } from 'vue'
 
 import { api } from '../server/api.js'
 import { useDebugScreen } from '../debug/debug-screen.js'
-import { and, inGroup } from '../shared/domain.js'
+import { changesInPlace } from '../shared/change-in-place.js'
+import { and, inGroup, or } from '../shared/domain.js'
 import { device } from '../shared/device.js'
 import { dragFrom } from '../shared/drag.js'
-import { barOf, boardParts, columnsOf, keepBoard, keptBoard, PAGE, placeAt, takeProgress } from './kanban.js'
-import { sameValue, toServer } from '../shared/format.js'
+import { PAGE, barOf, boardParts, columnsOf, keepBoard, keptBoard, placeAt, takeProgress } from './kanban.js'
+import { followAction } from '../shared/actions.js'
 import { formatNumber } from '../server/moments.js'
+import { isMany } from '../shared/format.js'
 import { reducedMotion, staggerOf } from '../shared/motion.js'
+import { questions } from '../shared/newest.js'
 import { useSearch } from '../search/search.js'
 import { attempt, loadViews, offerUndo, sure } from '../shared/store.js'
 import { valuesAsShown } from '../shared/shown-values.js'
+import { saveToTakeBack } from '../shared/taking-back.js'
 import { t } from '../shared/texts.js'
 import { offered } from '../views/views.js'
+import { focus } from '../shared/focus.js'
+import { givenForLife } from '../shared/for-life.js'
+import ControlPanel from '../search/ControlPanel.vue'
+import CountUp from '../shared/CountUp.vue'
+import KanbanCard from './KanbanCard.vue'
+import MenuDrop from '../shared/MenuDrop.vue'
+import RecordCount from '../search/RecordCount.vue'
+import TileStrip from './TileStrip.vue'
+
+const COLUMNS = 80 // asked for at a time: a board grouped by a customer of thousands shows the first, and a button for more
 
 export default {
   name: 'KanbanView',
+  components: { ControlPanel, CountUp, KanbanCard, MenuDrop, RecordCount, TileStrip },
+  directives: { focus },
   props: { action: Object, screens: Object, trail: Object, kind: String, crumbs: Array },
-  setup(props) {
-    const { action, screens } = props
-    const fields = screens.fields
+
+  setup(props, { expose }) {
+    expose({})
+    const { action, screens, kind } = givenForLife(props, 'action', 'screens', 'kind')
+    const { fields } = screens
     const model = action.res_model
     useDebugScreen({
       model,
-      viewType: props.kind || 'kanban',
-      viewId: screens.ids?.[props.kind || 'kanban'] || 0,
+      viewType: kind || 'kanban',
+      viewId: screens.ids?.[kind || 'kanban'] || 0,
       actionId: Number(action.id) || 0,
       fields,
     })
     const parts = boardParts(screens.kanban, fields)
     const may = offered(screens.kanban, screens.may)
-    const search = useSearch(props, (quiet) => (quiet ? refresh() : load()), {
-      busy: () => Boolean(data.lifted || data.menu !== null || data.quick || data.naming || data.adding),
-      records: () => data.columns.flatMap((column) => column.records),
-    })
+    const search = useSearch(props)
     const { ask, begin, state: live } = search.live
-    const root = ref(null)
-    const data = reactive({ columns: [], count: 0, ready: false, menu: null, quick: null, typed: '', naming: null, adding: false, lifted: 0 })
+    const root = ref(null) // the board's own element
+    const data = reactive({ columns: [], count: 0, ready: false, menu: null, quick: null, typed: '', naming: null, adding: false, lifted: 0, wide: COLUMNS, cut: false })
     const defaults = Object.fromEntries(Object.entries(action.context).filter(([key]) => key.startsWith('default_')))
-    const boardElement = () => (root.value && root.value.$el) || root.value
 
-    // What the columns are: the grouping chosen in the search panel, or the view's own.
-    const group = computed(() => {
-      const chosen = search.grouping.value
-      const [name, part = ''] = chosen ? [chosen.field, chosen.by] : parts.groupBy.split(':')
+    // What the columns are to be: the grouping chosen in the search panel, or the view's own.
+    const chosen = computed(() => {
+      const searched = search.grouping.value
+      const [name, part = ''] = searched ? [searched.field, searched.by] : parts.groupBy.split(':')
       return Object.hasOwn(fields, name) ? { field: fields[name], name, by: ['date', 'datetime'].includes(fields[name].type) ? part || 'month' : '' } : null
     })
-    const linked = computed(() => (group.value && group.value.field.type === 'many2one' ? group.value.field : null))
+    // What the columns shown are: their values belong to it, and stay on the screen until those of another grouping are there. Whatever
+    // is done with a column asks this, or the column (its `group`), and never what is chosen by now.
+    const group = shallowRef(null)
+    const linkOf = (grouping) => (grouping && grouping.field.type === 'many2one' ? grouping.field : null)
+    const linked = computed(() => linkOf(group.value))
     const movable = computed(() => Boolean(group.value) && may.write && parts.draggable && !group.value.by && !group.value.field.readonly && group.value.field.type !== 'many2many')
     const ordered = Object.hasOwn(fields, 'sequence') && fields.sequence.type === 'integer' && !fields.sequence.readonly
     // A new place within a column is kept only by a model with a writable whole-number sequence and a
@@ -65,7 +83,7 @@ export default {
     const columnInSight = computed(() => Math.min(facing.value, Math.max(0, data.columns.length - 1)))
     const canSlide = computed(() => device.phone && Boolean(group.value) && data.columns.length > 1)
     const noteColumn = () => {
-      const board = boardElement()
+      const board = root.value
       const columns = board ? [...board.querySelectorAll('.column')] : []
       if (!columns.length) {
         return
@@ -78,9 +96,8 @@ export default {
       })
       facing.value = at
     }
-    const slide = (by) => {
-      const board = boardElement()
-      const at = Math.max(0, Math.min(data.columns.length - 1, columnInSight.value + by))
+    const slideTo = (at) => {
+      const board = root.value
       const column = board && board.querySelectorAll('.column')[at]
       if (!column) {
         return
@@ -88,21 +105,41 @@ export default {
       facing.value = at
       board.scrollTo({ left: column.offsetLeft, behavior: reducedMotion() ? 'auto' : 'smooth' })
     }
+    let pressedFor = -1 // the column an arrow was pressed for, until the board stands still
+    const slide = (by) => {
+      const from = pressedFor < 0 ? columnInSight.value : pressedFor
+      pressedFor = Math.max(0, Math.min(data.columns.length - 1, from + by))
+      slideTo(pressedFor)
+    }
+    const forgetPressed = () => {
+      pressedFor = -1
+    }
+    // A board that still slides after a finger goes on to its own column and drops what an arrow asked for: asked again then.
+    const stoodStill = () => {
+      noteColumn()
+      const again = pressedFor
+      forgetPressed()
+      if (again >= 0 && again !== columnInSight.value) {
+        slideTo(again)
+      }
+    }
 
-    const wanted = computed(() => [...new Set([...parts.fields, ...(group.value ? [group.value.name] : []), ...(ordered ? ['sequence'] : [])])])
-    const groupedBy = () => group.value.name + (group.value.by ? `:${group.value.by}` : '')
+    const wantedOf = (grouping) => [...new Set([...parts.fields, ...(grouping ? [grouping.name] : []), ...(ordered ? ['sequence'] : [])])]
+    const wanted = computed(() => wantedOf(group.value))
+    const textOf = (grouping) => (grouping ? grouping.name + (grouping.by ? `:${grouping.by}` : '') : '')
+    const ownOf = ({ group: by, value }) => (by ? inGroup(by.name, value, by.by, by.field.type) : [])
     const within = (column) => {
-      const own = group.value ? inGroup(group.value.name, column.value, group.value.by, group.value.field.type) : []
+      const own = ownOf(column)
       return and(search.domain(), own, column.only ? [[parts.progress.field, '=', column.only]] : [])
     }
     const more = (column) => column.records.length < (column.only ? column.progress[column.only] || 0 : column.count)
 
     async function fill(column, upTo = column.asked) {
-      const turn = (column.turn = (column.turn || 0) + 1) // an answer that comes after a later question is dropped
-      column.loading = true
+      const turn = (column.turn || 0) + 1 // an answer that comes after a later question is dropped
+      Object.assign(column, { turn, loading: true })
       await attempt(async () => {
         const offset = column.records.length
-        const got = await ask(model, 'search', { domain: within(column), fields: wanted.value, offset, limit: upTo - offset, order: search.view.order || undefined })
+        const got = await ask(model, 'search', { domain: within(column), fields: wantedOf(column.group), offset, limit: upTo - offset, order: search.view.order || undefined })
         if (column.turn !== turn) {
           return
         }
@@ -113,83 +150,109 @@ export default {
         column.loading = false
       }
     }
-    const next = (column) => !column.loading && more(column) && fill(column, column.records.length + PAGE)
+    const showMore = (column) => !column.loading && more(column) && fill(column, column.records.length + PAGE)
 
-    async function counts(columns = data.columns) {
-      if (parts.progress && group.value) {
-        const got = await ask(model, 'read_group', { domain: search.domain(), groupby: [groupedBy(), parts.progress.field], aggregates: ['__count'] })
+    async function counts(columns = data.columns, cut = data.cut) {
+      const by = columns.length ? columns[0].group : null
+      if (parts.progress && by) {
+        // Of a board that shows only the first columns, those: the others may be a million.
+        const shown = cut ? or(...columns.map(ownOf)) : []
+        const got = await ask(model, 'read_group', { domain: and(search.domain(), shown), groupby: [textOf(by), parts.progress.field], aggregates: ['__count'] })
         takeProgress(columns, got.groups)
       }
     }
 
-    const place = () => `${action.id}/${action.active}/${JSON.stringify([search.view, group.value && group.value.name])}`
+    const place = () => `${action.id}/${action.active}/${JSON.stringify([search.view, chosen.value && chosen.value.name])}`
     let shownAt = ''
-    let asked = 0
+    const asked = questions()
+    // The columns of the board by this grouping, as they are now, not filled yet, and whether there are more; each keeps what it is a column of.
+    async function readColumns(by, kept) {
+      if (by) {
+        const sum = parts.progress && parts.progress.sum
+        const got = await ask(model, 'read_group', { domain: search.domain(), groupby: [textOf(by)], aggregates: ['__count', ...(sum ? [`${sum}:sum`] : [])], expand: true, limit: data.wide })
+        return { columns: columnsOf(got, by.field, by.by, kept).map((column) => ({ ...column, group: markRaw(by) })), cut: Boolean(got.more) }
+      }
+      const { count } = await ask(model, 'count', { domain: search.domain() })
+      const before = kept && kept.columns['']
+      return { columns: [{ key: '', value: null, label: '', group: null, count, sum: 0, folded: false, only: '', records: [], asked: (before && before.shown) || PAGE * 2, loading: true, progress: {} }], cut: false }
+    }
+    // How many cards there are: asked for by itself where not all columns are here, or a card stands in several of them.
+    const countOf = async (columns, by, cut) => (cut || (by && isMany(by.field)) ? (await ask(model, 'count', { domain: search.domain() })).count : columns.reduce((total, column) => total + column.count, 0))
+    const readStages = async (link) => (link ? (await loadViews(link.model, [[false, 'form']]).catch(() => ({ may: {} }))).may : {})
+    const show = (columns, by, rights, { cut, count }) => {
+      stages.value = rights
+      group.value = by
+      Object.assign(data, { columns, cut, count })
+      shownAt = place()
+    }
     // Reads the board. `kept`: how it was (boardNow), so that it comes back with the same folds and
     // cards. The columns on screen stay until the new ones are complete, so that cards slide and
     // nothing blinks; the first time they show at once and fill.
     async function load(kept = null) {
-      const mine = ++asked
+      const isWanted = asked.begin()
+      const by = chosen.value
       begin()
       await attempt(async () => {
-        let columns
-        if (!group.value) {
-          const count = (await ask(model, 'count', { domain: search.domain() })).count
-          const before = kept && kept.columns['']
-          columns = [{ key: '', value: null, label: '', count, sum: 0, folded: false, only: '', records: [], asked: (before && before.shown) || PAGE * 2, loading: true, progress: {} }]
-        } else {
-          const sum = parts.progress && parts.progress.sum
-          const got = await ask(model, 'read_group', { domain: search.domain(), groupby: [groupedBy()], aggregates: ['__count', ...(sum ? [`${sum}:sum`] : [])], expand: true })
-          columns = columnsOf(got, group.value.field, group.value.by, kept)
-        }
-        if (linked.value) {
-          stages.value = (await loadViews(linked.value.model, [[false, 'form']]).catch(() => ({ may: {} }))).may
-        }
-        columns = reactive(columns)
-        const filled = () => Promise.all([counts(columns), ...columns.filter((column) => !column.folded).map((column) => fill(column))])
+        const { columns: found, cut } = await readColumns(by, kept)
+        const columns = reactive(found)
+        const [rights, count] = await Promise.all([readStages(linkOf(by)), countOf(columns, by, cut)])
+        const filled = () => Promise.all([counts(columns, cut), ...columns.filter((column) => !column.folded).map((column) => fill(column))])
         if (data.ready) {
           await filled()
         }
-        if (mine !== asked) {
+        if (!isWanted()) {
           return
         }
-        data.columns = columns
-        data.count = columns.reduce((total, column) => total + column.count, 0)
-        shownAt = place()
+        show(columns, by, rights, { cut, count })
         if (!data.ready) {
           data.ready = true
           await filled()
         }
         await nextTick()
-        const board = boardElement()
+        const board = root.value
         if (kept && board) {
           board.scrollLeft = kept.left
           board.querySelectorAll('.column-cards').forEach((element) => (element.scrollTop = kept.tops[element.dataset.key] || 0))
         }
         noteColumn()
       })
-      data.ready = true
+      data.ready ||= isWanted() // while a newer question is not answered nothing is said to be there or not
     }
-    const refresh = () => load(boardNow())
+    const listsOnScreen = () => [...(root.value ? root.value.querySelectorAll('.column-cards') : [])]
+    const boardNow = () => ({
+      columns: Object.fromEntries(data.columns.map((column) => [column.key, { folded: column.folded, only: column.only, shown: Math.max(column.records.length, PAGE) }])),
+      wide: data.wide,
+      left: root.value ? root.value.scrollLeft : 0,
+      tops: Object.fromEntries(listsOnScreen().map((element) => [element.dataset.key, element.scrollTop])),
+    })
+    const refresh = () => load(textOf(group.value) === textOf(chosen.value) ? boardNow() : null)
+    const widen = () => {
+      data.wide += COLUMNS
+      return refresh()
+    }
+    search.follow((quiet) => (quiet ? refresh() : load()), {
+      busy: () => Boolean(data.lifted || data.menu !== null || data.quick || data.naming || data.adding),
+      records: () => data.columns.flatMap((column) => column.records),
+    })
 
     // ---- what is changed on the cards ------------------------------------------------------
 
-    // What the server has of a card, read again: after a clash it shows theirs, not what was dragged.
+    // What the server has of a card, read again: what a move changed besides, or after a clash theirs, not what was dragged.
     async function readAgain(record) {
-      // asked once: what the server has of this card now, after the refusal
+      // asked once: what the server has of this card now; the column itself is followed
       const got = await attempt(() => api.model(model, 'read', { ids: [record.id], fields: wanted.value }))
       if (got && got.records[0]) {
         Object.assign(record, got.records[0])
       }
     }
 
+    const inPlace = changesInPlace()
     async function change(record, name, value) {
       const before = record[name]
-      record[name] = value
       data.menu = null
       const values = { [name]: value }
       let clashed = false
-      const done = await attempt(async () => {
+      const save = () => attempt(async () => {
         try {
           await api.model(model, 'write', { ids: [record.id], values, was: valuesAsShown(values, { [name]: before }, fields) })
           return true
@@ -200,8 +263,7 @@ export default {
           throw problem
         }
       })
-      if (!done) {
-        record[name] = before
+      if (!(await inPlace(record, name, value, save))) {
         if (clashed) {
           await readAgain(record)
           if (group.value && (name === group.value.name || (parts.progress && name === parts.progress.field))) {
@@ -213,28 +275,21 @@ export default {
       }
     }
 
-    // A card put at its place among these ids, with new values where it changed column. The server
-    // does the move and the order in one step. `original`: what the board showed of those values.
-    async function placeCard(id, ids, values, original) {
-      const order = search.view.order ? [] : ids
-      const was = valuesAsShown(values, original, fields)
+    // The call that puts a card at its place among these ids, with new values where it changed column. The server does the
+    // move and the order in one step. `was`: what the board showed of those values.
+    const placing = ({ id, values, was }, ids) => (ordered ? [model, 'resequence', { ids: search.view.order ? [] : ids, moved: { id, values, was } }] : [model, 'write', { ids: [id], values, was }])
+    // Does that: `done` is what it gave, null where it was refused; `clashed`, refused because somebody changed the card since.
+    async function tryPlacing(work) {
       let clashed = false
       const done = await attempt(async () => {
         try {
-          if (ordered) {
-            await api.model(model, 'resequence', { ids: order, moved: { id, values, was } })
-          } else if (Object.keys(values).length) {
-            await api.model(model, 'write', { ids: [id], values, was })
-          }
-          return true
+          return await work()
         } catch (problem) {
-          if (problem.kind === 'ChangedMeanwhile') {
-            clashed = true
-          }
+          clashed = problem.status === 409
           throw problem
         }
       })
-      return { saved: Boolean(done), clashed }
+      return { done: done || null, clashed }
     }
     // Puts a card back in the column and at the place it had before a move the server refused.
     function putBack(record, from, to, before) {
@@ -256,20 +311,24 @@ export default {
     }
     // A card moved into another column or to another place in its own, by a drop or its menu. The
     // answer is what takes it back, whatever the board is grouped by then; null when it refused.
-    async function put(record, from, to, ids, before) {
-      const name = group.value.name
+    async function put(record, from, to, shown, before) {
+      const { name } = from.group
       const old = { ...record }
       const moved = from.key !== to.key
       if (!moved && !reorderable.value) {
         await refresh() // no order is kept: the card goes back to where the server has it
         return null
       }
-      if (ids[ids.length - 1] === record.id && more(to)) {
-        await fill(to, to.records.length + PAGE) // there are more below: it stays above those
-        ids = to.records.map((one) => one.id)
+      const endsShort = shown[shown.length - 1] === record.id && more(to) // there are more below: it stays above those
+      if (endsShort) {
+        await fill(to, to.records.length + PAGE)
       }
-      const placed = await placeCard(record.id, ids, moved ? { [name]: to.value === undefined ? null : to.value } : {}, old)
-      if (!placed.saved) {
+      const ids = endsShort ? to.records.map((one) => one.id) : shown
+      const values = moved ? { [name]: to.value === undefined ? null : to.value } : {}
+      const changed = { id: record.id, values, was: valuesAsShown(values, old, fields) }
+      const kept = wanted.value.filter((key) => key !== 'sequence') // the order goes back by the place it had
+      const placed = await tryPlacing(() => (moved ? saveToTakeBack(placing(changed, ids), [changed], kept, fields) : api.model(...placing(changed, ids))))
+      if (!placed.done) {
         if (placed.clashed) {
           putBack(record, from, to, before)
           await readAgain(record)
@@ -281,16 +340,10 @@ export default {
       if (!moved) {
         return null
       }
-      // What else the move changed on the card (its state, say) is read back.
-      // asked once: what the person just moved; the column itself is followed
-      const got = await attempt(() => api.model(model, 'read', { ids: [record.id], fields: wanted.value }))
-      Object.assign(record, (got && got.records[0]) || {})
+      await readAgain(record) // what else the move changed on the card (its state, say)
       await attempt(() => counts())
       return async () => {
-        const changed = wanted.value.filter((key) => key !== 'sequence' && !fields[key].readonly && !sameValue(old[key], record[key], fields[key]))
-        const values = Object.fromEntries(changed.map((key) => [key, toServer(old[key], fields[key])]))
-        const restored = { ...values, [name]: from.value === undefined ? null : from.value }
-        const result = await placeCard(record.id, before, restored, record)
+        const result = await tryPlacing(() => api.model(...placing(placed.done[0], before)))
         if (result.clashed) {
           await readAgain(record)
         }
@@ -354,11 +407,11 @@ export default {
           }
           const list = over.querySelector('.column-cards')
           // Where the cards stand, not where they are drawn while they slide.
-          const middles = [...list.querySelectorAll('.card[data-id]:not(.lifted)')].map((card) => card.offsetTop + card.offsetHeight / 2)
+          const middles = [...list.querySelectorAll('.card[data-id]:not(.lifted)')].map((card) => card.offsetTop + (card.offsetHeight / 2))
           take(to, placeAt(middles, y - list.getBoundingClientRect().top + list.scrollTop))
         },
-        scrollers: (x, y) => [boardElement(), ...document.elementsFromPoint(x, y).filter((element) => element.classList.contains('column-cards'))].filter(Boolean),
-        settle: () => boardElement() && boardElement().querySelector(`.card[data-id="${record.id}"]`),
+        scrollers: (x, y) => [root.value, ...document.elementsFromPoint(x, y).filter((element) => element.classList.contains('column-cards'))].filter(Boolean),
+        settle: () => root.value && root.value.querySelector(`.card[data-id="${record.id}"]`),
         cancel: () => {
           data.lifted = 0
           snapshot.forEach(({ one, records, count }) => Object.assign(one, { records, count }))
@@ -373,9 +426,10 @@ export default {
     // ---- new cards --------------------------------------------------------------------------
 
     const quickName = Object.hasOwn(fields, 'name') && fields.name.type === 'char' && !fields.name.readonly
+    const columnValue = (column) => (isMany(column.group.field) ? [column.value] : column.value) // what a new card in it has
     function startNew(column) {
       if (!parts.quick || !quickName || !group.value) {
-        return column && group.value && !group.value.by && column.value ? search.openNew({ [group.value.name]: column.value }) : search.open('new')
+        return column && column.group && !column.group.by && column.value ? search.openNew({ [column.group.name]: columnValue(column) }) : search.open('new')
       }
       const into = column || data.columns.find((one) => !one.folded && one.key) || data.columns.find((one) => !one.folded)
       if (!into) {
@@ -395,12 +449,12 @@ export default {
       await attempt(async () => {
         const given = Object.entries(defaults).map(([key, value]) => [key.slice(8), value])
         const values = { ...Object.fromEntries(given.filter(([key]) => Object.hasOwn(fields, key))), name }
-        if (!group.value.by && column.value !== null) {
-          values[group.value.name] = column.value
+        if (!column.group.by && column.value !== null) {
+          values[column.group.name] = columnValue(column)
         }
         const made = await api.model(model, 'create', { values, context: defaults })
         // asked once: what the person just made; the column itself is followed
-        const got = await api.model(model, 'read', { ids: [made.id], fields: wanted.value })
+        const got = await api.model(model, 'read', { ids: [made.id], fields: wantedOf(column.group) })
         column.records.unshift(...got.records)
         column.count += 1
         data.count += 1
@@ -428,19 +482,25 @@ export default {
       data.typed = column.label
       data.naming = column.key
     }
+    const renamed = changesInPlace()
     async function rename(column) {
       if (data.naming !== column.key) {
         return
       }
       const name = data.typed.trim()
       data.naming = null
-      if (name && name !== column.label && (await attempt(() => api.model(linked.value.model, 'write', { ids: [column.value], values: { name } }).then(() => true)))) {
-        column.label = name
+      if (name && name !== column.label) {
+        await renamed(column, 'label', name, () => attempt(() => api.model(linkOf(column.group).model, 'write', { ids: [column.value], values: { name } }).then(() => true)))
       }
     }
     const startAdding = () => {
       data.typed = ''
       data.adding = true
+    }
+    // Keeps the columns in the order they stand in.
+    const reorder = () => {
+      const records = data.columns.filter((column) => column.value)
+      return records.length ? attempt(() => api.model(linkOf(records[0].group).model, 'resequence', { ids: records.map((column) => column.value) })) : null
     }
     async function addColumn() {
       const name = data.typed.trim()
@@ -449,16 +509,16 @@ export default {
         data.adding = false
         return
       }
-      const made = await attempt(() => api.model(linked.value.model, 'create', { values: { name }, context: defaults }))
-      if (made) {
-        data.columns.push(...columnsOf({ groups: [[[made.id, name], 0, 0]] }, linked.value, '', null).map((column) => ({ ...column, loading: false })))
+      const by = group.value
+      const made = await attempt(() => api.model(linkOf(by).model, 'create', { values: { name }, context: defaults }))
+      if (made && by === group.value) {
+        data.columns.push(...columnsOf({ groups: [[[made.id, name], 0, 0]] }, by.field, '', null).map((column) => ({ ...column, group: by, loading: false })))
         await reorder()
       }
     }
-    const reorder = () => attempt(() => api.model(linked.value.model, 'resequence', { ids: data.columns.filter((column) => column.value).map((column) => column.value) }))
     async function dropColumn(column) {
       data.menu = null
-      if ((await sure(t('Delete the column {0}?', column.label), t('Delete'), true)) && (await attempt(() => api.model(linked.value.model, 'unlink', { ids: [column.value] }).then(() => true)))) {
+      if ((await sure(t('Delete the column {0}?', column.label), t('Delete'), true)) && (await attempt(() => api.model(linkOf(column.group).model, 'unlink', { ids: [column.value] }).then(() => true)))) {
         await refresh()
       }
     }
@@ -471,17 +531,17 @@ export default {
         take: event.currentTarget.closest('.column'),
         start: () => (data.lifted = `c${column.key}`),
         move: (x) => {
-          const board = boardElement()
+          const board = root.value
           const others = [...board.querySelectorAll('.column[data-key]')].filter((element) => element.dataset.key !== column.key)
-          const at = placeAt(others.map((element) => element.offsetLeft + element.offsetWidth / 2), x - board.getBoundingClientRect().left + board.scrollLeft)
+          const at = placeAt(others.map((element) => element.offsetLeft + (element.offsetWidth / 2)), x - board.getBoundingClientRect().left + board.scrollLeft)
           const rest = data.columns.filter((one) => one.key !== column.key)
           rest.splice(rest.length && !rest[0].value ? Math.max(at, 1) : at, 0, column) // the column of no value stays first
           if (rest.some((one, index) => one.key !== data.columns[index].key)) {
             data.columns = rest
           }
         },
-        scrollers: () => [boardElement()],
-        settle: () => boardElement() && boardElement().querySelector(`.column[data-key="${column.key}"]`),
+        scrollers: () => [root.value],
+        settle: () => root.value && root.value.querySelector(`.column[data-key="${column.key}"]`),
         cancel: () => {
           data.lifted = 0
           data.columns = before
@@ -508,17 +568,17 @@ export default {
       await settledMove(record, from, to, before)
     }
 
-    const everyCard = () => data.columns.flatMap((column) => column.records.map((record) => record.id))
-    const openCard = (record) => (parts.opens ? search.openAction(record.id, parts.opens) : search.open(record.id, everyCard()))
+    const everyCard = () => [...new Set(data.columns.flatMap((column) => column.records.map((record) => record.id)))]
+    const openCard = (record) => (parts.opens ? search.openFrom(record.id, parts.opens) : search.open(record.id, everyCard()))
     const press = async (record, attrs) => {
       data.menu = null
       if (attrs.type === 'open' || attrs.type === 'edit') {
         await search.open(record.id, everyCard())
       } else if (attrs.type === 'action') {
-        await search.openAction(record.id, attrs.name)
+        await search.openFrom(record.id, attrs.name)
       } else if (attrs.type === 'object' && (!attrs.confirm || (await sure(attrs.confirm, attrs.string || t('Go on'))))) {
-        await attempt(() => api.model(model, `call/${encodeURIComponent(attrs.name)}`, { ids: [record.id] }))
-        await refresh()
+        const got = await attempt(() => api.model(model, `call/${encodeURIComponent(attrs.name)}`, { ids: [record.id] }))
+        await followAction(got && got.result, search.opening(record.id, refresh))
       }
     }
     async function remove(record) {
@@ -528,105 +588,98 @@ export default {
       }
     }
     provide('board', { fields, may, names: action.names, change, press })
-
-    const listsOnScreen = () => [...(boardElement() ? boardElement().querySelectorAll('.column-cards') : [])]
-    const boardNow = () => ({
-      columns: Object.fromEntries(data.columns.map((column) => [column.key, { folded: column.folded, only: column.only, shown: Math.max(column.records.length, PAGE) }])),
-      left: boardElement() ? boardElement().scrollLeft : 0,
-      tops: Object.fromEntries(listsOnScreen().map((element) => [element.dataset.key, element.scrollTop])),
-    })
     const NEAR = 400 // how far from a column's end its next cards are asked for, in pixels
     const scrolled = (event, column) => {
       const { scrollHeight, scrollTop, clientHeight } = event.target
       if (scrollHeight - scrollTop - clientHeight < NEAR) {
-        next(column)
-      }
-    }
-    // A press beside an open menu closes it.
-    const away = (event) => {
-      if (data.menu !== null && !event.target.closest('.card-menu, .card-more, .column-tools')) {
-        data.menu = null
+        showMore(column)
       }
     }
     onMounted(() => {
-      window.addEventListener('pointerdown', away, true)
-      load(keptBoard(place()))
+      const kept = keptBoard(place())
+      data.wide = (kept && kept.wide) || COLUMNS
+      return load(kept)
     })
     onBeforeUnmount(() => {
-      window.removeEventListener('pointerdown', away, true)
       if (shownAt) {
         keepBoard(shownAt, boardNow())
       }
     })
-    const toggleMenu = (key) => (data.menu = data.menu === key ? null : key)
+    const toggleMenu = (key) => (data.menu = data.menu === key ? null : key) // of a card its record's id, of a column 'c' and its key
     const hasMenu = computed(() => Boolean(parts.menu) || Boolean(may.unlink) || (movable.value && data.columns.length > 1))
     const bar = (column) => barOf(column, parts.progress, fields[parts.progress.field].selection)
     return {
-      root, data, live, parts, fields, may, group, linked, movable, stages, staggerOf, formatNumber, more, next, pick, pickColumn, startNew, quickMake, fold, only, change,
-      canSlide, columnInSight, slide, noteColumn,
-      startNaming, rename, startAdding, addColumn, dropColumn, movesFor, moveTo, openCard, remove, toggleMenu, hasMenu, bar, scrolled,
+      t,
+      root, data, live, parts, fields, may, group, linked, movable, stages, staggerOf, formatNumber, more, showMore, pick, pickColumn, startNew, quickMake, fold, only, change,
+      canSlide, columnInSight, slide, noteColumn, stoodStill, forgetPressed,
+      startNaming, rename, widen, startAdding, addColumn, dropColumn, movesFor, moveTo, openCard, remove, toggleMenu, hasMenu, bar, scrolled,
     }
   },
 }
 </script>
 
 <template>
-<div class="board-page">
-  <control-panel :crumbs="crumbs">
-    <template #left><button v-if="may.create" class="btn primary" @click="startNew(null)">{{ t('New') }}</button></template>
-    <template #right><span class="pager"><span class="pager-text"><record-count :count="data.count" :action="action"></record-count></span></span></template>
-  </control-panel>
-  <tile-strip :arch="screens.kanban" :names="action.names"></tile-strip>
-  <div v-if="canSlide" class="board-nav">
-    <button class="btn icon" type="button" :disabled="columnInSight <= 0" :title="t('Previous column')" :aria-label="t('Previous column')" @click="slide(-1)">‹</button>
-    <span class="board-nav-text">{{ formatNumber(columnInSight + 1) }} / {{ formatNumber(data.columns.length) }}</span>
-    <button class="btn icon" type="button" :disabled="columnInSight >= data.columns.length - 1" :title="t('Next column')" :aria-label="t('Next column')" @click="slide(1)">›</button>
-  </div>
-  <div v-if="data.ready && !group" ref="root" class="board plain">
-    <div v-for="column in data.columns" :key="column.key" class="column-cards cards-grid" :data-key="column.key" @scroll.passive="scrolled($event, column)">
-      <kanban-card v-for="(record, at) in column.records" :key="record.id" :class="{ lit: live.lit.has(record.id) }" :record="record" :parts="parts" :at="at" :menu="data.menu === record.id" :has-menu="hasMenu" :may-delete="may.unlink" @open="openCard(record)" @menu="toggleMenu(record.id)" @remove="remove(record)"></kanban-card>
-      <div v-if="!column.count" class="empty">{{ t('No records match.') }}</div>
+  <div class="board-page">
+    <ControlPanel :crumbs="crumbs">
+      <template #left><button v-if="may.create" class="btn primary" type="button" @click="startNew(null)">{{ t('New') }}</button></template>
+      <template #right><span class="pager"><span class="pager-text"><RecordCount :count="data.count" :action="action" /></span></span></template>
+    </ControlPanel>
+    <TileStrip :arch="screens.kanban" :names="action.names" />
+    <div v-if="canSlide" class="board-nav">
+      <button class="btn icon" type="button" :disabled="columnInSight <= 0" :title="t('Previous column')" :aria-label="t('Previous column')" @click="slide(-1)">‹</button>
+      <span class="board-nav-text">{{ formatNumber(columnInSight + 1) }} / {{ formatNumber(data.columns.length) }}</span>
+      <button class="btn icon" type="button" :disabled="columnInSight >= data.columns.length - 1" :title="t('Next column')" :aria-label="t('Next column')" @click="slide(1)">›</button>
     </div>
-  </div>
-  <transition-group v-else-if="data.ready" ref="root" tag="div" name="column" class="board" :class="{ lifting: data.lifted }" @scroll.passive="noteColumn">
-    <section v-for="(column, place) in data.columns" :key="column.key" class="column" :class="{ folded: column.folded, lifted: data.lifted === 'c' + column.key }" :data-key="column.key" :style="{ '--i': staggerOf(place, 45) }" :aria-label="column.label || t('None')" @click="column.folded && fold(column)">
-      <header class="column-head" :class="{ grab: linked && column.value && stages.write }" @pointerdown="pickColumn($event, column)">
-        <input v-if="data.naming === column.key" v-model="data.typed" v-focus class="f-input" :aria-label="t('Rename')" @keyup.enter="rename(column)" @keyup.esc="data.naming = null" @blur="rename(column)">
-        <h2 v-else class="column-name">{{ column.label || t('None') }}</h2>
-        <span v-if="!column.folded" class="column-tools">
-          <button class="btn icon quiet" type="button" :title="t('Column')" :aria-label="t('Column')" @click.stop="toggleMenu('c' + column.key)">⚙</button>
-          <button v-if="may.create" class="btn icon quiet" type="button" :title="t('New')" :aria-label="t('New')" @click.stop="startNew(column)">+</button>
-        </span>
-        <span v-if="data.menu === 'c' + column.key" class="card-menu" @click.stop>
-          <button class="k-link" type="button" @click="fold(column)">{{ t('Fold') }}</button>
-          <button v-if="linked && column.value && stages.write" class="k-link" type="button" @click="startNaming(column)">{{ t('Rename') }}</button>
-          <button v-if="linked && column.value && stages.unlink" class="k-link danger" type="button" @click="dropColumn(column)">{{ t('Delete') }}</button>
-        </span>
-        <span class="column-count"><count-up :value="parts.progress && parts.progress.sum ? column.sum : column.count" :show="formatNumber"></count-up></span>
-        <span v-if="!column.folded && parts.progress" class="column-bar">
-          <button v-for="part in bar(column)" :key="part.value" class="bar-part" :class="[part.tone, { on: part.value && column.only === part.value }]" type="button" :style="{ flexGrow: part.share }" :title="(part.label || t('Other')) + ': ' + formatNumber(part.count)" :aria-label="(part.label || t('Other')) + ': ' + formatNumber(part.count)" :disabled="!part.value" @click.stop="only(column, part.value)"></button>
-        </span>
-      </header>
-      <div v-if="!column.folded" class="column-cards" :data-key="column.key" @scroll.passive="scrolled($event, column)">
-        <form v-if="data.quick === column.key" class="card quick" @submit.prevent="quickMake(column)">
-          <input v-model="data.typed" v-focus class="f-input" :placeholder="fields.name.label" :aria-label="fields.name.label" @keyup.esc="data.quick = null">
-          <div class="quick-buttons"><button class="btn primary" type="submit">{{ t('Add') }}</button><button class="btn" type="button" @click="data.quick = null">{{ t('Discard') }}</button></div>
-        </form>
-        <transition-group name="card" tag="div" class="card-stack">
-          <kanban-card v-for="(record, at) in column.records" :key="record.id" :class="{ lifted: data.lifted === record.id, grab: movable, lit: live.lit.has(record.id) }" :record="record" :parts="parts" :at="at" :menu="data.menu === record.id" :has-menu="hasMenu" :may-delete="may.unlink" :moves="movesFor(column)"
-            @pointerdown="movable && pick($event, record, column)" @open="openCard(record)" @menu="toggleMenu(record.id)" @remove="remove(record)" @move="moveTo(record, column, $event)"></kanban-card>
-        </transition-group>
-        <button v-if="more(column) && !column.loading" class="btn quiet load-more" type="button" @click="next(column)">{{ t('Load more') }}</button>
+    <div v-if="data.ready && !group" ref="root" class="board plain">
+      <div v-for="column in data.columns" :key="column.key" class="cards-grid column-cards" :data-key="column.key" @scroll.passive="scrolled($event, column)">
+        <KanbanCard v-for="(record, at) in column.records" :key="record.id" :class="{lit: live.lit.has(record.id)}" :record="record" :parts="parts" :at="at" :menu="data.menu === record.id" :has-menu="hasMenu" :may-delete="may.unlink" @open="openCard(record)" @menu="toggleMenu(record.id)" @remove="remove(record)" />
+        <div v-if="!column.count" class="empty">{{ t('No records match.') }}</div>
       </div>
-    </section>
-    <section v-if="linked && parts.newColumns && stages.create" key="+" class="column new">
-      <button v-if="!data.adding" class="column-add" type="button" @click="startAdding">+ {{ linked.label }}</button>
-      <form v-else class="column-form" @submit.prevent="addColumn">
-        <input v-model="data.typed" v-focus class="f-input" :placeholder="linked.label" :aria-label="linked.label" @keyup.esc="data.adding = false">
-        <div class="quick-buttons"><button class="btn primary" type="submit">{{ t('Add') }}</button><button class="btn" type="button" @click="data.adding = false">{{ t('Discard') }}</button></div>
-      </form>
-    </section>
-  </transition-group>
-  <div v-else class="empty">{{ t('Cooking...') }}</div>
-</div>
+    </div>
+    <div v-else-if="data.ready" ref="root" class="board" :class="{lifting: data.lifted}" @scroll.passive="noteColumn" @scrollend.self.passive="stoodStill" @touchstart.passive="forgetPressed">
+      <transition-group name="column">
+        <section v-for="(column, place) in data.columns" :key="column.key" class="column" :class="{folded: column.folded, lifted: data.lifted === `c${column.key}`}" :data-key="column.key" :style="{'--i': staggerOf(place, 45)}" :aria-label="column.label || t('None')" @click="column.folded && fold(column)">
+          <header class="column-head" :class="{grab: linked && column.value && stages.write}" @pointerdown="pickColumn($event, column)">
+            <input v-if="data.naming === column.key" v-model="data.typed" v-focus class="f-input" :aria-label="t('Rename')" @keyup.enter="rename(column)" @keyup.esc="data.naming = null" @blur="rename(column)">
+            <h2 v-else class="column-name">{{ column.label || t('None') }}</h2>
+            <span v-if="!column.folded" class="column-tools">
+              <button class="btn icon quiet" type="button" :title="t('Column')" :aria-label="t('Column')" @click.stop="toggleMenu(`c${column.key}`)">⚙</button>
+              <button v-if="may.create" class="btn icon quiet" type="button" :title="t('New')" :aria-label="t('New')" @click.stop="startNew(column)">+</button>
+            </span>
+            <MenuDrop :open="data.menu === `c${column.key}`" :title="column.label || t('Column')" look="card-menu" @close="toggleMenu(`c${column.key}`)" @click.stop>
+              <button class="k-link" type="button" @click="fold(column)">{{ t('Fold') }}</button>
+              <button v-if="linked && column.value && stages.write" class="k-link" type="button" @click="startNaming(column)">{{ t('Rename') }}</button>
+              <button v-if="linked && column.value && stages.unlink" class="danger k-link" type="button" @click="dropColumn(column)">{{ t('Delete') }}</button>
+            </MenuDrop>
+            <span class="column-count"><CountUp :value="parts.progress && parts.progress.sum ? column.sum : column.count" :show="formatNumber" /></span>
+            <span v-if="!column.folded && parts.progress" class="column-bar">
+              <button v-for="part in bar(column)" :key="part.value" class="bar-part" :class="[part.tone, {on: part.value && column.only === part.value}]" type="button" :style="{flexGrow: part.share}" :title="`${part.label || t('Other')}: ${formatNumber(part.count)}`" :aria-label="`${part.label || t('Other')}: ${formatNumber(part.count)}`" :disabled="!part.value" @click.stop="only(column, part.value)" />
+            </span>
+          </header>
+          <div v-if="!column.folded" class="column-cards" :data-key="column.key" @scroll.passive="scrolled($event, column)">
+            <form v-if="data.quick === column.key" class="card quick" @submit.prevent="quickMake(column)">
+              <input v-model="data.typed" v-focus class="f-input" :placeholder="fields.name.label" :aria-label="fields.name.label" @keyup.esc="data.quick = null">
+              <div class="quick-buttons"><button class="btn primary" type="submit">{{ t('Add') }}</button><button class="btn" type="button" @click="data.quick = null">{{ t('Discard') }}</button></div>
+            </form>
+            <transition-group name="card" tag="div" class="card-stack">
+              <KanbanCard
+                v-for="(record, at) in column.records" :key="record.id" :class="{lifted: data.lifted === record.id, grab: movable, lit: live.lit.has(record.id)}" :record="record" :parts="parts" :at="at" :menu="data.menu === record.id" :has-menu="hasMenu" :may-delete="may.unlink" :moves="movesFor(column)"
+                @pointerdown="movable && pick($event, record, column)" @open="openCard(record)" @menu="toggleMenu(record.id)" @remove="remove(record)" @move="moveTo(record, column, $event)"
+              />
+            </transition-group>
+            <button v-if="more(column) && !column.loading" class="btn load-more quiet" type="button" @click="showMore(column)">{{ t('Load more') }}</button>
+          </div>
+        </section>
+        <section v-if="data.cut" key="…" class="column new"><button class="column-add" type="button" @click="widen">{{ t('Show more groups') }}</button></section>
+        <section v-if="linked && !data.cut && parts.newColumns && stages.create" key="+" class="column new">
+          <button v-if="!data.adding" class="column-add" type="button" @click="startAdding">+ {{ linked.label }}</button>
+          <form v-else class="column-form" @submit.prevent="addColumn">
+            <input v-model="data.typed" v-focus class="f-input" :placeholder="linked.label" :aria-label="linked.label" @keyup.esc="data.adding = false">
+            <div class="quick-buttons"><button class="btn primary" type="submit">{{ t('Add') }}</button><button class="btn" type="button" @click="data.adding = false">{{ t('Discard') }}</button></div>
+          </form>
+        </section>
+      </transition-group>
+    </div>
+    <div v-else class="empty">{{ t('Cooking...') }}</div>
+  </div>
 </template>

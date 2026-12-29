@@ -3,13 +3,26 @@
 // in RecordRules.cpp.
 #include "access/Access.h"
 #include "access/AccessParts.h"
+#include "access/AccessPlan.h"
 #include "access/AgentLimits.h"
+#include "access/PublicDemo.h"
 #include "access/RoleRights.h"
+#include "basics/Values.h"
+#include "models/Field.h"
+#include "records/Environment.h"
 #include "settings/Settings.h"
 
 #include <Strata/BaseModels.h>
 
 #include <algorithm>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -23,15 +36,20 @@ namespace Strata::Core
 		{
 			return true;
 		}
-		if (Model->bByCode)
+		const FModelClass& Asked = RequirePointed(Model);
+		if (GPublicDemo && (IsKeyToLogIn(Model) || IsKeptFromVisitors(Asked)))
 		{
-			Perm &= ST_PERM_READ; // the rest is for code, under sudo
+			return false; // every visitor has the same login: which logins there are, and from which address, is not theirs to see
+		}
+		if (Asked.bByCode || (GPublicDemo && IsClosedInPublicDemo(Asked)))
+		{
+			Perm &= uint32_t{ST_PERM_READ}; // the rest is for code, under sudo
 		}
 		if (Env->Who.Agent)
 		{ // an AI agent: what its person did not tick is not there for it, whatever they may do themselves
 			Perm &= AgentMay(*Env->Who.Agent, Model);
 		}
-		if (const FField* Link = Model->ThroughLink())
+		if (const FField* Link = Asked.ThroughLink())
 		{
 			return IsOperationAllowed(Env, Link->LinkedModel, ThroughPerm(Perm));
 		}
@@ -49,13 +67,12 @@ namespace Strata::Core
 
 	namespace
 	{
-		thread_local int GMakingKeys = 0; // how many FMakingKeysToLogIn live on this thread
-
 		// review: rows that let somebody in are made and changed by the login code alone, whoever asks, under sudo and as the
-		// system too (ROADMAP 351): the one check every create and write passes, before sudo lets the rest go
+		// system too (ROADMAP 351): the one check every create and write passes, before sudo lets the rest go. IsKeyToLogIn names
+		// the models by hand: a new one whose rows let somebody in has to be added there
 		void RequireKeysMadeByLogin(const FModelClass* Model, uint32_t Perm)
 		{
-			if ((Perm == ST_PERM_CREATE || Perm == ST_PERM_WRITE) && !FMakingKeysToLogIn::IsOn() && IsKeyToLogIn(Model))
+			if ((HasFlag(Perm, ST_PERM_CREATE) || HasFlag(Perm, ST_PERM_WRITE)) && !FMakingKeysToLogIn::IsOn() && IsKeyToLogIn(Model))
 			{
 				throw FAccessError(Model->Description + " records (" + Model->NameText + ") are made and changed by logging in, making a key or an AI agent, or choosing a password, and by nothing else");
 			}
@@ -64,23 +81,8 @@ namespace Strata::Core
 
 	bool IsKeyToLogIn(const FModelClass* Model)
 	{
-		static const std::set<std::string, std::less<>> Keys{"res.users.session", "res.users.apikeys", "res.users.password_link", "res.users.passkey", "res.users.agent", "res.users.agent.app"};
+		static constexpr auto Keys = FixedSet<std::string_view>({"res.users.session", "res.users.apikeys", "res.users.password_link", "res.users.passkey", "res.users.agent", "res.users.agent.app"});
 		return Keys.contains(Model->NameText);
-	}
-
-	FMakingKeysToLogIn::FMakingKeysToLogIn()
-	{
-		++GMakingKeys;
-	}
-
-	FMakingKeysToLogIn::~FMakingKeysToLogIn()
-	{
-		--GMakingKeys;
-	}
-
-	bool FMakingKeysToLogIn::IsOn()
-	{
-		return GMakingKeys > 0;
 	}
 
 	void RequireRight(FEnv* Env, const FModelClass* Model, uint32_t Perm)
@@ -90,14 +92,13 @@ namespace Strata::Core
 		{
 			return;
 		}
-		const int Which = Perm == ST_PERM_READ ? 0 : (Perm == ST_PERM_WRITE ? 1 : (Perm == ST_PERM_CREATE ? 2 : (Perm == ST_PERM_UNLINK ? 3 : -1)));
-		if (Which < 0)
+		if (!std::has_single_bit(Perm) || !HasFlag(Perm, ST_PERM_ALL))
 		{
 			throw FError("an access check names one operation: read, write, create or unlink");
 		}
 		if (!IsOperationAllowed(Env, Model, Perm))
 		{
-			throw FAccessError("you may not " + std::string(Operations[Which].second) + " " + Model->Description + " records (" + Model->NameText + ")");
+			throw FAccessError("you may not " + std::string(Operations.at(static_cast<size_t>(std::countr_zero(Perm))).second) + " " + Model->Description + " records (" + Model->NameText + ")");
 		}
 	}
 
@@ -109,7 +110,7 @@ namespace Strata::Core
 		}
 		// A role that counts in one company worked in is enough: what it opens is checked record by record.
 		return !HoldsAtWork(Env, [&](const FRights& Rights)
-		{ return std::none_of(Roles.begin(), Roles.end(), [&](st_id Role)
+		{ return std::ranges::none_of(Roles, [&](st_id Role)
 		  { return Rights.Holds(Role); }); });
 	}
 
@@ -125,8 +126,8 @@ namespace Strata::Core
 
 	uint8_t RightsOverAccess(FEnv* Env)
 	{
-		const Strata::FEnv Api(Env->Raw());
-		return uint8_t((IsOperationAllowed(Env, ClassOf(Api["res.groups"]), ST_PERM_WRITE) ? 1 : 0) | (IsOperationAllowed(Env, ClassOf(Api["ir.model.access"]), ST_PERM_WRITE) ? 2 : 0));
+		const Strata::FEnv Api(RequirePointed(Env).Raw());
+		return NumberAs<uint8_t>((IsOperationAllowed(Env, ClassOf(Api["res.groups"]), ST_PERM_WRITE) ? 1U : 0U) | (IsOperationAllowed(Env, ClassOf(Api["ir.model.access"]), ST_PERM_WRITE) ? 2U : 0U));
 	}
 
 	bool KnowsModel(FEnv* Env, const FModelClass* Model)
@@ -134,20 +135,29 @@ namespace Strata::Core
 		return IsOperationAllowed(Env, Model, ST_PERM_ALL);
 	}
 
-	// Whether an AI agent may read every record a related field goes through. A person is shown the field whatever they
-	// may read; of an agent its person said which records it may touch.
-	static bool IsPathTicked(FEnv* Env, const FModelClass* Model, const FField& Field)
+	namespace
 	{
-		for (const st_name Step : Field.Related)
+		// Whether an AI agent may read every record a related field goes through. A person is shown the field whatever they
+		// may read; of an agent its person said which records it may touch.
+		bool IsPathTicked(FEnv* Env, const FModelClass* Model, const FField& Field)
 		{
-			if (!IsOperationAllowed(Env, Model, ST_PERM_READ))
+			for (const st_name Step : Field.Related)
 			{
-				return false;
+				if (!IsOperationAllowed(Env, Model, ST_PERM_READ))
+				{
+					return false;
+				}
+				const FModelClass* const Next = RequirePointed(Model).RequireField(Step).LinkedModel;
+				Model = (Next != nullptr) ? Next : Model; // the last step leads nowhere
 			}
-			const FModelClass* const Next = Model->Fields[static_cast<size_t>(Model->Find(Step))].LinkedModel;
-			Model = Next ? Next : Model; // the last step leads nowhere
+			return true;
 		}
-		return true;
+	} // namespace
+
+	bool FieldShownThrough(st_env* Raw, const FModelClass* Model, const FField& Field)
+	{
+		const FEntry Env = Enter(Raw);
+		return FieldShown(Env, Model, Field);
 	}
 
 	bool MayReadLinked(FEnv* Env, const FField& Field)
@@ -161,11 +171,11 @@ namespace Strata::Core
 		{
 			return true;
 		}
-		if (Field.Flags & ST_FF_SECRET)
+		if (HasFlag(Field.Flags, ST_FF_SECRET) || (GPublicDemo && IsKeptFromVisitors(RequirePointed(Model), Field)))
 		{
 			return false;
 		}
-		if (IsMany(Field.Type) && Field.LinkedModel && !MayReadLinked(Env, Field)) // the lists of an abstract model lead nowhere
+		if (IsMany(Field.Type) && (Field.LinkedModel != nullptr) && !MayReadLinked(Env, Field)) // the lists of an abstract model lead nowhere
 		{
 			return false; // a list of records the user may read none of: there is nothing in it for them
 		}
@@ -188,7 +198,7 @@ namespace Strata::Core
 			return *bSwitch;
 		}
 		// The plan holds the roles by name, kept until a table it was made from changes, as every other right is.
-		// review: the same answer as below for every user the plan was made from the roles of (not while it is made)
+		// The same answer as below for every user the plan was made from the roles of (not while it is made)
 		// untested (never so; without "!Env->Access.IsPlanning()"): below answers the same from the database, and nothing asks for a role while a user's access is worked out
 		if (!Env->Access.IsPlanning() && PlanOf(Env)->bOfRoles)
 		{
@@ -212,7 +222,7 @@ namespace Strata::Core
 		const FRoleLimits Limits(User);
 		if (Limits.IsEmpty() || Env->Access.IsPlanning()) // untested (without "Env->Access.IsPlanning()"; without "Limits.IsEmpty()"): nothing asks for a role while a user's access is worked out, and without limits one set of rights holds in every company
 		{
-			return WithBases(SystemEnv, Limits.RolesCountingIn(User.Related("group_ids").Ids(), 0)).count(Role.Id()) > 0;
+			return WithBases(SystemEnv, Limits.RolesCountingIn(User.Related("group_ids").Ids(), 0)).contains(Role.Id());
 		}
 		return HoldsAtWork(Env, [&](const FRights& Rights)
 		{ return Rights.Holds(Role.Id()); });
@@ -222,16 +232,17 @@ namespace Strata::Core
 	// one kept from them would tell its values by the order it gives (S3). `bAllShown` is cleared when a part is left out.
 	std::string OrderShownTo(FEnv* Env, const FModelClass* Model, bool& bAllShown)
 	{
+		const FModelClass& Ordered = RequirePointed(Model);
 		std::string Out;
-		std::string_view Spec = Model->OrderSpec;
+		std::string_view Spec = Ordered.OrderSpec;
 		while (!Spec.empty())
 		{
 			const size_t Comma = Spec.find(',');
 			std::string_view Part = Spec.substr(0, Comma);
 			Spec = Comma == std::string_view::npos ? std::string_view() : Spec.substr(Comma + 1);
 			Part.remove_prefix(std::min(Part.find_first_not_of(' '), Part.size()));
-			const int Position = Model->Find(FindPermanentName(std::string(Part.substr(0, Part.find(' ')))));
-			if (Position >= 0 && !FieldShown(Env, Model, Model->Fields[static_cast<size_t>(Position)]))
+			const int Position = Ordered.Find(FindPermanentName(std::string(Part.substr(0, Part.find(' ')))));
+			if (Position >= 0 && !FieldShown(Env, Model, Ordered.Fields.at(static_cast<size_t>(Position))))
 			{
 				bAllShown = false;
 				continue;

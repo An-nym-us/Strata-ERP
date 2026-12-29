@@ -24,12 +24,13 @@ namespace Strata::Core
 		// A record rule that holds for whoever has these roles.
 		struct FRule
 		{
-			enum EHow
+			enum class EHow : uint8_t
 			{
 				Global, // holds for everyone
 				Allow,  // switched on for a role the user holds: one of these is enough
 				Forbid  // forbidden to a role the user holds: its records are out
-			} How = Global;
+			};
+			EHow How = EHow::Global;
 			uint32_t Perms = 0;
 			const FRecordRuleDef* Definition = nullptr; // none: a rule no installed app declares, which chooses no record
 			st_id Id = 0;                               // its ir.rule row
@@ -44,38 +45,38 @@ namespace Strata::Core
 		// Whether a role allows one of these operations (st_perm bits) on the model and none forbids it, which no allow overrides.
 		bool MayDo(const FModelClass* Model, uint32_t Perm) const
 		{
-			return (AllowedPerms[Model->Abi.index] & ~ForbiddenPerms[Model->Abi.index] & Perm) != 0;
+			return (uint32_t{AllowedPerms.at(Model->Abi.index)} & ~uint32_t{ForbiddenPerms.at(Model->Abi.index)} & Perm) != 0;
 		}
 		// Whether a record rule narrows one of these operations.
 		bool IsNarrowed(const FModelClass* Model, uint32_t Perm) const
 		{
-			return (NarrowedPerms[Model->Abi.index] & Perm) != 0;
+			return (NarrowedPerms.at(Model->Abi.index) & Perm) != 0;
 		}
 		const std::vector<FRule>& RulesOf(const FModelClass* Model) const
 		{
-			return Rules[Model->Abi.index];
+			return Rules.at(Model->Abi.index);
 		}
 		// Whether the field is kept for none, or for roles among these.
 		bool Shows(const FModelClass* Model, const FField& Field) const
 		{
-			const std::vector<uint8_t>& OfModel = Hidden[Model->Abi.index];
-			return Field.Slot >= OfModel.size() || !OfModel[Field.Slot];
+			const std::vector<uint8_t>& OfModel = Hidden.at(Model->Abi.index);
+			return Field.Slot >= OfModel.size() || (OfModel.at(Field.Slot) == 0U);
 		}
-		bool Holds(st_id Role) const
+		[[nodiscard]] bool Holds(st_id Role) const
 		{
-			return Roles.count(Role) > 0;
+			return Roles.contains(Role);
 		}
 		// The same by a role's external id ("base.group_system"), with nothing to look up.
-		bool HoldsNamed(std::string_view ExternalId) const
+		[[nodiscard]] bool HoldsNamed(std::string_view ExternalId) const
 		{
 			return RoleNames.contains(ExternalId);
 		}
-		void NameRoles(std::set<std::string, std::less<>> Names)
+		void NameRoles(std::set<std::string, std::less<>> Names) noexcept
 		{
 			RoleNames = std::move(Names);
 		}
 		// The roles, with the ones those are built on.
-		const std::set<st_id>& RolesHeld() const
+		[[nodiscard]] const std::set<st_id>& RolesHeld() const noexcept
 		{
 			return Roles;
 		}
@@ -83,27 +84,27 @@ namespace Strata::Core
 		// `Place` is a model's place in the registry, `Perms` are st_perm bits.
 		void Allow(uint32_t Place, uint8_t Perms)
 		{
-			AllowedPerms[Place] |= Perms;
+			AllowedPerms.at(Place) |= Perms;
 		}
 		void Forbid(uint32_t Place, uint8_t Perms)
 		{
-			ForbiddenPerms[Place] |= Perms;
+			ForbiddenPerms.at(Place) |= Perms;
 		}
 		void AddRule(uint32_t Place, const FRule& Rule)
 		{
-			Rules[Place].push_back(Rule);
-			NarrowedPerms[Place] |= static_cast<uint8_t>(Rule.Perms);
+			Rules.at(Place).push_back(Rule);
+			NarrowedPerms.at(Place) |= NumberAs<uint8_t>(Rule.Perms);
 		}
 		void Hide(const FModelClass* Model, const FField& Field)
 		{
-			std::vector<uint8_t>& OfModel = Hidden[Model->Abi.index];
+			std::vector<uint8_t>& OfModel = Hidden.at(Model->Abi.index);
 			OfModel.resize(Model->Fields.size(), 0);
-			OfModel[Field.Slot] = 1;
+			OfModel.at(Field.Slot) = 1;
 		}
 
 	private:
 		std::set<st_id> Roles;
-		std::set<std::string, std::less<>> RoleNames; // the external ids of Roles
+		std::set<std::string, std::less<>> RoleNames{}; // the external ids of Roles
 		// By a model's place in the registry.
 		std::vector<uint8_t> AllowedPerms;
 		std::vector<uint8_t> ForbiddenPerms;
@@ -116,7 +117,7 @@ namespace Strata::Core
 	struct FTablesSeen
 	{
 		uint64_t Generation = 0; // FSharedAccess::Generation when it was made
-		std::string Noted;       // IStore::ChangesNoted just before
+		std::string Noted{};     // IStore::ChangesNoted just before
 		const FRegistry* ModelRegistry = nullptr;
 	};
 
@@ -124,27 +125,27 @@ namespace Strata::Core
 	// user's environments until one of those tables changes.
 	struct FAccessPlan
 	{
-		FTablesSeen MadeFrom;
-		st_id Partner = 0;            // the user's contact
-		st_id Company = 0;            // the company they work for unless the context names another
-		std::vector<st_id> Companies; // the companies they may work in
-		int64_t LoginDays = 0;        // how long their login lasts unused: the fewest days a role of theirs says (0: none does)
-		bool bDecidesAccess = false;  // whether a role of theirs may change who may do what
-		bool bPublic = false;         // the public user, whom everybody not logged in works as (IsPublicUser)
-		bool bOfRoles = false;        // made from the user's roles: they are there, and active or the public user
+		FTablesSeen MadeFrom{};
+		st_id Partner = 0;              // the user's contact
+		st_id Company = 0;              // the company they work for unless the context names another
+		std::vector<st_id> Companies{}; // the companies they may work in
+		int64_t LoginDays = 0;          // how long their login lasts unused: the fewest days a role of theirs says (0: none does)
+		bool bDecidesAccess = false;    // whether a role of theirs may change who may do what
+		bool bPublic = false;           // the public user, whom everybody not logged in works as (IsPublicUser)
+		bool bOfRoles = false;          // made from the user's roles: they are there, and active or the public user
 		// What the roles give that count in every company.
-		std::shared_ptr<const FRights> Everywhere;
+		std::shared_ptr<const FRights> Everywhere{};
 		// Where a role of theirs counts in chosen companies only (res.groups.limit): what they hold in each company
 		// there is. Empty when no role is limited, and then Everywhere is all there is to ask.
-		std::map<st_id, std::shared_ptr<const FRights>> InCompany;
+		std::map<st_id, std::shared_ptr<const FRights>> InCompany{};
 
 		// Whether they may work in the company.
-		bool MayWorkIn(st_id Asked) const
+		[[nodiscard]] bool MayWorkIn(st_id Asked) const
 		{
-			return std::find(Companies.begin(), Companies.end(), Asked) != Companies.end();
+			return std::ranges::find(Companies, Asked) != Companies.end();
 		}
 		// What they hold in a company.
-		const FRights* RightsIn(st_id Asked) const
+		[[nodiscard]] const FRights* RightsIn(st_id Asked) const
 		{
 			const auto Found = InCompany.find(Asked);
 			return Found == InCompany.end() ? Everywhere.get() : Found->second.get();

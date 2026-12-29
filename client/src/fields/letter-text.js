@@ -1,6 +1,7 @@
 // Texts for emails that name fields of a record: how such a text is cut into pieces, what its fields are called, and which
 // can be chosen. On the server a field stands in the text as {{partner_id.name}}; on the screen as a mark with its name.
 import { fieldsOf } from '../shared/exchange.js'
+import { firstInTurn } from '../shared/in-turn.js'
 
 const KEPT_OUT = ['json', 'binary', 'one2many'] // nothing a person reads, or records that mean little by their names alone
 
@@ -8,7 +9,7 @@ const KEPT_OUT = ['json', 'binary', 'one2many'] // nothing a person reads, or re
 export function piecesOf(text) {
   const out = []
   let rest = text || ''
-  for (let found = /\{\{(.*?)\}\}/s.exec(rest); found; found = /\{\{(.*?)\}\}/s.exec(rest)) {
+  for (let found = /\{\{(.*?)\}\}/su.exec(rest); found; found = /\{\{(.*?)\}\}/su.exec(rest)) {
     out.push({ text: rest.slice(0, found.index) }, { path: found[1].trim() })
     rest = rest.slice(found.index + found[0].length)
   }
@@ -17,17 +18,15 @@ export function piecesOf(text) {
 
 // A path as a person reads it, "Customer › Name"; as it stands where there is no such field, or none for them.
 export async function labelOf(model, path) {
-  const labels = []
-  let at = model
-  for (const name of path.split('.')) {
+  const found = []
+  const isUnknown = await firstInTurn(path.split('.'), async (name) => {
+    const before = found.at(-1)
+    const at = before ? before.type === 'many2one' && before.model : model
     const field = at && (await fieldsOf(at).catch(() => [])).find((one) => one.name === name)
-    if (!field) {
-      return path
-    }
-    labels.push(field.label)
-    at = field.type === 'many2one' ? field.model : ''
-  }
-  return labels.join(' › ')
+    found.push(field)
+    return !field
+  })
+  return isUnknown ? path : found.map((field) => field.label).join(' › ')
 }
 
 const nameable = (fields) => fields.filter((field) => !KEPT_OUT.includes(field.type) && !field.file).sort((one, other) => one.label.localeCompare(other.label))
@@ -58,7 +57,7 @@ export function writtenIn(box) {
     }
     return out
   }
-  return read(box).replaceAll('​', '').replace(/\n+$/, '')
+  return read(box).replaceAll('​', '').replace(/\n+$/u, '')
 }
 
 // What a language is called in the reader's own: "fr_BE" is "Belgian French"; '' for what is no language.

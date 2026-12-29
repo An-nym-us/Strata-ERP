@@ -1,20 +1,27 @@
-// Serves the fixed monitor page files, report intake and read/delete APIs with security headers and loopback guards.
+// Serves the fixed monitor page files, report intake and read/delete APIs with security headers, to whoever logged in.
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createServer as createSecureServer } from 'node:https'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { allowLogin, allowPage, allowReport, cameOverHttps, isForwarded } from './guard.mjs'
+import { createProxyList, senderOf } from './addresses.mjs'
+import { BODY_TIME_MS, SERVER_TIMES, TLS_LIMITS, limitConnections } from './connections.mjs'
+import { allowLogin, allowReport, needsSecureCookie, pageSessionOf } from './guard.mjs'
+import { createHistorySlots } from './history-slots.mjs'
 import { readRequestBody } from './http-body.mjs'
-import { bearerKeyOf, keysMatch } from './keys.mjs'
-import { SESSION_COOKIE, SESSION_HOURS } from './logins.mjs'
+import { BROWSER_DAYS, SESSION_HOURS, cookieNames, cookiesOf } from './logins.mjs'
 import { isValidSourceName } from './names.mjs'
-import { REPORT_LIMIT_BYTES, reportValidationError } from './report.mjs'
-import { SERIES_POINT_LIMIT, readSeriesParameters, thinEvenly } from './series.mjs'
+import { createNotes } from './notes.mjs'
+import { reportTiming, reportWindowSeconds, withReportRates } from './rates.mjs'
+import { REPORT_LIMIT_BYTES, reportValidationError, withExactDiskSizes } from './report.mjs'
+import { createReporters } from './reporters.mjs'
+import { SERIES_POINT_LIMIT, readSeriesParameters, resolutionForMinutes, thinEvenly } from './series.mjs'
+import { DEFAULT_SILENT_AFTER_SECONDS } from './sources.mjs'
 import { SourceKindConflictError } from './storage.mjs'
 
-export const REPORT_MIN_INTERVAL_MS = 2000
+export const REPORT_MIN_INTERVAL_MS = 500
+const WRONG_KEY = 'the report key is not the one of this server'
 
 const PAGE_DIRECTORY = fileURLToPath(new URL('../page/', import.meta.url))
 const FIXED_PAGE_FILES = [
@@ -35,12 +42,13 @@ function applySecurityHeaders(response) {
   response.setHeader('Referrer-Policy', 'no-referrer')
 }
 
-// Sends a JSON error or API object with the security headers already set on the response.
+// Sends a JSON error or API object, which nothing on the way keeps, with the security headers already set on the response.
 function sendJson(response, status, body, extraHeaders = {}) {
   const payload = Buffer.from(JSON.stringify(body))
   response.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': payload.length,
+    'Cache-Control': 'no-store',
     ...extraHeaders,
   })
   response.end(payload)
@@ -109,8 +117,8 @@ async function serveOverview(response, context) {
   })
 }
 
-// Handles GET /api/series, validates the query and thins stored points before they leave the hub.
-async function serveSeries(response, query, context) {
+// Handles GET /api/series, validates the query and thins stored points before they leave the hub. `session` is whose it is.
+async function serveSeries(response, query, session, context) {
   let parameters
   try {
     parameters = readSeriesParameters(new URLSearchParams(query))
@@ -118,17 +126,27 @@ async function serveSeries(response, query, context) {
     sendJson(response, 400, { error: error.message })
     return
   }
+  if (!context.history.take(session.id)) {
+    sendJson(response, 429, { error: 'too many history requests at once' }, { 'Retry-After': '1' })
+    return
+  }
   const now = readClock(context.clock)
-  const points = await context.store.listSeries({ ...parameters, now })
+  let points
+  try {
+    points = await context.store.listSeries({ ...parameters, now })
+  } finally {
+    context.history.giveBack(session.id)
+  }
   sendJson(response, 200, {
     generated_at: now.toISOString(),
     ...parameters,
+    resolution_seconds: resolutionForMinutes(parameters.minutes),
     points: thinEvenly(points, SERIES_POINT_LIMIT),
   })
 }
 
 // Handles DELETE /api/source/<name>, accepting only a valid decoded source name.
-async function serveSourceDeletion(request, response, path, context) {
+async function serveSourceDeletion(request, response, path, session, context) {
   if (request.method !== 'DELETE') {
     sendMethodNotAllowed(response, 'DELETE')
     return
@@ -146,28 +164,91 @@ async function serveSourceDeletion(request, response, path, context) {
   }
   const removed = await context.store.deleteSource(name)
   if (removed) {
+    context.say(`monitor: ${session.login} removed the source "${name}" and its history`)
     sendEmpty(response, 204)
   } else {
     sendJson(response, 404, { error: 'Source not found' })
   }
 }
 
-// Parses the report JSON and enforces the per-server two-second limit before storing a valid report.
-async function acceptReport(request, response, context) {
-  const received = await readRequestBody(request, REPORT_LIMIT_BYTES)
-  if (received.tooLarge) {
-    sendJson(response, 400, { error: `report body must not exceed ${REPORT_LIMIT_BYTES} bytes` }, { Connection: 'close' })
-    return
+// The body of a request as text within a size and a time, or null when it was answered here already. What is left of a
+// refused body is not read: the connection ends with the answer. The time is the hub's own, beside Node's for a whole
+// request, so that a body alone has less and the answer has the hub's headers.
+async function readBodyText(request, response, limitBytes, context) {
+  if (request.headers.expect !== undefined) {
+    response.writeContinue() // only now, so that who is refused before this never sends the body
   }
-  if (received.aborted) {
+  const received = await readRequestBody(request, limitBytes, BODY_TIME_MS, context.timers)
+  if (received.aborted) { // untested (always so): who went away hears no answer, whatever is sent
     response.destroy()
+  } else if (received.tooLarge) {
+    sendJson(response, 400, { error: `body must not exceed ${limitBytes} bytes` }, { Connection: 'close' })
+  } else if (received.tooLate) {
+    sendJson(response, 408, { error: 'body took too long' }, { Connection: 'close' })
+  } else {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(received.body)
+    } catch {
+      sendJson(response, 400, { error: 'body must be valid UTF-8 JSON' })
+    }
+  }
+  return null
+}
+
+// Answers a report that came too soon after others, with the seconds to wait.
+function sendTooSoon(response, seconds, extraHeaders = {}) {
+  sendJson(response, 429, { error: 'report received too soon' }, { 'Retry-After': String(seconds), ...extraHeaders })
+}
+
+// Stores a checked report of `size` bytes with its rates, at most one in half a second for each name.
+async function storeReport(report, size, response, context) {
+  const now = readClock(context.clock)
+  const previous = context.lastReports.get(report.server)
+  const sincePrevious = previous === undefined ? REPORT_MIN_INTERVAL_MS : now.getTime() - previous.arrivedAt
+  if (previous?.pending || (sincePrevious >= 0 && sincePrevious < REPORT_MIN_INTERVAL_MS)) { // below 0: the clock was set back
+    sendTooSoon(response, 1)
     return
   }
-  let text
+  const wait = context.reporters.waitOfName(report.server, size)
+  if (wait) {
+    sendTooSoon(response, wait)
+    return
+  }
+  const timing = reportTiming(report, now)
+  context.lastReports.set(report.server, { ...timing, pending: true })
   try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(received.body)
-  } catch {
-    sendJson(response, 400, { error: 'report body must be valid UTF-8 JSON' })
+    const seconds = reportWindowSeconds(previous, report, now)
+    await context.store.recordReport(report.server, withReportRates(report, seconds), now)
+    context.lastReports.set(report.server, timing)
+  } catch (error) {
+    if (previous === undefined) {
+      context.lastReports.delete(report.server)
+    } else {
+      context.lastReports.set(report.server, previous)
+    }
+    throw error
+  }
+  sendEmpty(response, 204)
+}
+
+// Asks for the key before anything of the body is read, then reads and checks the report and that its key may use its name.
+async function acceptReport(request, response, context) {
+  const holder = context.reporters.holderOf(request)
+  if (!holder) {
+    context.note('key', `a report from ${senderOf(request, context.proxies).address} came with a key that no [server:<name>] of monitor.conf has`)
+    sendJson(response, 403, { error: WRONG_KEY }, { Connection: 'close' })
+    return
+  }
+  context.connections.prove(request)
+  const wait = context.reporters.waitOf(holder)
+  if (wait) {
+    sendTooSoon(response, wait, { Connection: 'close' })
+    return
+  }
+  const text = await readBodyText(request, response, REPORT_LIMIT_BYTES, context)
+  const size = text === null ? REPORT_LIMIT_BYTES : Buffer.byteLength(text) // of a refused body, what it may have been
+  context.reporters.countBytes(holder, size)
+  if (text === null) {
     return
   }
   let report
@@ -180,69 +261,98 @@ async function acceptReport(request, response, context) {
   const problem = reportValidationError(report)
   if (problem) {
     sendJson(response, 400, { error: problem })
+  } else if (context.reporters.mayReportAs(holder, report.server)) {
+    await storeReport(withExactDiskSizes(report), size, response, context)
+  } else {
+    sendJson(response, 403, { error: WRONG_KEY }) // the same whether the name is known
+  }
+}
+
+// One cookie of the hub's own: never shown to a script, never sent by another site, and over HTTPS only where there is any.
+function cookieText(name, value, path, seconds, secure) {
+  return `${name}=${value}; HttpOnly; SameSite=Strict; Path=${path}; Max-Age=${seconds}${secure ? '; Secure' : ''}`
+}
+
+// Whether a request's cookies are for HTTPS only.
+function isSecure(request, context) {
+  return needsSecureCookie(request, { encrypted: context.encrypted, viaProxy: senderOf(request, context.proxies).viaProxy })
+}
+
+// Answers a login that was not let in and notes it: `done` is null, or how long to wait. The login that was tried is not
+// said in the log, where a password typed into the wrong field would stay.
+function refuseLogin(response, done, address, context) {
+  if (!done) {
+    context.note('login', `a wrong login or password from ${address}`)
+    sendJson(response, 401, { error: 'Wrong login or password' })
     return
   }
-  if (!keysMatch(reportKeyOf(context.reportKeys, report.server), bearerKeyOf(request))) {
-    sendJson(response, 403, { error: 'the report key is not the one of this server' }) // the same whether the name is known
-    return
+  if (done.full) {
+    context.note('full', `a login from ${address} was not looked at: too many wait for their password to be checked`)
+  } else {
+    context.note('waits', `a login from ${address} has to wait after too many wrong ones`)
   }
-  const now = readClock(context.clock)
-  const previous = context.lastReports.get(report.server)
-  if (previous !== undefined && now.getTime() - previous < REPORT_MIN_INTERVAL_MS) {
-    sendJson(response, 429, { error: 'report received too soon' }, { 'Retry-After': '2' })
-    return
-  }
-  await context.store.recordReport(report.server, report, now)
-  context.lastReports.set(report.server, now.getTime())
-  sendEmpty(response, 204)
+  sendJson(response, 429, { error: 'Too many tries' }, { 'Retry-After': String(done.wait) })
 }
 
 // Handles POST /login: a viewer's login and password as JSON, answered with a session cookie of the hub's own.
 async function serveLogin(request, response, context) {
   if (!allowLogin(request, context.logins)) {
-    sendJson(response, 403, { error: 'Login refused' })
+    sendJson(response, 403, { error: 'Login refused' }, { Connection: 'close' })
     return
   }
-  const received = await readRequestBody(request, LOGIN_LIMIT_BYTES)
-  if (received.tooLarge || received.aborted) {
-    sendJson(response, 400, { error: 'Login too long' }, { Connection: 'close' })
+  const text = await readBodyText(request, response, LOGIN_LIMIT_BYTES, context)
+  if (text === null) {
     return
   }
   let said
   try {
-    said = JSON.parse(received.body.toString('utf8'))
+    said = JSON.parse(text)
   } catch {
     said = null
   }
-  // Behind a proxy every browser has the proxy's address: wrong tries then count against the login alone, so that one
-  // guesser does not lock every viewer out (S34).
-  const address = isForwarded(request) ? null : (request.socket?.remoteAddress ?? '')
-  const done = context.logins.logIn(said?.login, said?.password, address)
-  if (done?.wait) {
-    sendJson(response, 429, { error: 'Too many tries' }, { 'Retry-After': '60' })
-  } else if (!done) {
-    sendJson(response, 401, { error: 'Wrong login or password' })
-  } else {
-    const secure = context.secure || cameOverHttps(request) ? '; Secure' : ''
-    response.setHeader('Set-Cookie', `${SESSION_COOKIE}=${done.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_HOURS * 3600}${secure}`)
-    sendEmpty(response, 204)
+  const { address } = senderOf(request, context.proxies)
+  const secure = isSecure(request, context)
+  const names = cookieNames(secure)
+  const gone = new AbortController()
+  response.on('close', () => gone.abort())
+  const done = await context.logins.logIn(said?.login, said?.password, {
+    address,
+    browsers: cookiesOf(request, names.browser),
+    signal: gone.signal,
+    whenKnown: () => context.connections.prove(request),
+  })
+  if (!done?.token) {
+    refuseLogin(response, done, address, context)
+    return
   }
+  context.connections.prove(request)
+  context.say(`monitor: ${said.login} logged in from ${address}`)
+  response.setHeader('Set-Cookie', [
+    cookieText(names.session, done.token, '/', SESSION_HOURS * 3600, secure),
+    cookieText(names.browser, done.browser, '/login', BROWSER_DAYS * 24 * 3600, secure),
+  ])
+  sendEmpty(response, 204)
 }
 
 // Handles POST /logout: the session ends here and in the browser.
 function serveLogout(request, response, context) {
-  context.logins?.logOut(request)
-  response.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${context.secure ? '; Secure' : ''}`)
+  if (request.method !== 'POST') {
+    sendMethodNotAllowed(response, 'POST')
+    return
+  }
+  const secure = isSecure(request, context)
+  context.logins.logOut(request, secure)
+  response.setHeader('Set-Cookie', cookieText(cookieNames(secure).session, '', '/', 0, secure))
   sendEmpty(response, 204)
 }
 
 // What whoever may not see the page is told: the page itself sends them to log in, anything else is refused.
 function refusePage(request, response, path, context) {
-  if (context.logins?.any && request.method === 'GET' && path === '/') {
+  if (context.logins.any && request.method === 'GET' && path === '/') {
     response.writeHead(303, { Location: '/login' })
     response.end()
   } else {
-    sendJson(response, context.logins?.any ? 401 : 403, { error: 'Page access denied' })
+    sendJson(response, context.logins.any ? 401 : 403, { error: 'Page access denied' })
   }
 }
 
@@ -252,7 +362,7 @@ async function routeRequest(request, response, context) {
   const target = splitRequestTarget(request.url ?? '/')
   if (target.path === '/report') {
     if (!allowReport(request)) {
-      sendJson(response, 403, { error: 'Report access denied' })
+      sendJson(response, 403, { error: 'Report access denied' }, { Connection: 'close' })
       return
     }
     if (request.method !== 'POST') {
@@ -262,18 +372,21 @@ async function routeRequest(request, response, context) {
     await acceptReport(request, response, context)
     return
   }
-  if (context.logins?.any && target.path === '/login' && request.method === 'POST') {
+  if (context.logins.any && target.path === '/login' && request.method === 'POST') {
     await serveLogin(request, response, context)
     return
   }
-  if (context.logins?.any && LOGIN_FILES.has(target.path)) {
+  if (context.logins.any && LOGIN_FILES.has(target.path)) {
     servePageFile(request, response, target.path, context.pageFiles)
     return
   }
-  if (!allowPage(request, context.logins)) {
+  // review: that all answered before this may be seen without a login, and that every route after it is held by this session
+  const session = pageSessionOf(request, context.logins, isSecure(request, context))
+  if (session === null) {
     refusePage(request, response, target.path, context)
     return
   }
+  context.connections.prove(request)
   if (target.path === '/logout') {
     serveLogout(request, response, context)
     return
@@ -291,55 +404,59 @@ async function routeRequest(request, response, context) {
       sendMethodNotAllowed(response, 'GET')
       return
     }
-    await serveSeries(response, target.query, context)
+    await serveSeries(response, target.query, session, context)
     return
   }
   if (target.path.startsWith('/api/source/')) {
-    await serveSourceDeletion(request, response, target.path, context)
+    await serveSourceDeletion(request, response, target.path, session, context)
     return
   }
-  const pageFile = context.pageFiles.get(target.path)
-  const onlyForLogins = target.path === '/login' || target.path === '/login.js'
-  if (pageFile && (context.logins?.any || !onlyForLogins)) {
+  if (context.pageFiles.has(target.path)) {
     servePageFile(request, response, target.path, context.pageFiles)
     return
   }
   sendJson(response, 404, { error: 'Not found' })
 }
 
-// Creates the Node HTTP server bound later by the hub or by a test; every answer gets security headers.
-// The key a report under `name` is checked with: its server's own, or for `<server>.<database>`, the name a Strata behind
-// its front door reports each database under, the key of the longest server name before the dot. Whoever holds a server's
-// key may report for its databases; a watch's name is refused where it is stored (SourceKindConflictError).
-export function reportKeyOf(reportKeys, name) {
-  if (reportKeys.has(name)) {
-    return reportKeys.get(name)
-  }
-  let owner
-  for (const server of reportKeys.keys()) {
-    if (name.length > server.length + 1 && name.startsWith(`${server}.`) && (owner === undefined || server.length > owner.length)) {
-      owner = server
-    }
-  }
-  return owner === undefined ? undefined : reportKeys.get(owner)
-}
-
-// With `tls` ({ cert, key } as PEM) it is an HTTPS server. `reportKeys` maps a server's name to its key; `logins` are the
-// viewers' (logins.mjs), or none for a page of this computer only.
-export function createMonitorHttpServer({ store, clock = () => new Date(), silentAfterSeconds = 30, reportKeys = new Map(), logins = null, tls = null }) {
+// Creates the Node HTTP server bound later by the hub or by a test; every answer gets security headers. With `tls`
+// ({ cert, key } as PEM) it is an HTTPS server. `reportKeys` maps every name that may report to its key; `logins` are the
+// viewers' (logins.mjs); `proxies` are those whose word is taken (addresses.mjs). `timers`, `connectionLimits` and `say`,
+// which writes a line of the log, are the hub's own unless a test gives others.
+export function createMonitorHttpServer({
+  store,
+  clock = () => new Date(),
+  silentAfterSeconds = DEFAULT_SILENT_AFTER_SECONDS,
+  reportKeys = new Map(),
+  logins,
+  proxies = createProxyList(),
+  tls = null,
+  timers,
+  connectionLimits,
+  say = (line) => console.error(line),
+}) {
+  const nowMs = () => readClock(clock).getTime()
+  const note = createNotes({ say, timers })
   const context = {
     store,
     clock,
     silentAfterSeconds,
-    reportKeys,
+    reporters: createReporters(reportKeys, { clock: nowMs, say }),
     logins,
-    secure: Boolean(tls),
-    lastReports: new Map(),
+    proxies,
+    encrypted: Boolean(tls),
+    timers,
+    say,
+    note,
+    history: createHistorySlots(),
+    lastReports: new Map(), // no more than the names of reportKeys
     pageFiles: loadFixedPageFiles(),
   }
   const answer = (request, response) => {
+    if (!context.connections.mayAsk(request)) {
+      return
+    }
     routeRequest(request, response, context).catch((error) => {
-      console.error(`monitor: request failed: ${error.message}`)
+      note('failed', `a request failed: ${error.message}`) // with the history database gone, every report does
       if (response.headersSent) {
         response.destroy()
       } else if (error instanceof SourceKindConflictError) {
@@ -350,5 +467,10 @@ export function createMonitorHttpServer({ store, clock = () => new Date(), silen
       }
     })
   }
-  return tls ? createSecureServer({ cert: tls.cert, key: tls.key, minVersion: 'TLSv1.2' }, answer) : createServer(answer)
+  const server = tls
+    ? createSecureServer({ ...SERVER_TIMES, ...TLS_LIMITS, cert: tls.cert, key: tls.key }, answer)
+    : createServer(SERVER_TIMES, answer)
+  server.on('checkContinue', answer) // Node would ask for the body before anybody looked at the key
+  context.connections = limitConnections(server, { proxies, encrypted: context.encrypted, limits: connectionLimits, clock: nowMs, note })
+  return server
 }

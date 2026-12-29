@@ -24,6 +24,8 @@ namespace Strata::Server
 	// only; for anyone else there is no such path.
 	FReply AnswerCertificate(const Core::Auth::FWho& Who, const std::string& Method, const std::string& Path, const std::string& Body, const FHeaders& In);
 
+	// The certificate kept in the database, without its key: also on a server that cannot open that.
+	std::optional<std::string> StoredCertificateText(const Strata::FEnv& Env);
 	// The certificate kept in the database with its key opened, as `Env` may read it; none when there is none. Throws when
 	// the key was sealed by a server with another key file.
 	std::optional<Core::FCertificate> StoredCertificate(const Strata::FEnv& Env);

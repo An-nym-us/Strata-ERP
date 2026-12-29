@@ -6,6 +6,9 @@
 #include "SdkBoundary.h"
 #include "SdkRoutes.h"
 
+#include <atomic>
+#include <memory>
+
 namespace Strata
 {
 
@@ -26,22 +29,24 @@ namespace Strata
 	{
 	public:
 		uint32_t Type;
-		std::vector<std::pair<std::string, FValue>> Attributes;
-		std::deque<std::string> Owned;
+		std::vector<std::pair<std::string, FValue>> Attributes{};
+		std::vector<std::unique_ptr<std::string>> Owned{}; // each stays where it is as others come: the attributes point at them
 
-		explicit FFieldSpec(uint32_t Kind)
+		explicit FFieldSpec(uint32_t Kind) noexcept
 			: Type(Kind)
 		{
 		}
 		FFieldSpec(FFieldSpec&&) = default;
 		FFieldSpec(const FFieldSpec&) = delete;
+		FFieldSpec& operator=(const FFieldSpec&) = delete;
+		FFieldSpec& operator=(FFieldSpec&&) = delete;
+		~FFieldSpec() = default;
 
 		FFieldSpec& Attr(std::string_view Key, FValue Value)
 		{
 			if (Value.Raw.type == ST_STR)
 			{
-				Owned.emplace_back(Value.Raw.u.s, Value.Raw.len);
-				Value = FValue(std::string_view(Owned.back()));
+				Value = FValue(std::string_view(*Owned.emplace_back(std::make_unique<std::string>(Value.AsStr()))));
 			}
 			Attributes.emplace_back(std::string(Key), Value);
 			return *this;
@@ -116,7 +121,8 @@ namespace Strata
 			return Attr("domain", FValue(Text));
 		}
 		// Many2one only: what happens to records pointing at a record that is deleted.
-		// Without it the link is cleared, or the delete is refused if the link is required.
+		// Without it the link is cleared, or the delete is refused if the link is required or leads to a company: what was one
+		// company's alone would be every company's without it.
 		FFieldSpec& OnDelete(st_ondelete What)
 		{
 			return Attr("ondelete", FValue(static_cast<int>(What)));
@@ -147,6 +153,12 @@ namespace Strata
 		FFieldSpec& DependsContext(std::initializer_list<std::string_view> Keys)
 		{
 			return Attr("depends_context", FValue(InOneText(Keys)));
+		}
+		// For a computed field that is not stored and adds up records no field of its own leads to (how much of a product
+		// is in stock): the models of those records. It is worked out again when one of them is made, changed or deleted.
+		FFieldSpec& DependsOnModels(std::initializer_list<std::string_view> Models) // since 19
+		{
+			return Attr("depends_on_models", FValue(InOneText(Models)));
 		}
 		// What the field was called in older versions of its app, the latest name first: an upgrade moves the
 		// values kept under that name to this one. The field has to be of the same type as it was then.
@@ -292,50 +304,50 @@ namespace Strata
 		}
 	};
 
-	inline FFieldSpec Boolean()
+	inline FFieldSpec Boolean() noexcept
 	{
 		return FFieldSpec(ST_F_BOOL);
 	}
-	inline FFieldSpec Integer()
+	inline FFieldSpec Integer() noexcept
 	{
 		return FFieldSpec(ST_F_INT);
 	}
-	inline FFieldSpec Float()
+	inline FFieldSpec Float() noexcept
 	{
 		return FFieldSpec(ST_F_FLOAT);
 	}
-	inline FFieldSpec Char()
+	inline FFieldSpec Char() noexcept
 	{
 		return FFieldSpec(ST_F_CHAR);
 	}
-	inline FFieldSpec Text()
+	inline FFieldSpec Text() noexcept
 	{
 		return FFieldSpec(ST_F_TEXT);
 	}
-	inline FFieldSpec Date()
+	inline FFieldSpec Date() noexcept
 	{
 		return FFieldSpec(ST_F_DATE);
 	}
-	inline FFieldSpec Datetime()
+	inline FFieldSpec Datetime() noexcept
 	{
 		return FFieldSpec(ST_F_DATETIME);
 	}
 	// An amount of money. Its currency is the record's "currency_id" unless CurrencyField() names another field.
-	inline FFieldSpec Monetary()
+	inline FFieldSpec Monetary() noexcept
 	{
 		return FFieldSpec(ST_F_MONETARY);
 	}
-	inline FFieldSpec Html()
+	inline FFieldSpec Html() noexcept
 	{
 		return FFieldSpec(ST_F_HTML);
 	}
 	// Any bytes: a file, a picture.
-	inline FFieldSpec Binary()
+	inline FFieldSpec Binary() noexcept
 	{
 		return FFieldSpec(ST_F_BINARY);
 	}
 	// A JSON document, read and written as its text.
-	inline FFieldSpec Json()
+	inline FFieldSpec Json() noexcept
 	{
 		return FFieldSpec(ST_F_JSON);
 	}
@@ -408,7 +420,7 @@ namespace Strata
 		return Spec;
 	}
 	// Changes attributes of a field another app defined, leaving the rest alone.
-	inline FFieldSpec Override()
+	inline FFieldSpec Override() noexcept
 	{
 		return FFieldSpec(ST_F_KEEP);
 	}
@@ -416,6 +428,13 @@ namespace Strata
 	inline constexpr st_ondelete SetNull = ST_OD_SET_NULL, Restrict = ST_OD_RESTRICT, Cascade = ST_OD_CASCADE;
 
 	// ---- declaring models and apps ---------------------------------------------
+
+	// What a model class gives its `_insiders_only`: FInsidersOnly{"kind=note"}. Headers pass over an option of a class they do not
+	// know. This has a type of its own, so that a class with it does not build at all with those of 18: its records would be shown.
+	struct FInsidersOnly // since 19
+	{
+		std::string_view Which;
+	};
 
 	class FModelBuilder
 	{
@@ -426,16 +445,16 @@ namespace Strata
 		FModelBuilder& OverFields(st_constraint Kind, std::string_view Name, std::initializer_list<std::string_view> Fields, const st_domain* Among, std::string_view Message)
 		{
 			std::vector<st_name> Names;
-			for (std::string_view Field : Fields)
+			for (const std::string_view Field : Fields)
 			{
 				Names.push_back(Detail::MakePermanentName(Field));
 			}
-			GApi->def_constraint(Definition, Kind, Detail::MakePermanentName(Name), Names.data(), static_cast<uint32_t>(Names.size()), Among, Message.data(), Message.size());
+			GApi->def_constraint(Definition, Kind, Detail::MakePermanentName(Name), Names.data(), NumberAs<uint32_t>(Names.size()), Among, Message.data(), Message.size());
 			return *this;
 		}
 
 	public:
-		explicit FModelBuilder(st_modeldef* ModelDef)
+		explicit FModelBuilder(st_modeldef* ModelDef) noexcept
 			: Definition(ModelDef)
 		{
 		}
@@ -499,7 +518,7 @@ namespace Strata
 		FModelBuilder& Index(std::string_view Name, std::initializer_list<std::string_view> Fields, const FDomain& Among = FDomain())
 		{
 			const st_domain Raw = Among.Raw();
-			return OverFields(ST_C_INDEX, Name, Fields, Raw.n ? &Raw : nullptr, {});
+			return OverFields(ST_C_INDEX, Name, Fields, (Raw.n != 0U) ? &Raw : nullptr, {});
 		}
 		// Every record must meet these conditions (on its own fields). The database keeps the rule.
 		FModelBuilder& Check(std::string_view Name, const FDomain& MustHold, std::string_view Message);
@@ -544,10 +563,29 @@ namespace Strata
 		{
 			return Attr("about_field", FValue(Field));
 		}
+		// Some of its records are for people inside the company alone, whatever else of the record they belong to somebody may
+		// see: `Which` is a selection field and one of its choices, like "kind=note". Whoever does not hold base.group_user
+		// does not find, count or read them.
+		FModelBuilder& InsidersOnly(std::string_view Which) // since 19
+		{
+			return Attr("insiders_only", FValue(Which));
+		}
 		// Its records are made, changed and deleted by code alone, under Sudo(); a request only reads them.
 		FModelBuilder& ByCode(bool bOn = true)
 		{
 			return Attr("by_code", FValue(bOn));
+		}
+		// The methods that only code calls, their names with commas between: a request, a button or an action that names one is
+		// refused, as for a name that starts with '_'. For a method others know by its name, which cannot take the '_' any more.
+		FModelBuilder& CodeMethods(std::string_view Methods) // since 18
+		{
+			return Attr("code_methods", FValue(Methods));
+		}
+		// Of a class that adds to a model another app has, which may not be installed: the whole class is then left out
+		// instead of refusing the app, and comes with the model. Ask FEnv::HasModel before working with its records.
+		FModelBuilder& Optional(bool bOn = true) // since 18
+		{
+			return Attr("optional", FValue(bOn));
 		}
 		// The field whose records stand above, for child_of, parent_of and _parent_store, when it is not parent_id (Odoo's
 		// _parent_name): stock.location's location_id.
@@ -569,7 +607,7 @@ namespace Strata
 
 		FModelBuilder& Field(std::string_view Name, const FFieldSpec& Spec)
 		{
-			st_name NameId = Detail::MakePermanentName(Name);
+			const st_name NameId = Detail::MakePermanentName(Name);
 			GApi->def_field(Definition, NameId, Spec.Type);
 			for (const auto& NameAndValue : Spec.Attributes)
 			{
@@ -582,17 +620,13 @@ namespace Strata
 		// Self.Super(...) runs the next implementation. A named function is called from one: only the lambda's type is kept,
 		// so a function pointer would be called as a null one.
 		template <class ResultType, class... ArgumentTypes, class F>
-		FModelBuilder& Method(const TMethod<ResultType(ArgumentTypes...)>& Key, F)
+		FModelBuilder& Method(const TMethod<ResultType(ArgumentTypes...)>& Key, F /*unused*/)
 		{
 			// untested: checked when compiled; a test that broke it would not build
 			static_assert(Detail::IsLambdaWithoutCaptures<F>,
 			              "a method is given as a lambda without captures: [](TCall<void()>& Self) { ... }. To use a named function, "
 			              "call it from one: [](TCall<void()>& Self) { CountSeen(Self); }");
-			if (!Key.Id)
-			{
-				throw FError(std::string("method key '") + Key.Text + "' is not bound");
-			}
-			GApi->def_method(Definition, Key.Id, reinterpret_cast<void*>(&Detail::TTramp<F, ResultType, ArgumentTypes...>::FunctionPointer), &Detail::TThunk<ResultType, ArgumentTypes...>::FunctionPointer);
+			GApi->def_method(Definition, Key.Numbers().Method, Detail::AddressOfFunction(&Detail::TTramp<F, ResultType, ArgumentTypes...>::FunctionPointer), &Detail::TThunk<ResultType, ArgumentTypes...>::FunctionPointer);
 			return *this;
 		}
 	};
@@ -602,7 +636,7 @@ namespace Strata
 		st_appdef* Definition;
 
 	public:
-		explicit FApp(st_appdef* AppDef)
+		explicit FApp(st_appdef* AppDef) noexcept
 			: Definition(AppDef)
 		{
 		}
@@ -624,7 +658,7 @@ namespace Strata
 			return *this;
 		}
 		template <class F>
-		FApp& OnInstall(F)
+		FApp& OnInstall(F /*unused*/)
 		{
 			GApi->def_hook(Definition, ST_HOOK_INSTALL, &Detail::THookTramp<F>::FunctionPointer);
 			return *this;
@@ -632,20 +666,20 @@ namespace Strata
 		// Runs after apps are installed or upgraded, with every installed app's models there; not when a server starts
 		// and opens the database as it is.
 		template <class F>
-		FApp& OnReady(F)
+		FApp& OnReady(F /*unused*/)
 		{
 			GApi->def_hook(Definition, ST_HOOK_READY, &Detail::THookTramp<F>::FunctionPointer);
 			return *this;
 		}
 		template <class F>
-		FApp& OnUninstall(F)
+		FApp& OnUninstall(F /*unused*/)
 		{
 			GApi->def_hook(Definition, ST_HOOK_UNINSTALL, &Detail::THookTramp<F>::FunctionPointer);
 			return *this;
 		}
 		// Handler(FEnv Env, const FValue* Args, uint32_t ArgCount), called while this app is installed.
 		template <class F>
-		FApp& Subscribe(std::string_view Event, F)
+		FApp& Subscribe(std::string_view Event, F /*unused*/)
 		{
 			GApi->def_subscribe(Definition, Detail::MakePermanentName(Event), &Detail::TEventTramp<F>::FunctionPointer, nullptr);
 			return *this;
@@ -654,7 +688,7 @@ namespace Strata
 		// meets this one: App.Migrate("1.2", [](FEnv Env) { ... }). Steps run oldest first,
 		// after the tables have their new columns and before the data files are loaded again.
 		template <class F>
-		FApp& Migrate(std::string_view Version, F)
+		FApp& Migrate(std::string_view Version, F /*unused*/)
 		{
 			GApi->def_migration(Definition, Version.data(), Version.size(), &Detail::THookTramp<F>::FunctionPointer);
 			return *this;
@@ -662,21 +696,29 @@ namespace Strata
 		// An HTTP route this app answers under `Prefix` (starting with "/"). `Access` is ST_ROUTE_USER or
 		// ST_ROUTE_PUBLIC. The handler is a stateless (captureless) callable: (FEnv, const FRouteRequest&, FRouteReply&).
 		template <class F>
-		FApp& Route(std::string_view Prefix, uint32_t Access, F)
+		FApp& Route(std::string_view Prefix, uint32_t Access, F /*unused*/)
 		{
 			GApi->def_route(Definition, Prefix.data(), Prefix.size(), Access, &Detail::TRouteTramp<F>::FunctionPointer);
+			return *this;
+		}
+		// The same for one that anybody may call and that says more of itself: that it may be the front page, takes forms, or
+		// how often one sender may ask (SdkRoutes.h).
+		template <class F>
+		FApp& PublicRoute(std::string_view Prefix, const FPublicRoute& Says, F /*unused*/)
+		{
+			GApi->def_public_route(Definition, Prefix.data(), Prefix.size(), Says.Flags, Says.FormBytes, Says.MostRequests, Says.WithinSeconds, &Detail::TRouteTramp<F>::FunctionPointer);
 			return *this;
 		}
 		// A file of records to load when the app is installed or upgraded. The build
 		// does this for the files app.json lists under "data"; an app compiled into
 		// the host gives the text itself. `Bytes` must outlive the app.
-		FApp& Data(std::string_view Name, std::string_view Bytes)
+		FApp& Data(std::string_view Name, std::string_view Bytes) noexcept
 		{
 			GApi->def_data(Definition, Name.data(), Name.size(), Bytes.data(), Bytes.size());
 			return *this;
 		}
 		// One language's texts, as a .po file. The build does this for i18n/*.po.
-		FApp& Texts(std::string_view Lang, std::string_view Bytes)
+		FApp& Texts(std::string_view Lang, std::string_view Bytes) noexcept
 		{
 			GApi->def_texts(Definition, Lang.data(), Lang.size(), Bytes.data(), Bytes.size());
 			return *this;
@@ -697,25 +739,25 @@ namespace Strata
 				GApi = Api;
 				try
 				{
-					BindKeys();
 					FApp App(AppDef);
 					DefineFn(App);
 					return 1;
 				}
 				catch (const std::exception& Exception)
 				{
-					Api->def_fail(AppDef, Exception.what(), std::strlen(Exception.what()));
+					const std::string_view Reason = WordsOf(Exception);
+					GApi->def_fail(AppDef, Reason.data(), Reason.size());
 				}
 				catch (...)
 				{
-					Api->def_fail(AppDef, "unknown error", 13);
+					GApi->def_fail(AppDef, "unknown error", 13);
 				}
 				return 0;
 			}
 		};
 
 		inline st_app_info MakeInfo(const char* Name, const char* Version, const char* Depends, const char* Summary,
-		                            int(STRATA_CALL* Define)(const st_host_api*, st_appdef*))
+		                            int(STRATA_CALL* Define)(const st_host_api*, st_appdef*)) noexcept
 		{
 			st_app_info Info{};
 			Info.abi_version = STRATA_ABI_VERSION;
@@ -740,32 +782,109 @@ namespace Strata
 	{
 		const st_domain Raw = Domain.Raw();
 		const std::string TextKey = std::string(Sentence.GetNamespace()) + "," + Sentence.GetKey();
-		GApi->def_rule(Definition, Detail::MakePermanentName(Key), Detail::MakePermanentName(TextKey), Sentence.GetSource(), std::strlen(Sentence.GetSource()), &Raw, static_cast<uint32_t>(Perms),
-		               bGlobal ? uint32_t{ST_RULE_GLOBAL} : 0u);
+		GApi->def_rule(Definition, Detail::MakePermanentName(Key), Detail::MakePermanentName(TextKey), Sentence.GetSource(), std::string_view(Sentence.GetSource()).size(), &Raw, static_cast<uint32_t>(Perms),
+		               bGlobal ? uint32_t{ST_RULE_GLOBAL} : 0U);
 		return *this;
 	}
 
 } // namespace Strata
 
 // An app compiled into the host executable. `Ident` becomes its entry function.
-#define STRATA_STATIC_APP(Ident, Name, Version, Depends)                                                   \
-	static void Ident##Define(::Strata::FApp& App);                                                        \
-	static const st_app_info* STRATA_CALL Ident()                                                          \
-	{                                                                                                      \
-		static const st_app_info Info = ::Strata::Detail::MakeInfo(                                        \
-			Name, Version, Depends, "", &::Strata::Detail::TDefineTramp<&Ident##Define>::FunctionPointer); \
-		return &Info;                                                                                      \
-	}                                                                                                      \
-	static void Ident##Define([[maybe_unused]] ::Strata::FApp& App)
+#define STRATA_STATIC_APP(Ident, Name, Version, Depends)                                                                \
+	namespace                                                                                                           \
+	{                                                                                                                   \
+		struct F##Ident##Made                                                                                           \
+		{                                                                                                               \
+			static void Define(::Strata::FApp& App);                                                                    \
+		};                                                                                                              \
+		const st_app_info* STRATA_CALL Ident() noexcept                                                                 \
+		{                                                                                                               \
+			static const st_app_info Info = ::Strata::Detail::MakeInfo(                                                 \
+				Name, Version, Depends, "", &::Strata::Detail::TDefineTramp<&F##Ident##Made::Define>::FunctionPointer); \
+			return &Info;                                                                                               \
+		}                                                                                                               \
+	}                                                                                                                   \
+	void F##Ident##Made::Define([[maybe_unused]] ::Strata::FApp& App)
+
+namespace Strata::Detail
+{
+	struct FClassInfo;
+	struct FClassesOfLibrary;
+	// How the next model object comes to life. A model class has no
+	// constructor of its own, so its base reads this instead. Its members begin as nothing by FBirth{}, not each by itself:
+	// Visual Studio 2022 takes a thread's own object as constinit only so.
+	struct FBirth
+	{
+		st_env* Env;
+		st_rs RawRecords;
+		FModelBuilder* Builder; // where declarations go
+		FClassInfo* DeclareFor; // set: the object is read for what this class declares
+		FClassInfo* CollectFor; // set: the object is the one that names this class's fields
+		bool bSet;              // unset: the next object starts out empty
+	};
+	extern constinit thread_local FBirth GBirth;
+	extern constinit std::atomic<FClassesOfLibrary*> GClasses;
+} // namespace Strata::Detail
+
+// What the SDK keeps once for a library or a program: which host it talks to, its keys, what its model classes left, what the
+// next model object is told as it is made, and what belongs to the classes of its errors (FError and those made from it). STRATA_APP() has
+// it, and so has the host, for every program linked with it (Strata/Host.h). A program or library with neither that works with the SDK (a
+// small tool, a second library beside an app, one with an entry function of its own) writes STRATA_KEEPS once, in one of its files,
+// outside of any namespace: without it the linker misses Strata::GApi.
+#define STRATA_KEEPS                                                                               \
+	namespace Strata                                                                               \
+	{                                                                                              \
+		constinit const st_host_api* GApi = nullptr;                                               \
+		namespace Detail                                                                           \
+		{                                                                                          \
+			constinit std::atomic<FClassesOfLibrary*> GClasses{};                                  \
+			constinit thread_local FBirth GBirth{};                                                \
+		}                                                                                          \
+		const char* FError::what() const noexcept                                                  \
+		{                                                                                          \
+			try                                                                                    \
+			{                                                                                      \
+				return std::runtime_error::what();                                                 \
+			}                                                                                      \
+			catch (...) /* the library of Visual Studio does not promise that it throws nothing */ \
+			{                                                                                      \
+				return "";                                                                         \
+			}                                                                                      \
+		}                                                                                          \
+		const char* FValidationError::what() const noexcept                                        \
+		{                                                                                          \
+			return FError::what();                                                                 \
+		}                                                                                          \
+		const char* FMissingError::what() const noexcept                                           \
+		{                                                                                          \
+			return FError::what();                                                                 \
+		}                                                                                          \
+		const char* FAccessError::what() const noexcept                                            \
+		{                                                                                          \
+			return FError::what();                                                                 \
+		}                                                                                          \
+		const char* FFault::what() const noexcept                                                  \
+		{                                                                                          \
+			return FError::what();                                                                 \
+		}                                                                                          \
+	}
 
 // An app built as its own library. Name, version and dependencies come from
 // app.json through the build (see cmake/StrataApp.cmake).
 #define STRATA_APP()                                                                     \
-	static void StrataDefineApp(::Strata::FApp& App);                                    \
-	void StrataAppFiles(::Strata::FApp& App); /* written by the build: data and i18n */  \
-	static void StrataDefineAll(::Strata::FApp& App)                                     \
+	STRATA_KEEPS                                                                         \
+	namespace                                                                            \
 	{                                                                                    \
-		StrataDefineApp(App);                                                            \
+		struct FAppMade                                                                  \
+		{                                                                                \
+			static void Define(::Strata::FApp& App);                                     \
+			static void DefineAll(::Strata::FApp& App);                                  \
+		};                                                                               \
+	}                                                                                    \
+	void StrataAppFiles(::Strata::FApp& App); /* written by the build: data and i18n */  \
+	void FAppMade::DefineAll(::Strata::FApp& App)                                        \
+	{                                                                                    \
+		Define(App);                                                                     \
 		StrataAppFiles(App);                                                             \
 	}                                                                                    \
 	extern "C" STRATA_EXPORT const st_app_info* STRATA_CALL strata_app_entry(void);      \
@@ -773,7 +892,7 @@ namespace Strata
 	{                                                                                    \
 		static const st_app_info Info = ::Strata::Detail::MakeInfo(                      \
 			STRATA_APP_NAME, STRATA_APP_VERSION, STRATA_APP_DEPENDS, STRATA_APP_SUMMARY, \
-			&::Strata::Detail::TDefineTramp<&StrataDefineAll>::FunctionPointer);         \
+			&::Strata::Detail::TDefineTramp<&FAppMade::DefineAll>::FunctionPointer);     \
 		return &Info;                                                                    \
 	}                                                                                    \
-	static void StrataDefineApp([[maybe_unused]] ::Strata::FApp& App)
+	void FAppMade::Define([[maybe_unused]] ::Strata::FApp& App)

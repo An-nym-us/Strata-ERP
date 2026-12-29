@@ -3,6 +3,10 @@
 // (PostgresConnection.h), rows held back to go out together (PostgresHeldRows.h), the tables themselves
 // (PostgresSchema.h, PostgresRules.h), the text of searches (PostgresSearch.h) and reading answers (PostgresValues.h).
 #include "storage/Store.h"
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
+#include "storage/PostgresQuery.h"
+#include "storage/PostgresSql.h"
 
 #include "basics/Crypto.h"
 #include "basics/Text.h"
@@ -19,10 +23,20 @@
 #include "storage/PostgresValues.h"
 #include "storage/RolledUp.h"
 
-#include <unordered_map>
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
+#include <functional>
+#include <iterator>
+#include <libpq-fe.h>
+#include <map>
+#include <memory>
 #include <optional>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -30,14 +44,56 @@ namespace Strata::Core
 	namespace
 	{
 
+		// What the answer to a page takes in memory while it is read, told to the page (FStorePage::Held) before a piece is copied.
+		class FAnswerBytes
+		{
+		public:
+			explicit FAnswerBytes(const FStorePage& InPage) noexcept
+				: Page(InPage)
+			{
+			}
+			// A piece has come: it and the copy of it are both there for a while.
+			void Expect(const PGresult* Piece)
+			{
+				const size_t Coming = Bytes + (2 * PQresultMemorySize(Piece));
+				if (Page.get().Held && Coming > Told + Step)
+				{
+					Page.get().Held(Coming);
+					Told = Coming;
+				}
+			}
+			void Add(const std::vector<FVal>& Line) noexcept
+			{
+				Bytes += BytesOf(Line);
+			}
+			void TellAll() const
+			{
+				if (Page.get().Held && (Bytes != 0U)) // nothing found: nothing to ask about
+				{
+					Page.get().Held(Bytes);
+				}
+			}
+
+		private:
+			// Rows that come one by one are told of together: who is told looks through all that an environment holds.
+			static constexpr size_t Step = size_t{64} << 10U;
+			std::reference_wrapper<const FStorePage> Page;
+			size_t Bytes = 0, Told = 0;
+		};
+
 		class FPostgresStore final : public IStore
 		{
 		public:
 			// `bFirst`: the connection that opens the database.
-			FPostgresStore(const std::string& InSettings, const std::string& InSchemaName, bool bFirst)
-				: Settings(InSettings), SchemaName(InSchemaName), Connection(InSettings, InSchemaName, bFirst)
+			FPostgresStore(std::string InSettings, std::string InSchemaName, bool bFirst)
+				: Settings(std::move(InSettings)), SchemaName(std::move(InSchemaName)), Connection(Settings, SchemaName, bFirst) // its own, which live as long as it
 			{
 			}
+			FPostgresStore(const FPostgresStore&) = delete;
+			FPostgresStore& operator=(const FPostgresStore&) = delete;
+			FPostgresStore(FPostgresStore&&) = delete;
+			FPostgresStore& operator=(FPostgresStore&&) = delete;
+			~FPostgresStore() override = default;
 
 			std::unique_ptr<IStore> Connect() override
 			{
@@ -49,10 +105,18 @@ namespace Strata::Core
 			}
 			void LimitTime(int Milliseconds) override
 			{
+				// speed: a journey of its own each transaction of a request; it could go with the BEGIN as a prepared statement
+				Limit("SELECT set_config('statement_timeout', $1, true)", Milliseconds);
+			}
+			void LimitLockWait(int Milliseconds) override
+			{
+				Limit("SELECT set_config('lock_timeout', $1, true)", Milliseconds);
+			}
+			void Limit(FSqlView Setting, int Milliseconds)
+			{
 				FParams Params;
 				Params.Add(FVal::OfStr(std::to_string(Milliseconds)));
-				// speed: a journey of its own each transaction of a request; it could go with the BEGIN as a prepared statement
-				Connection.RunPrepared("SELECT set_config('statement_timeout', $1, true)", Params, "limiting the time of the request");
+				Connection.RunPrepared(Setting, Params, "limiting the time of the request");
 			}
 			void Commit() override
 			{
@@ -91,7 +155,7 @@ namespace Strata::Core
 			{
 				return PQresultStatus(Connection.TryStatement("SELECT 1").get()) == PGRES_TUPLES_OK; // untested (never so): a new connection every time would only take longer
 			}
-			bool Reusable() override
+			bool Reusable() noexcept override
 			{
 				return Connection.IsIdle();
 			}
@@ -99,7 +163,7 @@ namespace Strata::Core
 			{
 				return Connection.ChangesNoted();
 			}
-			void BeginBatch() override
+			void BeginBatch() noexcept override
 			{
 				Held.BeginBatch();
 			}
@@ -117,6 +181,10 @@ namespace Strata::Core
 			void NoteMovesDone(const std::vector<FMovedColumn>& Moved) override
 			{
 				Schema.NoteMovesDone(Moved);
+			}
+			std::vector<std::string> NamesOfColumn(const std::string& Table, const std::string& Column) override
+			{
+				return Schema.NamesOfColumn(Table, Column);
 			}
 
 			void DeleteStored(const FStoredParts& Parts) override
@@ -171,7 +239,8 @@ namespace Strata::Core
 			{
 				FParams Params;
 				Params.Add(FVal::OfInt(Id));
-				FSql Names = "id", Marks = "$1";
+				FSql Names("id");
+				FSql Marks("$1");
 				for (const auto& [Key, Value] : Row)
 				{
 					Params.Add(Value);
@@ -208,24 +277,27 @@ namespace Strata::Core
 				std::vector<std::vector<FVal>> SentRows;
 				for (size_t Index = 0; Index < Ids.size() && Held.HasRows(); ++Index)
 				{
-					if (!Held.ChangeRow(Table, Ids[Index], Columns, Rows[Index])) // untested (always so): it is then sent as well, with the same values
+					if (!Held.ChangeRow(Table, Ids.at(Index), Columns, Rows.at(Index))) // untested (always so): it is then sent as well, with the same values
 					{
-						Sent.push_back(Ids[Index]);
-						SentRows.push_back(Rows[Index]);
+						Sent.push_back(Ids.at(Index));
+						SentRows.push_back(Rows.at(Index));
 					}
 				}
 				if (Held.HasRows() && Sent.size() < Ids.size()) // untested (never so): those that wait are then sent and changed there, which is only slower
 				{
-					return UpdateRows(Table, Columns, Sent, SentRows);
+					UpdateRows(Table, Columns, Sent, SentRows);
+					return;
 				}
 				FParams Params;
 				Params.AddIds(Ids);
-				FSql Sets, Names = "id", Arrays = "$1::bigint[]";
+				FSql Sets;
+				FSql Names("id");
+				FSql Arrays("$1::bigint[]");
 				for (size_t Column = 0; Column < Columns.size(); ++Column)
 				{
-					const FSql Alias = "c" + FSql::Number(static_cast<int64_t>(Column));
+					const FSql Alias = "c" + FSql::Number(NumberAs<int64_t>(Column));
 					Params.AddColumn(Rows, 0, Rows.size(), Column);
-					Sets += (Sets.IsEmpty() ? FSql() : FSql(", ")) + Connection.QuotedName(Columns[Column]) + " = v." + Alias + Types.CastTo(Table, Columns[Column]);
+					Sets += (Sets.IsEmpty() ? FSql() : FSql(", ")) + Connection.QuotedName(Columns.at(Column)) + " = v." + Alias + Types.CastTo(Table, Columns.at(Column));
 					Names += ", " + Alias;
 					Arrays += ", " + Params.LastPlace() + "::text[]";
 				}
@@ -247,31 +319,59 @@ namespace Strata::Core
 			// connection could still remember that there was none, after another made it (problem 393).
 			static constexpr const char* CounterOf = "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = $1::text AND n.nspname = current_schema() AND c.relkind = 'S'";
 
-			int64_t TakeFromCounter(const std::string& Name) override
+			int64_t BytesOnDisk() override
+			{
+				const FQueryResult Size = Statements.RunPrepared("SELECT pg_catalog.pg_database_size(pg_catalog.current_database())", FParams(), "asking how large the database is");
+				return WholeNumber(PQgetvalue(Size.get(), 0, 0)).value_or(0);
+			}
+
+			// The next number of the counter of this name; none when there is no such counter.
+			std::optional<int64_t> TakeNext(const std::string& Name)
 			{
 				FParams Params;
 				Params.Add(FVal::OfStr(Name));
-				const FSql Take = FSql("SELECT nextval(c.oid::regclass) ") + FSql(CounterOf);
-				FQueryResult Taken = Statements.RunPrepared(Take, Params, "taking from a counter");
-				if (PQntuples(Taken.get()) == 0)
-				{ // made on a connection of its own, committed at once: made in this transaction, anybody else who wants the
-					// same counter would wait until it ends
-					const FQueryResult SchemaNow = Statements.RunPrepared("SELECT current_schema()", FParams(), "making a counter");
-					const FSql Where = Connection.QuotedName(PQgetvalue(SchemaNow.get(), 0, 0)) + "." + Connection.QuotedName(Name);
-					const std::unique_ptr<IStore> Side = Connect();
-					static_cast<FPostgresStore&>(*Side).MakeCounter(Where);
-					Taken = Statements.RunPrepared(Take, Params, "taking from a counter");
+				const FQueryResult Taken = Statements.RunPrepared(FSql("SELECT nextval(c.oid::regclass) ") + FSql(CounterOf), Params, "taking from a counter");
+				return (PQntuples(Taken.get()) != 0) ? WholeNumber(PQgetvalue(Taken.get(), 0, 0)) : std::nullopt;
+			}
+			// The same counter as another build of the app names it, after the column that holds the values (RenamedColumns.h).
+			std::string NameInUse(const FCounter& Of)
+			{
+				return FCounter{.Table = Of.Table, .Column = NamesOfColumn(Of.Table, Of.Column).front(), .Id = Of.Id}.Name();
+			}
+
+			int64_t TakeFromCounter(const FCounter& Of) override
+			{
+				std::optional<int64_t> Taken = TakeNext(Of.Name());
+				if (Taken)
+				{
+					return *Taken;
 				}
-				if (PQntuples(Taken.get()) == 0)
+				const std::string Name = NameInUse(Of);
+				Taken = TakeNext(Name);
+				if (!Taken)
+				{
+					MakeCounterBeside(Name);
+					Taken = TakeNext(Name);
+				}
+				if (!Taken)
 				{
 					throw FFault("a counter that was made is not there"); // untested (never so): only if somebody removed it at that moment
 				}
-				return WholeNumber(PQgetvalue(Taken.get(), 0, 0)).value_or(0);
+				return *Taken;
+			}
+
+			// Makes a counter on a connection of its own, committed at once: made in this transaction, anybody else who wants
+			// the same counter would wait until it ends.
+			void MakeCounterBeside(const std::string& Name)
+			{
+				const FQueryResult SchemaNow = Statements.RunPrepared("SELECT current_schema()", FParams(), "making a counter");
+				const FSql Where = Connection.QuotedName(PQgetvalue(SchemaNow.get(), 0, 0)) + "." + Connection.QuotedName(Name);
+				FPostgresStore(Settings, SchemaName, false).MakeCounter(Where);
 			}
 
 			// Makes a counter outside any transaction, at `Where` (its schema and name, quoted); one made by another at the
 			// same moment is taken as it is.
-			void MakeCounter(const FSql& Where)
+			void MakeCounter(FSqlView Where)
 			{
 				try
 				{
@@ -279,27 +379,64 @@ namespace Strata::Core
 				}
 				catch (const FError&) // untested: only when two make the same counter at the same moment
 				{
+					FParams Params;                                                                                                            // untested: as above
+					Params.Add(FVal::OfStr(std::string(Where.Text())));                                                                        // untested: as above
+					if (PQgetisnull(Statements.RunPrepared("SELECT to_regclass($1::text)", Params, "looking for a counter").get(), 0, 0) != 0) // untested: as above
+					{
+						throw; // untested: nobody made it: the reason it could not be made is told, not that it is missing
+					}
 				}
 			}
 
-			int64_t CounterTaken(const std::string& Name) override
+			int64_t CounterTaken(const FCounter& Of) override
 			{
 				FParams Params;
-				Params.Add(FVal::OfStr(Name));
-				const FQueryResult Got = Statements.RunPrepared("SELECT COALESCE(last_value + 1, 0) FROM pg_sequences WHERE schemaname = current_schema() AND sequencename = $1::text", Params, "reading a counter");
+				Params.Add(FVal::OfStr(Of.Name()));
+				Params.Add(FVal::OfStr(NameInUse(Of)));
+				// its own name first, as TakeFromCounter
+				const FQueryResult Got = Statements.RunPrepared("SELECT COALESCE(last_value + 1, 0) FROM pg_sequences WHERE schemaname = current_schema() AND sequencename IN ($1::text, $2::text) "
+				                                                "ORDER BY sequencename = $1::text DESC LIMIT 1",
+				                                                Params, "reading a counter");
 				return PQntuples(Got.get()) == 0 ? 0 : WholeNumber(PQgetvalue(Got.get(), 0, 0)).value_or(0);
+			}
+
+			// Changes this counter as `How` says, under each of its names there is. Gives whether there is any.
+			bool ChangeCounter(const FCounter& Of, FSqlView How, const char* Doing)
+			{
+				bool bThere = false;
+				for (const std::string& Name : {Of.Name(), NameInUse(Of)}) // untested (the same twice): what was done is done again, the same
+				{
+					FParams Params;
+					Params.Add(FVal::OfStr(Name));
+					if (PQntuples(Statements.RunPrepared(FSql("SELECT 1 ") + FSql(CounterOf), Params, "looking for a counter").get()) > 0)
+					{
+						Statements.RunStatement("ALTER SEQUENCE " + Connection.QuotedName(Name) + How, Doing);
+						bThere = true;
+					}
+				}
+				return bThere;
+			}
+
+			// PostgreSQL has no statement that only locks a sequence. One that says again that no column owns it changes nothing,
+			// and its lock is kept to the end of the transaction as nextval's is: the one waits for the other. One that is not
+			// there yet is made first, or whoever makes it would take from it while this transaction believes that nobody did.
+			// review: that nextval's and ALTER SEQUENCE's locks exclude each other until both transactions end, in every supported version
+			void LockCounter(const FCounter& Of) override
+			{
+				const FSql OnlyLock(" OWNED BY NONE");
+				constexpr const char* Doing = "keeping a counter";
+				if (!ChangeCounter(Of, OnlyLock, Doing))
+				{
+					MakeCounterBeside(NameInUse(Of));
+					ChangeCounter(Of, OnlyLock, Doing);
+				}
 			}
 
 			// Started again, not dropped: taken back with the transaction, and whoever takes from it meanwhile waits for the
 			// commit; dropped, another connection would still find the old one and not make it again.
-			void ForgetCounter(const std::string& Name) override
+			void ForgetCounter(const FCounter& Of) override
 			{
-				FParams Params;
-				Params.Add(FVal::OfStr(Name));
-				if (PQntuples(Statements.RunPrepared(FSql("SELECT 1 ") + FSql(CounterOf), Params, "looking for a counter").get()) > 0)
-				{
-					Statements.RunStatement("ALTER SEQUENCE " + Connection.QuotedName(Name) + " RESTART", "starting a counter again");
-				}
+				ChangeCounter(Of, " RESTART", "starting a counter again");
 			}
 
 			void LockRow(const std::string& Table, st_id Id) override
@@ -312,10 +449,32 @@ namespace Strata::Core
 
 			void LockKey(const std::string& Key) override
 			{
+				KeepName(true, Key);
+			}
+			bool TakeKeyIfFree(const std::string& Key) override
+			{
+				const FQueryResult Kept = KeepName(false, Key);
+				return std::string_view(PQgetvalue(Kept.get(), 0, 0)) == "t";
+			}
+
+			// The lock's 64 bits are in two columns of pg_locks, each as a number without a sign. Since when it is connected, the
+			// database tells only a superuser and whoever has the holder's rights.
+			std::string KeyHolder(const std::string& Key) override
+			{
 				FParams Params;
 				Params.Add(FVal::OfStr(Key));
-				// The name's 64-bit hash is the lock: two names with one hash only wait for each other, which is safe.
-				Statements.RunPrepared("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", Params, "keeping a name");
+				const FQueryResult Holders = Statements.RunPrepared(
+					"SELECT COALESCE(NULLIF(a.application_name, ''), 'a program') || ' (process ' || a.pid || COALESCE(', connected since ' || date_trunc('second', a.backend_start), '') || ')' FROM pg_catalog.pg_locks l "
+					"JOIN pg_catalog.pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1 "
+					"AND l.database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database()) "
+					"AND ((l.classid::bigint << 32) | l.objid::bigint) = hashtextextended(concat_ws(chr(31), current_schema(), $1::text), 0) LIMIT 1",
+					Params, "asking who keeps a name");
+				return (PQntuples(Holders.get()) != 0) ? PQgetvalue(Holders.get(), 0, 0) : "";
+			}
+
+			void LiftTimeLimits() override
+			{
+				Connection.LiftTimeLimits();
 			}
 
 			std::vector<st_id> LockUnchanged(const std::string& Table, const std::vector<st_id>& Ids, const std::vector<int64_t>& Stamps) override
@@ -327,15 +486,16 @@ namespace Strata::Core
 				// sees another's before it is committed. The stamp has 32 bits, pg_xact_status asks for all 64: those of the
 				// transaction now, moved by how far the two are apart. After a wait for a row, PostgreSQL asks all this again of
 				// the version the other one left.
-				const FSql Whole = "(own.now + ((seen.stamp_now - (own.now & 4294967295) + 6442450944) % 4294967296) - 2147483648)";
+				const FSql Whole("(own.now + ((seen.stamp_now - (own.now & 4294967295) + 6442450944) % 4294967296) - 2147483648)");
 				const FSql Sql = "SELECT seen.id FROM (SELECT t.id, t.xmin::text::bigint AS stamp_now, known.stamp FROM " + Connection.QuotedName(Table) +
 				                 " t JOIN unnest($1::bigint[], $2::bigint[]) AS known(id, stamp) ON t.id = known.id ORDER BY t.id FOR NO KEY UPDATE OF t) seen,"
 				                 " (SELECT pg_current_xact_id()::text::bigint AS now) own WHERE CASE WHEN seen.stamp_now = seen.stamp THEN true"
 				                 " ELSE COALESCE(pg_xact_status(" +
 				                 Whole + "::text::xid8) = 'in progress', false) END";
-				std::vector<st_id> Unchanged, Others;
-				TakeIds(Statements.RunPrepared(Sql, Params, "locking records", true), Unchanged);
-				std::ranges::sort(Unchanged); // untested: PostgreSQL gives them in id order already, which SQL does not promise of the outer query
+				std::vector<st_id> Unchanged;
+				std::vector<st_id> Others;
+				TakeIds(Statements.RunPrepared(Sql, Params, "locking records", true).get(), Unchanged);
+				std::ranges::stable_sort(Unchanged); // untested: PostgreSQL gives them in id order already, which SQL does not promise of the outer query
 				std::ranges::copy_if(Ids, std::back_inserter(Others), [&](st_id Id)
 				{ return !std::ranges::binary_search(Unchanged, Id); });
 				return Others;
@@ -343,7 +503,8 @@ namespace Strata::Core
 
 			std::optional<int64_t> Increment(const std::string& Table, const std::string& Column, st_id Id, int64_t By, std::optional<int64_t> Lowest) override
 			{
-				const FSql ColumnText = Connection.QuotedName(Column), Sum = "COALESCE(" + ColumnText + ", 0) + $1::bigint";
+				const FSql ColumnText = Connection.QuotedName(Column);
+				const FSql Sum = "COALESCE(" + ColumnText + ", 0) + $1::bigint";
 				FParams Params;
 				Params.Add(FVal::OfInt(By));
 				Params.Add(FVal::OfInt(Id));
@@ -354,13 +515,13 @@ namespace Strata::Core
 					Limit = " AND " + Sum + " >= $3::bigint";
 				}
 				// The row stays locked until the transaction ends: numbers are given out in order, with no gaps.
-				FQueryResult Result = Statements.RunPrepared("UPDATE " + Connection.QuotedName(Table) + " SET " + ColumnText + " = " + Sum + " WHERE id = $2::bigint" + Limit + " RETURNING " + ColumnText + " - $1::bigint", Params,
-				                                             "taking the next number");
+				FQueryResult const Result = Statements.RunPrepared("UPDATE " + Connection.QuotedName(Table) + " SET " + ColumnText + " = " + Sum + " WHERE id = $2::bigint" + Limit + " RETURNING " + ColumnText + " - $1::bigint", Params,
+				                                                   "taking the next number");
 				if (PQntuples(Result.get()) == 1)
 				{
-					return std::strtoll(PQgetvalue(Result.get(), 0, 0), nullptr, 10);
+					return WholeNumber(PQgetvalue(Result.get(), 0, 0)).value_or(0);
 				}
-				if (!Lowest || Read(Table, {Id}, {})[0].empty()) // untested: without a limit only a row that is not there changes nothing; nothing is ever given back then
+				if (!Lowest || Read(Table, {Id}, {}, nullptr).at(0).empty()) // untested: without a limit only a row that is not there changes nothing; nothing is ever given back then
 				{
 					throw FError("the record does not exist");
 				}
@@ -375,12 +536,14 @@ namespace Strata::Core
 				{
 					FVal Amount;
 					Amount.Type = ST_FLOAT;
-					Amount.FloatValue = Amounts[Index];
+					Amount.FloatValue = Amounts.at(Index);
 					return Amount;
 				});
 				// A column with decimals kept is numeric and rounds as RoundDigits does (halves away from zero); one without is
 				// double precision, and adds as the memory store does.
-				const FSql ColumnText = Connection.QuotedName(Column), Name = Connection.QuotedName(Table), Sum = "COALESCE(taken.was, 0) + given.amount";
+				const FSql ColumnText = Connection.QuotedName(Column);
+				const FSql Name = Connection.QuotedName(Table);
+				const FSql Sum("COALESCE(taken.was, 0) + given.amount");
 				const FSql Kept = Digits >= 0 ? FSql("round(") + Sum + ", " + FSql::Number(Digits) + ")" : Sum;
 				// The rows are taken in the order of their ids first, then added to: two who add to the same rows never wait for
 				// each other. What each held is read under the lock, so nothing another added meanwhile is lost.
@@ -389,9 +552,9 @@ namespace Strata::Core
 				                 "[]) AS given(id, amount) ON given.id = taken.id WHERE t.id = taken.id AND (SELECT count(*) FROM taken) = cardinality($1::bigint[]) RETURNING t.id, taken.was";
 				const FQueryResult Result = Statements.RunPrepared(Sql, Params, "adding to numbers", true);
 				std::unordered_map<st_id, FVal> Was;
-				for (int Row = 0, RowCount = PQntuples(Result.get()); Row < RowCount; ++Row)
+				for (const int Row : RowNumbers(Result.get()))
 				{
-					Was.emplace(IdAt(Result, Row), ValueAt(Result.get(), Row, 1));
+					Was.emplace(IdAt(Result.get(), Row), ValueAt(Result.get(), Row, 1));
 				}
 				std::vector<FVal> Before;
 				for (const st_id Id : Ids)
@@ -413,89 +576,144 @@ namespace Strata::Core
 			{
 				FParams Params;
 				const FSql Sql = FSearchText(Connection, Table, Terms, Params).Records(Page, ColumnList);
-				FQueryResult Result = Statements.RunPrepared(Sql, Params, "searching", true);
-				const int RowCount = PQntuples(Result.get());
+				const int Width = NumberAs<int>(ColumnList.size());
 				Ids.clear();
 				Rows.clear();
-				Ids.reserve(static_cast<size_t>(RowCount));
-				Rows.reserve(static_cast<size_t>(RowCount));
-				for (int Row = 0; Row < RowCount; ++Row)
+				FAnswerBytes Taken(Page);
+				Statements.RunInPieces(Sql, Params, "searching", [&](const PGresult* Piece)
 				{
-					Ids.push_back(IdAt(Result, Row));
-					std::vector<FVal> Line;
-					Line.reserve(ColumnList.size());
-					for (size_t Column = 0; Column < ColumnList.size(); ++Column)
+					Taken.Expect(Piece);
+					for (const int Row : RowNumbers(Piece))
 					{
-						Line.push_back(ValueAt(Result.get(), Row, static_cast<int>(Column + 1)));
+						Ids.push_back(IdAt(Piece, Row));
+						std::vector<FVal> Line;
+						Line.reserve(ColumnList.size());
+						for (int Column = 1; Column <= Width; ++Column) // after the id
+						{
+							Line.push_back(ValueAt(Piece, Row, Column));
+						}
+						Taken.Add(Line);
+						Rows.push_back(std::move(Line));
 					}
-					Rows.push_back(std::move(Line));
+				}, Page.Held ? OneByOne : OfTexts);
+				Taken.TellAll();
+			}
+
+			// What a read of many records asks for a column: a text only where its record's are not long, which `Bytes` says.
+			FSql ColumnUnless(const std::string& Column, const FLongTexts& LongTexts, FSqlView Bytes)
+			{
+				const bool bText = std::ranges::any_of(LongTexts.Columns, [&](const auto& One) noexcept
+				{ return One.first == Column; });
+				return bText ? "CASE WHEN " + Bytes + " <= $2::bigint THEN " + Connection.QuotedName(Column) + " END" : Connection.QuotedName(Column);
+			}
+
+			// How long these texts of a record are together. PostgreSQL knows the length of a text without reading it, but not
+			// that of a document as text.
+			FSql LengthOf(const FLongTexts& LongTexts)
+			{
+				FSql Out("(0::bigint"); // three of them may be more than an integer holds
+				for (const auto& [Column, Type] : LongTexts.Columns)
+				{
+					Out += "+coalesce(octet_length(" + Connection.QuotedName(Column) + (Type == ST_F_JSON ? FSql("::text") : FSql()) + "),0)";
+				}
+				return Out + ")";
+			}
+
+			// Each id with its place in the list, in the order of the ids; an id may be there more than once.
+			static std::vector<std::pair<st_id, size_t>> PlacesOf(const std::vector<st_id>& Ids)
+			{
+				std::vector<std::pair<st_id, size_t>> Out;
+				Out.reserve(Ids.size());
+				for (size_t Index = 0; Index < Ids.size(); ++Index)
+				{
+					Out.emplace_back(Ids.at(Index), Index);
+				}
+				std::ranges::stable_sort(Out);
+				return Out;
+			}
+
+			// Puts the records of a piece of an answer where they are asked for. One whose texts are long is only noted.
+			// speed: each row is built as a vector of its own, to be copied into the cache's columns after. Filling the columns
+			// straight from the answer would save an allocation or two per row: this is the path of every read in a loop.
+			static void TakeRecords(const PGresult* Piece, const std::vector<std::pair<st_id, size_t>>& Where, size_t Columns, FLongTexts* LongTexts, std::vector<std::vector<FVal>>& Out)
+			{
+				const int Width = NumberAs<int>(Columns);
+				for (const int Row : RowNumbers(Piece))
+				{
+					const st_id Id = IdAt(Piece, Row);
+					const uint64_t Long = (LongTexts != nullptr) ? NumberAs<uint64_t>(IdAt(Piece, Row, Width + 1)) : 0;
+					for (auto At = std::ranges::lower_bound(Where, std::pair(Id, size_t{0})); At != Where.end() && At->first == Id; ++At)
+					{
+						const size_t Index = At->second;
+						if ((LongTexts != nullptr) && Long > LongTexts->Longest)
+						{
+							LongTexts->Left.emplace_back(Index, Long);
+							continue;
+						}
+						std::vector<FVal>& Line = Out.at(Index);
+						Line.reserve(std::max<size_t>(Columns, 1));
+						for (int Column = 1; Column <= Width; ++Column) // after the id
+						{
+							Line.push_back(ValueAt(Piece, Row, Column));
+						}
+						if (Columns == 0)
+						{
+							Line.push_back(FVal{});
+						}
+					}
 				}
 			}
 
-			std::vector<std::vector<FVal>> Read(const std::string& Table, const std::vector<st_id>& Ids,
-			                                    const std::vector<std::string>& ColumnList) override
+			// speed: a read of many records adds up the lengths of their texts, which costs PostgreSQL a few hundredths of a
+			// millisecond for a page of a list.
+			std::vector<std::vector<FVal>> Read(const std::string& Table, const std::vector<st_id>& Ids, const std::vector<std::string>& ColumnList, FLongTexts* LongTexts) override
 			{
 				std::vector<std::vector<FVal>> Out(Ids.size());
 				if (Ids.empty())
 				{
 					return Out;
 				}
-				FSql Sql = "SELECT id";
+				FSql Sql("SELECT id");
+				const FSql Bytes = (LongTexts != nullptr) ? LengthOf(*LongTexts) : FSql();
 				for (const std::string& Column : ColumnList)
 				{
-					Sql += "," + Connection.QuotedName(Column);
+					Sql += "," + ((LongTexts != nullptr) ? ColumnUnless(Column, *LongTexts, Bytes) : Connection.QuotedName(Column));
 				}
 				FParams Params;
 				Params.AddIds(Ids);
-				FQueryResult Result = Statements.RunPrepared(Sql + " FROM " + Connection.QuotedName(Table) + " WHERE id = ANY($1::bigint[])", Params, "reading records", true);
-
-				// speed: each row is built as a vector of its own, to be copied into the cache's columns
-				// after. Filling the columns straight from the answer would save an allocation or two per
-				// row: this is the path of every read in a loop.
-				std::vector<std::pair<st_id, size_t>> Where; // in the order of the ids; an id may be asked for more than once
-				Where.reserve(Ids.size());
-				for (size_t Index = 0; Index < Ids.size(); ++Index)
+				if (LongTexts != nullptr)
 				{
-					Where.emplace_back(Ids[Index], Index);
+					Sql += "," + Bytes;
+					Params.Add(FVal::OfInt(NumberAs<int64_t>(LongTexts->Longest)));
 				}
-				std::sort(Where.begin(), Where.end());
-				for (int Row = 0, RowCount = PQntuples(Result.get()); Row < RowCount; ++Row)
+				const std::vector<std::pair<st_id, size_t>> Where = PlacesOf(Ids);
+				Statements.RunInPieces(Sql + " FROM " + Connection.QuotedName(Table) + " WHERE id = ANY($1::bigint[])", Params, "reading records", [&](const PGresult* Piece)
+				{ TakeRecords(Piece, Where, ColumnList.size(), LongTexts, Out); }, OfTexts);
+				if (LongTexts != nullptr)
 				{
-					const st_id Id = IdAt(Result, Row);
-					for (auto At = std::lower_bound(Where.begin(), Where.end(), std::pair(Id, size_t(0))); At != Where.end() && At->first == Id; ++At)
-					{
-						const size_t Index = At->second;
-						Out[Index].reserve(std::max<size_t>(ColumnList.size(), 1));
-						for (size_t Count = 0; Count < ColumnList.size(); ++Count)
-						{
-							Out[Index].push_back(ValueAt(Result.get(), Row, static_cast<int>(Count + 1)));
-						}
-						if (ColumnList.empty())
-						{
-							Out[Index].push_back(FVal{});
-						}
-					}
+					std::ranges::stable_sort(LongTexts->Left); // PostgreSQL answers in an order of its own
 				}
 				return Out;
 			}
 
 			std::vector<st_id> Search(const std::string& Table, const std::vector<FStoreTerm>& Terms, const FStorePage& Page) override
 			{
-				if (Page.From)
+				std::vector<st_id> Out;
+				if (Page.From != 0)
 				{
-					return SearchFrom(Table, Terms, Page);
+					Out = SearchFrom(Table, Terms, Page);
+					return Out;
 				}
-				if (Page.bBefore && Page.Offset)
+				if (Page.bBefore && (Page.Offset != 0U))
 				{
 					throw FError("a search that ends where the records do skips none");
 				}
 				FParams Params;
 				const FSql Sql = FSearchText(Connection, Table, Terms, Params).Records(Page, {}); // the last page: every key turned
-				std::vector<st_id> Out;
-				TakeIds(Statements.RunPrepared(Sql, Params, "searching", true), Out);
+				TakeFound(Sql, Params, "searching", Page, Out);
 				if (Page.bBefore)
 				{
-					std::reverse(Out.begin(), Out.end()); // read backwards, from the end
+					std::ranges::reverse(Out); // read backwards, from the end
 				}
 				return Out;
 			}
@@ -512,25 +730,47 @@ namespace Strata::Core
 				}
 				FParams Params;
 				const FSql Sql = FSearchText(Connection, Table, Terms, Params).Totals(By, Aggregates, Page);
-				FQueryResult Result = Statements.RunPrepared(Sql, Params, "working out totals");
-				const int Width = static_cast<int>(By.size() + Aggregates.size() + (Page.Sets.empty() ? 0 : 1)); // with sets, the set's place first
+				return LinesOf(Sql, Params, HoldTexts(By, Aggregates), By.size() + Aggregates.size() + (Page.Sets.empty() ? 0 : 1), Page); // with sets, the set's place first
+			}
+
+			// Whether the lines of a grouping may hold texts of any length: what is grouped by, or the least or most of one.
+			static bool HoldTexts(const std::vector<FStoreGroup>& By, const std::vector<FStoreAggregate>& Aggregates)
+			{
+				const auto IsText = [](uint32_t Ftype) noexcept
+				{ return Ftype == ST_F_CHAR || Ftype == ST_F_TEXT || Ftype == ST_F_HTML; };
+				return std::ranges::any_of(By, IsText, &FStoreGroup::Ftype) || std::ranges::any_of(Aggregates, IsText, &FStoreAggregate::Ftype); // a count of texts is a number, and only read a little slower
+			}
+
+			// The lines of a grouping, read as they come: what they take is asked meanwhile, and of each piece before it is copied
+			// (FStorePage::Held).
+			std::vector<std::vector<FVal>> LinesOf(FSqlView Sql, const FParams& Params, bool bTexts, size_t Width, const FStorePage& Page)
+			{
+				const int Columns = NumberAs<int>(Width);
 				std::vector<std::vector<FVal>> Out;
-				for (int Row = 0, RowCount = PQntuples(Result.get()); Row < RowCount; ++Row)
+				FAnswerBytes Taken(Page);
+				Statements.RunInPieces(Sql, Params, "working out totals", [&](const PGresult* Piece)
 				{
-					std::vector<FVal> Line;
-					for (int Column = 0; Column < Width; ++Column)
+					Taken.Expect(Piece);
+					for (const int Row : RowNumbers(Piece))
 					{
-						Line.push_back(ValueAt(Result.get(), Row, Column));
+						std::vector<FVal>& Line = Out.emplace_back();
+						Line.reserve(Width);
+						for (int Column = 0; Column < Columns; ++Column)
+						{
+							Line.push_back(ValueAt(Piece, Row, Column));
+						}
+						Taken.Add(Line);
 					}
-					Out.push_back(std::move(Line));
-				}
+				}, FPieces{.Rows = bTexts ? 1 : 1000});
+				Taken.TellAll();
 				return Out;
 			}
 
 			// Grouping sets from one statement over the finest groups, which PostgreSQL reads in parallel where GROUPING SETS
 			// reads with one process; none when the finest groups are more than the lines asked for, as GROUPING SETS then
 			// reads fewer.
-			// review: that the added-up totals and their order are those of GROUPING SETS for every kind of grouping
+			// review: the totals and their order are those of GROUPING SETS, but for the last digits of sums of doubles, and the
+			// least and most of a text in a database made with another collation than Strata's own
 			std::optional<std::vector<std::vector<FVal>>> RolledUpSets(const std::string& Table, const std::vector<FStoreTerm>& Terms, const std::vector<FStoreGroup>& By,
 			                                                           const std::vector<FStoreAggregate>& Aggregates, const FStorePage& Page)
 			{
@@ -543,9 +783,9 @@ namespace Strata::Core
 				std::vector<FStoreGroup> Finest;
 				for (size_t Index = 0; Index < By.size(); ++Index)
 				{
-					if (Used >> Index & 1)
+					if ((Used >> Index & 1U) != 0U)
 					{
-						Finest.push_back(By[Index]);
+						Finest.push_back(By.at(Index));
 					}
 				}
 				if (Finest.empty())
@@ -554,30 +794,21 @@ namespace Strata::Core
 				}
 				const std::vector<FStoreAggregate> Asked = FineTotals(Aggregates);
 				FParams Params;
-				const FSql Sql = FSearchText(Connection, Table, Terms, Params).FinestTotals(Finest, Asked, Page.Limit ? Page.Limit + 1 : 0);
-				FQueryResult Result = Statements.RunPrepared(Sql, Params, "working out totals");
-				const int Rows = PQntuples(Result.get()), Width = static_cast<int>(Finest.size() * 2 + Asked.size());
-				if (Page.Limit && Rows > static_cast<int>(Page.Limit))
+				const FSql Sql = FSearchText(Connection, Table, Terms, Params).FinestTotals(Finest, Asked, (Page.Limit != 0U) ? Page.Limit + 1 : 0);
+				const std::vector<std::vector<FVal>> Fine = LinesOf(Sql, Params, HoldTexts(Finest, Asked), (Finest.size() * 2) + Asked.size(), Page);
+				if ((Page.Limit != 0U) && Fine.size() > Page.Limit)
 				{
 					return std::nullopt;
 				}
-				std::vector<std::vector<FVal>> Fine(static_cast<size_t>(Rows));
-				for (int Row = 0; Row < Rows; ++Row)
-				{
-					for (int Column = 0; Column < Width; ++Column)
-					{
-						Fine[static_cast<size_t>(Row)].push_back(ValueAt(Result.get(), Row, Column));
-					}
-				}
-				return RollUp(Fine, Used, By.size(), Aggregates, Page.Sets, Page.Limit);
+				return RollUp(Fine, Used, By.size(), Aggregates, Page);
 			}
 
 			int64_t Count(const std::string& Table, const std::vector<FStoreTerm>& Terms, uint32_t Most) override
 			{
 				FParams Params;
 				const FSql Sql = FSearchText(Connection, Table, Terms, Params).Count(Most);
-				FQueryResult Result = Statements.RunPrepared(Sql, Params, "counting");
-				return std::strtoll(PQgetvalue(Result.get(), 0, 0), nullptr, 10);
+				FQueryResult const Result = Statements.RunPrepared(Sql, Params, "counting");
+				return WholeNumber(PQgetvalue(Result.get(), 0, 0)).value_or(0);
 			}
 
 			FIdPairs Children(const std::string& Table, const std::string& Column, const std::vector<st_id>& Parents) override
@@ -589,8 +820,7 @@ namespace Strata::Core
 				const FSql ColumnText = Connection.QuotedName(Column);
 				FParams Params;
 				Params.AddIds(Parents);
-				return ReadPairs(Statements.RunPrepared("SELECT " + ColumnText + ", id FROM " + Connection.QuotedName(Table) + " WHERE " + ColumnText + " = ANY($1::bigint[]) ORDER BY 1, 2", Params,
-				                                        "listing related records", true));
+				return PairsOf("SELECT " + ColumnText + ", id FROM " + Connection.QuotedName(Table) + " WHERE " + ColumnText + " = ANY($1::bigint[]) ORDER BY 1, 2", Params, "listing related records");
 			}
 
 			// ---- links ----
@@ -601,11 +831,11 @@ namespace Strata::Core
 				{
 					return {};
 				}
-				const FSql FirstColumn = Connection.QuotedName(RelationTable.HolderColumn), SecondColumn = Connection.QuotedName(RelationTable.LinkedColumn);
+				const FSql FirstColumn = Connection.QuotedName(RelationTable.HolderColumn);
+				const FSql SecondColumn = Connection.QuotedName(RelationTable.LinkedColumn);
 				FParams Params;
 				Params.AddIds(FirstIds);
-				return ReadPairs(Statements.RunPrepared("SELECT " + FirstColumn + ", " + SecondColumn + " FROM " + Connection.QuotedName(RelationTable.Table) + " WHERE " + FirstColumn + " = ANY($1::bigint[]) ORDER BY 1, 2", Params,
-				                                        "reading links", true));
+				return PairsOf("SELECT " + FirstColumn + ", " + SecondColumn + " FROM " + Connection.QuotedName(RelationTable.Table) + " WHERE " + FirstColumn + " = ANY($1::bigint[]) ORDER BY 1, 2", Params, "reading links");
 			}
 
 			void RelAdd(const FRelSpec& RelationTable, st_id FirstId, const std::vector<st_id>& SecondIds, bool bCertain) override
@@ -629,14 +859,14 @@ namespace Strata::Core
 
 			void RelRemove(const FRelSpec& RelationTable, const std::vector<st_id>& FirstIds, const std::vector<st_id>* SecondIds) override
 			{
-				if (FirstIds.empty() || (SecondIds && SecondIds->empty()))
+				if (FirstIds.empty() || ((SecondIds != nullptr) && SecondIds->empty()))
 				{
 					return;
 				}
 				FParams Params;
 				Params.AddIds(FirstIds);
 				FSql Sql = "DELETE FROM " + Connection.QuotedName(RelationTable.Table) + " WHERE " + Connection.QuotedName(RelationTable.HolderColumn) + " = ANY($1::bigint[])";
-				if (SecondIds)
+				if (SecondIds != nullptr)
 				{
 					Params.AddIds(*SecondIds);
 					Sql += " AND " + Connection.QuotedName(RelationTable.LinkedColumn) + " = ANY($2::bigint[])";
@@ -646,14 +876,26 @@ namespace Strata::Core
 
 			std::string Fingerprint() override
 			{
-				FQueryResult Result = Statements.RunPrepared(FSql("SELECT ") + FSql(DatabaseFingerprintSql) + FSql("current_schema()"), FParams{}, "reading what tells the database apart");
+				FQueryResult const Result = Statements.RunPrepared(FSql("SELECT ") + FSql(DatabaseFingerprintSql) + FSql("current_schema()"), FParams{}, "reading what tells the database apart");
 				return PQntuples(Result.get()) == 1 ? PQgetvalue(Result.get(), 0, 0) : std::string();
+			}
+
+			std::string RunningSince() override
+			{
+				FQueryResult const Result = Statements.RunPrepared(FSql("SELECT ") + FSql(DatabaseRunningSql), FParams{}, "reading when PostgreSQL was started");
+				return PQgetvalue(Result.get(), 0, 0);
+			}
+
+			bool KnowsUnicodeCapitals() override
+			{
+				FQueryResult const Result = Statements.RunPrepared("SELECT lower(U&'\\00C9') = U&'\\00E9'", FParams{}, "asking how capitals are told");
+				return std::string_view(PQgetvalue(Result.get(), 0, 0)) == "t";
 			}
 
 			int64_t ClockMicros() override
 			{
-				FQueryResult Result = Statements.RunPrepared("SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint", FParams{}, "reading the database's clock");
-				return std::strtoll(PQgetvalue(Result.get(), 0, 0), nullptr, 10);
+				FQueryResult const Result = Statements.RunPrepared("SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint", FParams{}, "reading the database's clock");
+				return WholeNumber(PQgetvalue(Result.get(), 0, 0)).value_or(0);
 			}
 
 			// Read first, as it is there nearly always; servers that make it at once keep whichever came first.
@@ -662,7 +904,7 @@ namespace Strata::Core
 				FParams Params;
 				Params.Add(FVal::OfStr(std::string(Name)));
 				// untested (always so): only spares the write of one that is there, which changes nothing
-				if (FQueryResult Kept = Statements.RunPrepared("SELECT value FROM strata_secret WHERE name = $1", Params, "reading a secret of the database"); PQntuples(Kept.get()) == 1)
+				if (FQueryResult const Kept = Statements.RunPrepared("SELECT value FROM strata_secret WHERE name = $1", Params, "reading a secret of the database"); PQntuples(Kept.get()) == 1)
 				{
 					return PQgetvalue(Kept.get(), 0, 0);
 				}
@@ -671,17 +913,42 @@ namespace Strata::Core
 				Made.Add(FVal::OfStr(Crypto::Hex(Crypto::RandomBytes(32))));
 				FPostgresStore Apart(Settings, SchemaName, false);
 				Apart.Statements.RunPrepared("INSERT INTO strata_secret (name, value) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING", Made, "keeping a secret of the database");
-				FQueryResult Kept = Statements.RunPrepared("SELECT value FROM strata_secret WHERE name = $1", Params, "reading a secret of the database");
+				FQueryResult const Kept = Statements.RunPrepared("SELECT value FROM strata_secret WHERE name = $1", Params, "reading a secret of the database");
 				return PQgetvalue(Kept.get(), 0, 0);
 			}
 
 			// ---- the installed apps ----
 
+			std::map<std::string, std::string> LoadAppBuilds() override
+			{
+				const FQueryResult Result = Statements.RunPrepared("SELECT name, build FROM strata_app_build", FParams{}, "reading the builds of the apps");
+				std::map<std::string, std::string> Out;
+				for (const int Row : RowNumbers(Result.get()))
+				{
+					Out.emplace(PQgetvalue(Result.get(), Row, 0), PQgetvalue(Result.get(), Row, 1));
+				}
+				return Out;
+			}
+
+			void KeepAppBuild(const std::string& App, const std::string& Build) override
+			{
+				FParams Params;
+				Params.Add(FVal::OfStr(App));
+				if (Build.empty())
+				{
+					Statements.RunPrepared("DELETE FROM strata_app_build WHERE name = $1", Params, "forgetting the build of an app");
+					return;
+				}
+				Params.Add(FVal::OfStr(Build));
+				Statements.RunPrepared("INSERT INTO strata_app_build (name, build) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET build = EXCLUDED.build", Params,
+				                       "noting the build of an app");
+			}
+
 			std::vector<std::string> LoadApps() override
 			{
-				FQueryResult Result = Statements.RunPrepared("SELECT name FROM strata_app ORDER BY name", FParams{}, "reading the installed apps");
+				FQueryResult const Result = Statements.RunPrepared("SELECT name FROM strata_app ORDER BY name", FParams{}, "reading the installed apps");
 				std::vector<std::string> Out;
-				for (int Row = 0, RowCount = PQntuples(Result.get()); Row < RowCount; ++Row)
+				for (const int Row : RowNumbers(Result.get()))
 				{
 					Out.emplace_back(PQgetvalue(Result.get(), Row, 0));
 				}
@@ -706,48 +973,66 @@ namespace Strata::Core
 			}
 
 		private:
-			static void TakeIds(const FQueryResult& Result, std::vector<st_id>& Out)
+			FIdPairs PairsOf(FSqlView Sql, const FParams& Params, const char* Doing)
 			{
-				for (int Row = 0, RowCount = PQntuples(Result.get()); Row < RowCount; ++Row)
+				FIdPairs Out;
+				Statements.RunInPieces(Sql, Params, Doing, [&](const PGresult* Piece)
+				{ TakePairs(Piece, Out); }, OfIds);
+				return Out;
+			}
+
+			// Adds the ids a search finds. Where the page asks what they take (FStorePage::Held) they are read a piece at a time, and
+			// it is asked before room is made for more.
+			void TakeFound(FSqlView Sql, const FParams& Params, const char* Doing, const FStorePage& Page, std::vector<st_id>& Out)
+			{
+				Statements.RunInPieces(Sql, Params, Doing, [&](const PGresult* Piece)
 				{
-					Out.push_back(IdAt(Result, Row));
-				}
+					const size_t Needed = Out.size() + NumberAs<size_t>(PQntuples(Piece));
+					if (Page.Held && Needed > Out.capacity())
+					{
+						const size_t Room = std::max(Needed, 2 * Out.capacity());
+						Page.Held((Out.capacity() + Room) * sizeof(st_id)); // the old room and the new are both there while it grows
+						Out.reserve(Room);
+					}
+					TakeIds(Piece, Out);
+				}, OfIds);
 			}
 
 			// A page that starts at a record (or ends before it): the start's order keys first, then the records from there,
 			// each side of where records without a first key stand read on its own, so that an index can take each.
 			std::vector<st_id> SearchFrom(const std::string& Table, const std::vector<FStoreTerm>& Terms, const FStorePage& Page)
 			{
-				if (Page.Offset)
+				if (Page.Offset != 0U)
 				{
 					throw FError("a search that starts at a record skips none");
 				}
 				FParams KeyParams;
 				const FQueryResult Keys = Statements.RunPrepared(FSearchText(Connection, Table, Terms, KeyParams).StartKeys(Page), KeyParams, "finding where a page starts");
 				std::vector<st_id> Out;
-				if (!PQntuples(Keys.get()))
+				if (PQntuples(Keys.get()) == 0)
 				{
 					return Out; // the search does not find it
 				}
 				std::vector<FVal> Start;
+				Start.reserve(NumberAs<size_t>(PQnfields(Keys.get())));
 				for (int Column = 0; Column < PQnfields(Keys.get()); ++Column)
 				{
 					Start.push_back(ValueAt(Keys.get(), 0, Column));
 				}
 				for (const bool bOtherSide : {false, true})
 				{
-					if (bOtherSide && (!FSearchText::HasOtherSide(Page, Start) || (Page.Limit && Out.size() >= Page.Limit)))
+					if (bOtherSide && (!FSearchText::HasOtherSide(Page, Start) || ((Page.Limit != 0U) && Out.size() >= Page.Limit)))
 					{
 						break;
 					}
 					FStorePage Rest = Page;
-					Rest.Limit = Page.Limit ? Page.Limit - static_cast<uint32_t>(Out.size()) : 0;
+					Rest.Limit = (Page.Limit != 0U) ? Page.Limit - NumberAs<uint32_t>(Out.size()) : 0;
 					FParams Params;
-					TakeIds(Statements.RunPrepared(FSearchText(Connection, Table, Terms, Params).RecordsFrom(Rest, Start, bOtherSide), Params, "searching from a record", true), Out);
+					TakeFound(FSearchText(Connection, Table, Terms, Params).RecordsFrom(Rest, Start, bOtherSide), Params, "searching from a record", Page, Out);
 				}
 				if (Page.bBefore)
 				{
-					std::reverse(Out.begin(), Out.end()); // read backwards, from the start
+					std::ranges::reverse(Out); // read backwards, from the start
 				}
 				return Out;
 			}
@@ -763,7 +1048,8 @@ namespace Strata::Core
 				}
 				else
 				{
-					FSql Names, Marks;
+					FSql Names;
+					FSql Marks;
 					for (const auto& [Key, Value] : Row)
 					{
 						Params.Add(Value);
@@ -772,8 +1058,21 @@ namespace Strata::Core
 					}
 					Sql += " (" + Names + ") VALUES (" + Marks + ")";
 				}
-				FQueryResult Result = Statements.RunPrepared(Sql + " RETURNING id", Params, "inserting a record");
-				return std::strtoll(PQgetvalue(Result.get(), 0, 0), nullptr, 10);
+				FQueryResult const Result = Statements.RunPrepared(Sql + " RETURNING id", Params, "inserting a record");
+				return WholeNumber(PQgetvalue(Result.get(), 0, 0)).value_or(0);
+			}
+
+			// The 64-bit hash of the schema and the name is the lock: such a lock is the whole PostgreSQL database's, which may
+			// hold several Stratas, one a schema. Two names with one hash only wait for each other, which is safe.
+			// `bWait`: until it is free; else only if it is free now, which the answer says.
+			// review: the lock's number has the schema in it, unlike that of builds before it: what an old and a new server do at once on one database
+			FQueryResult KeepName(bool bWait, const std::string& Key)
+			{
+				FParams Params;
+				Params.Add(FVal::OfStr(Key));
+				return Statements.RunPrepared(bWait ? FSql("SELECT pg_advisory_xact_lock(hashtextextended(concat_ws(chr(31), current_schema(), $1::text), 0))")
+				                                    : FSql("SELECT pg_try_advisory_xact_lock(hashtextextended(concat_ws(chr(31), current_schema(), $1::text), 0))"),
+				                              Params, "keeping a name");
 			}
 
 			const std::string Settings, SchemaName; // kept to open further connections; never shown to anyone
