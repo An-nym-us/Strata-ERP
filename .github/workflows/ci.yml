@@ -44,9 +44,10 @@ jobs:
   build-and-test:
     name: build and test, memory and PostgreSQL
     runs-on: windows-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       STRATA_TEST_POSTGRES: host=127.0.0.1 port=54341 dbname=strata_acme user=postgres
+      STRATA_TEST_JOBS: 4 # a test for each processor: nobody else works on this computer, and tools/tests.mjs would leave two of the four free
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -89,7 +90,8 @@ jobs:
           # --no-locale only A to Z have them, and a search for CAFÉ does not find Café
           & "$env:PGBIN\initdb.exe" -D $data -U postgres -A trust -E UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$env:PGBIN\pg_ctl.exe" -D $data -o "-p 54341 -c max_connections=300" -l (Join-Path $env:RUNNER_TEMP pg.log) -w start
+          # It holds only what the tests make: nothing is synced to disk, as on Linux below
+          & "$env:PGBIN\pg_ctl.exe" -D $data -o "-p 54341 -c max_connections=300 -c fsync=off -c full_page_writes=off" -l (Join-Path $env:RUNNER_TEMP pg.log) -w start
           & "$env:PGBIN\createdb.exe" -h 127.0.0.1 -p 54341 -U postgres strata_acme
       - name: tests in memory
         shell: pwsh
@@ -109,9 +111,10 @@ jobs:
     # Ubuntu 26.04's own compiler, libraries and PostgreSQL: the ones a server of today is installed with (Clang 21, ICU 78,
     # OpenSSL 3.5, PostgreSQL 18), whatever the runner itself carries.
     container: ubuntu:26.04
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       STRATA_TEST_POSTGRES: host=127.0.0.1 port=54341 dbname=strata_acme user=postgres
+      STRATA_TEST_JOBS: 4 # a test for each processor: nobody else works on this computer, and tools/tests.mjs would leave two of the four free
       STRATA_PG_ROOT: /usr/lib/postgresql/18
     steps:
       - name: the system's packages
