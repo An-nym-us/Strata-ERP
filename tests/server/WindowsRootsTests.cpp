@@ -21,6 +21,7 @@
 #include <openssl/pem.h>
 #include <openssl/x509v3.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
@@ -152,17 +153,29 @@ namespace
 #endif
 		});
 
-		Run("windows roots: those of this computer are read, and handed over once however often that is asked", []
+		Run("windows roots: those of this computer are read, and asked for again they are the same", []
 		{
+			// How many different ones: OpenSSL (3.5) takes a root it has already once more when another of the same name does not stand
+			// right beside it. That does no harm, and a connection's list is filled once.
 			const auto Added = [](int Times, Network::ELimitedRoots Limited)
 			{
-				return RootsAddedBy([Times, Limited](X509_STORE* Trusted) noexcept
+				std::vector<const X509*> Different;
+				const std::vector<FTrustedRoot> All = RootsAddedBy([Times, Limited](X509_STORE* Trusted) noexcept
 				{
 					for (int Time = 0; Time < Times; ++Time)
 					{
 						Network::AddRootsOfThisComputer(Trusted, Limited);
 					}
-				}).size();
+				});
+				for (const FTrustedRoot& Root : All)
+				{
+					if (std::ranges::none_of(Different, [&](const X509* Other)
+					{ return X509_cmp(Root.get(), Other) == 0; }))
+					{
+						Different.push_back(Root.get());
+					}
+				}
+				return Different.size();
 			};
 			const size_t Once = Added(1, Network::ELimitedRoots::LeaveOut);
 			CHECK_EQ(Added(2, Network::ELimitedRoots::LeaveOut), Once);

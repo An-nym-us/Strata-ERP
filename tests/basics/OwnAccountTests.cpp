@@ -128,12 +128,14 @@ namespace
 			SetAccessList(Own.Path / "sub", L"D:P(A;;0x1f01fe;;;OW)"); // all but to see what is in it
 			const std::string Said = Who(Core::WhoCanChangeWithin(Own.Path / "sub"));
 			SetAccessList(Own.Path / "sub", L"D:P(A;;FA;;;OW)"); // so that it can be removed
+			const bool bLooksAnywhere = false;                   // an administrator is held to the list as well
 #else
 			FileSystem::permissions(Own.Path / "sub", FileSystem::perms::owner_write | FileSystem::perms::owner_exec);
 			const std::string Said = Who(Core::WhoCanChangeWithin(Own.Path / "sub"));
 			FileSystem::permissions(Own.Path / "sub", FileSystem::perms::owner_all);
+			const bool bLooksAnywhere = Core::HasFullRights(); // root sees what is in every folder
 #endif
-			CHECK_EQ(Said, Core::HasFullRights() ? "T" : "TU");
+			CHECK_EQ(Said, bLooksAnywhere ? "T" : "TU");
 		});
 		Run("own account: forty links one after another are followed, as Linux does, and no more", []
 		{

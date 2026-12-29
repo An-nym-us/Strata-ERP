@@ -13,11 +13,17 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#ifndef _WIN32
+#	include <exception>
+#	include <pthread.h>
+#endif
 
 using namespace Strata;
 
@@ -638,14 +644,60 @@ namespace
 	}
 } // namespace
 
-// More levels than the stack of any thread we run on bears one inside the other.
+// More levels than a stack of 1 MB bears one inside the other (OnSmallStack).
 static constexpr size_t ManyLevels = 4000;
 
 namespace
 {
+	// The same test on a stack of 1 MB, which is what a program begins with on Windows. Linux gives as much as whoever starts the
+	// program allows, often 8 MB, on GitHub more and somewhere without end: there it runs on a thread of its own with that much.
+	std::function<void()> OnSmallStack(std::function<void()> InBody)
+	{
+#ifdef _WIN32
+		return InBody;
+#else
+		return [Body = std::move(InBody)]
+		{
+			struct FWork
+			{
+				const std::function<void()>* Test;
+				std::exception_ptr Problem;
+			};
+			FWork Work{.Test = &Body, .Problem = nullptr};
+			pthread_attr_t Small;
+			pthread_t Thread{};
+			CHECK_EQ(pthread_attr_init(&Small), 0);
+			CHECK_EQ(pthread_attr_setstacksize(&Small, size_t{1024} * 1024), 0);
+			const int Refused = pthread_create(&Thread, &Small, [](void* Given) -> void*
+			{
+				auto& Own = *static_cast<FWork*>(Given);
+				try
+				{
+					(*Own.Test)();
+				}
+				catch (...)
+				{
+					Own.Problem = std::current_exception();
+				}
+				return nullptr;
+			}, &Work);
+			pthread_attr_destroy(&Small);
+			CHECK_EQ(Refused, 0);
+			if (Refused == 0)
+			{
+				pthread_join(Thread, nullptr);
+			}
+			if (Work.Problem)
+			{
+				std::rethrow_exception(Work.Problem);
+			}
+		};
+#endif
+	}
+
 	void DeepDeleteTests()
 	{
-		Run("delete rules: of two parts of a record the one that holds the other goes first, in a short chain and below what the stack bears; only there an app still finds its records after the base's unlink (520)", []
+		Run("delete rules: of two parts of a record the one that holds the other goes first, in a short chain and below what the stack bears; only there an app still finds its records after the base's unlink (520)", OnSmallStack([]
 		{
 			CHECK(Fresh({"tdeep"}));
 			auto Handle = Host::NewEnv();
@@ -664,7 +716,7 @@ namespace
 				CHECK_EQ(Base::SearchCount(Env["t.d_node"], FDomain{}) + Base::SearchCount(Env["t.d_first"], FDomain{}) + Base::SearchCount(Env["t.d_second"], FDomain{}), int64_t(0));
 				CHECK(NothingOfADeleteLeft(Env));
 			}
-		});
+		}));
 		Run("delete rules: the top of a chain far longer than a thread's stack could follow goes with all of it, also on a thread of its own as the jobs have (520)", []
 		{
 			CHECK(Fresh({"tdel"}));
@@ -701,7 +753,7 @@ namespace
 			CHECK_EQ(Tallies(Env), (FStrings{"two 1", "mid 0", "two 0", "three 0"}));
 			CHECK_EQ(Base::SearchCount(Env["t.d_node"], FDomain{}), int64_t(0));
 		});
-		Run("delete rules: a refusal at the bottom of a chain, short or deeper than the stack bears, takes all of it back and leaves nothing of the delete behind (520)", []
+		Run("delete rules: a refusal at the bottom of a chain, short or deeper than the stack bears, takes all of it back and leaves nothing of the delete behind (520)", OnSmallStack([]
 		{
 			CHECK(Fresh({"tdeep"}));
 			auto Handle = Host::NewEnv();
@@ -722,8 +774,8 @@ namespace
 				Env.Rollback();
 				CHECK_EQ(Base::SearchCount(Env["t.d_node"], FDomain{{"id", ST_IN, FValue::Ids(Refusing)}}), static_cast<int64_t>(Levels));
 			}
-		});
-		Run("delete rules: an app's unlink that deletes another record of its model first, or passes on only some of its records, does so in a short chain and below what the stack bears (520)", []
+		}));
+		Run("delete rules: an app's unlink that deletes another record of its model first, or passes on only some of its records, does so in a short chain and below what the stack bears (520)", OnSmallStack([]
 		{
 			CHECK(Fresh({"tdeep"}));
 			auto Handle = Host::NewEnv();
@@ -748,7 +800,7 @@ namespace
 				Base::Unlink(Env["t.d_node"].Browse(Kept));
 				Env.Commit();
 			}
-		});
+		}));
 	}
 
 	void ComputedTests()

@@ -57,9 +57,19 @@ jobs:
       - name: client packages, which apps with an editor of their own are built with
         working-directory: client
         run: npm ci
+      - name: a copy of the project where no other account may write
+        shell: pwsh
+        run: |
+          # The project lies on a disk every account may write to. Strata does nothing where another account could change the code
+          # it loads (465): built and tested in this account's own folder, as at home.
+          robocopy . "$env:USERPROFILE\strata" /E /NFL /NDL /NJH /NP
+          if ($LASTEXITCODE -ge 8) { exit $LASTEXITCODE } # below that robocopy only says what it copied
+          icacls "$env:USERPROFILE\strata"
+          exit $LASTEXITCODE
       - name: configure and build, with Visual Studio's own tools
         shell: pwsh
         run: |
+          Set-Location "$env:USERPROFILE\strata"
           $studio = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           Import-Module (Join-Path $studio 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
           $toolset = node tools/toolset.mjs # the newest whose compiler makes right programs
@@ -84,10 +94,14 @@ jobs:
       - name: tests in memory
         shell: pwsh
         run: |
+          Set-Location "$env:USERPROFILE\strata"
           $env:STRATA_TEST_POSTGRES = ''
           node tools/tests.mjs build/strata_tests.exe
       - name: tests on PostgreSQL
-        run: node tools/tests.mjs build/strata_tests.exe
+        shell: pwsh
+        run: |
+          Set-Location "$env:USERPROFILE\strata"
+          node tools/tests.mjs build/strata_tests.exe
 
   linux:
     name: build and test on Linux, memory and PostgreSQL
@@ -109,10 +123,19 @@ jobs:
       - name: client packages, which apps with an editor of their own are built with
         working-directory: client
         run: npm ci
-      - name: configure and build
+      - name: an ordinary user, and a copy of the project that is theirs
         run: |
-          cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21
-          node tools/shown.mjs build/warnings-shown.txt cmake --build build
+          # The container runs as root, and the project lies in a folder of the runner's own account. Strata does nothing where
+          # another account could change the code it loads (465), and the tests of that expect to be run by an ordinary user.
+          useradd --create-home --home-dir /srv/tester tester
+          cp -a . /srv/tester/strata
+          chown -R tester:tester /srv/tester/strata
+          runuser -u tester -- sh -c 'id; ulimit -s; ls -ld / /srv /srv/tester /srv/tester/strata /tmp'
+      - name: configure and build
+        working-directory: /srv/tester/strata
+        run: |
+          runuser -u tester -- env HOME=/srv/tester cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21
+          runuser -u tester -- env HOME=/srv/tester node tools/shown.mjs build/warnings-shown.txt cmake --build build
       - name: a PostgreSQL of the tests' own
         run: |
           # PostgreSQL refuses to run as root: a user of its own, and its tools on the path for the backup tests
@@ -123,6 +146,8 @@ jobs:
           /usr/lib/postgresql/18/bin/createdb -h 127.0.0.1 -p 54341 -U postgres strata_acme
           echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
       - name: tests in memory
-        run: STRATA_TEST_POSTGRES= node tools/tests.mjs build/strata_tests
+        working-directory: /srv/tester/strata
+        run: runuser -u tester -- env HOME=/srv/tester STRATA_TEST_POSTGRES= node tools/tests.mjs build/strata_tests
       - name: tests on PostgreSQL
-        run: node tools/tests.mjs build/strata_tests
+        working-directory: /srv/tester/strata
+        run: runuser -u tester -- env HOME=/srv/tester node tools/tests.mjs build/strata_tests
