@@ -2,7 +2,7 @@
 // installers themselves are never run: the Windows one is parsed and its functions taken out, and of the Linux one only the
 // part before its "main" line is loaded.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -33,6 +33,15 @@ export function managerDatabase(user) {
 }
 
 export const onWindows = { skip: process.platform === 'win32' ? false : 'needs Windows PowerShell' }
+
+// Whether this process runs with an administrator's rights or as the system (Windows says so by its level, 12288 or 16384).
+// What such an account makes belongs to the administrators, and it may open folders closed to everybody else, so a test of
+// what a normal user may not do can show nothing there: GitHub's Windows computers run everything so.
+function runsAsAdministrator() {
+  const { stdout } = spawnSync(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'whoami.exe'), ['/groups'], { encoding: 'utf8' })
+  return /S-1-16-(?:12288|16384)\b/u.test(stdout || '')
+}
+export const asNormalUser = onWindows.skip ? onWindows : { skip: runsAsAdministrator() ? 'needs an account that is no administrator' : false }
 
 // Loads every function and plain value of the installer, then puts a recorder in the place of whatever changes a computer.
 const WINDOWS_PRELUDE = `

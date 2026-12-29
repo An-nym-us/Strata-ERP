@@ -5,7 +5,7 @@ import { linkSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'n
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
-import { finished, managerDatabase, onWindows, windowsInstaller, windowsScript } from './installers.mjs'
+import { asNormalUser, finished, managerDatabase, onWindows, windowsInstaller, windowsScript } from './installers.mjs'
 
 const { folder, powershell, remove } = windowsInstaller()
 after(remove)
@@ -748,7 +748,7 @@ Answer $Said`)
   assert.equal(value.tries, 30)
 })
 
-test("the page's way to delete the service's closed folders opens them, and follows no link out of them", onWindows, async () => {
+test("the page's way to delete the service's closed folders opens them, and follows no link out of them", asNormalUser, async () => {
   const lines = readFileSync(new URL('../../installer/TRY-IT.md', import.meta.url), 'utf8').split(/\r?\n/u)
   const start = lines.findIndex((line) => line.startsWith('function Remove-ServiceFolder'))
   const { value } = await powershell(`
@@ -1031,7 +1031,7 @@ Answer (Refusal { Assert-StateRootTrusted })`)
   assert.match(linked.value, /2 hard links/u)
 })
 
-test('a protected folder has its access list from its first moment, and one somebody made just before is refused', onWindows, async () => {
+test('a protected folder has its access list from its first moment, and one somebody made just before is refused', asNormalUser, async () => {
   const { value } = await powershell(`
 $Me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $List = New-Object Security.AccessControl.DirectorySecurity; $List.SetSecurityDescriptorSddlForm("O:\${Me}D:P(A;OICI;FA;;;$Me)")
