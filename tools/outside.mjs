@@ -66,7 +66,9 @@ function compilersHere(folder, places) {
   }
   const setUp = join(studio(), 'VC', 'Auxiliary', 'Build', 'vcvars64.bat')
   if (toolsetBin() && existsSync(setUp)) {
-    const { stdout } = spawnSync('cmd', ['/d', '/s', '/c', `"call "${setUp}" -vcvars_ver=${toolset()} >nul && set"`], { encoding: 'utf8', windowsVerbatimArguments: true })
+    // The file's name and the toolset reach cmd as values of its own, never as part of the command's text.
+    const asked = { ...process.env, STRATA_SET_UP: setUp, STRATA_TOOLSET: toolset() }
+    const { stdout } = spawnSync('cmd', ['/d', '/s', '/c', '"call "%STRATA_SET_UP%" -vcvars_ver=%STRATA_TOOLSET% >nul && set"'], { encoding: 'utf8', env: asked, windowsVerbatimArguments: true })
     const env = Object.fromEntries(stdout.split(/\r?\n/u).map((line) => /^([^=]+)=(.*)$/u.exec(line)).filter(Boolean).map(([, name, value]) => [name, value]))
     found.push(['cl', reader(join(toolsetBin(), 'cl.exe'), ['/nologo', '/Zs', '/TP', '/std:c++20', '/EHsc', '/utf-8', '/Wall', '/external:env:INCLUDE', '/external:W0', ...places.map((place) => `/I${place}`)], env)])
   }

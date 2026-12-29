@@ -14,13 +14,17 @@ const clang = clangProgram('clang++')
 const diagtool = clangProgram('diagtool')
 const cl = process.platform === 'win32' && existsSync(join(toolsetBin(), 'cl.exe')) ? join(toolsetBin(), 'cl.exe') : ''
 const needs = (...programs) => ({ skip: programs.every(Boolean) ? false : 'needs cmake and the compiler' })
+// The list names clang's warnings as clang 22 has them, the one the whole check builds with; an older one lacks some of the names.
+const CLANG_OF_THE_LIST = 22
+const clangVersion = clang ? Number(/version (\d+)/u.exec(spawnSync(clang, ['--version'], { encoding: 'utf8' }).stdout)?.[1]) : 0
+const needsClang = (...programs) => (clang && clangVersion < CLANG_OF_THE_LIST ? { skip: `needs clang ${CLANG_OF_THE_LIST} or newer, this one is ${clangVersion}` } : needs(...programs))
 
 const clangOptions = (folder, place) => askCmake(folder, `set(CMAKE_CXX_COMPILER "${clang.replaceAll('\\', '/')}")\nstrata_shown_options(clang ${place} said)\nforeach(one \${said})\nmessage("\${one}")\nendforeach()`)
 const clStops = (folder, place) => askCmake(folder, `strata_cl_stops(${place} file)\nmessage("\${file}")`)[0]
 const PLACES = ['everywhere', ...Object.keys(SHOWN.places)]
 const agreedIn = (compiler, place) => SHOWN.names.filter((one) => one.compiler === compiler && [place, 'everywhere'].includes(one.place)).map((one) => one.name)
 
-test('of all the warnings this clang has, only those the list names in a place do not stop there', needs(cmake, clang, diagtool), () =>
+test('of all the warnings this clang has, only those the list names in a place do not stop there', needsClang(cmake, clang, diagtool), () =>
   inFolder((folder) => {
     for (const place of PLACES) {
       const { stdout } = spawnSync(diagtool, ['show-enabled', '-x', 'c++', '-std=c++20', '-Weverything', '-Werror', ...clangOptions(folder, place), 'none.cpp'], { encoding: 'utf8' })
@@ -59,7 +63,7 @@ const FOR_CLANG = {
   'float-equal': 'bool Use(double, double); bool Use(double A, double B) { return A == B; }',
   shadow: 'int Use(int); int Use(int A) { { int A = 2; return A; } }',
 }
-test('clang says each of its names in its place and stops at it elsewhere, and at a neighbour everywhere', needs(cmake, clang), () =>
+test('clang says each of its names in its place and stops at it elsewhere, and at a neighbour everywhere', needsClang(cmake, clang), () =>
   inFolder((folder) => {
     const file = join(folder, 'one.cpp')
     const options = Object.fromEntries(PLACES.map((place) => [place, clangOptions(folder, place)]))

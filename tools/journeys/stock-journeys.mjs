@@ -119,8 +119,8 @@ async function seeListAndForm({ page, until, action }, [menu, name, labels]) {
   page.at(`the list of ${menu.toLowerCase()}`)
   await page.go(`/a/${action.id}?v=list`)
   await page.look('.sheet-table')
-  await until(`${name} in the list`, async () => (await page.run(`[...document.querySelectorAll('.record-row')].some((one) => one.textContent.includes(${JSON.stringify(name)}))`)) === true)
-  const row = await page.run(`[...document.querySelectorAll('.record-row')].findIndex((one) => one.textContent.includes(${JSON.stringify(name)}))`)
+  await until(`${name} in the list`, async () => (await page.run(`[...document.querySelectorAll('.record-row')].some((one) => one.textContent.includes(${valueInCode(name)}))`)) === true)
+  const row = await page.run(`[...document.querySelectorAll('.record-row')].findIndex((one) => one.textContent.includes(${valueInCode(name)}))`)
   if (row < 0) {
     page.wrong(`${name} is not in the list of ${menu.toLowerCase()}`)
     return
@@ -195,11 +195,11 @@ export async function makeWarehouse({ page, boss, ask, until }) {
   const name = 'Stepped warehouse'
   const code = 'STEP1'
   const rowsOf = () => page.run(`[...document.querySelectorAll('.record-row')].map((one) => [...one.children].map((cell) => cell.textContent.replace(/\\s+/g, ' ').trim()))`)
-  const placeField = (label) => `[...document.querySelectorAll('.form-body .f-label')].find((one) => one.textContent.trim() === ${JSON.stringify(label)})?.nextElementSibling`
+  const placeField = (label) => `[...document.querySelectorAll('.form-body .f-label')].find((one) => one.textContent.trim() === ${valueInCode(label)})?.nextElementSibling`
   const typeText = (label, text) =>
-    page.run(`(() => { const input = ${placeField(label)}?.querySelector('input'); if (!input) return false; input.focus(); input.value = ${JSON.stringify(text)}; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+    page.run(`(() => { const input = ${placeField(label)}?.querySelector('input'); if (!input) return false; input.focus(); input.value = ${valueInCode(text)}; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
   const choose = (label, value) =>
-    page.run(`(() => { const select = ${placeField(label)}?.querySelector('select'); if (!select) return false; select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+    page.run(`(() => { const select = ${placeField(label)}?.querySelector('select'); if (!select) return false; select.value = ${valueInCode(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
 
   page.at('making a warehouse from its form')
   await page.go(`/a/${actions.Warehouses.id}?v=list`)
@@ -247,7 +247,7 @@ export async function makeWarehouse({ page, boss, ask, until }) {
   page.at('changing the reception steps of the warehouse')
   await page.go(`/a/${actions.Warehouses.id}?v=list`)
   await page.look('.sheet-table')
-  const row = await page.run(`[...document.querySelectorAll('.record-row')].findIndex((one) => one.textContent.includes(${JSON.stringify(name)}))`)
+  const row = await page.run(`[...document.querySelectorAll('.record-row')].findIndex((one) => one.textContent.includes(${valueInCode(name)}))`)
   if (row < 0) {
     page.wrong(`the new warehouse ${name} is not in the list of warehouses`)
     return

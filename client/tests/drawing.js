@@ -89,7 +89,7 @@ export function watchDrawing(app) {
 // name (app.component), its own or one of pretence.
 export async function partOf(file, stubs = {}) {
   const place = new URL(file, import.meta.url)
-  const [, script] = /<script>([\s\S]*?)<\/script>/u.exec(readFileSync(place, 'utf8'))
+  const [, script] = /<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/iu.exec(readFileSync(place, 'utf8'))
   const code = script.replace(/from '([^']+)'/gu, (whole, spec) => `from '${stubs[spec] || (spec.startsWith('.') ? new URL(spec, place).href : import.meta.resolve(spec))}'`)
   return { ...(await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)).default, components: {}, render: templateOf(place) }
 }

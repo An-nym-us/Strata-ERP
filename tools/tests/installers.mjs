@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -37,6 +37,7 @@ export const onWindows = { skip: process.platform === 'win32' ? false : 'needs W
 // Loads every function and plain value of the installer, then puts a recorder in the place of whatever changes a computer.
 const WINDOWS_PRELUDE = `
 param([string]$Installer, [string]$Folder)
+$env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules') # as the installer's own first line: started from PowerShell 7, Windows PowerShell would look in its folders and load none of its own modules
 Set-StrictMode -Version 2.0
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
 $ErrorActionPreference = 'Stop'
@@ -74,8 +75,12 @@ function Answer($Value) { [Console]::Out.WriteLine('ANSWER ' + (ConvertTo-Json -
 `
 
 // Runs cases in Windows PowerShell; each answers with one value.
+// A folder of a test's own, by its whole name: Windows may give the temporary folder a short one (RUNNER~1), and the
+// installers refuse a state folder with such a sign in its name.
+const ownFolder = () => realpathSync.native(mkdtempSync(join(tmpdir(), 'strata-installer-')))
+
 export function windowsInstaller() {
-  const folder = mkdtempSync(join(tmpdir(), 'strata-installer-'))
+  const folder = ownFolder()
   let cases = 0
   const powershell = async (body) => {
     cases += 1
@@ -119,7 +124,7 @@ warn() { printf 'WARNING %s\\n' "$1"; }
 
 // Runs cases in bash, each in a folder of its own; `log` holds what was recorded.
 export function linuxInstaller() {
-  const folder = mkdtempSync(join(tmpdir(), 'strata-installer-'))
+  const folder = ownFolder()
   const [functions] = readFileSync(linuxScript, 'utf8').split('# ------------------------------ main ------------------------------\n')
   writeFileSync(join(folder, 'installer.sh'), functions)
   let cases = 0

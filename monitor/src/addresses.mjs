@@ -9,7 +9,9 @@ const MOST_PREFIX = { 4: 32, 6: 128 }
 
 // An address as it is compared here: an IPv4 one that came over an IPv6 socket is IPv4, a zone is left out; null for none.
 export function plainAddress(text) {
-  const address = String(text).replace(/^::ffff:(?=\d+\.)/iu, '').replace(/%.*$/u, '')
+  const whole = String(text).replace(/^::ffff:(?=\d+\.)/iu, '')
+  const zone = whole.indexOf('%')
+  const address = zone < 0 ? whole : whole.slice(0, zone)
   return isIP(address) ? address : null
 }
 
