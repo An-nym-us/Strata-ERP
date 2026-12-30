@@ -2241,11 +2241,11 @@ namespace
 				Said += Name == Names.back() ? "" : ", The " + Name;
 			}
 			const FCardWorld World;
-			const st_id Theirs = FCardWorld::AddView(World.Screen, AtPlace(Lang, "after", R"(<field name="city"/>)" + Fields));
+			const st_id Added = FCardWorld::AddView(World.Screen, AtPlace(Lang, "after", R"(<field name="city"/>)" + Fields));
 			World.Arrange(Changes);
-			FCardWorld::Rewrite(Theirs, AtPlace(Lang, "after", R"(<field name="state_id"/>)"));
+			FCardWorld::Rewrite(Added, AtPlace(Lang, "after", R"(<field name="state_id"/>)"));
 			CHECK_EQ(LostIn(Notices()), Said);
-			FCardWorld::TakeAway("ir.ui.view", Theirs);
+			FCardWorld::TakeAway("ir.ui.view", Added);
 			CHECK_EQ(LostIn(Notices()), Said + ", ...");
 			const st_id Zip = FCardWorld::AddView(World.Screen, AtPlace(Lang, "after", R"(<field name="zip"/>)"));
 			World.Arrange(FJsonDoc::array({PrivateKept(), SetAttribute(FieldAt("zip"), "string", "Post code")}), 1);

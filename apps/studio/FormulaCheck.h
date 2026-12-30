@@ -65,14 +65,14 @@ namespace Studio
 		struct FGiven
 		{
 			EGives Gives = EGives::Number;
-			bool bWhole = false;           // a number that never has decimals
-			bool bWritten = false;         // a number made of written ones alone: beside money it is an amount of that money
-			std::vector<std::string> Keys; // the choices it can be
+			bool bWhole = false;             // a number that never has decimals
+			bool bWritten = false;           // a number made of written ones alone: beside money it is an amount of that money
+			std::vector<std::string> Keys{}; // the choices it can be
 		};
 		struct FPart
 		{
-			FPiece Piece;
-			FGiven Given;
+			FPiece Piece{};
+			FGiven Given{};
 		};
 		// A part as it was sent: all of it, what stands under its word, and how deep it lies.
 		struct FSent
@@ -90,10 +90,10 @@ namespace Studio
 
 		const FFieldDefinition& Definition;
 		const FDeclarations& Declared;
-		FFormula Out;
-		std::vector<FReadField> ReadFields; // beside Out.Fields
+		FFormula Out{};
+		std::vector<FReadField> ReadFields{}; // beside Out.Fields
 		size_t Pieces = 0;
-		std::string Currency; // the field that says which money the amounts read are
+		std::string Currency{}; // the field that says which money the amounts read are
 
 		[[noreturn]] static void RefuseFormula()
 		{
@@ -252,11 +252,11 @@ namespace Studio
 
 		// ---- numbers and money ----
 
-		static bool IsNumber(const FPart& Part)
+		static bool IsNumber(const FPart& Part) noexcept
 		{
 			return Part.Given.Gives == EGives::Number || Part.Given.Gives == EGives::Money;
 		}
-		static bool IsMoney(const FPart& Part)
+		static bool IsMoney(const FPart& Part) noexcept
 		{
 			return Part.Given.Gives == EGives::Money;
 		}
@@ -272,11 +272,11 @@ namespace Studio
 		static FGiven Alike(const std::vector<FPart>& Parts)
 		{
 			RequireNumbers(Parts);
-			const auto IsWritten = [](const FPart& Part)
+			const auto IsWritten = [](const FPart& Part) noexcept
 			{ return Part.Given.bWritten; };
 			if (std::ranges::any_of(Parts, IsMoney))
 			{
-				if (!std::ranges::all_of(Parts, [&](const FPart& Part)
+				if (!std::ranges::all_of(Parts, [&](const FPart& Part) noexcept
 				{ return IsMoney(Part) || IsWritten(Part); }))
 				{
 					throw Strata::FError(LOCTEXT("MoneyAndNumber", "An amount of money and a number that is none cannot be put together."));
@@ -287,7 +287,7 @@ namespace Studio
 		}
 		static bool AreWhole(const std::vector<FPart>& Parts)
 		{
-			return std::ranges::all_of(Parts, [](const FPart& Part)
+			return std::ranges::all_of(Parts, [](const FPart& Part) noexcept
 			{ return Part.Given.bWhole; });
 		}
 		FPart ReadSum(const FSent& Sent)
@@ -348,7 +348,7 @@ namespace Studio
 				throw Strata::FError(Strata::FLocText::Format(LOCTEXT("JoinedMost", "At most {0} texts are joined at once."), MostJoined));
 			}
 			std::vector<FPart> Parts = PartsOf(Sent, 2, MostJoined);
-			if (!std::ranges::all_of(Parts, [](const FPart& Part)
+			if (!std::ranges::all_of(Parts, [](const FPart& Part) noexcept
 			{ return Part.Given.Gives == EGives::Text; }))
 			{
 				throw Strata::FError(LOCTEXT("NotTexts", "Only texts can be joined."));
@@ -438,10 +438,11 @@ namespace Studio
 		FDeclaredField FieldAt(const std::string& Path)
 		{
 			const size_t Dot = Path.find('.');
-			if (Dot == std::string::npos)
-			{
-				return FieldOf(Definition.Model, Path);
-			}
+			return Dot == std::string::npos ? FieldOf(Definition.Model, Path) : LinkedFieldAt(Path, Dot);
+		}
+		// A field of the record that one of this record links to; `Dot`: where the path parts the two.
+		FDeclaredField LinkedFieldAt(const std::string& Path, size_t Dot)
+		{
 			if (Strata::HasPart(Path.substr(Dot + 1), '.'))
 			{
 				throw Strata::FError(LOCTEXT("TooFar", "A formula reads the record itself and the records it links to, and no further."));

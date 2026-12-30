@@ -86,7 +86,7 @@ namespace
 		const FRecordset& Records; // none of the model, as whoever the flow works for
 		const FEnv Env;
 		const bool bMessages;
-		std::string Place;
+		std::string Place{};
 
 		template <class... ArgumentTypes>
 		[[noreturn]] void Refuse(const FLocText& Why, const ArgumentTypes&... Named) const

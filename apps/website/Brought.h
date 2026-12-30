@@ -95,8 +95,8 @@ namespace Website
 	// A page of an app, as Part.h describes it, or where to go on to from its address.
 	struct FBroughtPage
 	{
-		std::string Onward, Title, Description, Picture;
-		Studio::FDocument Content;
+		std::string Onward{}, Title{}, Description{}, Picture{};
+		Studio::FDocument Content{};
 		bool bUnlisted = false, bPrivate = false;
 	};
 	// None where no page can stand at that address, whatever an app would say.

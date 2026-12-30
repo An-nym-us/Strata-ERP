@@ -438,6 +438,7 @@ namespace
 			const std::string Note = R"(<span class="unseen"> (opens in a new tab)</span>)";
 			CHECK_EQ(PieceShown(World, WithMore(Bike, {{"to", "/site/more"}})), Link + Image.substr(1) + "</figure>");
 			CHECK_EQ(PieceShown(World, WithMore(Bike, {{"to", "/site/more"}, {"new_tab", true}})), Link + " target=\"_blank\" rel=\"noopener" + Image + Note + "</figure>");
+			CHECK_EQ(PieceShown(World, WithMore(Bike, {{"to", "tel:123"}, {"new_tab", true}})), R"(<figure class="picture"><a class="frame shape-rounded" href="tel:123)" + Image + "</figure>");
 			CHECK_EQ(PieceShown(World, WithMore(Bike, {{"to", "/site/more"}, {"new_tab", true}, {"art", ""}})), std::string("<figure class=\"picture\"></figure>")); // no words of a link that is not there
 		});
 

@@ -514,7 +514,7 @@ async function panelOfScreen() {
   const [, template] = /<template>([\s\S]*)<\/template>/u.exec(source('screens/ScreenEdit.vue'))
   const render = compile(template.replace('v-model="find"', '')) // which asks for a real input
   const drawn = await partOf(new URL('../../apps/studio/editor/src/screens/ScreenEdit.vue', import.meta.url).href, { ...Object.fromEntries(parts.map((name) => [`../kit/${name}.vue`, moduleOf('export default {}')])), './ButtonWork.vue': moduleOf('export default {}'), '../kit/own-side.js': openSide, vue, '@client/shared/texts.js': texts, '@client/charts/measures.js': real('charts/measures.js') })
-  const panel = { ...drawn, render, components: Object.fromEntries(['ButtonWork', 'FieldLook', 'FilterRules', 'LineColumns', 'OnlyWhen'].map((name) => [name, () => ''])) }
+  const panel = { ...drawn, render, components: Object.fromEntries(['ButtonWork', 'FieldLook', 'FilterRules', 'LineColumns', 'OnlyWhen', 'ScreenSettings'].map((name) => [name, () => ''])) }
   return (screen) => {
     globalThis.side = screen
     const app = createApp(panel)
@@ -1676,7 +1676,7 @@ const partStubs = () => boardStubs({
   ...Object.fromEntries(PARTS.map((name) => [`../${name}.vue`, PLAIN_PART])),
   '../screens/FilterRules.vue': moduleOf("export default { inheritAttrs: false, props: { model: String }, render() { return 'The rules of ' + this.model } }"),
   '../kit/PickList.vue': moduleOf("export default { props: { things: Array }, emits: ['pick'], render() { return 'Choose: ' + this.things.map((one) => one.label).join(', ') } }"),
-  ...Object.fromEntries(['./TakeDashboard.vue', './NumberTile.vue', './RecordsTile.vue', './OnlyWhen.vue', './FieldLook.vue', './LineColumns.vue'].map((name) => [name, moduleOf('export default { render: () => null }')])),
+  ...Object.fromEntries(['./TakeDashboard.vue', './NumberTile.vue', './RecordsTile.vue', './OnlyWhen.vue', './FieldLook.vue', './LineColumns.vue', './ScreenSettings.vue'].map((name) => [name, moduleOf('export default { render: () => null }')])),
 })
 async function partOfBoard(name) {
   await loadScreens()
@@ -3555,6 +3555,8 @@ test('what an app wrote is read where it is one row of comparisons, and else sai
   assert.deepEqual(when("parent.state == 'sale'", fields).when, 'Status is Order')
   assert.deepEqual(when("(state == 'sale' and name) or context.get('x') or parent.amount or state", fields), { when: '', from: 'Status, Number, from where the screen was opened, Total' })
   assert.deepEqual(when('gone == 1'), { when: '', from: 'gone' })
+  assert.deepEqual(['amount', 'not amount', 'amount == 0', 'parent.amount'].map((text) => when(text, fields).when), ['Total is not 0', 'Total is 0', 'Total is 0', 'Total is not 0'], 'a number always has something in it')
+  assert.deepEqual(['not id', 'id or amount', 'id == 5'].map((text) => when(text)), [{ when: 'it is not saved yet', from: '' }, { when: 'it is saved or Total is not 0', from: '' }, { when: '', from: 'id' }])
 })
 
 test('the rows of rules take choices and records, and empty what fits another question no more', async () => {

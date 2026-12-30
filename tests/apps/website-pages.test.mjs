@@ -468,27 +468,20 @@ test('with thirty entries in the menu a new page is left out, and that is said; 
 })
 
 test('a page for the law stays out of the menu, has its own name, and says who has to read it', async () => {
-  const { TEMPLATES } = await import(editor('ready.js').href)
-  const privacy = { key: 'privacy', label: 'Privacy', make: () => ({ sections: [] }) }
-  TEMPLATES.push(privacy)
-  try {
-    const { menu, find, fire, says } = await newPageOver(1)
-    const box = () => find((given) => given.placeholder === 'What it is called').given.value
-    const choose = (value) => fire(find((given, { tag }) => tag === 'select'), 'onChange', { target: { value } })
-    await choose('privacy')
-    assert.deepEqual([menu().given.checked, box()], [false, 'Privacy'])
-    assert.match(says(), /Have somebody who knows the law read it/u)
-    await fire(menu(), 'onChange', { target: { checked: true } })
-    assert.equal(menu().given.checked, true, 'it can be turned on again')
-    await fire(find((given) => given.placeholder === 'What it is called'), 'onInput', { target: { value: 'Data' } })
-    await choose('about')
-    await choose('privacy')
-    assert.deepEqual([menu().given.checked, box()], [false, 'Data'], 'a name that was typed stays')
-    await choose('empty')
-    assert.deepEqual([menu().given.checked, /knows the law/u.test(says())], [true, false])
-  } finally {
-    TEMPLATES.splice(TEMPLATES.indexOf(privacy), 1)
-  }
+  const { menu, find, fire, says } = await newPageOver(1)
+  const box = () => find((given) => given.placeholder === 'What it is called').given.value
+  const choose = (value) => fire(find((given, { tag }) => tag === 'select'), 'onChange', { target: { value } })
+  await choose('privacy')
+  assert.deepEqual([menu().given.checked, box()], [false, 'Privacy'])
+  assert.match(says(), /Have somebody who knows the law read it/u)
+  await fire(menu(), 'onChange', { target: { checked: true } })
+  assert.equal(menu().given.checked, true, 'it can be turned on again')
+  await fire(find((given) => given.placeholder === 'What it is called'), 'onInput', { target: { value: 'Data' } })
+  await choose('about')
+  await choose('privacy')
+  assert.deepEqual([menu().given.checked, box()], [false, 'Data'], 'a name that was typed stays')
+  await choose('empty')
+  assert.deepEqual([menu().given.checked, /knows the law/u.test(says())], [true, false])
 })
 
 // ---- old addresses ----

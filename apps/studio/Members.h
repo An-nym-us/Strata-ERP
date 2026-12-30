@@ -96,7 +96,7 @@ namespace Studio
 	// 1 to 40 letters, digits, "_" and "-".
 	inline bool IsPlainId(std::string_view Text)
 	{
-		return !Text.empty() && Text.size() <= LongestId && std::ranges::all_of(Text, [](char Letter)
+		return !Text.empty() && Text.size() <= LongestId && std::ranges::all_of(Text, [](char Letter) noexcept
 		{ return Strata::Ascii::IsLetterOrDigit(Letter) || Letter == '_' || Letter == '-'; });
 	}
 
@@ -266,42 +266,40 @@ namespace Studio
 
 		void CheckMember(const FDocument& Object, const FMember& Member, Strata::TListView<const FMember> Line)
 		{
-			switch (Member.Kind)
+			if (Member.Kind == EMember::Flag)
 			{
-				case EMember::Flag:
-					if (!MemberAt(Object, Member.Key).is_boolean())
-					{
-						RefuseKind(Member.Key);
-					}
-					break;
-				case EMember::Number:
-					NumberAt(Object, Member.Key, Member.Least, Member.Most);
-					break;
-				case EMember::Cells:
-					CheckCells(ListAt(Object, Member.Key, Strata::NumberAs<size_t>(Member.Most)), Member.Key);
-					break;
-				case EMember::Lines:
-					CheckLines(ListAt(Object, Member.Key, Strata::NumberAs<size_t>(Member.Most)), Line);
-					break;
-				case EMember::Words:
-				case EMember::Texts:
-				case EMember::Names:
-				case EMember::Rules:
-				case EMember::Reference:
-					static_cast<FOwn*>(this)->CheckOwn(Object, Member);
-					break;
-				case EMember::Label:
-				case EMember::Long:
-				case EMember::Plain:
-				case EMember::Choice:
-				case EMember::Code:
-				case EMember::Link:
-				case EMember::Picture:
-				case EMember::Icon:
-				case EMember::Moment:
-				case EMember::Name:
-					CheckText(TextAt(Object, Member.Key), Member);
+				if (!MemberAt(Object, Member.Key).is_boolean())
+				{
+					RefuseKind(Member.Key);
+				}
 			}
+			else if (Member.Kind == EMember::Number)
+			{
+				NumberAt(Object, Member.Key, Member.Least, Member.Most);
+			}
+			else if (Member.Kind == EMember::Cells)
+			{
+				CheckCells(ListAt(Object, Member.Key, Strata::NumberAs<size_t>(Member.Most)), Member.Key);
+			}
+			else if (Member.Kind == EMember::Lines)
+			{
+				CheckLines(ListAt(Object, Member.Key, Strata::NumberAs<size_t>(Member.Most)), Line);
+			}
+			else if (IsNoText(Member.Kind))
+			{
+				static_cast<FOwn*>(this)->CheckOwn(Object, Member);
+			}
+			else
+			{
+				CheckText(TextAt(Object, Member.Key), Member);
+			}
+		}
+
+		// Whether it is one of those the app that has them checks itself and that are no text.
+		static constexpr bool IsNoText(EMember Kind) noexcept
+		{
+			using enum EMember;
+			return Kind == Words || Kind == Texts || Kind == Names || Kind == Rules || Kind == Reference;
 		}
 
 		static constexpr size_t LongestOf(EMember Kind) noexcept
@@ -331,7 +329,7 @@ namespace Studio
 		}
 		static bool IsPlainLine(std::string_view Text)
 		{
-			return std::ranges::none_of(Text, [](char Letter)
+			return std::ranges::none_of(Text, [](char Letter) noexcept
 			{ return static_cast<unsigned char>(Letter) < ' ' || Letter == '\x7f'; });
 		}
 

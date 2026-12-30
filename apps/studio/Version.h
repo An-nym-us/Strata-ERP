@@ -76,7 +76,7 @@ struct FStudioVersion : Strata::TModel<FStudioVersion>
 	// `Wish`: what the caller asked for, in their own words. Refuses an answer that is not of the closed list of such things, and
 	// as here every one where there is no list; FMissingError where what it is about is not there (any more).
 	STRATA_METHOD("_with_answer", WithAnswer)
-	std::string WithAnswer_Implementation(int64_t Thing, std::string_view Arrangement, std::string_view Answer, std::string_view Wish);
+	[[noreturn]] std::string WithAnswer_Implementation(int64_t Thing, std::string_view Arrangement, std::string_view Answer, std::string_view Wish);
 
 	// ---- what the editor calls ----
 

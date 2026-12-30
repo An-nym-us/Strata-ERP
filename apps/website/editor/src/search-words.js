@@ -249,6 +249,13 @@ export const drawingWords = () => ({
   street: t('Street, town, shops, houses'),
   parts: t('Cogs, parts, technology'),
   streets: t('Map, streets, town'),
+  fields: t('Fields, landscape, nature, sun'),
+  counter: t('Shop counter, shelf, store'),
+  table: t('Laid table, food, restaurant, coffee'),
+  bench: t('Workbench, tools, craft, repair'),
+  desk: t('Desk, office, advice, work'),
+  garden: t('Garden, calm, wellness, health'),
+  gathering: t('Gathering, people, party, club'),
 })
 // What a sign or a drawing is called. One without a line of words has its raw name, so a new one is never lost.
 export const firstWord = (words, name) => (words[name] ? words[name].split(',')[0].trim() : name)

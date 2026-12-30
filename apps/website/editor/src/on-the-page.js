@@ -75,7 +75,8 @@ export function usePage({ site, seen, frame, glass }) {
   }
   function measure() {
     const page = inside()
-    if (!page || !page.body) {
+    const main = page?.body && page.querySelector('main')
+    if (!main) { // the frame has no page yet, or none any more: its size is heard of then as well
       return
     }
     openMenu(page, null) // what hangs out of the header would count as a menu that does not fit
@@ -83,7 +84,7 @@ export function usePage({ site, seen, frame, glass }) {
     openMenu(page, site.picked)
     site.fromRight = page.documentElement.dir === 'rtl'
     seen.height = Math.max(LEAST_HIGH, page.body.offsetHeight)
-    seen.middle = boxOf(page.querySelector('main')) // between header and footer
+    seen.middle = boxOf(main) // between header and footer
     seen.sections = [...page.querySelectorAll('[data-section]')].map((element) => ({
       id: element.dataset.section,
       box: boxOf(element),

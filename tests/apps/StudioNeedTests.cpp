@@ -167,7 +167,7 @@ namespace
 			const FJsonDoc Customer = FieldAt("partner_id");
 			// A field of no order's need, one that starts with a value, one that is only read, and one that
 			// stands somewhere else as well.
-			for (const FJsonDoc& Changes : {List({Hidden(FieldAt("note"))}), List({Hidden(FieldAt("date_order"))}), List({Hidden(FieldAt("amount_total"))}), List({Hidden(Customer), AddTo("field", "partner_id", "after", FieldAt("date_order"))}), List({MoveTo(Customer, "after", FieldAt("date_order"))}), FJsonDoc(FJsonDoc::array())})
+			for (const FJsonDoc& Changes : {List({Hidden(FieldAt("note"))}), List({Hidden(FieldAt("date_order"))}), List({Hidden(FieldAt("amount_total"))}), List({Hidden(Customer), AddTo("field", "partner_id", "after", FieldAt("date_order"))}), List({MoveTo(Customer, "after", FieldAt("date_order"))}), FJsonDoc::array()})
 			{
 				CHECK_EQ(Changes.dump() + Missing(World.Told("needed_by", Changes, World.OrderForm)), Changes.dump());
 			}

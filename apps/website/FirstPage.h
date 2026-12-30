@@ -9,7 +9,7 @@
 
 namespace Website
 {
-	// The page "Home" as the app brings it: a small bicycle shop, to be changed into whatever it is needed for.
+	// The page "Home" as the app brings it: a page for any trade, with places to say what one does, who one is and how to be reached.
 	std::string_view FirstPage() noexcept;
 
 	// What every page of it shares: its look, header, menu and footer.

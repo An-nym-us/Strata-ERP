@@ -27,22 +27,22 @@ namespace Studio
 
 	struct FEntry
 	{
-		std::string Name; // "studio_ab12", given by the editor
-		std::string Label;
-		std::optional<FMenuPlace> Under; // the app itself where it is left out
-		std::optional<FMenuPlace> After; // before all others where it is left out, at the end where that one is gone
-		std::string Kind;                // "screen", "records" or "group"
-		FDocument Action;                // the window, by its name or its number
-		FDocument Conditions;            // of "records": which of them alone (Conditions.h)
-		FDocument Opens;                 // these three as they were sent, to compare
-		std::vector<std::string> Roles;  // one of them is enough; none: everybody who may read what it opens
+		std::string Name{}; // "studio_ab12", given by the editor
+		std::string Label{};
+		std::optional<FMenuPlace> Under{}; // the app itself where it is left out
+		std::optional<FMenuPlace> After{}; // before all others where it is left out, at the end where that one is gone
+		std::string Kind{};                // "screen", "records" or "group"
+		FDocument Action{};                // the window, by its name or its number
+		FDocument Conditions{};            // of "records": which of them alone (Conditions.h)
+		FDocument Opens{};                 // these three as they were sent, to compare
+		std::vector<std::string> Roles{};  // one of them is enough; none: everybody who may read what it opens
 	};
 
 	struct FAppAbout
 	{
-		std::string Name;
-		std::string Picture; // the drawing in static/ without its ending, "app-bike"; empty for the first letter of the name
-		std::vector<std::string> Roles;
+		std::string Name{};
+		std::string Picture{}; // the drawing in static/ without its ending, "app-bike"; empty for the first letter of the name
+		std::vector<std::string> Roles{};
 	};
 
 	// The content of a version:
@@ -54,8 +54,8 @@ namespace Studio
 	// opens nothing itself.
 	struct FAppContent
 	{
-		FAppAbout About;
-		std::vector<FEntry> Entries;
+		FAppAbout About{};
+		std::vector<FEntry> Entries{};
 	};
 
 	// Reads it; anything but these members is refused.

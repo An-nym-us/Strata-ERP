@@ -50,7 +50,7 @@ namespace Website
 	// What stands at the address of a picture; no bytes where there is none.
 	struct FPictureFile
 	{
-		std::string ContentType, Bytes;
+		std::string ContentType{}, Bytes{};
 	};
 	FPictureFile PictureFile(const Strata::FEnv& Env, std::string_view Key);
 

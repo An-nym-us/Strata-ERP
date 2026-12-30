@@ -317,7 +317,7 @@ namespace
 			const auto Seen = [&]
 			{
 				const std::string Arch = FStudioWorld::ScreenOf(World.Seller, "sale.order");
-				return std::to_string(FReadScreen(Arch).Shows("name")) + " " + ColumnsOf(Arch, "line_ids").substr(0, 25);
+				return std::string(FReadScreen(Arch).Shows("name") ? "1 " : "0 ") + ColumnsOf(Arch, "line_ids").substr(0, 25);
 			};
 			CHECK_EQ(Seen(), "0 name order_id product_id ");
 			FStudioWorld::TakeAway("ir.ui.view", Theirs);
@@ -769,7 +769,7 @@ namespace
 				for (const std::string& Value : One.Taken)
 				{
 					const std::string Arch = Drawn(World, One.View, FJsonDoc::array({SetAttribute(One.What, One.Attribute, Value)}));
-					CHECK_EQ(Name + "=" + Value + " " + std::to_string(Has(Arch, " " + Name + "=\"" + Value + "\"")), Name + "=" + Value + " " + (Value.empty() ? "0" : "1"));
+					CHECK_EQ(Name + "=" + Value + " " + (Has(Arch, " " + Name + "=\"" + Value + "\"") ? "1" : "0"), Name + "=" + Value + " " + (Value.empty() ? "0" : "1"));
 				}
 				for (const std::string& Value : One.Refused)
 				{

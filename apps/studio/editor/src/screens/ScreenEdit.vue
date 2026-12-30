@@ -16,6 +16,7 @@ import FieldLook from './FieldLook.vue'
 import FilterRules from './FilterRules.vue'
 import LineColumns from './LineColumns.vue'
 import OnlyWhen from './OnlyWhen.vue'
+import ScreenSettings from './ScreenSettings.vue'
 import { partName, partsOf } from '@client/charts/measures.js'
 import { isWork } from './buttons.js'
 import { hiddenBy, isAbout, madeAs, moved, remade, rolesAt, withAttribute, withRoles } from './changes.js'
@@ -27,7 +28,7 @@ import { besidePicked } from './pointing.js'
 
 export default {
   name: 'ScreenEdit',
-  components: { ButtonWork, FieldLook, FilterRules, LineColumns, OnlyWhen, PanelPart, PanelPick, PanelRoles, PanelSwitch, PanelText, PickList, StudioIcon },
+  components: { ButtonWork, FieldLook, FilterRules, LineColumns, OnlyWhen, PanelPart, PanelPick, PanelRoles, PanelSwitch, PanelText, PickList, ScreenSettings, StudioIcon },
 
   setup(_props, { expose }) {
     expose({})
@@ -61,6 +62,9 @@ export default {
     const words = computed(() => ({ named: mayBeCalled(screen, node.value), placeholder: isOpen('placeholder') && screen.kind === 'form' && Boolean(field.value) && ['char', 'text', 'integer', 'float', 'many2one'].includes(field.value.type) }))
 
     const asksRoles = computed(() => isOpen('roles') && !screen.picked.lines && !['form', 'sheet', 'list', 'card', 'search'].includes(node.value.tag))
+
+    // Whoever picks the whole form is offered what can be done on it, unless an app decides that later: this panel says so already.
+    const hasSettings = computed(() => screen.kind === 'form' && node.value === screen.arch && isOpen('look'))
 
     // The total under a column of a list: its attribute is what the total is called.
     const canSum = computed(() => isOpen('sum') && screen.kind === 'list' && Boolean(field.value) && ['integer', 'float', 'monetary'].includes(field.value.type))
@@ -145,7 +149,7 @@ export default {
     // What is hidden cannot be clicked any more: it is picked from a list.
     const hidden = computed(() => hiddenBy(screen.homes))
     const touched = computed(() => screen.homes.some((change) => isAbout(change, screen.picked)))
-    return { screen, head, choose, pictureFor, showAgain, seen, rules, setRules, node, field, work, isChoosing, setWork, say, setMain, setAsk, calendar, setPart, canSum, sum, words, asksRoles, set, typeName, named, isOpen, finder, roles, setRoles, beside, step, touched, hidden, isStudios, keyOf, t }
+    return { screen, head, choose, pictureFor, showAgain, seen, rules, setRules, node, field, work, isChoosing, setWork, say, setMain, setAsk, calendar, setPart, hasSettings, canSum, sum, words, asksRoles, set, typeName, named, isOpen, finder, roles, setRoles, beside, step, touched, hidden, isStudios, keyOf, t }
   },
 }
 </script>
@@ -162,6 +166,7 @@ export default {
     <header ref="head" class="st-head" tabindex="-1"><StudioIcon :name="field ? pictureFor(field) : screen.pictures[node.tag] || 'form'" :size="20" /><b>{{ screen.nameNow(screen.picked) }}</b><span class="st-kind">{{ screen.names[screen.picked.tag] }}</span></header>
     <p v-if="touched" class="st-hint"><i class="st-mark" />{{ t('Changed in Studio') }}</p>
     <p v-for="line in screen.decidedLines(screen.picked)" :key="line.app" class="st-later"><StudioIcon name="lock" :size="15" /><span>{{ t('{0} decides this after Studio: {1}. A change of it here would not be seen.', line.app, line.words) }}</span></p>
+    <LineColumns />
     <PanelText v-if="words.named" :label="t('Label')" :model-value="node.attrs.string || ''" :placeholder="field ? field.label : ''" :most="work ? 60 : 0" @update:model-value="typeName" @typed="named" />
     <PanelText v-if="words.placeholder" :label="t('Grey text while it is empty')" :model-value="node.attrs.placeholder || ''" @update:model-value="set('placeholder', $event)" />
     <PanelPart v-if="work" :title="t('What it does')">
@@ -178,7 +183,7 @@ export default {
     <OnlyWhen />
     <PanelSwitch v-if="canSum" :model-value="Boolean(node.attrs.sum)" :label="t('Total under the column')" @update:model-value="sum" />
     <FieldLook />
-    <LineColumns />
+    <ScreenSettings v-if="hasSettings" />
     <PanelPart v-if="asksRoles" :title="t('Who sees it')">
       <p v-if="screen.areGone(roles)" class="st-warning">{{ t('The roles this was kept to are not there any more, so nobody sees it. Choose others, or take them off.') }}</p>
       <p v-for="line in seen" :key="line" class="st-later"><StudioIcon name="lock" :size="15" /><span>{{ line }}</span></p>

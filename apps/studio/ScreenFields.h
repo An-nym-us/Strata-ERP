@@ -18,25 +18,25 @@ namespace Studio
 	// One place where a field stands.
 	struct FFieldPlace
 	{
-		bool bShown = false;            // to somebody, at some time
-		bool bFilled = false;           // a person can fill it in there, at some time
-		bool bAsked = false;            // the screen asks for it, always or under a condition of its own
-		FRoleLists Roles;               // of the element and of all that is round it; of a column those within its table
-		std::set<std::string> OnlyWhen; // what hides or locks it there for some records and not for others, as it is written
-		std::string Label;              // the words the screen itself has for it, empty for the field's own
+		bool bShown = false;              // to somebody, at some time
+		bool bFilled = false;             // a person can fill it in there, at some time
+		bool bAsked = false;              // the screen asks for it, always or under a condition of its own
+		FRoleLists Roles{};               // of the element and of all that is round it; of a column those within its table
+		std::set<std::string> OnlyWhen{}; // what hides or locks it there for some records and not for others, as it is written
+		std::string Label{};              // the words the screen itself has for it, empty for the field's own
 	};
 
 	// Whose fields they are.
 	struct FFieldsOwner
 	{
-		Strata::FRecordset Holder; // none, of the model the fields are of
-		std::string Outer;         // for fields of lines: the model of what holds them
+		Strata::FRecordset Holder{}; // none, of the model the fields are of
+		std::string Outer{};         // for fields of lines: the model of what holds them
 	};
 
 	struct FScreenField
 	{
-		FFieldsOwner Of;
-		std::vector<FFieldPlace> Places;
+		FFieldsOwner Of{};
+		std::vector<FFieldPlace> Places{};
 	};
 
 	// By name; a field of the lines in another by both names, "order_line/name".

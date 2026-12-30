@@ -48,9 +48,9 @@ namespace Studio::Assistant
 	// What goes to the provider. The key stands in one of the headers: they are never logged.
 	struct FToSend
 	{
-		std::string Path;
-		std::vector<std::pair<std::string, std::string>> Headers;
-		std::string Body;
+		std::string Path{};
+		std::vector<std::pair<std::string, std::string>> Headers{};
+		std::string Body{};
 	};
 
 	enum class EEnd : uint8_t
@@ -68,7 +68,7 @@ namespace Studio::Assistant
 
 	struct FSaid
 	{
-		std::string Text;     // of an answer that is whole; empty for every other end
+		std::string Text{};   // of an answer that is whole; empty for every other end
 		int64_t UnitsIn = 0;  // as the provider counts them; 0 where it does not say
 		int64_t UnitsOut = 0; // with what it thought
 		EEnd End = EEnd::Unreadable;
@@ -89,7 +89,7 @@ namespace Studio::Assistant
 	// Whether a text can be a key: letters, digits and signs of ASCII alone. A line break would begin a header of its own.
 	inline bool CanBeKey(std::string_view Key)
 	{
-		return !Key.empty() && std::ranges::all_of(Key, [](char Letter)
+		return !Key.empty() && std::ranges::all_of(Key, [](char Letter) noexcept
 		{ return Letter > ' ' && Letter < '\x7f'; });
 	}
 

@@ -134,15 +134,18 @@ namespace
 	std::string TilesFor(const Server::FHeaders& Who, int64_t Dashboard)
 	{
 		const FRemote Got = Reading(Who, Dashboard);
-		if (Got.Status != 200)
+		std::string Out;
+		if (Got.Status == 200)
+		{
+			for (const FJsonDoc& Shown : Got.Body["items"])
+			{
+				Out += (Out.empty() ? "" : ", ") + Shown["title"].get<std::string>().substr(std::string("title of ").size()) + " " + Shown["row"].dump();
+			}
+		}
+		else
 		{
 			CHECK_EQ(Got.Error(), std::string(NotThere));
-			return "-";
-		}
-		std::string Out;
-		for (const FJsonDoc& Shown : Got.Body["items"])
-		{
-			Out += (Out.empty() ? "" : ", ") + Shown["title"].get<std::string>().substr(std::string("title of ").size()) + " " + Shown["row"].dump();
+			Out = "-";
 		}
 		return Out;
 	}

@@ -33,8 +33,8 @@ namespace
 	// An element that is open while a page is read: whose it is, and which marks its words belong to.
 	struct FOpenElement
 	{
-		std::string Tag, Owner;
-		std::vector<size_t> Marks;
+		std::string Tag{}, Owner{};
+		std::vector<size_t> Marks{};
 	};
 
 	// The value of an attribute of a start tag, "" where it has none.
@@ -119,8 +119,8 @@ namespace
 			}
 		}
 
-		std::vector<FOpenElement> Open;
-		std::vector<FFoundMark> Found;
+		std::vector<FOpenElement> Open{};
+		std::vector<FFoundMark> Found{};
 	};
 
 	// The marks of one owner in the order of the page, one in each line: "li line list.0", "span label list.0.title=Light".

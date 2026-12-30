@@ -28,7 +28,7 @@ namespace Studio
 	std::string PuttingOf(const FDocument& Change, const std::string& Element);
 
 	std::string MoveOf(const FDocument& Change);
-	std::string RolesOf(const FDocument& Change);
+	std::string RoleSettingOf(const FDocument& Change);
 
 	// What is so only at times, and the bar over the columns of a board (ScreenRules.cpp). Which fields there are, and what each can be
 	// asked, RequireScreenRules says.

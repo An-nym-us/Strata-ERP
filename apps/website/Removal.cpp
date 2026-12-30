@@ -87,7 +87,7 @@ namespace
 		}
 
 	private:
-		std::set<std::string, std::less<>> Addresses;
+		std::set<std::string, std::less<>> Addresses{};
 	};
 
 	// The menu without the entries that lead to pages that go, and what those are called. An entry that opens to others leads
@@ -95,7 +95,7 @@ namespace
 	struct FMenuLeft
 	{
 		FDocument Menu = FDocument::array();
-		std::vector<std::string> Gone;
+		std::vector<std::string> Gone{};
 	};
 	FMenuLeft MenuWithout(const FDocument& Menu, const FGoing& Going)
 	{
@@ -150,7 +150,7 @@ namespace
 	// What leads to pages that go, in words for people, each once.
 	struct FPlaces
 	{
-		std::vector<std::string> Said;
+		std::vector<std::string> Said{};
 		bool bInMenu = false;
 
 		void Add(std::string Place)

@@ -83,18 +83,17 @@ namespace
 	{
 		Studio::RequireSettings(Env);
 		const FDomain Asked{{.Field = "id", .OperatorCode = ST_EQ, .Value = FValue::Ref(App)}};
-		const FRecordset Own = Base::Search(Env["studio.app"], Asked); // as they are: the rule tells them of those made here that are published or theirs
-		if (!Own.IsEmpty())
+		FRecordset Found = Base::Search(Env["studio.app"], Asked).Sudo(); // as they are: the rule tells them of those made here that are published or theirs
+		if (Found.IsEmpty())
 		{
-			return Own.Sudo();
+			// access: which shipped apps are arranged is told to nobody by a rule; whoever is sent the app may arrange it (SentAmong)
+			Found = Base::Search(Env.Sudo()["studio.app"], Asked && FDomain{{.Field = "is_own", .OperatorCode = ST_EQ, .Value = false}});
+			if (SentAmong(Env, Found.Related("root_id")).IsEmpty())
+			{
+				RefuseApp();
+			}
 		}
-		// access: which shipped apps are arranged is told to nobody by a rule; whoever is sent the app may arrange it (SentAmong)
-		const FRecordset Shipped = Base::Search(Env.Sudo()["studio.app"], Asked && FDomain{{.Field = "is_own", .OperatorCode = ST_EQ, .Value = false}});
-		if (SentAmong(Env, Shipped.Related("root_id")).IsEmpty())
-		{
-			RefuseApp();
-		}
-		return Shipped;
+		return Found;
 	}
 
 	FRecordset Published(const FRecordset& App)

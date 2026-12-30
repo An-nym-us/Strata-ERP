@@ -65,9 +65,9 @@ namespace
 	// A screen before and after the changes.
 	struct FCompared
 	{
-		std::vector<std::optional<FScreenState>> Before, After; // of the screen itself first, then of the others given
-		std::string ShownBefore, ShownAfter;                    // the screen itself as whoever asks reads it, in their language
-		st_id Layer = 0;                                        // the number Studio's layer had while it was tried
+		std::vector<std::optional<FScreenState>> Before{}, After{}; // of the screen itself first, then of the others given
+		std::string ShownBefore{}, ShownAfter{};                    // the screen itself as whoever asks reads it, in their language
+		st_id Layer = 0;                                            // the number Studio's layer had while it was tried
 	};
 
 	// Puts the changes on and looks at the screen, and at `Others`, without them and with them. Studio's layer stays the same
@@ -165,7 +165,7 @@ namespace
 
 	bool Has(const Studio::FScreenField& Field, bool Studio::FFieldPlace::* bWanted)
 	{
-		return std::ranges::any_of(Field.Places, [&](const Studio::FFieldPlace& Place)
+		return std::ranges::any_of(Field.Places, [&](const Studio::FFieldPlace& Place) noexcept
 		{ return Place.*bWanted; });
 	}
 
@@ -273,8 +273,8 @@ namespace
 
 	private:
 		const FRecordset& View;
-		Studio::FScreenFields Before, After;
-		std::map<std::string, Studio::FFieldsOwner> MadeBefore, MadeAfter; // Studio::NewPlacesOf
+		Studio::FScreenFields Before{}, After{};
+		std::map<std::string, Studio::FFieldsOwner> MadeBefore{}, MadeAfter{}; // Studio::NewPlacesOf
 
 		static const Studio::FScreenField& FieldIn(const Studio::FScreenFields& Fields, const std::string& Path)
 		{
@@ -296,7 +296,7 @@ namespace
 
 		static bool HadByAll(const Studio::FScreenField& Field)
 		{
-			return std::ranges::any_of(Field.Places, [](const Studio::FFieldPlace& Place)
+			return std::ranges::any_of(Field.Places, [](const Studio::FFieldPlace& Place) noexcept
 			{ return Place.bFilled && Place.Roles.empty(); });
 		}
 

@@ -168,7 +168,7 @@ namespace
 			for (const EWay Way : AllWays)
 			{
 				const FToSend Sent = Write(Way, AskedAgain(), "!sk-~");
-				CHECK_EQ(std::ranges::count_if(Sent.Headers, [](const auto& Header)
+				CHECK_EQ(std::ranges::count_if(Sent.Headers, [](const auto& Header) noexcept
 				{ return Header.second.find("!sk-~") != std::string::npos; }),
 				         1);
 				CHECK(Sent.Path.find("!sk-~") == std::string::npos);

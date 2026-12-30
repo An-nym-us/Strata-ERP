@@ -235,24 +235,24 @@ FRecordset FVariantProduct::SearchWithChoice_Implementation(FSuper Super, std::s
 	{
 		Conditions = Conditions && FDomain{{.Field = "is_family", .OperatorCode = ST_EQ, .Value = false}};
 	}
-	const FRecordset Named = Super(Asked, Conditions, Limit);
+	FRecordset Named = Super(Asked, Conditions, Limit);
 	const int64_t Room = Limit - static_cast<int64_t>(Named.Num());
 	std::istringstream Words{WithChoiceFirst(Shortened(Asked))};
 	std::string Word;
-	if (Asked.size() > LongestAsked || (Limit > 0 && Room <= 0) || !(Words >> Word))
+	if (Asked.size() <= LongestAsked && (Limit <= 0 || Room > 0) && Words >> Word)
 	{
-		return Named;
+		FDomain Which{{.Field = "family_id", .OperatorCode = ST_NE, .Value = FValue()}, {.Field = "id", .OperatorCode = ST_NOT_IN, .Value = FValue::Ids(Named)}};
+		for (size_t Looked = 0; Looked < MostWords && Words; Words >> Word, ++Looked)
+		{
+			Which = Which && (FDomain{{.Field = "name", .OperatorCode = ST_ILIKE, .Value = Word}} || FDomain{{.Field = "combination_words", .OperatorCode = ST_ILIKE, .Value = Word}});
+		}
+		// access: found as the system, as the values are asked for; the user's own search goes on with these alone, and with what was asked
+		// speed: two more questions for a text that few names hold; of combinations alone
+		const FRecordset Made = Base::Search(Browse({}).Sudo(), Which.WithArchived());
+		FDomain Found = Conditions && FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(Made)}};
+		Named = Named | Base::Search(Browse({}), Limit > 0 ? Found.Limit(static_cast<uint32_t>(Room)) : Found);
 	}
-	FDomain Which{{.Field = "family_id", .OperatorCode = ST_NE, .Value = FValue()}, {.Field = "id", .OperatorCode = ST_NOT_IN, .Value = FValue::Ids(Named)}};
-	for (size_t Looked = 0; Looked < MostWords && Words; Words >> Word, ++Looked)
-	{
-		Which = Which && (FDomain{{.Field = "name", .OperatorCode = ST_ILIKE, .Value = Word}} || FDomain{{.Field = "combination_words", .OperatorCode = ST_ILIKE, .Value = Word}});
-	}
-	// access: found as the system, as the values are asked for; the user's own search goes on with these alone, and with what was asked
-	// speed: two more questions for a text that few names hold; of combinations alone
-	const FRecordset Made = Base::Search(Browse({}).Sudo(), Which.WithArchived());
-	FDomain Found = Conditions && FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(Made)}};
-	return Named | Base::Search(Browse({}), Limit > 0 ? Found.Limit(static_cast<uint32_t>(Room)) : Found);
+	return Named;
 }
 
 #undef LOCTEXT_NAMESPACE

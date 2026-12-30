@@ -257,7 +257,7 @@ namespace
 			const std::string Styles = Visit("/site/assets/site.css").Body;
 			const std::string Theme = Visit("/site/assets/theme/" + std::string(Looks.front()) + ".css").Body;
 			const std::map<std::string, std::string> Names = NamesIn(Theme);
-			CHECK_EQ(std::set<std::string>({Names.at("ground"), Names.at("soft"), Names.at("card"), Names.at("card-soft")}).size(), size_t{4});
+			CHECK_EQ((std::set<std::string>{Names.at("ground"), Names.at("soft"), Names.at("card"), Names.at("card-soft")}).size(), size_t{4});
 			for (const std::string Section : {"bg-ground", "bg-soft", "bg-main", "bg-spark", "bg-dark", "bg-art"})
 			{
 				for (const std::string Box : {"none", "box-ground", "box-soft", "box-main", "box-spark", "box-dark"})

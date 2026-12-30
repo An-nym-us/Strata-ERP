@@ -325,7 +325,7 @@ namespace
 		const std::string& Tag = Things.at(Outer).Tag;
 		for (size_t At = Thing; At > Outer; At = Things.at(At).Holder)
 		{
-			Out += Things.at(At).Tag == Tag ? 1 : 0;
+			Out += Things.at(At).Tag == Tag ? size_t{1} : size_t{0};
 		}
 		return Out;
 	}
@@ -509,10 +509,11 @@ namespace
 			{
 				return Had->second.at(Turn);
 			}
-			if (!IsNew(Key, Times))
-			{
-				return ListsOf(Key);
-			}
+			return IsNew(Key, Times) ? ListsOfNew(Key, OfNew) : ListsOf(Key);
+		}
+		// What something new is kept to: `OfNew`, and what it was kept to since it came.
+		[[nodiscard]] FLists ListsOfNew(const std::string& Key, const FLists& OfNew) const
+		{
 			FLists Out = OfNew;
 			if (const auto Came = Since.find(Key); Came != Since.end())
 			{
@@ -768,7 +769,7 @@ namespace
 			size_t Inner = Was.Within.value_or(0); // of its kind, to be passed over
 			while ((Part->Tag != Tag || Inner > 0) && Part != &Now.front())
 			{
-				Inner -= Part->Tag == Tag ? 1 : 0;
+				Inner -= Part->Tag == Tag ? size_t{1} : size_t{0};
 				Part = &Now.at(Part->Holder);
 			}
 			if (Part->Tag == Tag && Inner == 0)

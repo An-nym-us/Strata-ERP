@@ -80,7 +80,7 @@ export const PIECES = {
     pick('figure_in', t('Colour of the shape'), 'second', TINTS, { rare: true, when: (item) => Boolean(item.figure) }),
     rare(LARGE),
     // One that is round, or has a shape behind it, keeps its own.
-    rare(later(pick('phone_shape', t('Shape on a phone'), 'usual', [['usual', t('As usual (4 to 3)')], ['own', t('Its own')], ['wide', t('Wide')], ['square', t('Square')], ['tall', t('Tall')]], { listed: true, when: (item) => !item.figure && item.shape !== 'round' }))),
+    rare(later(pick('phone_shape', t('Shape on a phone'), 'usual', [['usual', t('As usual (4 to 3)')], ['own', t('Its own')], ['wide', t('Wide')], ['square', t('Square')], ['tall', t('Tall')]], { listed: true, when: (item) => !item.figure && (item.fit === 'whole' || item.shape !== 'round') }))),
     pick('hover', t('When the pointer is on it'), '', [['', t('Nothing')], ['closer', t('Comes closer')], ['lift', t('Lifts')], ['tilt', t('Tilts')]], { listed: true, rare: true }),
     pick('filter', t('Colours'), '', [['', t('As they are')], ['grey', t('Black and white')], ['warm', t('Warm')], ['soft', t('Pale')], ['dark', t('Darker')]], { listed: true, rare: true }),
     pick('focus', t('What stays in view'), 'middle', [['middle', t('The middle')], ['top', t('The top')], ['bottom', t('The bottom')], ['left', t('The left')], ['right', t('The right')]], { listed: true, rare: true, hint: t('A picture fills its place. Where that has another shape, some of it is left out.') }),

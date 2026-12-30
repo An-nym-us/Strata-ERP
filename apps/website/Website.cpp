@@ -371,7 +371,7 @@ namespace
 	// The page an editor has drawn, by what it says of itself.
 	struct FDrawnFor
 	{
-		std::string Name, Path, Description;
+		std::string Name{}, Path{}, Description{};
 		bool bIsThere = false; // whether it is a page of this website, and not one that is only thought of
 	};
 

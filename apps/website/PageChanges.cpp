@@ -144,42 +144,38 @@ namespace
 	// What a member holds, in the words of the rules (PageTold.cpp); nothing for what an assistant is not told of and cannot say.
 	FDocument ToldAs(const FMember& Member)
 	{
-		switch (Member.Kind)
+		static constexpr auto Said = std::to_array<std::pair<Studio::EMember, std::string_view>>({
+			{Label, "line"},
+			{Long, "text"},
+			{Words, "runs"},
+			{Link, "link"},
+			{Picture, "picture"},
+			{Icon, "sign"},
+			{Flag, "true or false"},
+			{Moment, "day and time, 2027-01-31 18:00"},
+		});
+		const auto Found = std::ranges::find(Said, Member.Kind, &std::pair<Studio::EMember, std::string_view>::first);
+		if (Found != Said.end())
 		{
-			case Label:
-				return "line";
-			case Long:
-				return "text";
-			case Words:
-				return "runs";
-			case Link:
-				return "link";
-			case Picture:
-				return "picture";
-			case Icon:
-				return "sign";
-			case Flag:
-				return "true or false";
-			case Moment:
-				return "day and time, 2027-01-31 18:00";
-			case Choice:
-				return std::vector<std::string_view>(Member.Choices.begin(), Member.Choices.end());
-			case Number:
-				return std::format("whole number from {} to {}", Member.Least, Member.Most);
-			case Cells:
-				return std::format("list of lines, {} at most", Member.Most);
-			case Lines:
-				return std::format("list of objects with the members of \"each\", {} at most", Member.Most);
-			case Plain: // for people who arrange pages, for scripts and for other apps
-			case Code:
-			case Name:
-			case Texts:
-			case Names:
-			case Rules:
-			case Reference:
-				break;
+			return Found->second;
 		}
-		return nullptr; // untested: no kind of piece that is offered has such a member yet
+		if (Member.Kind == Choice)
+		{
+			return std::vector<std::string_view>(Member.Choices.begin(), Member.Choices.end());
+		}
+		if (Member.Kind == Number)
+		{
+			return std::format("whole number from {} to {}", Member.Least, Member.Most);
+		}
+		if (Member.Kind == Cells)
+		{
+			return std::format("list of lines, {} at most", Member.Most);
+		}
+		if (Member.Kind == Lines)
+		{
+			return std::format("list of objects with the members of \"each\", {} at most", Member.Most);
+		}
+		return nullptr; // untested: for people who arrange pages, for scripts and for other apps; no kind of piece that is offered has such a member yet
 	}
 	FDocument MembersToTell(TListView<const FMember> Members)
 	{

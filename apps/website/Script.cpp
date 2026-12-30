@@ -309,15 +309,14 @@ if (notice) {
 // The menu stands in a line where it fits, and else behind the button a phone has: where the header is higher than it would be if
 // every word had room. A long name may take two lines, which makes it no higher, and one in the middle as many as it likes, on a row
 // of its own. How much room words take is known here alone: it depends on their language and on the letters the reader's computer
-// has. The editor does the same (editor/src/header-room.js).
+// has. The picture beside the name takes room once it is there. The editor does the same (editor/src/header-room.js).
 const header = document.querySelector('.head')
 if (header && 'ResizeObserver' in window) {
   const bar = header.querySelector('div')
   const above = header.matches('.head-middle') && header.querySelector('.brand')
   const high = () => bar.getBoundingClientRect().height - (above ? above.getBoundingClientRect().height : 0)
   let looked = 0 // the width it was looked at in: its height changes with what is found
-  new ResizeObserver(() => {
-    if (header.clientWidth === looked) return
+  const fold = () => {
     looked = header.clientWidth
     header.classList.remove('folded')
     const now = high()
@@ -326,7 +325,11 @@ if (header && 'ResizeObserver' in window) {
     const least = high()
     header.classList.remove('measured')
     if (sticksOut || now > least + 1) header.classList.add('folded')
+  }
+  new ResizeObserver(() => {
+    if (header.clientWidth !== looked) fold()
   }).observe(header)
+  for (const picture of header.querySelectorAll('.brand img')) picture.addEventListener('load', fold)
 }
 
 // What the menu opened closes with a click beside it, with Escape, and when a link in it was followed.
