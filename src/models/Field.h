@@ -14,66 +14,71 @@ namespace Strata::Core
 
 	struct FModelClass;
 
-	inline bool IsMany(uint32_t Ftype)
+	constexpr bool IsMany(uint32_t Ftype) noexcept
 	{
 		return Ftype == ST_F_ONE2MANY || Ftype == ST_F_MANY2MANY;
 	}
 
 	struct FField
 	{
+		// The small members stand together, so that no memory is lost between them; the texts and lists they go with follow.
 		st_name Name = 0;
 		uint32_t Type = 0;
 		uint32_t Slot = 0;
 		uint32_t Flags = 0;
-		std::string Label, Column, Help;
-		bool bHasDefault = false;
-		FVal DefaultValue;
 		st_name Comodel = 0;
-		std::vector<std::pair<std::string, std::string>> Selection;
-		st_name ModelsWith = 0;            // a mixin: the choices are the models that take it
-		std::vector<std::string> Formerly; // what it was called in older versions of its app (RenamedFrom)
-		std::vector<std::string> Apps;     // apps that contributed a definition
-		int Digits = -1;                   // Float: decimals kept; -1: as many as the number has
-		uint32_t Size = 0;                 // Char: the most characters kept; 0: no limit
-		bool bIndex = false;               // the database keeps an index on it
-		bool bTextIndex = false;           // and one that finds any part of its text
-		bool bCopy = true;                 // carried over when a record is duplicated
-		std::vector<std::string> Groups;   // the roles (external ids) that see the field; none: everyone does
-		bool bCheckCompany = false;        // a link held to records that all the record's companies share (CheckCompanies)
-		std::vector<st_name> Marks;        // every attribute switched on for it, an app's own included (fields_with)
-		// A setting's own options (FRegistry::SetupSettings): one value for the whole database, the
-		// ir.config_parameter key it takes the place of, the role name it answers for.
-		bool bForDatabase = false;
-		std::string Replaces, ImpliedGroup;
-		std::string CurrencyField; // Monetary: the many2one naming the currency
-		std::string Domain;        // links: which records a client offers, as declared
-		std::string DefaultMethod; // the method that gives the default, if one does
-		uint32_t DefaultMethodId = 0;
-		std::string SearchMethod; // the method that turns a condition on this computed field into conditions on others, if one does
+		st_name ModelsWith = 0;       // a mixin: the choices are the models that take it
+		uint32_t DefaultMethodId = 0; // of DefaultMethod, as the next two of SearchMethod and GroupExpand
 		uint32_t SearchMethodId = 0;
-		std::string GroupExpand; // the method that gives the columns of a board grouped by this link, if one does
 		uint32_t GroupExpandId = 0;
+		st_name Inverse = 0;        // one2many: the many2one on the other model
+		uint32_t Ondelete = 0;      // many2one: an st_ondelete
+		uint32_t Compute = 0;       // its method id; 0 for a related field
+		uint32_t InverseId = 0;     // of InverseName
+		st_name CurrencyName = 0;   // Monetary: CurrencyField as a name
+		st_name ContextDefault = 0; // "default_<name>": the context key that gives this field its default
+		st_name ViaLink = 0;
+		st_name ParentModel = 0;
+		int Digits = -1;         // Float: decimals kept; -1: as many as the number has
+		uint32_t Size = 0;       // Char: the most characters kept; 0: no limit
+		bool bIndex = false;     // the database keeps an index on it
+		bool bTextIndex = false; // and one that finds any part of its text
+		bool bCopy = true;       // carried over when a record is duplicated
+		bool bHasDefault = false;
+		bool bCheckCompany = false; // a link held to records that all the record's companies share (CheckCompanies)
+		bool bForDatabase = false;  // a setting with one value for the whole database (FRegistry::SetupSettings)
+		bool bWriteThrough = false; // a related field that may be set: the value goes to the record it is read from
+		bool bOverwritable = false; // a stored computed field a person may set: the value stays until what it is worked out from changes
+		bool bFollowed = false;     // some method is told when it changes (AfterChanges)
+		bool bInherited = false;    // reached through a delegation link
+		std::string Label{}, Column{}, Help{};
+		FVal DefaultValue{};
+		std::vector<std::pair<std::string, std::string>> Selection{};
+		std::vector<std::string> Formerly{}; // what it was called in older versions of its app (RenamedFrom)
+		std::vector<std::string> Apps{};     // apps that contributed a definition
+		std::vector<std::string> Groups{};   // the roles (external ids) that see the field; none: everyone does
+		std::vector<st_name> Marks{};        // every attribute switched on for it, an app's own included (fields_with)
+		// A setting's own options: the ir.config_parameter key it takes the place of, the role name it answers for.
+		std::string Replaces{}, ImpliedGroup{};
+		std::string CurrencyField{}; // Monetary: the many2one naming the currency
+		std::string Domain{};        // links: which records a client offers, as declared
+		std::string DefaultMethod{}; // the method that gives the default, if one does
+		std::string SearchMethod{};  // the method that turns a condition on this computed field into conditions on others, if one does
+		std::string GroupExpand{};   // the method that gives the columns of a board grouped by this link, if one does
 		// Relational fields, resolved once every model's fields are known.
-		FModelClass* LinkedModel = nullptr;                              // the model the field refers to
-		st_name Inverse = 0;                                             // one2many: the many2one on the other model
-		uint32_t Ondelete = 0;                                           // many2one: an st_ondelete
-		std::string RelationTableName, RelationColumn1, RelationColumn2; // many2many
+		FModelClass* LinkedModel = nullptr;                                    // the model the field refers to
+		std::string RelationTableName{}, RelationColumn1{}, RelationColumn2{}; // many2many
 		using FTargets = std::vector<std::pair<FModelClass*, uint32_t>>;
-		FTargets Watchers; // many2one: one2many fields elsewhere that list records by this field
-		FTargets Mirrors;  // many2many: other fields showing the same relation table
+		FTargets Watchers{}; // many2one: one2many fields elsewhere that list records by this field
+		FTargets Mirrors{};  // many2many: other fields showing the same relation table
 		// Computed and related fields.
-		std::string ComputeName;          // the method that works the value out
-		uint32_t Compute = 0;             // its method id; 0 for a related field
-		std::vector<st_name> Related;     // a related field: the path it reads
-		std::vector<st_name> SumOf;       // a total: the list of children, then the number added up (none: they are counted)
-		std::vector<std::string> Depends; // the paths the value is worked out from, as declared
-		std::string InverseName;          // the method that takes a value given for a computed field
-		uint32_t InverseId = 0;
-		bool bWriteThrough = false;       // a related field that may be set: the value goes to the record it is read from
-		bool bOverwritable = false;       // a stored computed field a person may set: the value stays until what it is worked out from changes
-		std::vector<st_name> ContextKeys; // a computed field that is not stored: context values it is worked out from
-		st_name CurrencyName = 0;         // Monetary: CurrencyField as a name
-		st_name ContextDefault = 0;       // "default_<name>": the context key that gives this field its default
+		std::string ComputeName{};          // the method that works the value out
+		std::vector<st_name> Related{};     // a related field: the path it reads
+		std::vector<st_name> SumOf{};       // a total: the list of children, then the number added up (none: they are counted)
+		std::vector<std::string> Depends{}; // the paths the value is worked out from, as declared
+		std::string InverseName{};          // the method that takes a value given for a computed field
+		std::vector<st_name> ContextKeys{}; // a computed field that is not stored: context values it is worked out from
+		std::vector<st_name> AddsUp{};      // the same: the models whose records it adds up (DependsOnModels)
 		// "When this field changes on some records, work `Slot` of `Target` out again
 		// for the records of `Target` that reach them through `Path`" (an empty path:
 		// for those same records). `bBoth`: the change moves links, so the records
@@ -85,33 +90,29 @@ namespace Strata::Core
 			std::string Path;
 			bool bBoth;
 		};
-		std::vector<FTrigger> Triggers;
-		bool bFollowed = false;  // some method is told when it changes (AfterChanges)
-		bool bInherited = false; // reached through a delegation link
-		st_name ViaLink = 0;
-		st_name ParentModel = 0;
+		std::vector<FTrigger> Triggers{};
 
-		bool Required() const
+		[[nodiscard]] bool Required() const noexcept
 		{
-			return (Flags & ST_FF_REQUIRED) != 0;
+			return HasFlag(Flags, ST_FF_REQUIRED);
 		}
-		bool Computed() const
+		[[nodiscard]] bool Computed() const noexcept
 		{
-			return (Flags & ST_FF_COMPUTED) != 0;
+			return HasFlag(Flags, ST_FF_COMPUTED);
 		}
-		bool Stored() const
+		[[nodiscard]] bool Stored() const noexcept
 		{
-			return (Flags & ST_FF_STORED) != 0;
+			return HasFlag(Flags, ST_FF_STORED);
 		}
 		// Worked out as whoever reads it, so its value is theirs: computed, not stored and not related (those are the same for
 		// everyone and worked out with everything in reach).
-		bool WorkedOutAsReader() const
+		[[nodiscard]] bool WorkedOutAsReader() const noexcept
 		{
 			return Computed() && !Stored() && Related.empty();
 		}
 		// Whether the value kept of it is its reader's alone, so code under sudo and the user each have their own: worked out as
 		// its reader, and not one that can be written, which holds what was written for everyone until its inverse takes it.
-		bool HeldForItsReader() const
+		[[nodiscard]] bool HeldForItsReader() const noexcept
 		{
 			return WorkedOutAsReader() && InverseId == 0;
 		}
@@ -120,25 +121,25 @@ namespace Strata::Core
 	// What a reference field holds: a record of any model, written "res.partner,5".
 	struct FReferred
 	{
-		std::string Model;
+		std::string Model{};
 		st_id Id = 0;
 
-		std::string Text() const;
+		[[nodiscard]] std::string Text() const;
 		static bool Parse(std::string_view Text, FReferred& Out); // false when it is not such a text
 	};
 
 	// Whether a selection has this choice, or a reference may name this model.
 	bool HasChoice(const FField& Field, std::string_view Choice);
 	// How a value of a field of this type is kept in the cache: 'f' a number with a fraction, 's' text, and so on.
-	char KindLetter(uint32_t Type);
+	char KindLetter(uint32_t Type) noexcept;
 	// Converts a value to the field's storage type; false with a message if it cannot.
 	bool ConvertToFieldType(const FField& Field, const FVal& In, FVal& Out, std::string& ErrorText);
 	// Whether the field is declared with the attribute `Mark` ("tracking"). Written "@tracking": only where the field is
 	// worked out and kept, one value with each record, so that it changes by itself when something else does.
-	// "->res.partner" is no attribute: the field links to one record of that model.
+	// "->res.partner" is no attribute: the field links to one record of that model; "=>res.partner": to any number.
 	bool IsMarked(const FField& Field, st_name Mark);
 	// A value written as text ("true", "100", "2026-12-31"; FVal::Text writes it), for a field of
 	// this type that holds one value. Null when it was read into `Out`, else what it should have been.
 	const char* FromText(uint32_t Type, const std::string& Text, FVal& Out);
-	const char* TypeName(uint32_t Ftype);
+	const char* TypeName(uint32_t Ftype) noexcept;
 } // namespace Strata::Core

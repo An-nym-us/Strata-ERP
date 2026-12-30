@@ -2,6 +2,7 @@
 // through (a board's columns) and tags. Other apps include this to use them and to add to them.
 #pragma once
 #include <contacts/Contacts.h>
+#include <mail/Mail.h>
 
 #include <map>
 #include <set>
@@ -16,9 +17,45 @@ namespace Project
 {
 	// What a task's state can be; the first character says whether it is over (Odoo's CLOSED_STATES).
 	inline constexpr std::string_view InProgress = "01_in_progress", Waiting = "04_waiting_normal", Done = "1_done", Cancelled = "1_canceled";
-	inline bool IsClosedState(std::string_view State)
+	inline bool IsClosedState(std::string_view State) noexcept
 	{
 		return State == Done || State == Cancelled;
+	}
+
+	// The fields of a model that say from when until when a record is planned, and those that keep what was planned first.
+	struct FPlanFields
+	{
+		const char *Begin, *End, *FirstBegin, *FirstEnd;
+	};
+	inline constexpr FPlanFields TaskPlan{.Begin = "planned_date_begin", .End = "date_deadline", .FirstBegin = "first_date_begin", .FirstEnd = "first_date_deadline"};
+	inline constexpr FPlanFields ProjectPlan{.Begin = "date_start", .End = "date", .FirstBegin = "first_date_start", .FirstEnd = "first_date"};
+
+	// Notes the first plan of every record that has both its dates and no first plan yet: what a later move is held against,
+	// so a move leaves it as it is. `bAnew`: the dates of now take the place of the one there was. Only this writes those
+	// fields; from outside they are read-only. They are kept aside: who changed a record last, and when, stays as it was.
+	inline void KeepFirstPlan(const Strata::FRecordset& Records, const FPlanFields& Plan, bool bAnew = false)
+	{
+		for (uint32_t Index = 0; Index < Records.Num(); ++Index)
+		{
+			const Strata::FRecordset Record = Records[Index].Sudo(); // whoever just gave it its dates may have given it away with them
+			const Strata::FValue Begin = Record.Get(Plan.Begin);
+			const Strata::FValue End = Record.Get(Plan.End);
+			if (!Begin.IsNull() && !End.IsNull() && (bAnew || Record.Get(Plan.FirstBegin).IsNull()))
+			{
+				Strata::Base::Write(Record, Record.Env().Vals({{Plan.FirstBegin, Begin}, {Plan.FirstEnd, End}}));
+			}
+		}
+	}
+
+	// The records from before there were first plans get their dates of today as theirs. By the thousand, so that a
+	// table of millions is never held whole.
+	inline void KeepFirstPlanOfAll(const Strata::FRecordset& Model, const FPlanFields& Plan)
+	{
+		const Strata::FDomain Without = Strata::FDomain{{.Field = Plan.Begin, .OperatorCode = ST_NE, .Value = Strata::FValue()}, {.Field = Plan.End, .OperatorCode = ST_NE, .Value = Strata::FValue()}, {.Field = Plan.FirstBegin, .OperatorCode = ST_EQ, .Value = Strata::FValue()}}.WithArchived().Limit(5000);
+		for (Strata::FRecordset Next = Strata::Base::Search(Model, Without); !Next.IsEmpty(); Next = Strata::Base::Search(Model, Without))
+		{
+			KeepFirstPlan(Next, Plan);
+		}
 	}
 } // namespace Project
 
@@ -26,6 +63,7 @@ namespace Project
 //     _name = 'project.tags'
 struct FProjectTags : Strata::TModel<FProjectTags>
 {
+	STRATA_MODEL_CLASS(FProjectTags)
 	static constexpr auto _name = "project.tags";
 	static constexpr auto _description = "Project Tags";
 	static constexpr auto _order = "name";
@@ -40,6 +78,7 @@ struct FProjectTags : Strata::TModel<FProjectTags>
 // A stage: one column of the board of every project it belongs to.
 struct FProjectTaskType : Strata::TModel<FProjectTaskType>
 {
+	STRATA_MODEL_CLASS(FProjectTaskType)
 	static constexpr auto _name = "project.task.type";
 	static constexpr auto _description = "Task Stage";
 	static constexpr auto _order = "sequence, id";
@@ -55,6 +94,7 @@ struct FProjectTaskType : Strata::TModel<FProjectTaskType>
 //     _name = 'project.project'
 struct FProject : Strata::TModel<FProject>
 {
+	STRATA_MODEL_CLASS(FProject)
 	static constexpr auto _name = "project.project";
 	static constexpr auto _inherit = "mail.thread, mail.activity.mixin";
 	static constexpr auto _description = "Project";
@@ -69,6 +109,8 @@ struct FProject : Strata::TModel<FProject>
 	Strata::FMany2one UserId = Many2one("user_id", "res.users").String("Project Manager").DefaultFrom("_default_user").Tracking().Assigns();
 	Strata::FDate DateStart = Date("date_start").String("Start Date").Tracking();
 	Strata::FDate ExpirationDate = Date("date").String("Expiration Date").Tracking();
+	Strata::FDate FirstDateStart = Date("first_date_start").String("First Planned Start").Readonly().Copy(false).Aside().Help("When the project was to start by its first plan.");
+	Strata::FDate FirstDate = Date("first_date").String("First Planned End").Readonly().Copy(false).Aside().Help("When the project was to end by its first plan.");
 	Strata::FInteger Color = Integer("color").Default(0);
 	Strata::FMany2many TagIds = Many2many("tag_ids", "project.tags").String("Tags");
 	// Odoo invites followers; here the invited are named on the project itself.
@@ -83,12 +125,14 @@ struct FProject : Strata::TModel<FProject>
 	Strata::FOne2many TaskIds = One2many("task_ids", "project.task", "project_id").String("Tasks");
 	Strata::FInteger TaskCount = Integer("task_count").String("Task Count").Compute("_compute_task_count");
 	Strata::FInteger OpenTaskCount = Integer("open_task_count").String("Open Task Count").Compute("_compute_task_count");
+	Strata::FFloat TaskCompletion = Float("task_completion_percentage").String("Tasks Closed (%)").Compute("_compute_task_count");
+	Strata::FBoolean AllTasksClosed = Boolean("all_tasks_closed").String("All Tasks Closed").Compute("_compute_task_count").Search("_search_all_tasks_closed").Help("It has tasks, and each of those you may see is done or cancelled.");
 
 	Strata::FRecordRule CompanyRule = Rule("project_comp_rule", LOCTEXT("RuleCompany", "Projects of the companies the user works in, and those of none"),
-	                                       Strata::FDomain{{"company_id", ST_EQ, Strata::FValue()}} || Strata::FDomain{{"company_id", ST_IN, Strata::UserCompanies}})
+	                                       Strata::FDomain{{.Field = "company_id", .OperatorCode = ST_EQ, .Value = Strata::FValue()}} || Strata::FDomain{{.Field = "company_id", .OperatorCode = ST_IN, .Value = Strata::UserCompanies}})
 	                                      .Global();
 	Strata::FRecordRule MembersRule = Rule("project_public_members_rule", LOCTEXT("RuleMembers", "Projects open to every project user, and those the user is invited to"),
-	                                       Strata::FDomain{{"privacy_visibility", ST_EQ, "employees"}} || Strata::FDomain{{"member_ids", ST_EQ, Strata::UserId}})
+	                                       Strata::FDomain{{.Field = "privacy_visibility", .OperatorCode = ST_EQ, .Value = "employees"}} || Strata::FDomain{{.Field = "member_ids", .OperatorCode = ST_EQ, .Value = Strata::UserId}})
 	                                      .OnFor({"project.group_project_user"});
 	Strata::FRecordRule AllRule = Rule("project_project_manager_rule", LOCTEXT("RuleAll", "Every project"), Strata::FDomain()).OnFor({"project.group_project_manager"});
 
@@ -99,21 +143,70 @@ struct FProject : Strata::TModel<FProject>
 		return Env().Uid() > 1 ? Strata::FValue::Ref(Env().Uid()) : Strata::FValue();
 	}
 
+	STRATA_METHOD("create", OnCreate)
+	Strata::FRecordset OnCreate_Implementation(Strata::FSuper Super, Strata::FVals Vals)
+	{
+		const Strata::FRecordset Made = Super(Vals);
+		Project::KeepFirstPlan(Made, Project::ProjectPlan);
+		return Made;
+	}
+
+	STRATA_METHOD("write", OnWrite)
+	bool OnWrite_Implementation(Strata::FSuper Super, Strata::FVals Vals)
+	{
+		const bool bDone = Super(Vals);
+		if (Vals.Has("date_start") || Vals.Has("date")) // untested (always so): a write that changes neither finds nothing to note
+		{
+			Project::KeepFirstPlan(*this, Project::ProjectPlan);
+		}
+		return bDone;
+	}
+
+	// The dates of now become the first plan, of the project and of all its tasks, archived ones too: for whoever may change
+	// the project, also where a task is one they do not see. Nothing of a task is told.
+	// review: it writes, past the rules, tasks the manager may not see; only their own dates into their own first plan, and it answers nothing.
+	STRATA_METHOD("action_plan_anew", ActionPlanAnew)
+	void ActionPlanAnew_Implementation()
+	{
+		CheckAccess(Strata::EPerm::Write);
+		Project::KeepFirstPlan(*this, Project::ProjectPlan, true);
+		const Strata::FRecordset Tasks = Env().Sudo()["project.task"];
+		Project::KeepFirstPlan(Strata::Base::Search(Tasks, Strata::FDomain{{.Field = "project_id", .OperatorCode = ST_IN, .Value = Strata::FValue::Ids(*this)}}.WithArchived()), Project::TaskPlan, true);
+	}
+
 	STRATA_METHOD("_compute_task_count", ComputeTaskCount)
 	void ComputeTaskCount_Implementation()
 	{
 		std::map<st_id, std::pair<int64_t, int64_t>> Counts; // all, and those not over
-		for (const std::vector<Strata::FValue>& Row : Env()["project.task"].ReadGroup(Strata::FDomain{{"project_id", ST_IN, Strata::FValue::Ids(*this)}}, {"project_id", "state"}, {"__count"}))
+		for (const std::vector<Strata::FValue>& Row : Env()["project.task"].ReadGroup(Strata::FDomain{{.Field = "project_id", .OperatorCode = ST_IN, .Value = Strata::FValue::Ids(*this)}}, {"project_id", "state"}, {"__count"}))
 		{
-			std::pair<int64_t, int64_t>& Count = Counts[static_cast<st_id>(Row[0].AsInt())];
-			Count.first += Row[2].AsInt();
-			Count.second += Project::IsClosedState(Row[1].AsStr()) ? 0 : Row[2].AsInt();
+			std::pair<int64_t, int64_t>& Count = Counts[Row.at(0).AsInt()];
+			Count.first += Row.at(2).AsInt();
+			Count.second += Project::IsClosedState(Row.at(1).AsStr()) ? 0 : Row.at(2).AsInt();
 		}
-		for (FProject& Project : *this)
+		for (const FProject& Project : *this)
 		{
-			Project.TaskCount = Counts[Project.Id()].first;
-			Project.OpenTaskCount = Counts[Project.Id()].second;
+			const auto [All, Open] = Counts[Project.Id()];
+			Project.TaskCount = All;
+			Project.OpenTaskCount = Open;
+			Project.TaskCompletion = (All != 0) ? 100.0 * static_cast<double>(All - Open) / static_cast<double>(All) : 0.0;
+			Project.AllTasksClosed = All > 0 && Open == 0;
 		}
+	}
+
+	// The same as conditions on the tasks, so that the projects that are over are left out before any is read.
+	STRATA_METHOD("_search_all_tasks_closed", SearchAllTasksClosed)
+	Strata::FValue SearchAllTasksClosed_Implementation(int64_t Comparison, Strata::FValue Wanted)
+	{
+		if (Comparison != ST_EQ && Comparison != ST_NE)
+		{
+			throw Strata::FError(LOCTEXT("AllClosedOrNot", "Whether all tasks of a project are closed is a yes or no: compare it with = or !=."));
+		}
+		// Archived tasks are not counted, and "any" would find them.
+		const Strata::FDomain Counted{{.Field = "active", .OperatorCode = ST_EQ, .Value = true}};
+		const Strata::FDomain StillOpen = Counted && Strata::FDomain::NotIn("state", {Project::Done, Project::Cancelled});
+		const Strata::FDomain AllDone = Strata::FDomain::SomeLinked("task_ids", Counted) && Strata::FDomain::NoLinked("task_ids", StillOpen);
+		return Env().Hold((Comparison == ST_EQ) == Wanted.AsBool() ? AllDone : !AllDone);
 	}
 };
 
@@ -121,6 +214,7 @@ struct FProject : Strata::TModel<FProject>
 //     _name = 'project.task'
 struct FProjectTask : Strata::TModel<FProjectTask>
 {
+	STRATA_MODEL_CLASS(FProjectTask)
 	static constexpr auto _name = "project.task";
 	static constexpr auto _inherit = "mail.thread, mail.activity.mixin";
 	static constexpr auto _description = "Task";
@@ -149,6 +243,9 @@ struct FProjectTask : Strata::TModel<FProjectTask>
 	Strata::FReference AboutId = Reference("about_id", {{"res.partner", "Contact"}, {"project.project", "Project"}}).String("About").Tracking().Help("What the task is about: a contact or a project.");
 	Strata::FDatetime PlannedDateBegin = Datetime("planned_date_begin").String("Start Date").Index().Tracking();
 	Strata::FDatetime DateDeadline = Datetime("date_deadline").String("Deadline").Index().Tracking();
+	// What was planned the first time the task had both dates; the dates above are the plan of now.
+	Strata::FDatetime FirstDateBegin = Datetime("first_date_begin").String("First Planned Start").Readonly().Copy(false).Aside().Help("When the task was to start by its first plan.");
+	Strata::FDatetime FirstDateDeadline = Datetime("first_date_deadline").String("First Planned End").Readonly().Copy(false).Aside().Help("When the task was to end by its first plan.");
 	Strata::FDatetime DateEnd = Datetime("date_end").String("Ending Date").Readonly().Copy(false).Help("When the task was done or cancelled.");
 	Strata::FFloat AllocatedHours = Float("allocated_hours").String("Allocated Time").Default(0.0);
 	Strata::FInteger Color = Integer("color").Default(0);
@@ -159,14 +256,14 @@ struct FProjectTask : Strata::TModel<FProjectTask>
 	Strata::FMany2many DependentIds = Many2many("dependent_ids", "project.task").Relation("task_dependencies_rel", "depends_on_id", "task_id").String("Block").Copy(false);
 
 	Strata::FRecordRule CompanyRule = Rule("task_comp_rule", LOCTEXT("RuleTaskCompany", "Tasks of the companies the user works in, and those of none"),
-	                                       Strata::FDomain{{"company_id", ST_EQ, Strata::FValue()}} || Strata::FDomain{{"company_id", ST_IN, Strata::UserCompanies}})
+	                                       Strata::FDomain{{.Field = "company_id", .OperatorCode = ST_EQ, .Value = Strata::FValue()}} || Strata::FDomain{{.Field = "company_id", .OperatorCode = ST_IN, .Value = Strata::UserCompanies}})
 	                                      .Global();
 	Strata::FRecordRule VisibleRule = Rule("task_visibility_rule", LOCTEXT("RuleTaskVisible", "Tasks of the projects the user sees, and those assigned to them"),
-	                                       Strata::FDomain{{"project_id.privacy_visibility", ST_EQ, "employees"}} || Strata::FDomain{{"project_id.member_ids", ST_EQ, Strata::UserId}} ||
-	                                           Strata::FDomain{{"user_ids", ST_EQ, Strata::UserId}})
+	                                       Strata::FDomain{{.Field = "project_id.privacy_visibility", .OperatorCode = ST_EQ, .Value = "employees"}} || Strata::FDomain{{.Field = "project_id.member_ids", .OperatorCode = ST_EQ, .Value = Strata::UserId}} ||
+	                                           Strata::FDomain{{.Field = "user_ids", .OperatorCode = ST_EQ, .Value = Strata::UserId}})
 	                                      .OnFor({"project.group_project_user"});
 	// A task of no project is its assignees' own, an administrator's eyes included.
-	Strata::FRecordRule AllRule = Rule("project_manager_all_project_tasks_rule", LOCTEXT("RuleTaskAll", "Every task of every project"), Strata::FDomain{{"project_id", ST_NE, Strata::FValue()}})
+	Strata::FRecordRule AllRule = Rule("project_manager_all_project_tasks_rule", LOCTEXT("RuleTaskAll", "Every task of every project"), Strata::FDomain{{.Field = "project_id", .OperatorCode = ST_NE, .Value = Strata::FValue()}})
 	                                  .OnFor({"project.group_project_manager"});
 
 	// The columns of one project's board: its stages. A board of many projects has every stage of
@@ -178,9 +275,9 @@ struct FProjectTask : Strata::TModel<FProjectTask>
 		const Strata::FValue Project = Domain.Fixed("project_id");
 		if (!Project.IsNull())
 		{
-			return Strata::Base::Search(Env()["project.task.type"], Strata::FDomain{{"project_ids", ST_EQ, Project}});
+			return Strata::Base::Search(Env()["project.task.type"], Strata::FDomain{{.Field = "project_ids", .OperatorCode = ST_EQ, .Value = Project}});
 		}
-		return Strata::Base::Search(Env()["project.task.type"], Strata::FDomain{{"project_ids", ST_NE, Strata::FValue()}});
+		return Strata::Base::Search(Env()["project.task.type"], Strata::FDomain{{.Field = "project_ids", .OperatorCode = ST_NE, .Value = Strata::FValue()}});
 	}
 
 	// Odoo's _check_no_cyclic_dependencies and _check_parent_id.
@@ -199,7 +296,7 @@ struct FProjectTask : Strata::TModel<FProjectTask>
 					{
 						Seen.insert(Next.Id(At));
 					}
-					if (Seen.count((*this)[Index].Id()))
+					if (Seen.contains((*this)[Index].Id()))
 					{
 						throw Strata::FError(LOCTEXT("Cyclic", "Two tasks cannot depend on each other, nor can a task be part of itself."));
 					}
@@ -233,6 +330,7 @@ struct FProjectTask : Strata::TModel<FProjectTask>
 		}
 		const Strata::FRecordset Made = Super(Vals);
 		UpdateStateAndEndingDate(Made, Vals);
+		Project::KeepFirstPlan(Made, Project::TaskPlan);
 		return Made;
 	}
 
@@ -242,14 +340,18 @@ struct FProjectTask : Strata::TModel<FProjectTask>
 	STRATA_METHOD("write", OnWrite)
 	bool OnWrite_Implementation(Strata::FSuper Super, Strata::FVals Vals)
 	{
+		if (!Mail::MayWriteAll(*this))
+		{ // refused by the base model before anything of a task is read: one out of reach takes as long as one that is not there (492)
+			return Super(Vals);
+		}
 		std::vector<st_id> Misfits;
 		Strata::FRecordset Start;
 		if (!Vals.Get("project_id").IsNull() && !Vals.Has("stage_id"))
 		{
 			const Strata::FRecordset First = FirstStage(Vals.Get("project_id"));
-			for (FProjectTask& Task : *this)
+			for (const FProjectTask& Task : *this)
 			{
-				const Strata::FDomain Fits{{"id", ST_EQ, Task.Get("stage_id")}, {"project_ids", ST_EQ, Vals.Get("project_id")}};
+				const Strata::FDomain Fits{{.Field = "id", .OperatorCode = ST_EQ, .Value = Task.Get("stage_id")}, {.Field = "project_ids", .OperatorCode = ST_EQ, .Value = Vals.Get("project_id")}};
 				if (!First.IsEmpty() && Strata::Base::SearchCount(Env()["project.task.type"], Fits) == 0)
 				{
 					Misfits.push_back(Task.Id());
@@ -259,6 +361,10 @@ struct FProjectTask : Strata::TModel<FProjectTask>
 		}
 		const std::vector<st_id> Waited = Vals.Has("dependent_ids") ? Sudo().Mapped("dependent_ids").Ids() : std::vector<st_id>();
 		const bool bDone = Super(Vals);
+		if (Vals.Has("planned_date_begin") || Vals.Has("date_deadline")) // untested (always so): a write that changes neither finds nothing to note
+		{
+			Project::KeepFirstPlan(*this, Project::TaskPlan);
+		}
 		UpdateStateAndEndingDate(*this, Vals);
 		SettleOnes(Env()["project.task"].Browse(Waited));
 		if (!Misfits.empty())
@@ -279,9 +385,9 @@ struct FProjectTask : Strata::TModel<FProjectTask>
 	}
 
 private:
-	Strata::FRecordset FirstStage(const Strata::FValue& Project) const
+	[[nodiscard]] Strata::FRecordset FirstStage(const Strata::FValue& Project) const
 	{
-		return Strata::Base::Search(Env()["project.task.type"], Strata::FDomain{{"project_ids", ST_EQ, Project}}.Limit(1));
+		return Strata::Base::Search(Env()["project.task.type"], Strata::FDomain{{.Field = "project_ids", .OperatorCode = ST_EQ, .Value = Project}}.Limit(1));
 	}
 
 	// Brings the state and the ending date of these tasks in line with what was just written, then
@@ -289,7 +395,9 @@ private:
 	// said by a person, so what settling changes on one never matters to the next.
 	static void UpdateStateAndEndingDate(const Strata::FRecordset& Tasks, const Strata::FVals& Written)
 	{
-		const bool bState = Written.Has("state"), bStage = Written.Has("stage_id"), bBlocks = Written.Has("dependent_ids");
+		const bool bState = Written.Has("state");
+		const bool bStage = Written.Has("stage_id");
+		const bool bBlocks = Written.Has("dependent_ids");
 		if (bState || bStage || Written.Has("depend_on_ids")) // untested (always so): what is settled already stays as it is
 		{
 			SettleOnes(Tasks, bStage && !bState);
@@ -316,8 +424,14 @@ private:
 				{
 					bWaits = bWaits || !Project::IsClosedState(Before[At].Get("state").AsStr());
 				}
-				Becomes = bWaits ? Project::Waiting : (Is == Project::Waiting || bMoved) ? Project::InProgress
-				                                                                         : std::string_view(Is);
+				if (bWaits)
+				{
+					Becomes = Project::Waiting;
+				}
+				else if (Is == Project::Waiting || bMoved)
+				{
+					Becomes = Project::InProgress;
+				}
 			}
 			const bool bOver = Project::IsClosedState(Becomes);
 			Strata::FVals Values = Task.Env().Vals();

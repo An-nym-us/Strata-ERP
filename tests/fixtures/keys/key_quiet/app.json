@@ -1,0 +1,6 @@
+{
+  "name": "key_quiet",
+  "version": "1.0",
+  "summary": "Has the wrong keys where no compiler reads them",
+  "depends": ["contacts"]
+}

@@ -105,7 +105,7 @@
   min-height: 60px;
   padding: 2px 8px 12px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: contain; /* sideways a finger on a card slides the board */
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
 }
@@ -175,6 +175,17 @@
 .card footer .k-field {
   display: inline-flex;
   margin: 0;
+}
+
+/* As in Odoo's views: what stands at the end of its line. */
+.card .ms-auto {
+  margin-left: auto;
+}
+
+.card footer > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .card-more {
@@ -276,6 +287,7 @@
   align-content: start;
   gap: 10px;
   padding: 2px;
+  overflow-x: hidden; /* a finger's target reaches over the edge of a card, and would let the board wobble */
 }
 
 .board.plain .card {

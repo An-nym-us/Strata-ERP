@@ -1,16 +1,27 @@
 // What apps declare, put down and read again: a definition's options and fields, and conditions that outlive the call they came with.
 #include "models/Definitions.h"
+#include "Strata/Sdk.h"
+#include "basics/AppHandles.h"
+#include "basics/Values.h"
+
+#include <cstdint>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
 
-	const FVal* FModelDef::Attr(st_name Key) const
+	const FVal* FModelDef::Attr(st_name Key) const noexcept
 	{
-		for (auto FoundEntry = Attributes.rbegin(); FoundEntry != Attributes.rend(); ++FoundEntry)
+		for (const auto& Attribute : std::views::reverse(Attributes))
 		{
-			if (FoundEntry->first == Key)
+			if (Attribute.first == Key)
 			{
-				return &FoundEntry->second;
+				return &Attribute.second;
 			}
 		}
 		return nullptr;
@@ -36,7 +47,7 @@ namespace Strata::Core
 		{
 			if (ModelDef.Name == MakePermanentName(Model))
 			{
-				return reinterpret_cast<st_modeldef*>(&ModelDef);
+				return AppSide<st_modeldef>(&ModelDef);
 			}
 		}
 		throw FError("app '" + App.Name + "' has no model '" + std::string(Model) + "'");
@@ -45,13 +56,12 @@ namespace Strata::Core
 	std::vector<FConstraintDef::FCondition> KeepConditions(const st_domain* Domain)
 	{
 		std::vector<FConstraintDef::FCondition> Out;
-		for (uint32_t Index = 0; Domain && Index < Domain->n; ++Index)
+		for (const st_term& Term : Domain ? Detail::ListOf(Domain->terms, Domain->n) : std::span<const st_term>())
 		{
-			const st_term& Term = Domain->terms[Index];
-			FConstraintDef::FCondition Condition{Term.field, Term.op, FVal::From(Term.value), {}};
+			FConstraintDef::FCondition Condition{.Field = Term.field, .OperatorCode = Term.op, .Value = FVal::From(Term.value), .Ids = {}};
 			if (Term.value.type == ST_IDS)
 			{
-				Condition.Ids.assign(Term.value.u.ids, Term.value.u.ids + Term.value.len);
+				Condition.Ids = IdsIn(Term.value);
 			}
 			Out.push_back(std::move(Condition));
 		}
@@ -63,13 +73,11 @@ namespace Strata::Core
 		std::vector<st_term> Terms;
 		for (const FConstraintDef::FCondition& Condition : Conditions)
 		{
-			st_term Term{Condition.Field, Condition.OperatorCode, Condition.Value.View()};
+			st_term Term{.field = Condition.Field, .op = Condition.OperatorCode, .value = Condition.Value.View()};
 			const bool bList = Condition.OperatorCode == ST_IN || Condition.OperatorCode == ST_NOT_IN;
 			if (Condition.Value.Type != ST_ENVREF && (!Condition.Ids.empty() || bList))
 			{
-				Term.value.type = ST_IDS;
-				Term.value.len = static_cast<uint32_t>(Condition.Ids.size());
-				Term.value.u.ids = Condition.Ids.data();
+				Term.value = Detail::IdsValue(Condition.Ids.data(), NumberAs<uint32_t>(Condition.Ids.size()));
 			}
 			Terms.push_back(Term);
 		}

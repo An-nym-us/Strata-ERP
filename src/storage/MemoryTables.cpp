@@ -1,14 +1,21 @@
 // The tables of a store kept in memory (MemoryTables.h): how records are followed along their links and compared.
 #include "storage/MemoryTables.h"
-
-#ifdef _WIN32
-#	include <icu.h>
-#else
-#	include <unicode/ustring.h>
-#endif
+#include "Strata/Sdk.h"
+#include "basics/UnicodeLibrary.h"
+#include "basics/Values.h"
+#include "storage/Store.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <set>
+#include <string>
 #include <string_view>
+#include <unordered_set>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -19,58 +26,75 @@ namespace Strata::Core
 		// A text in lower case for a caseless comparison, as PostgreSQL reads UTF-8 text for ILIKE: by ICU, for every letter.
 		std::string FoldCase(std::string_view Text)
 		{
-			if (Text.size() > static_cast<size_t>(INT32_MAX)) // untested: a text of 2 GB
+			std::string Out;
+			if (Text.size() > size_t{INT32_MAX}) // untested: a text of 2 GB
 			{
-				return Lower(Text);
+				Out = Lower(Text);
+				return Out;
 			}
+			const TListView<const char> Bytes = Detail::ListOf(Text.data(), Text.size());
+			const auto Length = NumberAs<int32_t>(Bytes.size());
 			UErrorCode Trouble = U_ZERO_ERROR;
 			int32_t Units = 0;
-			u_strFromUTF8WithSub(nullptr, 0, &Units, Text.data(), static_cast<int32_t>(Text.size()), 0xFFFD, nullptr, &Trouble);
-			std::vector<UChar> Wide(static_cast<size_t>(std::max(Units, 1)));
+			u_strFromUTF8WithSub(nullptr, 0, &Units, Bytes.data(), Length, 0xFFFD, nullptr, &Trouble);
+			std::vector<UChar> Wide(NumberAs<size_t>(std::max(Units, 1)));
 			Trouble = U_ZERO_ERROR;
-			u_strFromUTF8WithSub(Wide.data(), Units, nullptr, Text.data(), static_cast<int32_t>(Text.size()), 0xFFFD, nullptr, &Trouble);
+			u_strFromUTF8WithSub(Wide.data(), Units, nullptr, Bytes.data(), Length, 0xFFFD, nullptr, &Trouble);
 			const int32_t Folded = u_strToLower(nullptr, 0, Wide.data(), Units, "und", &Trouble);
-			std::vector<UChar> FoldedWide(static_cast<size_t>(std::max(Folded, 1)));
+			std::vector<UChar> FoldedWide(NumberAs<size_t>(std::max(Folded, 1)));
 			Trouble = U_ZERO_ERROR;
 			u_strToLower(FoldedWide.data(), Folded, Wide.data(), Units, "und", &Trouble);
-			int32_t Bytes = 0;
-			u_strToUTF8(nullptr, 0, &Bytes, FoldedWide.data(), Folded, &Trouble);
-			std::string Out(static_cast<size_t>(std::max(Bytes, 1)), '\0');
+			int32_t OutLength = 0;
+			u_strToUTF8(nullptr, 0, &OutLength, FoldedWide.data(), Folded, &Trouble);
+			Out.assign(NumberAs<size_t>(std::max(OutLength, 1)), '\0');
 			Trouble = U_ZERO_ERROR;
-			u_strToUTF8(Out.data(), Bytes, nullptr, FoldedWide.data(), Folded, &Trouble);
-			Out.resize(static_cast<size_t>(Bytes));
+			u_strToUTF8(Out.data(), OutLength, nullptr, FoldedWide.data(), Folded, &Trouble);
+			Out.resize(NumberAs<size_t>(OutLength));
 			return Out;
+		}
+
+		// How many bytes a UTF-8 character has that begins with this one.
+		size_t LengthByLead(unsigned char Lead) noexcept
+		{
+			if (Lead >= 0xF0)
+			{
+				return 4;
+			}
+			if (Lead >= 0xE0)
+			{
+				return 3;
+			}
+			return Lead >= 0xC0 ? 2 : 1;
 		}
 
 		// The bytes of the UTF-8 character that begins at `At`: one character is what PostgreSQL's _ stands for (305).
 		size_t CharacterLength(std::string_view Text, size_t At)
 		{
-			const unsigned char Lead = static_cast<unsigned char>(Text[At]);
-			const size_t Length = Lead >= 0xF0 ? 4u : Lead >= 0xE0 ? 3u
-			                                      : Lead >= 0xC0   ? 2u
-			                                                       : 1u;
-			return std::min(Length, Text.size() - At);
+			return std::min(LengthByLead(NumberCutTo<unsigned char>(Text.at(At))), Text.size() - At);
 		}
 
 		// Does the text match a pattern where % is any text, _ any one character and \ makes the next one stand for itself,
 		// as PostgreSQL's LIKE reads it? A pattern ending in \ is refused before it comes here.
 		bool LikePattern(std::string_view Text, std::string_view Pattern)
 		{
-			size_t At = 0, In = 0, Star = std::string_view::npos, Mark = 0;
+			size_t At = 0;
+			size_t In = 0;
+			size_t Star = std::string_view::npos;
+			size_t Mark = 0;
 			while (At < Text.size())
 			{
-				const bool bEscaped = In + 1 < Pattern.size() && Pattern[In] == '\\';
-				if (!bEscaped && In < Pattern.size() && Pattern[In] == '%')
+				const bool bEscaped = In + 1 < Pattern.size() && Pattern.at(In) == '\\';
+				if (!bEscaped && In < Pattern.size() && Pattern.at(In) == '%')
 				{
 					Star = In++;
 					Mark = At;
 				}
-				else if (!bEscaped && In < Pattern.size() && Pattern[In] == '_')
+				else if (!bEscaped && In < Pattern.size() && Pattern.at(In) == '_')
 				{
 					++In;
 					At += CharacterLength(Text, At);
 				}
-				else if (In < Pattern.size() && Pattern[In + (bEscaped ? 1 : 0)] == Text[At])
+				else if (In < Pattern.size() && Pattern.at(In + (bEscaped ? 1 : 0)) == Text.at(At))
 				{
 					In += bEscaped ? 2 : 1;
 					++At;
@@ -86,7 +110,7 @@ namespace Strata::Core
 					return false;
 				}
 			}
-			while (In < Pattern.size() && Pattern[In] == '%')
+			while (In < Pattern.size() && Pattern.at(In) == '%')
 			{
 				++In;
 			}
@@ -114,9 +138,9 @@ namespace Strata::Core
 				case ST_ILIKE:
 					return Have.IsText() && FoldCase(Have.StringValue).find(FoldCase(Want.StringValue)) != std::string::npos;
 				case ST_NOT_LIKE:
-					return !(Have.IsText() && Have.StringValue.find(Want.StringValue) != std::string::npos);
+					return !Have.IsText() || Have.StringValue.find(Want.StringValue) == std::string::npos;
 				case ST_NOT_ILIKE:
-					return !(Have.IsText() && FoldCase(Have.StringValue).find(FoldCase(Want.StringValue)) != std::string::npos);
+					return !Have.IsText() || FoldCase(Have.StringValue).find(FoldCase(Want.StringValue)) == std::string::npos;
 				case ST_EQ_LIKE:
 					return Have.IsText() && LikePattern(Have.StringValue, Want.StringValue);
 				case ST_EQ_ILIKE:
@@ -129,8 +153,12 @@ namespace Strata::Core
 		// What a record holds in a column; its number is a column too.
 		FVal CellOf(st_id Id, const FMemoryRow& Row, const std::string& Column)
 		{
+			if (Column == "id")
+			{
+				return FVal::OfInt(Id);
+			}
 			const auto Found = Row.find(Column);
-			return Column == "id" ? FVal::OfInt(Id) : (Found == Row.end() ? FVal{} : Found->second);
+			return Found == Row.end() ? FVal{} : Found->second;
 		}
 
 	} // namespace
@@ -140,7 +168,7 @@ namespace Strata::Core
 		auto FoundEntry = Relations.find(RelationTable.Table);
 		if (FoundEntry == Relations.end())
 		{
-			FoundEntry = Relations.emplace(RelationTable.Table, FMemoryRelation{RelationTable.HolderColumn, RelationTable.LinkedColumn, {}}).first;
+			FoundEntry = Relations.try_emplace(RelationTable.Table, RelationTable.HolderColumn, RelationTable.LinkedColumn).first;
 		}
 		const FMemoryRelation& Have = FoundEntry->second;
 		bSwapped = Have.HolderColumn != RelationTable.HolderColumn;
@@ -151,46 +179,66 @@ namespace Strata::Core
 		return FoundEntry->second;
 	}
 
-	std::optional<FMemoryTable> FMemoryTables::TakeTable(const std::string& Name)
+	namespace
 	{
-		auto Taken = Tables.extract(Name);
-		return Taken.empty() ? std::nullopt : std::optional(std::move(Taken.mapped()));
+		// Takes one out of a map, which stays where it is in memory; null when it is not there.
+		template <class TKept>
+		std::shared_ptr<const typename TKept::mapped_type> TakeOut(TKept& Kept, const std::string& Name)
+		{
+			const auto Taken = std::make_shared<typename TKept::node_type>(Kept.extract(Name));
+			return Taken->empty() ? nullptr : std::shared_ptr<const typename TKept::mapped_type>(Taken, &Taken->mapped());
+		}
+	} // namespace
+
+	std::shared_ptr<const FMemoryTable> FMemoryTables::TakeTable(const std::string& Name)
+	{
+		return TakeOut(Tables, Name);
 	}
 
-	std::optional<FMemoryRelation> FMemoryTables::TakeRelation(const std::string& Name)
+	std::shared_ptr<const FMemoryRelation> FMemoryTables::TakeRelation(const std::string& Name)
 	{
-		auto Taken = Relations.extract(Name);
-		return Taken.empty() ? std::nullopt : std::optional(std::move(Taken.mapped()));
+		return TakeOut(Relations, Name);
+	}
+
+	void FMemoryTables::ForgetLastSaved(const std::set<std::string>& Written)
+	{
+		const auto Forget = [&](auto& Saved)
+		{ std::erase_if(Saved, [&](const auto& Entry)
+		  { return Entry.second.Writer == Reader; }); };
+		for (const std::string& Name : Written)
+		{ // a table or a relation table, or neither any more
+			if (const auto Table = Tables.find(Name); Table != Tables.end())
+			{
+				Forget(Table->second.LastSaved);
+			}
+			if (const auto Relation = Relations.find(Name); Relation != Relations.end())
+			{
+				Forget(Relation->second.LastSaved);
+			}
+		}
 	}
 
 	FVal FMemoryTables::CellAt(st_id Id, const FMemoryRow& Row, const FStorePath& Through, const std::string& Column)
 	{
-		const FMemoryRow* At = &Row;
+		std::reference_wrapper<const FMemoryRow> At = Row;
 		for (const FStoreStep& Step : Through)
 		{
-			const FVal Link = CellOf(Id, *At, Step.Column);
-			FMemoryTable& There = Table(Step.Table);
-			const auto Found = Link.IsNull() ? There.Rows.end() : There.Rows.find(Link.IntValue);
-			if (Found == There.Rows.end())
+			const FVal Link = CellOf(Id, At, Step.Column);
+			const FMemoryRow* const Next = Link.IsNull() ? nullptr : Seen(Table(Step.Table), Link.IntValue);
+			if ((Next == nullptr) || !MeetsConditions(Link.IntValue, *Next, Step.Terms))
 			{
 				return FVal{};
 			}
-			Id = Found->first;
-			At = &Found->second;
+			At = *Next;
+			Id = Link.IntValue;
 		}
-		return CellOf(Id, *At, Column);
+		return CellOf(Id, At, Column);
 	}
 
 	bool FMemoryTables::MeetsConditions(st_id Id, const FMemoryRow& Row, const std::vector<FStoreTerm>& Terms)
 	{
-		for (const FStoreTerm& Term : Terms)
-		{
-			if (!MeetsOne(Id, Row, Term))
-			{
-				return false;
-			}
-		}
-		return true;
+		return std::ranges::all_of(Terms, [&](const FStoreTerm& Term)
+		{ return MeetsOne(Id, Row, Term); });
 	}
 
 	bool FMemoryTables::MeetsOne(st_id Id, const FMemoryRow& Row, const FStoreTerm& Term)
@@ -205,14 +253,8 @@ namespace Strata::Core
 		}
 		if (Term.Group == FStoreTerm::Any)
 		{
-			for (const FStoreTerm& Part : Term.Parts)
-			{
-				if (MeetsOne(Id, Row, Part))
-				{
-					return true;
-				}
-			}
-			return false;
+			return std::ranges::any_of(Term.Parts, [&](const FStoreTerm& Part)
+			{ return MeetsOne(Id, Row, Part); });
 		}
 		if (Term.Link)
 		{
@@ -225,15 +267,20 @@ namespace Strata::Core
 		}
 		else
 		{
-			auto Found = Row.find(Term.Column);
+			const auto Found = Row.find(Term.Column);
 			if (Found != Row.end())
 			{
 				Have = Found->second;
 			}
 		}
+		if (!Term.Values.empty())
+		{
+			return std::ranges::any_of(Term.Values, [&](const FVal& Value)
+			{ return DoesValueMatch(Have, ST_EQ, Value); });
+		}
 		if (Term.OperatorCode == ST_IN || Term.OperatorCode == ST_NOT_IN)
 		{
-			const bool bIn = !Have.IsNull() && std::find(Term.Ids.begin(), Term.Ids.end(), Have.IntValue) != Term.Ids.end();
+			const bool bIn = !Have.IsNull() && std::ranges::find(Term.Ids, Have.IntValue) != Term.Ids.end();
 			return bIn == (Term.OperatorCode == ST_IN);
 		}
 		return DoesValueMatch(Have, Term.OperatorCode, Term.Value);
@@ -242,27 +289,19 @@ namespace Strata::Core
 	// Does a record linked to this one, in the way `Link` describes, meet Link.Terms?
 	bool FMemoryTables::IsLinkedRecordMatching(st_id Id, const FMemoryRow& Row, const FStoreLink& Link)
 	{
-		switch (Link.Kind)
-		{
-			case FStoreLink::Parent:
-				return IsParentMatching(Row, Link);
-			case FStoreLink::Children:
-			case FStoreLink::Related:
-				break;
-		}
-		return IsLinkMatching(Id, Link);
+		return Link.Kind == FStoreLink::Parent ? IsParentMatching(Row, Link) : IsLinkMatching(Id, Link);
 	}
 
 	bool FMemoryTables::IsParentMatching(const FMemoryRow& Row, const FStoreLink& Link)
 	{
-		FMemoryTable& Other = Table(Link.Table);
-		auto Found = Row.find(Link.Column);
+		const auto Found = Row.find(Link.Column);
 		if (Found == Row.end() || Found->second.IsNull())
 		{
 			return false;
 		}
-		auto FoundEntry = Other.Rows.find(Found->second.IntValue);
-		return FoundEntry != Other.Rows.end() && MeetsConditions(FoundEntry->first, FoundEntry->second, Link.Terms);
+		const FMemoryRow* Parent = Seen(Table(Link.Table), Found->second.IntValue);
+		// untested (without): a link leads to a row its reader sees, as the engine deletes or clears what points at a row before the row goes (the memory store checks no links itself)
+		return (Parent != nullptr) && MeetsConditions(Found->second.IntValue, *Parent, Link.Terms);
 	}
 
 	bool FMemoryTables::IsLinkMatching(st_id Id, const FStoreLink& Link)
@@ -288,39 +327,41 @@ namespace Strata::Core
 		std::unordered_set<st_id> Found;
 		if (Link.Kind == FStoreLink::Children)
 		{
-			for (const auto& [ChildId, ChildRow] : Table(Link.Table).Rows)
+			ForEachSeen(Table(Link.Table), [&](st_id ChildId, const FMemoryRow& ChildRow)
 			{
-				auto Parent = ChildRow.find(Link.Column);
+				const auto Parent = ChildRow.find(Link.Column);
 				// A row has a cell for each column of its table; a link cleared is id 0, nobody's; a parent found is looked at once.
 				// untested: as said above, each of the first three only spares work
 				if (Parent != ChildRow.end() && !Parent->second.IsNull() && !Found.contains(Parent->second.IntValue) && MeetsConditions(ChildId, ChildRow, Link.Terms))
 				{
 					Found.insert(Parent->second.IntValue);
 				}
-			}
+				return true;
+			});
 			return Found;
 		}
 		FMemoryTable& Other = Table(Link.Table);
-		auto Rit = Relations.find(Link.RelationTable);
+		const auto Rit = Relations.find(Link.RelationTable);
 		if (Rit == Relations.end())
 		{
 			return Found;
 		}
 		const bool bSwapped = Rit->second.HolderColumn != Link.RelationColumnMine;
-		for (const auto& [First, Second] : Rit->second.Pairs)
+		ForEachSeen(Rit->second, [&](const FMemoryPair& Pair)
 		{
-			const st_id Holder = bSwapped ? Second : First;
+			const st_id Holder = bSwapped ? Pair.second : Pair.first;
+			const st_id Linked = bSwapped ? Pair.first : Pair.second;
 			// untested: a holder found already is only looked at again
 			if (Found.contains(Holder))
 			{
-				continue;
+				return;
 			}
-			auto FoundEntry = Other.Rows.find(bSwapped ? First : Second);
-			if (FoundEntry != Other.Rows.end() && MeetsConditions(FoundEntry->first, FoundEntry->second, Link.Terms))
+			const FMemoryRow* Row = Seen(Other, Linked);
+			if (Row && MeetsConditions(Linked, *Row, Link.Terms)) // untested (without): a pair's rows are there, as above
 			{
 				Found.insert(Holder);
 			}
-		}
+		});
 		return Found;
 	}
 

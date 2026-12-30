@@ -19,10 +19,15 @@ namespace Strata::Core
 	class FPostgresRules
 	{
 	public:
-		FPostgresRules(FPostgresConnection& InConnection, FStatements& InStatements)
+		FPostgresRules(FPostgresConnection& InConnection, FStatements& InStatements) noexcept
 			: Connection(InConnection), Statements(InStatements)
 		{
 		}
+		FPostgresRules(const FPostgresRules&) = delete;
+		FPostgresRules& operator=(const FPostgresRules&) = delete;
+		FPostgresRules(FPostgresRules&&) = delete;
+		FPostgresRules& operator=(FPostgresRules&&) = delete;
+		~FPostgresRules() = default;
 
 		// Makes these the rules of the table, named as they are kept in it, and gives them back with those names.
 		std::vector<FStoreConstraint> Ensure(const std::string& Table, const std::vector<FStoreConstraint>& Rules);
@@ -31,17 +36,17 @@ namespace Strata::Core
 		// A rule or an index the table has, and what the comment beside it says.
 		struct FHeld
 		{
-			std::string Says;
+			std::string Says{};
 			bool bIndex = false;
 		};
 		std::map<std::string, FHeld> Existing(const std::string& Table);
-		void Add(const std::string& Table, const FStoreConstraint& Rule, const FSql& Says, const FHeld* Replaced);
+		void Add(const std::string& Table, const FStoreConstraint& Rule, FSqlView Says, const FHeld* Replaced);
 		void Remove(const std::string& Table, const std::string& Name, bool bIndex);
-		FSql Definition(const FStoreConstraint& Rule) const;
-		FSql ColumnsOf(const FStoreConstraint& Rule) const;
-		FSql Conditions(const std::vector<FStoreTerm>& Terms, const FSql& Joiner) const;
-		FSql Comparison(const FStoreTerm& Term) const;
-		FSql QuotedValue(const FVal& Value) const;
+		[[nodiscard]] FSql Definition(const FStoreConstraint& Rule) const;
+		[[nodiscard]] FSql ColumnsOf(const FStoreConstraint& Rule) const;
+		[[nodiscard]] FSql Conditions(const std::vector<FStoreTerm>& Terms, FSqlView Joiner) const;
+		[[nodiscard]] FSql Comparison(const FStoreTerm& Term) const;
+		[[nodiscard]] FSql QuotedValue(const FVal& Value) const;
 
 		FPostgresConnection& Connection;
 		FStatements& Statements;

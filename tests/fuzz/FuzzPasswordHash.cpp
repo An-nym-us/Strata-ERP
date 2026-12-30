@@ -3,17 +3,12 @@
 // of that password says yes.
 #include "Fuzz.h"
 
+#include "Strata/Sdk.h"
 #include "basics/Crypto.h"
 
 STRATA_FUZZ_TARGET(PasswordHash)
 {
 	bool bReplace = false;
-	try
-	{
-		const bool bMatches = Strata::Core::Crypto::CheckPassword("correct horse", Input, bReplace);
-		Strata::Fuzz::Expect(!bMatches || Input.find('$') != std::string_view::npos, "a password matched a kept text that is no hash");
-	}
-	catch (const Strata::FError&)
-	{ // refused: a kept text that is no hash, or one too costly to check
-	}
+	const bool bMatches = Strata::Core::Crypto::CheckPassword("correct horse", Input, bReplace); // refused: a kept text that is no hash, or one too costly to check
+	Strata::Fuzz::Expect(!bMatches || Strata::HasPart(Input, '$'), "a password matched a kept text that is no hash");
 }

@@ -156,7 +156,8 @@
   border-left: 2px solid var(--line);
 }
 
-.notice .undelivered {
+.notice .undelivered,
+.notice .returned {
   color: var(--danger);
 }
 
@@ -195,11 +196,13 @@
   background: var(--series-6);
 }
 
-.msg-emails .failed {
+.msg-emails .failed,
+.msg-emails .returned {
   color: var(--danger);
 }
 
-.msg-emails .failed .msg-email-mark {
+.msg-emails .failed .msg-email-mark,
+.msg-emails .returned .msg-email-mark {
   background: var(--danger);
 }
 

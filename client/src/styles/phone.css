@@ -1,428 +1,932 @@
-/* Phone and touch rules, in one place. device.js puts `is-phone` on the root for a window 760 pixels wide or less,
-   and `is-touch` for a coarse pointer or no hover. Every phone rule is under `:root.is-phone` and every thumb-target
-   rule under `:root.is-touch`; a different answer to the owner's questions changes device.js and this file only. */
+/* What a phone's screens are made of. device.js puts `is-phone` on the root for a window 760 pixels wide or less, and
+   `is-touch` for a coarse pointer or no hover: every phone rule is under the one (here and in phone-screens.css) and every
+   thumb rule under the other (touch.css).
 
-/* ---- phone: the bar ---- */
-/* On a phone the app's menus are a line of their own. */
+   A phone is made of four things, each written once here and used by every screen:
+     the card       one record, in a list, on a board, a line in a form, a day's event
+     the sheet      whatever opens over the screen comes up from the bottom (DialogBox.vue)
+     the low bar    the app's menu and the main buttons, within reach of the thumb (LowBar.vue)
+     one column     fields under each other, the label over a field as wide as the screen
+   Their sizes are the variables at the top of colours.css. */
+
+/* ---- the page ---- */
+:root.is-phone {
+  --low-room: calc(var(--low-high) + env(safe-area-inset-bottom));
+
+  scroll-padding: 60px 0 calc(var(--low-room) + var(--space)); /* a field gone to never stands under a bar */
+}
+
+:root.is-phone body {
+  overflow-x: clip;
+}
+
+:root.is-phone .page {
+  padding: var(--space) var(--space) calc(var(--low-room) + var(--space));
+}
+
+/* ---- the bar at the top ---- */
 :root.is-phone .bar {
-  flex-wrap: wrap;
-  height: auto;
-  min-height: 46px;
-  padding: 0 8px;
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  gap: 0;
+  height: calc(52px + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) 6px 0;
 }
 
-:root.is-phone .bar-apps,
-:root.is-phone .bar-space,
-:root.is-phone .bar-theme {
-  margin-block: 5px;
+:root.is-phone .bar-apps {
+  width: var(--tap);
+  height: var(--tap);
+  margin-right: 2px;
 }
 
-:root.is-phone .bar-menu {
-  order: 1;
-  flex: 0 0 100%;
-  flex-wrap: wrap;
-  height: auto;
-  padding-bottom: 5px;
-}
-
-:root.is-phone .bar-link {
-  padding: 0 8px;
-  white-space: nowrap;
-}
-
-:root.is-phone .bar-user > .bar-link,
-:root.is-phone .bar-company > .bar-link {
-  display: block;
-  max-width: 25vw;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-:root.is-phone .bar-drop-list {
-  top: 100%;
-}
-
-/* On a phone the bar keeps to one line: the mark without its word, and light or dark is chosen in Preferences. */
-@media (max-width: 480px) {
-  :root.is-phone .bar {
-    gap: 2px;
-  }
-
-  :root.is-phone .brand {
-    gap: 0;
-    margin-right: 0;
-    font-size: 0;
-  }
-
-  :root.is-phone .bar-theme {
-    display: none;
-  }
-
-  :root.is-phone .bar-user > .bar-link,
-  :root.is-phone .bar-company > .bar-link {
-    max-width: 76px;
-    padding: 0 4px;
-  }
-}
-
-/* ---- phone: the control panel, lists and forms ---- */
-:root.is-phone .cp {
-  grid-template-columns: 1fr;
-}
-
-:root.is-phone .cp-right {
-  justify-content: flex-start;
-}
-
-:root.is-phone .g-outer {
-  grid-template-columns: 1fr;
-}
-
-/* On a phone a group is one column: each label is a full line above its own field. */
-:root.is-phone .g-leaf {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-:root.is-phone .search {
-  width: 100%;
-}
-
-:root.is-phone .access {
-  grid-template-columns: 1fr;
-}
-
-:root.is-phone .api-reference {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-:root.is-phone .api-reference-model-list {
-  max-height: 240px;
-}
-
-/* ---- phone: home ---- */
-/* The apps are two or three across whatever the phone's width: three at 375, two on the narrowest screens. */
-:root.is-phone .home-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
-  gap: 20px 10px;
-  padding: 0 4px;
-}
-
-:root.is-phone .home-app {
-  width: auto;
-  min-width: 0;
-}
-
-/* ---- phone: boards ---- */
-/* One column fills the board; it stays in place and the next one comes in a swipe or an arrow. */
-:root.is-phone .column {
-  flex-basis: 100%;
-  scroll-snap-align: start;
-}
-
-:root.is-phone .board:not(.lifting) {
-  scroll-snap-type: x mandatory;
-}
-
-:root.is-phone .board-page {
-  height: calc(100dvh - 78px - 20px); /* the bar has two lines */
-}
-
-:root.is-phone .board-nav {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-
-:root.is-phone .board-nav-text {
-  min-width: 54px;
-  color: var(--ink-soft);
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-
-/* ---- phone: the form's one overflow button ---- */
-:root.is-phone .f-header {
-  flex-wrap: wrap;
-}
-
-:root.is-phone .f-header .f-wide {
-  flex: 1 1 100%;
-  margin-left: 0;
-}
-
-/* The stage bar keeps to the screen and scrolls sideways; its current step is brought into view. */
-:root.is-phone .statusbar {
-  width: 100%;
-}
-
-:root.is-phone .status-track {
-  flex: 1 1 auto;
-  scroll-snap-type: x proximity;
-  -webkit-overflow-scrolling: touch;
-}
-
-:root.is-phone .status-track .status {
-  scroll-snap-align: center;
-}
-
-:root.is-phone .form-overflow .more-mark {
-  font-size: 20px;
-  line-height: 1;
-}
-
-:root.is-phone .form-overflow .sp-item:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-:root.is-phone .form-overflow .gear-list {
-  right: auto;
-  left: 0;
-  max-width: calc(100vw - 24px);
-}
-
-/* ---- phone: charts and calendars (the existing phone rules, kept here) ---- */
-:root.is-phone .chart-draw.pie {
-  flex-direction: column;
-}
-
-:root.is-phone .chart-draw.pie .legend {
-  flex: none;
-  width: 100%;
-}
-
-:root.is-phone .chart-tools {
-  margin-left: 0;
-}
-
-:root.is-phone .pivot-name {
-  min-width: 140px;
-  max-width: 180px;
-}
-
-:root.is-phone .time-bar .kind.word {
-  padding: 0 7px;
-}
-
-:root.is-phone .time-bar .chart-tools {
-  flex-wrap: wrap;
-}
-
-:root.is-phone .time-bar .kinds {
-  max-width: 100%;
-  overflow-x: auto;
-}
-
-:root.is-phone .gantt {
-  grid-template-columns: 110px minmax(560px, 1fr);
-}
-
-:root.is-phone .cal-heads,
-:root.is-phone .cal-tops,
-:root.is-phone .cal-hours {
-  grid-template-columns: 52px repeat(var(--days), minmax(0, 1fr));
-}
-
-:root.is-phone .time-sheet {
-  min-height: 380px;
-}
-
-:root.is-phone .time-page {
-  height: auto;
-  min-height: calc(100dvh - 98px);
-}
-
-/* On a phone the calendar opens as an agenda: dated rows of records, scrolling inside the sheet. */
-:root.is-phone .agenda {
-  display: grid;
-  flex: 1;
-  align-content: start;
-  gap: 6px;
-  min-height: 0;
-  margin: 0;
-  padding: 8px;
-  overflow-y: auto;
-  list-style: none;
-}
-
-:root.is-phone .agenda-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 2px 10px;
-  align-items: center;
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--paper);
-  color: var(--ink);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-:root.is-phone .agenda-row:hover {
-  border-color: var(--line-strong);
-}
-
-:root.is-phone .agenda-row .tint-mark {
-  grid-row: 1 / span 2;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-}
-
-:root.is-phone .agenda-name {
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:root.is-phone .agenda-when {
-  font-size: 12.5px;
-}
-
-/* ---- touch: every tappable control has a target of 44 by 44 ---- */
-/* The target is laid invisibly over the drawing, so the drawing keeps its size and the row keeps its height. */
-:root.is-touch :is(button, a[class], .file-tools a) {
-  position: relative;
-}
-
-:root.is-touch :is(button, a[class], .file-tools a)::after {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: max(100%, 44px);
-  height: max(100%, 44px);
-  content: '';
-  transform: translate(-50%, -50%);
-}
-
-/* Buttons that are placed by their own screen keep that place. */
-:root.is-touch .home-edit {
-  position: fixed;
-}
-
-/* A finger has no letter key to start the home search: a button above the apps opens the same box. */
-:root.is-touch .home-search-button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: max-content;
-  min-height: 44px;
-  margin: 0 auto 18px;
-  padding: 0 18px;
-  border: 1px solid rgba(242, 143, 208, 0.45);
-  border-radius: 22px;
-  background: rgba(20, 14, 46, 0.72);
-  color: #fff;
-  font: inherit;
-  cursor: pointer;
-}
-
-:root.is-touch :is(.card-more, .cal-count, .cal-more, .rel-clear, .rel-open:not(.inline), .btn.news, .time-event, .viewer-go) {
-  position: absolute;
-}
-
-:root.is-touch .rel-open.inline {
-  position: static;
-}
-
-/* A segmented switch clips what hangs out of it, so its buttons hold the whole 44 themselves. */
-:root.is-touch .kind {
-  min-width: 44px;
-  min-height: 44px;
-}
-
-/* What is typed in is 44 high; a tick box keeps its mark small inside a 44 square. */
-:root.is-touch :is(select, textarea, input:not([type='checkbox'], [type='radio'], [type='hidden'])) {
-  min-height: 44px;
-}
-
-/* A tick box is drawn at its own size: the cell or label around it is what a finger aims at. */
-:root.is-touch :is(input[type='checkbox'], input[type='radio']) {
-  width: 22px;
-  height: 22px;
-  margin: 0;
-}
-
-/* As phone lists do (Odoo's too): no tick boxes until a long press picks a row, and a long press selects no text. */
-:root.is-touch .grid:not(.picking) .check {
+:root.is-phone.is-phone .on-home .bar-apps {
   display: none;
 }
 
-:root.is-touch .record-row {
-  -webkit-touch-callout: none;
+:root.is-phone .brand {
+  margin: 0 8px;
+}
+
+:root.is-phone .bar-menu {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+:root.is-phone .bar-app {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root.is-phone .bar-drop {
+  flex: none;
+}
+
+:root.is-phone .bar-link {
+  justify-content: center;
+  min-width: var(--tap);
+  height: var(--tap);
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+:root.is-phone .bar-count {
+  top: 5px;
+  right: 3px;
+}
+
+:root.is-phone .bar-user-name {
+  display: none;
+}
+
+:root.is-phone .bar-user .face {
+  width: 30px;
+  height: 30px;
+  border-color: transparent;
+  font-size: 12px;
+}
+
+:root.is-phone .bar-company > .bar-link {
+  display: block;
+  max-width: 88px;
+  overflow: hidden;
+  line-height: var(--tap);
+  text-overflow: ellipsis;
+}
+
+:root.is-phone .bar-silent {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- the low bar ---- */
+:root.is-phone .low-bar {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 14;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--low-room);
+  padding: 0 var(--space) env(safe-area-inset-bottom);
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--paper) 92%, transparent);
+  backdrop-filter: blur(14px);
+}
+
+/* Nothing in it: no bar, on the home screen and on a page with neither a menu nor a button. */
+:root.is-phone .low-bar:not(:has(button)) {
+  display: none;
+}
+
+:root.is-phone .low-menu {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border: 0;
+  border-radius: var(--card-radius);
+  background: none;
+  color: var(--ink);
+}
+
+:root.is-phone .low-actions {
+  display: flex;
+  flex: 1;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+:root.is-phone .low-actions .btn {
+  flex: 1 1 0;
+  min-width: 48px;
+  height: 48px;
+  overflow: hidden;
+  border-radius: var(--card-radius);
+  font-size: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root.is-phone .low-actions .btn.primary {
+  order: 1;
+  font-weight: 600;
+}
+
+:root.is-phone .low-actions .btn:active {
+  transform: scale(0.97);
+}
+
+:root.is-phone .low-actions .btn.icon {
+  flex: none;
+  width: 48px;
+}
+
+/* A new record alone in the bar is a button for the thumb, not a beam across the screen. */
+:root.is-phone .low-actions > .btn.primary:only-child {
+  flex: 0 1 auto;
+  min-width: 132px;
+  padding: 0 24px;
+}
+
+:root.is-phone .low-actions .gear {
+  order: 2;
+}
+
+:root.is-phone .more-mark {
+  font-size: 22px;
+  line-height: 1;
+}
+
+:root.is-phone .low-actions .row-acts {
+  display: contents;
+}
+
+/* While records are picked the bar is theirs: how many, all or none, and what is done with them. */
+:root.is-phone .low-bar:has(.low-picked) {
+  background: var(--accent-soft);
+  animation: rise var(--dur-base) var(--ease-out);
+}
+
+:root.is-phone .low-bar:has(.low-picked) .low-menu {
+  display: none;
+}
+
+:root.is-phone .low-picked {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent-soft-ink);
+  font-size: 18px;
+}
+
+:root.is-phone .low-picked .btn {
+  flex: none;
+}
+
+:root.is-phone .low-picked .btn.icon {
+  border-color: transparent;
+  background: none;
+  color: inherit;
+  font-size: 26px;
+}
+
+/* A word at the bottom of the screen stands over the bar, not on it. */
+:root.is-phone .message {
+  bottom: calc(var(--low-room) + var(--space));
+  border-radius: var(--card-radius);
+}
+
+/* ---- the sheet ---- */
+:root.is-phone .dialog-ground {
+  place-items: end center;
+  padding: 0;
+}
+
+:root.is-phone .dialog {
+  width: 100%;
+  max-height: calc(100dvh - 40px);
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: var(--sheet-radius) var(--sheet-radius) 0 0;
+  box-shadow: var(--sheet-shadow);
+  animation: sheet-up var(--dur-slow) var(--ease-out);
+}
+
+:root.is-phone .dialog {
+  transform: translateY(var(--dragged, 0));
+  transition: transform var(--dur-fast) var(--ease-out); /* it springs back; under a finger it is where the finger is */
+}
+
+:root.is-phone .dialog.dragging {
+  transition: none;
+}
+
+:root.is-phone .dialog.tall {
+  height: calc(100dvh - 40px);
+}
+
+:root.is-phone .dialog-ground.leaving {
+  background: transparent;
+  transition: background var(--dur-sheet);
+}
+
+:root.is-phone .leaving > .dialog {
+  transform: translateY(100%);
+  transition: transform var(--dur-sheet) ease-in;
+}
+
+/* What it is dragged by: its head, under a small handle. */
+:root.is-phone .dialog-head {
+  position: relative;
+  padding: 18px 8px 8px 16px;
+  border-bottom: 0;
+  touch-action: none;
+}
+
+:root.is-phone .dialog-head::before {
+  position: absolute;
+  top: 7px;
+  left: calc(50% - 20px);
+  width: 40px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-strong);
+  content: '';
+}
+
+:root.is-phone .dialog-head h2 {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 19px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root.is-phone .dialog-head .tag-x {
+  display: block;
+  flex: none;
+  width: var(--tap);
+  height: var(--tap);
+  padding: 0;
+  color: var(--ink-soft);
+  font-size: 26px;
+}
+
+:root.is-phone .dialog-body {
+  padding: 8px 16px 16px;
+  overscroll-behavior: contain;
+}
+
+:root.is-phone .dialog-body:last-child {
+  padding-bottom: calc(16px + env(safe-area-inset-bottom));
+}
+
+:root.is-phone :is(.dialog-foot, .window-foot) {
+  gap: 8px;
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+}
+
+:root.is-phone :is(.dialog-foot, .window-foot) .btn {
+  flex: 1 1 auto;
+  height: 48px;
+  border-radius: var(--card-radius);
+  font-size: 16px;
+}
+
+:root.is-phone :is(.dialog-foot, .window-foot) .btn.primary {
+  order: 1;
+  font-weight: 600;
+}
+
+:root.is-phone :is(.dialog-foot, .window-foot) .grow {
+  display: none;
+}
+
+/* A menu in a sheet: one choice to a line, as wide as the screen. */
+:root.is-phone .sheet-menu {
+  display: grid;
+  gap: 2px;
+  margin: 0 -8px;
+  white-space: normal;
+}
+
+:root.is-phone .sheet-menu :is(.sp-item, .bar-drop-item, .k-link, .state-item) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 40px 8px 12px;
+  border-radius: 10px;
+  font-size: 16px;
+  text-align: left;
+}
+
+:root.is-phone .sheet-menu :is(.sp-item, .bar-drop-item, .state-item).on {
+  background-color: var(--accent-soft);
+  color: var(--accent-soft-ink);
+  font-weight: 600;
+}
+
+:root.is-phone .sheet-menu .sp-item.on::before {
+  top: calc(50% - 8px);
+  right: 14px;
+  left: auto;
+  width: 16px;
+  height: 16px;
+}
+
+:root.is-phone .sheet-menu .sp-item.danger {
+  color: var(--danger);
+}
+
+:root.is-phone .sheet-menu :is(.sp-item, .bar-drop-item, .k-link, .state-item):active {
+  background-color: var(--hover);
+}
+
+:root.is-phone .sheet-menu :is(.sp-title, .company-title) {
+  padding: 12px 12px 4px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+:root.is-phone .sheet-menu:not(.app-menu) > .sp-title:first-child,
+:root.is-phone .sheet-menu > .sp-col:first-child > .sp-title,
+:root.is-phone .sheet-menu > .company-title,
+:root.is-phone .sheet-menu .notice-title > b {
+  display: none; /* the sheet's own title says it */
+}
+
+:root.is-phone .sheet-menu .sp-col + .sp-col {
+  padding: 0;
+  border: 0;
+}
+
+:root.is-phone .sheet-menu .sp-add {
+  border-top: 0;
+}
+
+:root.is-phone .sheet-menu .sp-saved .tag-x,
+:root.is-phone .sheet-menu .sp-share {
+  width: var(--tap);
+  height: var(--tap);
+}
+
+:root.is-phone .sheet-menu .sp-custom-group {
+  width: calc(100% - 24px);
+  margin: 4px 12px;
+}
+
+:root.is-phone .sheet-menu .field-scroll {
+  display: grid;
+  max-height: none;
+}
+
+:root.is-phone .sheet-menu .field-parts .chip {
+  height: var(--tap);
+  padding: 0 14px;
+  border-radius: 22px;
+}
+
+:root.is-phone .sheet-menu .notice-scroll {
+  max-height: none;
+}
+
+:root.is-phone .sheet-menu .company-name {
+  min-height: var(--tap);
+  font-size: 16px;
+}
+
+/* A pressed place of a calendar or of a table of activities. */
+:root.is-phone .press-sheet dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 14px;
+  margin: 12px 0 18px;
+  font-size: 16px;
+}
+
+:root.is-phone .press-sheet dt {
+  color: var(--ink-soft);
+}
+
+:root.is-phone .press-sheet dd {
+  margin: 0;
+}
+
+:root.is-phone .press-sheet p {
+  margin-top: 0;
+}
+
+:root.is-phone .press-sheet .quick-buttons .btn {
+  flex: 1;
+  height: 48px;
+}
+
+/* ---- the line over a view: its name and count, then one tidy row to search with ---- */
+:root.is-phone .cp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 0;
+  margin-bottom: var(--space);
+}
+
+/* The name and the count are the first row: the search is too wide to stand beside them. */
+:root.is-phone .cp-left {
+  flex: 1 1 50%;
+}
+
+:root.is-phone .cp-left .title {
+  margin: 0;
+  font-size: 22px;
+}
+
+:root.is-phone .cp-right {
+  display: contents;
+}
+
+/* The line to search with, the button of its filters at its end, and the other two buttons beside it. */
+:root.is-phone :is(.cp-search, .searchbox) {
+  display: contents;
+}
+
+:root.is-phone :is(.searchbox .search, .cp-search > .f-input) {
+  order: 2;
+  flex: 1 1 calc(100% - 3 * var(--tap) - 16px);
+  min-width: 0;
+  height: var(--tap);
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+
+:root.is-phone .searchbox .search:not(:last-child) {
+  border-right: 0;
+  border-radius: 12px 0 0 12px;
+}
+
+:root.is-phone .searchbox .search:focus {
+  border-color: var(--accent);
+}
+
+:root.is-phone .cp-right > .gear {
+  order: 3;
+}
+
+:root.is-phone .cp-right > .kinds {
+  flex: 1 0 100%;
+  order: 4;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+:root.is-phone .cp-right > .kinds .kind {
+  flex: 1 0 auto;
+}
+
+:root.is-phone .cp-right .gear .btn.icon {
+  width: var(--tap);
+  height: var(--tap);
+  border-radius: 12px;
+}
+
+:root.is-phone .search-toggle {
+  display: grid;
+  order: 2;
+  place-items: center;
+  width: var(--tap);
+  height: var(--tap);
+  margin-left: -8px;
+  border: 1px solid var(--line);
+  border-radius: 0 12px 12px 0;
+  background: var(--paper);
+}
+
+/* What is searched for already is a row of its own under it, as wide as the screen, and scrolls inside itself. */
+:root.is-phone .facets {
+  display: flex;
+  order: 5;
+  flex: 1 0 100%;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+:root.is-phone .facets .facet {
+  flex: none;
+  height: 32px;
+  padding: 0 0 0 12px;
+  border-radius: 16px;
+  font-size: 14px;
+}
+
+/* What a typed text could mean stands under the line to search with, as wide as the screen. */
+:root.is-phone .search-offers {
+  position: static;
+  order: 4;
+  flex: 1 0 100%;
+  max-height: 52vh;
+  border-radius: 12px;
+}
+
+:root.is-phone .search-offer {
+  min-height: var(--tap);
+  padding: 10px 12px 10px 44px;
+  font-size: 16px;
+}
+
+:root.is-phone .search-offer.deep {
+  padding-left: 60px;
+}
+
+:root.is-phone .offer-more {
+  left: 0;
+  width: var(--tap);
+}
+
+:root.is-phone .facets .tag-x {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+:root.is-phone :is(.pager, .cards-pages) .btn.icon {
+  width: var(--tap);
+  height: var(--tap);
+  border-radius: 12px;
+}
+
+:root.is-phone .btn.news {
+  top: auto;
+}
+
+/* ---- the card ---- */
+:root.is-phone :is(.list-card, .card, .agenda-row, .app-card) {
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius);
+  background-color: var(--paper);
+  box-shadow: var(--card-shadow);
+}
+
+:root.is-phone :is(.list-card, .card, .agenda-row):active {
+  background-color: var(--hover);
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.list-card {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  min-height: 56px;
+  padding: 14px;
+  outline: 0;
+  cursor: pointer;
   user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color var(--dur-fast), background-color var(--dur-fast);
+  animation: rise var(--dur-slow) var(--ease-out) backwards;
+  animation-delay: calc(var(--i, 0) * 1ms);
 }
 
-:root.is-touch .grid .check {
-  width: 44px;
-  padding-right: 0;
-  padding-left: 0;
+.scrolled .list-card,
+.long .list-card {
+  animation: none;
 }
 
-/* A row that is itself pressed is 44 high: a table line, a menu line, a card. */
-:root.is-touch .grid td,
-:root.is-touch .grid th {
-  padding-top: 14px;
-  padding-bottom: 14px;
+.list-card:focus-visible {
+  outline: 2px solid var(--accent);
 }
 
-:root.is-touch :is(.sp-item, .bar-drop-item, .company-name, .rel-item, .k-link, .state-item) {
-  min-height: 44px;
+:root.is-phone .list-card.picked {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
 }
 
-:root.is-touch .card {
-  min-height: 44px;
+.list-card-tick {
+  flex: none;
+  align-self: center;
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--line-strong);
+  border-radius: 50%;
+  color: transparent;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 22px;
+  text-align: center;
+  animation: pop var(--dur-base) var(--ease-pop);
 }
 
-/* Colour swatches make room for the larger squares. */
-:root.is-touch .swatches {
-  grid-template-columns: repeat(6, 44px);
+/* With a mouse or the keyboard the tick is on the card they are at, and on every card once one is picked. */
+button.list-card-tick {
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.list-card:not(:hover, :focus-within, .picking) > button.list-card-tick {
+  opacity: 0;
+}
+
+.picked > .list-card-tick {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* The tick of a line in a form is a button over its end of the card: the rest of the card opens the line. */
+.list-card-pick {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 52px;
+  border: 0;
+  background: none;
+}
+
+/* Stars and a state's mark are shown on a card and not changed there: a press on them is one on the card. */
+.list-card-main :is(.stars, .state) {
+  pointer-events: none;
+}
+
+.list-card-picture:is(img, .face) {
+  flex: none;
+  align-self: center;
+  width: 46px;
+  height: 46px;
+  border: 0;
+  border-radius: 12px;
+  font-size: 17px;
+  object-fit: cover;
+}
+
+.list-card-picture.avatar {
+  border-radius: 50%;
+}
+
+.list-card-main {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  min-width: 0;
+}
+
+.list-card-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 16.5px;
+  font-weight: 600;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.list-card-fact {
+  height: 22px;
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-card-label {
+  margin-right: 6px;
+  color: color-mix(in srgb, var(--ink-soft) 78%, transparent);
+}
+
+.list-card-label + * {
+  color: var(--ink);
+}
+
+.list-card-fact .face {
+  display: inline-grid;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  font-size: 9px;
+  vertical-align: middle;
+}
+
+.list-card-fact .tag {
+  margin: 0 4px 0 0;
+}
+
+.list-card-person {
+  margin-left: 5px;
+}
+
+.list-card-side {
+  display: grid;
+  flex: none;
+  align-content: start;
+  justify-items: end;
+  max-width: 60%;
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 22px;
+  text-align: right;
+}
+
+/* Of an amount the words give way and never the number: a sum that lost its last digits is another sum. */
+.list-card-amount {
+  display: flex;
+  justify-content: flex-end;
+  max-width: 100%;
+  color: var(--ink);
+  font-size: 16.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.list-card-amount .list-card-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.pill {
+  max-width: 100%;
+  height: 22px;
+  margin-top: 1px;
+  padding: 0 10px;
+  overflow: hidden;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--tone) 22%, var(--paper));
+  color: color-mix(in srgb, var(--tone) 55%, var(--ink));
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pill.danger {
+  --tone: var(--danger);
+}
+
+.list-card.coming i {
+  width: 55%;
+  height: 10px;
+  margin: 6px 0;
+  border-radius: 5px;
+  background: var(--line-soft);
+}
+
+.list-card.coming i + i {
+  width: 35%;
+}
+
+/* A long list: its own frame scrolls between the search and the low bar, and every card in it is equally high. */
+.sheet-cards.long {
+  margin: 0 calc(-1 * var(--space)) calc(-1 * var(--space));
+  padding: 0 var(--space);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.long .cards {
   gap: 0;
 }
 
-/* The progress bar of a board column is 44 high for the finger and 8 of them are painted. */
-:root.is-touch .column-bar {
-  height: auto;
-  min-height: 44px;
+.long :is(.list-card, .cards-group) {
+  height: calc(var(--line-high) - 8px);
+  margin-bottom: 8px;
+}
+
+.long .list-card-main {
+  align-content: start;
+}
+
+.long .list-card-title {
+  -webkit-line-clamp: 1;
+}
+
+/* A group: a heading with how many it holds and what they come to, which folds. */
+.cards-group {
+  display: flex;
   align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 14px 0 calc(6px + var(--deep, 0) * 18px);
+  border: 0;
+  border-radius: var(--card-radius);
+  background: var(--hover);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  text-align: left;
 }
 
-:root.is-touch .bar-part {
-  height: 44px;
-  padding: 18px 0;
-  background-clip: content-box;
+.cards-group b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* A menu link cut off with an ellipsis is itself the target, so it grows rather than hanging a target out of its clip. */
-:root.is-touch .bar-user > .bar-link,
-:root.is-touch .bar-company > .bar-link {
-  min-height: 44px;
-  line-height: 44px;
+.cards-fold {
+  flex: none;
+  width: 20px;
+  color: var(--ink-soft);
+  font-size: 22px;
+  line-height: 1;
+  text-align: center;
+  transition: transform var(--dur-base) var(--ease-out);
 }
 
-/* No hover is there to reveal what a pointer would: the tools stay in sight. */
-:root.is-touch .column-tools,
-:root.is-touch .card-more,
-:root.is-touch .msg-tools {
-  opacity: 1;
+.cards-fold.open {
+  transform: rotate(90deg);
 }
 
-:root.is-touch .grid.inner .line-x > * {
-  opacity: 1;
+.cards-count {
+  padding: 1px 9px;
+  border-radius: 11px;
+  background: var(--paper);
+  color: var(--ink-soft);
+  font-size: 13px;
 }
 
-:root.is-touch .picture-tools {
-  opacity: 1;
-  transform: none;
+.cards-sum {
+  margin-left: auto;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
-:root.is-touch .act-cell.none {
-  opacity: 0.5;
+.cards-sum + .cards-sum {
+  margin-left: 0;
+}
+
+.cards-pages {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 0;
+}
+
+.cards-totals {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+
+.cards-totals dt {
+  color: var(--ink-soft);
+}
+
+.cards-totals dd {
+  margin: 0;
+  font-weight: 600;
 }

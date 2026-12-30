@@ -1,0 +1,27 @@
+/* What an app changes, and what goes when one is uninstalled (the Apps screen). */
+
+/* ---- what it changes ---- */
+.changes-part { margin-bottom: 18px; }
+.changes-part h3 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-soft); }
+.change-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; animation: change-in 0.25s ease both; animation-delay: calc(var(--i, 0) * 40ms); }
+.change-card.loose { border-left: 3px solid var(--series-4); }
+.change-card header { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.change-fields { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+.change-field { font-size: 12px; padding: 2px 8px; border-radius: 10px; background: var(--hover); }
+.change-field.added { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.change-method { display: flex; gap: 10px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.change-order { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
+.change-order li { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); }
+.change-order li + li::before { content: '\2192'; margin-right: 6px; color: var(--ink-soft); }
+.change-order li.own { border-color: var(--accent); }
+.change-anchors { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.change-anchors li { display: flex; gap: 8px; align-items: baseline; font-size: 12px; }
+.change-anchors li.loose code { color: var(--series-4); }
+.change-where { min-width: 60px; color: var(--ink-soft); }
+@keyframes change-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .change-card { animation: none; } }
+
+/* ---- what goes with it ---- */
+.goes-for-good { color: var(--danger); }
+.goes-list { margin: 0 0 14px; padding-left: 20px; max-height: 180px; overflow: auto; }
+.goes-name { display: grid; gap: 6px; }

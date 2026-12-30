@@ -11,7 +11,7 @@ function phoneCode(secret) {
   const bits = [...secret].map((letter) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(letter).toString(2).padStart(5, '0')).join('')
   const counter = Buffer.alloc(8)
   counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)))
-  const made = createHmac('sha1', Buffer.from(bits.match(/.{8}/g).map((byte) => parseInt(byte, 2)))).update(counter).digest()
+  const made = createHmac('sha1', Buffer.from(bits.match(/.{8}/gu).map((byte) => parseInt(byte, 2)))).update(counter).digest()
   return String((made.readUInt32BE(made[19] & 15) & 0x7fffffff) % 1e6).padStart(6, '0')
 }
 
@@ -37,7 +37,7 @@ async function agentJourney({ page, password, press, submit, account, until }) {
   await press('What it did')
   await until('what it did', () => saying('Asked what there is'))
   await page.look('.agent-deeds')
-  page.where = 'stopping an AI agent'
+  page.at('stopping an AI agent')
   await press('Stop')
   await until('it to be gone', () => saying('Show the stopped ones'))
   page.expected = ({ status }) => status === 401
@@ -62,11 +62,14 @@ export async function loginJourney({ page, login, password, until, makeLink }) {
     await page.settle()
   }
   const account = async (step) => {
-    page.where = step
+    page.at(step)
     await page.go('/account')
     await page.look('.two')
   }
+  // What the open screens asked just before (live.js) may be answered once the login has ended.
   const leave = async () => {
+    page.at('logging out')
+    page.expected = ({ status, url }) => status === 401 && url.endsWith('/api/live')
     await press('Log out')
     await until('the login screen', () => page.count('input[name=login]'))
   }
@@ -83,9 +86,10 @@ export async function loginJourney({ page, login, password, until, makeLink }) {
   await until('the new passkey', () => page.run(`document.querySelector('.form-body').textContent.includes('Walker')`))
   await page.look('.two')
   await leave()
-  page.where = 'logging in with the passkey'
+  page.at('logging in with the passkey')
   await press('Log in with a passkey')
   await until('home', () => page.count('.home'))
+  page.expected = () => false
   await account('taking the passkey away')
   await press('Take away')
   await page.type('input[name=passkey-password]', password)
@@ -105,14 +109,14 @@ export async function loginJourney({ page, login, password, until, makeLink }) {
   await submit('code')
   await until('the backup codes', () => page.count('.two-codes'))
   await page.look('.two-codes')
-  const codes = (await page.run(`document.querySelector('.two-codes .once-text').textContent`)).trim().split(/\s+/)
+  const codes = (await page.run(`document.querySelector('.two-codes .once-text').textContent`)).trim().split(/\s+/u)
   if (codes.length !== 10) {
     page.wrong(`there are ${codes.length} backup codes, not 10`)
   }
   await press('I have saved them')
   await until('it to be on', () => page.count('.two-state.on'))
   await leave()
-  page.where = 'logging in with a backup code'
+  page.at('logging in with a backup code')
   page.expected = ({ status }) => status === 401
   await page.type('input[name=login]', login)
   await page.type('input[name=password]', password)
@@ -144,12 +148,12 @@ export async function loginJourney({ page, login, password, until, makeLink }) {
     await page.type('input[name=again]', fresh)
     await submit('again')
   }
-  page.where = 'choosing a password with a link'
+  page.at('choosing a password with a link')
   page.expected = ({ status }) => status === 401 // the login the page had ends with the old password
   await chooseWithLink()
   await until('the password to be set', () => page.run(`document.querySelector('.entry').textContent.includes('Your password is set')`))
   await page.look('.entry')
-  page.where = 'using the link once more'
+  page.at('using the link once more')
   page.expected = ({ status }) => status === 401 || status === 410
   await chooseWithLink()
   await until('the link to be refused', () => page.run(`document.querySelector('.entry').textContent.includes('This link works no more')`))
@@ -157,7 +161,7 @@ export async function loginJourney({ page, login, password, until, makeLink }) {
   await press('To the login page')
   await until('the login screen', () => page.count('input[name=login]'))
   page.expected = () => false
-  page.where = 'logging in with the password chosen by the link'
+  page.at('logging in with the password chosen by the link')
   await page.type('input[name=login]', login)
   await page.type('input[name=password]', fresh)
   await submit('password')

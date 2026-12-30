@@ -1,0 +1,18 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_purchase_order,purchase.order user,model_purchase_order,group_purchase_user,1,1,1,0
+access_purchase_order_manager,purchase.order manager,model_purchase_order,group_purchase_manager,1,1,1,1
+access_purchase_order_line,purchase.order.line user,model_purchase_order_line,group_purchase_user,1,1,1,1
+access_product_supplierinfo,product.supplierinfo user,model_product_supplierinfo,group_purchase_user,1,1,1,1
+access_product_product_purchase_user,product.product purchase user,stock.model_product_product,group_purchase_user,1,0,0,0
+access_product_category_purchase_user,product.category purchase user,stock.model_product_category,group_purchase_user,1,0,0,0
+access_uom_uom_purchase_user,uom.uom purchase user,stock.model_uom_uom,group_purchase_user,1,0,0,0
+access_uom_category_purchase_user,uom.category purchase user,stock.model_uom_category,group_purchase_user,1,0,0,0
+access_stock_picking_type_purchase_user,stock.picking.type purchase user,stock.model_stock_picking_type,group_purchase_user,1,0,0,0
+access_stock_picking_purchase_user,stock.picking purchase user,stock.model_stock_picking,group_purchase_user,1,0,0,0
+access_stock_move_purchase_user,stock.move purchase user,stock.model_stock_move,group_purchase_user,1,0,0,0
+access_stock_move_line_purchase_user,stock.move.line purchase user,stock.model_stock_move_line,group_purchase_user,1,0,0,0
+access_stock_warehouse_orderpoint_purchase_user,stock.warehouse.orderpoint purchase user,model_stock_warehouse_orderpoint,group_purchase_user,1,1,0,0
+access_stock_warehouse_orderpoint_purchase_manager,stock.warehouse.orderpoint purchase manager,model_stock_warehouse_orderpoint,group_purchase_manager,1,1,1,1
+access_stock_warehouse_orderpoint_stock_user,stock.warehouse.orderpoint stock user,model_stock_warehouse_orderpoint,stock.group_stock_user,1,0,0,0
+access_stock_warehouse_orderpoint_stock_manager,stock.warehouse.orderpoint stock manager,model_stock_warehouse_orderpoint,stock.group_stock_manager,1,1,1,1
+access_res_partner_purchase_user,res.partner purchase user,base.model_res_partner,group_purchase_user,1,1,1,0

@@ -12,14 +12,15 @@
 // What a person does goes through the methods here, so that nobody writes in another's name:
 //   message_post(body, kind, mentions)   message_update(id, body, mentions)   message_delete(id)
 //   message_subscribe()   message_unsubscribe()   mention_suggestions(text)
-//   action_feedback(text) on an activity; mark_read(), mark_all_read(), inbox() and systray() on
+//   action_feedback(text) on an activity; mark_read(entry), mark_all_read(), inbox() and systray() on
 //   mail.notification, for the two buttons in the top bar.
 #pragma once
 #include <Strata/BaseModels.h>
 
+#include <algorithm>
 #include <json.hpp>
 
-#include <algorithm>
+#include <bit>
 #include <map>
 #include <optional>
 #include <set>
@@ -27,6 +28,8 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include "Strata/Sdk.h"
 
 #define LOCTEXT_NAMESPACE "Mail"
 
@@ -52,30 +55,52 @@ namespace Mail
 	// What a message is. Followers hear of a comment; a note is for whoever opens the record.
 	inline constexpr std::string_view Comment = "comment", Note = "note", Change = "change", DoneKind = "done";
 
-	// Whether the user may read any records of this recordset's model at all.
-	inline bool MayReadSome(const Strata::FRecordset& Records)
+	// Whether the user may do this with all of these records, or with some of their model when there are none here. Asking
+	// stores what still waits to be stored. When that fails (somebody saved the same record meanwhile, or a rule of the
+	// database is broken) it is no answer to the question: it goes on to the caller, and the request is done again.
+	inline bool May(const Strata::FRecordset& Records, Strata::EPerm Perm)
 	{
 		try
 		{
-			Records.CheckAccess(Strata::EPerm::Read);
+			Records.CheckAccess(Perm);
 			return true;
 		}
-		catch (const Strata::FAccessError&)
+		catch (const Strata::FAccessError&) // a record that is not there is refused in the same words
 		{
 			return false;
 		}
 	}
 
+	// Whether the user may read any records of this recordset's model at all.
+	inline bool MayReadSome(const Strata::FRecordset& Records)
+	{
+		return May(Records, Strata::EPerm::Read);
+	}
+
 	// Whether an installed app has this model.
 	inline bool HasModel(const Strata::FEnv& Env, std::string_view Model)
 	{
-		return !Strata::Base::Search(Env.Sudo()["ir.model"], Strata::FDomain{{"model", ST_EQ, Model}}).IsEmpty();
+		return !Strata::Base::Search(Env.Sudo()["ir.model"], Strata::FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = Model}}).IsEmpty();
+	}
+
+	// Whether the user may write every one of these records, by their rights and the rules: asked before anything of a
+	// record is read for them with every right, so that how long a refusal takes tells nothing of a record (492).
+	// speed: the base model asks the same again when it writes; one answer could serve both
+	inline bool MayWriteAll(const Strata::FRecordset& Records)
+	{
+		return May(Records, Strata::EPerm::Write);
+	}
+
+	// Whether every one of these records is there and the user may read it.
+	inline bool MayReadAll(const Strata::FRecordset& Records)
+	{
+		return MayReadSome(Records) && Records.Exists().Num() == Records.Num();
 	}
 
 	// Refuses when one of the records is not there for the user, in the same words either way.
 	inline void RequireReadable(const Strata::FRecordset& Records)
 	{
-		if (!MayReadSome(Records) || Records.Exists().Num() != Records.Num())
+		if (!MayReadAll(Records))
 		{
 			throw Strata::FAccessError(LOCTEXT("OutOfReach", "This record does not exist, or you may not read it."));
 		}
@@ -89,20 +114,61 @@ namespace Mail
 		return From == std::string_view::npos ? std::string_view() : Text.substr(From, Text.find_last_not_of(Blank) - From + 1);
 	}
 
-	// A text with its capital letters of ASCII made small: addresses and the names of servers are the same in either.
-	inline std::string InSmallLetters(std::string_view Text)
+	// The beginning of a text for a list of many, whole letters of it with three dots where it was longer: a message may be 1 MB,
+	// and the whole of it is read on its record.
+	inline std::string Beginning(std::string_view Text)
 	{
-		std::string Out(Text);
-		std::transform(Out.begin(), Out.end(), Out.begin(), [](char One)
-		{ return One >= 'A' && One <= 'Z' ? static_cast<char>(One + 32) : One; });
-		return Out;
+		constexpr size_t Most = 1000;
+		if (Text.size() <= Most)
+		{
+			return std::string(Text);
+		}
+		size_t Length = Most;
+		while (Length > 0 && (Strata::NumberCutTo<unsigned char>(Text.at(Length)) & 0xC0U) == 0x80U) // untested (without "Length > 0"): a text holds whole letters, of four bytes at the most
+		{
+			--Length;
+		}
+		return std::string(Text.substr(0, Length)) + "\xE2\x80\xA6";
+	}
+
+	// A text with `Sign` before it; nothing at all where the text is empty.
+	inline std::string LedBy(std::string_view Sign, const std::string& Text)
+	{
+		return Text.empty() ? std::string() : std::string(Sign) + Text;
+	}
+
+	// The most a message holds, and what is said of one that holds more.
+	inline constexpr size_t MostMessageBytes = size_t{1} << 20U;
+	inline Strata::FLocText TooLongText()
+	{
+		return LOCTEXT("TooLong", "This message is too long: 1 MB at the most. Add a longer text as a file.");
+	}
+
+	// What stands behind the "@" of an address.
+	inline std::string_view DomainOf(std::string_view Address)
+	{
+		return Address.substr(std::min(Address.rfind('@') + 1, Address.size()));
 	}
 
 	// A JSON list kept in a field; an empty one when there is none.
 	inline FDocument ListIn(const Strata::FRecordset& Record, std::string_view Field)
 	{
-		FDocument List = FDocument::parse(Record.Get(Field).AsStr(), nullptr, false);
+		FDocument const List = Strata::ReadJson(Record.Get(Field).AsStr());
 		return List.is_array() ? List : FDocument::array();
+	}
+
+	// Of the people a message names (as their numbers and names), those `Shown` names, a part of its text: nobody sees the others there.
+	inline FDocument NamedInPart(const Strata::FRecordset& Message, const std::string& Shown)
+	{
+		FDocument Kept = FDocument::array();
+		for (FDocument& One : ListIn(Message, "mentions"))
+		{
+			if (Shown.find("@" + One.value("name", std::string())) != std::string::npos)
+			{
+				Kept.push_back(std::move(One));
+			}
+		}
+		return Kept;
 	}
 
 	// A record as the web client reads a link: its number and its name.
@@ -111,31 +177,92 @@ namespace Mail
 		return FDocument{{"id", Record.Id()}, {"name", std::string(Strata::Base::DisplayName(Record))}};
 	}
 
-	// Who wrote a message that came by email, as the letter names them; empty for one written here.
-	inline std::string SenderNamed(const Strata::FRecordset& Message)
+	// An address without what stands from a "+" to the "@": whoever writes changes that at will, and it is one mailbox still.
+	inline std::string WithoutTag(std::string_view Address)
 	{
-		const std::string_view Name = Message.Get("from_name").AsStr();
-		return std::string(Name.empty() ? Message.Get("email_from").AsStr() : Name);
+		const size_t At = std::min(Address.rfind('@'), Address.size());
+		const size_t Plus = std::min(Address.substr(0, At).find('+'), At);
+		return std::string(Address.substr(0, Plus)) + std::string(Address.substr(At));
 	}
 
-	inline Strata::TMethod<std::string_view(std::string_view, int64_t, int64_t, std::string_view, Strata::FValue)> TellColleaguesKey{"_tell_colleagues"};
+	// An address as the database is asked for it, whatever the case of its letters. A sign that means more than itself to
+	// the database stands for itself alone: "jo_n" must not pass for a john the company once wrote to.
+	inline std::string AsPattern(std::string_view Address)
+	{
+		std::string Pattern;
+		for (const char One : Address)
+		{
+			if (One == '\\' || One == '%' || One == '_')
+			{
+				Pattern += '\\';
+			}
+			Pattern += One;
+		}
+		return Pattern;
+	}
+
+	// The first record of a model with this address, whatever the case of its letters.
+	// speed: reads the whole table for every letter; an index on the address in small letters would end that
+	// review: what follows when more than 50 records share an address, or the first of several counts as the sender
+	inline Strata::FRecordset WithAddress(const Strata::FRecordset& Model, const char* Field, const std::string& Address, const Strata::FDomain& Among = {})
+	{
+		const std::string Pattern = AsPattern(Address);
+		for (const Strata::FRecordset&& One : Strata::Base::Search(Model, (Among && Strata::FDomain{{.Field = Field, .OperatorCode = ST_EQ_ILIKE, .Value = Pattern}}).OrderBy("id").Limit(50)))
+		{ // the database may take letters for the same that only look alike in small letters
+			if (Strata::Ascii::Lower(Trimmed(One.Get(Field).AsStr())) == Strata::Ascii::Lower(Address))
+			{
+				return One;
+			}
+		}
+		return Model;
+	}
+
+	// The rows whose `Field` holds an address of the mailbox this one is of, whatever "+" stands before its "@" (S31).
+	inline Strata::FDomain OfSameMailbox(const char* Field, std::string_view Address)
+	{
+		const std::string Own = WithoutTag(Address);
+		const size_t At = Own.rfind('@');
+		const Strata::FDomain Exactly{{.Field = Field, .OperatorCode = ST_EQ_ILIKE, .Value = AsPattern(Own)}};
+		return At == std::string::npos ? Exactly // untested (always so): an address here has an "@"
+		                               : Exactly || Strata::FDomain{{.Field = Field, .OperatorCode = ST_EQ_ILIKE, .Value = AsPattern(Own.substr(0, At)) + "+%" + AsPattern(Own.substr(At))}};
+	}
+
+	// Whether a message came by email: the fact kept on it, or, on one from before that was kept, that it has an address.
+	inline bool CameByEmail(const Strata::FRecordset& Message)
+	{
+		return Message.Get("by_email").AsBool() || !Message.Get("email_from").AsStr().empty();
+	}
+
+	// Who wrote a message that came by email: the address it came from, and nothing else. The name a letter gives its
+	// writer is anybody's to choose, a colleague's too, so it never stands for who wrote (497). Of one written here: the name it
+	// went out under when it went by itself (the company's), else empty.
+	inline std::string SenderNamed(const Strata::FRecordset& Message)
+	{
+		if (!CameByEmail(Message))
+		{
+			return std::string(Message.Get("from_name").AsStr());
+		}
+		const std::string_view Address = Message.Get("email_from").AsStr();
+		return Address.empty() ? LOCTEXT("NoSenderAddress", "An email without a sender address").ToString() : Strata::FLocText::Format(LOCTEXT("ByEmailFrom", "{0} (by email)"), Address);
+	}
+
+	inline constexpr Strata::TMethod<std::string_view(std::string_view, int64_t, int64_t, std::string_view, Strata::FValue)> TellColleaguesKey{"_tell_colleagues"};
 	// Tells those of `People` by email who chose that instead of the inbox (mail.mail's _tell_colleagues), and says who they are.
 	inline std::set<st_id> TellByEmail(const Strata::FRecordset& Record, std::set<st_id> People, std::string_view Reason, st_id Message)
 	{
 		People.erase(Record.Env().Uid());
 		const std::vector<st_id> Asked(People.begin(), People.end());
+		// not fuzzed: written by TellColleagues
 		return Asked.empty() ? People : FDocument::parse(TellColleaguesKey(Record.Env().Sudo()["mail.mail"], Record.Model(), Record.Id(), Message, Reason, Strata::FValue::Ids(Asked))).get<std::set<st_id>>();
 	}
 
-	// Puts something in people's inboxes (mail.notification) about one record: to each of `People`, but
-	// not to the person doing it. `Message` is the message it is about, 0 for none. Whether they may open
-	// the record was asked before (NamedIn, AddFollowers); a follower could once, and an inbox shows
-	// nothing of a record its owner cannot open any more.
-	inline void PutInInboxes(const Strata::FRecordset& Record, const std::set<st_id>& People, std::string_view Reason, st_id Message)
+	// Writes the inbox entries (mail.notification) about one record: for each of `People`, but not for the person doing
+	// it nor for those who were `Written` to by email. By itself it sends nothing: what a machine wrote is told this way,
+	// so that no letter of ours answers one (498).
+	inline void AddInboxEntries(const Strata::FRecordset& Record, const std::set<st_id>& People, const std::set<st_id>& Written, std::string_view Reason, st_id Message)
 	{
 		const Strata::FEnv Env = Record.Env();
 		const std::string Model = Record.Model();
-		const std::set<st_id> Written = TellByEmail(Record, People, Reason, Message);
 		std::vector<Strata::FVals> Rows;
 		for (const st_id Uid : People)
 		{
@@ -155,14 +282,29 @@ namespace Mail
 		}
 	}
 
+	// Puts something in people's inboxes (mail.notification) about one record: to each of `People`, but
+	// not to the person doing it. `Message` is the message it is about, 0 for none. Whether they may open
+	// the record was asked before (NamedIn, AddFollowers); a follower could once, and an inbox shows
+	// nothing of a record its owner cannot open any more. Who chose email is written to instead.
+	inline void PutInInboxes(const Strata::FRecordset& Record, const std::set<st_id>& People, std::string_view Reason, st_id Message)
+	{
+		AddInboxEntries(Record, People, TellByEmail(Record, People, Reason, Message), Reason, Message);
+	}
+
 	// A tracked value as it was at one moment, kept apart from the record: the write to come may
 	// change what it points at.
 	class FHeld
 	{
-		st_value Raw{};
-		std::string Text;
-		std::vector<st_id> Ids;
-		FDocument Referred; // what a reference names, with the name it had
+		st_value Raw = Strata::Detail::NoValue();
+		std::string Text{};
+		std::vector<st_id> Ids{};
+		FDocument Referred{}; // what a reference names, with the name it had
+
+		// A number, a link, a day or a moment; a fraction by its bits, so that what did not change is the same.
+		[[nodiscard]] int64_t WholeHeld() const
+		{
+			return Raw.type == ST_FLOAT ? std::bit_cast<int64_t>(Strata::Detail::FractionIn(Raw)) : Strata::Detail::WholeIn(Raw);
+		}
 
 	public:
 		// One value that names no list and no reference: what a worked-out field held.
@@ -191,7 +333,7 @@ namespace Mail
 			else if (Value.IsIds())
 			{
 				Ids = Record.Related(Field).Ids();
-				std::sort(Ids.begin(), Ids.end()); // untested: lists come in order from storage; one worked out by code may not
+				std::ranges::stable_sort(Ids); // untested: lists come in order from storage; one worked out by code may not
 			}
 		}
 		bool operator==(const FHeld& Other) const
@@ -201,20 +343,29 @@ namespace Mail
 				return false;
 			}
 			const bool bApart = Raw.type == ST_NULL || Raw.type == ST_STR || Raw.type == ST_IDS; // compared already
-			return bApart || Raw.u.i == Other.Raw.u.i;
+			return bApart || WholeHeld() == Other.WholeHeld();
 		}
-		bool IsLink() const
+		[[nodiscard]] bool IsLink() const noexcept
 		{
 			return Raw.type == ST_REF || Raw.type == ST_IDS;
 		}
 		// The value as the web client reads values: a linked record as its number and name, a moment
 		// as text. `Linked` is an empty recordset of the model a link points at, under sudo.
-		FDocument Shown(const Strata::FRecordset& Linked) const
+		[[nodiscard]] FDocument Shown(const Strata::FRecordset& Linked) const
 		{
 			const auto Link = [&](st_id Id)
 			{
 				const Strata::FRecordset One = Linked.Browse({Id}).Exists();
 				return One.IsEmpty() ? FDocument{{"id", Id}, {"name", ""}} : LinkAsNumberAndName(One);
+			};
+			const auto Links = [&]
+			{
+				FDocument List = FDocument::array();
+				for (const st_id Id : Ids)
+				{
+					List.push_back(Link(Id));
+				}
+				return List;
 			};
 			const Strata::FValue Value(Raw);
 			switch (Raw.type)
@@ -224,14 +375,7 @@ namespace Mail
 				case ST_REF:
 					return Link(Value.AsInt());
 				case ST_IDS:
-				{
-					FDocument List = FDocument::array();
-					for (const st_id Id : Ids)
-					{
-						List.push_back(Link(Id));
-					}
-					return List;
-				}
+					return Links();
 				case ST_BOOL:
 					return Value.AsBool();
 				case ST_FLOAT:
@@ -253,6 +397,7 @@ namespace Mail
 // `res_id` linking to the record. Only the methods of mail.thread write them (_by_code).
 struct FMailMessage : Strata::TModel<FMailMessage>
 {
+	STRATA_MODEL_CLASS(FMailMessage)
 	static constexpr auto _name = "mail.message";
 	static constexpr auto _description = "Message";
 	static constexpr auto _order = "id desc";
@@ -260,6 +405,7 @@ struct FMailMessage : Strata::TModel<FMailMessage>
 	static constexpr bool _abstract = true;
 	static constexpr bool _by_code = true;
 	static constexpr auto _about_field = "changed_field";
+	static constexpr Strata::FInsidersOnly _insiders_only{"kind=note"}; // whoever is no colleague is not even told that there are notes
 
 	Strata::FSelection Kind = Selection("kind", {{"comment", "Comment"}, {"note", "Note"}, {"change", "Change"}, {"done", "Activity done"}}).Required().Default("comment");
 	Strata::FText Body = Text("body").String("Text");
@@ -267,6 +413,9 @@ struct FMailMessage : Strata::TModel<FMailMessage>
 	// Of one that came by email: who wrote it, as the letter says, which nobody has proved; and the letters it quotes.
 	Strata::FChar FromName = Char("from_name").String("Sender");
 	Strata::FChar EmailFrom = Char("email_from").String("From");
+	// It came by email, which _message_receive alone says. Who wrote it is then the address and never the name (497), and
+	// one without an address is still none of the system's own (532).
+	Strata::FBoolean ByEmail = Boolean("by_email").String("Came by email").Default(false);
 	Strata::FMany2one PartnerId = Many2one("partner_id", "res.partner").String("Contact").OnDelete(Strata::SetNull).Index();
 	Strata::FText Earlier = Text("earlier").String("Earlier letters");
 	// The people the text names, as they were written down: their numbers and names. It never leaves as it is.
@@ -280,14 +429,14 @@ struct FMailMessage : Strata::TModel<FMailMessage>
 	Strata::FChar ChangedField = Char("changed_field").String("Changed field");
 	// What changed, as it was written, whoever may see it. It never leaves as it is.
 	Strata::FJson Changes = Json("changes").Secret();
-	Strata::FJson Tracking = Json("tracking").String("Changes").Compute("_compute_tracking").Depends({"changes", "res_id"}).Help("What changed: of each field the reader may see, its old and its new value.");
+	Strata::FJson Tracking = Json("tracking").String("Changes").Compute("_compute_tracking").Depends({"changes", "changed_field", "res_id"}).Help("What changed: of each field the reader may see, its old and its new value.");
 
 	// A person the reader may not see (of another company) is left out, as in any list of users.
 	STRATA_METHOD("_compute_mentions", ComputeMentions)
 	void ComputeMentions_Implementation()
 	{
 		std::vector<st_id> Ids;
-		for (FMailMessage& Message : *this)
+		for (const FMailMessage& Message : *this)
 		{
 			for (const Mail::FDocument& One : Mail::ListIn(Message.Sudo(), "named"))
 			{
@@ -296,7 +445,7 @@ struct FMailMessage : Strata::TModel<FMailMessage>
 		}
 		const Strata::FRecordset People = Env().Sudo(false)["res.users"];
 		const Strata::FRecordset Seen = Ids.empty() || !Mail::MayReadSome(People) ? People.Browse(nullptr, 0) : People.Browse(Ids).Exists();
-		for (FMailMessage& Message : *this)
+		for (const FMailMessage& Message : *this)
 		{
 			Mail::FDocument Kept = Mail::FDocument::array();
 			for (Mail::FDocument& One : Mail::ListIn(Message.Sudo(), "named"))
@@ -320,13 +469,18 @@ struct FMailMessage : Strata::TModel<FMailMessage>
 		const std::string Owner = Sudo().Related("res_id").Model();
 		// Asked without sudo: a field kept for some roles is not named to anybody else.
 		const std::vector<std::string> Seen = Env().Sudo(false)[Owner].FieldsWith("tracking");
-		for (FMailMessage& Message : *this)
+		for (const FMailMessage& Message : *this)
 		{
 			Mail::FDocument Kept = Mail::FDocument::array();
+			const std::string About(Message.ChangedField.Get());
 			for (Mail::FDocument& One : Mail::ListIn(Message.Sudo(), "changes"))
 			{
+				if (!About.empty())
+				{
+					One["field"] = About; // as it is called now: it may have been renamed since the change was written down
+				}
 				// untested (always so): a message about a field the reader may not see is not theirs to read at all (_about_field); this is the second guard
-				if (std::find(Seen.begin(), Seen.end(), One.value("field", std::string())) != Seen.end())
+				if (std::ranges::find(Seen, One.value("field", std::string())) != Seen.end())
 				{
 					Kept.push_back(One);
 				}
@@ -340,6 +494,7 @@ struct FMailMessage : Strata::TModel<FMailMessage>
 //     _name = 'mail.thread'
 struct FMailThread : Strata::TModel<FMailThread>
 {
+	STRATA_MODEL_CLASS(FMailThread)
 	static constexpr auto _name = "mail.thread";
 	static constexpr auto _description = "Chatter";
 	static constexpr bool _abstract = true;
@@ -374,7 +529,7 @@ struct FMailThread : Strata::TModel<FMailThread>
 			Told.erase(One.value("id", st_id{0}));
 		}
 		Strata::Base::Write(Message, Env().Vals({{"body", Text}, {"named", MentionsText(LinkAsNumberAndName)}, {"edited_on", Strata::Now()}}));
-		Mail::PutInInboxes(*this, Told, "mention", MessageId);
+		Mail::PutInInboxes(*this, WhoMayRead(Message, std::move(Told)), "mention", MessageId);
 		return true;
 	}
 
@@ -383,7 +538,7 @@ struct FMailThread : Strata::TModel<FMailThread>
 	bool MessageDelete_Implementation(int64_t MessageId)
 	{
 		Strata::Base::Unlink(OwnMessage(MessageId));
-		Strata::Base::Unlink(Strata::Base::Search(Env().Sudo()["mail.notification"], Strata::FDomain{{"res_model", ST_EQ, Model()}, {"res_id", ST_EQ, Id()}, {"message_id", ST_EQ, MessageId}}));
+		Strata::Base::Unlink(Strata::Base::Search(Env().Sudo()["mail.notification"], Strata::FDomain{{.Field = "res_model", .OperatorCode = ST_EQ, .Value = Model()}, {.Field = "res_id", .OperatorCode = ST_EQ, .Value = Id()}, {.Field = "message_id", .OperatorCode = ST_EQ, .Value = MessageId}}));
 		return true;
 	}
 
@@ -413,7 +568,7 @@ struct FMailThread : Strata::TModel<FMailThread>
 		Mail::RequireReadable(*this);
 		constexpr size_t Most = 8;
 		Mail::FDocument List = Mail::FDocument::array();
-		const Strata::FDomain Wanted{{"name", ST_ILIKE, Text}, {"id", ST_GT, 1}};
+		const Strata::FDomain Wanted{{.Field = "name", .OperatorCode = ST_ILIKE, .Value = Text}, {.Field = "id", .OperatorCode = ST_GT, .Value = 1}};
 		const std::optional<std::vector<st_id>> Readers = RolesThatRead();
 		constexpr uint32_t Page = 100;
 		for (uint32_t From = 0; List.size() < Most; From += Page)
@@ -421,7 +576,7 @@ struct FMailThread : Strata::TModel<FMailThread>
 			const Strata::FRecordset People = Strata::Base::Search(Env()["res.users"], Strata::FDomain(Wanted).OrderBy("login").Offset(From).Limit(Page));
 			const std::vector<st_id> Asked = People.Ids();
 			// Who holds which role is not the user's to read.
-			const Strata::FRecordset Able = Readers ? Strata::Base::Search(Env().Sudo()["res.users"], Strata::FDomain{{"id", ST_IN, Strata::FValue::Ids(Asked)}, {"group_ids", ST_IN, Strata::FValue::Ids(*Readers)}}) : People;
+			const Strata::FRecordset Able = Readers ? Strata::Base::Search(Env().Sudo()["res.users"], Strata::FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = Strata::FValue::Ids(Asked)}, {.Field = "group_ids", .OperatorCode = ST_IN, .Value = Strata::FValue::Ids(*Readers)}}) : People;
 			for (uint32_t Index = 0; Index < People.Num() && List.size() < Most; ++Index)
 			{
 				if (Able.Contains(People.Id(Index)) && !AllowedFor(People.Id(Index)).IsEmpty())
@@ -444,9 +599,11 @@ struct FMailThread : Strata::TModel<FMailThread>
 	Strata::FRecordset OnCreate_Implementation(Strata::FSuper Super, Strata::FVals Vals)
 	{
 		RefuseFollowers(Vals);
+		Strata::FRecordset Made;
 		if (IsSwitchedOffInContext("mail_create_nosubscribe"))
 		{
-			return Super(Vals);
+			Made = Super(Vals);
+			return Made;
 		}
 		bool bPlain = true;
 		std::set<st_id> Given = GivenTo(Vals, bPlain);
@@ -455,10 +612,10 @@ struct FMailThread : Strata::TModel<FMailThread>
 		{
 			Vals.Set("message_follower_ids", Strata::FValue::Ids({Maker}));
 		}
-		const Strata::FRecordset Made = Super(Vals);
+		Made = Super(Vals);
 		if (!bPlain) // untested: always asking the record would only be slower
 		{            // only the record itself says whom it was given to
-			Given = PeopleOf(Made.Sudo(), Sudo().FieldsWith("assigns"))[0];
+			Given = PeopleOf(Made.Sudo(), Sudo().FieldsWith("assigns")).at(0);
 		}
 		Given.erase(Maker); // untested: without it the maker is asked after and linked once more, which only takes longer
 		// Whether each of them can open the record is known only now that it is there.
@@ -477,14 +634,16 @@ struct FMailThread : Strata::TModel<FMailThread>
 	{
 		RefuseFollowers(Vals);
 		const Strata::FRecordset All = Sudo();
-		if (IsSwitchedOffInContext("tracking_disable") || All.Exists().Num() != All.Num()) // the refusal of a record that is gone is the base model's, the same as of one out of reach
+		// Whoever may not write them is refused by the base model before anything of a record is read here: a record out of
+		// reach then takes as long to refuse as one that is not there (492).
+		if (IsSwitchedOffInContext("tracking_disable") || !Mail::MayWriteAll(*this) || All.Exists().Num() != All.Num()) // the refusal of a record that is gone is the base model's, the same as of one out of reach
 		{
 			return Super(Vals);
 		}
 		std::vector<std::string> Tracked = All.FieldsWith("tracking");
 		const std::vector<std::string> WorkedOut = All.FieldsWith("@tracking");
 		std::erase_if(Tracked, [&](const std::string& Field)
-		{ return std::find(WorkedOut.begin(), WorkedOut.end(), Field) != WorkedOut.end(); });
+		{ return std::ranges::find(WorkedOut, Field) != WorkedOut.end(); });
 		std::vector<std::string> Assigning;
 		for (const std::string& Field : All.FieldsWith("assigns"))
 		{
@@ -502,7 +661,7 @@ struct FMailThread : Strata::TModel<FMailThread>
 		{
 			for (size_t At = 0; At < Tracked.size(); ++At)
 			{
-				NoteIfChanged(Rows, All[Index], Tracked[At], Before[At][Index], After[At][Index]);
+				NoteIfChanged(Rows, All[Index], Tracked.at(At), Before.at(At).at(Index), After.at(At).at(Index));
 			}
 		}
 		if (!Rows.empty()) // untested: spares a call that would make nothing
@@ -513,7 +672,7 @@ struct FMailThread : Strata::TModel<FMailThread>
 		for (uint32_t Index = 0; Index < All.Num(); ++Index)
 		{
 			std::set<st_id> New;
-			std::set_difference(Have[Index].begin(), Have[Index].end(), Had[Index].begin(), Had[Index].end(), std::inserter(New, New.end()));
+			std::ranges::set_difference(Have.at(Index), Had.at(Index), std::inserter(New, New.end()));
 			if (!New.empty()) // untested (always so): nobody is then told of nothing
 			{
 				Mail::PutInInboxes((*this)[Index], Strata::Cast<FMailThread>((*this)[Index]).AddFollowers(New), "assigned", 0);
@@ -556,7 +715,7 @@ struct FMailThread : Strata::TModel<FMailThread>
 		const std::vector<st_id> Gone = Ids();
 		const std::string Of = Model();
 		const bool bDone = Super();
-		Strata::Base::Unlink(Strata::Base::Search(Env().Sudo()["mail.notification"], Strata::FDomain{{"res_model", ST_EQ, Of}, {"res_id", ST_IN, Strata::FValue::Ids(Gone)}}));
+		Strata::Base::Unlink(Strata::Base::Search(Env().Sudo()["mail.notification"], Strata::FDomain{{.Field = "res_model", .OperatorCode = ST_EQ, .Value = Of}, {.Field = "res_id", .OperatorCode = ST_IN, .Value = Strata::FValue::Ids(Gone)}}));
 		return bDone;
 	}
 
@@ -577,9 +736,13 @@ protected: // for what MailWrite.h adds
 		Mail::RequireReadable(*this);
 		if (Kind != Mail::Comment && Kind != Mail::Note)
 		{
-			throw Strata::FError("a message is a \"comment\" or a \"note\"");
+			throw Strata::FError(R"(a message is a "comment" or a "note")");
 		}
-		const std::string_view Text = Attached.empty() ? Written(Body) : Mail::Trimmed(Body);
+		if (Kind == Mail::Note && !IsInsider())
+		{
+			throw Strata::FAccessError(LOCTEXT("NotesInside", "Notes are written by people of the company alone."));
+		}
+		const std::string_view Text = Written(Body, !Attached.empty());
 		const std::map<st_id, std::string> LinkAsNumberAndName = NamedIn(Text, Mentions);
 		const Strata::FRecordset Message = AddMessage({{"kind", Kind}, {"body", Text}, {"named", MentionsText(LinkAsNumberAndName)}, {"attachment_ids", Strata::FValue::Ids(Attached)}});
 		std::set<st_id> Told;
@@ -587,13 +750,14 @@ protected: // for what MailWrite.h adds
 		{
 			Told.insert(Uid);
 		}
+		Told = WhoMayRead(Message, std::move(Told));
 		Mail::PutInInboxes(*this, Told, "mention", Message.Id());
 		if (Kind == Mail::Comment)
 		{
 			std::set<st_id> Others;
 			for (const st_id Follower : Sudo().Related("message_follower_ids").Ids())
 			{
-				if (!Told.count(Follower))
+				if (!Told.contains(Follower))
 				{
 					Others.insert(Follower);
 				}
@@ -605,13 +769,17 @@ protected: // for what MailWrite.h adds
 		return Message.Id();
 	}
 
-	// The text of a message as it is kept.
-	static std::string_view Written(std::string_view Body)
+	// The text of a message as it is kept. `bMayBeEmpty`: files go with it, which say enough.
+	static std::string_view Written(std::string_view Body, bool bMayBeEmpty = false)
 	{
 		const std::string_view Text = Mail::Trimmed(Body);
-		if (Text.empty())
+		if (Text.empty() && !bMayBeEmpty)
 		{
 			throw Strata::FError(LOCTEXT("Empty", "There is nothing in the message yet."));
+		}
+		if (Text.size() > Mail::MostMessageBytes)
+		{
+			throw Strata::FError(Mail::TooLongText());
 		}
 		return Text;
 	}
@@ -623,10 +791,10 @@ protected: // for what MailWrite.h adds
 		const std::vector<std::string> References = Records.FieldsWith("reference");
 		for (size_t At = 0; At < Fields.size(); ++At)
 		{
-			const bool bReference = std::find(References.begin(), References.end(), Fields[At]) != References.end();
+			const bool bReference = std::ranges::find(References, Fields.at(At)) != References.end();
 			for (uint32_t Index = 0; Index < Records.Num(); ++Index)
 			{
-				Out[At].emplace_back(Records[Index], Fields[At], bReference);
+				Out.at(At).emplace_back(Records[Index], Fields.at(At), bReference);
 			}
 		}
 		return Out;
@@ -641,7 +809,7 @@ protected: // for what MailWrite.h adds
 			for (uint32_t Index = 0; Index < Records.Num(); ++Index)
 			{
 				const std::vector<st_id> People = Records[Index].Related(Field).Ids();
-				Out[Index].insert(People.begin(), People.end());
+				Out.at(Index).insert(People.begin(), People.end());
 			}
 		}
 		return Out;
@@ -657,10 +825,10 @@ protected: // for what MailWrite.h adds
 	}
 	// The roles that let a user read this model at all; none: every user may. Which of those users may
 	// read this record is then asked one by one, and that is asking much.
-	std::optional<std::vector<st_id>> RolesThatRead() const
+	[[nodiscard]] std::optional<std::vector<st_id>> RolesThatRead() const
 	{
 		const Strata::FEnv Root = Env().Sudo();
-		const Strata::FRecordset Rights = Strata::Base::Search(Root["ir.model.access"], Strata::FDomain{{"model_id.model", ST_EQ, Model()}, {"perm_read", ST_EQ, true}, {"mode", ST_EQ, "allow"}});
+		const Strata::FRecordset Rights = Strata::Base::Search(Root["ir.model.access"], Strata::FDomain{{.Field = "model_id.model", .OperatorCode = ST_EQ, .Value = Model()}, {.Field = "perm_read", .OperatorCode = ST_EQ, .Value = true}, {.Field = "mode", .OperatorCode = ST_EQ, .Value = "allow"}});
 		std::set<st_id> Roles;
 		for (uint32_t Index = 0; Index < Rights.Num(); ++Index)
 		{
@@ -674,7 +842,7 @@ protected: // for what MailWrite.h adds
 		{ // and the roles built on those
 			Known = Roles.size();
 			const std::vector<st_id> Found(Roles.begin(), Roles.end());
-			const std::vector<st_id> Above = Strata::Base::Search(Root["res.groups"], Strata::FDomain{{"implied_ids", ST_IN, Strata::FValue::Ids(Found)}}).Ids();
+			const std::vector<st_id> Above = Strata::Base::Search(Root["res.groups"], Strata::FDomain{{.Field = "implied_ids", .OperatorCode = ST_IN, .Value = Strata::FValue::Ids(Found)}}).Ids();
 			Roles.insert(Above.begin(), Above.end());
 		}
 		return std::vector<st_id>(Roles.begin(), Roles.end());
@@ -715,26 +883,41 @@ protected: // for what MailWrite.h adds
 		Rows.push_back(Env().Vals({{"res_id", Strata::FValue::Ref(Record.Id())}, {"kind", Mail::Change}, {"author_id", Author()}, {"changed_field", Field}, {"changes", Env().Hold(Changed.dump())}}));
 	}
 
-	bool IsSwitchedOffInContext(std::string_view Key) const
+	[[nodiscard]] bool IsSwitchedOffInContext(std::string_view Key) const
 	{
 		return Env().Context(Key).AsBool() || Env().Context("tracking_disable").AsBool();
 	}
-	Strata::FValue Author() const
+	[[nodiscard]] Strata::FValue Author() const
 	{
 		return Env().Uid() > 0 ? Strata::FValue::Ref(Env().Uid()) : Strata::FValue();
 	}
-	Strata::FRecordset Messages() const
+	[[nodiscard]] Strata::FRecordset Messages() const
 	{
 		return Env().Sudo()[Model() + ".message"];
+	}
+	// Whether the user is one of the company's own people, whom notes are for (FMailMessage::_insiders_only).
+	[[nodiscard]] bool IsInsider() const
+	{
+		return Env().IsSudo() || Env().HasGroup("base.group_user");
+	}
+	// Those of `People` who may read the message: a note tells nobody outside that it is there, nor sends it to them.
+	static std::set<st_id> WhoMayRead(const Strata::FRecordset& Message, std::set<st_id> People)
+	{
+		if (Message.Get("kind").AsStr() == Mail::Note) // untested (always so): of a comment they were asked already, by the record it is on
+		{
+			std::erase_if(People, [&](st_id Uid)
+			{ return Message.AllowedFor(Uid).IsEmpty(); });
+		}
+		return People;
 	}
 	// One's own comment or note on this record; anything else is refused as if it were not there.
 	Strata::FRecordset OwnMessage(int64_t MessageId) const
 	{
 		EnsureOne();
 		Mail::RequireReadable(*this);
-		const Strata::FRecordset Message = Strata::Base::Search(Messages(), Strata::FDomain{{"id", ST_EQ, MessageId}, {"res_id", ST_EQ, Id()}, {"author_id", ST_EQ, Env().Uid()}} &&
-		                                                                        (Strata::FDomain{{"kind", ST_EQ, Mail::Comment}} || Strata::FDomain{{"kind", ST_EQ, Mail::Note}}));
-		if (Message.IsEmpty())
+		const Strata::FRecordset Message = Strata::Base::Search(Messages(), Strata::FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = MessageId}, {.Field = "res_id", .OperatorCode = ST_EQ, .Value = Id()}, {.Field = "author_id", .OperatorCode = ST_EQ, .Value = Env().Uid()}} &&
+		                                                                        (Strata::FDomain{{.Field = "kind", .OperatorCode = ST_EQ, .Value = Mail::Comment}} || Strata::FDomain{{.Field = "kind", .OperatorCode = ST_EQ, .Value = Mail::Note}}));
+		if (Message.IsEmpty() || (Message.Get("kind").AsStr() == Mail::Note && !IsInsider()))
 		{
 			throw Strata::FAccessError(LOCTEXT("NotYours", "Only a comment or a note you wrote yourself can be changed."));
 		}
@@ -751,18 +934,19 @@ protected: // for what MailWrite.h adds
 	std::set<st_id> AddFollowers(const std::set<st_id>& People) const
 	{
 		std::vector<st_id> Real;
-		std::copy_if(People.begin(), People.end(), std::back_inserter(Real), [&](st_id Uid)
+		std::ranges::copy_if(People, std::back_inserter(Real), [&](st_id Uid)
 		{ return !AllowedFor(Uid).IsEmpty(); }); // the system user opens nothing as a user would, and so follows nothing
 		if (!Real.empty())                       // untested (always so): nobody is then added
 		{
 			LinkFollowers(Strata::FValue::Link(Env()["res.users"].Browse(Real)));
 		}
-		return std::set<st_id>(Real.begin(), Real.end());
+		std::set<st_id> Followers(Real.begin(), Real.end());
+		return Followers;
 	}
 
 	// The people a message names, by number: those given that its text really names ("@Eva") and who
 	// may open the record. A name that is not in the text tells nobody.
-	std::map<st_id, std::string> NamedIn(std::string_view Text, const Strata::FValue& Mentions) const
+	[[nodiscard]] std::map<st_id, std::string> NamedIn(std::string_view Text, const Strata::FValue& Mentions) const
 	{
 		std::map<st_id, std::string> Out;
 		for (uint32_t Index = 0; Index < Mentions.Count(); ++Index)
@@ -770,14 +954,14 @@ protected: // for what MailWrite.h adds
 			const Strata::FRecordset Person = Env()["res.users"].Browse({Mentions.IdAt(Index)}).Exists();
 			const std::string Name = Person.IsEmpty() ? std::string() : std::string(Person.Get("name").AsStr());
 			// untested (without "!Name.empty()"): a person has a name, and one who is not there may open nothing
-			if (!Name.empty() && Text.find("@" + Name) != std::string_view::npos && !AllowedFor(Person.Id()).IsEmpty())
+			if (!Name.empty() && Strata::HasPart(Text, "@" + Name) && !AllowedFor(Person.Id()).IsEmpty())
 			{
 				Out[Person.Id()] = Name;
 			}
 		}
 		return Out;
 	}
-	std::string_view MentionsText(const std::map<st_id, std::string>& LinkAsNumberAndName) const
+	[[nodiscard]] std::string_view MentionsText(const std::map<st_id, std::string>& LinkAsNumberAndName) const
 	{
 		Mail::FDocument List = Mail::FDocument::array();
 		for (const auto& [Uid, Name] : LinkAsNumberAndName)
@@ -792,6 +976,7 @@ protected: // for what MailWrite.h adds
 //     _name = 'mail.activity.type'
 struct FMailActivityType : Strata::TModel<FMailActivityType>
 {
+	STRATA_MODEL_CLASS(FMailActivityType)
 	static constexpr auto _name = "mail.activity.type";
 	static constexpr auto _description = "Activity Type";
 	static constexpr auto _order = "sequence, id";
@@ -807,6 +992,7 @@ struct FMailActivityType : Strata::TModel<FMailActivityType>
 // sees its activities, and whoever may change the record plans them and ticks them off.
 struct FMailActivity : Strata::TModel<FMailActivity>
 {
+	STRATA_MODEL_CLASS(FMailActivity)
 	static constexpr auto _name = "mail.activity";
 	static constexpr auto _description = "Activity";
 	static constexpr auto _order = "date_deadline, id";
@@ -835,7 +1021,7 @@ struct FMailActivity : Strata::TModel<FMailActivity>
 	STRATA_CONSTRAINS("_check_assigned", CheckAssigned, "user_id", "res_id")
 	void CheckAssigned_Implementation()
 	{
-		for (FMailActivity& Activity : *this)
+		for (const FMailActivity& Activity : *this)
 		{
 			const Strata::FRecordset Person = Activity.Sudo().Related("user_id");
 			if (Person.Id() != Env().Uid() && Activity.Sudo().Related("res_id").AllowedFor(Person.Id()).IsEmpty())
@@ -852,13 +1038,15 @@ struct FMailActivity : Strata::TModel<FMailActivity>
 	{
 		Mail::RequireReadable(*this);
 		const std::string Said(Mail::Trimmed(Feedback));
-		for (FMailActivity& Activity : *this)
+		for (const FMailActivity& Activity : *this)
 		{
 			const Strata::FRecordset Type = Activity.Sudo().Related("activity_type_id");
-			const std::string What(Type.Get("name").AsStr()), About(Activity.Get("summary").AsStr());
+			const std::string What(Type.Get("name").AsStr());
+			const std::string About(Activity.Get("summary").AsStr());
 			const Mail::FDocument Done{{"type", What}, {"icon", std::string(Type.Get("icon").AsStr())}, {"summary", About}, {"feedback", Said}};
-			Strata::Cast<FMailThread>(Activity.Related("res_id"))
-				.AddMessage({{"kind", Mail::DoneKind}, {"body", Env().Hold(What + (About.empty() ? "" : ": " + About) + (Said.empty() ? "" : "\n" + Said))}, {"activity", Env().Hold(Done.dump())}});
+			const std::string Body = What + Mail::LedBy(": ", About) + Mail::LedBy("\n", Said);
+			const std::string AsJson = Done.dump();
+			Strata::Cast<FMailThread>(Activity.Related("res_id")).AddMessage({{"kind", Mail::DoneKind}, {"body", Body}, {"activity", AsJson}});
 		}
 		return Unlink(); // in the user's own name: refused, and nothing said, unless they may change the record
 	}
@@ -868,6 +1056,7 @@ struct FMailActivity : Strata::TModel<FMailActivity>
 //     _name = 'mail.activity.mixin'
 struct FMailActivityMixin : Strata::TModel<FMailActivityMixin>
 {
+	STRATA_MODEL_CLASS(FMailActivityMixin)
 	static constexpr auto _name = "mail.activity.mixin";
 	static constexpr auto _description = "Activities";
 	static constexpr bool _abstract = true;
@@ -879,7 +1068,7 @@ struct FMailActivityMixin : Strata::TModel<FMailActivityMixin>
 	STRATA_METHOD("_compute_next_activity", ComputeNextActivity)
 	void ComputeNextActivity_Implementation()
 	{
-		for (FMailActivityMixin& Record : *this)
+		for (const FMailActivityMixin& Record : *this)
 		{
 			const Strata::FRecordset Planned = Record.Related("activity_ids");
 			Strata::FValue Soonest;
@@ -898,6 +1087,7 @@ struct FMailActivityMixin : Strata::TModel<FMailActivityMixin>
 // may no longer open the record sees nothing of it, not even that there was something.
 struct FMailNotification : Strata::TModel<FMailNotification>
 {
+	STRATA_MODEL_CLASS(FMailNotification)
 	static constexpr auto _name = "mail.notification";
 	static constexpr auto _description = "Notification";
 	static constexpr auto _order = "id desc";
@@ -907,33 +1097,35 @@ struct FMailNotification : Strata::TModel<FMailNotification>
 	Strata::FChar ResModel = Char("res_model").String("Model").Required();
 	Strata::FInteger ResId = Integer("res_id").String("Record").Required().Index();
 	Strata::FInteger MessageId = Integer("message_id").String("Message");
-	Strata::FSelection Reason = Selection("reason", {{"mention", "Mentioned"}, {"comment", "Comment"}, {"assigned", "Assigned"}, {"undelivered", "Email not delivered"}, {"notice", "Notice to the operator"}}).Required();
+	Strata::FSelection Reason = Selection("reason", {{"mention", "Mentioned"}, {"comment", "Comment"}, {"assigned", "Assigned"}, {"undelivered", "Email not delivered"}, {"returned", "Email reported as not delivered"}, {"to_sort", "Email to sort"}, {"notice", "Notice to the operator"}}).Required();
 	Strata::FMany2one AuthorId = Many2one("author_id", "res.users").String("Author");
 	Strata::FBoolean IsRead = Boolean("is_read").String("Read").Default(false);
 
 	// Not even one's own entries are read as records: those about a record one has lost would say that
 	// it is there. inbox() and systray() read them under sudo, and leave those out.
-	Strata::FRecordRule NoneRule = Rule("mail_notification_none_rule", LOCTEXT("RuleNone", "An inbox is asked for, its entries are not read one by one"), Strata::FDomain{{"id", ST_EQ, 0}}).Global();
+	Strata::FRecordRule NoneRule = Rule("mail_notification_none_rule", LOCTEXT("RuleNone", "An inbox is asked for, its entries are not read one by one"), Strata::FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = 0}}).Global();
 
 	STRATA_METHOD("mark_read", MarkRead)
-	bool MarkRead_Implementation()
+	// Asked of the model, with the entry as an argument: no request names an entry as a record, as nobody may read one (491).
+	bool MarkRead_Implementation(int64_t Entry)
 	{
 		// An entry about a record the person can no longer open is not in the inbox they are shown: not theirs to mark either.
-		if (EntriesStillReadable(OwnInboxEntries(Strata::FDomain{{"id", ST_IN, Strata::FValue::Ids(Ids())}})).size() != Num())
+		const Strata::FRecordset Own = OwnInboxEntries(Strata::FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = Entry}});
+		if (EntriesStillReadable(Own).empty())
 		{
 			throw Strata::FAccessError(LOCTEXT("NotYourEntry", "That is not in your inbox."));
 		}
-		return Strata::Base::Write(Sudo(), Env().Vals({{"is_read", true}}));
+		return Strata::Base::Write(Own, Env().Vals({{"is_read", true}}));
 	}
 	STRATA_METHOD("mark_all_read", MarkAllRead)
 	bool MarkAllRead_Implementation()
 	{
-		return Strata::Base::Write(OwnInboxEntries(Strata::FDomain{{"is_read", ST_EQ, false}}), Env().Vals({{"is_read", true}}));
+		return Strata::Base::Write(OwnInboxEntries(Strata::FDomain{{.Field = "is_read", .OperatorCode = ST_EQ, .Value = false}}), Env().Vals({{"is_read", true}}));
 	}
 
 	// The newest entries of one's inbox, up to 50, older than the entry `Before` (0: from the newest),
 	// as JSON: {"entries": [{"id", "reason", "read", "date", "author", "model", "res_id", "record",
-	// "body", "mentions"}], "more"}.
+	// "body", "mentions"}], "more"}: of a long text its beginning, and of those it names the ones named there.
 	STRATA_METHOD("inbox", Inbox)
 	std::string Inbox_Implementation(bool bUnread, int64_t Before)
 	{
@@ -947,16 +1139,17 @@ struct FMailNotification : Strata::TModel<FMailNotification>
 			const Strata::FRecordset Author = Entry.Row.Sudo().Related("author_id");
 			const bool bText = !Entry.Message.IsEmpty();
 			const std::string Sender = bText ? Mail::SenderNamed(Entry.Message) : std::string();
+			const std::string Body = bText ? Mail::Beginning(Entry.Message.Get("body").AsStr()) : std::string();
 			List.push_back(Mail::FDocument{{"id", Entry.Row.Id()},
 			                               {"reason", std::string(Entry.Row.Get("reason").AsStr())},
 			                               {"read", Entry.Row.Get("is_read").AsBool()},
 			                               {"date", Entry.Row.Get("create_date").AsDatetime().ToString()},
-			                               {"author", !Sender.empty() || Author.IsEmpty() ? Sender : std::string(Author.Get("name").AsStr())},
+			                               {"author", Mail::Beginning(!Sender.empty() || Author.IsEmpty() ? std::string_view(Sender) : Author.Get("name").AsStr())},
 			                               {"model", Entry.Record.Model()},
 			                               {"res_id", Entry.Record.Id()},
-			                               {"record", std::string(Strata::Base::DisplayName(Entry.Record))},
-			                               {"body", bText ? std::string(Entry.Message.Get("body").AsStr()) : std::string()},
-			                               {"mentions", bText ? Mail::ListIn(Entry.Message, "mentions") : Mail::FDocument::array()}});
+			                               {"record", Mail::Beginning(Strata::Base::DisplayName(Entry.Record))},
+			                               {"body", Body},
+			                               {"mentions", bText ? Mail::NamedInPart(Entry.Message, Body) : Mail::FDocument::array()}});
 		}
 		return Mail::FDocument{{"entries", std::move(List)}, {"more", bMore}}.dump();
 	}
@@ -972,9 +1165,12 @@ struct FMailNotification : Strata::TModel<FMailNotification>
 		{
 			throw Strata::FError("systray() takes the day it is, like \"2026-12-31\"");
 		}
-		constexpr uint32_t Most = 100, Listed = 40;
+		constexpr uint32_t Most = 100;
+		constexpr uint32_t Listed = 40;
 		const size_t Unread = std::min<size_t>(NewestToShow(true, Most).size(), Most);
-		int64_t Late = 0, Due = 0, Planned = 0;
+		int64_t Late = 0;
+		int64_t Due = 0;
+		int64_t Planned = 0;
 		std::vector<std::pair<int64_t, Mail::FDocument>> Found;
 		// speed: a few questions for every model with activities, at each look; one union over their
 		// tables, or a count kept for each user, would be a single one.
@@ -985,29 +1181,31 @@ struct FMailNotification : Strata::TModel<FMailNotification>
 				continue;
 			}
 			const Strata::FRecordset Activities = Env()[Model + ".activity"];
-			const Strata::FDomain Own{{"user_id", ST_EQ, Env().Uid()}};
+			const Strata::FDomain Own{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = Env().Uid()}};
 			const int64_t All = Strata::Base::SearchCount(Activities, Own);
-			if (!All) // untested (never so): nothing is then counted, only slower
+			if (All == 0) // untested (never so): nothing is then counted, only slower
 			{
 				continue; // untested: as above
 			}
-			const int64_t Before = Strata::Base::SearchCount(Activities, Own && Strata::FDomain{{"date_deadline", ST_LT, Day}});
-			const int64_t On = Strata::Base::SearchCount(Activities, Own && Strata::FDomain{{"date_deadline", ST_EQ, Day}});
+			const int64_t Before = Strata::Base::SearchCount(Activities, Own && Strata::FDomain{{.Field = "date_deadline", .OperatorCode = ST_LT, .Value = Day}});
+			const int64_t On = Strata::Base::SearchCount(Activities, Own && Strata::FDomain{{.Field = "date_deadline", .OperatorCode = ST_EQ, .Value = Day}});
 			Late += Before;
 			Due += On;
 			Planned += All - Before - On;
 			const Strata::FRecordset First = Strata::Base::Search(Activities, Strata::FDomain(Own).Limit(Listed));
 			for (uint32_t Index = 0; Index < First.Num(); ++Index)
 			{
-				const Strata::FRecordset One = First[Index], Type = One.Sudo().Related("activity_type_id"), Record = One.Related("res_id");
+				const Strata::FRecordset One = First[Index];
+				const Strata::FRecordset Type = One.Sudo().Related("activity_type_id");
+				const Strata::FRecordset Record = One.Related("res_id");
 				const Strata::FDateValue DueDate = One.Get("date_deadline").AsDate();
 				Found.emplace_back(DueDate.Days, Mail::FDocument{{"model", Model},
 				                                                 {"id", One.Id()},
 				                                                 {"res_id", Record.Id()},
-				                                                 {"record", std::string(Strata::Base::DisplayName(Record))},
-				                                                 {"type", std::string(Type.Get("name").AsStr())},
+				                                                 {"record", Mail::Beginning(Strata::Base::DisplayName(Record))},
+				                                                 {"type", Mail::Beginning(Type.Get("name").AsStr())},
 				                                                 {"icon", std::string(Type.Get("icon").AsStr())},
-				                                                 {"summary", std::string(One.Get("summary").AsStr())},
+				                                                 {"summary", Mail::Beginning(One.Get("summary").AsStr())},
 				                                                 {"date", DueDate.ToString()}});
 			}
 		}
@@ -1016,7 +1214,7 @@ struct FMailNotification : Strata::TModel<FMailNotification>
 		Mail::FDocument List = Mail::FDocument::array();
 		for (size_t Index = 0; Index < Found.size() && Index < Listed; ++Index)
 		{
-			List.push_back(std::move(Found[Index].second));
+			List.push_back(std::move(Found.at(Index).second));
 		}
 		return Mail::FDocument{{"unread", Unread}, {"late", Late}, {"today", Due}, {"planned", Planned}, {"activities", std::move(List)}}.dump();
 	}
@@ -1024,25 +1222,25 @@ struct FMailNotification : Strata::TModel<FMailNotification>
 private:
 	struct FEntry
 	{
-		Strata::FRecordset Row, Record, Message;
+		Strata::FRecordset Row{}, Record{}, Message{};
 	};
 	// One's own entries, the newest first, under sudo (see NoneRule): the user's own by condition.
-	Strata::FRecordset OwnInboxEntries(const Strata::FDomain& Conditions, uint32_t Limit = 0) const
+	[[nodiscard]] Strata::FRecordset OwnInboxEntries(const Strata::FDomain& Conditions, uint32_t Limit = 0) const
 	{
-		return Strata::Base::Search(Env().Sudo()["mail.notification"], (Conditions && Strata::FDomain{{"user_id", ST_EQ, Env().Uid()}}).Limit(Limit));
+		return Strata::Base::Search(Env().Sudo()["mail.notification"], (Conditions && Strata::FDomain{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = Env().Uid()}}).Limit(Limit));
 	}
 	// The newest of them that can be shown, at least `Most` if there are as many, older than `Before` if given. Those that cannot are
 	// passed over, up to some thousands: an inbox full of nothing else counts as empty.
-	std::vector<FEntry> NewestToShow(bool bUnread, size_t Most, int64_t Before = 0) const
+	[[nodiscard]] std::vector<FEntry> NewestToShow(bool bUnread, size_t Most, int64_t Before = 0) const
 	{
 		constexpr uint32_t Page = 100;
 		std::vector<FEntry> Out;
 		for (int Round = 0; Round < 50 && Out.size() < Most; ++Round)
 		{
-			Strata::FDomain Wanted = bUnread ? Strata::FDomain{{"is_read", ST_EQ, false}} : Strata::FDomain();
+			Strata::FDomain Wanted = bUnread ? Strata::FDomain{{.Field = "is_read", .OperatorCode = ST_EQ, .Value = false}} : Strata::FDomain();
 			if (Before > 0)
 			{
-				Wanted = Wanted && Strata::FDomain{{"id", ST_LT, Before}};
+				Wanted = Wanted && Strata::FDomain{{.Field = "id", .OperatorCode = ST_LT, .Value = Before}};
 			}
 			const Strata::FRecordset Rows = OwnInboxEntries(Wanted, Page);
 			for (const FEntry& Entry : EntriesStillReadable(Rows))
@@ -1057,8 +1255,8 @@ private:
 		}
 		return Out;
 	}
-	// Those of them whose record is there and may be read, in the same order.
-	std::vector<FEntry> EntriesStillReadable(const Strata::FRecordset& Rows) const
+	// Those of them whose record is there and may be read, and the message they are about too, in the same order.
+	[[nodiscard]] std::vector<FEntry> EntriesStillReadable(const Strata::FRecordset& Rows) const
 	{
 		std::map<std::string, std::vector<st_id>> Wanted;
 		for (uint32_t Index = 0; Index < Rows.Num(); ++Index)
@@ -1077,21 +1275,26 @@ private:
 		for (uint32_t Index = 0; Index < Rows.Num(); ++Index)
 		{
 			const auto Found = Known.find(std::string(Rows[Index].Get("res_model").AsStr()));
-			const st_id Id = Rows[Index].Get("res_id").AsInt(), Message = Rows[Index].Get("message_id").AsInt();
+			const st_id Id = Rows[Index].Get("res_id").AsInt();
+			const st_id Message = Rows[Index].Get("message_id").AsInt();
 			if (Found != Known.end() && Found->second.Contains(Id))
 			{
 				const Strata::FRecordset Record = Found->second.Browse({Id});
-				Out.push_back({Rows[Index], Record, Message ? Env()[Record.Model() + ".message"].Browse({Message}).Exists() : Strata::FRecordset()});
+				const Strata::FRecordset Text = (Message != 0) ? Env()[Record.Model() + ".message"].Browse({Message}).Exists() : Strata::FRecordset();
+				if (Message == 0 || !Text.IsEmpty()) // a note, to somebody who is no colleague any more, is not even hinted at
+				{
+					Out.push_back({.Row = Rows[Index], .Record = Record, .Message = Text});
+				}
 			}
 		}
 		return Out;
 	}
 	// The models that take mail.activity.mixin, by name.
-	std::vector<std::string> ModelsWithActivities() const
+	[[nodiscard]] std::vector<std::string> ModelsWithActivities() const
 	{
 		std::vector<std::string> Out;
 		constexpr std::string_view End = ".activity";
-		const Strata::FRecordset Models = Strata::Base::Search(Env().Sudo()["ir.model"], Strata::FDomain{{"model", ST_LIKE, End}});
+		const Strata::FRecordset Models = Strata::Base::Search(Env().Sudo()["ir.model"], Strata::FDomain{{.Field = "model", .OperatorCode = ST_LIKE, .Value = End}});
 		for (uint32_t Index = 0; Index < Models.Num(); ++Index)
 		{
 			const std::string Name(Models[Index].Get("model").AsStr());
@@ -1099,7 +1302,7 @@ private:
 			if (Mail::HasModel(Env(), Owner))
 			{
 				const std::vector<std::string> Own = Env().Sudo()[Owner].FieldsWith("own_table");
-				if (std::find(Own.begin(), Own.end(), "activity_ids") != Own.end())
+				if (std::ranges::find(Own, "activity_ids") != Own.end())
 				{
 					Out.push_back(Owner);
 				}

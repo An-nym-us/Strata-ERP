@@ -18,7 +18,7 @@ namespace Strata::Server
 	// Runs `Body`, turning whatever stops it into a JSON-RPC error. False if it was stopped.
 	bool RpcGuard(const std::function<void()>& Body, FRpcError& ErrorText);
 
-	FJson RpcReply(const FJson& Id, const FJson* Result, const FRpcError* ErrorText);
+	FJson RpcReply(const FJson& Id, FJson Result, const FRpcError* ErrorText);
 
 	// POST /api/rpc takes one call or a list of them (a batch):
 	//   {"jsonrpc": "2.0", "id": 1, "method": "res.partner.search", "params": {"domain": [["name", "like", "A%"]]}}
@@ -29,7 +29,8 @@ namespace Strata::Server
 	//
 	// The calls of a batch run in the order given. On /api/rpc each is its own
 	// transaction, so one can fail while the others are kept. On /api/rpc/atomic
-	// the whole batch is one transaction: if a call fails, nothing is kept.
+	// the whole batch is one transaction: if a call fails, nothing is kept,
+	// and it may last GBatchSeconds, as the rows it changed are kept from everybody else until its end.
 
 	FReply AnswerJsonRpc(const Core::Auth::FWho& Who, const std::string& Body, bool bAtomic);
 } // namespace Strata::Server

@@ -3,15 +3,18 @@ import { isValidSourceName } from './names.mjs'
 
 export const REPORT_LIMIT_BYTES = 64 * 1024
 export const REPORT_VERSION_LIMIT = 64
+export const REPORT_ROUTE_LIMIT = 50
 
 const REPORT_KEYS = new Set(['format', 'server', 'version', 'started_at', 'sent_at', 'host', 'requests', 'sessions_open', 'jobs', 'database'])
 const HOST_KEYS = ['cpu_percent', 'memory_used_bytes', 'memory_total_bytes', 'disk_free_bytes', 'disk_total_bytes']
+// A shared files folder may give its size as 8 EiB, more than a number holds exactly.
+const DISK_KEYS = new Set(['disk_free_bytes', 'disk_total_bytes'])
 const REQUEST_KEYS = ['count', 'errors_4xx', 'errors_5xx', 'by_route']
 const ROUTE_KEYS = ['route', 'count', 'p50_ms', 'p95_ms', 'p99_ms']
 const JOB_KEYS = ['queued', 'running', 'failed']
 const DATABASE_KEYS = ['pool_in_use', 'pool_size', 'wait_ms_p95']
-const ROUTE_PATTERN = /^[\x20-\x7E]{1,200}$/
-const TIME_PATTERN = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:?\d{2})?$/
+const ROUTE_PATTERN = /^[\x20-\x7E]{1,200}$/u
+const TIME_PATTERN = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:[Zz]|[+-]\d{2}:?\d{2})?$/u
 
 // Reports whether a parsed JSON value is a plain object.
 function isObject(value) {
@@ -28,7 +31,8 @@ function unknownKeyProblem(value, allowedKeys, where) {
   return null
 }
 
-// Checks that every listed field is present and is a finite, non-negative number.
+// Checks that every listed field is present and is a number from 0 up to the largest that is still exact, so that sums of
+// a day's reports stay numbers too.
 function numberFieldsProblem(value, keys, where) {
   for (const key of keys) {
     if (!Object.hasOwn(value, key)) {
@@ -44,8 +48,20 @@ function numberFieldsProblem(value, keys, where) {
     if (number < 0) {
       return `${where}.${key} must not be negative`
     }
+    if (number > Number.MAX_SAFE_INTEGER && !DISK_KEYS.has(key)) {
+      return `${where}.${key} is too large`
+    }
   }
   return null
+}
+
+// A checked report with its disk's sizes cut to the largest exact number, which every other number is held to.
+export function withExactDiskSizes(report) {
+  const host = { ...report.host }
+  for (const key of DISK_KEYS) {
+    host[key] = Math.min(host[key], Number.MAX_SAFE_INTEGER)
+  }
+  return { ...report, host }
 }
 
 // Checks an ISO date-time string; Date.parse alone accepts too many unrelated strings.
@@ -104,8 +120,8 @@ function requestsProblem(value) {
   if (!Array.isArray(value.by_route)) {
     return 'requests.by_route must be an array'
   }
-  if (value.by_route.length > 50) {
-    return 'requests.by_route must have at most 50 entries'
+  if (value.by_route.length > REPORT_ROUTE_LIMIT) {
+    return `requests.by_route must have at most ${REPORT_ROUTE_LIMIT} entries`
   }
   for (let index = 0; index < value.by_route.length; index += 1) {
     const problem = routeProblem(value.by_route[index], index)
@@ -144,6 +160,29 @@ function hasUnstorableText(text) {
   return false
 }
 
+// Validates the version text the server says it has.
+function versionProblem(version) {
+  if (typeof version !== 'string') {
+    return 'version must be a string'
+  }
+  if (version.length > REPORT_VERSION_LIMIT) {
+    return `version must have at most ${REPORT_VERSION_LIMIT} characters`
+  }
+  return hasUnstorableText(version) ? 'version must not contain NUL or unpaired surrogates' : null
+}
+
+// What is wrong with each part of a report that is there, in the order they are asked; null when nothing is.
+const PARTS = {
+  version: versionProblem,
+  sent_at: timeProblem,
+  started_at: timeProblem,
+  host: hostProblem,
+  sessions_open: (value, key) => numberFieldsProblem({ [key]: value }, [key], '')?.replace(/^\./u, ''),
+  requests: requestsProblem,
+  jobs: (value, key) => shapeProblem(value, JOB_KEYS, key),
+  database: (value, key) => shapeProblem(value, DATABASE_KEYS, key),
+}
+
 // Returns the first contract violation in a parsed report, or null when the report is valid.
 export function reportValidationError(value) {
   if (!isObject(value)) {
@@ -164,49 +203,8 @@ export function reportValidationError(value) {
   if (!isValidSourceName(value.server)) {
     return 'server must be 1 to 64 letters, digits, dots, underscores or hyphens, and not . or ..'
   }
-  if (Object.hasOwn(value, 'version')) {
-    if (typeof value.version !== 'string') {
-      return 'version must be a string'
-    }
-    if (value.version.length > REPORT_VERSION_LIMIT) {
-      return `version must have at most ${REPORT_VERSION_LIMIT} characters`
-    }
-    if (hasUnstorableText(value.version)) {
-      return 'version must not contain NUL or unpaired surrogates'
-    }
-  }
-  for (const key of ['sent_at', 'started_at']) {
-    if (Object.hasOwn(value, key)) {
-      const problem = timeProblem(value[key], key)
-      if (problem) {
-        return problem
-      }
-    }
-  }
-  const host = hostProblem(value.host)
-  if (host) {
-    return host
-  }
-  if (Object.hasOwn(value, 'sessions_open')) {
-    const problem = numberFieldsProblem(value, ['sessions_open'], '')
-    if (problem) {
-      return problem.replace(/^\./, '')
-    }
-  }
-  if (Object.hasOwn(value, 'requests')) {
-    const problem = requestsProblem(value.requests)
-    if (problem) {
-      return problem
-    }
-  }
-  if (Object.hasOwn(value, 'jobs')) {
-    const problem = shapeProblem(value.jobs, JOB_KEYS, 'jobs')
-    if (problem) {
-      return problem
-    }
-  }
-  if (Object.hasOwn(value, 'database')) {
-    const problem = shapeProblem(value.database, DATABASE_KEYS, 'database')
+  for (const [key, problemOf] of Object.entries(PARTS)) {
+    const problem = Object.hasOwn(value, key) ? problemOf(value[key], key) : null
     if (problem) {
       return problem
     }

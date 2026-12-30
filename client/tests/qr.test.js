@@ -13,8 +13,8 @@ test('qr: the codes are those another program makes of the same text', () => {
   assert.equal(print(`otpauth://totp/Strata:sal?secret=${SECRET}&issuer=Strata`), '87c0b6dd75d3d791')
   assert.equal(print('x'.repeat(LONGEST)), 'ef6619a67a1805fe')
   assert.equal(print(''), 'cf7367bf03b2d870')
-  assert.throws(() => qrCode('x'.repeat(LONGEST + 1)), /too long/)
-  assert.throws(() => qrCode('é'.repeat(LONGEST / 2 + 1)), /too long/) // counted in bytes
+  assert.throws(() => qrCode('x'.repeat(LONGEST + 1)), /too long/u)
+  assert.throws(() => qrCode('é'.repeat((LONGEST / 2) + 1)), /too long/u) // counted in bytes
 })
 
 test('qr: the path draws one square for each dark cell', () => {

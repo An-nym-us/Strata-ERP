@@ -1,11 +1,20 @@
 // The scheduled actions (ir.cron): when each is due, and the job that is made of it then.
-#include <base/models/ir_notice.h>
-#include <base/models/ir_cron.h>
+#include "Strata/Base.h"
+#include "basics/Values.h"
+#include "models/ModelClass.h"
+#include "records/Environment.h"
+
 #include "jobs/Jobs.h"
 #include "jobs/RunningJobs.h"
+#include "models/Registry.h"
+#include <base/models/ir_cron.h>
+#include <base/models/ir_notice.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <exception>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Strata::Core::Jobs
@@ -17,12 +26,29 @@ namespace Strata::Core::Jobs
 		FDatetimeValue AddMonths(FDatetimeValue Moment, int64_t Months)
 		{
 			const FDateValue Day{Moment.Micros / Detail::MicrosPerDay};
-			const int64_t Rest = Moment.Micros - Day.Days * Detail::MicrosPerDay;
-			const int64_t Month = static_cast<int64_t>(Day.Year()) * 12 + (Day.Month() - 1) + Months;
-			const int Year = static_cast<int>(Month / 12), InYear = static_cast<int>(Month % 12) + 1;
+			const int64_t Rest = Moment.Micros - (Day.Days * Detail::MicrosPerDay);
+			const int64_t YearBefore = Day.Year();
+			const int64_t MonthBefore = Day.Month();
+			const int64_t Month = (YearBefore * 12) + MonthBefore - 1 + Months;
+			const int Year = NumberAs<int>(Month / 12);
+			const int InYear = NumberAs<int>((Month % 12) + 1);
 			const int64_t First = FDateValue::Of(Year, InYear, 1).Days;
 			const int64_t Length = FDateValue::Of(InYear == 12 ? Year + 1 : Year, InYear == 12 ? 1 : InYear + 1, 1).Days - First;
-			return FDatetimeValue{(First + std::min<int64_t>(Day.Day(), Length) - 1) * Detail::MicrosPerDay + Rest};
+			return FDatetimeValue{((First + std::min<int64_t>(Day.Day(), Length) - 1) * Detail::MicrosPerDay) + Rest};
+		}
+
+		// How long the unit of an action's rhythm is; a day, unless it is another. Months are counted by themselves (AddMonths).
+		constexpr int64_t SecondsIn(std::string_view Unit) noexcept
+		{
+			if (Unit == "minutes")
+			{
+				return 60;
+			}
+			if (Unit == "hours")
+			{
+				return 3600;
+			}
+			return Unit == "weeks" ? 604800 : 86400;
 		}
 
 		// When a scheduled action runs next: the first time after now, in its own rhythm.
@@ -34,35 +60,38 @@ namespace Strata::Core::Jobs
 			const FDatetimeValue Moment = Now();
 			if (Unit == "months")
 			{
-				do
+				Next = AddMonths(Next, Every);
+				while (Next.Micros <= Moment.Micros)
 				{
 					Next = AddMonths(Next, Every);
-				} while (Next.Micros <= Moment.Micros);
+				}
 				return Next;
 			}
-			const int64_t Step = Every * (Unit == "minutes" ? 60 : Unit == "hours" ? 3600
-			                                                   : Unit == "weeks"   ? 604800
-			                                                                       : 86400) *
-			                     1000000LL;
+			const int64_t Step = Every * SecondsIn(Unit) * 1000000;
 			// untested (always so): a step of 0 is refused when stored (check_strictly_positive_interval)
-			return FDatetimeValue{Next.Micros + (SafeDivide<int64_t>(Moment.Micros - Next.Micros, Step) + 1) * Step};
+			Next.Micros += (SafeDivide<int64_t>(Moment.Micros - Next.Micros, Step) + 1) * Step;
+			return Next;
 		}
 
 		FRecordset TriggersOf(const Strata::FEnv& Env, const FDomain& Which)
 		{
-			return Base::Search(Env["ir.cron.trigger"], Which && FDomain{{"call_at", ST_LE, Now()}});
+			return Base::Search(Env["ir.cron.trigger"], Which && FDomain{{.Field = "call_at", .OperatorCode = ST_LE, .Value = Now()}});
 		}
 
-		// Makes the job of one action that is due. The row is kept to this server meanwhile: another that waited for it
-		// finds that its time has moved on.
+		// Makes the job of one action that is due. The row is kept to this server meanwhile. When it is somebody else's, another
+		// server is planning it, or a person changes it in a save that stays open: it is left for the next look (521).
 		void PlanAction(st_id Id)
 		{
 			const FSystemEnv System;
-			Owner(System.Env.Raw())->Store().LockRow("ir_cron", Id);
-			const FRecordset Action = System.Env["ir.cron"].Browse({Id});
+			const FRecordset Action = System.Env["ir.cron"].TakeFree(FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = Id}});
+			if (Action.IsEmpty())
+			{
+				return;
+			}
 			const bool bTurn = Action.Get("nextcall").AsDatetime().Micros <= Now().Micros; // untested (<= as <): the same microsecond
-			const FRecordset Triggers = TriggersOf(System.Env, FDomain{{"cron_id", ST_EQ, FValue::Ref(Id)}});
-			const FRecordset Jobs = System.Env["ir.job"], Before = Base::Search(Jobs, FDomain{{"cron_id", ST_EQ, FValue::Ref(Id)}} && (FDomain{{"state", ST_EQ, "waiting"}} || FDomain{{"state", ST_EQ, "running"}}));
+			const FRecordset Triggers = TriggersOf(System.Env, FDomain{{.Field = "cron_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Id)}});
+			const FRecordset Jobs = System.Env["ir.job"];
+			const FRecordset Before = Base::Search(Jobs, FDomain{{.Field = "cron_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Id)}} && (FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "waiting"}} || FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "running"}}));
 			// One that listens runs on beyond its turn on purpose.
 			if (bTurn && !Before.IsEmpty() && !Action.Get("listens").AsBool())
 			{
@@ -101,11 +130,12 @@ namespace Strata::Core::Jobs
 				return;
 			}
 			std::vector<st_id> Asked; // kept until the search is done: a condition only points at its list
-			for (const FRecordset Trigger : TriggersOf(System.Env, FDomain()))
+			const FRecordset Asking = TriggersOf(System.Env, FDomain());
+			for (const FRecordset&& Trigger : Asking)
 			{
 				Asked.push_back(Trigger.Related("cron_id").Id());
 			}
-			const FDomain Wanted = FDomain{{"nextcall", ST_LE, Now()}} || FDomain{{"id", ST_IN, FValue::Ids(Asked)}};
+			const FDomain Wanted = FDomain{{.Field = "nextcall", .OperatorCode = ST_LE, .Value = Now()}} || FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(Asked)}};
 			Due = Base::Search(System.Env["ir.cron"], FDomain(Wanted).OrderBy("priority, id")).Ids();
 		}
 		for (const st_id Id : Due)
@@ -125,6 +155,21 @@ namespace Strata::Core::Jobs
 
 namespace Strata
 {
+
+	// review: a scheduled action runs as the system, whoever wrote it: it reaches no method that was not made for that (464)
+	void FIrCron::CheckMethod_Implementation()
+	{
+		for (const FIrCron& Action : *this)
+		{
+			const st_name ModelName = Core::FindPermanentName(Action.Get("model").AsStr());
+			const st_name MethodName = Core::FindPermanentName(Action.Get("method").AsStr());
+			const Core::FModelClass* const Of = (ModelName != 0U) ? Core::Owner(Env().Raw())->ModelRegistry->Get(ModelName) : nullptr;
+			if ((Of == nullptr) || !Core::Jobs::MayBeScheduled(Action.Get("method").AsStr()) || (MethodName == 0U) || !Of->Chains.Has(Core::MethodFind(MethodName)))
+			{
+				throw FError(Core::Jobs::NotSchedulable());
+			}
+		}
+	}
 
 	void FIrCron::Trigger_Implementation(FValue At)
 	{

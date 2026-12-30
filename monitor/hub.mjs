@@ -1,16 +1,19 @@
 // The Strata monitor hub entry point: read monitor.conf, prepare history tables, start collectors and serve the page/API.
+import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
+import { createSecureContext } from 'node:tls'
 
+import { endWithFailure } from './src/command-line.mjs'
 import { readMonitorConfiguration } from './src/config.mjs'
-import { createHistoryPool, createWatchPool } from './src/database.mjs'
-import { assertSafeInterface } from './src/guard.mjs'
-import { hashPassword, LEAST_PASSWORD_LENGTH, newRandomKey } from './src/keys.mjs'
+import { createHistoryPools, createWatchPool, endPools } from './src/database.mjs'
+import { assertSafeInterface, listeningLine } from './src/guard.mjs'
+import { LEAST_PASSWORD_LENGTH, hashPassword, newRandomKey } from './src/keys.mjs'
 import { createLogins } from './src/logins.mjs'
 import { createMonitorHttpServer } from './src/http-server.mjs'
 import { readPasswordLine } from './src/password-line.mjs'
-import { startCollectorLoops, startRetentionLoop } from './src/schedulers.mjs'
+import { startCollectorLoops, startRetentionLoop, startRollupLoop } from './src/schedulers.mjs'
 import { createMonitorStore } from './src/storage.mjs'
 
 const DEFAULT_CONFIGURATION = fileURLToPath(new URL('./monitor.conf', import.meta.url))
@@ -38,20 +41,10 @@ function readConfigurationPath(argumentsList) {
 }
 
 // Resolves when the HTTP server is listening, or rejects with its startup error.
-function listenOn(server, port, host) {
-  return new Promise((resolvePromise, reject) => {
-    const onError = (error) => {
-      server.off('listening', onListening)
-      reject(error)
-    }
-    const onListening = () => {
-      server.off('error', onError)
-      resolvePromise()
-    }
-    server.once('error', onError)
-    server.once('listening', onListening)
-    server.listen(port, host)
-  })
+async function listenOn(server, port, host) {
+  const listening = once(server, 'listening')
+  server.listen(port, host)
+  await listening
 }
 
 // Closes an HTTP server and any idle or active sockets so shutdown cannot hang on a browser keep-alive.
@@ -63,11 +56,6 @@ function closeHttpServer(server) {
   })
 }
 
-// Formats the listening address for the startup line, bracketing IPv6.
-function displayAddress(host, port) {
-  return `http://${host.includes(':') ? `[${host}]` : host}:${port}/`
-}
-
 // The certificate and key to answer with over TLS, as PEM, or null without them.
 function readTls(config) {
   if (!config.tlsCertificate && !config.tlsKey) {
@@ -76,11 +64,31 @@ function readTls(config) {
   if (!config.tlsCertificate || !config.tlsKey) {
     throw new Error('tls_certificate and tls_key are given together')
   }
+  let tls
   try {
-    return { cert: readFileSync(config.tlsCertificate), key: readFileSync(config.tlsKey) }
+    tls = { cert: readFileSync(config.tlsCertificate), key: readFileSync(config.tlsKey) }
   } catch {
     throw new Error('tls_certificate or tls_key cannot be read')
   }
+  try {
+    createSecureContext(tls)
+  } catch (error) {
+    throw new Error(`tls_certificate and tls_key cannot be used: ${error.message}`, { cause: error })
+  }
+  return tls
+}
+
+// The hub's web server as monitor.conf describes it, not listening yet; says what monitor.conf leaves out.
+export function createHubServer({ config, store, tls = null, clock }) {
+  const logins = createLogins({ viewers: config.viewers })
+  if (!config.reportKeys.size) {
+    console.log('monitor: no [server:<name>] section, so no Strata server can report')
+  }
+  if (!logins.any) {
+    console.log('monitor: no [viewer:<login>] section, so nobody can see the page (node hub.mjs --hash-password makes a password_hash)')
+  }
+  const { silentAfterSeconds, reportKeys, proxies } = config
+  return createMonitorHttpServer({ store, clock, silentAfterSeconds, reportKeys, logins, proxies, tls })
 }
 
 // Starts the hub and returns its running parts and an idempotent shutdown function.
@@ -88,44 +96,48 @@ export async function startHub(configurationPath) {
   const config = readMonitorConfiguration(configurationPath)
   assertSafeInterface(config)
   const tls = readTls(config)
-  const pool = createHistoryPool(config)
+  const pools = createHistoryPools(config)
   try {
-    const store = createMonitorStore(pool)
+    const store = createMonitorStore(pools)
     await store.initialize()
     const registeredAt = new Date()
-    for (const watch of config.watches) {
-      await store.registerWatch(watch.name, registeredAt)
-    }
-    const logins = createLogins({ viewers: config.viewers })
-    const server = createMonitorHttpServer({ store, silentAfterSeconds: config.silentAfterSeconds, reportKeys: config.reportKeys, logins, tls })
-    if (!config.reportKeys.size) {
-      console.log('monitor: no [server:<name>] section, so no Strata server can report')
-    }
+    await Array.fromAsync(config.watches, (watch) => store.registerWatch(watch.name, registeredAt)) // one after the other
+    const server = createHubServer({ config, store, tls })
     await listenOn(server, config.httpPort, config.httpInterface)
-    const collectors = startCollectorLoops({ watches: config.watches, store, createPool: createWatchPool })
-    const retention = startRetentionLoop({ store, keepDays: config.keepDays })
+    const collectors = startCollectorLoops({
+      watches: config.watches,
+      store,
+      createPool: createWatchPool,
+      intervalMs: config.collectSeconds * 1000,
+      databaseSizeIntervalMs: config.databaseSizeSeconds * 1000,
+    })
+    const rollups = startRollupLoop({ store })
+    const retention = startRetentionLoop({ store, keepDays: config.keepDays, keepMegabytes: config.keepMegabytes })
     const address = server.address()
     const port = address && typeof address === 'object' ? address.port : config.httpPort
-    console.log(`Strata monitor listening on ${displayAddress(config.httpInterface, port).replace(/^http/, tls ? 'https' : 'http')}`)
+    console.log('monitor: in alpha testing; do not rely on it alone to notice that a server is down')
+    console.log(listeningLine({ host: config.httpInterface, port, encrypted: Boolean(tls), proxies: config.proxies }))
     let closing = null
     return {
       config,
       server,
-      pool,
+      pools,
       collectors,
+      rollups,
       retention,
       close() {
         closing ??= (async () => {
           await collectors.stop()
+          await rollups.stop()
           await retention.stop()
           await closeHttpServer(server)
-          await pool.end()
+          await endPools(pools)
         })()
         return closing
       },
     }
   } catch (error) {
-    await pool.end().catch(() => {})
+    await endPools(pools).catch(() => {})
     throw error
   }
 }
@@ -154,8 +166,7 @@ async function printPasswordHash() {
   try {
     console.log(hashPassword(entered.text))
   } catch (error) {
-    console.error(`monitor: ${error.message}`)
-    process.exitCode = 1
+    endWithFailure('monitor', error)
   }
 }
 
@@ -177,8 +188,7 @@ export async function runHubProgram(argumentsList = process.argv.slice(2)) {
   try {
     running = await startHub(readConfigurationPath(argumentsList))
   } catch (error) {
-    console.error(`monitor: ${error.message}`)
-    process.exitCode = 1
+    endWithFailure('monitor', error)
     return
   }
   let stopping = false
@@ -190,8 +200,7 @@ export async function runHubProgram(argumentsList = process.argv.slice(2)) {
     try {
       await running.close()
     } catch (error) {
-      console.error(`monitor: shutdown failed: ${error.message}`)
-      process.exitCode = 1
+      endWithFailure('monitor: shutdown failed', error)
     }
   }
   process.once('SIGINT', () => void stop())

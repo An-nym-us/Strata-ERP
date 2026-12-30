@@ -1,7 +1,11 @@
 // What a request says of itself besides its body (SessionHeaders.h).
 #include "server/SessionHeaders.h"
+#include "access/PublicDemo.h"
 #include "basics/Values.h"
 
+#include <cstddef>
+#include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace Strata::Server::Session
@@ -11,6 +15,8 @@ namespace Strata::Server::Session
 	{
 		constexpr const char* SessionName = "session_id";
 		constexpr const char* DeviceName = "strata_device";
+		constexpr const char* ManagerKeyName = "strata_manager"; // client/src/databases/manager-key.js writes it
+		constexpr const char* ManagerName = "strata_manager_device";
 	} // namespace
 
 	std::string FSentHeaders::Of(const char* Name) const
@@ -32,14 +38,14 @@ namespace Strata::Server::Session
 
 	bool FSentHeaders::IsFromHere() const
 	{
-		// review: fable: a server in front of this one (a proxy, a tunnel such as Cloudflare's) makes every request come from
-		// this computer's own address. So "here" also asks that the request names this computer and that it does not say
-		// another server passed it on; behind such a server nobody is here, the owner at the keyboard included.
+		// review: this keeps others out and lets nobody in by itself. A proxy or tunnel on this computer makes every request come
+		// from its address, and may add nothing that says so, while whoever sends the request names it as they like (462). What
+		// is for this computer alone therefore also asks for a word only somebody at it has read (FDatabaseManager::IsFor).
 		const std::string From = Of("remote-address");
 		const std::string Name = Of("host-name");
-		const bool bOwnAddress = From.empty() || From == "::1" || From.rfind("127.", 0) == 0 || From.rfind("::ffff:127.", 0) == 0;
-		const bool bOwnName = Name.empty() || Name == "localhost" || Name == "127.0.0.1" || Name == "::1" || Name.ends_with(".localhost");
-		return bOwnAddress && bOwnName && Of("passed-on").empty();
+		const bool bOwnAddress = From == "::1" || From.starts_with("127.") || From.starts_with("::ffff:127.");
+		const bool bOwnName = Name == "localhost" || Name == "127.0.0.1" || Name == "::1" || Name.ends_with(".localhost");
+		return !Core::GPublicDemo && bOwnAddress && bOwnName && Of("passed-on").empty();
 	}
 
 	std::string FSentHeaders::SessionToken() const
@@ -52,6 +58,11 @@ namespace Strata::Server::Session
 		return CookieOf(DeviceName);
 	}
 
+	std::string FSentHeaders::ManagerKey() const
+	{
+		return CookieOf(ManagerKeyName);
+	}
+
 	std::string FSentHeaders::SessionCookie(const std::string& Token, int64_t Seconds) const
 	{
 		return Cookie(SessionName, Token, "/api", Seconds);
@@ -62,6 +73,16 @@ namespace Strata::Server::Session
 		return Cookie(DeviceName, Token, "/api/session", Seconds);
 	}
 
+	std::string FSentHeaders::ManagerToken() const
+	{
+		return CookieOf(ManagerName);
+	}
+
+	std::string FSentHeaders::ManagerCookie(const std::string& Token, int64_t Seconds) const
+	{
+		return Cookie(ManagerName, Token, "/api/databases", Seconds);
+	}
+
 	std::string FSentHeaders::CookieName(const char* Name) const
 	{
 		return (IsEncrypted() ? "__Secure-" : "") + std::string(Name);
@@ -70,7 +91,8 @@ namespace Strata::Server::Session
 	// The value of one of the server's cookies in the request's Cookie header.
 	std::string FSentHeaders::CookieOf(const char* Wanted) const
 	{
-		const std::string All = Of("cookie"), Name = CookieName(Wanted);
+		const std::string All = Of("cookie");
+		const std::string Name = CookieName(Wanted);
 		for (size_t At = 0; At < All.size();)
 		{
 			size_t End = All.find(';', At);
@@ -80,7 +102,7 @@ namespace Strata::Server::Session
 			{
 				Pair.remove_prefix(1);
 			}
-			if (Pair.size() > Name.size() && Pair.substr(0, Name.size()) == Name && Pair[Name.size()] == '=')
+			if (Pair.size() > Name.size() && Pair.starts_with(Name) && Pair.at(Name.size()) == '=')
 			{
 				const std::string_view Value = Pair.substr(Name.size() + 1);
 				return Value.size() > LongestSecret ? std::string() : std::string(Value);

@@ -12,6 +12,8 @@ namespace Strata
 	// with it, and with the two below.
 	struct FResUsersAgent : TModel<FResUsersAgent>
 	{
+		STRATA_MODEL_CLASS(FResUsersAgent)
+		static constexpr bool _by_code = true; // made, changed and ended by the login code alone (src/login)
 		static constexpr auto _name = "res.users.agent";
 		static constexpr auto _description = "AI Agent";
 		static constexpr auto _order = "id desc";
@@ -30,6 +32,8 @@ namespace Strata
 	// What an agent may do with the records of one app.
 	struct FResUsersAgentApp : TModel<FResUsersAgentApp>
 	{
+		STRATA_MODEL_CLASS(FResUsersAgentApp)
+		static constexpr bool _by_code = true; // made, changed and ended by the login code alone (src/login)
 		static constexpr auto _name = "res.users.agent.app";
 		static constexpr auto _description = "What an AI Agent May Touch";
 		static constexpr auto _order = "app, id";
@@ -46,6 +50,8 @@ namespace Strata
 	// What an agent did, or was refused, for its person to read. No values are kept, only what was touched.
 	struct FResUsersAgentDeed : TModel<FResUsersAgentDeed>
 	{
+		STRATA_MODEL_CLASS(FResUsersAgentDeed)
+		static constexpr bool _by_code = true; // made, changed and ended by the login code alone (src/login)
 		static constexpr auto _name = "res.users.agent.deed";
 		static constexpr auto _description = "What an AI Agent Did";
 		static constexpr auto _order = "id desc";

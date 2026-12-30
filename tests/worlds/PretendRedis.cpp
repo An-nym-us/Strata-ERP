@@ -1,9 +1,19 @@
 // Redis as Strata uses it. See PretendRedis.h.
 #include "worlds/PretendRedis.h"
+#include "worlds/PretendMail.h"
 
+#include <atomic>
+#include <cstddef>
 #include <deque>
+#include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Pretend
 {
@@ -41,19 +51,26 @@ namespace Pretend
 
 	struct FRedis::FState
 	{
-		std::string Password, User;
+		FState() = default;
+		FState(const FState&) = delete;
+		FState& operator=(const FState&) = delete;
+		FState(FState&&) = delete;
+		FState& operator=(FState&&) = delete;
+		~FState() = default;
+
+		std::string Password{}, User{};
 		std::atomic<bool> bStop = false;
 		std::atomic<int> Drops = 0;
-		mutable std::mutex Mutex;
-		std::vector<std::vector<std::string>> Heard;
+		int Next = 0;
+		mutable std::mutex Mutex{};
+		std::vector<std::vector<std::string>> Heard{};
 		struct FConnected
 		{
-			std::set<std::string> Channels;
-			std::deque<std::string> ToSay;
+			std::set<std::string> Channels{};
+			std::deque<std::string> ToSay{};
 		};
-		std::map<int, FConnected> Connected;
-		int Next = 0;
-		std::function<std::optional<std::string>(const std::vector<std::string>&)> Instead;
+		std::map<int, FConnected> Connected{};
+		std::function<std::optional<std::string>(const std::vector<std::string>&)> Instead{};
 
 		int Publish(const std::string& Channel, const std::string& Message)
 		{
@@ -61,7 +78,7 @@ namespace Pretend
 		}
 		int SayTo(const std::string& Channel, const std::string& Raw)
 		{
-			const std::lock_guard Lock(Mutex);
+			const std::scoped_lock<std::mutex> Lock(Mutex);
 			int Count = 0;
 			for (auto& [Id, One] : Connected)
 			{
@@ -74,6 +91,19 @@ namespace Pretend
 			return Count;
 		}
 
+		// `Words`: the channels stand after the first.
+		std::string Subscribe(int Connection, const std::vector<std::string>& Words)
+		{
+			const std::scoped_lock<std::mutex> Lock(Mutex);
+			std::string Out;
+			std::set<std::string>& Channels = Connected[Connection].Channels;
+			for (size_t At = 1; At < Words.size(); ++At)
+			{
+				Channels.insert(Words.at(At));
+				Out += "*3\r\n" + Bulk("subscribe") + Bulk(Words.at(At)) + ":" + std::to_string(Channels.size()) + "\r\n";
+			}
+			return Out;
+		}
 		std::string Answer(int Connection, const std::vector<std::string>& Words, bool& bIn);
 		void Serve(FTalk& Talk);
 	};
@@ -81,7 +111,7 @@ namespace Pretend
 	std::string FRedis::FState::Answer(int Connection, const std::vector<std::string>& Words, bool& bIn)
 	{
 		{
-			const std::lock_guard Lock(Mutex);
+			const std::scoped_lock<std::mutex> Lock(Mutex);
 			Heard.push_back(Words);
 			if (Instead)
 			{
@@ -91,10 +121,10 @@ namespace Pretend
 				}
 			}
 		}
-		const std::string Name = Words.empty() ? "" : Words[0];
+		const std::string Name = Words.empty() ? "" : Words.at(0);
 		if (Name == "AUTH")
 		{
-			bIn = Words.size() == 2 ? User.empty() && Words[1] == Password : Words.size() == 3 && Words[1] == User && Words[2] == Password;
+			bIn = Words.size() == 2 ? User.empty() && Words.at(1) == Password : Words.size() == 3 && Words.at(1) == User && Words.at(2) == Password;
 			return bIn ? "+OK\r\n" : "-WRONGPASS invalid username-password pair or user is disabled.\r\n";
 		}
 		if (!bIn)
@@ -107,19 +137,11 @@ namespace Pretend
 		}
 		if (Name == "PUBLISH" && Words.size() == 3)
 		{
-			return ":" + std::to_string(Publish(Words[1], Words[2])) + "\r\n";
+			return ":" + std::to_string(Publish(Words.at(1), Words.at(2))) + "\r\n";
 		}
 		if (Name == "SUBSCRIBE")
 		{
-			const std::lock_guard Lock(Mutex);
-			std::string Out;
-			std::set<std::string>& Channels = Connected[Connection].Channels;
-			for (size_t At = 1; At < Words.size(); ++At)
-			{
-				Channels.insert(Words[At]);
-				Out += "*3\r\n" + Bulk("subscribe") + Bulk(Words[At]) + ":" + std::to_string(Channels.size()) + "\r\n";
-			}
-			return Out;
+			return Subscribe(Connection, Words);
 		}
 		return "-ERR unknown command '" + Name + "'\r\n";
 	}
@@ -128,7 +150,7 @@ namespace Pretend
 	{
 		int Connection = 0;
 		{
-			const std::lock_guard Lock(Mutex);
+			const std::scoped_lock<std::mutex> Lock(Mutex);
 			Connection = ++Next;
 			Connected[Connection];
 		}
@@ -138,7 +160,7 @@ namespace Pretend
 		{
 			std::deque<std::string> ToSay;
 			{
-				const std::lock_guard Lock(Mutex);
+				const std::scoped_lock<std::mutex> Lock(Mutex);
 				ToSay.swap(Connected[Connection].ToSay);
 			}
 			for (const std::string& One : ToSay)
@@ -156,11 +178,11 @@ namespace Pretend
 			}
 			Talk.Write(Answer(Connection, *Words, bIn));
 		}
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		Connected.erase(Connection);
 	}
 
-	FRedis::FRedis(std::string InPassword, std::string InUser, bool bTls)
+	FRedis::FRedis(std::string InPassword, std::string InUser, bool bTls) noexcept(false)
 		: State(std::make_shared<FState>())
 	{
 		State->Password = std::move(InPassword);
@@ -175,7 +197,7 @@ namespace Pretend
 		Listener.reset();
 	}
 
-	int FRedis::Port() const
+	int FRedis::Port() const noexcept
 	{
 		return Listener->Port;
 	}
@@ -187,7 +209,7 @@ namespace Pretend
 
 	std::vector<std::vector<std::string>> FRedis::Heard() const
 	{
-		const std::lock_guard Lock(State->Mutex);
+		const std::scoped_lock<std::mutex> Lock(State->Mutex);
 		return State->Heard;
 	}
 
@@ -201,14 +223,14 @@ namespace Pretend
 		State->SayTo(Channel, Raw);
 	}
 
-	void FRedis::DropEveryone()
+	void FRedis::DropEveryone() noexcept
 	{
 		++State->Drops;
 	}
 
 	void FRedis::AnswerInstead(std::function<std::optional<std::string>(const std::vector<std::string>&)> Answer)
 	{
-		const std::lock_guard Lock(State->Mutex);
+		const std::scoped_lock<std::mutex> Lock(State->Mutex);
 		State->Instead = std::move(Answer);
 	}
 

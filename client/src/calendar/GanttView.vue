@@ -1,43 +1,74 @@
 <script>
 // A model's records as bars along a line of time, drawn from its gantt view, in rows by any field
 // (people, projects, stages). A bar is dragged to another time or another row, or longer by its
-// ends; arrows show what waits for what, are drawn from a bar's dot to another bar, and a move that
-// breaks one says so and offers to move what waits as well. From a year down to single minutes.
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+// ends, and what waits for it slides along (bar-moves.js); arrows show what waits for what. What is late, what that pushes
+// back and when each project ends stands on the chart and in a strip above it (plan-reader.js), and so does what was planned
+// first. From a year down to single minutes.
+import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from 'vue'
 
-import { api } from '../server/api.js'
 import { useDebugScreen } from '../debug/debug-screen.js'
 import { dragFrom } from '../shared/drag.js'
 import { formatNumber } from '../server/moments.js'
-import { attempt, nameOf, offerUndo } from '../shared/store.js'
+import { nameOf } from '../shared/store.js'
 import { t } from '../shared/texts.js'
-import { DAY, dayOf, divisions, faceFrom, firstWeekday, ganttRows, HOUR, pushedBy, SCALES, SNAPS, snapped, spanText, timesOf, valuesAt } from './timeline.js'
+import GanttBar, { besideOf } from './GanttBar.vue'
+import { useBarMoves } from './bar-moves.js'
+import { rowChange } from './changes.js'
+import { useLinks } from './gantt-links.js'
+import { isDone } from './plan.js'
+import { usePlan } from './plan-reader.js'
+import { DAY, HOUR, SCALES, SNAPS, dayOf, divisions, faceFrom, firstTimesOf, firstWeekday, ganttRows, namedEvery, scrolledTo, spanText } from './timeline.js'
 import { useTimes } from './times.js'
 import { formatGroup } from '../shared/words.js'
+import { givenForLife } from '../shared/for-life.js'
+import ControlPanel from '../search/ControlPanel.vue'
+import FieldMenu from '../charts/FieldMenu.vue'
+import GanttArrows from './GanttArrows.vue'
+import GanttCard from './GanttCard.vue'
+import GanttEnds from './GanttEnds.vue'
+import GanttStrip from './GanttStrip.vue'
+import RecordCount from '../search/RecordCount.vue'
+import RecordPopover from './RecordPopover.vue'
+import TimeBar from './TimeBar.vue'
 
-const SIZES = { lane: 40, pad: 5, least: 6 } // a lane's height with its space, the space above and under a row's, the narrowest bar
+const BESIDE = 130 // the room words beside a narrow bar take
+const BAND = 24 // the height of the band that names the end of a chart's one project
 const PARTS = { year: 'month', quarter: 'week', month: 'day', week: 'day', day: 'hour', hour: 'hour' } // what the numbers are counted by
 const ROWS = ['many2one', 'many2many', 'selection', 'boolean']
-const ROUNDS = 60 // how many steps of "waits for" are followed
 
 export default {
   name: 'GanttView',
+
+  components: {
+    ControlPanel, FieldMenu, GanttArrows, GanttBar, GanttCard, GanttEnds, GanttStrip, RecordCount,
+    RecordPopover, TimeBar,
+  },
+
   props: { action: Object, screens: Object, trail: Object, kind: String, crumbs: Array },
-  setup(props) {
+
+  setup(props, { expose }) {
+    expose({})
+    const { action, screens, kind } = givenForLife(props, 'action', 'screens', 'kind')
     const first = firstWeekday()
-    const rowsBy = computed(() => {
-      const chosen = times.search.view.rows
-      const searched = times.search.grouping.value && times.search.grouping.value.field
-      const name = chosen === '-' ? '' : chosen || searched || times.parts.rows
-      return Object.hasOwn(props.screens.fields, name) && ROWS.includes(props.screens.fields[name].type) ? name : ''
-    })
-    const times = useTimes(props, props.screens.gantt, { first, scales: SCALES, points: false, grouped: () => ({ by: PARTS[times.scale.value], rows: rowsBy.value }), reads: () => (rowsBy.value ? [rowsBy.value] : []) })
+    // The field the rows are made by; '' for none.
+    const rowsOf = ({ search, parts }) => {
+      const chosen = search.view.rows
+      const searched = search.grouping.value && search.grouping.value.field
+      const name = chosen === '-' ? '' : chosen || searched || parts.rows
+      return Object.hasOwn(screens.fields, name) && ROWS.includes(screens.fields[name].type) ? name : ''
+    }
+    const times = useTimes(props, screens.gantt, { first, scales: SCALES, points: false, grouped: (what) => ({ by: PARTS[what.scale.value], rows: rowsOf(what) }), reads: (what) => [rowsOf(what)].filter(Boolean) })
+    const rowsBy = computed(() => rowsOf(times))
     const { data, fields, parts, may, model, window, scale, shown, movable } = times
+    const inWholes = computed(() => Boolean(parts.whole) && rowsBy.value === parts.whole) // a row for each project
+    // A lane's height with its space, the space above and under a row's, the narrowest bar, a bar's height, and the room over a
+    // row's bars. The thin bar of the first plan makes a lane higher.
+    const sizes = reactive({ lane: parts.firstStart ? 47 : 40, pad: 5, least: 6, bar: 36, head: computed(() => (inWholes.value ? 20 : 0)) })
     useDebugScreen({
       model,
-      viewType: props.kind || 'gantt',
-      viewId: props.screens.ids?.[props.kind || 'gantt'] || 0,
-      actionId: Number(props.action.id) || 0,
+      viewType: kind || 'gantt',
+      viewId: screens.ids?.[kind || 'gantt'] || 0,
+      actionId: Number(action.id) || 0,
       fields,
     })
     const rowField = computed(() => (rowsBy.value ? fields[rowsBy.value] : null))
@@ -46,15 +77,23 @@ export default {
     // ---- where everything stands ---------------------------------------------------------------
 
     const track = ref(null)
-    const width = ref(900)
-    const watcher = new ResizeObserver(() => (width.value = track.value ? track.value.clientWidth : width.value))
+    const width = ref(0) // nothing is drawn before it is known: bars would jump to their places
+    const still = ref(false) // the chart just became wider or narrower: bars stand in their new places at once, without sliding
+    const measure = () => {
+      if (track.value && track.value.clientWidth !== width.value) {
+        still.value = true
+        width.value = track.value.clientWidth
+        requestAnimationFrame(() => requestAnimationFrame(() => (still.value = false)))
+      }
+    }
+    const watcher = new ResizeObserver(measure)
     watch(track, (element, before) => {
       if (before) {
         watcher.unobserve(before)
       }
       if (element) {
         watcher.observe(element)
-        width.value = element.clientWidth
+        measure()
       }
     })
     const none = { key: '', label: t('None'), value: null }
@@ -72,28 +111,81 @@ export default {
       }
       return value.id ? [{ key: String(value.id), label: value.name || `#${value.id}`, value: value.id }] : [{ key: String(value), label: formatGroup(value, rowField.value), value }]
     }
+
+    // ---- what is late, the first plan, and moving ------------------------------------------------
+
+    const at = (face) => ((face - window.value.start) / (window.value.stop - window.value.start)) * width.value
+    const faceAt = (x) => window.value.start + (((x - track.value.getBoundingClientRect().left) / width.value) * (window.value.stop - window.value.start))
+    const planned = usePlan(times)
+    const { plan, ghosts, trouble, wholeOf } = planned
+    const mayRow = computed(() => Boolean(rowField.value) && may.write && !rowField.value.readonly)
+    // What a record is given when it goes from one row to another: in a list of people, one in place of the other.
+    const rowValues = (from, to) => {
+      if (!mayRow.value || !to || from.key === to.key) {
+        return {}
+      }
+      return { [rowsBy.value]: rowChange(rowField.value, from.value, to.value) }
+    }
+    const scroller = () => track.value.closest('.gantt-scroll')
+    // How each record is drawn, by its id: worked out once for all, so that a bar is drawn anew only when something of it changed.
+    const looks = computed(() => new Map(shown.value.map((event) => [event.id, { tint: times.tintOfEvent(event), first: firstTimesOf(event.record, parts), ghost: ghosts.value.get(event.id) || null, trouble: trouble(event), done: isDone(event.record, parts) }])))
+    const takes = (event) => {
+      const look = looks.value.get(event.id)
+      return { times: [look.first, look.ghost].filter(Boolean), beside: besideOf(at(event.stop) - at(event.start), look) ? BESIDE : 0 }
+    }
+
+    // The one project all records on screen are part of, whose end then has a band of its own; 0 when there are several.
+    const single = computed(() => {
+      const ids = parts.whole && !inWholes.value ? new Set(data.events.map((event) => wholeOf(event.record))) : new Set()
+      return ids.size === 1 ? [...ids][0] : 0
+    })
+    const band = computed(() => (single.value && plan.wholes.has(single.value) ? BAND : 0))
     const placeOf = (key) => (rowField.value && rowField.value.selection ? rowField.value.selection.findIndex((choice) => choice.value === key) : -1)
     const rows = computed(() => {
       if (data.over) {
         return []
       }
-      const placed = ganttRows(shown.value, window.value, width.value, groupsOf, SIZES)
-      if (!rowField.value) {
-        return placed
-      }
-      const sorted = [...placed].sort((one, other) => (one.key === '') - (other.key === '') || placeOf(one.key) - placeOf(other.key) || one.label.localeCompare(other.label))
-      let top = 0
+      const placed = ganttRows(shown.value, window.value, width.value, groupsOf, sizes, takes)
+      const sorted = rowField.value ? [...placed].sort((one, other) => (one.key === '') - (other.key === '') || placeOf(one.key) - placeOf(other.key) || one.label.localeCompare(other.label)) : placed
+      let top = band.value
       return sorted.map((row) => {
         const here = { ...row, top }
         top += row.height
         return here
       })
     })
-    const tall = computed(() => rows.value.reduce((sum, row) => sum + row.height, 0))
+    const tall = computed(() => rows.value.reduce((sum, row) => sum + row.height, band.value))
+    const rowAt = (y) => {
+      const down = y - track.value.getBoundingClientRect().top
+      return rows.value.find((row) => down >= row.top && down < row.top + row.height) || null
+    }
+    const moves = useBarMoves(times, { faceAt, rowAt: (y) => (mayRow.value ? rowAt(y) : null), rowValues, scroller })
+    times.holdWhile(moves.busy)
+    const links = useLinks(times, { track, warn: moves.warn })
+
+    // ---- when the projects end --------------------------------------------------------------------
+
+    const ends = computed(() => {
+      const later = new Map(plan.hidden ? [] : planned.ends.value.map((end) => [end.id, end.to]))
+      const drawn = (id, place) => ({ ...plan.wholes.get(id), to: later.get(id) ?? null, ...place })
+      if (band.value) {
+        return [drawn(single.value, { top: 0, height: tall.value })]
+      }
+      return inWholes.value ? rows.value.filter((row) => plan.wholes.has(row.value)).map((row) => drawn(row.value, { top: row.top, height: row.height })) : []
+    })
+
+    // ---- the time -----------------------------------------------------------------------------------
+
     const parting = computed(() => divisions(scale.value, window.value, first))
+    const named = computed(() => namedEvery(parting.value.cells, width.value))
     const share = (part) => `${((part.stop - part.start) / (window.value.stop - window.value.start)) * 100}%`
-    const at = (face) => ((face - window.value.start) / (window.value.stop - window.value.start)) * width.value
     const nowAt = computed(() => (data.now >= window.value.start && data.now < window.value.stop ? at(data.now) : null))
+    // On a phone the chart is wider than the screen: each time it shows opens where now is.
+    watch([() => width.value > 0, () => window.value.start, () => window.value.stop], () => {
+      if (track.value) {
+        scroller().scrollLeft = scrolledTo(nowAt.value, scroller().clientWidth - track.value.offsetLeft)
+      }
+    }, { flush: 'post' })
 
     // ---- too many to draw: how many each row has in each part of the time -------------------------
 
@@ -121,181 +213,21 @@ export default {
     })
     const openCell = (row, cell) => times.openPart(cell.value, row.label, data.over.rows ? [[data.over.rows, '=', row.value ?? false]] : [])
 
-    // ---- arrows ----------------------------------------------------------------------------------------
+    // ---- making --------------------------------------------------------------------------------------
 
-    const bars = computed(() => {
-      const found = new Map() // each record's bars: one for each row it is in
+    // The first bar of each record and how high its middle is, for the arrows.
+    const places = computed(() => {
+      const found = new Map()
       for (const row of rows.value) {
         for (const bar of row.bars) {
-          const here = { ...bar, y: row.top + SIZES.pad + bar.lane * SIZES.lane + (SIZES.lane - 4) / 2 }
-          found.set(bar.event.id, [...(found.get(bar.event.id) || []), here])
+          if (!found.has(bar.event.id)) {
+            found.set(bar.event.id, { bar, y: row.top + sizes.head + sizes.pad + (bar.lane * sizes.lane) + (sizes.bar / 2) })
+          }
         }
       }
       return found
     })
-    const arrows = computed(() => {
-      const out = []
-      if (!parts.before) {
-        return out
-      }
-      for (const [id, ones] of bars.value) {
-        for (const from of ones[0].event.record[parts.before] || []) {
-          const firsts = bars.value.get(from)
-          if (firsts) {
-            const [one, other] = [firsts[0], ones[0]]
-            const [x1, x2] = [one.left + one.width, other.left]
-            const bend = Math.max(18, Math.abs(x2 - x1) / 3)
-            out.push({ key: `${from}-${id}`, from, to: id, broken: other.event.start < one.event.stop, path: `M${x1} ${one.y}C${x1 + bend} ${one.y} ${x2 - bend} ${other.y} ${x2 - 5} ${other.y}` })
-          }
-        }
-      }
-      return out
-    })
-    const mayLink = Boolean(parts.before) && may.write && !fields[parts.before].readonly
-    const line = ref(null) // the arrow being drawn: { path }
-    const barUnder = (x, y) => {
-      const element = document.elementsFromPoint(x, y).map((one) => one.closest('.gantt-bar')).find(Boolean)
-      return element ? Number(element.dataset.id) : 0
-    }
-    // From a bar's dot at its end to what waits for it, or from the dot at its start to what it waits for.
-    function drawLink(press, bar, y, atEnd) {
-      const box = track.value.getBoundingClientRect()
-      const x1 = atEnd ? bar.left + bar.width : bar.left
-      dragFrom(press, {
-        start: () => (data.open = null),
-        move: (x, to) => (line.value = { path: `M${x1} ${y}L${x - box.left} ${to - box.top}` }),
-        cancel: () => (line.value = null),
-        drop: async (x, to) => {
-          line.value = null
-          const other = barUnder(x, to)
-          if (other && other !== bar.event.id) {
-            await link(atEnd ? bar.event.id : other, atEnd ? other : bar.event.id, 'add')
-          }
-        },
-      })
-    }
-    async function link(from, to, how) {
-      const write = (what) => api.model(model, 'write', { ids: [to], values: { [parts.before]: { [what]: [from] } } })
-      const done = await attempt(() => write(how).then(() => true))
-      await times.load()
-      if (!done) {
-        return
-      }
-      const undo = async () => {
-        await write(how === 'add' ? 'remove' : 'add')
-        await times.load()
-      }
-      const said = how === 'add' ? t('{0} now waits for {1}', nameHere(to), nameHere(from)) : t('{0} no longer waits for {1}', nameHere(to), nameHere(from))
-      await warn(from, () => offerUndo(said, undo), undo, said)
-    }
-    const nameHere = (id) => (data.events.find((event) => event.id === id) || { record: {} }).record.name || `#${id}`
-
-    // Reads what waits for a record, and what waits for that: also what is not on screen.
-    async function waiting(id) {
-      const nodes = new Map()
-      const take = (record) => {
-        const span = timesOf(record, parts, false)
-        nodes.set(record.id, { start: span ? span.start : null, stop: span ? span.stop : null, whole: span && span.whole, next: record[parts.after] || [], before: record[parts.before] || [], name: record.name })
-      }
-      // asked once: to work out a move that was just made
-      const read = async (ids) => (await api.model(model, 'search', { domain: [['id', 'in', ids]], fields: ['name', parts.start, parts.stop, parts.before, parts.after].filter((name) => Object.hasOwn(fields, name)), limit: 0 })).records.forEach(take)
-      let next = [id]
-      for (let round = 0; next.length && round < ROUNDS; round += 1) {
-        await read(next)
-        next = [...new Set(next.flatMap((one) => (nodes.has(one) ? nodes.get(one).next : [])))].filter((one) => !nodes.has(one))
-      }
-      const own = nodes.get(id)
-      const missing = own ? own.before.filter((one) => !nodes.has(one)) : []
-      if (missing.length) {
-        await read(missing)
-      }
-      return nodes
-    }
-    // After a move: says which links no longer hold, and offers to put them right.
-    async function warn(id, say, undo, said) {
-      if (!parts.before || !parts.after) {
-        return say()
-      }
-      const nodes = await waiting(id)
-      const own = nodes.get(id)
-      if (!own || own.start === null) {
-        return say()
-      }
-      const late = own.before.map((one) => nodes.get(one)).filter((node) => node && node.stop !== null && node.stop > own.start).sort((one, other) => other.stop - one.stop)[0]
-      const save = (moves) => async () => {
-        const back = await times.put(moves.map(({ id: one, start, stop }) => ({ id: one, values: valuesAt(parts, { start, stop, whole: nodes.get(one).whole }), back: valuesAt(parts, nodes.get(one)) })))
-        if (back) {
-          offerUndo(t('{0} moved', formatNumber(moves.length)), async () => {
-            await back()
-            await undo()
-          })
-        }
-      }
-      if (late) {
-        const start = late.stop
-        own.stop += start - own.start
-        own.start = start
-        const moves = [{ id, start: own.start, stop: own.stop }, ...pushedBy(nodes, id)]
-        return offerUndo(t('{0} It now begins before {1} ends.', `${said}.`, late.name), undo, { label: t('Put it after'), run: save(moves) })
-      }
-      const moves = pushedBy(nodes, id)
-      return moves.length ? offerUndo(t('{0} Waiting for it, but now beginning too early: {1}.', `${said}.`, formatNumber(moves.length)), undo, { label: t('Move them along'), run: save(moves) }) : say()
-    }
-
-    // ---- moving, stretching, making --------------------------------------------------------------------
-
-    const drag = reactive({ id: 0, bar: null, row: null })
-    const faceAt = (x) => window.value.start + ((x - track.value.getBoundingClientRect().left) / width.value) * (window.value.stop - window.value.start)
-    const rowAt = (y) => {
-      const down = y - track.value.getBoundingClientRect().top
-      return rows.value.find((row) => down >= row.top && down < row.top + row.height) || null
-    }
-    const snapOf = (event) => (event.whole ? DAY : SNAPS[scale.value])
-    const mayRow = computed(() => Boolean(rowField.value) && may.write && !rowField.value.readonly)
-    // What a record is given when it goes from one row to another: in a list of people, one in place of the other.
-    const rowValues = (event, from, to) => {
-      if (!mayRow.value || !to || from.key === to.key) {
-        return {}
-      }
-      if (rowField.value.type !== 'many2many') {
-        return { [rowsBy.value]: to.value }
-      }
-      const rest = event.record[rowsBy.value].filter((id) => id !== from.value)
-      return { [rowsBy.value]: to.value && !rest.includes(to.value) ? [...rest, to.value] : rest }
-    }
-    function slide(press, bar, row, shape, across) {
-      const event = bar.event
-      const from = faceAt(press.clientX)
-      let to = { start: event.start, stop: event.stop, whole: event.whole }
-      const draw = (over) => {
-        const left = at(to.start)
-        Object.assign(drag, { id: event.id, row: over, bar: { left, width: Math.max(at(to.stop) - left, SIZES.least), top: over.top + SIZES.pad + (over === row ? bar.lane * SIZES.lane : 0), text: spanText(to), tint: times.tintOfEvent(event), name: event.record.name } })
-      }
-      const rest = () => Object.assign(drag, { id: 0, bar: null, row: null })
-      dragFrom(press, {
-        start: () => {
-          data.open = null
-          draw(row)
-        },
-        move: (x, y) => {
-          to = { ...shape(event, snapped(faceAt(x) - from, snapOf(event))), whole: event.whole }
-          draw((across && mayRow.value && rowAt(y)) || (across && drag.row) || row)
-        },
-        scrollers: () => [track.value.closest('.gantt-scroll')],
-        cancel: rest,
-        drop: async () => {
-          const values = rowValues(event, row, drag.row)
-          if (to.start !== event.start || to.stop !== event.stop || Object.keys(values).length) {
-            const said = t('Moved to {0}', spanText(to))
-            await times.move(event, to, values, (back, say) => warn(event.id, say, back, said))
-          }
-          rest()
-        },
-      })
-    }
-    const pick = (press, bar, row) => movable && slide(press, bar, row, (event, by) => ({ start: event.start + by, stop: event.stop + by }), true)
-    const stretch = (press, bar, row, end) => slide(press, bar, row, (event, by) => (end ? { start: event.start, stop: Math.max(event.stop + by, event.start + snapOf(event)) } : { start: Math.min(event.start + by, event.stop - snapOf(event)), stop: event.stop }), false)
-
+    const marked = ref(null) // the time marked for a new record: { left, width, top, text }
     const days = parts.type === 'date'
     const fresh = (row) => (rowField.value && row.value !== null && row.value !== undefined ? { [rowsBy.value]: rowField.value.type === 'many2many' ? [row.value] : row.value } : {})
     const mark = (press, row) => {
@@ -305,15 +237,15 @@ export default {
       const snap = days ? DAY : SNAPS[scale.value]
       const from = Math.floor(faceAt(press.clientX) / snap) * snap
       let to = { start: from, stop: from + snap, whole: days }
-      const rest = () => Object.assign(drag, { id: 0, bar: null, row: null })
+      const rest = () => (marked.value = null)
       dragFrom(press, {
         start: () => (data.open = null),
         move: (x) => {
           const face = faceAt(x)
           to = face >= from ? { start: from, stop: Math.max(Math.ceil(face / snap) * snap, from + snap), whole: days } : { start: Math.floor(face / snap) * snap, stop: from + snap, whole: days }
-          drag.bar = { left: at(to.start), width: at(to.stop) - at(to.start), top: row.top + SIZES.pad, text: spanText(to), tint: 0, name: '' }
+          marked.value = { left: at(to.start), width: at(to.stop) - at(to.start), top: row.top + sizes.head + sizes.pad, text: spanText(to) }
         },
-        scrollers: () => [track.value.closest('.gantt-scroll')],
+        scrollers: () => [scroller()],
         cancel: rest,
         drop: (x, y) => {
           rest()
@@ -364,72 +296,91 @@ export default {
       watcher.disconnect()
     })
 
-    const done = (event) => (parts.progress ? Math.min(100, Math.max(0, Number(event.record[parts.progress]) || 0)) : 0)
+    // ---- the keys ----------------------------------------------------------------------------------------
+
+    // Up and down go to the nearest bar above or below the one that has the focus.
+    const goToBar = (from, way) => {
+      const box = from.getBoundingClientRect()
+      const far = (one) => (Math.abs(one.box.top - box.top) * 1000) + Math.abs(one.box.left - box.left)
+      const others = [...track.value.querySelectorAll('.gantt-bar')].map((element) => ({ element, box: element.getBoundingClientRect() })).filter((one) => (one.box.top - box.top) * way > 4)
+      const [next] = others.sort((one, other) => far(one) - far(other))
+      if (next) {
+        next.element.focus()
+      }
+    }
+    const pressKey = (event, bar) => {
+      const way = { ArrowUp: -1, ArrowDown: 1 }[event.key]
+      if (way && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        goToBar(event.currentTarget, way)
+      } else if (!moves.key(event, bar)) {
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+    }
+
     // What a bar says under its name: not what its row says already.
     const second = computed(() => parts.fields.filter((node) => !['name', rowsBy.value].includes(node.attrs.name)).slice(0, 3))
     const isEmpty = computed(() => data.ready && !data.over && !data.events.length)
     const startNew = () => times.search.open('new')
     const keepRows = (name) => times.keep('rows', name || '-')
+    // The row a bar is about to go to, when that is another than its own.
+    const isTarget = (row) => Boolean(moves.drag.row) && moves.drag.row.key === row.key && moves.drag.from.key !== row.key
+    const listBehind = () => times.search.openWithin(planned.behindDomain(), t('Behind'))
+    provide('gantt', { times, fields, parts, window, width, sizes, at, second, movable, openCard: times.openCard, moving: moves.moving, drag: moves.drag, pick: moves.pick, step: moves.step, settle: moves.settle, linked: moves.linked, mayLink: links.mayLink, link: links.link, drawLink: links.drawLink, pressKey })
     return {
-      times, data, parts, may, fields, track, rows, tall, parting, share, nowAt, crowd, openCell, arrows, mayLink, line, drawLink, link, drag, pick, stretch, mark, press, wheel, openHead, openDivision, done, second, isEmpty, startNew, keepRows,
-      choices, rowField, rowsBy, movable, tintOfEvent: times.tintOfEvent, openCard: times.openCard, SIZES, spanText, formatNumber, scale, nameHere,
+      t,
+      times, data, may, fields, track, rows, tall, band, parting, named, share, width, still, nowAt, crowd, openCell, marked, mark, press, wheel, openHead, openDivision, isEmpty, startNew, keepRows, listBehind, isTarget,
+      choices, rowField, rowsBy, movable, sizes, formatNumber, scale, looks, places, ends, plan, ghosts, planEnds: planned.ends, accept: planned.accept, toggleChain: planned.toggleChain,
+      drag: moves.drag, along: moves.along, linked: moves.linked, setAlong: moves.setAlong, line: links.line,
     }
   },
 }
 </script>
 
 <template>
-<div class="board-page time-page">
-  <control-panel :crumbs="crumbs">
-    <template #left><button v-if="may.create" class="btn primary" type="button" @click="startNew">{{ t('New') }}</button></template>
-    <template #right><span class="pager"><span class="pager-text"><record-count :count="data.count" :action="action"></record-count></span></span></template>
-  </control-panel>
-  <time-bar :times="times">
-    <field-menu :options="choices" :chosen="rowsBy ? [rowsBy] : []" :none="t('None')" @pick="keepRows"><span class="muted">{{ t('Rows') }}</span> {{ rowField ? rowField.label : t('None') }} ▾</field-menu>
-  </time-bar>
-  <div v-if="!data.ready" class="empty">{{ t('Cooking...') }}</div>
-  <div v-else class="time-sheet gantt-scroll" @wheel="wheel">
-    <div class="gantt" :class="'by-' + scale">
-      <div class="gantt-corner">{{ rowField ? rowField.label : '' }}</div>
-      <div class="gantt-heads">
-        <div class="gantt-line"><button v-for="part in parting.heads" :key="part.start" type="button" :style="{ width: share(part) }" @click="openHead(part)">{{ part.label }}</button></div>
-        <div class="gantt-line cells"><button v-for="part in parting.cells" :key="part.start" type="button" :class="{ off: part.off, today: data.now >= part.start && data.now < part.stop }" :style="{ width: share(part) }" @click="openDivision(part)">{{ part.label }}</button></div>
-      </div>
-      <div class="gantt-names">
-        <div v-for="row in rows" :key="row.key" class="gantt-name" :class="{ target: drag.row && drag.row.key === row.key }" :style="{ height: row.height + 'px' }" :title="row.label"><span>{{ row.label }}</span><span v-if="rowField" class="muted num">{{ formatNumber(row.bars.length) }}</span></div>
-        <div v-for="row in crowd" :key="row.key" class="gantt-name" :style="{ height: SIZES.lane + 'px' }" :title="row.label"><span>{{ row.label }}</span></div>
-      </div>
-      <div ref="track" class="gantt-track" :style="{ minHeight: tall + 'px' }">
-        <div class="gantt-grid" aria-hidden="true"><i v-for="part in parting.cells" :key="part.start" :class="{ off: part.off }" :style="{ width: share(part) }"></i></div>
-        <div v-for="row in rows" :key="row.key" class="gantt-row" :class="{ target: drag.row && drag.row.key === row.key }" :style="{ height: row.height + 'px' }" @pointerdown="mark($event, row)" @click="press($event, row)">
-          <button v-for="bar in row.bars" :key="bar.key" class="time-event gantt-bar" :class="['tint-' + tintOfEvent(bar.event), { begins: bar.begins, ends: bar.ends, lifted: drag.id === bar.event.id, grab: movable, on: data.open && data.open.event.id === bar.event.id }]" type="button" :data-id="bar.event.id"
-            :style="{ left: bar.left + 'px', width: bar.width + 'px', top: SIZES.pad + bar.lane * SIZES.lane + 'px', height: SIZES.lane - 4 + 'px' }" :title="bar.event.record.name + '\n' + spanText(bar.event)" @pointerdown.stop="pick($event, bar, row)" @click.stop="openCard(bar.event, $event)">
-            <span v-if="parts.progress" class="gantt-done" :style="{ width: done(bar.event) + '%' }"></span>
-            <span class="gantt-text"><span class="what">{{ bar.event.record.name || '#' + bar.event.id }}</span>
-              <span v-if="bar.width > 90 && second.length" class="more"><field-value v-for="node in second" :key="node.attrs.name" :field="fields[node.attrs.name]" :attrs="node.attrs" :value="bar.event.record[node.attrs.name]" :record="bar.event.record"></field-value></span></span>
-            <i v-if="movable && bar.begins" class="stretch start" @pointerdown.stop="stretch($event, bar, row, false)"></i>
-            <i v-if="movable && bar.ends" class="stretch" @pointerdown.stop="stretch($event, bar, row, true)"></i>
-            <i v-if="mayLink && bar.begins" class="gantt-dot start" :title="t('Waits for...')" @pointerdown.stop="drawLink($event, bar, row.top + SIZES.pad + bar.lane * SIZES.lane + SIZES.lane / 2 - 2, false)"></i>
-            <i v-if="mayLink && bar.ends" class="gantt-dot" :title="t('What waits for it...')" @pointerdown.stop="drawLink($event, bar, row.top + SIZES.pad + bar.lane * SIZES.lane + SIZES.lane / 2 - 2, true)"></i>
-          </button>
+  <div class="board-page time-page">
+    <ControlPanel :crumbs="crumbs">
+      <template #left><button v-if="may.create" class="btn primary" type="button" @click="startNew">{{ t('New') }}</button></template>
+      <template #right><span class="pager"><span class="pager-text"><RecordCount :count="data.count" :action="action" /></span></span></template>
+    </ControlPanel>
+    <TimeBar :times="times">
+      <button v-if="plan.hidden && plan.behind.length" class="btn gantt-hidden quiet" type="button" @click="plan.hidden = false"><span class="gantt-sign" aria-hidden="true" />{{ t('{0} behind', formatNumber(plan.behind.length)) }}</button>
+      <button v-if="linked && movable" class="btn gantt-switch" type="button" role="switch" :aria-checked="along" :title="t('On: what waits for a bar moves with it, each keeping its gap. Off: only the bar you drag moves.')" @click="setAlong(!along)"><i aria-hidden="true" />{{ t('Move what waits along') }}</button>
+      <FieldMenu :options="choices" :chosen="rowsBy ? [rowsBy] : []" :none="t('None')" @pick="keepRows"><span class="muted">{{ t('Rows') }}</span> {{ rowField ? rowField.label : t('None') }} ▾</FieldMenu>
+    </TimeBar>
+    <transition name="gantt-strip"><GanttStrip v-if="data.ready && (plan.behind.length || plan.many || plan.failed) && !plan.hidden" :plan="plan" :ends="planEnds" :may-move="movable" :accept="accept" @list="listBehind" @hide="plan.hidden = true" /></transition>
+    <div v-if="!data.ready" class="empty">{{ t('Cooking...') }}</div>
+    <div v-else class="gantt-scroll time-sheet" @wheel="wheel">
+      <div class="gantt" :class="`by-${scale}`">
+        <div class="gantt-corner">{{ rowField ? rowField.label : '' }}</div>
+        <div class="gantt-heads">
+          <div class="gantt-line"><button v-for="part in parting.heads" :key="part.start" type="button" :style="{width: share(part)}" @click="openHead(part)">{{ part.label }}</button></div>
+          <div class="cells gantt-line" :class="{sparse: named > 1}"><button v-for="(part, place) in parting.cells" :key="part.start" type="button" :class="{off: part.off, today: data.now >= part.start && data.now < part.stop}" :style="{width: share(part)}" :aria-label="part.label" @click="openDivision(part)">{{ place % named ? '' : part.label }}</button></div>
         </div>
-        <div v-for="row in crowd" :key="row.key" class="gantt-row" :style="{ height: SIZES.lane + 'px' }">
-          <button v-for="cell in row.cells" :key="cell.value" class="cal-count cell" type="button" :style="{ left: cell.left + 'px', width: cell.width + 'px', '--part': cell.part }" @click="openCell(row, cell)">{{ cell.width > 26 ? formatNumber(cell.count) : '' }}</button>
+        <div class="gantt-names">
+          <div v-if="band" class="band gantt-name" :style="{height: `${band}px`}" />
+          <div v-for="row in rows" :key="row.key" class="gantt-name" :class="{target: isTarget(row)}" :style="{height: `${row.height}px`}" :title="row.label"><span>{{ row.label }}</span><span v-if="rowField" class="muted num">{{ formatNumber(row.bars.length) }}</span></div>
+          <div v-for="row in crowd" :key="row.key" class="gantt-name" :style="{height: `${sizes.lane}px`}" :title="row.label"><span>{{ row.label }}</span></div>
         </div>
-        <svg v-if="arrows.length || line" class="gantt-arrows" :height="tall">
-          <defs><marker id="gantt-tip" viewBox="0 0 8 8" refX="5" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8z" fill="context-stroke"/></marker></defs>
-          <g v-for="arrow in arrows" :key="arrow.key" class="gantt-arrow" :class="{ broken: arrow.broken }">
-            <path class="reach" :d="arrow.path" @click.stop="mayLink && link(arrow.from, arrow.to, 'remove')"><title>{{ nameHere(arrow.from) }} → {{ nameHere(arrow.to) }}{{ mayLink ? '\n' + t('Press to take the link away') : '' }}</title></path>
-            <path :d="arrow.path" marker-end="url(#gantt-tip)"/>
-          </g>
-          <path v-if="line" class="gantt-line-new" :d="line.path" marker-end="url(#gantt-tip)"/>
-        </svg>
-        <div v-if="nowAt !== null" class="gantt-now" :style="{ left: nowAt + 'px' }"></div>
-        <div v-if="drag.bar" class="gantt-ghost" :class="'tint-' + drag.bar.tint" :style="{ left: drag.bar.left + 'px', width: drag.bar.width + 'px', top: drag.bar.top + 'px', height: SIZES.lane - 4 + 'px' }"><span class="gantt-says">{{ drag.bar.text }}</span></div>
+        <div ref="track" class="gantt-track" :class="{still}" :style="{minHeight: `${tall}px`}">
+          <div class="gantt-grid" aria-hidden="true"><i v-for="part in parting.cells" :key="part.start" :class="{off: part.off}" :style="{width: share(part)}" /></div>
+          <div v-if="band" class="gantt-band" :style="{height: `${band}px`}" />
+          <div v-for="row in rows" :key="row.key" class="gantt-row" :class="{target: isTarget(row)}" :style="{height: `${row.height}px`}" @pointerdown="mark($event, row)" @click="press($event, row)">
+            <GanttBar v-for="bar in width ? row.bars : []" :key="bar.key" :bar="bar" :row="row" :look="looks.get(bar.event.id)" :chained="plan.chain.has(bar.event.id)" :faded="plan.chain.size > 0 && !plan.chain.has(bar.event.id)" />
+          </div>
+          <div v-for="row in crowd" :key="row.key" class="gantt-row" :style="{height: `${sizes.lane}px`}">
+            <button v-for="cell in row.cells" :key="cell.value" class="cal-count cell" type="button" :style="{left: `${cell.left}px`, width: `${cell.width}px`, '--part': cell.part}" @click="openCell(row, cell)">{{ cell.width > 26 ? formatNumber(cell.count) : '' }}</button>
+          </div>
+          <GanttArrows v-if="width" :places="places" :ghosts="ghosts" :chain="plan.chain" :line="line" :tall="tall" />
+          <GanttEnds v-if="width && ends.length" :ends="ends" :chained="plan.chained" @chain="toggleChain" />
+          <div v-if="nowAt !== null" class="gantt-now" :style="{left: `${nowAt}px`}" />
+          <div v-if="marked" class="gantt-marked" :style="{left: `${marked.left}px`, width: `${marked.width}px`, top: `${marked.top}px`, height: `${sizes.bar}px`}"><span class="gantt-says">{{ marked.text }}</span></div>
+        </div>
       </div>
+      <div v-if="isEmpty" class="empty">{{ t('Nothing in this time.') }}</div>
     </div>
-    <div v-if="isEmpty" class="empty">{{ t('Nothing in this time.') }}</div>
+    <p class="sr" aria-live="polite">{{ drag.text }}</p>
+    <RecordPopover v-slot="{event}" :times="times"><GanttCard :event="event" :trouble="looks.has(event.id) ? looks.get(event.id).trouble : null" :ghost="ghosts.get(event.id) || null" /></RecordPopover>
   </div>
-  <record-popover :times="times"></record-popover>
-</div>
 </template>

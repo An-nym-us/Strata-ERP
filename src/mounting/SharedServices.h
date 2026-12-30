@@ -4,6 +4,7 @@
 
 #include "records/Database.h"
 
+#include <memory>
 #include <mutex>
 #include <set>
 
@@ -15,6 +16,13 @@ namespace Strata::Core
 	class FSharedServices
 	{
 	public:
+		FSharedServices() = default;
+		FSharedServices(const FSharedServices&) = delete;
+		FSharedServices& operator=(const FSharedServices&) = delete;
+		FSharedServices(FSharedServices&&) = delete;
+		FSharedServices& operator=(FSharedServices&&) = delete;
+		~FSharedServices() = default;
+
 		// The service declared like this, made when it is asked for the first time; null when it cannot be made. One that is
 		// declared for a request is kept in `Env` and made anew for the next one.
 		void* FindOrMake(FEnv& Env, const FServiceDef& Declared);
@@ -23,8 +31,8 @@ namespace Strata::Core
 		void HandOver(FServices& Of, const std::shared_ptr<const FRegistry>& Next, FRegistry* Before);
 
 	private:
-		std::mutex Mutex; // guards what is in an FServices, a database's as well
-		FServices OfTheProcess;
+		std::mutex Mutex{};                        // guards what is in an FServices, a database's as well
+		std::unique_ptr<FServices> OfTheProcess{}; // null before the first of them
 	};
 
 } // namespace Strata::Core

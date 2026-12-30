@@ -1,16 +1,29 @@
 // Passwords: made into the text that is kept, and checked against it. See Crypto.h.
 #include "basics/CryptoParts.h"
+#include "basics/Crypto.h"
+#include "basics/KeptToTheEnd.h"
+#include "basics/Text.h"
 
 #include <Strata/Sdk.h>
 
 #include <openssl/core_names.h>
+#include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
 #include <openssl/params.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <semaphore>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Strata::Core::Crypto
@@ -21,7 +34,7 @@ namespace Strata::Core::Crypto
 		// three passes with four lanes; one lane and two passes keep a login near a tenth of
 		// a second on one core, which is what a server answering many people can pay.
 		constexpr uint32_t PassesNow = 2;
-		constexpr uint32_t MemoryNowKiB = 64 * 1024;
+		constexpr uint32_t MemoryNowKiB = uint32_t{64} * 1024;
 		constexpr uint32_t LanesNow = 1;
 		constexpr size_t SaltBytes = 16;
 		constexpr size_t HashBytes = 32;
@@ -33,7 +46,7 @@ namespace Strata::Core::Crypto
 		// are for less memory: all in all no check costs more than four times a new one's.
 		constexpr uint32_t MostMemoryKiB = MemoryNowKiB;
 		constexpr uint32_t MostPasses = 64;
-		constexpr uint64_t MostPassesTimesMemory = uint64_t(4) * PassesNow * MemoryNowKiB;
+		constexpr uint64_t MostPassesTimesMemory = uint64_t{4} * PassesNow * MemoryNowKiB;
 		constexpr uint32_t MostLanes = 16;
 		constexpr uint32_t MostRounds = 10'000'000;
 
@@ -56,40 +69,33 @@ namespace Strata::Core::Crypto
 
 		bool Number(std::string_view Text, uint32_t Most, uint32_t& Out)
 		{
-			if (Text.empty() || Text.size() > 10)
+			const std::optional<int64_t> Value = WholeNumber(Text);
+			if (Text.size() > 10 || !Value || *Value <= 0 || std::cmp_greater(*Value, Most))
 			{
 				return false;
 			}
-			uint64_t Value = 0;
-			for (char Character : Text)
-			{
-				if (Character < '0' || Character > '9')
-				{
-					return false;
-				}
-				Value = Value * 10 + static_cast<uint64_t>(Character - '0');
-			}
-			if (Value == 0 || Value > Most)
-			{
-				return false;
-			}
-			Out = static_cast<uint32_t>(Value);
+			Out = NumberAs<uint32_t>(*Value);
 			return true;
 		}
 
 		struct FKdfFree
 		{
-			void operator()(EVP_KDF* Kdf) const
+			void operator()(EVP_KDF* Kdf) const noexcept
 			{
 				EVP_KDF_free(Kdf);
 			}
-			void operator()(EVP_KDF_CTX* Ctx) const
+			void operator()(EVP_KDF_CTX* Ctx) const noexcept
 			{
 				EVP_KDF_CTX_free(Ctx);
 			}
 		};
 
-		std::counting_semaphore<Argon2idAtOnce> GArgon2idTurns(Argon2idAtOnce);
+		// Kept: a login may still wait for its turn when the program ends.
+		std::counting_semaphore<Argon2idAtOnce>& Argon2idTurns() noexcept
+		{
+			static TKeptToTheEnd<std::counting_semaphore<Argon2idAtOnce>> const Turns(Argon2idAtOnce);
+			return *Turns;
+		}
 		std::atomic<int> GArgon2idRunning{0};
 		std::atomic<int> GArgon2idMost{0};
 		std::atomic<uint64_t> GArgon2idRuns{0};
@@ -99,9 +105,9 @@ namespace Strata::Core::Crypto
 		// for a free turn before it takes its memory.
 		struct FArgon2idTurn
 		{
-			FArgon2idTurn()
+			FArgon2idTurn() noexcept
 			{
-				GArgon2idTurns.acquire();
+				Argon2idTurns().acquire();
 				++GArgon2idRuns;
 				const int Now = ++GArgon2idRunning;
 				int Most = GArgon2idMost.load();
@@ -112,31 +118,65 @@ namespace Strata::Core::Crypto
 			~FArgon2idTurn()
 			{
 				--GArgon2idRunning;
-				GArgon2idTurns.release();
+				Argon2idTurns().release();
 			}
 			FArgon2idTurn(const FArgon2idTurn&) = delete;
 			FArgon2idTurn& operator=(const FArgon2idTurn&) = delete;
+			FArgon2idTurn(FArgon2idTurn&&) = delete;
+			FArgon2idTurn& operator=(FArgon2idTurn&&) = delete;
+		};
+
+		// Bytes given to OpenSSL, whose parameters are of a kind it could write to: so it gets a copy, and since they may be a
+		// password, nothing of that is left in memory afterwards.
+		class FGivenBytes
+		{
+		public:
+			explicit FGivenBytes(std::string_view InBytes)
+				: Bytes(InBytes)
+			{
+			}
+			~FGivenBytes()
+			{
+				OPENSSL_cleanse(Bytes.data(), Bytes.size()); // untested: what is left in memory that was given back, no test sees
+			}
+			FGivenBytes(const FGivenBytes&) = delete;
+			FGivenBytes& operator=(const FGivenBytes&) = delete;
+			FGivenBytes(FGivenBytes&&) = delete;
+			FGivenBytes& operator=(FGivenBytes&&) = delete;
+
+			// The parameter of this name; it points here.
+			OSSL_PARAM As(const char* Name) noexcept
+			{
+				return OSSL_PARAM_construct_octet_string(Name, Bytes.data(), Bytes.size());
+			}
+
+		private:
+			std::string Bytes;
 		};
 	} // namespace
 
 	std::string Argon2id(std::string_view Password, std::string_view Salt, uint32_t Passes, uint32_t MemoryKiB, uint32_t Lanes,
 	                     std::string_view Secret, std::string_view Extra, size_t Length)
 	{
-		std::unique_ptr<EVP_KDF, FKdfFree> Kdf(GFault == EFault::NoArgon2id ? nullptr : EVP_KDF_fetch(nullptr, "ARGON2ID", nullptr));
+		std::unique_ptr<EVP_KDF, FKdfFree> const Kdf(GFault == EFault::NoArgon2id ? nullptr : EVP_KDF_fetch(nullptr, "ARGON2ID", nullptr));
 		if (!Kdf)
 		{
 			Fail("this OpenSSL has no Argon2id (3.2 or newer is needed)");
 		}
-		std::unique_ptr<EVP_KDF_CTX, FKdfFree> Ctx(EVP_KDF_CTX_new(Kdf.get()));
+		std::unique_ptr<EVP_KDF_CTX, FKdfFree> const Ctx(EVP_KDF_CTX_new(Kdf.get()));
 		if (!Ctx)
 		{
 			Fail("Argon2id could not be started");
 		}
 		uint32_t Threads = 1;
 		uint32_t Version = 0x13;
+		FGivenBytes GivenPassword(Password);
+		FGivenBytes GivenSalt(Salt);
+		FGivenBytes GivenSecret(Secret);
+		FGivenBytes GivenExtra(Extra);
 		std::vector<OSSL_PARAM> Params;
-		Params.push_back(OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_PASSWORD, const_cast<char*>(Password.data()), Password.size()));
-		Params.push_back(OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, const_cast<char*>(Salt.data()), Salt.size()));
+		Params.push_back(GivenPassword.As(OSSL_KDF_PARAM_PASSWORD));
+		Params.push_back(GivenSalt.As(OSSL_KDF_PARAM_SALT));
 		Params.push_back(OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_ITER, &Passes));
 		Params.push_back(OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_THREADS, &Threads));
 		Params.push_back(OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_ARGON2_LANES, &Lanes));
@@ -144,24 +184,25 @@ namespace Strata::Core::Crypto
 		Params.push_back(OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_ARGON2_VERSION, &Version));
 		if (!Secret.empty())
 		{
-			Params.push_back(OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SECRET, const_cast<char*>(Secret.data()), Secret.size()));
+			Params.push_back(GivenSecret.As(OSSL_KDF_PARAM_SECRET));
 		}
 		if (!Extra.empty())
 		{
-			Params.push_back(OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_ARGON2_AD, const_cast<char*>(Extra.data()), Extra.size()));
+			Params.push_back(GivenExtra.As(OSSL_KDF_PARAM_ARGON2_AD));
 		}
 		Params.push_back(OSSL_PARAM_construct_end());
 		std::string Out(Length, '\0');
 		{
-			FArgon2idTurn Turn;
-			if (EVP_KDF_derive(Ctx.get(), reinterpret_cast<unsigned char*>(Out.data()), Length, Params.data()) != 1)
+			const FArgon2idTurn Turn;
+			if (EVP_KDF_derive(Ctx.get(), Detail::RoomIn(Out).data(), Length, Params.data()) != 1)
 			{
 				Fail("Argon2id");
 			}
 		}
-		if (GFault == EFault::WrongArgon2id && !Out.empty())
+		EFault Once = EFault::WrongArgon2idOnce;
+		if ((GFault.compare_exchange_strong(Once, EFault::None) || GFault == EFault::WrongArgon2id) && !Out.empty())
 		{
-			Out[0] = static_cast<char>(Out[0] ^ 1);
+			Out.front() = NumberCutTo<char>(NumberCutTo<unsigned char>(Out.front()) ^ 1U);
 		}
 		return Out;
 	}
@@ -184,17 +225,17 @@ namespace Strata::Core::Crypto
 		return false;
 	}
 
-	int Argon2idMostAtOnce()
+	int Argon2idMostAtOnce() noexcept
 	{
 		return GArgon2idMost.exchange(GArgon2idRunning.load());
 	}
 
-	uint64_t Argon2idRuns()
+	uint64_t Argon2idRuns() noexcept
 	{
 		return GArgon2idRuns.exchange(0);
 	}
 
-	void InjectFault(EFault Fault)
+	void InjectFault(EFault Fault) noexcept
 	{
 		GFault = Fault;
 	}
@@ -202,19 +243,79 @@ namespace Strata::Core::Crypto
 	std::string Pbkdf2Sha512(std::string_view Password, std::string_view Salt, uint32_t Rounds, size_t Length)
 	{
 		std::string Out(Length, '\0');
-		if (PKCS5_PBKDF2_HMAC(Password.data(), static_cast<int>(Password.size()), reinterpret_cast<const unsigned char*>(Salt.data()), static_cast<int>(Salt.size()),
-		                      static_cast<int>(Rounds), EVP_sha512(), static_cast<int>(Length), reinterpret_cast<unsigned char*>(Out.data())) != 1)
+		const TListView<const char> Given(Password);
+		if (PKCS5_PBKDF2_HMAC(Given.data(), NumberAs<int>(Given.size()), Detail::BytesOf(Salt).data(), NumberAs<int>(Salt.size()),
+		                      NumberAs<int>(Rounds), EVP_sha512(), NumberAs<int>(Length), Detail::RoomIn(Out).data()) != 1)
 		{
 			Fail("PBKDF2");
 		}
 		return Out;
 	}
 
+	namespace
+	{
+		// How often a hash is worked out at most until two runs agree. Two are enough unless the computer made a mistake.
+		constexpr int MostRunsOfAHash = 5;
+
+		// What `Hash` gives, trusted only when it is `Want` or when two runs gave the same: a computer whose memory or processor
+		// slips once in very many times would otherwise refuse somebody with the right password, or keep one nobody can log in
+		// with. Every wrong password costs two runs, that of an unknown login too, so the two still take the same time.
+		std::string HashAgreedOn(const std::function<std::string()>& Hash, std::string_view Want = {})
+		{
+			std::vector<std::string> Given;
+			while (Given.size() < MostRunsOfAHash)
+			{
+				std::string Now = Hash();
+				if ((!Want.empty() && SameSecret(Now, Want)) || std::ranges::find(Given, Now) != Given.end())
+				{
+					return Now;
+				}
+				Given.push_back(std::move(Now));
+			}
+			Fail("no two runs of a password's hash gave the same: this computer miscalculates");
+		}
+
+		thread_local FHashedAhead* GHashedAhead = nullptr; // the last one made on this thread that still lives
+		std::atomic<void (*)()> GWhenHashing{nullptr};
+
+		std::string HashNow(std::string_view Password)
+		{
+			if (void (*const Heard)() = GWhenHashing.load())
+			{
+				Heard();
+			}
+			const std::string Salt = RandomBytes(SaltBytes);
+			const std::string Hash = HashAgreedOn([&]
+			{ return Argon2id(Password, Salt, PassesNow, MemoryNowKiB, LanesNow, {}, {}, HashBytes); });
+			return "$argon2id$v=19$m=" + std::to_string(MemoryNowKiB) + ",t=" + std::to_string(PassesNow) + ",p=" + std::to_string(LanesNow) + "$" + ToBase64(Salt, EBase64::Plain) + "$" + ToBase64(Hash, EBase64::Plain);
+		}
+	} // namespace
+
+	FHashedAhead::FHashedAhead(std::string_view InPassword)
+		: Password(InPassword), Hash(HashNow(InPassword)), Before(GHashedAhead)
+	{
+		GHashedAhead = this;
+	}
+
+	FHashedAhead::~FHashedAhead()
+	{
+		GHashedAhead = Before;
+	}
+
+	std::string FHashedAhead::TakeFor(std::string_view Text) noexcept
+	{
+		return Text == Password ? std::exchange(Hash, {}) : std::string();
+	}
+
+	void SetWhenHashing(void (*Heard)()) noexcept
+	{
+		GWhenHashing = Heard;
+	}
+
 	std::string HashPassword(std::string_view Password)
 	{
-		const std::string Salt = RandomBytes(SaltBytes);
-		const std::string Hash = Argon2id(Password, Salt, PassesNow, MemoryNowKiB, LanesNow, {}, {}, HashBytes);
-		return "$argon2id$v=19$m=" + std::to_string(MemoryNowKiB) + ",t=" + std::to_string(PassesNow) + ",p=" + std::to_string(LanesNow) + "$" + ToBase64(Salt, EBase64::Plain) + "$" + ToBase64(Hash, EBase64::Plain);
+		std::string const Ahead = (GHashedAhead != nullptr) ? GHashedAhead->TakeFor(Password) : std::string();
+		return Ahead.empty() ? HashNow(Password) : Ahead;
 	}
 
 	namespace
@@ -222,16 +323,19 @@ namespace Strata::Core::Crypto
 		// The pieces of $argon2id$v=19$m=..,t=..,p=..$salt$hash.
 		bool CheckArgon2id(std::string_view Password, const std::vector<std::string_view>& Parts, bool& bReplace)
 		{
-			std::string Salt, Want;
-			uint32_t Memory = 0, Passes = 0, Lanes = 0;
+			std::string Salt;
+			std::string Want;
+			uint32_t Memory = 0;
+			uint32_t Passes = 0;
+			uint32_t Lanes = 0;
 			struct FCost
 			{
 				std::string_view Name;
 				uint32_t Most;
-				uint32_t& Into;
+				uint32_t* Into;
 			};
-			std::string_view Costs = Parts[3];
-			for (const FCost& Cost : {FCost{"m=", MostMemoryKiB, Memory}, FCost{"t=", MostPasses, Passes}, FCost{"p=", MostLanes, Lanes}})
+			std::string_view Costs = Parts.at(3);
+			for (const FCost& Cost : {FCost{.Name = "m=", .Most = MostMemoryKiB, .Into = &Memory}, FCost{.Name = "t=", .Most = MostPasses, .Into = &Passes}, FCost{.Name = "p=", .Most = MostLanes, .Into = &Lanes}})
 			{
 				if (Costs.substr(0, 2) != Cost.Name)
 				{
@@ -239,17 +343,19 @@ namespace Strata::Core::Crypto
 				}
 				const size_t End = Costs.find(',');
 				const std::string_view Value = Costs.substr(2, End == std::string_view::npos ? std::string_view::npos : End - 2);
-				if (!Number(Value, Cost.Most, Cost.Into))
+				if (!Number(Value, Cost.Most, *Cost.Into))
 				{
 					return false;
 				}
 				Costs = End == std::string_view::npos ? std::string_view() : Costs.substr(End + 1);
 			}
-			if (!Costs.empty() || Memory < 8 * Lanes || uint64_t(Passes) * Memory > MostPassesTimesMemory || !FromBase64(Parts[4], EBase64::Plain, Salt) || !FromBase64(Parts[5], EBase64::Plain, Want) || Salt.size() < 8 || Want.size() < 16 || Want.size() > 64)
+			if (!Costs.empty() || Memory < 8 * Lanes || NumberAs<uint64_t>(Passes) * Memory > MostPassesTimesMemory || !FromBase64(Parts.at(4), EBase64::Plain, Salt) || !FromBase64(Parts.at(5), EBase64::Plain, Want) || Salt.size() < 8 || Want.size() < 16 || Want.size() > 64)
 			{
 				return false;
 			}
-			const bool bMatch = SameSecret(Argon2id(Password, Salt, Passes, Memory, Lanes, {}, {}, Want.size()), Want);
+			const bool bMatch = SameSecret(HashAgreedOn([&]
+			{ return Argon2id(Password, Salt, Passes, Memory, Lanes, {}, {}, Want.size()); }, Want),
+			                               Want);
 			bReplace = bMatch && (Memory != MemoryNowKiB || Passes != PassesNow || Lanes != LanesNow);
 			return bMatch;
 		}
@@ -257,13 +363,16 @@ namespace Strata::Core::Crypto
 		// The pieces of Odoo's (passlib) $pbkdf2-sha512$rounds$salt$hash.
 		bool CheckPbkdf2(std::string_view Password, const std::vector<std::string_view>& Parts, bool& bReplace)
 		{
-			std::string Salt, Want;
+			std::string Salt;
+			std::string Want;
 			uint32_t Rounds = 0;
-			if (!Number(Parts[2], MostRounds, Rounds) || !FromBase64(Parts[3], EBase64::Passlib, Salt) || !FromBase64(Parts[4], EBase64::Passlib, Want) || Want.size() != 64)
+			if (!Number(Parts.at(2), MostRounds, Rounds) || !FromBase64(Parts.at(3), EBase64::Passlib, Salt) || !FromBase64(Parts.at(4), EBase64::Passlib, Want) || Want.size() != 64)
 			{
 				return false;
 			}
-			const bool bMatch = SameSecret(Pbkdf2Sha512(Password, Salt, Rounds, Want.size()), Want);
+			const bool bMatch = SameSecret(HashAgreedOn([&]
+			{ return Pbkdf2Sha512(Password, Salt, Rounds, Want.size()); }, Want),
+			                               Want);
 			bReplace = bMatch;
 			return bMatch;
 		}
@@ -273,11 +382,11 @@ namespace Strata::Core::Crypto
 	{
 		bReplace = false;
 		const std::vector<std::string_view> Parts = Pieces(Kept);
-		if (Parts.size() == 6 && Parts[0].empty() && Parts[1] == "argon2id" && Parts[2] == "v=19")
+		if (Parts.size() == 6 && Parts.at(0).empty() && Parts.at(1) == "argon2id" && Parts.at(2) == "v=19")
 		{
 			return CheckArgon2id(Password, Parts, bReplace);
 		}
-		if (Parts.size() == 5 && Parts[0].empty() && Parts[1] == "pbkdf2-sha512")
+		if (Parts.size() == 5 && Parts.at(0).empty() && Parts.at(1) == "pbkdf2-sha512")
 		{
 			return CheckPbkdf2(Password, Parts, bReplace);
 		}

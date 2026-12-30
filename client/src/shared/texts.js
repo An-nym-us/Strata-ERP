@@ -20,15 +20,15 @@ const PROBLEMS = {
   passkey_there: 'This device has a passkey of yours for this server already.',
   passkey_stopped: 'No passkey was used. Try again, or use your password.',
   begin_again: 'That took too long, or too many wrong codes were typed. Begin again.',
-  first_password: "This is the password every new database begins with. Change it on the server's own computer first.",
-}
-
-export function problemText(failure) {
-  return PROBLEMS[failure.code] ? t(PROBLEMS[failure.code]) : failure.message || String(failure)
+  first_password: "This is the password every new database begins with, and it opens nothing. Log in with the code on the server's console, or set a password there.",
 }
 
 export function t(source, ...args) {
   const table = TEXTS[session.lang] || TEXTS[session.lang.split('_')[0]]
   const text = (table && table[source]) || source
-  return text.replace(/\{(\d+)\}/g, (whole, index) => (index < args.length ? String(args[index]) : whole))
+  return text.replace(/\{(\d+)\}/gu, (whole, index) => (index < args.length ? String(args[index]) : whole))
+}
+
+export function problemText(failure) {
+  return PROBLEMS[failure.code] ? t(PROBLEMS[failure.code]) : failure.message || String(failure)
 }

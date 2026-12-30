@@ -47,7 +47,10 @@ function Start-Target([string]$Key, [int]$For) {
     $folders = @($corpus, (Join-Path $fuzz "seeds\$Key")) + $(if ($deadline) { @() } else { @($finds) }) | Where-Object { Test-Path $_ }
     # A long run grows inputs up to a megabyte, where what needs size shows (314); a short one keeps to 64 KB, to go far in little time.
     $longest = if ($deadline) { 1048576 } else { 65536 }
-    $arguments = @("-max_total_time=$For", "-timeout=10", "-rss_limit_mb=2048", "-malloc_limit_mb=1024", "-max_len=$longest", "-print_final_stats=1",
+    # An input that takes this many seconds is a find. The mail targets speak to a pretended server over an encrypted connection, each
+    # step of which may wait the few seconds of mail_patience: on a busy computer that came to ten with nothing wrong.
+    $patience = if ($Key -like "*Mail*") { 60 } else { 10 }
+    $arguments = @("-max_total_time=$For", "-timeout=$patience", "-rss_limit_mb=2048", "-malloc_limit_mb=1024", "-max_len=$longest", "-print_final_stats=1",
         "`"-artifact_prefix=$($finds -replace '\\', '/')/`"") + ($folders | ForEach-Object { "`"$_`"" })
     $log = Join-Path $out "fuzz-$Key.log"
     $process = Start-Process -FilePath (Join-Path $out "fuzz_$Key.exe") -ArgumentList $arguments -WorkingDirectory $out -NoNewWindow -PassThru -RedirectStandardError $log -RedirectStandardOutput "$log.out"

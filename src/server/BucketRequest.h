@@ -16,18 +16,18 @@ namespace Strata::Server
 	// Where the bucket is and who asks: s3_... in strata.conf.
 	struct FBucketPlace
 	{
-		std::string Address; // "https://s3.eu-central-1.amazonaws.com", "http://127.0.0.1:9000"
-		std::string Region = "us-east-1", Bucket, AccessKey, SecretKey;
-		std::string Certificates; // a PEM file with who signed the store's certificate, when the system does not know them
+		std::string Address{}; // "https://s3.eu-central-1.amazonaws.com", "http://127.0.0.1:9000"
+		std::string Region = "us-east-1", Bucket{}, AccessKey{}, SecretKey{};
+		std::string Certificates{}; // a PEM file with who signed the store's certificate, when the system does not know them
 	};
 
 	// One request. Names and values are as they are meant: they are escaped for the address where it is made.
 	struct FBucketRequest
 	{
-		std::string Method = "GET", Object; // the object's name; empty: the bucket itself
-		std::map<std::string, std::string> Query;
-		std::map<std::string, std::string> Headers; // in small letters; signed with the rest
-		std::string_view Body;
+		std::string Method = "GET", Object = {}; // the object's name; empty: the bucket itself
+		std::map<std::string, std::string> Query = {};
+		std::map<std::string, std::string> Headers = {}; // in small letters; signed with the rest
+		std::string_view Body = {};
 	};
 
 	struct FBucketAnswer
@@ -45,8 +45,8 @@ namespace Strata::Server
 	};
 	struct FBucketList
 	{
-		std::vector<FBucketObject> Objects;
-		std::string More; // what to ask with for those that follow; empty: these are the last
+		std::vector<FBucketObject> Objects{};
+		std::string More{}; // what to ask with for those that follow; empty: these are the last
 	};
 
 	// What an address in the settings is refused for; empty when it can be used. What is not encrypted is only for a store on
@@ -71,14 +71,16 @@ namespace Strata::Server
 		~FBucket();
 		FBucket(const FBucket&) = delete;
 		FBucket& operator=(const FBucket&) = delete;
+		FBucket(FBucket&&) = delete;
+		FBucket& operator=(FBucket&&) = delete;
 
-		FBucketAnswer Ask(const FBucketRequest& Request) const;
+		[[nodiscard]] FBucketAnswer Ask(const FBucketRequest& Request) const;
 		// The objects whose names begin so, in the order of their names; from `More` of a list on.
-		FBucketList List(const std::string& Beginning, const std::string& More) const;
+		[[nodiscard]] FBucketList List(const std::string& Beginning, const std::string& More) const;
 		// Copies an object to another name in the bucket, its bytes never passing here (CopyObject). The status is 200 only when
 		// the store says it copied: Amazon may answer 200 and put an error inside.
 		FBucketAnswer Copy(const std::string& From, const std::string& To) const;
-		const std::string& Name() const
+		[[nodiscard]] const std::string& Name() const noexcept
 		{
 			return Place.Bucket;
 		}

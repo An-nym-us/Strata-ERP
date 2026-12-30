@@ -50,35 +50,40 @@ namespace Strata::Core::Auth
 	class FSessionRows
 	{
 	public:
-		explicit FSessionRows(const Strata::FEnv& InSystem)
+		explicit FSessionRows(const Strata::FEnv& InSystem) noexcept
 			: System(InSystem)
 		{
 		}
+		FSessionRows(const FSessionRows&) = delete;
+		FSessionRows& operator=(const FSessionRows&) = delete;
+		FSessionRows(FSessionRows&&) = delete;
+		FSessionRows& operator=(FSessionRows&&) = delete;
+		~FSessionRows() = default;
 		// The row of a login's token, and of a browser's; empty when there is none.
-		FRecordset Login(std::string_view Token) const;
-		FRecordset Browser(std::string_view Device) const;
+		[[nodiscard]] FRecordset Login(std::string_view Token) const;
+		[[nodiscard]] FRecordset Browser(std::string_view Device) const;
 		// The same login, its user kept to this transaction before it is read (LockUser): somebody may be
 		// logging in with it, or changing their password in it, at this moment.
-		FRecordset KeptLogin(std::string_view Token) const;
+		[[nodiscard]] FRecordset KeptLogin(std::string_view Token) const;
 		// The login or browser of this number, kept in the same way.
-		FRecordset Kept(st_id Id) const;
+		[[nodiscard]] FRecordset Kept(st_id Id) const;
 		// The logins of a user that have not ended, the last used first.
-		FRecordset OpenOf(st_id Uid) const;
+		[[nodiscard]] FRecordset OpenOf(st_id Uid) const;
 		// The browsers of theirs that are trusted to come back without a code.
-		FRecordset TrustedOf(st_id Uid) const;
+		[[nodiscard]] FRecordset TrustedOf(st_id Uid) const;
 
 		// Opens a login for a user, or keeps a browser of theirs as known, each in one statement. `TrustedUntil`: for a
 		// browser let off the second step.
-		FAddedRow AddLogin(st_id Uid, const FNewLogin& What) const;
-		FAddedRow AddBrowser(st_id Uid, int64_t TrustedUntil, const FWhere& Where) const;
+		[[nodiscard]] FAddedRow AddLogin(st_id Uid, const FNewLogin& What) const;
+		[[nodiscard]] FAddedRow AddBrowser(st_id Uid, int64_t TrustedUntil, const FWhere& Where) const;
 		// How long a user's login lasts without being used, in seconds: what their roles say, else the settings, a day at the
 		// least. Worked out in this transaction.
-		int64_t LifeOf(st_id Uid) const;
+		[[nodiscard]] int64_t LifeOf(st_id Uid) const;
 
 	private:
 		FRecordset OfToken(std::string_view Token, const char* Kind) const;
-		FRecordset KeptWhere(const FDomain& Which) const;
-		FAddedRow Add(FVals Values, int64_t Seconds) const;
+		[[nodiscard]] FRecordset KeptWhere(const FDomain& Which) const;
+		[[nodiscard]] FAddedRow Add(FVals Values, int64_t Seconds) const;
 		const Strata::FEnv& System;
 	};
 } // namespace Strata::Core::Auth

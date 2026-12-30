@@ -3,9 +3,15 @@
 // Dates and times, rounding and dividing numbers, as apps see them (part of Strata/Sdk.h).
 #pragma once
 
-#include "SdkText.h"
+#include "SdkChecks.h"
 
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <compare>
+#include <functional>
 #include <limits>
+#include <ranges>
 #include <type_traits>
 
 namespace Strata
@@ -13,34 +19,36 @@ namespace Strata
 
 	// ---- dates and times -------------------------------------------------------
 
+	using FDays = std::chrono::days; // whole days, as a calendar counts them
+
 	namespace Detail
 	{
 		// Days since 1970-01-01 for a calendar date, and back.
-		constexpr int64_t DaysFromCivil(int64_t Year, unsigned Month, unsigned Day)
+		constexpr int64_t DaysFromCivil(int64_t Year, unsigned Month, unsigned Day) noexcept
 		{
-			Year -= Month <= 2;
+			Year -= static_cast<int64_t>(Month <= 2);
 			const int64_t Era = (Year >= 0 ? Year : Year - 399) / 400;
-			const unsigned YearOfEra = static_cast<unsigned>(Year - Era * 400);
-			const unsigned DayOfYear = (153 * (Month > 2 ? Month - 3 : Month + 9) + 2) / 5 + Day - 1;
-			const unsigned DayOfEra = YearOfEra * 365 + YearOfEra / 4 - YearOfEra / 100 + DayOfYear;
-			return Era * 146097 + static_cast<int64_t>(DayOfEra) - 719468;
+			const auto YearOfEra = NumberCutTo<unsigned>(Year - (Era * 400));
+			const unsigned DayOfYear = (((153 * (Month > 2 ? Month - 3 : Month + 9)) + 2) / 5) + Day - 1;
+			const unsigned DayOfEra = (YearOfEra * 365) + (YearOfEra / 4) - (YearOfEra / 100) + DayOfYear;
+			return (Era * 146097) + static_cast<int64_t>(DayOfEra) - 719468;
 		}
-		constexpr void CivilFromDays(int64_t Days, int& Year, int& Month, int& Day)
+		constexpr void CivilFromDays(int64_t Days, int& Year, int& Month, int& Day) noexcept
 		{
 			Days += 719468;
 			const int64_t Era = (Days >= 0 ? Days : Days - 146096) / 146097;
-			const unsigned DayOfEra = static_cast<unsigned>(Days - Era * 146097);
-			const unsigned YearOfEra = (DayOfEra - DayOfEra / 1460 + DayOfEra / 36524 - DayOfEra / 146096) / 365;
-			const unsigned DayOfYear = DayOfEra - (365 * YearOfEra + YearOfEra / 4 - YearOfEra / 100);
-			const unsigned Shifted = (5 * DayOfYear + 2) / 153;
-			Day = static_cast<int>(DayOfYear - (153 * Shifted + 2) / 5 + 1);
-			Month = static_cast<int>(Shifted < 10 ? Shifted + 3 : Shifted - 9);
-			Year = static_cast<int>(static_cast<int64_t>(YearOfEra) + Era * 400 + (Month <= 2 ? 1 : 0));
+			const auto DayOfEra = NumberCutTo<unsigned>(Days - (Era * 146097));
+			const unsigned YearOfEra = (DayOfEra - (DayOfEra / 1460) + (DayOfEra / 36524) - (DayOfEra / 146096)) / 365;
+			const unsigned DayOfYear = DayOfEra - ((365 * YearOfEra) + (YearOfEra / 4) - (YearOfEra / 100));
+			const unsigned Shifted = ((5 * DayOfYear) + 2) / 153;
+			Day = NumberCutTo<int>(DayOfYear - (((153 * Shifted) + 2) / 5) + 1);
+			Month = NumberCutTo<int>(Shifted < 10 ? Shifted + 3 : Shifted - 9);
+			Year = NumberCutTo<int>(static_cast<int64_t>(YearOfEra) + (Era * 400) + (Month <= 2 ? 1 : 0));
 		}
 		// Reads the one character `Sign` at `At`; false if another, or none, is there.
 		inline bool ReadSign(std::string_view Text, size_t& At, char Sign)
 		{
-			if (At >= Text.size() || Text[At] != Sign)
+			if (At >= Text.size() || Text.at(At) != Sign)
 			{
 				return false;
 			}
@@ -55,29 +63,53 @@ namespace Strata
 				return false;
 			}
 			Out = 0;
-			for (size_t Index = 0; Index < Digits; ++Index)
+			for (const char Digit : Text.substr(At, Digits))
 			{
-				const char MethodChain = Text[At + Index];
-				if (MethodChain < '0' || MethodChain > '9')
+				if (Digit < '0' || Digit > '9')
 				{
 					return false;
 				}
-				Out = Out * 10 + (MethodChain - '0');
+				Out = (Out * 10) + (Digit - '0');
 			}
 			At += Digits;
 			return true;
 		}
-		inline void PutDigits(std::string& Out, int64_t Number, int Digits)
+		// Adds the last `Digits` digits of a number, with zeros before them.
+		inline void PutDigits(std::string& Out, int64_t Number, size_t Digits)
 		{
-			char Buffer[12];
-			for (int Index = Digits; Index-- > 0;)
+			const size_t Before = Out.size();
+			Out.append(Digits, '0');
+			for (size_t Place = Out.size(); Place > Before; --Place)
 			{
-				Buffer[Index] = static_cast<char>('0' + Number % 10);
+				Out.at(Place - 1) = NumberAs<char>('0' + (Number % 10));
 				Number /= 10;
 			}
-			Out.append(Buffer, static_cast<size_t>(Digits));
 		}
-		constexpr int64_t MicrosPerDay = 86400000000LL;
+		constexpr int64_t MicrosPerSecond = 1000000, MicrosPerMinute = 60 * MicrosPerSecond, MicrosPerHour = 60 * MicrosPerMinute, MicrosPerDay = 24 * MicrosPerHour;
+
+		// Whether a number is exactly nothing, 0 or -0; one that is no number is not.
+		inline bool IsNothing(double Value) noexcept
+		{
+			return std::fpclassify(Value) == FP_ZERO;
+		}
+		// Whether two values are the very same. For fractions that is to the last bit, for where a stored value is looked
+		// for again; what was worked out is compared rounded (RoundTo).
+		template <class TLeft, class TRight>
+		bool IsExactly(const TLeft& Left, const TRight& Right) noexcept(std::is_nothrow_invocable_v<std::equal_to<>, const TLeft&, const TRight&>)
+		{
+			if constexpr (std::is_floating_point_v<TLeft> && std::is_arithmetic_v<TRight>)
+			{
+				return std::is_eq(static_cast<double>(Left) <=> static_cast<double>(Right));
+			}
+			else if constexpr (std::is_array_v<TRight>)
+			{
+				return Left == std::data(Right); // a text in quotes, up to its end
+			}
+			else
+			{
+				return Left == Right;
+			}
+		}
 	} // namespace Detail
 
 	// A number kept to so many decimals, halves away from zero: RoundDigits(2.675, 2)
@@ -85,19 +117,20 @@ namespace Strata
 	// bit first, as Odoo does.
 	inline double RoundDigits(double Value, int Digits)
 	{
-		if (Value == 0 || Digits < 0 || Digits > 15)
+		if (Detail::IsNothing(Value) || Digits < 0 || Digits > 15)
 		{
 			return Value;
 		}
-		static constexpr double Powers[] = {1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15};
-		double Scaled = Value * Powers[Digits];
+		static constexpr std::array<double, 16> Powers{{1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15}};
+		const double Power = Powers.at(NumberCutTo<size_t>(Digits));
+		double Scaled = Value * Power;
 		Scaled += std::copysign(std::ldexp(1.0, std::ilogb(Scaled) - 52), Scaled);
-		return std::round(Scaled) / Powers[Digits];
+		return std::round(Scaled) / Power;
 	}
 	// The same, to the nearest multiple of `Rounding`: 0.01 for cents, 0.05 for five-cent steps, 1 for whole units.
-	inline double RoundTo(double Value, double Rounding)
+	inline double RoundTo(double Value, double Rounding) noexcept
 	{
-		if (Value == 0 || !(Rounding > 0))
+		if (Detail::IsNothing(Value) || !(Rounding > 0))
 		{
 			return Value;
 		}
@@ -117,20 +150,20 @@ namespace Strata
 	// that overflows (the lowest number by -1), or for fractions a result that is no finite number. It never crashes,
 	// and never gives an infinity to be stored. Both numbers are of one type: say which where they are not.
 	template <typename TNumber>
-	TNumber SafeDivide(TNumber Top, TNumber Bottom, TNumber Fallback = TNumber())
+	TNumber SafeDivide(TNumber Top, TNumber Bottom, TNumber Fallback = TNumber()) noexcept
 	{
 		static_assert(std::is_arithmetic_v<TNumber> && !std::is_same_v<TNumber, bool>, "SafeDivide divides numbers");
-		if (Bottom == 0)
-		{
-			return Fallback;
-		}
 		if constexpr (std::is_floating_point_v<TNumber>)
 		{
-			const TNumber Result = Top / Bottom;
+			const TNumber Result = Detail::IsNothing(static_cast<double>(Bottom)) ? Fallback : Top / Bottom;
 			return std::isfinite(Result) ? Result : Fallback;
 		}
 		else
 		{
+			if (Bottom == 0)
+			{
+				return Fallback;
+			}
 			if constexpr (std::is_signed_v<TNumber>)
 			{
 				if (Top == (std::numeric_limits<TNumber>::min)() && Bottom == -1) // in brackets: windows.h may have made min a macro
@@ -147,38 +180,46 @@ namespace Strata
 	{
 		int64_t Days = 0; // since 1970-01-01
 
-		static FDateValue Of(int Year, int Month, int Day)
+		static constexpr FDateValue Of(int Year, int Month, int Day) noexcept
 		{
-			return FDateValue{Detail::DaysFromCivil(Year, static_cast<unsigned>(Month), static_cast<unsigned>(Day))};
+			return FDateValue{Detail::DaysFromCivil(Year, NumberCutTo<unsigned>(Month), NumberCutTo<unsigned>(Day))};
 		}
 		// Today's date, in UTC.
-		static FDateValue Today()
+		static FDateValue Today() noexcept
 		{
 			const int64_t Seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 			return FDateValue{Seconds >= 0 ? Seconds / 86400 : -((-Seconds + 86399) / 86400)};
 		}
-		int Year() const
+		[[nodiscard]] int Year() const noexcept
 		{
-			int YearNumber, MonthNumber, DayNumber;
+			int YearNumber = 0;
+			int MonthNumber = 0;
+			int DayNumber = 0;
 			Detail::CivilFromDays(Days, YearNumber, MonthNumber, DayNumber);
 			return YearNumber;
 		}
-		int Month() const
+		[[nodiscard]] int Month() const noexcept
 		{
-			int YearNumber, MonthNumber, DayNumber;
+			int YearNumber = 0;
+			int MonthNumber = 0;
+			int DayNumber = 0;
 			Detail::CivilFromDays(Days, YearNumber, MonthNumber, DayNumber);
 			return MonthNumber;
 		}
-		int Day() const
+		[[nodiscard]] int Day() const noexcept
 		{
-			int YearNumber, MonthNumber, DayNumber;
+			int YearNumber = 0;
+			int MonthNumber = 0;
+			int DayNumber = 0;
 			Detail::CivilFromDays(Days, YearNumber, MonthNumber, DayNumber);
 			return DayNumber;
 		}
 		// As Odoo writes it: "2026-12-31".
-		std::string ToString() const
+		[[nodiscard]] std::string ToString() const
 		{
-			int YearNumber, MonthNumber, DayNumber;
+			int YearNumber = 0;
+			int MonthNumber = 0;
+			int DayNumber = 0;
 			Detail::CivilFromDays(Days, YearNumber, MonthNumber, DayNumber);
 			std::string Out;
 			if (YearNumber < 0)
@@ -197,7 +238,9 @@ namespace Strata
 		static bool Parse(std::string_view Text, FDateValue& Out)
 		{
 			size_t At = 0;
-			int YearNumber = 0, MonthNumber = 0, DayNumber = 0;
+			int YearNumber = 0;
+			int MonthNumber = 0;
+			int DayNumber = 0;
 			if (!Detail::ReadDigits(Text, At, 4, YearNumber) || !Detail::ReadSign(Text, At, '-') || !Detail::ReadDigits(Text, At, 2, MonthNumber) || !Detail::ReadSign(Text, At, '-') || !Detail::ReadDigits(Text, At, 2, DayNumber) || At != Text.size() || MonthNumber < 1 || MonthNumber > 12 || DayNumber < 1) // untested (without "MonthNumber < 1"; without "MonthNumber > 12"; without "DayNumber < 1"): the day made of them is then another, and refused below
 			{
 				return false;
@@ -210,16 +253,16 @@ namespace Strata
 			Out = Made;
 			return true;
 		}
-		FDateValue operator+(int64_t More) const
+		FDateValue operator+(int64_t More) const noexcept
 		{
 			return FDateValue{Days + More};
 		}
-		FDateValue operator-(int64_t Fewer) const
+		FDateValue operator-(int64_t Fewer) const noexcept
 		{
 			return FDateValue{Days - Fewer};
 		}
 		// The number of days from `Other` to this date.
-		int64_t operator-(FDateValue Other) const
+		int64_t operator-(FDateValue Other) const noexcept
 		{
 			return Days - Other.Days;
 		}
@@ -231,34 +274,34 @@ namespace Strata
 	{
 		int64_t Micros = 0; // since 1970-01-01 00:00:00 UTC
 
-		static FDatetimeValue Now()
+		static FDatetimeValue Now() noexcept
 		{
 			return FDatetimeValue{std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count()};
 		}
-		static FDatetimeValue Of(int Year, int Month, int Day, int Hour = 0, int Minute = 0, int Second = 0)
+		static constexpr FDatetimeValue Of(int Year, int Month, int Day, int Hour = 0, int Minute = 0, int Second = 0) noexcept
 		{
-			return FDatetimeValue{FDateValue::Of(Year, Month, Day).Days * Detail::MicrosPerDay + (Hour * 3600LL + Minute * 60LL + Second) * 1000000LL};
+			return FDatetimeValue{(FDateValue::Of(Year, Month, Day).Days * Detail::MicrosPerDay) + (Hour * Detail::MicrosPerHour) + (Minute * Detail::MicrosPerMinute) + (Second * Detail::MicrosPerSecond)};
 		}
-		FDateValue Date() const
+		[[nodiscard]] FDateValue Date() const noexcept
 		{
 			return FDateValue{Micros >= 0 ? Micros / Detail::MicrosPerDay : -((-Micros + Detail::MicrosPerDay - 1) / Detail::MicrosPerDay)};
 		}
 		// As Odoo writes it: "2026-12-31 23:59:59", with the fraction of a second after it when there is one.
-		std::string ToString() const
+		[[nodiscard]] std::string ToString() const
 		{
 			const FDateValue Day = Date();
-			int64_t Rest = Micros - Day.Days * Detail::MicrosPerDay;
+			const int64_t Rest = Micros - (Day.Days * Detail::MicrosPerDay);
 			std::string Out = Day.ToString();
 			Out += ' ';
-			Detail::PutDigits(Out, Rest / 3600000000LL, 2);
+			Detail::PutDigits(Out, Rest / Detail::MicrosPerHour, 2);
 			Out += ':';
-			Detail::PutDigits(Out, Rest / 60000000LL % 60, 2);
+			Detail::PutDigits(Out, Rest / Detail::MicrosPerMinute % 60, 2);
 			Out += ':';
-			Detail::PutDigits(Out, Rest / 1000000LL % 60, 2);
-			if (Rest % 1000000LL)
+			Detail::PutDigits(Out, Rest / Detail::MicrosPerSecond % 60, 2);
+			if ((Rest % Detail::MicrosPerSecond) != 0)
 			{
 				Out += '.';
-				Detail::PutDigits(Out, Rest % 1000000LL, 6);
+				Detail::PutDigits(Out, Rest % Detail::MicrosPerSecond, 6);
 			}
 			return Out;
 		}
@@ -274,8 +317,10 @@ namespace Strata
 			if (Text.size() > 10)
 			{
 				size_t At = 11;
-				int HourNumber = 0, MinuteNumber = 0, SecondNumber = 0;
-				if ((Text[10] != ' ' && Text[10] != 'T') || !Detail::ReadDigits(Text, At, 2, HourNumber) || !Detail::ReadSign(Text, At, ':') ||
+				int HourNumber = 0;
+				int MinuteNumber = 0;
+				int SecondNumber = 0;
+				if ((Text.at(10) != ' ' && Text.at(10) != 'T') || !Detail::ReadDigits(Text, At, 2, HourNumber) || !Detail::ReadSign(Text, At, ':') ||
 				    !Detail::ReadDigits(Text, At, 2, MinuteNumber) || HourNumber > 23 || MinuteNumber > 59)
 				{
 					return false;
@@ -287,16 +332,16 @@ namespace Strata
 						return false;
 					}
 				}
-				Micros += (HourNumber * 3600LL + MinuteNumber * 60LL + SecondNumber) * 1000000LL;
-				if (At < Text.size() && Text[At] == '.')
+				Micros += (HourNumber * Detail::MicrosPerHour) + (MinuteNumber * Detail::MicrosPerMinute) + (SecondNumber * Detail::MicrosPerSecond);
+				if (At < Text.size() && Text.at(At) == '.')
 				{
 					int64_t Scale = 100000;
-					for (++At; At < Text.size() && Text[At] >= '0' && Text[At] <= '9'; ++At, Scale /= 10)
+					for (++At; At < Text.size() && Text.at(At) >= '0' && Text.at(At) <= '9'; ++At, Scale /= 10)
 					{
-						Micros += (Text[At] - '0') * Scale;
+						Micros += (int64_t{Text.at(At)} - '0') * Scale;
 					}
 				}
-				if (At < Text.size() && Text[At] == 'Z')
+				if (At < Text.size() && Text.at(At) == 'Z')
 				{
 					++At;
 				}
@@ -308,7 +353,7 @@ namespace Strata
 			Out = FDatetimeValue{Micros};
 			return true;
 		}
-		FDatetimeValue AddSeconds(double Seconds) const
+		[[nodiscard]] FDatetimeValue AddSeconds(double Seconds) const noexcept
 		{
 			// A time further away than can be counted is the furthest there is.
 			const double Added = Seconds * 1e6;
@@ -318,22 +363,22 @@ namespace Strata
 			}
 			return FDatetimeValue{Micros + static_cast<int64_t>(Added)};
 		}
-		FDatetimeValue AddDays(double Count) const
+		[[nodiscard]] FDatetimeValue AddDays(double Count) const noexcept
 		{
 			return AddSeconds(Count * 86400);
 		}
 		// The seconds from `Other` to this moment.
-		double operator-(FDatetimeValue Other) const
+		double operator-(FDatetimeValue Other) const noexcept
 		{
 			return static_cast<double>(Micros - Other.Micros) / 1e6;
 		}
 		auto operator<=>(const FDatetimeValue&) const = default;
 	};
-	inline FDateValue Today()
+	inline FDateValue Today() noexcept
 	{
 		return FDateValue::Today();
 	}
-	inline FDatetimeValue Now()
+	inline FDatetimeValue Now() noexcept
 	{
 		return FDatetimeValue::Now();
 	}

@@ -1,11 +1,25 @@
 // The check of a database's apps against the libraries that are mounted: every problem at once, before anything is opened.
 #include "mounting/AppProblems.h"
+#include "Strata/Host.h"
+#include "Strata/Sdk.h"
+#include "models/Definitions.h"
+#include "models/Registry.h"
+#include "mounting/AppLibraries.h"
 #include "mounting/AppOrder.h"
 #include "mounting/AppVersions.h"
 #include "mounting/Runtime.h"
 #include "mounting/StoredApps.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <format>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -24,16 +38,17 @@ namespace Strata::Core
 	std::string NotMounted(const FRuntime& Runtime, const std::string& Name)
 	{
 		const FAppLibraries::FRefusal* const Refused = Runtime.Libraries.RefusalOf(Name);
-		return "app '" + Name + "' is not mounted" + (!Refused ? std::string(": no library for it was found") : ": its library was refused: " + Refused->Path + ": " + Refused->Why);
+		return "app '" + Name + "' is not mounted" + ((Refused == nullptr) ? std::string(": no library for it was found") : ": its library was refused: " + Refused->Path + ": " + Refused->Why);
 	}
 
 	std::string BuildProblems(const FMountedApps& Apps, const FAppDef& App, const std::map<std::string, std::string>& Choices, std::vector<FAppProblem>& Out)
 	{
-		std::string Key, Seen;
+		std::string Key;
+		std::string Seen;
 		for (const FAppDef::FNeed& Need : App.Needs)
 		{
 			const FAppDef* const NeededApp = Apps.Find(Need.App);
-			if (Need.Built.empty() || !NeededApp)
+			if (Need.Built.empty() || (NeededApp == nullptr))
 			{
 				continue; // nothing recorded, or said by NeedsProblems
 			}
@@ -43,13 +58,13 @@ namespace Strata::Core
 			if (MajorVersion(Need.Built) != MajorVersion(Other.Version))
 			{
 				Out.push_back(Problem(FAppProblem::Error, App.Name,
-				                      "app '" + App.Name + "' was built against " + Saw + ", and " + Now + " is mounted: a new major version breaks what was built against an older one. Rebuild " + App.Name + ", or switch it off"));
+				                      std::format("app '{0}' was built against {1}, and {2} is mounted: a new major version breaks what was built against an older one. Rebuild {0}, or switch it off", App.Name, Saw, Now)));
 			}
 			// A newer version of the same major one keeps all it had: nothing has to be built again for it.
 			else if (const int Moved = CompareVersions(Need.Built, Other.Version); Moved > 0 || (Moved == 0 && !Need.Interface.empty() && !Other.Interface.empty() && Need.Interface != Other.Interface))
 			{
 				Key += (Key.empty() ? "" : ", ") + Need.App + " " + Other.Version + ":" + Other.Interface;
-				Seen += (Seen.empty() ? "" : "; ") + Saw + ", and " + Now + " is mounted";
+				Seen.append(Seen.empty() ? "" : "; ").append(Saw).append(", and ").append(Now).append(" is mounted");
 			}
 		}
 		if (Key.empty())
@@ -82,6 +97,11 @@ namespace Strata::Core
 				Want.insert("base");
 				Off.clear();
 			}
+			FStartCheck(const FStartCheck&) = delete;
+			FStartCheck& operator=(const FStartCheck&) = delete;
+			FStartCheck(FStartCheck&&) = delete;
+			FStartCheck& operator=(FStartCheck&&) = delete;
+			~FStartCheck() = default;
 
 			std::vector<FAppProblem> Run()
 			{
@@ -108,11 +128,11 @@ namespace Strata::Core
 			{
 				for (const auto& [App, Choice] : Stored.Choices)
 				{
-					if (Choice == "off" && Want.count(App) && App != "base")
+					if (Choice == "off" && (Want.contains(App)) && App != "base")
 					{
 						Off.insert(App);
 						Say(FAppProblem::Note, App,
-						    "app '" + App + "' is switched off by the admin: nothing of it runs or shows, its tables and records are kept (strata apps check --on " + App + " brings it back)");
+						    std::format("app '{0}' is switched off by the admin: nothing of it runs or shows, its tables and records are kept (strata apps check --on {0} brings it back)", App));
 					}
 				}
 			}
@@ -123,19 +143,19 @@ namespace Strata::Core
 				std::vector<std::string> Look(Want.begin(), Want.end());
 				for (size_t At = 0; At < Look.size(); ++At) // grows: what is installed along may need another in turn
 				{
-					const std::string Name = Look[At];
+					const std::string Name = Look.at(At);
 					const FAppDef* const App = Runtime.Apps.Find(Name);
-					if (!App || Off.count(Name))
+					if ((App == nullptr) || (Off.contains(Name)))
 					{
 						continue;
 					}
 					for (const std::string& NeededApp : App->Depends)
 					{
-						if (Runtime.Apps.Find(NeededApp) && Want.insert(NeededApp).second)
+						if ((Runtime.Apps.Find(NeededApp) != nullptr) && Want.insert(NeededApp).second)
 						{
 							Stored.Installed.insert(NeededApp);
 							Look.push_back(NeededApp);
-							Say(FAppProblem::Note, NeededApp, "app '" + NeededApp + "' is installed along: '" + Name + "' needs it since its last version");
+							Say(FAppProblem::Note, NeededApp, std::format("app '{}' is installed along: '{}' needs it since its last version", NeededApp, Name));
 						}
 					}
 				}
@@ -149,16 +169,16 @@ namespace Strata::Core
 					for (const std::string& Name : Want)
 					{
 						const FAppDef* const App = Runtime.Apps.Find(Name);
-						if (Off.count(Name) || !App)
+						if ((Off.contains(Name)) || (App == nullptr))
 						{
 							continue;
 						}
 						for (const std::string& NeededApp : App->Depends)
 						{
-							if (Off.count(NeededApp))
+							if (Off.contains(NeededApp))
 							{
 								Off.insert(Name);
-								Say(FAppProblem::Note, Name, "app '" + Name + "' is switched off too: it needs '" + NeededApp + "', which is switched off");
+								Say(FAppProblem::Note, Name, std::format("app '{}' is switched off too: it needs '{}', which is switched off", Name, NeededApp));
 								bMore = true;
 								break;
 							}
@@ -172,7 +192,7 @@ namespace Strata::Core
 				std::set<std::string> Active;
 				for (const std::string& Name : Want)
 				{
-					if (!Off.count(Name))
+					if (!Off.contains(Name))
 					{
 						Active.insert(Name);
 					}
@@ -186,9 +206,9 @@ namespace Strata::Core
 			void CheckLibrary(const std::string& Name)
 			{
 				const FAppDef* const App = Runtime.Apps.Find(Name);
-				if (!App)
+				if (App == nullptr)
 				{
-					if (Off.count(Name)) // one that would run is said above
+					if (Off.contains(Name)) // one that would run is said above
 					{
 						Say(FAppProblem::Note, Name, NotMounted(Runtime, Name) + ". It is switched off, so the database opens without it");
 					}
@@ -200,11 +220,11 @@ namespace Strata::Core
 					Say(FAppProblem::Error, Name,
 					    "app '" + Name + "' is at version " + App->Version + " in its library, older than the database, which has it at " + Was->second + ": mount that version or a newer one");
 				}
-				if (!Off.count(Name))
+				if (!Off.contains(Name))
 				{
 					BuildProblems(Runtime.Apps, *App, Stored.Choices, Out);
 					const FAppLibraries::FWeak* const Weak = Runtime.Libraries.FindWeak(Name);
-					if (Weak && Weak->bRuns) // untested (without "Weak->bRuns"): a library that does not run is no mounted app
+					if ((Weak != nullptr) && Weak->bRuns) // untested (without "Weak->bRuns"): a library that does not run is no mounted app
 					{
 						Say(FAppProblem::Note, Name, "app '" + Name + "' runs anyway, as the admin chose, though it was built without " + Weak->Missing);
 					}
@@ -215,7 +235,7 @@ namespace Strata::Core
 			FStoredApps& Stored;
 			std::set<std::string>& Off;
 			std::set<std::string> Want; // every app to look at: the installed ones, base and what is installed along
-			std::vector<FAppProblem> Out;
+			std::vector<FAppProblem> Out{};
 		};
 
 	} // namespace
@@ -227,19 +247,19 @@ namespace Strata::Core
 
 	void AddClassProblems(const FStoredApps& Stored, const std::set<std::string>& Off, std::vector<FAppProblem>& Problems)
 	{
-		if (std::any_of(Problems.begin(), Problems.end(), [](const FAppProblem& Found)
+		if (std::ranges::any_of(Problems, [](const FAppProblem& Found) noexcept
 		{ return Found.Kind == FAppProblem::Error; }))
 		{
 			return;
 		}
 		std::set<std::string> Running{"base"};
-		std::set_difference(Stored.Installed.begin(), Stored.Installed.end(), Off.begin(), Off.end(), std::inserter(Running, Running.end()));
+		std::ranges::set_difference(Stored.Installed, Off, std::inserter(Running, Running.end()));
 		try
 		{
 			const std::shared_ptr<FRegistry> Classes = MakeRegistry(Running);
-			for (const FAppWarning& Found : Classes->AllWarnings())
+			for (const FAppNote& Found : Classes->AllNotes())
 			{
-				Problems.push_back(Problem(FAppProblem::Warning, Found.App, "app '" + Found.App + "' was built for an older Strata and runs as it did; built again for this one it is refused until this is changed: " + Found.Text));
+				Problems.push_back(Problem(FAppProblem::Note, Found.App, Found.Text));
 			}
 		}
 		catch (const FError& Wrong)

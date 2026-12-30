@@ -6,15 +6,18 @@
 #include <base/models/ir_wording.h>
 
 #include <functional>
+#include <optional>
 #include <string>
+#include <utility>
 
 #define LOCTEXT_NAMESPACE "Mail"
 
 namespace Mail
 {
 
-	// A text with each field it names, written {{partner_id.name}}, replaced by what `Say` gives for it.
-	inline std::string WithFields(std::string_view Text, const std::function<std::string(std::string_view Path)>& Say)
+	// A text with each field it names, written {{partner_id.name}}, replaced by what `Say` gives for it. None when that is longer
+	// than a message may be, which is known before more is added: a short text can name a long field thousands of times.
+	inline std::optional<std::string> WithFields(std::string_view Text, const std::function<std::string(std::string_view Path)>& Say)
 	{
 		std::string Out;
 		for (size_t Open = Text.find("{{"); Open != std::string_view::npos; Open = Text.find("{{"))
@@ -24,42 +27,74 @@ namespace Mail
 			{
 				break;
 			}
+			const std::string Value = Say(Trimmed(Text.substr(Open + 2, Close - Open - 2)));
+			if (Out.size() + Open + Value.size() > MostMessageBytes)
+			{
+				return std::nullopt;
+			}
 			Out += Text.substr(0, Open);
-			Out += Say(Trimmed(Text.substr(Open + 2, Close - Open - 2)));
+			Out += Value;
 			Text.remove_prefix(Close + 2);
+		}
+		if (Out.size() + Text.size() > MostMessageBytes)
+		{
+			return std::nullopt;
 		}
 		return Out + std::string(Text);
 	}
 
+	// Whether a path goes through a record's messages. What stands there was written to be read here, notes among it that are for
+	// colleagues alone, and a letter leaves the company: so no text for one names them.
+	inline bool GoesThroughMessages(std::string_view Path)
+	{
+		return Strata::HasPart("." + std::string(Path) + ".", ".message_ids.");
+	}
+
 	// The same filled in from a record, with the rights of its environment. Three dots stand where nothing is, or nothing the
 	// writer may see: they read the letter before it goes out.
-	inline std::string Filled(std::string_view Text, const Strata::FRecordset& Record)
+	inline std::optional<std::string> FilledIfShort(std::string_view Text, const Strata::FRecordset& Record)
 	{
 		return WithFields(Text, [&Record](std::string_view Path)
 		{
-			const bool bThere = Strata::Base::LeadsToField(Record.Env(), Record.Env().Hold(Record.Model()), Path); // not, once the app that had it is gone
+			const bool bThere = !GoesThroughMessages(Path) && Strata::Base::LeadsToField(Record.Env(), Record.Env().Hold(Record.Model()), Path); // not, once the app that had it is gone
 			const std::string Value(bThere ? Strata::Base::Worded(Record, Path) : std::string_view());
 			return Value.empty() ? std::string("\xE2\x80\xA6") : Value;
 		});
 	}
 
-	// Refuses a text that names what is not a field of the model.
+	// The same for a letter that is to go out: refused when it is too long for one.
+	inline std::string Filled(std::string_view Text, const Strata::FRecordset& Record)
+	{
+		std::optional<std::string> Out = FilledIfShort(Text, Record);
+		if (!Out)
+		{
+			throw Strata::FError(TooLongText());
+		}
+		return std::move(*Out);
+	}
+
+	// Refuses a text that names what is not a field of the model, or is itself longer than a message.
 	inline void CheckFields(const Strata::FEnv& Env, std::string_view Model, std::string_view Text)
 	{
-		WithFields(Text, [&](std::string_view Path)
+		const std::optional<std::string> Checked = WithFields(Text, [&](std::string_view Path)
 		{
-			if (!Strata::Base::LeadsToField(Env, Model, Path))
+			if (GoesThroughMessages(Path) || !Strata::Base::LeadsToField(Env, Model, Path))
 			{
 				throw Strata::FError(Strata::FLocText::Format(LOCTEXT("NoField", "The text names a field there is not: {0}. Choose fields from the list."), Path));
 			}
 			return std::string();
 		});
+		if (!Checked)
+		{
+			throw Strata::FError(TooLongText());
+		}
 	}
 
 } // namespace Mail
 
 struct FMailTemplate : Strata::TModel<FMailTemplate>
 {
+	STRATA_MODEL_CLASS(FMailTemplate)
 	static constexpr auto _name = "mail.template";
 	static constexpr auto _description = "Email Text";
 	static constexpr auto _order = "name, id";
@@ -75,14 +110,25 @@ struct FMailTemplate : Strata::TModel<FMailTemplate>
 	STRATA_METHOD("_compute_example", ComputeExample)
 	void ComputeExample_Implementation()
 	{
-		for (FMailTemplate& Template : *this)
+		for (const FMailTemplate& Template : *this)
 		{
 			const std::string Model(Template.Get("model").AsStr());
 			const bool bSeen = Mail::HasModel(Env(), Model) && Mail::MayReadSome(Env().Sudo(false)[Model]);
 			const Strata::FRecordset Latest = bSeen ? Strata::Base::Search(Env().Sudo(false)[Model], Strata::FDomain{}.OrderBy("id desc").Limit(1)) : Env()["mail.template"].Browse(nullptr, 0);
-			const std::string Title = Latest.IsEmpty() ? std::string() : Mail::Filled(Template.Get("subject").AsStr(), Latest);
-			Template.Set("example", Latest.IsEmpty() ? Strata::FValue() : Env().Hold((Title.empty() ? std::string(Strata::Base::DisplayName(Latest)) : Title) + "\n\n" + Mail::Filled(Template.Get("body").AsStr(), Latest)));
+			Template.Set("example", Latest.IsEmpty() ? Strata::FValue() : Env().Hold(Template.ExampleOn(Latest)));
 		}
+	}
+	// As it reads on this record; where it comes out too long for a letter, that is said in its place, and the text can still be
+	// opened and mended.
+	[[nodiscard]] std::string ExampleOn(const Strata::FRecordset& Record) const
+	{
+		const std::optional<std::string> Title = Mail::FilledIfShort(Get("subject").AsStr(), Record);
+		const std::optional<std::string> Text = Mail::FilledIfShort(Get("body").AsStr(), Record);
+		if (!Title || !Text)
+		{
+			return Mail::TooLongText().ToString();
+		}
+		return (Title->empty() ? std::string(Strata::Base::DisplayName(Record)) : *Title) + "\n\n" + *Text;
 	}
 	STRATA_CONSTRAINS("_check_fields", CheckFieldsNamed, "model", "subject", "body")
 	void CheckFieldsNamed_Implementation()
@@ -95,14 +141,14 @@ struct FMailTemplate : Strata::TModel<FMailTemplate>
 	}
 
 	// The subject and the text in a language ("fr_BE"): its own, else that of the language without its country, else the first.
-	std::pair<std::string, std::string> In(std::string_view Lang) const
+	[[nodiscard]] std::pair<std::string, std::string> In(std::string_view Lang) const
 	{
 		std::pair<std::string, std::string> Out{Get("subject").AsStr(), Get("body").AsStr()};
 		// "fr" comes before "fr_BE": the last that fits is the nearest.
-		for (const Strata::FRecordset Other : Strata::Base::Search(Env()["mail.template.other"], Strata::FDomain{{"template_id", ST_EQ, Strata::FValue::Ref(Id())}}.OrderBy("lang")))
+		for (const Strata::FRecordset&& Other : Strata::Base::Search(Env()["mail.template.other"], Strata::FDomain{{.Field = "template_id", .OperatorCode = ST_EQ, .Value = Strata::FValue::Ref(Id())}}.OrderBy("lang")))
 		{
 			const std::string Its(Other.Get("lang").AsStr());
-			const bool bFits = Lang == Its || (Lang.starts_with(Its) && Lang[Its.size()] == '_');
+			const bool bFits = Lang == Its || Lang.starts_with(Its + "_");
 			if (bFits)
 			{
 				Out.first = Other.Get("subject").IsNull() ? Get("subject").AsStr() : Other.Get("subject").AsStr();
@@ -115,6 +161,7 @@ struct FMailTemplate : Strata::TModel<FMailTemplate>
 
 struct FMailTemplateOther : Strata::TModel<FMailTemplateOther>
 {
+	STRATA_MODEL_CLASS(FMailTemplateOther)
 	static constexpr auto _name = "mail.template.other";
 	static constexpr auto _description = "Email Text in another Language";
 	static constexpr auto _order = "lang";

@@ -1,16 +1,28 @@
 // strata gather: collects the texts of an app into i18n/<app>.pot, and brings the file of each language in line with it.
-#include "commands/Commands.h"
+#include <Strata/TextPatterns.h>
+
+#include "Strata/Sdk.h"
+#include "Strata/Host.h"
+#include "Strata/Json.h"
 #include "basics/Text.h"
 #include "basics/Texts.h"
+#include "commands/Commands.h"
+#include "server/ServerSettings.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
-#include <regex>
+#include <optional>
 #include <set>
 #include <sstream>
+#include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 namespace Strata::Commands
 {
@@ -20,7 +32,7 @@ namespace Strata::Commands
 
 		std::string ReadFile(const FileSystem::path& Path)
 		{
-			std::ifstream In(Path, std::ios::binary);
+			std::ifstream const In(Path, std::ios::binary);
 			std::ostringstream Text;
 			Text << In.rdbuf();
 			return Text.str();
@@ -30,7 +42,7 @@ namespace Strata::Commands
 		std::string PoQuote(const std::string& Text)
 		{
 			std::string Out = "\"";
-			for (char Character : Text)
+			for (const char Character : Text)
 			{
 				if (Character == '"' || Character == '\\')
 				{
@@ -49,31 +61,75 @@ namespace Strata::Commands
 			return Out + "\"";
 		}
 
-		// The other way: what a C++ or .po string literal stands for.
-		std::string Unquote(const std::string& Text)
+		// What a letter behind a backslash stands for in such a literal.
+		char MeantBehindBackslash(char Letter) noexcept
 		{
-			std::string Out;
-			for (size_t At = 0; At < Text.size(); ++At)
+			if (Letter == 'n')
 			{
-				if (Text[At] == '\\' && At + 1 < Text.size())
+				return '\n';
+			}
+			return Letter == 't' ? '\t' : Letter;
+		}
+
+		// Where something else than space begins, from `At` on.
+		size_t BehindSpaces(std::string_view Code, size_t At) noexcept
+		{
+			return std::min(Code.find_first_not_of(" \t\r\n\v\f", At), Code.size());
+		}
+
+		// The text between quotes that begins at `At`, as C++ means it, and `At` behind it; nothing where none begins or none ends.
+		// It is no pattern: Microsoft's std::regex goes one step deeper for every sign (14.50 and older) and gives up at 600.
+		std::optional<std::string> TextBetweenQuotes(std::string_view Code, size_t& At)
+		{
+			if (!Code.substr(At).starts_with('"'))
+			{
+				return std::nullopt;
+			}
+			std::string Out;
+			for (++At; At < Code.size(); ++At)
+			{
+				if (Code.at(At) == '"')
 				{
-					const char Next = Text[++At];
-					Out += Next == 'n' ? '\n' : Next == 't' ? '\t'
-					                                        : Next;
+					++At;
+					return Out;
+				}
+				if (Code.at(At) == '\\' && At + 1 < Code.size())
+				{
+					Out += MeantBehindBackslash(Code.at(++At));
 				}
 				else
 				{
-					Out += Text[At];
+					Out += Code.at(At);
 				}
 			}
-			return Out;
+			return std::nullopt;
 		}
 
-		// A text between quotes, in C++, JSON and .po files alike.
-		const std::string& TextLiteral()
+		// The texts given from `At` on: `Count` of them, a comma between each two, and the bracket that ends a call where it is one.
+		// None when anything else stands there, as in the definition of the macro itself.
+		std::vector<std::string> TextsGiven(std::string_view Code, size_t At, size_t Count, bool bCall)
 		{
-			static const std::string Pattern = "\"((?:[^\"\\\\]|\\\\.)*)\"";
-			return Pattern;
+			std::vector<std::string> Out;
+			while (Out.size() < Count)
+			{
+				if (!Out.empty())
+				{
+					At = BehindSpaces(Code, At);
+					if (!Code.substr(At).starts_with(','))
+					{
+						return {};
+					}
+					At = BehindSpaces(Code, At + 1);
+				}
+				const std::optional<std::string> Text = TextBetweenQuotes(Code, At);
+				if (!Text)
+				{
+					return {};
+				}
+				Out.push_back(*Text);
+			}
+			const bool bEnds = !bCall || Code.substr(BehindSpaces(Code, At)).starts_with(')');
+			return bEnds ? Out : std::vector<std::string>();
 		}
 
 		struct FGathered
@@ -92,21 +148,21 @@ namespace Strata::Commands
 				const auto [Place, bNew] = Places.emplace(Context, Texts.size());
 				if (bNew)
 				{
-					Texts.push_back({Context, Source, Where});
+					Texts.push_back({.Context = Context, .Source = Source, .Where = Where});
 				}
-				else if (const FGathered& First = Texts[Place->second]; First.Source != Source)
+				else if (const FGathered& First = Texts.at(Place->second); First.Source != Source)
 				{
 					std::cerr << "warning: " << Context << " has two different texts (" << First.Where << " and " << Where << "); the first is kept\n";
 				}
 			}
-			const std::vector<FGathered>& All() const
+			[[nodiscard]] const std::vector<FGathered>& All() const noexcept
 			{
 				return Texts;
 			}
 
 		private:
-			std::vector<FGathered> Texts;
-			std::map<std::string, size_t> Places; // of each text by its context
+			std::vector<FGathered> Texts{};
+			std::map<std::string, size_t> Places{}; // of each text by its context
 		};
 
 		// The C++ files of a folder and those below it, by name; false, with what was wrong on the error stream, when the folder cannot be read.
@@ -114,7 +170,8 @@ namespace Strata::Commands
 		{
 			Sources.clear();
 			std::error_code FileError;
-			FileSystem::recursive_directory_iterator Entry(FolderPath, FileError), End;
+			FileSystem::recursive_directory_iterator Entry(FolderPath, FileError);
+			FileSystem::recursive_directory_iterator const End;
 			while (!FileError && Entry != End)
 			{
 				const std::string Extension = Entry->path().extension().string();
@@ -129,42 +186,45 @@ namespace Strata::Commands
 				std::cerr << "cannot read the code folder " << FolderPath.string() << ": " << FileError.message() << "\n";
 				return false;
 			}
-			std::sort(Sources.begin(), Sources.end());
+			std::ranges::stable_sort(Sources);
 			return true;
 		}
 
 		// What one source file gives LOCTEXT and NSLOCTEXT.
 		void GatherFromCode(const std::string& Code, const std::string& FileName, FGatheredTexts& Texts)
 		{
-			static const std::regex Pattern("#\\s*define\\s+LOCTEXT_NAMESPACE\\s+" + TextLiteral() + "|\\bNSLOCTEXT\\s*\\(\\s*" + TextLiteral() + "\\s*,\\s*" + TextLiteral() + "\\s*,\\s*" + TextLiteral() + "\\s*\\)|\\bLOCTEXT\\s*\\(\\s*" + TextLiteral() +
-			                                "\\s*,\\s*" + TextLiteral() + "\\s*\\)");
+			const std::regex Opening(R"(#\s*define\s+LOCTEXT_NAMESPACE\s+|\bNSLOCTEXT\s*\(\s*|\bLOCTEXT\s*\(\s*)");
 			std::string Namespace;
-			for (std::sregex_iterator Match(Code.begin(), Code.end(), Pattern), End; Match != End; ++Match)
+			for (std::sregex_iterator Match(Code.begin(), Code.end(), Opening), End; Match != End; ++Match)
 			{
-				const std::smatch& Hit = *Match;
-				if (Hit[1].matched)
+				const std::string Opens = Match->str();
+				const auto Behind = NumberAs<size_t>(Match->position() + Match->length());
+				if (Opens.starts_with('#'))
 				{
-					Namespace = Unquote(Hit[1]);
+					const std::vector<std::string> Given = TextsGiven(Code, Behind, 1, false);
+					Namespace = Given.empty() ? Namespace : Given.front();
 				}
-				else if (Hit[2].matched)
+				else if (Opens.starts_with('N'))
 				{
-					Texts.Add(Unquote(Hit[2]), Unquote(Hit[3]), Unquote(Hit[4]), FileName);
+					if (const std::vector<std::string> Given = TextsGiven(Code, Behind, 3, true); !Given.empty())
+					{
+						Texts.Add(Given.at(0), Given.at(1), Given.at(2), FileName);
+					}
 				}
-				else if (Namespace.empty())
+				else if (const std::vector<std::string> Given = TextsGiven(Code, Behind, 2, true); !Given.empty() && Namespace.empty())
 				{
 					std::cerr << "warning: " << FileName << " uses LOCTEXT before #define LOCTEXT_NAMESPACE\n";
 				}
-				else
+				else if (!Given.empty())
 				{
-					Texts.Add(Namespace, Unquote(Hit[5]), Unquote(Hit[6]), FileName);
+					Texts.Add(Namespace, Given.at(0), Given.at(1), FileName);
 				}
 			}
 		}
 
 		// What the app's models show: labels, help, choices. That needs the built app.
-		bool GatherFromModels(const std::string& App, const std::string& AppsFolder, FGatheredTexts& Texts)
+		bool GatherFromModels(const std::string& App, FGatheredTexts& Texts)
 		{
-			Mount(AppsFolder);
 			std::string ErrorText;
 			if (!Host::Open("memory", ErrorText) || !Host::Install({App}, ErrorText)) // for this alone, gone at the end of it
 			{
@@ -183,18 +243,18 @@ namespace Strata::Commands
 		// One entry of a language file as it was written: its text, the comments it keeps, and its lines.
 		struct FWrittenEntry
 		{
-			std::string Context, Source, Text;
-			std::vector<std::string> Comments; // translator and extracted comments, flags and previous-message markers
-			std::vector<std::string> Lines;    // as it was written, for when it becomes obsolete
+			std::string Context{}, Source{}, Text{};
+			std::vector<std::string> Comments{}; // translator and extracted comments, flags and previous-message markers
+			std::vector<std::string> Lines{};    // as it was written, for when it becomes obsolete
 		};
 
 		// What a language file held before it is brought in line: its header, entries and obsolete entries.
 		struct FReadPo
 		{
-			std::vector<FWrittenEntry> Entries;
-			std::vector<std::vector<std::string>> Obsolete;
-			std::string Header;
-			std::vector<std::string> HeaderComments;
+			std::vector<FWrittenEntry> Entries{};
+			std::vector<std::vector<std::string>> Obsolete{};
+			std::string Header{};
+			std::vector<std::string> HeaderComments{};
 		};
 
 		// Turns one block of a language file into an entry, reading its values with the shared .po reader.
@@ -233,7 +293,7 @@ namespace Strata::Commands
 			{
 				return;
 			}
-			const bool bObsolete = std::any_of(Lines.begin(), Lines.end(), [](const std::string& Line)
+			const bool bObsolete = std::ranges::any_of(Lines, [](const std::string& Line) noexcept
 			{ return Core::Trimmed(Line).starts_with("#~"); });
 			if (bObsolete)
 			{
@@ -257,8 +317,8 @@ namespace Strata::Commands
 		// Reads a language file line by line, keeping the comments before each entry with it and obsolete lines together.
 		struct FPoReader
 		{
-			FReadPo Read;
-			std::vector<std::string> Lines;
+			FReadPo Read{};
+			std::vector<std::string> Lines{};
 			bool bHasFields = false, bHasText = false, bObsolete = false;
 
 			// Gives the block of lines just finished to what was read, and starts the next entry.
@@ -339,7 +399,7 @@ namespace Strata::Commands
 		}
 
 		// A comment gather itself wrote at the start of a language file, written again from the app and file.
-		bool GeneratedPoComment(std::string_view Comment)
+		constexpr bool GeneratedPoComment(std::string_view Comment) noexcept
 		{
 			return Comment.starts_with("# Texts of the app '") || Comment.starts_with("# Copy it to <language>.po");
 		}
@@ -390,22 +450,22 @@ namespace Strata::Commands
 		void WriteKeptEntry(std::string& Out, const FGathered& Text, const FWrittenEntry* OldEntry, size_t& Missing)
 		{
 			std::string Translation;
-			if (OldEntry && OldEntry->Source == Text.Source)
+			if ((OldEntry != nullptr) && OldEntry->Source == Text.Source)
 			{
 				Translation = OldEntry->Text;
 			}
 			Out += "\n";
-			if (OldEntry)
+			if (OldEntry != nullptr)
 			{
 				WriteKeptComments(Out, OldEntry->Comments, true);
 			}
 			Out += "#: " + Text.Where + "\n";
-			if (OldEntry && OldEntry->Source != Text.Source && !OldEntry->Text.empty())
+			if ((OldEntry != nullptr) && OldEntry->Source != Text.Source && !OldEntry->Text.empty())
 			{
 				Out += "# the text changed; it was " + PoQuote(OldEntry->Source) + " = " + PoQuote(OldEntry->Text) + "\n";
 			}
-			Missing += Translation.empty();
-			if (OldEntry)
+			Missing += static_cast<size_t>(Translation.empty());
+			if (OldEntry != nullptr)
 			{
 				WriteKeptComments(Out, OldEntry->Comments, false);
 			}
@@ -456,7 +516,7 @@ namespace Strata::Commands
 				}
 			}
 			std::string Header = Old.Header.empty() ? "Content-Type: text/plain; charset=UTF-8\n" : Old.Header;
-			if (Header.find("Content-Type:") == std::string::npos)
+			if (!Strata::HasPart(Header, "Content-Type:"))
 			{
 				Header = "Content-Type: text/plain; charset=UTF-8\n" + Header;
 			}
@@ -499,7 +559,8 @@ namespace Strata::Commands
 		bool BringTextsInLine(const FileSystem::path& FolderPath, const std::string& App, const FGatheredTexts& Texts)
 		{
 			std::error_code FileError;
-			const FileSystem::path TextsFolder = FolderPath / "i18n", TemplatePath = TextsFolder / (App + ".pot");
+			const FileSystem::path TextsFolder = FolderPath / "i18n";
+			const FileSystem::path TemplatePath = TextsFolder / (App + ".pot");
 			FileSystem::create_directories(TextsFolder, FileError);
 			if (!WriteFile(TemplatePath, TemplateOf(App, Texts)))
 			{
@@ -527,28 +588,32 @@ namespace Strata::Commands
 
 	int GatherTexts(const FArguments& Args)
 	{
-		if (Args.size() < 2) // without the built apps the translated labels would be dropped from the language files
+		std::vector<std::string> Folders;
+		Server::FServerSettings Settings = ReadSettings(Args, Folders);
+		if (Folders.size() < 2) // without the built apps the translated labels would be dropped from the language files
 		{
 			return Usage();
 		}
-		const FileSystem::path FolderPath = Args[0];
-		const std::string Manifest = ReadFile(FolderPath / "app.json");
-		std::smatch Found;
-		if (!std::regex_search(Manifest, Found, std::regex("\"name\"\\s*:\\s*\"([^\"]+)\"")))
+		const FileSystem::path FolderPath = Folders.front();
+		Settings.AppsFolders = {Folders.at(1)};
+		const nlohmann::json Manifest = ReadJson(ReadFile(FolderPath / "app.json"));
+		const auto Said = [&](const char* Name)
+		{ return Manifest.contains(Name) && Manifest.at(Name).is_string() ? Manifest.at(Name).get<std::string>() : std::string(); };
+		const std::string App = Said("name");
+		if (App.empty())
 		{
 			std::cerr << FolderPath.string() << " has no app.json with a name\n";
 			return 1;
 		}
-		const std::string App = Found[1];
 		FGatheredTexts Texts;
-		if (std::smatch Summary; std::regex_search(Manifest, Summary, std::regex("\"summary\"\\s*:\\s*" + TextLiteral())))
+		if (const std::string Summary = Said("summary"); !Summary.empty())
 		{
-			Texts.Add("app." + App, "summary", Unquote(Summary[1]), "app.json");
+			Texts.Add("app." + App, "summary", Summary, "app.json");
 		}
 		// The app's code, then that of the folders named after the apps folder: the host's own, for base.
 		std::vector<FileSystem::path> CodeFolders{FolderPath};
-		CodeFolders.insert(CodeFolders.end(), Args.begin() + 2, Args.end());
-		if (!GatherFromFolders(CodeFolders, Texts) || !GatherFromModels(App, Args[1], Texts))
+		CodeFolders.insert(CodeFolders.end(), Folders.begin() + 2, Folders.end());
+		if (bool bAll = false; !GatherFromFolders(CodeFolders, Texts) || !MountTyped(Args, Settings, bAll) || !GatherFromModels(App, Texts))
 		{
 			return 1;
 		}

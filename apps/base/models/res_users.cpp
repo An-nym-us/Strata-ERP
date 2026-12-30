@@ -1,9 +1,18 @@
 // What happens when users are made, changed and deleted: the system user stays as it is, a password is kept as its hash
 // only, and who gets another password or is archived is logged out.
-#include <base/models/res_users.h>
+#include "Strata/Base.h"
+#include "base/models/res_company.h"
+#include "models/Definitions.h"
+#include "records/Environment.h"
+
 #include "access/Access.h"
 #include "base/BaseParts.h"
 #include "basics/Crypto.h"
+#include <base/models/res_users.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -20,7 +29,7 @@ namespace Strata::Core
 			{
 				return;
 			}
-			if (!Vals)
+			if (Vals == nullptr)
 			{
 				throw FError("the system user (base.user_root) cannot be deleted: it is the maker of what the system makes");
 			}
@@ -35,7 +44,7 @@ namespace Strata::Core
 			}
 		}
 
-		// review: fable: the public user stays as base made it (Odoo refuses the same): archived, without a password or a
+		// The public user stays as base made it (Odoo refuses the same): archived, without a password or a
 		// login of anyone's choosing, with the Public role alone, its own contact and every company. Whoever is not logged
 		// in works as it, so a role given to it would be given to every stranger. Only the system changes it, and nobody
 		// deletes it, the system neither (as the system user). Its company_id is not kept: whether a stranger's company
@@ -47,7 +56,7 @@ namespace Strata::Core
 			{
 				return;
 			}
-			if (!Vals)
+			if (Vals == nullptr)
 			{
 				throw FError("the public user (base.user_public) cannot be deleted: whoever is not logged in works as it");
 			}
@@ -86,33 +95,47 @@ namespace Strata::Core
 		// the user logged in from are strangers again, too. Wrong codes typed by somebody who knew the old
 		// password are forgotten, and a link to choose a password made before is no key any more (review S8). Comes after
 		// the write, which keeps a login under way waiting until all of it is done.
+		// review: all that has to end with a password: whether program keys, passkeys and connected mailboxes are ended or refused elsewhere
 		void EndSessions(const FRecordset& Users, const FVals& Vals)
 		{
-			if (!Vals.Has("password") && !(Vals.Has("active") && !Vals.Get("active").AsBool()))
+			if (!Vals.Has("password") && (!Vals.Has("active") || Vals.Get("active").AsBool()))
 			{
 				return;
 			}
-			const FRecordset Open = Base::Search(Users.Env().Sudo()["res.users.session"], FDomain{{"user_id", ST_IN, FValue::Ids(Users)}});
+			const FRecordset Open = Base::Search(Users.Env().Sudo()["res.users.session"], FDomain{{.Field = "user_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Users)}});
 			if (!Open.IsEmpty())
 			{
 				Base::Unlink(Open);
 			}
-			const FRecordset Links = Base::Search(Users.Env().Sudo()["res.users.password_link"], FDomain{{"user_id", ST_IN, FValue::Ids(Users)}});
+			const FRecordset Links = Base::Search(Users.Env().Sudo()["res.users.password_link"], FDomain{{.Field = "user_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Users)}});
 			if (!Links.IsEmpty())
 			{
 				Base::Unlink(Links);
 			}
-			const FRecordset Codes = Base::Search(Users.Env().Sudo()["res.users.twofactor"], FDomain{{"user_id", ST_IN, FValue::Ids(Users)}, {"wrong_codes", ST_GT, FValue(int64_t(0))}});
-			Base::Write(Codes, Codes.Env().Vals({{"wrong_codes", int64_t(0)}}));
+			const FRecordset Codes = Base::Search(Users.Env().Sudo()["res.users.twofactor"], FDomain{{.Field = "user_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Users)}, {.Field = "wrong_codes", .OperatorCode = ST_GT, .Value = FValue(int64_t{0})}});
+			Base::Write(Codes, Codes.Env().Vals({{"wrong_codes", int64_t{0}}}));
+		}
+
+		// Keeps the contact a user is made on to this work, as tying one there does: whoever writes its address meanwhile waits,
+		// and finds the user there. Without it the new user's links would go to an address nobody who manages users saw.
+		void KeepContactOfNew(const FRecordset& Users, const FVals& Vals)
+		{
+			const st_id Contact = Vals.Get("partner_id").AsInt();
+			if (Contact == 0) // untested (never so): there is then no contact to keep
+			{
+				return;
+			}
+			Users.CheckAccess(EPerm::Create); // untested (left out): making the user asks it too; asked first, nobody waits for who is refused
+			Users.Env().Sudo()["res.partner"].Browse({Contact}).Exists().LockForChange();
 		}
 
 		// res.users' create. A password or a login the defaults give (a default_password in the context, say)
 		// is given too: it is taken into the values first, so a password is hashed like one (Odoo runs
 		// _set_password on defaults as well) and a login is one only the system may begin with '__'.
 		// default_get itself still gives them as they are, for a form.
-		FRecordset CreateUsers(TCall<FRecordset(FVals)>& Self, FVals Vals)
+		FRecordset CreateUsers(const TCall<FRecordset(FVals)>& Self, FVals Vals)
 		{
-			for (const char* Field : {"password", "login"}) // a default login (default_login) meets KeepSystemLogins too
+			for (const char* Field : {"password", "login", "partner_id"}) // a default login (default_login) meets KeepSystemLogins too, a default contact KeepContactOfNew
 			{
 				if (Vals.Has(Field))
 				{
@@ -125,18 +148,16 @@ namespace Strata::Core
 			}
 			KeepSystemLogins(Self.Env().Raw(), Vals);
 			KeepPasswordHashed(Vals);
+			KeepContactOfNew(Self, Vals);
 			return Self.Super(Vals);
 		}
 
-		// res.users' write. A password written to several users is hashed for each of them (each
+		// The write itself. A password written to several users is hashed for each of them (each
 		// hash salted on its own, as Odoo's _set_password does per user), so users sharing a
 		// password do not show it and one cracking run does not break them all: the rest of the
 		// chain then writes them one user at a time.
-		bool WriteUsers(TCall<bool(FVals)>& Self, FVals Vals)
+		bool WriteWithPassword(const TCall<bool(FVals)>& Self, FVals Vals)
 		{
-			KeepSystemUser(Self, &Vals);
-			KeepPublicUser(Self, &Vals);
-			KeepSystemLogins(Self.Env().Raw(), Vals);
 			if (!Vals.Has("password") || Self.Num() <= 1)
 			{
 				KeepPasswordHashed(Vals);
@@ -157,6 +178,34 @@ namespace Strata::Core
 			EndSessions(Self, Vals);
 			return true;
 		}
+
+		// res.users' write.
+		bool WriteUsers(const TCall<bool(FVals)>& Self, const FVals& Vals)
+		{
+			KeepSystemUser(Self, &Vals);
+			KeepPublicUser(Self, &Vals);
+			KeepSystemLogins(Self.Env().Raw(), Vals);
+			const bool bTied = Vals.Has("partner_id");
+			if (!bTied && !Vals.Has("email")) // untested (never so): nobody is then found to be tied to another contact, and none has another address
+			{
+				return WriteWithPassword(Self, Vals);
+			}
+			// Asked before anything is compared or kept as the system, as for a contact (res_partner.cpp).
+			Self.CheckAccess(EPerm::Write);
+			// A user tied to another contact has its address from then on: the same as writing the address, and the links sent
+			// before the change open nothing after it, wherever the new ones go.
+			const Strata::FEnv System = Self.Env().Sudo();
+			const st_id Contact = bTied ? Vals.Get("partner_id").AsInt() : 0;
+			const FRecordset Moved = bTied ? KeepUsersContacts(Self, Contact) : System["res.users"];
+			const FRecordset NewContact = bTied ? System["res.partner"].Browse({Contact}).Exists() : System["res.partner"];
+			// The contacts first, then the users (FAddressChange): whoever writes a contact at this moment takes them so, too.
+			(Self.Sudo().Mapped("partner_id") | NewContact).LockForChange(); // untested (left out): two who wait for each other are told apart and done again, only later
+			const FAddressChange Change(Moved, NewContact);
+			const bool bWritten = WriteWithPassword(Self, Vals);
+			Change.Settle(Self.RawEnv());
+			EndLinksOf(Moved);
+			return bWritten;
+		}
 	} // namespace
 
 	void DefineUserMethods(FAppDef& App)
@@ -171,7 +220,7 @@ namespace Strata::Core
 			KeepSystemUser(Self, nullptr);
 			KeepPublicUser(Self, nullptr);
 			const Strata::FEnv Env = Self.Env();
-			const std::vector<st_id> CompaniesWithPeople = Env.IsSudo() ? std::vector<st_id>() : FResCompany::CompaniesWithPeople(Env.Sudo(), FResUsers::CompaniesOf(FRecordset(Self)));
+			const std::vector<st_id> CompaniesWithPeople = Env.IsSudo() ? std::vector<st_id>() : FResCompany::CompaniesWithPeople(Env.Sudo(), FResUsers::CompaniesOf(Self));
 			const bool bDone = Self.Super();
 			RequireAdministrator(Env);
 			FResCompany::RequireStaffed(Env.Sudo(), CompaniesWithPeople);

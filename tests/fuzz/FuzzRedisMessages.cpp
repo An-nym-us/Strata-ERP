@@ -5,6 +5,8 @@
 #include "server/RedisBridge.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <string>
 
 STRATA_FUZZ_TARGET(RedisMessages)
 {
@@ -18,7 +20,7 @@ STRATA_FUZZ_TARGET(RedisMessages)
 		for (const auto& [Model, Ids] : Changes->first)
 		{
 			Fuzz::Expect(!Model.empty() && Model.size() <= 64, "a model name of a length Strata never writes");
-			Fuzz::Expect(std::all_of(Ids.begin(), Ids.end(), [](int64_t Id)
+			Fuzz::Expect(std::ranges::all_of(Ids, [](int64_t Id) noexcept
 			{ return Id >= 0; }),
 			             "a negative id was taken");
 		}
@@ -26,7 +28,7 @@ STRATA_FUZZ_TARGET(RedisMessages)
 	if (const auto Login = Server::LoginInMessage(Text, "me"))
 	{
 		Fuzz::Expect(bAnother, "a login was taken from a message of this server's own");
-		Fuzz::Expect(Login->first.size() == 64 && std::all_of(Login->first.begin(), Login->first.end(), [](char Character)
+		Fuzz::Expect(Login->first.size() == 64 && std::all_of(Login->first.begin(), Login->first.end(), [](char Character) noexcept
 		{ return (Character >= '0' && Character <= '9') || (Character >= 'a' && Character <= 'f'); }),
 		             "a login key that is not a SHA-256 in small hexadecimal digits");
 	}

@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import test from 'node:test'
 
-import { buildAgentReport, cpuPercentBetween, normalizedServerName, readHostSnapshot, sendAgentReport, totalCpuTimes } from '../agent.mjs'
-import { makeFakeReport, sendFakeReport } from '../fake-strata.mjs'
+import { DEFAULT_AGENT_INTERVAL_SECONDS, buildAgentReport, cpuPercentBetween, normalizedServerName, readHostSnapshot, sendAgentReport, totalCpuTimes } from '../agent.mjs'
+import { DEFAULT_FAKE_INTERVAL_SECONDS, makeFakeReport, sendFakeReport } from '../fake-strata.mjs'
 import { reportValidationError } from '../src/report.mjs'
-import { makeStubStore, startMonitorServer, TEST_KEY } from './support/helpers.mjs'
+import { TEST_KEY, makeStubStore, startMonitorServer } from './support/helpers.mjs'
 
 test('CPU totals and percentage deltas work from os.cpus-shaped times', () => {
   const cpus = [{ times: { user: 10, nice: 2, sys: 3, idle: 80, irq: 5 } }]
@@ -17,9 +17,15 @@ test('CPU totals and percentage deltas work from os.cpus-shaped times', () => {
   assert.equal(cpuPercentBetween({ idle: 100, total: 200 }, { idle: 100, total: 200 }), 0)
 })
 
+test('fake Strata and the host agent default to one report a second', () => {
+  assert.equal(DEFAULT_FAKE_INTERVAL_SECONDS, 1)
+  assert.equal(DEFAULT_AGENT_INTERVAL_SECONDS, 1)
+})
+
 test('server names are cleaned to the report contract and bounded to 64 characters', () => {
   assert.equal(normalizedServerName('erp-1.example'), 'erp-1.example')
   assert.equal(normalizedServerName('my host!'), 'my-host-')
+  assert.equal(normalizedServerName('a\u{1f600}é'), 'a---') // as it was always written: a source keeps its name
   assert.equal(normalizedServerName(''), 'host-agent')
   assert.equal(normalizedServerName('a'.repeat(80)).length, 64)
 })
@@ -42,7 +48,7 @@ test('fake Strata reports satisfy contract v1 at several sequence points', () =>
     const report = makeFakeReport({
       server: 'erp-1',
       startedAt,
-      sentAt: new Date(startedAt.getTime() + sequence * 10000),
+      sentAt: new Date(startedAt.getTime() + (sequence * 1000)),
       sequence,
     })
     assert.equal(reportValidationError(report), null, `sequence ${sequence}`)
@@ -61,7 +67,7 @@ test('fake Strata reports carry changing sessions, job counts and database pool 
     makeFakeReport({
       server: 'erp-1',
       startedAt,
-      sentAt: new Date(startedAt.getTime() + sequence * 10000),
+      sentAt: new Date(startedAt.getTime() + (sequence * 1000)),
       sequence,
     }),
   )

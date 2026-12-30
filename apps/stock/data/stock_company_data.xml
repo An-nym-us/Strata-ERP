@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- The warehouse, the places for losses and scrap, and the numbering of scraps, of the companies there were before this
+         version: each company gets what it lacks. -->
+    <function model="res.company" name="_make_missing_stock_places"/>
+</odoo>

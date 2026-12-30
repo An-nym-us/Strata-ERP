@@ -13,6 +13,7 @@ namespace Strata
 	// database's roles keep theirs when they are brought over.
 	struct FResGroupsPrivilege : TModel<FResGroupsPrivilege>
 	{
+		STRATA_MODEL_CLASS(FResGroupsPrivilege)
 		static constexpr auto _name = "res.groups.privilege";
 		static constexpr auto _description = "Privileges";
 		static constexpr auto _order = "sequence, name, id";

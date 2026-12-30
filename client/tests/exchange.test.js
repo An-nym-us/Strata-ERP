@@ -2,11 +2,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { loadComponent, moduleOf } from './component.js'
+import { inTurn } from '../src/shared/in-turn.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
 const { api } = await import('../src/server/api.js')
-const { badLines, exportable, fieldsOf, forgetFields, importable, matched, pivotRows, putBack, rootOf, samplesOf, usedOf, waysOf } = await import('../src/shared/exchange.js')
+const { badLines, exportable, fieldsOf, forgetFields, importable, matched, nameFieldOf, pivotRows, putBack, rootOf, samplesOf, usedOf, waysOf } = await import('../src/shared/exchange.js')
 
 const FIELDS = [
   { name: 'name', label: 'Name', type: 'char' },
@@ -95,7 +96,7 @@ test('a file where very many lines failed still gives them back', () => {
 test('a pivot table as rows: the groups across above, the rows set in', () => {
   const columns = [{ names: [], depth: 0 }, { names: ['2026'], depth: 1 }]
   const rows = [{ label: 'Total', depth: 0 }, { label: 'Ada', depth: 1 }]
-  assert.deepEqual(pivotRows(rows, columns, [{ label: 'Count' }, { label: 'Price' }], (row, column, index) => row.depth * 100 + column.depth * 10 + index), [
+  assert.deepEqual(pivotRows(rows, columns, [{ label: 'Count' }, { label: 'Price' }], (row, column, index) => (row.depth * 100) + (column.depth * 10) + index), [
     ['', 'Total', 'Total', '2026', '2026'],
     ['', 'Count', 'Price', 'Count', 'Price'],
     ['Total', 0, 1, 10, 11],
@@ -114,6 +115,20 @@ test('the fields of a model are asked for once, until somebody else is at the sc
   await assert.rejects(fieldsOf('b'))
   api.model = async () => ({ fields: [] })
   assert.deepEqual(await fieldsOf('b'), []) // a refusal is not kept
+})
+
+test('the name of a model is a field this person can search for text, or none', async () => {
+  const said = { name_field: 'name', fields: [{ name: 'other', type: 'char', searchable: true }, { name: 'name', type: 'char', searchable: true }] }
+  const nameWith = (changed) => {
+    forgetFields()
+    api.describe = async () => ({ ...said, ...changed })
+    return nameFieldOf('a')
+  }
+  const only = (field) => ({ fields: [{ name: 'name', type: 'char', searchable: true, ...field }] })
+  assert.deepEqual(await Promise.all([nameWith({}), nameWith(only({ type: 'text' }))]), ['name', 'name'])
+  assert.deepEqual(await Promise.all([{ name_field: undefined }, only({ searchable: false }), only({ type: 'many2one' }), only({ name: 'x' })].map(nameWith)), ['', '', '', ''])
+  api.model = async () => ({ fields: ['the fields'] })
+  assert.deepEqual([await fieldsOf('a'), await nameFieldOf('a')], [['the fields'], ''], 'the two are kept apart')
 })
 
 // ---- the export dialog's own state ----------------------------------------------------------------
@@ -194,9 +209,7 @@ function dialogWith(overrides = {}) {
     events,
     given,
     async mounted() {
-      for (const run of vueHooks.mountedHooks.splice(0)) {
-        await run()
-      }
+      await inTurn(vueHooks.mountedHooks.splice(0), (run) => run())
     },
   }
 }

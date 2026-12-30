@@ -20,12 +20,12 @@ namespace Strata::Core
 		uint32_t Push(FFrame Frame)
 		{
 			Frames.push_back(std::move(Frame));
-			return static_cast<uint32_t>(Frames.size());
+			return NumberAs<uint32_t>(Frames.size());
 		}
 		// Takes the newest frame off when it is the one numbered `Pushed` or came after it; nothing when those are gone.
-		std::optional<FFrame> Pop(uint32_t Pushed)
+		std::optional<FFrame> Pop(uint32_t Pushed) noexcept
 		{
-			if (!Pushed || Frames.size() < Pushed)
+			if ((Pushed == 0U) || Frames.size() < Pushed)
 			{
 				return std::nullopt;
 			}
@@ -33,29 +33,29 @@ namespace Strata::Core
 			Frames.pop_back();
 			return Last;
 		}
-		const FFrame& Newest() const
+		[[nodiscard]] const FFrame& Newest() const noexcept
 		{
 			return Frames.back();
 		}
-		bool IsEmpty() const
+		[[nodiscard]] bool IsEmpty() const noexcept
 		{
 			return Frames.empty();
 		}
 		// The value in force for a name; null when nothing gave one.
-		const FVal* Find(st_name Key) const;
+		[[nodiscard]] const FVal* Find(st_name Key) const;
 		// The frame with this number came with a request: whoever sent it chose what it holds, so its default_<field> values are
 		// checked before use (ContextDefault). 0: none did. Gives the one marked before.
-		uint32_t MarkAsked(uint32_t Frame)
+		uint32_t MarkAsked(uint32_t Frame) noexcept
 		{
 			return std::exchange(Asked, Frame);
 		}
 		// Goes through what was given for a name, the newest first, until `Take(Value, bAsked)` says yes; gives that value.
 		template <typename FTake>
-		const FVal* FindWhere(st_name Key, const FTake& Take) const
+		[[nodiscard]] const FVal* FindWhere(st_name Key, const FTake& Take) const
 		{
 			for (size_t At = Frames.size(); At-- > 0;)
 			{
-				for (const auto& [Name, Value] : Frames[At])
+				for (const auto& [Name, Value] : Frames.at(At))
 				{
 					if (Name == Key)
 					{
@@ -71,8 +71,8 @@ namespace Strata::Core
 		}
 
 	private:
-		std::deque<FFrame> Frames; // the newest last
-		uint32_t Asked = 0;        // counted from 1
+		std::deque<FFrame> Frames{}; // the newest last
+		uint32_t Asked = 0;          // counted from 1
 	};
 
 } // namespace Strata::Core

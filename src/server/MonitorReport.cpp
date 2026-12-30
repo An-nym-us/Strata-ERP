@@ -1,32 +1,52 @@
 // Counting requests for the monitor hub, the report made of it, and the thread that sends it (MonitorReport.h).
-#include <httplib.h>
+#include "wire/HttpLibrary.h"
 
-#include "server/MonitorReport.h"
-#include "server/CheckedClient.h"
-#include "server/Certificate.h"
-#include "server/Gate.h"
-#include "login/AuthParts.h"
-#include "mounting/Runtime.h"
-#include "storage/PostgresConnection.h"
-#include "basics/OutsideJson.h"
+#include "Strata/Base.h"
+#include "basics/KeptToTheEnd.h"
 #include "basics/Text.h"
 #include "basics/Values.h"
+#include "basics/WithoutThrowing.h"
+#include "json.hpp"
+#include "login/AuthParts.h"
+#include "mounting/Runtime.h"
+#include "records/Connections.h"
+#include "server/Certificate.h"
+#include "server/CheckedClient.h"
+#include "server/Gate.h"
+#include "server/MonitorReport.h"
+#include "storage/PostgresConnection.h"
+
+#include <Strata/TextPatterns.h>
+#include <Strata/sdk/SdkDates.h>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <format>
-#include <fstream>
+#include <functional>
 #include <iostream>
+#include <limits>
 #include <map>
-#include <regex>
+#include <mutex>
+#include <optional>
+#include <ratio>
+#include <set>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
 #include <vector>
+#ifndef _WIN32
+#	include <fstream>
+#endif
 
 #ifdef _WIN32
-#	ifndef NOMINMAX
-#		define NOMINMAX
-#	endif
-#	include <Windows.h>
+#	include "basics/WindowsNames.h"
 #endif
 
 namespace Strata::Server
@@ -36,116 +56,189 @@ namespace Strata::Server
 		using FJson = nlohmann::ordered_json;
 		using FClock = std::chrono::steady_clock;
 
-		constexpr size_t MostRoutes = 500;    // more kinds of request than this are counted as "other"
-		constexpr size_t MostTimes = 4096;    // times kept for one route between two reports; more are counted, not timed
-		constexpr size_t RoutesReported = 50; // the busiest, as many as the hub takes (monitor/src/report.mjs)
+		constexpr size_t MostRoutes = 500;                  // more kinds of request than this are counted as "other"
+		constexpr size_t MostTimes = 4096;                  // times kept for one route between two reports; more are counted, not timed
+		constexpr size_t MostHubAnswer = size_t{16} * 1024; // bytes; it says nothing, or why it takes no report
+		constexpr size_t RoutesReported = 50;               // the busiest, as many as the hub takes (monitor/src/report.mjs)
 
-		struct FRouteCount
-		{
-			int64_t Count = 0;
-			std::vector<float> Milliseconds;
-		};
-
-		// What was counted since the last report.
 		struct FCounted
 		{
-			std::mutex Lock;
-			int64_t Count = 0, Errors4xx = 0, Errors5xx = 0;
-			std::map<std::string, FRouteCount> Routes;
+			FCounted() = default;
+			FCounted(const FCounted&) = delete;
+			FCounted& operator=(const FCounted&) = delete;
+			FCounted(FCounted&&) = delete;
+			FCounted& operator=(FCounted&&) = delete;
+			~FCounted() = delete; // kept to the program's end
+
+			std::mutex Lock{};
+			FRequestCounts Counts{};
 		};
 
 		FCounted& Counted()
 		{
-			static FCounted Out;
-			return Out;
+			static Core::TKeptToTheEnd<FCounted> const Out;
+			return *Out; // counts
 		}
 
 		thread_local FClock::time_point RequestBegun{};
+
+		// Counts `Count` requests of a kind, one of them for each of the times there is still room for.
+		void AddToRoute(FRequestCounts& Counts, const std::string& Route, int64_t Count, const std::vector<float>& Milliseconds)
+		{
+			const bool bRoom = Counts.Routes.contains(Route) || Counts.Routes.size() < MostRoutes;
+			FRouteCount& One = Counts.Routes[bRoom ? Route : std::string("other")];
+			One.Count += Count;
+			const size_t Kept = std::min(Milliseconds.size(), MostTimes - One.Milliseconds.size());
+			One.Milliseconds.insert(One.Milliseconds.end(), Milliseconds.begin(), Milliseconds.begin() + NumberAs<std::ptrdiff_t>(Kept));
+		}
+
+		// Says why a hub takes no report: each reason once until it takes one again, not with every report.
+		class FReasonsSaid
+		{
+		public:
+			explicit FReasonsSaid(std::string InHub)
+				: Hub(std::move(InHub))
+			{
+			}
+
+			void Refused(const std::string& Reason)
+			{
+				if (Said.insert(Reason).second)
+				{
+					std::cerr << "The monitor hub at " + Hub + " takes no report: " + Reason + "\n";
+				}
+			}
+
+			void Taken()
+			{
+				if (!Said.empty())
+				{
+					std::cerr << "The monitor hub at " + Hub + " takes reports again\n";
+					Said.clear();
+				}
+			}
+
+		private:
+			std::string Hub;
+			std::set<std::string> Said{}; // the kinds of failure and of answer are few
+		};
 
 		// One part of an address path, when it is a plain word of small letters and `_`, or with `bModelName` a model's
 		// name, which also has digits and dots. A file's name, a number or a value is never one: it has a dot, a digit,
 		// a capital or a `-`.
 		bool IsPlainWord(const std::string& Part, size_t Longest, bool bModelName = false)
 		{
-			static const std::regex Word("[a-z_]+"), Model("[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*");
-			return !Part.empty() && Part.size() <= Longest && std::regex_match(Part, bModelName ? Model : Word);
+			const auto IsLetter = [](char One) noexcept
+			{ return (One >= 'a' && One <= 'z') || One == '_'; };
+			if (Part.empty() || Part.size() > Longest || !IsLetter(Part.front()) || (bModelName && Part.front() == '_'))
+			{
+				return false;
+			}
+			char Last = '.';
+			return std::ranges::all_of(Part, [&](char One) noexcept { // no part between two dots is empty
+				const bool bFits = IsLetter(One) || (bModelName && ((One >= '0' && One <= '9') || (One == '.' && Last != '.')));
+				Last = One;
+				return bFits;
+			}) && (!bModelName || Last != '.');
 		}
 
 		// The time below which `Share` of the times are, from sorted times.
 		double TimeAt(const std::vector<float>& Sorted, double Share)
 		{
-			const size_t At = static_cast<size_t>(std::ceil(Share * static_cast<double>(Sorted.size())));
-			return Sorted.empty() ? 0.0 : static_cast<double>(Sorted[std::min(Sorted.size(), std::max<size_t>(At, 1)) - 1]);
+			const auto At = NumberCutTo<size_t>(std::ceil(Share * NumberCutTo<double>(Sorted.size())));
+			return Sorted.empty() ? 0.0 : NumberCutTo<double>(Sorted.at(std::min(Sorted.size(), std::max<size_t>(At, 1)) - 1));
+		}
+
+		// How busy the processor was since the computer started, and its memory.
+		struct FHostCounts
+		{
+			uint64_t Idle = 0;
+			uint64_t All = 0;
+			uint64_t MemoryTotal = 0;
+			uint64_t MemoryFree = 0;
+		};
+		FHostCounts CountsOfHost()
+		{
+			FHostCounts Now;
+#ifdef _WIN32
+			FILETIME IdleTime;
+			FILETIME KernelTime;
+			FILETIME UserTime; // the kernel's time holds the idle time
+			const auto Ticks = [](const FILETIME& Time)
+			{ return (NumberAs<uint64_t>(Time.dwHighDateTime) << 32U) | Time.dwLowDateTime; };
+			if (GetSystemTimes(&IdleTime, &KernelTime, &UserTime) != 0)
+			{
+				Now.Idle = Ticks(IdleTime);
+				Now.All = Ticks(KernelTime) + Ticks(UserTime);
+			}
+			MEMORYSTATUSEX Memory{};
+			Memory.dwLength = sizeof Memory;
+			if (GlobalMemoryStatusEx(&Memory) != 0)
+			{
+				Now.MemoryTotal = Memory.ullTotalPhys;
+				Now.MemoryFree = Memory.ullAvailPhys;
+			}
+#else
+			std::ifstream Stat("/proc/stat");
+			std::string Cpu;
+			Stat >> Cpu;
+			std::array<uint64_t, 8> Parts{};
+			for (uint64_t& One : Parts)
+			{
+				Stat >> One;
+				Now.All += One;
+			}
+			Now.Idle = Parts.at(3) + Parts.at(4);
+			std::ifstream Info("/proc/meminfo");
+			for (std::string Word, Unit; Info >> Word;)
+			{
+				uint64_t Kilobytes = 0;
+				Info >> Kilobytes >> Unit;
+				Now.MemoryTotal = Word == "MemTotal:" ? Kilobytes * 1024 : Now.MemoryTotal;
+				Now.MemoryFree = Word == "MemAvailable:" ? Kilobytes * 1024 : Now.MemoryFree;
+			}
+#endif
+			return Now;
 		}
 
 		// The computer's load: CPU in use since the last look (0 at the first), memory and the disk of `Folder`.
 		FJson HostLoad(const std::string& Folder)
 		{
 			static std::mutex Lock;
-			static uint64_t LastIdle = 0, LastAll = 0;
-			uint64_t Idle = 0, All = 0, MemoryTotal = 0, MemoryFree = 0;
-#ifdef _WIN32
-			FILETIME IdleTime, KernelTime, UserTime; // the kernel's time holds the idle time
-			const auto Ticks = [](const FILETIME& Time)
-			{ return (uint64_t(Time.dwHighDateTime) << 32) | Time.dwLowDateTime; };
-			if (GetSystemTimes(&IdleTime, &KernelTime, &UserTime))
-			{
-				Idle = Ticks(IdleTime);
-				All = Ticks(KernelTime) + Ticks(UserTime);
-			}
-			MEMORYSTATUSEX Memory{};
-			Memory.dwLength = sizeof Memory;
-			if (GlobalMemoryStatusEx(&Memory))
-			{
-				MemoryTotal = Memory.ullTotalPhys;
-				MemoryFree = Memory.ullAvailPhys;
-			}
-#else
-			std::ifstream Stat("/proc/stat");
-			std::string Cpu;
-			uint64_t Part[8] = {};
-			Stat >> Cpu >> Part[0] >> Part[1] >> Part[2] >> Part[3] >> Part[4] >> Part[5] >> Part[6] >> Part[7];
-			Idle = Part[3] + Part[4];
-			for (uint64_t One : Part)
-			{
-				All += One;
-			}
-			std::ifstream Info("/proc/meminfo");
-			for (std::string Word, Unit; Info >> Word;)
-			{
-				uint64_t Kilobytes = 0;
-				Info >> Kilobytes >> Unit;
-				MemoryTotal = Word == "MemTotal:" ? Kilobytes * 1024 : MemoryTotal;
-				MemoryFree = Word == "MemAvailable:" ? Kilobytes * 1024 : MemoryFree;
-			}
-#endif
+			static uint64_t LastIdle = 0;
+			static uint64_t LastAll = 0;
+			const FHostCounts Now = CountsOfHost();
 			double Busy = 0.0;
 			{
-				const std::lock_guard Guard(Lock);
-				if (LastAll && All > LastAll)
+				const std::scoped_lock<std::mutex> Guard(Lock);
+				if ((LastAll != 0U) && Now.All > LastAll)
 				{
-					Busy = 100.0 * (1.0 - double(Idle - std::min(Idle, LastIdle)) / double(All - LastAll));
+					Busy = 100.0 * (1.0 - (NumberCutTo<double>(Now.Idle - std::min(Now.Idle, LastIdle)) / NumberCutTo<double>(Now.All - LastAll)));
 				}
-				LastIdle = Idle;
-				LastAll = All;
+				LastIdle = Now.Idle;
+				LastAll = Now.All;
 			}
 			std::error_code Unread;
 			const std::filesystem::space_info Disk = std::filesystem::space(Core::PathFrom(Folder.empty() ? "." : Folder), Unread);
-			const bool bDisk = !Unread && Disk.capacity != static_cast<std::uintmax_t>(-1);
-			return {{"cpu_percent", std::round(std::clamp(Busy, 0.0, 100.0) * 10) / 10}, {"memory_used_bytes", MemoryTotal - std::min(MemoryFree, MemoryTotal)}, {"memory_total_bytes", MemoryTotal}, {"disk_free_bytes", bDisk ? Disk.available : 0}, {"disk_total_bytes", bDisk ? Disk.capacity : 0}};
+			const bool bDisk = !Unread && Disk.capacity != std::numeric_limits<std::uintmax_t>::max();
+			return {{"cpu_percent", std::round(std::clamp(Busy, 0.0, 100.0) * 10) / 10}, {"memory_used_bytes", Now.MemoryTotal - std::min(Now.MemoryFree, Now.MemoryTotal)}, {"memory_total_bytes", Now.MemoryTotal}, {"disk_free_bytes", bDisk ? Disk.available : 0}, {"disk_total_bytes", bDisk ? Disk.capacity : 0}};
 		}
 
+		// With milliseconds: the hub divides by the time between two reports, which is about a second.
 		std::string TimeText(std::chrono::system_clock::time_point Moment)
 		{
-			return std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::seconds>(Moment));
+			const int64_t Thousandths = std::chrono::floor<std::chrono::milliseconds>(Moment).time_since_epoch().count();
+			std::string Out = FDatetimeValue{Thousandths / 1000 * 1000000}.ToString(); // "2026-12-31 23:59:59"
+			Out.at(10) = 'T';
+			return std::format("{}.{:03}Z", Out, Thousandths % 1000);
 		}
 
 		// The name this server is reported under: monitor_name, or the computer's, kept to what the hub takes.
 		// A name as the hub takes it: letters, digits, dots, underscores and hyphens, the rest a hyphen.
 		std::string AsSourceName(std::string Text)
 		{
-			std::replace_if(Text.begin(), Text.end(), [](unsigned char Letter)
-			{ return !std::isalnum(Letter) && Letter != '.' && Letter != '_' && Letter != '-'; }, '-');
+			std::ranges::replace_if(Text, [](char Letter) noexcept
+			{ return !Ascii::IsLetterOrDigit(Letter) && Letter != '.' && Letter != '_' && Letter != '-'; }, '-');
 			return Text;
 		}
 
@@ -155,7 +248,8 @@ namespace Strata::Server
 		std::string ReportedName(const FMonitorPlace& Place)
 		{
 			const std::vector<std::string> Names = Core::NamesOfThisComputer();
-			const std::string Server = AsSourceName(Place.Name.empty() ? (Names.size() > 3 ? Names[3] : std::string("strata")) : Place.Name);
+			const std::string Computer = Names.size() > 3 ? Names.at(3) : std::string("strata");
+			const std::string Server = AsSourceName(Place.Name.empty() ? Computer : Place.Name);
 			if (Place.Database.empty())
 			{
 				return Server.substr(0, 64);
@@ -171,7 +265,7 @@ namespace Strata::Server
 			Report["jobs"] = {{"queued", Facts.JobsWaiting}, {"running", Facts.JobsRunning}, {"failed", Facts.JobsFailed}};
 			if (Facts.ConnectionsOpen > 0)
 			{ // the connection that changes tables is one of those in use
-				std::sort(Facts.TakeTimes.begin(), Facts.TakeTimes.end());
+				std::ranges::stable_sort(Facts.TakeTimes);
 				Report["database"] = {{"pool_in_use", std::max<int64_t>(0, Facts.ConnectionsOpen - Facts.ConnectionsWaiting)}, {"pool_size", Facts.ConnectionsOpen}, {"wait_ms_p95", TimeAt(Facts.TakeTimes, 0.95)}};
 			}
 		}
@@ -179,20 +273,20 @@ namespace Strata::Server
 
 	FMonitorAddress SplitMonitorAddress(const std::string& Address)
 	{
-		static const std::regex Plain(R"((https?)://([a-z0-9.-]+|\[[0-9a-f:]+\])(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?)");
+		const std::regex Plain(R"((https?)://([a-z0-9.-]+|\[[0-9a-f:]+\])(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?)");
 		const std::string Lowered = Core::Lower(Address);
 		std::smatch Parts;
 		if (!std::regex_match(Lowered, Parts, Plain))
 		{
 			return {};
 		}
-		const std::string Host = Parts[2].str();
-		if (Parts[1].str() == "http" && Host != "localhost" && Host != "127.0.0.1" && Host != "[::1]")
+		const std::string Host = Parts.str(2);
+		if (Parts.str(1) == "http" && Host != "localhost" && Host != "127.0.0.1" && Host != "[::1]")
 		{
 			return {}; // a key in the clear goes nowhere but to this computer
 		}
-		const size_t PathAt = Parts[4].matched ? static_cast<size_t>(Parts.position(4)) : Lowered.size();
-		return {Lowered.substr(0, PathAt), Parts[4].matched ? Address.substr(PathAt) : std::string("/")};
+		const size_t PathAt = Lowered.size() - Parts.str(4).size(); // the path is what it ends with, and may be missing
+		return {.Origin = Lowered.substr(0, PathAt), .Path = PathAt < Lowered.size() ? Address.substr(PathAt) : std::string("/")};
 	}
 
 	std::string RouteOf(const std::string& Method, const std::string& Path)
@@ -211,13 +305,15 @@ namespace Strata::Server
 			}
 			From = To + 1;
 		}
-		const bool bModels = Parts.size() == 4 && Parts[0] == "api" && Parts[1] == "models" && IsPlainWord(Parts[2], 64, true) && IsPlainWord(Parts[3], 64);
-		const size_t Kept = bModels ? 4 : std::min<size_t>(Parts.size(), Parts.size() > 0 && Parts[0] == "api" ? 3 : 2);
-		static const std::vector<std::string> Methods{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"};
-		std::string Out = (std::find(Methods.begin(), Methods.end(), Method) != Methods.end() ? Method : std::string("OTHER")) + " ";
-		for (size_t At = 0; At < Kept && IsPlainWord(Parts[At], bModels ? 64 : 30, bModels && At == 2); At++)
+		const bool bModels = Parts.size() == 4 && Parts.at(0) == "api" && Parts.at(1) == "models" && IsPlainWord(Parts.at(2), 64, true) && IsPlainWord(Parts.at(3), 64);
+		const bool bApi = !Parts.empty() && Parts.at(0) == "api";
+		const size_t Most = bApi && (Parts.size() <= 1 || Parts.at(1) != "models") ? 3 : 2; // what stands after "models" and is no model's name is a value
+		const size_t Kept = bModels ? 4 : std::min(Parts.size(), Most);
+		static constexpr auto Methods = FixedSet<std::string_view>({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"});
+		std::string Out = (Methods.contains(Method) ? Method : std::string("OTHER")) + " ";
+		for (size_t At = 0; At < Kept && IsPlainWord(Parts.at(At), bModels ? 64 : 30, bModels && At == 2); At++)
 		{
-			Out += "/" + Parts[At];
+			Out += "/" + Parts.at(At);
 		}
 		return Out.back() == ' ' ? Out + "/" : Out;
 	}
@@ -227,30 +323,41 @@ namespace Strata::Server
 		Counted();
 	}
 
-	void NoteRequestBegun()
+	void NoteRequestBegun() noexcept
 	{
 		RequestBegun = FClock::now();
 	}
 
 	void NoteRequestAnswered(const std::string& Method, const std::string& Path, int Status)
 	{
-		const float Milliseconds = RequestBegun == FClock::time_point{} ? 0.0f : std::chrono::duration<float, std::milli>(FClock::now() - RequestBegun).count();
+		const float Milliseconds = RequestBegun == FClock::time_point{} ? 0.0F : std::chrono::duration<float, std::milli>(FClock::now() - RequestBegun).count();
 		RequestBegun = {};
 		FCounted& Count = Counted();
-		const std::lock_guard Guard(Count.Lock);
-		Count.Count++;
-		Count.Errors4xx += Status >= 400 && Status < 500;
-		Count.Errors5xx += Status >= 500;
-		std::string Route = RouteOf(Method, Path);
-		if (!Count.Routes.contains(Route) && Count.Routes.size() >= MostRoutes)
+		const std::scoped_lock<std::mutex> Guard(Count.Lock);
+		Count.Counts.Count++;
+		Count.Counts.Errors4xx += static_cast<int64_t>(Status >= 400 && Status < 500);
+		Count.Counts.Errors5xx += static_cast<int64_t>(Status >= 500);
+		AddToRoute(Count.Counts, RouteOf(Method, Path), 1, {Milliseconds});
+	}
+
+	FRequestCounts TakeRequestCounts()
+	{
+		FCounted& Count = Counted();
+		const std::scoped_lock<std::mutex> Guard(Count.Lock);
+		return std::exchange(Count.Counts, {});
+	}
+
+	void PutRequestCountsBack(FRequestCounts Untold)
+	{
+		FCounted& Count = Counted();
+		const std::scoped_lock<std::mutex> Guard(Count.Lock);
+		std::swap(Count.Counts, Untold); // the older ones stay as they are; what came since is added to them
+		Count.Counts.Count += Untold.Count;
+		Count.Counts.Errors4xx += Untold.Errors4xx;
+		Count.Counts.Errors5xx += Untold.Errors5xx;
+		for (const auto& [Route, One] : Untold.Routes)
 		{
-			Route = "other";
-		}
-		FRouteCount& One = Count.Routes[Route];
-		One.Count++;
-		if (One.Milliseconds.size() < MostTimes)
-		{
-			One.Milliseconds.push_back(Milliseconds);
+			AddToRoute(Count.Counts, Route, One.Count, One.Milliseconds);
 		}
 	}
 
@@ -258,16 +365,16 @@ namespace Strata::Server
 	{
 		try
 		{
-			const FInside Inside;
+			const FInside Inside(Gate());
 			const Core::Auth::FSystem System;
 			Core::FConnections& Connections = Core::TheRuntime().OwningDatabase().Connections;
 			FMonitorFacts Facts;
-			Facts.SessionsOpen = Base::SearchCount(System.Env["res.users.session"], FDomain{{"kind", ST_EQ, "session"}, {"expires", ST_GT, FValue(FDatetimeValue::Now())}});
-			Facts.JobsWaiting = Base::SearchCount(System.Env["ir.job"], FDomain{{"state", ST_EQ, "waiting"}});
-			Facts.JobsRunning = Base::SearchCount(System.Env["ir.job"], FDomain{{"state", ST_EQ, "running"}});
-			Facts.JobsFailed = Base::SearchCount(System.Env["ir.job"], FDomain{{"state", ST_EQ, "failed"}});
+			Facts.SessionsOpen = Base::SearchCount(System.Env["res.users.session"], FDomain{{.Field = "kind", .OperatorCode = ST_EQ, .Value = "session"}, {.Field = "expires", .OperatorCode = ST_GT, .Value = FValue(FDatetimeValue::Now())}});
+			Facts.JobsWaiting = Base::SearchCount(System.Env["ir.job"], FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "waiting"}});
+			Facts.JobsRunning = Base::SearchCount(System.Env["ir.job"], FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "running"}});
+			Facts.JobsFailed = Base::SearchCount(System.Env["ir.job"], FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "failed"}});
 			Facts.ConnectionsOpen = Core::PostgresConnectionsOpen();
-			Facts.ConnectionsWaiting = static_cast<int64_t>(Connections.WaitingNow());
+			Facts.ConnectionsWaiting = NumberAs<int64_t>(Connections.WaitingNow());
 			Facts.TakeTimes = Connections.TakeTimesSince();
 			return Facts;
 		}
@@ -277,25 +384,17 @@ namespace Strata::Server
 		}
 	}
 
-	std::string TakeMonitorReport(const FMonitorPlace& Place, std::chrono::system_clock::time_point Started, const std::string& Folder, const std::optional<FMonitorFacts>& Facts)
+	std::string MonitorReport(const FMonitorPlace& Place, std::chrono::system_clock::time_point Started, const std::string& Folder, const FRequestCounts& Counts, const std::optional<FMonitorFacts>& Facts)
 	{
-		FCounted& Count = Counted();
-		FJson Requests;
-		std::vector<std::pair<std::string, FRouteCount>> Routes;
-		{
-			const std::lock_guard Guard(Count.Lock);
-			Requests = {{"count", Count.Count}, {"errors_4xx", Count.Errors4xx}, {"errors_5xx", Count.Errors5xx}};
-			Routes.assign(std::make_move_iterator(Count.Routes.begin()), std::make_move_iterator(Count.Routes.end()));
-			Count.Count = Count.Errors4xx = Count.Errors5xx = 0;
-			Count.Routes.clear();
-		}
-		std::sort(Routes.begin(), Routes.end(), [](const auto& One, const auto& Other)
+		FJson Requests{{"count", Counts.Count}, {"errors_4xx", Counts.Errors4xx}, {"errors_5xx", Counts.Errors5xx}};
+		std::vector<std::pair<std::string, FRouteCount>> Routes(Counts.Routes.begin(), Counts.Routes.end());
+		std::ranges::stable_sort(Routes, [](const auto& One, const auto& Other) noexcept
 		{ return One.second.Count != Other.second.Count ? One.second.Count > Other.second.Count : One.first < Other.first; });
 		Routes.resize(std::min(Routes.size(), RoutesReported));
 		FJson ByRoute = FJson::array();
 		for (auto& [Route, One] : Routes)
 		{
-			std::sort(One.Milliseconds.begin(), One.Milliseconds.end());
+			std::ranges::stable_sort(One.Milliseconds);
 			ByRoute.push_back({{"route", Route}, {"count", One.Count}, {"p50_ms", TimeAt(One.Milliseconds, 0.50)}, {"p95_ms", TimeAt(One.Milliseconds, 0.95)}, {"p99_ms", TimeAt(One.Milliseconds, 0.99)}});
 		}
 		Requests["by_route"] = std::move(ByRoute);
@@ -307,27 +406,35 @@ namespace Strata::Server
 		return Report.dump();
 	}
 
-	FMonitorSender::FMonitorSender(const FMonitorPlace& InPlace, const std::string& InFolder, std::function<std::optional<FMonitorFacts>()> InReadFacts, std::chrono::milliseconds InEvery)
-		: Place(InPlace), Folder(InFolder), ReadFacts(std::move(InReadFacts)), Started(std::chrono::system_clock::now()), Every(InEvery)
+	FMonitorSender::FMonitorSender(FMonitorPlace InPlace, std::string InFolder, std::function<std::optional<FMonitorFacts>()> InReadFacts, std::chrono::milliseconds InEvery, std::chrono::milliseconds InMostWait)
+		: Place(std::move(InPlace)), Folder(std::move(InFolder)), ReadFacts(std::move(InReadFacts)), Started(std::chrono::system_clock::now()), Every(InEvery), MostWait(InMostWait)
 	{
 		if (Place.IsOn())
 		{
-			Sending = std::thread([this]
-			{ SendUntilStopped(); });
+			Sending = std::thread(Core::ForLastingThread("reporting to the monitor", [this]
+			{ SendUntilStopped(); }, [this](std::chrono::milliseconds Rest)
+			{
+				std::unique_lock<std::mutex> Guard(Lock);
+				return Wakes.wait_for(Guard, Rest, [this]
+				{ return bStopping; });
+			}));
 		}
 	}
 
 	FMonitorSender::~FMonitorSender()
 	{
 		{
-			const std::lock_guard Guard(Lock);
+			const std::scoped_lock<std::mutex> Guard(Lock);
 			bStopping = true;
 		}
 		Wakes.notify_all();
-		if (Sending.joinable())
+		Core::WithoutThrowing("ending the reports to the monitor", [this]
 		{
-			Sending.join();
-		}
+			if (Sending.joinable())
+			{
+				Sending.join();
+			}
+		});
 	}
 
 	void FMonitorSender::SendUntilStopped()
@@ -336,18 +443,27 @@ namespace Strata::Server
 		httplib::Client Client(Where.Origin);
 		Client.set_connection_timeout(std::chrono::seconds(5)); // untested: a hub that is not there is waited for longer
 		Client.set_read_timeout(std::chrono::seconds(5));       // untested: one that does not answer is waited for longer
+		Client.set_max_timeout(MostWait);                       // the whole answer, or one that comes a byte at a time holds the server's end up
+		Client.set_payload_max_length(MostHubAnswer);
 		CheckServersOf(Client, Place.TrustedFile);
-		bool bReached = true;
-		for (std::unique_lock Guard(Lock); !Wakes.wait_for(Guard, Every, [this]
+		FReasonsSaid Reasons(Where.Origin);
+		for (std::unique_lock<std::mutex> Guard(Lock); !Wakes.wait_for(Guard, Every, [this]
 		{ return bStopping; });)
 		{
 			Guard.unlock();
-			const httplib::Result Said = Client.Post(Where.Path, {{"Authorization", "Bearer " + Place.Key}}, TakeMonitorReport(Place, Started, Folder, ReadFacts ? ReadFacts() : std::nullopt), "application/json");
-			const bool bNow = Said && Said->status == 204;
-			if (bNow != bReached)
-			{ // said once when it changes, not every 10 seconds
-				std::cerr << (bNow ? "The monitor hub at " + Where.Origin + " is reached again\n" : "The monitor hub at " + Where.Origin + " takes no report: " + (Said ? "it answers " + std::to_string(Said->status) : httplib::to_string(Said.error())) + "\n");
-				bReached = bNow;
+			FRequestCounts Counts = TakeRequestCounts();
+			const httplib::Result Said = Client.Post(Where.Path, {{"Authorization", "Bearer " + Place.Key}}, MonitorReport(Place, Started, Folder, Counts, ReadFacts ? ReadFacts() : std::nullopt), "application/json");
+			if (Said && Said->status == 204)
+			{
+				Reasons.Taken();
+			}
+			else
+			{
+				Reasons.Refused(Said ? "it answers " + std::to_string(Said->status) : httplib::to_string(Said.error()));
+				if (Said || Said.error() != httplib::Error::Read)
+				{ // of a report that was sent and never answered nobody knows whether it was taken: it is not told twice
+					PutRequestCountsBack(std::move(Counts));
+				}
 			}
 			Guard.lock();
 		}

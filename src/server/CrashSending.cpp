@@ -1,17 +1,22 @@
 // Sending kept crash reports to Sentry: each file is read as a stranger's, made into an envelope without the error's
 // words, and posted over a checked encrypted connection.
-#include <httplib.h>
 
-#include "server/CrashSending.h"
-#include "server/CheckedClient.h"
+#include "wire/HttpLibrary.h"
+
+#include "basics/WithoutThrowing.h"
 #include "crashes/CrashCatcher.h"
-#include "basics/Text.h"
+#include "crashes/CrashReport.h"
+#include "server/CheckedClient.h"
+#include "server/CrashSending.h"
 
 #include <Strata/Sdk.h>
 
+#include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <string>
 
 namespace Strata::Server
 {
@@ -49,27 +54,21 @@ namespace Strata::Server
 
 	FCrashSender::FCrashSender(const FSentrySetting& Setting, const std::filesystem::path& Folder)
 	{
-		if (Setting.IsOn())
+		if (Setting.IsOn() && !Folder.empty())
 		{
-			Sending = std::thread([Setting, Folder]
-			{
-				try
-				{
-					SendKeptCrashes(Setting, Folder);
-				}
-				catch (const std::exception& Problem) // untested: the folder went away while it was read
-				{
-					std::cerr << "Crash reports are not sent: " << Problem.what() << "\n";
-				}
-			});
+			Sending = std::thread(Core::ForThread("sending the crash reports", [Given = FSentrySetting(Setting), Kept = std::filesystem::path(Folder)]
+			{ SendKeptCrashes(Given, Kept); }));
 		}
 	}
 
 	FCrashSender::~FCrashSender()
 	{
-		if (Sending.joinable())
+		Core::WithoutThrowing("waiting for the crash reports to be sent", [this]
 		{
-			Sending.join();
-		}
+			if (Sending.joinable())
+			{
+				Sending.join();
+			}
+		});
 	}
 } // namespace Strata::Server

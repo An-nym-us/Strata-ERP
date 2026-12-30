@@ -1,0 +1,10 @@
+# Texts of the app 'trade_demo'. Written by `strata gather`.
+# Copy it to <language>.po (fr.po, pt_BR.po) and fill in each msgstr.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+#: app.json
+msgctxt "app.trade_demo,summary"
+msgid "Sample vendors, customers, goods and orders to try Purchase, Sales and Inventory with"
+msgstr ""

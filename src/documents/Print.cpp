@@ -1,13 +1,24 @@
 // Prints records with a layout (Print.h), each as its company wants it and in the language of whoever gets it.
+#include "Strata/Sdk.h"
+#include "Strata/Base.h"
+#include "documents/Document.h"
+#include "documents/Paper.h"
 #include "documents/Print.h"
 
 #include "Strata/BaseModels.h"
-#include <base/models/ir_wording.h>
+#include "basics/WorkMeasure.h"
+#include "basics/XmlMemory.h"
 #include "documents/CompanyPaper.h"
+#include "views/WholeXml.h"
+#include <base/models/ir_wording.h>
 
 #include <pugixml.hpp>
 
+#include <cstdint>
 #include <map>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #define LOCTEXT_NAMESPACE "Base"
 
@@ -25,7 +36,7 @@ namespace Strata::Documents
 		{
 			for (char& One : Name)
 			{
-				One = static_cast<unsigned char>(One) < ' ' || std::string_view("\\/:*?\"<>|").find(One) != std::string_view::npos ? '-' : One;
+				One = static_cast<unsigned char>(One) < ' ' || Strata::HasPart(std::string_view("\\/:*?\"<>|"), One) ? '-' : One;
 			}
 			return Name + ".pdf";
 		}
@@ -53,19 +64,21 @@ namespace Strata::Documents
 	std::vector<FLayout> LayoutsOf(const FRecordset& Model)
 	{
 		std::vector<FLayout> Out;
-		const FRecordset Views = Base::Search(Model.Env().Sudo()["ir.ui.view"], FDomain{{"model", ST_EQ, Model.Model()}, {"type", ST_EQ, "document"}, {"inherit_id", ST_EQ, FValue()}, {"active", ST_EQ, true}}.OrderBy("priority, id")); // not with active_test=false either (S24)
-		for (const FRecordset View : Views)
+		const FRecordset Views = Base::Search(Model.Env().Sudo()["ir.ui.view"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = Model.Model()}, {.Field = "type", .OperatorCode = ST_EQ, .Value = "document"}, {.Field = "inherit_id", .OperatorCode = ST_EQ, .Value = FValue()}, {.Field = "active", .OperatorCode = ST_EQ, .Value = true}}.OrderBy("priority, id")); // not with active_test=false either (S24)
+		for (const FRecordset&& View : Views)
 		{
-			pugi::xml_document Document;
 			const std::string Layout = LayoutFor(Model, View.Id());
+			Core::FWorkMeasure::FHeld Held; // until its name is read
+			Held.Count(Core::BytesOfReadXml(Layout));
+			pugi::xml_document Document;
 			// fuzzed: Layout
-			Document.load_buffer(Layout.data(), Layout.size());
-			Out.push_back({View.Id(), Document.document_element().attribute("string").value()});
+			Core::ReadXml(Document, Layout);
+			Out.push_back({.Id = View.Id(), .Name = Document.document_element().attribute("string").value()});
 		}
 		return Out;
 	}
 
-	// review: a document holds only what its user may see, however the layout is written
+	// A document holds only what its user may see, however the layout is written
 	FPrinted Print(const FRecordset& Records, int64_t Layout)
 	{
 		if (Records.IsEmpty() || Records.Num() > MostAtOnce)
@@ -77,13 +90,15 @@ namespace Strata::Documents
 		const FRecordset First = CompanyOf(Records[0]); // the paper the file starts with; each record sets its own below
 		const auto [Width, Height] = PaperOf(First);
 		FPdfPaper Paper(Width * PointsPerMillimetre, Height * PointsPerMillimetre, LookOf(First).Letters);
-		pugi::xml_document Asked; // in the language of whoever prints: it says whose language the paper is in
 		const std::string Written = LayoutFor(Records, Layout);
+		Core::FWorkMeasure::FHeld Held; // this layout as it is read, until all are printed
+		Held.Count(Core::BytesOfReadXml(Written));
+		pugi::xml_document Asked; // in the language of whoever prints: it says whose language the paper is in
 		// fuzzed: Layout
-		Asked.load_buffer(Written.data(), Written.size());
+		Core::ReadXml(Asked, Written);
 		std::string Name(Asked.document_element().attribute("string").value());
 		Name += " (" + std::to_string(Records.Num()) + ")";
-		for (const FRecordset Record : Records)
+		for (const FRecordset&& Record : Records)
 		{
 			const FRecordset Company = CompanyOf(Record);
 			const FLook Look = LookOf(Company);
@@ -100,7 +115,7 @@ namespace Strata::Documents
 			Draw(Paper, Document, Senders.at(Company.Id()), Look, LOCTEXT("PageOf", "Page {0} / {1}").ToString());
 			Name = Records.Num() == 1 ? Document.Title : Name;
 		}
-		return {FileNameOf(Name), Paper.Finish(Name)};
+		return {.Name = FileNameOf(Name), .Bytes = Paper.Finish(Name)};
 	}
 
 } // namespace Strata::Documents

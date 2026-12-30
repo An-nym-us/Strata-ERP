@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { computed, reactive } from 'vue'
+
 import { and, or, single, textSearch } from '../src/shared/domain.js'
 import { formatValue, sameValue, toServer } from '../src/shared/format.js'
 import { broughtBy, levelOf, roleLines, withLevel, withRole } from '../src/people/roles.js'
@@ -19,7 +21,7 @@ test('a view is read into a tree', () => {
   )
   assert.equal(form.tag, 'form')
   assert.equal(form.attrs.string, 'Sales & more')
-  const group = form.children[0].children[0]
+  const [group] = form.children[0].children
   assert.deepEqual(group.attrs, { name: 'main' })
   assert.equal(group.children[0].attrs.placeholder, 'e.g. "S001"')
   assert.equal(group.children[1].attrs.name, 'partner_id')
@@ -33,9 +35,9 @@ test('a view is read into a tree', () => {
 })
 
 test('XML that is not well-formed is refused with a reason', () => {
-  assert.throws(() => parseXml('<form><group></form>'), /closes nothing/)
-  assert.throws(() => parseXml('<form><group>'), /never closed/)
-  assert.throws(() => parseXml('<a/><b/>'), /one outermost element/)
+  assert.throws(() => parseXml('<form><group></form>'), /closes nothing/u)
+  assert.throws(() => parseXml('<form><group>'), /never closed/u)
+  assert.throws(() => parseXml('<a/><b/>'), /one outermost element/u)
 })
 
 test('the expressions views use to show and hide things', () => {
@@ -61,6 +63,18 @@ test('the expressions views use to show and hide things', () => {
   assert.equal(holds('this is (not python', order), false) // what cannot be read hides nothing
 })
 
+test('a condition worked out before the record was read is worked out again when its fields come, and when one goes', () => {
+  const form = reactive({ values: {} })
+  const hidden = computed(() => holds("state != 'draft'", form.values))
+  const inside = computed(() => evaluate("context.get('kind')", form.values))
+  const now = () => [hidden.value, inside.value]
+  assert.deepEqual(now(), [true, null])
+  Object.assign(form.values, { state: 'draft', context: { kind: 'a' } })
+  assert.deepEqual(now(), [false, 'a'], 'a main button such as Confirm shows once the record is there')
+  delete form.values.state
+  assert.deepEqual(now(), [true, 'a'])
+})
+
 test('conditions are joined the way the server reads them', () => {
   const draft = [['state', '=', 'draft']]
   const big = [
@@ -83,6 +97,11 @@ test('values read well and go back as the server takes them', () => {
   assert.equal(formatValue('draft', state), 'Draft')
   assert.equal(formatValue({ id: 3, name: 'Ada' }, { type: 'many2one' }), 'Ada')
   assert.equal(formatValue(null, { type: 'char' }), '')
+  // A number kept to four places shows those that say something, and two at the least; money always shows its own.
+  const fine = { type: 'float', digits: 4 }
+  assert.deepEqual([5, 0.125, 0.12345, 0, -1.5, 0.00001].map((value) => formatValue(value, fine)), ['5.00', '0.125', '0.1235', '0.00', '-1.50', '0.00'])
+  assert.deepEqual([formatValue(5, { type: 'float' }), formatValue(5, { type: 'float', digits: 0 }), formatValue(5, { type: 'float', digits: 1 })], ['5.00', '5', '5.0'])
+  assert.equal(formatValue(5, { type: 'monetary', digits: 3 }), '5.000')
   assert.equal(formatValue(false, { type: 'boolean' }), 'No')
   assert.equal(formatValue([1, 2], { type: 'many2many' }), '2 records')
   assert.equal(toServer({ id: 3, name: 'Ada' }, { type: 'many2one' }), 3)
@@ -122,6 +141,9 @@ test('what a list and a search panel take from their views', () => {
       ['total', 'Total', 'Sum'],
     ],
   )
+  const lines = parseXml(`<list><field name="name"/><field name="total" column_invisible="parent.state != 'done'"/></list>`)
+  assert.deepEqual(listColumns(lines, fields, { parent: { state: 'done' } }).map((column) => column.name), ['name', 'total'])
+  assert.deepEqual(listColumns(lines, fields, { parent: { state: 'draft' } }).map((column) => column.name), ['name'])
   assert.deepEqual(fieldNames(list), ['name', 'partner_id', 'secret', 'total'])
   const search = parseXml(
     `<search><field name="name"/><field name="partner_id"/><field name="total"/>` +
@@ -225,7 +247,7 @@ test('roles: one line per heading with its levels from the lowest up, and the ro
 })
 
 test('roles: choosing a level leaves no other level of that app, and none takes them all away', () => {
-  const sales = roleLines(ROLES, HEADINGS).lines[0]
+  const [sales] = roleLines(ROLES, HEADINGS).lines
   assert.equal(levelOf(sales, [4]), 0)
   assert.equal(levelOf(sales, [5, 4]), 5)
   assert.equal(levelOf(sales, [5, 7]), 7) // two were held (an older database): the highest shows
@@ -351,12 +373,12 @@ test('trail: the address holds the screens a person came through', async () => {
 
 test('trail: what a list shows is kept in the address beside the menu', async () => {
   const { listQuery, listState, sameAddress, sameQuery } = await import('../src/shared/trail.js')
-  const nothing = { text: '', filters: [], group: '', order: '', kind: '', chart: '', table: '', at: '', scale: '', tint: '', rows: '', within: '', withinName: '', custom: '', offset: 0, top: 0, end: false }
+  const nothing = { text: '', said: '', compare: '', filters: [], group: '', order: '', kind: '', chart: '', table: '', at: '', scale: '', tint: '', rows: '', within: '', withinName: '', custom: '', offset: 0, top: 0, end: false }
   assert.deepEqual(listState({}), nothing)
   assert.deepEqual(listState(undefined), nothing)
-  const shown = { text: 'ada', filters: ['people', 'mine'], group: 'kind', order: 'name desc', kind: 'kanban', chart: 'pie,amount,who,,,', table: 'amount,who,', at: '', scale: '', tint: '', rows: '', within: '[["who","=",5]]', withinName: 'Ada', custom: '[{"domain":[["who","!=",false]],"words":"Who is set"}]', offset: 160, top: 4012, end: false }
+  const shown = { text: 'ada', said: '[{"f":"who","id":5,"l":"Ada"}]', compare: 'year', filters: ['people', 'mine'], group: 'kind', order: 'name desc', kind: 'kanban', chart: 'pie,amount,who,,,', table: 'amount,who,', at: '', scale: '', tint: '', rows: '', within: '[["who","=",5]]', withinName: 'Ada', custom: '[{"domain":[["who","!=",false]],"words":"Who is set"}]', offset: 160, top: 4012, end: false }
   const query = listQuery({ m: '9', q: 'old', p: '80', a: '7' }, shown)
-  assert.deepEqual(query, { m: '9', q: 'ada', f: 'people,mine', g: 'kind', o: 'name desc', v: 'kanban', p: '160', a: '4012', c: 'pie,amount,who,,,', r: 'amount,who,', d: '[["who","=",5]]', dn: 'Ada', u: '[{"domain":[["who","!=",false]],"words":"Who is set"}]' })
+  assert.deepEqual(query, { m: '9', q: 'ada', s: '[{"f":"who","id":5,"l":"Ada"}]', j: 'year', f: 'people,mine', g: 'kind', o: 'name desc', v: 'kanban', p: '160', a: '4012', c: 'pie,amount,who,,,', r: 'amount,who,', d: '[["who","=",5]]', dn: 'Ada', u: '[{"domain":[["who","!=",false]],"words":"Who is set"}]' })
   assert.deepEqual(listState(query), shown)
   assert.deepEqual(listQuery(query, nothing), { m: '9' }) // nothing empty is written
   // A page that is no page (typed by hand) is the first page; a part given twice is not read.

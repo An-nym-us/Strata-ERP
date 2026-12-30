@@ -11,7 +11,7 @@ export const debugMode = reactive({ on: false })
 // the hash's query nor the page's own query says either (another value, such as assets, says nothing).
 export function debugFromAddress(search, hash) {
   const inHash = String(hash || '').split('?').slice(1).join('?')
-  for (const query of [inHash, String(search || '').replace(/^\?/, '')]) {
+  for (const query of [inHash, String(search || '').replace(/^\?/u, '')]) {
     const value = new URLSearchParams(query).get('debug')
     if (value === '1') {
       return true

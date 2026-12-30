@@ -285,6 +285,7 @@ HPDF_Dict_Add  (HPDF_Dict        dict,
     HPDF_Obj_Header *header;
     HPDF_STATUS ret = HPDF_OK;
     HPDF_DictElement element;
+    void *value = obj;
 
     if (!obj) {
         if (HPDF_Error_GetCode (dict->error) == HPDF_OK)
@@ -311,32 +312,37 @@ HPDF_Dict_Add  (HPDF_Dict        dict,
         return HPDF_SetError (dict->error, HPDF_DICT_COUNT_ERR, 0);
     }
 
+    /* what the element will hold is made first, so that none is ever left
+       without a value */
+    if (header->obj_id & HPDF_OTYPE_INDIRECT) {
+        value = HPDF_Proxy_New (dict->mmgr, obj);
+
+        if (!value)
+            return HPDF_Error_GetCode (dict->error);
+    }
+
     /* check whether there is an object which has same name */
     element = GetElement (dict, key);
 
     if (element) {
         HPDF_Obj_Free (dict->mmgr, element->value);
-        element->value = NULL;
     } else {
         element = (HPDF_DictElement)HPDF_GetMem (dict->mmgr,
                 sizeof(HPDF_DictElement_Rec));
 
         if (!element) {
             /* cannot create element object */
-            if (!(header->obj_id & HPDF_OTYPE_INDIRECT))
-                HPDF_Obj_Free (dict->mmgr, obj);
+            HPDF_Obj_Free (dict->mmgr, value);
 
             return HPDF_Error_GetCode (dict->error);
         }
 
         HPDF_StrCpy (element->key, key, element->key +
-                HPDF_LIMIT_MAX_NAME_LEN + 1);
-        element->value = NULL;
+                HPDF_LIMIT_MAX_NAME_LEN);
 
         ret = HPDF_List_Add (dict->list, element);
         if (ret != HPDF_OK) {
-            if (!(header->obj_id & HPDF_OTYPE_INDIRECT))
-                HPDF_Obj_Free (dict->mmgr, obj);
+            HPDF_Obj_Free (dict->mmgr, value);
 
             HPDF_FreeMem (dict->mmgr, element);
 
@@ -344,20 +350,8 @@ HPDF_Dict_Add  (HPDF_Dict        dict,
         }
     }
 
-    if (header->obj_id & HPDF_OTYPE_INDIRECT) {
-        HPDF_Proxy proxy = HPDF_Proxy_New (dict->mmgr, obj);
-
-        if (!proxy) {
-            HPDF_Obj_Free(dict->mmgr, obj);
-            return HPDF_Error_GetCode (dict->error);
-        }
-
-        element->value = proxy;
-        proxy->header.obj_id |= HPDF_OTYPE_DIRECT;
-    } else {
-        element->value = obj;
-        header->obj_id |= HPDF_OTYPE_DIRECT;
-    }
+    element->value = value;
+    ((HPDF_Obj_Header *)value)->obj_id |= HPDF_OTYPE_DIRECT;
 
     return ret;
 }

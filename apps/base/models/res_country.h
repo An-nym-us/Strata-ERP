@@ -14,6 +14,7 @@ namespace Strata
 	// know (apps/base/models/res_country.cpp).
 	struct FResCountry : TModel<FResCountry>
 	{
+		STRATA_MODEL_CLASS(FResCountry)
 		static constexpr auto _name = "res.country";
 		static constexpr auto _description = "Country";
 		static constexpr auto _order = "name";
@@ -30,6 +31,7 @@ namespace Strata
 	//     _name = 'res.country.state'
 	struct FResCountryState : TModel<FResCountryState>
 	{
+		STRATA_MODEL_CLASS(FResCountryState)
 		static constexpr auto _name = "res.country.state";
 		static constexpr auto _description = "Country state";
 		static constexpr auto _order = "code, name";

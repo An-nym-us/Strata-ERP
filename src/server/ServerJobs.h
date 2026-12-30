@@ -3,6 +3,7 @@
 #pragma once
 #include "server/ServerRequest.h"
 
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -24,29 +25,50 @@ namespace Strata::Server
 		~FJobThreads();
 		FJobThreads(const FJobThreads&) = delete;
 		FJobThreads& operator=(const FJobThreads&) = delete;
+		FJobThreads(FJobThreads&&) = delete;
+		FJobThreads& operator=(FJobThreads&&) = delete;
 		// For tests: how long the server lets pass between two rounds of the hourly work, in place of an hour.
-		static void SetHourlyWorkAfter(int64_t Seconds);
+		static void SetHourlyWorkAfter(int64_t Seconds) noexcept;
 		// For tests: how long a worker with nothing to do waits before it looks again unasked, in place of five seconds. A
 		// test that sets it long sees whether the worker is told (315).
-		static void SetLookAgainAfter(int64_t Seconds);
+		static void SetLookAgainAfter(int64_t Seconds) noexcept;
+		// For tests: what the thread that says the running jobs live does before it says so, to have it meet a trouble.
+		using FWork = void (*)();
+		static void SetBeforeEachBeat(FWork Work) noexcept;
 
 	private:
 		// Waits; true: it is time to stop.
-		bool Pause(int Milliseconds);
+		bool Pause(std::chrono::milliseconds Rest);
+		// A thread of its own, until it is time to stop: after a trouble its work begins anew.
+		void Begin(const char* Doing, std::function<void()> Work);
+		// Says of the jobs that run that they live. Its thread shares nothing slow: jobs whose server stays silent are taken
+		// over (problem 293).
+		void KeepJobsAlive();
 		void Plan(int EverySeconds, const std::function<void()>& Hourly);
 		void Work(bool bListens);
 
-		std::mutex Mutex;
-		std::condition_variable Stopped;
+		std::mutex Mutex{};
+		std::condition_variable Stopped{};
 		bool bStop = false;
-		std::vector<std::thread> Threads;
+		std::vector<std::thread> Threads{};
 	};
 
 	// Has a request run as a background job, under a name that says to people what is done: {"job": id}. `Path`: what
 	// the request is, "/import" or "/export".
-	FJson KeepForLater(FRequest& ClientRequest, FModelClass* Model, const char* Path, const std::string& Name, const FJson& In);
+	FJson KeepForLater(const FRequest& ClientRequest, FModelClass* Model, const char* Path, const std::string& Name, const FJson& In);
+
+	// Takes up a change of apps that another server of the database made (Host::FollowStoredApps) behind the shut gate, so
+	// that no request reads the classes, routes and app tables while they change (479). When nothing changed it waits for no
+	// request. While this server cannot take the change up (another build, a library it has not got, requests at work that do
+	// not end in the gate's patience) it is left behind (Core::IsLeftBehind): whoever asks is told to come again, and no job
+	// is begun (531). Why is a problem said once, until it is another; each look tries again. True when the next look is
+	// better soon: a server is changing the apps now, or requests were still at work.
+	bool FollowOtherServers(std::string& Problems);
 
 	// Runs one thing the server does by itself, and tells what went wrong with it.
 	void TryJob(const std::function<void(std::string&)>& Job);
+	// The same for work with the database's records, which goes on beside the requests (FInside), and is left for later while
+	// this server runs other apps than the database has (Core::IsLeftBehind).
+	void TryJobInside(const std::function<void(std::string&)>& Job);
 
 } // namespace Strata::Server

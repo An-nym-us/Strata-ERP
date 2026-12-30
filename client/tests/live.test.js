@@ -1,8 +1,9 @@
 // Screens that follow what others save: what is asked, what is drawn at once and what waits; and that no view asks another way.
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { doTimes, rememberValues } from './waiting.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 const { api, session } = await import('../src/server/api.js')
@@ -38,8 +39,9 @@ test('news: which records read differently, which are new, and whether the rows 
 
 test('a screen nobody uses reads itself again from the answer, without asking for it', async () => {
   const server = serve([{ id: 1, name: 'a' }])
-  let shown = []
-  const live = useLive(async () => {
+  let shown
+  const live = useLive()
+  live.follow(async () => {
     live.begin()
     shown = (await live.ask('m', 'search', { domain: [] })).records
   })
@@ -61,12 +63,39 @@ test('a screen nobody uses reads itself again from the answer, without asking fo
   live.stop()
 })
 
+test('a screen read again twice at once says nothing of it, also when the first is through', async () => {
+  const loud = []
+  api.model = async (_model, _action, _body, quiet) => {
+    loud.push(!quiet)
+    return { records: [], live: 'note' }
+  }
+  const ends = []
+  const live = useLive()
+  live.follow(async () => {
+    live.begin()
+    await new Promise((end) => {
+      ends.push(end)
+    })
+    await live.ask('m', 'search', { domain: [ends.length] })
+  })
+  const both = [live.show(), live.show()]
+  ends[0]()
+  await both[0]
+  ends[1]()
+  await both[1]
+  assert.deepEqual(loud, [false, false])
+  await live.ask('m', 'search', { domain: ['by the person'] })
+  assert.deepEqual(loud, [false, false, true])
+  live.stop()
+})
+
 test('while a screen is used, what changed changes in place and what is new waits', async () => {
   const server = serve([{ id: 1, name: 'a' }, { id: 2, name: 'b' }])
   let held = []
   let busy = false
   const reads = []
-  const live = useLive(async (quiet) => {
+  const live = useLive()
+  live.follow(async (quiet) => {
     reads.push(quiet)
     live.begin()
     held = (await live.ask('m', 'search', {})).records
@@ -113,7 +142,8 @@ test('what the person changed themselves is never offered to them: it shows at o
   const server = serve([{ id: 1, name: 'a' }, { id: 2, name: 'b' }])
   let held = []
   let busy = false
-  const live = useLive(async () => {
+  const live = useLive()
+  live.follow(async () => {
     live.begin()
     held = (await live.ask('m', 'search', {})).records
   }, { records: () => held, busy: () => busy })
@@ -152,7 +182,8 @@ test('a form is told and decides itself; its own saving is not news; who else is
   const server = serve([{ id: 1, name: 'a' }])
   const told = []
   let busy = false
-  const live = useLive(() => assert.fail('a form is not read again by itself'), { open: () => ({ model: 'm', id: 1 }), skip: () => busy, news: (answers) => told.push(answers.map(({ before, answer }) => [before.records[0].name, answer && answer.records[0].name])) })
+  const live = useLive()
+  live.follow(() => assert.fail('a form is not read again by itself'), { open: () => ({ model: 'm', id: 1 }), skip: () => busy, news: (answers) => told.push(answers.map(({ before, answer }) => [before.records[0].name, answer && answer.records[0].name])) })
   await live.ask('m', 'read', { ids: [1] })
   server.others = [{ id: 5, name: 'Eva' }]
   server.news = { m: { answer: { records: [{ id: 1, name: 'b' }] } } }
@@ -175,16 +206,18 @@ test('a form is told and decides itself; its own saving is not news; who else is
 
 test('more questions than fit are asked in turns, and nothing is asked once it is switched off', async () => {
   const server = serve([{ id: 1 }])
-  const live = useLive(() => {})
-  for (let at = 0; at < 70; at += 1) {
-    await live.ask('m', 'read', { ids: [at] })
+  const live = useLive()
+  live.follow(() => {})
+  await doTimes(70, (at) => live.ask('m', 'read', { ids: [at] }))
+  const asked = async () => {
+    await lookOnce()
+    return server.looks.at(-1).questions.length
   }
-  const asked = async () => (await lookOnce(), server.looks.at(-1).questions.length)
   assert.deepEqual([await asked(), await asked(), await asked()], [60, 10, 60])
-  const usual = api.live
+  const putBack = rememberValues(api, 'live')
   api.live = async () => ({ later: true, wait: 700 })
   assert.equal(await lookOnce(), 700)
-  api.live = usual
+  putBack()
   assert.equal(await asked(), 10)
   api.live = async () => ({ off: true })
   assert.equal(await lookOnce(), null)
@@ -192,15 +225,26 @@ test('more questions than fit are asked in turns, and nothing is asked once it i
   session.user = null
 })
 
+test('a screen that asks for what is followed and never said how it is read again is told so', async () => {
+  const live = useLive()
+  await assert.rejects(live.show(), /never said how it reads itself again/u)
+  const server = serve([])
+  await assert.rejects(live.ask('m', 'search', { domain: [] }), /never said how it reads itself again/u)
+  assert.deepEqual(server.asked, [])
+  live.follow(() => {})
+  assert.deepEqual(await live.ask('m', 'search', { domain: [] }), { records: [] })
+  live.stop()
+})
+
 // Every question whose answer stays on a screen goes through useLive's `ask`. One that is asked once says why, in a comment
 // "asked once: ..." on its line or the one above.
 test('no view asks for records in a way that does not follow what others save', () => {
   const folder = join(import.meta.dirname, '..', 'src')
   const wrong = []
-  for (const name of readdirSync(folder, { recursive: true }).filter((one) => /\.(js|vue)$/.test(one) && !/^server[\\/](live|api)\.js$/.test(one))) {
+  for (const name of readdirSync(folder, { recursive: true }).filter((one) => /\.(js|vue)$/u.test(one) && !/^server[\\/](live|api)\.js$/u.test(one))) {
     const lines = readFileSync(join(folder, name), 'utf8').split('\n')
     lines.forEach((line, at) => {
-      if (/api\.model\([^)]*'(search|search_read|read|count|read_group)'/.test(line) && !/asked once: \S/.test(line) && !/asked once: \S/.test(lines[at - 1] || '')) {
+      if (/api\.model\([^)]*'(search|search_read|read|count|read_group)'/u.test(line) && !/asked once: \S/u.test(line) && !/asked once: \S/u.test(lines[at - 1] || '')) {
         wrong.push(`${name}:${at + 1}`)
       }
     })

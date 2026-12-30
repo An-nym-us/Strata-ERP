@@ -4,6 +4,7 @@
 
 #include "storage/PostgresColumnTypes.h"
 #include "storage/PostgresStatements.h"
+#include "storage/RenamedColumns.h"
 
 #include <set>
 #include <string>
@@ -15,16 +16,21 @@ namespace Strata::Core
 	class FPostgresSchema
 	{
 	public:
-		FPostgresSchema(FPostgresConnection& InConnection, FStatements& InStatements, FColumnTypes& InTypes)
+		FPostgresSchema(FPostgresConnection& InConnection, FStatements& InStatements, FColumnTypes& InTypes) noexcept
 			: Connection(InConnection), Statements(InStatements), Types(InTypes)
 		{
 		}
+		FPostgresSchema(const FPostgresSchema&) = delete;
+		FPostgresSchema& operator=(const FPostgresSchema&) = delete;
+		FPostgresSchema(FPostgresSchema&&) = delete;
+		FPostgresSchema& operator=(FPostgresSchema&&) = delete;
+		~FPostgresSchema() = default;
 
 		// Each as IStore has it.
 		std::vector<FMovedColumn> EnsureTable(const std::string& Table, const std::vector<FColumnSpec>& ColumnList);
 		void DeleteStored(const FStoredParts& Parts);
 		void NoteMovesDone(const std::vector<FMovedColumn>& Moved);
-		bool IsMoveDone(const std::string& Table, const std::string& From, const std::string& To);
+		std::vector<std::string> NamesOfColumn(const std::string& Table, const std::string& Column);
 		void EnsureReference(const std::string& Table, const std::string& Column, const std::string& Target, uint32_t Ondelete);
 		void DropReference(const std::string& Table, const std::string& Column);
 		void EnsureIndex(const std::string& Table, const std::string& Column, bool bAnyPart);
@@ -33,10 +39,19 @@ namespace Strata::Core
 
 	private:
 		std::set<std::string> ColumnNames(const std::string& Table);
+		// Of a table's renamed columns (RenamedColumns.h): kept are only those that changed.
+		FColumnNotes ReadNotes(const std::string& Table);
+		void KeepNotes(const std::string& Table, const FColumnNotes& Before, const FColumnNotes& Now);
+		bool HoldsMore(const std::string& Table, const std::string& Column, const std::string& Than);
+		void RequireSameType(const std::string& Table, const std::string& From, const std::string& To);
 		void CopyRenamed(const std::vector<FMovedColumn>& Moved);
+		void CarryOver(const FMovedColumn& One);
+		void StopCarrying(const std::string& Table, const std::string& From);
 		std::string AnyPartSchema();
 		bool IsWatched(const std::string& Table, const std::set<std::string>& Columns);
+		std::vector<std::string> CountersNamed(const std::vector<std::string>& Starts);
 		void DropCounters(const std::vector<std::string>& Starts);
+		void MoveCounters(const std::string& From, const std::string& To);
 
 		FPostgresConnection& Connection;
 		FStatements& Statements;

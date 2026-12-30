@@ -717,7 +717,7 @@ inline std::string to_lower(const std::string &s) {
   std::string result = s;
   std::transform(
       result.begin(), result.end(), result.begin(),
-      [](unsigned char c) { return static_cast<char>(to_lower(c)); });
+      [](char c) { return static_cast<char>(to_lower(c)); });
   return result;
 }
 
@@ -1377,7 +1377,9 @@ public:
   size_type erase(const std::string &key) {
     auto before = entries_.size();
     entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
-                                  [key](const value_type &entry) {
+                                  // Strata (836): not a copy. Of a reference, cl
+                                  // makes one that ends the program without memory.
+                                  [&key](const value_type &entry) {
                                     return keys_equal(entry.first, key);
                                   }),
                    entries_.end());
@@ -1691,7 +1693,7 @@ make_file_body(const std::string &filepath) {
   size_t size = 0;
   {
     std::ifstream f(filepath, std::ios::binary | std::ios::ate);
-    if (!f) { return {0, ContentProvider{}}; }
+    if (!f) { return {size_t{0}, ContentProvider{}}; }
     size = static_cast<size_t>(f.tellg());
   }
 
@@ -2139,7 +2141,8 @@ private:
   std::list<std::function<void()>> jobs_;
   std::vector<std::thread> threads_;       // base threads
   std::list<std::thread> dynamic_threads_; // dynamic threads
-  std::vector<std::thread>
+  // Strata (836): a list, so that a thread moves here without new memory
+  std::list<std::thread>
       finished_threads_; // exited dynamic threads awaiting join
 
   std::condition_variable cond_;
@@ -2238,6 +2241,15 @@ public:
 
 private:
   std::regex regex_;
+};
+
+// Strata (857): what the pattern ".*" takes, without std::regex and so without
+// its limit to a path's length: any path without a line break.
+class AnyPathMatcher final : public MatcherBase {
+public:
+  AnyPathMatcher() : MatcherBase(".*") {}
+
+  bool match(Request &request) const override;
 };
 
 int close_socket(socket_t sock) noexcept;
@@ -6220,7 +6232,7 @@ inline bool write_websocket_frame(Stream &strm, ws::Opcode opcode,
   const size_t chunk_size = 4096;
   size_t first = (std::min)(len, chunk_size);
   std::vector<char> buf(header_len + first);
-  std::copy(header, header + header_len, buf.begin());
+  std::memcpy(buf.data(), header, header_len);
   put(buf.data() + header_len, 0, first);
   if (!write_data(strm, buf.data(), buf.size())) { return false; }
 
@@ -7214,9 +7226,13 @@ select_until(socket_t sock, short events,
     auto last = left < slice;
     // poll() takes whole milliseconds, so round the last wait up to keep it
     // from ending before the deadline.
-    auto wait_usec = last ? (std::max)((left.count() + 999) / 1000 * 1000,
-                                       static_cast<decltype(left.count())>(0))
-                          : slice.count();
+    // Strata (939): none of what is past first, then the rounding, so that gcc
+    // need not take the sum never to run over. The same for every wait: past
+    // the deadline both give 0, a slice is whole milliseconds already.
+    auto rest = last ? (std::max)(left.count(),
+                                  static_cast<decltype(left.count())>(0))
+                     : slice.count();
+    auto wait_usec = (rest + 999) / 1000 * 1000;
     auto ret = select_impl(sock, events, 0, static_cast<time_t>(wait_usec));
     if (ret != 0 || last) { return ret; }
   }
@@ -8159,6 +8175,11 @@ inline bool PollPoller::arm(socket_t fd, Token token) {
   pfd.fd = fd;
   pfd.events = POLLIN;
   pfd.revents = 0;
+  // Strata (836): room in both first, so that all three get it or none does
+  if (fds_.size() == fds_.capacity()) { fds_.reserve(fds_.size() * 2); }
+  if (tokens_.size() == tokens_.capacity()) {
+    tokens_.reserve(tokens_.size() * 2);
+  }
   index_[fd] = fds_.size();
   fds_.push_back(pfd);
   tokens_.push_back(token);
@@ -8248,6 +8269,8 @@ inline void EpollPoller::disarm(socket_t fd) {
 
 inline bool EpollPoller::wait(int timeout_ms, std::vector<Token> &ready) {
   ready.clear();
+  // Strata (836): before anything is taken that is not told of again
+  ready.reserve(events_.size());
   auto n = handle_EINTR([&]() {
     return epoll_wait(epfd_, events_.data(), static_cast<int>(events_.size()),
                       timeout_ms);
@@ -10578,6 +10601,9 @@ public:
           }
           buf_erase(pos + crlf_.size());
           pos = buf_find(crlf_);
+          // Strata (855): as for the first line, or one of many short
+          // parameters took forty times its length
+          if (pos > CPPHTTPLIB_HEADER_MAX_LENGTH) { return false; }
         }
         if (state_ != 3) {
           // The CR of the CRLF may be the last byte so far.
@@ -12183,7 +12209,8 @@ inline std::string ca_certs_to_pem(tls::ctx_t ctx) {
   for (auto cert : certs) {
     std::vector<unsigned char> der;
     if (tls::get_cert_der(cert, der)) {
-      auto b64 = base64_encode(std::string(der.begin(), der.end()));
+      auto b64 = base64_encode(
+          std::string(reinterpret_cast<const char *>(der.data()), der.size()));
       pem += "-----BEGIN CERTIFICATE-----\n";
       for (size_t i = 0; i < b64.size(); i += 64) {
         pem += b64.substr(i, 64);
@@ -13445,11 +13472,18 @@ inline bool ThreadPool::enqueue(std::function<void()> fn) {
 #ifndef CPPHTTPLIB_NO_EXCEPTIONS
       try {
 #endif
-        dynamic_threads_.emplace_back(std::thread([this]() { worker(true); }));
+        // Strata (836): its place first. A thread that runs and finds none ends
+        // the program.
+        dynamic_threads_.emplace_back();
+        dynamic_threads_.back() = std::thread([this]() { worker(true); });
 #ifndef CPPHTTPLIB_NO_EXCEPTIONS
-      } catch (const std::system_error &) {
+      } catch (...) {
         // No thread budget left: keep the job queued for an existing worker
         // instead of letting the exception escape the accept loop.
+        // Strata (836): nor any memory. What throws from here kept no job.
+        if (!dynamic_threads_.empty() && !dynamic_threads_.back().joinable()) {
+          dynamic_threads_.pop_back();
+        }
       }
 #endif
     }
@@ -13490,8 +13524,7 @@ inline void ThreadPool::move_to_finished(std::thread::id id) {
   // Must be called with mutex_ held
   for (auto it = dynamic_threads_.begin(); it != dynamic_threads_.end(); ++it) {
     if (it->get_id() == id) {
-      finished_threads_.push_back(std::move(*it));
-      dynamic_threads_.erase(it);
+      finished_threads_.splice(finished_threads_.end(), dynamic_threads_, it);
       return;
     }
   }
@@ -13877,6 +13910,11 @@ inline bool RegexMatcher::match(Request &request) const {
     return false;
   }
   return std::regex_match(request.path, request.matches, regex_);
+}
+
+inline bool AnyPathMatcher::match(Request &request) const {
+  request.path_params.clear();
+  return request.path.find_first_of("\r\n") == std::string::npos;
 }
 
 // Enclose IPv6 address in brackets if needed
@@ -14724,6 +14762,10 @@ inline Server::~Server() = default;
 
 inline std::unique_ptr<detail::MatcherBase>
 Server::make_matcher(const std::string &pattern) {
+  if (pattern == ".*") {
+    return detail::make_unique<detail::AnyPathMatcher>(); // Strata (857)
+  }
+
   // Path params take precedence, so "/users/:id/(.*)" keeps being matched as
   // a path params pattern
   if (pattern.find("/:") != std::string::npos) {
@@ -15844,8 +15886,11 @@ inline bool Server::accept_loop(TaskQueue &task_queue) {
 
     if (!admit_accepted_socket(sock)) { continue; }
 
-    if (!task_queue.enqueue(
-            [this, sock]() { process_and_close_socket(sock); })) {
+    // Strata (836): guarded, as in parking_loop()
+    if (!serve_guarded([&]() {
+          return task_queue.enqueue(
+              [this, sock]() { process_and_close_socket(sock); });
+        })) {
       output_error_log(Error::ResourceExhaustion, nullptr);
       detail::shutdown_socket(sock);
       detail::close_socket(sock);
@@ -16646,14 +16691,14 @@ inline bool Server::is_valid() const { return !has_invalid_registration_; }
 inline bool Server::process_and_close_socket(socket_t sock) {
   std::string remote_addr;
   int remote_port = 0;
-  detail::get_remote_ip_and_port(sock, remote_addr, remote_port);
-
   std::string local_addr;
   int local_port = 0;
-  detail::get_local_ip_and_port(sock, local_addr, local_port);
 
   bool websocket_upgraded = false;
   auto ret = serve_guarded([&]() {
+    // Strata (836): asked for in here, as a long address takes memory
+    detail::get_remote_ip_and_port(sock, remote_addr, remote_port);
+    detail::get_local_ip_and_port(sock, local_addr, local_port);
     return detail::process_server_socket(
         svr_sock_, sock, keep_alive_max_count_, keep_alive_timeout_sec_,
         read_timeout_sec_, read_timeout_usec_, write_timeout_sec_,
@@ -16732,8 +16777,12 @@ inline bool Server::parking_loop(TaskQueue &task_queue) {
       output_error_log(Error::ResourceExhaustion, nullptr);
     }
   };
+  // Strata (836): what is done for one connection here is guarded for itself.
+  // Without memory that one is lost, and not the loop that accepts them all.
   auto dispatch = [&](const Connection &conn) {
-    return task_queue.enqueue([this, conn]() { resume_connection(conn); });
+    return serve_guarded([&]() {
+      return task_queue.enqueue([this, conn]() { resume_connection(conn); });
+    });
   };
   // The only way into the queue besides the backlog, which nothing overtakes.
   // When the queue is full, a new connection is turned away, as accept_loop()
@@ -16755,7 +16804,9 @@ inline bool Server::parking_loop(TaskQueue &task_queue) {
     auto now = Clock::now();
     if (now >= listen_rearm_at) {
       listen_rearm_at =
-          poller.arm(listen_sock, listen_token) ? never : now + check_interval;
+          serve_guarded([&]() { return poller.arm(listen_sock, listen_token); })
+              ? never
+              : now + check_interval;
     }
 
     // At most a minute, which keeps the timeout below within an int.
@@ -16765,9 +16816,17 @@ inline bool Server::parking_loop(TaskQueue &task_queue) {
     // Rounded up, so that the wait does not end just short of the deadline.
     auto timeout = std::chrono::duration_cast<std::chrono::milliseconds>(
         until - now + std::chrono::microseconds(999));
-    poller.wait(static_cast<int>((std::max)(timeout.count(),
-                                            std::chrono::milliseconds::rep(0))),
-                ready);
+    // Strata (836): what came in `ready` before it failed is served, and the
+    // rest is told of again.
+    if (!serve_guarded([&]() {
+          poller.wait(static_cast<int>(
+                          (std::max)(timeout.count(),
+                                     std::chrono::milliseconds::rep(0))),
+                      ready);
+          return true;
+        })) {
+      std::this_thread::sleep_for(check_interval);
+    }
     if (svr_sock_ != listen_sock) { break; }
     now = Clock::now();
 
@@ -16776,7 +16835,10 @@ inline bool Server::parking_loop(TaskQueue &task_queue) {
       returned.swap(st.returned);
     }
     for (auto &conn : returned) {
-      park(std::move(conn), now);
+      serve_guarded([&]() {
+        park(std::move(conn), now);
+        return true;
+      });
     }
     returned.clear();
 
@@ -16806,13 +16868,23 @@ inline bool Server::parking_loop(TaskQueue &task_queue) {
           // Some platforms make it non-blocking like the listening socket.
           detail::set_nonblocking(sock, false);
           if (!admit_accepted_socket(sock)) { continue; }
-          park(new_keep_alive_connection(sock), now);
+          auto owned = false;
+          serve_guarded([&]() {
+            auto conn = new_keep_alive_connection(sock);
+            owned = true;
+            park(std::move(conn), now);
+            return true;
+          });
+          if (!owned) { detail::close_socket(sock); }
           if (idle.count() > 0) { next_idle = now + idle; }
         }
         continue;
       }
 
-      submit(st.unpark(token));
+      serve_guarded([&]() {
+        submit(st.unpark(token));
+        return true;
+      });
     }
     if (fatal) { break; }
 
@@ -16849,7 +16921,8 @@ Server::resume_connection(std::shared_ptr<KeepAliveConnection> conn) {
   auto ret = c.resume();
   if (c.turn.park) {
     c.release_buffers(); // it may stay idle for long
-    if (st.give_back(conn)) { return; }
+    // Strata (836): one that cannot be given back is closed below
+    if (serve_guarded([&]() { return st.give_back(conn); })) { return; }
   }
   c.close_served(!c.turn.websocket_upgraded && ret);
 }
@@ -20514,13 +20587,13 @@ inline bool SSLServer::process_and_close_socket(socket_t sock) {
 
   std::string remote_addr;
   int remote_port = 0;
-  detail::get_remote_ip_and_port(sock, remote_addr, remote_port);
-
   std::string local_addr;
   int local_port = 0;
-  detail::get_local_ip_and_port(sock, local_addr, local_port);
 
   ret = serve_guarded([&]() {
+    // Strata (836): asked for in here, as a long address takes memory
+    detail::get_remote_ip_and_port(sock, remote_addr, remote_port);
+    detail::get_local_ip_and_port(sock, local_addr, local_port);
     return detail::process_server_socket_ssl(
         svr_sock_, session, sock, keep_alive_max_count_,
         keep_alive_timeout_sec_, read_timeout_sec_, read_timeout_usec_,
@@ -21947,6 +22020,7 @@ inline ssize_t read(session_t session, void *buf, size_t len, TlsError &err) {
   constexpr auto max_len =
       static_cast<size_t>((std::numeric_limits<int>::max)());
   if (len > max_len) { len = max_len; }
+  ERR_clear_error(); // Strata (857): SSL_get_error() reads what is left there
   auto ret = SSL_read(ssl, buf, static_cast<int>(len));
 
   if (ret > 0) {
@@ -21971,6 +22045,7 @@ inline ssize_t write(session_t session, const void *buf, size_t len,
   }
 
   auto ssl = static_cast<SSL *>(session);
+  ERR_clear_error(); // Strata (857): SSL_get_error() reads what is left there
   auto ret = SSL_write(ssl, buf, static_cast<int>(len));
 
   if (ret > 0) {
@@ -22011,6 +22086,7 @@ inline bool is_peer_closed(session_t session, socket_t sock) {
 
   auto ssl = static_cast<SSL *>(session);
   char buf;
+  ERR_clear_error(); // Strata (857): SSL_get_error() reads what is left there
   auto ret = SSL_peek(ssl, &buf, 1);
   if (ret > 0) return false;
 

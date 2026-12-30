@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the vendor gets on paper: what is asked for while it is a request, what is ordered at which price once it is
+     confirmed. A document's conditions are all met at once, and none of them says 'in'. -->
+<odoo>
+    <record id="document_purchase_order" model="ir.ui.view">
+        <field name="name">purchase.order.document</field>
+        <field name="model">purchase.order</field>
+        <field name="arch" type="xml">
+            <document string="Purchase Order" address="partner_id" lang="partner_id.lang">
+                <title string="Request for Quotation" domain="[('state', '!=', 'purchase'), ('state', '!=', 'locked'), ('state', '!=', 'cancel')]"><field name="name"/></title>
+                <title string="Purchase Order" domain="[('state', '!=', 'draft'), ('state', '!=', 'sent'), ('state', '!=', 'cancel')]"><field name="name"/></title>
+                <title string="Cancelled Order" domain="[('state', '=', 'cancel')]"><field name="name"/></title>
+                <group>
+                    <field name="partner_ref" string="Your Reference"/>
+                    <field name="date_order" string="Date" widget="date" domain="[('date_approve', '=', False)]"/>
+                    <field name="date_approve" string="Date" widget="date"/>
+                    <field name="date_planned" string="Expected Arrival" widget="date"/>
+                    <field name="user_id"/>
+                </group>
+                <field name="order_line" domain="[('state', '!=', 'purchase'), ('state', '!=', 'locked'), ('state', '!=', 'cancel')]">
+                    <list>
+                        <field name="name" string="Description"/>
+                        <field name="date_planned" string="Needed by" widget="date"/>
+                        <field name="product_qty"/>
+                        <field name="uom_id"/>
+                    </list>
+                </field>
+                <field name="order_line" domain="[('state', '!=', 'draft'), ('state', '!=', 'sent')]">
+                    <list>
+                        <field name="name" string="Description"/>
+                        <field name="date_planned" string="Expected" widget="date"/>
+                        <field name="product_qty"/>
+                        <field name="uom_id"/>
+                        <field name="price_unit"/>
+                        <field name="discount"/>
+                        <field name="price_subtotal"/>
+                    </list>
+                </field>
+                <group class="totals" domain="[('state', '!=', 'draft'), ('state', '!=', 'sent')]">
+                    <field name="amount_untaxed" string="Total"/>
+                </group>
+            </document>
+        </field>
+    </record>
+</odoo>

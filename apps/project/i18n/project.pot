@@ -25,6 +25,11 @@ msgid "Every project"
 msgstr ""
 
 #: Project.h
+msgctxt "Project,AllClosedOrNot"
+msgid "Whether all tasks of a project are closed is a yes or no: compare it with = or !=."
+msgstr ""
+
+#: Project.h
 msgctxt "Project,RuleTaskCompany"
 msgid "Tasks of the companies the user works in, and those of none"
 msgstr ""
@@ -155,6 +160,26 @@ msgid "Expiration Date"
 msgstr ""
 
 #: model project.project
+msgctxt "project.project,field.first_date_start"
+msgid "First Planned Start"
+msgstr ""
+
+#: model project.project
+msgctxt "project.project,help.first_date_start"
+msgid "When the project was to start by its first plan."
+msgstr ""
+
+#: model project.project
+msgctxt "project.project,field.first_date"
+msgid "First Planned End"
+msgstr ""
+
+#: model project.project
+msgctxt "project.project,help.first_date"
+msgid "When the project was to end by its first plan."
+msgstr ""
+
+#: model project.project
 msgctxt "project.project,field.color"
 msgid "Color"
 msgstr ""
@@ -207,6 +232,21 @@ msgstr ""
 #: model project.project
 msgctxt "project.project,field.open_task_count"
 msgid "Open Task Count"
+msgstr ""
+
+#: model project.project
+msgctxt "project.project,field.task_completion_percentage"
+msgid "Tasks Closed (%)"
+msgstr ""
+
+#: model project.project
+msgctxt "project.project,field.all_tasks_closed"
+msgid "All Tasks Closed"
+msgstr ""
+
+#: model project.project
+msgctxt "project.project,help.all_tasks_closed"
+msgid "It has tasks, and each of those you may see is done or cancelled."
 msgstr ""
 
 #: model project.task
@@ -360,6 +400,26 @@ msgid "Deadline"
 msgstr ""
 
 #: model project.task
+msgctxt "project.task,field.first_date_begin"
+msgid "First Planned Start"
+msgstr ""
+
+#: model project.task
+msgctxt "project.task,help.first_date_begin"
+msgid "When the task was to start by its first plan."
+msgstr ""
+
+#: model project.task
+msgctxt "project.task,field.first_date_deadline"
+msgid "First Planned End"
+msgstr ""
+
+#: model project.task
+msgctxt "project.task,help.first_date_deadline"
+msgid "When the task was to end by its first plan."
+msgstr ""
+
+#: model project.task
 msgctxt "project.task,field.date_end"
 msgid "Ending Date"
 msgstr ""
@@ -442,6 +502,11 @@ msgstr ""
 #: model project.task.type
 msgctxt "project.task.type,view.Task Stage"
 msgid "Task Stage"
+msgstr ""
+
+#: model project.task.type
+msgctxt "project.task.type,view.Tasks"
+msgid "Tasks"
 msgstr ""
 
 #: model project.tags
@@ -600,6 +665,16 @@ msgid "Project"
 msgstr ""
 
 #: model project.project
+msgctxt "project.project,view.Take these dates as first plan"
+msgid "Take these dates as first plan"
+msgstr ""
+
+#: model project.project
+msgctxt "project.project,view.The dates of this project and of all its tasks, as they are now, become the first plan. The first plan there was is gone for good."
+msgid "The dates of this project and of all its tasks, as they are now, become the first plan. The first plan there was is gone for good."
+msgstr ""
+
+#: model project.project
 msgctxt "project.project,view.Tasks"
 msgid "Tasks"
 msgstr ""
@@ -682,6 +757,16 @@ msgstr ""
 #: model ir.ui.menu
 msgctxt "ir.ui.menu,project.menu_project_tags_act"
 msgid "Tags"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,view.Projects"
+msgid "Projects"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,view.Tasks"
+msgid "Tasks"
 msgstr ""
 
 #: model project.task

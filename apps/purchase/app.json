@@ -1,0 +1,7 @@
+{
+  "name": "purchase",
+  "version": "1.0",
+  "summary": "Purchase: requests for quotation, orders to vendors and what they charge, received through Inventory",
+  "depends": ["contacts", "stock"],
+  "data": ["security/purchase_security.xml", "security/ir.model.access.csv", "data/purchase_data.xml", "data/buy_data.xml", "views/purchase_views.xml", "views/price_views.xml", "views/replenish_views.xml", "views/purchase_document_views.xml"]
+}

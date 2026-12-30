@@ -1,0 +1,1 @@
+[{"do":"set","what":{"tag":"field","name":"name","nth":1},"attribute":"string","value":"Called"},{"do":"remove","what":{"tag":"field","name":"note","nth":1}}]

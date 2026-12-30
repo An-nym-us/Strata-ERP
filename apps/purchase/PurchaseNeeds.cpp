@@ -1,0 +1,419 @@
+// What somebody needs and a rule says to buy: put on the draft order for the product's vendor, and handed to who waits for
+// it once the order's receipt brings it.
+//
+// The rule is one of Inventory's, from the vendors to the warehouse's stock, so Inventory's own search for a rule finds it
+// (StockRules.cpp in apps/stock). A need it answers would become a receipt nobody ordered; here it becomes a line of an
+// order before that, or, when the need was raised inside a chain, right after.
+#include "PurchaseNeeds.h"
+#include "purchase/Purchase.h"
+#include "purchase/PurchaseStock.h"
+#include "stock/StockMoves.h"
+
+#include "PurchasePrices.h"
+
+#include "Strata/Base.h"
+#include "Strata/Model.h"
+
+#include <algorithm>
+#include <format>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <stock/StockTasks.h>
+
+using namespace Strata;
+
+#define LOCTEXT_NAMESPACE "Purchase"
+
+namespace
+{
+	// Whether a move is a need to be bought: its rule buys, and no order brings it yet.
+	bool IsToBuy(const FRecordset& Move)
+	{
+		const FRecordset Rule = Move.Related("rule_id");
+		return !Rule.IsEmpty() && Rule.Get("action").AsStr() == "buy" && Move.Related("purchase_line_id").IsEmpty();
+	}
+
+	// Until when the vendor is to be asked, for the goods to be here when they are needed.
+	FDatetimeValue DeadlineOf(const Purchase::FNeed& Need, const FRecordset& Price)
+	{
+		return Need.By.AddDays(-Price.Get("delay").AsFloat());
+	}
+	// The draft order for a vendor that takes on what is needed there, kept to this work; a new one when there is none.
+	FRecordset DraftOrderFor(const Purchase::FNeed& Need, const FRecordset& Price)
+	{
+		const FEnv System = Need.Product.Env();
+		const FRecordset Vendor = Price.Related("partner_id");
+		const FValue Buyer = Vendor.Get("buyer_id");
+		System.LockKey("purchase.order draft " + std::to_string(Vendor.Id()) + " " + std::to_string(Need.ReceiptType.Id()));
+		FDomain Fits{{.Field = "partner_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Vendor.Id())}, {.Field = "picking_type_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Need.ReceiptType.Id())}, {.Field = "company_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Need.Company.Id())}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "draft"}, {.Field = "user_id", .OperatorCode = ST_EQ, .Value = Buyer}, // as Odoo: what somebody else is preparing stays theirs alone
+		             {.Field = "currency_id", .OperatorCode = ST_EQ, .Value = Price.Get("currency_id")}};
+		const FRecordset Found = Base::Search(System["purchase.order"], Fits.OrderBy("id").Limit(1));
+		Found.LockForChange();
+		if (!Found.IsEmpty() && Found.Get("state").AsStr() == "draft") // still, now that nobody else changes it
+		{
+			return Found[0];
+		}
+		return Base::Create(System["purchase.order"], System.Vals({{"partner_id", FValue::Ref(Vendor.Id())},
+		                                                           {"company_id", FValue::Ref(Need.Company.Id())},
+		                                                           {"currency_id", Price.Get("currency_id")},
+		                                                           {"picking_type_id", FValue::Ref(Need.ReceiptType.Id())},
+		                                                           {"user_id", Buyer},
+		                                                           {"date_order", FValue(DeadlineOf(Need, Price))}}));
+	}
+	// Names what asks for the goods among the sources of the order.
+	void NameSource(const FRecordset& Order, const std::string& Document)
+	{
+		const std::string Named(Order.Get("origin").AsStr());
+		if (Document.empty() || (", " + Named + ", ").find(", " + Document + ", ") != std::string::npos)
+		{
+			return;
+		}
+		Base::Write(Order, Order.Env().Vals({{"origin", Order.Env().Hold(std::string_view(Named.empty() ? Document : Named + ", " + Document))}}));
+	}
+	// The line of the order that asks for the need too: one there is, whose unit says the quantity exactly, or a new one in
+	// the vendor's unit, or in the product's own where that does not say it.
+	FRecordset LineFor(const FRecordset& Order, const Purchase::FNeed& Need, const FRecordset& Price)
+	{
+		const FRecordset Own = Need.Product.Related("uom_id");
+		for (const FRecordset&& Line : Order.Related("order_line"))
+		{
+			const auto [Unit, More] = Purchase::SaidIn(Line.Related("uom_id"), Own, Need.Quantity);
+			if (Line.Related("product_id").Id() == Need.Product.Id() && Unit.Id() == Line.Related("uom_id").Id())
+			{
+				Purchase::AddToLine(Line, More);
+				if (Need.By < Line.Get("date_planned").AsDatetime())
+				{
+					Base::Write(Line, Line.Env().Vals({{"date_planned", FValue(Need.By)}, {"technical_date_planned", FValue(Need.By)}}));
+				}
+				return Line;
+			}
+		}
+		const auto [Unit, Quantity] = Purchase::SaidIn(Price.Related("uom_id"), Own, Need.Quantity);
+		return Purchase::AddNeededLine(Order, Order.Env().Vals({{"order_id", FValue::Ref(Order.Id())}, {"product_id", FValue::Ref(Need.Product.Id())}, {"uom_id", FValue::Ref(Unit.Id())}, {"product_qty", FValue(Quantity)}, {"date_planned", FValue(Need.By)}, {"technical_date_planned", FValue(Need.By)}}));
+	}
+
+	Purchase::FNeed NeedOf(const FRecordset& Move)
+	{
+		return {.Product = Move.Related("product_id"),
+		        .Quantity = Move.Get("product_qty").AsFloat(),
+		        .By = Move.Get("date").AsDatetime(),
+		        .ReceiptType = Move.Related("picking_type_id"),
+		        .Company = Move.Related("company_id"),
+		        .Document = std::string(Move.Get("origin").AsStr()),
+		        .Waiting = Move.Related("move_dest_ids").Filtered(Purchase::IsOpen)};
+	}
+	// Buys what the drafts ask for. They were only ever the question: no goods move by them.
+	void BuyDrafts(const FRecordset& Drafts)
+	{
+		for (const FRecordset&& Draft : Drafts)
+		{
+			Purchase::BuyFor(NeedOf(Draft));
+		}
+		Base::Unlink(Drafts);
+	}
+	// The moves before these ones, step by step back to where their chains begin.
+	FRecordset AllBefore(const FRecordset& Moves)
+	{
+		FRecordset All = Moves.Browse(std::vector<st_id>{});
+		for (FRecordset Step = Moves.Mapped("move_orig_ids"); !Step.IsEmpty(); Step = Step.Mapped("move_orig_ids") - All)
+		{
+			All = All | Step;
+		}
+		return All;
+	}
+	// A receipt a chain made of a rule that buys, in place of which an order is made: it is taken back, with the transfer
+	// made for it alone.
+	void BuyInsteadOf(const FRecordset& Receipt)
+	{
+		const Purchase::FNeed Need = NeedOf(Receipt);
+		for (const FRecordset&& Next : Need.Waiting)
+		{
+			Base::Write(Next, Next.Env().Vals({{"move_orig_ids", FValue::Ids(Next.Related("move_orig_ids") - Receipt)}}));
+		}
+		Purchase::BuyFor(Need);
+		const FRecordset Transfer = Receipt.Related("picking_id");
+		Receipt.Call(Stock::CancelMoves);
+		Base::Unlink(Receipt);
+		if (Transfer.Related("move_ids").IsEmpty())
+		{
+			Base::Unlink(Transfer);
+		}
+	}
+
+	// Nobody sells what these moves were to wait for: they take it from stock as any other does, and whoever answers for the
+	// product is told, as Odoo's _notify_responsible.
+	void TakeFromStock(const FRecordset& Waiting, const FRecordset& Product)
+	{
+		Base::Write(Waiting, Waiting.Env().Vals({{"procure_method", "make_to_stock"}}));
+		Waiting.Filtered([](const FRecordset& Move)
+		{ const FRecordset Type = Move.Related("picking_type_id"); return Type.IsEmpty() || Type.Get("reservation_method").AsStr() == "at_confirm"; })
+			.Call(Stock::ReserveMoves);
+		const FRecordset Transfers = Waiting.Mapped("picking_id");
+		const std::string Summary = FLocText::Format(LOCTEXT("NobodySellsIt", "Nobody is known to sell {0}"), std::string(Product.Get("name").AsStr()));
+		const std::string Note = LOCTEXT("TakenFromStock", "It was to be bought for this delivery and is taken from stock instead. Add a vendor on the Purchase page of the product.").ToString();
+		for (const FRecordset&& Transfer : Transfers)
+		{
+			Stock::TellAbout(Transfer, Product.Related("responsible_id"), Summary, Note);
+		}
+		if (Transfers.IsEmpty())
+		{
+			Stock::TellAbout(Product, Product.Related("responsible_id"), Summary, Note);
+		}
+	}
+
+	// The last of the moves that carry a receipt's goods on to where they are kept.
+	FRecordset EndOf(const FRecordset& Receipt, const FRecordset& Waiting)
+	{
+		FRecordset Last = Receipt;
+		for (FRecordset Next = Receipt.Related("move_dest_ids") - Waiting; !Next.IsEmpty(); Next = Next.Related("move_dest_ids") - Waiting)
+		{
+			Last = Next[0];
+		}
+		return Last;
+	}
+
+	// Whether what the move brings gets to where the other takes from: there right away, or by the steps the warehouse makes once
+	// it is received.
+	bool BringsFor(const FRecordset& Move, const FRecordset& Waiting)
+	{
+		const FRecordset End = Move.Related("location_dest_id");
+		const FRecordset Start = Waiting.Related("location_id");
+		const FValue House = End.Get("warehouse_id");
+		return End.Id() == Start.Id() || (!House.IsNull() && House.AsInt() == Start.Get("warehouse_id").AsInt());
+	}
+	// The rule by which a warehouse buys, as the warehouse is now, and the warehouse among those the route is for.
+	void KeepBuyRule(const FRecordset& Warehouse)
+	{
+		const FEnv System = Warehouse.Env();
+		const FRecordset Route = System.Ref("purchase.route_warehouse0_buy", false);
+		const bool bBeingMade = Warehouse.Get("lot_stock_id").IsNull() || Warehouse.Get("in_type_id").IsNull(); // told again once it has them
+		if (Route.IsEmpty() || bBeingMade)                                                                      // no route yet: _apply_buy_rules comes after it
+		{
+			return;
+		}
+		const bool bBuys = Warehouse.Get("buy_to_resupply").AsBool() && Warehouse.Get("active").AsBool();
+		const FRecordset Rules = Base::Search(System["stock.rule"], FDomain{{.Field = "route_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Route.Id())}, {.Field = "warehouse_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Warehouse.Id())}}.WithArchived());
+		const FVals Values = System.Vals({{"name", System.Hold(std::string_view(FLocText::Format(LOCTEXT("BuyRule", "{0}: Buy"), std::string(Warehouse.Get("code").AsStr()))))},
+		                                  {"action", "buy"},
+		                                  {"procure_method", "make_to_stock"},
+		                                  {"location_src_id", FValue::Ref(System.Ref("stock.stock_location_suppliers").Id())},
+		                                  {"location_dest_id", Warehouse.Get("lot_stock_id")},
+		                                  {"location_dest_from_rule", false}, // where the warehouse receives; its push rules take them on
+		                                  {"picking_type_id", Warehouse.Get("in_type_id")},
+		                                  {"route_id", FValue::Ref(Route.Id())},
+		                                  {"warehouse_id", FValue::Ref(Warehouse.Id())},
+		                                  {"company_id", Warehouse.Get("company_id")},
+		                                  {"active", bBuys}});
+		if (!Rules.IsEmpty())
+		{
+			Base::Write(Rules[0], Values);
+		}
+		else if (bBuys)
+		{
+			Base::Create(Rules, Values);
+		}
+		const st_id Own = Warehouse.Id();
+		Base::Write(Route, System.Vals({{"warehouse_ids", FValue::Ids(&Own, 1, bBuys ? ST_IDS_ADD : ST_IDS_REMOVE)}}));
+	}
+} // namespace
+
+FRecordset Purchase::PriceFor(const FRecordset& Product, double Quantity, const FRecordset& Company)
+{
+	FPriceAsked Asked{.Product = Product, .Unit = Product.Related("uom_id"), .Quantity = Quantity, .Vendor = Product.Env()["res.partner"].Browse({}), .Company = Company, .Day = Now().Date()};
+	const FRecordset Reached = PriceReached(Asked);
+	if (!Reached.IsEmpty())
+	{
+		return Reached[0];
+	}
+	// As Odoo: a vendor whose least quantity is not reached is asked all the same, and one whose price is over as well. Their
+	// line then has no price until the buyer gives it one.
+	FRecordset All = PricesOf(Asked);
+	if (All.IsEmpty())
+	{
+		Asked.bAnyDay = true;
+		All = PricesOf(Asked);
+	}
+	return All.IsEmpty() ? All : All[0];
+}
+
+// review: the order's row is kept here after Inventory's, by whoever confirms a delivery that is made to order, against the
+// order of the rows everywhere else (PurchaseReceipts.cpp). Two in a circle are told apart by the database and one runs again.
+void Purchase::BuyFor(const FNeed& Need)
+{
+	const FRecordset Price = PriceFor(Need.Product, Need.Quantity, Need.Company);
+	if (Price.IsEmpty() && !Need.Waiting.IsEmpty())
+	{
+		TakeFromStock(Need.Waiting, Need.Product);
+		return;
+	}
+	if (Price.IsEmpty())
+	{
+		throw FError(FLocText::Format(LOCTEXT("NobodySells", "Nobody is known to sell {0}, so it cannot be bought. Add a vendor on the Purchase page of the product."), std::string(Need.Product.Get("name").AsStr())));
+	}
+	const FRecordset Order = DraftOrderFor(Need, Price);
+	NameSource(Order, Need.Document);
+	const FRecordset Line = LineFor(Order, Need, Price);
+	if (DeadlineOf(Need, Price) < Order.Get("date_order").AsDatetime()) // the order waits for nobody longer than this need can
+	{
+		Base::Write(Order, Order.Env().Vals({{"date_order", FValue(DeadlineOf(Need, Price))}}));
+	}
+	Base::Write(Need.Waiting, Line.Env().Vals({{"created_purchase_line_id", FValue::Ref(Line.Id())}}));
+}
+
+void Purchase::SupplyWaiting(const FRecordset& Lines)
+{
+	for (const FRecordset&& Line : Lines)
+	{
+		const FRecordset Waiting = Line.Related("move_dest_ids").Filtered([](const FRecordset& Move)
+		{ return Purchase::IsOpen(Move) && Move.Get("state").AsStr() != "assigned"; }); // one that found the goods in stock needs none
+		for (const FRecordset&& Receipt : Line.Related("move_ids").Filtered(Purchase::IsOpen))
+		{
+			const FRecordset Last = EndOf(Receipt, Line.Related("move_dest_ids"));
+			for (const FRecordset&& Next : Waiting)
+			{
+				const FRecordset Before = Next.Related("move_orig_ids");
+				if (BringsFor(Last, Next) && !Before.Contains(Last.Id()))
+				{
+					Base::Write(Next, Next.Env().Vals({{"move_orig_ids", FValue::Ids(Before | Last)}}));
+				}
+			}
+		}
+	}
+}
+
+void Purchase::LetWaitingGo(const FRecordset& Lines)
+{
+	for (const FRecordset&& Next : Lines.Mapped("move_dest_ids").Filtered(Purchase::IsOpen))
+	{
+		const FRecordset Came = Next.Related("move_orig_ids").Filtered([](const FRecordset& Before)
+		{ return Before.Get("state").AsStr() == "done"; });
+		Base::Write(Next, Next.Env().Vals({{"created_purchase_line_id", FValue()}, {"procure_method", "make_to_stock"}, {"move_orig_ids", FValue::Ids(Came)}}));
+	}
+}
+
+void FNeedMove::ActionConfirm_Implementation(FSuper Super)
+{
+	Env().Atomic([&]
+	{
+		// access: read and changed as the system; whether the user may confirm these moves is asked by the step itself, and
+		// before a need is bought by the rules' answer to it (RequirePlacesSeen)
+		const FRecordset ToBuy = Sudo().Filtered([](const FRecordset& Move)
+		{ return Move.Get("state").AsStr() == "draft" && IsToBuy(Move); });
+		if (!ToBuy.IsEmpty())
+		{
+			CheckAccess(EPerm::Write);
+			const FRecordset Rest = FRecordset::Filtered([&](const FRecordset& Move)
+			{ return !ToBuy.Contains(Move.Id()); });
+			BuyDrafts(ToBuy);
+			Rest.Call(Stock::ConfirmMoves);
+			return;
+		}
+		Super();
+		for (const FRecordset&& Before : AllBefore(Sudo()).Filtered([](const FRecordset& Move)
+		{ return Purchase::IsOpen(Move) && IsToBuy(Move); }))
+		{
+			BuyInsteadOf(Before);
+		}
+		Purchase::ReplenishAfter(*this);
+	});
+}
+
+void Purchase::NeedLess(const FRecordset& Line, double Quantity, const std::string& Document)
+{
+	const FRecordset Order = Line.Related("order_id");
+	Order.LockForChange();
+	const FRecordset Product = Line.Related("product_id");
+	const FRecordset Own = Product.Related("uom_id");
+	const std::string Text = std::format("{}: {} {} {}", Document, RoundTo(Quantity, Purchase::QuantityStep), Own.Get("name").AsStr(), Product.Get("name").AsStr());
+	if (Order.Get("state").AsStr() != "draft")
+	{
+		TellBuyer(Order, LOCTEXT("NeededNoMore", "What this order was made for is not needed any more").ToString(), Text);
+		return;
+	}
+	const double InLineUnit = Cast<FUnitOfMeasure>(Own).ComputeQuantity(Quantity, Line.Related("uom_id"), false);
+	AddToLine(Line, -std::min(InLineUnit, Line.Get("product_qty").AsFloat()));
+	TellBuyer(Order, LOCTEXT("AskedForLess", "Less is needed, and was taken off this request").ToString(), Text);
+}
+
+FVals FNeedMove::KeepOrderOfRest_Implementation(FSuper Super, FVals Values)
+{
+	FVals Kept = Super(Values);
+	Kept.Set("created_purchase_line_id", Get("created_purchase_line_id"));
+	return Kept;
+}
+
+bool FNeedMove::BuyLessOnWrite_Implementation(FSuper Super, FVals Vals)
+{
+	// One that a step parts or finishes says its state with its quantity: as much is needed as before.
+	const bool bAsksAnew = (Vals.Has("product_uom_qty") || Vals.Has("uom_id")) && !Vals.Has("state");
+	std::vector<std::pair<st_id, double>> Before;
+	if (bAsksAnew)
+	{
+		for (const FRecordset&& Move : Sudo().Filtered([](const FRecordset& One)
+		{ return !One.Get("created_purchase_line_id").IsNull() && Purchase::IsOpen(One); })) // access: what is bought for the move the user changes
+		{
+			Before.emplace_back(Move.Id(), Move.Get("product_qty").AsFloat());
+		}
+	}
+	const bool bDone = Super(Vals);
+	for (const auto& [Id, Asked] : Before)
+	{
+		const FRecordset Move = Sudo().Browse({Id});
+		const double Less = Asked - Move.Get("product_qty").AsFloat();
+		if (Less > Purchase::QuantityStep / 2 && Purchase::IsOpen(Move))
+		{
+			Purchase::NeedLess(Move.Related("created_purchase_line_id"), Less, std::string(Move.Get("origin").AsStr()));
+		}
+	}
+	return bDone;
+}
+
+void FNeedMove::BuyLessAfterCancel_Implementation(FSuper Super)
+{
+	Super();
+	const FRecordset Bought = Sudo().Filtered([](const FRecordset& Move)
+	{ return !Move.Get("created_purchase_line_id").IsNull() && Move.Get("state").AsStr() == "cancel"; }); // access: what was bought for the moves the user cancelled
+	for (const FRecordset&& Move : Bought)
+	{
+		const FRecordset Line = Move.Related("created_purchase_line_id");
+		Base::Write(Move, Move.Env().Vals({{"created_purchase_line_id", FValue()}})); // told once
+		Purchase::NeedLess(Line, Move.Get("product_qty").AsFloat(), std::string(Move.Get("origin").AsStr()));
+	}
+}
+
+FRecordset FPurchaseWarehouse::OnCreate_Implementation(FSuper Super, FVals Vals)
+{
+	const FRecordset Made = Super(Vals);
+	Cast<FPurchaseWarehouse>(Made.Sudo()).ApplyBuyRules();
+	return Made;
+}
+
+bool FPurchaseWarehouse::OnWrite_Implementation(FSuper Super, FVals Vals)
+{
+	const bool bDone = Super(Vals);
+	for (const std::string_view Field : {"buy_to_resupply", "active", "code", "lot_stock_id", "in_type_id"})
+	{
+		if (Vals.Has(Field))
+		{
+			Cast<FPurchaseWarehouse>(Sudo()).ApplyBuyRules();
+			break;
+		}
+	}
+	return bDone;
+}
+
+void FPurchaseWarehouse::ApplyBuyRules_Implementation()
+{
+	const FRecordset& Mine = *this;
+	const FRecordset Warehouses = IsEmpty() ? Base::Search(Mine, FDomain()) : Mine;
+	Warehouses.CheckAccess(EPerm::Write);
+	for (const FRecordset&& Warehouse : Warehouses.Sudo())
+	{
+		KeepBuyRule(Warehouse);
+	}
+}
+
+#undef LOCTEXT_NAMESPACE

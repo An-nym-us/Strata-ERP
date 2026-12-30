@@ -1,11 +1,15 @@
 // Reading a settings file, line by line.
+#include "Strata/Sdk.h"
 #include "basics/ConfigFile.h"
 
 #include "basics/Text.h"
 
-#include <Strata/Sdk.h>
-
 #include <algorithm>
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -36,11 +40,11 @@ namespace Strata::Core
 					Add(Words);
 				}
 			}
-			std::vector<FConfigEntry> Entries;
+			std::vector<FConfigEntry> Entries{};
 
 		private:
 			int Number = 0;
-			std::string Section;
+			std::string Section{};
 
 			[[noreturn]] void Refuse(const std::string& Why) const
 			{
@@ -74,9 +78,7 @@ namespace Strata::Core
 				{
 					Refuse("it has to be `name = value`");
 				}
-				FConfigEntry Entry{std::string(Trimmed(Words.substr(0, At))), std::string(Trimmed(Words.substr(At + 1))), Number};
-				std::ranges::transform(Entry.Name, Entry.Name.begin(), [](unsigned char Letter)
-				{ return static_cast<char>(std::tolower(Letter)); });
+				FConfigEntry Entry{.Name = Ascii::Lower(Trimmed(Words.substr(0, At))), .Value = std::string(Trimmed(Words.substr(At + 1))), .Line = Number};
 				if (const auto Same = std::ranges::find(Entries, Entry.Name, &FConfigEntry::Name); Same != Entries.end())
 				{
 					Refuse(Entry.Name + " is given already, in line " + std::to_string(Same->Line));
@@ -90,10 +92,11 @@ namespace Strata::Core
 	{
 		const std::vector<FConfigEntry> Entries = ReadConfigText(Text);
 		const auto Kept = std::ranges::find(Entries, Name, &FConfigEntry::Name);
-		const bool bCrLf = Text.find("\r\n") != std::string_view::npos;
+		const bool bCrLf = Strata::HasPart(Text, "\r\n");
 		const std::string Written = Name + " = " + Value + (bCrLf ? "\r\n" : "\n");
 		std::string Out;
-		bool bWritten = false, bGoesOn = false;
+		bool bWritten = false;
+		bool bGoesOn = false;
 		for (int Line = 1; !Text.empty(); ++Line)
 		{
 			const std::string_view One = Text.substr(0, std::min(Text.find('\n'), Text.size() - 1) + 1);

@@ -1,0 +1,6 @@
+{
+  "name": "key_apart",
+  "version": "1.0",
+  "summary": "Calls a method of an app it says nothing of by a wrong key",
+  "depends": []
+}

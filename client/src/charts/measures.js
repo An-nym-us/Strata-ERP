@@ -2,7 +2,7 @@
 // measured by, the fields its records can be grouped by, and the conditions that find the
 // records of one group again.
 import { inGroup } from '../shared/domain.js'
-import { digitsOf, isNumber } from '../shared/format.js'
+import { digitsOf, formatValue, isNumber } from '../shared/format.js'
 import { formatNumber } from '../server/moments.js'
 import { holds } from '../views/pyexpr.js'
 import { t } from '../shared/texts.js'
@@ -43,7 +43,7 @@ export function dimensionsOf(fields, companies, hidden = []) {
 export function dimensionFrom(text, fields) {
   const [name, part = ''] = String(text || '').split(':')
   const field = Object.hasOwn(fields, name) ? fields[name] : null
-  if (!field || !GROUPS.includes(field.type) || !field.sortable) {
+  if (!field || !(GROUPS.includes(field.type) || isNumber(field)) || !field.sortable) {
     return null
   }
   const parts = partsOf(field)
@@ -77,7 +77,7 @@ export function measureParts(arch, fields, names = {}) {
 // The total a measure asks the server for, and how its numbers read.
 export const totalOf = (measure) => (measure.name === COUNT ? COUNT : `${measure.name}:sum`)
 export const digitsOfMeasure = (measure) => (measure.field ? digitsOf(measure.field) : 0)
-export const showMeasure = (measure, value) => (value === null || value === undefined ? '' : formatNumber(value, digitsOfMeasure(measure)))
+export const showMeasure = (measure, value) => (value === null || value === undefined ? '' : measure.field ? formatValue(value, measure.field) : formatNumber(value))
 
 // One group of an answer: its value, a text that tells it from the others, and what it is called.
 export function groupOf(cell, dimension) {

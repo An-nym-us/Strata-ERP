@@ -1,15 +1,26 @@
 // What several may do to the same record at once without clashing: each waits for the one before, and then works on the
 // record as that one left it. A number added to in one step, with a limit or without, and records taken before they are
 // looked at. Everything else is found out when it is written (FEnv::RequireUnchanged), and done again.
+#include "Strata/Sdk.h"
 #include "access/Access.h"
-#include "basics/Crypto.h"
+#include "basics/Values.h"
+#include "basics/WorkMeasure.h"
 #include "records/EnvParts.h"
+#include "records/Environment.h"
+#include "storage/Store.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -22,23 +33,18 @@ namespace Strata::Core
 		{
 			for (std::vector<uint8_t>& States : Cache->States)
 			{
-				States[Row] = 0;
+				States.at(Row) = 0;
 			}
-			Cache->Stamps[Row] = FCache::StampKept;
+			Cache->Stamps.at(Row) = FCache::StampKept;
 		}
 
 		// The field a number is added to in the database's own step: of the type asked, stored and of its own (not worked
 		// out). Null when the model has no such field by that name.
 		const FField* NumberToAddTo(const FModelClass* Model, st_name FieldName, decltype(FField::Type) Type)
 		{
-			const int Slot = Model->Find(FieldName);
-			const FField* Field = Slot < 0 ? nullptr : &Model->Fields[static_cast<size_t>(Slot)];
-			return Field && Field->Type == Type && Field->Stored() && !Field->Computed() ? Field : nullptr;
-		}
-
-		uint32_t SlotOf(const FModelClass* Model, const FField& Field)
-		{
-			return static_cast<uint32_t>(&Field - Model->Fields.data());
+			const int Slot = RequirePointed(Model).Find(FieldName);
+			const FField* Field = Slot < 0 ? nullptr : &RequirePointed(Model).Fields.at(static_cast<size_t>(Slot));
+			return (Field != nullptr) && Field->Type == Type && Field->Stored() && !Field->Computed() ? Field : nullptr;
 		}
 
 		// Before a number of records is added to in the database: the right and the rules to change them are asked, what
@@ -48,19 +54,19 @@ namespace Strata::Core
 			RequireRight(Env, Model, ST_PERM_WRITE);
 			RequireRows(Env, Model, ST_PERM_WRITE, Ids);
 			WriteComputed(Env);
-			Env->NoteTouched(Model, Ids);
-			MarkDependentsOutOfDate(Env, Model, {SlotOf(Model, Field)}, Ids, EWhen::Before);
+			RequirePointed(Env).NoteTouched(Model, Ids);
+			MarkDependentsOutOfDate(Env, Model, {Field.Slot}, Ids, EWhen::Before);
 		}
 
 		// After it: what depends on the field is worked out anew, and whoever follows the field hears what each held before.
 		void AfterAdding(FEnv* Env, FModelClass* Model, const FField& Field, const std::vector<st_id>& Ids, const std::vector<FVal>& Before)
 		{
-			MarkDependentsOutOfDate(Env, Model, {SlotOf(Model, Field)}, Ids, EWhen::After);
+			MarkDependentsOutOfDate(Env, Model, {Field.Slot}, Ids, EWhen::After);
 			if (Field.bFollowed) // untested (always so): noted for nobody, it only takes time
 			{
 				for (size_t Index = 0; Index < Ids.size(); ++Index)
 				{
-					NoteChange(Env, Model, Field, Ids[Index], Before[Index]);
+					NoteChange(Env, Model, Field, Ids.at(Index), Before.at(Index));
 				}
 			}
 		}
@@ -71,38 +77,39 @@ namespace Strata::Core
 		{
 			RequireRowsThere(Record);
 			FCache* Cache = CacheOf(Record.cache);
-			FModelClass* Model = Cache->ModelClass;
+			FModelClass* Model = RequirePointed(Cache).ModelClass;
 			const FField* Field = NumberToAddTo(Model, FieldName, ST_F_INT);
-			if (Record.n != 1 || !Field)
+			if (Record.n != 1 || (Field == nullptr))
 			{
 				throw FError("increment takes one record and a stored whole-number field of its model");
 			}
-			const uint32_t Row = Record.rows[0];
-			const std::vector<st_id> Ids{Cache->Ids[Row]};
+			const uint32_t Row = Detail::RowsOf(Record).at(0);
+			const std::vector<st_id> Ids{RequirePointed(Cache).Ids.at(Row)};
+			FWorkMeasure::CountWritten(Ids.size(), 0);
 			BeforeAdding(Env, Model, *Field, Ids);
 			// access: the right and the rules to change the record were asked just above
-			const std::optional<int64_t> Was = Env->Store().Increment(Model->Table, Field->Column, Ids[0], By, Lowest);
+			const std::optional<int64_t> Was = RequirePointed(Env).Store().Increment(Model->Table, Field->Column, Ids.at(0), By, Lowest);
 			if (!Was)
 			{
 				return Was;
 			}
 			ReadAgain(Cache, Row);
-			Cache->Set(Row, SlotOf(Model, *Field), FVal::OfInt(*Was + By)); // untested: without it the number is read again, the same
+			RequirePointed(Cache).Set(Row, Field->Slot, FVal::OfInt(*Was + By)); // untested: without it the number is read again, the same
 			AfterAdding(Env, Model, *Field, Ids, {FVal::OfInt(*Was)});
 			return Was;
 		}
 
 		// Each record's amount, the same record twice counting both, in the order of the ids: as the store takes them.
-		std::map<st_id, double> AmountsById(const FCache* Cache, st_rs Records, const double* Amounts)
+		std::map<st_id, double> AmountsById(const st_rs& Records, TListView<const double> Amounts)
 		{
 			std::map<st_id, double> Out;
 			for (uint32_t Index = 0; Index < Records.n; ++Index)
 			{
-				if (!std::isfinite(Amounts[Index]))
+				if (!std::isfinite(Amounts.at(Index)))
 				{
 					throw FError("an amount to add is not a number");
 				}
-				Out[Cache->Ids[Records.rows[Index]]] += Amounts[Index];
+				Out[Detail::IdAt(Records, Index)] += Amounts.at(Index);
 			}
 			return Out;
 		}
@@ -113,13 +120,17 @@ namespace Strata::Core
 		{
 			RequireRowsThere(Records);
 			FCache* Cache = CacheOf(Records.cache);
-			FModelClass* Model = Cache->ModelClass;
+			FModelClass* Model = RequirePointed(Cache).ModelClass;
 			const FField* Field = NumberToAddTo(Model, FieldName, ST_F_FLOAT);
-			if (Count != Records.n || (Count && !Amounts) || !Field)
+			if (Count != Records.n || ((Count != 0U) && (Amounts == nullptr)) || (Field == nullptr))
 			{
 				throw FError("add_to takes one amount for each record and a stored decimal field of their model");
 			}
-			const std::map<st_id, double> ById = AmountsById(Cache, Records, Amounts);
+			if (Count == 0)
+			{
+				return; // to none: nothing, and nothing is asked (S15)
+			}
+			const std::map<st_id, double> ById = AmountsById(Records, Detail::ListOf(Amounts, Records.n));
 			std::vector<st_id> Ids;
 			std::vector<double> Sums;
 			for (const auto& [Id, Sum] : ById)
@@ -127,12 +138,13 @@ namespace Strata::Core
 				Ids.push_back(Id);
 				Sums.push_back(Sum);
 			}
+			FWorkMeasure::CountWritten(Ids.size(), 0);
 			BeforeAdding(Env, Model, *Field, Ids);
 			// access: the right and the rules to change the records were asked just above
-			const std::vector<FVal> Before = Env->Store().AddTo(Model->Table, Field->Column, Ids, Sums, Field->Digits);
+			const std::vector<FVal> Before = RequirePointed(Env).Store().AddTo(Model->Table, Field->Column, Ids, Sums, Field->Digits);
 			for (const st_id Id : Ids)
 			{
-				ReadAgain(Cache, Cache->Row(Id)); // what the database added up is read from it, rounded as it rounded
+				ReadAgain(Cache, RequirePointed(Cache).Row(Id)); // what the database added up is read from it, rounded as it rounded
 			}
 			AfterAdding(Env, Model, *Field, Ids, Before);
 		}
@@ -142,7 +154,12 @@ namespace Strata::Core
 			const FEntry Env = Enter(RawEnv);
 			try
 			{
-				*Before = *Add(Env, Record, FieldName, By, std::nullopt);
+				const std::optional<int64_t> Was = Add(Env, Record, FieldName, By, std::nullopt);
+				if (!Was) // untested (never so): only a number that has a limit may be left as it is
+				{
+					throw FFault("a number without a limit was not added to");
+				}
+				RequirePointed(Before) = *Was;
 				return 1;
 			}
 			catch (const std::exception& Exception)
@@ -158,8 +175,8 @@ namespace Strata::Core
 			try
 			{
 				const std::optional<int64_t> Was = Add(Env, Record, FieldName, By, Lowest);
-				*Added = Was ? 1 : 0;
-				*Before = Was.value_or(0);
+				RequirePointed(Added) = Was ? 1 : 0;
+				RequirePointed(Before) = Was.value_or(0);
 				return 1;
 			}
 			catch (const std::exception& Exception)
@@ -177,12 +194,12 @@ namespace Strata::Core
 			const FEntry Env = Enter(RawEnv);
 			try
 			{
-				if (!Key || !KeyLength || KeyLength > LongestLockKey)
+				if ((Key == nullptr) || (KeyLength == 0U) || KeyLength > LongestLockKey)
 				{
 					throw FError("lock_key takes a name of 1 to 1000 bytes");
 				}
 				const std::string Name(Key, KeyLength);
-				if (Name.find('\0') != std::string::npos)
+				if (Strata::HasPart(Name, '\0'))
 				{
 					throw FError("a lock's name has no zero byte");
 				}
@@ -197,12 +214,6 @@ namespace Strata::Core
 			}
 		}
 
-		// The counter kept beside a whole-number field of one record (number_beside).
-		std::string CounterName(const std::string& Table, const std::string& Column, st_id Id)
-		{
-			return CounterNameStart(Table, Column) + std::to_string(Id);
-		}
-
 		// Start + Taken * By, or an error where it would not fit in 64 bits.
 		int64_t CountedNumber(int64_t Start, int64_t Taken, int64_t By)
 		{
@@ -211,7 +222,38 @@ namespace Strata::Core
 			{
 				throw FError("the sequence has run past the largest number it can hold");
 			}
-			return Start + Taken * By;
+			return Start + (Taken * By);
+		}
+
+		// What number_beside is asked for, as the interface numbers it.
+		constexpr int TakeNumber = 0, TellNumber = 1, StartAgain = 2, KeepCounter = 3;
+
+		// The number of the counter beside a field that comes next; with `bTake` it is given out. The counter is asked before
+		// the start is read: whoever starts it again keeps it until the new start is saved, so the two belong together (536).
+		int64_t NumberFromCounter(FEnv* InEnv, const FCache* Cache, uint32_t Row, const FField& Field, int64_t By, bool bTake)
+		{
+			FEnv& Env = RequirePointed(InEnv);
+			const FModelClass* const Model = Cache->ModelClass;
+			const std::vector<st_id> Ids{Cache->Ids.at(Row)};
+			const FCounter Counter{.Table = Model->Table, .Column = Field.Column, .Id = Ids.at(0)};
+			if (bTake && Env.bOnlyLooks)
+			{
+				throw FError("an open screen that looks again takes no number: it would be gone for good");
+			}
+			// A number taken is a change, though no record is: an answer that took one is not asked for again by itself (493).
+			// access: number_beside asked the right and the rules to read the record
+			const int64_t Taken = bTake ? Env.StoreToChange().TakeFromCounter(Counter) : Env.Store().CounterTaken(Counter);
+			// access: as above
+			const std::vector<std::vector<FVal>> Rows = Env.Store().Read(Model->Table, Ids, {Field.Column, std::string(RowStampColumn)});
+			if (Rows.empty() || Rows.at(0).empty()) // untested: a record that is not there is refused before
+			{
+				return CountedNumber(0, Taken, By);
+			}
+			if (Cache->Stamps.at(Row) > 0 && Cache->Stamps.at(Row) != Rows.at(0).at(1).IntValue)
+			{ // somebody else changed the record since it was read here: the step may be another one now, and the number one given out already
+				throw FStoreRefusal("40001", "");
+			}
+			return CountedNumber(Rows.at(0).at(0).IsNull() ? 0 : Rows.at(0).at(0).IntValue, Taken, By);
 		}
 
 		int STRATA_CALL ApiNumberBeside(st_env* RawEnv, st_rs Record, st_name FieldName, int64_t By, int What, int64_t* Number)
@@ -223,27 +265,34 @@ namespace Strata::Core
 				FCache* Cache = CacheOf(Record.cache);
 				FModelClass* Model = Cache->ModelClass;
 				const FField* Field = NumberToAddTo(Model, FieldName, ST_F_INT);
-				if (Record.n != 1 || !Field || What < 0 || What > 2 || By < 1 || By > 1000000000)
+				if (Record.n != 1 || (Field == nullptr) || What < TakeNumber || What > KeepCounter || By < 1 || By > 1000000000)
 				{
-					throw FError("number_beside takes one record, a stored whole-number field of its model, a step of 1 to 1,000,000,000, and 0, 1 or 2");
+					throw FError("number_beside takes one record, a stored whole-number field of its model, a step of 1 to 1,000,000,000, and 0, 1, 2 or 3");
 				}
-				const std::vector<st_id> Ids{Cache->Ids[Record.rows[0]]};
-				const auto Right = What == 2 ? ST_PERM_WRITE : ST_PERM_READ;
+				const uint32_t Row = Detail::RowsOf(Record).at(0);
+				const std::vector<st_id> Ids{Cache->Ids.at(Row)};
+				const bool bGives = What == TakeNumber || What == TellNumber;
+				const auto Right = bGives ? ST_PERM_READ : ST_PERM_WRITE;
 				RequireRight(Env, Model, Right);
 				RequireRows(Env, Model, Right, Ids);
 				Flush(Env); // the start may just have been written
-				const std::string Name = CounterName(Model->Table, Field->Column, Ids[0]);
-				// access: the right and the rules for the record were asked just above
-				if (What == 2)
+				RequirePointed(Number) = 0;
+				if (bGives)
 				{
-					Env->Store().ForgetCounter(Name);
-					*Number = 0;
+					RequirePointed(Number) = NumberFromCounter(Env, Cache, Row, *Field, By, What == TakeNumber);
 					return 1;
 				}
-				// access: the right and the rules to read the record were asked above
-				const std::vector<std::vector<FVal>> Rows = Env->Store().Read(Model->Table, Ids, {Field->Column});
-				const int64_t Start = Rows.empty() || Rows[0].empty() || Rows[0][0].IsNull() ? 0 : Rows[0][0].IntValue;
-				*Number = CountedNumber(Start, What == 0 ? Env->Store().TakeFromCounter(Name) : Env->Store().CounterTaken(Name), By);
+				const FCounter Counter{.Table = Model->Table, .Column = Field->Column, .Id = Ids.at(0)};
+				// access: the right and the rules to change the record were asked just above
+				IStore& Store = Env->StoreToChange();
+				if (What == StartAgain)
+				{
+					Store.ForgetCounter(Counter);
+				}
+				else
+				{
+					Store.LockCounter(Counter); // untested in memory, where there is nothing to keep
+				}
 				return 1;
 			}
 			catch (const std::exception& Exception)
@@ -278,21 +327,22 @@ namespace Strata::Core
 				FModelClass* Model = Cache->ModelClass;
 				// Only who may change a record may make others pass it over.
 				RequireRight(Env, Model, ST_PERM_WRITE);
-				if (Domain.offset)
+				if (Domain.offset != 0U)
 				{
 					throw FError("take_free takes from the start of what it finds: no offset");
 				}
 				Flush(Env); // what is taken is found from the records as they were read
 				const st_rs Taken = FoundRecords(Env, Cache, Domain, {}, true);
 				std::vector<st_id> Ids;
+				Ids.reserve(Taken.n);
 				for (uint32_t Index = 0; Index < Taken.n; ++Index)
 				{
-					Ids.push_back(Cache->Ids[Taken.rows[Index]]);
+					Ids.push_back(Detail::IdAt(Taken, Index));
 				}
 				RequireRows(Env, Model, ST_PERM_WRITE, Ids); // those found to read are refused whole if one may not be changed
 				for (uint32_t Index = 0; Index < Taken.n; ++Index)
 				{
-					ReadAgain(Cache, Taken.rows[Index]);
+					ReadAgain(Cache, Detail::RowsOf(Taken).at(Index));
 				}
 				return Taken;
 			}
@@ -310,13 +360,18 @@ namespace Strata::Core
 			{
 				RequireRowsThere(Records);
 				FCache* Cache = CacheOf(Records.cache);
+				if (Records.n == 0)
+				{
+					return 1; // none: nothing to keep, and nothing is asked (S15)
+				}
 				FModelClass* Model = Cache->ModelClass;
 				std::vector<std::pair<st_id, uint32_t>> Taken;
+				Taken.reserve(Records.n);
 				for (uint32_t Index = 0; Index < Records.n; ++Index)
 				{
-					Taken.emplace_back(Cache->Ids[Records.rows[Index]], Records.rows[Index]);
+					Taken.emplace_back(Detail::IdAt(Records, Index), Detail::RowsOf(Records).at(Index));
 				}
-				std::ranges::sort(Taken); // untested: only keeps two who take the same records in opposite orders from waiting for each other for good
+				std::ranges::stable_sort(Taken); // untested: only keeps two who take the same records in opposite orders from waiting for each other for good
 				std::vector<st_id> Ids;
 				std::ranges::transform(Taken, std::back_inserter(Ids), &std::pair<st_id, uint32_t>::first);
 				// Only who may change a record may make others wait for it.
@@ -339,7 +394,7 @@ namespace Strata::Core
 
 	} // namespace
 
-	void FillHoldApi(st_host_api& Api)
+	void FillHoldApi(st_host_api& Api) noexcept
 	{
 		Api.increment = &ApiIncrement;
 		Api.increment_down_to = &ApiIncrementDownTo;

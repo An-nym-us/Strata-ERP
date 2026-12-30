@@ -51,6 +51,10 @@
   color: var(--danger);
 }
 
+.databases-waiting {
+  margin: 0;
+}
+
 .databases-empty {
   display: flex;
   flex-direction: column;

@@ -4,6 +4,7 @@
 #include "Strata/Server.h"
 #include "login/Auth.h"
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <vector>
@@ -25,6 +26,10 @@ namespace Strata::Server::Session
 	std::string BearerOf(const FHeaders& In);
 	// What follows /api/session/ in the paths there are ("" is /api/session itself).
 	std::vector<std::string> Known();
+	// The most bytes a request to one of them has, whoever sends it: passwords, keys, a passkey's answer, the numbers of companies.
+	// A larger one is refused before it is read (840).
+	inline constexpr size_t MostBody = size_t{64} * 1024;
+	inline constexpr const char* TooLargeBody = "a request to this address is no larger than 64 KB";
 	// Answers a request under /api/session. `Parts` are the pieces of its path.
 	FReply Route(const std::string& Method, const std::vector<std::string>& Parts, const std::string& Body, const FHeaders& In);
 	// Sends the session's cookie again where its use was just noted, so that the browser keeps it for as long as the server does.

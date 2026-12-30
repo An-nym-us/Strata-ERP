@@ -1,0 +1,31 @@
+# Example systemd unit for the monitor hub on a machine of its own. Adjust paths and the account to the host.
+[Unit]
+Description=Strata monitor hub
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=strata-monitor
+Group=strata-monitor
+WorkingDirectory=/opt/strata-monitor
+ExecStart=/usr/bin/node /opt/strata-monitor/hub.mjs -c /etc/strata-monitor/monitor.conf
+Environment=NODE_ENV=production
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+CapabilityBoundingSet=
+# The hub writes history only to PostgreSQL; configuration, TLS material and keys are read-only here.
+ReadOnlyPaths=/etc/strata-monitor
+
+[Install]
+WantedBy=multi-user.target

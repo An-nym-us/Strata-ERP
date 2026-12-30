@@ -1,9 +1,22 @@
 // The log of changed records (ChangeLog.h).
 #include "live/ChangeLog.h"
+#include "basics/KeptToTheEnd.h"
 
 #include <algorithm>
 #include <charconv>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <random>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 namespace Strata::Live
 {
@@ -26,7 +39,7 @@ namespace Strata::Live
 	{
 		if (!bListening)
 		{
-			const std::lock_guard Lock(Mutex);
+			const std::scoped_lock<std::mutex> Lock(Mutex);
 			Began = Count;
 			bListening = true;
 		}
@@ -37,7 +50,7 @@ namespace Strata::Live
 		AddFromElsewhere(Changed, Person);
 		std::function<void(const FRecordsOf&, int64_t)> Tell;
 		{
-			const std::lock_guard Lock(Mutex);
+			const std::scoped_lock<std::mutex> Lock(Mutex);
 			Tell = Teller;
 		}
 		if (Tell)
@@ -48,14 +61,14 @@ namespace Strata::Live
 
 	void FChangeLog::TellOthersBy(std::function<void(const FRecordsOf&, int64_t)> InTeller)
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		Teller = std::move(InTeller);
 		bListening = true;
 	}
 
 	void FChangeLog::AddFromElsewhere(const FRecordsOf& Changed, int64_t Person)
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		++Count;
 		if (!bListening) // untested (never so): what changed before anybody listened is never asked for, and would only take room
 		{
@@ -71,7 +84,7 @@ namespace Strata::Live
 					Of.Forgotten = Count;
 					Of.Changes.clear();
 				}
-				Of.Changes.push_back({Count, Id, Person});
+				Of.Changes.push_back({.When = Count, .Record = Id, .Person = Person});
 				if (Of.Changes.size() > Most)
 				{
 					Of.Forgotten = Of.Changes.front().When;
@@ -83,7 +96,7 @@ namespace Strata::Live
 
 	std::string FChangeLog::Place() const
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		return Name + "." + std::to_string(Count);
 	}
 
@@ -93,10 +106,11 @@ namespace Strata::Live
 		{
 			return std::nullopt;
 		}
-		const char* const End = Place.data() + Place.size();
+		const std::string_view Digits = std::string_view(Place).substr(Name.size() + 1);
+		const char* const Begin = std::to_address(Digits.begin());
 		uint64_t After = 0;
-		const auto [Stopped, Error] = std::from_chars(Place.data() + Name.size() + 1, End, After);
-		if (Error != std::errc() || Stopped != End)
+		const auto [Stopped, Error] = std::from_chars(Begin, std::to_address(Digits.end()), After);
+		if (Error != std::errc() || std::distance(Begin, Stopped) != std::ssize(Digits))
 		{
 			return std::nullopt;
 		}
@@ -105,7 +119,7 @@ namespace Strata::Live
 
 	std::optional<std::vector<int64_t>> FChangeLog::Since(const std::string& Place, const std::string& Model) const
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		const std::optional<uint64_t> After = CountAt(Place);
 		if (!After)
 		{
@@ -130,17 +144,17 @@ namespace Strata::Live
 
 	bool FChangeLog::HasFrom(int64_t Person, const std::string& Place, const std::string& Model) const
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		const std::optional<uint64_t> After = CountAt(Place);
 		const auto Found = Models.find(Model);
-		return After && Found != Models.end() && std::ranges::any_of(Found->second.Changes, [&](const FChange& Change)
+		return After && Found != Models.end() && std::ranges::any_of(Found->second.Changes, [&](const FChange& Change) noexcept
 		{ return Change.When > *After && Change.Person == Person; });
 	}
 
 	FChangeLog& Changes()
 	{
-		static FChangeLog Log;
-		return Log;
+		static Core::TKeptToTheEnd<FChangeLog> const Log(size_t{10000});
+		return *Log; // a list of numbers and times
 	}
 
 } // namespace Strata::Live

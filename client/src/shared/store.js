@@ -14,15 +14,18 @@ export const state = reactive({
   ready: false,
   languages: [], // besides the one the apps are written in
   menus: [],
+  ownScreens: [], // those apps bring themselves, as far as they are there for the person (app/app-screens.js)
   message: null, // { kind: 'error' | 'ok' | 'warning', text, undo: null | what takes it back, also: null | { label, run } }
   question: null, // asked before something is done: { title, text, go, hard, reply } (sure()), or a warning: { title, text, one, reply }
   names: {}, // model -> { id: display name }
   tints: {}, // model -> { id: number of its colour }
   pictures: {}, // model -> { id: the file with its picture }
   job: 0, // the background job looked at in a window of its own (JobWindow.vue)
+  window: null, // the form over the screen that an action opened: { key, action, screens, how } (ActionWindow.vue)
   viewing: null, // the files being looked at over the screen: { files, at } (FileViewer.vue)
   pages: {}, // a form's address -> which page of each of its notebooks is open, to come back to
   around: { list: '', ids: [] }, // the records the last list showed, in its order: a form opened from it goes to the next one
+  searches: {}, // model -> the searches kept for it that the person has, null where they may keep none (search/saved.js)
   drafts: {}, // what was typed in a record's chatter and not sent yet, by "model,id"
   inbox: false, // whether an app installed has messages and activities: the bar's bell and clock show then
   slide: 'same', // the way the next screen comes in: 'forward', 'back' or 'same' (motion.js)
@@ -46,6 +49,22 @@ export function flashSaved() {
 // A save or a delete on these can change who the person is to the server (the companies they
 // work in): the session is read again after one, so the bar shows it at once.
 const aboutSelf = new Set(['res.users', 'res.company'])
+
+// Dark unless light was chosen. The browser remembers it only for the screen before anyone is logged in.
+export function setTheme(theme) {
+  session.theme = theme === 'light' ? 'light' : 'dark'
+  localStorage.setItem('strata.theme', session.theme)
+  document.documentElement.dataset.theme = session.theme
+}
+
+// What the server says of the person, taken over: who they are, how they read dates and numbers, their colours.
+function know(user) {
+  session.user = user
+  setFormats(user.settings)
+  if (user.settings && user.settings.theme) {
+    setTheme(user.settings.theme)
+  }
+}
 export async function selfMayHaveChanged(model) {
   if (aboutSelf.has(model)) {
     know(await api.whoami())
@@ -63,7 +82,7 @@ export function notify(text, kind = 'error', undo = null, also = null, stays = 0
 // the button says, `hard` is for what cannot be taken back. "Delete it? It is gone." asks the first
 // sentence large, and says the rest under it.
 export function sure(question, go, hard = false) {
-  const [title, ...rest] = question.split(/(?<=\?)\s+/)
+  const [title, ...rest] = question.split(/(?<=\?)\s+/u)
   return new Promise((done) => {
     const reply = (said) => {
       state.question = null
@@ -79,21 +98,16 @@ export function showWarning(warning) {
   if (!warning) {
     return
   }
-  if (warning.type !== 'notification') {
-    state.question = { title: warning.title, text: warning.message, one: true, reply: () => (state.question = null) }
-  } else {
+  if (warning.type === 'notification') {
     notify(`${warning.title}: ${warning.message}`, 'warning')
+  } else {
+    state.question = { title: warning.title, text: warning.message, one: true, reply: () => (state.question = null) }
   }
 }
 
 // Says what was just done, with a button that takes it back while the message shows. `also`: what
 // else could be done about it, { label, run }; the message is then a warning.
 export const offerUndo = (text, undo, also = null, stays = 0) => notify(text, also ? 'warning' : 'ok', undo, also, stays)
-export function answer(what) {
-  const run = state.message && (what === 'also' ? state.message.also.run : state.message.undo)
-  state.message = null
-  return run ? attempt(run) : undefined
-}
 
 // Runs something that asks the server; a refusal shows in the message bar.
 export async function attempt(work) {
@@ -104,8 +118,14 @@ export async function attempt(work) {
     return undefined
   }
 }
+export function answer(what) {
+  const run = state.message && (what === 'also' ? state.message.also.run : state.message.undo)
+  state.message = null
+  return run ? attempt(run) : undefined
+}
 
 // Everything asked of the server so far belonged to whoever was logged in then.
+// review: what outlives a logout: what other modules keep, the tab's own storage, and answers that come in after it
 function forget() {
   actions.clear()
   screens.clear()
@@ -113,19 +133,38 @@ function forget() {
   forgetActivityKinds()
   state.names = {}
   state.tints = {}
+  state.pictures = {}
   state.pages = {}
   state.drafts = {}
+  state.searches = {}
   state.around = { list: '', ids: [] }
+  state.window = null
   state.menus = []
+  state.ownScreens = []
   state.ready = false
 }
 
-// What the server says of the person, taken over: who they are, how they read dates and numbers, their colours.
-function know(user) {
-  session.user = user
-  setFormats(user.settings)
-  if (user.settings && user.settings.theme) {
-    setTheme(user.settings.theme)
+// What there is to open: the menus, and the apps' own screens, each in the language chosen. False when they are of whoever was here before.
+async function readMenus() {
+  const asking = session.user && session.user.uid
+  const [menus, own] = await Promise.all([api.menus(), api.screens()])
+  if ((session.user && session.user.uid) !== asking) {
+    return false
+  }
+  state.menus = menus
+  state.ownScreens = own
+  return true
+}
+
+export async function start() {
+  const info = await api.info()
+  state.languages = info.languages || []
+  state.inbox = info.inbox === true
+  if (session.lang && !state.languages.includes(session.lang)) {
+    session.lang = ''
+  }
+  if (await readMenus()) {
+    Object.assign(state, { ready: true })
   }
 }
 
@@ -157,8 +196,8 @@ export async function logIn(login, password, more) {
   await entered()
 }
 
-export async function logInByPasskey(answer) {
-  await api.passkeyLogin(answer)
+export async function logInByPasskey(signed) {
+  await api.passkeyLogin(signed)
   await entered()
 }
 
@@ -202,24 +241,6 @@ export async function logOut() {
   return true
 }
 
-export async function start() {
-  const info = await api.info()
-  state.languages = info.languages || []
-  state.inbox = info.inbox === true
-  if (session.lang && !state.languages.includes(session.lang)) {
-    session.lang = ''
-  }
-  state.menus = await api.menus()
-  state.ready = true
-}
-
-// Dark unless light was chosen. The browser remembers it only for the screen before anyone is logged in.
-export function setTheme(theme) {
-  session.theme = theme === 'light' ? 'light' : 'dark'
-  localStorage.setItem('strata.theme', session.theme)
-  document.documentElement.dataset.theme = session.theme
-}
-
 // The person chooses their colours: shown at once, and kept by the server as their own setting,
 // so it is theirs wherever they log in.
 export async function chooseTheme(theme) {
@@ -234,10 +255,11 @@ export async function chooseTheme(theme) {
 export async function settingsChanged() {
   know(await api.whoami())
   actions.clear()
+  state.searches = {}
   screens.clear()
   forgetFields()
   forgetActivityKinds()
-  state.menus = await api.menus()
+  await readMenus()
 }
 
 // Apps came or went: the languages there are and whether there is an inbox may differ too.
@@ -257,7 +279,7 @@ export async function setLanguage(lang) {
   forgetFields()
   forgetActivityKinds()
   state.names = {}
-  state.menus = await api.menus()
+  await readMenus()
   return true
 }
 
@@ -279,7 +301,7 @@ export function loadViews(model, views) {
   if (!screens.has(key)) {
     const asked = api.model(model, 'get_views', { views }).then((got) => {
       const said = got.may || {}
-      const out = { model, fields: {}, ids: {}, may: { create: said.create === true, write: said.write === true, unlink: said.unlink === true }, documents: got.documents || [], actions: got.actions || [], printers: got.printers || [], guardsAccess: got.guards_access === true }
+      const out = { model, description: got.description || model, fields: {}, ids: {}, may: { create: said.create === true, write: said.write === true, unlink: said.unlink === true }, documents: got.documents || [], actions: got.actions || [], printers: got.printers || [], guardsAccess: got.guards_access === true, transient: got.transient === true }
       for (const field of got.fields) {
         out.fields[field.name] = field
       }
@@ -302,7 +324,7 @@ export const DRAWN = ['list', 'kanban', 'calendar', 'gantt', 'graph', 'pivot', '
 // opened for (`active`, 0 for none): what Odoo writes as uid, active_id and context in them.
 export function bindAction(action, active) {
   const names = { uid: session.user ? session.user.uid : 0, active_id: active || null, active_ids: active ? [active] : [], context: {} }
-  const context = action.context || written(action.context_text, names, {})
+  const context = { ...(action.context || written(action.context_text, names, {})), ...(action.defaults || {}) }
   names.context = { ...context, active_id: active || null }
   const kinds = action.view_mode.filter((kind) => DRAWN.includes(kind))
   return { ...action, context, domain: action.domain || written(action.domain_text, names, []), names, kinds: kinds.length ? kinds : ['list'], active }
@@ -328,13 +350,17 @@ const wanted = new Map()
 async function fetchNames(model) {
   const ids = [...wanted.get(model)]
   wanted.delete(model)
+  const { names } = state
   let pairs = []
   try {
     pairs = (await api.model(model, 'name_search', { name: '', domain: [['id', 'in', ids]], limit: 0 })).result
   } catch {
     // shown by id below
   }
-  const known = { ...(state.names[model] || {}) }
+  if (state.names !== names) {
+    return // somebody else is logged in by now, or works in other companies: these are not theirs to read
+  }
+  const known = { ...(names[model] || {}) }
   for (const [id, name] of pairs) {
     known[id] = name
   }
@@ -343,7 +369,7 @@ async function fetchNames(model) {
       known[id] = `#${id}`
     }
   }
-  state.names[model] = known
+  names[model] = known
 }
 
 export function nameOf(model, id) {
@@ -366,8 +392,8 @@ function gatheredValues(place, fieldOf, valueOf) {
   async function fetchValues(model) {
     const ids = [...asked.get(model)]
     asked.delete(model)
-    const known = { ...(state[place][model] || {}) }
-    ids.forEach((id) => (known[id] = 0))
+    const values = state[place]
+    const known = Object.fromEntries(ids.map((id) => [id, 0]))
     try {
       // asked once: pictures are kept for as long as the page
       for (const record of (await api.model(model, 'search', { domain: [['id', 'in', ids]], fields: [fieldOf(model)] }, true)).records) {
@@ -376,7 +402,9 @@ function gatheredValues(place, fieldOf, valueOf) {
     } catch {
       // records without one are drawn plain
     }
-    state[place][model] = known
+    if (state[place] === values) { // nobody else has logged in meanwhile
+      values[model] = { ...values[model], ...known }
+    }
   }
   return (model, id) => {
     const known = state[place][model]
@@ -424,6 +452,12 @@ export function firstAction(menu) {
     }
   }
   return null
+}
+
+// What an app that lists no records opens: the first entry at or below this one that goes to an address, shows a screen of the
+// client or runs something. Null when there is none.
+export function firstDeed(menu) {
+  return menu.action || (menu.children || []).map(firstDeed).find(Boolean) || null
 }
 
 // Where a model's records are found from the menu: { action, root } of the first entry that lists them, or null.

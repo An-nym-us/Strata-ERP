@@ -12,6 +12,7 @@ namespace Strata
 	// Values kept by key, for what no app declares a setting for.
 	struct FIrConfigParameter : TModel<FIrConfigParameter>
 	{
+		STRATA_MODEL_CLASS(FIrConfigParameter)
 		static constexpr auto _name = "ir.config_parameter";
 		static constexpr auto _description = "System Parameter";
 		static constexpr auto _rec_name = "key";
@@ -25,7 +26,7 @@ namespace Strata
 		STRATA_METHOD("get_param", GetParam)
 		std::string GetParam_Implementation(std::string_view ParamKey, std::string_view Default)
 		{
-			const FRecordset Found = Base::Search(Env()["ir.config_parameter"], FDomain{{"key", ST_EQ, ParamKey}}.Limit(1));
+			const FRecordset Found = Base::Search(Env()["ir.config_parameter"], FDomain{{.Field = "key", .OperatorCode = ST_EQ, .Value = ParamKey}}.Limit(1));
 			return Found.IsEmpty() ? std::string(Default) : std::string(Found.Get("value").AsStr());
 		}
 
@@ -34,7 +35,7 @@ namespace Strata
 		bool SetParam_Implementation(std::string_view ParamKey, std::string_view NewValue)
 		{
 			const FRecordset Parameters = Env()["ir.config_parameter"];
-			const FRecordset Found = Base::Search(Parameters, FDomain{{"key", ST_EQ, ParamKey}}.Limit(1));
+			const FRecordset Found = Base::Search(Parameters, FDomain{{.Field = "key", .OperatorCode = ST_EQ, .Value = ParamKey}}.Limit(1));
 			if (Found.IsEmpty())
 			{
 				if (!NewValue.empty())

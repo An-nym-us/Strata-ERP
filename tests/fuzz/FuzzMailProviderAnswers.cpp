@@ -3,6 +3,14 @@
 // to go out, and the provider answers the renewal with the input, whatever it is asked. Whatever it says, the letter ends
 // sent, or not sent or to be tried later with what was wrong written on it, never in a fault.
 #include "FuzzMail.h"
+#include "Strata/Base.h"
+#include "Strata/Model.h"
+#include "fuzz/Fuzz.h"
+#include "worlds/OfTest.h"
+#include "worlds/PretendMail.h"
+
+#include <cstddef>
+#include <string>
 
 #include <Strata/Server.h>
 
@@ -25,10 +33,10 @@ namespace
 
 	struct FSignedIn
 	{
-		Pretend::FProvider Provider;
+		Pretend::FProvider Provider{};
 		Fuzz::FPretendPostOffice Here{"signed@house.example"};
 
-		FSignedIn()
+		FSignedIn() noexcept(false)
 		{
 			Here.Office.Token = Provider.Access;
 			{
@@ -39,17 +47,23 @@ namespace
 				Base::Write(Env["ir.mail_server"].Browse({Here.Server}), Env.Vals({{"provider_id", FValue::Ref(Made.Id())}}));
 				Env.Commit();
 			}
-			const std::string Page = nlohmann::json::parse(AskAsAdministrator("/api/models/ir.mail_server/call/action_sign_in", {{"ids", {Here.Server}}, {"args", nlohmann::json::array()}})["result"].get<std::string>())["url"];
+			const std::string Page = nlohmann::json::parse(AskAsAdministrator("/api/models/ir.mail_server/call/action_sign_in", {{"ids", {Here.Server}}, {"args", nlohmann::json::array()}}).at("result").get<std::string>()).at("url");
 			const size_t At = Page.find("state=") + 6;
 			const std::string State = Page.substr(At, Page.find('&', At) - At);
 			AskAsAdministrator("/api/models/mail.mailbox/call/finish_sign_in", {{"ids", nlohmann::json::array()}, {"args", {State, Provider.Code}}});
 		}
+		FSignedIn(const FSignedIn&) = delete;
+		FSignedIn& operator=(const FSignedIn&) = delete;
+		FSignedIn(FSignedIn&&) = delete;
+		FSignedIn& operator=(FSignedIn&&) = delete;
+		~FSignedIn() = default;
 	};
 } // namespace
 
 STRATA_FUZZ_TARGET(MailProviderAnswers)
 {
-	static FSignedIn Signed;
+	static constinit TOfTest<FSignedIn> Made;
+	FSignedIn& Signed = *Made;
 	const Fuzz::FScope Scope;
 	const FEnv Env = Scope.Env();
 	Base::Write(Base::Search(Env.Sudo()["mail.permission"], FDomain()), Env.Vals({{"until", Now().AddSeconds(-1)}})); // asked anew

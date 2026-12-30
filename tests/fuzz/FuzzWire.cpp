@@ -4,28 +4,39 @@
 // is sent on a connection of its own, which is then closed for sending. Whatever came, the server answers the next
 // request as before. Slower than the other targets: each input is two connections, 25 inputs a second.
 #include "Fuzz.h"
+#include "Strata/Sdk.h"
+#include "worlds/OfTest.h"
 
 #include <Strata/Server.h>
+#include <cstdint>
+#include <wire/SocketAddress.h>
 
+#include <array>
 #include <chrono>
-#include <memory>
+#include <cstddef>
 #include <string>
+#include <string_view>
 #include <thread>
 
 #ifdef _WIN32
 #	ifndef NOMINMAX
 #		define NOMINMAX
 #	endif
-#	include <winsock2.h>
-#	include <ws2tcpip.h>
+#	include <WinSock2.h>
+
+#	include "basics/WindowsNames.h"
+#	include <WS2tcpip.h>
 using FSocket = SOCKET;
 constexpr FSocket NoSocket = INVALID_SOCKET;
 constexpr int StopSending = SD_SEND;
 using FSendLength = int; // what send() takes
-static void CloseSocket(FSocket Socket)
+namespace
 {
-	closesocket(Socket);
-}
+	void CloseSocket(FSocket Socket) noexcept
+	{
+		closesocket(Socket);
+	}
+} // namespace
 #else
 #	include <arpa/inet.h>
 #	include <netinet/in.h>
@@ -36,7 +47,7 @@ using FSocket = int;
 constexpr FSocket NoSocket = -1;
 constexpr int StopSending = SHUT_WR;
 using FSendLength = size_t;
-static void CloseSocket(FSocket Socket)
+static void CloseSocket(FSocket Socket) noexcept
 {
 	close(Socket);
 }
@@ -49,16 +60,12 @@ namespace
 	// The server every input goes to.
 	int ServersPort()
 	{
-		static const std::unique_ptr<Server::FServer> Running = []
+		static constinit TOfTest<Server::FServer> Running;
+		std::string ErrorText;
+		if (Running->Port() == 0 && !Running->Start("127.0.0.1", 0, ErrorText))
 		{
-			auto Made = std::make_unique<Server::FServer>();
-			std::string ErrorText;
-			if (!Made->Start("127.0.0.1", 0, ErrorText))
-			{
-				Fuzz::Found("the server does not start: " + ErrorText);
-			}
-			return Made;
-		}();
+			Fuzz::Found("the server does not start: " + ErrorText);
+		}
 		return Running->Port();
 	}
 
@@ -72,12 +79,12 @@ namespace
 		Last = std::chrono::steady_clock::now();
 		sockaddr_in To{};
 		To.sin_family = AF_INET;
-		To.sin_port = htons(static_cast<unsigned short>(ServersPort()));
+		To.sin_port = htons(NumberAs<uint16_t>(ServersPort()));
 		inet_pton(AF_INET, "127.0.0.1", &To.sin_addr);
 		for (int Try = 0; Try < 50; ++Try) // other programs may hold ports too: a while, within the ten seconds of an input
 		{
 			const FSocket Socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-			if (Socket != NoSocket && connect(Socket, reinterpret_cast<const sockaddr*>(&To), sizeof To) == 0)
+			if (Socket != NoSocket && connect(Socket, Network::AddressIn(To), sizeof To) == 0)
 			{
 				return Socket;
 			}
@@ -96,26 +103,29 @@ namespace
 	{
 		const FSocket Socket = Connected();
 #ifdef _WIN32
-		const DWORD Patience = 5000;
+		constexpr DWORD Patience = 5000;
 #else
 		const timeval Patience{5, 0};
 #endif
-		setsockopt(Socket, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&Patience), sizeof Patience);
+		const void* const Waits = &Patience;
+		setsockopt(Socket, SOL_SOCKET, SO_RCVTIMEO, static_cast<const char*>(Waits), sizeof Patience);
 		for (size_t Sent = 0; Sent < Bytes.size();)
 		{
-			const auto Now = send(Socket, Bytes.data() + Sent, static_cast<FSendLength>(std::min<size_t>(Bytes.size() - Sent, 65536)), 0); // int or ssize_t, by system
+			const std::string Part(Bytes.substr(Sent, 65536));
+			const auto Now = send(Socket, Part.data(), NumberAs<FSendLength>(Part.size()), 0); // int or ssize_t, by system
 			if (Now <= 0)
 			{
 				break; // the server closed it early: what it read was enough to refuse
 			}
-			Sent += static_cast<size_t>(Now);
+			Sent += NumberAs<size_t>(Now);
 		}
 		shutdown(Socket, StopSending);
 		std::string Answer;
-		char Piece[4096];
-		for (auto Got = recv(Socket, Piece, sizeof Piece, 0); Got > 0 && Answer.size() < (1 << 20); Got = recv(Socket, Piece, sizeof Piece, 0))
+		constexpr FSendLength Room = 4096;
+		std::array<char, Room> Piece{};
+		for (auto Got = recv(Socket, Piece.data(), Room, 0); Got > 0 && Answer.size() < (size_t{1} << 20U); Got = recv(Socket, Piece.data(), Room, 0))
 		{
-			Answer.append(Piece, static_cast<size_t>(Got));
+			Answer.append(Piece.data(), NumberAs<size_t>(Got));
 		}
 		CloseSocket(Socket);
 		return Answer;

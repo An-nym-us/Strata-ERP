@@ -2,48 +2,67 @@
 // What is planned on a model's records, as a table: a line for each record, a column for each kind
 // of activity, and in each place the soonest one, coloured by how near it is. A press on a place
 // shows its activities, to tick off or change, or plans the first one there.
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 
 import { activityKinds, dueOf } from './chatter.js'
 import { useDebugScreen } from '../debug/debug-screen.js'
 import { useCount } from '../search/counting.js'
 import { and } from '../shared/domain.js'
 import { look } from './inbox.js'
+import { device } from '../shared/device.js'
 import { staggerOf } from '../shared/motion.js'
-import { besidePointer } from '../shared/popover.js'
 import { useSearch } from '../search/search.js'
 import { attempt } from '../shared/store.js'
 import { fieldNames } from '../views/views.js'
+import { t } from '../shared/texts.js'
+import { givenForLife } from '../shared/for-life.js'
+import ActivityCard from './ActivityCard.vue'
+import ActivityIcon from './ActivityIcon.vue'
+import ActivityPlan from './ActivityPlan.vue'
+import ControlPanel from '../search/ControlPanel.vue'
+import FaceMark from '../shared/FaceMark.vue'
+import FieldValue from '../fields/FieldValue.vue'
+import ListPages from '../lists/ListPages.vue'
+import PressCard from '../shared/PressCard.vue'
+import RecordCount from '../search/RecordCount.vue'
 
 const PAGE = 80 // records at a time
 const TONES = ['late', 'today', 'planned']
 
 export default {
   name: 'ActivityView',
+
+  components: {
+    ActivityCard, ActivityIcon, ActivityPlan, ControlPanel, FaceMark, FieldValue, ListPages, PressCard,
+    RecordCount,
+  },
+
   props: { action: Object, screens: Object, trail: Object, kind: String, crumbs: Array },
-  setup(props) {
-    const { fields } = props.screens
-    const model = props.action.res_model
+
+  setup(props, { expose }) {
+    expose({})
+    const { action, screens, kind: drawnAs } = givenForLife(props, 'action', 'screens', 'kind')
+    const { fields } = screens
+    const model = action.res_model
     useDebugScreen({
       model,
-      viewType: props.kind || 'activity',
-      viewId: props.screens.ids?.[props.kind || 'activity'] || 0,
-      actionId: Number(props.action.id) || 0,
+      viewType: drawnAs || 'activity',
+      viewId: screens.ids?.[drawnAs || 'activity'] || 0,
+      actionId: Number(action.id) || 0,
       fields,
     })
     // What stands under a record's name: the other fields the view names.
-    const more = fieldNames(props.screens.activity).filter((name) => Object.hasOwn(fields, name) && name !== 'name')
-    const search = useSearch(props, () => load(), { busy: () => Boolean(picked.value) })
+    const more = fieldNames(screens.activity).filter((name) => Object.hasOwn(fields, name) && name !== 'name')
+    const search = useSearch(props)
     const { view, domain, keep, open } = search
     const data = reactive({ kinds: [], rows: [], ready: false })
     const { counted, read: count, show, all: countAll } = useCount(search.live.ask, model)
     const picked = ref(null) // the place pressed: { row, kind, at: { x, y }, adding }
-    const card = ref(null)
-    const spot = ref({})
 
     let asked = 0
     async function load() {
-      const turn = ++asked
+      asked += 1
+      const turn = asked
       search.live.begin()
       const { ask } = search.live
       await attempt(async () => {
@@ -75,6 +94,7 @@ export default {
         return undefined
       })
     }
+    search.follow(load, { busy: () => Boolean(picked.value) })
     const cell = (row, kind) => row.all.filter((one) => one.activity_type_id.id === kind.id)
     const toneOf = (one) => dueOf(one.date_deadline).tone
     // Under each kind's name: how many of those on screen are late, for today and for later.
@@ -86,21 +106,8 @@ export default {
     )
     const here = computed(() => (picked.value ? cell(data.rows.find((row) => row.record.id === picked.value.id) || { all: [] }, picked.value.kind) : []))
 
-    const settle = async () => {
-      await nextTick()
-      if (card.value && picked.value) {
-        spot.value = besidePointer(card.value, picked.value.at)
-      }
-    }
-    const press = (event, row, kind) => {
-      spot.value = { left: `${event.clientX}px`, top: `${event.clientY}px` } // at once: what is typed in first would scroll the page to the card otherwise
-      picked.value = { id: row.record.id, name: row.name, kind, at: { x: event.clientX, y: event.clientY }, adding: !cell(row, kind).length }
-      return settle()
-    }
-    const add = () => {
-      picked.value.adding = true
-      return settle()
-    }
+    const press = (event, row, kind) =>
+      (picked.value = { id: row.record.id, name: row.name, kind, at: { x: event.clientX, y: event.clientY }, adding: !cell(row, kind).length })
     // After a change: read again, and the card goes once there is nothing left in its place.
     const changed = async () => {
       picked.value.adding = false
@@ -110,54 +117,50 @@ export default {
         picked.value = null
       }
     }
-    const away = (event) => picked.value && card.value && !card.value.contains(event.target) && (picked.value = null)
-    onMounted(() => {
-      globalThis.addEventListener('pointerdown', away, true)
-      return load()
-    })
-    onBeforeUnmount(() => globalThis.removeEventListener('pointerdown', away, true))
+    onMounted(load)
     const turn = (by) => {
-      view.offset = Math.max(0, view.offset + by * PAGE)
+      view.offset = Math.max(0, view.offset + (by * PAGE))
       keep()
       return load()
     }
-    const mayChange = props.screens.may.write
-    return { data, more, fields, model, view, picked, card, spot, sums, here, mayChange, cell, toneOf, dueOf, press, add, changed, open, turn, staggerOf, counted, countAll }
+    const earlier = computed(() => view.offset > 0)
+    const later = computed(() => counted.more || view.offset + data.rows.length < counted.count)
+    const mayChange = screens.may.write
+    return { device, earlier, later, data, more, fields, model, view, picked, sums, here, mayChange, cell, toneOf, dueOf, press, changed, open, turn, staggerOf, counted, countAll, t }
   },
 }
 </script>
 
 <template>
-<div class="list-page">
-  <control-panel :crumbs="crumbs"><template #right>
-    <span class="pager"><span class="pager-text">{{ counted.count ? view.offset + 1 : 0 }}-{{ view.offset + data.rows.length }} / <record-count :count="counted.count" :more="counted.more" :action="action" @all="countAll"></record-count></span>
-      <button class="btn icon" :disabled="view.offset === 0" :aria-label="t('Earlier')" @click="turn(-1)">‹</button>
-      <button class="btn icon" :disabled="view.offset + data.rows.length >= counted.count && !counted.more" :aria-label="t('Later')" @click="turn(1)">›</button></span>
-  </template></control-panel>
-  <div v-if="!data.ready" class="empty">{{ t('Cooking...') }}</div>
-  <div v-else-if="!data.rows.length" class="sheet-table"><div class="empty in-table"><p class="empty-title">{{ t('Nothing is planned on these records.') }}</p></div></div>
-  <div v-else class="sheet-table">
-    <table class="grid act-grid">
-      <thead><tr><th></th><th v-for="(kind, at) in data.kinds" :key="kind.id" class="act-col"><span class="act-col-name"><activity-icon :icon="kind.icon"></activity-icon>{{ kind.name }}</span>
-        <span class="act-sum"><i v-for="part in sums[at]" :key="part.tone" :class="part.tone" :style="{ flexGrow: part.count }" :title="part.count">{{ part.count }}</i></span></th></tr></thead>
-      <tbody>
-        <tr v-for="(row, at) in data.rows" :key="row.record.id" class="record-row" :style="{ '--i': staggerOf(at) }">
-          <td class="act-record" @click="open(row.record.id, data.rows.map((one) => one.record.id))"><b>{{ row.name }}</b><span v-for="name in more" :key="name" class="muted"><field-value :field="fields[name]" :value="row.record[name]" :record="row.record"></field-value></span></td>
-          <td v-for="kind in data.kinds" :key="kind.id" class="act-place">
-            <button v-if="cell(row, kind).length" class="act-cell" :class="toneOf(cell(row, kind)[0])" type="button" :title="cell(row, kind)[0].summary || kind.name" @click="press($event, row, kind)"><span>{{ dueOf(cell(row, kind)[0].date_deadline).text }}</span><face-mark :name="cell(row, kind)[0].user_id.name" model="res.users" :id="cell(row, kind)[0].user_id.id"></face-mark><span v-if="cell(row, kind).length > 1" class="act-more">+{{ cell(row, kind).length - 1 }}</span></button>
-            <button v-else-if="mayChange" class="act-cell none" type="button" :aria-label="t('Plan it')" @click="press($event, row, kind)">+</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-  <transition name="drop">
-    <div v-if="picked" :key="picked.id + '/' + picked.kind.id" ref="card" class="record-card act-popover" role="dialog" :style="spot" @keydown.esc="picked = null">
-      <h3>{{ picked.name }}</h3>
-      <activity-card v-for="one in here" :key="one.id" :model="model" :id="picked.id" :activity="one" :icon="picked.kind.icon" :may="mayChange" @changed="changed"></activity-card>
-      <activity-plan v-if="picked.adding" :model="model" :id="picked.id" :kind="picked.kind.id" @done="changed" @cancel="picked = null"></activity-plan>
-      <button v-else-if="mayChange" class="btn quiet" type="button" @click="add">+ {{ t('Plan another') }}</button>
+  <div class="list-page">
+    <ControlPanel :crumbs="crumbs"><template #right>
+      <span class="pager"><span class="pager-text">{{ counted.count ? view.offset + 1 : 0 }}-{{ view.offset + data.rows.length }} / <RecordCount :count="counted.count" :more="counted.more" :action="action" @all="countAll" /></span>
+        <ListPages v-if="!device.phone" short :prev="earlier" :next="later" @turn="turn" /></span>
+    </template></ControlPanel>
+    <div v-if="!data.ready" class="empty">{{ t('Cooking...') }}</div>
+    <div v-else-if="!data.rows.length" class="sheet-table"><div class="empty in-table"><p class="empty-title">{{ t('Nothing is planned on these records.') }}</p></div></div>
+    <div v-else class="sheet-table">
+      <table class="act-grid grid">
+        <thead><tr><th /><th v-for="(column, at) in data.kinds" :key="column.id" class="act-col"><span class="act-col-name"><ActivityIcon :icon="column.icon" />{{ column.name }}</span>
+          <span class="act-sum"><i v-for="part in sums[at]" :key="part.tone" :class="part.tone" :style="{flexGrow: part.count}" :title="part.count">{{ part.count }}</i></span></th></tr></thead>
+        <tbody>
+          <tr v-for="(row, at) in data.rows" :key="row.record.id" class="record-row" :style="{'--i': staggerOf(at)}">
+            <td class="act-record" @click="open(row.record.id, data.rows.map((one) => one.record.id))"><b>{{ row.name }}</b><span v-for="name in more" :key="name" class="muted"><FieldValue :field="fields[name]" :value="row.record[name]" :record="row.record" /></span></td>
+            <td v-for="column in data.kinds" :key="column.id" class="act-place">
+              <button v-if="cell(row, column).length" class="act-cell" :class="toneOf(cell(row, column)[0])" type="button" :title="cell(row, column)[0].summary || column.name" @click="press($event, row, column)"><span>{{ dueOf(cell(row, column)[0].date_deadline).text }}</span><FaceMark :id="cell(row, column)[0].user_id.id" :name="cell(row, column)[0].user_id.name" model="res.users" /><span v-if="cell(row, column).length > 1" class="act-more">+{{ cell(row, column).length - 1 }}</span></button>
+              <button v-else-if="mayChange" class="act-cell none" type="button" :aria-label="t('Plan it')" @click="press($event, row, column)">+</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
-  </transition>
-</div>
+    <nav v-if="device.phone && (earlier || later)" class="cards-pages" :aria-label="t('Pages')"><ListPages short :prev="earlier" :next="later" @turn="turn" /></nav>
+    <PressCard class="act-popover" :at="picked && picked.at" :name="picked ? `${picked.id}/${picked.kind.id}` : ''" :title="picked ? picked.name : ''" @close="picked = null">
+      <template v-if="picked">
+        <ActivityCard v-for="one in here" :id="picked.id" :key="one.id" :model="model" :activity="one" :icon="picked.kind.icon" :may="mayChange" @changed="changed" />
+        <ActivityPlan v-if="picked.adding" :id="picked.id" :model="model" :kind="picked.kind.id" @done="changed" @cancel="picked = null" />
+        <button v-else-if="mayChange" class="btn quiet" type="button" @click="picked.adding = true">+ {{ t('Plan another') }}</button>
+      </template>
+    </PressCard>
+  </div>
 </template>

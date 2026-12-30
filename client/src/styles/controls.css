@@ -10,8 +10,42 @@
   margin-bottom: 12px;
 }
 
+/* Where the three do not fit beside each other the search has a line of its own. */
+@media (max-width: 1000px) {
+  .cp {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .cp-left {
+    flex: 1 1 auto;
+  }
+
+  .cp-search {
+    flex: 1 1 100%;
+    order: 1;
+  }
+}
+
 .form-page .cp {
+  display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+}
+
+/* With smart buttons in the middle: the name takes what it needs, up to half, and they what is left. */
+.form-page .cp.with-smart {
+  display: flex;
+  flex-wrap: nowrap;
+}
+
+.with-smart > .cp-left {
+  flex: 0 1 auto;
+  max-width: 50%;
+}
+
+.with-smart > .cp-right {
+  flex: none;
+  margin-left: auto;
 }
 
 .cp-left {
@@ -36,95 +70,9 @@
   gap: 8px;
 }
 
-.cp-search {
-  position: relative;
-}
-
-.searchbox {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  min-height: 34px;
-  padding: 2px 4px 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--paper);
-}
-
-.searchbox:focus-within {
-  border-color: var(--accent);
-}
-
-.searchbox .search {
-  flex: 1;
-  min-width: 90px;
-  width: auto;
-  height: 28px;
-  padding: 0 4px;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  outline: none;
-}
-
-.facet {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  padding: 0 4px 0 8px;
-  border-radius: 4px;
-  background: var(--accent-soft);
-  color: var(--accent-soft-ink);
-  font-size: 12.5px;
-  white-space: nowrap;
-}
-
-.facet.group {
-  background: var(--hover);
-  color: var(--ink);
-  border: 1px solid var(--line);
-}
-
-.search-toggle {
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-left: 1px solid var(--line);
-  background: none;
-  color: var(--ink-soft);
-  cursor: pointer;
-}
-
-.search-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 24;
-}
-
-.search-panel {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 25;
-  display: flex;
-  gap: 8px;
-  padding: 10px;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3);
-}
-
-.sp-col {
-  flex: 1;
-  min-width: 0;
-}
-
-.sp-col + .sp-col {
-  padding-left: 8px;
-  border-left: 1px solid var(--line);
+/* A phone's bar at the bottom (phone.css). */
+.low-bar {
+  display: none;
 }
 
 .sp-title {
@@ -133,6 +81,7 @@
 }
 
 .sp-item {
+  position: relative;
   display: block;
   width: 100%;
   padding: 6px 8px 6px 26px;
@@ -151,90 +100,19 @@
 
 .sp-item.on {
   font-weight: 600;
-  background: no-repeat 8px center / 12px
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.5 6.5l3 3 6-7' fill='none' stroke='%23c9772b' stroke-width='2'/%3E%3C/svg%3E");
 }
 
-/* Custom filters and groupings (CustomFilter.vue, RuleGroup.vue): a facet cut to one line, and rules as lines of choices. */
-.facet.custom {
-  max-width: 340px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.sp-add {
-  margin-top: 6px;
-  border-top: 1px solid var(--line);
-  border-radius: 0 0 4px 4px;
-  color: var(--accent);
-}
-
-.sp-custom-group {
-  width: 100%;
-  margin-top: 6px;
-}
-
-.rule-group {
-  display: grid;
-  gap: 8px;
-}
-
-.rule-group.inner {
-  padding: 10px 12px;
-  border-left: 2px solid var(--accent-soft);
-  background: var(--hover);
-  border-radius: 0 var(--radius) var(--radius) 0;
-}
-
-.rule-mode select {
-  width: auto;
-}
-
-.rule-line {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px 8px;
-  align-items: start;
-}
-
-.rule-line > .rule-group {
-  grid-column: 1;
-}
-
-.rule-parts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.rule-field,
-.rule-op {
-  flex: 0 1 220px;
-  min-width: 140px;
-}
-
-.rule-value {
-  flex: 1 1 200px;
-  min-width: 140px;
-}
-
-.rule-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  align-items: center;
-}
-
-.rule-x {
-  grid-column: 2;
-  grid-row: 1;
-  margin-top: 6px;
-}
-
-.rule-add {
-  display: flex;
-  gap: 8px;
+/* The tick: a shape cut out of the accent, so that it has the colour of either theme. */
+.sp-item.on::before {
+  content: '';
+  position: absolute;
+  top: calc(50% - 6px);
+  left: 8px;
+  width: 12px;
+  height: 12px;
+  background: var(--accent);
+  mask: no-repeat center / contain
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.5 6.5l3 3 6-7' fill='none' stroke='%23000' stroke-width='2'/%3E%3C/svg%3E");
 }
 
 /* A record takes the whole width of the page, as the owner asked (2026-12-16). */
@@ -319,6 +197,7 @@
 .btn {
   height: 32px;
   padding: 0 12px;
+  white-space: nowrap;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--paper);
@@ -447,35 +326,13 @@
   font-size: 13px;
 }
 
-/* A saved search, with its × where it is one's own; the name of the one being saved. */
-.sp-saved {
-  display: flex;
-  align-items: center;
-}
-.sp-saved .sp-item {
-  flex: 1;
-}
-.sp-name {
-  display: flex;
-  gap: 6px;
-  padding: 4px 8px;
-}
-.sp-name .f-input {
-  flex: 1;
-  min-width: 0;
-}
-.sp-share {
-  border: 0;
-  background: none;
+.field-more {
+  display: inline-block;
+  margin-left: auto;
   color: var(--ink-soft);
-  cursor: pointer;
-  padding: 0 4px;
+  transition: transform var(--dur-fast) var(--ease-out);
 }
-.sp-share:hover {
-  color: var(--accent);
-}
-.share-search {
-  display: grid;
-  gap: 8px;
-  min-width: 380px;
+
+.field-more.open {
+  transform: rotate(90deg);
 }

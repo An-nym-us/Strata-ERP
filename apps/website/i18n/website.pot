@@ -1,0 +1,845 @@
+# Texts of the app 'website'. Written by `strata gather`.
+# Copy it to <language>.po (fr.po, pt_BR.po) and fill in each msgstr.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+#: app.json
+msgctxt "app.website,summary"
+msgid "Pages for everybody to read, built from sections on a grid, in a look of your own"
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,ThePage"
+msgid "The page"
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,TheSite"
+msgid "The website"
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,TheHeader"
+msgid "The header"
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,TheNotice"
+msgid "The notice"
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,TheMenu"
+msgid "The menu"
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,Entry"
+msgid "Menu entry {0}"
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,TheFooter"
+msgid "The footer"
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,LongTranslation"
+msgid "In \"{0}\" there are too many words."
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,TheTheme"
+msgid "The look"
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,Section"
+msgid "Section {0}"
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,Item"
+msgid "{0}, item {1}"
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,TooWide"
+msgid "{0}: it reaches past the last of the twelve columns."
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,TooMany"
+msgid "{0}: there are more than {1} of \"{2}\"."
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,TooManyLines"
+msgid "{0}: the lists, tables and questions of one page have more than {1} lines and cells together."
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,Line"
+msgid "{0}, line {1}"
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,NoObject"
+msgid "{0} cannot be read."
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,Missing"
+msgid "{0}: \"{1}\" is missing."
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,Unknown"
+msgid "{0}: \"{1}\" is not known here."
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,Twice"
+msgid "{0}: the id \"{1}\" is on this page already."
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,Number"
+msgid "{0}: \"{1}\" is a whole number from {2} to {3}."
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,TooLong"
+msgid "{0}: \"{1}\" is too long."
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,Value"
+msgid "{0}: \"{1}\" cannot be \"{2}\"."
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,Kind"
+msgid "{0}: \"{1}\" cannot be read."
+msgstr ""
+
+#: EditorSide.cpp
+msgctxt "Website,Website"
+msgid "Website"
+msgstr ""
+
+#: FirstPage.cpp
+msgctxt "Website,NoPage"
+msgid "There is no page here"
+msgstr ""
+
+#: FirstPage.cpp
+msgctxt "Website,NoPageWords"
+msgid "It may have moved, or the address was not written as it should be."
+msgstr ""
+
+#: FirstPage.cpp
+msgctxt "Website,ToFrontPage"
+msgid "To the front page"
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,Unreadable"
+msgid "\"{0}\" cannot be read."
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,AnswerTooLong"
+msgid "What you wrote for \"{0}\" is too long."
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,NoEmail"
+msgid "\"{0}\" has to be an e-mail address, like name@example.com."
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,NoPhone"
+msgid "\"{0}\" has to be a phone number."
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,NoNumber"
+msgid "\"{0}\" has to be a number."
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,NoDate"
+msgid "\"{0}\" has to be a day."
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,NoChoice"
+msgid "For \"{0}\", choose from what is offered."
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,Yes"
+msgid "Yes"
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,OtherForm"
+msgid "The form was changed in the meantime. Load the page again, please."
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,Needed"
+msgid "\"{0}\" is still open."
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,TooLongTogether"
+msgid "Your answers are too long together. Make them shorter, please."
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,NoForm"
+msgid "This form is not here any more. Load the page again, please."
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,Thanks"
+msgid "Thank you. We have your message."
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,NothingSaid"
+msgid "Nothing is filled in yet."
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,TooMuch"
+msgid "Many messages are arriving just now. Try again in a while, please."
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,Message"
+msgid "Message"
+msgstr ""
+
+#: Messages.cpp
+msgctxt "Website,NobodyToMake"
+msgid "This message says neither a name nor an e-mail address."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,OnlyEditors"
+msgid "Only an editor of the website arranges its pages."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,OnlyPublishing"
+msgid "What a page holds is changed in Studio and published there."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,ShownAlready"
+msgid "Visitors see this page already. Take it down first, then say when it goes public."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,CopyOf"
+msgid "{0} (copy)"
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,BadPath"
+msgid "An address is made of small letters, digits and \"-\", its parts joined by \"/\"; the first of them cannot be \"assets\"."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,PathOfLanguage"
+msgid "Addresses that begin with \"{0}\" are those of the pages in that language."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,LongName"
+msgid "A page's name is a few words."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,LongDescription"
+msgid "A description is a sentence or two."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,NoSharingPicture"
+msgid "A shared link shows one of the pictures you added."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,PublishFirst"
+msgid "Publish this page first. Visitors would find nothing at the front."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,Home"
+msgid "Home"
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,NoSuchPage"
+msgid "This page is not there."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,LanguageOfPath"
+msgid "The page \"{0}\" stands where the pages in \"{1}\" would. Give it another address first."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,NoSuchWebsite"
+msgid "This website is not there."
+msgstr ""
+
+#: Page.h
+msgctxt "Website,RulePublished"
+msgid "Published pages"
+msgstr ""
+
+#: Page.h
+msgctxt "Website,RuleEditor"
+msgid "Every page"
+msgstr ""
+
+#: Page.h
+msgctxt "Website,RuleOwnDrafts"
+msgid "What is published, and one's own drafts"
+msgstr ""
+
+#: Picture.cpp
+msgctxt "Website,OnPage"
+msgid "the page \"{0}\""
+msgstr ""
+
+#: Picture.cpp
+msgctxt "Website,InLinks"
+msgid "shared links to the page \"{0}\""
+msgstr ""
+
+#: Picture.cpp
+msgctxt "Website,OnEveryPage"
+msgid "every page, in the header or footer"
+msgstr ""
+
+#: Picture.cpp
+msgctxt "Website,InDraft"
+msgid "a draft of the page \"{0}\" by {1}"
+msgstr ""
+
+#: Picture.cpp
+msgctxt "Website,InKeptSection"
+msgid "the kept section \"{0}\""
+msgstr ""
+
+#: Picture.cpp
+msgctxt "Website,InSharedDraft"
+msgid "a draft of the header or footer by {0}"
+msgstr ""
+
+#: Picture.cpp
+msgctxt "Website,StaysAsItIs"
+msgid "A picture stays what it is. Add the new one, and choose it on your pages."
+msgstr ""
+
+#: Picture.cpp
+msgctxt "Website,StillShown"
+msgid "\"{0}\" is shown on {1}. Choose another picture there first."
+msgstr ""
+
+#: Picture.cpp
+msgctxt "Website,NoPicture"
+msgid "A picture on the website is a PNG, JPEG, WebP or GIF file."
+msgstr ""
+
+#: Picture.cpp
+msgctxt "Website,LargePicture"
+msgid "A picture on the website has 5 MB at the most: a page with larger ones is slow to open."
+msgstr ""
+
+#: RenderFrame.cpp
+msgctxt "Website,Close"
+msgid "Close"
+msgstr ""
+
+#: RenderFrame.cpp
+msgctxt "Website,OldEnough"
+msgid "I am old enough"
+msgstr ""
+
+#: RenderFrame.cpp
+msgctxt "Website,Leave"
+msgid "Leave"
+msgstr ""
+
+#: RenderFrame.cpp
+msgctxt "Website,OpensAfter"
+msgid "Opens over the page after a while"
+msgstr ""
+
+#: RenderFrame.cpp
+msgctxt "Website,OpensNearEnd"
+msgid "Opens over the page near its end"
+msgstr ""
+
+#: RenderFrame.cpp
+msgctxt "Website,OpensByLink"
+msgid "Opens over the page by a link to it"
+msgstr ""
+
+#: RenderFrame.cpp
+msgctxt "Website,OpensFirst"
+msgid "Has to be agreed to before the page is seen"
+msgstr ""
+
+#: RenderFrame.cpp
+msgctxt "Website,Menu"
+msgid "Menu"
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,No"
+msgid "No"
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,Back"
+msgid "Back"
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,On"
+msgid "On"
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,Compare"
+msgid "How much of each picture shows"
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,PlayedBy"
+msgid "Plays at {0} in a new tab. {0} then knows of your visit."
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,MapBy"
+msgid "Shows the map at Google in a new tab. Google then knows of your visit."
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,Days"
+msgid "days"
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,Hours"
+msgid "hours"
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,Minutes"
+msgid "minutes"
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,Seconds"
+msgid "seconds"
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,CopyLink"
+msgid "Copy the link"
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,ByEmail"
+msgid "E-mail"
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,Copied"
+msgid "Copied"
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,Choose"
+msgid "Choose"
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,NotSent"
+msgid "This could not be sent. Try again in a while, please."
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,NeedsScript"
+msgid "This form is sent with JavaScript, which is switched off in your browser."
+msgstr ""
+
+#: RenderPieces.cpp
+msgctxt "Website,Send"
+msgid "Send"
+msgstr ""
+
+#: Website.cpp
+msgctxt "Website,OnlyRead"
+msgid "A page is only read here."
+msgstr ""
+
+#: Website.cpp
+msgctxt "Website,NoLanguage"
+msgid "There is no such language."
+msgstr ""
+
+#: Website.cpp
+msgctxt "Website,OnlyPost"
+msgid "What to draw is sent with POST."
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,model"
+msgid "Website page"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,rule.path_uniq"
+msgid "There is a page at this address already."
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,field.name"
+msgid "Name"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,field.path"
+msgid "Address"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,help.path"
+msgid "Where the page stands: \"about-us\", or \"rides/spring\". A new page without one gets it from its name, with a number behind it where that is taken; the page whose address is empty is the front page."
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,field.is_published"
+msgid "Published"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,field.content"
+msgid "Content"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,field.publish_at"
+msgid "Goes public at"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,help.publish_at"
+msgid "A page published before this moment waits for it, and is then shown by itself."
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,field.description"
+msgid "Description"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,help.description"
+msgid "A sentence or two that search engines and shared links show below the name."
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,field.picture"
+msgid "Sharing picture"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,help.picture"
+msgid "The website picture a shared link shows, as pages name it."
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,field.is_unlisted"
+msgid "Hidden from search engines"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,help.is_unlisted"
+msgid "Whoever has its address still opens it."
+msgstr ""
+
+#: model website
+msgctxt "website,model"
+msgid "Website"
+msgstr ""
+
+#: model website
+msgctxt "website,field.name"
+msgid "Name"
+msgstr ""
+
+#: model website
+msgctxt "website,field.content"
+msgid "Content"
+msgstr ""
+
+#: model website.picture
+msgctxt "website.picture,model"
+msgid "Website picture"
+msgstr ""
+
+#: model website.picture
+msgctxt "website.picture,rule.key_uniq"
+msgid "Two pictures cannot have the same key."
+msgstr ""
+
+#: model website.picture
+msgctxt "website.picture,field.name"
+msgid "Name"
+msgstr ""
+
+#: model website.picture
+msgctxt "website.picture,field.picture"
+msgid "Picture"
+msgstr ""
+
+#: model website.picture
+msgctxt "website.picture,field.key"
+msgid "Key"
+msgstr ""
+
+#: model website.picture
+msgctxt "website.picture,help.key"
+msgid "What a page calls the picture by, and its address."
+msgstr ""
+
+#: model website.forward
+msgctxt "website.forward,model"
+msgid "Old address of a page"
+msgstr ""
+
+#: model website.forward
+msgctxt "website.forward,rule.path_uniq"
+msgid "This address leads to a page already."
+msgstr ""
+
+#: model website.forward
+msgctxt "website.forward,field.path"
+msgid "Old address"
+msgstr ""
+
+#: model website.forward
+msgctxt "website.forward,help.path"
+msgid "Empty for the front of the website."
+msgstr ""
+
+#: model website.forward
+msgctxt "website.forward,field.page_id"
+msgid "Page"
+msgstr ""
+
+#: model website.section
+msgctxt "website.section,model"
+msgid "Kept section of the website"
+msgstr ""
+
+#: model website.section
+msgctxt "website.section,field.name"
+msgid "Name"
+msgstr ""
+
+#: model website.section
+msgctxt "website.section,field.content"
+msgid "Content"
+msgstr ""
+
+#: model website.section
+msgctxt "website.section,help.content"
+msgid "The section, as it stands among those of a page."
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,model"
+msgid "Message from the website"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,field.name"
+msgid "Form"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,field.person"
+msgid "From"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,help.person"
+msgid "The first answer to a question for a name."
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,field.email"
+msgid "Email"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,field.phone"
+msgid "Phone"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,field.answers"
+msgid "Answers"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,help.answers"
+msgid "Every question that was answered, and its answer below it."
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,field.path"
+msgid "Page"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,help.path"
+msgid "The address of the page it was sent from."
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,field.is_done"
+msgid "Done"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,field.partner_id"
+msgid "Contact"
+msgstr ""
+
+#: model website.page.version
+msgctxt "website.page.version,model"
+msgid "Version of a website page"
+msgstr ""
+
+#: model website.page.version
+msgctxt "website.page.version,field.page_id"
+msgid "Page"
+msgstr ""
+
+#: model website.version
+msgctxt "website.version,model"
+msgid "Version of what every page shares"
+msgstr ""
+
+#: model website.version
+msgctxt "website.version,field.website_id"
+msgid "Website"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,view.Pages"
+msgid "Pages"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,view.Page"
+msgid "Page"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,view.Take down"
+msgid "Take down"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,view.e.g. About us"
+msgid "e.g. About us"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,view.Advanced"
+msgid "Advanced"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,view.e.g. about-us"
+msgid "e.g. about-us"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,view.Published"
+msgid "Published"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,view.Not published"
+msgid "Not published"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,website.website_page_action"
+msgid "Pages"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,website.menu_website_root"
+msgid "Website"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,view.Messages"
+msgid "Messages"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,view.Sent"
+msgid "Sent"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,view.Message"
+msgid "Message"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,view.Add to contacts"
+msgid "Add to contacts"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,view.Not done"
+msgid "Not done"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,view.Done"
+msgid "Done"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,website.website_message_action"
+msgid "Messages"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,website.menu_website_messages"
+msgid "Messages"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,website.menu_website_pages"
+msgid "Pages"
+msgstr ""

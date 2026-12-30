@@ -1,13 +1,27 @@
 // The keys, signatures and certificate requests of ACME. See Acme.h.
 #include "server/Acme.h"
+#include "Strata/Sdk.h"
 #include "basics/Crypto.h"
+#include "basics/OpenSslLists.h"
 #include "server/OpenSslParts.h"
 
+#include <Strata/sdk/SdkLetters.h>
+#include <Strata/sdk/SdkMemory.h>
+#include <cstdint>
 #include <openssl/core_names.h>
 #include <openssl/x509v3.h>
 
 #include <algorithm>
-#include <cctype>
+#include <array>
+#include <cstddef>
+#include <memory>
+#include <openssl/bn.h>
+#include <openssl/ec.h>
+#include <openssl/evp.h>
+#include <openssl/obj_mac.h>
+#include <openssl/x509.h>
+#include <string>
+#include <vector>
 
 namespace Strata::Server::Acme
 {
@@ -18,19 +32,8 @@ namespace Strata::Server::Acme
 		using FNumber = std::unique_ptr<BIGNUM, TFree<BN_free>>;
 		using FSignature = std::unique_ptr<ECDSA_SIG, TFree<ECDSA_SIG_free>>;
 		using FRequest = std::unique_ptr<X509_REQ, TFree<X509_REQ_free>>;
-		// OpenSSL's list of extensions, by a name that reads as a type (tools/breaks.mjs takes a macro for a call).
-		using FExtensionList = STACK_OF(X509_EXTENSION);
-		void FreeExtensions(FExtensionList* Held) noexcept
-		{
-			while (X509_EXTENSION* const One = sk_X509_EXTENSION_pop(Held))
-			{
-				// untested: what is left out gives memory back, which no test sees
-				X509_EXTENSION_free(One);
-			}
-			// untested: what is left out gives memory back, which no test sees
-			sk_X509_EXTENSION_free(Held);
-		}
-		using FExtensions = std::unique_ptr<FExtensionList, TFree<FreeExtensions>>;
+		using FExtensionList = TListOf<X509_EXTENSION>::Type;
+		using FExtensions = std::unique_ptr<FExtensionList, TFree<FreeList<X509_EXTENSION, X509_EXTENSION_free>>>;
 		using FDigest = std::unique_ptr<EVP_MD_CTX, TFree<EVP_MD_CTX_free>>;
 
 		constexpr int PartBytes = 32; // of a P-256 number
@@ -39,11 +42,11 @@ namespace Strata::Server::Acme
 		std::string FixedBytes(const BIGNUM* Number)
 		{
 			std::string Out(PartBytes, '\0');
-			Require(BN_bn2binpad(Number, reinterpret_cast<unsigned char*>(Out.data()), PartBytes) == PartBytes, "a number of the key is too long");
+			Require(BN_bn2binpad(Number, Detail::RoomIn(Out).data(), PartBytes) == PartBytes, "a number of the key is too long");
 			return Out;
 		}
 
-		std::string PointPart(EVP_PKEY* Key, const char* Which)
+		std::string PointPart(const EVP_PKEY* Key, const char* Which)
 		{
 			BIGNUM* Found = nullptr;
 			Require(EVP_PKEY_get_bn_param(Key, Which, &Found) == 1, "the key is not one of the P-256 curve");
@@ -55,9 +58,9 @@ namespace Strata::Server::Acme
 		FPrivateKey ParseCurveKey(const std::string& Text)
 		{
 			FPrivateKey Key = ParseKey(Text);
-			char Curve[32] = {};
+			std::array<char, 32> Curve{};
 			// an RSA key has no group, and a DH key's is not a curve
-			if (EVP_PKEY_get_utf8_string_param(Key.get(), OSSL_PKEY_PARAM_GROUP_NAME, Curve, sizeof(Curve), nullptr) != 1 || std::string(Curve) != "prime256v1")
+			if (EVP_PKEY_get_utf8_string_param(Key.get(), OSSL_PKEY_PARAM_GROUP_NAME, Curve.data(), Curve.size(), nullptr) != 1 || std::string(Curve.data()) != "prime256v1")
 			{
 				throw FError("the key is not one of the P-256 curve");
 			}
@@ -69,8 +72,7 @@ namespace Strata::Server::Acme
 			std::string For;
 			for (const std::string& Name : Names)
 			{
-				if (Name.empty() || !std::all_of(Name.begin(), Name.end(), [](unsigned char Letter)
-				{ return std::isalnum(Letter) || Letter == '-' || Letter == '.' || Letter == '*'; }))
+				if (Name.empty() || !Ascii::AreLettersDigitsOr(Name, "-.*"))
 				{
 					throw FError("'" + Name + "' is not a name a certificate is asked for");
 				}
@@ -78,7 +80,7 @@ namespace Strata::Server::Acme
 			}
 			FExtensions Out(sk_X509_EXTENSION_new_null());
 			X509_EXTENSION* const Made = X509V3_EXT_conf_nid(nullptr, nullptr, NID_subject_alt_name, For.c_str());
-			Require(Out && Made && sk_X509_EXTENSION_push(Out.get(), Made) > 0, "the names cannot be put in the request");
+			Require(Out && (Made != nullptr) && AddToList<X509_EXTENSION>(Out.get(), Made), "the names cannot be put in the request");
 			return Out;
 		}
 	} // namespace
@@ -106,12 +108,12 @@ namespace Strata::Server::Acme
 		const FDigest Context(EVP_MD_CTX_new());
 		size_t Size = 0;
 		Require(Context && EVP_DigestSignInit(Context.get(), nullptr, EVP_sha256(), nullptr, Parsed.get()) == 1 &&
-		            EVP_DigestSign(Context.get(), nullptr, &Size, reinterpret_cast<const unsigned char*>(Text.data()), Text.size()) == 1,
+		            EVP_DigestSign(Context.get(), nullptr, &Size, Detail::BytesOf(Text).data(), Text.size()) == 1,
 		        "the request cannot be signed");
 		std::string Der(Size, '\0');
-		Require(EVP_DigestSign(Context.get(), reinterpret_cast<unsigned char*>(Der.data()), &Size, reinterpret_cast<const unsigned char*>(Text.data()), Text.size()) == 1, "the request cannot be signed");
-		const unsigned char* Reading = reinterpret_cast<const unsigned char*>(Der.data());
-		const FSignature Signature(d2i_ECDSA_SIG(nullptr, &Reading, static_cast<long>(Size)));
+		Require(EVP_DigestSign(Context.get(), Detail::RoomIn(Der).data(), &Size, Detail::BytesOf(Text).data(), Text.size()) == 1, "the request cannot be signed");
+		const unsigned char* Reading = Detail::BytesOf(Der).data();
+		const FSignature Signature(d2i_ECDSA_SIG(nullptr, &Reading, NumberAs<int32_t>(Size)));
 		// untested (always so): OpenSSL's own signature, just made, is always one it reads
 		Require(Signature != nullptr, "the signature cannot be read");
 		return FixedBytes(ECDSA_SIG_get0_r(Signature.get())) + FixedBytes(ECDSA_SIG_get0_s(Signature.get()));
@@ -131,7 +133,7 @@ namespace Strata::Server::Acme
 		        "the request for a certificate cannot be made");
 		const int Size = i2d_X509_REQ(Request.get(), nullptr);
 		std::string Out(static_cast<size_t>(std::max(Size, 0)), '\0');
-		unsigned char* Writing = reinterpret_cast<unsigned char*>(Out.data());
+		unsigned char* Writing = Detail::RoomIn(Out).data();
 		Require(Size > 0 && i2d_X509_REQ(Request.get(), &Writing) == Size, "the request for a certificate cannot be written");
 		return Out;
 	}
@@ -139,10 +141,7 @@ namespace Strata::Server::Acme
 	std::string OriginOf(const std::string& Address)
 	{
 		const std::string Start = "https://";
-		std::string Scheme = Address.substr(0, Start.size());
-		std::transform(Scheme.begin(), Scheme.end(), Scheme.begin(), [](unsigned char Letter)
-		{ return static_cast<char>(std::tolower(Letter)); });
-		if (Scheme != Start)
+		if (Ascii::Lower(Address.substr(0, Start.size())) != Start)
 		{
 			return "";
 		}
@@ -150,10 +149,8 @@ namespace Strata::Server::Acme
 		std::string Origin = Address.substr(0, End);
 		if (Origin.size() == Start.size() || Origin.find_first_of("@\\ ") != std::string::npos)
 		{ // no name, or one with somebody's login in front of it
-			return "";
+			Origin.clear();
 		}
-		std::transform(Origin.begin(), Origin.end(), Origin.begin(), [](unsigned char Letter)
-		{ return static_cast<char>(std::tolower(Letter)); });
-		return Origin;
+		return Ascii::Lower(Origin);
 	}
 } // namespace Strata::Server::Acme

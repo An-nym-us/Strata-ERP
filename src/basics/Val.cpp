@@ -1,13 +1,12 @@
 // Values: one value of a field, as the host keeps it and as an app sees it.
 #include "basics/Values.h"
+#include "Strata/Sdk.h"
 
-#include <algorithm>
+#include <array>
 #include <charconv>
-#include <chrono>
-#include <cmath>
-#include <cstring>
-#include <optional>
-#include <random>
+#include <cstdint>
+#include <memory>
+#include <string>
 
 namespace Strata::Core
 {
@@ -24,19 +23,19 @@ namespace Strata::Core
 			case ST_DATE:
 			case ST_DATETIME:
 			case ST_ENVREF:
-				Result.IntValue = Value.u.i;
+				Result.IntValue = Detail::WholeIn(Value);
 				break;
 			case ST_FLOAT:
-				Result.FloatValue = Value.u.f;
+				Result.FloatValue = Detail::FractionIn(Value);
 				break;
 			case ST_STR:
 			case ST_BYTES:
-				Result.StringValue.assign(Value.u.s, Value.len);
+				Result.StringValue = Detail::TextIn(Value);
 				break;
 			case ST_IDS:
 			case ST_IDS_ADD:
 			case ST_IDS_REMOVE: // the numbers as their bytes: a list is rare, and every value would carry room for one
-				Result.StringValue.assign(reinterpret_cast<const char*>(Value.u.ids), Value.len * sizeof(st_id));
+				Result.StringValue = Detail::TextOver(Detail::IdsIn(Value));
 				break; // untested: what follows only ends it too
 			case ST_NULL:
 				break;
@@ -48,8 +47,7 @@ namespace Strata::Core
 
 	st_value FVal::View() const
 	{
-		st_value Value{};
-		Value.type = Type;
+		st_value Value = Detail::NoValue();
 		switch (Type)
 		{
 			case ST_BOOL:
@@ -58,25 +56,27 @@ namespace Strata::Core
 			case ST_DATE:
 			case ST_DATETIME:
 			case ST_ENVREF:
-				Value.u.i = IntValue;
+				Value = Detail::WholeValue<ST_INT>(IntValue);
 				break;
 			case ST_FLOAT:
-				Value.u.f = FloatValue;
+				Value = Detail::FractionValue(FloatValue);
 				break;
 			case ST_STR:
 			case ST_BYTES:
-				Value.len = static_cast<uint32_t>(StringValue.size());
-				Value.u.s = StringValue.data();
+				Value = Detail::TextValue(StringValue);
 				break;
 			case ST_IDS:
 			case ST_IDS_ADD:
 			case ST_IDS_REMOVE:
-				Value.len = static_cast<uint32_t>(StringValue.size() / sizeof(st_id));
-				Value.u.ids = reinterpret_cast<const st_id*>(StringValue.data());
+			{ // bytes: as many whole ids as From() put there
+				// review: the short texts of libc++ start at an odd address, where no id can stand: there this throws. Strata is built with none
+				Value = Detail::IdsValue(Detail::ValuesOver<st_id>(StringValue).data(), NumberAs<uint32_t>(StringValue.size() / sizeof(st_id)));
 				break; // untested: what follows only ends it too
+			}
 			default:
 				break;
 		}
+		Value.type = Type; // of the kinds that are held alike, the one it is
 		return Value;
 	}
 
@@ -85,15 +85,15 @@ namespace Strata::Core
 		switch (Type)
 		{
 			case ST_BOOL:
-				return IntValue ? "true" : "false";
+				return (IntValue != 0) ? "true" : "false";
 			case ST_INT:
 			case ST_REF:
 				return std::to_string(IntValue);
 			case ST_FLOAT:
 			{ // the fewest digits that read back as the same number, never 1e+05; the widest double takes some 330
-				char Digits[400];
-				const std::to_chars_result End = std::to_chars(Digits, Digits + sizeof Digits, FloatValue, std::chars_format::fixed);
-				return std::string(Digits, End.ptr);
+				std::array<char, 400> Digits{};
+				const std::to_chars_result End = std::to_chars(Digits.data(), std::to_address(Digits.end()), FloatValue, std::chars_format::fixed);
+				return {Digits.data(), End.ptr};
 			}
 			case ST_STR:
 				return StringValue;
@@ -108,22 +108,24 @@ namespace Strata::Core
 		}
 	}
 
-	int Compare(const FVal& Left, const FVal& Right)
+	int Compare(const FVal& Left, const FVal& Right) noexcept
 	{
 		if (Left.IsNull() || Right.IsNull())
 		{
-			return static_cast<int>(!Left.IsNull()) - static_cast<int>(!Right.IsNull());
+			return (Right.IsNull() ? 1 : 0) - (Left.IsNull() ? 1 : 0);
 		}
 		if (Left.IsText() && Right.IsText())
 		{
-			return Left.StringValue.compare(Right.StringValue) < 0 ? -1 : (Left.StringValue == Right.StringValue ? 0 : 1);
+			const int Order = Left.StringValue.compare(Right.StringValue);
+			return (Order > 0 ? 1 : 0) - (Order < 0 ? 1 : 0);
 		}
 		if (Left.IsText() || Right.IsText())
 		{
 			return Left.IsText() ? 1 : -1;
 		}
-		double LeftNumber = Left.Num(), RightNumber = Right.Num();
-		return LeftNumber < RightNumber ? -1 : (LeftNumber > RightNumber ? 1 : 0);
+		const double LeftNumber = Left.Num();
+		const double RightNumber = Right.Num();
+		return (LeftNumber > RightNumber ? 1 : 0) - (LeftNumber < RightNumber ? 1 : 0);
 	}
 
 } // namespace Strata::Core

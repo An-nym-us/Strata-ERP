@@ -12,26 +12,34 @@
 namespace Strata::Core
 {
 
+	class FAppsTurn;
 	struct FDatabase;
 	struct FEnv;
 	class FRegistry;
 
 	// Brings what is stored in line with the apps in `Order`: an app that is new to
 	// the database gets its data files loaded; one stored at an older version (or
-	// named in `Upgrade`) runs its migration steps, gets the stored computed fields that have no values
+	// named in `Upgrade` or `Again`) runs its migration steps, gets the stored computed fields that have no values
 	// yet (or are worked out in another way than in `Before`) filled, and loads its data files again. The
 	// apps in `Fresh` then run their install hooks, and with `bReady` every app its ready hooks.
-	// One transaction: throws Strata::FError and changes nothing when any of it fails.
+	// One transaction: throws Strata::FError and changes nothing when any of it fails, or when the `Turn` it is done in was
+	// lost meanwhile.
 	struct FSync
 	{
-		std::set<std::string> Upgrade, Fresh;
+		std::set<std::string> Upgrade{}, Fresh{};
+		// Apps set up again at the version the database has: their build is another (AppBuilds.h), or they inherit an app that
+		// is brought up to date. As with an upgrade by hand, their fields are compared with the classes now loaded: nothing
+		// tells what the build before had (F44).
+		std::set<std::string> Again{};
+		// Apps the database has no build noted of: this one is noted, and nothing else is done for them.
+		std::set<std::string> BuildUnnoted{};
 		const FRegistry* Before = nullptr;
 		// Before is the classes now loaded: what an app's stored version is older than cannot be told from them, and is
 		// found by which columns are empty in every record instead (F44).
 		bool bBeforeIsNow = false;
 		bool bReady = false;
 	};
-	void SyncApps(FDatabase& Database, const std::vector<const FAppDef*>& Order, const FSync& What);
+	void SyncApps(FDatabase& Database, const FAppsTurn& Turn, const std::vector<const FAppDef*>& Order, const FSync& What);
 	// Runs the functions of this kind an app gave for its own set-up. What one says went wrong is thrown.
 	void RunHooks(FEnv& Env, const FAppDef& App, uint32_t Kind);
 	// One data file of `App`, loaded as installing the app loads it: XML (record, menuitem,

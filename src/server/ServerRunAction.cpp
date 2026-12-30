@@ -1,14 +1,23 @@
 // Running an action of a request by its name, within the context the request gives: the table of the actions there are.
 #include "access/Access.h"
+#include "Strata/Base.h"
+#include "basics/OutsideJson.h"
+#include "basics/Values.h"
+#include "basics/WithoutThrowing.h"
 #include "documents/Print.h"
-#include "server/ServerSheets.h"
-#include "models/Registry.h"
+#include "server/PublicDemo.h"
 #include "server/ServerActions.h"
 #include "server/ServerDescribe.h"
 #include "server/ServerInput.h"
+#include "server/ServerReply.h"
+#include "server/ServerRequest.h"
+#include "server/ServerSheets.h"
 
 #include <algorithm>
-#include <map>
+#include <cstdint>
+#include <optional>
+#include <utility>
+#include <variant>
 #include <vector>
 
 namespace Strata::Server
@@ -22,20 +31,25 @@ namespace Strata::Server
 		class FAskedContext
 		{
 		public:
-			FAskedContext(Core::FEnv* InEnv, const FVals& Values)
-				: Env(InEnv), Mark(GApi->context_push(InEnv->Raw(), Values.Raw())), Was(InEnv->Context.MarkAsked(Mark))
+			FAskedContext(Core::FEnv& InEnv, const FVals& Values) noexcept(false) // the values are copied: without memory this request is refused
+				: Env(InEnv), Mark(GApi->context_push(InEnv.Raw(), Values.Raw())), Was(InEnv.Context.MarkAsked(Mark))
 			{
 			}
 			~FAskedContext()
 			{
-				Env->Context.MarkAsked(Was); // untested: only a batch whose next call's own code sets a default in the same place would show it
-				GApi->context_pop(Env->Raw(), Mark);
+				Core::WithoutThrowing("taking the context of a request away", [this]() noexcept(false)
+				{
+					Env.Context.MarkAsked(Was); // untested: only a batch whose next call's own code sets a default in the same place would show it
+					GApi->context_pop(Env.Raw(), Mark);
+				});
 			}
 			FAskedContext(const FAskedContext&) = delete;
 			FAskedContext& operator=(const FAskedContext&) = delete;
+			FAskedContext(FAskedContext&&) = delete;
+			FAskedContext& operator=(FAskedContext&&) = delete;
 
 		private:
-			Core::FEnv* const Env;
+			Core::FEnv& Env;
 			const uint32_t Mark, Was;
 		};
 
@@ -43,19 +57,22 @@ namespace Strata::Server
 		class FCompaniesKept
 		{
 		public:
-			explicit FCompaniesKept(Core::FEnv* InEnv)
-				: Env(InEnv), Was(InEnv->Access.Companies())
+			explicit FCompaniesKept(Core::FEnv& InEnv)
+				: Env(InEnv), Was(InEnv.Access.Companies())
 			{
 			}
 			~FCompaniesKept()
 			{
-				Env->Access.SetCompanies(std::move(Was));
+				Core::WithoutThrowing("going back to the companies of before", [this]() noexcept
+				{ Env.Access.SetCompanies(std::move(Was)); });
 			}
 			FCompaniesKept(const FCompaniesKept&) = delete;
 			FCompaniesKept& operator=(const FCompaniesKept&) = delete;
+			FCompaniesKept(FCompaniesKept&&) = delete;
+			FCompaniesKept& operator=(FCompaniesKept&&) = delete;
 
 		private:
-			Core::FEnv* const Env;
+			Core::FEnv& Env;
 			std::vector<st_id> Was;
 		};
 
@@ -88,21 +105,21 @@ namespace Strata::Server
 			if (Given.contains("allowed_company_ids"))
 			{ // Odoo's key: the companies to work in for this action, the current one first; none: all of the user's
 				const FJson& List = Given["allowed_company_ids"];
-				if (!List.is_array() || !std::all_of(List.begin(), List.end(), [](const FJson& One)
-				{ return One.is_number_integer(); }))
+				if (!List.is_array() || !std::ranges::all_of(List, [](const FJson& One)
+				{ return Core::WholeNumberIn(One).has_value(); }))
 				{
 					RefuseRequest(400, "\"allowed_company_ids\" in the context is a list of company ids, the one to work in first");
 				}
 				Core::WorkIn(Env, List.get<std::vector<st_id>>());
 			}
-			Strata::FEnv(Env->Raw()).Company(); // a "company_id" that is not one of the user's is refused here, before anything is done for it
+			std::ignore = Strata::FEnv(RequirePointed(Env).Raw()).Company(); // a "company_id" that is not one of the user's is refused here, before anything is done for it
 		}
 
 		// What a client needs to draw a model: its views, each with every app's changes applied, and its fields.
-		FJson DoGetViews(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
+		FJson DoGetViews(const FRequest& ClientRequest, FModelClass* Model, const FJson& In)
 		{
 			RefuseUnknownKeys(In, {"views"}, "get_views");
-			static const char* const Shape = "\"views\" is a list of [view id or false, type], like [[false, \"list\"], [false, \"form\"]]";
+			static const char* const Shape = R"("views" is a list of [view id or false, type], like [[false, "list"], [false, "form"]])";
 			// not fuzzed: written here
 			const FJson Asked = In.contains("views") ? In["views"] : FJson::parse(R"([[false, "list"], [false, "form"], [false, "search"]])");
 			if (!Asked.is_array())
@@ -112,22 +129,27 @@ namespace Strata::Server
 			FJson Views = FJson::object();
 			for (const FJson& One : Asked)
 			{
-				if (!One.is_array() || One.size() != 2 || !One[1].is_string() || !(One[0].is_number_integer() || One[0].is_boolean() || One[0].is_null()))
+				const std::optional<int64_t> Id = One.is_array() && One.size() == 2 && !One[0].is_boolean() && !One[0].is_null() ? Core::WholeNumberIn(One[0]) : 0;
+				if (!One.is_array() || One.size() != 2 || !One[1].is_string() || !Id)
 				{
 					RefuseRequest(400, Shape);
 				}
-				const FVals Got = Base::GetView(ClientRequest.All(Model), One[0].is_number_integer() ? One[0].get<int64_t>() : int64_t(0), One[1].get<std::string>());
+				const FVals Got = Base::GetView(ClientRequest.All(Model), *Id, One.at(1).get<std::string>());
 				FJson View = FJson::object();
 				View["arch"] = std::string(Got.Get("arch").AsStr());
-				View["id"] = Got.Get("id").AsInt() ? FJson(Got.Get("id").AsInt()) : FJson(nullptr);
-				Views[std::string(Got.Get("type").AsStr())] = std::move(View);
+				View["id"] = (Got.Get("id").AsInt() != 0) ? FJson(Got.Get("id").AsInt()) : FJson(nullptr);
+				const std::string Type(Got.Get("type").AsStr());
+				Views[std::string_view(Type)] = std::move(View);
 			}
 			FJson Out = FJson::object();
 			Out["model"] = Model->NameText;
 			Out["views"] = std::move(Views);
 			Out["may"] = MayJson(Model);
+			Out["transient"] = Model->bTransient;       // a question: its record is no screen one comes back to
 			Out["guards_access"] = Model->bAccessTable; // the form asks check_save what a save would take from the person
-			Out["fields"] = ModelJson(Model)["fields"];
+			FJson Told = ModelJson(RequirePointed(Model));
+			Out["description"] = std::move(Told["description"]); // the model's name for people
+			Out["fields"] = std::move(Told["fields"]);
 			Out["documents"] = FJson::array(); // what its records can be printed as
 			for (const Documents::FLayout& One : Documents::LayoutsOf(ClientRequest.All(Model)))
 			{
@@ -140,10 +162,10 @@ namespace Strata::Server
 
 		// POST /api/models/<model>/fields_get, {}: the model's fields as a client draws them, for a signed-in person who may
 		// reach the model; a field kept from them is not there (ModelJson).
-		FJson DoFieldsGet(FRequest&, FModelClass* Model, const FJson& In)
+		FJson DoFieldsGet(const FRequest& /*unused*/, const FModelClass* Model, const FJson& In)
 		{
 			RefuseUnknownKeys(In, {}, "fields_get");
-			return FJson{{"fields", ModelJson(Model)["fields"]}};
+			return FJson{{"fields", ModelJson(RequirePointed(Model))["fields"]}};
 		}
 
 		// A search that always gives the records; without "fields", all of them.
@@ -165,37 +187,36 @@ namespace Strata::Server
 			return DoSearch(ClientRequest, Model, With);
 		}
 
-		using FDoAction = FJson (*)(FRequest&, FModelClass*, const FJson&);
+		// What does an action: some say that they change nothing of the request, or of the model either.
+		using FDoAction = std::variant<FJson (*)(FRequest&, FModelClass*, const FJson&), FJson (*)(const FRequest&, FModelClass*, const FJson&),
+		                               FJson (*)(const FRequest&, const FModelClass*, const FJson&)>;
 
-		const std::map<std::string, FDoAction>& Actions()
-		{
-			static const std::map<std::string, FDoAction> All{
-				{"check_save", DoCheckSave},
-				{"copy", DoCopy},
-				{"count", DoCount},
-				{"create", DoCreate},
-				{"default_get", DoDefaultGet},
-				{"exists", DoExists},
-				{"export", DoExport},
-				{"fields_get", DoFieldsGet},
-				{"get_views", DoGetViews},
-				{"import", DoImport},
-				{"name_search", DoNameSearch},
-				{"onchange", DoOnchange},
-				{"print", DoPrint},
-				{"read", DoRead},
-				{"read_group", DoReadGroup},
-				{"resequence", DoResequence},
-				{"run_action", DoRunAction},
-				{"search", DoSearch},
-				{"search_read", DoSearchRead},
-				{"unlink", DoUnlink},
-				{"write", DoWrite},
-			};
-			return All;
-		}
+		constexpr auto Actions = FixedMap<std::string_view, FDoAction>({
+			{"check_save", DoCheckSave},
+			{"copy", DoCopy},
+			{"count", DoCount},
+			{"create", DoCreate},
+			{"default_get", DoDefaultGet},
+			{"exists", DoExists},
+			{"export", DoExport},
+			{"fields_get", DoFieldsGet},
+			{"get_views", DoGetViews},
+			{"import", DoImport},
+			{"linked_counts", DoLinkedCounts},
+			{"name_search", DoNameSearch},
+			{"onchange", DoOnchange},
+			{"print", DoPrint},
+			{"read", DoRead},
+			{"read_group", DoReadGroup},
+			{"resequence", DoResequence},
+			{"run_action", DoRunAction},
+			{"search", DoSearch},
+			{"search_read", DoSearchRead},
+			{"unlink", DoUnlink},
+			{"write", DoWrite},
+		});
 
-		// review: an abstract model keeps no records: its table, its links and the models its fields lead to are never set up
+		// An abstract model keeps no records: its table, its links and the models its fields lead to are never set up
 		// (RegistryRelations.cpp), so what names a record of it or gives values for one ends here, whichever way it was asked
 		// (HTTP, JSON-RPC, an agent's tool, a list that is followed). What describes the model or works out values for a form is
 		// answered, and its methods run without a record: the two settings screens are abstract models.
@@ -212,11 +233,16 @@ namespace Strata::Server
 		// The built-in actions come first; any other name is a method of the model.
 		FJson RunAction(FRequest& ClientRequest, FModelClass* Model, const std::string& Action, const FJson& In)
 		{
-			if (const auto Found = Actions().find(Action); Found != Actions().end())
+			RequireOpenInPublicDemo(RequirePointed(Model), Action, In);
+			LimitDemoWriting(ClientRequest, Action);
+			if (const auto Found = Actions.find(Action); Found != Actions.end())
 			{
-				static const std::set<std::string> OfNoRecord{"check_save", "default_get", "fields_get", "get_views", "onchange"};
-				RequireKeepsRecords(Model, In, !OfNoRecord.contains(Action));
-				return Found->second(ClientRequest, Model, In);
+				static constexpr auto OfNoRecord = FixedSet<std::string_view>({"check_save", "default_get", "fields_get", "get_views", "onchange"});
+				return std::visit([&](const auto Does)
+				{
+					RequireKeepsRecords(Model, In, !OfNoRecord.contains(Action));
+					return Does(ClientRequest, Model, In);
+				}, Found->second);
 			}
 			RequireKeepsRecords(Model, In, false);
 			return DoCall(ClientRequest, Model, Action.starts_with("call/") ? Action.substr(5) : Action, In);
@@ -224,18 +250,19 @@ namespace Strata::Server
 
 	} // namespace
 
-	const std::set<std::string>& BuiltIn()
+	bool IsBuiltIn(std::string_view Name)
 	{
-		static const std::set<std::string> Names = []
+		return Actions.contains(Name);
+	}
+
+	std::vector<std::string> BuiltIn()
+	{
+		std::vector<std::string> Out;
+		for (const auto& Known : Actions)
 		{
-			std::set<std::string> Out;
-			for (const auto& [Name, Does] : Actions())
-			{
-				Out.insert(Name);
-			}
-			return Out;
-		}();
-		return Names;
+			Out.emplace_back(Known.first);
+		}
+		return Out;
 	}
 
 	FJson RunActionInContext(FRequest& ClientRequest, FModelClass* Model, const std::string& Action, const FJson& In)
@@ -247,14 +274,15 @@ namespace Strata::Server
 		const FJson& Given = In["context"];
 		if (!Given.is_object())
 		{
-			RefuseRequest(400, "\"context\" is an object, like {\"active_test\": false}");
+			RefuseRequest(400, R"("context" is an object, like {"active_test": false})");
 		}
 		if (Given.contains("lose_own_access") && Given["lose_own_access"] == true)
 		{
 			ClientRequest.LetLoseOwnAccess();
 		}
-		const FAskedContext Pushed(ClientRequest.Env(), ContextValues(ClientRequest, Given));
-		const FCompaniesKept Companies(ClientRequest.Env());
+		Core::FEnv& Env = RequirePointed(ClientRequest.Env());
+		const FAskedContext Pushed(Env, ContextValues(ClientRequest, Given));
+		const FCompaniesKept Companies(Env);
 		WorkInCompanies(ClientRequest.Env(), Given);
 		FJson Rest = In;
 		Rest.erase("context");

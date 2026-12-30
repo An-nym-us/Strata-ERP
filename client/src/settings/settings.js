@@ -2,6 +2,27 @@
 // box narrows it. No screen and no server: the screen draws what these give.
 import { findAll } from '../views/xml.js'
 
+// What the screen takes of one <setting>, or null where nothing of it is this person's to see.
+function settingOf({ attrs, children }, fields, { names, widgets }) {
+  const nodes = children.filter((node) => node.tag)
+  const actionNodes = nodes.filter((node) => node.tag === 'button' && node.attrs.type === 'action')
+  const actions = actionNodes.filter((node) => node.attrs.name).map((node) => ({ id: node.attrs.name, label: node.attrs.string || '' }))
+  if (!names.length && !widgets.length && !actions.length) {
+    return null
+  }
+  const first = { label: '', help: '', ...(names.length ? fields[names[0]] : null) }
+  const [action] = [...actions, { id: '', label: '' }]
+  return {
+    key: attrs.id || attrs.name || [...names, ...widgets, action.id].find(Boolean) || '',
+    label: attrs.string || first.label || action.label,
+    help: attrs.help || first.help || '',
+    invisible: attrs.invisible,
+    fields: names,
+    actions,
+    nodes: nodes.filter((node) => !actionNodes.includes(node)),
+  }
+}
+
 // The pages of a settings view, one for each <app>:
 //   [{ name, label, blocks: [{ title, settings: [{ key, label, help, invisible, fields, actions, nodes }] }] }]
 // A setting is named by its text, or else by the first of its fields, or else by the first
@@ -9,42 +30,19 @@ import { findAll } from '../views/xml.js'
 // this person) is left out, and so is a block or a page left empty. A button that opens a
 // screen (`type="action"`) is one of the setting's `actions`: [{ id, label }].
 export function settingsPages(arch, fields) {
-  const pages = []
-  for (const app of (arch.children || []).filter((node) => node.tag === 'app')) {
-    const blocks = []
-    for (const block of app.children.filter((node) => node.tag === 'block')) {
-      const settings = []
-      for (const setting of block.children.filter((node) => node.tag === 'setting')) {
-        const names = findAll(setting, 'field')
-          .map((node) => node.attrs.name)
-          .filter((name) => Object.hasOwn(fields, name))
-        const widgets = findAll(setting, 'widget')
-        const nodes = setting.children.filter((node) => node.tag)
-        const actionNodes = nodes.filter((node) => node.tag === 'button' && node.attrs.type === 'action')
-        const actions = actionNodes.filter((node) => node.attrs.name).map((node) => ({ id: node.attrs.name, label: node.attrs.string || '' }))
-        if (!names.length && !widgets.length && !actions.length) {
-          continue
-        }
-        const first = names.length ? fields[names[0]] : null
-        settings.push({
-          key: setting.attrs.id || setting.attrs.name || names[0] || (widgets[0] ? widgets[0].attrs.name : '') || (actions[0] ? actions[0].id : ''),
-          label: setting.attrs.string || (first ? first.label : '') || (actions[0] ? actions[0].label : ''),
-          help: setting.attrs.help || (first && first.help) || '',
-          invisible: setting.attrs.invisible,
-          fields: names,
-          actions,
-          nodes: nodes.filter((node) => !actionNodes.includes(node)),
-        })
-      }
-      if (settings.length) {
-        blocks.push({ title: block.attrs.title || block.attrs.string || '', settings })
-      }
-    }
-    if (blocks.length) {
-      pages.push({ name: app.attrs.name || app.attrs.string, label: app.attrs.string || app.attrs.name, blocks })
-    }
-  }
-  return pages
+  const inside = (node, tag) => (node.children || []).filter((child) => child.tag === tag)
+  const namesIn = (setting, tag) => findAll(setting, tag).map((node) => node.attrs.name)
+  const settingsIn = (block) =>
+    inside(block, 'setting')
+      .map((setting) => settingOf(setting, fields, { names: namesIn(setting, 'field').filter((name) => Object.hasOwn(fields, name)), widgets: namesIn(setting, 'widget') }))
+      .filter(Boolean)
+  const blocksIn = (app) =>
+    inside(app, 'block')
+      .map((block) => ({ title: block.attrs.title || block.attrs.string || '', settings: settingsIn(block) }))
+      .filter((block) => block.settings.length)
+  return inside(arch, 'app')
+    .map((app) => ({ name: app.attrs.name || app.attrs.string, label: app.attrs.string || app.attrs.name, blocks: blocksIn(app) }))
+    .filter((page) => page.blocks.length)
 }
 
 // Where a setting's link button leads: the action's own screen, keeping the menu whose bar

@@ -12,9 +12,11 @@ namespace Strata
 	// Everybody sees their own; only the server writes them.
 	struct FIrJob : TModel<FIrJob>
 	{
+		STRATA_MODEL_CLASS(FIrJob)
 		static constexpr auto _name = "ir.job";
 		static constexpr auto _description = "Background Job";
 		static constexpr auto _order = "id desc";
+		static constexpr bool _by_code = true; // not even Settings: a row says what is run, and as whom
 
 		FChar Name = Char("name").String("Job").Required().Help("What is done, in the words of whoever started it.");
 		FMany2one UserId = Many2one("user_id", "res.users").String("Started by").Index().OnDelete(Cascade).Help("Nobody: the server's own work.");
@@ -26,9 +28,9 @@ namespace Strata
 		STRATA_METHOD("_compute_progress", ComputeProgress)
 		void ComputeProgress_Implementation()
 		{
-			for (FIrJob& Job : *this)
+			for (const FIrJob& Job : *this)
 			{
-				Job.Set("progress", Env().Hold("{\"state\":\"" + std::string(Job.State.Get()) + "\",\"done\":" + std::to_string(Job.DoneCount.Get()) + ",\"total\":" + std::to_string(Job.TotalCount.Get()) + "}"));
+				Job.Set("progress", Env().Hold(R"({"state":")" + std::string(Job.State.Get()) + R"(","done":)" + std::to_string(Job.DoneCount.Get()) + ",\"total\":" + std::to_string(Job.TotalCount.Get()) + "}"));
 			}
 		}
 		Strata::FText Problem = Text("problem").String("What went wrong");
@@ -44,7 +46,8 @@ namespace Strata
 		FChar MethodName = Char("method_name").String("Method").Required().Groups("base.group_system");
 		FJson RecordIds = Json("record_ids").Secret();
 		FJson Given = Json("given").Secret();
-		FJson Companies = Json("companies").Secret(); // those the person worked in
+		FInteger GivenBytes = Integer("given_bytes").Default(0).Secret(); // how long that is, or `result` once it is done, for what one person may have kept
+		FJson Companies = Json("companies").Secret();                     // those the person worked in
 		FBoolean AsSystem = Boolean("as_system").Secret();
 		FChar Lang = Char("lang").Secret();
 		FBoolean Listens = Boolean("listens").String("Mostly waits").Default(false).Groups("base.group_system");
@@ -58,13 +61,13 @@ namespace Strata
 		FDatetime SeenAt = Datetime("seen_at").Secret(); // when the server that runs it last said so
 		FBoolean Stopping = Boolean("stopping").String("Asked to stop").Default(false);
 
-		FRecordRule OwnRule = Rule("ir_job_own_rule", FLocText("Base", "RuleOwnJobs", "Background jobs the user started"), FDomain{{"user_id", ST_EQ, ::Strata::UserId}}).OnFor({"base.group_user"});
+		FRecordRule OwnRule = Rule("ir_job_own_rule", FLocText("Base", "RuleOwnJobs", "Background jobs the user started"), FDomain{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = ::Strata::UserId}}).OnFor({"base.group_user"});
 		FRecordRule AllRule = Rule("ir_job_see_all", FLocText("Base", "RuleAllJobs", "Every background job"), FDomain()).OnFor({"base.group_system"});
 
 		// Writes down a job: see Base::Later.
 		STRATA_METHOD("_plan", Plan)
 		FRecordset Plan_Implementation(FRecordset Records, std::string_view What, std::string_view Title); // src/jobs/JobMethods.cpp
-		// Stops a job that waits, or asks one that runs to.
+		// Stops a job that waits, or asks one that runs to; that is said at once, whatever becomes of what else is being saved.
 		STRATA_METHOD("stop", Stop)
 		bool Stop_Implementation(); // src/jobs/JobMethods.cpp
 		// Has a failed or stopped one start over.
@@ -79,9 +82,13 @@ namespace Strata
 		void TellFailed_Implementation(); // src/jobs/JobMethods.cpp: a notice to the operator
 		// Called when it runs again or was put aside: nobody has to look at it any more.
 		STRATA_METHOD("_tell_settled", TellSettled)
-		void TellSettled_Implementation()
+		void TellSettled_Implementation() noexcept(false)
 		{
 		}
+		// Called once in a database made of another one's copy or backup, before anybody works in it: what waited there is the
+		// other's to do. An app adds what waits in models of its own (mail does, its letters).
+		STRATA_METHOD("_settle_copy", SettleCopy)
+		void SettleCopy_Implementation(); // src/jobs/JobMethods.cpp
 		// Says how far the job is that runs this code; outside of a job it does nothing. Throws when somebody stopped it.
 		STRATA_METHOD("_note_progress", NoteProgress)
 		void NoteProgress_Implementation(int64_t Done, int64_t Total); // src/jobs/JobMethods.cpp
@@ -92,12 +99,12 @@ namespace Strata
 
 	private:
 		// The jobs as the system, once it is certain that they are the person's own or that they hold Settings.
-		FRecordset RequireOwn() const; // src/jobs/JobMethods.cpp
+		[[nodiscard]] FRecordset RequireOwn() const; // src/jobs/JobMethods.cpp
 	};
 
 	namespace Base
 	{
-		inline TMethod<FRecordset(FRecordset, std::string_view, std::string_view)> JobPlan{"_plan"};
+		inline constexpr TMethod<FRecordset(FRecordset, std::string_view, std::string_view)> JobPlan{"_plan"};
 		// Calls `Method` (it takes nothing) of these records in the background, as the same person in the same companies, once
 		// what is being done now has been saved. `Name` says to people what is done: "Reminders for 300 orders".
 		//   Base::Later(Orders, "_send_reminders", "Reminders");
@@ -106,7 +113,7 @@ namespace Strata
 		{
 			return JobPlan(Records.Env()["ir.job"], Records, Method, Name);
 		}
-		inline TMethod<void(int64_t, int64_t)> JobNoteProgress{"_note_progress"};
+		inline constexpr TMethod<void(int64_t, int64_t)> JobNoteProgress{"_note_progress"};
 		// Inside a method that runs as a job: how far it is, which the person who started it sees.
 		inline void NoteProgress(const FEnv& Env, int64_t Done, int64_t Total)
 		{

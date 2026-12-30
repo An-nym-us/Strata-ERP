@@ -7,11 +7,12 @@
         <field name="company_id" eval="False"/>
     </record>
 
-    <!-- What a customer is told without anybody writing it; change them under Settings, Email Texts. -->
+    <!-- What a customer is told without anybody writing it; change them under Settings, Email Texts. None of them holds a word
+         of what came in by email (a ticket's name, say): nothing proves that the address it named wrote it (497). -->
     <record id="new_ticket_request_email_template" model="mail.template">
         <field name="name">Ticket: we got your request</field>
         <field name="model">helpdesk.ticket</field>
-        <field name="subject">{{name}} (#{{ticket_ref}})</field>
+        <field name="subject">We got your request (#{{ticket_ref}})</field>
         <field name="body">Hello,
 
 We got your request and will look into it. Its number is {{ticket_ref}}.
@@ -23,7 +24,7 @@ To add something, answer this email.
     <record id="solved_ticket_request_email_template" model="mail.template">
         <field name="name">Ticket: solved</field>
         <field name="model">helpdesk.ticket</field>
-        <field name="subject">Solved: {{name}} (#{{ticket_ref}})</field>
+        <field name="subject">Your request is solved (#{{ticket_ref}})</field>
         <field name="body">Hello,
 
 Your request {{ticket_ref}} is solved. If something is still not right, answer this email.

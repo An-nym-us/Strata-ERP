@@ -6,7 +6,7 @@ msgstr ""
 
 #: app.json
 msgctxt "app.sale,summary"
-msgid "Sales orders and customer credit"
+msgid "Sales orders, their deliveries and customer credit"
 msgstr ""
 
 #: Sale.h
@@ -44,9 +44,154 @@ msgctxt "Sale,RuleConfirmed"
 msgid "Confirmed orders"
 msgstr ""
 
-#: Sale.h
-msgctxt "Sale,OverLimit"
-msgid "order {0} is over the customer's credit limit"
+#: SaleCredit.cpp
+msgctxt "Sale,CreditOfHolder"
+msgid "{0} has the credit limit of {1}: change it there."
+msgstr ""
+
+#: SaleCredit.cpp
+msgctxt "Sale,CreditReached"
+msgid "{0} has reached their credit limit of {1} {2}."
+msgstr ""
+
+#: SaleCredit.cpp
+msgctxt "Sale,DueWithOrders"
+msgid "Amount due, with confirmed orders and this document: {0} {1}"
+msgstr ""
+
+#: SaleCredit.cpp
+msgctxt "Sale,DueWithThis"
+msgid "Amount due, with this document: {0} {1}"
+msgstr ""
+
+#: SaleCredit.h
+msgctxt "Sale,RuleCustomerCredit"
+msgid "Credit limits of customers in the companies the user works in"
+msgstr ""
+
+#: SaleDelivery.cpp
+msgctxt "Sale,NoWarehouse"
+msgid "Order {0} has goods to deliver, and {1} has no warehouse yet: make one in Inventory first."
+msgstr ""
+
+#: SaleDelivery.cpp
+msgctxt "Sale,QuantityOfProduct"
+msgid "{0} {1} of {2}"
+msgstr ""
+
+#: SaleDelivery.cpp
+msgctxt "Sale,AsksForLess"
+msgid "{0} asks for less now"
+msgstr ""
+
+#: SaleDelivery.cpp
+msgctxt "Sale,OrderCancelled"
+msgid "{0} was cancelled after this was done"
+msgstr ""
+
+#: SaleDelivery.cpp
+msgctxt "Sale,CancelledAfter"
+msgid "Delivered before the order was cancelled: {0}."
+msgstr ""
+
+#: SaleDelivery.cpp
+msgctxt "Sale,SentShort"
+msgid "Less was sent than ordered: the rest is not sent any more"
+msgstr ""
+
+#: SaleLines.cpp
+msgctxt "Sale,GoodsNotSeen"
+msgid "The product or unit of this line does not exist, or you may not read it."
+msgstr ""
+
+#: SaleLines.cpp
+msgctxt "Sale,NotForSale"
+msgid "{0} is not sold: \"Can be Sold\" is not ticked on the product."
+msgstr ""
+
+#: SaleLines.cpp
+msgctxt "Sale,ProductOfOtherCompany"
+msgid "{0} is not a product of the company that sells it on order {1}."
+msgstr ""
+
+#: SaleLines.cpp
+msgctxt "Sale,UnitOfOtherKind"
+msgid "{0} is not sold in {1}: choose a unit that converts to {2}."
+msgstr ""
+
+#: SaleLines.cpp
+msgctxt "Sale,OtherGoods"
+msgid "{0} was ordered already: its product and unit stay. Set its quantity to 0 and add a line for the other."
+msgstr ""
+
+#: SaleLines.cpp
+msgctxt "Sale,LessThanDelivered"
+msgid "{0} were delivered already, so the order cannot ask for {1}. Take goods back with a return first."
+msgstr ""
+
+#: SaleLines.cpp
+msgctxt "Sale,QuantityChanged"
+msgid "{0}: {1} -> {2}, delivered {3}"
+msgstr ""
+
+#: SaleLines.cpp
+msgctxt "Sale,QuantitiesChanged"
+msgid "The ordered quantity was changed."
+msgstr ""
+
+#: SaleLines.cpp
+msgctxt "Sale,NotEnoughTitle"
+msgid "Not enough of {0}"
+msgstr ""
+
+#: SaleLines.cpp
+msgctxt "Sale,NotEnough"
+msgid "{0} {1} are needed, but {2} has {3} on hand and {4} forecasted."
+msgstr ""
+
+#: SaleLines.cpp
+msgctxt "Sale,LineAdded"
+msgid "Added to the order: {0}"
+msgstr ""
+
+#: SaleLines.cpp
+msgctxt "Sale,LineConfirmed"
+msgid "The order is confirmed: set the quantity of the line to 0 instead of deleting it."
+msgstr ""
+
+#: SaleLines.cpp
+msgctxt "Sale,LineHasMoves"
+msgid "Goods of this line are under way or were delivered: set its quantity to 0 instead of deleting it."
+msgstr ""
+
+#: SaleOrder.cpp
+msgctxt "Sale,OtherCustomer"
+msgid "Order {0} is no draft any more: its customer stays. Where its goods go is changed with the delivery address."
+msgstr ""
+
+#: SaleOrder.cpp
+msgctxt "Sale,OtherWarehouse"
+msgid "The goods of order {0} are under way already: its warehouse and company stay. Cancel the order and set it back to a draft to deliver from elsewhere."
+msgstr ""
+
+#: SaleOrder.cpp
+msgctxt "Sale,ConfirmCancelled"
+msgid "Order {0} is cancelled: set it back to a draft before it is confirmed."
+msgstr ""
+
+#: SaleOrder.cpp
+msgctxt "Sale,DeleteConfirmed"
+msgid "Order {0} is confirmed: it can be cancelled, not deleted."
+msgstr ""
+
+#: SaleOrder.cpp
+msgctxt "Sale,OrderHasMoves"
+msgid "Goods of order {0} are under way or were delivered: it can be cancelled, not deleted."
+msgstr ""
+
+#: SaleOrder.cpp
+msgctxt "Sale,DraftOfOpen"
+msgid "Only a cancelled order is set back to a draft."
 msgstr ""
 
 #: model res.partner
@@ -71,7 +216,47 @@ msgstr ""
 
 #: model res.partner
 msgctxt "res.partner,field.credit_limit"
-msgid "Credit limit"
+msgid "Credit Limit of Every Company"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,help.credit_limit"
+msgid "What they may owe a company that gave them no limit of its own. 0: the default of the settings counts."
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,field.company_credit_limit"
+msgid "Credit Limit"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,help.company_credit_limit"
+msgid "How much they may owe before a quotation warns. 0: any amount."
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,field.use_partner_credit_limit"
+msgid "Partner Limit"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,help.use_partner_credit_limit"
+msgid "They have a limit of their own. Without it the default of the settings counts."
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,field.show_credit_limit"
+msgid "Show Credit Limit"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,field.credit_to_invoice"
+msgid "Confirmed, Not Invoiced"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,help.credit_to_invoice"
+msgid "What they and everybody of their company confirmed and was not invoiced for."
 msgstr ""
 
 #: model res.partner
@@ -90,13 +275,43 @@ msgid "Sale Order Count"
 msgstr ""
 
 #: model res.config.settings
+msgctxt "res.config.settings,field.use_credit_limit"
+msgid "Sales Credit Limit"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,help.use_credit_limit"
+msgid "A quotation says when its customer owes more than their credit limit with it. It can be confirmed all the same."
+msgstr ""
+
+#: model res.config.settings
 msgctxt "res.config.settings,field.default_credit"
-msgid "Default credit limit"
+msgid "Default Credit Limit"
 msgstr ""
 
 #: model res.config.settings
 msgctxt "res.config.settings,help.default_credit"
-msgid "The credit limit a new customer starts with. It can be changed on each customer."
+msgid "The limit of every customer who has none of their own. 0: any amount."
+msgstr ""
+
+#: model stock.move
+msgctxt "stock.move,field.sale_line_id"
+msgid "Sales Order Line"
+msgstr ""
+
+#: model stock.move
+msgctxt "stock.move,field.replaces_delivered"
+msgid "Replaces Delivered Goods"
+msgstr ""
+
+#: model stock.move
+msgctxt "stock.move,help.replaces_delivered"
+msgid "What it brings replaces goods whose return changed nothing of the order: they still count as delivered, so these do not."
+msgstr ""
+
+#: model stock.picking
+msgctxt "stock.picking,field.sale_id"
+msgid "Sales Order"
 msgstr ""
 
 #: model sale.order.line
@@ -105,8 +320,18 @@ msgid "Sales order line"
 msgstr ""
 
 #: model sale.order.line
+msgctxt "sale.order.line,rule.product_uom_qty_not_negative"
+msgid "An order line cannot ask for less than nothing."
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,rule.customer_lead_not_negative"
+msgid "A customer cannot get the goods before the order."
+msgstr ""
+
+#: model sale.order.line
 msgctxt "sale.order.line,field.name"
-msgid "Name"
+msgid "Description"
 msgstr ""
 
 #: model sale.order.line
@@ -115,8 +340,113 @@ msgid "Order"
 msgstr ""
 
 #: model sale.order.line
+msgctxt "sale.order.line,field.product_id"
+msgid "Product"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,field.product_uom_qty"
+msgid "Quantity"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,field.product_uom_id"
+msgid "Unit"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,field.product_uom_category_id"
+msgid "Unit Category"
+msgstr ""
+
+#: model sale.order.line
 msgctxt "sale.order.line,field.price"
-msgid "Price"
+msgid "Unit Price"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,field.price_proposed"
+msgid "Proposed Price"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,field.price_subtotal"
+msgid "Subtotal"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,field.customer_lead"
+msgid "Lead Time"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,help.customer_lead"
+msgid "The days between the confirmation of the order and its delivery. The product says how many to begin with."
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,field.move_ids"
+msgid "Stock Moves"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,field.qty_delivered"
+msgid "Delivered"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,help.qty_delivered"
+msgid "What reached the customer, less what came back, in the line's unit."
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,field.qty_available_today"
+msgid "On Hand"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,help.qty_available_today"
+msgid "What is in the order's warehouse now, in the line's unit."
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,field.virtual_available_at_date"
+msgid "Forecasted"
+msgstr ""
+
+#: model sale.order.line
+msgctxt "sale.order.line,help.virtual_available_at_date"
+msgid "On hand in the order's warehouse, with what comes in and without what goes out, in the line's unit."
+msgstr ""
+
+#: model sale.customer.credit
+msgctxt "sale.customer.credit,model"
+msgid "Credit limit of a customer in a company"
+msgstr ""
+
+#: model sale.customer.credit
+msgctxt "sale.customer.credit,rule.customer_company_uniq"
+msgid "A customer has one credit limit in each company."
+msgstr ""
+
+#: model sale.customer.credit
+msgctxt "sale.customer.credit,field.partner_id"
+msgid "Customer"
+msgstr ""
+
+#: model sale.customer.credit
+msgctxt "sale.customer.credit,field.company_id"
+msgid "Company"
+msgstr ""
+
+#: model sale.customer.credit
+msgctxt "sale.customer.credit,field.has_limit"
+msgid "Partner Limit"
+msgstr ""
+
+#: model sale.customer.credit
+msgctxt "sale.customer.credit,field.credit_limit"
+msgid "Credit Limit"
 msgstr ""
 
 #: model sale.order
@@ -166,7 +496,7 @@ msgstr ""
 
 #: model sale.order
 msgctxt "sale.order,field.state"
-msgid "State"
+msgid "Status"
 msgstr ""
 
 #: model sale.order
@@ -177,6 +507,11 @@ msgstr ""
 #: model sale.order
 msgctxt "sale.order,selection.state.sale"
 msgid "Confirmed"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,selection.state.cancel"
+msgid "Cancelled"
 msgstr ""
 
 #: model sale.order
@@ -192,6 +527,81 @@ msgstr ""
 #: model sale.order
 msgctxt "sale.order,field.amount_total"
 msgid "To Pay"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,field.partner_credit_warning"
+msgid "Credit Warning"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,field.date_confirmed"
+msgid "Confirmed On"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,field.partner_shipping_id"
+msgid "Delivery Address"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,help.partner_shipping_id"
+msgid "Where the goods go. Empty: to the customer."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,field.warehouse_id"
+msgid "Warehouse"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,help.warehouse_id"
+msgid "Where the goods are taken from."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,field.picking_ids"
+msgid "Transfers"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,field.delivery_count"
+msgid "Deliveries"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,field.delivery_status"
+msgid "Delivery Status"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,help.delivery_status"
+msgid "Empty while there is nothing to deliver, and when all of it came back."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,selection.delivery_status.pending"
+msgid "Not Delivered"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,selection.delivery_status.started"
+msgid "Started"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,selection.delivery_status.partial"
+msgid "Partially Delivered"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,selection.delivery_status.full"
+msgid "Fully Delivered"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,selection.delivery_status.cancelled"
+msgid "Cancelled"
 msgstr ""
 
 #: model sale.order
@@ -229,9 +639,24 @@ msgctxt "sale.order.activity,field.res_id"
 msgid "Sales order"
 msgstr ""
 
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,sale.action_partner_orders"
+msgid "Orders"
+msgstr ""
+
 #: model res.partner
 msgctxt "res.partner,view.Orders"
 msgid "Orders"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,view.New Order"
+msgid "New Order"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,sale.action_order_deliveries"
+msgid "Deliveries"
 msgstr ""
 
 #: model sale.order
@@ -245,6 +670,31 @@ msgid "Confirm"
 msgstr ""
 
 #: model sale.order
+msgctxt "sale.order,view.The goods are asked of the warehouse: its delivery is made."
+msgid "The goods are asked of the warehouse: its delivery is made."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Set to Draft"
+msgid "Set to Draft"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Cancel"
+msgid "Cancel"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Cancel this order? What is not delivered yet is cancelled with it. What was delivered stays delivered."
+msgid "Cancel this order? What is not delivered yet is cancelled with it. What was delivered stays delivered."
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Deliveries"
+msgid "Deliveries"
+msgstr ""
+
+#: model sale.order
 msgctxt "sale.order,view.Order Lines"
 msgid "Order Lines"
 msgstr ""
@@ -252,6 +702,11 @@ msgstr ""
 #: model sale.order
 msgctxt "sale.order,view.Terms and conditions"
 msgid "Terms and conditions"
+msgstr ""
+
+#: model stock.picking
+msgctxt "stock.picking,view.Sales Order"
+msgid "Sales Order"
 msgstr ""
 
 #: model sale.order
@@ -270,6 +725,11 @@ msgid "Order"
 msgstr ""
 
 #: model sale.order
+msgctxt "sale.order,view.Cancelled Order"
+msgid "Cancelled Order"
+msgstr ""
+
+#: model sale.order
 msgctxt "sale.order,view.Date"
 msgid "Date"
 msgstr ""
@@ -277,6 +737,11 @@ msgstr ""
 #: model sale.order
 msgctxt "sale.order,view.Valid until"
 msgid "Valid until"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Deliver to"
+msgid "Deliver to"
 msgstr ""
 
 #: model sale.order
@@ -305,6 +770,21 @@ msgid "Confirmed"
 msgstr ""
 
 #: model sale.order
+msgctxt "sale.order,view.To Deliver"
+msgid "To Deliver"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Fully Delivered"
+msgid "Fully Delivered"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Cancelled"
+msgid "Cancelled"
+msgstr ""
+
+#: model sale.order
 msgctxt "sale.order,view.Customer"
 msgid "Customer"
 msgstr ""
@@ -312,6 +792,16 @@ msgstr ""
 #: model sale.order
 msgctxt "sale.order,view.Status"
 msgid "Status"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Delivery Status"
+msgid "Delivery Status"
+msgstr ""
+
+#: model sale.order
+msgctxt "sale.order,view.Warehouse"
+msgid "Warehouse"
 msgstr ""
 
 #: model sale.order

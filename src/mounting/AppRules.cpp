@@ -1,4 +1,10 @@
 // The rows for what an app's code declares: its models, its record rules, and the roles those are switched on for.
+#include "Strata/Sdk.h"
+#include "Strata/Base.h"
+#include "base/models/ir_model.h"
+#include "basics/Values.h"
+#include "models/Definitions.h"
+#include "models/Registry.h"
 #include "mounting/AppRules.h"
 #include "mounting/DataLoad.h"
 #include "records/Environment.h"
@@ -6,6 +12,11 @@
 #include <Strata/BaseModels.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -21,21 +32,38 @@ namespace Strata::Core
 			uint32_t Mode = 0;
 			auto operator<=>(const FSwitch&) const = default;
 		};
-		std::vector<FSwitch> SwitchesOf(const FAppDef& App)
+		// Whether what a class says can have rows now. What an optional one adds to a model has none while no app has that
+		// model, nor until the app that does is set up (TieOptional).
+		bool HasRows(const FDataLoad& Load, const FModelDef& Definition)
+		{
+			return !IsOptional(Definition) || ((Load.HostEnv().ModelRegistry->Get(Definition.Name) != nullptr) && !Base::Search(Load.AppEnv()["ir.model"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = NameToText(Definition.Name)}}).IsEmpty());
+		}
+		std::vector<FSwitch> SwitchesOf(const FDataLoad& Load, const FAppDef& App)
 		{
 			std::vector<FSwitch> Out;
 			for (const FModelDef& Definition : App.Models)
 			{
+				if (!HasRows(Load, Definition))
+				{
+					continue;
+				}
 				for (const FRuleSwitchDef& Switch : Definition.RuleSwitches)
 				{
-					Out.push_back({Switch.Rule.find('.') == std::string::npos ? App.Name + "." + Switch.Rule : Switch.Rule, Switch.Role, Switch.Mode});
+					Out.push_back({.Rule = !Strata::HasPart(Switch.Rule, '.') ? App.Name + "." + Switch.Rule : Switch.Rule, .Role = Switch.Role, .Mode = Switch.Mode});
 				}
 			}
 			return Out;
 		}
-		const char* SwitchField(uint32_t Mode)
+		const char* SwitchField(uint32_t Mode) noexcept
 		{
 			return Mode == ST_RULE_ALLOW ? "rule_groups" : "forbid_rule_ids";
+		}
+		// What the external id of a model's row is called, after the app's name.
+		std::string ModelIdName(const std::string& Model)
+		{
+			std::string Name = "model_" + Model;
+			std::ranges::replace(Name, '.', '_');
+			return Name;
 		}
 
 		// One record rule as a row of ir.rule.
@@ -43,17 +71,17 @@ namespace Strata::Core
 		{
 			const FRecordset Rules = Load.AppEnv()["ir.rule"];
 			const std::string Id = Load.AppName() + "." + NameToText(Rule.Key);
-			const FRecordset Model = Base::Search(Load.AppEnv()["ir.model"], FDomain{{"model", ST_EQ, NameToText(Definition.Name)}});
+			const FRecordset Model = Base::Search(Load.AppEnv()["ir.model"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = NameToText(Definition.Name)}});
 			const std::string Domain = DomainText(Rule.Domain);
 			const FVals Values = Load.AppEnv().Vals({{"name", Rule.Sentence},
 			                                         {"model_id", FValue::Ref(Model.Id())},
 			                                         {"domain_force", Domain},
-			                                         {"global", (Rule.Flags & ST_RULE_GLOBAL) != 0},
-			                                         {"perm_read", (Rule.Perms & ST_PERM_READ) != 0},
-			                                         {"perm_write", (Rule.Perms & ST_PERM_WRITE) != 0},
-			                                         {"perm_create", (Rule.Perms & ST_PERM_CREATE) != 0},
-			                                         {"perm_unlink", (Rule.Perms & ST_PERM_UNLINK) != 0}});
-			const FRecordset Row = Load.AppEnv().Ref(Id, false);
+			                                         {"global", HasFlag(Rule.Flags, ST_RULE_GLOBAL)},
+			                                         {"perm_read", HasFlag(Rule.Perms, ST_PERM_READ)},
+			                                         {"perm_write", HasFlag(Rule.Perms, ST_PERM_WRITE)},
+			                                         {"perm_create", HasFlag(Rule.Perms, ST_PERM_CREATE)},
+			                                         {"perm_unlink", HasFlag(Rule.Perms, ST_PERM_UNLINK)}});
+			const FRecordset Row = Load.AppEnv().Ref(Id, false).Exists(); // a rule goes with its model, and its id stays: it is made again
 			if (Row.IsEmpty())
 			{
 				FIrModelData::Assign(Load.AppEnv(), Id, Base::Create(Rules, Values));
@@ -93,14 +121,14 @@ namespace Strata::Core
 		for (const auto& Up : Load.HostEnv().ModelRegistry->AllModels())
 		{
 			const FModelClass* Model = Up.get();
-			const bool bTouched = std::any_of(Model->Defs.begin(), Model->Defs.end(), [&](const FModelDef* Definition)
+			const bool bTouched = std::ranges::any_of(Model->Defs, [&](const FModelDef* Definition) noexcept
 			{ return Definition->Name == Model->Name && Definition->App && Definition->App->Name == Load.AppName(); });
 			if (!bTouched)
 			{
 				continue;
 			}
 			const FVals Values = Load.AppEnv().Vals({{"model", Model->NameText}, {"name", Model->Description.empty() ? Model->NameText : Model->Description}, {"transient", Model->bTransient}});
-			FRecordset Row = Base::Search(Rows, FDomain{{"model", ST_EQ, Model->NameText}});
+			FRecordset Row = Base::Search(Rows, FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = Model->NameText}});
 			if (Row.IsEmpty())
 			{
 				Row = Base::Create(Rows, Values);
@@ -109,9 +137,7 @@ namespace Strata::Core
 			{
 				Base::Write(Row, Values);
 			}
-			std::string Id = Load.AppName() + ".model_" + Model->NameText;
-			std::replace(Id.begin() + static_cast<std::ptrdiff_t>(Load.AppName().size()) + 1, Id.end(), '.', '_');
-			FIrModelData::Assign(Load.AppEnv(), Id, Row);
+			FIrModelData::Assign(Load.AppEnv(), Load.AppName() + "." + ModelIdName(Model->NameText), Row);
 		}
 	}
 
@@ -121,21 +147,50 @@ namespace Strata::Core
 		{
 			for (const FRecordRuleDef& Rule : Definition.RecordRules)
 			{
-				ReflectRule(Load, Definition, Rule);
+				if (HasRows(Load, Definition))
+				{
+					ReflectRule(Load, Definition, Rule);
+				}
 			}
 		}
-		for (const FSwitch& Switch : SwitchesOf(App))
+		for (const FSwitch& Switch : SwitchesOf(Load, App))
 		{
 			GiveSwitch(Load, Switch);
 		}
 	}
 
+	void TieOptional(const FDataLoad& Load, const FAppDef& App)
+	{
+		bool bUntied = false;
+		for (const FModelDef& Definition : App.Models)
+		{
+			if (!IsOptional(Definition))
+			{
+				continue;
+			}
+			const std::string Name = ModelIdName(NameToText(Definition.Name));
+			if (Load.HostEnv().ModelRegistry->Get(Definition.Name) != nullptr)
+			{ // the row itself is asked for: the id outlives it when the model's app is uninstalled
+				bUntied = bUntied || Load.AppEnv().Ref(App.Name + "." + Name, false).Exists().IsEmpty();
+			}
+			else
+			{
+				Base::Unlink(Base::Search(Load.AppEnv()["ir.model.data"], FDomain{{.Field = "module", .OperatorCode = ST_EQ, .Value = App.Name}, {.Field = "name", .OperatorCode = ST_EQ, .Value = Name}}));
+			}
+		}
+		if (bUntied)
+		{
+			ReflectModels(Load);
+			ReflectRules(Load, App);
+		}
+	}
+
 	void DropRules(const FDataLoad& Load, const FAppDef& App)
 	{
-		const FRecordset Ids = Base::Search(Load.AppEnv()["ir.model.data"], FDomain{{"module", ST_EQ, App.Name}, {"model", ST_EQ, "ir.rule"}});
+		const FRecordset Ids = Base::Search(Load.AppEnv()["ir.model.data"], FDomain{{.Field = "module", .OperatorCode = ST_EQ, .Value = App.Name}, {.Field = "model", .OperatorCode = ST_EQ, .Value = "ir.rule"}});
 		for (uint32_t Index = 0; Index < Ids.Num(); ++Index)
 		{
-			Base::Unlink(Load.AppEnv()["ir.rule"].Browse({static_cast<st_id>(Ids[Index].Get("res_id").AsInt())}).Exists());
+			Base::Unlink(Load.AppEnv()["ir.rule"].Browse({Ids[Index].Get("res_id").AsInt()}).Exists());
 			Base::Unlink(Ids[Index]);
 		}
 		std::set<FSwitch> Staying;
@@ -143,16 +198,17 @@ namespace Strata::Core
 		{
 			if (Other != &App)
 			{
-				for (FSwitch& Switch : SwitchesOf(*Other))
+				for (FSwitch& Switch : SwitchesOf(Load, RequirePointed(Other)))
 				{
 					Staying.insert(std::move(Switch));
 				}
 			}
 		}
-		for (const FSwitch& Switch : SwitchesOf(App))
+		for (const FSwitch& Switch : SwitchesOf(Load, App))
 		{
-			const FRecordset Rule = Load.AppEnv().Ref(Switch.Rule, false), Role = Load.AppEnv().Ref(Switch.Role, false);
-			if (!Staying.count(Switch) && !Rule.IsEmpty() && Rule.Model() == "ir.rule" && !Role.IsEmpty() && Role.Model() == "res.groups" &&
+			const FRecordset Rule = Load.AppEnv().Ref(Switch.Rule, false);
+			const FRecordset Role = Load.AppEnv().Ref(Switch.Role, false);
+			if ((!Staying.contains(Switch)) && !Rule.IsEmpty() && Rule.Model() == "ir.rule" && !Role.IsEmpty() && Role.Model() == "res.groups" &&
 			    (Switch.Mode == ST_RULE_ALLOW || Switch.Mode == ST_RULE_FORBID))
 			{
 				Base::Write(Role, Load.AppEnv().Vals({{SwitchField(Switch.Mode), FValue::Unlink(Rule)}}));

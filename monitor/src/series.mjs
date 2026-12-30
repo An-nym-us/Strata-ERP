@@ -1,10 +1,27 @@
-// Validates /api/series parameters and keeps its answer to at most 2,000 evenly spaced points.
+// Validates /api/series parameters, picks the stored resolution for the range and keeps at most 2,000 points.
 import { isValidSourceName } from './names.mjs'
 
 export const SERIES_POINT_LIMIT = 2000
+// Routes given for one series, the busiest: as many as the page draws (MAX_ROUTE_SERIES, page.js).
+export const SERIES_ROUTE_LIMIT = 8
 export const SERIES_KINDS = new Set(['strata', 'postgres'])
+export const RAW_SERIES_MAX_MINUTES = 60
+export const TEN_SECOND_SERIES_MAX_MINUTES = 2 * 24 * 60
+export const MAX_SERIES_MINUTES = 90 * 24 * 60
 
-// Reads source, kind and minutes, accepting only an integer from 1 through 1440.
+// The stored resolution a range is read from: one-second raw samples up to an hour, ten-second rollups up to two
+// days and one-minute rollups up to ninety days.
+export function resolutionForMinutes(minutes) {
+  if (minutes <= RAW_SERIES_MAX_MINUTES) {
+    return 1
+  }
+  if (minutes <= TEN_SECOND_SERIES_MAX_MINUTES) {
+    return 10
+  }
+  return 60
+}
+
+// Reads source, kind and minutes, accepting only an integer from 1 through 129,600 (90 days).
 export function readSeriesParameters(searchParameters) {
   const source = searchParameters.get('source')
   if (!isValidSourceName(source)) {
@@ -15,12 +32,12 @@ export function readSeriesParameters(searchParameters) {
     throw new Error('kind must be strata or postgres')
   }
   const minutesText = searchParameters.get('minutes')
-  if (minutesText === null || !/^\d+$/.test(minutesText)) {
-    throw new Error('minutes must be a whole number from 1 to 1440')
+  if (minutesText === null || !/^\d+$/u.test(minutesText)) {
+    throw new Error(`minutes must be a whole number from 1 to ${MAX_SERIES_MINUTES}`)
   }
   const minutes = Number(minutesText)
-  if (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 1440) {
-    throw new Error('minutes must be a whole number from 1 to 1440')
+  if (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > MAX_SERIES_MINUTES) {
+    throw new Error(`minutes must be a whole number from 1 to ${MAX_SERIES_MINUTES}`)
   }
   return { source, kind, minutes }
 }

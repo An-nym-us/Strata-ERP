@@ -1,11 +1,14 @@
-// Background loops: collect every watched PostgreSQL every 10 seconds and prune old samples every hour.
-import { WATCH_QUERY_TIMEOUT_MS } from './database.mjs'
-import { collectPostgresSample } from './postgres-collector.mjs'
-import { RETENTION_INTERVAL_MS } from './storage.mjs'
+// Background loops: collect every watched PostgreSQL on the configured interval, write rollups every few seconds
+// and prune expired samples every hour.
+import { DEFAULT_COLLECT_INTERVAL_MS, watchTimeouts } from './database.mjs'
+import { createNotes } from './notes.mjs'
+import { DEFAULT_DATABASE_SIZE_INTERVAL_MS, createPostgresCollector } from './postgres-collector.mjs'
+import { RETENTION_INTERVAL_MS, ROLLUP_INTERVAL_MS } from './storage.mjs'
 
-export const COLLECT_INTERVAL_MS = 10000
+export const COLLECT_INTERVAL_MS = DEFAULT_COLLECT_INTERVAL_MS
 export const COLLECTOR_STOP_TIMEOUT_MS = 2000
 export { RETENTION_INTERVAL_MS }
+export { ROLLUP_INTERVAL_MS }
 
 // Reads an injected clock as a fresh Date for sample timestamps.
 function clockDate(clock) {
@@ -14,16 +17,26 @@ function clockDate(clock) {
 }
 
 // Races one watched query against the collector timeout so a database that never answers cannot hold the tick.
-function boundedQueryable(queryable, timeoutMs) {
+function boundedQueryable(queryable, timeoutMs, tracker) {
   return {
     async query(statement, values) {
+      tracker.begin()
+      const answered = Promise.resolve().then(() => queryable.query(statement, values))
+      let finished = false
+      const noteFinished = () => {
+        if (!finished) {
+          finished = true
+          tracker.end()
+        }
+      }
+      answered.then(noteFinished, noteFinished)
       let timer
       const expired = new Promise((_resolve, reject) => {
         timer = setTimeout(() => reject(new Error(`PostgreSQL watch query timed out after ${timeoutMs} ms`)), timeoutMs)
         timer.unref?.()
       })
       try {
-        return await Promise.race([queryable.query(statement, values), expired])
+        return await Promise.race([answered, expired])
       } finally {
         clearTimeout(timer)
       }
@@ -48,28 +61,50 @@ function settleWithin(promise, timeoutMs) {
   })
 }
 
-// Creates one watch loop that skips a tick while the previous round is still answering.
-function startOneCollector({ watch, createPool, store, clock, log, intervalMs, queryTimeoutMs }) {
-  const pool = createPool(watch)
-  const queryable = boundedQueryable(pool, queryTimeoutMs)
-  const state = { stopped: false, busy: false, current: Promise.resolve(), timer: null }
+// Creates one watch loop that skips a tick while the previous round or any query of it is still answering, so the
+// same PostgreSQL never has two collection rounds at once.
+function startOneCollector({ watch, createPool, store, clock, note, intervalMs, queryTimeoutMs, databaseSizeIntervalMs }) {
+  const pool = createPool(watch, intervalMs)
+  const state = { stopped: false, busy: false, roundDone: true, pending: 0, current: Promise.resolve(), timer: null }
+  const releaseWhenIdle = () => {
+    if (state.roundDone && state.pending === 0) {
+      state.busy = false
+    }
+  }
+  const tracker = {
+    begin: () => {
+      state.pending += 1
+    },
+    end: () => {
+      state.pending -= 1
+      releaseWhenIdle()
+    },
+  }
+  const endRound = () => {
+    state.roundDone = true
+    releaseWhenIdle()
+  }
+  const queryable = boundedQueryable(pool, queryTimeoutMs, tracker)
+  const noteSizeFailure = (reason) => note(`${watch.name} size`, `PostgreSQL watch "${watch.name}" could not read the size of the databases: ${reason}`)
+  const collectSample = createPostgresCollector({ queryable, clock, databaseSizeIntervalMs, noteSizeFailure })
   const runRound = () => {
     if (state.stopped || state.busy) {
       return
     }
     state.busy = true
+    state.roundDone = false
     state.current = (async () => {
       try {
-        const data = await collectPostgresSample(queryable)
+        const data = await collectSample()
         if (!state.stopped) {
           await store.recordWatchSample(watch.name, data, clockDate(clock))
         }
       } catch (error) {
         if (!state.stopped) {
-          log(`monitor: PostgreSQL watch "${watch.name}" failed: ${error.message}`)
+          note(watch.name, `PostgreSQL watch "${watch.name}" failed: ${error.message}`)
         }
       } finally {
-        state.busy = false
+        endRound()
       }
     })()
   }
@@ -86,10 +121,14 @@ export function startCollectorLoops({
   clock = () => new Date(),
   log = console.error,
   intervalMs = COLLECT_INTERVAL_MS,
-  queryTimeoutMs = Math.max(1, Math.min(WATCH_QUERY_TIMEOUT_MS, Math.floor(intervalMs * 0.8))),
+  queryTimeoutMs = watchTimeouts(intervalMs).queryTimeoutMs,
+  databaseSizeIntervalMs = DEFAULT_DATABASE_SIZE_INTERVAL_MS,
   stopTimeoutMs = Math.max(1, Math.min(COLLECTOR_STOP_TIMEOUT_MS, intervalMs)),
 }) {
-  const collectors = watches.map((watch) => startOneCollector({ watch, createPool, store, clock, log, intervalMs, queryTimeoutMs }))
+  const note = createNotes({ say: log })
+  const collectors = watches.map((watch) =>
+    startOneCollector({ watch, createPool, store, clock, note, intervalMs, queryTimeoutMs, databaseSizeIntervalMs }),
+  )
   return {
     async stop() {
       for (const collector of collectors) {
@@ -104,10 +143,48 @@ export function startCollectorLoops({
   }
 }
 
-// Deletes samples older than keep_days in 10,000-row statements, immediately and then every hour.
+// Writes completed 10-second and one-minute rollups immediately and then every ROLLUP_INTERVAL_MS.
+export function startRollupLoop({
+  store,
+  clock = () => new Date(),
+  log = console.error,
+  intervalMs = ROLLUP_INTERVAL_MS,
+}) {
+  const note = createNotes({ say: log })
+  const state = { stopped: false, busy: false, current: Promise.resolve(), timer: null }
+  const runRollUp = () => {
+    if (state.stopped || state.busy) {
+      return
+    }
+    state.busy = true
+    state.current = (async () => {
+      try {
+        await store.rollUp(clockDate(clock))
+      } catch (error) {
+        if (!state.stopped) {
+          note('rollup', `sample rollup failed: ${error.message}`)
+        }
+      } finally {
+        state.busy = false
+      }
+    })()
+  }
+  state.timer = setInterval(runRollUp, intervalMs)
+  runRollUp()
+  return {
+    async stop() {
+      state.stopped = true
+      clearInterval(state.timer)
+      await state.current
+    },
+  }
+}
+
+// Deletes samples older than keep_days, or beyond keep_megabytes of a source, in 10,000-row statements, immediately and then every hour.
 export function startRetentionLoop({
   store,
   keepDays,
+  keepMegabytes,
   clock = () => new Date(),
   log = console.error,
   intervalMs = RETENTION_INTERVAL_MS,
@@ -120,7 +197,7 @@ export function startRetentionLoop({
     state.busy = true
     state.current = (async () => {
       try {
-        const removed = await store.prune(clockDate(clock), keepDays)
+        const removed = await store.prune(clockDate(clock), keepDays, keepMegabytes)
         if (removed > 0 && !state.stopped) {
           log(`monitor: removed ${removed} expired samples`)
         }

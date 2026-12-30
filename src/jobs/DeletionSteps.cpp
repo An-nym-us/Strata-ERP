@@ -1,11 +1,19 @@
 // A delete of very many records (ir.deletion): marking them, which hides them from everybody at once, and the job that
 // removes them one lot after another, each lot saved, until none is left or a lot is refused.
-#include <base/models/ir_deletion.h>
-#include <base/models/ir_job.h>
+#include "Strata/Base.h"
+#include "Strata/Model.h"
+#include "basics/Values.h"
+#include "models/ModelClass.h"
+#include "records/Environment.h"
+#include "storage/Store.h"
+
 #include "jobs/Jobs.h"
 #include "models/Registry.h"
 #include "records/EnvParts.h"
+#include <base/models/ir_deletion.h>
+#include <base/models/ir_job.h>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -17,7 +25,7 @@ namespace Strata
 		// The marks of a deletion, in the order they were made.
 		FDomain MarksOf(const FRecordset& Deletion, st_id After = 0)
 		{
-			return FDomain{{"deletion_id", ST_EQ, FValue::Ref(Deletion.Id())}, {"id", ST_GT, After}}.OrderBy("id");
+			return FDomain{{.Field = "deletion_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Deletion.Id())}, {.Field = "id", .OperatorCode = ST_GT, .Value = After}}.OrderBy("id");
 		}
 
 		// The lots of one deletion, removed one after another. A lot is as many records as an unlink deletes in one go.
@@ -50,11 +58,11 @@ namespace Strata
 			// How many marks it took care of; 0: none is left.
 			int64_t RemoveNextLot()
 			{
-				const FRecordset Lot = Base::Search(Marks, MarksOf(Deletion, LastMark).Limit(static_cast<uint32_t>(Work.Setting("delete_at_once").AsInt())));
+				const FRecordset Lot = Base::Search(Marks, MarksOf(Deletion, LastMark).Limit(NumberAs<uint32_t>(Work.Setting("delete_at_once").AsInt())));
 				std::vector<st_id> Ids;
-				for (const FRecordset Mark : Lot)
+				for (const FRecordset&& Mark : Lot)
 				{
-					Ids.push_back(static_cast<st_id>(Mark.Get("res_id").AsInt()));
+					Ids.push_back(Mark.Get("res_id").AsInt());
 					LastMark = Mark.Id(); // untested: the marks before it are gone, and only looked through again by the database
 				}
 				DeleteRecords(Ids);
@@ -62,23 +70,21 @@ namespace Strata
 				return Lot.Num();
 			}
 
-			// As an unlink of so many deletes them: the rights and rules of whoever asked, what points at them, what goes with
-			// them. The apps' own versions of unlink are left out: they ran when the records were marked.
-			// review: a refusal here ends the job for good (NoteNoUse) and what it had not removed shows again (Jobs.cpp); only a
+			// As an unlink of so many deletes them: the apps' own versions, which look at the records as they are now and do what
+			// goes with it in the same save; the rights and rules of whoever asked; what points at them, and what goes with them.
+			// A refusal here ends the job for good (NoteNoUse) and what it had not removed shows again (Jobs.cpp); only a
 			// fault and what another try may not meet (somebody else at the same records) are tried again, with the records still hidden
 			void DeleteRecords(const std::vector<st_id>& Ids)
 			{
 				// What went with another record since it was marked is gone already.
-				const FRecordset There = Records.Browse(Records.Browse(Ids.data(), static_cast<uint32_t>(Ids.size())).Sudo().Exists().Ids());
-				const st_chain& Chain = Core::ClassOf(There)->Chains.Of(Base::Unlink.Id);
-				st_call Call{There.RawEnv(), There.Raw(), &Chain, Chain.len - 1, Base::Unlink.Id}; // the last of the chain is the framework's own
-				if (Core::BaseUnlink(&Call))
-				{
+				const FRecordset There = Records.Browse(Records.Browse(Ids.data(), NumberAs<uint32_t>(Ids.size())).Sudo().Exists().Ids());
+				if (There.IsEmpty())
+				{ // the apps' versions are not run for nothing
 					return;
 				}
 				try
 				{
-					Core::Owner(There.RawEnv())->Rethrow();
+					Base::Unlink(There);
 				}
 				catch (const FError& Refusal)
 				{
@@ -92,8 +98,10 @@ namespace Strata
 				}
 			}
 
-			const FEnv& Work;
-			const FRecordset Deletion, Marks, Records;
+			FEnv Work;
+			FRecordset Deletion;
+			FRecordset Marks;
+			FRecordset Records;
 			st_id LastMark = 0;
 		};
 
@@ -101,13 +109,13 @@ namespace Strata
 
 	FRecordset FIrDeletion::Begin_Implementation(FRecordset Records)
 	{
-		Core::FEnv* Owning = Core::Owner(Env().Raw());
+		Core::FEnv& Owning = RequirePointed(Core::Owner(Env().Raw()));
 		const Core::FModelClass* Model = Core::ClassOf(Records);
 		const FEnv System = Env().Sudo();
 		const FRecordset Deletion = Base::Create(System["ir.deletion"], System.Vals({{"res_model", Model->NameText}, {"total_count", static_cast<int64_t>(Records.Num())}}));
-		const Core::IStore::FInsertHint Certain{true, {Core::ClassOf(Deletion)->Table}};
+		const Core::IStore::FInsertHint Certain{.bCertain = true, .Links = {Core::ClassOf(Deletion)->Table}};
 		const std::string& MarksTable = Core::ClassOf(System["ir.deletion.record"])->Table;
-		Core::IStore& Store = Owning->StoreToChange();
+		Core::IStore& Store = Owning.StoreToChange();
 		for (uint32_t Index = 0; Index < Records.Num(); ++Index)
 		{ // straight to storage, which sends them many at a time: there may be millions
 			Store.Insert(MarksTable, Core::FRow{{"deletion_id", Core::FVal::From(FValue::Ref(Deletion.Id()).Raw)}, {"res_id", Core::FVal::OfInt(Records.Id(Index))}}, Certain);
@@ -131,41 +139,46 @@ namespace Strata
 		FLots(Env(), Deletion).RemoveAll();
 	}
 
-	// So many of the deletion's marks go, and the records they named are there again if they are still stored. False: none was left.
-	static bool ForgetSomeMarks(Core::FEnv* Env, const FRecordset& Deletion)
+	namespace
 	{
-		const std::string& MarksTable = Core::ClassOf(Deletion.Env()["ir.deletion.record"])->Table;
-		Core::FStoreTerm Its;
-		Its.Column = "deletion_id";
-		Its.OperatorCode = ST_EQ;
-		Its.Value = Core::FVal::From(FValue::Ref(Deletion.Id()).Raw);
-		Core::FStorePage Page;
-		Page.Limit = static_cast<uint32_t>(Deletion.Env().Setting("delete_at_once").AsInt()); // untested: all at once only takes more memory
-		std::vector<st_id> Marks, Ids;
-		std::vector<std::vector<Core::FVal>> Rows;
-		// access: none, the marks of a deletion, which only code under sudo may delete
-		Env->Store().SearchRead(MarksTable, {Its}, Page, {"res_id"}, Marks, Rows);
-		if (Marks.empty())
+		// So many of the deletion's marks go, and the records they named are there again if they are still stored. False: none was left.
+		bool ForgetSomeMarks(Core::FEnv& Env, const FRecordset& Deletion)
 		{
-			return false;
+			const std::string& MarksTable = Core::ClassOf(Deletion.Env()["ir.deletion.record"])->Table;
+			Core::FStoreTerm Its;
+			Its.Column = "deletion_id";
+			Its.OperatorCode = ST_EQ;
+			Its.Value = Core::FVal::From(FValue::Ref(Deletion.Id()).Raw);
+			Core::FStorePage Page;
+			Page.Limit = NumberAs<uint32_t>(Deletion.Env().Setting("delete_at_once").AsInt()); // untested: all at once only takes more memory
+			std::vector<st_id> Marks;
+			std::vector<st_id> Ids;
+			std::vector<std::vector<Core::FVal>> Rows;
+			// access: none, the marks of a deletion, which only code under sudo may delete
+			Env.Store().SearchRead(MarksTable, {Its}, Page, {"res_id"}, Marks, Rows);
+			if (Marks.empty())
+			{
+				return false;
+			}
+			Ids.reserve(Rows.size());
+			for (const std::vector<Core::FVal>& Row : Rows)
+			{
+				Ids.push_back(Row.at(0).IntValue);
+			}
+			Env.StoreToChange().Remove(MarksTable, Marks);
+			if (Core::FModelClass* const Model = Env.ModelRegistry->Get(Core::FindPermanentName(Deletion.Get("res_model").AsStr()))) // none: its app has left, and its records with it
+			{
+				Core::NoteBackAgain(&Env, Model, Ids);
+			}
+			return true;
 		}
-		for (const std::vector<Core::FVal>& Row : Rows)
-		{
-			Ids.push_back(Row[0].IntValue);
-		}
-		Env->StoreToChange().Remove(MarksTable, Marks);
-		if (Core::FModelClass* const Model = Env->ModelRegistry->Get(Core::FindPermanentName(Deletion.Get("res_model").AsStr()))) // none: its app has left, and its records with it
-		{
-			Core::NoteBackAgain(Env, Model, Ids);
-		}
-		return true;
-	}
+	} // namespace
 
 	bool FIrDeletion::ForgetMarks_Implementation(FSuper Super)
 	{
-		for (const FRecordset Deletion : *this)
+		for (const FRecordset& Deletion : *this)
 		{
-			while (ForgetSomeMarks(Core::Owner(Env().Raw()), Deletion))
+			while (ForgetSomeMarks(RequirePointed(Core::Owner(Env().Raw())), Deletion))
 			{
 			}
 		}

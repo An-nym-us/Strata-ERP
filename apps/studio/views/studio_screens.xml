@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- A button in the bar of every screen that shows records: it opens that very screen in Studio (editor/src/open.js). -->
+    <record id="screen_edit_this" model="ir.client.screen">
+        <field name="name">Edit This Screen</field>
+        <field name="tag">studio.edit</field>
+        <field name="module">/studio/open.js</field>
+        <field name="icon">studio,static/icon.svg</field>
+        <field name="bar">view</field>
+        <field name="group_ids" eval="[(6, 0, [ref('base.group_system')])]"/>
+    </record>
+</odoo>

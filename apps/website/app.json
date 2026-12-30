@@ -1,0 +1,7 @@
+{
+  "name": "website",
+  "version": "1.0",
+  "summary": "Pages for everybody to read, built from sections on a grid, in a look of your own",
+  "depends": ["studio"],
+  "data": ["security/website_security.xml", "security/ir.model.access.csv", "data/website_first.xml", "views/website_page_views.xml"]
+}

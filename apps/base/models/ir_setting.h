@@ -12,6 +12,7 @@ namespace Strata
 	// written by Strata only; an administrator reads them.
 	struct FIrSetting : TModel<FIrSetting>
 	{
+		STRATA_MODEL_CLASS(FIrSetting)
 		static constexpr auto _name = "ir.setting";
 		static constexpr auto _description = "Setting";
 		static constexpr auto _order = "key, id";
@@ -31,7 +32,7 @@ namespace Strata
 
 		FConstraint KeyUnique = Unique("key_scope_uniq", {"key", "scope"}, "Someone else just changed this setting. Try again.");
 		FRecordRule CompanyRule = Rule("ir_setting_company_rule", FLocText("Base", "RuleSettingCompany", "Settings of every company, and of the companies the user works in"),
-		                               FDomain{{"company_id", ST_EQ, FValue()}} || FDomain{{"company_id", ST_IN, UserCompanies}})
+		                               FDomain{{.Field = "company_id", .OperatorCode = ST_EQ, .Value = FValue()}} || FDomain{{.Field = "company_id", .OperatorCode = ST_IN, .Value = UserCompanies}})
 		                              .Global();
 	};
 

@@ -10,19 +10,19 @@ const DAY = 86400000
 export const PAGE = 30 // messages read at a time
 
 // The day it is on the person's own clock, as the server writes days; `ahead` days from it.
-export const today = (ahead = 0, now = Date.now()) => new Date(faceOf(now) + ahead * DAY).toISOString().slice(0, 10)
+export const today = (ahead = 0, now = Date.now()) => new Date(faceOf(now) + (ahead * DAY)).toISOString().slice(0, 10)
 
 // The name being typed at the caret: { from, typed } of "@ev|", or null when there is none. A name
 // begins a line or follows a space, so that an address ("a@b.org") is none, and may have one space in it.
 export function mentionAt(text, caret) {
-  const found = /(?:^|\s)@([^\s@]*(?: [^\s@]*)?)$/.exec(text.slice(0, caret))
+  const found = /(?:^|\s)@([^\s@]*(?: [^\s@]*)?)$/u.exec(text.slice(0, caret))
   return found ? { from: caret - found[1].length - 1, typed: found[1] } : null
 }
 
 // The text with the person chosen in place of what was typed, and where the caret goes then.
 export function withMention(text, at, name) {
   const before = `${text.slice(0, at.from)}@${name} `
-  return { text: before + text.slice(at.from + 1 + at.typed.length).replace(/^ /, ''), caret: before.length }
+  return { text: before + text.slice(at.from + 1 + at.typed.length).replace(/^ /u, ''), caret: before.length }
 }
 
 // Who of the people chosen the text still names.
@@ -34,7 +34,7 @@ export function cutNames(text, people) {
   const names = [...(people || [])].sort((one, other) => other.name.length - one.name.length)
   const out = []
   let plain = ''
-  for (let at = 0; at < text.length; ) {
+  for (let at = 0; at < text.length;) {
     const here = text[at] === '@' && names.find((one) => one.name && text.startsWith(one.name, at + 1))
     if (here) {
       out.push({ text: plain }, { name: `@${here.name}`, id: here.id })
@@ -108,7 +108,7 @@ export function forgetActivityKinds() {
 }
 export function activityKinds() {
   // asked once: the kinds there are change next to never
-  kinds = kinds || api.model('mail.activity.type', 'search', { domain: [], fields: ['name', 'icon', 'delay_count'] }).then((got) => got.records)
+  kinds ||= api.model('mail.activity.type', 'search', { domain: [], fields: ['name', 'icon', 'delay_count'] }).then((got) => got.records)
   kinds.catch(() => (kinds = null))
   return kinds
 }
@@ -119,12 +119,12 @@ export const peopleFor = (model, id, typed) => api.call(model, [id], 'mention_su
 // ---- what goes out by email ----
 
 // A letter nothing is written in yet. `people` are those named in the text, `to` whom it goes to by email.
-export const newLetter = () => ({ text: '', people: [], to: [], subject: '', files: [], asked: false })
+export const newLetter = () => ({ text: '', people: [], to: [], subject: '', files: [], making: 0, asked: false })
 
 export const sameReceiver = (one, other) => (one.id ? one.id === other.id : !other.id && one.email.toLowerCase() === other.email.toLowerCase())
 
 // The email address a text is, or '' when it is none: one that is being typed has its ending already.
-export const addressIn = (text) => (/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>.]{2,}$/.exec(text.trim()) || [''])[0]
+export const addressIn = (text) => (/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>.]{2,}$/u.exec(text.trim()) || [''])[0]
 
 // The letter as message_send takes it. Only a comment goes out by email.
 export const letterFor = (letter, kind) => {
@@ -132,10 +132,18 @@ export const letterFor = (letter, kind) => {
   return { body: letter.text, kind, mentions: namedIn(letter.text, letter.people), files: letter.files.map((one) => one.id), partners: to.filter((one) => one.id).map((one) => one.id), addresses: to.filter((one) => !one.id).map((one) => one.email), subject: letter.subject }
 }
 
-// How far a message's emails are: [{ name, tone: 'waiting' | 'sent' | 'failed', words }].
+// How far a message's emails are: [{ name, tone: 'waiting' | 'sent' | 'returned' | 'failed', words }]. 'returned' is one
+// that went out and that a later email says did not arrive: anybody can send such an email, so it is told as a report.
 export const emailsOf = (message) =>
   (message.emails || []).map((one) => {
-    const tone = { outgoing: 'waiting', sent: 'sent', exception: 'failed' }[one.state]
-    const words = tone === 'failed' ? t('not sent: {0}', one.problem) : tone === 'sent' ? t('sent') : one.problem ? t('waiting, tried before: {0}', one.problem) : t('waiting')
+    const tone = { outgoing: 'waiting', sent: 'sent', returned: 'returned', exception: 'failed' }[one.state]
+    const words = tone === 'failed' ? t('not sent: {0}', one.problem) : tone === 'returned' ? t('sent; an email that came later says it did not arrive') : tone === 'sent' ? t('sent') : one.problem ? t('waiting, tried before: {0}', one.problem) : t('waiting')
     return { name: one.name, tone, words }
   })
+
+// Whether a message came by email: the server says so, and one kept before it did has an address.
+export const cameByEmail = (message) => Boolean(message.by_email || message.email_from)
+
+// Who wrote a message. One that came by email is its address's and nobody else's: the name an email gives itself is
+// anybody's to choose, a colleague's too, so it is never shown as the writer. One that went out by itself has the company's.
+export const whoWrote = (message, system) => (cameByEmail(message) ? message.email_from || t('An email without a sender address') : message.from_name ? message.from_name : message.author_id ? message.author_id.name : system)

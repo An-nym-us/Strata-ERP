@@ -10,6 +10,8 @@ namespace Strata
 	// src/login/Passkeys.cpp alone works with it.
 	struct FResUsersPasskey : TModel<FResUsersPasskey>
 	{
+		STRATA_MODEL_CLASS(FResUsersPasskey)
+		static constexpr bool _by_code = true; // made, changed and ended by the login code alone (src/login)
 		static constexpr auto _name = "res.users.passkey";
 		static constexpr auto _description = "Passkey";
 		static constexpr auto _order = "id";
@@ -32,6 +34,8 @@ namespace Strata
 	// answered at. Nothing is kept of a question before it is answered. No role reads it; src/login/Passkeys.cpp alone does.
 	struct FResUsersPasskeyAnswered : TModel<FResUsersPasskeyAnswered>
 	{
+		STRATA_MODEL_CLASS(FResUsersPasskeyAnswered)
+		static constexpr bool _by_code = true; // made, changed and ended by the login code alone (src/login)
 		static constexpr auto _name = "res.users.passkey.answered";
 		static constexpr auto _description = "Passkey Question Answered";
 		static constexpr auto _order = "id";

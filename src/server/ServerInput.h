@@ -6,9 +6,13 @@
 #include <initializer_list>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace Strata::Server
 {
+	// The one reader of a request's body as JSON: what reading makes of it is counted before anything is made (CountAsked), and no
+	// deeper is read than DeepestJson. `bThrow`: what is no JSON throws an FJson::parse_error, instead of giving a discarded value.
+	FJson ReadBody(const std::string& Body, bool bThrow = false);
 	// A request's body as a JSON object; an empty body is an empty one.
 	FJson ParseBody(const std::string& Body);
 
@@ -33,8 +37,12 @@ namespace Strata::Server
 	FDomain& DomainFrom(FRequest& ClientRequest, const FModelClass* Model, const FJson& Json, uint32_t Limit);
 	// The records a request is about: its "domain", or all of them, and the archived ones too with {"active_test": false}.
 	FDomain& DomainUnder(FRequest& ClientRequest, const FModelClass* Model, const FJson& In, uint32_t Limit);
+	// The text of the "order" a request gives, of a few fields at the most; `Like`: what one looks like.
+	const std::string& OrderText(const FJson& In, const char* Like);
 	// The "order" of a search, when it gives one.
 	void OrderFrom(FDomain& Domain, const FJson& In);
 
-	FRecordset RecordsFrom(FRequest& ClientRequest, FModelClass* Model, const FJson& In, bool bRequired);
+	// The record ids under "ids"; none when the request gives none, which `bRequired` refuses.
+	std::vector<st_id> IdsFrom(const FJson& In, bool bRequired);
+	FRecordset RecordsFrom(const FRequest& ClientRequest, FModelClass* Model, const FJson& In, bool bRequired);
 } // namespace Strata::Server

@@ -14,7 +14,7 @@
 namespace Strata::Core
 {
 
-	// review: fable: the public user, as whom whoever is not logged in reads what is published. It is archived only so
+	// The public user, as whom whoever is not logged in reads what is published. It is archived only so
 	// that nobody ever logs in as it, and still holds its one role (base.group_public) and that role's rights; every other
 	// archived user holds no role and is allowed nothing (S14).
 	inline bool IsPublicUser(const Strata::FEnv& SystemEnv, const FRecordset& User)
@@ -29,19 +29,19 @@ namespace Strata::Core
 	{
 	public:
 		explicit FRoleLimits(const FRecordset& User);
-		bool IsEmpty() const
+		[[nodiscard]] bool IsEmpty() const noexcept
 		{
 			return CompaniesOf.empty();
 		}
-		bool Has(st_id Role) const
+		[[nodiscard]] bool Has(st_id Role) const
 		{
 			return CompaniesOf.contains(Role);
 		}
 		// Those of `Held` that count in the company; 0: those that count in every company.
-		std::vector<st_id> RolesCountingIn(const std::vector<st_id>& Held, st_id Company) const;
+		[[nodiscard]] std::vector<st_id> RolesCountingIn(const std::vector<st_id>& Held, st_id Company) const;
 
 	private:
-		std::map<st_id, std::set<st_id>> CompaniesOf;
+		std::map<st_id, std::set<st_id>> CompaniesOf{};
 	};
 	// Whether one of these roles (with their bases) manages users, or may change who may do what.
 	bool DecidesAccess(const Strata::FEnv& SystemEnv, const std::set<st_id>& Roles);
@@ -64,7 +64,7 @@ namespace Strata::Core
 		}
 		const std::vector<const FRights*> All = RightsAtWork(Env, Plan, bParents);
 		return std::all_of(All.begin(), All.end(), [&](const FRights* Rights)
-		{ return Holds(*Rights); });
+		{ return Holds(RequirePointed(Rights)); });
 	}
 	// Whether the model's records are each some company's, so that the rights on them can differ from one to the next.
 	bool IsOfCompanies(const FAccessPlan& Plan, const FModelClass* Model);
@@ -76,7 +76,7 @@ namespace Strata::Core
 	// The companies the user is working in, as their plan says which are theirs.
 	std::vector<st_id> WorkingIn(FEnv* Env, const FAccessPlan& Plan);
 	// The company the context names to work for, whether or not it is the user's: 0 for none, nothing when it names none.
-	std::optional<st_id> CompanyGiven(FEnv* Env);
+	std::optional<st_id> CompanyGiven(const FEnv* Env);
 	// The field that says which companies a model's records belong to: company_ids (several)
 	// or company_id (one), a link to res.company. Null: its records are every company's.
 	const FField* CompanyField(const FModelClass* Model);
@@ -85,11 +85,14 @@ namespace Strata::Core
 
 	// What must be allowed on the record that one of a model belongs to (FModelClass::Through), for
 	// `Perm` to be allowed on its own: reading for reading, changing for anything else.
-	uint32_t ThroughPerm(uint32_t Perm);
+	constexpr uint32_t ThroughPerm(uint32_t Perm) noexcept
+	{
+		return (HasFlag(Perm, ST_PERM_READ) ? uint32_t{ST_PERM_READ} : 0U) | (HasFlag(Perm, ~uint32_t{ST_PERM_READ}) ? uint32_t{ST_PERM_WRITE} : 0U);
+	}
 	// Several conditions as one: all of them, any of them, or not all of them.
-	FStoreTerm Together(FStoreTerm::EGroup How, std::vector<FStoreTerm> Parts);
+	FStoreTerm Together(FStoreTerm::EGroup How, std::vector<FStoreTerm> Parts) noexcept;
 	// A condition no record meets.
-	FStoreTerm Never();
+	FStoreTerm Never() noexcept;
 	// Conditions as a rule declares them, for the store. `RuleFor`: the rule is asked for there, and a link of it leads to no
 	// record that a big delete has marked.
 	std::vector<FStoreTerm> StoreTermsOf(FModelClass* Model, const std::vector<FConstraintDef::FCondition>& Conditions, FEnv* RuleFor = nullptr);

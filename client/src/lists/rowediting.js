@@ -1,6 +1,6 @@
 // A list whose view says editable="bottom" (or "top") is typed in where it stands, as in Odoo: a
 // press on a row opens it, going on to another row or off the list saves it, Escape drops what was typed.
-import { onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, provide, reactive, ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 
 import { api } from '../server/api.js'
@@ -13,25 +13,29 @@ import { t } from '../shared/texts.js'
 const copy = (value) => JSON.parse(JSON.stringify(value))
 
 // `records` gives the list's records in the order they stand in, with undefined where some were not read yet; `defaults` what its action gives new ones;
-// `added`, where given, is called with a record just made; `saved` after every save.
-export function rowEditing({ model, fields, names, arch, defaults, records, added, saved }) {
-  // The row being typed in: { record (null for a new one), id, values, original, at: the column pressed }.
+// `added`, where given, is called with a record just made; what `whenSaved` is given, after every save.
+export function rowEditing({ model, fields, names, arch, defaults, records, added }) {
+  // The row being typed in: { record (null for a new one), id, values, original, begun: the values it opened with, chosen: the fields given a value since, at: the column pressed }.
   const row = ref(null)
   let reacting = null // the model's answer to the last change, while it is under way
   let saving = null
+  let saved = null // whenSaved()
 
   const open = (record, values, original, at) => {
-    row.value = reactive({ record, id: record ? record.id : 0, values: copy(values), original: copy(original), at, busy: false })
+    row.value = reactive({ record, id: record ? record.id : 0, values: copy(values), original: copy(original), begun: copy(values), chosen: new Set(), at, busy: false })
   }
-  const changes = () => changedValues(row.value.values, row.value.original, fields, names)
+  const changes = () => changedValues(row.value.values, row.value.original, fields, names, row.value.id ? undefined : row.value.chosen)
   // Something was typed into the open row.
-  const dirty = () => Boolean(row.value) && Object.keys(changes()).length > 0
+  const dirty = () => Boolean(row.value) && Object.keys(changedValues(row.value.values, row.value.begun, fields, names)).length > 0
 
   async function keep() {
     await reacting
     const now = row.value
+    if (!now) {
+      return true // it was put back with Escape meanwhile
+    }
     const values = changes()
-    if (Object.keys(values).length === 0) {
+    if (!dirty()) {
       row.value = null // nothing was typed: a new row goes again
       return true
     }
@@ -54,7 +58,8 @@ export function rowEditing({ model, fields, names, arch, defaults, records, adde
           throw problem
         }
       } else {
-        now.id = (await api.model(model, 'create', { values, context: defaults })).id
+        const { id } = await api.model(model, 'create', { values, context: defaults })
+        Object.assign(now, { id })
       }
       // asked once: what the person just saved, as the server has it now
       const [fresh] = (await api.model(model, 'read', { ids: [now.id], fields: names })).records
@@ -66,7 +71,7 @@ export function rowEditing({ model, fields, names, arch, defaults, records, adde
       await selfMayHaveChanged(model)
       return true
     })
-    now.busy = false
+    Object.assign(now, { busy: false })
     if (clashed) {
       // The row goes back as it was; its record is read again so the list shows what was saved there.
       if (row.value === now) {
@@ -80,9 +85,11 @@ export function rowEditing({ model, fields, names, arch, defaults, records, adde
       return false
     }
     if (done) {
-      row.value = null
+      if (row.value === now) {
+        row.value = null // put back with Escape while it was saved, another row may be open by now
+      }
       flashSaved()
-      saved()
+      saved?.()
     }
     return Boolean(done)
   }
@@ -92,7 +99,7 @@ export function rowEditing({ model, fields, names, arch, defaults, records, adde
     if (!row.value) {
       return Promise.resolve(true)
     }
-    saving = saving || keep().finally(() => (saving = null))
+    saving ||= keep().finally(() => (saving = null))
     return saving
   }
   const discard = () => (row.value = null)
@@ -110,6 +117,7 @@ export function rowEditing({ model, fields, names, arch, defaults, records, adde
     await attempt(async () => {
       const start = await startingValues(model, fields, names, defaults)
       open(null, start.values, start.own, 0)
+      showWarning(start.warning)
     })
   }
   // Enter: this row is saved and the next one opened; after a new one, another new one.
@@ -124,6 +132,7 @@ export function rowEditing({ model, fields, names, arch, defaults, records, adde
   }
   function set(name, value) {
     row.value.values[name] = value
+    row.value.chosen.add(name)
   }
   function react(name) {
     const now = row.value
@@ -131,12 +140,40 @@ export function rowEditing({ model, fields, names, arch, defaults, records, adde
       now &&
       reactions(model, now.id, now.values, fields, names, name).then(({ values, warning }) => {
         Object.assign(now.values, values)
+        Object.keys(values).forEach((key) => now.chosen.add(key))
         showWarning(warning)
       })
     return reacting
   }
 
-  return { row, edit, add, next, leave, discard, set, react, dirty }
+  return { whenSaved: (run) => (saved = run), row, edit, add, next, leave, discard, set, react, dirty }
+}
+
+// The form the fields of the open row work on, provided to them by what draws the row: a line of the table (RowEditor.vue)
+// or a phone's sheet (RowSheet.vue), with their props { editing, fields, model }. Gives the row, and which columns are
+// only drawn and never typed in.
+export function rowForm({ editing, fields, model }) {
+  const { row, set, react } = editing
+  const now = row.value
+  provide(
+    'form',
+    reactive({
+      model,
+      fields,
+      values: now.values,
+      id: now.id,
+      locked: computed(() => now.busy),
+      inLine: true,
+      lines: {},
+      lineFields: {},
+      tabs: {},
+      setValue: set,
+      commit: react,
+      settle: react,
+      press() {},
+    }),
+  )
+  return { now, drawnOnly: (column) => column.field.readonly || column.field.type === 'one2many' }
 }
 
 // The same for a screen: leaving it, or a press anywhere off the list, saves the row. (A press on

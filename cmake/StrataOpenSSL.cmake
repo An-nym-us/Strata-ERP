@@ -49,10 +49,13 @@ get_filename_component(openssl_root "${OPENSSL_INCLUDE_DIR}" DIRECTORY)
 set(STRATA_OPENSSL "OpenSSL ${OPENSSL_VERSION} in ${openssl_root}, found through ${strata_openssl_way}" CACHE INTERNAL "The OpenSSL this build uses")
 message(STATUS "Strata: ${STRATA_OPENSSL}")
 
-# Programs find OpenSSL's library next to them on Windows: it is copied there.
+# Programs find OpenSSL's library next to them on Windows, and on Linux one that is not the system's: it is copied there.
 set(STRATA_OPENSSL_DLLS "")
 if(WIN32)
   file(GLOB STRATA_OPENSSL_DLLS "${openssl_root}/bin/libcrypto-3*.dll" "${openssl_root}/bin/libssl-3*.dll")
+elseif(OPENSSL_ROOT_DIR)
+  get_filename_component(openssl_libraries "${OPENSSL_CRYPTO_LIBRARY}" DIRECTORY)
+  file(GLOB STRATA_OPENSSL_DLLS "${openssl_libraries}/libcrypto.so.3" "${openssl_libraries}/libssl.so.3")
 endif()
 
 # libssl, for encrypted connections. The PostgreSQL package for Windows has the library itself but not the small

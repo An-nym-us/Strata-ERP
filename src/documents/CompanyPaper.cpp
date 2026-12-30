@@ -1,18 +1,22 @@
 // Reading how a company wants its documents (CompanyPaper.h) from its settings.
 #include "documents/CompanyPaper.h"
+#include "base/models/res_partner.h"
+#include "basics/Values.h"
+#include "basics/WorkMeasure.h"
+#include "documents/Document.h"
+#include "documents/Paper.h"
 
 #include "Strata/BaseModels.h"
-#include <base/models/ir_attachment.h>
-#include <base/models/ir_wording.h>
+#include "basics/UnicodeLibrary.h"
 #include "records/Environment.h"
+#include <base/models/ir_attachment.h>
 
-#ifdef _WIN32
-#	include <icu.h>
-#else
-#	include <unicode/ulocdata.h>
-#endif
-
-#include <map>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Documents
 {
@@ -20,12 +24,14 @@ namespace Strata::Documents
 	namespace
 	{
 
-		constexpr int64_t MostLogoBytes = int64_t(4) * 1024 * 1024; // a larger one is a photograph, not a logo
+		constexpr int64_t MostLogoBytes = int64_t{4} * 1024 * 1024; // a larger one is a photograph, not a logo
 
 		std::string TextIn(const FRecordset& Record, const char* Field)
 		{
 			const FValue Value = Record.Get(Field);
-			return Value.IsNull() ? std::string() : std::string(Value.AsStr());
+			const std::string_view Text = Value.IsNull() ? std::string_view() : Value.AsStr();
+			Core::FWorkMeasure::CountAnswer(Text.size());
+			return std::string(Text);
 		}
 
 	} // namespace
@@ -36,6 +42,7 @@ namespace Strata::Documents
 		while (!Text.empty())
 		{
 			const size_t End = std::min(Text.find('\n'), Text.size());
+			Core::FWorkMeasure::CountAnswer((3 * sizeof(std::string)) + End); // a line of nothing takes a place in the list, too
 			Out.emplace_back(Text.substr(0, End));
 			Text.remove_prefix(std::min(End + 1, Text.size()));
 		}
@@ -82,7 +89,7 @@ namespace Strata::Documents
 
 	std::pair<double, double> PaperOf(const FRecordset& Company)
 	{
-		static const std::map<std::string, std::pair<double, double>> Known{{"a4", {210, 297}}, {"letter", {215.9, 279.4}}, {"legal", {215.9, 355.6}}, {"a5", {148, 210}}};
+		static constexpr auto Known = FixedMap<std::string_view, std::pair<double, double>>({{"a4", {210, 297}}, {"letter", {215.9, 279.4}}, {"legal", {215.9, 355.6}}, {"a5", {148, 210}}});
 		const std::string Format = TextIn(Company, "paper_format");
 		const auto Found = Known.find(Format);
 		if (Found != Known.end())
@@ -94,7 +101,8 @@ namespace Strata::Documents
 			return {Company.Get("paper_width").AsFloat(), Company.Get("paper_height").AsFloat()};
 		}
 		const FRecordset Country = Company.Related("country_id");
-		int32_t Height = 297, Width = 210;
+		int32_t Height = 297;
+		int32_t Width = 210;
 		UErrorCode Trouble = U_ZERO_ERROR;
 		if (!Country.IsEmpty())
 		{

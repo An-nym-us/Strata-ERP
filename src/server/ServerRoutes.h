@@ -3,8 +3,11 @@
 #include "login/Auth.h"
 #include "server/ServerReply.h"
 
-#include <map>
+#include <Strata/sdk/SdkChecks.h>
+#include <Strata/sdk/SdkFixed.h>
+
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Strata::Server
@@ -13,7 +16,13 @@ namespace Strata::Server
 	std::vector<std::string> SplitPath(const std::string& Path);
 
 	// The first words after /api in the paths there are, besides /api/session, with what may follow.
-	const std::map<std::string, std::vector<std::string>>& KnownPaths();
+	struct FKnownPath
+	{
+		std::string_view First;
+		TFixedList<std::string_view, 7> Rest;
+	};
+	TListView<const FKnownPath> KnownPaths();
+	bool IsKnownPath(std::string_view First);
 
 	// Answers a path under /api (Handle() turned the others away).
 	FReply Route(const Core::Auth::FWho& Who, const std::string& Method, const std::string& Path, const std::string& Body);

@@ -10,14 +10,17 @@ import {
   SQL_POSTGRES_ACTIVITY,
   SQL_POSTGRES_CHECKPOINTS_NEW,
   SQL_POSTGRES_CHECKPOINTS_OLD,
+  SQL_POSTGRES_DATABASE_SIZE,
   SQL_POSTGRES_DATABASE_STATS,
-  SQL_POSTGRES_DATABASES,
+  SQL_POSTGRES_FROZEN_XID_AGE,
   SQL_POSTGRES_RECOVERY,
   SQL_POSTGRES_REPLICATION,
   SQL_POSTGRES_SERVER,
   SQL_POSTGRES_WAITING_LOCKS,
   SQL_TOP_STATEMENTS,
 } from './sql.mjs'
+
+export const DEFAULT_DATABASE_SIZE_INTERVAL_MS = 60 * 1000
 
 // Converts PostgreSQL bigint/numeric text or a number into a finite JavaScript number.
 function numberOf(value) {
@@ -76,6 +79,7 @@ async function readStatements(queryable) {
   ])
   const statements = []
   for (const row of result.rows) {
+    // review: which texts of a watched database are kept and shown, and whether values written into a statement can still be in them
     const text = keepStatementText(row.statement_text)
     if (text !== null) {
       statements.push({
@@ -89,22 +93,69 @@ async function readStatements(queryable) {
   return { statements_available: true, statements }
 }
 
+// Reads the injected clock as milliseconds since the epoch.
+function clockMilliseconds(clock) {
+  const value = clock()
+  return value instanceof Date ? value.getTime() : new Date(value).getTime()
+}
+
+// What every viewer reads when the size cannot be asked. PostgreSQL's own words may name a user, a database or a host.
+export const SIZE_FAILED = "The size of the databases could not be read; the hub's log says why."
+
+// Remembers the slow database size sum: when it was tried, the last good value (`bytes`) and whether the last try failed.
+function rememberDatabaseSize() {
+  let triedAt = null
+  return {
+    bytes: null,
+    hasFailed: false,
+    // Begins a try unless the last one is less than `intervalMs` ago, and says whether it did.
+    beginTry(now, intervalMs) {
+      const since = triedAt === null ? intervalMs : now - triedAt
+      const isDue = since < 0 || since >= intervalMs // below 0: the clock was set back
+      triedAt = isDue ? now : triedAt
+      return isDue
+    },
+    keep(bytes) {
+      this.bytes = bytes
+      this.hasFailed = false
+    },
+    noteFailure() {
+      this.hasFailed = true
+    },
+  }
+}
+
+// Asks for the database size only when its interval has passed, keeping the last good value. `sayFailure` gets PostgreSQL's words.
+async function readDatabaseSize(queryable, size, now, intervalMs, sayFailure) {
+  if (!size.beginTry(now, intervalMs)) {
+    return
+  }
+  try {
+    const row = (await queryable.query(SQL_POSTGRES_DATABASE_SIZE)).rows[0] ?? {}
+    size.keep(numberOf(row.database_size_bytes))
+  } catch (error) {
+    size.noteFailure()
+    sayFailure(error.message)
+  }
+}
+
 // Gathers all requested PostgreSQL statistics as one JSON-serializable sample object.
-export async function collectPostgresSample(queryable) {
+async function readPostgresSample(queryable, clock, databaseSizeIntervalMs, size, noteSizeFailure) {
   const database = (await queryable.query(SQL_POSTGRES_DATABASE_STATS)).rows[0] ?? {}
   const activity = summarizeActivity((await queryable.query(SQL_POSTGRES_ACTIVITY, ['unknown', 'none', 'idle in transaction', 'active', 'client backend'])).rows)
   const locks = (await queryable.query(SQL_POSTGRES_WAITING_LOCKS)).rows[0] ?? {}
-  const databases = (await queryable.query(SQL_POSTGRES_DATABASES)).rows[0] ?? {}
   const recovery = (await queryable.query(SQL_POSTGRES_RECOVERY)).rows[0] ?? {}
   const replication = (await queryable.query(SQL_POSTGRES_REPLICATION)).rows[0] ?? {}
   const server = (await queryable.query(SQL_POSTGRES_SERVER, ['server_version', 'server_version_num'])).rows[0] ?? {}
   const versionNumber = numberOf(server.server_version_number)
   const checkpoints = await readCheckpoints(queryable, versionNumber)
   const statementData = await readStatements(queryable)
+  const age = (await queryable.query(SQL_POSTGRES_FROZEN_XID_AGE)).rows[0] ?? {}
+  await readDatabaseSize(queryable, size, clockMilliseconds(clock), databaseSizeIntervalMs, noteSizeFailure)
   const blocksHit = numberOf(database.blocks_hit)
   const blocksRead = numberOf(database.blocks_read)
   const totalBlocks = blocksHit + blocksRead
-  return {
+  const sample = {
     commits: numberOf(database.commits),
     rollbacks: numberOf(database.rollbacks),
     cache_hit_ratio: totalBlocks > 0 ? blocksHit / totalBlocks : null,
@@ -115,12 +166,39 @@ export async function collectPostgresSample(queryable) {
     oldest_transaction_seconds: activity.oldest_transaction_seconds,
     longest_statement_seconds: activity.longest_statement_seconds,
     waiting_locks: numberOf(locks.waiting_locks),
-    database_size_bytes: numberOf(databases.database_size_bytes),
-    frozen_xid_age: numberOf(databases.frozen_xid_age),
+    database_size_bytes: size.bytes,
+    frozen_xid_age: numberOf(age.frozen_xid_age),
     in_recovery: Boolean(recovery.in_recovery),
     replication_lag_seconds: numberOf(replication.replication_lag_seconds),
     checkpoints,
     server: { version: String(server.server_version ?? ''), started_at: isoTime(server.postmaster_start_time) },
     ...statementData,
   }
+  if (size.hasFailed) {
+    sample.collector_errors = { database_size: SIZE_FAILED }
+  }
+  return sample
+}
+
+// Gathers one PostgreSQL sample with a fresh size cache; repeated reports use createPostgresCollector.
+export function collectPostgresSample(queryable, options = {}) {
+  return readPostgresSample(
+    queryable,
+    options.clock ?? (() => new Date()),
+    options.databaseSizeIntervalMs ?? DEFAULT_DATABASE_SIZE_INTERVAL_MS,
+    rememberDatabaseSize(),
+    options.noteSizeFailure ?? (() => {}),
+  )
+}
+
+// Creates a collector whose reports remember the last good database size and ask for it at most once per interval.
+// `noteSizeFailure` gets the reason when it cannot be read, for the hub's log.
+export function createPostgresCollector({
+  queryable,
+  clock = () => new Date(),
+  databaseSizeIntervalMs = DEFAULT_DATABASE_SIZE_INTERVAL_MS,
+  noteSizeFailure = () => {},
+}) {
+  const size = rememberDatabaseSize()
+  return () => readPostgresSample(queryable, clock, databaseSizeIntervalMs, size, noteSizeFailure)
 }

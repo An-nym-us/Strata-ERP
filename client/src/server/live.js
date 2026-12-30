@@ -14,6 +14,9 @@ const AWAY = 5000 // between two tries while the server cannot be reached
 const screens = new Set()
 let touched = 0 // when the person last did something
 
+const neverSaid = () => {
+  throw new Error('A screen asks for what is followed, and never said how it reads itself again (follow).')
+}
 const copy = (value) => JSON.parse(JSON.stringify(value))
 
 // What is new in an answer that shows records: `changed`, the ids of those that read differently; `fresh`, of those that were not
@@ -26,21 +29,22 @@ export function newsOf(before, now) {
   return { fresh, changed, moved: rows(before).map((record) => record.id).join() !== rows(now).map((record) => record.id).join() }
 }
 
-// `reload(true)` reads the screen again where it stands, nothing said. `options`:
+// Gives { ask, begin, follow, show, state, stop }. `follow(reload, options)` says how the screen follows what others save:
+// `reload(true)` reads it again where it stands, nothing said, and `options` are:
 //   busy()      the person is in the middle of something a reload would disturb (typing in a row, dragging a card)
 //   atOnce      shown also while the screen is in use: nothing in it is pressed by its place
 //   records()   the records the screen holds: those that changed do so in place while the rest waits
 //   news(them)  instead of reading again: the new answers, [{ model, action, body, answer, before, mine }] (a form asks first)
 //   open()      the record the screen is about, { model, id }, or null: who else has it open is in `others`
-// Gives { ask, begin, show, state }. `begin()` is called where reading starts: what was asked before is no longer on the screen.
+// `begin()` is called where reading starts: what was asked before is no longer on the screen.
 // `state`: { waiting, others, lit }: how many new records of others wait to be shown (null for nothing, 0 for other changes of
 // theirs), who else is there, and the ids that light up. What the person changed themselves (the server says so: `mine`) is
 // never offered to them: it shows at once, or once they are done with what they are in the middle of.
-export function useLive(reload, options = {}) {
+export function useLive() {
   const state = reactive({ waiting: null, others: [], lit: new Set() })
-  const screen = { options, state, questions: new Map(), held: null, following: false, fresh: new Set(), later: false }
+  const screen = { reload: neverSaid, options: {}, state, questions: new Map(), held: null, following: 0, fresh: new Set(), later: false }
   const begin = () => {
-    screen.held = screen.following ? screen.questions : null
+    screen.held = screen.following ? screen.questions : null // following: how many times it is read again by itself at this moment
     screen.questions = new Map()
     screen.fresh = new Set()
     screen.later = false
@@ -48,14 +52,17 @@ export function useLive(reload, options = {}) {
   }
   // Asks as api.model does, for what stays on the screen.
   const ask = async (model, action, body, quiet) => {
+    if (screen.reload === neverSaid) {
+      neverSaid() // at its first question: otherwise it would only be seen once somebody else saves something
+    }
     const key = JSON.stringify([model, action, body])
     const known = screen.following && screen.held && screen.held.get(key)
-    const questions = screen.questions
+    const {questions} = screen
     if (known) {
       questions.set(key, known)
       return copy(known.answer)
     }
-    const { live, ...answer } = await api.model(model, action, { ...body, live: true }, quiet || screen.following)
+    const { live, ...answer } = await api.model(model, action, { ...body, live: true }, quiet || screen.following > 0)
     if (live) {
       questions.set(key, { model, action, body: api.bodyOf(action, body), basis: live, answer: copy(answer) })
     }
@@ -65,27 +72,32 @@ export function useLive(reload, options = {}) {
     ids.forEach((id) => state.lit.add(id))
     setTimeout(() => ids.forEach((id) => state.lit.delete(id)), LIT)
   }
+  const countReading = (by) => {
+    screen.following += by
+  }
   const show = async (lit = [...screen.fresh]) => {
-    screen.following = true
+    countReading(1)
     try {
-      await reload(true)
+      await screen.reload(true)
     } finally {
-      screen.following = false
+      countReading(-1)
     }
     light(lit)
   }
   // Puts what changed into the records that stay where they are. Gives the ids of those that were not so already.
   const patch = (answers) => {
+    const { options } = screen
     const held = options.records ? options.records() : []
     const now = new Map(answers.flatMap(({ answer }) => (answer && answer.records) || []).map((record) => [record.id, record]))
     const other = held.filter((record) => record && now.has(record.id) && Object.entries(now.get(record.id)).some(([name, value]) => JSON.stringify(record[name]) !== JSON.stringify(value)))
     other.forEach((record) => Object.assign(record, copy(now.get(record.id))))
     return other.map((record) => record.id)
   }
-  const isBusy = () => Boolean(options.busy && options.busy())
-  const inUse = () => isBusy() || (!options.atOnce && Date.now() - touched < USED)
+  const isBusy = () => Boolean(screen.options.busy && screen.options.busy())
+  const inUse = () => isBusy() || (!screen.options.atOnce && Date.now() - touched < USED)
   // Some of its questions have other answers now.
   screen.take = async (answers) => {
+    const { options } = screen
     if (options.news) {
       options.news(answers)
       return
@@ -115,12 +127,18 @@ export function useLive(reload, options = {}) {
   if (getCurrentInstance()) {
     onBeforeUnmount(() => screens.delete(screen))
   }
-  return { ask, begin, show: () => show(), state, stop: () => screens.delete(screen) }
+  // review: a screen says how it is read again at the end of its setup (follow), once everything it uses is there, and no longer
+  // where it begins: a new screen that forgets it, or asks before it, is told so at its first question
+  const follow = (reload, options = {}) => Object.assign(screen, { reload, options })
+  return { ask, begin, follow, show: () => show(), state, stop: () => screens.delete(screen) }
 }
 
 // Sends the questions of all that is on screen, `from` one of them on where there are more than fit. Gives how long to wait
 // before the next time, and null once the server says that the settings have this off.
 let from = 0
+const goOn = (count) => {
+  from = count > MOST ? from + MOST : 0
+}
 export async function lookOnce() {
   const all = [...screens].filter((screen) => !(screen.options.skip && screen.options.skip())).flatMap((screen) => [...screen.questions].map(([key, question]) => ({ screen, key, question, questions: screen.questions })))
   const about = [...screens].find((screen) => screen.options.open && screen.options.open())
@@ -136,7 +154,7 @@ export async function lookOnce() {
   if (got.later) {
     return got.wait // too many look at this moment
   }
-  from = all.length > MOST ? from + MOST : 0
+  goOn(all.length)
   if (about && JSON.stringify(about.state.others) !== JSON.stringify(got.others)) {
     about.state.others = got.others
   }

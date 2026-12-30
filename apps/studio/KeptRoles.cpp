@@ -1,0 +1,409 @@
+// Keeping parts of a screen from people while roles and apps go (KeptRoles.h).
+#include "Changes.h"
+#include "KeptRoles.h"
+#include "Screen.h"
+#include "studio/Documents.h"
+
+#include <Strata/Base.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+using namespace Strata;
+
+namespace
+{
+	constexpr uint32_t MostVersions = 100; // read of one screen, as many as its history tells of
+	constexpr const char* Elsewhere = "";  // stands for the parts of the apps something may be in without a change that says so
+
+	bool KeepsToRoles(const Studio::FDocument& Change)
+	{
+		return Studio::TextOf(Change, "do") == "roles";
+	}
+
+	// The list of roles in a change, empty where it names none.
+	Studio::FDocument ListedRoles(const Studio::FDocument& Change)
+	{
+		const Studio::FDocument None = Studio::FDocument::array();
+		return Studio::ListOf(Change, "roles", None);
+	}
+
+	// Whether two changes are about parts of the same kind and name. Their numbers are not asked: a part without a name gets
+	// another one as soon as something of its kind comes or goes before it.
+	bool IsSamePart(const Studio::FDocument& One, const Studio::FDocument& Other)
+	{
+		const Studio::FDocument Mine = Studio::PlaceOf(One, "what");
+		const Studio::FDocument Theirs = Studio::PlaceOf(Other, "what");
+		return Studio::TextOf(Mine, "tag") == Studio::TextOf(Theirs, "tag") && Studio::TextOf(Mine, "name") == Studio::TextOf(Theirs, "name");
+	}
+
+	// Follows a list of changes: what each puts where, and which roles that asks for by what it is put into.
+	// review: an element is known by its place. Of several alike, their places after a move may name another one than before it.
+	class FPlacing
+	{
+	public:
+		explicit FPlacing(const Studio::FDocument& InChanges)
+			: Changes(InChanges), Steps(InChanges.size())
+		{
+			for (size_t At = 0; At < Changes.size(); ++At)
+			{
+				Read(At);
+			}
+		}
+		FPlacing(const FPlacing&) = delete;
+		FPlacing& operator=(const FPlacing&) = delete;
+		FPlacing(FPlacing&&) = delete;
+		FPlacing& operator=(FPlacing&&) = delete;
+		~FPlacing() = default;
+
+		// All that is kept to roles, each as a change that says so: what is named, and what is put into that.
+		[[nodiscard]] Studio::FDocument Keeping() const
+		{
+			Studio::FDocument Out = Studio::FDocument::array();
+			for (size_t At = 0; At < Steps.size(); ++At)
+			{
+				if (KeepsToRoles(Changes[At]))
+				{
+					Out.push_back(Changes[At]);
+				}
+				AppendRoles(At, Out);
+			}
+			return Out;
+		}
+
+		// Keeps what this change puts somewhere to the roles of what it is put into. Something new is not there without it.
+		void AppendRoles(size_t At, Studio::FDocument& Out) const
+		{
+			if (const Studio::FDocument* const What = Studio::MemberOf(Changes[At], "what"))
+			{
+				for (const Studio::FDocument& Roles : Steps.at(At).Roles)
+				{
+					Out.push_back({{"do", "roles"}, {"what", *What}, {"roles", Roles}});
+				}
+			}
+		}
+
+		[[nodiscard]] Studio::FDocument WithRoles(const std::vector<bool>& Fits) const
+		{
+			Studio::FDocument Out = Studio::FDocument::array();
+			std::vector<bool> Astray(Steps.size()); // what the change puts somewhere is not where it was meant to be
+			std::vector<bool> Replaced(Steps.size());
+			for (size_t At = 0; At < Steps.size(); ++At)
+			{
+				const FStep& Step = Steps.at(At);
+				Astray.at(At) = !Fits.at(At) || (Step.Neighbour && Astray.at(*Step.Neighbour)) || (Step.NewHolder && Replaced.at(*Step.NewHolder));
+				Replaced.at(At) = Astray.at(At) && !Step.Roles.empty();
+				if (Replaced.at(At))
+				{
+					AppendRoles(At, Out);
+				}
+				else if (Fits.at(At) || KeepsToRoles(Changes[At]))
+				{
+					Out.push_back(Changes[At]);
+				}
+			}
+			return Out;
+		}
+
+	private:
+		struct FStep
+		{
+			std::vector<Studio::FDocument> Roles{}; // lists of them: of all that holds what this change puts there
+			std::optional<size_t> Neighbour{};      // the change that put there what this one puts something beside
+			std::optional<size_t> NewHolder{};      // the change that added what this one puts something into
+		};
+		struct FStanding
+		{
+			std::string Holder{}; // Elsewhere where no change says what it stands in
+			size_t Step = 0;      // the change that put it there
+		};
+
+		const Studio::FDocument& Changes;
+		std::vector<FStep> Steps;
+		std::map<std::string, FStanding> Standing{}; // by KeyOf, as are the next two
+		std::map<std::string, size_t> Added{};
+		std::map<std::string, std::vector<Studio::FDocument>> RolesOn{};
+
+		static std::string KeyOf(const Studio::FDocument& Element, int64_t Nth)
+		{
+			return Studio::TextOf(Element, "tag") + "|" + Studio::TextOf(Element, "name") + "|" + std::to_string(Nth);
+		}
+		static std::string KeyAt(const Studio::FDocument& Change, const char* Key)
+		{
+			const Studio::FDocument Place = Studio::PlaceOf(Change, Key);
+			return KeyOf(Place, Studio::NumberOf(Place, "nth", 1));
+		}
+
+		void Read(size_t At)
+		{
+			const Studio::FDocument& Change = Changes[At];
+			const std::string Doing = Studio::TextOf(Change, "do");
+			if (Doing == "add")
+			{
+				const std::string Element = KeyOf(Studio::PlaceOf(Change, "new"), 1);
+				Added[Element] = At;
+				Put(At, Element);
+			}
+			else if (Doing == "move")
+			{
+				Put(At, KeyAt(Change, "what"));
+			}
+			else if (Doing == "roles")
+			{
+				const std::string Element = KeyAt(Change, "what");
+				const std::vector<Studio::FDocument> Roles(1, ListedRoles(Change));
+				RolesOn[Element].push_back(Roles.front());
+				AskWithin(Element, Roles);
+				if (IsOfApp(Element) || std::ranges::any_of(Standing, [&](const auto& One)
+				{ return IsOfApp(One.first) && IsWithin(One.first, Element); }))
+				{
+					KeepElsewhere(Element, Roles);
+				}
+			}
+		}
+
+		// Whether this is a part of an app's that others can be in.
+		[[nodiscard]] bool IsOfApp(const std::string& Element) const
+		{
+			return !Added.contains(Element) && Studio::CanHold(std::string_view(Element).substr(0, Element.find('|')));
+		}
+
+		// Asks for the roles of a part of the apps of all that may be in it, though no change says so.
+		void KeepElsewhere(const std::string& Part, const std::vector<Studio::FDocument>& Lists)
+		{
+			AddNew(RolesOn[Elsewhere], Lists);
+			AskWithin(Elsewhere, Lists, Part);
+		}
+
+		void Put(size_t At, const std::string& Element)
+		{
+			const std::string Where = Studio::TextOf(Changes[At], "where");
+			const std::string Target = KeyAt(Changes[At], "at");
+			FStanding Now{.Holder = Elsewhere, .Step = At};
+			if (Where == "before" || Where == "after")
+			{
+				if (const auto Beside = Standing.find(Target); Beside != Standing.end())
+				{
+					Now.Holder = Beside->second.Holder;
+					Steps.at(At).Neighbour = Beside->second.Step;
+				}
+			}
+			else
+			{
+				Now.Holder = Target;
+				if (const auto Made = Added.find(Target); Made != Added.end())
+				{
+					Steps.at(At).NewHolder = Made->second;
+				}
+			}
+			Standing[Element] = Now;
+			std::vector<Studio::FDocument> Around;
+			for (const std::string& Holder : HoldersOf(Element))
+			{
+				if (const auto Kept = RolesOn.find(Holder); Kept != RolesOn.end())
+				{
+					Around.insert(Around.end(), Kept->second.begin(), Kept->second.end());
+				}
+			}
+			AddNew(Steps.at(At).Roles, Around);
+			AskWithin(Element, Around);
+			if (IsOfApp(Element))
+			{
+				KeepElsewhere(Element, Around);
+			}
+		}
+
+		// All that an element stands in, the innermost first, and Elsewhere at the end: what that stands in no change says.
+		// Changes without a place may say a circle, which ends too.
+		[[nodiscard]] std::vector<std::string> HoldersOf(const std::string& Element) const
+		{
+			std::vector<std::string> Out;
+			std::string Last = Element;
+			for (auto Now = Standing.find(Last); Now != Standing.end() && Out.size() < Standing.size(); Now = Standing.find(Last))
+			{
+				Last = Now->second.Holder;
+				Out.push_back(Last);
+			}
+			if (Last != Elsewhere)
+			{
+				Out.emplace_back(Elsewhere);
+			}
+			return Out;
+		}
+
+		[[nodiscard]] bool IsWithin(const std::string& Element, const std::string& Holder) const
+		{
+			return std::ranges::count(HoldersOf(Element), Holder) > 0;
+		}
+
+		static void AddNew(std::vector<Studio::FDocument>& Known, const std::vector<Studio::FDocument>& Lists)
+		{
+			for (const Studio::FDocument& Roles : Lists)
+			{
+				if (std::ranges::find(Known, Roles) == Known.end())
+				{
+					Known.push_back(Roles);
+				}
+			}
+		}
+
+		// `But`: the element that is kept to these roles itself.
+		void AskWithin(const std::string& Holder, const std::vector<Studio::FDocument>& Lists, const std::string& But = "")
+		{
+			for (const auto& [Element, Where] : Standing)
+			{
+				if (!Lists.empty() && Element != But && IsWithin(Element, Holder))
+				{
+					AddNew(Steps.at(Where.Step).Roles, Lists);
+				}
+			}
+		}
+	};
+
+	bool IsRoleThere(const FEnv& System, const std::string& Role)
+	{
+		const FRecordset Found = System.Ref(Role, false);
+		// One that was deleted keeps the name it was exported by.
+		return !Found.IsEmpty() && Found.Model() == "res.groups" && !Found.Exists().IsEmpty();
+	}
+
+	// The versions of a screen that were published, the newest first, which is what is published now.
+	FRecordset PublishedOn(const FRecordset& View, uint32_t Most)
+	{
+		return Base::Search(View.Env()["studio.screen"], FDomain{{.Field = "view_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(View.Id())}, {.Field = "state", .OperatorCode = ST_NE, .Value = "draft"}}.OrderBy("number desc").Limit(Most));
+	}
+
+	// All that a version of a screen, or none, keeps to roles, where that is now.
+	Studio::FDocument KeptIn(const FRecordset& Version)
+	{
+		const Studio::FDocument Had = Version.IsEmpty() ? Studio::FDocument::array() : Studio::Standing(Version)["content"];
+		return FPlacing(Had).Keeping();
+	}
+
+	// Those of these changes that keep a part to a role which is not there, unless a version that was published kept that part to
+	// the same roles.
+	std::vector<Studio::FDocument> KeptAnew(const FRecordset& View, const Studio::FDocument& Changes)
+	{
+		std::vector<Studio::FDocument> New;
+		std::ranges::copy_if(Changes, std::back_inserter(New), [&](const Studio::FDocument& Change)
+		{ return std::ranges::any_of(Studio::RolesNamed(Change), [&](const std::string& Role)
+		  { return !IsRoleThere(View.Env(), Role); }); });
+		if (!New.empty()) // untested (always so): it only spares reading the versions
+		{
+			for (const FRecordset&& Version : PublishedOn(View, MostVersions))
+			{
+				const Studio::FDocument Kept = KeptIn(Version);
+				std::erase_if(New, [&](const Studio::FDocument& Change)
+				{ return std::ranges::any_of(Kept, [&](const Studio::FDocument& Had)
+				  { return IsSamePart(Had, Change) && ListedRoles(Had) == ListedRoles(Change); }); });
+			}
+		}
+		return New;
+	}
+
+	// The change with those of its roles that are there.
+	Studio::FDocument WithRolesLeft(const FEnv& System, Studio::FDocument Change)
+	{
+		std::vector<std::string> There = Studio::RolesNamed(Change);
+		std::erase_if(There, [&](const std::string& Role)
+		{ return !IsRoleThere(System, Role); });
+		Change["roles"] = There;
+		return Change;
+	}
+
+	// The change with the roles `Published` keeps its part to, once for each list of them.
+	std::vector<Studio::FDocument> AsPublished(const Studio::FDocument& Change, const Studio::FDocument& Published)
+	{
+		std::vector<Studio::FDocument> Out;
+		for (const Studio::FDocument& Had : Published)
+		{
+			if (IsSamePart(Had, Change))
+			{
+				Out.push_back(Change);
+				Out.back()["roles"] = ListedRoles(Had);
+			}
+		}
+		return Out;
+	}
+} // namespace
+
+std::string Studio::MissingRole(const FRecordset& View, const FDocument& Changes)
+{
+	for (const FDocument& Change : KeptAnew(View, Changes))
+	{
+		for (const std::string& Role : RolesNamed(Change))
+		{
+			if (!IsRoleThere(View.Env(), Role))
+			{
+				return Role;
+			}
+		}
+	}
+	return "";
+}
+
+Studio::FDocument Studio::WithRolesThere(const FRecordset& View, const FDocument& Changes)
+{
+	const std::vector<FDocument> New = KeptAnew(View, Changes);
+	FDocument Out = Changes;
+	if (New.empty())
+	{
+		return Out;
+	}
+	const FDocument Published = KeptIn(PublishedOn(View, 1));
+	const FPlacing Placing(Changes);
+	Out = FDocument::array();
+	const auto KeepAsPublished = [&](const FDocument& Change)
+	{
+		for (const FDocument& Kept : AsPublished(Change, Published))
+		{
+			if (std::ranges::find(Changes, Kept) == Changes.end()) // the same may be said of it already
+			{
+				Out.push_back(Kept);
+			}
+		}
+	};
+	// Whether these are the roles of a change that goes, as none of them is left.
+	const auto AreGone = [&](const FDocument& Roles)
+	{
+		return std::ranges::any_of(New, [&](const FDocument& Change)
+		{ return ListedRoles(Change) == Roles && ListedRoles(WithRolesLeft(View.Env(), Change)).empty(); });
+	};
+	for (size_t At = 0; At < Changes.size(); ++At)
+	{
+		const FDocument& Change = Changes[At];
+		FDocument Within = FDocument::array(); // what is put into something that loses its roles
+		Placing.AppendRoles(At, Within);
+		for (const FDocument& Kept : Within)
+		{
+			if (AreGone(ListedRoles(Kept)))
+			{
+				KeepAsPublished(Kept);
+			}
+		}
+		if (std::ranges::find(New, Change) == New.end())
+		{
+			Out.push_back(Change);
+		}
+		else if (AreGone(ListedRoles(Change)))
+		{
+			KeepAsPublished(Change);
+		}
+		else
+		{
+			Out.push_back(WithRolesLeft(View.Env(), Change));
+		}
+	}
+	return Out;
+}
+
+Studio::FDocument Studio::WithRolesOfLost(const FDocument& Changes, const std::vector<bool>& Fits)
+{
+	return FPlacing(Changes).WithRoles(Fits);
+}

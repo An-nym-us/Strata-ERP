@@ -18,7 +18,7 @@ const KNOWN = {
 // resolved from the file's folder. The SDK's own <Strata/...> headers are the one exception: the SDK is
 // allowed in every part.
 export const included = (file, text) =>
-  [...text.matchAll(/^[ \t]*#[ \t]*include[ \t]*([<"])([^>"]+)[>"]/gm)]
+  [...text.matchAll(/^[ \t]*#[ \t]*include[ \t]*([<"])([^>"]+)[>"]/gmu)]
     .map((one) => ({ opening: one[1], header: one[2] }))
     .filter(({ opening, header }) => !(opening === '<' && header.startsWith('Strata/')))
     .map(({ header }) => {
@@ -42,17 +42,17 @@ const partOf = (file) => (file.startsWith('apps/base/') ? 'base' : file.split('/
 // The host knows of no app but base, which it is built with; base's model headers are included by apps, so they include
 // only the SDK, one another and the standard library.
 function appProblems(files) {
-  const apps = new Set(files.filter((one) => /^apps\/\w+\/app\.json$/.test(one)).map((one) => one.split('/')[1]))
+  const apps = new Set(files.filter((one) => /^apps\/\w+\/app\.json$/u.test(one)).map((one) => one.split('/')[1]))
   const problems = []
   for (const file of files.filter((one) => one.startsWith('src/') && isCpp(one))) {
-    for (const [line, app] of read(file).matchAll(/^#include [<"](\w+)\/.*$/gm)) {
+    for (const [line, app] of read(file).matchAll(/^#include [<"](\w+)\/.*$/gmu)) {
       if (apps.has(app) && app !== 'base') {
         problems.push(`${file}: ${line}, but the host knows of no app except base`)
       }
     }
   }
-  for (const file of files.filter((one) => /^apps\/base\/models\/\w+\.h$/.test(one))) {
-    for (const [line] of [...read(file).matchAll(/^#include .*$/gm)].filter(([line]) => !/^#include <(Strata\/\w+\.h|base\/models\/\w+\.h|\w+)>/.test(line))) {
+  for (const file of files.filter((one) => /^apps\/base\/models\/\w+\.h$/u.test(one))) {
+    for (const [line] of [...read(file).matchAll(/^#include .*$/gmu)].filter(([one]) => !/^#include <(Strata\/\w+\.h|base\/models\/\w+\.h|\w+)>/u.test(one))) {
       problems.push(`${file}: ${line}, but apps include this header: only <Strata/...>, <base/models/...> and the standard library`)
     }
   }
@@ -85,7 +85,7 @@ export function partProblems() {
   const problems = []
   const seen = new Set()
   const files = projectFiles()
-  for (const file of files.filter((one) => /^(src\/\w+|apps\/base)\//.test(one) && isCpp(one))) {
+  for (const file of files.filter((one) => /^(src\/\w+|apps\/base)\//u.test(one) && isCpp(one))) {
     problems.push(...includeProblems(file, read(file), seen))
   }
   return [...problems, ...appProblems(files), ...Object.keys(KNOWN).filter((one) => !seen.has(one)).map((one) => `tools/parts.mjs still lists "${one}", which is no longer so: take it off`)]

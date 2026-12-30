@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Studio is a page of its own (Studio.cpp, /studio): the menu opens it in the same window. It stands
+         under Settings because the home screen shows only apps that open records. -->
+    <record id="studio_action" model="ir.actions.act_url">
+        <field name="name">Studio</field>
+        <field name="url">/studio</field>
+        <field name="target">self</field>
+    </record>
+    <menuitem id="menu_studio" name="Studio" parent="base.menu_administration" sequence="5" action="studio_action" groups="base.group_system"/>
+</odoo>

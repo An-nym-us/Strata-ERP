@@ -1,8 +1,16 @@
 // Strata: API keys: making, listing and revoking them, and whose one is.
 #include "login/ApiKeys.h"
+#include "Strata/Base.h"
+#include "login/Auth.h"
 
 #include "basics/Crypto.h"
 #include "login/AuthParts.h"
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include <Strata/BaseModels.h>
 
@@ -10,8 +18,8 @@ namespace Strata::Core::Auth
 {
 	FWho ByKey(std::string_view Key)
 	{
-		FSystem SystemLogin;
-		const FRecordset Rows = Base::Search(SystemLogin.Env["res.users.apikeys"], FDomain{{"index", ST_EQ, Key.substr(0, 8)}});
+		FSystem const SystemLogin;
+		const FRecordset Rows = Base::Search(SystemLogin.Env["res.users.apikeys"], FDomain{{.Field = "index", .OperatorCode = ST_EQ, .Value = Key.substr(0, 8)}});
 		const std::string Hash = Crypto::Sha256Hex(Key);
 		const int64_t At = FDatetimeValue::Now().Micros;
 		for (uint32_t Index = 0; Index < Rows.Num(); ++Index)
@@ -21,7 +29,7 @@ namespace Strata::Core::Auth
 			bool bReplace = false;
 			// A key made here is long and random: its SHA-256 is kept. A key an Odoo database
 			// brought is kept the way Odoo kept it.
-			const bool bSame = Kept.rfind("$sha256$", 0) == 0 ? Crypto::SameSecret(std::string_view(Kept).substr(8), Hash) : Crypto::CheckPassword(Key, Kept, bReplace);
+			const bool bSame = Kept.starts_with("$sha256$") ? Crypto::SameSecret(std::string_view(Kept).substr(8), Hash) : Crypto::CheckPassword(Key, Kept, bReplace);
 			if (!bSame)
 			{
 				continue;
@@ -34,7 +42,7 @@ namespace Strata::Core::Auth
 			{
 				return {};
 			}
-			return FWho{User.Id(), false, false, true, false, {}};
+			return FWho{.Uid = User.Id(), .bMustChange = false, .bMustSetUp = false, .bKey = true, .bNoted = false, .Companies = {}};
 		}
 		return {};
 	}
@@ -57,8 +65,8 @@ namespace Strata::Core::Auth
 
 	std::vector<FKey> Keys(st_id Uid)
 	{
-		FSystem SystemLogin;
-		const FRecordset Rows = Base::Search(SystemLogin.Env["res.users.apikeys"], FDomain{{"user_id", ST_EQ, FValue::Ref(Uid)}}.OrderBy("id"));
+		FSystem const SystemLogin;
+		const FRecordset Rows = Base::Search(SystemLogin.Env["res.users.apikeys"], FDomain{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Uid)}}.OrderBy("id"));
 		std::vector<FKey> Out;
 		for (uint32_t Index = 0; Index < Rows.Num(); ++Index)
 		{
@@ -75,9 +83,9 @@ namespace Strata::Core::Auth
 
 	bool RevokeKey(st_id Uid, st_id KeyId, bool bAny)
 	{
-		FSystem SystemLogin;
+		FSystem const SystemLogin;
 		const FRecordset Key = SystemLogin.Env["res.users.apikeys"].Browse({KeyId}).Exists();
-		if (Key.IsEmpty() || (!bAny && Key.Related("user_id").Id() != Uid))
+		if (Key.IsEmpty() || !MayTakeFrom(SystemLogin.Env, Uid, Key.Related("user_id").Id(), bAny))
 		{
 			return false;
 		}

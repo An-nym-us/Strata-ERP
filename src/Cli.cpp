@@ -1,13 +1,22 @@
 // The `strata` command: scaffold an app, list mounted apps, check how they fit together, describe the models, serve them.
 #include "commands/Commands.h"
+#include "Strata/Host.h"
+#include "server/ServerSettings.h"
 
 #include "basics/ChildProcess.h"
 #include "basics/Secrets.h"
 #include "basics/Text.h"
+#include "basics/WithoutThrowing.h"
+#include "crashes/CrashCatcher.h"
+#include "mounting/LibraryFile.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <exception>
+#include <filesystem>
 #include <iostream>
+#include <string>
+#include <vector>
 
 using namespace Strata;
 using namespace Strata::Commands;
@@ -17,11 +26,18 @@ namespace
 
 	int ListApps(const FArguments& Args)
 	{
-		if (Args.empty())
+		std::vector<std::string> Left;
+		Server::FServerSettings Settings = ReadSettings(Args, Left);
+		TakeAppsFolder(Left, Settings);
+		if (!Left.empty() || Settings.AppsFolders.empty())
 		{
 			return Usage();
 		}
-		Mount(Args[0]);
+		bool bAll = false;
+		if (!MountTyped(Args, Settings, bAll))
+		{
+			return 1;
+		}
 		for (const Host::FAppInfo& Info : Host::Apps())
 		{
 			std::cout << Info.Name << " " << Info.Version;
@@ -44,18 +60,24 @@ namespace
 			}
 			std::cout << "\n";
 		}
-		return 0;
+		return bAll ? 0 : 1;
 	}
 
 	int DescribeModels(const FArguments& Args)
 	{
-		if (Args.size() < 2)
+		std::vector<std::string> Apps;
+		Server::FServerSettings Settings = ReadSettings(Args, Apps);
+		if (Apps.size() < 2)
 		{
 			return Usage();
 		}
-		Mount(Args[0]);
+		TakeAppsFolder(Apps, Settings);
+		if (bool bAll = false; !MountTyped(Args, Settings, bAll))
+		{
+			return 1;
+		}
 		std::string ErrorText;
-		if (!Host::Open("memory", ErrorText) || !Host::Install(std::vector<std::string>(Args.begin() + 1, Args.end()), ErrorText))
+		if (!Host::Open("memory", ErrorText) || !Host::Install(Apps, ErrorText))
 		{
 			std::cerr << "install failed: " << ErrorText << "\n";
 			return 1;
@@ -67,7 +89,7 @@ namespace
 	// strata config: a settings file to begin with. One that is there is never written over.
 	int WriteSettingsFile(const FArguments& Args)
 	{
-		const std::string File = Args.empty() ? "strata.conf" : Args[0];
+		const std::string File = Args.empty() ? "strata.conf" : Args.front();
 		if (Args.size() > 1)
 		{
 			return Usage();
@@ -86,16 +108,8 @@ namespace
 		return 0;
 	}
 
-} // namespace
-
-int main(int argc, char** argv)
-{
-	Core::KeepRunningWhenReadersLeave();
-	Core::KeepNewFilesPrivate();
-	const std::vector<std::string> Words = Core::WordsOfThisProgram(argc, argv);
-	const std::string CommandName = Words.size() > 1 ? Words[1] : "";
-	const std::vector<std::string> Args(Words.begin() + static_cast<ptrdiff_t>(std::min<size_t>(Words.size(), 2)), Words.end());
-	try
+	// Does what the command line asks for; what it gives is what the program ends with.
+	int RunCommand(const std::string& CommandName, const FArguments& Args)
 	{
 		if (CommandName == "new")
 		{
@@ -107,7 +121,7 @@ int main(int argc, char** argv)
 		}
 		if (CommandName == "apps")
 		{
-			return CheckApps(Args);
+			return !Args.empty() && Args.front() == "allow" ? AllowApps({Args.begin() + 1, Args.end()}) : CheckApps(Args);
 		}
 		if (CommandName == "describe")
 		{
@@ -137,11 +151,29 @@ int main(int argc, char** argv)
 		{
 			return ChangePassword(Args);
 		}
+		return Usage();
+	}
+
+} // namespace
+
+int main(int argc, const char* const* argv)
+{
+	const Crashes::FStopsCatchingCrashes LastOfAll;
+	try
+	{
+		Core::LoadLibrariesFromOwnFolders(); // untested: nothing it is told by a command loads one by its bare name today
+		Core::KeepRunningWhenReadersLeave();
+		Core::KeepNewFilesPrivate();
+		const std::vector<std::string> Words = Core::WordsOfThisProgram(argc, argv);
+		const std::string CommandName = Words.size() > 1 ? Words.at(1) : "";
+		const std::vector<std::string> Args(Words.begin() + static_cast<ptrdiff_t>(std::min<size_t>(Words.size(), 2)), Words.end());
+		const Host::FProgramRun Run;
+		return RunCommand(CommandName, Args);
 	}
 	catch (const std::exception& Exception)
 	{
-		std::cerr << "error: " << Exception.what() << "\n";
+		Core::WithoutThrowing("saying why the command failed", [&Exception]
+		{ std::cerr << "error: " << Exception.what() << "\n"; });
 		return 1;
 	}
-	return Usage();
 }

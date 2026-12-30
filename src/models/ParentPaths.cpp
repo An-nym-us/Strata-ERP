@@ -2,13 +2,24 @@
 // in for the records of a model that has just begun to keep it. The paths hold digits and "/" alone, so a path followed by
 // "%" is a pattern that means what it says; it goes to the database as a value, never as part of the statement.
 #include "models/ParentPaths.h"
+#include "basics/Values.h"
+#include "basics/WorkMeasure.h"
+#include "models/ModelClass.h"
+#include "storage/Store.h"
 
 #include <Strata/Sdk.h>
 
 #include <algorithm>
-#include <charconv>
+#include <cstddef>
+#include <functional>
+#include <iostream>
+#include <string>
+#include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -18,24 +29,31 @@ namespace Strata::Core
 
 		const std::string& PathColumn(const FModelClass& Model)
 		{
-			return Model.Fields[static_cast<size_t>(Model.ParentPathSlot)].Column;
+			return Model.Fields.at(static_cast<size_t>(Model.ParentPathSlot)).Column;
 		}
 		const std::string& ParentColumn(const FModelClass& Model)
 		{
-			return Model.Fields[static_cast<size_t>(Model.TreeParentSlot)].Column;
+			return Model.Fields.at(static_cast<size_t>(Model.TreeParentSlot)).Column;
 		}
 
-		// The paths the records have now, by id. A record that is not there, or has no path yet, has none here.
-		std::unordered_map<st_id, std::string> PathsOf(IStore& Store, const FModelClass& Model, const std::vector<st_id>& Ids)
+		// The paths the records have now, by id. A record that is not there, or has no path yet, has none here. What they take
+		// is told to `Page` while they are read: the paths of a long chain are long.
+		std::unordered_map<st_id, std::string> PathsOf(IStore& Store, const FModelClass& Model, const std::vector<st_id>& Ids, const FStorePage& Page)
 		{
-			std::unordered_map<st_id, std::string> Paths;
+			FStoreTerm Among;
+			Among.Column = "id";
+			Among.OperatorCode = ST_IN;
+			Among.Ids = Ids;
+			std::vector<st_id> Found;
+			std::vector<std::vector<FVal>> Rows;
 			// access: the callers ask: a move only after the parent may be written, a search only where the user may read every record
-			const std::vector<std::vector<FVal>> Rows = Store.Read(Model.Table, Ids, {PathColumn(Model)});
-			for (size_t Index = 0; Index < Ids.size() && Index < Rows.size(); ++Index)
+			Store.SearchRead(Model.Table, {Among}, Page, {PathColumn(Model)}, Found, Rows);
+			std::unordered_map<st_id, std::string> Paths;
+			for (size_t Index = 0; Index < Found.size(); ++Index)
 			{
-				if (!Rows[Index].empty() && Rows[Index][0].IsText()) // untested (without): a path is empty only between a record's insert and the writing of its path, in one step
+				if (Rows.at(Index).at(0).IsText()) // untested (without): a path is empty only between a record's insert and the writing of its path, in one step
 				{
-					Paths.emplace(Ids[Index], Rows[Index][0].StringValue);
+					Paths.emplace(Found.at(Index), std::move(Rows.at(Index).at(0).StringValue));
 				}
 			}
 			return Paths;
@@ -43,15 +61,16 @@ namespace Strata::Core
 
 		std::string PathOf(IStore& Store, const FModelClass& Model, st_id Id)
 		{
-			const std::unordered_map<st_id, std::string> Paths = PathsOf(Store, Model, {Id});
-			const auto Found = Paths.find(Id);
-			// untested: every record has its path from the moment it is made, and FillParentPaths gives one to those from before
-			if (Found == Paths.end())
+			// access: as PathsOf
+			std::vector<std::vector<FVal>> Rows = Store.Read(Model.Table, {Id}, {PathColumn(Model)});
+			// Every record has its path from the moment it is made (FillParentPaths gave one to those from before): this one is
+			// gone, or never was, and only a parent can be (the records moved are held). Said in the words the database's own
+			// check of the link gives (EnvValues.cpp), which the memory store does not make.
+			if (Rows.at(0).empty() || !Rows.at(0).at(0).IsText()) // untested (without "!Rows.at(0).at(0).IsText()"): as in PathsOf
 			{
-				// untested: as above
-				throw FError("record " + std::to_string(Id) + " of '" + Model.NameText + "' has no place in its tree");
+				throw FError("'" + Model.Fields.at(static_cast<size_t>(Model.TreeParentSlot)).Label + "' links to a record that does not exist");
 			}
-			return Found->second;
+			return std::move(Rows.at(0).at(0).StringValue);
 		}
 
 		// The records of a path, from the top: "1/5/12/" holds 1, 5 and 12.
@@ -61,15 +80,15 @@ namespace Strata::Core
 			while (!Path.empty())
 			{
 				st_id Id = 0;
-				const auto [End, Problem] = std::from_chars(Path.data(), Path.data() + Path.size(), Id);
+				const FNumberRead Read = ReadNumber(Path, Id);
 				// untested: the host writes every path, of digits and "/" alone
-				if (Problem != std::errc())
+				if (Read.Error != std::errc())
 				{
 					// untested: as above
 					break;
 				}
 				Ids.push_back(Id);
-				Path = Path.substr(std::min(Path.size(), static_cast<size_t>(End - Path.data()) + 1)); // the number and the "/" after it
+				Path = Path.substr(std::min(Path.size(), Read.Length + 1)); // the number and the "/" after it
 			}
 			return Ids;
 		}
@@ -103,28 +122,247 @@ namespace Strata::Core
 			Store.UpdateRows(Model.Table, {PathColumn(Model)}, Ids, Rows);
 		}
 
-	} // namespace
+		// The parents the records name themselves, by id; none for one at the top, or that is not there.
+		std::unordered_map<st_id, st_id> ParentsOf(IStore& Store, const FModelClass& Model, const std::vector<st_id>& Ids)
+		{
+			std::unordered_map<st_id, st_id> Parents;
+			const std::vector<std::vector<FVal>> Rows = Store.Read(Model.Table, Ids, {ParentColumn(Model)}); // access: as PathsOf
+			for (size_t Index = 0; Index < Ids.size() && Index < Rows.size(); ++Index)
+			{
+				if (!Rows.at(Index).empty() && !Rows.at(Index).at(0).IsNull())
+				{
+					Parents.emplace(Ids.at(Index), Rows.at(Index).at(0).IntValue);
+				}
+			}
+			return Parents;
+		}
 
-	std::string NewParentPath(IStore& Store, const FModelClass& Model, st_id Id, st_id Parent)
-	{
-		return (Parent ? PathOf(Store, Model, Parent) : std::string()) + std::to_string(Id) + "/";
-	}
+		st_id ParentIn(const std::unordered_map<st_id, st_id>& Parents, st_id Id)
+		{
+			const auto Found = Parents.find(Id);
+			return Found == Parents.end() ? 0 : Found->second;
+		}
 
-	std::vector<std::pair<st_id, std::string>> MoveParentPaths(IStore& Store, const FModelClass& Model, const std::vector<st_id>& Ids, st_id Parent)
-	{
-		const std::string Top = Parent ? PathOf(Store, Model, Parent) : std::string();
-		for (const auto& [Id, Was] : PathsOf(Store, Model, Ids))
-		{ // all are asked before any moves, so that a refusal leaves every path as it was
-			if (Top.starts_with(Was))
+		// A path that is read or made is held so many times over until it is written: as it came, as it will be kept, and twice
+		// in the statement that writes it.
+		constexpr size_t TimesHeld = 4;
+		// The most a record adds to its parent's path: the digits of its number and the "/".
+		constexpr size_t MostDigits = 20;
+
+		// The paths a move gives: of a record that moves with several others the last alone. The paths of a long chain are long,
+		// so what they take is told before more of them are kept (MoveParentPaths).
+		class FMovedPaths
+		{
+		public:
+			explicit FMovedPaths(const std::function<void(size_t)>& InHeld)
+				: Held(InHeld)
+			{
+			}
+			FMovedPaths(const FMovedPaths&) = delete;
+			FMovedPaths& operator=(const FMovedPaths&) = delete;
+			FMovedPaths(FMovedPaths&&) = delete;
+			FMovedPaths& operator=(FMovedPaths&&) = delete;
+			~FMovedPaths() = default;
+			void Keep(st_id Id, const std::string& Path)
+			{
+				const auto [Kept, bNew] = Paths.try_emplace(Id);
+				Bytes = Bytes + (bNew ? sizeof(std::pair<st_id, std::string>) : 0) + Path.size() - Kept->second.size(); // of which the old path is a part
+				Kept->second = Path;
+			}
+			// Tells of these many bytes beside those kept.
+			void Expect(size_t More) const
+			{
+				Held(Bytes + More);
+			}
+			std::unordered_map<st_id, std::string> Take()
+			{
+				return std::move(Paths);
+			}
+
+		private:
+			const std::function<void(size_t)>& Held;
+			std::unordered_map<st_id, std::string> Paths{};
+			size_t Bytes = 0;
+		};
+
+		// Writes the paths of these records and of all below them, a level at a time, as the parents they name say it. `Seen`:
+		// those that are left alone, to which every one written is added: a circle ends where it began. `Moved`: what is
+		// written is kept there, unless null.
+		void WriteDown(IStore& Store, const FModelClass& Model, std::vector<std::pair<st_id, std::string>> Level, std::unordered_set<st_id>& Seen, FMovedPaths* Moved)
+		{
+			while (!Level.empty())
+			{
+				std::vector<st_id> Ids;
+				std::vector<std::string> Paths;
+				std::unordered_map<st_id, std::string> Above;
+				for (const auto& [Id, Path] : Level)
+				{
+					Seen.insert(Id);
+					Ids.push_back(Id);
+					Paths.push_back(Path);
+					Above.emplace(Id, Path);
+					if (Moved != nullptr)
+					{
+						Moved->Keep(Id, Path);
+					}
+				}
+				WritePaths(Store, Model, Ids, Paths);
+				Level.clear();
+				// access: as PathsOf: what is below goes with the ones moved, or the tables are being made
+				const FIdPairs Children = Store.Children(Model.Table, ParentColumn(Model), Ids);
+				if (Moved != nullptr)
+				{
+					size_t Bytes = 0;
+					for (const auto& [Up, Below] : Children)
+					{
+						Bytes += Above.at(Up).size() + MostDigits;
+					}
+					Moved->Expect(TimesHeld * Bytes); // before any path of the next level is made
+				}
+				for (const auto& [Up, Below] : Children)
+				{
+					if (Seen.insert(Below).second)
+					{
+						Level.emplace_back(Below, Above.at(Up) + std::to_string(Below) + "/");
+					}
+				}
+			}
+		}
+
+		// The records from this one up, as the parents they name say it; ends where a circle closes.
+		std::vector<st_id> WalkUp(IStore& Store, const FModelClass& Model, st_id From)
+		{
+			std::vector<st_id> Up;
+			for (st_id Id = From; (Id != 0) && std::ranges::find(Up, Id) == Up.end(); Id = ParentIn(ParentsOf(Store, Model, {Id}), Id))
+			{
+				Up.push_back(Id);
+			}
+			return Up;
+		}
+
+		// The path of the record others are moved below. Refuses when it is one of them or stands below one: by its path, and by
+		// the parents themselves where the two do not agree (records that stood in a circle when their paths were first made).
+		std::string PathToMoveBelow(IStore& Store, const FModelClass& Model, const std::vector<st_id>& Ids, st_id Parent)
+		{
+			const std::string Path = PathOf(Store, Model, Parent);
+			std::vector<st_id> Above = IdsInPath(Path);
+			const std::unordered_map<st_id, st_id> Parents = ParentsOf(Store, Model, Above);
+			bool bAgree = true;
+			for (size_t Index = 0; Index < Above.size(); ++Index)
+			{
+				bAgree = bAgree && ParentIn(Parents, Above.at(Index)) == ((Index != 0U) ? Above.at(Index - 1) : 0);
+			}
+			if (!bAgree)
+			{
+				const std::vector<st_id> Up = WalkUp(Store, Model, Parent);
+				Above.insert(Above.end(), Up.begin(), Up.end());
+			}
+			if (std::ranges::any_of(Ids, [&](st_id Id)
+			{ return std::ranges::find(Above, Id) != Above.end(); }))
 			{
 				throw FError("a record of '" + Model.Description + "' cannot be put below itself, nor below one of those under it");
 			}
+			return Path;
 		}
-		std::vector<std::pair<st_id, std::string>> Changed;
+
+		// Of these records, those whose path is not their parent's and their own number. `Held` is told what the paths take that
+		// are read for it.
+		std::unordered_set<st_id> OutOfPlace(IStore& Store, const FModelClass& Model, const std::vector<st_id>& Ids, const std::function<void(size_t)>& Held)
+		{
+			const std::unordered_map<st_id, st_id> Parents = ParentsOf(Store, Model, Ids);
+			std::vector<st_id> Above;
+			Above.reserve(Parents.size());
+			for (const auto& [Id, Parent] : Parents)
+			{
+				Above.push_back(Parent);
+			}
+			size_t Kept = 0;
+			size_t Read = 0;
+			FStorePage Page;
+			Page.Held = [&](size_t Bytes)
+			{
+				Read = Bytes;
+				Held(Kept + Read);
+			};
+			const std::unordered_map<st_id, std::string> Paths = PathsOf(Store, Model, Ids, Page);
+			Kept = Read; // while the paths above them are read
+			const std::unordered_map<st_id, std::string> Tops = PathsOf(Store, Model, Above, Page);
+			std::unordered_set<st_id> Out;
+			for (const auto& [Id, Path] : Paths)
+			{
+				const auto Top = Tops.find(ParentIn(Parents, Id));
+				if (Path != (Top == Tops.end() ? "" : Top->second) + std::to_string(Id) + "/")
+				{
+					Out.insert(Id);
+				}
+			}
+			return Out;
+		}
+
+		// Records that name one another as parents are reached from no top. Each circle is opened at the record with the lowest
+		// number in it, which gets a path of its own; all others get theirs from it. The parents stay as they are, for whoever
+		// runs the server to put right: it is said which they are.
+		void FillCircles(IStore& Store, const FModelClass& Model)
+		{
+			const auto WithoutPath = [&]                                                                 // the first of those there still are: each circle that is opened gives all of its records one
+			{ return Store.Search(Model.Table, {IsEmpty(PathColumn(Model))}, FStorePage{.Limit = 1}); }; // access: none, the tables are being made, before any request
+			for (std::vector<st_id> Left = WithoutPath(); !Left.empty(); Left = WithoutPath())
+			{
+				std::vector<st_id> Up = WalkUp(Store, Model, Left.at(0));
+				const st_id Closes = ParentIn(ParentsOf(Store, Model, {Up.back()}), Up.back());
+				Up.erase(Up.begin(), std::ranges::find(Up, Closes)); // what only stands below the circle
+				const st_id Lowest = *std::ranges::min_element(Up);
+				std::string Which;
+				for (const st_id One : Up)
+				{
+					Which += (Which.empty() ? "" : ", ") + std::to_string(One);
+				}
+				std::cerr << "strata: records of '" << Model.NameText << "' name one another as parents: " << Which << ". " << Lowest << " stands at the top until the parent of one of them is taken away\n"; // untested: the log is for people to read
+				std::unordered_set<st_id> Seen;
+				WriteDown(Store, Model, {{Lowest, std::to_string(Lowest) + "/"}}, Seen, nullptr);
+			}
+		}
+
+	} // namespace
+
+	// speed: records made below others in one tree wait for each other, too; a lock per branch would let more through
+	// review: one lock for the whole tree, taken by a move, by a record made below another and by a deletion before they read
+	// a path or list what is below, and before the statement holds a row of the model. Rows that the same work held in an
+	// earlier statement still come before it: two such works may wait for each other in a circle, which PostgreSQL ends as
+	// 40P01 and the memory store as a clash, both "try again", never as a wrong path
+	void KeepTreeStill(IStore& Store, const FModelClass& Model)
+	{
+		Store.LockKey("the parent paths of " + Model.Table);
+	}
+
+	std::string NewParentPath(IStore& Store, const FModelClass& Model, st_id Id, st_id Parent)
+	{
+		if (Parent == 0)
+		{
+			return std::to_string(Id) + "/"; // at the top: no other path is read
+		}
+		return PathOf(Store, Model, Parent) + std::to_string(Id) + "/"; // the tree is held already (FCreating::HoldTree)
+	}
+
+	std::unordered_map<st_id, std::string> MoveParentPaths(IStore& Store, const FModelClass& Model, const std::vector<st_id>& Ids, st_id Parent, const std::function<void(size_t)>& Held)
+	{
+		// All are asked before any moves, so that a refusal leaves every path as it was.
+		const std::string Top = (Parent != 0) ? PathToMoveBelow(Store, Model, Ids, Parent) : std::string();
+		const std::unordered_set<st_id> Astray = OutOfPlace(Store, Model, Ids, Held);
+		FMovedPaths Moved(Held);
+		FStorePage Page;
+		Page.Held = [&Moved](size_t Bytes)
+		{ Moved.Expect(TimesHeld * Bytes); };
 		for (const st_id Id : Ids)
 		{ // one after another: a record moved earlier may stand below a later one, and its path is read as it is by then
 			const std::string Was = PathOf(Store, Model, Id);
 			const std::string Now = Top + std::to_string(Id) + "/";
+			if (Astray.contains(Id))
+			{ // its old path does not say what is below it: the records there do, but those moved now, which have their own turn
+				std::unordered_set<st_id> Seen(Ids.begin(), Ids.end());
+				WriteDown(Store, Model, {{Id, Now}}, Seen, &Moved);
+				continue;
+			}
 			// untested: a shortcut: moved again where it is, every path comes out as it was
 			if (Now == Was)
 			{
@@ -135,50 +373,69 @@ namespace Strata::Core
 			std::vector<std::vector<FVal>> Rows;
 			// speed: one search a record moved, as in Odoo; many records moved together could share one
 			// access: as PathsOf: the move was allowed, and the records below go with the ones moved
-			Store.SearchRead(Model.Table, {StartingWith(Model, Was)}, FStorePage{}, {PathColumn(Model)}, Moving, Rows);
-			std::vector<std::string> Paths;
+			Store.SearchRead(Model.Table, {StartingWith(Model, Was)}, Page, {PathColumn(Model)}, Moving, Rows);
+			Moved.Expect(TimesHeld * Moving.size() * Now.size()); // they may stand deeper than before
 			for (size_t Index = 0; Index < Moving.size(); ++Index)
 			{
-				Paths.push_back(Now + Rows[Index][0].StringValue.substr(Was.size()));
-				Changed.emplace_back(Moving[Index], Paths.back());
+				std::string& Path = Rows.at(Index).at(0).StringValue;
+				Path.replace(0, Was.size(), Now);
+				FWorkMeasure::CountWritten(1, Path.size());
+				Moved.Keep(Moving.at(Index), Path);
 			}
-			WritePaths(Store, Model, Moving, Paths);
+			Store.UpdateRows(Model.Table, {PathColumn(Model)}, Moving, Rows);
 		}
-		return Changed;
+		return Moved.Take();
 	}
 
-	std::vector<st_id> TreeByPath(IStore& Store, const FModelClass& Model, const std::vector<st_id>& Ids, bool bBelow)
+	std::vector<st_id> TreeByPath(IStore& Store, const FModelClass& Model, const std::vector<st_id>& Ids, bool bBelow, const std::function<void(size_t)>& Held)
 	{
-		const std::unordered_map<st_id, std::string> Paths = PathsOf(Store, Model, Ids);
+		std::vector<st_id> Out;
+		FStorePage Page;
+		size_t Kept = 0; // the paths of the records asked about, once they are read
+		Page.Held = [&](size_t Bytes)
+		{ Held(Kept + Bytes); };
+		std::vector<std::string> Paths;
+		for (auto& [Id, Path] : PathsOf(Store, Model, Ids, Page))
+		{
+			Paths.push_back(std::move(Path));
+		}
+		// What stands below a record comes right after it.
+		std::ranges::stable_sort(Paths);
 		if (Paths.empty()) // untested (never so): a shortcut: of no paths, the "any" of none and the walk up find nothing either
 		{
-			return {};
+			return Out;
 		}
 		if (bBelow)
 		{
 			FStoreTerm AnyOf;
 			AnyOf.Group = FStoreTerm::Any;
-			for (const auto& [Id, Path] : Paths)
+			std::string_view Above = "none"; // no path starts with it
+			for (const std::string& Path : Paths)
 			{
-				AnyOf.Parts.push_back(StartingWith(Model, Path));
+				if (!Path.starts_with(Above)) // what stands below another one asked about is found with that one
+				{
+					AnyOf.Parts.push_back(StartingWith(Model, Path));
+					Above = Path;
+					Kept += sizeof(FStoreTerm) + (4 * Path.size()); // the condition, the path itself, and twice in the statement
+				}
 			}
-			// speed: one condition a record asked about; the paths that start with another one asked could be left out
+			// speed: one condition a record asked about that stands below no other of them
 			// access: TreeIds uses this only where the user may read every record of the model (no record rules)
-			return Store.Search(Model.Table, {AnyOf}, FStorePage{});
+			Out = Store.Search(Model.Table, {AnyOf}, Page);
+			return Out;
 		}
-		std::vector<st_id> Above;
 		std::unordered_set<st_id> Seen;
-		for (const auto& [Id, Path] : Paths)
+		for (const std::string& Path : Paths)
 		{
 			for (const st_id Up : IdsInPath(Path))
 			{
 				if (Seen.insert(Up).second) // untested (always so): an id twice in the list finds what once does; it is kept short
 				{
-					Above.push_back(Up);
+					Out.push_back(Up);
 				}
 			}
 		}
-		return Above;
+		return Out;
 	}
 
 	void FillParentPaths(IStore& Store, const FModelClass& Model)
@@ -188,45 +445,19 @@ namespace Strata::Core
 		{
 			return;
 		}
-		// From the top down, a level at a time: the records under no other, then those under them, and so on.
-		// access: none, as above
-		std::vector<st_id> Level = Store.Search(Model.Table, {IsEmpty(ParentColumn(Model))}, FStorePage{});
-		std::unordered_map<st_id, std::string> Paths;
-		for (const st_id Id : Level)
+		// From the top down: some of the records under no other, then those under them, and so on; and then the next.
+		Store.ForEachBatch(Model.Table, {IsEmpty(ParentColumn(Model))}, [&](const std::vector<st_id>& Ids) // access: none, as above
 		{
-			Paths.emplace(Id, std::to_string(Id) + "/");
-		}
-		while (!Level.empty())
-		{
-			std::vector<std::string> Written;
-			for (const st_id Id : Level)
+			std::vector<std::pair<st_id, std::string>> Tops;
+			Tops.reserve(Ids.size());
+			for (const st_id Id : Ids)
 			{
-				Written.push_back(Paths.at(Id));
+				Tops.emplace_back(Id, std::to_string(Id) + "/");
 			}
-			WritePaths(Store, Model, Level, Written);
-			std::unordered_map<st_id, std::string> Next;
-			std::vector<st_id> NextLevel;
-			// access: none, as above
-			for (const auto& [Above, Below] : Store.Children(Model.Table, ParentColumn(Model), Level))
-			{
-				if (Next.emplace(Below, Paths.at(Above) + std::to_string(Below) + "/").second)
-				{
-					NextLevel.push_back(Below);
-				}
-			}
-			Paths = std::move(Next);
-			Level = std::move(NextLevel);
-		}
-		// review: records that stand in a circle of parents are reached from no top; each is put at the top of a tree of its
-		// own, so that the next start does not do this again. child_of then finds only the record itself below them
-		// access: none, as above
-		std::vector<st_id> Left = Store.Search(Model.Table, {IsEmpty(PathColumn(Model))}, FStorePage{});
-		std::vector<std::string> Own;
-		for (const st_id Id : Left)
-		{
-			Own.push_back(std::to_string(Id) + "/");
-		}
-		WritePaths(Store, Model, Left, Own);
+			std::unordered_set<st_id> Seen;
+			WriteDown(Store, Model, std::move(Tops), Seen, nullptr);
+		});
+		FillCircles(Store, Model);
 	}
 
 } // namespace Strata::Core

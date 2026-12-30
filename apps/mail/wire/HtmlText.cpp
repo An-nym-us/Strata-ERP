@@ -1,11 +1,17 @@
 // The words of a page of HTML, and a text as such a page (Mime.h). What a stranger wrote as a tag is left out of the words,
 // and nothing needs it to be well written.
 #include "Mime.h"
+#include "Strata/Sdk.h"
+
+#include <Strata/sdk/SdkFixed.h>
+#include <Strata/sdk/SdkLetters.h>
 
 #include <algorithm>
-#include <cctype>
-#include <map>
-#include <set>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
 
 namespace Mail::Wire
 {
@@ -19,7 +25,7 @@ namespace Mail::Wire
 		// The character an "&amp;" or "&#8364;" stands for, without its "&" and ";"; empty for one that is not known.
 		std::string EntityText(std::string_view Name)
 		{
-			static const std::map<std::string_view, std::string_view> Known = {{"amp", "&"}, {"lt", "<"}, {"gt", ">"}, {"quot", "\""}, {"apos", "'"}, {"nbsp", " "}, {"copy", "\xC2\xA9"}, {"euro", "\xE2\x82\xAC"}, {"hellip", "..."}, {"ndash", "\xE2\x80\x93"}, {"mdash", "\xE2\x80\x94"}, {"lsquo", "\xE2\x80\x98"}, {"rsquo", "\xE2\x80\x99"}, {"ldquo", "\xE2\x80\x9C"}, {"rdquo", "\xE2\x80\x9D"}};
+			static constexpr auto Known = Strata::FixedMap<std::string_view, std::string_view>({{"amp", "&"}, {"lt", "<"}, {"gt", ">"}, {"quot", "\""}, {"apos", "'"}, {"nbsp", " "}, {"copy", "\xC2\xA9"}, {"euro", "\xE2\x82\xAC"}, {"hellip", "..."}, {"ndash", "\xE2\x80\x93"}, {"mdash", "\xE2\x80\x94"}, {"lsquo", "\xE2\x80\x98"}, {"rsquo", "\xE2\x80\x99"}, {"ldquo", "\xE2\x80\x9C"}, {"rdquo", "\xE2\x80\x9D"}});
 			if (!Name.starts_with('#'))
 			{
 				const auto Found = Known.find(Name);
@@ -27,18 +33,17 @@ namespace Mail::Wire
 			}
 			const bool bHex = Name.starts_with("#x") || Name.starts_with("#X");
 			const std::string Digits(Name.substr(bHex ? size_t{2} : size_t{1}));
-			if (Digits.empty() || !std::all_of(Digits.begin(), Digits.end(), [bHex](unsigned char One)
-			{ return bHex ? std::isxdigit(One) != 0 : std::isdigit(One) != 0; }))
+			if (Digits.empty() || !std::ranges::all_of(Digits, bHex ? Strata::Ascii::IsHexDigit : Strata::Ascii::IsDigit))
 			{
 				return {};
 			}
-			const unsigned long long Code = std::stoull(Digits, nullptr, bHex ? 16 : 10);
+			const uint64_t Code = std::stoull(Digits, nullptr, bHex ? 16 : 10);
 			if (Code < ' ' || Code > 0x10FFFF || (Code >= 0xD800 && Code < 0xE000))
 			{
 				return {};
 			}
-			const char Bytes[4] = {static_cast<char>(Code & 255), static_cast<char>((Code >> 8) & 255), static_cast<char>((Code >> 16) & 255), 0};
-			return ToUtf8(std::string_view(Bytes, 4), "UTF-32LE");
+			const std::array<char, 4> Bytes{{Strata::NumberCutTo<char>(Code), Strata::NumberCutTo<char>(Code >> 8U), Strata::NumberCutTo<char>(Code >> 16U), 0}}; // the lowest byte of each
+			return ToUtf8(std::string_view(Bytes.data(), Bytes.size()), "UTF-32LE");
 		}
 
 		class FTextWriter
@@ -46,7 +51,7 @@ namespace Mail::Wire
 			static constexpr char QuoteBegins = '\x01', QuoteEnds = '\x02';
 			std::string_view Html;
 			size_t At = 0;
-			std::string Out;
+			std::string Out{};
 
 			void EndLine(bool bParagraph)
 			{
@@ -59,13 +64,10 @@ namespace Mail::Wire
 				Out += bParagraph && bBegun && !Out.ends_with("\n\n") && Out.back() != QuoteEnds ? "\n" : "";
 			}
 
-			std::string TagAt(size_t From, size_t Close) const
+			[[nodiscard]] std::string TagAt(size_t From, size_t Close) const
 			{
 				const size_t End = std::min(Html.find_first_of(" \t\r\n/>", From + 1), Close);
-				std::string Tag(Html.substr(From, End - From));
-				std::transform(Tag.begin(), Tag.end(), Tag.begin(), [](unsigned char One)
-				{ return static_cast<char>(std::tolower(One)); });
-				return Tag;
+				return Strata::Ascii::Lower(Html.substr(From, End - From));
 			}
 
 			// Past the end of a part that is no text ("</style"), however that end is spelled; past everything where it never ends.
@@ -91,9 +93,9 @@ namespace Mail::Wire
 				}
 				const std::string Tag = bComment ? "" : TagAt(At + 1, Close);
 				At = Close + (bComment ? 3 : 1);
-				static const std::set<std::string> Hidden = {"style", "script", "head", "title"};
-				static const std::set<std::string> Paragraphs = {"p", "/p", "/h1", "/h2", "/h3", "/table", "/ul", "/ol", "blockquote", "/blockquote"};
-				static const std::set<std::string> Lines = {"div", "/div", "/tr", "li", "/li"};
+				static constexpr auto Hidden = Strata::FixedSet<std::string_view>({"style", "script", "head", "title"});
+				static constexpr auto Paragraphs = Strata::FixedSet<std::string_view>({"p", "/p", "/h1", "/h2", "/h3", "/table", "/ul", "/ol", "blockquote", "/blockquote"});
+				static constexpr auto Lines = Strata::FixedSet<std::string_view>({"div", "/div", "/tr", "li", "/li"});
 				if (Hidden.contains(Tag))
 				{
 					SkipTo(Tag);
@@ -150,7 +152,7 @@ namespace Mail::Wire
 
 			void ReadCharacter()
 			{
-				const char One = Html[At];
+				const char One = Html.at(At);
 				const size_t End = One == '&' ? Html.substr(At, MostEntity).find(';') : std::string_view::npos;
 				const std::string Entity = End == std::string_view::npos ? std::string() : EntityText(Html.substr(At + 1, End - 1));
 				if (!Entity.empty())
@@ -159,7 +161,7 @@ namespace Mail::Wire
 					At += End + 1;
 					return;
 				}
-				const bool bBlank = static_cast<unsigned char>(One) <= ' '; // what is no sign at all too: two of them have a meaning here
+				const bool bBlank = Strata::NumberCutTo<unsigned char>(One) <= ' '; // what is no sign at all too: two of them have a meaning here
 				const char Before = Out.empty() ? '\n' : Out.back();
 				if (!bBlank || (Before != ' ' && Before != '\n' && Before != QuoteBegins && Before != QuoteEnds))
 				{
@@ -169,7 +171,7 @@ namespace Mail::Wire
 			}
 
 		public:
-			explicit FTextWriter(std::string_view InHtml)
+			explicit FTextWriter(std::string_view InHtml) noexcept
 				: Html(InHtml)
 			{
 			}
@@ -177,12 +179,30 @@ namespace Mail::Wire
 			{
 				while (At < Html.size())
 				{
-					Html[At] == '<' ? ReadTag() : ReadCharacter();
+					Html.at(At) == '<' ? ReadTag() : ReadCharacter();
 				}
 				const size_t Last = Out.find_last_not_of(std::string(" \n") + QuoteBegins + QuoteEnds);
 				return Last == std::string::npos ? std::string() : WithQuotes(std::string_view(Out).substr(0, Last + 1), Html.size() * MostGrowth);
 			}
 		};
+
+		// What stands in HTML for a letter that has a meaning there; empty for every other.
+		std::string_view SignFor(char One) noexcept
+		{
+			switch (One)
+			{
+				case '&':
+					return "&amp;";
+				case '<':
+					return "&lt;";
+				case '>':
+					return "&gt;";
+				case '"':
+					return "&quot;";
+				default:
+					return {};
+			}
+		}
 
 	} // namespace
 
@@ -196,41 +216,88 @@ namespace Mail::Wire
 		std::string Out;
 		for (const char One : Text)
 		{
-			const std::string_view Sign = One == '&' ? "&amp;" : One == '<' ? "&lt;"
-			                                                 : One == '>'   ? "&gt;"
-			                                                 : One == '"'   ? "&quot;"
-			                                                                : "";
+			const std::string_view Sign = SignFor(One);
 			Sign.empty() ? Out += One : Out += Sign;
 		}
 		return Out;
 	}
 
-	std::string HtmlOfText(std::string_view Text)
+	namespace
+	{
+
+		// Where something stands next in a text that is gone through from front to back. It is looked for again only when what
+		// was found is passed: looked for at every line, a text of nothing but line ends would be read to its end for each.
+		class FNextPlace
+		{
+			std::string_view Text, Sought;
+			size_t Found = 0;
+
+			void Look(size_t At, size_t& BytesRead) noexcept
+			{
+				Found = std::min(Text.find(Sought, At), Text.size());
+				BytesRead += Found - At;
+			}
+
+		public:
+			FNextPlace(std::string_view InText, std::string_view InSought, size_t& BytesRead) noexcept
+				: Text(InText), Sought(InSought)
+			{
+				Look(0, BytesRead);
+			}
+			// The first place at `At` or behind it; the text's end when there is none.
+			size_t From(size_t At, size_t& BytesRead) noexcept
+			{
+				if (Found < At)
+				{
+					Look(At, BytesRead);
+				}
+				return Found;
+			}
+		};
+
+		// The web address a text begins with. The sentence goes on, or ends, after it.
+		std::string_view AddressAtStart(std::string_view Text)
+		{
+			std::string_view Address = Text.substr(0, Text.find_first_of(" \t\r\n<>\"'"));
+			while (Address.ends_with('.') || Address.ends_with(',') || Address.ends_with(')') || Address.ends_with('!') || Address.ends_with('?'))
+			{
+				Address.remove_suffix(1);
+			}
+			return Address;
+		}
+
+	} // namespace
+
+	std::string HtmlOfText(std::string_view Text, size_t* BytesRead)
 	{
 		std::string Out;
-		while (!Text.empty())
+		size_t Read = 0;
+		size_t At = 0;
+		FNextPlace Break(Text, "\n", Read);
+		FNextPlace Safe(Text, "https://", Read);
+		FNextPlace Open(Text, "http://", Read);
+		while (At < Text.size())
 		{
-			const size_t Break = Text.find('\n');
-			const size_t Link = std::min(Text.find("https://"), Text.find("http://"));
-			const size_t Next = std::min({Break, Link, Text.size()});
-			const std::string_view Plain = Text.substr(0, Next);
+			const size_t Line = Break.From(At, Read);
+			const size_t Next = std::min({Line, Safe.From(At, Read), Open.From(At, Read)});
+			const std::string_view Plain = Text.substr(At, Next - At);
 			Out += EscapeHtml(Plain.ends_with('\r') ? Plain.substr(0, Plain.size() - 1) : Plain);
-			Text.remove_prefix(Next);
-			if (Next == Break)
+			At = Next;
+			if (Next < Text.size() && Next == Line)
 			{
 				Out += "<br>";
-				Text.remove_prefix(1);
+				++At;
 			}
-			else if (Next == Link)
+			else if (Next < Text.size())
 			{
-				std::string_view Address = Text.substr(0, Text.find_first_of(" \t\r\n<>\"'"));
-				while (Address.ends_with('.') || Address.ends_with(',') || Address.ends_with(')') || Address.ends_with('!') || Address.ends_with('?'))
-				{
-					Address.remove_suffix(1); // the sentence goes on, or ends, after it
-				}
+				const std::string_view Address = AddressAtStart(Text.substr(Next));
 				Out += "<a href=\"" + EscapeHtml(Address) + "\">" + EscapeHtml(Address) + "</a>";
-				Text.remove_prefix(Address.size());
+				At += Address.size();
 			}
+		}
+		if (BytesRead != nullptr)
+		{
+			*BytesRead = Read;
 		}
 		return Out;
 	}

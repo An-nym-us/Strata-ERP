@@ -3636,7 +3636,8 @@ static mz_bool mz_zip_reader_locate_header_sig(mz_zip_archive *pZip, mz_uint32 r
         if ((!cur_file_ofs) || ((pZip->m_archive_size - cur_file_ofs) >= (MZ_UINT16_MAX + record_size)))
             return MZ_FALSE;
 
-        cur_file_ofs = MZ_MAX(cur_file_ofs - (sizeof(buf_u32) - 3), 0);
+        /* Strata (857): counted with a sign, or a small archive with a long comment was not found */
+        cur_file_ofs = MZ_MAX(cur_file_ofs - (mz_int64)(sizeof(buf_u32) - 3), 0);
     }
 
     *pOfs = cur_file_ofs;
@@ -3750,7 +3751,8 @@ static mz_bool mz_zip_reader_read_central_dir(mz_zip_archive *pZip, mz_uint flag
     if (cdir_size < (mz_uint64)pZip->m_total_files * MZ_ZIP_CENTRAL_DIR_HEADER_SIZE)
         return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
-    if ((cdir_ofs + (mz_uint64)cdir_size) > pZip->m_archive_size)
+    /* Strata (857): no sum here and below that could wrap past 2^64 */
+    if ((cdir_size > pZip->m_archive_size) || (cdir_ofs > pZip->m_archive_size - cdir_size))
         return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
     pZip->m_central_directory_file_ofs = cdir_ofs;
@@ -3863,7 +3865,8 @@ static mz_bool mz_zip_reader_read_central_dir(mz_zip_archive *pZip, mz_uint flag
             /* I've seen archives that aren't marked as zip64 that uses zip64 ext data, argh */
             if ((comp_size != MZ_UINT32_MAX) && (decomp_size != MZ_UINT32_MAX))
             {
-                if (((!MZ_READ_LE32(p + MZ_ZIP_CDH_METHOD_OFS)) && (decomp_size != comp_size)) || (decomp_size && !comp_size))
+                /* Strata (857): the method is 16 bits, and the time stands behind it */
+                if (((!MZ_READ_LE16(p + MZ_ZIP_CDH_METHOD_OFS)) && (decomp_size != comp_size)) || (decomp_size && !comp_size))
                     return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
             }
 
@@ -4501,8 +4504,9 @@ mz_bool mz_zip_reader_extract_to_mem_no_alloc1(mz_zip_archive *pZip, mz_uint fil
         return MZ_FALSE;
 
     /* A directory or zero length file */
+    /* Strata (857): one that says it holds something is damaged, not empty */
     if ((file_stat.m_is_directory) || (!file_stat.m_comp_size))
-        return MZ_TRUE;
+        return (file_stat.m_uncomp_size || file_stat.m_crc32) ? mz_zip_set_error(pZip, MZ_ZIP_UNEXPECTED_DECOMPRESSED_SIZE) : MZ_TRUE;
 
     /* Encryption and patch files are not supported. */
     if (file_stat.m_bit_flag & (MZ_ZIP_GENERAL_PURPOSE_BIT_FLAG_IS_ENCRYPTED | MZ_ZIP_GENERAL_PURPOSE_BIT_FLAG_USES_STRONG_ENCRYPTION | MZ_ZIP_GENERAL_PURPOSE_BIT_FLAG_COMPRESSED_PATCH_FLAG))
@@ -4526,7 +4530,7 @@ mz_bool mz_zip_reader_extract_to_mem_no_alloc1(mz_zip_archive *pZip, mz_uint fil
         return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
     cur_file_ofs += MZ_ZIP_LOCAL_DIR_HEADER_SIZE + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_FILENAME_LEN_OFS) + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
-    if ((cur_file_ofs + file_stat.m_comp_size) > pZip->m_archive_size)
+    if ((file_stat.m_comp_size > pZip->m_archive_size) || (cur_file_ofs > pZip->m_archive_size - file_stat.m_comp_size))
         return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
     if ((flags & MZ_ZIP_FLAG_COMPRESSED_DATA) || (!file_stat.m_method))
@@ -4718,8 +4722,13 @@ mz_bool mz_zip_reader_extract_to_callback(mz_zip_archive *pZip, mz_uint file_ind
         return MZ_FALSE;
 
     /* A directory or zero length file */
+    /* Strata (857): one that says it holds something is damaged, not empty */
     if ((file_stat.m_is_directory) || (!file_stat.m_comp_size))
-        return MZ_TRUE;
+        return (file_stat.m_uncomp_size || file_stat.m_crc32) ? mz_zip_set_error(pZip, MZ_ZIP_UNEXPECTED_DECOMPRESSED_SIZE) : MZ_TRUE;
+
+    /* Strata (857): what is stored is as long as it is packed, or more would be written than the archive says */
+    if ((!file_stat.m_method) && (file_stat.m_uncomp_size != file_stat.m_comp_size))
+        return mz_zip_set_error(pZip, MZ_ZIP_UNEXPECTED_DECOMPRESSED_SIZE);
 
     /* Encryption and patch files are not supported. */
     if (file_stat.m_bit_flag & (MZ_ZIP_GENERAL_PURPOSE_BIT_FLAG_IS_ENCRYPTED | MZ_ZIP_GENERAL_PURPOSE_BIT_FLAG_USES_STRONG_ENCRYPTION | MZ_ZIP_GENERAL_PURPOSE_BIT_FLAG_COMPRESSED_PATCH_FLAG))
@@ -4738,7 +4747,7 @@ mz_bool mz_zip_reader_extract_to_callback(mz_zip_archive *pZip, mz_uint file_ind
         return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
     cur_file_ofs += MZ_ZIP_LOCAL_DIR_HEADER_SIZE + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_FILENAME_LEN_OFS) + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
-    if ((cur_file_ofs + file_stat.m_comp_size) > pZip->m_archive_size)
+    if ((file_stat.m_comp_size > pZip->m_archive_size) || (cur_file_ofs > pZip->m_archive_size - file_stat.m_comp_size))
         return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
     /* Decompress the file either directly from memory or from a file input buffer. */
@@ -4826,6 +4835,7 @@ mz_bool mz_zip_reader_extract_to_callback(mz_zip_archive *pZip, mz_uint file_ind
         }
         else
         {
+            memset(pWrite_buf, 0, TINFL_LZ_DICT_SIZE); /* Strata (857): a damaged entry may copy from before its beginning */
             do
             {
                 mz_uint8 *pWrite_buf_cur = (mz_uint8 *)pWrite_buf + (out_buf_ofs & (TINFL_LZ_DICT_SIZE - 1));
@@ -4980,7 +4990,7 @@ mz_zip_reader_extract_iter_state* mz_zip_reader_extract_iter_new(mz_zip_archive 
     }
 
     pState->cur_file_ofs += MZ_ZIP_LOCAL_DIR_HEADER_SIZE + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_FILENAME_LEN_OFS) + MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
-    if ((pState->cur_file_ofs + pState->file_stat.m_comp_size) > pZip->m_archive_size)
+    if ((pState->file_stat.m_comp_size > pZip->m_archive_size) || (pState->cur_file_ofs > pZip->m_archive_size - pState->file_stat.m_comp_size))
     {
         mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
         pZip->m_pFree(pZip->m_pAlloc_opaque, pState);
@@ -5030,6 +5040,7 @@ mz_zip_reader_extract_iter_state* mz_zip_reader_extract_iter_new(mz_zip_archive 
             pZip->m_pFree(pZip->m_pAlloc_opaque, pState);
             return NULL;
         }
+        memset(pState->pWrite_buf, 0, TINFL_LZ_DICT_SIZE); /* Strata (857): as in mz_zip_reader_extract_to_callback */
     }
 
     return pState;

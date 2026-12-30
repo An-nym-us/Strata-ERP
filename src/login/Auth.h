@@ -4,6 +4,7 @@
 #pragma once
 #include <Strata/Abi.h>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -12,7 +13,7 @@
 namespace Strata::Core
 {
 	struct FAgentLimits;
-}
+} // namespace Strata::Core
 
 namespace Strata::Core::Auth
 {
@@ -26,12 +27,12 @@ namespace Strata::Core::Auth
 		bool bNoted = false;      // the session's use was noted with this request: it lasts longer from here
 		// The companies the session's user chose to work in, the current one first, as kept; they
 		// are checked against the user's own when used (Core::WorkIn). None: nothing was chosen.
-		std::vector<st_id> Companies;
+		std::vector<st_id> Companies{};
 		// An AI agent of the user's, and what it may touch (Agents.h); none: the user, or a script of theirs.
 		std::shared_ptr<const FAgentLimits> Agent = nullptr;
 	};
 
-	enum class EResult
+	enum class EResult : uint8_t
 	{
 		Ok,
 		Wrong,      // wrong login or password: one answer for every reason, so none can be told apart
@@ -43,7 +44,7 @@ namespace Strata::Core::Auth
 		BeginAgain, // two-factor login was not begun, or too long ago, or too many wrong codes were typed since
 		LoggedOut,  // the login this was asked from was ended meanwhile
 		NotAllowed, // it is for whoever manages users, and they do so no longer
-		// The password every new database begins with, from elsewhere than the server's own computer: nothing was made.
+		// The password every new database begins with (FirstLogin.h): nothing was made.
 		FirstPassword,
 		Gone, // whoever asked went away before the password was checked: it was not, and nothing was done
 	};
@@ -58,28 +59,31 @@ namespace Strata::Core::Auth
 		st_id About = 0; // whose way of logging in is changed, when it is another's
 	};
 
+	// What is said of a user who is not there, who never logs in, or whom whoever asks may not see or change: the same of all.
+	inline constexpr const char* NoSuchUser = "there is no such user who can log in";
+	// Whether the roles and rules show `By` this user, archived or not.
+	bool MaySeeUser(st_id By, st_id Uid);
+
 	// What is sent to log in with.
 	struct FAttempt
 	{
-		std::string Login, Password;
-		std::string Device;  // the device token the browser sent, if any
-		std::string Code;    // the second step, for who has switched it on
-		bool bTrust = false; // the browser is not asked for a code again for a while
-		std::string From;    // the address the attempt came from
-		std::string Agent;   // how the browser describes itself (User-Agent), for its owner to know the login by
+		std::string Login{}, Password{};
+		std::string Device{}; // the device token the browser sent, if any
+		std::string Code{};   // the second step, for who has switched it on
+		bool bTrust = false;  // the browser is not asked for a code again for a while
+		std::string From{};   // the address the attempt came from
+		std::string Agent{};  // how the browser describes itself (User-Agent), for its owner to know the login by
 		// Whether whoever asked has gone away meanwhile; none: they never do. An attempt whose asker goes while it waits for
 		// the hash is not checked (Gone), and counts neither way.
-		std::function<bool()> HasGone;
-		// From the server's own computer: only there does the password a new database begins with let anybody in.
-		bool bFromHere = false;
+		std::function<bool()> HasGone{};
 	};
 	struct FLogin
 	{
 		EResult Result = EResult::Wrong;
-		FWho Who;
-		std::string Token;  // the new session's token: given to the browser, never stored
-		std::string Device; // the browser's new device token
-		int64_t Life = 0;   // how long the session lasts unused, in seconds (SessionLife)
+		FWho Who{};
+		std::string Token{};  // the new session's token: given to the browser, never stored
+		std::string Device{}; // the browser's new device token
+		int64_t Life = 0;     // how long the session lasts unused, in seconds (SessionLife)
 	};
 	// For tests: runs in each login whose password was right, between the hash and the transaction that lets its user in,
 	// with which try it is (2 when what was kept changed meanwhile). Empty: nothing runs.

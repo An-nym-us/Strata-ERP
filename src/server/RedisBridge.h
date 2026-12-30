@@ -18,10 +18,10 @@ namespace Strata::Server
 	// redis_url, redis_user, redis_password and redis_ca_file in strata.conf. Off without an address.
 	struct FRedisSetting
 	{
-		std::string Address, User, Password;
-		std::string TrustedFile; // a PEM file with who signed Redis's certificate, for one of your own; empty: the system's
+		std::string Address{}, User{}, Password{};
+		std::string TrustedFile{}; // a PEM file with who signed Redis's certificate, for one of your own; empty: the system's
 
-		bool IsOn() const
+		[[nodiscard]] bool IsOn() const noexcept
 		{
 			return !Address.empty();
 		}
@@ -33,16 +33,18 @@ namespace Strata::Server
 		// What is done with what the other servers say: all are given.
 		struct FHeard
 		{
-			std::function<void(const Live::FRecordsOf&, int64_t Person)> Changes;
-			std::function<void()> Job;
-			std::function<void(const std::string& KeyHash, bool bRight)> Login;
-			std::function<void()> Apps; // the apps of the database were changed
+			std::function<void(const Live::FRecordsOf&, int64_t Person)> Changes{};
+			std::function<void()> Job{};
+			std::function<void(const std::string& KeyHash, bool bRight)> Login{};
+			std::function<void()> Apps{}; // the apps of the database were changed
 		};
 		// `Space`: the database whose servers talk; those of another database on the same Redis are not listened to.
 		FRedisBridge(const Network::FRedisAddress& InAddress, const std::string& Space, FHeard InHeard);
 		~FRedisBridge();
 		FRedisBridge(const FRedisBridge&) = delete;
 		FRedisBridge& operator=(const FRedisBridge&) = delete;
+		FRedisBridge(FRedisBridge&&) = delete;
+		FRedisBridge& operator=(FRedisBridge&&) = delete;
 
 		// Handed over to be sent; never waits. When Redis is away, what waits too long is let go.
 		void TellChanges(const Live::FRecordsOf& Changed, int64_t Person);
@@ -50,14 +52,14 @@ namespace Strata::Server
 		void TellApps();
 		void TellLogin(const std::string& KeyHash, bool bRight);
 		// Whether it listens to the others now (for tests and the log).
-		bool IsListening() const;
+		[[nodiscard]] bool IsListening() const noexcept;
 		// From now on this server's change log, job bell, change of apps and login slowdown tell the others through this bridge, until it goes.
 		void TellThroughThis();
 
 	private:
 		struct FState;
 		std::shared_ptr<FState> State;
-		std::thread Sender, Listener;
+		std::thread Sender{}, Listener{};
 	};
 
 	// Whether a message is another server's: JSON whose "from" is not `ThisServer`.

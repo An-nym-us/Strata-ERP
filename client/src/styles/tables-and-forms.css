@@ -69,9 +69,87 @@
   border-bottom: 0;
 }
 
+/* Every line is one row high, so that the eye can follow it: a longer text is cut off, and said whole beside its cell while
+   one points at it (WholeText.vue). A number, a date or a choice is never cut. */
+.grid td.whole {
+  white-space: nowrap;
+}
+
+.grid td.cut {
+  max-width: 320px;
+}
+
+.grid td.cut :is(.one-line, .f-read) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  text-overflow: ellipsis;
+}
+
+.grid td.cut .tags:not(:focus-within) {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.whole-text {
+  position: fixed;
+  z-index: 65;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 24px));
+  max-height: 136px;
+  padding: 8px 12px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 12px 30px color-mix(in srgb, var(--bar) 45%, transparent);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  animation: fade-in var(--dur-fast) var(--ease-out);
+}
+
 .grid .check {
   width: 34px;
   text-align: center;
+}
+
+/* The grip a row is dragged by, before its tick box where it has one. */
+.row-grip {
+  position: relative;
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 15px;
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+}
+
+.row-grip:hover,
+.row-grip.held {
+  color: var(--accent);
+}
+
+.grid .grip-cell {
+  width: 26px;
+  padding-right: 0;
+  padding-left: 2px;
+}
+
+.grid.ordered .check {
+  width: 58px;
+  white-space: nowrap;
+}
+
+/* The row a person holds: raised over the others, which make way for it. */
+.grid tr:has(.row-grip.held) {
+  position: relative;
+  z-index: 1;
+  background: var(--accent-soft);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 35%);
 }
 
 /* Tick boxes stay out of sight until they are wanted: on the row the mouse is over, the header's when over the
@@ -96,6 +174,20 @@
   cursor: pointer;
   background: var(--hover);
   font-weight: 600;
+}
+
+.group-fold {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* A group within a group stands a step to the right for each it is in. */
+.group-name {
+  margin-left: calc(var(--deep, 0) * 22px);
 }
 
 .coming-row i {
@@ -195,8 +287,10 @@
   opacity: 0.75;
 }
 
+/* Where the buttons and the stages do not fit beside each other, the stages take a line of their own. */
 .f-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
@@ -219,8 +313,51 @@
   border-radius: var(--radius);
 }
 
+/* A record's name at the top of its sheet begins where the sheet does. */
+.f-sheet > h1:first-child,
+.f-sheet > .oe_button_box:empty + h1 {
+  margin-top: 0;
+}
+
 .f-header + .f-sheet {
   border-radius: 0 0 var(--radius) var(--radius);
+}
+
+/* Smart buttons: how many records belong to this one, in a row above it; a press opens them. */
+.oe_button_box {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.oe_button_box:empty {
+  display: none;
+}
+
+.btn.stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 7px 14px;
+}
+
+.stat-part {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.btn.stat .f-read {
+  padding: 0;
+  color: var(--accent);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.stat-label {
+  color: var(--ink-soft);
 }
 
 .g-outer {
@@ -288,6 +425,32 @@ textarea {
   resize: vertical;
 }
 
+/* In a table's line it is one row high, and opens while it is typed in: to four rows, and is scrolled from there on. */
+.grid td textarea {
+  display: block;
+  overflow: hidden;
+  resize: none;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A text of several rows says at its end that there is more than the one in sight. */
+.grid td textarea.has-more:not(:focus) {
+  padding-right: 24px;
+  background: var(--more-dots) no-repeat right 6px center;
+}
+
+.grid td textarea:focus {
+  field-sizing: content;
+  max-height: 90px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+.grid td input[type='text'] {
+  text-overflow: ellipsis;
+}
+
 /* Every drop-down shows the same small chevron, as far in from the right edge as its text is from the left. */
 select,
 select.f-input {
@@ -312,12 +475,19 @@ select:disabled {
 
 .f-read {
   display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   min-height: 20px;
   padding: 4px 0;
 }
 
 .f-read.num {
   display: block;
+}
+
+/* A long text, whose lines stand as they were written. */
+.f-read.lines {
+  white-space: pre-wrap;
 }
 
 .f-check {
@@ -482,6 +652,67 @@ select:disabled {
   padding: 6px 8px;
 }
 
+/* A line of a form is hardly higher than its boxes, so that many are seen at once; touch.css makes room for a finger. */
+.grid.inner td {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+/* The column of a text gets the room that numbers do not need, so that few of its lines are broken. */
+.grid.inner td:has(textarea) {
+  width: 36%;
+}
+
+/* The lines of a form, however many columns they have: they are scrolled sideways, and never go over what stands beside the form. */
+.lines-frame {
+  overflow-x: auto;
+}
+
+/* Such a frame cuts off below as well: while matches hang from a box in it, it has room for them (.rel-list is 260 high). */
+.lines-frame:has(.rel-list) {
+  margin-bottom: -270px;
+  padding-bottom: 270px;
+}
+
+/* The button for the columns to show stands over the right end of the table's head, outside the frame that cuts off its list. */
+.columns-menu {
+  position: relative;
+  z-index: 26;
+  height: 0;
+}
+
+.columns-menu .field-menu {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+}
+
+.columns-menu .field-list {
+  right: 0;
+  left: auto;
+}
+
+.columns-menu .pivot-open {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+}
+
+.grid.chosen thead th:last-child {
+  padding-right: 40px;
+}
+
+/* A column is never narrower than its longest word, so that no short one ("Available") is broken in two. */
+.lines-frame td .f-read {
+  overflow-wrap: break-word;
+}
+
+/* A box to choose a record in shows some of the name, where many columns ask for room. */
+.lines-frame td .rel {
+  min-width: 150px;
+}
+
 /* Lists, and lines on a form, read as a table, not as rows of boxes: a cell shows its frame only where one points or types,
    as a line under it. */
 .grid td :is(input:not([type='checkbox']):not([type='radio']), select, textarea) {
@@ -522,6 +753,15 @@ select:disabled {
   width: 56px;
   text-align: center;
   white-space: nowrap;
+}
+
+/* The buttons for the lines ticked, over them. */
+.lines-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 8px;
 }
 
 .lines-more {
@@ -579,6 +819,7 @@ select:disabled {
 
 .rel-open.inline {
   position: static;
+  inset: auto; /* on a touch screen it is not static (touch.css), and would stand on the name before it */
   margin-left: 6px;
 }
 

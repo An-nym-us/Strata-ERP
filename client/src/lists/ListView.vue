@@ -1,19 +1,23 @@
 <script>
 // A model's records as a table, drawn from its list view: grouping, sorting, and as many lines as there
 // are to scroll through. However many records there are, only those in sight are asked for and drawn
-// (longlist.js, scrolling.js).
+// (longlist.js, scrolling.js). On a phone the records are cards (ListCards.vue) and what is picked or typed in has its
+// buttons at the bottom.
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 
 import { api, session } from '../server/api.js'
 import { useDebugScreen } from '../debug/debug-screen.js'
 import { useCount } from '../search/counting.js'
-import { and, inGroup } from '../shared/domain.js'
+import { changesInPlace } from '../shared/change-in-place.js'
+import { keepBoard, keptBoard } from '../boards/kanban.js'
 import { device } from '../shared/device.js'
 import { defaultsOf } from '../forms/editing.js'
 import { digitsOf, formatValue, isMany, isNumber } from '../shared/format.js'
 import { CHUNK, MOST, lengthOf, lineCount, linesBetween, missingAmong, newStretch, recordsHeld, stretchReader } from './longlist.js'
-import { phoneColumns } from './phone-columns.js'
-import { usePicking } from './picking.js'
+import { GROUPS, useListGroups } from './listgroups.js'
+import { cardFields, cardLines } from './card-fields.js'
+import { cellLook } from './cut-text.js'
+import { noMenu, usePicking } from './picking.js'
 import { openJob } from '../jobs/jobs.js'
 import { formatNumber } from '../server/moments.js'
 import { staggerOf } from '../shared/motion.js'
@@ -21,45 +25,78 @@ import { useRowEditing } from './rowediting.js'
 import { useScrolling } from './scrolling.js'
 import { useSearch } from '../search/search.js'
 import { attempt, notify, offerUndo, sure } from '../shared/store.js'
-import { boundTo, runServerAction } from '../shared/actions.js'
+import { boundTo, followAction, runServerAction } from '../shared/actions.js'
 import { valuesAsShown } from '../shared/shown-values.js'
 import { t } from '../shared/texts.js'
-import { columnNames, listColumns, offered, rowNames } from '../views/views.js'
-import { formatGroup } from '../shared/words.js'
+import { columnNames, isCellEmpty, listColumns, offered, rowNames } from '../views/views.js'
+import { useShownColumns } from './shown-columns.js'
+import { gripIn, withoutGrip } from './row-order.js'
+import { useRowOrder } from './row-moves.js'
+import RowGrip from './RowGrip.vue'
+import { givenForLife } from '../shared/for-life.js'
+import ChangeMany from './ChangeMany.vue'
+import ColumnsMenu from './ColumnsMenu.vue'
+import ControlPanel from '../search/ControlPanel.vue'
+import CountUp from '../shared/CountUp.vue'
+import FieldCard from '../debug/FieldCard.vue'
+import FieldValue from '../fields/FieldValue.vue'
+import ListCards from './ListCards.vue'
+import ListPages from './ListPages.vue'
+import RecordCount from '../search/RecordCount.vue'
+import RowEditor from './RowEditor.vue'
+import RowSheet from './RowSheet.vue'
+import TileStrip from '../boards/TileStrip.vue'
+
+// How high a phone's card is: its lines of text, and the room in it and under it. In the styles both are part of --line-high.
+const CARD_LINE = 22
+const CARD_ROOM = 38
 
 export default {
   name: 'ListView',
+
+  components: {
+    ChangeMany, ColumnsMenu, ControlPanel, CountUp, FieldCard, FieldValue, ListCards, ListPages, RecordCount,
+    RowEditor, RowGrip, RowSheet, TileStrip,
+  },
+
   props: { action: Object, screens: Object, trail: Object, kind: String, crumbs: Array },
-  setup(props) {
-    const fields = props.screens.fields
-    const model = props.action.res_model
+
+  setup(props, { expose }) {
+    expose({})
+    const { action, screens, kind } = givenForLife(props, 'action', 'screens', 'kind')
+    const { fields } = screens
+    const model = action.res_model
     useDebugScreen({
       model,
-      viewType: props.kind || 'list',
-      viewId: props.screens.ids?.[props.kind || 'list'] || 0,
-      actionId: Number(props.action.id) || 0,
+      viewType: kind || 'list',
+      viewId: screens.ids?.[kind || 'list'] || 0,
+      actionId: Number(action.id) || 0,
       fields,
     })
-    const columns = listColumns(props.screens.list, fields)
-    // On a phone the list shows the record's name and at most three more columns; "All columns" shows the full table.
-    const allColumns = ref(false)
-    const shownColumns = computed(() => (device.phone && !allColumns.value ? phoneColumns(columns) : columns))
-    const search = useSearch(props, (quiet) => load(quiet), { busy: () => Boolean(editing.row.value || changing.value), records: () => everyRecord() })
+    const everyColumn = listColumns(screens.list, fields)
+    const columns = withoutGrip(everyColumn)
+    const { shown: inTable, optional, chosen, toggle: toggleColumn } = useShownColumns(() => `${model}/${screens.ids?.list || 0}`, () => columns)
+    const card = cardFields(columns) // what stands where on a phone's cards
+    const search = useSearch(props)
     const { view, domain, grouping, keep, open, live } = search
     const { counted, after: countAfter, show, all: countAll, read: countRead } = useCount(live.ask, model)
     // `parts`: the table cut where its groups begin, or the one part that has no group (longlist.js).
     const data = reactive({ parts: [], sums: {}, loading: true })
     const whole = computed(() => (data.parts.length && !data.parts[0].group ? data.parts[0].stretch : null)) // the records, when nothing is grouped
     const selected = reactive(new Set())
-    const may = offered(props.screens.list, props.screens.may) // what the user may do here and the list offers: no button for the rest
+    const changing = ref(null) // the records whose value is being changed together
+    const may = offered(screens.list, screens.may) // what the user may do here and the list offers: no button for the rest
 
     const summed = columns.filter((column) => column.sum && isNumber(column.field))
-    const sumsOf = (where, groupby) => live.ask(model, 'read_group', { domain: where, groupby, aggregates: [...(groupby.length ? ['__count'] : []), ...summed.map((column) => `${column.name}:sum`)] })
+    const sumsOf = (where) => live.ask(model, 'read_group', { domain: where, groupby: [], aggregates: summed.map((column) => `${column.name}:sum`) })
 
     // A list that is typed in where it stands: "bottom" or "top" is where a new row goes.
-    const place = may.write || may.create ? (props.screens.list && props.screens.list.attrs.editable) || '' : ''
-    const names = place ? rowNames(props.screens.list, fields) : columnNames(columns)
+    const place = may.write || may.create ? (screens.list && screens.list.attrs.editable) || '' : ''
+    // Every column is read, also one that is not ticked: it is there at once when it is. A cell's condition may name what no column shows.
+    // speed: a column that is not ticked is read for nothing; of a computed one that costs time on every page
+    const names = place ? rowNames(screens.list, fields) : [...new Set([...columnNames(columns), ...(columns.some((column) => column.node.attrs.invisible) ? rowNames(screens.list, fields) : [])])]
     const { readIds, need } = stretchReader(live.ask, model, names)
+    const groups = useListGroups({ search, ask: live.ask, data, model, names, summed })
     const opened = () => data.parts.filter((part) => part.stretch).map((part) => part.stretch)
     const everyRecord = () => opened().flatMap((stretch) => [...recordsHeld(stretch), undefined])
     const everyId = () => opened().flatMap((stretch) => stretch.ids || recordsHeld(stretch).filter((one) => one && !one.gone).map((one) => one.id))
@@ -67,13 +104,45 @@ export default {
       model,
       fields,
       names,
-      arch: props.screens.list,
-      defaults: defaultsOf(props.action),
+      arch: screens.list,
+      defaults: defaultsOf(action),
       records: everyRecord,
-      // After a save the page is read again as the list reads it: the active filter, order and total
-      // decide what stays in sight, not the row that was just typed in.
-      saved: () => load(true),
     })
+    // What is drawn.
+    const { whenAtRest, frame, place: spot, long, widths, narrowest, tell, drawn, style, look, goTo, above, below, refit } = useScrolling({ count: () => lineCount(data.parts), card: () => CARD_ROOM + (CARD_LINE * cardLines(card)) })
+    // Cards became a table or the other way round, or a column came or went: what was measured is measured again.
+    watch(() => [device.phone, columnNames(inTable.value).join()], async () => {
+      await nextTick()
+      refit()
+    })
+    const rows = computed(() => linesBetween(data.parts, drawn.value.from, drawn.value.to))
+    let noting = 0 // until the place in view is put in the address
+    // Once the person scrolls, rows that come into view are simply there: they came in once already, when the list was shown.
+    const scrolled = ref(false)
+    const scrolledTo = () => {
+      scrolled.value = true
+      look()
+    }
+
+    // The place in view, by its number and by the record on top.
+    const placeNow = () => {
+      const stretch = whole.value
+      if (!stretch.positioned) {
+        view.offset = 1 // its place is not known: the address keeps that it is the end
+        view.top = 0
+        return
+      }
+      view.offset = stretch.base + spot.first
+      const top = stretch.loaded.get(spot.first) || (stretch.ids ? { id: stretch.ids[spot.first] } : null)
+      view.top = top && !top.gone ? top.id : 0
+    }
+    const noteSpot = () => {
+      clearTimeout(noting)
+      if (whole.value && long.value) {
+        placeNow()
+      }
+      return editing.row.value ? null : keep('replace')
+    }
     const press = async (record, at) => {
       if (place && may.write) {
         return editing.edit(record, at)
@@ -93,18 +162,42 @@ export default {
     // Looking through millions takes a while, and a person may ask for something else meanwhile: what `asking`
     // brings is shown only when it was the last thing asked for.
     let latest = 0
+    let shownAt = '' // the search the groups on screen are of, to find again which of them were open
     let moving = 0 // a page turned by record; a newer look or turn says what comes next
     const countedFor = ref(null) // the domain and order `counted` answers for: never another search's number
-    const countKey = (domain, order) => JSON.stringify([domain || [], order || null])
+    const countKey = (conditions, order) => JSON.stringify([conditions || [], order || null])
 
-    // The last page, asked for from the end (`last: true`), never counted to. How many stand before it is known
-    // only when the whole count is, or when the page holds every record: otherwise the pager says no number.
-    async function loadEnd(where, asking) {
-      const order = view.order || undefined
-      const tail = await live.ask(model, 'search', { domain: where, fields: names, limit: CHUNK, order, last: true })
-      if (asking !== latest) {
-        return true // the later look says what comes next
+    // Once the whole count is known, a window that ends with the search gets its true places. A window found
+    // elsewhere from the end has no place to give it: the pager keeps to the count alone.
+    const anchorTail = () => {
+      const stretch = whole.value
+      if (!stretch || !stretch.ends || counted.more) {
+        return
       }
+      if (countedFor.value !== countKey(stretch.domain, stretch.order) || JSON.stringify(stretch.domain) !== JSON.stringify(domain()) || stretch.order !== (view.order || undefined)) {
+        return
+      }
+      const span = lengthOf(stretch)
+      if (counted.count < span) {
+        return
+      }
+      const oldBase = stretch.base
+      const base = counted.count - span
+      if (stretch.positioned && stretch.base === base && stretch.total === counted.count) {
+        return
+      }
+      stretch.base = base
+      stretch.total = counted.count
+      stretch.positioned = true
+      if (view.end) {
+        view.end = base > 0
+        view.offset = base > 0 ? base : 0
+      } else if (base !== oldBase) {
+        view.offset = Math.max(0, view.offset + base - oldBase)
+      }
+    }
+
+    function showEnd(where, order, tail) {
       const records = tail.records || []
       const count = records.length
       const wholeList = !tail.more
@@ -141,49 +234,16 @@ export default {
         view.end = true
       }
       view.top = 0
-      return true
     }
 
-    // The records around the place in view; the others follow when one scrolls to them, and how many there are is
-    // said when it is known. False when there are none so far down.
-    async function loadFrom(where, asking) {
-      if (view.end && view.offset > 0) {
-        return loadEnd(where, asking)
-      }
-      view.end = false
-      if (view.top && view.offset > 0) {
-        const around = await loadAround(where, asking)
-        if (around !== null) {
-          return around
-        }
-      }
-      const wanted = Math.min(view.offset, MOST)
-      if (wanted !== view.offset) {
-        view.offset = wanted // a place past what one can scroll through is not counted to
-      }
-      const base = wanted - (wanted % MOST)
-      const start = Math.min(MOST, Math.max(base, wanted - CHUNK / 4))
+    // The last page, asked for from the end (`last: true`), never counted to. How many stand before it is known
+    // only when the whole count is, or when the page holds every record: otherwise the pager says no number.
+    async function loadEnd(where, asking) {
       const order = view.order || undefined
-      const found = await live.ask(model, 'search', { domain: where, fields: names, limit: CHUNK, offset: start, order })
-      if (asking !== latest) {
-        return true
+      const tail = await live.ask(model, 'search', { domain: where, fields: names, limit: CHUNK, order, last: true })
+      if (asking === latest) { // else the later look says what comes next
+        showEnd(where, order, tail)
       }
-      if (found.records.length === 0 && view.offset > 0) {
-        return false
-      }
-      const stretch = newStretch({
-        domain: where, order, base, total: start + found.records.length, at: start - base, records: found.records,
-        first: base > 0 ? found.records[0]?.id || 0 : 0, positioned: true, before: base > 0,
-      })
-      data.parts = [{ group: null, stretch }]
-      attempt(() => countAfter(where, start, found)).then((counts) => {
-        if (counts) {
-          countedFor.value = countKey(stretch.domain, stretch.order)
-          if (!stretch.ids) {
-            stretch.total = counted.count
-          }
-        }
-      })
       return true
     }
 
@@ -223,124 +283,57 @@ export default {
       return true
     }
 
-    // `quiet`: others saved something. What is picked, opened and in sight stays so.
-    async function load(quiet = false) {
-      if (!(await editing.leave())) {
-        return
+    // The records around the place in view; the others follow when one scrolls to them, and how many there are is
+    // said when it is known. False when there are none so far down.
+    async function loadFrom(where, asking) {
+      if (view.end && view.offset > 0) {
+        return loadEnd(where, asking)
       }
-      live.begin()
-      latest += 1
-      moving += 1
-      const asking = latest
-      const stillOpen = quiet ? data.parts.filter((part) => part.group && part.stretch).map((part) => JSON.stringify(part.group.value)) : []
-      data.loading = !quiet
-      if (!quiet) {
-        scrolled.value = false // what a new search finds comes in one row after another, once
-        selected.clear()
-      } else if (whole.value && long.value) {
-        placeNow()
+      view.end = false
+      if (view.top && view.offset > 0) {
+        const around = await loadAround(where, asking)
+        if (around !== null) {
+          return around
+        }
       }
-      await attempt(async () => {
-        const where = domain()
-        if (summed.length) { // not waited for: the totals of millions take longer than the records in sight
-          if (!quiet) {
-            putSums()
-          }
-          attempt(() => sumsOf(where, [])).then((totals) => totals && asking === latest && putSums(totals.groups[0]))
-        }
-        if (grouping.value) {
-          const got = await sumsOf(where, [grouping.value.field + (grouping.value.by ? `:${grouping.value.by}` : '')])
-          if (asking !== latest) {
-            return
-          }
-          data.parts = got.groups.map((row) => ({
-            group: {
-              value: Array.isArray(row[0]) ? row[0][0] : row[0],
-              label: formatGroup(row[0], fields[grouping.value.field], grouping.value.by) || t('None'),
-              count: row[1],
-              sums: Object.fromEntries(summed.map((column, at) => [column.name, row[2 + at]])),
-            },
-            stretch: null,
-          }))
-          show({ count: data.parts.reduce((sum, part) => sum + part.group.count, 0), more: false })
-        } else if (!(await loadFrom(where, asking))) {
-          view.offset = 0 // the place that was shown no longer exists
-          view.top = 0
-          view.end = false
-          keep('replace')
-          await load(quiet)
-        }
-      })
-      await Promise.all(data.parts.filter((part) => part.group && stillOpen.includes(JSON.stringify(part.group.value))).map(toggleGroup))
+      const wanted = Math.min(view.offset, MOST)
+      if (wanted !== view.offset) {
+        view.offset = wanted // a place past what one can scroll through is not counted to
+      }
+      const base = wanted - (wanted % MOST)
+      const start = Math.min(MOST, Math.max(base, wanted - (CHUNK / 4)))
+      const order = view.order || undefined
+      const found = await live.ask(model, 'search', { domain: where, fields: names, limit: CHUNK, offset: start, order })
       if (asking !== latest) {
-        return // the later one says what comes next
+        return true
       }
-      data.loading = false
-      if (!quiet || whole.value) {
-        const line = whole.value ? view.offset - whole.value.base : 0
-        await goTo(whole.value ? Math.max(0, Math.min(line, Math.max(0, lineCount(data.parts) - 1))) : 0)
+      if (found.records.length === 0 && view.offset > 0) {
+        return false
       }
-      if (quiet) {
-        const present = new Set(everyId())
-        for (const id of [...selected]) {
-          if (!present.has(id)) {
-            selected.delete(id)
+      const stretch = newStretch({
+        domain: where, order, base, total: start + found.records.length, at: start - base, records: found.records,
+        first: base > 0 ? found.records[0]?.id || 0 : 0, positioned: true, before: base > 0,
+      })
+      data.parts = [{ group: null, stretch }]
+      attempt(() => countAfter(where, start, found)).then((counts) => {
+        if (counts) {
+          countedFor.value = countKey(stretch.domain, stretch.order)
+          if (!stretch.ids) {
+            stretch.total = counted.count
           }
         }
-      }
-      fill()
-    }
-
-    async function toggleGroup(part) {
-      if (!(await editing.leave())) {
-        return
-      }
-      if (part.stretch) {
-        part.stretch = null
-        return
-      }
-      const where = and(domain(), inGroup(grouping.value.field, part.group.value, grouping.value.by, fields[grouping.value.field].type))
-      await attempt(async () => {
-        const found = await live.ask(model, 'search', { domain: where, fields: names, limit: CHUNK, order: view.order || undefined })
-        part.stretch = newStretch({ domain: where, order: view.order || undefined, total: Math.max(part.group.count, found.records.length), records: found.records })
       })
-      fill()
+      return true
     }
 
-    // What is drawn, and reading what of it is not here yet.
-    const { frame, place: spot, long, widths, narrowest, tell, drawn, style, look, goTo, above, below, refit } = useScrolling({ count: () => lineCount(data.parts), rested: () => fill() })
-    // The columns shown changed (a phone, the switch): what was measured for the old ones is measured again.
-    watch([() => device.phone, allColumns], async () => {
-      await nextTick()
-      refit()
-    })
-    const rows = computed(() => linesBetween(data.parts, drawn.value.from, drawn.value.to))
-    let noting = 0 // until the place in view is put in the address
-    // Once the person scrolls, rows that come into view are simply there: they came in once already, when the list was shown.
-    const scrolled = ref(false)
-    const scrolledTo = () => {
-      scrolled.value = true
-      look()
-    }
-    // The place in view, by its number and by the record on top.
-    const placeNow = () => {
-      const stretch = whole.value
-      if (!stretch.positioned) {
-        view.offset = 1 // its place is not known: the address keeps that it is the end
-        view.top = 0
-        return
+    // How many there are, once their ids were asked for.
+    const told = (stretch) => {
+      if (stretch.positioned && stretch.ids && (counted.more || !stretch.more)) {
+        countedFor.value = countKey(stretch.domain, stretch.order)
+        show({ count: stretch.total, more: stretch.more })
       }
-      view.offset = stretch.base + spot.first
-      const top = stretch.loaded.get(spot.first) || (stretch.ids ? { id: stretch.ids[spot.first] } : null)
-      view.top = top && !top.gone ? top.id : 0
     }
-    const noteSpot = () => {
-      clearTimeout(noting)
-      if (whole.value && long.value) {
-        placeNow()
-      }
-      return editing.row.value ? null : keep('replace')
-    }
+
     async function fill() {
       if (data.loading) {
         return
@@ -359,43 +352,107 @@ export default {
         told(stretch)
       }
     }
-    // How many there are, once their ids were asked for.
-    const told = (stretch) => {
-      if (stretch.positioned && stretch.ids && (counted.more || !stretch.more)) {
-        countedFor.value = countKey(stretch.domain, stretch.order)
-        show({ count: stretch.total, more: stretch.more })
+
+    async function toggleGroup(part) {
+      if (!(await editing.leave())) {
+        return
+      }
+      if (part.open) {
+        groups.close(part)
+      } else {
+        await attempt(() => groups.open(part))
+      }
+      fill()
+    }
+    const moreGroups = (part) => attempt(() => groups.readMore(part))
+    onBeforeUnmount(() => grouping.value && keepBoard(shownAt, { opened: groups.opened(), line: long.value ? spot.first : 0 }))
+
+    // The groups to open again once they are read: those open now on a `quiet` look, or those that were when this same search was
+    // left, with the line then in view; `shown`: how many of the outermost there are now, as many of which are read again.
+    const openBefore = (searched, quiet) => {
+      if (!grouping.value) {
+        return null
+      }
+      if (quiet) {
+        return { opened: groups.opened(), line: 0, shown: data.parts.filter((part) => part.group && part.group.depth === 0).length }
+      }
+      return shownAt ? null : keptBoard(searched)
+    }
+    async function loadGroups(where, asking, shown) {
+      const { parts, cut } = await groups.read(where, [], 0, Math.max(GROUPS, shown))
+      if (asking !== latest) {
+        return
+      }
+      data.parts = parts
+      show({ count: parts.reduce((sum, part) => sum + (part.group ? part.group.count : 0), 0), more: cut })
+      if (cut || isMany(fields[grouping.value.field])) { // some are not read, or a record stands in several of them
+        attempt(() => countRead(where)).then((found) => found && asking === latest && show(found))
       }
     }
-    // Once the whole count is known, a window that ends with the search gets its true places. A window found
-    // elsewhere from the end has no place to give it: the pager keeps to the count alone.
-    const anchorTail = () => {
-      const stretch = whole.value
-      if (!stretch || !stretch.ends || counted.more) {
+
+    // `quiet`: others saved something. What is picked, opened and in sight stays so.
+    async function load(quiet = false) {
+      if (!(await editing.leave())) {
         return
       }
-      if (countedFor.value !== countKey(stretch.domain, stretch.order) || JSON.stringify(stretch.domain) !== JSON.stringify(domain()) || stretch.order !== (view.order || undefined)) {
-        return
+      live.begin()
+      latest += 1
+      moving += 1
+      const asking = latest
+      data.loading = !quiet
+      if (!quiet) {
+        scrolled.value = false // what a new search finds comes in one row after another, once
+        selected.clear()
+      } else if (whole.value && long.value) {
+        placeNow()
       }
-      const span = lengthOf(stretch)
-      if (counted.count < span) {
-        return
+      const where = domain()
+      const searched = JSON.stringify([action.id, where, view.group, view.order])
+      const kept = openBefore(searched, quiet)
+      shownAt = searched
+      await attempt(async () => {
+        if (summed.length) { // not waited for: the totals of millions take longer than the records in sight
+          if (!quiet) {
+            putSums()
+          }
+          attempt(() => sumsOf(where)).then((totals) => totals && asking === latest && putSums(totals.groups[0]))
+        }
+        if (grouping.value) {
+          await loadGroups(where, asking, (kept && kept.shown) || 0)
+        } else if (!(await loadFrom(where, asking))) {
+          view.offset = 0 // the place that was shown no longer exists
+          view.top = 0
+          view.end = false
+          keep('replace')
+          await load(quiet)
+        }
+      })
+      if (kept && asking === latest) {
+        await attempt(() => groups.reopen(kept.opened))
       }
-      const oldBase = stretch.base
-      const base = counted.count - span
-      if (stretch.positioned && stretch.base === base && stretch.total === counted.count) {
-        return
+      if (asking !== latest) {
+        return // the later one says what comes next
       }
-      stretch.base = base
-      stretch.total = counted.count
-      stretch.positioned = true
-      if (view.end) {
-        view.end = base > 0
-        view.offset = base > 0 ? base : 0
-      } else if (base !== oldBase) {
-        view.offset = Math.max(0, view.offset + base - oldBase)
+      Object.assign(data, { loading: false })
+      if (!quiet || whole.value) {
+        const line = whole.value ? view.offset - whole.value.base : 0
+        await goTo(Math.max(0, Math.min(whole.value ? line : (kept && kept.line) || 0, lineCount(data.parts) - 1)))
       }
+      // What was picked, also in the list of before while this one was read, stays picked only where it is in this one.
+      const present = new Set(everyId())
+      for (const id of [...selected]) {
+        if (!present.has(id)) {
+          selected.delete(id)
+        }
+      }
+      fill()
     }
     watch(() => [counted.count, counted.more], anchorTail, { flush: 'sync' })
+    search.follow(load, { busy: () => Boolean(editing.row.value || changing.value), records: everyRecord })
+    // After a save the page is read again as the list reads it: the active filter, order and total
+    // decide what stays in sight, not the row that was just typed in.
+    editing.whenSaved(() => load(true))
+    whenAtRest(fill)
     const countThem = async () => {
       const answered = await attempt(() => countAll().then(() => true))
       const stretch = whole.value
@@ -423,6 +480,8 @@ export default {
       load()
     }
     const sortMark = (column) => (view.order === column.name ? ' ▲' : view.order === `${column.name} desc` ? ' ▼' : '')
+    // A phone has no headings to press: the same three steps are offered with its filters.
+    const sorts = computed(() => columns.filter(sortable).map((column) => ({ name: column.name, label: column.label, mark: sortMark(column), run: () => sortBy(column) })))
 
     // The id of the record at a line of a stretch, when it is held or its ids are known.
     const recordIdAt = (stretch, at) => {
@@ -445,86 +504,91 @@ export default {
       keep()
     }
 
+    // Turning a page by record: one begun later, or the list read anew, makes it pointless.
+    const newTurn = () => {
+      moving += 1
+      const turn = { move: moving, asking: latest }
+      live.begin()
+      return turn
+    }
+    const isPast = (turn) => turn.move !== moving || turn.asking !== latest
+    // Reads the ids of a list whose last or first record is not held; whether they came in time.
+    const hasIds = async (stretch, turn) => Boolean(await attempt(() => readIds(stretch))) && !isPast(turn)
+    // The records of the list before or after one of them (`where`), or null when they came too late.
+    const askBeside = async (stretch, turn, order, where) => {
+      const found = await attempt(() => live.ask(model, 'search', { domain: stretch.domain, fields: names, order, ...where }))
+      return found && !isPast(turn) && stretch === whole.value ? found : null
+    }
+    // Shows a page turned to, with line `to` of it on top as far as it goes.
+    const landOn = async (stretch, to, length) => {
+      const local = Math.max(0, Math.min(to, length - 1))
+      rememberPage(stretch, local)
+      await goTo(local)
+      fill()
+    }
+
+    // Nothing follows the `length` records held.
+    const endsHere = (stretch, length) => {
+      stretch.ends = true
+      stretch.more = false
+      if (stretch.positioned) {
+        stretch.total = stretch.base + length
+        show({ count: stretch.total, more: false })
+      }
+    }
+    const lastIdOf = (stretch) => recordIdAt(stretch, lengthOf(stretch) - 1)
+    // The records that follow the `length` ones held, in their place; `after`: whether there are more still.
+    async function showAfter({ positioned, ...held }, { length, order, records, after }, to) {
+      const base = positioned ? held.base + length : 0
+      const upTo = base + records.length
+      const total = positioned && after ? Math.max(held.total, upTo) : upTo
+      const fresh = newStretch({ domain: held.domain, order, base, total, records, first: records[0].id, positioned, ends: !after, more: after, before: true })
+      data.parts = [{ group: null, stretch: fresh }]
+      if (positioned && (!after || (counted.more && total > counted.count))) {
+        show({ count: total, more: after })
+      }
+      await landOn(fresh, positioned ? to - base : 0, lengthOf(fresh))
+    }
     // The next page, found from the last record held (`from`): that record starts the page, so it is left out.
     async function turnForward(stretch, to) {
-      const move = ++moving
-      const asking = latest
-      live.begin()
-      let length = lengthOf(stretch)
-      let anchor = recordIdAt(stretch, length - 1)
-      if (!anchor) {
-        const ids = await attempt(() => readIds(stretch))
-        if (!ids || move !== moving || asking !== latest) {
+      const turn = newTurn()
+      if (!lastIdOf(stretch)) {
+        if (!(await hasIds(stretch, turn))) {
           return
         }
-        length = lengthOf(stretch)
         const origin = stretch.positioned ? stretch.base : 0
-        if (to < origin + length) {
+        if (to < origin + lengthOf(stretch)) {
           await goTo(Math.max(0, to - origin))
           return
         }
-        anchor = recordIdAt(stretch, length - 1)
       }
-      if (!anchor) {
-        return
-      }
+      const length = lengthOf(stretch)
+      const anchor = lastIdOf(stretch)
       const order = view.order || undefined
-      const found = await attempt(() => live.ask(model, 'search', { domain: stretch.domain, fields: names, limit: CHUNK + 1, order, from: anchor }))
-      if (!found || move !== moving || asking !== latest || stretch !== whole.value) {
+      const found = anchor ? await askBeside(stretch, turn, order, { limit: CHUNK + 1, from: anchor }) : null
+      if (!found) {
         return
       }
-      const fetched = found.records || []
-      const records = fetched[0] && fetched[0].id === anchor ? fetched.slice(1) : fetched
-      if (records.length === 0) {
-        stretch.ends = true
-        stretch.more = false
-        if (stretch.positioned) {
-          stretch.total = stretch.base + length
-          show({ count: stretch.total, more: false })
-        }
-        return
+      const records = (found.records || []).filter((one, at) => at > 0 || one.id !== anchor)
+      if (records.length) {
+        await showAfter(stretch, { length, order, records, after: Boolean(found.more) }, to)
+      } else {
+        endsHere(stretch, length)
       }
-      const after = Boolean(found.more)
-      const base = stretch.positioned ? stretch.base + length : 0
-      const total = stretch.positioned ? (after ? Math.max(stretch.total, base + records.length) : base + records.length) : records.length
-      const fresh = newStretch({
-        domain: stretch.domain, order, base, total, records, first: records[0].id,
-        positioned: stretch.positioned, ends: !after, more: after, before: true,
-      })
-      data.parts = [{ group: null, stretch: fresh }]
-      if (fresh.positioned && (!after || (counted.more && total > counted.count))) {
-        show({ count: total, more: after })
-      }
-      const local = fresh.positioned ? Math.max(0, Math.min(to - fresh.base, Math.max(0, lengthOf(fresh) - 1))) : 0
-      rememberPage(fresh, local)
-      await goTo(local)
-      fill()
     }
 
     // The page before, found from the first record held (`until`): earlier records are laid before the ones
     // held, keeping the place in sight, up to the stretch one can scroll through.
     async function turnBackward(stretch, to) {
-      const move = ++moving
-      const asking = latest
+      const turn = newTurn()
       const origin = stretch.positioned ? stretch.base : 0
-      live.begin()
-      let anchor = firstIdOf(stretch)
-      if (!anchor) {
-        const ids = await attempt(() => readIds(stretch))
-        if (!ids || move !== moving || asking !== latest) {
-          return
-        }
-        anchor = firstIdOf(stretch)
-      }
-      if (!anchor) {
+      if (!firstIdOf(stretch) && !(await hasIds(stretch, turn))) {
         return
       }
+      const until = firstIdOf(stretch)
       const order = view.order || undefined
-      const found = await attempt(() => live.ask(model, 'search', { domain: stretch.domain, fields: names, limit: CHUNK, order, until: anchor }))
-      if (!found || move !== moving || asking !== latest || stretch !== whole.value) {
-        return
-      }
-      const records = found.records || []
+      const found = until ? await askBeside(stretch, turn, order, { limit: CHUNK, until }) : null
+      const records = (found && found.records) || []
       if (records.length === 0) {
         return
       }
@@ -535,7 +599,7 @@ export default {
       const base = stretch.positioned ? Math.max(0, stretch.base - count) : 0
       const fresh = newStretch({
         domain: stretch.domain, order, base, total: stretch.positioned ? stretch.total : length, records, first: records[0].id,
-        positioned: stretch.positioned, ends: capped ? false : stretch.ends, more: capped ? true : stretch.more, before: Boolean(found.more),
+        positioned: stretch.positioned, ends: !capped && stretch.ends, more: capped || stretch.more, before: Boolean(found.more),
       })
       for (const [at, record] of stretch.loaded) {
         if (at < oldLength && at + count < length) {
@@ -543,10 +607,7 @@ export default {
         }
       }
       data.parts = [{ group: null, stretch: fresh }]
-      const local = Math.max(0, Math.min(to - origin + count, Math.max(0, length - 1)))
-      rememberPage(fresh, local)
-      await goTo(local)
-      fill()
+      await landOn(fresh, to - origin + count, length)
     }
 
     // What of the list is in sight, and the arrows: a screen further, and past what one can scroll through.
@@ -561,7 +622,7 @@ export default {
         const at = long.value ? spot.first : 0
         return { first: at, last: Math.min(at + (long.value ? spot.seen : length), length) }
       }
-      const base = stretch.base
+      const {base} = stretch
       return long.value ? { first: base + spot.first, last: Math.min(base + spot.first + spot.seen, base + length) } : { first: base, last: base + length }
     })
     const canPrev = computed(() => {
@@ -606,7 +667,7 @@ export default {
       const origin = stretch.positioned ? stretch.base : 0
       const step = long.value ? spot.seen : CHUNK
       const at = long.value ? spot.first : 0
-      const to = origin + at + by * step
+      const to = origin + at + (by * step)
       if (to >= origin && to < origin + length) {
         await goTo(to - stretch.base)
         return
@@ -620,11 +681,8 @@ export default {
     // Scrolling up past the top of what is held goes on with those before, from the first record held.
     const wheeled = (event) => {
       const stretch = whole.value
-      if (event.deltaY >= 0 || !stretch || !canPrev.value) {
-        return
-      }
-      if (frame.value && frame.value.scrollTop > 0) {
-        return
+      if (event.deltaY >= 0 || !stretch || !canPrev.value || (frame.value && frame.value.scrollTop > 0)) {
+        return null
       }
       event.preventDefault()
       return turn(-1)
@@ -651,7 +709,11 @@ export default {
     }
     const toggle = (id) => (selected.has(id) ? selected.delete(id) : selected.add(id))
     const picking = computed(() => selected.size > 0)
-    const { hold, letGo, tookTap, noMenu } = usePicking(toggle, picking)
+    const { hold, letGo, tookTap } = usePicking(toggle, picking)
+    // Rows are dragged only where they stand in the order of that number: not in groups, nor sorted by another column.
+    const grip = gripIn(everyColumn)
+    const ordered = computed(() => Boolean(grip && may.write) && !grouping.value && [grip.name, undefined, ''].includes(view.order))
+    const { move, back, keep: keepOrder } = useRowOrder({ stretch: () => whole.value, model, number: grip?.name, reload: () => load(true) })
     const picked = computed(() => [...selected])
     const allPicked = computed(() => Boolean(whole.value) && selected.size > 0 && selected.size >= lengthOf(whole.value))
     const toggleAll = async () => {
@@ -666,6 +728,7 @@ export default {
         told(stretch)
       }
     }
+    const pickNone = () => selected.clear()
     const removeSelected = async () => {
       if (!(await sure(t('Delete {0} record(s)? This cannot be undone.', formatNumber(selected.size)), t('Delete'), true))) {
         return
@@ -678,14 +741,24 @@ export default {
     }
     // What the gear offers for the records picked: the view's own buttons (the <header> of the list,
     // as in Odoo: methods of the model, run on all of them), one value for many, archive, duplicate.
-    const changing = ref(null) // the records whose value is being changed together
-    const header = props.screens.list && props.screens.list.children.find((node) => node.tag === 'header')
+    const header = screens.list && screens.list.children.find((node) => node.tag === 'header')
     const own = (header ? header.children : []).filter((node) => node.tag === 'button' && node.attrs.type === 'object')
     const run = async (work) => {
       const done = await attempt(() => work([...selected]).then(() => true))
       return done ? load() : undefined
     }
-    const pressOwn = async (node) => (node.attrs.confirm && !(await sure(node.attrs.confirm, node.attrs.string || t('Go on'))) ? undefined : run((ids) => api.model(model, `call/${encodeURIComponent(node.attrs.name)}`, { ids })))
+    // The screen as it stands, for what a method or an action on the records picked opens next.
+    const opening = (ids) => search.opening(ids.length === 1 ? ids[0] : 0, () => load())
+    const pressOwn = async (node) => {
+      if (node.attrs.confirm && !(await sure(node.attrs.confirm, node.attrs.string || t('Go on')))) {
+        return
+      }
+      const ids = [...selected]
+      const got = await attempt(() => api.model(model, `call/${encodeURIComponent(node.attrs.name)}`, { ids }))
+      if (got) {
+        await followAction(got.result, opening(ids))
+      }
+    }
     const put = (active) =>
       run(async (ids) => {
         const given = (value) => api.model(model, 'write', { ids, values: { active: value } })
@@ -700,16 +773,16 @@ export default {
       ...(may.create ? [{ label: t('Duplicate'), run: duplicate }] : []),
       ...(archivable ? [{ label: t('Archive'), run: () => put(false) }, { label: t('Unarchive'), run: () => put(true) }] : []),
       // The server actions offered for this model's lists, run on the records picked.
-      ...boundTo(props.screens.actions, 'list').map((one) => ({ label: one.name, run: () => runServerAction(model, one.id, [...selected], { reload: load }) })),
+      ...boundTo(screens.actions, 'list').map((one) => ({ label: one.name, run: () => runServerAction(model, one.id, [...selected], opening([...selected])) })),
     ])
     const picks = computed(() => may.unlink || session.user.may_export || acts.value.length > 0) // whether there is anything to pick records for
     // A value changed from the table itself (its stars, its state): saved at once.
+    const inPlace = changesInPlace()
     const change = async (record, column, value) => {
       const before = record[column.name]
-      record[column.name] = value
       const values = { [column.name]: value }
       let clashed = false
-      const done = await attempt(async () => {
+      const save = () => attempt(async () => {
         try {
           await api.model(model, 'write', { ids: [record.id], values, was: valuesAsShown(values, { [column.name]: before }, fields) })
           return true
@@ -720,15 +793,12 @@ export default {
           throw problem
         }
       })
-      if (!done) {
-        record[column.name] = before
-        if (clashed) {
-          // asked once: what the server has of this record now, after the refusal
-          const got = await attempt(() => api.model(model, 'read', { ids: [record.id], fields: names }))
-          const fresh = got && got.records[0]
-          if (fresh) {
-            Object.assign(record, fresh)
-          }
+      if (!(await inPlace(record, column.name, value, save)) && clashed) {
+        // asked once: what the server has of this record now, after the refusal
+        const got = await attempt(() => api.model(model, 'read', { ids: [record.id], fields: names }))
+        const fresh = got && got.records[0]
+        if (fresh) {
+          Object.assign(record, fresh)
         }
       }
     }
@@ -736,93 +806,97 @@ export default {
     const number = (value, column) => (value === null || value === undefined ? '' : formatValue(value, column.field))
 
     onMounted(() => load())
-    return {
-      scrolled, scrolledTo, columns, view, data, counted, countThem, selected, picked, allPicked, may, staggerOf, digitsOf, rows, grouping, whole, shown, positioned, canPrev, canNext, isNumber, formatNumber,
-      frame, long, widths, narrowest, tell, style, look, above, below, lineCount, MOST,
-      picking, hold, letGo, tookTap, noMenu, sortable, sortBy, sortMark, turn, wheeled, toStart, toEnd, press, startNew, editing, typing: editing.row, place, toggle, toggleAll, removeSelected, toggleGroup, change, number, columnOf, changing, acts, picks, load, fields, lit: live.state.lit, device, allColumns, shownColumns,
-    }
-  },
-  computed: {
     // An action's help is a little HTML; only its words are shown.
-    helpText() {
-      return String(this.action.help || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
-    },
+    const helpText = computed(() => String(action.help || '').replace(/<[^>]*>/gu, ' ').replace(/\s+/gu, ' ').trim())
+    return {
+      t,
+      ordered, move, back, keepOrder, helpText, scrolled, scrolledTo, columns, inTable, optional, chosen, toggleColumn, isCellEmpty, view, data, facets: search.facets, counted, countThem, selected, picked, allPicked, may, staggerOf, digitsOf, rows, grouping, whole, shown, positioned, canPrev, canNext, isNumber, cellLook, formatNumber,
+      frame, long, widths, narrowest, tell, style, look, above, below, lineCount, MOST,
+      picking, hold, letGo, tookTap, noMenu, sortable, sortBy, sortMark, turn, wheeled, toStart, toEnd, press, startNew, editing, typing: editing.row, place, toggle, toggleAll, removeSelected, toggleGroup, moreGroups, change, number, columnOf, changing, acts, picks, load, fields, lit: live.state.lit, device, card, sorts, pickNone,
+    }
   },
 }
 </script>
 
 <template>
-<div class="list-page">
-  <control-panel :crumbs="crumbs" :picked="picked" :acts="acts">
-    <template #left>
-      <span v-if="typing" class="row-acts">
-        <button class="btn primary" :disabled="typing.busy" @click="editing.leave()">{{ t('Save') }}</button>
-        <button class="btn" :disabled="typing.busy" @click="editing.discard()">{{ t('Discard') }}</button>
-      </span>
-      <button v-else-if="may.create" class="btn primary" @click="startNew()">{{ t('New') }}</button>
-    </template>
-    <template #after><button v-if="may.unlink && selected.size" class="btn danger" @click="removeSelected">{{ t('Delete') }} ({{ formatNumber(selected.size) }})</button></template>
-    <template #right>
-      <button v-if="device.phone" class="btn phone-columns" type="button" :aria-pressed="allColumns" @click="allColumns = !allColumns">{{ t('All columns') }}</button>
-      <span v-if="!grouping" class="pager">
-        <span class="pager-text"><template v-if="positioned">{{ shown.last ? formatNumber(shown.first + 1) : 0 }}-{{ formatNumber(shown.last) }} / </template><record-count :count="counted.count" :more="counted.more" :action="action" @all="countThem"></record-count></span>
-        <button class="btn icon" @click="toStart()" aria-label="To the start" :title="t('To the start')">⇤</button>
-        <button class="btn icon" :disabled="!canPrev" @click="turn(-1)" aria-label="Previous page">‹</button>
-        <button class="btn icon" :disabled="!canNext" @click="turn(1)" aria-label="Next page">›</button>
-        <button class="btn icon" @click="toEnd()" aria-label="To the end" :title="t('To the end')">⇥</button>
-      </span>
-      <span v-else class="pager"><span class="pager-text"><record-count :count="counted.count" :action="action"></record-count></span></span>
-    </template>
-  </control-panel>
-  <tile-strip :arch="screens.list" :names="action.names"></tile-strip>
-  <div ref="frame" class="sheet-table" :class="{ typing, long, scrolled }" :style="style" @scroll.passive="scrolledTo" @pointerover="tell" @wheel="wheeled">
-    <table class="grid" :class="{ picking }" :aria-rowcount="lineCount(data.parts)" :style="long && widths ? { minWidth: `${narrowest}px` } : null">
-      <colgroup v-if="long && widths"><col v-for="(width, at) in widths" :key="at" :style="width ? { width: `${width}px` } : null"></colgroup>
-      <thead>
-        <tr>
-          <th class="check"><input v-if="picks && !grouping" type="checkbox" :checked="allPicked" @change="toggleAll" aria-label="Select all"></th>
-          <field-card v-for="column in shownColumns" :key="column.name" tag="th" :class="{ num: isNumber(column.field), sortable: sortable(column) }" :field="column.field" :attrs="column.node.attrs" :model="action.res_model" @click="sortBy(column)">{{ column.label }}{{ sortMark(column) }}</field-card>
-        </tr>
-      </thead>
-      <tbody>
-        <row-editor v-if="typing && !typing.record && place === 'top'" key="new" :editing="editing" :columns="shownColumns" :fields="fields" :model="action.res_model"></row-editor>
-        <tr v-if="above" class="unseen" aria-hidden="true"><td :colspan="shownColumns.length + 1" :style="{ height: `${above}px` }"></td></tr>
-        <template v-for="(row, at) in rows" :key="row.key">
-          <tr v-if="row.kind === 'group'" class="group-row" :style="{ '--i': staggerOf(at) }" @click="toggleGroup(row.part)">
-            <td class="check">{{ row.part.stretch ? '▾' : '▸' }}</td>
-            <td v-for="(column, at) in shownColumns" :key="column.name" :class="{ num: isNumber(column.field) && at > 0 }">
-              <template v-if="at === 0">{{ row.part.group.label }} <span class="muted">({{ formatNumber(row.part.group.count) }})</span></template>
-              <template v-else-if="column.name in row.part.group.sums">{{ number(row.part.group.sums[column.name], column) }}</template>
-            </td>
+  <div class="list-page">
+    <ControlPanel :crumbs="crumbs" :picked="picked" :acts="acts" :sorts="sorts">
+      <template #left>
+        <span v-if="picking && device.phone" class="low-picked">
+          <button class="btn icon" type="button" :aria-label="t('Pick none')" @click="pickNone">×</button><b>{{ formatNumber(selected.size) }}</b>
+          <button v-if="!grouping" class="btn" type="button" @click="toggleAll">{{ allPicked ? t('None') : t('All') }}</button>
+        </span>
+        <span v-else-if="typing" class="row-acts">
+          <button class="btn primary" type="button" :disabled="typing.busy" @click="editing.leave()">{{ t('Save') }}</button>
+          <button class="btn" type="button" :disabled="typing.busy" @click="editing.discard()">{{ t('Discard') }}</button>
+        </span>
+        <button v-else-if="may.create" class="btn primary" type="button" @click="startNew()">{{ t('New') }}</button>
+      </template>
+      <template #after><button v-if="may.unlink && selected.size" class="btn danger" type="button" @click="removeSelected">{{ t('Delete') }} ({{ formatNumber(selected.size) }})</button></template>
+      <template #right>
+        <span v-if="!grouping" class="pager">
+          <span class="pager-text"><template v-if="positioned">{{ shown.last ? formatNumber(shown.first + 1) : 0 }}-{{ formatNumber(shown.last) }} / </template><RecordCount :count="counted.count" :more="counted.more" :action="action" @all="countThem" /></span>
+          <ListPages v-if="!device.phone" :prev="canPrev" :next="canNext" @start="toStart" @turn="turn" @end="toEnd" />
+        </span>
+        <span v-else class="pager"><span class="pager-text"><RecordCount :count="counted.count" :more="counted.more" :action="action" @all="countThem" /></span></span>
+      </template>
+    </ControlPanel>
+    <TileStrip :arch="screens.list" :names="action.names" />
+    <ColumnsMenu :optional="optional" :chosen="chosen" @pick="toggleColumn" />
+    <div ref="frame" :class="[device.phone ? 'sheet-cards' : 'sheet-table', {typing, long, scrolled}]" :style="style" @scroll.passive="scrolledTo" @pointerover="tell" @wheel="wheeled">
+      <template v-if="device.phone">
+        <ListCards :rows="rows" :card="card" :columns="columns" :above="above" :below="below" :selected="selected" :lit="lit" :picks="picks" :picking="picking" :sums="counted.count ? data.sums : {}" @open="(record) => tookTap(record.id) || press(record, 0)" @group="toggleGroup" @more="moreGroups" @pick="toggle" @hold="({id, press: down}) => hold(id, down)" @let-go="letGo" />
+        <nav v-if="!grouping && (long || canPrev || canNext)" class="cards-pages" :aria-label="t('Pages')"><ListPages :prev="canPrev" :next="canNext" @start="toStart" @turn="turn" @end="toEnd" /></nav>
+      </template>
+      <table v-else class="grid" :class="{picking, ordered, chosen: optional.length}" :aria-rowcount="lineCount(data.parts)" :style="long && widths ? {minWidth: `${narrowest}px`} : null">
+        <colgroup v-if="long && widths"><col v-for="(width, at) in widths" :key="at" :style="width ? {width: `${width}px`} : null"></colgroup>
+        <thead>
+          <tr>
+            <th class="check"><input v-if="picks && !grouping" type="checkbox" :checked="allPicked" :aria-label="t('Select all')" @change="toggleAll"></th>
+            <FieldCard v-for="column in inTable" :key="column.name" tag="th" :class="{num: isNumber(column.field), sortable: sortable(column)}" :field="column.field" :attrs="column.node.attrs" :model="action.res_model" @click="sortBy(column)">{{ column.label }}{{ sortMark(column) }}</FieldCard>
           </tr>
-          <tr v-else-if="row.kind === 'more'" class="more-row">
-            <td class="check"></td><td :colspan="shownColumns.length" class="muted">{{ t('the first {0} of {1}', formatNumber(MOST), formatNumber(row.part.stretch.total)) }}</td>
+        </thead>
+        <tbody>
+          <RowEditor v-if="typing && !typing.record && place === 'top'" key="new" :editing="editing" :columns="inTable" :fields="fields" :model="action.res_model" />
+          <tr v-if="above" class="unseen" aria-hidden="true"><td :colspan="inTable.length + 1" :style="{height: `${above}px`}" /></tr>
+          <template v-for="(row, at) in rows" :key="row.key">
+            <tr v-if="row.kind === 'group'" class="group-row" :style="{'--i': staggerOf(at)}" @click="toggleGroup(row.part)">
+              <td class="check"><button class="group-fold" type="button" :aria-expanded="row.part.open" :aria-label="row.part.group.label" @click.stop="toggleGroup(row.part)">{{ row.part.open ? '▾' : '▸' }}</button></td>
+              <td v-for="(column, nth) in inTable" :key="column.name" :class="{num: isNumber(column.field) && nth > 0}">
+                <template v-if="nth === 0"><span class="group-name" :style="{'--deep': row.part.group.depth}">{{ row.part.group.label }}</span> <span class="muted">({{ formatNumber(row.part.group.count) }})</span></template>
+                <template v-else-if="column.name in row.part.group.sums">{{ number(row.part.group.sums[column.name], column) }}</template>
+              </td>
+            </tr>
+            <tr v-else-if="row.kind === 'rest'" class="more-row"><td class="check" /><td :colspan="inTable.length"><button class="btn group-name quiet" type="button" :style="{'--deep': row.part.rest.depth}" @click="moreGroups(row.part)">{{ t('Show more groups') }}</button></td></tr>
+            <tr v-else-if="row.kind === 'more'" class="more-row">
+              <td class="check" /><td :colspan="inTable.length" class="muted">{{ t('the first {0} of {1}', formatNumber(MOST), formatNumber(row.part.stretch.total)) }}</td>
+            </tr>
+            <tr v-else-if="!row.record" class="coming-row" aria-hidden="true"><td class="check" /><td v-for="column in inTable" :key="column.name"><i /></td></tr>
+            <tr v-else-if="row.record.gone" class="gone-row"><td class="check" /><td :colspan="inTable.length" class="muted">{{ t('This record is no longer here.') }}</td></tr>
+            <RowEditor v-else-if="typing && typing.record && typing.id === row.record.id" :editing="editing" :columns="inTable" :fields="fields" :model="action.res_model" />
+            <tr v-else class="record-row" :class="{picked: selected.has(row.record.id), lit: lit.has(row.record.id)}" :style="{'--i': staggerOf(at)}" @click="tookTap(row.record.id) || press(row.record, columnOf($event))" @pointerdown="picks && hold(row.record.id, $event)" @pointerup="letGo" @pointercancel="letGo" @pointerleave="letGo" @contextmenu="noMenu">
+              <td class="check" @click.stop="picks && $event.target === $event.currentTarget && toggle(row.record.id)"><RowGrip v-if="ordered" @move="move(row.record, $event)" @keep="keepOrder" @back="back" /><input v-if="picks" type="checkbox" :checked="selected.has(row.record.id)" :aria-label="t('Select')" @change="toggle(row.record.id)"></td>
+              <td v-for="column in inTable" :key="column.name" :class="cellLook(column.field)">
+                <div v-if="!isCellEmpty(column, row.record)" class="one-line"><FieldValue :field="column.field" :attrs="column.node.attrs" :value="row.record[column.name]" :record="row.record" :may="may.write" @edit="change(row.record, column, $event)" /></div>
+              </td>
+            </tr>
+          </template>
+          <tr v-if="below" class="unseen" aria-hidden="true"><td :colspan="inTable.length + 1" :style="{height: `${below}px`}" /></tr>
+          <RowEditor v-if="typing && !typing.record && place !== 'top'" key="new" :editing="editing" :columns="inTable" :fields="fields" :model="action.res_model" />
+        </tbody>
+        <tfoot v-if="Object.keys(data.sums).length && counted.count">
+          <tr>
+            <td />
+            <td v-for="column in inTable" :key="column.name" :class="{num: isNumber(column.field)}" :title="column.sum"><CountUp v-if="typeof data.sums[column.name] === 'number'" :value="data.sums[column.name]" :show="(n) => number(n, column)" :digits="digitsOf(column.field)" arrive :place="`sum/${action.id}/${column.name}`" /></td>
           </tr>
-          <tr v-else-if="!row.record" class="coming-row" aria-hidden="true"><td class="check"></td><td v-for="column in shownColumns" :key="column.name"><i></i></td></tr>
-          <tr v-else-if="row.record.gone" class="gone-row"><td class="check"></td><td :colspan="shownColumns.length" class="muted">{{ t('This record is no longer here.') }}</td></tr>
-          <row-editor v-else-if="typing && typing.record && typing.id === row.record.id" :editing="editing" :columns="shownColumns" :fields="fields" :model="action.res_model"></row-editor>
-          <tr v-else class="record-row" :class="{ picked: selected.has(row.record.id), lit: lit.has(row.record.id) }" :style="{ '--i': staggerOf(at) }" @click="tookTap(row.record.id) || press(row.record, columnOf($event))" @pointerdown="picks && hold(row.record.id, $event)" @pointerup="letGo" @pointercancel="letGo" @pointerleave="letGo" @contextmenu="noMenu">
-            <td class="check" @click.stop="picks && $event.target === $event.currentTarget && toggle(row.record.id)"><input v-if="picks" type="checkbox" :checked="selected.has(row.record.id)" @change="toggle(row.record.id)" aria-label="Select"></td>
-            <td v-for="column in shownColumns" :key="column.name" :class="{ num: isNumber(column.field) }">
-              <field-value :field="column.field" :attrs="column.node.attrs" :value="row.record[column.name]" :record="row.record" :may="may.write" @change="change(row.record, column, $event)"></field-value>
-            </td>
-          </tr>
-        </template>
-        <tr v-if="below" class="unseen" aria-hidden="true"><td :colspan="shownColumns.length + 1" :style="{ height: `${below}px` }"></td></tr>
-        <row-editor v-if="typing && !typing.record && place !== 'top'" key="new" :editing="editing" :columns="shownColumns" :fields="fields" :model="action.res_model"></row-editor>
-      </tbody>
-      <tfoot v-if="Object.keys(data.sums).length && counted.count">
-        <tr>
-          <td></td>
-          <td v-for="column in shownColumns" :key="column.name" :class="{ num: isNumber(column.field) }" :title="column.sum"><count-up v-if="typeof data.sums[column.name] === 'number'" :value="data.sums[column.name]" :show="(n) => number(n, column)" :digits="digitsOf(column.field)" arrive :place="'sum/' + action.id + '/' + column.name"></count-up></td>
-        </tr>
-      </tfoot>
-    </table>
-    <div v-if="!data.loading && !typing && counted.count === 0" class="empty in-table">
-      <div v-if="action.help && !view.text && !view.filters.length" v-text="helpText"></div>
-      <div v-else>{{ t('No records match.') }}</div>
+        </tfoot>
+      </table>
+      <div v-if="!data.loading && !typing && counted.count === 0" class="empty in-table">
+        <div v-if="action.help && !facets.length">{{ helpText }}</div>
+        <div v-else>{{ t('No records match.') }}</div>
+      </div>
     </div>
+    <RowSheet v-if="typing && device.phone" :key="typing.id" :editing="editing" :columns="columns" :fields="fields" :model="action.res_model" />
+    <ChangeMany v-if="changing" :model="action.res_model" :fields="fields" :ids="changing" @close="changing = null" @done="load()" />
   </div>
-  <change-many v-if="changing" :model="action.res_model" :fields="fields" :ids="changing" @close="changing = null" @done="load()"></change-many>
-</div>
 </template>

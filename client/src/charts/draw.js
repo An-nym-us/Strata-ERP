@@ -1,10 +1,12 @@
 // What Chart.js is told to draw for a chart's numbers (chart.js), in the colours of style.css.
 // Only the parts of the library that are used are taken into the client.
-import { ArcElement, BarController, BarElement, CategoryScale, Chart, DoughnutController, Filler, LinearScale, LineController, LineElement, PointElement, Tooltip } from 'chart.js'
+import { ArcElement, BarController, BarElement, CategoryScale, Chart, DoughnutController, Filler, LineController, LineElement, LinearScale, PointElement, Tooltip } from 'chart.js'
 
 import { session } from '../server/api.js'
+import { changeOf, showChange } from './compared.js'
 import { digitsOfMeasure, showMeasure } from './measures.js'
 import { formatNumber } from '../server/moments.js'
+import { device } from '../shared/device.js'
 import { reducedMotion } from '../shared/motion.js'
 import { t } from '../shared/texts.js'
 
@@ -16,7 +18,21 @@ const CROWDED = 60 // points on a line before they lose their dots
 const ink = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
 const paint = (slot) => ink(slot < 0 ? '--series-rest' : `--series-${slot + 1}`)
 const short = (value) => new Intl.NumberFormat(session.lang || 'en', { notation: 'compact', maximumFractionDigits: 1 }).format(value)
-const cut = (name) => (name.length > LONGEST ? `${name.slice(0, LONGEST - 1)}…` : name)
+const cut = (name, longest = LONGEST) => (name.length > longest ? `${name.slice(0, longest - 1)}…` : name)
+
+// On a phone bars lie down, each under its whole name: there is no width for names beside each other. How thick the bars of
+// one name are together, how high its row is with the name, and so how high the whole drawing is; null where bars stand.
+const NAME_ROOM = 34
+const LONGEST_LYING = 44
+export function lyingBars({ chart, xs, parts }) {
+  if (!device.phone || chart.kind !== 'bar') {
+    return null
+  }
+  const beside = chart.by && !chart.stacked ? parts.length : 1
+  const thick = beside > 1 ? 12 : 18
+  const together = beside * thick
+  return { thick, together, high: (xs.length * (together + NAME_ROOM)) + 60 }
+}
 
 function pieSet(parts, off) {
   return [{ data: parts.map((one) => (off.includes(one.key) ? 0 : one.total)), backgroundColor: parts.map((one) => paint(one.slot)), borderColor: ink('--paper'), borderWidth: 2, hoverOffset: 8 }]
@@ -37,23 +53,23 @@ function lineSet(one, piled, alone) {
   }
 }
 
-function barSet(one, piled, beside) {
+function barSet(one, piled, beside, lying) {
   const colour = paint(one.slot)
   return {
     backgroundColor: colour,
     hoverBackgroundColor: `${colour}cc`,
     borderColor: ink('--paper'),
-    borderWidth: piled ? { top: 2 } : 0, // the gap between the parts of one bar
+    borderWidth: piled ? { [lying ? 'right' : 'top']: 2 } : 0, // the gap between the parts of one bar
     borderRadius: 4,
     borderSkipped: 'start',
-    maxBarThickness: beside ? 24 : 44,
+    ...(lying ? { barThickness: lying.thick } : { maxBarThickness: beside ? 24 : 44 }),
     categoryPercentage: 0.8,
     barPercentage: 0.9,
   }
 }
 
 function tooltip({ xs, parts, total, chart }) {
-  const { by, measure, kind } = chart
+  const { by, measure, kind, compared } = chart
   const pie = kind === 'pie'
   const show = (value) => showMeasure(measure, value)
   return {
@@ -66,36 +82,51 @@ function tooltip({ xs, parts, total, chart }) {
     padding: 10,
     boxPadding: 4,
     usePointStyle: true,
-    filter: (item) => pie || !by || item.raw !== 0,
+    filter: (item) => pie || !by || compared || item.raw !== 0,
     callbacks: {
       title: (items) => (items.length ? (pie ? parts : xs)[items[0].dataIndex].label : ''),
       label: (item) => {
         const whole = pie ? total : xs[item.dataIndex].total
-        const share = (pie || by) && whole ? ` (${formatNumber((100 * item.raw) / whole, 1)}%)` : ''
+        const share = (pie || by) && !compared && whole ? ` (${formatNumber((100 * item.raw) / whole, 1)}%)` : ''
         return `${pie || !by ? measure.label : item.dataset.label}: ${show(item.raw)}${share}`
       },
-      footer: (items) => (by && !pie && items.length > 1 ? `${t('Total')}: ${show(items.reduce((sum, item) => sum + item.raw, 0))}` : ''),
+      footer: (items) => {
+        if (!by || pie || items.length < 2) {
+          return ''
+        }
+        return compared ? showChange(changeOf(items[0].raw, items[1].raw)) : `${t('Total')}: ${show(items.reduce((sum, item) => sum + item.raw, 0))}`
+      },
     },
   }
 }
 
-function scales({ xs, chart }) {
+function scales(shown) {
+  const { xs, chart } = shown
+  const lying = lyingBars(shown)
   const { by, stacked, measure } = chart
   const piled = Boolean(by) && stacked
   const soft = ink('--ink-soft')
-  return {
-    x: { stacked: piled, grid: { display: false }, border: { color: ink('--line-strong') }, ticks: { color: soft, maxRotation: 40, autoSkipPadding: 14, callback: (at) => cut(xs[at] ? xs[at].label : '') } },
-    y: { stacked: piled, beginAtZero: true, grid: { color: ink('--line-soft'), drawTicks: false }, border: { display: false }, ticks: { color: soft, padding: 8, maxTicksLimit: 7, precision: digitsOfMeasure(measure) ? undefined : 0, callback: short } },
+  const nameOf = (at) => cut(xs[at] ? xs[at].label : '', lying ? LONGEST_LYING : LONGEST)
+  const names = { stacked: piled, grid: { display: false }, border: { color: ink('--line-strong') }, ticks: { color: soft, maxRotation: 40, autoSkipPadding: 14, callback: nameOf } }
+  const numbers = { stacked: piled, beginAtZero: true, grid: { color: ink('--line-soft'), drawTicks: false }, border: { display: false }, ticks: { color: soft, padding: 8, maxTicksLimit: 7, precision: digitsOfMeasure(measure) ? undefined : 0, callback: short } }
+  if (!lying) {
+    return { x: names, y: numbers }
   }
+  // A name starts where its bar does and stands over it.
+  Object.assign(names.ticks, { color: ink('--ink'), mirror: true, padding: 0, autoSkip: false, font: { size: 13 }, labelOffset: -((lying.together / 2) + 11) })
+  names.border = { display: false }
+  numbers.ticks.maxTicksLimit = 5
+  return { x: numbers, y: names }
 }
 
 // `shown`: { chart, xs, parts (series or slices with their slot), total, off: keys not drawn };
 // `press(x, series)` is called for a part that is pressed, when pressing does anything.
-function configOf(shown, hit, press) {
+export function configOf(shown, hit, press) {
   const { chart, xs, parts, off } = shown
   const pie = chart.kind === 'pie'
   const piled = Boolean(chart.by) && chart.stacked
-  const look = (one) => (chart.kind === 'line' ? lineSet(one, piled, !chart.by) : barSet(one, piled, chart.by && !piled))
+  const lying = lyingBars(shown)
+  const look = (one) => (chart.kind === 'line' ? lineSet(one, piled, !chart.by) : barSet(one, piled, chart.by && !piled, lying))
   return {
     type: pie ? 'doughnut' : chart.kind,
     data: {
@@ -105,10 +136,11 @@ function configOf(shown, hit, press) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      indexAxis: lying ? 'y' : 'x',
       cutout: '58%',
       animation: reducedMotion() ? false : { duration: 550, easing: 'easeOutCubic' },
-      interaction: pie ? { mode: 'nearest', intersect: true } : { mode: 'index', intersect: false },
-      layout: { padding: 12 },
+      interaction: pie ? { mode: 'nearest', intersect: true } : { mode: 'index', axis: lying ? 'y' : 'x', intersect: false },
+      layout: { padding: lying ? 0 : 12 },
       scales: pie ? {} : scales(shown),
       plugins: { tooltip: tooltip(shown) },
       onHover: (event) => (event.native.target.style.cursor = press && hit(event).length ? 'pointer' : 'default'),
@@ -137,7 +169,7 @@ export function drawing(press) {
   const draw = (canvas, shown) => {
     const next = configOf(shown, hit, press)
     const { kind, x, by } = shown.chart
-    const as = [kind, x && x.text, by && by.text].join()
+    const as = [kind, x && x.text, by && by.text, Boolean(lyingBars(shown))].join()
     line = kind === 'line'
     if (painted && as === drawnAs && painted.canvas === canvas) {
       painted.data.labels = next.data.labels

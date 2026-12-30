@@ -17,11 +17,13 @@ namespace Strata::Core
 
 	class FInheritance;
 
-	// What an administrator is to know of an installed app that runs all the same.
-	struct FAppWarning
+	// What an administrator is to know of an installed app, though nothing is wrong and nobody has to do anything about it.
+	struct FAppNote
 	{
 		std::string App, Text;
 	};
+	// Whether a definition adds to a model that may not be there (a class with _optional): it is then left out.
+	bool IsOptional(const FModelDef& Definition);
 
 	class FRegistry
 	{
@@ -29,18 +31,20 @@ namespace Strata::Core
 		// One of the settings apps declare: the fields of res.config.settings and res.users.settings.
 		struct FSetting
 		{
-			enum
+			enum class ELevel : uint8_t
 			{
 				Database, // one value
 				Company,  // one for each company that set it
 				User      // one for each user who set it
-			} Level = Company;
-			FModelClass* Model = nullptr;
+			};
+			using enum ELevel;
+			ELevel Level = Company;
 			uint32_t Slot = 0;
+			FModelClass* Model = nullptr;
 			bool bSecret = false; // its value is never sent to a client, only whether there is one
-			const FField& Field() const
+			[[nodiscard]] const FField& Field() const
 			{
-				return Model->Fields[Slot];
+				return Model->Fields.at(Slot);
 			}
 		};
 
@@ -57,87 +61,92 @@ namespace Strata::Core
 		// ---- what it holds ----
 
 		// Every model, each at the place Abi.index says.
-		const std::vector<std::unique_ptr<FModelClass>>& AllModels() const
+		[[nodiscard]] const std::vector<std::unique_ptr<FModelClass>>& AllModels() const noexcept
 		{
 			return Models;
 		}
-		FModelClass* ModelAt(uint32_t Index) const
+		[[nodiscard]] FModelClass* ModelAt(uint32_t Index) const
 		{
-			return Models[Index].get();
+			return Models.at(Index).get();
 		}
 		// The model of that name; null for none.
-		FModelClass* Get(st_name Name) const
+		[[nodiscard]] FModelClass* Get(st_name Name) const
 		{
-			auto FoundEntry = ByName.find(Name);
+			const auto FoundEntry = ByName.find(Name);
 			return FoundEntry == ByName.end() ? nullptr : FoundEntry->second;
 		}
+		// The table of a model that has to be there, as those of the base app are; throws Strata::FError where it is not.
+		const std::string& TableOf(const char* Name) const;
 		// The apps it is made of, in the order they are set up.
-		const std::vector<const FAppDef*>& AllApps() const
+		[[nodiscard]] const std::vector<const FAppDef*>& AllApps() const noexcept
 		{
 			return Apps;
 		}
-		// What newer apps would be refused for, and an app built before that goes on with.
-		const std::vector<FAppWarning>& AllWarnings() const
+		// What was left out of an installed app without anything being wrong: the part of it that adds to a model no app defines.
+		[[nodiscard]] const std::vector<FAppNote>& AllNotes() const noexcept
 		{
-			return Warnings;
+			return Notes;
 		}
 		// Who is told of an event; null when nobody is.
-		const std::vector<FSubDef>* SubscribersOf(st_name Event) const;
+		[[nodiscard]] const std::vector<FSubDef>* SubscribersOf(st_name Event) const;
 		// What makes the service of that name: the first app that declares it does; null when none does.
-		const FServiceDef* ServiceOf(st_name Name) const;
-		std::set<const FServiceDef*> AllServices() const;
+		[[nodiscard]] const FServiceDef* ServiceOf(st_name Name) const;
+		[[nodiscard]] std::set<const FServiceDef*> AllServices() const;
 		// When the next registry takes over from this one: the database-wide services of apps that went then (the records
 		// part's FServices), and the next one itself. An environment that began under this one may still use them, and those
 		// that went later still; they go with the last such environment (270).
-		void HandOver(std::shared_ptr<const FRegistry> Next, std::shared_ptr<void> Gone)
+		void HandOver(std::shared_ptr<const FRegistry> Next, std::shared_ptr<void> Gone) noexcept
 		{
 			Successor = std::move(Next);
 			ServicesGone = std::move(Gone);
 		}
-		void* KeptServicesGone() const
+		[[nodiscard]] void* KeptServicesGone() const noexcept
 		{
 			return ServicesGone.get();
 		}
-		const FRegistry* NextRegistry() const
+		[[nodiscard]] const FRegistry* NextRegistry() const noexcept
 		{
 			return Successor.get();
 		}
 		// The computed fields that are worked out from this value of the context; null for none.
-		const FField::FTargets* WorkedOutFromContext(st_name Key) const;
-		const std::map<st_name, FSetting>& AllSettings() const
+		[[nodiscard]] const FField::FTargets* WorkedOutFromContext(st_name Key) const;
+		[[nodiscard]] const std::map<st_name, FSetting>& AllSettings() const noexcept
 		{
 			return Settings;
 		}
 		// The setting of that name; nullptr for none.
-		const FSetting* SettingOf(st_name Key) const
+		[[nodiscard]] const FSetting* SettingOf(st_name Key) const
 		{
 			const auto Found = Settings.find(Key);
 			return Found == Settings.end() ? nullptr : &Found->second;
 		}
 		// The yes-or-no setting that answers for this role; 0 for none.
-		st_name SwitchOf(const std::string& Role) const
+		[[nodiscard]] st_name SwitchOf(const std::string& Role) const
 		{
 			const auto Found = Switches.find(Role);
 			return Found == Switches.end() ? 0 : Found->second;
 		}
 
 	private:
-		std::shared_ptr<const FRegistry> Successor;
-		std::shared_ptr<void> ServicesGone;
-		std::vector<std::unique_ptr<FModelClass>> Models;
-		std::unordered_map<st_name, FModelClass*> ByName;
-		std::vector<const FAppDef*> Apps;
-		std::vector<FAppWarning> Warnings;
-		std::deque<FModelDef> Made; // the definitions of MakeOwnTables
-		std::unordered_map<st_name, std::vector<FSubDef>> Subs;
-		std::unordered_map<st_name, const FServiceDef*> Services;
-		std::unordered_map<st_name, FField::FTargets> ContextDependents; // context key -> computed fields worked out from it
-		std::map<st_name, FSetting> Settings;
-		std::map<std::string, st_name> Switches; // a role name a yes-or-no setting answers for -> the setting
+		std::shared_ptr<const FRegistry> Successor{};
+		std::shared_ptr<void> ServicesGone{};
+		std::vector<std::unique_ptr<FModelClass>> Models{};
+		std::unordered_map<st_name, FModelClass*> ByName{};
+		std::vector<const FAppDef*> Apps{};
+		std::vector<FAppNote> Notes{};
+		std::deque<FModelDef> Made{};            // the definitions of MakeOwnTables
+		std::vector<const FModelDef*> Waiting{}; // optional ones, until the model they add to is made, if it ever is
+		std::unordered_map<st_name, std::vector<FSubDef>> Subs{};
+		std::unordered_map<st_name, const FServiceDef*> Services{};
+		std::unordered_map<st_name, FField::FTargets> ContextDependents{}; // context key -> computed fields worked out from it
+		std::map<st_name, FSetting> Settings{};
+		std::map<std::string, st_name> Switches{}; // a role name a yes-or-no setting answers for -> the setting
 
 		void Add(const FModelDef& Definition);
+		void AddWaiting(st_name Model);
+		void NoteLeftOut();
 		FModelClass* MakeModel(const FModelDef& Definition, const std::string& App);
-		std::vector<FNode> BasesOf(const FModelDef& Definition, const FModelClass& Model, const std::string& App) const;
+		[[nodiscard]] std::vector<FNode> BasesOf(const FModelDef& Definition, const FModelClass& Model, const std::string& App) const;
 		void MakeOwnTables(FInheritance& Inheritance);
 		void SetupSettings();
 	};

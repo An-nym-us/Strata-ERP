@@ -6,6 +6,7 @@ using namespace Strata;
 
 struct FBigEntry : TModel<FBigEntry>
 {
+	STRATA_MODEL_CLASS(FBigEntry)
 	static constexpr auto _name = "big.entry";
 	static constexpr auto _description = "Entry";
 

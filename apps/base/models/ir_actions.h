@@ -13,6 +13,7 @@ namespace Strata
 	// "Open these records": what a menu entry or a button leads to.
 	struct FIrActionsActWindow : TModel<FIrActionsActWindow>
 	{
+		STRATA_MODEL_CLASS(FIrActionsActWindow)
 		static constexpr auto _name = "ir.actions.act_window";
 		static constexpr auto _description = "Action Window";
 		static constexpr auto _table = "ir_act_window";
@@ -30,6 +31,26 @@ namespace Strata
 		FSelection Target = Selection("target", {{"current", "Current Window"}, {"new", "New Window"}, {"fullscreen", "Full Screen"}, {"main", "Main action of Current Window"}}).String("Target Window").Default("current");
 		FInteger Limit = Integer("limit").Default(80).Help("Default limit for the list view");
 		FHtml Help = Html("help").String("Action Description").Help("What the screen shows when there is nothing to list yet");
+
+		static constexpr size_t LongestViewMode = 200;             // every kind of view there is, several times over
+		static constexpr size_t LongestDomain = size_t{32} * 1024; // of the conditions, and of the context: a few hundred of each
+
+		// Everybody whose menu leads to an action is sent these texts, and each kind named is made into a list of its own.
+		STRATA_CONSTRAINS("_check_lengths", CheckLengths, "view_mode", "domain", "context")
+		void CheckLengths_Implementation()
+		{
+			for (const FIrActionsActWindow& Action : *this)
+			{
+				if (Action.ViewMode.Get().size() > LongestViewMode)
+				{
+					throw FError(FLocText("Base", "ActionViewModeLong", "The kinds of view of an action are a few words with commas between them, 200 letters at the most: list,form,kanban."));
+				}
+				if (Action.Domain.Get().size() > LongestDomain || Action.Context.Get().size() > LongestDomain)
+				{
+					throw FError(FLocText("Base", "ActionTextLong", "The conditions and the context of an action are at most 32 KB long each."));
+				}
+			}
+		}
 	};
 
 	// class IrActionsServer(models.Model):
@@ -41,6 +62,7 @@ namespace Strata
 	// it, with their rights, and only for those of its roles (none: everybody); the server runs it (ServerBoundActions.cpp).
 	struct FIrActionsServer : TModel<FIrActionsServer>
 	{
+		STRATA_MODEL_CLASS(FIrActionsServer)
 		static constexpr auto _name = "ir.actions.server";
 		static constexpr auto _description = "Server Actions";
 		static constexpr auto _table = "ir_act_server";
@@ -75,6 +97,7 @@ namespace Strata
 	// "Go to this address": a page of the web, or of Strata. Only web addresses and Strata's own are kept.
 	struct FIrActionsActUrl : TModel<FIrActionsActUrl>
 	{
+		STRATA_MODEL_CLASS(FIrActionsActUrl)
 		static constexpr auto _name = "ir.actions.act_url";
 		static constexpr auto _description = "Action URL";
 		static constexpr auto _table = "ir_act_url";
@@ -95,29 +118,24 @@ namespace Strata
 			}
 			for (const char Letter : Address)
 			{
-				if (static_cast<unsigned char>(Letter) <= 0x20 || Letter == 0x7f || Letter == '\\')
+				if (NumberCutTo<unsigned char>(Letter) <= 0x20 || Letter == 0x7f || Letter == '\\')
 				{
 					return false;
 				}
 			}
 			if (Address.front() == '/')
 			{
-				return Address.size() == 1 || Address[1] != '/';
+				return Address.size() == 1 || Address.at(1) != '/';
 			}
-			for (const std::string_view Scheme : {std::string_view("https://"), std::string_view("http://")})
-			{
-				if (Address.size() > Scheme.size() && Address.substr(0, Scheme.size()) == Scheme && Address[Scheme.size()] != '/')
-				{
-					return true;
-				}
-			}
-			return false;
+			constexpr std::array<std::string_view, 2> Schemes{{"https://", "http://"}};
+			return std::ranges::any_of(Schemes, [&](std::string_view Scheme)
+			{ return Address.size() > Scheme.size() && Address.starts_with(Scheme) && Address.at(Scheme.size()) != '/'; });
 		}
 
 		STRATA_CONSTRAINS("_check_url", CheckUrl, "url")
 		void CheckUrl_Implementation()
 		{
-			for (FIrActionsActUrl& Action : *this)
+			for (const FIrActionsActUrl& Action : *this)
 			{
 				if (!IsSafeAddress(Action.Url.Get()))
 				{
@@ -131,9 +149,11 @@ namespace Strata
 	//     _name = 'ir.actions.client'
 	//
 	// "Show this screen of the client", named by its tag. The client knows the tags it has: reload, soft_reload and
-	// display_notification (params: title, message, type), as Odoo's; any other is said to be no screen of Strata's.
+	// display_notification (params: title, message, type), as Odoo's, and those of the screens apps bring (ir.client.screen);
+	// any other is said to be no screen of Strata's.
 	struct FIrActionsClient : TModel<FIrActionsClient>
 	{
+		STRATA_MODEL_CLASS(FIrActionsClient)
 		static constexpr auto _name = "ir.actions.client";
 		static constexpr auto _description = "Client Action";
 		static constexpr auto _table = "ir_act_client";
@@ -142,7 +162,7 @@ namespace Strata
 		FChar Name = Char("name").String("Action Name").Required();
 		FChar Type = Char("type").Default("ir.actions.client").Required();
 		FChar Tag = Char("tag").String("Client action tag").Required();
-		Strata::FText Params = Text("params").String("Supplementary arguments").Default("{}").Help("Given to the screen, as JSON: {\"message\": \"...\"}.");
+		Strata::FText Params = Text("params").String("Supplementary arguments").Default("{}").Help(R"(Given to the screen, as JSON: {"message": "..."}.)");
 		FSelection Target = Selection("target", {{"current", "Current Window"}, {"new", "New Window"}, {"main", "Main action of Current Window"}}).String("Target Window").Default("current");
 		FChar ResModel = Char("res_model").String("Destination Model");
 	};

@@ -1,12 +1,21 @@
 // What one role may do, put together for the Settings screen to show.
 #include "access/RoleRights.h"
+#include "access/Access.h"
+#include "records/Environment.h"
 
 #include <Strata/BaseModels.h>
 
+#include <algorithm>
 #include <json.hpp>
 
-#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -22,12 +31,17 @@ namespace Strata::Core
 				: SystemEnv(InSystemEnv), Role(InRole)
 			{
 				FRoleReader Reader(SystemEnv);
-				const FRoleRights& Rights = Reader.RightsOf(Role);
-				Sort(Rights.Allow, false);
-				Sort(Rights.Forbid, true);
+				const std::shared_ptr<const FRoleRights> Rights = Reader.RightsOf(Role);
+				Sort(Rights->Allow, false);
+				Sort(Rights->Forbid, true);
 			}
+			FRoleSummary(const FRoleSummary&) = delete;
+			FRoleSummary& operator=(const FRoleSummary&) = delete;
+			FRoleSummary(FRoleSummary&&) = delete;
+			FRoleSummary& operator=(FRoleSummary&&) = delete;
+			~FRoleSummary() = default;
 
-			std::string Text() const
+			[[nodiscard]] std::string Text() const
 			{
 				FJson ModelsShown = Models();
 				FJson RulesShown = Rules();
@@ -47,13 +61,13 @@ namespace Strata::Core
 			{
 				for (const FItem& Item : Items)
 				{
-					if (!Item.Operation)
+					if (Item.Operation == 0U)
 					{
 						AddRule(Item.Target, bForbid);
 						continue;
 					}
 					FOperations& OnModel = ByModel[Item.Target];
-					(bForbid ? OnModel.Forbid : OnModel.Allow) |= Item.OperationBit();
+					(bForbid ? OnModel.Forbid : OnModel.Allow) |= Item.Operation;
 				}
 			}
 
@@ -67,7 +81,7 @@ namespace Strata::Core
 			}
 
 			// A line for each model something is said of, in the order of the models' names.
-			FJson Models() const
+			[[nodiscard]] FJson Models() const
 			{
 				std::map<std::pair<std::string, std::string>, FJson> ByName;
 				for (const auto& [ModelRow, OnModel] : ByModel)
@@ -77,7 +91,8 @@ namespace Strata::Core
 					{
 						continue;
 					}
-					const std::string Technical(Model.Get("model").AsStr()), Label(Model.Get("name").AsStr());
+					const std::string Technical(Model.Get("model").AsStr());
+					const std::string Label(Model.Get("name").AsStr());
 					ByName[{Label, Technical}] = ModelLine(Technical, Label, OnModel);
 				}
 				FJson Lines = FJson::array();
@@ -94,18 +109,18 @@ namespace Strata::Core
 				FJson Never = FJson::array();
 				for (uint32_t Which = 0; Which < 4; ++Which)
 				{
-					const uint8_t Bit = static_cast<uint8_t>(1u << Which);
-					Line[Operations[Which].second] = (OnModel.Allow & Bit) != 0 && (OnModel.Forbid & Bit) == 0;
-					if (OnModel.Forbid & Bit)
+					const auto Bit = NumberAs<uint8_t>(1U << Which);
+					Line[Operations.at(Which).second] = (OnModel.Allow & Bit) != 0 && (OnModel.Forbid & Bit) == 0;
+					if ((OnModel.Forbid & Bit) != 0)
 					{
-						Never.push_back(Operations[Which].second);
+						Never.push_back(Operations.at(Which).second);
 					}
 				}
 				Line["never"] = std::move(Never);
 				return Line;
 			}
 
-			FJson Rules() const
+			[[nodiscard]] FJson Rules() const
 			{
 				FJson Lines = FJson::array();
 				for (const auto& [Model, bForbid, Sentence] : RuleLines)
@@ -116,18 +131,18 @@ namespace Strata::Core
 			}
 
 			// An administrator also has every model no role is given anything on.
-			bool IsAdministrators() const
+			[[nodiscard]] bool IsAdministrators() const
 			{
 				const FRecordset Settings = SystemEnv.Ref("base.group_system", false);
 				std::vector<st_id> Held = BasesOf(SystemEnv, Role);
 				Held.push_back(Role);
-				return !Settings.IsEmpty() && std::find(Held.begin(), Held.end(), Settings.Id()) != Held.end();
+				return !Settings.IsEmpty() && std::ranges::find(Held, Settings.Id()) != Held.end();
 			}
 
 			const Strata::FEnv SystemEnv;
 			const st_id Role;
-			std::map<st_id, FOperations> ByModel;                           // by the ir.model row
-			std::set<std::tuple<std::string, bool, std::string>> RuleLines; // by model, the allowing ones first, then by sentence
+			std::map<st_id, FOperations> ByModel{};                           // by the ir.model row
+			std::set<std::tuple<std::string, bool, std::string>> RuleLines{}; // by model, the allowing ones first, then by sentence
 		};
 	} // namespace
 

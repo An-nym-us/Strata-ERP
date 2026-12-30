@@ -1,11 +1,14 @@
 // What a server action may be saved as (ir_actions.h): a field of its model set to a value written as JSON, a method of its
 // model that may be called from outside, or other actions of the same model that do not lead back to it.
-#include <base/models/ir_actions.h>
+#include "Strata/Sdk.h"
 #include "basics/OutsideJson.h"
 #include "basics/Values.h"
 #include "records/Environment.h"
+#include <base/models/ir_actions.h>
 
-#include <set>
+#include <cstdint>
+#include <string>
+#include <string_view>
 
 namespace Strata
 {
@@ -42,42 +45,53 @@ namespace Strata
 			}
 		}
 
+		// "Update Record": the field is one of the model's own, and the value is JSON.
+		void CheckWritten(const FIrActionsServer& Action, const Core::FModelClass& Model)
+		{
+			const std::string_view Path = Action.UpdatePath.Get();
+			const Core::FField* Field = Path.empty() || Strata::HasPart(Path, '.') ? nullptr : Model.FieldNamed(Core::FindPermanentName(Path));
+			if (Field == nullptr)
+			{
+				RefuseAction("ActionField", "Update Record sets a field of the action's own model: name one of its fields.");
+			}
+			if (Core::ReadOutsideJson(Action.Value.Get()).is_discarded())
+			{
+				RefuseAction("ActionValue", "The value is written as JSON: \"done\", 3, true, null, or the id of a record.");
+			}
+		}
+		// "Call a Method": the method is there, and one that may be called from outside.
+		void CheckCalled(const FIrActionsServer& Action, const Core::FModelClass& Model)
+		{
+			const std::string_view Called = Action.Method.Get();
+			const st_name MethodName = Called.empty() ? 0 : Core::FindPermanentName(Called);
+			if ((MethodName == 0U) || !Model.OnlyForCode(std::string(Called), MethodName).empty() || !Model.Chains.Has(Core::MethodFind(MethodName)))
+			{
+				RefuseAction("ActionMethod", "Call a Method names a method of the action's model whose name does not start with _.");
+			}
+		}
+
 	} // namespace
 
 	void FIrActionsServer::CheckServerAction_Implementation()
 	{
-		for (FIrActionsServer& Action : *this)
+		for (const FIrActionsServer& Action : *this)
 		{
 			const FRecordset System = Action.Sudo();
 			const std::string OwnModel(System.Get("model_name").AsStr());
 			const st_name ModelKey = Core::FindPermanentName(OwnModel);
-			const Core::FModelClass* Model = ModelKey ? Core::Owner(Env().Raw())->ModelRegistry->Get(ModelKey) : nullptr;
+			const Core::FModelClass* Model = (ModelKey != 0U) ? Core::Owner(Env().Raw())->ModelRegistry->Get(ModelKey) : nullptr;
 			const std::string_view Kind = Action.State.Get();
-			if (!Model)
+			if (Model == nullptr)
 			{
 				RefuseAction("ActionModel", "The model of the action is not installed.");
 			}
 			if (Kind == "object_write")
 			{
-				const std::string_view Path = Action.UpdatePath.Get();
-				const Core::FField* Field = Path.empty() || Path.find('.') != std::string_view::npos ? nullptr : Model->FieldNamed(Core::FindPermanentName(Path));
-				if (!Field)
-				{
-					RefuseAction("ActionField", "Update Record sets a field of the action's own model: name one of its fields.");
-				}
-				if (Core::ReadOutsideJson(Action.Value.Get()).is_discarded())
-				{
-					RefuseAction("ActionValue", "The value is written as JSON: \"done\", 3, true, null, or the id of a record.");
-				}
+				CheckWritten(Action, *Model);
 			}
 			else if (Kind == "method")
 			{
-				const std::string_view Called = Action.Method.Get();
-				const st_name MethodName = Called.empty() ? 0 : Core::FindPermanentName(Called);
-				if (!MethodName || Called.front() == '_' || !Model->Chains.Has(Core::MethodFind(MethodName)))
-				{
-					RefuseAction("ActionMethod", "Call a Method names a method of the action's model whose name does not start with _.");
-				}
+				CheckCalled(Action, *Model);
 			}
 			else // "multi", the only other kind
 			{

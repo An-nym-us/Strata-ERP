@@ -11,6 +11,7 @@ namespace Strata
 	// For models with such a page. Both methods run with every right, for somebody nobody knows: whoever has the link.
 	struct FIrOpenPage : TModel<FIrOpenPage>
 	{
+		STRATA_MODEL_CLASS(FIrOpenPage)
 		static constexpr auto _name = "ir.open.page";
 		static constexpr auto _description = "Page opened from an email";
 		static constexpr bool _abstract = true;
@@ -24,7 +25,7 @@ namespace Strata
 		}
 		// What was answered: one of the values offered, and a comment, which may be empty.
 		STRATA_METHOD("_open_answer", TakeAnswer)
-		void TakeAnswer_Implementation(std::string_view, std::string_view)
+		void TakeAnswer_Implementation(std::string_view /*unused*/, std::string_view /*unused*/) noexcept(false)
 		{
 		}
 	};
@@ -32,6 +33,7 @@ namespace Strata
 	// The links that were given out. Only what the server compares a link with is kept, never the link itself.
 	struct FIrOpenLink : TModel<FIrOpenLink>
 	{
+		STRATA_MODEL_CLASS(FIrOpenLink)
 		static constexpr auto _name = "ir.open.link";
 		static constexpr auto _description = "Link to a Page without a Login";
 		static constexpr auto _rec_name = "res_model";
@@ -49,7 +51,7 @@ namespace Strata
 
 	namespace Base
 	{
-		inline TMethod<std::string_view(std::string_view, int64_t, int64_t)> GiveOutLink{"_give_out"};
+		inline constexpr TMethod<std::string_view(std::string_view, int64_t, int64_t)> GiveOutLink{"_give_out"};
 		// A new link to the page of this record that works for so many days; "/good" after it chooses that answer already.
 		// Empty while the server does not know its own address: an administrator has not logged in over it yet.
 		inline std::string_view OpenLinkTo(const FRecordset& Record, int64_t Days)

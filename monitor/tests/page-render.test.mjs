@@ -3,8 +3,22 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
+import { nextTurn, passTurns, waitUntil } from '../../client/tests/waiting.js'
 
 const PAGE_SCRIPT = readFileSync(new URL('../page/page.js', import.meta.url), 'utf8')
+
+// Collects a node and all its descendants in document order.
+function allNodes(root) {
+  const nodes = []
+  const visit = (node) => {
+    nodes.push(node)
+    for (const child of node.children) {
+      visit(child)
+    }
+  }
+  visit(root)
+  return nodes
+}
 
 // Minimal DOM node with only the APIs page.js uses to build tiles and chart cards.
 class FakeElement {
@@ -20,6 +34,7 @@ class FakeElement {
     this.hidden = false
     this.disabled = false
     this.tabIndex = -1
+    this.box = { left: 0, top: 0, width: 760, height: 250 }
   }
 
   get textContent() {
@@ -32,7 +47,7 @@ class FakeElement {
   }
 
   get classList() {
-    const names = () => new Set(this.className.split(/\s+/).filter(Boolean))
+    const names = () => new Set(this.className.split(/\s+/u).filter(Boolean))
     return {
       toggle: (name, force) => {
         const current = names()
@@ -89,35 +104,22 @@ class FakeElement {
   }
 
   querySelectorAll(selector) {
-    const match = /^\[data-([a-z0-9-]+)\]$/.exec(selector)
+    const match = /^\[data-([a-z0-9-]+)\]$/u.exec(selector)
     if (!match) {
       return []
     }
-    const key = match[1].replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())
+    const key = match[1].replace(/-([a-z])/gu, (_, letter) => letter.toUpperCase())
     return allNodes(this).filter((node) => Object.hasOwn(node.dataset, key))
   }
 
   getBoundingClientRect() {
-    return { left: 0, top: 0, width: 760, height: 250 }
+    return this.box
   }
-}
-
-// Collects a node and all its descendants in document order.
-function allNodes(root) {
-  const nodes = []
-  const visit = (node) => {
-    nodes.push(node)
-    for (const child of node.children) {
-      visit(child)
-    }
-  }
-  visit(root)
-  return nodes
 }
 
 // Finds descendants carrying one exact class name.
 function nodesWithClass(root, className) {
-  return allNodes(root).filter((node) => node.className.split(/\s+/).includes(className))
+  return allNodes(root).filter((node) => node.className.split(/\s+/u).includes(className))
 }
 
 // Creates the element ids from index.html and the four history range buttons.
@@ -134,6 +136,8 @@ function makePageDocument() {
     'detail-summary',
     'range-controls',
     'remove-source',
+    'remove-dialog',
+    'remove-question',
     'charts',
     'detail-extra',
     'extra-title',
@@ -143,7 +147,7 @@ function makePageDocument() {
   elements.get('detail-panel').hidden = true
   elements.get('detail-extra').hidden = true
   const rangeControls = elements.get('range-controls')
-  for (const minutes of ['15', '60', '360', '1440']) {
+  for (const minutes of ['15', '60', '360', '1440', '10080', '43200', '129600']) {
     const button = new FakeElement('button')
     button.dataset.minutes = minutes
     button.textContent = `${minutes} min`
@@ -173,6 +177,10 @@ function makeStrataData({ sessions, queued, running, failed, poolInUse, poolSize
       count: 31,
       errors_4xx: 2,
       errors_5xx: 0,
+      window_seconds: 1,
+      per_second: 31,
+      errors_4xx_per_second: 2,
+      errors_5xx_per_second: 0,
       by_route: [{ route: '/web/dataset/call_kw', count: 24, p50_ms: 18.1, p95_ms: 92.4, p99_ms: 180.2 }],
     },
   }
@@ -188,58 +196,55 @@ function makeStrataData({ sessions, queued, running, failed, poolInUse, poolSize
   return data
 }
 
-// Waits for an in-memory promise chain to update the fake document.
-async function waitFor(condition, description) {
-  const deadline = Date.now() + 10000
-  while (!condition()) {
-    if (Date.now() > deadline) {
-      throw new Error(`Timed out waiting for ${description}`)
-    }
-    await new Promise((resolvePromise) => setImmediate(resolvePromise))
-  }
-}
+// Lets the page take in every answer that is there already.
+const answersIn = () => passTurns(20)
 
 // Runs a fresh page script in its own context against a fake document, overview and series response.
-async function loadPage({ latest, points }) {
+// `asked` gets the range of every history asked for, `clock` tells the time, `ticks` gets what the page does every second.
+// `names` are the sources there are, and `pause(path)` is waited for before the page gets an answer already made; one that
+// throws is a hub that does not answer.
+async function loadPage({ latest, points, asked = [], clock = Date.now, ticks = [], names = ['erp-1'], pause = async () => {} }) {
   const page = makePageDocument()
   const sandbox = {
     document: page.document,
-    window: { location: { assign() {} }, confirm: () => true },
+    window: { location: { assign() {} } },
     Element: FakeElement,
     URLSearchParams,
     console,
-    setInterval: () => 0,
+    Date: new Proxy(Date, { get: (real, name) => (name === 'now' ? clock : real[name]) }),
+    setInterval: (tick) => ticks.push(tick),
     fetch: async (path) => {
       if (path === '/api/overview') {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            sources: [
-              {
-                name: 'erp-1',
-                kind: 'strata',
-                state: 'live',
-                first_seen: '2026-01-01T00:00:00.000Z',
-                last_seen: '2026-01-01T00:00:40.000Z',
-                last_heard_seconds: 0,
-                latest,
-                latest_at: '2026-01-01T00:00:40.000Z',
-              },
-            ],
-          }),
-        }
+        const sources = names.map((name) => ({
+          name,
+          kind: 'strata',
+          state: 'live',
+          first_seen: '2026-01-01T00:00:00.000Z',
+          last_seen: '2026-01-01T00:00:40.000Z',
+          last_heard_seconds: 0,
+          latest,
+          latest_at: '2026-01-01T00:00:40.000Z',
+        }))
+        await pause(path)
+        return { ok: true, status: 200, json: async () => ({ sources }) }
+      }
+      if (path.startsWith('/api/source/')) {
+        names.splice(names.indexOf(path.split('/').at(-1)), 1)
+        await pause(path)
+        return { status: 204 }
       }
       if (String(path).startsWith('/api/series?')) {
+        asked.push(Number(new URLSearchParams(path.split('?')[1]).get('minutes')))
+        await pause(path)
         return { ok: true, status: 200, json: async () => ({ points }) }
       }
       throw new Error(`unexpected page fetch: ${path}`)
     },
   }
   vm.runInContext(PAGE_SCRIPT, vm.createContext(sandbox), { filename: 'page.js' })
-  await waitFor(() => {
+  await waitUntil(() => {
     const status = page.elements.get('refresh-status').textContent
-    return status.startsWith('Updated') && page.elements.get('source-grid').children.length === 1
+    return status.startsWith('Updated') && page.elements.get('source-grid').children.length === names.length
   }, 'the source overview')
   return page.elements
 }
@@ -254,7 +259,7 @@ function tileMetrics(tile) {
 // Clicks the only source tile and waits for its chart cards to replace the loading message.
 async function openSourceCharts(elements) {
   elements.get('source-grid').children[0].dispatch('click')
-  await waitFor(() => nodesWithClass(elements.get('charts'), 'chart-card').length > 0, 'the source charts')
+  await waitUntil(() => nodesWithClass(elements.get('charts'), 'chart-card').length > 0, 'the source charts')
 }
 
 // Maps each chart card's title to the card node.
@@ -270,9 +275,9 @@ function legendLabels(card) {
 
 // Hovers one x position in a chart and returns its tooltip series lines.
 function hoveredTooltipLines(card, clientX) {
-  const hit = nodesWithClass(card, 'chart-hit')[0]
+  const [hit] = nodesWithClass(card, 'chart-hit')
   hit.dispatch('pointermove', { clientX, clientY: 80 })
-  const tooltip = nodesWithClass(card, 'chart-tooltip')[0]
+  const [tooltip] = nodesWithClass(card, 'chart-tooltip')
   return nodesWithClass(tooltip, 'chart-tooltip-text').map((line) => line.textContent)
 }
 
@@ -288,6 +293,8 @@ test('Strata tiles and charts show sessions, jobs, database connections and p95 
   })
 
   const metrics = tileMetrics(elements.get('source-grid').children[0])
+  assert.equal(metrics.get('Requests/s'), '31')
+  assert.equal(metrics.get('Errors/s'), '2')
   assert.equal(metrics.get('Sessions'), '41')
   assert.equal(metrics.get('Jobs waiting'), '0')
   assert.equal(metrics.get('Jobs failed'), '0')
@@ -298,7 +305,7 @@ test('Strata tiles and charts show sessions, jobs, database connections and p95 
   assert.deepEqual([...charts.keys()], [
     'Requests per second',
     'p95 response time by route',
-    '4xx and 5xx errors per report',
+    '4xx and 5xx errors per second',
     'CPU and memory load',
     'Sessions',
     'Jobs',
@@ -353,4 +360,139 @@ test('missing optional values leave gaps in otherwise drawn Strata history chart
   assert.equal(nodesWithClass(charts.get('Database connections'), 'chart-line').length, 4)
   assert.equal(nodesWithClass(charts.get('Wait for a connection, p95'), 'chart-line').length, 2)
   assert.deepEqual(hoveredTooltipLines(charts.get('Sessions'), 742), ['Sessions: 36'])
+})
+
+test('a long history is asked for once a minute, a short one more often, and a chosen one at once', async () => {
+  let now = Date.UTC(2026, 0, 1)
+  const asked = []
+  const ticks = []
+  const data = makeStrataData()
+  const elements = await loadPage({ latest: data, points: [{ taken_at: '2026-01-01T00:00:00.000Z', data }], asked, clock: () => now, ticks })
+  // The ranges the page has asked for since the last look.
+  const newlyAsked = async () => {
+    await answersIn()
+    return asked.splice(0)
+  }
+  // Lets some time pass and the page refresh.
+  const pass = async (milliseconds) => {
+    now += milliseconds
+    ticks[0]()
+    return newlyAsked()
+  }
+  const choose = (minutes) => {
+    const button = elements.get('range-controls').children.find((one) => one.dataset.minutes === String(minutes))
+    button.closest = () => button
+    elements.get('range-controls').dispatch('click', { target: button })
+    return newlyAsked()
+  }
+  assert.deepEqual(await pass(1000), []) // nothing is open
+  await openSourceCharts(elements)
+  assert.equal((await newlyAsked()).length, 1)
+  assert.deepEqual([await choose(15), await pass(0), await pass(1000)], [[15], [15], [15]])
+  assert.deepEqual([await choose(60), await pass(9999), await pass(1), await pass(9999)], [[60], [], [60], []])
+  assert.deepEqual([await choose(360), await pass(59999), await pass(1), await pass(59999)], [[360], [], [360], []])
+  assert.deepEqual([await pass(-3600000), await pass(1000)], [[360], []]) // the clock was set back
+  elements.get('source-grid').children[0].dispatch('click') // closed
+  elements.get('source-grid').children[0].dispatch('click') // and opened anew
+  assert.deepEqual(await newlyAsked(), [360])
+})
+
+// Presses "Remove source", then the button of the question with this value ('' for the other one, and for Escape).
+function pressRemove(elements, value) {
+  const dialog = elements.get('remove-dialog')
+  let shown = false
+  dialog.showModal = () => {
+    shown = true
+  }
+  elements.get('remove-source').dispatch('click')
+  assert.ok(shown, 'it asks first')
+  dialog.returnValue = value || dialog.returnValue
+  dialog.dispatch('close')
+}
+
+test('a source is removed only when the question says so, which names it', async () => {
+  const data = makeStrataData()
+  const names = ['erp-1']
+  const elements = await loadPage({ latest: data, points: [{ taken_at: '2026-01-01T00:00:00.000Z', data }], names })
+  await openSourceCharts(elements)
+  elements.get('remove-dialog').returnValue = 'remove' // of a question answered before
+  pressRemove(elements, '')
+  await nextTurn()
+  assert.deepEqual([names, elements.get('detail-panel').hidden], [['erp-1'], false])
+  assert.equal(elements.get('remove-question').textContent, 'Remove "erp-1" from the monitor and delete its stored history?')
+  pressRemove(elements, 'remove')
+  await waitUntil(() => names.length === 0 && elements.get('source-grid').children.length === 0, 'the source to go')
+})
+
+test('a removed source stays gone, and one opened while it is being removed stays open', async () => {
+  const data = makeStrataData()
+  const names = ['erp-1', 'erp-2']
+  const ticks = []
+  const held = []
+  let holding = false
+  const pause = () => holding && new Promise((resolvePromise) => {
+    held.push(resolvePromise)
+  })
+  const elements = await loadPage({ latest: data, points: [{ taken_at: '2026-01-01T00:00:00.000Z', data }], ticks, names, pause })
+  const tiles = () => elements.get('source-grid').children
+  await openSourceCharts(elements)
+  await answersIn()
+  holding = true
+  ticks[0]() // the overview is made with both, and comes last
+  pressRemove(elements, 'remove')
+  await answersIn()
+  tiles()[1].dispatch('click')
+  held[1]()
+  await answersIn()
+  assert.deepEqual([tiles().length, elements.get('detail-panel').hidden, elements.get('detail-title').textContent], [1, false, 'erp-2'])
+  held[0]()
+  await answersIn()
+  assert.equal(tiles().length, 1, 'the older overview still named it')
+  holding = false
+  ticks[0]()
+  pressRemove(elements, 'remove')
+  await answersIn()
+  assert.deepEqual([tiles().length, elements.get('detail-panel').hidden], [0, true])
+})
+
+test('a history that cannot be loaded is said only while it is the one wanted', async () => {
+  const data = makeStrataData()
+  const held = []
+  const pause = (path) => path.startsWith('/api/series') && new Promise((_resolve, failed) => {
+    held.push(failed)
+  })
+  const elements = await loadPage({ latest: data, points: [], names: ['erp-1', 'erp-2'], pause })
+  const status = () => elements.get('refresh-status').textContent
+  const [first, second] = elements.get('source-grid').children
+  first.dispatch('click')
+  second.dispatch('click') // the first one's history is wanted no more
+  held[0](new Error('no answer'))
+  await answersIn()
+  assert.match(status(), /^Updated/u)
+  second.dispatch('click') // closed
+  held[1](new Error('no answer'))
+  await answersIn()
+  assert.match(status(), /^Updated/u)
+  first.dispatch('click')
+  held[2](new Error('no answer'))
+  await answersIn()
+  assert.equal(status(), 'Could not load history; retrying every second.')
+})
+
+test('the history of a source left meanwhile is not drawn under the one opened since', async () => {
+  const data = makeStrataData()
+  const held = []
+  const pause = (path) => path.startsWith('/api/series') && new Promise((goOn) => {
+    held.push(goOn)
+  })
+  const elements = await loadPage({ latest: data, points: [{ taken_at: '2026-01-01T00:00:00.000Z', data }], names: ['erp-1', 'erp-2'], pause })
+  const cards = () => nodesWithClass(elements.get('charts'), 'chart-card').length
+  const [first, second] = elements.get('source-grid').children
+  first.dispatch('click')
+  second.dispatch('click')
+  held[0]()
+  await answersIn()
+  assert.deepEqual([elements.get('detail-title').textContent, cards()], ['erp-2', 0])
+  held[1]()
+  await waitUntil(() => cards() > 0, 'the history of the second source')
 })

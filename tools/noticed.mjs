@@ -20,10 +20,11 @@
 //   // untested: <why>
 //   // untested (always so): <why>
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { breaksOf, withBreaks } from './breaks.mjs'
+import { firstInTurn, inTurn } from '../client/src/shared/in-turn.js'
+import { breaksOf, isWatched, linuxLines, testsAt, withBreaks } from './breaks.mjs'
 import { chosenBy, powerShellLiteral, projectFiles, read, renamedBaseline, root } from './lib.mjs'
 import { asksAgain, ceilingForBreak, inParallel, listTests, retryTimeouts, runTest, testFailed, tidyCatalog, width } from './tests.mjs'
 
@@ -35,15 +36,6 @@ const copy = `${build}-noticed-source`
 const out = `${build}-noticed`
 const notes = join(out, 'reached')
 const last = join(out, 'last.json') // which test noticed each break the last time, as [key, test]
-// The code that ships. Apps' declarations (fields, rules, rights) are watched by the snapshots and by
-// the checks made from the lists (tests/whole/SnapshotTests.cpp, tests/whole/EveryModelTests.cpp).
-const ours = (file) => /^(src|include\/Strata|apps)\/.*\.(h|cpp)$/.test(file)
-// The command line and the printing around it are tried by hand and by the demo, not by strata_tests.
-const apart = {
-  'src/Cli.cpp': 'the command line: strata_tests does not link it',
-  ...Object.fromEntries(projectFiles().filter((one) => one.startsWith('src/commands/')).map((one) => [one, 'the command line too'])),
-  'apps/project_demo/ProjectDemo.cpp': 'made-up records to look at: which task falls in which stage is a throw of dice',
-}
 
 const progress = join(out, 'progress.txt') // what is said, as it is said: the check shows it only at the end
 mkdirSync(out, { recursive: true })
@@ -60,12 +52,12 @@ const stop = (text) => {
 // another, word for word but for their indentation (a file split by subject is nothing but such blocks).
 // A moved line is not a changed line: what was asked of it where it stood has been asked.
 let movedSince = null
-function movedLines(since) {
-  if (movedSince && movedSince.since === since) {
+function movedLines(commit) {
+  if (movedSince && movedSince.since === commit) {
     return movedSince.byFile
   }
   const mark = '\x1b[1;35m+' // how the options below colour a line that moved here
-  const said = execFileSync('git', ['-c', 'color.diff.newMoved=bold magenta', 'diff', '--color=always', '--color-moved=blocks', '--color-moved-ws=allow-indentation-change', '-U0', since], {
+  const said = execFileSync('git', ['-c', 'color.diff.newMoved=bold magenta', 'diff', '--color=always', '--color-moved=blocks', '--color-moved-ws=allow-indentation-change', '-U0', commit], {
     cwd: root,
     encoding: 'utf8',
     maxBuffer: 1 << 28,
@@ -74,9 +66,9 @@ function movedLines(since) {
   let file = null
   let at = 0
   for (const raw of said.split('\n')) {
-    const line = raw.replace(/\x1b\[[0-9;]*m/g, '')
-    const named = /^\+\+\+ b\/(.*)$/.exec(line)
-    const hunk = /^@@ -\S+ \+(\d+)(?:,\d+)? @@/.exec(line)
+    const line = raw.replace(/\p{Cc}\[[0-9;]*m/gu, '')
+    const named = /^\+\+\+ b\/(.*)$/u.exec(line)
+    const hunk = /^@@ -\S+ \+(\d+)(?:,\d+)? @@/u.exec(line)
     if (named) {
       file = named[1].trim()
     } else if (hunk) {
@@ -88,14 +80,14 @@ function movedLines(since) {
       at += 1
     }
   }
-  movedSince = { since, byFile }
+  movedSince = { since: commit, byFile }
   return byFile
 }
 
 // The lines of `file` that are new or changed since `since`: a Set, or null for all of them.
-function changedLines(file, since) {
-  const moved = movedLines(since).get(file) || new Set()
-  const known = spawnSync('git', ['cat-file', '-e', `${since}:${file}`], { cwd: root })
+function changedLines(file, commit) {
+  const moved = movedLines(commit).get(file) || new Set()
+  const known = spawnSync('git', ['cat-file', '-e', `${commit}:${file}`], { cwd: root })
   if (known.status !== 0) {
     if (!moved.size) {
       return null // a new file
@@ -103,7 +95,7 @@ function changedLines(file, since) {
     return new Set(read(file).split('\n').map((_, index) => index + 1).filter((line) => !moved.has(line))) // a new file that others' lines moved into
   }
   const lines = new Set()
-  for (const found of execFileSync('git', ['diff', '-U0', '-w', since, '--', file], { cwd: root, encoding: 'utf8' }).matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm)) {
+  for (const found of execFileSync('git', ['diff', '-U0', '-w', commit, '--', file], { cwd: root, encoding: 'utf8' }).matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gmu)) {
     for (let at = 0; at < Number(found[2] ?? 1); at += 1) {
       if (!moved.has(Number(found[1]) + at)) {
         lines.add(Number(found[1]) + at)
@@ -115,41 +107,12 @@ function changedLines(file, since) {
 
 // The tests whose own lines are new or changed since `since`, by name: they were written for what changed,
 // and so each of them that passes by a break is asked about it, before the others and beyond their number.
-function touchedTests(since) {
+function touchedTests(commit) {
   const names = new Set()
-  for (const file of projectFiles().filter((one) => /^tests\/[^/]+\.cpp$/.test(one))) {
-    const lines = changedLines(file, since)
-    const said = read(file).split('\n')
-    let name = null
-    said.forEach((line, at) => {
-      const begun = /^\tRun\("((?:[^"\\]|\\.)*)"/.exec(line)
-      name = begun ? begun[1].replace(/\\(.)/g, '$1') : name
-      if (name && (!lines || lines.has(at + 1))) {
-        names.add(name)
-      }
-    })
+  for (const file of projectFiles().filter((one) => /^tests\/.+\.cpp$/u.test(one))) {
+    testsAt(read(file), changedLines(file, commit)).forEach((name) => names.add(name))
   }
   return names
-}
-
-// The lines that are only built on Linux: what stands under the `#else` of a question for Windows. The
-// breaks are built in on Windows, so no test here can pass by them; they are counted and said.
-function linuxLines(text) {
-  const lines = new Set()
-  const open = [] // of each #if around this line: whether it asks for Windows, and whether its #else is here
-  for (const [at, line] of text.split('\n').entries()) {
-    const [, word, what = ''] = /^\s*#\s*(if|ifdef|ifndef|else|endif)\b(.*)/.exec(line) ?? []
-    if (word === 'endif') {
-      open.pop()
-    } else if (word === 'else') {
-      open.at(-1).other = true
-    } else if (word) {
-      open.push({ windows: word !== 'ifndef' && /\b_WIN32\b/.test(what), other: false })
-    } else if (open.some((one) => one.windows && one.other)) {
-      lines.add(at + 1)
-    }
-  }
-  return lines
 }
 
 // The breaks to try, and how many were set aside by a written reason or can only be tried on Linux.
@@ -157,7 +120,7 @@ function chosenBreaks() {
   const breaks = []
   let excused = 0
   let onLinux = 0
-  const watched = projectFiles().filter((one) => ours(one) && !apart[one])
+  const watched = projectFiles().filter(isWatched)
   for (const file of process.argv.includes('--files') ? chosenBy(option('--files'), watched) : watched) {
     const lines = whole ? null : changedLines(file, since)
     if (lines && !lines.size) {
@@ -166,7 +129,7 @@ function chosenBreaks() {
     const text = read(file)
     const said = text.split('\n')
     const reasonIn = (found, what) => found && (!found[1] || found[1].split('; ').some((kind) => what.startsWith(kind)))
-    const reason = ({ line, what }) => reasonIn(/\/\/ untested(?: \((.+?)\))?: \S/.exec(said[line - 1] || ''), what) || reasonIn(/^\s*\/\/ untested(?: \((.+?)\))?: \S/.exec(said[line - 2] || ''), what)
+    const reason = ({ line, what }) => reasonIn(/\/\/ untested(?: \((.+?)\))?: \S/u.exec(said[line - 1] || ''), what) || reasonIn(/^\s*\/\/ untested(?: \((.+?)\))?: \S/u.exec(said[line - 2] || ''), what)
     const elsewhere = linuxLines(text)
     for (const one of breaksOf(text)) {
       if (lines && !lines.has(one.line)) {
@@ -270,7 +233,7 @@ const writeIfNew = (path, text) => {
 function writeCopy(breaks) {
   const listed = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' }).split('\0')
   const wanted = new Set()
-  for (const file of listed.filter((one) => one && !/^client\//.test(one) && existsSync(join(root, one)))) {
+  for (const file of listed.filter((one) => one && !/^client\//u.test(one) && existsSync(join(root, one)))) {
     wanted.add(file)
     const mine = breaks.filter((one) => one.file === file)
     const path = join(copy, file)
@@ -296,6 +259,9 @@ function writeCopy(breaks) {
 
 // Builds the copy; the compiler's errors as [{ file, line }], or [] when it is built.
 // With /O2, as the product is built: cl 19.51 writes a loop's old index back when it shrinks this copy with /O1.
+// Its warnings are shown and do not stop it, here alone, by the owner's word of 2026-12-24 ("Show, don't stop"): a line broken on
+// purpose often earns one, and the compiler would refuse it before any test was asked. Nothing built here is ever kept or given
+// to anybody: the copies are thrown away, and the code they are made from is built with every warning stopping it.
 function buildCopy() {
   const studio = powerShellLiteral(join(root, 'tools', 'studio.ps1'))
   const builder = powerShellLiteral(join(root, 'tools', 'build.bat'))
@@ -305,21 +271,21 @@ function buildCopy() {
   const run = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script], {
     encoding: 'utf8',
     maxBuffer: 1 << 28,
-    env: { ...process.env, CL: `/FI"${join(copy, 'StrataBreaks.h')}" /w`, STRATA_BUILD_ARGS: '-k 0' },
+    env: { ...process.env, CL: `/FI"${join(copy, 'StrataBreaks.h')}"`, STRATA_BUILD_ARGS: '-k 0' },
   })
   if (run.status === 0) {
     return []
   }
   const errors = []
   const said = `${run.stdout}\n${run.stderr}`
-  for (const found of said.matchAll(/^(.+?)\((\d+)(?:,\d+)?\): (?:fatal )?(?:error|note)\b.*$/gm)) {
+  for (const found of said.matchAll(/^(.+?)\((\d+)(?:,\d+)?\): (?:fatal )?(?:error|note)\b.*$/gmu)) {
     const path = found[1].trim().replaceAll('\\', '/').toLowerCase()
     const folder = `${copy.replaceAll('\\', '/').toLowerCase()}/`
-    const file = path.startsWith(folder) ? path.slice(folder.length) : path.replace(/^(\.\.\/)+[^/]*source\//, '')
+    const file = path.startsWith(folder) ? path.slice(folder.length) : path.replace(/^(\.\.\/)+[^/]*source\//u, '')
     errors.push({ file, line: Number(found[2]), text: found[0] })
   }
-  if (!errors.some((one) => /error/.test(one.text))) {
-    stop(`the copy does not build:\n${said.split('\n').filter((line) => /error|FAILED|CMake/i.test(line)).slice(0, 12).join('\n')}`)
+  if (!errors.some((one) => /error/u.test(one.text))) {
+    stop(`the copy does not build:\n${said.split('\n').filter((line) => /error|FAILED|CMake/iu.test(line)).slice(0, 12).join('\n')}`)
   }
   return errors
 }
@@ -388,20 +354,16 @@ tidyCatalog(program, base)
 const names = listTests(program)
 rmSync(notes, { recursive: true, force: true })
 mkdirSync(notes, { recursive: true })
-const tries = stores.flatMap((store, place) => names.map((name, at) => ({ store, place, name, at, breaks: new Set() })))
-await inParallel(
-  tries.map((one) => async () => {
+const tries = await inParallel(
+  stores.flatMap((store, place) => names.map((name, at) => ({ store, place, name, at, breaks: new Set() }))).map((one) => async () => {
     const result = await runTest(program, one.at, [], { ...base, ...one.store.env, STRATA_BREAKS_PASSED: join(notes, `${one.place}-${one.at}`) })
-    one.ms = result.ms
-    one.work = result.work >= 0 ? result.work : result.ms
-    one.ok = !testFailed(result)
-    one.result = result
+    return { ...one, ms: result.ms, work: result.work >= 0 ? result.work : result.ms, ok: !testFailed(result), result }
   }),
   width(),
 )
 for (const file of readdirSync(notes)) {
   const [place, at] = file.split('.')[0].split('-').map(Number)
-  const one = tries[place * names.length + at]
+  const one = tries[(place * names.length) + at]
   readFileSync(join(notes, file), 'utf8').split('\n').filter(Boolean).forEach((id) => one.breaks.add(Number(id)))
 }
 const broken = tries.filter((one) => !one.ok)
@@ -460,20 +422,18 @@ let done = 0
 stand = () => `${done} of ${breaks.length} tried`
 await inParallel(
   breaks.map((one) => async () => {
-    const all = tries.filter((test) => test.breaks.has(one.id))
+    const able = tries.filter((test) => test.breaks.has(one.id))
     const around = byFile.get(one.file)
     // Over the whole code PostgreSQL is asked only about what memory never reaches: it would double the hours.
-    const ranked = (whole && all.some((test) => !test.place) ? all.filter((test) => !test.place) : all).map((test) => ({ test, near: likely(one, test), worth: worth(around, test) })).sort((a, b) => a.near - b.near || a.test.place - b.test.place || b.worth - a.worth).map(({ test }) => test)
+    const ranked = (whole && able.some((test) => !test.place) ? able.filter((test) => !test.place) : able).map((test) => ({ test, near: likely(one, test), worth: worth(around, test) })).sort((a, b) => a.near - b.near || a.test.place - b.test.place || b.worth - a.worth).map(({ test }) => test)
     const written = ranked.filter((test) => touched.has(test.name))
     const others = ranked.filter((test) => !touched.has(test.name))
     const reached = [...written.slice(0, MOST.written), ...others.filter((test) => !test.place).slice(0, MOST.memory), ...others.filter((test) => test.place).slice(0, MOST.postgres)]
     one.reached = new Set(ranked.map((test) => test.name)).size
     one.noticed = []
-    for (const test of reached) {
-      if (await failsWith(test, [one])) {
-        noticedBy(one, test)
-        break
-      }
+    const noticer = await firstInTurn(reached, async (test) => (await failsWith(test, [one])) && test)
+    if (noticer) {
+      noticedBy(one, noticer)
     }
     done += 1
     if (done % 100 === 0) {
@@ -525,9 +485,7 @@ stand = () => `${asked} of ${tries.length} tests asked`
 await inParallel(
   // The quick ones first, so that little is left for the slow.
   tries.filter((test) => (!whole || !test.place) && !sweeps.includes(test)).sort((a, b) => a.ms - b.ms).map((test) => async () => {
-    for (const layer of layersOf(breaks.filter((one) => test.breaks.has(one.id)))) {
-      await ask(test, layer)
-    }
+    await inTurn(layersOf(breaks.filter((one) => test.breaks.has(one.id))), (layer) => ask(test, layer))
     asked += 1
     if (asked % 50 === 0) {
       say(`  ${asked} of ${tries.length} tests asked, ${open(breaks).length} breaks left, ${minutes()}`)
@@ -562,14 +520,11 @@ if (process.argv.includes('--tests')) {
     names.filter((name) => !useful.has(name)).map((name) => async () => {
       const own = tries.filter((test) => test.name === name)
       const passed = breaks.filter((one) => own.some((test) => test.breaks.has(one.id)))
-      for (let at = 0; at < Math.min(300, passed.length); at += 1) {
-        const one = passed[Math.floor((at * passed.length) / Math.min(300, passed.length))] // spread over all it passes by
-        const test = own.find((each) => each.breaks.has(one.id))
-        if (await failsWith(test, [one])) {
-          return
-        }
+      const most = Math.min(300, passed.length)
+      const some = Array.from({ length: most }, (_, at) => passed[Math.floor((at * passed.length) / most)]) // spread over all it passes by
+      if (!(await firstInTurn(some, (one) => failsWith(own.find((test) => test.breaks.has(one.id)), [one])))) {
+        idle.push(name)
       }
-      idle.push(name)
     }),
     width(),
   )
@@ -582,4 +537,4 @@ if (option('--keep')) {
   writeFileSync(option('--keep'), JSON.stringify({ tests: names, idle, breaks: breaks.map(({ file, line, what, text, kind, reached, noticed }) => ({ file, line, what, text, kind, reached, noticed })) }, null, 1))
 }
 say(`noticed: ${breaks.length} breaks tried, ${missed.length} not noticed${excuse}, ${minutes()}`)
-process.exit(missed.length ? 1 : 0)
+process.exitCode = missed.length ? 1 : 0

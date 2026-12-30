@@ -40,9 +40,9 @@ export function countAt(from, to, part, digits = 0) {
   if (part >= 1) {
     return to
   }
-  const eased = 1 - (1 - Math.max(part, 0)) ** 3
+  const eased = 1 - ((1 - Math.max(part, 0)) ** 3)
   const scale = 10 ** digits
-  return Math.round((from + (to - from) * eased) * scale) / scale
+  return Math.round((from + ((to - from) * eased)) * scale) / scale
 }
 
 // The number last drawn in a place (a record's field, a list's total), so that the same place

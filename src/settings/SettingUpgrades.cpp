@@ -1,10 +1,16 @@
 // The rows of ir.setting as apps come, change and go: values that still fit stay, those that do not go, a new setting
 // starts with its default or with the value of the Odoo system parameter it takes the place of.
 #include "settings/SettingParts.h"
+#include "Strata/Base.h"
+#include "basics/Values.h"
+#include "models/Definitions.h"
+#include "models/Field.h"
+#include "records/Environment.h"
 
 #include <Strata/BaseModels.h>
 
-#include <cstdio>
+#include <cstdint>
+#include <iostream>
 
 namespace Strata::Core
 {
@@ -15,17 +21,19 @@ namespace Strata::Core
 		// setting stays where it is, and is told of.
 		FVal TakenOver(const Strata::FEnv& AppEnv, const FSetting& Setting)
 		{
-			const FField& Field = Setting.Field();
-			const FRecordset Parameter = Field.Replaces.empty() ? FRecordset() : Base::Search(AppEnv["ir.config_parameter"], FDomain{{"key", ST_EQ, Field.Replaces}});
 			FVal Value;
+			const FField& Field = Setting.Field();
+			const FRecordset Parameter = Field.Replaces.empty() ? FRecordset() : Base::Search(AppEnv["ir.config_parameter"], FDomain{{.Field = "key", .OperatorCode = ST_EQ, .Value = Field.Replaces}});
 			if (Parameter.IsEmpty())
 			{
-				return StartingValue(Field);
+				Value = StartingValue(Field);
+				return Value;
 			}
 			if (!ReadKeptText(Field, FVal::OfStr(std::string(Parameter.Get("value").AsStr())), Value))
 			{
-				std::fprintf(stderr, "[strata info] the system parameter '%s' does not hold a value for the setting '%s'; the setting starts with its default\n", Field.Replaces.c_str(), NameToText(Field.Name).c_str());
-				return StartingValue(Field);
+				std::cerr << "[strata info] the system parameter '" + Field.Replaces + "' does not hold a value for the setting '" + NameToText(Field.Name) + "'; the setting starts with its default\n";
+				Value = StartingValue(Field);
+				return Value;
 			}
 			Base::Unlink(Parameter);
 			return Value;
@@ -45,13 +53,13 @@ namespace Strata::Core
 				const bool bFits = ReadKeptText(Setting.Field(), FVal::From(Text.Raw), Value);
 				// A value the setting, as it is now, has no place for: it does not fit, or is one company's
 				// or user's where the setting is kept for others. What everyone starts with always has one.
-				if (!bFits || (!bDefault && Row.Get("level").AsStr() != Levels[Setting.Level]))
+				if (!bFits || (!bDefault && Row.Get("level").AsStr() != LevelOf(Setting)))
 				{
 					Base::Unlink(Row);
 					continue;
 				}
 				bStarts = bStarts || bDefault;
-				FVals Values = AppEnv.Vals({{"app", App}, {"level", Levels[Setting.Level]}});
+				FVals Values = AppEnv.Vals({{"app", App}, {"level", LevelOf(Setting)}});
 				PutValue(Values, Setting, Value);
 				Base::Write(Row, Values);
 			}
@@ -69,19 +77,19 @@ namespace Strata::Core
 			{
 				continue;
 			}
-			const FRecordset Had = Base::Search(Rows, FDomain{{"key", ST_EQ, NameToText(Key)}});
+			const FRecordset Had = Base::Search(Rows, FDomain{{.Field = "key", .OperatorCode = ST_EQ, .Value = NameToText(Key)}});
 			if (!KeepFittingRows(AppEnv, Setting, App.Name, Had))
 			{
-				FVals Values = AppEnv.Vals({{"key", NameToText(Key)}, {"app", App.Name}, {"level", Levels[Setting.Level]}, {"scope", "default"}});
+				FVals Values = AppEnv.Vals({{"key", NameToText(Key)}, {"app", App.Name}, {"level", LevelOf(Setting)}, {"scope", "default"}});
 				PutValue(Values, Setting, TakenOver(AppEnv, Setting));
 				Base::Create(Rows, Values);
 			}
 		}
 		// Settings no app declares any more. One that another app declares now is that app's: its values stay.
-		const FRecordset Theirs = Base::Search(Rows, FDomain{{"app", ST_EQ, App.Name}});
+		const FRecordset Theirs = Base::Search(Rows, FDomain{{.Field = "app", .OperatorCode = ST_EQ, .Value = App.Name}});
 		for (uint32_t Index = 0; Index < Theirs.Num(); ++Index)
 		{
-			if (!Env.ModelRegistry->SettingOf(MakePermanentName(Theirs[Index].Get("key").AsStr())))
+			if (Env.ModelRegistry->SettingOf(MakePermanentName(Theirs[Index].Get("key").AsStr())) == nullptr)
 			{
 				Base::Unlink(Theirs[Index]);
 			}
@@ -90,6 +98,6 @@ namespace Strata::Core
 
 	void DropSettings(FEnv& Env, const std::string& App)
 	{
-		Base::Unlink(Base::Search(Strata::FEnv(&Env.Abi)["ir.setting"], FDomain{{"app", ST_EQ, App}}));
+		Base::Unlink(Base::Search(Strata::FEnv(&Env.Abi)["ir.setting"], FDomain{{.Field = "app", .OperatorCode = ST_EQ, .Value = App}}));
 	}
 } // namespace Strata::Core

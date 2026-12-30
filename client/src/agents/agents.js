@@ -14,7 +14,8 @@ export function tick(line, what, on) {
   if (on) {
     line.look = true
   } else if (what === 'look') {
-    line.change = line.delete = false
+    line.change = false
+    line.delete = false
   }
 }
 

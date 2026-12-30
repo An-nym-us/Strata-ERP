@@ -4,12 +4,14 @@
 #include "MailOut.h"
 #include <base/models/ir_notice.h>
 
+#include <format>
 #include <set>
 
 #define LOCTEXT_NAMESPACE "Mail"
 
 struct FMailNotice : Strata::TModel<FMailNotice>
 {
+	STRATA_MODEL_CLASS(FMailNotice)
 	static constexpr auto _name = "ir.notice";
 	static constexpr auto _inherit = "ir.notice, mail.thread";
 
@@ -25,7 +27,7 @@ struct FMailNotice : Strata::TModel<FMailNotice>
 		}
 		const std::string Address(Mail::Trimmed(Root.Setting("notice_address").AsStr()));
 		const Mail::FSender Sender = Mail::CompanySender(Root.Company());
-		for (const Strata::FRecordset Notice : *this)
+		for (const Strata::FRecordset& Notice : *this)
 		{
 			const std::string Said(Notice.Get("name").AsStr());
 			const Strata::FRecordset Message = Strata::Cast<FMailThread>(Notice.Sudo()).AddMessage({{"kind", Mail::Note}, {"body", Root.Hold(Said)}});
@@ -34,7 +36,7 @@ struct FMailNotice : Strata::TModel<FMailNotice>
 			{
 				const std::string Title = LOCTEXT("NoticeTitle", "A notice about the server").ToString();
 				const std::string Below = LOCTEXT("NoticeBelow", "Every notice is on the Settings screen, under Notices.").ToString();
-				Strata::Cast<FMailMail>(Root["mail.mail"]).Queue(Notice, Message.Id(), Sender, {{"", Address, 0, 0}}, {"automatic", "", Title, Said + "\n\n" + Below, Mail::PageOf(Said, Below)});
+				Strata::Cast<FMailMail>(Root["mail.mail"]).Queue(Notice, Message.Id(), Sender, {{.Name = "", .Address = Address, .Partner = 0, .User = 0}}, {.Kind = "automatic", .Reason = "", .Subject = Title, .Body = std::format("{}\n\n{}", Said, Below), .Page = Mail::PageOf(Said, Below)});
 			}
 		}
 	}

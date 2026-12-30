@@ -20,9 +20,9 @@ namespace Strata::Core
 		void Require(FMemoryTables& Tables, const std::string& Table, st_id Id, const FMemoryRow& Row) const;
 
 	private:
-		std::unordered_map<std::string, std::vector<FStoreConstraint>> ByTable;
+		std::unordered_map<std::string, std::vector<FStoreConstraint>> ByTable{};
 		// For each table, the name each rule was given for the name it was asked for: a later start keeps it.
-		std::unordered_map<std::string, std::unordered_map<std::string, std::string>> NamesByBase;
+		std::unordered_map<std::string, std::unordered_map<std::string, std::string>> NamesByBase{};
 	};
 
 } // namespace Strata::Core

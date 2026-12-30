@@ -1,4 +1,5 @@
 // Names of databases (DatabaseNames.h).
+#include "Strata/Sdk.h"
 #include "databases/DatabaseNames.h"
 
 #include "basics/OpenFile.h"
@@ -7,7 +8,8 @@
 #include "server/HttpEdge.h"
 
 #include <algorithm>
-#include <cctype>
+#include <cstddef>
+#include <string>
 #include <string_view>
 
 namespace Strata::Databases
@@ -15,10 +17,7 @@ namespace Strata::Databases
 
 	std::string WhyNoName(const std::string& Name)
 	{
-		const auto IsPlain = [](unsigned char Letter)
-		{ return Letter < 128 && std::isalnum(Letter); }; // untested (Letter < 128, always so): no other locale than "C" is set
-		const bool bGood = !Name.empty() && Name.size() <= 63 && IsPlain(static_cast<unsigned char>(Name.front())) && !Name.ends_with('.') && std::ranges::all_of(Name, [&](unsigned char Letter)
-		{ return IsPlain(Letter) || Letter == '.' || Letter == '-' || Letter == '_'; });
+		const bool bGood = !Name.empty() && Name.size() <= 63 && Ascii::IsLetterOrDigit(Name.front()) && !Name.ends_with('.') && Ascii::AreLettersDigitsOr(Name, ".-_");
 		if (!bGood)
 		{
 			return "a database is called by 1 to 63 letters, digits, dots, hyphens and underscores, beginning with a letter or a digit and ending with no dot";
@@ -31,7 +30,8 @@ namespace Strata::Databases
 	{
 		const std::string Plain = Host.starts_with("www.") ? Host.substr(4) : Host;
 		std::string Out;
-		const size_t Begin = Filter.starts_with('^') ? 1 : 0, End = Filter.size() - (Filter.ends_with('$') ? 1 : 0);
+		const size_t Begin = Filter.starts_with('^') ? 1 : 0;
+		const size_t End = Filter.size() - (Filter.ends_with('$') ? 1 : 0);
 		for (size_t At = Begin; At < End; ++At)
 		{
 			const std::string_view Two = std::string_view(Filter).substr(At, 2);
@@ -41,7 +41,7 @@ namespace Strata::Databases
 				++At;
 				continue;
 			}
-			Out += Filter[At];
+			Out += Filter.at(At);
 		}
 		return WhyNoName(Out).empty() ? Out : "";
 	}
@@ -51,7 +51,7 @@ namespace Strata::Databases
 		// A filter taken apart: the first sign in it, and what stands before that and after the last.
 		struct FFilterParts
 		{
-			std::string Before, After, Sign; // the last: "%d" or "%h"; empty: there is none, and Before is all of it
+			std::string Before{}, After{}, Sign{}; // the last: "%d" or "%h"; empty: there is none, and Before is all of it
 			bool bOneSign = true;
 
 			explicit FFilterParts(const std::string& Filter)
@@ -65,9 +65,12 @@ namespace Strata::Databases
 					return;
 				}
 				Sign = Plain.substr(First, 2);
-				const size_t LastOfD = Plain.rfind("%d"), LastOfH = Plain.rfind("%h");
-				const size_t Last = LastOfD == std::string::npos ? LastOfH : LastOfH == std::string::npos ? LastOfD
-				                                                                                          : std::max(LastOfD, LastOfH);
+				const size_t LastOfH = Plain.rfind("%h");
+				size_t Last = Plain.rfind("%d");
+				if (Last == std::string::npos || (LastOfH != std::string::npos && LastOfH > Last))
+				{
+					Last = LastOfH;
+				}
 				After = Plain.substr(Last + 2);
 				bOneSign = First == Last;
 			}
@@ -87,32 +90,34 @@ namespace Strata::Databases
 			return false;
 		}
 		// The first part of an address has no dot in it.
-		return !Parts.bOneSign || Parts.Sign == "%h" || Given.substr(Parts.Before.size(), Given.size() - Parts.Before.size() - Parts.After.size()).find('.') == std::string::npos;
+		return !Parts.bOneSign || Parts.Sign == "%h" || !Strata::HasPart(Given.substr(Parts.Before.size(), Given.size() - Parts.Before.size() - Parts.After.size()), '.');
 	}
 
 	std::string AddressOf(const std::string& Filter, const std::string& Name, const std::string& Host)
 	{
+		std::string Own;
 		const FFilterParts Parts(Filter);
 		if (!CanBeOpened(Filter, Name) || !Parts.bOneSign)
 		{
-			return "";
+			return Own;
 		}
 		if (Parts.Sign.empty())
 		{
-			return Host;
-		}
-		std::string Own = Core::Lower(Name).substr(Parts.Before.size(), Name.size() - Parts.Before.size() - Parts.After.size());
-		if (Parts.Sign == "%h")
-		{
+			Own = Host;
 			return Own;
 		}
-		if (Server::IsLocalAddress(Host) || Host.ends_with(".localhost"))
+		Own = Core::Lower(Name).substr(Parts.Before.size(), Name.size() - Parts.Before.size() - Parts.After.size());
+		if (Parts.Sign != "%h" && (Server::IsLocalAddress(Host) || Host.ends_with(".localhost")))
 		{
-			return Own + ".localhost";
+			Own += ".localhost";
 		}
-		const size_t DotAt = Host.find('.');
-		const bool bDeeper = DotAt != std::string::npos && Host.find('.', DotAt + 1) != std::string::npos; // untested (always so): npos + 1 is 0
-		return Own + "." + (bDeeper ? Host.substr(DotAt + 1) : Host);
+		else if (Parts.Sign != "%h")
+		{
+			const size_t DotAt = Host.find('.');
+			const bool bDeeper = DotAt != std::string::npos && Host.find('.', DotAt + 1) != std::string::npos; // untested (always so): npos + 1 is 0
+			Own += "." + (bDeeper ? Host.substr(DotAt + 1) : Host);
+		}
+		return Own;
 	}
 
 	bool IsSameName(const std::string& Left, const std::string& Right)

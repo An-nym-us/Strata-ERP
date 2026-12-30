@@ -21,20 +21,20 @@ export function problemEntries(roadmap) {
     ? []
     : roadmap
         .slice(from, to < 0 ? undefined : to)
-        .split(/\n(?=\d+\.(?:\s|$))/)
+        .split(/\n(?=\d+\.(?:\s|$))/u)
         .slice(1)
-        .map((entry) => entry.replace(/\n#{2,} [\s\S]*$/, ''))
+        .map((entry) => entry.replace(/\n#{2,} [\s\S]*$/u, ''))
 }
 
 // The state a problem says as its last words; nothing else counts as it. The word may stand on the line after "State:",
 // where the text was wrapped: read as unsaid, ten open problems were once left off the list. "Done" means Fixed.
 export function stateOf(entry) {
-  const said = (/(?:^|\s)State:\s+(Open|Fixed|Kept|Done)\.?\s*$/.exec(entry) || [null, 'unsaid'])[1]
+  const [, said] = /(?:^|\s)State:\s+(Open|Fixed|Kept|Done)\.?\s*$/u.exec(entry) || [null, 'unsaid']
   return said === 'Done' ? 'Fixed' : said
 }
 
-const numberOf = (entry) => Number(/^(\d+)\./.exec(entry)[1])
-const inOneLine = (text) => text.replace(/\s+/g, ' ')
+const numberOf = (entry) => Number(/^(\d+)\./u.exec(entry)[1])
+const inOneLine = (text) => text.replace(/\s+/gu, ' ')
 
 // The branches and commits an entry names where it says it was fixed: in the words that follow "Fixed" or "Guarded"
 // (in small letters too: "is fixed only in 0d87910b"), up to the colon or full stop that ends them, and commits that
@@ -43,10 +43,10 @@ const inOneLine = (text) => text.replace(/\s+/g, ' ')
 export function fixNamedBy(entry) {
   const text = inOneLine(entry)
   const commit = '(?=[a-f]*\\d)[0-9a-f]{7,40}'
-  const alone = new RegExp(`[;:.,] ((?:and |then )?${commit}(?:(?:, ?| )(?:and |then )?${commit})*)\\. State: `, 'g')
-  const said = [...text.matchAll(/\b(?:fixed|guarded)\b([^:.]*)/gi), ...text.matchAll(alone)].map((found) => found[1])
+  const alone = new RegExp(`[;:.,] ((?:and |then )?${commit}(?:(?:, ?| )(?:and |then )?${commit})*)\\. State: `, 'gu')
+  const said = [...text.matchAll(/\b(?:fixed|guarded)\b([^:.]*)/giu), ...text.matchAll(alone)].map((found) => found[1])
   const all = (pattern) => [...new Set(said.flatMap((words) => [...words.matchAll(pattern)].map((found) => found[1])))]
-  return { branches: all(/\bbranch `?([\w/-]+)`?/g), commits: all(new RegExp(`\\b(${commit})\\b`, 'g')) }
+  return { branches: all(/\bbranch `?([\w/-]+)`?/gu), commits: all(new RegExp(`\\b(${commit})\\b`, 'gu')) }
 }
 
 // Whether a branch or commit is in the line being built: 'yes' when it is an ancestor of HEAD, 'no' when it is not,
@@ -76,11 +76,11 @@ export function fixMissingHere(entry, asked = inThisLine) {
 // right behind it, and a fuzz target by its name.
 export function proofNamedBy(entry) {
   const text = inOneLine(entry)
-  const tests = [...text.matchAll(/\b([A-Z]\w*Tests)\b(?:\.cpp)?((?:(?:,| and)? "[^"]+")*)/g)].map((found) => ({
+  const tests = [...text.matchAll(/\b([A-Z]\w*Tests)\b(?:\.cpp)?((?:(?:,| and)? "[^"]+")*)/gu)].map((found) => ({
     file: found[1],
-    words: [...found[2].matchAll(/"([^"]+)"/g)].map((quoted) => quoted[1]),
+    words: [...found[2].matchAll(/"([^"]+)"/gu)].map((quoted) => quoted[1]),
   }))
-  const fuzzed = [...new Set([...text.matchAll(/\bFuzz[A-Z]\w*/g)].map((found) => found[0]))]
+  const fuzzed = [...new Set([...text.matchAll(/\bFuzz[A-Z]\w*/gu)].map((found) => found[0]))]
   return { tests, fuzzed }
 }
 

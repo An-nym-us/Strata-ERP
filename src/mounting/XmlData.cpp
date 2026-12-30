@@ -1,15 +1,23 @@
 // Data files in Odoo's XML: <record>, <menuitem>, <function> and <delete>, inside <odoo> or <data>.
 #include "basics/Text.h"
+#include "Strata/Sdk.h"
+#include "basics/KeptToTheEnd.h"
+#include "models/Field.h"
 #include "mounting/DataFormats.h"
 #include "mounting/DataLoad.h"
 #include "mounting/GivenRecord.h"
 #include "records/Environment.h"
 #include "views/Views.h"
+#include "views/WholeXml.h"
+#include "views/XmlShape.h"
 
 #include <pugixml.hpp>
 
 #include <algorithm>
-#include <sstream>
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -54,18 +62,18 @@ namespace Strata::Core
 			{
 				Record.SetPython(Field, Eval.value());
 			}
-			else if (Node.attribute("search") || Node.attribute("file"))
+			else if ((Node.attribute("search") != nullptr) || (Node.attribute("file") != nullptr))
 			{
 				Load.Fail("field '" + Name + "': search= and file= are not supported; give the other record an id and use ref=");
 			}
 			else if (Field.Type == ST_F_HTML || Kind == "html" || Kind == "xml")
 			{ // the markup inside, as it is written
-				std::ostringstream Markup;
+				std::string Markup;
 				for (const pugi::xml_node& Child : Node.children())
 				{
-					Child.print(Markup, "", pugi::format_raw);
+					Markup += PrintedXml(Child);
 				}
-				Record.Set(Name, FValue(Load.AppEnv().Hold(Kind == "xml" ? WithIds(Load, Markup.str()) : Markup.str())));
+				Record.Set(Name, FValue(Load.AppEnv().Hold(Kind == "xml" ? WithIds(Load, Markup) : Markup)));
 			}
 			else
 			{
@@ -104,7 +112,7 @@ namespace Strata::Core
 			{
 				Menu.Set("name", Name);
 			}
-			const std::string Parent = Node.attribute("parent") ? std::string(Node.attribute("parent").value()) : Outer;
+			const std::string Parent = (Node.attribute("parent") != nullptr) ? std::string(Node.attribute("parent").value()) : Outer;
 			if (!Parent.empty())
 			{
 				Menu.Set("parent_id", FValue::Ref(Load.RecordOf(Parent).Id));
@@ -179,7 +187,8 @@ namespace Strata::Core
 		{
 			for (const pugi::xml_node& Node : Parent.children())
 			{
-				const std::string_view Tag = Node.name(), Id = Node.attribute("id").value();
+				const std::string_view Tag = Node.name();
+				const std::string_view Id = Node.attribute("id").value();
 				if ((Tag == "record" || Tag == "menuitem" || Tag == "delete") && !Id.empty())
 				{
 					Out.push_back(FullId(App, Id));
@@ -194,15 +203,21 @@ namespace Strata::Core
 		class FXmlFormat final : public IDataFormat
 		{
 		public:
+			FXmlFormat() = default;
+			FXmlFormat(const FXmlFormat&) = delete;
+			FXmlFormat& operator=(const FXmlFormat&) = delete;
+			FXmlFormat(FXmlFormat&&) = delete;
+			FXmlFormat& operator=(FXmlFormat&&) = delete;
+			~FXmlFormat() override = default;
 			void LoadRecords(FDataLoad& Load, const FAppDef::FFile& File) const override
 			{
 				const std::string_view Bytes = File.Bytes;
 				pugi::xml_document Document;
 				// fuzzed: DataXml
-				const pugi::xml_parse_result Parsed = Document.load_buffer(Bytes.data(), Bytes.size());
+				const pugi::xml_parse_result Parsed = ReadXml(Document, Bytes);
 				if (!Parsed)
 				{
-					const size_t Line = 1 + static_cast<size_t>(std::count(Bytes.begin(), Bytes.begin() + std::min<ptrdiff_t>(Parsed.offset, static_cast<ptrdiff_t>(Bytes.size())), '\n'));
+					const size_t Line = 1 + NumberAs<size_t>(std::ranges::count(Bytes.substr(0, NumberAs<size_t>(Parsed.offset)), '\n'));
 					Load.Fail(std::string("it is not well-formed XML: ") + Parsed.description() + " (line " + std::to_string(Line) + ")");
 				}
 				const pugi::xml_node Root = Document.document_element();
@@ -228,7 +243,7 @@ namespace Strata::Core
 				pugi::xml_document Document;
 				// Read by calling the reader again per level, as loading does: a file nested too deep is refused when it is loaded.
 				// fuzzed: DataXml
-				if (Document.load_buffer(File.Bytes.data(), File.Bytes.size()) && XmlShape(Document).Depth <= DeepestXml)
+				if (ReadXml(Document, File.Bytes) && XmlShape(Document).Depth <= DeepestXml)
 				{
 					AddIdsIn(Document.document_element(), App, Out);
 				}
@@ -237,10 +252,10 @@ namespace Strata::Core
 
 	} // namespace
 
-	const IDataFormat& XmlFormat()
+	const IDataFormat& XmlFormat() noexcept
 	{
-		static const FXmlFormat Format;
-		return Format;
+		static TKeptToTheEnd<FXmlFormat> const Format; // it holds nothing
+		return *Format;
 	}
 
 } // namespace Strata::Core

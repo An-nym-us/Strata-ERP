@@ -33,13 +33,13 @@ namespace Strata::Core::Auth::Agents
 	{
 		EResult Result = EResult::Wrong;
 		st_id Id = 0;
-		std::string Key; // shown this once: only its SHA-256 is kept
+		std::string Key{}; // shown this once: only its SHA-256 is kept
 	};
 	// Something an agent did, or was refused.
 	struct FDeed
 	{
-		std::string Tool, Model, Ids, Fields; // `Ids`: "5, 7"; `Fields`: the names it gave values for, or the method it called
-		int64_t Records = 0, Times = 1;       // how many records it was about; how often it was done that day
+		std::string Tool{}, Model{}, Ids{}, Fields{}; // `Ids`: "5, 7"; `Fields`: the names it gave values for, or the method it called
+		int64_t Records = 0, Times = 1;               // how many records it was about; how often it was done that day
 		bool bRefused = false;
 		int64_t At = 0;
 		st_id Id = 0;
@@ -54,8 +54,8 @@ namespace Strata::Core::Auth::Agents
 	FMade Make(const FAsker& By, std::string_view Password, std::string_view Name, int64_t Expires, const std::vector<FTick>& Ticks);
 	// Gives one of the user's agents other ticks. Refused: they have no such agent running.
 	EResult Change(const FAsker& By, std::string_view Password, st_id AgentId, const std::vector<FTick>& Ticks);
-	// Stops an agent for good: the user's own, or anyone's when bAny. What it was doing is not kept. False when there is
-	// no such agent for them.
+	// Stops an agent for good: the user's own, or with bAny that of a user they may change. What it was doing is not kept.
+	// False when there is no such agent for them.
 	bool Stop(st_id ByUid, st_id AgentId, bool bAny);
 	// A user's agents, those running first.
 	std::vector<FAgent> Of(st_id Uid);

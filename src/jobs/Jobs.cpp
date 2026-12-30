@@ -1,31 +1,84 @@
 // Background jobs: which job is next, running it as the person who started it, and what is written down of it.
 #include "jobs/Jobs.h"
+#include "Strata/Base.h"
+#include "Strata/Model.h"
 #include "access/Access.h"
+#include "basics/Crypto.h"
+#include "basics/FairTurns.h"
+#include "basics/HeldMemory.h"
+#include "basics/KeptToTheEnd.h"
+#include "basics/OutsideJson.h"
+#include "basics/OutsideText.h"
+#include "basics/ProcessorLimit.h"
+#include "basics/Values.h"
+#include "records/Environment.h"
+#include "storage/Store.h"
 
 #include "Strata/Host.h"
-#include <base/models/ir_job.h>
 #include "jobs/RunningJobs.h"
 #include "records/EnvParts.h"
 #include "storage/Clashes.h"
+#include <base/models/ir_job.h>
 
 #include <json.hpp>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <iterator>
+#include <map>
 #include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core::Jobs
 {
+	const char* FNoUse::what() const noexcept
+	{
+		return FError::what();
+	}
+
 	namespace
 	{
 
 		// How long after a failure the job has its next try, in seconds; the last counts for all that follow.
-		constexpr std::array<int, 4> Waits = {60, 300, 1800, 7200};
+		constexpr std::array<int, 4> Waits = {{60, 300, 1800, 7200}};
 		// A job whose server has not been heard of for this long is taken by another.
 		constexpr int LostAfterSeconds = 120;
 
 		std::atomic<FRequestRunner> GRunner{nullptr};
+		std::atomic<int64_t> GMostWork{0};               // LimitWork, in milliseconds
+		std::atomic<int> GMostEach{FTurnRules::NoBound}; // LimitEach
+
+		// The places at work that people's jobs have on this server, by the person.
+		FFairTurns& Places()
+		{
+			static TKeptToTheEnd<FFairTurns> const Turns([]() noexcept
+			{ return FTurnRules{.MostEach = GMostEach.load()}; });
+			return *Turns; // counts and who waits: memory alone
+		}
+		// A place for one more job of this person, held for as long as `Place` is. False when they have as many as they may.
+		bool TakePlace(st_id Person, std::shared_ptr<void>& Place)
+		{
+			if (Person == 0)
+			{
+				return true; // the server's own work
+			}
+			if (Places().Take(Person, std::chrono::milliseconds::zero()) != ECame::Mine)
+			{
+				return false;
+			}
+			Place = std::shared_ptr<void>(&Places(), [Person](void*)
+			{ Places().Leave(Person); });
+			return true;
+		}
 
 		std::string TextOf(const FRecordset& Record, const char* Field)
 		{
@@ -35,8 +88,7 @@ namespace Strata::Core::Jobs
 
 		std::vector<st_id> IdsIn(const std::string& Json)
 		{
-			// not fuzzed: a list of ids the server wrote itself
-			return Json.empty() ? std::vector<st_id>() : nlohmann::json::parse(Json).get<std::vector<st_id>>();
+			return Json.empty() ? std::vector<st_id>() : Core::ReadOutsideJson(Json, true).get<std::vector<st_id>>();
 		}
 
 		// The job is over, or waits for its next try: what `Values` says, and that nobody runs it.
@@ -47,11 +99,17 @@ namespace Strata::Core::Jobs
 			Base::Write(Job, Values);
 		}
 
-		// A scheduled action keeps when it last ran and how often in a row it failed.
+		// A scheduled action keeps when it last ran and how often in a row it failed. While somebody changes the action, in a
+		// save that stays open, the job ends without that.
 		void NoteOnAction(const Strata::FEnv& Env, st_id Cron, const std::string& Problem)
 		{
+			const FContextScope ArchivedToo = Env.WithContext({{"active_test", false}});
+			if (KeepRow(Env["ir.cron"], FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = Cron}}) != EKept::Mine)
+			{
+				return;
+			}
 			const FRecordset Action = Env["ir.cron"].Browse({Cron});
-			FVals Values = Env.Vals({{"lastcall", Now()}, {"failure_count", Problem.empty() ? int64_t(0) : Action.Get("failure_count").AsInt() + 1}});
+			FVals Values = Env.Vals({{"lastcall", Now()}, {"failure_count", Problem.empty() ? int64_t{0} : Action.Get("failure_count").AsInt() + 1}});
 			if (!Problem.empty())
 			{
 				Values.Set("last_error", Problem);
@@ -59,36 +117,35 @@ namespace Strata::Core::Jobs
 			Base::Write(Action, Values);
 		}
 
-		// Keeps the job's row to this transaction, and says whether this server still runs it: the same take, still running. Not
-		// so when another server took it over, or when its end was saved though the answer to that commit was lost (problem 292).
-		bool IsStillOurs(const FSystemEnv& System, const FTaken& Taken)
+		// Keeps the job's row to this transaction while this server still runs it: the same take, still running. Gone when
+		// another server took it over, or when its end was saved though the answer to that commit was lost (problem 292).
+		EKept KeepWhileOurs(const FRecordset& Jobs, const FTaken& Taken)
 		{
-			Owner(System.Env.Raw())->Store().LockRow("ir_job", Taken.Id);
-			const FRecordset Job = Base::Search(System.Env["ir.job"], FDomain{{"id", ST_EQ, Taken.Id}, {"takes", ST_EQ, Taken.Takes}, {"state", ST_EQ, "running"}});
-			return !Job.IsEmpty();
+			return KeepRow(Jobs, FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = Taken.Id}, {.Field = "takes", .OperatorCode = ST_EQ, .Value = Taken.Takes}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "running"}});
 		}
 
 		// The job has failed for good. If it was removing records in steps (ir.deletion), what it had not removed is there
 		// again, with the same save that says it failed: nothing stays hidden that nobody is going to remove.
 		void ShowWhatWasNotDeleted(const FRecordset& Job)
 		{
-			Base::Unlink(Base::Search(Job.Env()["ir.deletion"], FDomain{{"job_id", ST_EQ, FValue::Ref(Job.Id())}}));
+			Base::Unlink(Base::Search(Job.Env()["ir.deletion"], FDomain{{.Field = "job_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Job.Id())}}));
 		}
 
-		// Failed for good, or to be tried again after a while; nothing when the job is no longer this server's.
+		// Failed for good, or to be tried again after a while; nothing when the job is no longer this server's. Where somebody
+		// keeps its row all the while it stays as it is: nobody says any more that it lives, so it is taken again as a lost one.
 		void WriteFailure(const FTaken& Taken, const std::string& Problem, bool bNoUse)
 		{
 			const FSystemEnv System;
-			if (!IsStillOurs(System, Taken))
+			if (KeepWhileOurs(System.Env["ir.job"], Taken) != EKept::Mine)
 			{
 				return;
 			}
 			const FRecordset Job = System.Job(Taken.Id);
 			const int64_t Failures = Job.Get("failures").AsInt() + 1;
 			const bool bOver = bNoUse || Failures >= Job.Get("most_tries").AsInt();
-			const size_t Wait = std::min<size_t>(static_cast<size_t>(Failures), Waits.size()) - 1;
-			WriteEnd(Job, System.Env.Vals({{"state", bOver ? "failed" : "waiting"}, {"problem", Problem}, {"failures", Failures}, {"nextcall", Now().AddSeconds(Waits[Wait])}}));
-			if (Taken.Cron)
+			const size_t Wait = std::min(NumberAs<size_t>(Failures), Waits.size()) - 1;
+			WriteEnd(Job, System.Env.Vals({{"state", bOver ? "failed" : "waiting"}, {"problem", Problem}, {"failures", Failures}, {"nextcall", Now().AddSeconds(Waits.at(Wait))}}));
+			if (Taken.Cron != 0)
 			{
 				NoteOnAction(System.Env, Taken.Cron, Problem);
 			}
@@ -107,47 +164,50 @@ namespace Strata::Core::Jobs
 		// The earlier good runs of a scheduled action say nothing the last one does not: only that is kept.
 		void ForgetEarlierRuns(const Strata::FEnv& Env, const FTaken& Taken)
 		{
-			Base::Unlink(Base::Search(Env["ir.job"], FDomain{{"cron_id", ST_EQ, FValue::Ref(Taken.Cron)}, {"state", ST_EQ, "done"}, {"id", ST_NE, Taken.Id}}));
+			Base::Unlink(Base::Search(Env["ir.job"], FDomain{{.Field = "cron_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Taken.Cron)}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "done"}, {.Field = "id", .OperatorCode = ST_NE, .Value = Taken.Id}}));
 		}
 
-		// review: the end of a job is saved together with its work, and only by the server that took it last
+		// The end of a job is saved together with its work, and only by the server that took it last
 		void Finish(const FTaken& Taken, FEnv* Env, const std::string& Result)
 		{
 			static const st_name JobName = MakePermanentName("ir.job");
 			const FRecordset Job = ModelOf(Env, JobName).Sudo().Browse({Taken.Id});
 			FRunningJob& Here = *FRunningJob::OnThisThread();
-			IStore& Store = Env->Store();
-			Store.LockRow("ir_job", Taken.Id);
-			// access: the host's own question, of the one job this server is running
-			const std::vector<std::vector<FVal>> Rows = Store.Read("ir_job", {Taken.Id}, {"takes"});
-			if (Rows[0].empty() || Rows[0][0].IntValue != Taken.Takes) // empty: the job was deleted meanwhile
+			const EKept Kept = KeepWhileOurs(Job, Taken);
+			if (Kept == EKept::Gone) // also when the job was deleted meanwhile
 			{
 				Here.MarkLost();
 				throw FError("another server has taken this job over");
 			}
+			if (Kept == EKept::Held)
+			{
+				throw FError(std::string(RefusalWords("55P03")));
+			}
 			const Strata::FEnv Work = Job.Env();
-			WriteEnd(Job, Work.Vals({{"state", "done"}, {"problem", FValue()}, {"given", FValue()}, {"result", Result.empty() ? FValue() : FValue(Work.Hold(Result))}, {"done_count", Here.DoneCount()}, {"total_count", Here.TotalCount()}}));
-			if (Taken.Cron)
+			WriteEnd(Job, Work.Vals({{"state", "done"}, {"problem", FValue()}, {"given", FValue()}, {"given_bytes", static_cast<int64_t>(Result.size())}, {"result", Result.empty() ? FValue() : FValue(Work.Hold(Result))}, {"done_count", Here.DoneCount()}, {"total_count", Here.TotalCount()}}));
+			if (Taken.Cron != 0)
 			{
 				NoteOnAction(Work, Taken.Cron, "");
 				ForgetEarlierRuns(Work, Taken);
 			}
-			Env->Commit();
+			RequirePointed(Env).Commit();
 		}
 
 		// Calls a method of an app, as the person who asked for it.
 		void CallMethod(const FTaken& Taken, const FFinish& End)
 		{
-			const Host::FEnvPtr Handle = Taken.User ? Host::NewEnvAs(Taken.User) : Host::NewEnv();
+			const Host::FEnvPtr Handle = (Taken.User != 0) ? Host::NewEnvAs(Taken.User) : Host::NewEnv();
 			FEnv* Env = Owner(Handle.get());
+			Env->Transaction.LimitTime(NumberAs<int>(WorkLimit().count()));
 			if (!Taken.Companies.empty()) // none: all of theirs
 			{
 				WorkIn(Env, Taken.Companies, true);
 			}
 			const Strata::FEnv Own(Handle.get());
+			// review: whether every place that plans a job under sudo means it, and whether only the server can make or change the row that says so
 			const Strata::FEnv Work = Taken.bAsSystem ? Own.Sudo() : Own;
 			const FContextScope Lang = Work.WithContext({{"lang", Taken.Lang.empty() ? FValue() : FValue(Work.Hold(Taken.Lang))}});
-			Work[Taken.Model].Browse(Taken.Records.data(), static_cast<uint32_t>(Taken.Records.size())).CallDynamic(Taken.Method);
+			Work[Taken.Model].Browse(Taken.Records.data(), NumberAs<uint32_t>(Taken.Records.size())).CallDynamic(Taken.Method);
 			End(Env, "");
 		}
 
@@ -155,7 +215,7 @@ namespace Strata::Core::Jobs
 		void RequireActive(const FTaken& Taken)
 		{
 			const FSystemEnv System;
-			if (Taken.User && !System.Env["res.users"].Browse({Taken.User}).Get("active").AsBool())
+			if ((Taken.User != 0) && !System.Env["res.users"].Browse({Taken.User}).Get("active").AsBool())
 			{
 				throw FNoUse(FLocText("Base", "JobOfArchivedUser", "Whoever started this does not work here any more."));
 			}
@@ -165,14 +225,18 @@ namespace Strata::Core::Jobs
 		void DoWork(const FTaken& Taken)
 		{
 			RequireActive(Taken);
+			if ((Taken.Cron != 0) && !MayBeScheduled(Taken.Method)) // an action from before ir.cron asked this
+			{
+				throw FNoUse(NotSchedulable());
+			}
 			const FFinish End = [&Taken](FEnv* Env, const std::string& Result)
 			{ Finish(Taken, Env, Result); };
 			const FRequestRunner RunRequest = GRunner;
-			if (Taken.Method[0] != '/')
+			if (!Taken.Method.starts_with('/'))
 			{
 				CallMethod(Taken, End);
 			}
-			else if (RunRequest)
+			else if (RunRequest != nullptr)
 			{
 				RunRequest(Taken, End);
 			}
@@ -182,8 +246,19 @@ namespace Strata::Core::Jobs
 			}
 		}
 
+		// Why a job failed. Whoever started it reads why it was refused; of what broke only the log tells more (463).
+		struct FReason
+		{
+			std::string Shown, Logged;
+
+			explicit FReason(const std::exception& Why)
+				: Shown(Detail::IsFault(&Why) ? FLocText("Base", "JobBroke", "It could not be carried out. The server's log says why.").ToString() : PlainText(Why.what(), EReader::Page)), Logged(ForLog(Why))
+			{
+			}
+		};
+
 		// It did not end well: stopped by somebody, given up because the server goes, taken over, or failed.
-		void EndBadly(const FTaken& Taken, const FRunningJob& Here, const std::string& Why, bool bNoUse, std::string& Problems)
+		void EndBadly(const FTaken& Taken, const FRunningJob& Here, const FReason& Why, bool bNoUse, std::string& Problems)
 		{
 			if (Here.IsLost())
 			{
@@ -192,40 +267,72 @@ namespace Strata::Core::Jobs
 			if (Here.HasGivenUp())
 			{
 				const FSystemEnv System;
-				if (IsStillOurs(System, Taken))
+				if (KeepWhileOurs(System.Env["ir.job"], Taken) == EKept::Mine)
 				{
 					WriteEnd(System.Job(Taken.Id), System.Env.Vals({{"state", Here.IsToStop() ? "stopped" : "waiting"}}));
 				}
 				System.Env.Commit();
 				return;
 			}
-			Problems += (Problems.empty() ? "" : "\n") + std::string(Taken.Cron ? "scheduled job '" : "job '") + Taken.Name + "': " + Why;
-			WriteFailure(Taken, Why, bNoUse);
+			Problems += (Problems.empty() ? "" : "\n") + std::string((Taken.Cron != 0) ? "scheduled job '" : "job '") + PlainText(Taken.Name, EReader::Log) + "': " + Why.Logged;
+			WriteFailure(Taken, Why.Shown, bNoUse);
 		}
 
 		// Jobs that wait and whose time has come, and those whose server was lost.
 		FDomain MayBeTaken(const FSystemEnv& System)
 		{
-			const FDomain Ready{{"state", ST_EQ, "waiting"}, {"nextcall", ST_LE, Now()}};
-			const FDomain Lost{{"state", ST_EQ, "running"}, {"seen_at", ST_LT, System.DatabaseNow().AddSeconds(-LostAfterSeconds)}};
+			const FDomain Ready{{.Field = "state", .OperatorCode = ST_EQ, .Value = "waiting"}, {.Field = "nextcall", .OperatorCode = ST_LE, .Value = Now()}};
+			const FDomain Lost{{.Field = "state", .OperatorCode = ST_EQ, .Value = "running"}, {.Field = "seen_at", .OperatorCode = ST_LT, .Value = System.DatabaseNow().AddSeconds(-LostAfterSeconds)}};
 			return Ready || Lost;
 		}
 
-		// The job as it is now, if it may still be taken.
-		std::optional<FTaken> Take(st_id Id)
+		// Whose jobs there are among those that may be taken, in the order they get their turn: the server's own work (0) first,
+		// which is little and what everybody waits for (letters, scheduled actions), then whoever's last job began the longest
+		// ago. So one person's many jobs wait for each other and not everybody else for them (545).
+		std::vector<st_id> OwnersInTurn(const FDomain& Kind)
 		{
 			const FSystemEnv System;
-			// Nothing of the job is read before its row is this transaction's own: another may have taken it, or even finished it,
-			// since it was found. Read earlier, it ran twice (problem 248).
-			Owner(System.Env.Raw())->Store().LockRow("ir_job", Id);
-			const FRecordset Job = Base::Search(System.Env["ir.job"], FDomain{{"id", ST_EQ, Id}} && MayBeTaken(System));
-			if (Job.IsEmpty())
+			const FRecordset Jobs = System.Env["ir.job"];
+			struct FOwner
 			{
-				return std::nullopt;
+				int64_t LastBegan = 0, WaitsSince = 0;
+				st_id Id = 0;
+				auto operator<=>(const FOwner&) const = default;
+			};
+			const auto MomentIn = [](const FValue& Moment) // 0: none
+			{ return Moment.IsNull() ? int64_t{0} : Moment.AsDatetime().Micros; };
+			std::map<st_id, FOwner> Owners;
+			std::vector<st_id> People;
+			for (const std::vector<FValue>& Row : Jobs.ReadGroup(Kind && MayBeTaken(System), {"user_id"}, {"nextcall:min"}))
+			{
+				const st_id Id = Row.at(0).IsNull() ? 0 : Row.at(0).AsInt();
+				Owners[Id] = {.LastBegan = 0, .WaitsSince = MomentIn(Row.at(1)), .Id = Id};
+				if (Id != 0)
+				{
+					People.push_back(Id);
+				}
 			}
+			for (const std::vector<FValue>& Row : Jobs.ReadGroup(FDomain{{.Field = "user_id", .OperatorCode = ST_IN, .Value = FValue::Ids(People)}}, {"user_id"}, {"date_started:max"}))
+			{
+				Owners.at(Row.at(0).AsInt()).LastBegan = MomentIn(Row.at(1));
+			}
+			std::set<FOwner> InTurn;
+			for (const auto& [Id, Owner] : Owners)
+			{
+				InTurn.insert((Id != 0) ? Owner : FOwner{});
+			}
+			std::vector<st_id> Out;
+			std::ranges::transform(InTurn, std::back_inserter(Out), &FOwner::Id);
+			return Out;
+		}
+
+		// Takes a job whose row this transaction keeps. None when its server was lost so often that it is given up.
+		std::optional<FTaken> Take(const FSystemEnv& System, const FRecordset& Job)
+		{
+			const st_id Id = Job.Id();
 			const bool bLost = Job.Get("state").AsStr() == "running";
 			const int64_t Takes = Job.Get("takes").AsInt() + 1;
-			const int64_t Failures = Job.Get("failures").AsInt() + bLost;
+			const int64_t Failures = Job.Get("failures").AsInt() + static_cast<int64_t>(bLost);
 			const bool bGivenUp = bLost && Failures >= Job.Get("most_tries").AsInt(); // it may be what stops the servers
 			FVals Values = System.Env.Vals({{"state", "running"}, {"failures", Failures}, {"date_started", Now()}, {"seen_at", System.DatabaseNow()}, {"takes", Takes}, {"done_count", 0}, {"total_count", 0}});
 			if (bGivenUp)
@@ -246,43 +353,143 @@ namespace Strata::Core::Jobs
 				System.Env.Commit();
 				return std::nullopt;
 			}
-			return FTaken{Id, Job.Related("user_id").Id(), Job.Related("cron_id").Id(), Takes, Job.Get("as_system").AsBool(), TextOf(Job, "name"), TextOf(Job, "model_name"), TextOf(Job, "method_name"), TextOf(Job, "lang"), TextOf(Job, "given"), IdsIn(TextOf(Job, "record_ids")), IdsIn(TextOf(Job, "companies"))};
+			return FTaken{.Id = Id, .User = Job.Related("user_id").Id(), .Cron = Job.Related("cron_id").Id(), .Takes = Takes, .bAsSystem = Job.Get("as_system").AsBool(), .Name = TextOf(Job, "name"), .Model = TextOf(Job, "model_name"), .Method = TextOf(Job, "method_name"), .Lang = TextOf(Job, "lang"), .Given = TextOf(Job, "given"), .Records = IdsIn(TextOf(Job, "record_ids")), .Companies = IdsIn(TextOf(Job, "companies"))};
+		}
+
+		// The next job of this person, or of the server's own (0).
+		// review: found and kept in one step (TakeFree): a job whose row somebody else keeps is passed over, neither waited for
+		// (521) nor taken as it was before they had it (248)
+		std::optional<FTaken> TakeOneOf(st_id Owner, const FDomain& Kind)
+		{
+			std::optional<FTaken> Taken;
+			while (true)
+			{
+				const FSystemEnv System;
+				const FDomain Theirs{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = (Owner != 0) ? FValue::Ref(Owner) : FValue()}};
+				const FRecordset Job = System.Env["ir.job"].TakeFree((Kind && Theirs && MayBeTaken(System)).OrderBy("nextcall, id").Limit(1));
+				if (Job.IsEmpty())
+				{
+					return Taken;
+				}
+				Taken = Take(System, Job);
+				if (Taken)
+				{
+					return Taken;
+				}
+			}
 		}
 
 	} // namespace
 
-	void SetRequestRunner(FRequestRunner Runner)
+	void SetRequestRunner(FRequestRunner Runner) noexcept
 	{
 		GRunner = Runner;
 	}
 
+	void LimitWork(std::chrono::milliseconds Most) noexcept
+	{
+		GMostWork = Most.count();
+	}
+
+	std::chrono::milliseconds WorkLimit() noexcept
+	{
+		return std::chrono::milliseconds(GMostWork.load());
+	}
+
+	std::string NotSchedulable()
+	{
+		return NSLOCTEXT("Base", "NotSchedulable", "A scheduled action calls a method that an app made for it: one the model has, whose name starts with _cron_.").ToString();
+	}
+
+	std::string TooManyKept()
+	{
+		return NSLOCTEXT("Base", "TooManyKept", "Too much of yours is waiting to be done in the background: go on when some of it is over.").ToString();
+	}
+
+	void LimitEach(int Most) noexcept
+	{
+		GMostEach = Most;
+	}
+
+	namespace
+	{
+		// These jobs, which are over, let go of what was sent with them and of what came of them. One that was done says so: nobody
+		// may have looked at its result yet.
+		void LetGo(const FRecordset& Over)
+		{
+			const Strata::FEnv System = Over.Env();
+			const FRecordset Done = Over.Filtered([](const FRecordset& Job)
+			{ return Job.Get("state").AsStr() == "done"; });
+			Base::Write(Done, System.Vals({{"problem", System.Hold(NSLOCTEXT("Base", "ResultLetGo", "What came of this, like the lines that were left out, was let go of to make room for newer ones. What it saved is saved.").ToString())}}));
+			Base::Write(Over, System.Vals({{"given", FValue()}, {"result", FValue()}, {"given_bytes", 0}}));
+		}
+	} // namespace
+
+	// review: counted where it is asked for alone, under a name that only one request of the person has at a time; what goes
+	// here goes from jobs that are over, the oldest first, and never from the one that is to be done again (`Again`). What came
+	// of a job may be longer than what was sent with it, so the sum may pass the most until the next is kept
+	bool HasRoomToKeep(const Strata::FEnv& System, st_id Person, int64_t Bytes, st_id Again)
+	{
+		System.LockKey("ir.job kept for " + std::to_string(Person));
+		const FDomain Kept{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Person)}, {.Field = "method_name", .OperatorCode = ST_EQ_LIKE, .Value = "/%"}};
+		const FDomain ToDo = FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "waiting"}} || FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "running"}};
+		const FRecordset Jobs = System["ir.job"];
+		if (Base::SearchCount(Jobs, Kept && ToDo) >= MostKeptRequests)
+		{
+			return false;
+		}
+		const FValue Sum = Jobs.ReadGroup(Kept, {}, {"given_bytes:sum"}).at(0).at(0);
+		int64_t TooMany = Bytes + (Sum.IsNull() ? 0 : Sum.AsInt()) - MostKeptBytes;
+		if (TooMany <= 0)
+		{
+			return true;
+		}
+		std::vector<st_id> Forgotten;
+		const FDomain Over = FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "failed"}} || FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "stopped"}} || FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "done"}};
+		for (const FRecordset&& Job : Base::Search(Jobs, (Kept && Over && FDomain{{.Field = "id", .OperatorCode = ST_NE, .Value = Again}} && FDomain{{.Field = "given_bytes", .OperatorCode = ST_GT, .Value = 0}}).OrderBy("id")))
+		{
+			TooMany -= Job.Get("given_bytes").AsInt();
+			Forgotten.push_back(Job.Id());
+			if (TooMany <= 0)
+			{
+				LetGo(Jobs.Browse(Forgotten.data(), NumberAs<uint32_t>(Forgotten.size())));
+				return true;
+			}
+		}
+		return false;
+	}
+
 	std::optional<FTaken> TakeNext(std::optional<bool> bListens)
 	{
+		std::optional<FTaken> Taken;
 		if (IsInterrupted())
 		{
-			return std::nullopt;
+			return Taken;
 		}
-		std::vector<st_id> Next;
+		const FDomain Kind = bListens ? FDomain{{.Field = "listens", .OperatorCode = ST_EQ, .Value = *bListens}} : FDomain();
+		for (const st_id Owner : OwnersInTurn(Kind))
 		{
-			const FSystemEnv System;
-			const FDomain Kind = bListens ? FDomain{{"listens", ST_EQ, *bListens}} : FDomain();
-			Next = Base::Search(System.Env["ir.job"], (Kind && MayBeTaken(System)).OrderBy("nextcall, id").Limit(20)).Ids();
-		}
-		for (const st_id Id : Next)
-		{
-			if (std::optional<FTaken> Taken = Take(Id))
+			std::shared_ptr<void> Place;
+			if (!TakePlace(Owner, Place))
 			{
+				continue;
+			}
+			Taken = TakeOneOf(Owner, Kind);
+			if (Taken)
+			{
+				Taken->Place = std::move(Place);
 				return Taken;
 			}
 		}
-		return std::nullopt;
+		return Taken;
 	}
 
 	void RunTaken(const FTaken& Taken, std::string& Problems)
 	{
 		const auto Here = std::make_shared<FRunningJob>(Taken.Id, Taken.Takes);
-		std::string Why;
+		std::optional<FReason> Why;
 		bool bNoUse = false;
+		std::optional<FProcessorLimit> Limit(std::in_place, WorkLimit());
 		try
 		{
 			const FRunningJob::FTurn Turn(Here);
@@ -292,23 +499,27 @@ namespace Strata::Core::Jobs
 			// One that somebody wants stopped, or a server that has something else to do first, does not begin, nor begin again.
 			DoAgainOnClash([&Taken]
 			{
+				const FHeldMemory Memory; // of each try, as a request's
 				NoteProgress(0, 0);
 				DoWork(Taken);
 			});
 		}
 		catch (const FNoUse& Exception)
 		{
-			Why = Exception.what();
+			Why.emplace(Exception);
 			bNoUse = true;
 		}
 		catch (const std::exception& Exception)
 		{
-			Why = Exception.what();
+			Why.emplace(Exception);
 			bNoUse = Here->IsOfNoUse();
 		}
-		if (!Why.empty())
+		Crypto::ForgetLastDigest();
+		bNoUse = bNoUse || Limit->WasReached();
+		Limit.reset(); // what is written down of its end is not the job's own work
+		if (Why)
 		{
-			EndBadly(Taken, *Here, Why, bNoUse, Problems);
+			EndBadly(Taken, *Here, *Why, bNoUse, Problems);
 		}
 	}
 

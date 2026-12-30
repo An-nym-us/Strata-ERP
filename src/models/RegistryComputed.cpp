@@ -1,9 +1,25 @@
 // The methods a model's fields name (what works them out, gives their default, words a search on them), and
 // what each computed field is worked out from: which changes anywhere mean it has to be worked out again.
 #include "basics/Text.h"
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
+#include "models/Field.h"
+#include "models/ModelClass.h"
+#include "models/Registry.h"
 #include "models/RegistryParts.h"
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <initializer_list>
+#include <iterator>
+#include <map>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -15,7 +31,7 @@ namespace Strata::Core
 		{
 			throw FError(Where + " method '" + Named + "', which model '" + Model.NameText + "' does not have");
 		}
-		if (std::find(Signatures.begin(), Signatures.end(), MethodSig(Id)) == Signatures.end())
+		if (std::ranges::find(Signatures, MethodSig(Id)) == Signatures.end())
 		{
 			throw FError(Where + " method '" + Named + "', which has to " + Shape);
 		}
@@ -24,6 +40,18 @@ namespace Strata::Core
 
 	namespace
 	{
+
+		// A name the model keeps to code but no method has would leave the method that was meant open to everybody.
+		void CheckCodeMethods(const FModelClass& Model)
+		{
+			for (const st_name Method : Model.CodeMethods)
+			{
+				if (!Model.Chains.Has(MethodFind(Method)))
+				{
+					throw FError("model '" + Model.NameText + "' keeps method '" + NameToText(Method) + "' to code, but has no such method");
+				}
+			}
+		}
 
 		// The names a field had before are no field's any more.
 		void CheckFormerNames(const FModelClass& Model, const FField& Field)
@@ -46,7 +74,7 @@ namespace Strata::Core
 			{
 				throw FError(Where + " takes its default from method '" + Field.DefaultMethod + "', which model '" + Model.NameText + "' does not have");
 			}
-			if (MethodSig(Field.DefaultMethodId) >> 4 != 0)
+			if (MethodSig(Field.DefaultMethodId) >> 4U != 0)
 			{
 				throw FError(Where + " takes its default from method '" + Field.DefaultMethod + "', which has to take no arguments");
 			}
@@ -116,15 +144,15 @@ namespace Strata::Core
 			}
 			for (const auto& [Through, Slot] : Steps)
 			{
-				const FField& Step = Through->Fields[Slot];
+				const FField& Step = Through->Fields.at(Slot);
 				// A many2many the path ends on is the record's own links (Odoo's sale line over its taxes); through one, each
 				// record linked from many would be rewritten with every change.
-				const bool bOwnLinks = Step.Type == ST_F_MANY2MANY && &Through->Fields[Slot] == &Steps.back().first->Fields[Steps.back().second];
+				const bool bOwnLinks = Step.Type == ST_F_MANY2MANY && &Step == &Steps.back().first->Fields.at(Steps.back().second);
 				if (!IsMany(Step.Type) || bOwnLinks)
 				{
 					continue;
 				}
-				const bool bParts = Step.Type == ST_F_ONE2MANY && Step.LinkedModel->Fields[static_cast<size_t>(Step.LinkedModel->Find(Step.Inverse))].Ondelete == ST_OD_CASCADE;
+				const bool bParts = Step.Type == ST_F_ONE2MANY && InverseOf(Step).Ondelete == ST_OD_CASCADE;
 				if (!bParts)
 				{
 					return WhereOf(Model, Field) + " is stored and worked out from '" + Path + "', but " + NameToText(Step.Comodel) + " records are not parts of " + Through->NameText +
@@ -135,29 +163,16 @@ namespace Strata::Core
 			return "";
 		}
 
-		// Interface 17 was the first to refuse such a field. An app built before it, as Strata's own example was, runs as
-		// it did (README.md, "What stays as it is"), and the administrator is warned. Gives the first such app that
-		// declares the field; null when all of them could know better.
-		// review: one older app among those declaring the field is enough, also where a newer one changed it
-		const FAppDef* BuiltBeforeRefusal(const FRegistry& Registry, const FField& Field)
-		{
-			constexpr uint32_t FirstToRefuse = 17;
-			const std::vector<const FAppDef*>& Apps = Registry.AllApps();
-			const auto Found = std::find_if(Apps.begin(), Apps.end(), [&](const FAppDef* App)
-			{ return App->BuiltFor < FirstToRefuse && std::find(Field.Apps.begin(), Field.Apps.end(), App->Name) != Field.Apps.end(); });
-			return Found == Apps.end() ? nullptr : *Found;
-		}
-
 		// A total of children (SumOf, CountOf) reads a list made by the children's link back, and adds up a number kept in the
 		// database: the database adds it up.
 		void CheckTotal(const FModelClass& Model, const FField& Field, const std::vector<FFieldAt>& Steps)
 		{
-			const FField& List = Steps.front().first->Fields[Steps.front().second];
+			const FField& List = Steps.front().first->Fields.at(Steps.front().second);
 			if (List.Type != ST_F_ONE2MANY)
 			{
 				throw FError(WhereOf(Model, Field) + " adds up '" + NameToText(List.Name) + "', which is not a list of children (One2many)");
 			}
-			const FField& Number = Steps.back().first->Fields[Steps.back().second];
+			const FField& Number = Steps.back().first->Fields.at(Steps.back().second);
 			const bool bNumber = Number.Type == ST_F_FLOAT || Number.Type == ST_F_MONETARY || Number.Type == ST_F_INT;
 			if (Field.SumOf.size() == 2 && (!bNumber || !Number.Stored()))
 			{
@@ -168,6 +183,12 @@ namespace Strata::Core
 		// What the compute methods of a model may read: the fields that those they work out depend on.
 		using FMayRead = std::map<uint32_t, std::set<FFieldAt>>;
 
+		// Refuses a path that `Where` says a field depends on; `Why` goes on after it.
+		[[noreturn]] void RefusePath(const std::string& Where, const std::string& Path, const std::string& Why)
+		{
+			throw FError(Where + " depends on '" + Path + "', " + Why);
+		}
+
 		// The fields a path goes through. One that is kept on a delegated parent is reached through the link to
 		// that parent first. `MayRead` takes them, and what they are reached by.
 		std::vector<FFieldAt> StepsOf(const FRegistry& Registry, FModelClass* Model, const std::string& Path, const std::string& Where, std::set<FFieldAt>& MayRead)
@@ -177,45 +198,44 @@ namespace Strata::Core
 			FModelClass* CurrentModel = Model;
 			for (size_t Index = 0;; ++Index)
 			{
-				const st_name Name = MakePermanentName(Names[Index]);
-				int FieldPosition = CurrentModel->Find(Name);
-				if (FieldPosition < 0)
+				const st_name Name = MakePermanentName(Names.at(Index));
+				const FField* Found = RequirePointed(CurrentModel).FieldNamed(Name);
+				if (Found == nullptr)
 				{
-					throw FError(Where + " depends on '" + Path + "', but model '" + CurrentModel->NameText + "' has no field '" + Names[Index] + "'");
+					RefusePath(Where, Path, "but model '" + RequirePointed(CurrentModel).NameText + "' has no field '" + Names.at(Index) + "'");
 				}
-				MayRead.emplace(CurrentModel, static_cast<uint32_t>(FieldPosition));
-				while (CurrentModel->Fields[static_cast<size_t>(FieldPosition)].bInherited)
+				MayRead.emplace(CurrentModel, Found->Slot);
+				while (Found->bInherited)
 				{
-					const FField& Other = CurrentModel->Fields[static_cast<size_t>(FieldPosition)];
-					Steps.emplace_back(CurrentModel, static_cast<uint32_t>(CurrentModel->Find(Other.ViaLink)));
-					CurrentModel = Registry.Get(Other.ParentModel);
-					FieldPosition = CurrentModel->Find(Name);
+					Steps.emplace_back(CurrentModel, RequirePointed(CurrentModel).RequireSlot(Found->ViaLink));
+					CurrentModel = Registry.Get(Found->ParentModel);
+					Found = &RequirePointed(CurrentModel).RequireField(Name);
 				}
 				MayRead.insert(Steps.begin(), Steps.end());
-				const FField& Other = CurrentModel->Fields[static_cast<size_t>(FieldPosition)];
+				const FField& Other = *Found;
 				Steps.emplace_back(CurrentModel, Other.Slot);
 				MayRead.insert(Steps.back());
 				if (Other.Type == ST_F_ONE2MANY)
 				{ // and the way back, which the list is made from
-					MayRead.emplace(Other.LinkedModel, static_cast<uint32_t>(Other.LinkedModel->Find(Other.Inverse)));
+					MayRead.emplace(Other.LinkedModel, InverseOf(Other).Slot);
 				}
 				if (Index + 1 == Names.size())
 				{
 					return Steps;
 				}
-				const std::string Link = "'" + CurrentModel->NameText + "." + Names[Index] + "'";
+				const std::string Link = "'" + RequirePointed(CurrentModel).NameText + "." + Names.at(Index) + "'";
 				if (Other.Type != ST_F_MANY2ONE && !IsMany(Other.Type))
 				{
-					throw FError(Where + " depends on '" + Path + "', but " + Link + " does not refer to other records");
+					RefusePath(Where, Path, "but " + Link + " does not refer to other records");
 				}
 				if (Other.Type == ST_F_MANY2ONE && !Other.Stored())
 				{
-					throw FError(Where + " depends on '" + Path + "', which goes through " + Link + "; that link is not stored, so changes behind it cannot be followed");
+					RefusePath(Where, Path, "which goes through " + Link + "; that link is not stored, so changes behind it cannot be followed");
 				}
 				CurrentModel = Registry.Get(Other.Comodel);
-				if (!CurrentModel) // untested (always so): a link to a model no app defines is refused before, where links are set up
+				if (CurrentModel == nullptr) // untested (always so): a link to a model no app defines is refused before, where links are set up
 				{
-					throw FError(Where + " depends on '" + Path + "', but " + Link + " refers to a model that no installed app defines");
+					RefusePath(Where, Path, "but " + Link + " refers to a model that no installed app defines");
 				}
 			}
 		}
@@ -239,23 +259,23 @@ namespace Strata::Core
 			std::string Before; // the path up to, not including, the step in hand
 			for (const auto& [On, At] : Steps)
 			{
-				FField& Other = On->Fields[At];
+				FField& Other = On->Fields.at(At);
 				const std::string Through = Before.empty() ? NameToText(Other.Name) : Before + "." + NameToText(Other.Name);
 				if (Other.Type == ST_F_ONE2MANY)
 				{ // the list changes when a record on the other side is pointed here or away
-					NoteTrigger(Other.LinkedModel->Fields[static_cast<size_t>(Other.LinkedModel->Find(Other.Inverse))].Triggers, {Of.first, Of.second, Through, true});
+					NoteTrigger(Other.LinkedModel->Fields.at(InverseOf(Other).Slot).Triggers, {.Target = Of.first, .Slot = Of.second, .Path = Through, .bBoth = true});
 				}
 				else
 				{
-					NoteTrigger(Other.Triggers, {Of.first, Of.second, Before, false});
+					NoteTrigger(Other.Triggers, {.Target = Of.first, .Slot = Of.second, .Path = Before, .bBoth = false});
 				}
 				if (Other.Type == ST_F_MANY2MANY)
 				{ // the same links can be changed from the other side, or go with a deleted record
 					for (const auto& [Facing, FacingSlot] : Other.Mirrors)
 					{
-						NoteTrigger(Facing->Fields[FacingSlot].Triggers, {Of.first, Of.second, Through, true});
+						NoteTrigger(Facing->Fields.at(FacingSlot).Triggers, {.Target = Of.first, .Slot = Of.second, .Path = Through, .bBoth = true});
 					}
-					NoteTrigger(Other.LinkedModel->GoneTriggers, {Of.first, Of.second, Through, true});
+					NoteTrigger(Other.LinkedModel->GoneTriggers, {.Target = Of.first, .Slot = Of.second, .Path = Through, .bBoth = true});
 				}
 				Before = Through;
 			}
@@ -276,13 +296,14 @@ namespace Strata::Core
 				auto& Lists = Model->Undeclared[Method];
 				for (FModelClass* From : Reached)
 				{
-					std::vector<uint8_t> Marks(From->Fields.size(), 1);
-					for (const FField& Field : From->Fields)
+					const FModelClass& ReadFrom = RequirePointed(From);
+					std::vector<uint8_t> Marks(ReadFrom.Fields.size(), 1);
+					for (const FField& Field : ReadFrom.Fields)
 					{
 						const bool bItsOwn = From == Model && Field.Compute == Method;
-						if (bItsOwn || From->IsKeptByHost(static_cast<int>(Field.Slot)) || Declared.count({From, Field.Slot}))
+						if (bItsOwn || ReadFrom.IsKeptByHost(NumberAs<int>(Field.Slot)) || (Declared.contains({From, Field.Slot})))
 						{
-							Marks[Field.Slot] = 0;
+							Marks.at(Field.Slot) = 0;
 						}
 					}
 					Lists.emplace_back(From, std::move(Marks));
@@ -299,7 +320,7 @@ namespace Strata::Core
 				int& State = Seen[Key];
 				if (State == 1)
 				{
-					throw FError("computed field '" + Key.first->NameText + "." + NameToText(Key.first->Fields[Key.second].Name) + "' depends on itself, directly or through other computed fields");
+					throw FError("computed field '" + Key.first->NameText + "." + NameToText(Key.first->Fields.at(Key.second).Name) + "' depends on itself, directly or through other computed fields");
 				}
 				if (State == 0) // untested (always so): a field looked at before is then looked at again
 				{
@@ -321,60 +342,109 @@ namespace Strata::Core
 			}
 		}
 
+		// Notes with each model the fields that add its records up, and those worked out from such a field: a change of one
+		// record forgets them all. A stored one is refused, as its value would stay wrong.
+		void NoteAddedUp(const FRegistry& Registry, const std::map<FFieldAt, std::vector<FFieldAt>>& Uses)
+		{
+			std::map<FFieldAt, std::set<st_name>> Models;
+			const std::function<const std::set<st_name>&(const FFieldAt&)> ModelsOf = [&](const FFieldAt& At) -> const std::set<st_name>&
+			{
+				const auto [Found, bNew] = Models.try_emplace(At);
+				if (bNew)
+				{
+					const FField& Field = At.first->Fields.at(At.second);
+					std::set<st_name> Own(Field.AddsUp.begin(), Field.AddsUp.end());
+					const auto Reads = Uses.find(At);
+					for (const FFieldAt& Read : Reads == Uses.end() ? std::vector<FFieldAt>{} : Reads->second)
+					{
+						const std::set<st_name>& Theirs = ModelsOf(Read); // no circle: RefuseCircles
+						Own.insert(Theirs.begin(), Theirs.end());
+					}
+					Models.at(At) = std::move(Own);
+				}
+				return Models.at(At);
+			};
+			for (const auto& Up : Registry.AllModels())
+			{
+				for (const uint32_t Slot : Up->ComputedSlots)
+				{
+					const FFieldAt At{&*Up, Slot};
+					const FField& Field = Up->Fields.at(Slot);
+					for (const st_name Name : ModelsOf(At))
+					{
+						if (Field.Stored())
+						{
+							throw FError("field '" + Up->NameText + "." + NameToText(Field.Name) + "' is stored, but worked out from one that adds up records of '" + NameToText(Name) + "': its value would stay as it was when one of them changes");
+						}
+						FModelClass* const Counted = Registry.Get(Name);
+						if (Counted == nullptr)
+						{
+							throw FError("field '" + Up->NameText + "." + NameToText(Field.Name) + "': DependsOnModels() names '" + NameToText(Name) + "', which is no model");
+						}
+						Counted->AddedUpBy.emplace_back(At);
+					}
+				}
+			}
+		}
+
+		// Follows what a computed field says it depends on: `Reads` gets the fields its method may read, `Uses` the computed ones.
+		void FollowDepends(const FRegistry& Registry, const FFieldAt& Computed, std::set<FFieldAt>& Reads, std::map<FFieldAt, std::vector<FFieldAt>>& Uses)
+		{
+			FModelClass& Model = *Computed.first;
+			const FField& Field = Model.Fields.at(Computed.second);
+			for (const std::string& Path : Field.Depends)
+			{
+				const std::vector<FFieldAt> Steps = StepsOf(Registry, Computed.first, Path, WhereOf(Model, Field), Reads);
+				if (const std::string Wrong = StoredOverOthers(Model, Field, Path, Steps); !Wrong.empty())
+				{
+					throw FError(Wrong);
+				}
+				if (!Field.SumOf.empty())
+				{
+					CheckTotal(Model, Field, Steps);
+				}
+				NotePath(Computed, Steps);
+				std::ranges::copy_if(Steps, std::back_inserter(Uses[Computed]), [](const FFieldAt& Step)
+				{ return Step.first->Fields.at(Step.second).Computed(); });
+			}
+		}
+
 	} // namespace
 
-	std::unordered_map<st_name, FField::FTargets> SetupComputed(const FRegistry& Registry, std::vector<FAppWarning>& Warnings)
+	std::unordered_map<st_name, FField::FTargets> SetupComputed(const FRegistry& Registry)
 	{
 		std::unordered_map<st_name, FField::FTargets> ContextDependents;
 		std::map<FFieldAt, std::vector<FFieldAt>> Uses; // a computed field -> the computed fields it reads
-		for (auto& Up : Registry.AllModels())
+		for (const auto& Up : Registry.AllModels())
 		{
-			FModelClass* Model = Up.get();
+			FModelClass& Model = *Up;
+			CheckCodeMethods(Model);
 			FMayRead MayRead;
-			for (uint32_t Slot = 0; !Model->bAbstract && Slot < Model->Fields.size(); ++Slot)
+			for (uint32_t Slot = 0; !Model.bAbstract && Slot < Model.Fields.size(); ++Slot)
 			{
-				FField& Field = Model->Fields[Slot];
+				FField& Field = Model.Fields.at(Slot);
 				if (Field.bInherited)
 				{
 					continue;
 				}
-				CheckFormerNames(*Model, Field);
-				FindMethods(*Model, Field);
+				CheckFormerNames(Model, Field);
+				FindMethods(Model, Field);
 				if (!Field.Computed())
 				{
 					continue;
 				}
-				Model->ComputedSlots.push_back(Slot);
+				Model.ComputedSlots.push_back(Slot);
 				for (const st_name Key : Field.ContextKeys)
 				{
-					ContextDependents[Key].emplace_back(Model, Slot);
+					ContextDependents[Key].emplace_back(&Model, Slot);
 				}
-				std::set<FFieldAt>& Reads = MayRead[Field.Compute];
-				for (const std::string& Path : Field.Depends)
-				{
-					const std::vector<FFieldAt> Steps = StepsOf(Registry, Model, Path, WhereOf(*Model, Field), Reads);
-					if (const std::string Wrong = StoredOverOthers(*Model, Field, Path, Steps); !Wrong.empty())
-					{
-						const FAppDef* const Older = BuiltBeforeRefusal(Registry, Field);
-						if (!Older)
-						{
-							throw FError(Wrong);
-						}
-						Warnings.push_back({Older->Name, Wrong});
-					}
-					if (!Field.SumOf.empty())
-					{
-						CheckTotal(*Model, Field, Steps);
-					}
-					NotePath({Model, Slot}, Steps);
-					std::copy_if(Steps.begin(), Steps.end(), std::back_inserter(Uses[{Model, Slot}]), [](const FFieldAt& Step)
-					{ return Step.first->Fields[Step.second].Computed(); });
-				}
+				FollowDepends(Registry, {&Model, Slot}, MayRead[Field.Compute], Uses);
 			}
-			MarkUndeclared(Model, MayRead);
+			MarkUndeclared(&Model, MayRead);
 		}
 		RefuseCircles(Uses);
-		for (auto& Up : Registry.AllModels())
+		NoteAddedUp(Registry, Uses);
+		for (const auto& Up : Registry.AllModels())
 		{
 			Up->bReacts = !Up->GoneTriggers.empty() || std::any_of(Up->Fields.begin(), Up->Fields.end(), [](const FField& Field)
 			{ return !Field.Triggers.empty(); }); // untested (always so): a model nothing follows is then looked through for nothing

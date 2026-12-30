@@ -11,9 +11,9 @@ import { findAll, parseXml, unescapeXml } from '../src/views/xml.js'
 // A refusal a reader writes itself is a plain Error with its own wording; a TypeError, a
 // RangeError (a stack run out) or a plain Error worded otherwise is a find.
 const refusal = (pattern) => (failure) => failure && failure.constructor === Error && pattern.test(failure.message)
-const xmlRefusal = refusal(/^the view is not well-formed XML: /)
-const exprRefusal = refusal(/^cannot read |ends too soon|is missing$|is not expected there$|there is more after the expression$|is nested too deep$/)
-const domainRefusal = refusal(/^a search condition is a list/)
+const xmlRefusal = refusal(/^the view is not well-formed XML: /u)
+const exprRefusal = refusal(/^cannot read |ends too soon|is missing$|is not expected there$|there is more after the expression$|is nested too deep$/u)
+const domainRefusal = refusal(/^a search condition is a list/u)
 const never = () => false
 
 const FIELDS = {

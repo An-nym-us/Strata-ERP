@@ -5,6 +5,7 @@
 
 #include "records/Environment.h"
 
+#include <cstdint>
 #include <map>
 #include <string>
 #include <utility>
@@ -13,23 +14,72 @@
 namespace Strata::Core
 {
 
+	// Counts what a change of these many records to the same values is about to write (FWorkMeasure).
+	inline void CountWritten(size_t Records, const FRow& Values)
+	{
+		size_t Texts = 0;
+		for (const auto& [Column, Value] : Values)
+		{
+			Texts += Value.StringValue.size();
+		}
+		FWorkMeasure::CountWritten(Records, Texts);
+	}
+
+	// Whether a field's value may be a text of any length. The keys of choices, and texts with a length of their own, are short.
+	inline bool MayBeLong(const FField& Field) noexcept
+	{
+		return Field.Type == ST_F_TEXT || Field.Type == ST_F_HTML || Field.Type == ST_F_JSON || Field.Type == ST_F_BINARY || (Field.Type == ST_F_CHAR && Field.Size == 0);
+	}
+
+	// The page of a search or a grouping of any size: what it finds counts against what the environment may hold while it is read
+	// (FStorePage::Held). `Beside`: the bytes its caller holds already and the environment does not know of.
+	inline FStorePage CountedPage(FEnv* Env, size_t Beside = 0)
+	{
+		FStorePage Page;
+		Page.Held = [Env, Beside](size_t Bytes)
+		{ RequirePointed(Env).CheckMemory(Beside + Bytes); };
+		return Page;
+	}
+
+	// The value, a text or bytes in it copied into the environment's memory, where they stay as long as it does.
+	inline st_value WithTextKept(FEnv* Env, const st_value& Value)
+	{
+		if (!Detail::IsOneOf(Value.type, Detail::TextKinds))
+		{
+			return Value;
+		}
+		const std::string_view Text = Detail::TextIn(Value);
+		st_value Kept = Detail::TextValue(std::string_view(std::data(RequirePointed(Env).Blob(Text)->data), Text.size()));
+		Kept.type = Value.type;
+		return Kept;
+	}
+
 	void SetList(FCache* Cache, uint32_t Row, uint32_t Slot, const std::vector<st_id>& Ids);
 
 	// What storage holds for a field goes into the cache; a value that is not of the field's kind any more counts as none.
 	void SetStored(FCache* Cache, uint32_t Row, uint32_t Slot, const FVal& Stored);
 
+	// Storage's changes of records in an environment that may be filling in a form (FEnv::bDraft), whose values no rule of a
+	// table refuses (KeptOut.h). What another reason refuses, or anything that is saved, throws as the store does.
+	// Makes a record of a form, under an id of its own.
+	void InsertDraft(FEnv* Env, const FModelClass* Model, st_id Id, const FRow& Values);
+	// Gives these records these values: every change of plain columns of records that are there goes this way.
+	void ChangeRows(FEnv* Env, const FModelClass* Model, const std::vector<st_id>& Ids, const FRow& Values);
+	// Puts the values the tables' rules kept out in the place of what was read of these records (FKeptOut::LayOver).
+	void LayKeptOver(const FEnv* Env, const FModelClass* Model, const std::vector<st_id>& Ids, const std::vector<std::string>& Columns, std::vector<std::vector<FVal>>& Rows);
+
 	// The records a list names, each once.
 	std::vector<st_id> DistinctIds(const st_value& List);
 
 	// Marks cached to-many values as not loaded, so the next read asks the store again.
-	void Invalidate(FEnv* Env, const FField::FTargets& Targets);
+	void Invalidate(const FEnv* Env, const FField::FTargets& Targets);
 
 	// A record's link is now `Value`: the lists of linked records it may stand in are read again, and open screens hear of
 	// the record it leads to.
 	void ParentListChanged(FEnv* Env, const FField& Link, const FVal& Value);
 	// Puts records of a model with _parent_store under `Parent` (0: at the top) in its tree, with all those below them, and
 	// keeps the paths the cache holds in step. Refuses to put a record below itself.
-	void MoveInTree(FEnv* Env, FModelClass* Model, const std::vector<st_id>& Ids, st_id Parent);
+	void MoveInTree(FEnv* Env, const FModelClass* Model, const std::vector<st_id>& Ids, st_id Parent);
 
 	st_value CellValue(const FField& Field, st_cell Cell, uint8_t State);
 
@@ -40,7 +90,7 @@ namespace Strata::Core
 	{
 		FEnv* Env;
 		bool bWas;
-		explicit FAsSystem(FEnv* InEnv, bool bSkipChecks = true)
+		explicit FAsSystem(FEnv* InEnv, bool bSkipChecks = true) noexcept
 			: Env(InEnv), bWas(InEnv->bAsSystem)
 		{
 			Env->bAsSystem = bSkipChecks;
@@ -50,7 +100,9 @@ namespace Strata::Core
 			Env->bAsSystem = bWas;
 		}
 		FAsSystem(const FAsSystem&) = delete;
+		FAsSystem(FAsSystem&&) = delete;
 		FAsSystem& operator=(const FAsSystem&) = delete;
+		FAsSystem& operator=(FAsSystem&&) = delete;
 	};
 
 	// A savepoint around work that is all kept or all taken back: a checked create, kept once the new record passes its
@@ -60,12 +112,12 @@ namespace Strata::Core
 		FEnv* Env;
 		uint32_t Mark;
 		FUndo(FEnv* InEnv, bool bNeeded)
-			: Env(InEnv), Mark(bNeeded ? InEnv->Savepoint() : 0)
+			: Env(InEnv), Mark(bNeeded ? RequirePointed(InEnv).Savepoint() : 0)
 		{
 		}
 		void KeepChanges()
 		{
-			if (Mark)
+			if (Mark != 0U)
 			{
 				const uint32_t Mine = Mark;
 				Mark = 0;
@@ -74,19 +126,15 @@ namespace Strata::Core
 		}
 		~FUndo()
 		{
-			if (Mark)
+			if (Mark != 0U)
 			{
-				try
-				{
-					Env->SavepointEnd(Mark, false);
-				}
-				catch (const std::exception&)
-				{ // the transaction itself is lost; the caller learns the first reason
-				}
+				Env->SavepointGiveUp(Mark);
 			}
 		}
 		FUndo(const FUndo&) = delete;
+		FUndo(FUndo&&) = delete;
 		FUndo& operator=(const FUndo&) = delete;
+		FUndo& operator=(FUndo&&) = delete;
 	};
 
 	// Records a search under the rules found are known to be readable: reading them asks nothing more.
@@ -110,17 +158,22 @@ namespace Strata::Core
 	// Computed values wait here on their way to storage, so a batch goes out as one statement.
 	void WriteComputed(FEnv* Env);
 
-	enum class EWhen
+	enum class EWhen : uint8_t
 	{
-		Before, // the links of these records are about to change: only what depends on where they point now
-		After,  // these fields have changed
-		Gone    // these records are about to be deleted
+		Before,    // the links of these records are about to change: only what depends on where they point now
+		After,     // these fields have changed
+		WorkedOut, // values that are not stored were worked out: the records themselves are what they were
+		Gone       // these records are about to be deleted
 	};
 
 	// Fields of some records of `Model` change: marks every computed value that depends on them as out of date.
 	void MarkDependentsOutOfDate(FEnv* Env, FModelClass* Model, const std::vector<uint32_t>& Slots, const std::vector<st_id>& Ids, EWhen When);
 
 	void MarkOutOfDate(FEnv* Env, FModelClass* ModelClass, uint32_t Slot, const std::vector<st_id>& Ids);
+
+	// Works stored fields out for every record of their tables, then what depends on them: a batch at a time, each in an
+	// environment of its own and written before the next. What waited in this one is written first. No change is told to anybody.
+	void WorkOutInBatches(FEnv& Env, FFilledFields::FByModel Fields);
 
 	// A compute method sets a value.
 	void Assign(FEnv* Env, FRunningMethods::FRun& Method, FCache* Cache, uint32_t Row, const FField& Field, const st_value& Raw);
@@ -138,7 +191,9 @@ namespace Strata::Core
 		explicit FWatch(FEnv* Env, const FModelClass* Model = nullptr, uint32_t Method = 0);
 		~FWatch();
 		FWatch(const FWatch&) = delete;
+		FWatch(FWatch&&) = delete;
 		FWatch& operator=(const FWatch&) = delete;
+		FWatch& operator=(FWatch&&) = delete;
 
 	private:
 		FRunningMethods& Running;
@@ -186,14 +241,14 @@ namespace Strata::Core
 
 	// A value worked out as its reader holds what that reader may see: values worked out for another (code under sudo, or the
 	// user before what they may read changed) are worked out again, the whole column at once. One being worked out stays.
-	void ForgetValuesOfAnotherReader(FEnv* Env, FCache* Cache, uint32_t Slot);
+	void ForgetValuesOfAnotherReader(const FEnv* Env, FCache* Cache, uint32_t Slot);
 
 	// Runs the methods that check records; `Slots` are the fields written, or null for a new record.
-	void RunChecks(FEnv* Env, FCache* Cache, st_rs Records, const std::vector<uint32_t>* Slots);
+	void RunChecks(FEnv* Env, const FCache* Cache, st_rs Records, const std::vector<uint32_t>* Slots);
 
 	// What create_uid and write_uid get: the environment's user, the real one also under sudo
 	// (Odoo). Empty while base makes its first records, before there is any user (uid 0).
-	FVal ActingUser(const FEnv* Env);
+	FVal ActingUser(const FEnv* Env) noexcept;
 
 	FVals MakeVals(FEnv* Env, const std::vector<std::pair<st_name, st_value>>& Items);
 
@@ -209,9 +264,9 @@ namespace Strata::Core
 	// The company the work is being done for: the one in the context, else the first there is. 0: there is none.
 	st_id CompanyOf(FEnv* Env);
 
-	st_value STRATA_CALL BaseDefaultToday(st_call*) noexcept;
+	st_value STRATA_CALL BaseDefaultToday(st_call* Call) noexcept;
 
-	st_value STRATA_CALL BaseDefaultNow(st_call*) noexcept;
+	st_value STRATA_CALL BaseDefaultNow(st_call* Call) noexcept;
 
 	st_value STRATA_CALL BaseDefaultCompany(st_call* Call) noexcept;
 
@@ -223,6 +278,9 @@ namespace Strata::Core
 	uint8_t STRATA_CALL BaseWrite(st_call* Call, st_vals* RawValues) noexcept;
 
 	uint8_t STRATA_CALL BaseUnlink(st_call* Call) noexcept;
+	// What every unlink begins with, before the apps' own versions: too many records to delete in one go are only marked, and
+	// what the apps' versions do waits for the job that removes them.
+	uint8_t STRATA_CALL FirstUnlink(st_call* Call) noexcept;
 	// The rows of a recordset an app hands over are rows of its cache: an app is trusted code, but a wrong row would read or
 	// write memory that is not a record's (273). One look at each row; methods that read no rows do not ask.
 	void RequireRowsThere(const st_rs& Records);
@@ -230,6 +288,10 @@ namespace Strata::Core
 	// Turns one search condition on `Model` into what the store understands. `Path` is a
 	// field name, "id", or a walk through relational fields ("line_ids.price").
 	FStoreTerm SearchTerm(FModelClass* Model, std::string_view Path, uint32_t OperatorCode, const st_value& Value);
+
+	// What the environment's user may see of the records that links lead to: for what orders, groups or adds up by a field of
+	// one (a user's name, on their contact).
+	FForReader ForReader(FEnv* Env);
 
 	// The conditions of a search, as the store understands them: all must hold.
 	// An "and", "or" or "not" stands before the conditions it applies to, so the
@@ -243,8 +305,8 @@ namespace Strata::Core
 	st_str STRATA_CALL BaseDisplayName(st_call* Call) noexcept;
 
 	// The host functions of EnvGroup.cpp, EnvBatch.cpp and EnvHold.cpp go into the table an app calls.
-	void FillGroupApi(st_host_api& Api);
-	void FillBatchApi(st_host_api& Api);
-	void FillHoldApi(st_host_api& Api);
+	void FillGroupApi(st_host_api& Api) noexcept;
+	void FillBatchApi(st_host_api& Api) noexcept;
+	void FillHoldApi(st_host_api& Api) noexcept;
 
 } // namespace Strata::Core

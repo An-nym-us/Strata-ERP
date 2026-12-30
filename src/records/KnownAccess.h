@@ -25,33 +25,33 @@ namespace Strata::Core
 
 		// The user's access and the settings; null until they are needed (PlanOf, KeptOf). Once this transaction has changed an
 		// access table or a setting itself (IsWritten) they are its own, read through its own transaction.
-		const std::shared_ptr<const FAccessPlan>& Plan() const
+		[[nodiscard]] const std::shared_ptr<const FAccessPlan>& Plan() const noexcept
 		{
 			return HeldPlan;
 		}
-		void KeepPlan(std::shared_ptr<const FAccessPlan> Plan)
+		void KeepPlan(std::shared_ptr<const FAccessPlan> Plan) noexcept
 		{
 			HeldPlan = std::move(Plan);
 		}
-		const std::shared_ptr<const FSettings>& Settings() const
+		[[nodiscard]] const std::shared_ptr<const FSettings>& Settings() const noexcept
 		{
 			return HeldSettings;
 		}
-		void KeepSettings(std::shared_ptr<const FSettings> Settings)
+		void KeepSettings(std::shared_ptr<const FSettings> Settings) noexcept
 		{
 			HeldSettings = std::move(Settings);
 		}
 		// The models that have records on their way out (src/access/RecordsOnTheirWayOut.cpp), held the same way.
-		const std::shared_ptr<const FDeletionsUnderWay>& Deletions() const
+		[[nodiscard]] const std::shared_ptr<const FDeletionsUnderWay>& Deletions() const noexcept
 		{
 			return HeldDeletions;
 		}
-		void KeepDeletions(std::shared_ptr<const FDeletionsUnderWay> Deletions)
+		void KeepDeletions(std::shared_ptr<const FDeletionsUnderWay> Deletions) noexcept
 		{
 			HeldDeletions = std::move(Deletions);
 		}
 		// All three are worked out again when next needed.
-		void Forget()
+		void Forget() noexcept
 		{
 			HeldPlan.reset();
 			HeldSettings.reset();
@@ -59,7 +59,7 @@ namespace Strata::Core
 		}
 
 		// The user's own settings, once needed.
-		const std::optional<FOwnSettings>& OwnSettings() const
+		[[nodiscard]] const std::optional<FOwnSettings>& OwnSettings() const noexcept
 		{
 			return HeldOwnSettings;
 		}
@@ -67,30 +67,30 @@ namespace Strata::Core
 		{
 			HeldOwnSettings = std::move(Own);
 		}
-		void ForgetOwnSettings()
+		void ForgetOwnSettings() noexcept
 		{
 			HeldOwnSettings.reset();
 		}
 
 		// This transaction changed an access table or a setting: its own access is worked out again, and everyone's once it commits.
-		void NoteWritten()
+		void NoteWritten() noexcept
 		{
 			bWritten = true;
 			++Written;
 			Forget();
 			AskAgain();
 		}
-		bool IsWritten() const
+		[[nodiscard]] bool IsWritten() const noexcept
 		{
 			return bWritten;
 		}
 		// How often NoteWritten() was called: whoever lends the transaction learns from it whether the borrower changed any of this.
-		uint64_t TimesWritten() const
+		[[nodiscard]] uint64_t TimesWritten() const noexcept
 		{
 			return Written;
 		}
 		// The transaction ends. Says whether it had changed any of this, and then forgets what was read of it.
-		bool TakeWritten()
+		bool TakeWritten() noexcept
 		{
 			const bool bWas = std::exchange(bWritten, false);
 			if (bWas)
@@ -102,23 +102,23 @@ namespace Strata::Core
 
 		// Goes up whenever what the user may read can have changed: what storage said of single records before is asked again
 		// (FCache::Seen).
-		uint64_t Epoch() const
+		[[nodiscard]] uint64_t Epoch() const noexcept
 		{
 			return SeenEpoch;
 		}
-		void AskAgain()
+		void AskAgain() noexcept
 		{
 			++SeenEpoch;
 		}
 
 		// The companies the user is working in (Odoo's allowed_company_ids), the current one first; none: all of theirs. Set by
 		// WorkIn, which checks them.
-		const std::vector<st_id>& Companies() const
+		[[nodiscard]] const std::vector<st_id>& Companies() const noexcept
 		{
 			return Working;
 		}
 		// What may be read is asked again, since some roles may count in other companies only.
-		void SetCompanies(std::vector<st_id> Companies)
+		void SetCompanies(std::vector<st_id> Companies) noexcept
 		{
 			Working = std::move(Companies);
 			AskAgain();
@@ -141,7 +141,7 @@ namespace Strata::Core
 		class FPlanning
 		{
 		public:
-			explicit FPlanning(FKnownAccess& Of)
+			explicit FPlanning(FKnownAccess& Of) noexcept
 				: Access(Of)
 			{
 				Access.bPlanning = true;
@@ -151,25 +151,27 @@ namespace Strata::Core
 				Access.bPlanning = false;
 			}
 			FPlanning(const FPlanning&) = delete;
+			FPlanning(FPlanning&&) = delete;
 			FPlanning& operator=(const FPlanning&) = delete;
+			FPlanning& operator=(FPlanning&&) = delete;
 
 		private:
 			FKnownAccess& Access;
 		};
-		bool IsPlanning() const
+		[[nodiscard]] bool IsPlanning() const noexcept
 		{
 			return bPlanning;
 		}
 
 	private:
-		std::shared_ptr<const FAccessPlan> HeldPlan;
-		std::shared_ptr<const FSettings> HeldSettings;
-		std::shared_ptr<const FDeletionsUnderWay> HeldDeletions;
-		std::optional<FOwnSettings> HeldOwnSettings;
-		std::vector<st_id> Working;
+		std::shared_ptr<const FAccessPlan> HeldPlan{};
+		std::shared_ptr<const FSettings> HeldSettings{};
+		std::shared_ptr<const FDeletionsUnderWay> HeldDeletions{};
+		std::optional<FOwnSettings> HeldOwnSettings{};
+		std::vector<st_id> Working{};
 		uint64_t SeenEpoch = 1;
-		bool bWritten = false;
 		uint64_t Written = 0;
+		bool bWritten = false;
 		bool bPlanning = false;
 	};
 

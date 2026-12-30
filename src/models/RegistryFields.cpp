@@ -1,6 +1,23 @@
 // The fields each model has: its own, the ones every model has, and those of the parent models it delegates to; and what can
 // only be said of them once every model has its fields.
+#include <algorithm>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <ranges>
+#include <set>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
 #include "models/RegistryParts.h"
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
+#include "models/Definitions.h"
+#include "models/Field.h"
+#include "models/ModelClass.h"
+#include "models/Registry.h"
 
 namespace Strata::Core
 {
@@ -25,11 +42,11 @@ namespace Strata::Core
 					Field.Comodel = Comodel;
 					Field.Column = NameToText(Name);
 					Field.Label = Label;
-					Field.Flags = ST_FF_STORED | ST_FF_READONLY;
+					Field.Flags = uint32_t{ST_FF_STORED} | uint32_t{ST_FF_READONLY};
 					Field.Apps = {"base"};
 					Model->AddField(std::move(Field));
 				}
-				const FField& Found = Model->Fields[static_cast<size_t>(Model->Find(Name))];
+				const FField& Found = Model->RequireField(Name);
 				return Found.Type == Type && Found.Comodel == Comodel && Found.Stored() && !Found.Computed() ? static_cast<int>(Found.Slot) : -1;
 			};
 			Model->CreateDateSlot = Magic(AttributeNames().CreateDate, ST_F_DATETIME, 0, "Created on");
@@ -39,70 +56,74 @@ namespace Strata::Core
 		}
 
 		// parent_path, where a model with _parent_store keeps each record's place in its tree; its parent_id must make one.
-		void AddParentPath(FModelClass* Model)
+		void AddParentPath(FModelClass& Model)
 		{
-			if (!Model->bParentStore)
+			if (!Model.bParentStore)
 			{
 				return;
 			}
-			const int Parent = Model->Find(Model->TreeParent());
-			const FField* Link = Parent < 0 ? nullptr : &Model->Fields[static_cast<size_t>(Parent)];
+			const int Parent = Model.Find(Model.TreeParent());
+			const FField* Link = Parent < 0 ? nullptr : &Model.Fields.at(static_cast<size_t>(Parent));
 			// untested (without "Link->Type != ST_F_MANY2ONE"): of the fields that lead to records, a many2one alone is stored
-			if (!Link || Link->Type != ST_F_MANY2ONE || Link->Comodel != Model->Name || !Link->Stored() || Link->Computed())
+			if ((Link == nullptr) || Link->Type != ST_F_MANY2ONE || Link->Comodel != Model.Name || !Link->Stored() || Link->Computed())
 			{
-				throw FError("model '" + Model->NameText + "' keeps _parent_store, so it needs a stored '" + NameToText(Model->TreeParent()) + "' that leads to its own records");
+				throw FError("model '" + Model.NameText + "' keeps _parent_store, so it needs a stored '" + NameToText(Model.TreeParent()) + "' that leads to its own records");
 			}
-			if (Model->Find(AttributeNames().ParentPath) == -1)
+			if (Model.Find(AttributeNames().ParentPath) == -1)
 			{
 				FField Field;
 				Field.Name = AttributeNames().ParentPath;
 				Field.Type = ST_F_CHAR;
 				Field.Column = "parent_path";
-				Field.Flags = ST_FF_STORED | ST_FF_READONLY; // never shown, so with no label; and never copied: the host keeps it
+				Field.Flags = uint32_t{ST_FF_STORED} | uint32_t{ST_FF_READONLY}; // never shown, so with no label; and never copied: the host keeps it
 				// untested: an index changes how quickly records are found, never which
 				Field.bIndex = true; // speed: PostgreSQL answers "LIKE '1/5/%'" from it only with text_pattern_ops, or where the database sorts as "C"
-				Field.Apps = {Model->OriginApp};
-				Model->AddField(std::move(Field));
+				Field.Apps = {Model.OriginApp};
+				Model.AddField(std::move(Field));
 			}
-			const FField& Path = Model->Fields[static_cast<size_t>(Model->Find(AttributeNames().ParentPath))];
+			const FField& Path = Model.RequireField(AttributeNames().ParentPath);
 			if (Path.Type != ST_F_CHAR || !Path.Stored() || Path.Computed())
 			{
-				throw FError("model '" + Model->NameText + "' keeps _parent_store, and its own 'parent_path' is not a stored text field the host can keep");
+				throw FError("model '" + Model.NameText + "' keeps _parent_store, and its own 'parent_path' is not a stored text field the host can keep");
 			}
 			// The ids of every record above it, readable or not: a user is never sent it, nor searches by it
-			Model->Fields[Path.Slot].Flags |= ST_FF_SECRET;
-			Model->ParentPathSlot = static_cast<int>(Path.Slot);
-			Model->TreeParentSlot = Parent;
+			Model.Fields.at(Path.Slot).Flags |= uint32_t{ST_FF_SECRET};
+			Model.ParentPathSlot = NumberAs<int>(Path.Slot);
+			Model.TreeParentSlot = Parent;
 		}
 
 		// What is known once the model has all its fields.
-		void FinishModel(FModelClass* Model)
+		void FinishModel(FModelClass& Model)
 		{
-			const int Active = Model->Find(AttributeNames().Active);
-			const bool bArchives = Active >= 0 && Model->Fields[static_cast<size_t>(Active)].Type == ST_F_BOOL && Model->Fields[static_cast<size_t>(Active)].Stored();
-			Model->ActiveSlot = bArchives ? Active : -1; // records with it off are archived: searches leave them out
-			Model->Defaults.assign(Model->Fields.size(), FVal{});
-			Model->ReadBefore = std::make_unique<std::atomic<bool>[]>(Model->Fields.size());
-			for (const FField& Field : Model->Fields)
+			const int Active = Model.Find(AttributeNames().Active);
+			const bool bArchives = Active >= 0 && Model.Fields.at(static_cast<size_t>(Active)).Type == ST_F_BOOL && Model.Fields.at(static_cast<size_t>(Active)).Stored();
+			Model.ActiveSlot = bArchives ? Active : -1; // records with it off are archived: searches leave them out
+			Model.Defaults.assign(Model.Fields.size(), FVal{});
+			Model.ReadBefore = std::make_unique<std::vector<std::atomic<bool>>>(Model.Fields.size());
+			for (const FField& Field : Model.Fields)
 			{
-				Model->Defaults[Field.Slot] = Field.DefaultValue;
-				if (Model->Find(Field.CurrencyName) != -1)
+				Model.Defaults.at(Field.Slot) = Field.DefaultValue;
+				if (Model.Find(Field.CurrencyName) != -1)
 				{ // a Monetary field with its currency beside it; one kept elsewhere or worked out has no value here to round when the record is made
-					Model->MonetarySlots.push_back(Field.Slot);
+					Model.MonetarySlots.push_back(Field.Slot);
 				}
 				if (!Field.ContextKeys.empty() && (!Field.Computed() || Field.Stored()))
 				{
-					throw FError("field '" + Model->NameText + "." + NameToText(Field.Name) + "': DependsContext() belongs on a computed field that is not stored");
+					throw FError("field '" + Model.NameText + "." + NameToText(Field.Name) + "': DependsContext() belongs on a computed field that is not stored");
+				}
+				if (!Field.AddsUp.empty() && (!Field.Computed() || Field.Stored()))
+				{
+					throw FError("field '" + Model.NameText + "." + NameToText(Field.Name) + "': DependsOnModels() belongs on a computed field that is not stored");
 				}
 			}
 
-			if (Model->RecName && Model->Find(Model->RecName) < 0)
+			if ((Model.RecName != 0U) && Model.Find(Model.RecName) < 0)
 			{
-				throw FError("model '" + Model->NameText + "' names '" + NameToText(Model->RecName) + "' as its record name, but has no such field");
+				throw FError("model '" + Model.NameText + "' names '" + NameToText(Model.RecName) + "' as its record name, but has no such field");
 			}
-			if (!Model->RecName && Model->Find(AttributeNames().Name) >= 0)
+			if ((Model.RecName == 0U) && Model.Find(AttributeNames().Name) >= 0)
 			{
-				Model->RecName = AttributeNames().Name;
+				Model.RecName = AttributeNames().Name;
 			}
 		}
 
@@ -114,6 +135,11 @@ namespace Strata::Core
 				: Registry(Models)
 			{
 			}
+			FFieldsSetup(const FFieldsSetup&) = delete;
+			FFieldsSetup& operator=(const FFieldsSetup&) = delete;
+			FFieldsSetup(FFieldsSetup&&) = delete;
+			FFieldsSetup& operator=(FFieldsSetup&&) = delete;
+			~FFieldsSetup() = default;
 			void Setup(FModelClass* Model)
 			{
 				if (Done.contains(Model))
@@ -124,75 +150,78 @@ namespace Strata::Core
 				{
 					throw FError("model '" + Model->NameText + "' delegates to itself");
 				}
-				AddOwnFields(Model);
+				FModelClass& Its = RequirePointed(Model);
+				AddOwnFields(Its);
 				AddLogFields(Model);
-				AddParentPath(Model);
-				if (!Model->bAbstract)
+				AddParentPath(Its);
+				if (!Its.bAbstract)
 				{
-					AddParentFields(Model);
+					AddParentFields(Its);
 				}
-				FinishModel(Model);
+				FinishModel(Its);
 				Done.insert(Model);
 			}
 
 		private:
 			const FRegistry& Registry;
-			std::set<const FModelClass*> Busy, Done;
+			std::set<const FModelClass*> Busy{}, Done{};
 
 			// The fields the model's definitions declare, the oldest first.
-			static void AddOwnFields(FModelClass* Model)
+			static void AddOwnFields(FModelClass& Model)
 			{
 				std::vector<st_name> Order;
 				std::unordered_map<st_name, std::vector<FFieldPiece>> Pieces;
-				for (auto Definition = Model->Defs.rbegin(); Definition != Model->Defs.rend(); ++Definition)
+				for (auto& ModelDefinition : std::views::reverse(Model.Defs))
 				{
-					for (const FFieldDef& FieldDefinition : (*Definition)->Fields)
+					for (const FFieldDef& FieldDefinition : ModelDefinition->Fields)
 					{
 						std::vector<FFieldPiece>& Known = Pieces[FieldDefinition.Name];
 						if (Known.empty())
 						{
 							Order.push_back(FieldDefinition.Name);
 						}
-						Known.push_back(FFieldPiece{*Definition, &FieldDefinition});
+						Known.push_back(FFieldPiece{.Definition = ModelDefinition, .FieldDefinition = &FieldDefinition});
 					}
 				}
 				for (const st_name Name : Order)
 				{
-					Model->AddField(ReadField(*Model, Name, Pieces[Name]));
+					Model.AddField(ReadField(Model, Name, Pieces[Name]));
 				}
 			}
 
 			// Delegation: the fields of the parent models, stored on the linked parent record.
-			void AddParentFields(FModelClass* Model)
+			void AddParentFields(FModelClass& Model)
 			{
-				for (const auto& [Parent, Link] : Model->Delegates)
+				for (const auto& [Parent, Link] : Model.Delegates)
 				{
-					int LinkPosition = Model->Find(Link);
-					if (LinkPosition < 0 || Model->Fields[static_cast<size_t>(LinkPosition)].Type != ST_F_MANY2ONE)
+					const int LinkPosition = Model.Find(Link);
+					if (LinkPosition < 0 || Model.Fields.at(static_cast<size_t>(LinkPosition)).Type != ST_F_MANY2ONE)
 					{
-						throw FError("model '" + Model->NameText + "' delegates to '" + NameToText(Parent) + "' through '" + NameToText(Link) +
+						throw FError("model '" + Model.NameText + "' delegates to '" + NameToText(Parent) + "' through '" + NameToText(Link) +
 						             "', but has no many2one field with that name");
 					}
-					Model->Fields[static_cast<size_t>(LinkPosition)].Flags |= ST_FF_REQUIRED;
+					Model.Fields.at(static_cast<size_t>(LinkPosition)).Flags |= uint32_t{ST_FF_REQUIRED};
 					FModelClass* ParentModelClass = Registry.Get(Parent);
-					if (!ParentModelClass)
+					if (ParentModelClass == nullptr)
 					{
-						throw FError("model '" + Model->NameText + "' delegates to unknown model '" + NameToText(Parent) + "'");
+						throw FError("model '" + Model.NameText + "' delegates to unknown model '" + NameToText(Parent) + "'");
 					}
 					Setup(ParentModelClass);
 					for (const FField& ParentField : ParentModelClass->Fields)
 					{
-						if (Model->Find(ParentField.Name) != -1)
+						if (Model.Find(ParentField.Name) != -1)
 						{
 							continue; // redefined locally
 						}
 						FField Field = ParentField;
-						Field.Flags = ST_FF_INDIRECT | (ParentField.Flags & (ST_FF_READONLY | ST_FF_SECRET)); // what watches it is tied later, to each
+						Field.Flags = uint32_t{ST_FF_INDIRECT} | (ParentField.Flags & (uint32_t{ST_FF_READONLY} | uint32_t{ST_FF_SECRET})); // what watches it is tied later, to each
 						Field.bInherited = true;
 						Field.ViaLink = Link;
 						Field.ParentModel = Parent;
 						Field.bHasDefault = false;
-						Model->AddField(std::move(Field));
+						Field.ContextKeys.clear(); // the parent holds the value, and works it out again itself
+						Field.AddsUp.clear();
+						Model.AddField(std::move(Field));
 					}
 				}
 			}
@@ -203,29 +232,29 @@ namespace Strata::Core
 		{
 			if (Field.bInherited)
 			{ // a copy of a delegated parent's field
-				const FModelClass* Parent = Registry.Get(Field.ParentModel);
-				return Parent->Fields[static_cast<size_t>(Parent->Find(Field.Name))];
+				return RequirePointed(Registry.Get(Field.ParentModel)).RequireField(Field.Name);
 			}
-			const std::string Where = WhereOf(*Model, Field);
+			const std::string Where = WhereOf(RequirePointed(Model), Field);
 			const FModelClass* CurrentModel = Model;
 			for (size_t Index = 0;; ++Index)
 			{
-				const int FieldPosition = CurrentModel->Find(Field.Related[Index]);
-				if (FieldPosition < 0)
+				const FModelClass& Holder = RequirePointed(CurrentModel);
+				const FField* const Found = Holder.FieldNamed(Field.Related.at(Index));
+				if (Found == nullptr)
 				{
-					throw FError(Where + " reads '" + NameToText(Field.Related[Index]) + "', but model '" + CurrentModel->NameText + "' has no such field");
+					throw FError(Where + " reads '" + NameToText(Field.Related.at(Index)) + "', but model '" + Holder.NameText + "' has no such field");
 				}
-				const FField& Other = CurrentModel->Fields[static_cast<size_t>(FieldPosition)];
+				const FField& Other = *Found;
 				if (Other.Type == ST_F_RELATED || Index + 1 == Field.Related.size())
 				{
 					return Other;
 				}
 				if (Other.Type != ST_F_MANY2ONE)
 				{
-					throw FError(Where + " goes through '" + CurrentModel->NameText + "." + NameToText(Other.Name) + "', which is not a many2one link");
+					throw FError(Where + " goes through '" + Holder.NameText + "." + NameToText(Other.Name) + "', which is not a many2one link");
 				}
 				CurrentModel = Registry.Get(Other.Comodel);
-				if (!CurrentModel)
+				if (CurrentModel == nullptr)
 				{
 					throw FError(Where + " goes through model '" + NameToText(Other.Comodel) + "', which no installed app defines");
 				}
@@ -239,7 +268,7 @@ namespace Strata::Core
 			Field.Comodel = End.Comodel;
 			Field.Selection = End.Selection;
 			Field.ModelsWith = End.ModelsWith;
-			Field.Flags |= End.Flags & ST_FF_SECRET; // a secret read through a link is as secret
+			Field.Flags |= End.Flags & uint32_t{ST_FF_SECRET}; // a secret read through a link is as secret
 			if (Field.Groups.empty())
 			{
 				Field.Groups = End.Groups; // and a field kept for some roles is kept for them here too
@@ -255,7 +284,7 @@ namespace Strata::Core
 			{
 				bool bProgress = false;
 				std::string Waiting;
-				for (auto& Up : Registry.AllModels())
+				for (const auto& Up : Registry.AllModels())
 				{
 					for (FField& Field : Up->Fields)
 					{
@@ -298,7 +327,7 @@ namespace Strata::Core
 					const st_name Mixin = Field.ModelsWith;
 					for (const auto& One : Registry.AllModels())
 					{
-						const bool bTakes = Mixin && !One->bAbstract && std::any_of(One->InheritanceOrder.begin(), One->InheritanceOrder.end(), [Mixin](const FNode& Node)
+						const bool bTakes = (Mixin != 0U) && !One->bAbstract && std::any_of(One->InheritanceOrder.begin(), One->InheritanceOrder.end(), [Mixin](const FNode& Node)
 						{ return Node.ModelClass && Node.ModelClass->Name == Mixin; });
 						if (bTakes)
 						{

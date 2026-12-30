@@ -17,16 +17,16 @@ const marks = { x: 'uploaded', '~': 'built', '>': 'now', ' ': 'next' }
 const stages = []
 const said = []
 const open = readNote('OPEN.md')
-const [, openProblems, allProblems] = /^## Problems open: (\d+) of (\d+)/m.exec(open).map(Number)
-for (const line of readNote('PLAN.md').split(/\r?\n/)) {
-  const heading = /^## (?:(Phase \w+(?: [A-Z])?): )?(.*)$/.exec(line)
-  const step = /^- \[(.)\] (.*)$/.exec(line)
-  const covers = /^covers: (.*)$/.exec(line)
-  const items = /^items: (.*)$/.exec(line)
+const [, openProblems, allProblems] = /^## Problems open: (\d+) of (\d+)/mu.exec(open).map(Number)
+for (const line of readNote('PLAN.md').split(/\r?\n/u)) {
+  const heading = /^## (?:(Phase \w+(?: [A-Z])?|Always): )?(.*)$/u.exec(line)
+  const step = /^- \[(.)\] (.*)$/u.exec(line)
+  const covers = /^covers: (.*)$/u.exec(line)
+  const items = /^items: (.*)$/u.exec(line)
   const stage = stages.at(-1)
-  const going = /^ {6}(\S.*)$/.exec(line) // a step goes on, indented, on the lines below it
+  const going = /^ {6}(\S.*)$/u.exec(line) // a step goes on, indented, on the lines below it
   if (going && stage?.steps.length) {
-    stage.steps.at(-1).text += ' ' + going[1]
+    stage.steps.at(-1).text += ` ${going[1]}`
   } else if (heading) {
     stages.push({ phase: heading[1] || (heading[2] === 'Later' ? 'Later' : 'Phase one'), name: heading[2], covers: [], items: [], steps: [] })
   } else if (covers) {
@@ -37,9 +37,9 @@ for (const line of readNote('PLAN.md').split(/\r?\n/)) {
     said.push(`PLAN.md: "${step[2]}" has a mark nobody knows, [${step[1]}]`)
   } else if (step) {
     const counted = step[2].startsWith('Work through the known problems')
-    const part = /^\{(\d+)\/(\d+)\} (.*)$/.exec(step[2]) // "{1/2} …": how far a step of several pieces is
+    const part = /^\{(\d+)\/(\d+)\} (.*)$/u.exec(step[2]) // "{1/2} …": how far a step of several pieces is
     const text = part ? part[3] : step[2]
-    const far = counted ? { done: allProblems - openProblems, of: allProblems } : part ? { done: +part[1], of: +part[2] } : {}
+    const far = counted ? { done: allProblems - openProblems, of: allProblems } : part ? { done: Number(part[1]), of: Number(part[2]) } : {}
     stage.steps.push({ text, state: marks[step[1]], ...far })
   }
 }
@@ -51,11 +51,12 @@ if (process.argv.includes('--board')) {
   process.exit(0)
 }
 
-const now = stages.flatMap((one) => one.steps).filter((step) => step.state === 'now')
+const now = stages.filter((one) => one.phase !== 'Always').flatMap((one) => one.steps) // what always goes on is beside it
+ .filter((step) => step.state === 'now')
 if (now.length !== 1) {
   said.push(`PLAN.md has ${now.length} things under way ([>]); it is one at a time`)
 }
-const headings = [...open.matchAll(/^#{2,3} (.*)$/gm)].map((found) => found[1]).filter((name) => !name.startsWith('Work not done'))
+const headings = [...open.matchAll(/^#{2,3} (.*)$/gmu)].map((found) => found[1]).filter((name) => !name.startsWith('Work not done'))
 for (const name of headings) {
   if (!stages.some((one) => one.covers.some((begins) => name.startsWith(begins)))) {
     said.push(`nothing in PLAN.md covers "${name}" of OPEN.md: give it a stage`)
@@ -66,14 +67,14 @@ for (const name of headings) {
 // item, no item with two names, and no name that fits two items.
 
 // The words of an item a name is matched against: no note in parentheses at its start, no backticks or bold marks.
-const itemWords = (text) => text.replace(/^\([^)]*\)\s*/, '').replace(/`/g, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim()
+const itemWords = (text) => text.replace(/^\([^)]*\)\s*/u, '').replace(/`/gu, '').replace(/\*\*/gu, '').replace(/\s+/gu, ' ').trim()
 
 // Whether a name starts an item and ends where a word ends, so "any / not an" does not match "any / not any".
-const namesItem = (words, name) => words.startsWith(name) && (words.length === name.length || !/[A-Za-z0-9_'’-]/.test(words[name.length]))
+const namesItem = (words, name) => words.startsWith(name) && (words.length === name.length || !/[A-Za-z0-9_'’-]/u.test(words[name.length]))
 
 const workAt = open.indexOf('## Work not done')
-const work = workAt < 0 ? '' : open.slice(workAt).split(/\n## /)[0]
-const openItems = [...work.matchAll(/^- (.*)$/gm)].map((found) => ({ text: found[1], words: itemWords(found[1]) }))
+const work = workAt < 0 ? '' : open.slice(workAt).split(/\n## /u)[0]
+const openItems = [...work.matchAll(/^- (.*)$/gmu)].map((found) => ({ text: found[1], words: itemWords(found[1]) }))
 const named = openItems.map(() => [])
 for (const stage of stages) {
   for (const name of stage.items) {
@@ -96,4 +97,4 @@ openItems.forEach((item, at) => {
   }
 })
 console.log(said.join('\n'))
-process.exit(said.length ? 1 : 0)
+process.exitCode = said.length ? 1 : 0

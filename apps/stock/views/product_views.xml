@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Products and their category tree: list, form, board and search for every Inventory user, with the menus under Inventory. -->
+    <record id="view_product_product_search" model="ir.ui.view">
+        <field name="name">product.product.search</field>
+        <field name="model">product.product</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="default_code"/>
+                <field name="barcode"/>
+                <field name="categ_id"/>
+                <filter name="goods" string="Goods" domain="[('type', '=', 'consu')]"/>
+                <filter name="services" string="Services" domain="[('type', '=', 'service')]"/>
+                <separator/>
+                <filter name="to_sell" string="Can be Sold" domain="[('sale_ok', '=', True)]"/>
+                <filter name="to_purchase" string="Can be Purchased" domain="[('purchase_ok', '=', True)]"/>
+                <separator/>
+                <filter name="archived" string="Archived" domain="[('active', '=', False)]"/>
+                <filter name="category" string="Category" context="{'group_by': 'categ_id'}"/>
+                <filter name="kind" string="Type" context="{'group_by': 'type'}"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_product_product_kanban" model="ir.ui.view">
+        <field name="name">product.product.kanban</field>
+        <field name="model">product.product</field>
+        <field name="arch" type="xml">
+            <kanban>
+                <card>
+                    <div class="card-person">
+                        <field name="image_1920" widget="avatar"/>
+                        <div>
+                            <field name="name" class="card-name"/>
+                            <field name="default_code" class="muted"/>
+                            <field name="list_price" class="muted"/>
+                        </div>
+                    </div>
+                </card>
+            </kanban>
+        </field>
+    </record>
+    <record id="view_product_product_list" model="ir.ui.view">
+        <field name="name">product.product.list</field>
+        <field name="model">product.product</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="name"/>
+                <field name="default_code"/>
+                <field name="type"/>
+                <field name="categ_id"/>
+                <field name="uom_id"/>
+                <field name="list_price"/>
+                <field name="active"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_product_product_form" model="ir.ui.view">
+        <field name="name">product.product.form</field>
+        <field name="model">product.product</field>
+        <field name="arch" type="xml">
+            <form string="Product">
+                <sheet>
+                    <div name="button_box" class="oe_button_box"/>
+                    <field name="image_1920" class="oe_avatar"/>
+                    <group>
+                        <group name="main">
+                            <field name="name" placeholder="e.g. Desk Lamp"/>
+                            <field name="default_code"/>
+                            <field name="type"/>
+                            <field name="categ_id"/>
+                            <field name="uom_id"/>
+                            <field name="route_ids" widget="many2many_tags" groups="stock.group_stock_multi_locations"/>
+                            <field name="list_price"/>
+                            <field name="active"/>
+                        </group>
+                        <group name="sales_purchase">
+                            <field name="sale_ok"/>
+                            <field name="purchase_ok"/>
+                            <field name="company_id"/>
+                            <field name="weight"/>
+                            <field name="volume"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <!-- New notes go below the messages. One written here before is shown until somebody empties it. -->
+                        <page string="Internal Note" name="internal_note" invisible="not description">
+                            <field name="description"/>
+                        </page>
+                        <page string="Sales" name="sales_description">
+                            <field name="description_sale"/>
+                        </page>
+                        <page string="Purchase" name="purchase_description">
+                            <field name="description_purchase"/>
+                        </page>
+                    </notebook>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_product_category_search" model="ir.ui.view">
+        <field name="name">product.category.search</field>
+        <field name="model">product.category</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="complete_name"/>
+                <field name="parent_id"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_product_category_list" model="ir.ui.view">
+        <field name="name">product.category.list</field>
+        <field name="model">product.category</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="complete_name"/>
+                <field name="name"/>
+                <field name="parent_id"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_product_category_form" model="ir.ui.view">
+        <field name="name">product.category.form</field>
+        <field name="model">product.category</field>
+        <field name="arch" type="xml">
+            <form string="Product Category">
+                <sheet>
+                    <group>
+                        <field name="name"/>
+                        <field name="parent_id"/>
+                        <field name="complete_name"/>
+                        <field name="route_ids" widget="many2many_tags" groups="stock.group_stock_multi_locations"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_product_product" model="ir.actions.act_window">
+        <field name="name">Products</field>
+        <field name="res_model">product.product</field>
+        <field name="view_mode">kanban,list,form</field>
+        <field name="search_view_id" ref="view_product_product_search"/>
+    </record>
+    <record id="action_product_category" model="ir.actions.act_window">
+        <field name="name">Product Categories</field>
+        <field name="res_model">product.category</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_product_category_search"/>
+    </record>
+
+    <menuitem id="menu_stock_products" name="Products" parent="menu_stock_root" sequence="10" groups="stock.group_stock_user"/>
+    <menuitem id="menu_stock_reporting" name="Reporting" parent="menu_stock_root" sequence="50" groups="stock.group_stock_user"/>
+    <menuitem id="menu_product_product" name="Products" parent="menu_stock_products" action="action_product_product" sequence="10" groups="stock.group_stock_user"/>
+    <menuitem id="menu_product_category" name="Product Categories" parent="menu_stock_configuration" action="action_product_category" sequence="30" groups="stock.group_stock_user"/>
+</odoo>

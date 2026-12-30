@@ -1,7 +1,17 @@
 // Drawing what is the same on every page (Pages.h), and the plain pieces that all parts of a document are made of.
 #include "documents/Pages.h"
+#include "Strata/Sdk.h"
+#include "documents/Document.h"
+#include "documents/Paper.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Strata::Documents
 {
@@ -9,11 +19,27 @@ namespace Strata::Documents
 	namespace
 	{
 
-		FShape ShapeOf(const std::string& Name)
+		FShape ShapeOf(const std::string& Name) noexcept
 		{
-			return Name == "bold" ? FShape{true, false, true, false, 24} : Name == "boxed" ? FShape{false, true, true, false, 18}
-			                                                           : Name == "striped" ? FShape{false, false, false, true, 20}
-			                                                                               : FShape{};
+			if (Name == "bold")
+			{
+				return {.bBand = true, .bFrames = false, .bFilled = true, .bStripes = false, .TitleSize = 24};
+			}
+			if (Name == "boxed")
+			{
+				return {.bBand = false, .bFrames = true, .bFilled = true, .bStripes = false, .TitleSize = 18};
+			}
+			return Name == "striped" ? FShape{.bBand = false, .bFrames = false, .bFilled = false, .bStripes = true, .TitleSize = 20} : FShape{};
+		}
+
+		std::string PageWordsOf(std::string Words, size_t Page, size_t Pages)
+		{
+			for (const auto& [Place, Number] : {std::pair("{0}", Page), std::pair("{1}", Pages)})
+			{
+				const size_t At = Words.find(Place);
+				Words = At == std::string::npos ? Words : Words.replace(At, 3, std::to_string(Number));
+			}
+			return Words;
 		}
 
 	} // namespace
@@ -23,27 +49,64 @@ namespace Strata::Documents
 	{
 	}
 
+	FPages::FPages(IPaper& InPaper, const FSender& InSender, const FLook& InLook)
+		: Paper(InPaper), Sender(InSender), Look(InLook, InPaper.Width)
+	{
+		const double Gap = std::min(12.0, Paper.Height * 0.04);
+		const double Most = (Look.Inside * 0.5) - 10;
+		// On a label the head leaves room for what the page is about.
+		const auto MostLines = NumberCutTo<size_t>(Paper.Height * 0.2 / Step(AddressStyle()));
+		for (const std::string& Text : Sender.Lines)
+		{
+			std::vector<std::string> Broken = Paper.LinesOf(Text, AddressStyle(), Most, MostLines - Address.size());
+			Address.insert(Address.end(), std::make_move_iterator(Broken.begin()), std::make_move_iterator(Broken.end()));
+		}
+		HeadDeep = std::max(LogoHeight(), static_cast<double>(Address.size() + 1) * Step(AddressStyle())) + Gap;
+		if (!Sender.Logo)
+		{
+			Name = LinesWithin(HeadDeep, Sender.Name, Most, NameStyle());
+			Tagline = LinesWithin(HeadDeep - (static_cast<double>(Name.size()) * Step(NameStyle())), Sender.Tagline, Most, AddressStyle());
+		}
+	}
+
+	std::vector<std::string> FPages::LinesWithin(double Depth, std::string_view Text, double Most, const FTextStyle& Style)
+	{
+		return Paper.LinesOf(Text, Style, Most, NumberCutTo<size_t>(std::ceil(std::max(Depth, 0.0) / Step(Style))));
+	}
+
+	double FPages::DeepOf(std::string_view Text, double Most, const FTextStyle& Style)
+	{
+		return static_cast<double>(LinesWithin(Paper.Height, Text, Most, Style).size()) * Step(Style);
+	}
+
 	void FPages::WriteAt(std::string_view Text, double FromLeft, double Top, const FTextStyle& Style, bool bToRight)
 	{
-		Paper.Write(Text, bToRight ? FromLeft - Paper.WidthOf(Text, Style) : FromLeft, Top + Style.Size * 1.05, Style);
+		const IPaper::FBeginning Fits = Paper.BeginningOf(Text, Style, bToRight ? FromLeft : Paper.Width - FromLeft);
+		Paper.Write(Text.substr(0, Fits.Size), bToRight ? FromLeft - Fits.Width : FromLeft, Top + (Style.Size * 1.05), Style);
+	}
+
+	double FPages::WriteBroken(const std::vector<std::string>& Lines, double FromLeft, double Top, const FTextStyle& Style, bool bToRight)
+	{
+		for (const std::string& Line : Lines)
+		{
+			WriteAt(Line, FromLeft, Top, Style, bToRight);
+			Top += Step(Style);
+		}
+		return Top;
 	}
 
 	double FPages::WriteLines(const std::vector<std::string>& Texts, double FromLeft, double Top, double Most, const FTextStyle& Style, bool bToRight)
 	{
 		for (const std::string& Text : Texts)
 		{
-			for (const std::string& Line : Paper.LinesOf(Text, Style, Most))
-			{
-				WriteAt(Line, FromLeft, Top, Style, bToRight);
-				Top += Step(Style);
-			}
+			Top = WriteBroken(LinesWithin(Paper.Height - Top, Text, Most, Style), FromLeft, Top, Style, bToRight);
 		}
 		return Top;
 	}
 
 	void FPages::Frame(double FromLeft, double Top, double BoxWidth, double BoxHeight)
 	{
-		const FColor Line = Look.Secondary.Lighter(0.5f);
+		const FColor Line = Look.Secondary.Lighter(0.5F);
 		for (const double Level : {Top, Top + BoxHeight})
 		{
 			Paper.DrawLine(FromLeft, Level, FromLeft + BoxWidth, Level, 0.6, Line);
@@ -62,66 +125,54 @@ namespace Strata::Documents
 		}
 	}
 
-	// The company at the head of each page: its logo or its name, and how to reach it.
 	void FPages::StartPage()
 	{
 		Paper.AddPage();
-		const double Top = Look.Side * 0.8, LogoHeight = std::min(46.0, Paper.Height * 0.15), Gap = std::min(12.0, Paper.Height * 0.04), Half = Look.Inside * 0.5;
-		const FTextStyle Address = Look.Shape.bBand ? FTextStyle{8, false, Look.OnPrimary()} : Look.Small;
-		std::vector<std::string> Lines;
-		for (const std::string& Text : Sender.Lines)
-		{
-			const std::vector<std::string> Broken = Paper.LinesOf(Text, Address, Half - 10);
-			Lines.insert(Lines.end(), Broken.begin(), Broken.end());
-		}
-		// On a label the head leaves room for what the page is about.
-		Lines.resize(std::min(Lines.size(), static_cast<size_t>(Paper.Height * 0.2 / Step(Address))));
-		const double Deep = std::max(LogoHeight, static_cast<double>(Lines.size() + 1) * Step(Address));
-		if (Look.Shape.bBand)
-		{
-			Paper.FillBox(0, 0, Paper.Width, Top + Deep + Gap, Look.Primary);
-		}
-		if (Sender.Logo)
-		{
-			const double Scale = std::min(LogoHeight / Sender.Logo->Height, Half / Sender.Logo->Width);
-			Paper.DrawPicture(*Sender.Logo, Look.Side, Top, Sender.Logo->Width * Scale, Sender.Logo->Height * Scale);
-		}
-		else
-		{
-			const FTextStyle Name{16, true, Look.Shape.bBand ? Address.Color : Look.Primary};
-			const double Under = WriteLines({Sender.Name}, Look.Side, Top, Half - 10, Name);
-			WriteLines({Sender.Tagline}, Look.Side, Under, Half - 10, Address);
-		}
-		double Reach = Top;
-		if (Sender.Logo)
-		{ // a logo may not say whose it is
-			WriteAt(Sender.Name, Look.Right, Top, {Address.Size, true, Address.Color}, true);
-			Reach += Step(Address);
-		}
-		WriteLines(Lines, Look.Right, Reach, Half, Address, true);
-		Written = Top + Deep + Gap;
+		DrawHead();
+		Written = HeadTop() + HeadDeep;
 		if (!Look.Shape.bBand)
 		{
-			Paper.DrawLine(Look.Side, Written, Look.Right, Written, Look.Shape.bStripes ? 2 : 0.8, Look.Shape.bStripes ? Look.Primary : Look.Secondary.Lighter(0.4f));
+			Paper.DrawLine(Look.Side, Written, Look.Right, Written, Look.Shape.bStripes ? 2 : 0.8, Look.Shape.bStripes ? Look.Primary : Look.Secondary.Lighter(0.4F));
 		}
 		Written += std::min(18.0, Paper.Height * 0.06);
 		Began = Written;
 	}
 
-	void FPages::DrawFoot(std::string Words, size_t Page, size_t Pages)
+	// The company at the head of a page: its logo or its name, and how to reach it.
+	void FPages::DrawHead()
 	{
-		for (const auto& [Place, Number] : {std::pair("{0}", Page), std::pair("{1}", Pages)})
+		const double Top = HeadTop();
+		const FTextStyle Style = AddressStyle();
+		if (Look.Shape.bBand)
 		{
-			const size_t At = Words.find(Place);
-			Words = At == std::string::npos ? Words : Words.replace(At, 3, std::to_string(Number));
+			Paper.FillBox(0, 0, Paper.Width, Top + HeadDeep, Look.Primary);
 		}
-		const double Top = Paper.Height - Look.Side * 0.7 - Step(Look.Small);
-		Paper.DrawLine(Look.Side, Top - 5, Look.Right, Top - 5, 0.5, Look.Secondary.Lighter(0.6f));
-		WriteAt(Words, Look.Right, Top, Look.Small, true);
-		const std::vector<std::string> Lines = Paper.LinesOf(Sender.Footer, Look.Small, Look.Inside - Paper.WidthOf(Words, Look.Small) - 20);
-		for (size_t Line = 0; Line < std::min<size_t>(Lines.size(), 2); ++Line)
+		double Reach = Top;
+		if (Sender.Logo)
 		{
-			WriteAt(Lines[Line], Look.Side, Top + static_cast<double>(Line) * Step(Look.Small), Look.Small);
+			const double Scale = std::min(LogoHeight() / Sender.Logo->Height, Look.Inside * 0.5 / Sender.Logo->Width);
+			Paper.DrawPicture(*Sender.Logo, Look.Side, Top, Sender.Logo->Width * Scale, Sender.Logo->Height * Scale);
+			// a logo may not say whose it is
+			WriteAt(Sender.Name, Look.Right, Top, {.Size = Style.Size, .bBold = true, .Color = Style.Color}, true);
+			Reach += Step(Style);
+		}
+		WriteBroken(Tagline, Look.Side, WriteBroken(Name, Look.Side, Top, NameStyle()), Style);
+		WriteBroken(Address, Look.Right, Reach, Style, true);
+	}
+
+	void FPages::DrawFeet(const std::string& Words, size_t First)
+	{
+		const size_t Pages = Paper.Pages() - First;
+		const double Top = Paper.Height - (Look.Side * 0.7) - Step(Look.Small);
+		// The last page's words are the widest.
+		const double Beside = Paper.BeginningOf(PageWordsOf(Words, Pages, Pages), Look.Small, Look.Right).Width;
+		const std::vector<std::string> Lines = Paper.LinesOf(Sender.Footer, Look.Small, Look.Inside - Beside - 20, 2);
+		for (size_t Page = 0; Page < Pages; ++Page)
+		{
+			Paper.GoToPage(First + Page);
+			Paper.DrawLine(Look.Side, Top - 5, Look.Right, Top - 5, 0.5, Look.Secondary.Lighter(0.6F));
+			WriteAt(PageWordsOf(Words, Page + 1, Pages), Look.Right, Top, Look.Small, true);
+			WriteBroken(Lines, Look.Side, Top, Look.Small);
 		}
 	}
 

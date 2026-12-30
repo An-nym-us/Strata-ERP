@@ -1,6 +1,10 @@
 // Where a person is logged in, and ending a login elsewhere: /api/session/logins.
 #include "login/Sessions.h"
+#include "Strata/Server.h"
 #include "server/SessionParts.h"
+
+#include <optional>
+#include <string>
 
 #include <Strata/Sdk.h>
 
@@ -38,7 +42,7 @@ namespace Strata::Server::Session
 			const std::optional<st_id> Which = IdOf(Asked.Given);
 			if (!Which)
 			{
-				return Refuse(422, "say which login: {\"id\": <number>}, or {\"others\": true} for every one but this");
+				return Refuse(422, R"(say which login: {"id": <number>}, or {"others": true} for every one but this)");
 			}
 			return Auth::EndLogin(Asked.Who.Uid, *Which, Asked.bManages) ? Answer(FJson::object()) : Refuse(404, "there is no such login of yours");
 		}
@@ -54,9 +58,9 @@ namespace Strata::Server::Session
 
 	void AddOpenLoginRoutes(FRoutes& Routes)
 	{
-		Routes["logins"] = {OwnLogins, nullptr};
-		Routes["logins/of"] = {nullptr, LoginsOfAnother};
-		Routes["logins/end"] = {nullptr, EndLogin};
+		Routes["logins"] = {.Get = OwnLogins, .Post = nullptr};
+		Routes["logins/of"] = {.Get = nullptr, .Post = LoginsOfAnother};
+		Routes["logins/end"] = {.Get = nullptr, .Post = EndLogin};
 	}
 
 } // namespace Strata::Server::Session

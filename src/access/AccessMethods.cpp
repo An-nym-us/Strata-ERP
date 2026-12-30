@@ -1,31 +1,36 @@
 // When a change of who may do what is looked at: the creates, writes and deletes of roles, access rows, record rules,
 // limits and external ids, each with the checks (RoleChecks.h) and the refusals (ShippedRecords.h) that go with it.
 #include "access/Access.h"
+#include "Strata/Base.h"
 #include "access/RoleChecks.h"
 #include "access/RoleRights.h"
 #include "access/ShippedRecords.h"
+#include "models/Definitions.h"
 
 #include <Strata/BaseModels.h>
 
 #include <algorithm>
-#include <iterator>
+#include <array>
+#include <cstdint>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
 	namespace
 	{
 		// The checks, as methods run when the fields they watch are written (Odoo's @api.constrains).
-		TMethod<void()> CheckRoles{"_check_role"};                       // res.groups: its own rule switches
-		TMethod<void()> CheckBases{"_check_implied_ids"};                // res.groups: what it is built on, for it and every role built on it
-		TMethod<void()> CheckBuiltOnThis{"_check_implied_by_ids"};       // res.groups: roles newly built on it
-		TMethod<void()> CheckAccessRows{"_check_access_rows"};           // ir.model.access: the roles of its rows
-		TMethod<void()> CheckRuleRoles{"_check_rule_roles"};             // ir.rule: the roles it is switched on for
-		TMethod<void()> ComputeAccessSummary{"_compute_access_summary"}; // res.groups: what the role may do, to show
-		TMethod<void()> CheckLimits{"_check_limits"};                    // res.groups.limit: it names a company, and no role that manages users
-		TMethod<void()> CheckAdministrator{"_check_administrator"};      // res.users, res.groups: somebody is left who administers
+		constexpr TMethod<void()> CheckRoles{"_check_role"};                       // res.groups: its own rule switches
+		constexpr TMethod<void()> CheckBases{"_check_implied_ids"};                // res.groups: what it is built on, for it and every role built on it
+		constexpr TMethod<void()> CheckBuiltOnThis{"_check_implied_by_ids"};       // res.groups: roles newly built on it
+		constexpr TMethod<void()> CheckAccessRows{"_check_access_rows"};           // ir.model.access: the roles of its rows
+		constexpr TMethod<void()> CheckRuleRoles{"_check_rule_roles"};             // ir.rule: the roles it is switched on for
+		constexpr TMethod<void()> ComputeAccessSummary{"_compute_access_summary"}; // res.groups: what the role may do, to show
+		constexpr TMethod<void()> CheckLimits{"_check_limits"};                    // res.groups.limit: it names a company, and no role that manages users
+		constexpr TMethod<void()> CheckAdministrator{"_check_administrator"};      // res.users, res.groups: somebody is left who administers
 		// The fields of a role that say what it may do: its rule switches. Its access rows (model_access) are guarded by the
 		// rows' own create, write and delete, whichever side they are written from (RequireOwnRows).
-		constexpr const char* FieldsOfRights[] = {"rule_groups", "forbid_rule_ids", "remove_rule_ids"};
+		constexpr auto FieldsOfRights = std::to_array<const char*>({"rule_groups", "forbid_rule_ids", "remove_rule_ids"});
 
 		// res.groups: what a role is checked for when it is saved or deleted, and what it may do, to show.
 		void DefineRoleMethods(FAppDef& App)
@@ -62,7 +67,7 @@ namespace Strata::Core
 				.Method(Base::Write, [](TCall<bool(FVals)>& Self, FVals Vals)
 			{
 				RequireOwnRoles(Self, OnlyPeople(Vals));
-				if (std::any_of(std::begin(FieldsOfRights), std::end(FieldsOfRights), [&](const char* Field)
+				if (std::ranges::any_of(FieldsOfRights, [&](const char* Field)
 				{ return Vals.Has(Field); }))
 				{
 					KeepPublicRights(Self);
@@ -71,7 +76,7 @@ namespace Strata::Core
 				SaveRoles(Self, Vals, [&]
 				{
 					bDone = Self.Super(Vals);
-					return FRecordset(Self);
+					return FRecordset(Self.RawEnv(), Self.Raw());
 				});
 				return bDone;
 			}).Method(Base::Unlink, [](TCall<bool()>& Self)

@@ -7,6 +7,9 @@
         <field name="arch" type="xml">
             <form string="Task Stage">
                 <sheet>
+                    <div name="button_box">
+                        <button type="linked" name="project.task.stage_id" string="Tasks" icon="tasks"/>
+                    </div>
                     <group>
                         <group>
                             <field name="name"/>
@@ -204,7 +207,8 @@
         <field name="model">project.task</field>
         <field name="arch" type="xml">
             <gantt string="Tasks" date_start="planned_date_begin" date_stop="date_deadline" color="project_id" default_scale="month" default_group_by="user_ids"
-                   dependency_field="depend_on_ids" dependency_inverted_field="dependent_ids">
+                   dependency_field="depend_on_ids" dependency_inverted_field="dependent_ids" done_field="date_end" whole_field="project_id"
+                   first_date_start="first_date_begin" first_date_stop="first_date_deadline">
                 <field name="project_id" invisible="context.get('default_project_id', False)"/>
                 <field name="user_ids" widget="many2many_avatar_user"/>
                 <field name="priority" widget="priority"/>
@@ -305,6 +309,7 @@
                     <field name="date" widget="remaining_days"/>
                     <field name="tag_ids" widget="many2many_tags"/>
                     <footer>
+                        <field name="task_completion_percentage" widget="percentpie"/>
                         <span><field name="open_task_count"/> open of <field name="task_count"/></span>
                         <div class="ms-auto">
                             <field name="user_id" widget="many2one_avatar_user"/>
@@ -336,9 +341,12 @@
         <field name="arch" type="xml">
             <form string="Project">
                 <header>
-                    <button name="%(act_project_project_2_project_task_all)d" string="Tasks" type="action" class="btn-primary"/>
+                    <button name="action_plan_anew" string="Take these dates as first plan" type="object" groups="project.group_project_manager" confirm="The dates of this project and of all its tasks, as they are now, become the first plan. The first plan there was is gone for good."/>
                 </header>
                 <sheet>
+                    <div name="button_box" class="oe_button_box">
+                        <button type="linked" name="project.task.project_id" string="Tasks" icon="tasks" action="%(act_project_project_2_project_task_all)d"/>
+                    </div>
                     <h1>
                         <field name="name" placeholder="e.g. Office Party"/>
                     </h1>
@@ -391,7 +399,8 @@
         <field name="name">project.project.gantt</field>
         <field name="model">project.project</field>
         <field name="arch" type="xml">
-            <gantt string="Projects" date_start="date_start" date_stop="date" color="color" default_scale="quarter">
+            <gantt string="Projects" date_start="date_start" date_stop="date" color="color" default_scale="quarter" progress="task_completion_percentage" done_field="all_tasks_closed"
+                   first_date_start="first_date_start" first_date_stop="first_date">
                 <field name="user_id" widget="many2one_avatar_user"/>
                 <field name="partner_id"/>
                 <field name="open_task_count"/>
@@ -429,4 +438,16 @@
             <menuitem id="menu_project_tags_act" action="project_tags_action" sequence="2"/>
         </menuitem>
     </menuitem>
+    <!-- What a contact has of this app, one press away on the contact's form. -->
+    <record id="view_partner_form_project" model="ir.ui.view">
+        <field name="name">res.partner.form.project</field>
+        <field name="model">res.partner</field>
+        <field name="inherit_id" ref="contacts.view_partner_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button type="linked" name="project.project.partner_id" string="Projects"/>
+                <button type="linked" name="project.task.partner_id" string="Tasks" icon="tasks"/>
+            </xpath>
+        </field>
+    </record>
 </odoo>

@@ -1,29 +1,75 @@
 // How a request is answered (ServerReply.h).
 #include "server/ServerReply.h"
-#include "basics/Values.h"
-#include "storage/Clashes.h"
 #include "Strata/Host.h"
+#include "Strata/Sdk.h"
+#include "Strata/Server.h"
+#include "basics/LongText.h"
+#include "basics/MemoryLimits.h"
+#include "basics/OutsideText.h"
+#include "basics/WorkMeasure.h"
+#include "records/Connections.h"
+#include "server/LongAnswer.h"
+#include "storage/Clashes.h"
+#include "storage/Store.h"
 
 #include <cctype>
+#include <exception>
+#include <functional>
 #include <iostream>
+#include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace Strata::Server
 {
 
-	[[noreturn]] void RefuseRequest(int Status, std::string Message)
+	const char* FProblem::what() const noexcept
 	{
-		throw FProblem{Status, std::move(Message)};
+		try
+		{
+			return std::runtime_error::what();
+		}
+		catch (...) // the library of Visual Studio does not promise that it throws nothing
+		{
+			return "";
+		}
+	}
+
+	[[noreturn]] void RefuseRequest(int Status, const std::string& Message)
+	{
+		throw FProblem(Status, Message);
+	}
+
+	std::string JsonText(const FJson& Json)
+	{
+		return Json.dump(-1, ' ', false, FJson::error_handler_t::replace); // text that is not UTF-8 never fails the reply
 	}
 
 	FReply Reply(const FJson& Json, int Status)
 	{
 		FReply Reply;
+		Reply.Body = JsonText(Json);
+		if (FLongAnswer* const Long = FLongAnswer::Current(); (Long != nullptr) && Long->HoldsParts(Reply.Body))
+		{
+			Reply = Long->ReplyWith(Reply.Body);
+		}
 		Reply.Status = Status;
-		Reply.Body = Json.dump(-1, ' ', false, FJson::error_handler_t::replace); // text that is not UTF-8 never fails the reply
 		return Reply;
 	}
 
-	FReply Problem(int Status, const std::string& Message, const char* Kind, const FJson& Details)
+	FReply ComeAgain(const std::string& Why)
+	{
+		FReply Out = Problem(503, Why, "busy");
+		Out.Headers.emplace_back("Retry-After", "5");
+		return Out;
+	}
+
+	FReply NoRoomForAnswer()
+	{
+		return Problem(507, "the server has no room at this moment for an answer this long. What was changed is kept: do not send it again. To read what this would have said, ask for that in a moment, or for less at once");
+	}
+
+	FReply Problem(int Status, const std::string& Message, std::string_view Kind, const FJson& Details)
 	{
 		FJson Error = FJson::object();
 		Error["message"] = Message;
@@ -31,7 +77,7 @@ namespace Strata::Server
 		{
 			Error["details"] = Details;
 		}
-		if (*Kind)
+		if (!Kind.empty())
 		{
 			Error["name"] = Kind;
 		}
@@ -55,7 +101,7 @@ namespace Strata::Server
 		std::string Out;
 		for (const char Letter : Text)
 		{
-			const bool bDigit = std::isdigit(static_cast<unsigned char>(Letter)) != 0;
+			const bool bDigit = std::isdigit(NumberCutTo<unsigned char>(Letter)) != 0;
 			if (!bDigit)
 			{
 				Out += Letter;
@@ -78,9 +124,9 @@ namespace Strata::Server
 			}
 			catch (const FProblem& Refusal)
 			{ // a clash is found when the changes are kept, too (FRequest::KeepChanges)
-				if (Core::IsClash(Refusal.Message))
+				if (Core::IsClash(Refusal.what()))
 				{
-					throw FError(Refusal.Message);
+					throw FError(Refusal.what());
 				}
 				throw;
 			}
@@ -93,19 +139,26 @@ namespace Strata::Server
 		{
 			if (Core::IsClash(Refusal.what()))
 			{
-				throw FProblem{409, Refusal.what(), "Clash"};
+				throw FProblem(409, Refusal.what(), "Clash");
 			}
 			throw;
 		}
 	}
 
+	namespace
+	{
+		// What went wrong is for the log and the operator, not for the client. What was asked was a client's to write, too.
+		FReply Broken(const std::string& What, const std::exception& Exception)
+		{
+			const std::string Asked = Core::PlainText(What, Core::EReader::Log);
+			std::cerr << "strata server: " << Asked << " failed: " << Core::ForLog(Exception) << "\n";
+			Host::NoteForOperator("server", WithoutNumbers(Asked), Asked + " failed: " + Core::PlainText(Exception.what(), Core::EReader::Page));
+			return Problem(500, "the server could not carry out the request");
+		}
+	} // namespace
+
 	FReply AnswerOrProblem(const std::string& What, const std::function<FReply()>& Body)
 	{
-		const auto Broken = [&](const std::exception& Exception) { // what went wrong is for the log and the operator, not for the client
-			std::cerr << "strata server: " << What << " failed: " << Exception.what() << "\n";
-			Host::NoteForOperator("server", WithoutNumbers(What), What + " failed: " + Exception.what());
-			return Problem(500, "the server could not carry out the request");
-		};
 		try
 		{
 			FReply Out;
@@ -115,7 +168,7 @@ namespace Strata::Server
 		}
 		catch (const FProblem& Refusal)
 		{
-			return Problem(Refusal.Status, Refusal.Message, Refusal.Kind, Refusal.Details);
+			return Refusal.Kind() == "busy" ? ComeAgain(Refusal.what()) : Problem(Refusal.Status(), Refusal.what(), Refusal.Kind(), Refusal.Details());
 		}
 		catch (const FAccessError& Exception)
 		{ // Odoo's AccessError: the user may not do this
@@ -129,12 +182,24 @@ namespace Strata::Server
 		{
 			return Problem(422, Exception.what(), "ValidationError");
 		}
+		catch (const Core::FTooLargeToRead& Exception)
+		{
+			return Problem(413, Exception.what());
+		}
 		catch (const FFault& Exception)
 		{ // a bug in an app
-			return Broken(Exception);
+			return Broken(What, Exception);
 		}
 		catch (const FError& Exception)
 		{ // a model refused: a missing value, a delete rule, an app's own check
+			if (Exception.what() == std::string_view(Core::NoTurnCame) || Exception.what() == std::string_view(Core::NoMemoryNow))
+			{ // nothing is wrong with what was asked: the same may do a moment later
+				return ComeAgain(Exception.what());
+			}
+			if (Exception.what() == std::string_view(Core::NoRoomForText))
+			{ // while the work is under way only what reads writes a long text (ListInPieces); all else was kept before its answer
+				return NoRoomForAnswer();
+			}
 			return Problem(422, Exception.what(), "UserError");
 		}
 		catch (const FJson::exception&)
@@ -143,7 +208,7 @@ namespace Strata::Server
 		}
 		catch (const std::exception& Exception)
 		{
-			return Broken(Exception);
+			return Broken(What, Exception);
 		}
 		catch (...)
 		{

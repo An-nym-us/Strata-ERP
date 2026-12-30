@@ -1,32 +1,43 @@
 // What the program that embeds Strata asks about the models of its database: how each was put together from what the apps declare.
 #include "mounting/AppOrder.h"
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
+#include "models/Field.h"
+#include "models/ModelClass.h"
 #include "mounting/Runtime.h"
 
 #include "Strata/Host.h"
 
+#include <cstdint>
 #include <mutex>
+#include <shared_mutex>
 #include <sstream>
+#include <string>
+#include <vector>
 
 namespace Strata::Host
 {
 
 	using namespace Strata::Core;
 
-	// The caller holds the runtime lock.
-	static FModelClass* ModelOrNull(const std::string& Model)
+	namespace
 	{
-		return TheRuntime().OwningDatabase().ModelRegistry->Get(MakePermanentName(Model));
-	}
+		// The caller holds the runtime lock.
+		FModelClass* ModelOrNull(const std::string& Model)
+		{
+			return TheRuntime().OwningDatabase().ModelRegistry->Get(MakePermanentName(Model));
+		}
+	} // namespace
 
 	std::vector<std::string> InheritanceOrder(const std::string& Model)
 	{
-		std::unique_lock Lock(TheRuntime().Mutex);
+		std::unique_lock<std::shared_mutex> const Lock(TheRuntime().Mutex);
 		std::vector<std::string> Out;
-		if (FModelClass* ModelClass = ModelOrNull(Model))
+		if (const FModelClass* const ModelClass = ModelOrNull(Model))
 		{
 			for (const FNode& Node : ModelClass->InheritanceOrder)
 			{
-				Out.push_back(Node.ModelClass ? Node.ModelClass->NameText : Node.Definition->App->Name + ":" + NameToText(Node.Definition->Name));
+				Out.push_back((Node.ModelClass != nullptr) ? Node.ModelClass->NameText : Node.Definition->App->Name + ":" + NameToText(Node.Definition->Name));
 			}
 		}
 		return Out;
@@ -34,10 +45,10 @@ namespace Strata::Host
 
 	std::vector<std::string> Chain(const std::string& Model, const std::string& Method)
 	{
-		std::unique_lock Lock(TheRuntime().Mutex);
-		FModelClass* ModelClass = ModelOrNull(Model);
-		uint32_t MethodNumber = MethodFind(MakePermanentName(Method));
-		if (!ModelClass || !ModelClass->Chains.Has(MethodNumber))
+		std::unique_lock<std::shared_mutex> const Lock(TheRuntime().Mutex);
+		const FModelClass* const ModelClass = ModelOrNull(Model);
+		const uint32_t MethodNumber = MethodFind(MakePermanentName(Method));
+		if ((ModelClass == nullptr) || !ModelClass->Chains.Has(MethodNumber))
 		{
 			return {};
 		}
@@ -46,15 +57,15 @@ namespace Strata::Host
 
 	FFieldInfo Field(const std::string& Model, const std::string& Name)
 	{
-		std::unique_lock Lock(TheRuntime().Mutex);
+		std::unique_lock<std::shared_mutex> const Lock(TheRuntime().Mutex);
 		FFieldInfo Info;
-		FModelClass* ModelClass = ModelOrNull(Model);
-		int FieldPosition = ModelClass ? ModelClass->Find(MakePermanentName(Name)) : -1;
-		if (FieldPosition < 0)
+		const FModelClass* const ModelClass = ModelOrNull(Model);
+		const Core::FField* const Described = (ModelClass != nullptr) ? ModelClass->FieldNamed(MakePermanentName(Name)) : nullptr;
+		if (Described == nullptr)
 		{
 			return Info;
 		}
-		const Core::FField& Field = ModelClass->Fields[static_cast<size_t>(FieldPosition)];
+		const Core::FField& Field = *Described;
 		Info.bFound = true;
 		Info.Type = TypeName(Field.Type);
 		Info.Label = Field.Label;
@@ -68,7 +79,7 @@ namespace Strata::Host
 			Info.Apps += (Info.Apps.empty() ? "" : ",") + AppName;
 		}
 		Info.bRequired = Field.Required();
-		Info.bReadonly = (Field.Flags & ST_FF_READONLY) != 0;
+		Info.bReadonly = HasFlag(Field.Flags, ST_FF_READONLY);
 		Info.bInherited = Field.bInherited;
 		Info.bComputed = Field.Computed();
 		Info.bStored = Field.Stored();
@@ -83,79 +94,90 @@ namespace Strata::Host
 		return Info;
 	}
 
-	// One field of a model in Describe(), on a line of its own.
-	static void DescribeField(const Core::FField& Field, std::ostringstream& Out)
+	namespace
 	{
-		Out << "  field " << Field.Column << ": " << TypeName(Field.Type);
-		if (Field.Comodel)
+		// What a computed field is worked out by.
+		std::string WorkedOutBy(const Core::FField& Field)
 		{
-			Out << " -> " << NameToText(Field.Comodel);
-		}
-		if (Field.Required())
-		{
-			Out << ", required";
-		}
-		if (Field.bHasDefault)
-		{
-			Out << ", default " << Field.DefaultValue.Text();
-		}
-		if (Field.Computed())
-		{
-			Out << (!Field.Related.empty() ? std::string(", related") : !Field.SumOf.empty() ? std::string(", a total")
-			                                                                                 : ", computed by " + Field.ComputeName)
-				<< (Field.Stored() ? " (stored)" : "") << " from";
-			for (const auto& Dependency : Field.Depends)
+			if (!Field.Related.empty())
 			{
-				Out << ' ' << Dependency;
+				return ", related";
 			}
+			return Field.SumOf.empty() ? ", computed by " + Field.ComputeName : ", a total";
 		}
-		if (Field.bInherited)
-		{
-			Out << ", stored on " << NameToText(Field.ParentModel);
-		}
-		if (Field.Apps.size() > 1)
-		{
-			Out << ", merged from";
-			for (const auto& AppName : Field.Apps)
-			{
-				Out << ' ' << AppName;
-			}
-		}
-		Out << '\n';
-	}
 
-	static void DescribeModel(const FModelClass& Model, std::ostringstream& Out)
-	{
-		Out << "\nmodel " << Model.NameText << (Model.bAbstract ? " (abstract)" : "  table " + Model.Table) << "\n  order:";
-		for (const FNode& Node : Model.InheritanceOrder)
+		// One field of a model in Describe(), on a line of its own.
+		void DescribeField(const Core::FField& Field, std::ostringstream& Out)
 		{
-			Out << ' ' << (Node.ModelClass ? Node.ModelClass->NameText : "[" + Node.Definition->App->Name + "]");
-		}
-		Out << '\n';
-		for (const Core::FField& Field : Model.Fields)
-		{
-			DescribeField(Field, Out);
-		}
-		for (uint32_t Index = 1; Index < Model.Chains.Num(); ++Index)
-		{
-			if (!Model.Chains.Has(Index))
+			Out << "  field " << Field.Column << ": " << TypeName(Field.Type);
+			if (Field.Comodel != 0U)
 			{
-				continue;
+				Out << " -> " << NameToText(Field.Comodel);
 			}
-			Out << "  method " << NameToText(MethodName(Index)) << ":";
-			for (const auto& Owner : Model.Chains.AppsOf(Index))
+			if (Field.Required())
 			{
-				Out << ' ' << Owner;
+				Out << ", required";
+			}
+			if (Field.bHasDefault)
+			{
+				Out << ", default " << Field.DefaultValue.Text();
+			}
+			if (Field.Computed())
+			{
+				Out << WorkedOutBy(Field) << (Field.Stored() ? " (stored)" : "") << " from";
+				for (const auto& Dependency : Field.Depends)
+				{
+					Out << ' ' << Dependency;
+				}
+			}
+			if (Field.bInherited)
+			{
+				Out << ", stored on " << NameToText(Field.ParentModel);
+			}
+			if (Field.Apps.size() > 1)
+			{
+				Out << ", merged from";
+				for (const auto& AppName : Field.Apps)
+				{
+					Out << ' ' << AppName;
+				}
 			}
 			Out << '\n';
 		}
-	}
+
+		void DescribeModel(const FModelClass& Model, std::ostringstream& Out)
+		{
+			Out << "\nmodel " << Model.NameText << (Model.bAbstract ? " (abstract)" : "  table " + Model.Table) << "\n  order:";
+			for (const FNode& Node : Model.InheritanceOrder)
+			{
+				Out << ' ' << ((Node.ModelClass != nullptr) ? Node.ModelClass->NameText : "[" + Node.Definition->App->Name + "]");
+			}
+			Out << '\n';
+			for (const Core::FField& Field : Model.Fields)
+			{
+				DescribeField(Field, Out);
+			}
+			for (uint32_t Index = 1; Index < Model.Chains.Num(); ++Index)
+			{
+				if (!Model.Chains.Has(Index))
+				{
+					continue;
+				}
+				Out << "  method " << NameToText(MethodName(Index)) << ":";
+				for (const auto& Owner : Model.Chains.AppsOf(Index))
+				{
+					Out << ' ' << Owner;
+				}
+				Out << '\n';
+			}
+		}
+	} // namespace
 
 	std::string Describe()
 	{
 		FRuntime& Runtime = TheRuntime();
-		std::unique_lock Lock(Runtime.Mutex);
-		FDatabase& Database = Runtime.OwningDatabase();
+		std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
+		const FDatabase& Database = Runtime.OwningDatabase();
 		std::ostringstream Out;
 		Out << "installed apps:";
 		for (const FAppDef* AppDef : SetUpOrder(Runtime, Database.Installed))

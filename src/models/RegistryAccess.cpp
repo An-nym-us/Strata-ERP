@@ -1,6 +1,20 @@
 // Who may reach a model's records, as far as the apps' code says it: the record rules it declares, and which tables and
 // fields everyone's access is worked out from.
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
+#include "models/Definitions.h"
+#include "models/Field.h"
+#include "models/ModelClass.h"
+#include "models/Registry.h"
 #include "models/RegistryParts.h"
+
+#include <array>
+#include <cstdint>
+#include <exception>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -10,22 +24,32 @@ namespace Strata::Core
 		// The tables a user's access is worked out from; and ir.deletion, which says of which models records are on their way out
 		// and is kept in memory the same way (src/access/RecordsOnTheirWayOut.cpp). Of a user only these fields count, so that
 		// a login or a changed name does not make everyone's access be worked out again.
-		static const std::set<std::string> AccessTables = {"res.users", "res.company", "res.groups", "res.groups.limit", "ir.model.access", "ir.rule", "ir.model", "ir.model.data", "ir.deletion"};
-		static const std::map<std::string, std::vector<const char*>> Counted = {{"res.users", {"active", "partner_id", "company_id", "company_ids", "group_ids"}},
-		                                                                        {"res.company", {"user_ids", "parent_id", "active"}}}; // who works in it (the same links as a user's company_ids); whose settings a branch uses
+		static constexpr auto AccessTables = FixedSet<std::string_view>({"res.users", "res.company", "res.groups", "res.groups.limit", "ir.model.access", "ir.rule", "ir.model", "ir.model.data", "ir.deletion"});
+		static constexpr auto OfUsers = std::to_array<std::string_view>({"active", "partner_id", "company_id", "company_ids", "group_ids"});
+		static constexpr auto OfCompanies = std::to_array<std::string_view>({"user_ids", "parent_id", "active"}); // who works in it (the same links as a user's company_ids); whose settings a branch uses
 		for (const auto& Model : Registry.AllModels())
 		{
-			Model->bAccessTable = AccessTables.count(Model->NameText) != 0;
+			Model->bAccessTable = AccessTables.contains(Model->NameText);
 			Model->bFiles = Model->NameText == "ir.attachment";
 			for (const FField& Field : Model->Fields)
 			{
-				if (!Model->bFiles && !Field.bInherited && !Field.Computed() && Field.LinkedModel && Field.LinkedModel->NameText == "ir.attachment" && Field.Type != ST_F_ONE2MANY)
+				if (!Model->bFiles && !Field.bInherited && !Field.Computed() && (Field.LinkedModel != nullptr) && Field.LinkedModel->NameText == "ir.attachment" && Field.Type != ST_F_ONE2MANY)
 				{
 					Model->FileSlots.push_back(Field.Slot);
 				}
 			}
-			const auto Of = Counted.find(Model->NameText);
-			for (const char* Name : Of == Counted.end() ? std::vector<const char*>() : Of->second)
+			const bool bUsers = Model->NameText == "res.users";
+			const bool bCompanies = Model->NameText == "res.company";
+			TListView<const std::string_view> Counting{}; // of any other model none
+			if (bUsers)
+			{
+				Counting = OfUsers;
+			}
+			else if (bCompanies)
+			{
+				Counting = OfCompanies;
+			}
+			for (const std::string_view Name : Counting)
 			{
 				if (const int Slot = Model->Find(MakePermanentName(Name)); Slot != -1) // untested (always so): base declares every one of them
 				{
@@ -49,7 +73,7 @@ namespace Strata::Core
 			{
 				throw FError(Where + " has no sentence: administrators switch rules on by what they say");
 			}
-			if (Rule.Perms == 0 || (Rule.Perms & ~static_cast<uint32_t>(ST_PERM_ALL)) || (Rule.Flags & ~static_cast<uint32_t>(ST_RULE_GLOBAL))) // untested (without "(Rule.Flags & ~static_cast<uint32_t>(ST_RULE_GLOBAL))"): the SDK gives no other flag, only an app written in C could
+			if (Rule.Perms == 0 || ((Rule.Perms & ~static_cast<uint32_t>(ST_PERM_ALL)) != 0U) || ((Rule.Flags & ~static_cast<uint32_t>(ST_RULE_GLOBAL)) != 0U)) // untested (without "(Rule.Flags & ~static_cast<uint32_t>(ST_RULE_GLOBAL))"): the SDK gives no other flag, only an app written in C could
 			{
 				throw FError(Where + " applies to unknown operations or has unknown flags");
 			}
@@ -95,7 +119,7 @@ namespace Strata::Core
 			const std::string Key = NameToText(Rule.Key);
 			const std::string Id = App + "." + Key;
 			const std::string Where = "record rule '" + Id + "' of model '" + Model->NameText + "'";
-			if (Key.empty() || Key.find('.') != std::string::npos)
+			if (Key.empty() || Strata::HasPart(Key, '.'))
 			{
 				throw FError("a record rule of model '" + Model->NameText + "' (app '" + App + "') is named '" + Key + "': a rule's key is its external id without the app, with no dot");
 			}
@@ -108,13 +132,13 @@ namespace Strata::Core
 			try
 			{
 				const std::vector<st_term> Terms = TermsOf(Shaped);
-				StoreTerms(Model, st_domain{Terms.data(), static_cast<uint32_t>(Terms.size()), 0, 0, 0, nullptr});
+				StoreTerms(Model, st_domain{.terms = Terms.data(), .n = NumberAs<uint32_t>(Terms.size()), .limit = 0, .offset = 0, .norder = 0, .order = nullptr});
 			}
 			catch (const std::exception& Problem)
 			{
 				throw FError(Where + ": " + Problem.what());
 			}
-			Model->RecordRules.push_back({Id, &Rule});
+			Model->RecordRules.push_back({.Id = Id, .Definition = &Rule});
 		}
 
 	} // namespace
@@ -134,7 +158,7 @@ namespace Strata::Core
 				}
 				for (const FRecordRuleDef& Rule : Definition->RecordRules)
 				{
-					AddRecordRule(Model.get(), Definition->App ? Definition->App->Name : std::string("?"), Rule, Taken);
+					AddRecordRule(Model.get(), (Definition->App != nullptr) ? Definition->App->Name : std::string("?"), Rule, Taken);
 				}
 			}
 		}

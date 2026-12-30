@@ -1,7 +1,8 @@
 // What the screen is, in one place: a phone when the window is 760 pixels wide or less, and touch when the pointer is
 // coarse or there is no hover. Everything that behaves differently for a phone or a finger asks this module, and the
-// phone and touch rules in phone.css are keyed by the two classes it puts on the root element. A different answer to
-// the owner's questions changes the numbers and questions here and the rules in that one style sheet, nowhere else.
+// phone and touch rules in styles/phone.css, phone-screens.css and touch.css are keyed by the two classes it puts on the
+// root element. A different answer to the owner's questions changes the numbers and questions here and the rules in those
+// three style sheets, nowhere else.
 import { reactive } from 'vue'
 
 export const device = reactive({
@@ -18,7 +19,7 @@ const QUESTIONS = {
 
 let following = false
 
-// Keeps the root's classes in step with what the screen is now, so phone.css follows a resize or a turned tablet.
+// Keeps the root's classes in step with what the screen is now, so those styles follow a resize or a turned tablet.
 function paintDevice() {
   if (typeof document === 'undefined' || !document.documentElement) {
     return

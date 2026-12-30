@@ -1,37 +1,55 @@
 // Exporting, importing and printing, and files turned into rows and back (ServerSheets.h).
 #include "server/ServerSheets.h"
-#include <base/models/ir_attachment.h>
-#include <base/models/ir_printer.h>
-#include "basics/Crypto.h"
+#include "Strata/Base.h"
+#include "Strata/Server.h"
+#include "access/Access.h"
+#include "basics/FairTurns.h"
+#include "basics/KeptToTheEnd.h"
+#include "basics/OutsideJson.h"
+#include "basics/Values.h"
 #include "documents/Print.h"
 #include "exchange/Exchange.h"
+#include "exchange/RequestParts.h"
+#include "login/Auth.h"
+#include "models/ModelClass.h"
+#include "server/PersonsShare.h"
 #include "server/ServerActions.h"
 #include "server/ServerFiles.h"
 #include "server/ServerInput.h"
 #include "server/ServerJobs.h"
+#include "server/ServerReply.h"
+#include "server/ServerRequest.h"
+#include <base/models/ir_attachment.h>
+#include <base/models/ir_printer.h>
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
 
 namespace Strata::Server
 {
 
 	namespace
 	{
-		const FModelClass* PrinterModel(FRequest& ClientRequest)
+		const FModelClass* PrinterModel(const FRequest& ClientRequest)
 		{
 			return ClientRequest.Env()->ModelRegistry->Get(FindPermanentName("ir.printer"));
 		}
 
 		// The printer of this id, as the person finds it: of their companies, and one they may print on. Any other is
 		// answered as one that is not there.
-		FRecordset PrinterFor(FRequest& ClientRequest, const FJson& Given)
+		FRecordset PrinterFor(const FRequest& ClientRequest, const FJson& Given)
 		{
-			const int64_t Id = Given.is_number_integer() ? Given.get<int64_t>() : 0;
+			const int64_t Id = Core::WholeNumberIn(Given).value_or(0);
 			if (Id <= 0)
 			{
-				RefuseRequest(400, "\"printer\" is the id of one of the \"printers\" get_views gives");
+				RefuseRequest(400, R"("printer" is the id of one of the "printers" get_views gives)");
 			}
 			const Strata::FEnv Asking(ClientRequest.Env()->Raw());
 			const FRecordset Found = Core::IsOperationAllowed(ClientRequest.Env(), PrinterModel(ClientRequest), ST_PERM_READ)
-			                             ? Base::Search(Asking["ir.printer"], FDomain{{"id", ST_EQ, FValue::Ref(static_cast<st_id>(Id))}})
+			                             ? Base::Search(Asking["ir.printer"], FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Id)}})
 			                             : FRecordset();
 			if (Found.IsEmpty())
 			{
@@ -73,7 +91,7 @@ namespace Strata::Server
 		{
 			if (!In["later"].is_string())
 			{
-				RefuseRequest(400, std::string("\"later\" is what the job is called, like \"") + Like + "\"");
+				RefuseRequest(400, std::string(R"("later" is what the job is called, like ")") + Like + "\"");
 			}
 			return In["later"].get<std::string>();
 		}
@@ -94,30 +112,34 @@ namespace Strata::Server
 		AnswerExchange([&]
 		{ return Exchange::ExportFile(ClientRequest.Env(), Model, ExportedRecords(ClientRequest, Model, In, false), In); });
 		RefuseTooManyUnsaved(ClientRequest, 0);
+		RequireRoomFor(ClientRequest, 1);
 		return KeepForLater(ClientRequest, Model, "/export", Name, In);
 	}
 
 	FJson ExportToFile(FRequest& ClientRequest, FModelClass* Model, const FJson& In, const std::function<void(int64_t, int64_t)>& Progress)
 	{
+		RequireRoomFor(ClientRequest, 1); // untested: only spares the work, which is refused below all the same
 		const Exchange::FExportedFile Made = AnswerExchange([&]
 		{ return Exchange::ExportFile(ClientRequest.Env(), Model, ExportedRecords(ClientRequest, Model, In, true), In, Progress); });
-		// review: a file bigger than what the person may still hold unsaved fails the job after the work is done; checking
-		// before cannot know the size. The limit is the administrator's (10 GB at first).
-		RefuseTooManyUnsaved(ClientRequest, static_cast<int64_t>(Made.Bytes.size()));
+		// Refused, and not only failed as in AddFile: the job is not done over again and again for the same end.
+		RequireRoomFor(ClientRequest, Made.Bytes.size());
+		// A file bigger than what the person may still hold unsaved fails the job after the work is done; checking
+		// before cannot know the size, and no bytes are left behind. The limit is the administrator's (10 GB at first).
+		RefuseTooManyUnsaved(ClientRequest, NumberAs<int64_t>(Made.Bytes.size()));
 		const FRecordset File = Base::AddFile(Strata::FEnv(ClientRequest.Env()->Raw()), Made.Name, Made.Bytes);
 		return FJson{{"file", FileJson(ClientRequest, File.Id())}, {"rows", Made.Rows}};
 	}
 
-	FJson DoPrint(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
+	FJson DoPrint(const FRequest& ClientRequest, FModelClass* Model, const FJson& In)
 	{
 		RefuseUnknownKeys(In, {"ids", "document", "keep", "printer"}, "print");
-		const FJson Document = In.value("document", FJson());
-		if (!Document.is_number_integer())
+		const std::optional<int64_t> Document = Core::WholeNumberIn(In.value("document", FJson()));
+		if (!Document)
 		{
-			RefuseRequest(400, "\"document\" is missing: the id of one of the \"documents\" get_views gives");
+			RefuseRequest(400, R"("document" is missing: the id of one of the "documents" get_views gives)");
 		}
 		const FRecordset Printer = In.contains("printer") ? PrinterFor(ClientRequest, In["printer"]) : FRecordset(); // before the work
-		const Documents::FPrinted Made = Documents::Print(RecordsFrom(ClientRequest, Model, In, true), Document.get<int64_t>());
+		const Documents::FPrinted Made = Documents::Print(RecordsFrom(ClientRequest, Model, In, true), *Document);
 		if (!Printer.IsEmpty())
 		{
 			const FRecordset Job = Base::SendToPrinter(Printer, Made.Name, Made.Bytes);
@@ -125,10 +147,10 @@ namespace Strata::Server
 		}
 		if (In.value("keep", FJson()) == true)
 		{
-			RefuseTooManyUnsaved(ClientRequest, static_cast<int64_t>(Made.Bytes.size()));
+			RefuseTooManyUnsaved(ClientRequest, NumberAs<int64_t>(Made.Bytes.size()));
 			return FileJson(ClientRequest, Base::AddFile(Strata::FEnv(ClientRequest.Env()->Raw()), Made.Name, Made.Bytes).Id());
 		}
-		return FJson{{"name", Made.Name}, {"data", Core::Crypto::ToBase64(Made.Bytes, Core::Crypto::EBase64::Standard)}};
+		return Exchange::FileJson(Made.Name, Made.Bytes);
 	}
 
 	FJson DoImport(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
@@ -146,6 +168,7 @@ namespace Strata::Server
 	{
 		return AnswerExchange([&]
 		{
+			const FRequest::FReadingFor Rows(ClientRequest, 0);
 			return Exchange::Import(ClientRequest.Env(), Model, In, [&ClientRequest](const FModelClass* Of, const FJson& Values)
 			{
 				try
@@ -154,26 +177,54 @@ namespace Strata::Server
 				}
 				catch (const FProblem& Problem)
 				{ // about this row, not about the request
-					throw FError(Problem.Message);
+					throw FError(Problem.what());
 				}
 			}, Progress);
 		});
 	}
 
-	FReply AnswerSheets(bool bPost, const std::vector<std::string>& Parts, const std::string& Body)
+	// Few wait, and for as long as others wait for their share (GSharePatienceMs): each holds a thread (500).
+	Core::FFairTurns& SheetTurns()
+	{
+		static Core::TKeptToTheEnd<Core::FFairTurns> const Turns([]() noexcept
+		{ return Core::FTurnRules{.Most = 1, .MostEach = 1, .MostWaiting = 8, .MostWaitingEach = 2}; });
+		return *Turns; // counts and who waits: memory alone
+	}
+
+	namespace
+	{
+		// Whoever may import has a turn at it; anybody else is refused before their file is looked at.
+		FHeldTurn TurnToRead(const Core::Auth::FWho& Who)
+		{
+			{
+				const FRequest ClientRequest(Who); // ended before the turn is waited for: it has a connection of the database's
+				Exchange::RequireImportRole(ClientRequest.Env());
+			}
+			FHeldTurn Turn = TakeTurn(SheetTurns(), Who.Uid); // no public demo reads one
+			if (!Turn)
+			{
+				throw FProblem(503, "other files are being read already: try again in a moment", "busy");
+			}
+			return Turn;
+		}
+	} // namespace
+
+	FReply AnswerSheets(const Core::Auth::FWho& Who, bool bPost, const std::vector<std::string>& Parts, const std::string& Body)
 	{
 		if (!bPost)
 		{
 			RefuseRequest(405, "use POST for files");
 		}
+		const bool bRead = Parts.at(2) == "read";
+		const FHeldTurn Turn = bRead ? TurnToRead(Who) : nullptr;
 		const FJson In = ParseBody(Body);
 		const FSpoken Language(In);
-		Parts[2] == "read" ? RefuseUnknownKeys(In, {"data", "sheet", "separator", "context"}, "read") : RefuseUnknownKeys(In, {"name", "rows", "format", "context"}, "write");
+		bRead ? RefuseUnknownKeys(In, {"data", "sheet", "separator", "context"}, "read") : RefuseUnknownKeys(In, {"name", "rows", "format", "context"}, "write");
 		return Reply(AnswerExchange([&]
-		{ return Parts[2] == "read" ? Exchange::ReadFile(In) : Exchange::MakeFile(In); }));
+		{ return bRead ? Exchange::ReadFile(In) : Exchange::MakeFile(In); }));
 	}
 
-	FJson PrintersFor(FRequest& ClientRequest)
+	FJson PrintersFor(const FRequest& ClientRequest)
 	{
 		FJson Out = FJson::array();
 		const Strata::FEnv Asking(ClientRequest.Env()->Raw());
@@ -184,12 +235,12 @@ namespace Strata::Server
 			return Out;
 		}
 		const FRecordset Printers = Base::Search(Asking["ir.printer"], FDomain{}.OrderBy("name, id").Limit(100));
-		const int64_t Lately = Now().Micros - 60 * 1000000LL; // the station asks every few seconds
+		const FDatetimeValue Lately = Now().AddSeconds(-60); // the station asks every few seconds
 		for (uint32_t Index = 0; Index < Printers.Num(); ++Index)
 		{
 			const FRecordset One = Printers[Index];
 			const FValue LastAsked = One.Get("last_seen");
-			Out.push_back({{"id", One.Id()}, {"name", std::string(One.Get("name").AsStr())}, {"on", !LastAsked.IsNull() && LastAsked.AsDatetime().Micros >= Lately}});
+			Out.push_back({{"id", One.Id()}, {"name", std::string(One.Get("name").AsStr())}, {"on", !LastAsked.IsNull() && LastAsked.AsDatetime() >= Lately}});
 		}
 		return Out;
 	}

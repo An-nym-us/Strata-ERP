@@ -25,7 +25,7 @@ export const lengthOf = (stretch) => Math.min(Math.max(0, stretch.total - stretc
 export function stretchReader(ask, model, names) {
   // The ids of all its records. How many there are is then known too, as far as one can scroll.
   const readIds = (stretch) => {
-    stretch.asking.ids = stretch.asking.ids || (async () => {
+    stretch.asking.ids ||= (async () => {
       const whereFrom = { domain: stretch.domain, limit: MOST, order: stretch.order }
       // asked once: the order stands still while one scrolls
       let found = stretch.first ? await api.model(model, 'search', { ...whereFrom, from: stretch.first }) : null
@@ -68,7 +68,7 @@ export function stretchReader(ask, model, names) {
     const ids = await readIds(stretch)
     const chunks = []
     for (let chunk = Math.floor(from / CHUNK); chunk * CHUNK < Math.min(to, ids.length); chunk += 1) {
-      const places = Array.from({ length: Math.min(CHUNK, ids.length - chunk * CHUNK) }, (_, index) => chunk * CHUNK + index)
+      const places = Array.from({ length: Math.min(CHUNK, ids.length - (chunk * CHUNK)) }, (_, index) => (chunk * CHUNK) + index)
       if (!stretch.asking.chunks.has(chunk) && places.some((at) => !stretch.loaded.has(at))) {
         chunks.push({ chunk, places })
       }
@@ -104,12 +104,13 @@ export function recordsHeld(stretch) {
 }
 
 // How many lines a part of the table takes: a group has one of its own, and one at its end when it is
-// longer than can be scrolled through. `part`: { group (null when nothing is grouped), stretch (null when closed) }.
+// longer than can be scrolled through. `part`: { group (null when nothing is grouped), stretch (null when closed) }, or
+// { rest }, the one line that stands for more groups than were read (listgroups.js).
 const tooLong = (part) => Boolean(part.group && part.stretch && part.stretch.total > MOST)
-const linesOf = (part) => (part.group ? 1 : 0) + (part.stretch ? lengthOf(part.stretch) : 0) + (tooLong(part) ? 1 : 0)
+const linesOf = (part) => (part.group || part.rest ? 1 : 0) + (part.stretch ? lengthOf(part.stretch) : 0) + (tooLong(part) ? 1 : 0)
 export const lineCount = (parts) => parts.reduce((sum, part) => sum + linesOf(part), 0)
 
-// The lines from `from` up to `to`: { kind: 'group' | 'record' | 'more', key, part, at, record }. A record
+// The lines from `from` up to `to`: { kind: 'group' | 'record' | 'more' | 'rest', key, part, at, record }. A record
 // that is not held yet has none: its line is drawn empty until it is.
 export function linesBetween(parts, from, to) {
   const out = []
@@ -119,7 +120,9 @@ export function linesBetween(parts, from, to) {
     const heads = part.group ? 1 : 0
     for (let line = Math.max(from - start, 0); line < Math.min(to - start, size); line += 1) {
       const at = line - heads
-      if (at < 0) {
+      if (part.rest) {
+        out.push({ kind: 'rest', key: `g${index}rest`, part })
+      } else if (at < 0) {
         out.push({ kind: 'group', key: `g${index}`, part })
       } else if (at >= lengthOf(part.stretch)) {
         out.push({ kind: 'more', key: `g${index}m`, part })

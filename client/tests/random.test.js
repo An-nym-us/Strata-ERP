@@ -15,7 +15,7 @@ function generator(seed) {
   return () => {
     state = (state + 0x6d2b79f5) >>> 0
     let mixed = Math.imul(state ^ (state >>> 15), 1 | state)
-    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)
     return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296
   }
 }
@@ -83,7 +83,7 @@ function condition(random, depth = 0) {
 // What some inputs are made of on purpose: nesting deep enough to run a stack out if anything recurses per level.
 const DEEP = 100000
 const DEEP_XML = [`${'<a>'.repeat(DEEP)}${'</a>'.repeat(DEEP)}`, `<search>${'<filter>'.repeat(DEEP)}${'</filter>'.repeat(DEEP)}</search>`]
-const DEEP_EXPR = ['('.repeat(DEEP) + '1' + ')'.repeat(DEEP), '['.repeat(DEEP), 'not '.repeat(DEEP) + '1', '1 == '.repeat(DEEP) + '1']
+const DEEP_EXPR = [`${'('.repeat(DEEP)}1${')'.repeat(DEEP)}`, '['.repeat(DEEP), `${'not '.repeat(DEEP)}1`, `${'1 == '.repeat(DEEP)}1`]
 
 function inputsFor(reader) {
   const random = generator(SEED + reader.length)

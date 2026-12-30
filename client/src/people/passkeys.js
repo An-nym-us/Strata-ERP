@@ -2,14 +2,14 @@
 // and what it answers goes back. Bytes are written as base64 the way URLs take it.
 import { api } from '../server/api.js'
 
-export const toText = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+export const toText = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+', '-').replaceAll('/', '_').replace(/[=]+$/u, '')
 export const toBytes = (text) => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), (letter) => letter.charCodeAt(0))
 
 // Whether this browser can use one here: the page has to be encrypted (or on this computer), and reached by a name,
 // as passkeys are made for names and never for a number.
 export function passkeysWork(place = globalThis) {
   const name = place.location?.hostname || ''
-  return Boolean(place.PublicKeyCredential && place.isSecureContext && !/^[\d.]+$|[:[]/.test(name))
+  return Boolean(place.PublicKeyCredential && place.isSecureContext && !/^[\d.]+$|[:[]/u.test(name))
 }
 
 // What went wrong at the device in words of ours: the browser's own say little on purpose.

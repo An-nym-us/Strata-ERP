@@ -1,17 +1,36 @@
 // Environments: who they work for, their memory, their errors, and the end of their transaction.
-#include "basics/Text.h"
-#include "basics/Texts.h"
+#include "basics/WithoutThrowing.h"
+#include "Strata/Base.h"
+#include "basics/HeldMemory.h"
+#include "basics/MemoryLimits.h"
+#include "basics/Values.h"
+#include "models/Definitions.h"
+#include "records/Cache.h"
 #include "records/Database.h"
 #include "records/Environment.h"
+#include "storage/Store.h"
 
 #include "models/ParentPaths.h"
 #include "records/EnvParts.h"
 
 #include <algorithm>
-#include <limits>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <exception>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <new>
+#include <numeric>
 #include <optional>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -29,97 +48,91 @@ namespace Strata::Core
 		for (st_env* Face : {&Abi, &SudoAbi})
 		{
 			Face->caches = Faces.data();
-			Face->ncaches = static_cast<uint32_t>(Faces.size());
+			Face->ncaches = NumberAs<uint32_t>(Faces.size());
 			Face->main = &Abi;
 		}
+		// Everything an environment holds for its records' texts, lists and answers is taken here, so nothing is held uncounted
+		// (S6, 526): asked by the block, as a check beside each text would miss the block a small one begins.
+		Arena.BeforeMore = [this](size_t More)
+		{ CheckMemory(More); };
 		SetWho(FPrincipal{});
 	}
 
-	void FEnv::SetWho(const FPrincipal& Principal)
+	void FEnv::SetWho(const FPrincipal& Principal) noexcept
 	{
 		Who = Principal;
 		bAsSystem = Who.bSystem;
 		Abi.uid = SudoAbi.uid = Who.Uid;
-		Abi.flags = Who.bSystem ? ST_ENV_SU : 0;
+		Abi.flags = Who.bSystem ? uint32_t{ST_ENV_SU} : 0;
 		SudoAbi.flags = ST_ENV_SU;
 	}
 
 	FEnv::~FEnv()
 	{
-		Rollback();
+		WithoutThrowing("the work of an environment that goes could not be taken back, its connection is dropped", [this]
+		{ Rollback(); });
 		for (auto& [Name, Service] : Services)
 		{
-			if (Service.second) // untested (always so): an app built with the SDK always says how; one written in C may not
+			if (Service.second != nullptr) // untested (always so): an app built with the SDK always says how; one written in C may not
 			{
-				Service.second(Service.first);
+				WithoutThrowing("what an app kept with an environment could not be let go of", [&Service]
+				{ Service.second(Service.first); });
 			}
 		}
 		OwningDatabase->NoteEnvironmentClosed();
 	}
-
-	// The memory limit STRATA_MEMORY_MB sets when the program starts: a whole number of megabytes. Not set, 0 or not such a
-	// number: none, and the last is said.
-	// untested: read once when the program starts, before any test can set it
-	static size_t StartingLimit()
-	{
-		const std::string Given = EnvironmentValue("STRATA_MEMORY_MB");
-		const std::optional<int64_t> Megabytes = WholeNumber(Trimmed(Given));
-		if (Megabytes && *Megabytes >= 0 && static_cast<uint64_t>(*Megabytes) <= (std::numeric_limits<size_t>::max() >> 20))
-		{
-			return static_cast<size_t>(*Megabytes) << 20;
-		}
-		if (!Given.empty())
-		{
-			std::fprintf(stderr, "strata: STRATA_MEMORY_MB is not a whole number of megabytes: memory is not limited\n");
-		}
-		return 0;
-	}
-
-	std::atomic<size_t> GMemoryLimit{StartingLimit()};
 
 	void IStore::SearchRead(const std::string& Table, const std::vector<FStoreTerm>& Terms, const FStorePage& Page, const std::vector<std::string>& ColumnList,
 	                        std::vector<st_id>& Ids, std::vector<std::vector<FVal>>& Rows)
 	{
 		Ids = Search(Table, Terms, Page);
 		Rows = ColumnList.empty() ? std::vector<std::vector<FVal>>(Ids.size()) : Read(Table, Ids, ColumnList);
+		if (Page.Held && !Ids.empty())
+		{
+			Page.Held(std::transform_reduce(Rows.begin(), Rows.end(), Ids.size() * sizeof(st_id), std::plus<>(), &BytesOf));
+		}
 	}
 
-	size_t FEnv::MemoryUsed() const
+	size_t FEnv::MemoryUsed() const noexcept
 	{
-		return Arena.Total + Caches.Bytes();
+		return Arena.Total + Caches.Bytes() + Outdated.Bytes();
 	}
 
-	void FEnv::CheckMemory(size_t More) const
+	void FEnv::CheckMemory(size_t More)
 	{
 		const size_t Limit = GMemoryLimit.load(std::memory_order_relaxed);
 		// So written that a request near the largest number cannot wrap round to a small one and pass
-		if (Limit && (More > Limit || MemoryUsed() > Limit - More)) // untested (> as >=): to the byte, either way is a limit
+		if ((Limit != 0U) && (More > Limit || MemoryUsed() > Limit - More)) // untested (> as >=): to the byte, either way is a limit
 		{
-			throw FError("this work would hold more than " + std::to_string(Limit / (size_t(1024) * 1024)) +
+			throw FError("this work would hold more than " + std::to_string(Limit / (size_t{1024} * 1024)) +
 			             " MB of records in memory; go through them a batch at a time (ForEachBatch), ask the database for totals (ReadGroup), or raise the limit");
 		}
+		Share.Hold(MemoryUsed() + More);
+		FHeldMemory::Check();
 	}
 
 	void ParentListChanged(FEnv* Env, const FField& Link, const FVal& Value)
 	{
 		if (Link.Type == ST_F_MANY2ONE && !Link.Watchers.empty() && !Value.IsNull()) // untested: a parent more only has a question asked again
 		{
-			Env->NoteTouched(Link.LinkedModel, std::span(&Value.IntValue, 1));
+			RequirePointed(Env).NoteTouched(Link.LinkedModel, Detail::ListOf(&Value.IntValue, 1));
 		}
 		Invalidate(Env, Link.Watchers);
 	}
 
-	void MoveInTree(FEnv* Env, FModelClass* Model, const std::vector<st_id>& Ids, st_id Parent)
+	void MoveInTree(FEnv* Env, const FModelClass* InModel, const std::vector<st_id>& Ids, st_id Parent)
 	{
+		const FModelClass& Model = RequirePointed(InModel);
 		// access: none, the paths are the host's to keep; who may change the parent was asked before
-		const std::vector<std::pair<st_id, std::string>> Moved = MoveParentPaths(Env->StoreToChange(Model, Ids), *Model, Ids, Parent);
-		FCache* Cache = Env->Caches.Find(Model);
+		KeepTreeStill(RequirePointed(Env).Store(), Model); // before the rows: a move that holds the tree may need them (408)
+		const std::unordered_map<st_id, std::string> Moved = MoveParentPaths(RequirePointed(Env).StoreToChange(&Model, Ids), Model, Ids, Parent, CountedPage(Env).Held);
+		FCache* const Cache = RequirePointed(Env).Caches.Find(&Model);
 		for (const auto& [Id, Path] : Moved)
 		{
-			const auto Found = Cache->RowOf.find(Id); // the records moved were read, so the model has a cache
-			if (Found != Cache->RowOf.end())
+			const auto Found = RequirePointed(Cache).RowOf.find(Id); // the records moved were read, so the model has a cache
+			if (Found != RequirePointed(Cache).RowOf.end())
 			{
-				Cache->Set(Found->second, static_cast<uint32_t>(Model->ParentPathSlot), FVal::OfStr(Path));
+				RequirePointed(Cache).Set(Found->second, NumberAs<uint32_t>(Model.ParentPathSlot), FVal::OfStr(Path));
 			}
 		}
 	}
@@ -128,7 +141,7 @@ namespace Strata::Core
 	// in the middle of them, which would save some and leave the rest on a connection that may be somebody else's by then (319).
 	void FEnv::RequireNotMakingTogether() const
 	{
-		if (CreatedInBatch)
+		if (CreatedInBatch != nullptr)
 		{
 			throw FError("CreateMany makes all of its records or none: the work is committed or taken back after it, not from inside it");
 		}
@@ -142,7 +155,7 @@ namespace Strata::Core
 	void FEnv::RequireUnchanged(const FModelClass* Model, const std::vector<st_id>& Ids)
 	{
 		FCache* const Cache = Caches.Find(Model);
-		if (!Cache)
+		if (Cache == nullptr)
 		{
 			return; // nothing of the model was read here
 		}
@@ -152,10 +165,10 @@ namespace Strata::Core
 		for (const st_id Id : Ids)
 		{
 			const auto Row = Cache->RowOf.find(Id);
-			if (Row != Cache->RowOf.end() && Cache->Stamps[Row->second] > 0)
+			if (Row != Cache->RowOf.end() && Cache->Stamps.at(Row->second) > 0)
 			{
 				Read.push_back(Id);
-				Stamps.push_back(Cache->Stamps[Row->second]);
+				Stamps.push_back(Cache->Stamps.at(Row->second));
 				Rows.push_back(Row->second); // untested: a row not marked kept is asked again, and found this transaction's own
 			}
 		}
@@ -170,13 +183,17 @@ namespace Strata::Core
 		}
 		for (const uint32_t Row : Rows)
 		{
-			Cache->Stamps[Row] = FCache::StampKept; // untested: a row not marked kept is asked again, and found this transaction's own
+			Cache->Stamps.at(Row) = FCache::StampKept; // untested: a row not marked kept is asked again, and found this transaction's own
 		}
 	}
 
 	void FEnv::Commit()
 	{
 		RequireNotMakingTogether();
+		if (bDraft)
+		{ // a record that is not a real one, made for the time of an answer, would stay in the table
+			throw FError("a form being filled in saves nothing: its onchange methods cannot commit");
+		}
 		Transaction.RequireUnshared();
 		Flush(this); // if a value cannot be worked out, nothing is committed and the transaction stays open
 		const bool bAccess = Access.TakeWritten();
@@ -211,7 +228,8 @@ namespace Strata::Core
 	{
 		RequireNotMakingTogether(); // never so when the environment goes: CreateMany ends before
 		ForgetWork();
-		Changes.ForgetMade(); // untested: what it made is gone, and their ids are never given again: only memory is freed
+		KeptOut.ForgetSince(0); // untested: a form's answer has taken it all back; only one whose connection was lost leaves any
+		Changes.ForgetMade();   // untested: what it made is gone, and their ids are never given again: only memory is freed
 		AfterCommit.Forget();
 		const bool bChanged = Transaction.IsOpen();
 		const bool bAccess = Access.TakeWritten(); // the change to the access tables is gone with the rest: Forget() asks again
@@ -228,13 +246,17 @@ namespace Strata::Core
 
 	uint32_t FEnv::Savepoint()
 	{
-		Flush(this); // so that going back to the savepoint leaves nothing half worked out
+		Flush(this);             // so that going back to the savepoint leaves nothing half worked out
+		if (Changes.IsWaiting()) // untested: only while a value is worked out; going back would forget them, and nobody would ever be told
+		{
+			TellOfChanges(this);
+		}
 		return Transaction.SetSavepoint();
 	}
 
-	void FEnv::SavepointEnd(uint32_t Count, bool bKeep)
+	void FEnv::SavepointEnd(uint32_t Savepoint, bool bKeep)
 	{
-		const std::string Name = Transaction.CloseSavepoint(Count);
+		const std::string Name = Transaction.CloseSavepoint(Savepoint);
 		if (bKeep)
 		{
 			try
@@ -245,20 +267,22 @@ namespace Strata::Core
 			}
 			catch (...)
 			{
-				try
-				{
-					TakeBackTo(Count, Name);
-				}
-				catch (const std::exception&)
-				{ // the transaction itself is lost; the caller learns the first reason
-				}
+				// when this fails too the transaction itself is lost; the caller learns the first reason
+				WithoutThrowing("taking a step back", [&]
+				{ TakeBackTo(Savepoint, Name); });
 				throw;
 			}
 		}
-		TakeBackTo(Count, Name);
+		TakeBackTo(Savepoint, Name);
 	}
 
-	void FEnv::TakeBackTo(uint32_t Count, const std::string& Name)
+	void FEnv::SavepointGiveUp(uint32_t Savepoint) noexcept
+	{
+		WithoutThrowing("taking a step back", [&]
+		{ SavepointEnd(Savepoint, false); });
+	}
+
+	void FEnv::TakeBackTo(uint32_t Savepoint, const std::string& Name)
 	{
 		Transaction.RollbackTo(Name);
 		if (Access.IsWritten()) // untested (always so): as in Rollback
@@ -266,17 +290,18 @@ namespace Strata::Core
 			Access.Forget(); // it may have been worked out from what was just taken back
 			OwningDatabase->Access.NoteChange();
 		}
-		if (CreatedInBatch)
+		if (CreatedInBatch != nullptr)
 		{
-			CreatedInBatch->ForgetSince(Count);
+			CreatedInBatch->ForgetSince(Savepoint);
 		}
-		AfterCommit.TakeBackBytesSince(Count);
+		KeptOut.ForgetSince(Savepoint);
+		AfterCommit.TakeBackBytesSince(Savepoint);
 		ForgetWork();
 		Forget();
 		Transaction.Release(Name);
 	}
 
-	void FEnv::ForgetWork()
+	void FEnv::ForgetWork() noexcept
 	{
 		Outdated.Forget();
 		Changes.Forget();
@@ -289,7 +314,7 @@ namespace Strata::Core
 		Access.AskAgain();         // untested: the plan is settled anew after such an end, which asks again as well (a change taken back hides again: AccessTests, B2)
 		Access.ForgetOwnSettings();
 		DefaultCompany = 0;
-		for (auto& Cache : Caches)
+		for (const auto& Cache : Caches)
 		{
 			if (Cache)
 			{
@@ -300,33 +325,40 @@ namespace Strata::Core
 
 	const st_blob* FEnv::Blob(std::string_view Text)
 	{
-		// A text loaded, computed or kept counts towards the limit (S6): asked when it is a megabyte itself or takes what is
-		// held past another one, so that most texts cost no more than a division.
-		constexpr size_t Step = size_t(1) << 20;
-		if (Text.size() >= Step || (Arena.Total + Text.size()) / Step != Arena.Total / Step)
-		{
-			CheckMemory(Text.size());
-		}
 		auto* Pointer = static_cast<st_blob*>(Arena.Alloc(offsetof(st_blob, data) + Text.size() + 1));
-		Pointer->len = static_cast<uint32_t>(Text.size());
-		std::memcpy(Pointer->data, Text.data(), Text.size());
-		Pointer->data[Text.size()] = 0; // untested: for an app in C; whoever reads it is given its length, and new memory is mostly zero
+		Pointer->len = NumberAs<uint32_t>(Text.size());
+		*std::ranges::copy(Text, std::data(Pointer->data)).out = 0; // untested (without the zero): for an app in C; whoever reads it is given its length, and new memory is mostly zero
 		return Pointer;
 	}
 
-	void FEnv::SetError(std::string_view MessageText, uint32_t KindLetter)
+	void FEnv::SetError(std::string_view MessageText, uint32_t KindLetter) noexcept
 	{
-		Error.assign(MessageText);
-		if (MessageText == RefusalWords("40001"))
+		// An app that is given no memory (ApiAlloc) can say no more than that: here it is known why.
+		if (const char* const Why = MessageText == Detail::WordsOf(std::bad_alloc()) ? FHeldMemory::Refusal() : nullptr)
+		{
+			MessageText = Why;
+		}
+		try
+		{
+			Error.assign(MessageText);
+		}
+		catch (const std::exception&)
+		{ // review: let go of here it would end the whole server, as the host functions that note an error for an app may throw nothing (835)
+			Error.clear();
+			Error.assign("out of memory"); // so short that it is kept in the text itself
+		}
+		if (IsClash(MessageText)) // asks for no memory either
 		{
 			bClashed = true; // and stays, whatever error comes after
 		}
-		Abi.error = KindLetter >= ST_ERROR_REFUSAL && KindLetter <= ST_ERROR_MISSING ? KindLetter : ST_ERROR_REFUSAL; // untested (always so): a kind this host does not know, from an app built for a later one, is thrown as a refusal all the same
+		// To an app it was memory that ran out, a fault; it is told why, as of any refusal.
+		const bool bRefusal = IsMemoryRefusal(MessageText);
+		Abi.error = !bRefusal && KindLetter >= ST_ERROR_REFUSAL && KindLetter <= ST_ERROR_MISSING ? KindLetter : uint32_t{ST_ERROR_REFUSAL}; // untested (always so): a kind this host does not know, from an app built for a later one, is thrown as a refusal all the same
 	}
 
-	void FEnv::Fail(const std::exception& Problem)
+	void FEnv::Fail(const std::exception& Problem) noexcept
 	{
-		SetError(Problem.what(), Detail::KindOf(&Problem));
+		SetError(Detail::WordsOf(Problem), Detail::KindOf(&Problem));
 	}
 
 	void FEnv::Rethrow()
@@ -338,9 +370,7 @@ namespace Strata::Core
 
 	st_rs FEnv::Rows(FCache* Cache, const std::vector<uint32_t>& Rows)
 	{
-		auto* Pointer = static_cast<uint32_t*>(Arena.Alloc(sizeof(uint32_t) * (Rows.size() ? Rows.size() : 1)));
-		std::copy(Rows.begin(), Rows.end(), Pointer);
-		return st_rs{&Cache->Abi, Pointer, static_cast<uint32_t>(Rows.size()), 0};
+		return st_rs{.cache = &Cache->Abi, .rows = Arena.KeepCopy<uint32_t>(Rows).data(), .n = NumberAs<uint32_t>(Rows.size()), .reserved = 0};
 	}
 
 	std::vector<FStoreTerm> StoreTerms(FModelClass* Model, const st_domain& Domain)
@@ -355,7 +385,9 @@ namespace Strata::Core
 		{
 			Recompute(Env, Env->ModelRegistry->ModelAt(Next->Model), Next->Slot, Next->Ids);
 		}
-		if (Env->Changes.IsWaiting())
+		// Not while a value is being worked out, by a method that searches: whoever is told would read that value as empty. They
+		// are told once it is there, by the next search or the commit.
+		if (Env->Changes.IsWaiting() && !Env->Running.IsAny())
 		{
 			TellOfChanges(Env);
 		}
@@ -364,30 +396,38 @@ namespace Strata::Core
 	st_rs DraftCreate(FEnv* Env, st_rs Model, st_vals* Values)
 	{
 		const FModelClass* Class = CacheOf(Model.cache)->ModelClass;
-		const st_chain& Chain = Class->Chains.Of(Base::Create.Id);
-		st_call Call{Env->Raw(), Model, &Chain, Chain.len - 1, Base::Create.Id}; // the last of the chain is the framework's own
+		const st_chain& Chain = Class->Chains.Of(Base::Create.Numbers().Method);
+		st_call Call{.env = RequirePointed(Env).Raw(), .self = Model, .chain = &Chain, .pos = Chain.len - 1, .method = Base::Create.Numbers().Method}; // the last of the chain is the framework's own
 		return BaseCreate(&Call, Values);
 	}
 
 	bool DraftWrite(FEnv* Env, st_rs Records, st_vals* Values)
 	{
 		const FModelClass* Class = CacheOf(Records.cache)->ModelClass;
-		const st_chain& Chain = Class->Chains.Of(Base::Write.Id);
-		st_call Call{Env->Raw(), Records, &Chain, Chain.len - 1, Base::Write.Id};
+		const st_chain& Chain = Class->Chains.Of(Base::Write.Numbers().Method);
+		st_call Call{.env = RequirePointed(Env).Raw(), .self = Records, .chain = &Chain, .pos = Chain.len - 1, .method = Base::Write.Numbers().Method};
 		return BaseWrite(&Call, Values) != 0;
 	}
 
 	void AddRecordMethods(FModelDef& ModelDef)
 	{
-		ModelDef.Methods.push_back({Base::Create.Id, reinterpret_cast<void*>(&BaseCreate), &Detail::TThunk<FRecordset, FVals>::FunctionPointer});
-		ModelDef.Methods.push_back({Base::Write.Id, reinterpret_cast<void*>(&BaseWrite), &Detail::TThunk<bool, FVals>::FunctionPointer});
-		ModelDef.Methods.push_back({Base::Unlink.Id, reinterpret_cast<void*>(&BaseUnlink), &Detail::TThunk<bool>::FunctionPointer});
-		ModelDef.Methods.push_back({Base::Search.Id, reinterpret_cast<void*>(&BaseSearch), &Detail::TThunk<FRecordset, FDomain>::FunctionPointer});
-		ModelDef.Methods.push_back({Base::SearchCount.Id, reinterpret_cast<void*>(&BaseSearchCount), &Detail::TThunk<int64_t, FDomain>::FunctionPointer});
-		ModelDef.Methods.push_back({Base::DisplayName.Id, reinterpret_cast<void*>(&BaseDisplayName), &Detail::TThunk<std::string_view>::FunctionPointer});
-		ModelDef.Methods.push_back({Base::DefaultToday.Id, reinterpret_cast<void*>(&BaseDefaultToday), &Detail::TThunk<FValue>::FunctionPointer});
-		ModelDef.Methods.push_back({Base::DefaultNow.Id, reinterpret_cast<void*>(&BaseDefaultNow), &Detail::TThunk<FValue>::FunctionPointer});
-		ModelDef.Methods.push_back({Base::DefaultCompany.Id, reinterpret_cast<void*>(&BaseDefaultCompany), &Detail::TThunk<FValue>::FunctionPointer});
+		ModelDef.Methods.push_back({.Method = Base::Create.Numbers().Method, .FunctionPointer = Detail::AddressOfFunction(&BaseCreate), .Thunk = &Detail::TThunk<FRecordset, FVals>::FunctionPointer});
+		ModelDef.Methods.push_back({.Method = Base::Write.Numbers().Method, .FunctionPointer = Detail::AddressOfFunction(&BaseWrite), .Thunk = &Detail::TThunk<bool, FVals>::FunctionPointer});
+		ModelDef.Methods.push_back({.Method = Base::Unlink.Numbers().Method, .FunctionPointer = Detail::AddressOfFunction(&BaseUnlink), .Thunk = &Detail::TThunk<bool>::FunctionPointer});
+		ModelDef.Methods.push_back({.Method = Base::Unlink.Numbers().Method, .FunctionPointer = Detail::AddressOfFunction(&FirstUnlink), .Thunk = &Detail::TThunk<bool>::FunctionPointer, .bFirst = true});
+		ModelDef.Methods.push_back({.Method = Base::Search.Numbers().Method, .FunctionPointer = Detail::AddressOfFunction(&BaseSearch), .Thunk = &Detail::TThunk<FRecordset, FDomain>::FunctionPointer});
+		ModelDef.Methods.push_back({.Method = Base::SearchCount.Numbers().Method, .FunctionPointer = Detail::AddressOfFunction(&BaseSearchCount), .Thunk = &Detail::TThunk<int64_t, FDomain>::FunctionPointer});
+		ModelDef.Methods.push_back({.Method = Base::DisplayName.Numbers().Method, .FunctionPointer = Detail::AddressOfFunction(&BaseDisplayName), .Thunk = &Detail::TThunk<std::string_view>::FunctionPointer});
+		ModelDef.Methods.push_back({.Method = Base::DefaultToday.Numbers().Method, .FunctionPointer = Detail::AddressOfFunction(&BaseDefaultToday), .Thunk = &Detail::TThunk<FValue>::FunctionPointer});
+		ModelDef.Methods.push_back({.Method = Base::DefaultNow.Numbers().Method, .FunctionPointer = Detail::AddressOfFunction(&BaseDefaultNow), .Thunk = &Detail::TThunk<FValue>::FunctionPointer});
+		ModelDef.Methods.push_back({.Method = Base::DefaultCompany.Numbers().Method, .FunctionPointer = Detail::AddressOfFunction(&BaseDefaultCompany), .Thunk = &Detail::TThunk<FValue>::FunctionPointer});
+		for (const auto& Own : ModelDef.Methods) // as an app's: else nobody who asks by name finds them, such as a field for its default
+		{
+			if (!DeclareMethod(Own.Method))
+			{
+				throw FFault("a method every model has is already declared with a different signature"); // untested: base is declared before all apps
+			}
+		}
 	}
 
 } // namespace Strata::Core

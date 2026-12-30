@@ -4,6 +4,7 @@ import { onBeforeUnmount, reactive } from 'vue'
 
 import { api, session } from '../server/api.js'
 import { toServerText } from '../server/moments.js'
+import { untilGiven } from '../shared/in-turn.js'
 import { notify, state } from '../shared/store.js'
 import { t } from '../shared/texts.js'
 
@@ -17,6 +18,8 @@ export const EXPORT_AS_JOB = 20000 // an export of more records than this runs i
 export const jobs = reactive({ mine: [], failed: 0 })
 
 export const isGoing = (job) => ['waiting', 'running'].includes(job.progress.state)
+// What a job that is over says of itself: why it failed, or that what came of it was let go of.
+export const toldOf = (job) => (['failed', 'done'].includes(job.progress.state) && job.problem) || ''
 // How far a job is, from 0 to 1; null while it has not said.
 export const shareOf = ({ state: at, done, total }) => (at === 'done' ? 1 : total > 0 ? Math.min(1, done / total) : null)
 export const jobWords = () => ({ waiting: t('Waiting'), running: t('Running'), done: t('Done'), failed: t('Failed'), stopped: t('Stopped') })
@@ -29,9 +32,10 @@ export function endedSince(before, now) {
 
 let timer = null
 let watched = 0 // a window follows this one: the bar need not say that it ended
-const later = () => {
+// `look` again after a while; a window nobody sees waits on.
+const later = (look) => {
   clearTimeout(timer)
-  timer = setTimeout(() => (document.visibilityState === 'visible' ? lookAtJobs() : later()), jobs.mine.some(isGoing) ? OFTEN : SELDOM)
+  timer = setTimeout(() => (document.visibilityState === 'visible' ? look() : later(look)), jobs.mine.some(isGoing) ? OFTEN : SELDOM)
 }
 
 // asked once: the bar looks again by itself (keepLookingAtJobs)
@@ -55,7 +59,7 @@ export async function lookAtJobs() {
   } catch {
     // the server is away, or this person has no jobs to see: the next look says
   }
-  later()
+  later(lookAtJobs)
 }
 
 export function keepLookingAtJobs() {
@@ -75,19 +79,25 @@ export function useFollowing() {
     watched += 1
     lookAtJobs()
     try {
-      while (here) {
+      const { job: ended } = await untilGiven(async () => {
+        if (!here) {
+          return { job: null }
+        }
         // asked once: looked at again and again while the job runs
         const [job] = (await api.model('ir.job', 'read', { ids: [id], fields: [...JOB_FIELDS, 'result'] }, true)).records
         seen(job)
         if (!isGoing(job)) {
-          return job
+          return { job }
         }
-        await new Promise((done) => setTimeout(done, 400))
-      }
+        await new Promise((done) => {
+          setTimeout(done, 400)
+        })
+        return null
+      })
+      return ended
     } finally {
       watched -= 1
     }
-    return null
   }
 }
 

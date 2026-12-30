@@ -1,0 +1,424 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- What a warehouse is made of, one press away on its form. -->
+    <record id="action_warehouse_picking_types" model="ir.actions.act_window">
+        <field name="name">Operation Types of the Warehouse</field>
+        <field name="res_model">stock.picking.type</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('warehouse_id', '=', active_id)]</field>
+        <field name="context">{'default_warehouse_id': active_id}</field>
+        <field name="help" type="html"><p>No operation types.</p><p>Create one for work this warehouse does in its own way.</p></field>
+    </record>
+    <record id="action_warehouse_routes" model="ir.actions.act_window">
+        <field name="name">Routes of the Warehouse</field>
+        <field name="res_model">stock.route</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">['|', '|', ('warehouse_ids', '=', active_id), ('supplied_wh_id', '=', active_id), ('rule_ids.warehouse_id', '=', active_id)]</field>
+        <field name="context">{'default_warehouse_selectable': True, 'default_warehouse_ids': [active_id]}</field>
+        <field name="help" type="html"><p>No routes.</p><p>A route says how goods come into this warehouse, move through it and leave it.</p></field>
+    </record>
+    <record id="action_warehouse_locations" model="ir.actions.act_window">
+        <field name="name">Locations of the Warehouse</field>
+        <field name="res_model">stock.location</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('warehouse_id', '=', active_id)]</field>
+        <field name="help" type="html"><p>No locations.</p></field>
+    </record>
+
+    <!-- Warehouse management: where stock lives and how it moves, for Inventory administrators. Locations, routes and
+         rules are shown only while the Storage Locations setting is on, which gives Inventory users their role. -->
+    <record id="view_warehouse_search" model="ir.ui.view">
+        <field name="name">stock.warehouse.search</field>
+        <field name="model">stock.warehouse</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="code"/>
+                <field name="company_id"/>
+                <filter name="archived" string="Archived" domain="[('active', '=', False)]"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_warehouse_list" model="ir.ui.view">
+        <field name="name">stock.warehouse.list</field>
+        <field name="model">stock.warehouse</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="sequence"/>
+                <field name="name"/>
+                <field name="code"/>
+                <field name="company_id"/>
+                <field name="reception_steps"/>
+                <field name="delivery_steps"/>
+                <field name="active"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_warehouse_form" model="ir.ui.view">
+        <field name="name">stock.warehouse.form</field>
+        <field name="model">stock.warehouse</field>
+        <field name="arch" type="xml">
+            <form string="Warehouse" smart_buttons="0">
+                <sheet>
+                    <div name="button_box" class="oe_button_box">
+                        <button type="linked" name="stock.picking.type.warehouse_id" string="Operation Types" icon="list" action="%(action_warehouse_picking_types)d"/>
+                        <button name="%(action_warehouse_routes)d" string="Routes" type="action" icon="return" invisible="not id" groups="stock.group_stock_multi_locations"/>
+                        <button type="linked" name="stock.location.warehouse_id" string="Locations" icon="cube" action="%(action_warehouse_locations)d" groups="stock.group_stock_multi_locations"/>
+                    </div>
+                    <group>
+                        <group name="main">
+                            <field name="name"/>
+                            <field name="code"/>
+                            <field name="company_id"/>
+                            <field name="partner_id"/>
+                        </group>
+                        <group name="settings">
+                            <field name="sequence"/>
+                            <field name="active"/>
+                            <field name="resupply_wh_ids" widget="many2many_tags"/>
+                        </group>
+                    </group>
+                    <group string="Reception" name="reception">
+                        <field name="reception_steps" widget="radio"/>
+                    </group>
+                    <group string="Delivery" name="delivery">
+                        <field name="delivery_steps" widget="radio"/>
+                    </group>
+                    <!-- The generated links (view_location_id, lot_stock_id, the places in each step, the operation
+                         types and the routes) belong in a page that only debug mode shows, once views can say so. -->
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_location_search" model="ir.ui.view">
+        <field name="name">stock.location.search</field>
+        <field name="model">stock.location</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="complete_name" groups="stock.group_stock_multi_locations"/>
+                <field name="name" groups="stock.group_stock_multi_locations"/>
+                <field name="barcode" groups="stock.group_stock_multi_locations"/>
+                <field name="location_id" groups="stock.group_stock_multi_locations"/>
+                <field name="usage" groups="stock.group_stock_multi_locations"/>
+                <field name="warehouse_id" groups="stock.group_stock_multi_locations"/>
+                <filter name="archived" string="Archived" domain="[('active', '=', False)]" groups="stock.group_stock_multi_locations"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_location_list" model="ir.ui.view">
+        <field name="name">stock.location.list</field>
+        <field name="model">stock.location</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="complete_name" groups="stock.group_stock_multi_locations"/>
+                <field name="name" groups="stock.group_stock_multi_locations"/>
+                <field name="usage" groups="stock.group_stock_multi_locations"/>
+                <field name="location_id" groups="stock.group_stock_multi_locations"/>
+                <field name="warehouse_id" groups="stock.group_stock_multi_locations"/>
+                <field name="active" groups="stock.group_stock_multi_locations"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_location_form" model="ir.ui.view">
+        <field name="name">stock.location.form</field>
+        <field name="model">stock.location</field>
+        <field name="arch" type="xml">
+            <form string="Location" smart_buttons="0">
+                <sheet groups="stock.group_stock_multi_locations">
+                    <div name="button_box" class="oe_button_box">
+                        <button type="linked" name="stock.quant.location_id" string="Stock on Hand" icon="cube" groups="stock.group_stock_user"/>
+                    </div>
+                    <group>
+                        <group name="main">
+                            <field name="name"/>
+                            <field name="location_id"/>
+                            <field name="complete_name"/>
+                            <field name="usage"/>
+                            <field name="active"/>
+                        </group>
+                        <group name="stock">
+                            <field name="barcode"/>
+                            <field name="company_id"/>
+                            <field name="warehouse_id"/>
+                            <field name="sequence"/>
+                        </group>
+                    </group>
+                    <group string="Inventory" name="inventory">
+                        <group>
+                            <field name="cyclic_inventory_frequency"/>
+                            <field name="last_inventory_date"/>
+                            <field name="next_inventory_date"/>
+                        </group>
+                        <group>
+                            <field name="chain_only"/>
+                            <field name="replenish_location"/>
+                            <field name="allow_negative"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_picking_type_search" model="ir.ui.view">
+        <field name="name">stock.picking.type.search</field>
+        <field name="model">stock.picking.type</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="sequence_code"/>
+                <field name="barcode"/>
+                <field name="warehouse_id"/>
+                <field name="company_id"/>
+                <filter name="archived" string="Archived" domain="[('active', '=', False)]"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_picking_type_list" model="ir.ui.view">
+        <field name="name">stock.picking.type.list</field>
+        <field name="model">stock.picking.type</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="sequence"/>
+                <field name="name"/>
+                <field name="code"/>
+                <field name="sequence_code"/>
+                <field name="warehouse_id"/>
+                <field name="default_location_src_id" groups="stock.group_stock_multi_locations"/>
+                <field name="default_location_dest_id" groups="stock.group_stock_multi_locations"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+                <field name="active"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_picking_type_form" model="ir.ui.view">
+        <field name="name">stock.picking.type.form</field>
+        <field name="model">stock.picking.type</field>
+        <field name="arch" type="xml">
+            <form string="Operation Type" smart_buttons="0">
+                <sheet>
+                    <div name="button_box" class="oe_button_box">
+                        <button type="linked" name="stock.picking.picking_type_id" string="Transfers" icon="truck" groups="stock.group_stock_user"/>
+                    </div>
+                    <group>
+                        <group name="main">
+                            <field name="name" placeholder="Receipts"/>
+                            <field name="code"/>
+                            <field name="sequence_code" placeholder="IN"/>
+                            <field name="warehouse_id"/>
+                            <field name="company_id" groups="base.group_multi_company"/>
+                            <field name="return_picking_type_id"/>
+                        </group>
+                        <group name="settings">
+                            <field name="create_backorder" required="1"/>
+                            <field name="move_type" required="1"/>
+                            <field name="step"/>
+                            <field name="package_required"/>
+                            <field name="sequence"/>
+                            <field name="barcode"/>
+                            <field name="active"/>
+                        </group>
+                    </group>
+                    <group string="Locations" name="locations" groups="stock.group_stock_multi_locations">
+                        <group>
+                            <field name="default_location_src_id" required="1"/>
+                            <field name="default_location_dest_id" required="1"/>
+                        </group>
+                        <group>
+                            <field name="reject_location_id"/>
+                        </group>
+                    </group>
+                    <group string="Reservation" name="reservation" invisible="code == 'incoming'">
+                        <field name="reservation_method" required="1"/>
+                        <field name="reservation_days_before" invisible="reservation_method != 'by_date'"/>
+                        <field name="reservation_days_before_priority" invisible="reservation_method != 'by_date'"/>
+                    </group>
+                    <group string="Lots and Serial Numbers" name="lots" groups="stock.group_production_lot">
+                        <field name="use_create_lots"/>
+                        <field name="use_existing_lots"/>
+                    </group>
+                    <group string="Batches" name="batching">
+                        <field name="batch_max_lines"/>
+                        <field name="batch_max_pickings"/>
+                        <field name="batch_max_weight"/>
+                        <field name="batch_group_by_partner"/>
+                        <field name="batch_group_by_destination"/>
+                        <field name="batch_group_by_src_loc"/>
+                        <field name="batch_group_by_dest_loc"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_route_search" model="ir.ui.view">
+        <field name="name">stock.route.search</field>
+        <field name="model">stock.route</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name" groups="stock.group_stock_multi_locations"/>
+                <field name="company_id" groups="stock.group_stock_multi_locations"/>
+                <filter name="archived" string="Archived" domain="[('active', '=', False)]" groups="stock.group_stock_multi_locations"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_route_list" model="ir.ui.view">
+        <field name="name">stock.route.list</field>
+        <field name="model">stock.route</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="sequence" groups="stock.group_stock_multi_locations"/>
+                <field name="name" groups="stock.group_stock_multi_locations"/>
+                <field name="company_id" groups="stock.group_stock_multi_locations"/>
+                <field name="product_selectable" groups="stock.group_stock_multi_locations"/>
+                <field name="product_categ_selectable" groups="stock.group_stock_multi_locations"/>
+                <field name="warehouse_selectable" groups="stock.group_stock_multi_locations"/>
+                <field name="active" groups="stock.group_stock_multi_locations"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_route_form" model="ir.ui.view">
+        <field name="name">stock.route.form</field>
+        <field name="model">stock.route</field>
+        <field name="arch" type="xml">
+            <form string="Route" smart_buttons="0">
+                <sheet groups="stock.group_stock_multi_locations">
+                    <group>
+                        <group name="main">
+                            <field name="name"/>
+                            <field name="sequence"/>
+                            <field name="company_id"/>
+                            <field name="active"/>
+                        </group>
+                        <group name="selectable">
+                            <field name="product_selectable"/>
+                            <field name="product_categ_selectable"/>
+                            <field name="warehouse_selectable"/>
+                        </group>
+                    </group>
+                    <group string="Warehouses" name="warehouses">
+                        <field name="warehouse_ids" widget="many2many_tags" invisible="not warehouse_selectable"/>
+                        <field name="supplied_wh_id"/>
+                        <field name="supplier_wh_id"/>
+                    </group>
+                    <field name="rule_ids">
+                        <list>
+                            <field name="sequence"/>
+                            <field name="name"/>
+                            <field name="action"/>
+                            <field name="location_src_id"/>
+                            <field name="location_dest_id"/>
+                            <field name="picking_type_id"/>
+                            <field name="procure_method"/>
+                            <field name="active"/>
+                        </list>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_rule_search" model="ir.ui.view">
+        <field name="name">stock.rule.search</field>
+        <field name="model">stock.rule</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name" groups="stock.group_stock_multi_locations"/>
+                <field name="location_src_id" groups="stock.group_stock_multi_locations"/>
+                <field name="location_dest_id" groups="stock.group_stock_multi_locations"/>
+                <field name="route_id" groups="stock.group_stock_multi_locations"/>
+                <field name="picking_type_id" groups="stock.group_stock_multi_locations"/>
+                <filter name="archived" string="Archived" domain="[('active', '=', False)]" groups="stock.group_stock_multi_locations"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_rule_list" model="ir.ui.view">
+        <field name="name">stock.rule.list</field>
+        <field name="model">stock.rule</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="sequence" groups="stock.group_stock_multi_locations"/>
+                <field name="name" groups="stock.group_stock_multi_locations"/>
+                <field name="action" groups="stock.group_stock_multi_locations"/>
+                <field name="location_src_id" groups="stock.group_stock_multi_locations"/>
+                <field name="location_dest_id" groups="stock.group_stock_multi_locations"/>
+                <field name="route_id" groups="stock.group_stock_multi_locations"/>
+                <field name="picking_type_id" groups="stock.group_stock_multi_locations"/>
+                <field name="procure_method" groups="stock.group_stock_multi_locations"/>
+                <field name="active" groups="stock.group_stock_multi_locations"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_rule_form" model="ir.ui.view">
+        <field name="name">stock.rule.form</field>
+        <field name="model">stock.rule</field>
+        <field name="arch" type="xml">
+            <form string="Rule" smart_buttons="0">
+                <sheet groups="stock.group_stock_multi_locations">
+                    <group>
+                        <group name="main">
+                            <field name="name"/>
+                            <field name="action"/>
+                            <field name="route_id"/>
+                            <field name="picking_type_id"/>
+                            <field name="location_src_id"/>
+                            <field name="location_dest_id"/>
+                            <field name="procure_method"/>
+                            <field name="delay"/>
+                        </group>
+                        <group name="settings">
+                            <field name="warehouse_id"/>
+                            <field name="propagate_warehouse_id"/>
+                            <field name="propagate_cancel"/>
+                            <field name="auto"/>
+                            <field name="sequence"/>
+                            <field name="company_id"/>
+                            <field name="partner_address_id"/>
+                            <field name="active"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_warehouse" model="ir.actions.act_window">
+        <field name="name">Warehouses</field>
+        <field name="res_model">stock.warehouse</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_warehouse_search"/>
+    </record>
+    <record id="action_location" model="ir.actions.act_window">
+        <field name="name">Locations</field>
+        <field name="res_model">stock.location</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_location_search"/>
+    </record>
+    <record id="action_picking_type" model="ir.actions.act_window">
+        <field name="name">Operation Types</field>
+        <field name="res_model">stock.picking.type</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_picking_type_search"/>
+        <field name="help" type="html"><p>No operation types.</p><p>Each kind of work a warehouse does is one: what it takes goods from, where it brings them, and how its transfers are numbered.</p></field>
+    </record>
+    <record id="action_route" model="ir.actions.act_window">
+        <field name="name">Routes</field>
+        <field name="res_model">stock.route</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_route_search"/>
+    </record>
+    <record id="action_rule" model="ir.actions.act_window">
+        <field name="name">Rules</field>
+        <field name="res_model">stock.rule</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_rule_search"/>
+    </record>
+
+    <menuitem id="menu_stock_warehouse_management" name="Warehouse Management" parent="menu_stock_configuration" sequence="40" groups="stock.group_stock_manager"/>
+    <menuitem id="menu_stock_warehouse" name="Warehouses" parent="menu_stock_warehouse_management" action="action_warehouse" sequence="10" groups="stock.group_stock_manager"/>
+    <menuitem id="menu_stock_location" name="Locations" parent="menu_stock_warehouse_management" action="action_location" sequence="20" groups="stock.group_stock_multi_locations"/>
+    <menuitem id="menu_stock_picking_type" name="Operation Types" parent="menu_stock_warehouse_management" action="action_picking_type" sequence="30" groups="stock.group_stock_manager"/>
+    <menuitem id="menu_stock_route" name="Routes" parent="menu_stock_warehouse_management" action="action_route" sequence="40" groups="stock.group_stock_multi_locations"/>
+    <menuitem id="menu_stock_rule" name="Rules" parent="menu_stock_warehouse_management" action="action_rule" sequence="50" groups="stock.group_stock_multi_locations"/>
+</odoo>

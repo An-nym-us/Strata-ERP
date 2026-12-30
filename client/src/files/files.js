@@ -2,8 +2,9 @@
 // connection breaks, with a small copy of a picture made here; and how a file is shown.
 import { reactive } from 'vue'
 
-import { api, ApiError } from '../server/api.js'
+import { ApiError, api } from '../server/api.js'
 import { formatNumber } from '../server/moments.js'
+import { firstInTurn, untilGiven } from '../shared/in-turn.js'
 import { state } from '../shared/store.js'
 import { problemText, t } from '../shared/texts.js'
 
@@ -14,7 +15,9 @@ const MOST_SMALL = 400 * 1024 // what the server takes
 const WAITS = [1000, 2000, 4000, 8000, 15000, 30000] // after the connection broke, until it is tried again
 const MOST_AT_ONCE = 3
 
-const pause = (ms) => new Promise((done) => setTimeout(done, ms))
+const pause = (ms) => new Promise((done) => {
+  setTimeout(done, ms)
+})
 
 // ---- how a file is shown --------------------------------------------------------------------
 
@@ -83,57 +86,63 @@ async function smallCopy(file) {
   const canvas = Object.assign(document.createElement('canvas'), { width, height })
   canvas.getContext('2d').drawImage(picture, 0, 0, width, height)
   picture.close()
-  for (const [kind, quality] of [['image/webp', 0.82], ['image/jpeg', 0.8], ['image/jpeg', 0.5]]) {
-    const small = await new Promise((done) => canvas.toBlob(done, kind, quality))
-    if (small && small.size <= MOST_SMALL) {
-      return small
-    }
+  // The best that is small enough, and only as many made as that takes.
+  const kinds = [['image/webp', 0.82], ['image/jpeg', 0.8], ['image/jpeg', 0.5]]
+  const smallAs = async ([kind, quality]) => {
+    const small = await new Promise((done) => {
+      canvas.toBlob(done, kind, quality)
+    })
+    return small && small.size <= MOST_SMALL ? small : null
   }
-  return null
+  return (await firstInTurn(kinds, smallAs)) || null
 }
 
-// Runs `work`, and again after a while when the server could not be reached.
-async function patiently(work, job) {
-  for (let turn = 0; ; ++turn) {
-    try {
-      return await work()
-    } catch (failure) {
-      if (failure.status || turn >= WAITS.length || job.stopped) {
-        throw failure
-      }
-      job.waiting = true
-      await pause(WAITS[turn])
-      job.waiting = false
+// Runs `work`, and again after a while when the server could not be reached; `turn`: how often it was tried already.
+async function patiently(work, job, turn = 0) {
+  try {
+    return await work()
+  } catch (failure) {
+    if (failure.status || turn >= WAITS.length || job.stopped) {
+      throw failure
     }
   }
+  Object.assign(job, { waiting: true })
+  await pause(WAITS[turn])
+  Object.assign(job, { waiting: false })
+  return patiently(work, job, turn + 1)
 }
+
+// Sends the piece of the file `id` that begins at `at`. The answer to a piece may be what got lost: the server says how much it has.
+const sendPiece = (id, at, piece) =>
+  api.sendPiece(id, at, piece).catch((failure) => {
+    if (failure.status !== 409) {
+      throw failure
+    }
+    return api.file(id)
+  })
 
 // Sends a file and gives what the server knows of it: { id, name, kind, size, small }. `job` is told
 // how far it is (`sent`), and may stop it (`stopped`).
 export async function sendFile(file, job) {
   const begun = await patiently(() => api.beginFile(file.name, file.size), job)
-  let piece = Math.min(FIRST_PIECE, begun.piece)
-  let known = begun
-  while (!known.ready) {
+  const going = { known: begun, piece: Math.min(FIRST_PIECE, begun.piece) } // what the server has of it, and how much goes at once
+  // Sends what comes next; gives what the server knows of the file once it has all of it.
+  const sendNext = async () => {
+    const { known, piece } = going
+    if (known.ready) {
+      return known
+    }
     if (job.stopped) {
       throw new ApiError(t('Stopped'), 0)
     }
     const at = known.received
     const began = Date.now()
-    known = await patiently(async () => {
-      try {
-        return await api.sendPiece(begun.id, at, file.slice(at, at + piece))
-      } catch (failure) {
-        // The answer to a piece may be what got lost: the server says how much it has.
-        if (failure.status !== 409) {
-          throw failure
-        }
-        return api.file(begun.id)
-      }
-    }, job)
-    job.sent = known.received
-    piece = Date.now() - began < QUICK ? Math.min(piece * 2, begun.piece) : piece
+    const now = await patiently(() => sendPiece(begun.id, at, file.slice(at, at + piece)), job)
+    Object.assign(job, { sent: now.received })
+    Object.assign(going, { known: now, piece: Date.now() - began < QUICK ? Math.min(piece * 2, begun.piece) : piece })
+    return null
   }
+  const known = await untilGiven(sendNext)
   const small = await smallCopy(file)
   return small ? patiently(() => api.sendSmall(begun.id, small), job).catch(() => known) : known
 }
@@ -163,15 +172,15 @@ export function useAdding(keep) {
       job.problem = problemText(failure)
     }
     job.going = false
-    start()
   }
   function start() {
     const free = MOST_AT_ONCE - jobs.filter((job) => job.going).length
-    jobs.filter((job) => !job.going && !job.problem && !job.stopped).slice(0, Math.max(0, free)).forEach((job) => (job.done = run(job)))
+    jobs.filter((job) => !job.going && !job.problem && !job.stopped).slice(0, Math.max(0, free)).forEach((job) => (job.done = run(job).then(start)))
   }
   const add = (files) => {
     for (const file of files || []) {
-      jobs.push({ key: next++, file, name: file.name, size: file.size, sent: 0, going: false, waiting: false, stopped: false, problem: '', done: null })
+      jobs.push({ key: next, file, name: file.name, size: file.size, sent: 0, going: false, waiting: false, stopped: false, problem: '', done: null })
+      next += 1
     }
     start()
   }
@@ -181,9 +190,10 @@ export function useAdding(keep) {
   }
   // Until nothing is on its way any more: whether all of them arrived.
   const settled = async () => {
-    while (jobs.some((job) => job.going)) {
+    await untilGiven(async () => {
       await Promise.all(jobs.map((job) => job.done))
-    }
+      return !jobs.some((job) => job.going) // one that ended may have let the next one begin
+    })
     return jobs.length === 0
   }
   return { jobs, add, again, drop, settled }

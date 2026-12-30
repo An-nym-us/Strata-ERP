@@ -1,20 +1,20 @@
 // What the tools share: where the project is, which files belong to it, and
 // how a source file is read into its purpose and its symbols.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 
-export const read = (file) => readFileSync(join(root, file), 'utf8').replace(/\r\n/g, '\n')
+export const read = (file) => readFileSync(join(root, file), 'utf8').replace(/\r\n/gu, '\n')
 
 // The owner's notes: the plan, the open list, the problems, the research and the index. They are kept beside the project,
 // out of git (the owner, 2026-12-19): STRATA_NOTES names the folder, or it is Strata-notes next to the project's own.
 export const notes = process.env.STRATA_NOTES || join(root, '..', 'Strata-notes')
 export const hasNotes = existsSync(join(notes, 'ROADMAP.md'))
-export const readNote = (file) => readFileSync(join(notes, file), 'utf8').replace(/\r\n/g, '\n')
+export const readNote = (file) => readFileSync(join(notes, file), 'utf8').replace(/\r\n/gu, '\n')
 
 // A tool that only keeps the notes current has nothing to do where there are none (a fresh clone, CI): it says so and
 // ends well.
@@ -33,7 +33,7 @@ export function powerShellLiteral(text) {
 
 // A value as it goes inside code made for a page: as JSON, with the letters that could end a script or a line written by number.
 export function valueInCode(value) {
-  return JSON.stringify(value).replace(/[<>\u2028\u2029]/g, (letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  return JSON.stringify(value).replace(/[<>\u2028\u2029]/gu, (letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, '0')}`)
 }
 
 // The names that hold one of the words of "one|two", as a command line gives them, capitals or not. They are words and no
@@ -55,25 +55,64 @@ export function studio() {
   return existsSync(vswhere) ? spawnSync(vswhere, ['-all', '-latest', '-prerelease', '-property', 'installationPath'], { encoding: 'utf8' }).stdout.trim() : ''
 }
 
-// The clang-format to use: what CLANG_FORMAT names, the one on the path, or Visual Studio's; or none.
-export function clangFormat() {
-  const candidates = [process.env.CLANG_FORMAT, 'clang-format']
-  if (studio()) {
-    candidates.push(join(studio(), 'VC', 'Tools', 'Llvm', 'x64', 'bin', 'clang-format.exe'))
-  }
-  return candidates.find((candidate) => candidate && spawnSync(candidate, ['--version'], { encoding: 'utf8' }).status === 0)
+// The first of `names` (versions of cl's toolsets), newest first, that begins with `wanted` and that `isRight` lets through, or ''.
+export function newestToolset(names, wanted, isRight) {
+  const newestFirst = names.filter((name) => name.startsWith(wanted)).sort((left, right) => right.localeCompare(left, 'en', { numeric: true }))
+  return newestFirst.find((name) => isRight(name)) || ''
 }
+
+// Whether the compiler of a toolset gives cmake/CompilerTrust.cpp the right answers.
+function isToolsetRight(name) {
+  const folder = mkdtempSync(join(tmpdir(), 'strata-toolset-'))
+  const setUp = join(studio(), 'VC', 'Auxiliary', 'Build', 'vcvars64.bat')
+  const make = `cl /nologo /std:c++20 /EHsc /O2 /sdl "${join(root, 'cmake', 'CompilerTrust.cpp')}" /Fe:trust.exe`
+  const line = `"call "${setUp}" -vcvars_ver=${name} >nul && cd /d "${folder}" && ${make} && .\\trust.exe"`
+  const run = spawnSync('cmd', ['/d', '/s', '/c', line], { encoding: 'utf8', windowsVerbatimArguments: true })
+  rmSync(folder, { recursive: true, force: true })
+  return run.status === 0
+}
+
+// The toolset of the newest Visual Studio that everything is built with: the newest whose compiler makes right programs (996), or
+// the newest that begins as STRATA_TOOLSET says ("14.50"). '' where there is none. Kept in STRATA_TOOLSET for what is started from
+// here: tools/build.bat reads it.
+let chosenToolset
+export function toolset() {
+  if (chosenToolset === undefined) {
+    const tools = studio() && join(studio(), 'VC', 'Tools', 'MSVC')
+    const names = tools && existsSync(tools) ? readdirSync(tools) : []
+    const wanted = process.env.STRATA_TOOLSET || ''
+    chosenToolset = newestToolset(names, wanted, wanted ? () => true : isToolsetRight)
+    process.env.STRATA_TOOLSET = chosenToolset
+  }
+  return chosenToolset
+}
+
+// The folder of that toolset's own programs (cl and dumpbin among them), or '' when there is none.
+export function toolsetBin() {
+  return toolset() && join(studio(), 'VC', 'Tools', 'MSVC', toolset(), 'bin', 'Hostx64', 'x64')
+}
+
+// One of clang's programs: `named` when there is such a one, the one on the path, or Visual Studio's; or none.
+export function clangProgram(name, named) {
+  const candidates = [named, name]
+  if (studio()) {
+    candidates.push(join(studio(), 'VC', 'Tools', 'Llvm', 'x64', 'bin', `${name}.exe`))
+  }
+  return candidates.find((candidate) => candidate && !spawnSync(candidate, ['--version'], { encoding: 'utf8' }).error)
+}
+// The clang-format to use: what CLANG_FORMAT names, or the one there is; or none.
+export const clangFormat = () => clangProgram('clang-format', process.env.CLANG_FORMAT)
 
 // The same C++ with names changed as `wanted` says (a Map, old to new). Texts, comments and #include lines are left as they are.
 export function renamedCode(text, wanted) {
-  const pattern = /^[ \t]*#[ \t]*include[^\n]*|R"([^\s()\\]{0,16})\([\s\S]*?\)\1"|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)+'|\/\/[^\n]*|\/\*[\s\S]*?\*\/|\b[A-Za-z_]\w*\b/gm
+  const pattern = /^[ \t]*#[ \t]*include[^\n]*|R"([^\s()\\]{0,16})\([\s\S]*?\)\1"|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)+'|\/\/[^\n]*|\/\*[\s\S]*?\*\/|\b[A-Za-z_]\w*\b/gmu
   return text.replace(pattern, (found) => wanted.get(found) ?? found)
 }
 
 // The renames tools/lists/renamed.txt has and the state at `since` had not yet: [old, new, where] each; `where` is a
 // pattern for the files it is for, when a name means something else in others.
 export function renamesSince(since) {
-  const listed = (text) => text.split(/\r?\n/).filter((line) => line && !line.startsWith('#'))
+  const listed = (text) => text.split(/\r?\n/u).filter((line) => line && !line.startsWith('#'))
   const before = spawnSync('git', ['show', `${since}:tools/lists/renamed.txt`], { cwd: root, encoding: 'utf8' })
   const old = new Set(before.status === 0 ? listed(before.stdout) : [])
   return listed(read('tools/lists/renamed.txt')).filter((line) => !old.has(line)).map((line) => line.split(' '))
@@ -83,7 +122,7 @@ export function renamesSince(since) {
 export function renamesFor(file, renames) {
   const wanted = new Map()
   for (const [old, name, where] of renames) {
-    if (where ? new RegExp(where).test(file) : !wanted.has(old)) {
+    if (where ? new RegExp(where, 'u').test(file) : !wanted.has(old)) {
       wanted.set(old, name)
     }
   }
@@ -99,7 +138,7 @@ export function crypticNames(file, text, renames, plain) {
     get: (word) => {
       if (gone.has(word)) {
         found.set(word, gone.get(word))
-      } else if (/^[A-Z]\w?$/.test(word) && !plain.has(word)) {
+      } else if (/^[A-Z]\w?$/u.test(word) && !plain.has(word)) {
         found.set(word, '')
       }
     },
@@ -130,8 +169,8 @@ export function renamedBaseline(since) {
     return since
   }
   const git = (args, options = {}) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28, ...options })
-  const code = git(['ls-tree', '-r', '--name-only', since]).split('\n').filter((file) => /^(src|include|apps)\/.*\.(cpp|h)$/.test(file)) // what is compared: the code that ships
-  const texts = new Map(code.map((file) => [file, git(['show', `${since}:${file}`]).replace(/\r\n/g, '\n')]))
+  const code = git(['ls-tree', '-r', '--name-only', since]).split('\n').filter((file) => /^(src|include|apps)\/.*\.(cpp|h)$/u.test(file)) // what is compared: the code that ships
+  const texts = new Map(code.map((file) => [file, git(['show', `${since}:${file}`]).replace(/\r\n/gu, '\n')]))
   const clashes = renameClashes(texts, now)
   if (clashes.length) {
     throw new Error(`tools/lists/renamed.txt: ${clashes[0]}; choose a name that is free`)
@@ -194,7 +233,7 @@ export function projectFiles() {
   const listed = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' })
   return listed
     .split('\n')
-    .filter((file) => file && existsSync(join(root, file)) && !file.startsWith('third_party/') && !file.endsWith('package-lock.json') && !/^INDEX(-symbols)?\.md$/.test(file))
+    .filter((file) => file && existsSync(join(root, file)) && !file.startsWith('third_party/') && !file.endsWith('package-lock.json') && !/^INDEX(-symbols|-tests)?\.md$/u.test(file))
     .sort((left, right) => left.localeCompare(right))
 }
 
@@ -213,83 +252,93 @@ export function areaOf(file) {
   return found ? found[0] : '.'
 }
 
-export const isCpp = (file) => /\.(h|cpp)$/.test(file)
+export const isCpp = (file) => /\.(h|cpp)$/u.test(file)
 // An input kept for a fuzz target (tests/fuzz/seeds/<Key>/..., tests/fuzz/finds/<Key>/...): bytes the
 // target reads, not a source file, so it opens with no comment and is listed by folder, not by name.
-export const fuzzInput = (file) => /^tests\/fuzz\/(seeds|finds)\/([^/]+)\//.exec(file)
-export const isScript = (file) => /\.(js|mjs|vue)$/.test(file)
+export const fuzzInput = (file) => /^tests\/fuzz\/(seeds|finds)\/([^/]+)\//u.exec(file)
+export const isScript = (file) => /\.(js|mjs|vue)$/u.test(file)
+// The code a new database's administrator logs in with the first time, in what its server said on its console; empty until it says it.
+export const firstLoginCode = (said) => (/with this code as the password: ([0-9a-f]{20})/u.exec(said) || ['', ''])[1]
 
 // The first sentence or two of a comment, on one line.
 export function brief(lines, most = 170) {
-  const text = lines.join(' ').replace(/\s+/g, ' ').trim().replace(/:$/, '.')
+  const text = lines.join(' ').replace(/\s+/gu, ' ').trim().replace(/:$/u, '.')
   if (text.length <= most) {
     return text
   }
   const cut = text.slice(0, most)
   const stop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf(': '), cut.lastIndexOf('; '))
-  return stop > 60 ? cut.slice(0, stop + 1).replace(/[:;]$/, '.') : `${cut.slice(0, cut.lastIndexOf(' '))}...`
+  return stop > 60 ? cut.slice(0, stop + 1).replace(/[:;]$/u, '.') : `${cut.slice(0, cut.lastIndexOf(' '))}...`
 }
 
-// What a file is for: the comment it opens with.
-export function purposeOf(file, text) {
-  const lines = text.split('\n')
-  if (file.endsWith('.md')) {
-    const title = lines.find((line) => line.startsWith('# '))
-    return title ? title.slice(2) : ''
+// What a JSON file says of itself, where it does.
+function jsonPurpose(text) {
+  try {
+    return JSON.parse(text).summary || JSON.parse(text).description || ''
+  } catch {
+    return ''
   }
-  if (file.endsWith('.json')) {
-    try {
-      return JSON.parse(text).summary || JSON.parse(text).description || ''
-    } catch {
-      return ''
-    }
-  }
-  let at = 0
-  if (file.endsWith('.py')) {
-    // A docstring, or lines starting with # (an Odoo manifest is one dictionary and can hold no docstring).
-    const doc = /^\s*"""([\s\S]*?)(\n\n|""")/.exec(text)
-    if (doc) {
-      return brief([doc[1]])
-    }
-  }
-  const block = (file.endsWith('.css') ? /\/\*([\s\S]*?)\*\// : /^\s*\/\*([\s\S]*?)\*\//).exec(text)
-  if (block) {
-    const said = block[1].split('\n').map((line) => line.replace(/^\s*\*?\s?/, '').trim())
-    const from = said.findIndex((line) => line && !/^Strata\/\w+\.h$/.test(line))
-    const upTo = said.findIndex((line, index) => index > from && line === '')
-    return brief(said.slice(from, upTo < 0 ? said.length : upTo))
-  }
-  if (file.endsWith('.vue')) {
-    at = lines.findIndex((line) => line.startsWith('<script')) + 1
-  }
-  const mark = /\.(cmake|ps1|py|txt|po|pot)$/.test(file) ? '#' : file.endsWith('.xml') ? '<!--' : file.endsWith('.bat') ? 'rem ' : '//'
+}
+
+const IS_HEADER = /^Strata\/\w+\.h$/u // the name some headers open with
+
+// The first paragraph of a comment between /* and */, without the name of the header it stands in.
+function blockPurpose(block) {
+  const said = block.split('\n').map((line) => line.replace(/^\s*\*?\s?/u, '').trim())
+  const from = said.findIndex((line) => line && !IS_HEADER.test(line))
+  const upTo = said.findIndex((line, index) => index > from && line === '')
+  return brief(said.slice(from, upTo < 0 ? said.length : upTo))
+}
+
+// The first paragraph of the comment lines that begin with `mark`, from line `start` on; what stands before them is passed over.
+function linesPurpose(file, lines, start, mark) {
+  const isPreamble = (line) => line.startsWith('#pragma') || line === '@echo off' || line === '' || (isScript(file) && /^import\b/u.test(line))
+  const first = lines.findIndex((line, at) => at >= start && !isPreamble(line.trim()))
   const taken = []
-  for (; at < lines.length; at += 1) {
-    const line = lines[at].trim()
-    if (mark === '<!--') {
-      const found = /<!--\s*([\s\S]*?)\s*-->/.exec(text)
-      return found ? brief([found[1]]) : ''
-    }
-    const preamble = line.startsWith('#pragma') || line.startsWith('<?xml') || line === '@echo off' || line === '' || (isScript(file) && /^import\b/.test(line))
-    if (taken.length === 0 && preamble) {
-      continue
-    }
-    if (!line.startsWith(mark)) {
+  for (const line of first < 0 ? [] : lines.slice(first).map((one) => one.trim())) {
+    const said = line.slice(mark.length).trim()
+    if (!line.startsWith(mark) || (taken.length && said === '')) {
       break
     }
-    const said = line.slice(mark.length).trim()
-    if (/^Strata\/\w+\.h$/.test(said) || said === '') {
-      if (taken.length && said === '') {
-        break
-      }
-      continue
+    if (said !== '' && !IS_HEADER.test(said)) {
+      taken.push(said)
     }
-    taken.push(said)
   }
   return brief(taken)
 }
 
-const CONTROL = /^(if|for|while|switch|catch|else|do|return|throw|case|default|using|typedef|namespace|template|static_assert|delete|new)\b/
+// What a comment line of a file that is neither script nor C++ begins with.
+const MARKS = { cmake: '#', ps1: '#', py: '#', txt: '#', po: '#', pot: '#', bat: 'rem ' }
+
+// What a file is for: the comment it opens with.
+export function purposeOf(file, text) {
+  const lines = text.split('\n')
+  const kind = file.slice(file.lastIndexOf('.') + 1)
+  if (kind === 'md') {
+    const title = lines.find((line) => line.startsWith('# '))
+    return title ? title.slice(2) : ''
+  }
+  if (kind === 'json') {
+    return jsonPurpose(text)
+  }
+  // A docstring, or lines starting with # (an Odoo manifest is one dictionary and can hold no docstring).
+  const doc = kind === 'py' && /^\s*"""([\s\S]*?)(\n\n|""")/u.exec(text)
+  if (doc) {
+    return brief([doc[1]])
+  }
+  const block = (kind === 'css' ? /\/\*([\s\S]*?)\*\//u : /^\s*\/\*([\s\S]*?)\*\//u).exec(text)
+  if (block) {
+    return blockPurpose(block[1])
+  }
+  if (kind === 'xml') {
+    const found = /<!--\s*([\s\S]*?)\s*-->/u.exec(text)
+    return found ? brief([found[1]]) : ''
+  }
+  const start = kind === 'vue' ? lines.findIndex((line) => line.startsWith('<script')) + 1 : 0
+  return linesPurpose(file, lines, start, MARKS[kind] || '//')
+}
+
+const CONTROL = /^(if|for|while|switch|catch|else|do|return|throw|case|default|using|typedef|namespace|template|static_assert|delete|new)\b/u
 
 // The name a C++ declaration line declares: the word before its first bracket.
 function declaredName(line) {
@@ -297,8 +346,90 @@ function declaredName(line) {
   if (open <= 0 || line.slice(0, open).includes('=') || line.slice(0, open).includes('[')) {
     return ''
   }
-  const found = /(~?[A-Za-z_]\w*|operator\s*[^\s(]+|operator\(\))\s*$/.exec(line.slice(0, open))
-  return found ? found[1].replace(/\s+/g, '') : ''
+  const found = /(~?[A-Za-z_]\w*|operator\s*[^\s(]+|operator\(\))\s*$/u.exec(line.slice(0, open))
+  return found ? found[1].replace(/\s+/gu, '') : ''
+}
+
+const lastType = (scopes, isIt = () => true) => [...scopes].reverse().find((scope) => scope.kind === 'type' && isIt(scope))
+const lastModel = (scopes) => lastType(scopes, (scope) => scope.model)
+
+// The declarations that stand on one line, in the order they are tried. `now`: the line, the one after it, how deep it stands,
+// what its comment says, the types round it, and the symbols and scopes found so far. `isIt` says no where the words alone are
+// not enough; `read` notes what was found.
+const DECLARATIONS = [
+  {
+    pattern: /^#define\s+([A-Z_][A-Z0-9_]*)(\(|\s|$)/u,
+    isIt: ([, name]) => !name.endsWith('_H'),
+    read: ([, name], now) => now.symbols.push({ kind: 'macro', name, said: now.said }),
+  },
+  {
+    pattern: /^(?:template\s*<.*>\s*)?(struct|class|enum class|enum|union)\s+([A-Za-z_]\w*)\b([^;]*)$/u,
+    isIt: (found, now) => now.next === '{',
+    read: ([, , name], now) => {
+      const extended = /TExtend<\s*\w+\s*,\s*(\w+)\s*>/u.exec(now.line)
+      const type = { kind: 'type', name, indent: now.indent, fields: [], methods: [], said: now.said, parents: now.parents, ...(extended && { extends: extended[1], model: true }) }
+      now.symbols.push(type)
+      now.scopes.push(type)
+    },
+  },
+  {
+    pattern: /^namespace\s*([\w:]*)/u,
+    isIt: (found, now) => now.next === '{' || now.line.endsWith('{'),
+    read: ([, name], now) => now.scopes.push({ kind: 'namespace', name, indent: now.indent }),
+  },
+  {
+    pattern: /static constexpr auto _name = "([^"]+)"/u,
+    isIt: (found, now) => now.scopes.length > 0,
+    read: ([, name], now) => {
+      const owner = lastType(now.scopes)
+      if (owner && !name.includes('@')) {
+        owner.model = name // a name with @ in it is a template the command line fills in, not a model
+      }
+    },
+  },
+  {
+    pattern: /^(?:inline\s+)?(?:Strata::)?T(Method|Field)<(.*)>\s+(\w+)\{"([^"]+)"\}/u,
+    isIt: () => true,
+    read: ([, what, sig, name, key], now) => now.symbols.push({ kind: what === 'Method' ? 'method key' : 'field key', name, sig: `${key}: ${sig}`, said: now.said, parents: now.parents }),
+  },
+  {
+    pattern: /^(?:Strata::)?[FT]\w*(?:<[\w:]+>)?\s+(\w+)\s*=\s*(?:Strata::)?(Char|Text|Integer|Float|Boolean|Selection|Date|Datetime|Monetary|Html|Binary|Json|Many2one|One2many|Many2many)\("([^"]+)"/u,
+    isIt: (found, now) => lastModel(now.scopes),
+    read: ([, , , name], now) => lastModel(now.scopes).fields.push(name),
+  },
+  {
+    pattern: /(?:^|\s)Run\("((?:[^"\\]|\\.)*)"/u,
+    isIt: () => true,
+    read: ([, name], now) => now.symbols.push({ kind: 'test', name: name.replace(/\\"/gu, '"') }),
+  },
+]
+
+// The declaration that ends on line `at`. It may run over several lines: its start is the last line that opened it.
+function declarationTo(lines, at) {
+  let whole = lines[at].trim()
+  for (let back = at - 1; !declaredName(whole) && back >= 0 && at - back < 6; back -= 1) {
+    const before = lines[back].trim()
+    if (before === '' || /[;{}]$/u.test(before) || before.startsWith('//')) {
+      break
+    }
+    whole = `${before} ${whole}`
+  }
+  return whole
+}
+
+// Notes the function whose body opens after line `at`, unless it stands inside another. `odoo`: its Odoo name, or ''.
+function readFunction(lines, at, odoo, { symbols, scopes, said, parents, indent }) {
+  const whole = declarationTo(lines, at)
+  const name = declaredName(whole)
+  if (!name || CONTROL.test(whole) || scopes.some((scope) => scope.kind === 'function')) {
+    return
+  }
+  const sig = whole.replace(/\s+/gu, ' ').replace(/^(static|inline|virtual|explicit|constexpr|\[\[\w+\]\])\s+/gu, '')
+  if (odoo && lastModel(scopes)) {
+    lastModel(scopes).methods.push(odoo)
+  }
+  symbols.push({ kind: 'function', name, sig, said, parents, odoo, line: at })
+  scopes.push({ kind: 'function', name, indent })
 }
 
 // The types, functions, model classes, method keys and tests of a C++ file.
@@ -310,77 +441,37 @@ export function cppSymbols(text) {
   const scopes = [] // { name, indent, kind }
   let comment = []
   let odooName = ''
-  const inside = () => scopes.filter((scope) => scope.kind === 'type').map((scope) => scope.name)
-  const model = () => [...scopes].reverse().find((scope) => scope.kind === 'type' && scope.model)
-  for (let at = 0; at < lines.length; at += 1) {
-    const raw = lines[at]
+  for (const [at, raw] of lines.entries()) {
     const line = raw.trim()
-    const indent = raw.length - raw.replace(/^\t+/, '').length
+    const indent = raw.length - raw.replace(/^\t+/u, '').length
     if (line === '') {
       comment = []
       continue
     }
-    while (scopes.length && indent <= scopes[scopes.length - 1].indent && line !== '{') {
-      scopes.pop()
+    if (line !== '{') {
+      while (scopes.length && indent <= scopes[scopes.length - 1].indent) {
+        scopes.pop()
+      }
     }
     if (line.startsWith('//')) {
-      comment.push(line.replace(/^\/\/\s?/, ''))
+      comment.push(line.replace(/^\/\/\s?/u, ''))
       continue
     }
-    if (/^(template\s*<|requires\b)/.test(line) && !line.endsWith(';') && !line.endsWith('{')) {
+    if (/^(template\s*<|requires\b)/u.test(line) && !/[;{]$/u.test(line)) {
       continue // belongs to the declaration on the next line, and so does the comment above it
     }
-    const said = brief(comment.filter((part) => !/^\s*(class \w+\(|_name = |_inherit = )/.test(part)), 130)
-    const next = (lines[at + 1] || '').trim()
-    let found
-    if ((found = /^STRATA_(?:METHOD|CONSTRAINS|ONCHANGE)\("([^"]+)"/.exec(line))) {
-      odooName = found[1]
+    const method = /^STRATA_(?:METHOD|CONSTRAINS|ONCHANGE)\("([^"]+)"/u.exec(line)
+    if (method) {
+      [, odooName] = method
       continue // the comment above belongs to the function that follows
     }
-    if ((found = /^#define\s+([A-Z_][A-Z0-9_]*)(\(|\s|$)/.exec(line)) && !found[1].endsWith('_H')) {
-      symbols.push({ kind: 'macro', name: found[1], said })
-    } else if ((found = /^(?:template\s*<.*>\s*)?(struct|class|enum class|enum|union)\s+([A-Za-z_]\w*)\b([^;]*)$/.exec(line)) && next === '{') {
-      const type = { kind: 'type', name: found[2], indent, fields: [], methods: [], said, parents: inside() }
-      const extended = /TExtend<\s*\w+\s*,\s*(\w+)\s*>/.exec(line)
-      if (extended) {
-        type.extends = extended[1]
-        type.model = true
-      }
-      symbols.push(type)
-      scopes.push(type)
-    } else if ((found = /^namespace\s*([\w:]*)/.exec(line)) && (next === '{' || line.endsWith('{'))) {
-      scopes.push({ kind: 'namespace', name: found[1], indent })
-    } else if ((found = /static constexpr auto _name = "([^"]+)"/.exec(line)) && scopes.length) {
-      const owner = [...scopes].reverse().find((scope) => scope.kind === 'type')
-      if (owner && !found[1].includes('@')) {
-        owner.model = found[1] // a name with @ in it is a template the command line fills in, not a model
-      }
-    } else if ((found = /^(?:inline\s+)?(?:Strata::)?T(Method|Field)<(.*)>\s+(\w+)\{"([^"]+)"\}/.exec(line))) {
-      symbols.push({ kind: found[1] === 'Method' ? 'method key' : 'field key', name: found[3], sig: `${found[4]}: ${found[2]}`, said, parents: inside() })
-    } else if ((found = /^(?:Strata::)?[FT]\w*(?:<[\w:]+>)?\s+(\w+)\s*=\s*(?:Strata::)?(Char|Text|Integer|Float|Boolean|Selection|Date|Datetime|Monetary|Html|Binary|Json|Many2one|One2many|Many2many)\("([^"]+)"/.exec(line)) && model()) {
-      model().fields.push(found[3])
-    } else if ((found = /(?:^|\s)Run\("((?:[^"\\]|\\.)*)"/.exec(line))) {
-      symbols.push({ kind: 'test', name: found[1].replace(/\\"/g, '"') })
-    } else if (next === '{' && /\)\s*(const)?\s*(noexcept)?\s*(override|final)?\s*$/.test(line) && !CONTROL.test(line)) {
-      // A declaration may run over several lines: its start is the last line that opened it.
-      let whole = line
-      for (let back = at - 1; !declaredName(whole) && back >= 0 && at - back < 6; back -= 1) {
-        const before = lines[back].trim()
-        if (before === '' || before.endsWith(';') || before.endsWith('{') || before.endsWith('}') || before.startsWith('//')) {
-          break
-        }
-        whole = `${before} ${whole}`
-      }
-      const name = declaredName(whole)
-      if (name && !CONTROL.test(whole) && scopes.every((scope) => scope.kind !== 'function')) {
-        const sig = whole.replace(/\s+/g, ' ').replace(/^(static|inline|virtual|explicit|constexpr|\[\[\w+\]\])\s+/g, '')
-        const entry = { kind: 'function', name, sig, said, parents: inside(), odoo: odooName, line: at }
-        if (odooName && model()) {
-          model().methods.push(odooName)
-        }
-        symbols.push(entry)
-        scopes.push({ kind: 'function', name, indent })
-      }
+    const said = brief(comment.filter((part) => !/^\s*(class \w+\(|_name = |_inherit = )/u.test(part)), 130)
+    const now = { line, next: (lines[at + 1] || '').trim(), indent, said, parents: scopes.filter((scope) => scope.kind === 'type').map((scope) => scope.name), symbols, scopes }
+    const declared = DECLARATIONS.map((kind) => ({ kind, found: kind.pattern.exec(line) })).find(({ kind, found }) => found && kind.isIt(found, now))
+    if (declared) {
+      declared.kind.read(declared.found, now)
+    } else if (now.next === '{' && /\)\s*(const)?\s*(noexcept)?\s*(override|final)?\s*$/u.test(line) && !CONTROL.test(line)) {
+      readFunction(lines, at, odooName, now)
       odooName = ''
     }
     comment = []
@@ -394,20 +485,20 @@ export function scriptSymbols(file, text) {
   let comment = []
   for (const raw of text.split('\n')) {
     const line = raw.trimEnd()
-    if (/^\s*\/\/ ?/.test(line)) {
-      comment.push(line.replace(/^\s*\/\/ ?/, ''))
+    if (/^\s*\/\/ ?/u.test(line)) {
+      comment.push(line.replace(/^\s*\/\/ ?/u, ''))
       continue
     }
     const said = brief(comment, 130)
     comment = []
     let found
-    if ((found = /^(?:export\s+)?(?:async\s+)?function\s+(\w+)\s*(\([^)]*\))/.exec(line))) {
+    if ((found = /^(?:export\s+)?(?:async\s+)?function\s+(\w+)\s*(\([^)]*\))/u.exec(line))) {
       symbols.push({ kind: 'function', name: found[1], sig: `${found[1]}${found[2]}`, said, exported: line.startsWith('export') })
-    } else if ((found = /^export\s+(?:const|let|class)\s+(\w+)/.exec(line))) {
+    } else if ((found = /^export\s+(?:const|let|class)\s+(\w+)/u.exec(line))) {
       symbols.push({ kind: 'export', name: found[1], sig: found[1], said, exported: true })
-    } else if ((found = /^test\('((?:[^'\\]|\\.)*)'/.exec(line))) {
+    } else if ((found = /^test\('((?:[^'\\]|\\.)*)'/u.exec(line))) {
       symbols.push({ kind: 'test', name: found[1] })
-    } else if (file.endsWith('.vue') && (found = /^\s{2}props:\s*(\{.*\}),?$/.exec(line))) {
+    } else if (file.endsWith('.vue') && (found = /^\s{2}props:\s*(\{.*\}),?$/u.exec(line))) {
       symbols.push({ kind: 'props', name: 'props', sig: found[1], said: '' })
     }
   }

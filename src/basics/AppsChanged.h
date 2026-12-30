@@ -12,8 +12,8 @@ namespace Strata::Core::AppsChanged
 	// Who tells the other servers (through Redis). It must not wait for anything.
 	void TellOthersBy(std::function<void()> Teller);
 	// Another server says it changed the apps.
-	void HeardFromAnother();
+	void HeardFromAnother() noexcept;
 	// Whether another server said so since the last call.
-	bool TakeHeard();
+	bool TakeHeard() noexcept;
 
 } // namespace Strata::Core::AppsChanged

@@ -10,14 +10,17 @@ namespace Strata
 	// codes from, and the codes to write down. No role changes it; src/login/TwoFactor.cpp alone works with it.
 	struct FResUsersTwofactor : TModel<FResUsersTwofactor>
 	{
+		STRATA_MODEL_CLASS(FResUsersTwofactor)
+		static constexpr bool _by_code = true; // made, changed and ended by the login code alone (src/login)
 		static constexpr auto _name = "res.users.twofactor";
 		static constexpr auto _description = "Two-Factor Login";
 		static constexpr auto _order = "id";
 
 		TMany2one<FResUsers> UserId = Many2one("user_id", "res.users").Required().Index().OnDelete(Cascade);
-		// In base32, as the phone is given it. Empty: not switched on.
+		// In base32, as the phone is given it, sealed with the server's key (src/basics/Secrets.h): whoever reads the database
+		// makes no codes from it. Empty: not switched on.
 		FChar Secret = Char("secret").Copy(false).Secret();
-		// Being set up: it becomes the secret once a code made from it was typed.
+		// Being set up, sealed too: it becomes the secret once a code made from it was typed.
 		FChar WaitingSecret = Char("waiting_secret").Copy(false).Secret();
 		// When that began, and the wrong codes typed since: it lapses, so that nobody else finishes what was left lying.
 		FDatetime WaitingSince = Datetime("waiting_since");

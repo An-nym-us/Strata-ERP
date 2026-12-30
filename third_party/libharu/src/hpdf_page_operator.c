@@ -2385,11 +2385,13 @@ InternalWriteText  (HPDF_PageAttr      attr,
 	    HPDF_UINT length;
 
 	    encoded = (encoder->encode_text_fn)(encoder, text, len, &length);
+	    if (!encoded)
+	        return HPDF_Error_GetCode (encoder->error);
 
 	    ret = HPDF_Stream_WriteBinary (attr->stream, (HPDF_BYTE *)encoded,
 					   length, NULL);
 
-	    free(encoded);
+	    HPDF_FreeMem (encoder->mmgr, encoded);
 
 	    if (ret != HPDF_OK)
                 return ret;
@@ -2667,9 +2669,12 @@ InternalShowTextNextLine  (HPDF_Page    page,
 	    HPDF_UINT length;
 
 	    encoded = (encoder->encode_text_fn)(encoder, text, len, &length);
+	    if (!encoded)
+	        return HPDF_Error_GetCode (encoder->error);
+
 	    ret = HPDF_Stream_WriteBinary (attr->stream, (HPDF_BYTE *)encoded,
 					   length, NULL);
-	    free(encoded);
+	    HPDF_FreeMem (encoder->mmgr, encoded);
 
 	    if (ret != HPDF_OK)
 	        return ret;

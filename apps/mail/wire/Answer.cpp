@@ -1,7 +1,13 @@
 // What somebody wrote in an answer, apart from the letters they answered, which mail programs put below it (Mime.h).
 #include "Mime.h"
+#include "Strata/Sdk.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Mail::Wire
 {
@@ -36,7 +42,7 @@ namespace Mail::Wire
 		// The line before one, without the blanks around it; empty where there is none.
 		std::string_view LineBefore(const std::vector<std::string_view>& Lines, size_t At)
 		{
-			return At == 0 ? std::string_view() : WithoutBlanks(Lines[At - 1]);
+			return At == 0 ? std::string_view() : WithoutBlanks(Lines.at(At - 1));
 		}
 
 		// "From: Bob <bob@example.com>", in whatever language: a word or two, a colon, and something.
@@ -44,16 +50,16 @@ namespace Mail::Wire
 		{
 			const std::string_view Text = WithoutBlanks(Line);
 			const size_t Colon = Text.find(':');
-			return Colon > 1 && Colon < 24 && Colon + 1 < Text.size() && (Text[Colon + 1] == ' ' || Text[Colon + 1] == '\t' || Text[Colon + 1] == '*');
+			return Colon > 1 && Colon < 24 && Colon + 1 < Text.size() && (Text.at(Colon + 1) == ' ' || Text.at(Colon + 1) == '\t' || Text.at(Colon + 1) == '*');
 		}
 
 		// The first line of the quoted lines a text ends with; its size when it ends with none.
 		size_t QuoteAtEnd(const std::vector<std::string_view>& Lines)
 		{
 			size_t First = Lines.size();
-			for (size_t At = Lines.size(); At > 0 && (IsQuoted(Lines[At - 1]) || WithoutBlanks(Lines[At - 1]).empty()); --At)
+			for (size_t At = Lines.size(); At > 0 && (IsQuoted(Lines.at(At - 1)) || WithoutBlanks(Lines.at(At - 1)).empty()); --At)
 			{
-				First = IsQuoted(Lines[At - 1]) ? At - 1 : First;
+				First = IsQuoted(Lines.at(At - 1)) ? At - 1 : First;
 			}
 			if (First == Lines.size())
 			{
@@ -70,7 +76,7 @@ namespace Mail::Wire
 				return First;
 			}
 			--Above;
-			const bool bDated = Lines[Above].find_first_of("0123456789") != std::string_view::npos; // without the day it goes on from the line before
+			const bool bDated = Lines.at(Above).find_first_of("0123456789") != std::string_view::npos; // without the day it goes on from the line before
 			return bDated || Above == 0 ? Above : Above - 1;
 		}
 
@@ -81,9 +87,9 @@ namespace Mail::Wire
 			bool bAddress = false;
 			for (size_t At = 0; At < Lines.size(); ++At)
 			{
-				const bool bHeading = IsHeading(Lines[At]);
+				const bool bHeading = IsHeading(Lines.at(At));
 				Headings = bHeading ? Headings + 1 : 0;
-				bAddress = bHeading && (bAddress || Lines[At].find('@') != std::string_view::npos);
+				bAddress = bHeading && (bAddress || Strata::HasPart(Lines.at(At), '@'));
 				if (Headings >= 3 && bAddress)
 				{
 					return At + 1 - Headings;
@@ -103,27 +109,28 @@ namespace Mail::Wire
 
 	FAnswerParts SplitAnswer(std::string_view Text)
 	{
-		if (static_cast<size_t>(std::count(Text.begin(), Text.end(), '\n')) >= MostLines)
+		if (std::cmp_greater_equal(std::ranges::count(Text, '\n'), MostLines))
 		{
-			return {std::string(Text), {}};
+			return {.New = std::string(Text), .Earlier = {}};
 		}
 		const std::vector<std::string_view> Lines = LinesOf(Text);
 		size_t From = std::min(QuoteAtEnd(Lines), HeadingsAt(Lines));
-		while (From > 0 && From < Lines.size() && (IsDrawn(Lines[From - 1]) || WithoutBlanks(Lines[From - 1]).empty()))
+		while (From > 0 && From < Lines.size() && (IsDrawn(Lines.at(From - 1)) || WithoutBlanks(Lines.at(From - 1)).empty()))
 		{
 			--From;
 		}
 		if (From == Lines.size() || From == 0)
 		{ // nothing is quoted, or everything is: a letter passed on without a word
-			return {std::string(Text), {}};
+			return {.New = std::string(Text), .Earlier = {}};
 		}
-		const size_t Cut = static_cast<size_t>(Lines[From].data() - Text.data());
+		const auto Cut = Strata::NumberAs<size_t>(Lines.at(From).data() - Text.data());
 		const auto Clean = [](std::string_view Part)
 		{
-			const size_t First = Part.find_first_not_of("\r\n"), Last = Part.find_last_not_of(" \t\r\n");
+			const size_t First = Part.find_first_not_of("\r\n");
+			const size_t Last = Part.find_last_not_of(" \t\r\n");
 			return First == std::string_view::npos || Last == std::string_view::npos ? std::string() : std::string(Part.substr(First, Last - First + 1));
 		};
-		return {Clean(Text.substr(0, Cut)), Clean(Text.substr(Cut))};
+		return {.New = Clean(Text.substr(0, Cut)), .Earlier = Clean(Text.substr(Cut))};
 	}
 
 } // namespace Mail::Wire

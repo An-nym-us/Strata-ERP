@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What batch picking adds to the screens of transfers, operation types, the overview and the settings, and its menus. -->
+<odoo>
+    <record id="view_picking_form_batch" model="ir.ui.view">
+        <field name="name">stock.picking.form.batch</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="stock.view_picking_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//group[@name='schedule']" position="inside">
+                <field name="batch_id" groups="stock.group_stock_picking_batch" readonly="state in ('done', 'cancel')" domain="[('state', 'in', ('draft', 'in_progress')), ('picking_type_id', '=', picking_type_id)]"/>
+                <field name="batch_slot" groups="stock.group_stock_picking_batch" readonly="state in ('done', 'cancel')" invisible="not batch_id"/>
+                <field name="being_picked" groups="stock.group_stock_picking_batch" invisible="1"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_picking_list_batch" model="ir.ui.view">
+        <field name="name">stock.picking.list.batch</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="stock.view_picking_list"/>
+        <field name="arch" type="xml">
+            <xpath expr="//list/header" position="inside">
+                <button name="action_put_in_batch" string="Put in a Batch" type="object" groups="stock.group_stock_picking_batch"/>
+            </xpath>
+            <xpath expr="//field[@name='backorder_id']" position="after">
+                <field name="batch_id" groups="stock.group_stock_picking_batch"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_picking_search_batch" model="ir.ui.view">
+        <field name="name">stock.picking.search.batch</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="stock.view_picking_search"/>
+        <field name="arch" type="xml">
+            <xpath expr="//filter[@name='backorders']" position="after">
+                <filter name="without_batch" string="In no Batch" domain="[('batch_id', '=', False)]" groups="stock.group_stock_picking_batch"/>
+                <filter name="by_batch" string="Batch Transfer" context="{'group_by': 'batch_id'}" groups="stock.group_stock_picking_batch"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_picking_type_form_batch" model="ir.ui.view">
+        <field name="name">stock.picking.type.form.batch</field>
+        <field name="model">stock.picking.type</field>
+        <field name="inherit_id" ref="stock.view_picking_type_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet" position="before">
+                <header groups="stock.group_stock_picking_batch">
+                    <button name="action_make_batches" string="Make Batches" type="object" help="Puts the ready transfers of this operation type that are in no batch into batches, by the limits and grouping below."/>
+                </header>
+            </xpath>
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button type="linked" name="stock.picking.batch.picking_type_id" string="Batches" icon="list" groups="stock.group_stock_picking_batch"/>
+            </xpath>
+            <xpath expr="//field[@name='batch_max_lines']" position="attributes">
+                <attribute name="groups">stock.group_stock_picking_batch</attribute>
+            </xpath>
+            <xpath expr="//field[@name='batch_max_pickings']" position="attributes">
+                <attribute name="groups">stock.group_stock_picking_batch</attribute>
+            </xpath>
+            <xpath expr="//field[@name='batch_max_weight']" position="attributes">
+                <attribute name="groups">stock.group_stock_picking_batch</attribute>
+            </xpath>
+            <xpath expr="//group[@name='batching']" position="attributes">
+                <attribute name="groups">stock.group_stock_picking_batch</attribute>
+            </xpath>
+            <xpath expr="//field[@name='batch_group_by_partner']" position="before">
+                <field name="auto_batch"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_picking_type_overview_batch" model="ir.ui.view">
+        <field name="name">stock.picking.type.overview.batch</field>
+        <field name="model">stock.picking.type</field>
+        <field name="inherit_id" ref="stock.view_picking_type_overview"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='count_picking']" position="after">
+                <field name="says_how_to_batch" groups="stock.group_stock_picking_batch"/>
+            </xpath>
+            <xpath expr="//div[@name='numbers']" position="inside">
+                <a type="action" name="%(action_picking_type_batches)d" groups="stock.group_stock_picking_batch">Batches</a>
+            </xpath>
+            <xpath expr="//div[@name='numbers']" position="after">
+                <button name="action_make_batches" string="Make Batches" type="object" groups="stock.group_stock_picking_batch" invisible="not says_how_to_batch or not count_picking_ready"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="res_config_settings_view_form_batch" model="ir.ui.view">
+        <field name="name">res.config.settings.form.stock.batch</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="stock.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//app[@name='stock']" position="inside">
+                <block title="Batch Picking" name="batch_setting_container">
+                    <setting id="group_stock_picking_batch">
+                        <field name="group_stock_picking_batch"/>
+                    </setting>
+                </block>
+            </xpath>
+        </field>
+    </record>
+
+    <menuitem id="menu_stock_picking_batch" name="Batch Transfers" parent="menu_stock_operations" action="action_picking_batch" sequence="50" groups="stock.group_stock_picking_batch"/>
+    <menuitem id="menu_stock_lines_picked" name="Lines Picked" parent="menu_stock_reporting" action="action_picking_batch_line_report" sequence="60" groups="stock.group_stock_picking_batch"/>
+</odoo>

@@ -53,13 +53,17 @@ async function askedAnswer(entry, screen, admin) {
 export default {
   name: 'DebugPanel',
   components: { DialogBox, DebugTable, RecordFacts, ViewTree },
+
   props: {
     entry: { type: Object, required: true }, // { key, label }
     screen: { type: Object, required: true }, // { model, viewType, viewId, actionId, fields, record }
     admin: Boolean,
   },
+
   emits: ['close'],
-  setup(props) {
+
+  setup(props, { expose }) {
+    expose({})
     const loading = ref(false)
     const refused = ref(false)
     const problem = ref('')
@@ -68,8 +72,9 @@ export default {
     let turn = 0
 
     async function load() {
-      const mine = ++turn
-      const key = props.entry.key
+      turn += 1
+      const mine = turn
+      const {key} = props.entry
       refused.value = false
       problem.value = ''
       answer.value = null
@@ -143,83 +148,71 @@ export default {
 </script>
 
 <template>
-<dialog-box :title="entry.label" wide tall @close="$emit('close')">
-  <div class="debug-panel">
-    <p v-if="refused" class="debug-unavailable">{{ t('Not available') }}</p>
-    <p v-else-if="problem" class="debug-problem" role="alert">{{ problem }}</p>
-    <p v-else-if="loading" class="muted">{{ t('Cooking...') }}</p>
-    <template v-else-if="entry.key === 'fields'">
-      <debug-table :columns="fieldsColumns" :rows="fieldsRows"></debug-table>
-    </template>
-    <template v-else-if="entry.key === 'record'">
-      <record-facts :record="factsRecord" :fields="factsFields"></record-facts>
-    </template>
-    <template v-else-if="answer">
-      <template v-if="entry.key === 'view'">
-        <template v-if="answer.view">
-          <p class="debug-view-name muted">{{ answer.view.name }} <code>#{{ answer.view.id }}</code></p>
-          <div class="debug-view-head">
-            <h3 class="debug-section-name">{{ t('View as written') }}</h3>
-          </div>
-          <view-tree :arch="answer.view.arch || ''"></view-tree>
-          <template v-if="answer.view.combined">
+  <DialogBox :title="entry.label" wide tall @close="$emit('close')">
+    <div class="debug-panel">
+      <p v-if="refused" class="debug-unavailable">{{ t('Not available') }}</p>
+      <p v-else-if="problem" class="debug-problem" role="alert">{{ problem }}</p>
+      <p v-else-if="loading" class="muted">{{ t('Cooking...') }}</p>
+      <template v-else-if="entry.key === 'fields'">
+        <DebugTable :columns="fieldsColumns" :rows="fieldsRows" />
+      </template>
+      <template v-else-if="entry.key === 'record'">
+        <RecordFacts :record="factsRecord" :fields="factsFields" />
+      </template>
+      <template v-else-if="answer">
+        <template v-if="entry.key === 'view'">
+          <template v-if="answer.view">
+            <p class="debug-view-name muted">{{ answer.view.name }} <code>#{{ answer.view.id }}</code></p>
+            <div class="debug-view-head">
+              <h3 class="debug-section-name">{{ t('View as written') }}</h3>
+            </div>
+            <ViewTree :arch="answer.view.arch || ''" />
+            <template v-if="answer.view.combined">
+              <h3 class="debug-inherited-name">{{ t('Finished view') }}</h3>
+              <ViewTree :arch="answer.view.combined" />
+            </template>
+          </template>
+          <p v-else class="debug-unavailable">{{ t('Not available') }}</p>
+        </template>
+        <template v-else-if="entry.key === 'combined'">
+          <ViewTree v-if="answer.view" :arch="answer.view.combined || ''" />
+          <p v-else class="debug-unavailable">{{ t('Not available') }}</p>
+        </template>
+        <template v-else-if="entry.key === 'inherited'">
+          <p v-if="!inherited.length" class="muted">{{ t('No inherited views.') }}</p>
+          <section v-for="one in inherited" :key="one.id" class="debug-inherited-view">
+            <div class="debug-view-head">
+              <h3 class="debug-inherited-name">{{ one.name }} <span class="debug-inherited-app muted">{{ one.app }}</span></h3>
+            </div>
+            <ViewTree :arch="one.arch" />
+          </section>
+          <template v-if="answer.view && answer.view.combined">
             <h3 class="debug-inherited-name">{{ t('Finished view') }}</h3>
-            <view-tree :arch="answer.view.combined"></view-tree>
+            <ViewTree :arch="answer.view.combined" />
           </template>
         </template>
-        <p v-else class="debug-unavailable">{{ t('Not available') }}</p>
-      </template>
-      <template v-else-if="entry.key === 'combined'">
-        <view-tree v-if="answer.view" :arch="answer.view.combined || ''"></view-tree>
-        <p v-else class="debug-unavailable">{{ t('Not available') }}</p>
-      </template>
-      <template v-else-if="entry.key === 'inherited'">
-        <p v-if="!inherited.length" class="muted">{{ t('No inherited views.') }}</p>
-        <section v-for="one in inherited" :key="one.id" class="debug-inherited-view">
-          <div class="debug-view-head">
-            <h3 class="debug-inherited-name">{{ one.name }} <span class="debug-inherited-app muted">{{ one.app }}</span></h3>
-          </div>
-          <view-tree :arch="one.arch"></view-tree>
-        </section>
-        <template v-if="answer.view && answer.view.combined">
-          <h3 class="debug-inherited-name">{{ t('Finished view') }}</h3>
-          <view-tree :arch="answer.view.combined"></view-tree>
-        </template>
-      </template>
-      <template v-else-if="entry.key === 'search'">
-        <template v-if="answer.search">
-          <p class="debug-view-name muted">{{ answer.search.name }} <code>#{{ answer.search.id }}</code></p>
-          <view-tree :arch="answer.search.arch || ''"></view-tree>
-          <template v-if="answer.search.combined && answer.search.combined !== answer.search.arch">
-            <h3 class="debug-inherited-name">{{ t('Finished view') }}</h3>
-            <view-tree :arch="answer.search.combined"></view-tree>
+        <template v-else-if="entry.key === 'search'">
+          <template v-if="answer.search">
+            <p class="debug-view-name muted">{{ answer.search.name }} <code>#{{ answer.search.id }}</code></p>
+            <ViewTree :arch="answer.search.arch || ''" />
+            <template v-if="answer.search.combined && answer.search.combined !== answer.search.arch">
+              <h3 class="debug-inherited-name">{{ t('Finished view') }}</h3>
+              <ViewTree :arch="answer.search.combined" />
+            </template>
           </template>
+          <p v-else class="debug-unavailable">{{ t('Not available') }}</p>
         </template>
-        <p v-else class="debug-unavailable">{{ t('Not available') }}</p>
+        <template v-else-if="entry.key === 'action'">
+          <DebugTable v-if="answer.action" :columns="actionColumns" :rows="actionRows" />
+          <p v-else class="muted">{{ t('This screen has no action.') }}</p>
+        </template>
+        <template v-else-if="entry.key === 'access'">
+          <DebugTable :columns="accessColumns" :rows="accessRows" />
+        </template>
+        <template v-else-if="entry.key === 'rules'">
+          <DebugTable :columns="ruleColumns" :rows="ruleRows" />
+        </template>
       </template>
-      <template v-else-if="entry.key === 'action'">
-        <debug-table v-if="answer.action" :columns="actionColumns" :rows="actionRows"></debug-table>
-        <p v-else class="muted">{{ t('This screen has no action.') }}</p>
-      </template>
-      <template v-else-if="entry.key === 'access'">
-        <debug-table :columns="accessColumns" :rows="accessRows"></debug-table>
-      </template>
-      <template v-else-if="entry.key === 'rules'">
-        <debug-table :columns="ruleColumns" :rows="ruleRows"></debug-table>
-      </template>
-    </template>
-  </div>
-</dialog-box>
+    </div>
+  </DialogBox>
 </template>
-
-<style>
-.debug-panel { display: flex; flex-direction: column; gap: 10px; white-space: normal; }
-.debug-unavailable { margin: 0; color: var(--ink-soft); }
-.debug-problem { margin: 0; color: var(--danger); }
-.debug-view-name { margin: 0; font-size: 12px; }
-.debug-view-head { display: flex; align-items: center; gap: 8px; }
-.debug-section-name { margin: 0; font-size: 13px; }
-.debug-inherited-view { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
-.debug-inherited-name { margin: 0; font-size: 14px; }
-.debug-inherited-app { margin-left: 6px; font-size: 12px; font-weight: 400; }
-</style>

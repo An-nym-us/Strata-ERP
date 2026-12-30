@@ -1,9 +1,15 @@
 // The settings apps declare, checked when the models are put together: each is a field that holds one value that can be
 // written as text, its name is not taken twice, and its options fit. Anything else fails the install, naming it.
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
+#include "models/Field.h"
+#include "models/ModelClass.h"
+#include "models/Registry.h"
 #include "settings/SettingParts.h"
 
+#include <cstdint>
 #include <map>
-#include <set>
+#include <string>
 
 namespace Strata::Core
 {
@@ -18,16 +24,28 @@ namespace Strata::Core
 				: ModelRegistry(InModelRegistry), Settings(InSettings), Switches(InSwitches)
 			{
 			}
+			FSettingDeclarations(const FSettingDeclarations&) = delete;
+			FSettingDeclarations& operator=(const FSettingDeclarations&) = delete;
+			FSettingDeclarations(FSettingDeclarations&&) = delete;
+			FSettingDeclarations& operator=(FSettingDeclarations&&) = delete;
+			~FSettingDeclarations() = default;
 
 			void Add(FModelClass& Model, FField& Field)
 			{
 				RequireKeepable(Model, Field);
 				const bool bUser = Model.NameText == UserModel;
 				FSetting Setting;
-				Setting.Level = bUser ? FSetting::User : (Field.bForDatabase ? FSetting::Database : FSetting::Company);
+				if (bUser)
+				{
+					Setting.Level = FSetting::User;
+				}
+				else if (Field.bForDatabase)
+				{
+					Setting.Level = FSetting::Database;
+				}
 				Setting.Model = &Model;
 				Setting.Slot = Field.Slot;
-				Setting.bSecret = (Field.Flags & ST_FF_SECRET) != 0;
+				Setting.bSecret = HasFlag(Field.Flags, ST_FF_SECRET);
 				// It is there for whoever may open the screen: CurrentValues sends no more than whether it has a value.
 				Field.Flags &= ~static_cast<uint32_t>(ST_FF_SECRET);
 				RequireDefaultFits(Model, Field, Setting.bSecret);
@@ -66,8 +84,8 @@ namespace Strata::Core
 			// One value, that can be written as text.
 			static void RequireKeepable(const FModelClass& Model, const FField& Field)
 			{
-				static const std::set<uint32_t> Kinds = {ST_F_BOOL, ST_F_INT, ST_F_FLOAT, ST_F_CHAR, ST_F_TEXT, ST_F_SELECTION, ST_F_DATE, ST_F_DATETIME, ST_F_MANY2ONE};
-				if (!Kinds.count(Field.Type) || Field.Computed())
+				static constexpr auto Kinds = FixedSet<uint32_t>({ST_F_BOOL, ST_F_INT, ST_F_FLOAT, ST_F_CHAR, ST_F_TEXT, ST_F_SELECTION, ST_F_DATE, ST_F_DATETIME, ST_F_MANY2ONE});
+				if (!Kinds.contains(Field.Type) || Field.Computed())
 				{
 					throw FError(Named(Model, Field) + " cannot be kept: a setting is a Boolean, Integer, Float, Char, Text, Selection, Date, Datetime or Many2one field, not worked out from others");
 				}
@@ -100,7 +118,7 @@ namespace Strata::Core
 				{
 					throw FError(Named(Model, Field) + ": a record cannot be given as a Default()");
 				}
-				if (!Field.LinkedModel || Field.LinkedModel->bAbstract) // untested (without "!Field.LinkedModel"): a link to a model that is not there is refused before, as every field's is
+				if ((Field.LinkedModel == nullptr) || Field.LinkedModel->bAbstract) // untested (without "!Field.LinkedModel"): a link to a model that is not there is refused before, as every field's is
 				{
 					throw FError(Named(Model, Field) + " links to '" + NameToText(Field.Comodel) + "', which holds no records here");
 				}
@@ -126,7 +144,7 @@ namespace Strata::Core
 				{
 					return;
 				}
-				if (Field.Type != ST_F_BOOL || Setting.Level != FSetting::Database || Field.ImpliedGroup.find('.') == std::string::npos)
+				if (Field.Type != ST_F_BOOL || Setting.Level != FSetting::Database || !Strata::HasPart(Field.ImpliedGroup, '.'))
 				{ // one company's choice cannot say what a screen that shows several looks like
 					throw FError(Named(Model, Field) + ": ImpliedGroup(\"app.role\") is for a Boolean setting with ForDatabase()");
 				}
@@ -138,8 +156,8 @@ namespace Strata::Core
 
 			const FRegistry& ModelRegistry;
 			std::map<st_name, FSetting>& Settings;
-			std::map<std::string, st_name>& Switches; // a role name a yes-or-no setting answers for -> the setting
-			std::map<std::string, st_name> Replaced;  // an ir.config_parameter key -> the setting that takes its place
+			std::map<std::string, st_name>& Switches;  // a role name a yes-or-no setting answers for -> the setting
+			std::map<std::string, st_name> Replaced{}; // an ir.config_parameter key -> the setting that takes its place
 		};
 	} // namespace
 

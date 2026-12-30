@@ -18,4 +18,12 @@
         <field name="interval_type">minutes</field>
         <field name="listens" eval="True"/>
     </record>
+    <!-- Letters nobody sorted: what they say goes after 90 days (mail.tray_days), the note that they came after twice as long. -->
+    <record id="ir_cron_mail_clear" model="ir.cron">
+        <field name="name">Clear emails nobody sorted</field>
+        <field name="model">mail.received</field>
+        <field name="method">_cron_clear</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">days</field>
+    </record>
 </odoo>

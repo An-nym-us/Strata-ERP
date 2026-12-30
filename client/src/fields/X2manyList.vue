@@ -2,90 +2,190 @@
 // The lines of a record (a one2many field) inside its form: an order's lines,
 // a contact's orders. Drawn from the <list> written inside the field, or from
 // the other model's own list view. With editable="bottom" the lines are typed
-// in place and saved with the record.
-import { computed, inject, onMounted, reactive } from 'vue'
+// in place and saved with the record. A new line starts with what the field's context gives it
+// (context="{'default_location_id': location_id}"). The buttons in the list's <header> are for the
+// lines ticked, as those of a list of its own are for the rows picked there. A grip (widget="handle") puts a line elsewhere:
+// the lines' numbers follow and are saved with the record. On a phone the lines are cards, as the
+// records of a list are, and one is typed in on a sheet of its own (X2manyRow.vue).
+import { computed, inject, markRaw, nextTick, onMounted, reactive } from 'vue'
 
-import { api } from '../server/api.js'
+import { session } from '../server/api.js'
+import { namesIn, startingValues } from '../forms/editing.js'
+import { cardFields } from '../lists/card-fields.js'
+import { device } from '../shared/device.js'
 import { isMany, isNumber } from '../shared/format.js'
 import { formatNumber } from '../server/moments.js'
-import { attempt, loadViews } from '../shared/store.js'
-import { listColumns, rowNames } from '../views/views.js'
+import { attempt, loadViews, showWarning } from '../shared/store.js'
+import { holds, written } from '../views/pyexpr.js'
+import { gripIn, movedTo, numbersInOrder, withoutGrip } from '../lists/row-order.js'
+import { useShownColumns } from '../lists/shown-columns.js'
+import { listColumns, offered, rowNames } from '../views/views.js'
+import { t } from '../shared/texts.js'
+import ColumnsMenu from '../lists/ColumnsMenu.vue'
+import FieldCard from '../debug/FieldCard.vue'
+import RowGrip from '../lists/RowGrip.vue'
+import X2manyRow from './X2manyRow.vue'
 
 const SHOWN = 200 // lines read at once; a record with more shows how many are left out
 
-let nextKey = 1
+let lastKey = 0
+// What Vue knows a line by: a number no line has had yet.
+const newKey = () => {
+  lastKey += 1
+  return lastKey
+}
 
 export default {
   name: 'X2manyList',
+
+  components: {
+    ColumnsMenu, FieldCard, RowGrip,
+
+    get X2manyRow() {
+      return X2manyRow // each draws the other: it is there once both are read
+    },
+  },
+
   props: { node: Object, field: Object, readonly: Boolean },
-  setup(props) {
+
+  setup(props, { expose }) {
+    expose({})
     const form = inject('form')
-    const name = props.field.name
-    const state = reactive({ columns: [], fields: {}, editable: false, ready: false, hiddenCount: 0, may: {} })
-    let arch = null // the list its columns come from
-    const lines = computed(() => (form.lines[name] || []).filter((line) => !line.removed))
+    const name = computed(() => props.field.name) // another field's lines are another list's (its key, FieldWidget.vue)
+    // `arch`: the list its columns come from; `ticked`: the ids of the saved lines a button in its header is for.
+    const state = reactive({ arch: null, fields: {}, editable: false, ready: false, hiddenCount: 0, may: {}, ticked: [], added: 0 }) // added: the key of the line just made
+    const parentNames = computed(() => ({ parent: form.values }))
+    // The column that points back at this record says nothing here. What is hidden follows the record's values as they are typed.
+    const every = computed(() => (state.arch ? listColumns(state.arch, state.fields, parentNames.value).filter((column) => column.name !== props.field.inverse && !isMany(column.field)) : []))
+    const { shown: columns, optional, chosen, toggle: toggleColumn } = useShownColumns(() => `${form.model}/${name.value}`, () => withoutGrip(every.value))
+    const card = computed(() => cardFields(columns.value))
+    const lines = computed(() => (form.lines[name.value] || []).filter((line) => !line.removed))
     // Lines are typed in place only by someone who may change records of their model.
     const canEdit = computed(() => state.editable && !props.readonly && state.may.write === true)
+
+    // The number the lines stand in order by, for whoever may change it; not where some lines are left out: theirs would clash.
+    const grip = computed(() => (canEdit.value && !state.hiddenCount ? gripIn(every.value) : null))
+    let before = null // the lines as they stood when one was picked up
+    const moveLine = (line, steps) => {
+      const shown = lines.value
+      const from = shown.indexOf(line)
+      const to = from + steps
+      if (to < 0 || to >= shown.length) {
+        return
+      }
+      before ||= form.lines[name.value]
+      form.lines[name.value] = [...movedTo(shown, from, to), ...before.filter((one) => one.removed)]
+    }
+    const putBack = () => {
+      form.lines[name.value] = before || form.lines[name.value]
+      before = null
+    }
+    const keepOrder = () => {
+      if (before) {
+        const { name: number } = grip.value
+        const numbers = numbersInOrder(lines.value.map((line) => line.values[number] || 0))
+        lines.value.forEach((line, at) => (line.values[number] = numbers[at]))
+        form.touched += 1
+      }
+      before = null
+    }
 
     onMounted(() =>
       attempt(async () => {
         const inner = props.node.children.find((child) => child.tag === 'list' || child.tag === 'tree')
         const screens = await loadViews(props.field.model, [[false, 'list']])
-        arch = inner || screens.list
+        state.arch = markRaw(inner || screens.list)
         state.fields = screens.fields
-        state.may = screens.may
-        // The column that points back at this record says nothing here.
-        state.columns = listColumns(arch, screens.fields).filter((column) => column.name !== props.field.inverse && !isMany(column.field))
-        state.editable = Boolean(arch.attrs.editable)
-        form.lineFields[name] = screens.fields
-        if (!form.lines[name]) {
-          const ids = form.values[name] || []
-          const names = rowNames(arch, screens.fields)
+        state.may = offered(state.arch, screens.may) // what the person may do and the list offers
+        state.editable = Boolean(state.arch.attrs.editable)
+        form.lineFields[name.value] = screens.fields
+        const { lines: held } = form // others stand in their place once the form is read again: these come too late then
+        const ids = form.values[name.value] || []
+        if (!held[name.value]) {
+          const names = rowNames(state.arch, screens.fields)
           const got = ids.length ? await form.ask(props.field.model, 'read', { ids: ids.slice(0, SHOWN), fields: names }) : { records: [] }
-          form.lines[name] = got.records.map((record) => ({ key: nextKey++, id: record.id, values: record, original: { ...record }, removed: false }))
-          state.hiddenCount = Math.max(0, ids.length - SHOWN)
+          held[name.value] ??= got.records.map((record) => ({ key: newKey(), id: record.id, values: record, original: { ...record }, removed: false }))
         }
-        state.ready = true
+        Object.assign(state, { hiddenCount: Math.max(0, ids.length - SHOWN), ready: true })
       }),
     )
 
+    // What the field's context says, of the record's values; an expression that names what is not there says nothing.
+    const context = computed(() => written(props.node.attrs.context, { ...namesIn(form), id: form.id || null, active_id: form.id || null, uid: session.user ? session.user.uid : 0 }, {}))
+    // A line's reactions are worked out in that context, and as a line of this record once it is saved.
+    const beside = computed(() => ({ context: context.value, values: form.id && Object.hasOwn(state.fields, props.field.inverse) ? { [props.field.inverse]: form.id } : {} }))
     const add = () =>
       attempt(async () => {
-        const defaults = (await api.model(props.field.model, 'default_get', {})).values || {}
-        const values = {}
-        for (const one of rowNames(arch, state.fields)) {
-          values[one] = one in defaults ? defaults[one] : null
+        const { lines: held } = form
+        const { values, warning } = await startingValues(props.field.model, state.fields, rowNames(state.arch, state.fields), context.value, beside.value.values)
+        if (held !== form.lines) {
+          return // the form was read again since
         }
-        form.lines[name].push({ key: nextKey++, id: 0, values, original: {}, removed: false })
+        const last = lines.value.at(-1)
+        if (grip.value && last) {
+          values[grip.value.name] = Math.max(values[grip.value.name] || 0, last.values[grip.value.name] || 0) // it stays the last one
+        }
+        const key = newKey()
+        Object.assign(state, { added: key })
+        held[name.value].push({ key, id: 0, values, original: {}, removed: false })
         form.touched += 1
+        nextTick().then(() => (state.added = 0)) // its sheet opens once: not again when the lines are drawn anew
+        showWarning(warning)
       })
+    const buttons = computed(() => {
+      const header = state.arch && state.arch.children.find((node) => node.tag === 'header')
+      return (header ? header.children : []).filter((node) => node.tag === 'button' && node.attrs.type === 'object' && !holds(node.attrs.invisible, parentNames.value))
+    })
+    const saved = computed(() => lines.value.filter((line) => line.id).map((line) => line.id))
+    const picked = computed(() => state.ticked.filter((id) => saved.value.includes(id)))
+    const tick = (id) => (state.ticked = state.ticked.includes(id) ? state.ticked.filter((one) => one !== id) : [...state.ticked, id])
+    const tickAll = () => (state.ticked = picked.value.length === saved.value.length ? [] : [...saved.value])
+    const press = (node) => form.pressLines(node, props.field.model, picked.value)
     const remove = (line) => {
       if (line.id) {
         line.removed = true
       } else {
-        form.lines[name].splice(form.lines[name].indexOf(line), 1)
+        form.lines[name.value].splice(form.lines[name.value].indexOf(line), 1)
       }
       form.touched += 1
     }
-    return { state, lines, canEdit, add, remove, isNumber, formatNumber }
+    const change = (line, values) => {
+      Object.assign(line.values, values)
+      form.touched += 1
+    }
+    // What the lines are to X2manyRow.vue, drawn as a row or as a card.
+    const kept = computed(() => ({ change, columns: columns.value, fields: state.fields, beside: beside.value, model: props.field.model, editable: canEdit.value, removable: state.may.unlink === true }))
+    return { form, state, device, card, kept, columns, optional, chosen, toggleColumn, lines, grip, moveLine, putBack, keepOrder, canEdit, beside, buttons, saved, picked, tick, tickAll, press, add, remove, isNumber, formatNumber, t }
   },
 }
 </script>
 
 <template>
-<div class="lines">
-  <table v-if="state.ready" class="grid inner">
-    <thead>
-      <tr>
-        <field-card v-for="column in state.columns" :key="column.name" tag="th" :class="{ num: isNumber(column.field) }" :field="column.field" :attrs="column.node.attrs" :model="field.model">{{ column.label }}</field-card>
-        <th v-if="canEdit" class="line-x"></th>
-      </tr>
-    </thead>
-    <tbody>
-      <x2many-row v-for="line in lines" :key="line.key" :line="line" :columns="state.columns" :fields="state.fields" :model="field.model" :editable="canEdit" :removable="state.may.unlink === true" @remove="remove(line)"></x2many-row>
-    </tbody>
-  </table>
-  <div v-if="state.hiddenCount" class="muted lines-more">+ {{ formatNumber(state.hiddenCount) }}</div>
-  <button v-if="state.ready && canEdit && state.may.create" class="btn link" type="button" @click="add">{{ t('Add a line') }}</button>
-</div>
+  <div class="lines">
+    <div v-if="state.ready && buttons.length" class="lines-acts">
+      <button v-for="(button, at) in buttons" :key="at" class="btn" type="button" :disabled="!picked.length || form.busy" @click="press(button)">{{ button.attrs.string || button.attrs.name }}</button>
+      <span v-if="picked.length" class="muted">{{ t('{0} selected', formatNumber(picked.length)) }}</span>
+    </div>
+    <div v-if="state.ready && device.phone" class="cards">
+      <X2manyRow v-for="line in lines" :key="line.key" v-bind="kept" :line="line" :card="card" :starts="line.key === state.added" :picking="buttons.length > 0 && line.id > 0" :picked="picked.includes(line.id)" @pick="tick(line.id)" @remove="remove(line)" />
+    </div>
+    <ColumnsMenu v-if="state.ready" :optional="optional" :chosen="chosen" @pick="toggleColumn" />
+    <div v-if="state.ready && !device.phone" class="lines-frame">
+      <table class="grid inner" :class="{picking: buttons.length, chosen: optional.length}">
+        <thead>
+          <tr>
+            <th v-if="grip" class="grip-cell" />
+            <th v-if="buttons.length" class="check"><input type="checkbox" :checked="saved.length > 0 && picked.length === saved.length" :disabled="!saved.length" :aria-label="t('Select all')" @change="tickAll"></th>
+            <FieldCard v-for="column in columns" :key="column.name" tag="th" :class="{num: isNumber(column.field)}" :field="column.field" :attrs="column.node.attrs" :model="field.model">{{ column.label }}</FieldCard>
+            <th v-if="canEdit" class="line-x" />
+          </tr>
+        </thead>
+        <tbody>
+          <X2manyRow v-for="line in lines" :key="line.key" v-bind="kept" :line="line" @remove="remove(line)"><td v-if="grip" class="grip-cell"><RowGrip @move="moveLine(line, $event)" @keep="keepOrder" @back="putBack" /></td><td v-if="buttons.length" class="check" @click.stop><input v-if="line.id" type="checkbox" :checked="picked.includes(line.id)" :aria-label="t('Select')" @change="tick(line.id)"></td></X2manyRow>
+        </tbody>
+      </table>
+    </div>
+    <div v-if="state.hiddenCount" class="lines-more muted">+ {{ formatNumber(state.hiddenCount) }}</div>
+    <button v-if="state.ready && canEdit && state.may.create" class="add-line btn link" type="button" @click="add">{{ t('Add a line') }}</button>
+  </div>
 </template>

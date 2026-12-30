@@ -32,7 +32,7 @@ export function firstWeekday(language = typeof navigator === 'object' ? navigato
 
 const at = (year, month, day = 1) => Date.UTC(year, month, day)
 export const dayOf = (face) => Math.floor(face / DAY) * DAY
-export const weekStart = (face, first) => dayOf(face) - ((new Date(face).getUTCDay() - first + 7) % 7) * DAY
+export const weekStart = (face, first) => dayOf(face) - (((new Date(face).getUTCDay() - first + 7) % 7) * DAY)
 
 // The time a scale shows around a moment: { start, stop }, its end not included.
 export function windowOf(scale, face, first = 1) {
@@ -46,11 +46,11 @@ export function windowOf(scale, face, first = 1) {
     case 'month':
       return { start: at(year, month), stop: at(year, month + 1) }
     case 'week':
-      return { start: weekStart(face, first), stop: weekStart(face, first) + 7 * DAY }
+      return { start: weekStart(face, first), stop: weekStart(face, first) + (7 * DAY) }
     case 'day':
       return { start: dayOf(face), stop: dayOf(face) + DAY }
     default:
-      return { start: Math.floor(face / HOUR) * HOUR, stop: Math.floor(face / HOUR) * HOUR + HOUR }
+      return { start: Math.floor(face / HOUR) * HOUR, stop: (Math.floor(face / HOUR) * HOUR) + HOUR }
   }
 }
 
@@ -58,10 +58,10 @@ export function windowOf(scale, face, first = 1) {
 export function stepped(scale, face, count) {
   const months = { year: 12, quarter: 3, month: 1 }[scale]
   if (!months) {
-    return face + count * { week: 7 * DAY, day: DAY, hour: HOUR }[scale]
+    return face + (count * { week: 7 * DAY, day: DAY, hour: HOUR }[scale])
   }
   const day = new Date(face)
-  const month = day.getUTCMonth() + count * months
+  const month = day.getUTCMonth() + (count * months)
   const last = new Date(at(day.getUTCFullYear(), month + 1, 0)).getUTCDate()
   return at(day.getUTCFullYear(), month, Math.min(day.getUTCDate(), last)) + (face - dayOf(face))
 }
@@ -70,6 +70,11 @@ const worded = (face, how) => new Intl.DateTimeFormat(session.lang || 'en', { ..
 export const monthName = (face, how = 'long') => worded(face, { month: how })
 export const weekdayName = (face, how = 'short') => worded(face, { weekday: how })
 export const timeText = (face) => shownTime(new Date(face).getUTCHours(), new Date(face).getUTCMinutes())
+
+// The moment now, on the person's clock.
+export const nowFace = () => faceOf(Date.now())
+// A day said short, "12 Mar" or "Mar 12" as the person's language has it, with its year when that is not this one.
+export const dayText = (face, now = nowFace()) => worded(face, { day: 'numeric', month: 'short', ...(new Date(face).getUTCFullYear() === new Date(now).getUTCFullYear() ? {} : { year: 'numeric' }) })
 const dateText = (face) => formatDate(new Date(face).toISOString())
 
 // What the window is called, above the view.
@@ -90,28 +95,41 @@ export function windowName(scale, { start, stop }) {
   }
 }
 
+// How far a chart wider than the screen starts scrolled: so that now stands in the middle of the part in sight, with what is late
+// just before it. `nowAt`: where now is, null when another time is shown, which starts at its beginning.
+export const scrolledTo = (nowAt, inSight) => (nowAt === null ? 0 : Math.max(0, nowAt - (inSight / 2)))
+
+const LETTER = 7 // pixels: about as wide as a letter of a column's name is
+// Every how many columns of a Gantt chart one is named, so that each name has room: 1 on a wide screen, more on a phone,
+// always such that the same hours or months are named again.
+export function namedEvery(cells, width) {
+  const longest = Math.max(...cells.map((one) => one.label.length))
+  const room = width / cells.length
+  return [1, 2, 3, 4, 6].find((step) => step * room >= longest * LETTER) || 12
+}
+
 // The divisions of a Gantt chart's window: `cells`, the columns, under `heads`, what several of
 // them are part of. Each: { start, stop, label, off } (off: a weekend).
 export function divisions(scale, window, first = 1) {
-  const cut = (next, label, from = window.start) => {
+  const cut = (after, label, from = window.start) => {
     const out = []
-    for (let start = from; start < window.stop; start = next(start)) {
-      const [begin, stop] = [Math.max(start, window.start), Math.min(next(start), window.stop)]
+    for (let start = from; start < window.stop; start = after(start)) {
+      const [begin, stop] = [Math.max(start, window.start), Math.min(after(start), window.stop)]
       out.push({ start: begin, stop, label: label(start), off: stop - begin <= DAY && [0, 6].includes(new Date(begin).getUTCDay()) })
     }
     return out
   }
   const by = (length) => (start) => start + length
   const month = (start) => stepped('month', start, 1)
-  const hours = (start) => timeText(start).replace(':00', '').replace(/^0(?=\d )/, '') // "9 AM", or "09" where the day has 24
+  const hours = (start) => timeText(start).replace(':00', '').replace(/^0(?=\d )/u, '') // "9 AM", or "09" where the day has 24
   const days = (how) => cut(by(DAY), (start) => worded(start, how))
   switch (scale) {
     case 'year':
-      return { heads: cut((start) => stepped('quarter', start, 1), (start) => `Q${new Date(start).getUTCMonth() / 3 + 1}`), cells: cut(month, (start) => monthName(start, 'short')) }
+      return { heads: cut((start) => stepped('quarter', start, 1), (start) => `Q${(new Date(start).getUTCMonth() / 3) + 1}`), cells: cut(month, (start) => monthName(start, 'short')) }
     case 'quarter':
-      return { heads: cut(month, (start) => monthName(start)), cells: cut(by(7 * DAY), (start) => `W${weekOf(new Date(start + ((8 - first) % 7) * DAY))}`, weekStart(window.start, first)) }
+      return { heads: cut(month, (start) => monthName(start)), cells: cut(by(7 * DAY), (start) => `W${weekOf(new Date(start + (((8 - first) % 7) * DAY)))}`, weekStart(window.start, first)) }
     case 'month':
-      return { heads: cut(by(7 * DAY), (start) => `W${weekOf(new Date(start + ((8 - first) % 7) * DAY))}`, weekStart(window.start, first)), cells: days({ day: 'numeric' }) }
+      return { heads: cut(by(7 * DAY), (start) => `W${weekOf(new Date(start + (((8 - first) % 7) * DAY)))}`, weekStart(window.start, first)), cells: days({ day: 'numeric' }) }
     case 'week':
       return { heads: days({ weekday: 'short', day: 'numeric' }), cells: cut(by(6 * HOUR), hours) }
     case 'day':
@@ -143,6 +161,10 @@ export function timeParts(arch, fields) {
     rows: own((attrs.default_group_by || '').split(',')[0].trim()),
     before: own(attrs.dependency_field), // what a record waits for
     after: own(attrs.dependency_inverted_field), // what waits for it
+    done: own(attrs.done_field), // has a value once a record is done
+    whole: own(attrs.whole_field), // what a record is part of, whose end its records decide
+    firstStart: own(attrs.first_date_start), // when it was planned first
+    firstStop: own(attrs.first_date_stop),
     scale: attrs.mode || attrs.default_scale || 'month',
     scales: (attrs.scales || '').split(',').map((one) => one.trim()).filter((one) => SCALES.includes(one)),
     most: Number(attrs.event_limit) || 0,
@@ -152,7 +174,7 @@ export function timeParts(arch, fields) {
   }
   const dated = parts.start ? fields[parts.start].type : ''
   const named = Object.hasOwn(fields, 'name') ? ['name'] : []
-  const names = [...named, parts.start, parts.stop, parts.delay, parts.allDay, parts.tint, parts.progress, parts.rows, parts.before, parts.after, ...shown.map((node) => node.attrs.name)]
+  const names = [...named, parts.start, parts.stop, parts.delay, parts.allDay, parts.tint, parts.progress, parts.rows, parts.before, parts.after, parts.done, parts.whole, parts.firstStart, parts.firstStop, ...shown.map((node) => node.attrs.name)]
   return { ...parts, type: dated, names: [...new Set(names.filter(Boolean))] }
 }
 
@@ -161,7 +183,7 @@ export function timeParts(arch, fields) {
 export function inWindow(parts, { start, stop }, points = true) {
   const value = (face) => valueOfFace(face, parts.type)
   const [from, to] = [value(start), value(stop)]
-  const begins = [[parts.start, '>=', parts.delay ? value(start - 31 * DAY) : from], [parts.start, '<', to]]
+  const begins = [[parts.start, '>=', parts.delay ? value(start - (31 * DAY)) : from], [parts.start, '<', to]]
   if (!parts.stop) {
     return begins
   }
@@ -190,6 +212,9 @@ export function timesOf(record, parts, points = true) {
   const stop = last ? faceOfValue(last) : start + (parts.delay && record[parts.delay] ? record[parts.delay] * HOUR : HOUR)
   return { start, stop: Math.max(stop, start), whole }
 }
+
+// When a record was planned first, as timesOf; null where the view keeps no first plan or the record has none.
+export const firstTimesOf = (record, parts) => (parts.firstStart && parts.firstStop ? timesOf(record, { ...parts, start: parts.firstStart, stop: parts.firstStop }, false) : null)
 
 // The values that put a record there. What it has no field for, and a time it did not have, is left out.
 export function valuesAt(parts, { start, stop, whole }, record = null) {
@@ -220,6 +245,30 @@ export function spanText({ start, stop, whole }) {
     return one
   }
   return `${one} – ${dayOf(start) === dayOf(stop) ? '' : `${dateText(stop)} `}${timeText(stop)}`
+}
+
+function agendaTime({ start, stop, whole }) {
+  if (whole) {
+    return stop - start <= DAY ? t('All day') : t('until {0}', dateText(stop - DAY))
+  }
+  if (dayOf(start) === dayOf(stop)) {
+    return stop === start ? timeText(start) : `${timeText(start)} – ${timeText(stop)}`
+  }
+  return `${timeText(start)}, ${t('until {0}', `${dateText(stop)} ${timeText(stop)}`)}`
+}
+
+// A phone's agenda: the events under the day they begin on, the soonest first. Of an event over several days each says
+// when it ends; one of the day alone says its times. Gives [{ day, label, events: [{ event, when }] }].
+export function agendaOf(events) {
+  const days = new Map()
+  for (const event of [...events].sort((one, other) => one.start - other.start)) {
+    const day = dayOf(event.start)
+    if (!days.has(day)) {
+      days.set(day, { day, label: worded(day, { weekday: 'long', month: 'long', day: 'numeric' }), events: [] })
+    }
+    days.get(day).events.push({ event, when: agendaTime(event) })
+  }
+  return [...days.values()]
 }
 
 // The number of the colour a value has: a colour's own number, or one that the same value always
@@ -266,11 +315,11 @@ export function weeksOf(window, first) {
 // its last lane to the words that say so.
 export function rowOf(events, start, days, most) {
   const bars = events
-    .filter((event) => event.start < start + days * DAY && (event.stop > start || event.start >= start))
+    .filter((event) => event.start < start + (days * DAY) && (event.stop > start || event.start >= start))
     .map((event) => {
       const from = Math.max(0, Math.floor((event.start - start) / DAY))
       const to = Math.min(days, Math.max(from + 1, Math.ceil((event.stop - start) / DAY)))
-      return { event, from, span: to - from, start: from, stop: to, begins: event.start >= start, ends: event.stop <= start + days * DAY }
+      return { event, from, span: to - from, start: from, stop: to, begins: event.start >= start, ends: event.stop <= start + (days * DAY) }
     })
   packLanes(bars)
   const deepest = (day) => Math.max(0, ...bars.filter((bar) => bar.from <= day && day < bar.from + bar.span).map((bar) => bar.lane + 1))
@@ -311,28 +360,43 @@ export function dayOfTimes(events, day, least) {
   return blocks
 }
 
+// Where a time stands in a window `width` pixels wide: { left, width, begins, ends }, cut off at the window's edges and never
+// narrower than `least`; null when none of it is in the window.
+export function placeIn(window, width, { start, stop }, least = 0) {
+  if (start >= window.stop || stop < window.start || (stop === window.start && start < stop)) {
+    return null
+  }
+  const scale = width / (window.stop - window.start)
+  const left = (Math.max(start, window.start) - window.start) * scale
+  return { left, width: Math.max(((Math.min(stop, window.stop) - window.start) * scale) - left, least), begins: start >= window.start, ends: stop <= window.stop }
+}
+
 // The rows of a Gantt chart: each { key, label, value, bars, lanes, top, height } with its bars at
 // { event, left, width, lane, begins, ends } in pixels of a window `width` wide. `groupsOf(event)`
-// gives the rows an event is in, as { key, label, value }.
-export function ganttRows(events, window, width, groupsOf, { lane, pad: edge, least }) {
+// gives the rows an event is in, as { key, label, value }. A bar has its lane for itself also where `takes(event)` says more
+// is drawn of it: { times: [{ start, stop }], beside: pixels after its end }. `head`: room above a row's bars.
+export function ganttRows(events, window, width, groupsOf, { lane, pad: edge, least, head = 0 }, takes = () => ({ times: [], beside: 0 })) {
   const rows = new Map()
-  const scale = width / (window.stop - window.start)
   for (const event of events) {
-    const start = Math.max(event.start, window.start)
-    const stop = Math.min(event.stop, window.stop)
-    const left = (start - window.start) * scale
+    const place = placeIn(window, width, event, least)
+    const { times, beside } = takes(event)
+    const more = times.map((one) => placeIn(window, width, one, least)).filter(Boolean)
+    if (!place && !more.length) {
+      continue
+    }
+    const all = [...(place ? [{ ...place, width: place.width + beside }] : []), ...more]
+    const taken = { start: Math.min(...all.map((one) => one.left)), stop: Math.max(...all.map((one) => one.left + one.width)) }
     for (const group of groupsOf(event)) {
       if (!rows.has(group.key)) {
         rows.set(group.key, { ...group, bars: [] })
       }
-      const wide = Math.max((stop - start) * scale, least)
-      rows.get(group.key).bars.push({ event, key: `${group.key}/${event.id}`, left, width: wide, start: left, stop: left + wide, begins: event.start >= window.start, ends: event.stop <= window.stop })
+      rows.get(group.key).bars.push({ event, key: `${group.key}/${event.id}`, away: !place, ...(place || more[0]), ...taken })
     }
   }
   let top = 0
   return [...rows.values()].map((row) => {
     const lanes = Math.max(1, packLanes(row.bars, 2))
-    const placed = { ...row, lanes, top, height: lanes * lane + 2 * edge }
+    const placed = { ...row, lanes, top, height: (lanes * lane) + (2 * edge) + head }
     top += placed.height
     return placed
   })
@@ -341,8 +405,8 @@ export function ganttRows(events, window, width, groupsOf, { lane, pad: edge, le
 // ---- what waits for what --------------------------------------------------------------------
 
 // Where the records that wait for a moved one must go, each as far as it has to and no further,
-// and those that wait for them in turn. `nodes`: id -> { start, stop, next: [ids] }, the moved one
-// with its new times. Gives [{ id, start, stop }].
+// and those that wait for them in turn; not one that is done. `nodes`: id -> { start, stop, done, next: [ids] },
+// the moved one with its new times. Gives [{ id, start, stop }]. Where all of them keep their gaps: carriedBy (plan.js).
 export function pushedBy(nodes, id) {
   const out = new Map()
   const queue = [id]
@@ -352,7 +416,7 @@ export function pushedBy(nodes, id) {
     for (const next of nodes.get(from).next) {
       const node = nodes.get(next)
       const now = out.get(next) || node
-      if (next !== id && node && node.start !== null && now.start < stop) {
+      if (next !== id && node && !node.done && node.start !== null && now.start < stop) {
         out.set(next, { id: next, start: stop, stop: stop + (node.stop - node.start) })
         queue.push(next)
       }
@@ -360,16 +424,16 @@ export function pushedBy(nodes, id) {
   }
   return [...out.values()]
 }
-
-// The moment now, on the person's clock.
-export const nowFace = () => faceOf(Date.now())
 // A moment in an address: "2026-12-11", or with its hour "2026-12-11T14".
 export const placeText = (face) => new Date(face).toISOString().slice(0, 13).replace('T00', '')
 export function placeFrom(text) {
-  const found = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}))?$/.exec(text)
+  const found = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}))?$/u.exec(text)
   const face = found ? Date.parse(`${found[1]}T${found[2] || '00'}:00:00Z`) : NaN
   return Number.isNaN(face) ? null : face
 }
+
+// What the server grouped by, "2026-12-11" or "2026-12-11 14:00:00" on the person's clock, as a face.
+export const faceFrom = (value) => Date.parse(`${String(value).slice(0, 10)}T${String(value).slice(11, 19) || '00:00:00'}Z`)
 
 // How many records each day has, by the day it is (its face), for a calendar that shows numbers.
 // `groups`: the server's, [["2026-12-11", 5], ...]; without them, counted from the records drawn.
@@ -386,5 +450,3 @@ export function perDay(events, { start, stop }, groups = null) {
   }
   return days
 }
-// What the server grouped by, "2026-12-11" or "2026-12-11 14:00:00" on the person's clock, as a face.
-export const faceFrom = (value) => Date.parse(`${String(value).slice(0, 10)}T${String(value).slice(11, 19) || '00:00:00'}Z`)

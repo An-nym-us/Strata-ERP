@@ -3,11 +3,13 @@
 #pragma once
 
 #include "Harness.h"
+#include "basics/WithoutThrowing.h"
 #include "login/ApiKeys.h"
 #include "login/LoginSlowdown.h"
 #include "login/Passwords.h"
 #include "login/Sessions.h"
 #include "records/Files.h"
+#include "server/ServerRequest.h"
 #include <mutex>
 
 inline const char* const SalPw = "sal's own password";
@@ -40,12 +42,12 @@ inline Strata::Server::FHeaders With(const std::string& Token)
 // The token such headers carry.
 inline std::string TokenOf(const Strata::Server::FHeaders& Who)
 {
-	return Who.empty() ? std::string() : Who[0].second.substr(Who[0].second.find('=') + 1);
+	return Who.empty() ? std::string() : Who.at(0).second.substr(Who.at(0).second.find('=') + 1);
 }
 // The answer to a login.
 inline Strata::Server::FReply In(const std::string& Login, const std::string& Password, const Strata::Server::FHeaders& Headers = {})
 {
-	return SayWhatBrokeLogin(Strata::Server::Handle("POST", "/api/session/login", FJsonDoc{{"login", Login}, {"password", Password}}.dump(), Headers));
+	return SayWhatBrokeLogin(Login, Strata::Server::Handle("POST", "/api/session/login", FJsonDoc{{"login", Login}, {"password", Password}}.dump(), Headers));
 }
 // Asks for an action on a model as someone.
 inline FRemote On(const Strata::Server::FHeaders& Who, const std::string& Model, const std::string& Action, const FJsonDoc& Body = FJsonDoc::object())
@@ -53,32 +55,51 @@ inline FRemote On(const Strata::Server::FHeaders& Who, const std::string& Model,
 	return AskAs(Who, "POST", "/api/models/" + Model + "/" + Action, Body);
 }
 
+// What was answered about one record, status and words, with its number, as "(7)", put as "(N)": what is told of a hidden record and of
+// one that is not there is compared so.
+inline std::string SaidOf(const FRemote& Answer, st_id Record)
+{
+	const std::string Number = "(" + std::to_string(Record) + ")";
+	std::string Said = Answer.Body.dump();
+	for (size_t At = 0; (At = Said.find(Number, At)) != std::string::npos;)
+	{
+		Said.replace(At, Number.size(), "(N)");
+	}
+	return std::to_string(Answer.Status) + " " + Said;
+}
+
 // Files are kept, in a folder of the test's own, for as long as this is there.
 struct FKeptFiles
 {
 	const std::filesystem::path Folder = std::filesystem::temp_directory_path() / ("strata-files-" + Strata::Core::Crypto::Hex(Strata::Core::Crypto::RandomBytes(8)));
-	FKeptFiles()
+	FKeptFiles() noexcept(false)
 	{
 		Strata::Core::SetFileStore(Strata::Core::OpenFolderStore(Folder.string()));
 	}
 	~FKeptFiles()
 	{
-		Strata::Core::SetFileStore(nullptr);
-		std::error_code Ignored;
-		std::filesystem::remove_all(Folder, Ignored);
+		Strata::Core::WithoutThrowing("ending the store of files", []
+		{ Strata::Core::SetFileStore(nullptr); });
+		Strata::Core::WithoutThrowing("deleting the folder of files", [this]
+		{
+			std::error_code Ignored;
+			std::filesystem::remove_all(Folder, Ignored);
+		});
 	}
 	// How many files the store holds.
-	int Count() const
+	[[nodiscard]] int Count() const
 	{
 		int Out = 0;
 		for (const auto& One : std::filesystem::recursive_directory_iterator(Folder))
 		{
-			Out += One.is_regular_file();
+			Out += static_cast<int>(One.is_regular_file());
 		}
 		return Out;
 	}
 	FKeptFiles(const FKeptFiles&) = delete;
+	FKeptFiles(FKeptFiles&&) = delete;
 	FKeptFiles& operator=(const FKeptFiles&) = delete;
+	FKeptFiles& operator=(FKeptFiles&&) = delete;
 };
 
 // Made new at the start of each test. The administrator has AdminPw, unless the test asks for the
@@ -88,12 +109,13 @@ struct FLoginWorld
 	st_id Sal = 0, Sam = 0, Nia = 0, Eva = 0;             // a salesperson with a password, one without, no role, manages users
 	st_id Own = 0, Other = 0, OwnLine = 0, OtherLine = 0; // sal's order and sam's, with a line each
 	st_id Partner = 0, Company = 0;
-	double Time = 1000;        // the slowdown's clock is the tests': a wait is noted and passes at once
-	std::vector<double> Waits; // what it made callers wait
-	std::mutex ClockMutex;     // some tests log in on several threads
+	double Time = 1000;          // the slowdown's clock is the tests': a wait is noted and passes at once
+	std::vector<double> Waits{}; // what it made callers wait
+	std::mutex ClockMutex{};     // some tests log in on several threads
 
-	explicit FLoginWorld(bool bAdminKnown = true, const FStrings& Apps = {"sale", "thide"})
+	explicit FLoginWorld(bool bAdminKnown = true, const FStrings& Apps = {"sale", "thide"}) noexcept(false)
 	{
+		Strata::Server::GRequestSeconds = 3600; // no request of a test is stopped because the computer is busy; one that is about that sets its own
 		Begin(Apps);
 		OwnClock();
 		AsSystem([&](Strata::FEnv& Env)
@@ -141,10 +163,13 @@ struct FLoginWorld
 		});
 	}
 	FLoginWorld(const FLoginWorld&) = delete;
+	FLoginWorld(FLoginWorld&&) = delete;
 	FLoginWorld& operator=(const FLoginWorld&) = delete;
+	FLoginWorld& operator=(FLoginWorld&&) = delete;
 	~FLoginWorld()
 	{
-		Strata::Core::Auth::Slowdown().SetClock(nullptr, nullptr);
+		Strata::Core::WithoutThrowing("giving the slowdown its clock back", []
+		{ Strata::Core::Auth::Slowdown().SetClock(nullptr, nullptr); });
 	}
 	// Forgets the waits so far and who made them; from here on failures of `Most` keys are kept.
 	void OwnClock(size_t Most = Strata::Core::Auth::MostKeys)
@@ -152,11 +177,11 @@ struct FLoginWorld
 		Waits.clear();
 		Strata::Core::Auth::Slowdown().SetClock([this]
 		{
-			std::lock_guard Lock(ClockMutex);
+			std::scoped_lock<std::mutex> const Lock(ClockMutex);
 			return Time;
 		}, [this](double Wait)
 		{
-			std::lock_guard Lock(ClockMutex);
+			std::scoped_lock<std::mutex> const Lock(ClockMutex);
 			Waits.push_back(Wait);
 			Time += Wait;
 		}, Most);

@@ -2,15 +2,15 @@
 // the card goes beside its label, the facts each kind of field tells, and that hover and focus
 // open nothing while debug mode is off.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { nextTick } from 'vue'
-import { loadComponent, moduleOf } from './component.js'
+import { loadComponent, moduleOf, sourceOf } from './component.js'
+import { rememberValues } from './waiting.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
 const { debugMode, debugFromAddress, applyDebugAddress, followDebugAddress } = await import('../src/debug/debug-mode.js')
-const { placeFieldCard } = await import('../src/debug/field-card.js')
+const { placeFieldCard, styleOfPlace } = await import('../src/debug/field-card.js')
 const { fieldFacts } = await import('../src/debug/field-facts.js')
 
 const cardFile = new URL('../src/debug/FieldCard.vue', import.meta.url)
@@ -39,11 +39,12 @@ function fakeWindow(search = '', hash = '') {
     location: { search, hash },
     innerWidth: 1000,
     innerHeight: 800,
-    addEventListener(type, handler, options) {
-      listeners.set(type, [...(listeners.get(type) || []), { handler, capture: options === true }])
+    addEventListener(type, handler, { capture = false, signal } = {}) {
+      listeners.set(type, [...(listeners.get(type) || []), { handler, capture }])
+      signal?.addEventListener('abort', () => listeners.set(type, listeners.get(type).filter((one) => one.handler !== handler)))
     },
-    removeEventListener(type, handler, options) {
-      listeners.set(type, (listeners.get(type) || []).filter((one) => one.handler !== handler || one.capture !== (options === true)))
+    removeEventListener(type, handler) {
+      listeners.set(type, (listeners.get(type) || []).filter((one) => one.handler !== handler))
     },
     count(type) {
       return (listeners.get(type) || []).length
@@ -60,24 +61,19 @@ function fakeWindow(search = '', hash = '') {
 }
 
 async function withWindow(window, run) {
-  const had = Object.hasOwn(globalThis, 'window')
-  const before = globalThis.window
+  const putBack = rememberValues(globalThis, 'window')
   globalThis.window = window
   try {
     return await run()
   } finally {
-    if (had) {
-      globalThis.window = before
-    } else {
-      delete globalThis.window
-    }
+    putBack()
   }
 }
 
 // setup() outside a mounted component warns about onBeforeUnmount; the hooks it would register are
 // not what these tests drive.
 function cardWith(props) {
-  const warn = console.warn
+  const {warn} = console
   console.warn = () => {}
   try {
     return FieldCard.setup({ tag: 'label', help: '', attrs: {}, model: '', ...props })
@@ -112,17 +108,17 @@ test('a setting in the address is remembered in sessionStorage for the tab; no s
   assert.equal(debugMode.on, false)
   assert.equal(applyDebugAddress('?debug=1', '#/a/6'), true)
   assert.equal(debugMode.on, true)
-  assert.equal(sessionStorage.getItem('strata.debug'), '1')
+  assert.equal(globalThis.sessionStorage.getItem('strata.debug'), '1')
   debugMode.on = false
   assert.equal(applyDebugAddress('', '#/a/6/12'), true) // remembered, not the flag that happened to be off
   assert.equal(applyDebugAddress('?debug=0', '#/a/6'), false)
   assert.equal(debugMode.on, false)
-  assert.equal(sessionStorage.getItem('strata.debug'), '0')
+  assert.equal(globalThis.sessionStorage.getItem('strata.debug'), '0')
   assert.equal(applyDebugAddress('', '#/a/6'), false)
   useStorage(memoryStorage())
   assert.equal(applyDebugAddress('', '#/a/6'), false) // another tab remembers nothing
   assert.equal(applyDebugAddress('', '#/a/6?debug=1'), true)
-  assert.equal(sessionStorage.getItem('strata.debug'), '1')
+  assert.equal(globalThis.sessionStorage.getItem('strata.debug'), '1')
   assert.equal(applyDebugAddress(), true) // no location outside a browser: the stored setting stands
 })
 
@@ -156,7 +152,7 @@ test('following the address notices a query typed after the hash, and stops when
     fake.location.hash = '#/a/6?debug=1'
     fake.fire('hashchange')
     assert.equal(debugMode.on, true)
-    assert.equal(sessionStorage.getItem('strata.debug'), '1')
+    assert.equal(globalThis.sessionStorage.getItem('strata.debug'), '1')
     fake.location.hash = '#/a/6?debug=0'
     fake.fire('popstate')
     assert.equal(debugMode.on, false)
@@ -173,6 +169,7 @@ test('the card goes below its trigger, then above near the bottom, and stays ins
   const card = { width: 300, height: 200 }
   const middle = { left: 100, top: 100, right: 180, bottom: 120, width: 80, height: 20 }
   assert.deepEqual(placeFieldCard(middle, card, { width: 1000, height: 800 }), { left: 100, top: 128 })
+  assert.deepEqual(styleOfPlace({ left: 100, top: 128, maxHeight: 0 }), { left: '100px', top: '128px', maxHeight: '0px' }) // a bare number is no length to a browser
   const low = { left: 100, top: 700, right: 180, bottom: 720, width: 80, height: 20 }
   assert.deepEqual(placeFieldCard(low, card, { width: 1000, height: 800 }), { left: 100, top: 492 })
   const right = { left: 900, top: 100, right: 980, bottom: 120, width: 80, height: 20 }
@@ -326,51 +323,42 @@ test('an open card is measured and placed beside its trigger, and keeps its slot
   })
 })
 
-test('the card draws the facts as text, listens to the mouse and focus, and uses only colour variables', () => {
-  const source = readFileSync(cardFile, 'utf8')
-  const colours = readFileSync(new URL('../src/styles/colours.css', import.meta.url), 'utf8')
-  const tokens = new Set([...colours.matchAll(/--[\w-]+(?=\s*:)/g)].map((found) => found[0]))
-  assert.doesNotMatch(source, /\bv-html\b|\binnerHTML\b|\bfetch\s*\(|\bapi\.|\bstore\./)
-  assert.match(source, /<component :is="tag"/)
-  assert.match(source, /<Teleport to="body">/)
-  assert.match(source, /v-if="open && debugMode\.on"/)
-  assert.match(source, /class="field-card" role="tooltip"/)
-  assert.match(source, /<field-facts :field="field" :attrs="attrs" :model="model"><\/field-facts>/)
-  assert.match(source, /@mouseenter="enterCard" @mouseleave="leaveCard" @focusin="focusCard" @focusout="blurCard"/)
-  assert.match(source, /:aria-describedby="open && debugMode\.on \? id : null"/)
-  assert.match(source, /:tabindex="debugMode\.on \? 0 : null"/)
-  assert.match(source, /:title="debugMode\.on \? null : help \|\| null"/)
-  assert.doesNotMatch(source, /\banimation\s*:|\btransition\s*:/) // FieldFacts carries the only motion
-  const style = source.slice(source.indexOf('<style>'))
-  const used = [...style.matchAll(/var\((--[\w-]+)\)/g)].map((found) => found[1])
-  assert.ok(used.length > 0)
-  assert.deepEqual(used.filter((token) => !tokens.has(token)), [])
-  assert.doesNotMatch(style, /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla)\(/)
-  const importsOf = (text) => [...text.matchAll(/^import .* from '([^']+)'$/gm)].map((found) => found[1])
+test('the card draws the facts as text and listens to the mouse and focus', () => {
+  const source = sourceOf(cardFile)
+  assert.doesNotMatch(source, /\bv-html\b|\binnerHTML\b|\bfetch\s*\(|\bapi\.|\bstore\./u)
+  assert.match(source, /<component :is="tag"/u)
+  assert.match(source, /<teleport to="body">/u)
+  assert.match(source, /v-if="open && debugMode\.on"/u)
+  assert.match(source, /class="field-card" role="tooltip"/u)
+  assert.match(source, /<field-facts :field="field" :attrs="attrs" :model="model"><\/field-facts>/u)
+  assert.match(source, /@mouseenter="enterCard" @mouseleave="leaveCard" @focusin="focusCard" @focusout="blurCard"/u)
+  assert.match(source, /:aria-describedby="open && debugMode\.on \? id : null"/u)
+  assert.match(source, /:tabindex="debugMode\.on \? 0 : null"/u)
+  assert.match(source, /:title="debugMode\.on \? null : help \|\| null"/u)
+  const importsOf = (text) => [...text.matchAll(/^import .* from '([^']+)'$/gmu)].map((found) => found[1])
   assert.deepEqual(importsOf(source), ['vue', './debug-mode.js', './field-card.js', './FieldFacts.vue'])
 })
 
 test('form labels and list column headers use the card, and the client follows the address', () => {
-  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const read = (path) => sourceOf(new URL(path, import.meta.url))
   const formNode = read('../src/forms/FormNode.vue')
-  assert.equal((formNode.match(/<field-card\b/g) || []).length, 2)
-  assert.match(formNode, /<field-card tag="label" class="f-label" :class="\{ required \}" :field="field" :attrs="attrs" :model="form\.model" :help="field\.help \|\| ''">/)
-  assert.match(formNode, /<field-card v-else-if="node\.tag === 'label' && labelTarget\.field" tag="label"[^>]*:field="labelTarget\.field" :attrs="labelTarget\.attrs" :model="form\.model"/)
-  assert.doesNotMatch(formNode, /<label class="f-label" :class="\{ required \}"/)
+  assert.equal((formNode.match(/<field-card\b/gu) || []).length, 2)
+  assert.match(formNode, /<field-card tag="label" class="f-label" :class="\{ required \}" :field="field" :attrs="attrs" :model="form\.model" :help="field\.help \|\| ''">/u)
+  assert.match(formNode, /<field-card v-else-if="node\.tag === 'label' && labelTarget\.field" tag="label"[^>]*:field="labelTarget\.field" :attrs="labelTarget\.attrs" :model="form\.model"/u)
+  assert.doesNotMatch(formNode, /<label class="f-label" :class="\{ required \}"/u)
   const list = read('../src/lists/ListView.vue')
-  assert.match(list, /<field-card v-for="column in shownColumns"[^>]*tag="th"[^>]*:field="column\.field" :attrs="column\.node\.attrs" :model="action\.res_model" @click="sortBy\(column\)"/)
-  assert.doesNotMatch(list, /<th v-for="column in shownColumns"/)
+  assert.match(list, /<field-card v-for="column in inTable"[^>]*tag="th"[^>]*:field="column\.field" :attrs="column\.node\.attrs" :model="action\.res_model" @click="sortBy\(column\)"/u)
+  assert.doesNotMatch(list, /<th v-for="column in columns"/u)
   const lines = read('../src/fields/X2manyList.vue')
-  assert.match(lines, /<field-card v-for="column in state\.columns"[^>]*tag="th"[^>]*:field="column\.field" :attrs="column\.node\.attrs" :model="field\.model"/)
-  assert.doesNotMatch(lines, /<th v-for="column in state\.columns"/)
-  assert.match(read('../src/forms/FormView.vue'), /const form = reactive\(\{[\s\S]*?\barch,/)
+  assert.match(lines, /<field-card v-for="column in columns"[^>]*tag="th"[^>]*:field="column\.field" :attrs="column\.node\.attrs" :model="field\.model"/u)
+  assert.doesNotMatch(lines, /<th v-for="column in columns"/u)
+  assert.match(read('../src/forms/FormView.vue'), /const form = reactive\(\{[\s\S]*?\barch,/u)
   const main = read('../src/main.js')
-  assert.match(main, /import FieldCard from '\.\/debug\/FieldCard\.vue'/)
-  assert.match(main, /import \{ applyDebugAddress, followDebugAddress \} from '\.\/debug\/debug-mode\.js'/)
-  assert.match(main, /app\.component\('FieldCard', FieldCard\)/)
-  assert.match(main, /followDebugAddress\(\)/)
-  assert.match(main, /router\.afterEach\(\(\) => applyDebugAddress\(\)\)/)
+  assert.match(main, /import \{ applyDebugAddress, followDebugAddress \} from '\.\/debug\/debug-mode\.js'/u)
+  assert.match(read('../src/parts.js'), /import FieldCard from '\.\/debug\/FieldCard\.vue'/u)
+  assert.match(main, /followDebugAddress\(\)/u)
+  assert.match(main, /router\.afterEach\(\(\) => applyDebugAddress\(\)\)/u)
   for (const file of ['../src/debug/FieldCard.vue', '../src/debug/debug-mode.js', '../src/debug/field-card.js']) {
-    assert.doesNotMatch(read(file), /\bfetch\s*\(|\bapi\.|\bstore\.|XMLHttpRequest/, `${file} asks nothing of the server`)
+    assert.doesNotMatch(read(file), /\bfetch\s*\(|\bapi\.|\bstore\.|XMLHttpRequest/u, `${file} asks nothing of the server`)
   }
 })

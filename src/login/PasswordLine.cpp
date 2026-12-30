@@ -1,10 +1,16 @@
 // Strata: the line logins wait in for the password hash (PasswordLine.h).
 #include "login/PasswordLine.h"
+#include "basics/KeptToTheEnd.h"
+#include "basics/WithoutThrowing.h"
 
 #include "basics/Addresses.h"
 
-#include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <functional>
+#include <mutex>
 #include <string>
 #include <utility>
 
@@ -14,26 +20,6 @@ namespace Strata::Core::Auth
 	{
 		// How often one waiting asks whether its asker is still there: a moment, against the hashes it waits for.
 		constexpr std::chrono::milliseconds AskEvery{100};
-
-		// The line let go of for as long as this lives, and held again however it ends.
-		class FLetGo
-		{
-		public:
-			explicit FLetGo(std::unique_lock<std::mutex>& InLock)
-				: Lock(InLock)
-			{
-				Lock.unlock();
-			}
-			~FLetGo()
-			{
-				Lock.lock();
-			}
-			FLetGo(const FLetGo&) = delete;
-			FLetGo& operator=(const FLetGo&) = delete;
-
-		private:
-			std::unique_lock<std::mutex>& Lock;
-		};
 	} // namespace
 
 	// A place taken in the line, given back on every way out of WaitInLine, by an exception too: a ticket left behind
@@ -58,16 +44,22 @@ namespace Strata::Core::Auth
 		}
 		~FPlace()
 		{
-			std::erase(Of.Line, Ticket);
-			if (--Of.Held[Holder] == 0)
+			WithoutThrowing("a place in the line for the password hash was not given back", [this]
 			{
-				Of.Held.erase(Holder);
-			}
-			Of.Strangers -= bKnown ? 0 : 1;
-			Of.Moved.notify_all(); // the next one may be first now, or have a turn, or a place
+				std::erase(Of.Line, Ticket);
+				const auto Mine = Of.Held.find(Holder);
+				if (--Mine->second == 0)
+				{
+					Of.Held.erase(Mine);
+				}
+				Of.Strangers -= bKnown ? 0 : 1;
+				Of.Moved.notify_all(); // the next one may be first now, or have a turn, or a place
+			});
 		}
 		FPlace(const FPlace&) = delete;
 		FPlace& operator=(const FPlace&) = delete;
+		FPlace(FPlace&&) = delete;
+		FPlace& operator=(FPlace&&) = delete;
 
 	private:
 		FPasswordLine& Of;
@@ -88,9 +80,17 @@ namespace Strata::Core::Auth
 		return Line.size() < Size.Places && Holds < Size.Each && OfTheirKind < MostOfTheirKind;
 	}
 
-	// Waits in a place of the line until a turn is free and nobody who came before waits, its asker asked now and then.
-	ETurn FPasswordLine::WaitInLine(std::unique_lock<std::mutex>& Lock, const FWaiter& Who, const std::function<bool()>& HasGone)
+	// Takes a turn that is free, or waits in a place of the line until one is and nobody who came before waits, its asker asked
+	// now and then.
+	ETurn FPasswordLine::WaitInLine(const FWaiter& Who, const std::function<bool()>& HasGone)
 	{
+		std::unique_lock<std::mutex> Lock(Mutex);
+		// untested (never so): an empty line with a turn free gives it at once below as well
+		if (Line.empty() && Hashing < Size.Turns)
+		{
+			++Hashing;
+			return ETurn::Mine;
+		}
 		const std::string Person = "person\n" + std::to_string(Who.Known);
 		// Somebody known whose own places, or those of known people, are taken: one of anybody's, from where they are, may not be.
 		const bool bKnown = Who.Known != 0 && HasPlaceFor(Person, true);
@@ -100,7 +100,7 @@ namespace Strata::Core::Auth
 			return ETurn::Full;
 		}
 		const FPlace Place(*this, std::move(Holder), bKnown);
-		const auto MyTurn = [&]
+		const auto MyTurn = [&]() noexcept
 		{ return Line.front() == Place.Ticket && Hashing < Size.Turns; };
 		if (!HasGone)
 		{
@@ -109,9 +109,20 @@ namespace Strata::Core::Auth
 		while (!Moved.wait_for(Lock, AskEvery, MyTurn))
 		{
 			bool bGone = false;
+			std::exception_ptr Failed; // thrown on with the line held again, as Place is given back then
+			Lock.unlock();             // looking at a connection takes a moment, and the others go on meanwhile
+			try
 			{
-				const FLetGo Meanwhile(Lock); // looking at the connection takes a moment: the others go on meanwhile
 				bGone = HasGone();
+			}
+			catch (...)
+			{
+				Failed = std::current_exception();
+			}
+			Lock.lock();
+			if (Failed)
+			{
+				std::rethrow_exception(Failed);
 			}
 			if (bGone)
 			{
@@ -125,17 +136,9 @@ namespace Strata::Core::Auth
 
 	ETurn FPasswordLine::Take(const FWaiter& Who, const std::function<bool()>& HasGone)
 	{
+		if (const ETurn Got = WaitInLine(Who, HasGone); Got != ETurn::Mine)
 		{
-			std::unique_lock Lock(Mutex);
-			// untested (never so): an empty line with a turn free gives it at once in WaitInLine as well
-			if (Line.empty() && Hashing < Size.Turns)
-			{
-				++Hashing;
-			}
-			else if (const ETurn Got = WaitInLine(Lock, Who, HasGone); Got != ETurn::Mine)
-			{
-				return Got;
-			}
+			return Got;
 		}
 		bool bGone = false;
 		try
@@ -150,7 +153,7 @@ namespace Strata::Core::Auth
 		if (bGone)
 		{
 			Give();
-			const std::lock_guard Lock(Mutex);
+			const std::scoped_lock<std::mutex> Lock(Mutex);
 			++Left;
 			return ETurn::Gone;
 		}
@@ -159,39 +162,39 @@ namespace Strata::Core::Auth
 
 	void FPasswordLine::Give()
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		--Hashing;
 		Moved.notify_all();
 	}
 
 	void FPasswordLine::SetSize(const FLineSize& InSize)
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		Size = InSize;
 		Moved.notify_all();
 	}
 
 	size_t FPasswordLine::WaitingNow()
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		return Line.size();
 	}
 
 	size_t FPasswordLine::HoldersOfPlaces()
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		return Held.size();
 	}
 
 	uint64_t FPasswordLine::LeftUnchecked()
 	{
-		const std::lock_guard Lock(Mutex);
-		return std::exchange(Left, 0);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
+		return std::exchange(Left, uint64_t{0});
 	}
 
 	FPasswordLine& PasswordLine()
 	{
-		static FPasswordLine One;
-		return One;
+		static TKeptToTheEnd<FPasswordLine> const One;
+		return *One; // who waits, and how many
 	}
 } // namespace Strata::Core::Auth

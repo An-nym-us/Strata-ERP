@@ -14,7 +14,9 @@ export const builtInAddress = (kind) => `/backgrounds/${kind}.jpg`
 export default {
   name: 'HomeBackground',
   props: { look: { type: Object, default: null } },
-  setup(props) {
+
+  setup(props, { expose }) {
+    expose({})
     const canvas = ref(null)
     const without = ref(false) // no WebGL here: a still gradient shows instead
     let waves = null
@@ -50,8 +52,8 @@ export default {
 </script>
 
 <template>
-<div v-if="look && look.kind !== 'plain'" class="home-background" :class="{ 'is-still': look.kind === 'fluid' && without }" aria-hidden="true">
-  <canvas v-if="look.kind === 'fluid' && !without" ref="canvas" class="home-waves"></canvas>
-  <div v-else-if="isPicture(look)" :key="pictureAddress(look)" class="home-picture" :style="{ backgroundImage: pictureAddress(look) }"></div>
-</div>
+  <div v-if="look && look.kind !== 'plain'" class="home-background" :class="{'is-still': look.kind === 'fluid' && without}" aria-hidden="true">
+    <canvas v-if="look.kind === 'fluid' && !without" ref="canvas" class="home-waves" />
+    <div v-else-if="isPicture(look)" :key="pictureAddress(look)" class="home-picture" :style="{backgroundImage: pictureAddress(look)}" />
+  </div>
 </template>

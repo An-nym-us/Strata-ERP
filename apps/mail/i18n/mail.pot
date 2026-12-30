@@ -15,6 +15,26 @@ msgid "This record does not exist, or you may not read it."
 msgstr ""
 
 #: Mail.h
+msgctxt "Mail,TooLong"
+msgid "This message is too long: 1 MB at the most. Add a longer text as a file."
+msgstr ""
+
+#: Mail.h
+msgctxt "Mail,NoSenderAddress"
+msgid "An email without a sender address"
+msgstr ""
+
+#: Mail.h
+msgctxt "Mail,ByEmailFrom"
+msgid "{0} (by email)"
+msgstr ""
+
+#: Mail.h
+msgctxt "Mail,NotesInside"
+msgid "Notes are written by people of the company alone."
+msgstr ""
+
+#: Mail.h
 msgctxt "Mail,Empty"
 msgid "There is nothing in the message yet."
 msgstr ""
@@ -45,13 +65,38 @@ msgid "That is not in your inbox."
 msgstr ""
 
 #: MailIn.cpp
-msgctxt "Mail,CameBack"
-msgid "It came back: {0}"
+msgctxt "Mail,OnlyNoted"
+msgid "Only who wrote this email and what it is about is kept here. The email itself is still in the mailbox, unless it was deleted there."
+msgstr ""
+
+#: MailIn.cpp
+msgctxt "Mail,TooManyStrangers"
+msgid "A great many emails from addresses nobody here knows came in a short time. This one was put on no record by itself."
+msgstr ""
+
+#: MailIn.cpp
+msgctxt "Mail,TooManyPlaced"
+msgid "A great many emails, or very large ones, went on records by themselves in a short time. This one was put on no record by itself."
+msgstr ""
+
+#: MailIn.cpp
+msgctxt "Mail,CutMark"
+msgid "This email is longer than what is shown here. All of its text is in the file {0}."
+msgstr ""
+
+#: MailIn.cpp
+msgctxt "Mail,NotTextMark"
+msgid "Some of this email is written in a character set Strata does not read, and may be shown wrongly. Its text as it came is in the file {0}."
 msgstr ""
 
 #: MailIn.cpp
 msgctxt "Mail,TooMany"
 msgid "This address sent a great many emails in a short time. It may be a machine that answers another."
+msgstr ""
+
+#: MailIn.cpp
+msgctxt "Mail,TooManyThere"
+msgid "What it answers got a great many emails in a short time, and nobody here has written to this address about it."
 msgstr ""
 
 #: MailIn.cpp
@@ -65,8 +110,23 @@ msgid "Nobody here has written to this address, and there is no mail server to s
 msgstr ""
 
 #: MailIn.cpp
+msgctxt "Mail,NobodyNamed"
+msgid "This email names no sender address. It was put on no record by itself, and nobody was answered."
+msgstr ""
+
+#: MailIn.cpp
 msgctxt "Mail,NoPlace"
-msgid "It answers no email of ours, and the address it was sent to makes no records."
+msgid "It answers no email about a record here, and the address it was sent to makes no records."
+msgstr ""
+
+#: MailIn.cpp
+msgctxt "Mail,NoRoom"
+msgid "So many emails wait to be sorted that only a note of this one is kept."
+msgstr ""
+
+#: MailIn.cpp
+msgctxt "Mail,WholeLetterHeld"
+msgid "The file {0} is given only to who may read what this email answers: they get it when they put the email on a record, and put there by anybody else it comes without the file."
 msgstr ""
 
 #: MailIn.cpp
@@ -80,8 +140,18 @@ msgid "It could not be put where it belongs: {0}"
 msgstr ""
 
 #: MailIn.cpp
+msgctxt "Mail,NotOnRecord"
+msgid "It could not be put on what it answers."
+msgstr ""
+
+#: MailIn.cpp
 msgctxt "Mail,OnlyInMailbox"
 msgid "An email could not be kept here. It is still in the mailbox. {0}"
+msgstr ""
+
+#: MailIn.cpp
+msgctxt "Mail,NotRead"
+msgid "An email could not be read, and was passed over. It is still in the mailbox. {0}"
 msgstr ""
 
 #: MailIn.cpp
@@ -139,6 +209,11 @@ msgctxt "Mail,RuleToSort"
 msgid "Only the letters nobody could place, and those the user sorted"
 msgstr ""
 
+#: MailIn.h
+msgctxt "Mail,RuleTrayCompany"
+msgid "Letters meant for the companies the user works in, and those nobody can say whose they are"
+msgstr ""
+
 #: MailJobs.h
 msgctxt "Mail,JobFailed"
 msgid "A background job failed"
@@ -170,6 +245,11 @@ msgid "No mail server is set up that sends for {0}."
 msgstr ""
 
 #: MailOut.cpp
+msgctxt "Mail,WordsNotKept"
+msgid "What the mail server said is not kept, for the letter held a link to choose a password."
+msgstr ""
+
+#: MailOut.cpp
 msgctxt "Mail,Unsure"
 msgid "It may have arrived, nobody knows: {0}"
 msgstr ""
@@ -177,6 +257,11 @@ msgstr ""
 #: MailOut.cpp
 msgctxt "Mail,Stopped"
 msgid "It may have arrived, nobody knows: the server stopped while it was being sent."
+msgstr ""
+
+#: MailOut.cpp
+msgctxt "Mail,OfTheOriginal"
+msgid "It waited when this database was copied or backed up, and the database it comes from may have sent it since. Try it again only if it has to go out from here."
 msgstr ""
 
 #: MailOut.cpp
@@ -197,6 +282,11 @@ msgstr ""
 #: MailOut.cpp
 msgctxt "Mail,TellComment"
 msgid "{0} wrote on {1}"
+msgstr ""
+
+#: MailOut.cpp
+msgctxt "Mail,FromOutside"
+msgid "Email from outside ({0})"
 msgstr ""
 
 #: MailOut.cpp
@@ -239,9 +329,64 @@ msgctxt "Mail,ChoosePassword"
 msgid "Choose a password"
 msgstr ""
 
+#: MailOut.cpp
+msgctxt "Mail,NoAddressTitle"
+msgid "This e-mail address does not count any more"
+msgstr ""
+
+#: MailOut.cpp
+msgctxt "Mail,AddressTitle"
+msgid "Another e-mail address counts now"
+msgstr ""
+
+#: MailOut.cpp
+msgctxt "Mail,NoAddressText"
+msgid "Hello {0},\n\nlinks to choose a password for the login {1} do not come to this address any more; no other one is known. If you did not ask for that, tell whoever manages the users of {2} at once."
+msgstr ""
+
+#: MailOut.cpp
+msgctxt "Mail,AddressText"
+msgid "Hello {0},\n\nlinks to choose a password for the login {1} go to another e-mail address from now on, not to this one. If you did not ask for that, tell whoever manages the users of {2} at once."
+msgstr ""
+
+#: MailOut.h
+msgctxt "Mail,LinkNotKept"
+msgid "The link in it is not kept, so it is not sent again. Send the person a new link to choose a password instead."
+msgstr ""
+
 #: MailOut.h
 msgctxt "Mail,MayHaveArrived"
 msgid "It may have arrived already, so it is not sent again: if it did not, write it anew."
+msgstr ""
+
+#: MailPermission.cpp
+msgctxt "Mail,PermissionNotSaved"
+msgid "{0} gives its permission anew each hour, and the next one could not be saved. Strata tries again later. If it says then that you have to sign in again, do so."
+msgstr ""
+
+#: MailPermission.cpp
+msgctxt "Mail,NoPlainAddress"
+msgid "The sign-in page and the address for permissions each begin with https:// and the name of a server."
+msgstr ""
+
+#: MailPermission.cpp
+msgctxt "Mail,OtherPages"
+msgid "{0} signs people in at {1} and gives its permissions at {2} only: {3} and {4} are not those two."
+msgstr ""
+
+#: MailPermission.cpp
+msgctxt "Mail,NotKnownServer"
+msgid "What {0} permits goes to its own mail servers only, and {1} is none of them."
+msgstr ""
+
+#: MailPermission.cpp
+msgctxt "Mail,NoOwnCertificate"
+msgid "{0} is known by a certificate everybody trusts: leave the certificate empty."
+msgstr ""
+
+#: MailPermission.cpp
+msgctxt "Mail,WhereItGoes"
+msgid "Go on to {0}? {1} was added here by hand. What you allow on that page is sent to these servers: {2}. Go on only if you know them."
 msgstr ""
 
 #: MailPermission.cpp
@@ -252,6 +397,11 @@ msgstr ""
 #: MailPermission.cpp
 msgctxt "Mail,NotRegistered"
 msgid "Strata is not registered with {0} yet. Whoever looks after the settings does that under Settings, Mail Providers."
+msgstr ""
+
+#: MailPermission.cpp
+msgctxt "Mail,SaysItself"
+msgid "What is said to the sign-in page of {0} as well is written name=value with & between them, and none of the names is one Strata says itself, such as redirect_uri."
 msgstr ""
 
 #: MailPermission.cpp
@@ -270,6 +420,11 @@ msgid "The provider did not say which address this permission is for."
 msgstr ""
 
 #: MailPermission.cpp
+msgctxt "Mail,TypeSecretAgain"
+msgid "The secret {0} gave was kept for its address and certificate as they were then, and does not open any more. Whoever looks after the settings types it again under Settings, Mail Providers."
+msgstr ""
+
+#: MailPermission.cpp
 msgctxt "Mail,ProviderAway"
 msgid "{0} cannot give the permission now."
 msgstr ""
@@ -277,6 +432,11 @@ msgstr ""
 #: MailPermission.cpp
 msgctxt "Mail,Withdrawn"
 msgid "{0} gives no permission any more: sign in again. It said: {1}"
+msgstr ""
+
+#: MailPermission.cpp
+msgctxt "Mail,WithdrawnSilently"
+msgid "{0} gives no permission any more: sign in again."
 msgstr ""
 
 #: MailPermission.cpp
@@ -295,6 +455,11 @@ msgid "Connected. What you write to customers goes out from {0}."
 msgstr ""
 
 #: MailPermission.cpp
+msgctxt "Mail,ServerGone"
+msgid "The server you signed in for is not there any more."
+msgstr ""
+
+#: MailPermission.cpp
 msgctxt "Mail,ServerSignedIn"
 msgid "Signed in as {0}. Press \"Try it\" to see whether the mail server agrees."
 msgstr ""
@@ -302,6 +467,21 @@ msgstr ""
 #: MailPermission.h
 msgctxt "Mail,RulePermission"
 msgid "Permissions are used, nobody reads them"
+msgstr ""
+
+#: MailServer.h
+msgctxt "Mail,TypePasswordAgain"
+msgid "The password was kept for this login at the server's address, port, encryption and certificate as they were then, and one of them has changed since (or this server has another key file). Type it again."
+msgstr ""
+
+#: MailServer.h
+msgctxt "Mail,TooManyTries"
+msgid "Too many tries that did not work. Try again in {0} minutes: the wait grows with every try."
+msgstr ""
+
+#: MailServer.h
+msgctxt "Mail,NoConnection"
+msgid "Could not connect to the server. Why is in the server's log, for whoever runs it."
 msgstr ""
 
 #: MailServer.h
@@ -335,6 +515,11 @@ msgid "The user's own mailbox"
 msgstr ""
 
 #: MailServer.h
+msgctxt "Mail,AnotherServer"
+msgid "This server is {0} by now, which is not the one you were shown. Look at it again before you give your password."
+msgstr ""
+
+#: MailServer.h
 msgctxt "Mail,NoAddress"
 msgid "That is not an email address."
 msgstr ""
@@ -357,6 +542,21 @@ msgstr ""
 #: MailServer.h
 msgctxt "Mail,NotOffered"
 msgid "Own mailboxes can only be connected at the servers an administrator offers for it."
+msgstr ""
+
+#: MailServer.h
+msgctxt "Mail,NotLetIn"
+msgid "The mail server did not let you in with this name and password."
+msgstr ""
+
+#: MailServer.h
+msgctxt "Mail,NotNow"
+msgid "The mail server cannot be used right now. Why is in the server's log, for whoever runs it."
+msgstr ""
+
+#: MailServer.h
+msgctxt "Mail,RuleAttempts"
+msgid "Tries are counted, nobody reads them"
 msgstr ""
 
 #: MailTemplate.h
@@ -426,7 +626,7 @@ msgstr ""
 
 #: model res.config.settings
 msgctxt "res.config.settings,help.mail_patience"
-msgid "How many seconds a mail server may take to answer before it counts as not answering."
+msgid "How many seconds a mail server may take to answer before it counts as not answering, 300 at the most. Connecting and logging in may take twice that together."
 msgstr ""
 
 #: model res.users.settings
@@ -532,6 +732,11 @@ msgstr ""
 #: model mail.message
 msgctxt "mail.message,field.email_from"
 msgid "From"
+msgstr ""
+
+#: model mail.message
+msgctxt "mail.message,field.by_email"
+msgid "Came by email"
 msgstr ""
 
 #: model mail.message
@@ -785,6 +990,16 @@ msgid "Email not delivered"
 msgstr ""
 
 #: model mail.notification
+msgctxt "mail.notification,selection.reason.returned"
+msgid "Email reported as not delivered"
+msgstr ""
+
+#: model mail.notification
+msgctxt "mail.notification,selection.reason.to_sort"
+msgid "Email to sort"
+msgstr ""
+
+#: model mail.notification
 msgctxt "mail.notification,selection.reason.notice"
 msgid "Notice to the operator"
 msgstr ""
@@ -972,6 +1187,16 @@ msgstr ""
 #: model mail.permission
 msgctxt "mail.permission,field.refresh"
 msgid "Refresh"
+msgstr ""
+
+#: model mail.permission
+msgctxt "mail.permission,field.reached"
+msgid "Reached"
+msgstr ""
+
+#: model mail.permission
+msgctxt "mail.permission,field.renewing"
+msgid "Renewing"
 msgstr ""
 
 #: model ir.mail_server
@@ -1174,6 +1399,26 @@ msgctxt "mail.mailbox,help.problem"
 msgid "Why the last letter could not be sent through it."
 msgstr ""
 
+#: model mail.mailbox.attempt
+msgctxt "mail.mailbox.attempt,model"
+msgid "Tries to Connect a Mailbox"
+msgstr ""
+
+#: model mail.mailbox.attempt
+msgctxt "mail.mailbox.attempt,field.who"
+msgid "Who"
+msgstr ""
+
+#: model mail.mailbox.attempt
+msgctxt "mail.mailbox.attempt,field.failures"
+msgid "Failures"
+msgstr ""
+
+#: model mail.mailbox.attempt
+msgctxt "mail.mailbox.attempt,field.refused_until"
+msgid "Refused Until"
+msgstr ""
+
 #: model mail.mail
 msgctxt "mail.mail,model"
 msgid "Outgoing Email"
@@ -1225,6 +1470,11 @@ msgid "Takes"
 msgstr ""
 
 #: model mail.mail
+msgctxt "mail.mail,field.taken_at"
+msgid "Taken At"
+msgstr ""
+
+#: model mail.mail
 msgctxt "mail.mail,field.reason"
 msgid "Reason"
 msgstr ""
@@ -1262,6 +1512,11 @@ msgstr ""
 #: model mail.mail
 msgctxt "mail.mail,selection.kind.password"
 msgid "A link to choose a password"
+msgstr ""
+
+#: model mail.mail
+msgctxt "mail.mail,selection.kind.address"
+msgid "Another address for links to choose a password"
 msgstr ""
 
 #: model mail.mail
@@ -1347,6 +1602,11 @@ msgstr ""
 #: model mail.mail
 msgctxt "mail.mail,field.failure_reason"
 msgid "What went wrong"
+msgstr ""
+
+#: model mail.mail
+msgctxt "mail.mail,field.came_back"
+msgid "Reported as not delivered"
 msgstr ""
 
 #: model mail.template
@@ -1626,7 +1886,7 @@ msgstr ""
 
 #: model mail.alias
 msgctxt "mail.alias,help.alias_name"
-msgid "Such as support@example.com. Its letters have to reach the mailbox Strata fetches from."
+msgid "Such as support@example.com. Its letters have to reach the mailbox Strata fetches from. Within two hours at most 100 letters from people nobody here knows go on records by themselves, over all addresses together; more wait under Emails to Sort."
 msgstr ""
 
 #: model mail.alias
@@ -1676,7 +1936,7 @@ msgstr ""
 
 #: model mail.received
 msgctxt "mail.received,field.earlier"
-msgid "Earlier letters"
+msgid "Earlier"
 msgstr ""
 
 #: model mail.received
@@ -1752,6 +2012,51 @@ msgstr ""
 #: model mail.received
 msgctxt "mail.received,field.res_id"
 msgid "Res"
+msgstr ""
+
+#: model mail.received
+msgctxt "mail.received,field.refusal"
+msgid "Refusal"
+msgstr ""
+
+#: model mail.received
+msgctxt "mail.received,field.whole_ids"
+msgid "Whole Ids"
+msgstr ""
+
+#: model mail.received
+msgctxt "mail.received,field.meant_for"
+msgid "It answers"
+msgstr ""
+
+#: model mail.received
+msgctxt "mail.received,field.problem"
+msgid "What went wrong"
+msgstr ""
+
+#: model mail.received
+msgctxt "mail.received,field.quoted"
+msgid "Earlier letters"
+msgstr ""
+
+#: model mail.received
+msgctxt "mail.received,field.company_ids"
+msgid "Company Ids"
+msgstr ""
+
+#: model mail.received
+msgctxt "mail.received,field.kept_bytes"
+msgid "Kept Bytes"
+msgstr ""
+
+#: model mail.received
+msgctxt "mail.received,field.stranger_bytes"
+msgid "Stranger Bytes"
+msgstr ""
+
+#: model mail.received
+msgctxt "mail.received,field.placed_bytes"
+msgid "Placed Bytes"
 msgstr ""
 
 #: model ir.job.activity
@@ -1837,6 +2142,11 @@ msgstr ""
 #: model ir.notice.message
 msgctxt "ir.notice.message,field.email_from"
 msgid "From"
+msgstr ""
+
+#: model ir.notice.message
+msgctxt "ir.notice.message,field.by_email"
+msgid "Came by email"
 msgstr ""
 
 #: model ir.notice.message

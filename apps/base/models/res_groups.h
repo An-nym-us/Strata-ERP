@@ -4,6 +4,8 @@
 #include <base/models/res_groups_privilege.h>
 #include <base/models/res_users.h>
 
+#include <algorithm>
+
 namespace Strata
 {
 
@@ -18,6 +20,7 @@ namespace Strata
 	// undone by them. The checks that keep that true run when a role is saved.
 	struct FResGroups : TModel<FResGroups>
 	{
+		STRATA_MODEL_CLASS(FResGroups)
 		static constexpr auto _name = "res.groups";
 		static constexpr auto _description = "Access Groups";
 		static constexpr auto _order = "full_name, id";
@@ -30,7 +33,7 @@ namespace Strata
 		FBoolean Share = Boolean("share").String("Share Group").Default(false).Help("Group created to set access rights for sharing data with some users.");
 		FInteger Sequence = Integer("sequence");
 		FInteger SessionDays = Integer("session_days").String("Days a login lasts").Groups("base.group_system").Help("People with this role are logged out after this many days without use. 0: as in the settings. Where roles differ, the fewest days count.").Default(0);
-		FConstraint SessionDaysInBounds = Check("session_days_in_bounds", FDomain{{"session_days", ST_GE, 0}, {"session_days", ST_LE, 3650}}, "The days a login lasts are from 1 to 3650, or 0 for what the settings say.");
+		FConstraint SessionDaysInBounds = Check("session_days_in_bounds", FDomain{{.Field = "session_days", .OperatorCode = ST_GE, .Value = 0}, {.Field = "session_days", .OperatorCode = ST_LE, .Value = 3650}}, "The days a login lasts are from 1 to 3650, or 0 for what the settings say.");
 		TMany2one<FResGroupsPrivilege> PrivilegeId = Many2one("privilege_id", "res.groups.privilege").String("Privilege").Index();
 		FMany2many UserIds = Many2many("user_ids", "res.users").Relation("res_groups_users_rel", "gid", "uid").String("Users");
 		FOne2many ModelAccess = One2many("model_access", "ir.model.access", "group_id").String("Access Controls");
@@ -51,7 +54,7 @@ namespace Strata
 		STRATA_METHOD("_compute_full_name", ComputeFullName)
 		void ComputeFullName_Implementation()
 		{
-			for (FResGroups& Role : *this)
+			for (const FResGroups& Role : *this)
 			{
 				const FRecordset Heading = Role.Related("privilege_id");
 				Role.FullName = Heading.IsEmpty() ? std::string(Role.Name) : std::string(Heading.Get("name").AsStr()) + " / " + std::string(Role.Name);
@@ -65,6 +68,7 @@ namespace Strata
 	// deleted the row stays, and the role counts nowhere.
 	struct FResGroupsLimit : TModel<FResGroupsLimit>
 	{
+		STRATA_MODEL_CLASS(FResGroupsLimit)
 		static constexpr auto _name = "res.groups.limit";
 		static constexpr auto _description = "Role in Some Companies";
 		static constexpr auto _order = "id";
@@ -87,15 +91,15 @@ namespace Strata
 			for (size_t Count = 0; Count != Roles.size();)
 			{
 				Count = Roles.size();
-				for (const st_id Above : Search(SystemEnv["res.groups"], FDomain{{"implied_ids", ST_IN, FValue::Ids(Roles)}}).Ids())
+				for (const st_id Above : Search(SystemEnv["res.groups"], FDomain{{.Field = "implied_ids", .OperatorCode = ST_IN, .Value = FValue::Ids(Roles)}}).Ids())
 				{
-					if (std::find(Roles.begin(), Roles.end(), Above) == Roles.end())
+					if (std::ranges::find(Roles, Above) == Roles.end())
 					{
 						Roles.push_back(Above);
 					}
 				}
 			}
-			return Search(SystemEnv["res.users"], FDomain{{"group_ids", ST_IN, FValue::Ids(Roles)}, {"id", ST_NE, 1}});
+			return Search(SystemEnv["res.users"], FDomain{{.Field = "group_ids", .OperatorCode = ST_IN, .Value = FValue::Ids(Roles)}, {.Field = "id", .OperatorCode = ST_NE, .Value = 1}});
 		}
 	} // namespace Base
 

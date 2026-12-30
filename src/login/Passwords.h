@@ -14,8 +14,8 @@ namespace Strata::Core::Auth
 	struct FChange
 	{
 		EResult Result = EResult::Wrong;
-		std::string Why;   // for Refused
-		std::string Token; // Ok: the session's new token; the user's other sessions are gone
+		std::string Why{};   // for Refused
+		std::string Token{}; // Ok: the session's new token; the user's other sessions are gone
 	};
 	// A user changes their own password: the old one is checked and slowed like a login.
 	FChange ChangePassword(const FAsker& By, std::string_view Old, std::string_view New);
@@ -25,7 +25,7 @@ namespace Strata::Core::Auth
 	// Someone who manages users gives another user a password (a first one, or after it was
 	// forgotten). They give their own password again, and the user must choose a new one at
 	// their next login.
-	FChange GivePassword(const FAsker& By, std::string_view OwnPassword, st_id UserId, std::string_view New);
+	FChange GivePassword(const FAsker& By, std::string_view OwnPassword, st_id ToUid, std::string_view New);
 	// A password made up to give to a user: 8 random bytes written as 16 characters. It is said once
 	// to whoever gives it, and the user has to choose their own at the next login.
 	std::string MadeUpPassword();
@@ -39,5 +39,5 @@ namespace Strata::Core::Auth
 	void MakeNobodysPassword();
 
 	// For tests: how many password checks (real or dummy) ran since the last call.
-	uint64_t PasswordChecks();
+	uint64_t PasswordChecks() noexcept;
 } // namespace Strata::Core::Auth

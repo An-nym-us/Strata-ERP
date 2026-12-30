@@ -1,5 +1,8 @@
-// Source liveness: live for 15 seconds after hearing from a source, late up to silent_after, then silent forever until removed.
-export const LIVE_SECONDS = 15
+// Source liveness: live for 2 seconds after hearing from a source, late up to silent_after, then silent forever until removed.
+export const LIVE_SECONDS = 2
+export const DEFAULT_SILENT_AFTER_SECONDS = 5
+// A source heard more than this ahead of now was heard while the hub's clock was wrong: when, nobody knows.
+export const MOST_AHEAD_SECONDS = 5
 
 // Reads a date value as milliseconds, returning null for a source that was never heard.
 function dateInMilliseconds(value) {
@@ -11,13 +14,13 @@ function dateInMilliseconds(value) {
 }
 
 // Returns the state and whole seconds since the source last reported or answered.
-export function sourceLiveness(lastSeen, now = new Date(), silentAfterSeconds = 30) {
+export function sourceLiveness(lastSeen, now = new Date(), silentAfterSeconds = DEFAULT_SILENT_AFTER_SECONDS) {
   const seenAt = dateInMilliseconds(lastSeen)
   const nowAt = dateInMilliseconds(now)
   if (nowAt === null) {
     throw new Error('now must be a valid date')
   }
-  if (seenAt === null) {
+  if (seenAt === null || seenAt - nowAt > MOST_AHEAD_SECONDS * 1000) {
     return { state: 'silent', lastHeardSeconds: null }
   }
   const ageMilliseconds = Math.max(0, nowAt - seenAt)
@@ -34,7 +37,7 @@ function isoTimestamp(value) {
 }
 
 // Builds the overview rows the page and API receive from stored source rows.
-export function summarizeSources(rows, now, silentAfterSeconds = 30) {
+export function summarizeSources(rows, now, silentAfterSeconds = DEFAULT_SILENT_AFTER_SECONDS) {
   return rows.map((row) => {
     const liveness = sourceLiveness(row.last_seen, now, silentAfterSeconds)
     return {

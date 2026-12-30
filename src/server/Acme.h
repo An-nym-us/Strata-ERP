@@ -16,14 +16,14 @@ namespace Strata::Server::Acme
 	// Where and for what certificates are asked, from strata.conf (acme_*). Off while `Directory` is empty.
 	struct FAcmePlace
 	{
-		std::string Directory;          // https://acme-v02.api.letsencrypt.org/directory, or the address of another
-		std::vector<std::string> Names; // what the certificate is for: names of the internet, never addresses
-		std::string Email;              // whom the authority tells when something is wrong; may be empty
-		std::string AgreedTerms;        // the address of the authority's terms, which whoever runs the server agreed to
-		std::string TrustedFile;        // a PEM file with who signed the authority's own certificate; empty: the system's
-		int ChallengePort = 80;         // where the authority asks: plain HTTP, as http-01 has it
+		std::string Directory{};          // https://acme-v02.api.letsencrypt.org/directory, or the address of another
+		std::vector<std::string> Names{}; // what the certificate is for: names of the internet, never addresses
+		std::string Email{};              // whom the authority tells when something is wrong; may be empty
+		std::string AgreedTerms{};        // the address of the authority's terms, which whoever runs the server agreed to
+		std::string TrustedFile{};        // a PEM file with who signed the authority's own certificate; empty: the system's
+		int ChallengePort = 80;           // where the authority asks: plain HTTP, as http-01 has it
 
-		bool IsOn() const
+		[[nodiscard]] bool IsOn() const noexcept
 		{
 			return !Directory.empty();
 		}
@@ -41,7 +41,12 @@ namespace Strata::Server::Acme
 	class IChallenges
 	{
 	public:
-		virtual ~IChallenges() = default;
+		IChallenges() = default;
+		virtual ~IChallenges();
+		IChallenges(const IChallenges&) = delete;
+		IChallenges& operator=(const IChallenges&) = delete;
+		IChallenges(IChallenges&&) = delete;
+		IChallenges& operator=(IChallenges&&) = delete;
 		virtual void Publish(const std::string& Token, const std::string& Answer) = 0;
 		virtual void Withdraw(const std::string& Token) = 0;
 	};
@@ -53,6 +58,7 @@ namespace Strata::Server::Acme
 			: FError(Text), Seconds(InSeconds)
 		{
 		}
+		[[nodiscard]] const char* what() const noexcept override;
 		int64_t Seconds;
 	};
 

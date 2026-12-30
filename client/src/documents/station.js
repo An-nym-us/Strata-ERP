@@ -2,6 +2,7 @@
 // printing it in the browser, and telling the server how that went.
 import { api, session } from '../server/api.js'
 import { addressOf } from '../files/files.js'
+import { untilGiven } from '../shared/in-turn.js'
 import { t } from '../shared/texts.js'
 
 // How long a browser is given to show a PDF, so that one it cannot show never holds up the next.
@@ -23,7 +24,7 @@ export const newStationName = () => [...crypto.getRandomValues(new Uint32Array(4
 // "afterprint" where the browser says it. Chrome 159 does not of a PDF frame (tried with its print window): there the page
 // loses the focus while the print window is open, for a moment only with --kiosk-printing, and gets it back at the end. A page
 // that is not in front has no focus to lose, and goes on after three seconds.
-// review: that --kiosk-printing moves the focus as the print window does was not tried, as it needs a printer
+// Note: that --kiosk-printing moves the focus as the print window does was not tried, as it needs a printer
 export function printPdf(bytes) {
   return new Promise((done) => {
     const frame = document.createElement('iframe')
@@ -79,21 +80,22 @@ const isFinal = (error) => error.status >= 400 && error.status < 500 && ![401, 4
 // Says that the document was printed until the server has heard it, as it would be printed again otherwise. A refusal ends
 // it too: another station has the document by now, or it is gone, as an earlier call was heard and only its answer lost.
 // Nothing else is printed meanwhile, so `unheard` is told why it waits. Logged out, it asks nothing until somebody is logged in.
-async function tellPrinted(say, unheard) {
-  for (;;) {
-    try {
-      return await say('end_claim', true)
-    } catch (error) {
-      if (isFinal(error)) {
-        return
-      }
-      unheard(error.message)
-      do {
-        await new Promise((again) => setTimeout(again, tellAgainAfter))
-      } while (error.status === 401 && !session.user)
+const pause = () => new Promise((done) => {
+  setTimeout(done, tellAgainAfter)
+})
+const tellPrinted = (say, unheard) =>
+  untilGiven(async () => {
+    const refusal = await say('end_claim', true).then(() => null, (error) => error)
+    if (!refusal || isFinal(refusal)) {
+      return true
     }
-  }
-}
+    unheard(refusal.message)
+    await untilGiven(async () => {
+      await pause()
+      return refusal.status !== 401 || Boolean(session.user)
+    })
+    return false
+  })
 
 // The printers that name the account logged in as their machine: [{ id, name }].
 export async function findPrinters() {
@@ -122,7 +124,8 @@ export async function printNext(station, printers, { print = printPdf, unheard =
   let job
   try {
     // asked once: the document just taken, printed at once and never shown again
-    job = (await api.model('ir.printer.job', 'read', { ids: [id], fields: ['name', 'document_id'] }, true)).records[0]
+    const { records: [taken] } = await api.model('ir.printer.job', 'read', { ids: [id], fields: ['name', 'document_id'] }, true)
+    job = taken
     const bytes = await bytesOf(job)
     await say('renew_claim')
     if (!(await print(bytes))) {

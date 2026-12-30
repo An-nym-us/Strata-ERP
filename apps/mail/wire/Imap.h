@@ -20,14 +20,16 @@ namespace Mail::Wire
 		FImap(const FServerAddress& Address, const FLogin& Login);
 		~FImap();
 		FImap(const FImap&) = delete;
+		FImap(FImap&&) = delete;
 		FImap& operator=(const FImap&) = delete;
+		FImap& operator=(FImap&&) = delete;
 
 		// Each letter has a number that stays its own for as long as `Edition` is the same; a later one has a higher number.
 		uint32_t Edition = 0;
 		uint32_t Next = 1; // the number the next letter gets
 		// What the server is given for one command: so many bytes of answer, and so much time. One that takes more of either
 		// is not listened to any more.
-		size_t CommandBytes = size_t{64} << 20;
+		size_t CommandBytes = size_t{64} << 20U;
 		std::chrono::milliseconds CommandTime = std::chrono::minutes(10);
 
 		struct FWaiting
@@ -36,13 +38,13 @@ namespace Mail::Wire
 			size_t Bytes = 0;
 		};
 		// The letters from this number on, the oldest first.
-		std::vector<FWaiting> From(uint32_t Number);
+		std::vector<FWaiting> From(uint64_t Number);
 		// A letter as it came; or only what stands above its text.
 		std::string Fetch(uint32_t Number, bool bHeadOnly = false);
 		void MarkRead(uint32_t Number);
 
 		// Whether the server says by itself when a letter comes.
-		bool CanListen() const;
+		[[nodiscard]] bool CanListen() const;
 		// Between these two the server tells of what happens in the mailbox, and nothing else is asked of it.
 		void BeginListening();
 		void EndListening();
@@ -53,19 +55,19 @@ namespace Mail::Wire
 		// One answer of the server: its words, and the texts it sent by their length, each standing in the words as "{}".
 		struct FAnswer
 		{
-			std::string Words;
-			std::vector<std::string> Texts;
+			std::string Words{};
+			std::vector<std::string> Texts{};
 		};
 
 		FConnection Connection;
-		std::set<std::string> Offers;
-		std::string Listening; // the name of the command that listens, while it does
+		std::set<std::string> Offers{};
+		std::string Listening{}; // the name of the command that listens, while it does
 		bool bNews = false;
 		int Asked = 0;   // how many commands were sent: each has a name of its own
 		size_t Room = 0; // how many bytes the server may still send to the command it is answering
 
 		// From now on the server answers something new: it has all the bytes and all the time of one command for it.
-		void BeginAnswer();
+		void BeginAnswer() noexcept;
 		// Takes what the server sent from what it may still send. Throws when that is more.
 		void Spend(size_t Bytes);
 		FAnswer Read();

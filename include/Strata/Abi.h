@@ -14,26 +14,31 @@
 
 /* A size as 64 bits, and the null pointer, in the words of either language. */
 #ifdef __cplusplus
-#	define STRATA_SIZE64(T) static_cast<uint64_t>(sizeof(T))
+#	define STRATA_SIZE64(T) (uint64_t{sizeof(T)})
 #	define STRATA_NULL nullptr
+#	define STRATA_FLAGS : uint32_t /* what an enum of flags is made of: C lets no enum say it */
+#	define STRATA_FUNCTION(Result, Name, Given) using Name = Result(STRATA_CALL*) Given
 #else
 #	define STRATA_SIZE64(T) ((uint64_t)sizeof(T))
 #	define STRATA_NULL 0
+#	define STRATA_FLAGS
+#	define STRATA_FUNCTION(Result, Name, Given) typedef Result(STRATA_CALL* Name) Given
 #endif
 #ifdef __cplusplus
+#	include <iterator>
 extern "C"
 {
 #endif
 
-/* What an app library was built for, and the oldest this host still takes. A library built once works with every later
- * Strata: this file is only ever added to. A new function goes at the end of st_host_api, a new field at the end of
- * st_app_info, a new value at the end of its enum, and the version goes up by one; every other struct stays as it is.
- * The check "interface" refuses anything else. The oldest goes up only with a new major release of Strata, announced a
- * year ahead (README.md, "What stays as it is"). */
-#define STRATA_ABI_VERSION 17u
-#define STRATA_ABI_OLDEST 15u
+/* What an app library was built for, and the oldest this host still takes. A library built once, for 18 or later, works
+ * with every later Strata: from the release of 18 on this file is only ever added to. A new function goes at the end of
+ * st_host_api, a new field at the end of st_app_info, a new value at the end of its enum, and the version goes up by one;
+ * every other struct stays as it is. The check "interface" refuses anything else. The oldest goes up only with a new major
+ * release of Strata, announced a year ahead (README.md, "What stays as it is"). */
+#define STRATA_ABI_VERSION 19U
+#define STRATA_ABI_OLDEST 18U
 
-#if defined(_WIN32)
+#ifdef _WIN32
 #	define STRATA_EXPORT __declspec(dllexport)
 #	define STRATA_CALL __cdecl
 #else
@@ -41,18 +46,50 @@ extern "C"
 #	define STRATA_CALL
 #endif
 
-	typedef uint32_t st_name; /* the number a text of the code goes by: equal numbers <=> equal texts */
-	typedef int64_t st_id;    /* database record id */
+	/* st_name: the number a text of the code goes by: equal numbers <=> equal texts. st_id: a database record's id. */
+#ifdef __cplusplus
+	using st_name = uint32_t;
+	using st_id = int64_t;
+#else
+typedef uint32_t st_name;
+typedef int64_t st_id;
+/* What C++ knows a structure by, its name alone, C is told here. */
+typedef struct st_vals st_vals;
+typedef struct st_appdef st_appdef;
+typedef struct st_modeldef st_modeldef;
+typedef struct st_str st_str;
+typedef struct st_value st_value;
+typedef struct st_command st_command;
+typedef struct st_blob st_blob;
+typedef union st_cell st_cell;
+typedef struct st_column st_column;
+typedef struct st_field_slot st_field_slot;
+typedef struct st_chain st_chain;
+typedef struct st_model st_model;
+typedef struct st_cache st_cache;
+typedef struct st_env st_env;
+typedef struct st_rs st_rs;
+typedef struct st_call st_call;
+typedef struct st_term st_term;
+typedef struct st_order st_order;
+typedef struct st_domain st_domain;
+typedef struct st_route_request st_route_request;
+typedef struct st_route_header st_route_header;
+typedef struct st_route_reply st_route_reply;
+typedef struct st_form_field st_form_field;
+typedef struct st_host_api st_host_api;
+typedef struct st_app_info st_app_info;
+#endif
 
-	typedef struct st_vals st_vals;         /* opaque: field -> value map */
-	typedef struct st_appdef st_appdef;     /* opaque: an app being defined */
-	typedef struct st_modeldef st_modeldef; /* opaque: a model definition */
+	struct st_vals;     /* opaque: field -> value map */
+	struct st_appdef;   /* opaque: an app being defined */
+	struct st_modeldef; /* opaque: a model definition */
 
-	typedef struct st_str
+	struct st_str
 	{
 		const char* ptr;
 		uint64_t len;
-	} st_str;
+	};
 
 	/* ---- dynamic values (used at the edges: vals, domains, name-based calls) ---- */
 
@@ -84,7 +121,7 @@ extern "C"
 		ST_ENVREF_COMPANIES = 4 /* the companies the work may touch, a list of ids (company_ids) */
 	};
 
-	typedef struct st_value
+	struct st_value
 	{
 		uint32_t type;
 		uint32_t len; /* bytes for ST_STR, count for ST_IDS */
@@ -96,7 +133,7 @@ extern "C"
 			const st_id* ids;
 			const void* p;
 		} u;
-	} st_value;
+	};
 
 	/* One change to the records of a to-many field. The numbers are Odoo's. */
 	enum st_command_op
@@ -109,19 +146,19 @@ extern "C"
 		ST_CMD_CLEAR = 5,  /* the list emptied */
 		ST_CMD_SET = 6     /* the list becomes `ids` */
 	};
-	typedef struct st_command
+	struct st_command
 	{
 		uint32_t op;
 		uint32_t n; /* how many `ids` */
 		st_id id;
 		st_vals* vals;
 		const st_id* ids;
-	} st_command;
+	};
 
 	/* A method's signature, as given to method_id: 4 bits per type, the return type
  * in the lowest bits, then each argument in order (at most 15 arguments). The
  * host reads it to check and convert the arguments of a remote call. */
-	enum st_sig
+	enum st_sig STRATA_FLAGS
 	{
 		ST_SIG_NOTHING = 1,
 		ST_SIG_BOOL = 2,
@@ -158,7 +195,7 @@ extern "C"
 		ST_F_REFERENCE = 17 /* a link to one record of any of the models it names, held as "model,id" */
 	};
 
-	enum st_fflags
+	enum st_fflags STRATA_FLAGS
 	{
 		ST_FF_INDIRECT = 1,
 		ST_FF_REQUIRED = 2,
@@ -176,51 +213,51 @@ extern "C"
 		ST_OD_CASCADE = 3   /* they are deleted too, through their own unlink */
 	};
 
-	typedef struct st_blob
+	struct st_blob
 	{
 		uint32_t len;
 		char data[1];
-	} st_blob;
+	};
 
-	typedef union st_cell
+	union st_cell
 	{
 		int64_t i;
 		double f;
 		const st_blob* p;
-	} st_cell;
+	};
 
 	/* state: 0 = not loaded, 1 = has a value, 2 = null, 3 = hidden from this environment's
  * user (cell_get then says why, as an error).
  * Cells of to-many fields belong to the host: read them with cell_get or rel_get. */
-	typedef struct st_column
+	struct st_column
 	{
 		st_cell* cells;
 		uint8_t* state;
-	} st_column;
+	};
 
-	typedef struct st_field_slot
+	struct st_field_slot
 	{
 		st_name name; /* 0 = empty hash slot */
 		uint32_t slot;
 		uint32_t type;
 		uint32_t flags;
-	} st_field_slot;
+	};
 
 	/* ---- model classes (one per model, rebuilt when the installed apps change) ---- */
 
-	typedef struct st_chain
+	struct st_chain
 	{
 		void* const* fns; /* implementations, newest override first */
 		uint32_t len;
 		uint32_t reserved;
-	} st_chain;
+	};
 
-	enum st_mflags
+	enum st_mflags STRATA_FLAGS
 	{
 		ST_MF_ABSTRACT = 1
 	};
 
-	typedef struct st_model
+	struct st_model
 	{
 		st_name name;
 		uint32_t index;         /* dense index within its registry */
@@ -230,14 +267,15 @@ extern "C"
 		const st_field_slot* ftab;
 		uint32_t nfields;
 		uint32_t flags;
-	} st_model;
+	};
 
 	static inline uint32_t st_slot_hash(st_name n)
 	{
-		uint32_t h = n * 2654435761u;
-		return h ^ (h >> 15);
+		const uint32_t h = n * 2654435761U;
+		return h ^ (h >> 15U);
 	}
 
+#ifndef __cplusplus
 	static inline const st_field_slot* st_find_slot(const st_model* m, st_name name)
 	{
 		uint32_t i;
@@ -260,10 +298,13 @@ extern "C"
 			i = (i + 1) & m->fmask;
 		}
 	}
+#else
+#	include "sdk/SdkSlot.h" /* the same, as C++ writes it */
+#endif
 
 	/* ---- per-request state ---- */
 
-	typedef struct st_cache
+	struct st_cache
 	{ /* the records of one model held by one environment */
 		const st_model* model;
 		st_column* cols; /* by field slot */
@@ -273,7 +314,7 @@ extern "C"
 		/* While a compute method runs: by field slot, 1 for a field that it has not declared to depend on.
 		 * Such a value is read with cell_get, which says so as an error. Null: nothing is kept back. */
 		const uint8_t* undeclared;
-	} st_cache;
+	};
 
 	/* The kind of an error pending on an environment (st_env.error). */
 	enum st_error_kind
@@ -285,7 +326,7 @@ extern "C"
 		ST_ERROR_MISSING = 5  /* Odoo's MissingError (an FMissingError): a refusal, as the record is no longer there */
 	};
 
-	enum st_env_flags
+	enum st_env_flags STRATA_FLAGS
 	{
 		ST_ENV_SU = 1 /* checks of rights and record rules are skipped: a sudo twin, or the system's environment */
 	};
@@ -295,7 +336,7 @@ extern "C"
 	 * carry the pointer they were reached through, so sudo travels with them (Odoo's env.su).
 	 * The host reads who the user is and whether checks apply from its own copy, never
 	 * from these fields; they are here for apps to read. */
-	typedef struct st_env
+	struct st_env
 	{
 		uint32_t error;          /* the st_error_kind of the pending error, 0 when none; only meaningful on `main` */
 		uint32_t flags;          /* st_env_flags */
@@ -304,17 +345,17 @@ extern "C"
 		uint32_t ncaches;
 		uint32_t reserved;
 		struct st_env* main; /* the environment itself, or for a sudo twin the plain one */
-	} st_env;
+	};
 
-	typedef struct st_rs
+	struct st_rs
 	{ /* a recordset: rows of one model's cache */
 		st_cache* cache;
 		const uint32_t* rows;
 		uint32_t n;
 		uint32_t reserved;
-	} st_rs;
+	};
 
-	typedef struct st_call
+	struct st_call
 	{ /* the frame every method implementation receives */
 		st_env* env;
 		st_rs self;
@@ -323,53 +364,53 @@ extern "C"
                      implementation advances it while it calls the next one
                      and restores it afterwards */
 		uint32_t method;
-	} st_call;
+	};
 
 	/* ---- search domains ---- */
 
 	enum st_op
 	{
 		ST_EQ = 1,
-		ST_NE,
-		ST_LT,
-		ST_LE,
-		ST_GT,
-		ST_GE,
-		ST_LIKE,
-		ST_ILIKE,
-		ST_IN, /* the value is an ST_IDS list */
-		ST_NOT_IN,
-		ST_NOT_LIKE,  /* the text is not in the value; a record without a value passes */
-		ST_NOT_ILIKE, /* the same, whatever the case of the letters */
-		ST_EQ_LIKE,   /* "=like": the value matches a pattern, where % is any text and _ any one character */
-		ST_EQ_ILIKE,  /* the same, whatever the case of the letters */
-		ST_CHILD_OF,  /* the record (for "id") or the one a link leads to is one of these, or below one through "parent_id" */
-		ST_PARENT_OF, /* ... or above one */
-		ST_ANY,       /* the field leads to other records, and one of them meets the next condition, which names their fields */
-		ST_NOT_ANY,   /* ... and none of them does; a link that leads nowhere has none */
+		ST_NE = 2,
+		ST_LT = 3,
+		ST_LE = 4,
+		ST_GT = 5,
+		ST_GE = 6,
+		ST_LIKE = 7,
+		ST_ILIKE = 8,
+		ST_IN = 9, /* the value is an ST_IDS list */
+		ST_NOT_IN = 10,
+		ST_NOT_LIKE = 11,  /* the text is not in the value; a record without a value passes */
+		ST_NOT_ILIKE = 12, /* the same, whatever the case of the letters */
+		ST_EQ_LIKE = 13,   /* "=like": the value matches a pattern, where % is any text and _ any one character */
+		ST_EQ_ILIKE = 14,  /* the same, whatever the case of the letters */
+		ST_CHILD_OF = 15,  /* the record (for "id") or the one a link leads to is one of these, or below one through "parent_id" */
+		ST_PARENT_OF = 16, /* ... or above one */
+		ST_ANY = 17,       /* the field leads to other records, and one of them meets the next condition, which names their fields */
+		ST_NOT_ANY = 18,   /* ... and none of them does; a link that leads nowhere has none */
 		/* Terms that combine other conditions instead of comparing a field. They
        come before what they apply to, as Odoo writes domains. */
-		ST_AND = 100,    /* the next two conditions must both hold */
-		ST_OR,           /* one of the next two conditions must hold */
-		ST_NOT,          /* the next condition must not hold */
-		ST_TRUE,         /* a condition every record meets */
-		ST_WITH_ARCHIVED /* the same, and it also lets a search find archived records (those whose "active" is off) */
+		ST_AND = 100,          /* the next two conditions must both hold */
+		ST_OR = 101,           /* one of the next two conditions must hold */
+		ST_NOT = 102,          /* the next condition must not hold */
+		ST_TRUE = 103,         /* a condition every record meets */
+		ST_WITH_ARCHIVED = 104 /* the same, and it also lets a search find archived records (those whose "active" is off) */
 	};
 
-	typedef struct st_term
+	struct st_term
 	{
 		st_name field; /* a field name, "id", or a path through relational fields: "line_ids.price" */
 		uint32_t op;
 		st_value value;
-	} st_term;
+	};
 
-	typedef struct st_order
+	struct st_order
 	{
 		st_name field; /* a stored field of the model, or "id" */
 		uint32_t desc; /* 0: smallest first; 1: largest first */
-	} st_order;
+	};
 
-	typedef struct st_domain
+	struct st_domain
 	{
 		const st_term* terms; /* conditions left side by side must all hold */
 		uint32_t n;
@@ -377,10 +418,10 @@ extern "C"
 		uint32_t offset; /* how many records to skip from the start of the result */
 		uint32_t norder;
 		const st_order* order; /* none: the model's own order, which is "id" unless it says otherwise */
-	} st_domain;
+	};
 
 	/* What may be done to records: the operations of rights and record rules (Odoo's perm_*). */
-	enum st_perm
+	enum st_perm STRATA_FLAGS
 	{
 		ST_PERM_READ = 1,
 		ST_PERM_WRITE = 2,
@@ -390,7 +431,7 @@ extern "C"
 	};
 
 	/* A record rule (Odoo's ir.rule), as an app declares it with def_rule. */
-	enum st_rule_flags
+	enum st_rule_flags STRATA_FLAGS
 	{
 		ST_RULE_GLOBAL = 1 /* holds for every user; without it the rule holds only where a role switches it on */
 	};
@@ -417,7 +458,7 @@ extern "C"
 	/* ---- callbacks an app can register ---- */
 
 	/* Calls a typed implementation with dynamically typed arguments. */
-	typedef int(STRATA_CALL* st_thunk)(void* fn, st_call* call, const st_value* args, uint32_t nargs, st_value* ret);
+	STRATA_FUNCTION(int, st_thunk, (void* fn, st_call* call, const st_value* args, uint32_t nargs, st_value* ret));
 
 	enum st_scope
 	{
@@ -425,8 +466,8 @@ extern "C"
 		ST_SCOPE_DATABASE = 1,
 		ST_SCOPE_REQUEST = 2
 	};
-	typedef void*(STRATA_CALL* st_service_new)(void);
-	typedef void(STRATA_CALL* st_service_free)(void*);
+	STRATA_FUNCTION(void*, st_service_new, (void));
+	STRATA_FUNCTION(void, st_service_free, (void*));
 
 	enum st_hook
 	{
@@ -434,9 +475,9 @@ extern "C"
 		ST_HOOK_UNINSTALL = 2,
 		ST_HOOK_READY = 3
 	};
-	typedef void(STRATA_CALL* st_hook_fn)(st_env*);
+	STRATA_FUNCTION(void, st_hook_fn, (st_env*));
 
-	typedef void(STRATA_CALL* st_event_fn)(st_env*, void* user, const st_value* args, uint32_t nargs);
+	STRATA_FUNCTION(void, st_event_fn, (st_env*, void* user, const st_value* args, uint32_t nargs));
 
 	/* ---- HTTP routes an app answers itself ---- */
 
@@ -447,7 +488,7 @@ extern "C"
 	};
 
 	/* What was asked for. All texts live while the handler runs. */
-	typedef struct st_route_request
+	struct st_route_request
 	{
 		const char* method;
 		uint64_t method_len;
@@ -455,18 +496,18 @@ extern "C"
 		uint64_t path_len;
 		const char* body;
 		uint64_t body_len;
-	} st_route_request;
+	};
 
-	typedef struct st_route_header
+	struct st_route_header
 	{
 		const char* name;
 		uint64_t name_len;
 		const char* value;
 		uint64_t value_len;
-	} st_route_header;
+	};
 
 	/* What the handler answers. The host copies every text before the environment is closed. */
-	typedef struct st_route_reply
+	struct st_route_reply
 	{
 		int status;
 		const char* content_type;
@@ -475,13 +516,33 @@ extern "C"
 		uint64_t body_len;
 		const st_route_header* headers;
 		uint32_t header_count;
-	} st_route_reply;
+	};
 
-	typedef void(STRATA_CALL* st_route_fn)(st_env* env, const st_route_request* request, st_route_reply* reply);
+	STRATA_FUNCTION(void, st_route_fn, (st_env * env, const st_route_request* request, st_route_reply* reply));
+
+	/* What a public route says of itself beyond its prefix (def_public_route). (v18) */
+	enum st_public_route_flag STRATA_FLAGS
+	{
+		ST_ROUTE_FRONT_PAGE = 1, /* it answers "/" as well, once an administrator chose its app for that in Settings */
+		ST_ROUTE_FORMS = 2       /* it takes what a browser sends of a <form>, files too */
+	};
+
+	/* One field of a form that was sent (route_form). The texts live while the handler runs. (v18) */
+	struct st_form_field
+	{
+		const char* name;
+		uint64_t name_len;
+		const char* value; /* the text typed, or the bytes of a file */
+		uint64_t value_len;
+		const char* file_name; /* null: no file. Without a folder and without control characters */
+		uint64_t file_name_len;
+		const char* content_type; /* what the sender says the file is, which may be anything */
+		uint64_t content_type_len;
+	};
 
 	/* ---- the host's function table, handed to every app ---- */
 
-	typedef struct st_host_api
+	struct st_host_api
 	{
 		uint32_t abi_version;
 		uint32_t struct_size;
@@ -649,17 +710,32 @@ extern "C"
 		/* A number from a counter kept beside a stored whole-number field of one record, apart from every transaction: nobody
 		   waits for another to take one, and one a transaction took is not given again when it is taken back (an ir.sequence
 		   of the standard kind). Each number is the field's value plus `by` for every one taken before it. `what` 0 takes the
-		   next number, 1 says which that would be, 2 counts from the field's value again from the commit. 0 and 1 need the
-		   right to read the record, 2 to change it. 0: see get_error. */
+		   next number, 1 says which that would be, 2 counts from the field's value again from the commit, 3 (since 18) keeps the
+		   counter to this transaction until it ends, so that nobody takes from it between a look at it and a new start. 0 and 1
+		   need the right to read the record, 2 and 3 to change it. A record that somebody else changed since it was read here
+		   gives none: the work is done again, as after any clash. 0: see get_error. */
 		int(STRATA_CALL* number_beside)(st_env* env, st_rs record, st_name field, int64_t by, int what, int64_t* number);
 		/* The records of the model a many2one, one2many or many2many field of the cache's model leads to: what an empty set
 		   reaches through that field, none of them, but of that model. Null for any other field (see get_error). (v17) */
 		st_cache*(STRATA_CALL* linked_cache)(st_env* env, st_cache* cache, uint32_t slot);
-	} st_host_api;
+		/* def_route for a public route with more to say. `flags`: st_public_route_flag. `most_form_bytes`: the largest form
+		   it takes, files included, 1 byte to 10 MB; 0 without ST_ROUTE_FORMS. `most_requests`: how many one sender may make
+		   within `seconds` (1 to 86400) of their first, before the host refuses the next with 429 and the handler is not
+		   called; both 0: no limit. Each server counts by itself. (v18) */
+		void(STRATA_CALL* def_public_route)(st_appdef* app, const char* prefix, uint64_t prefix_len, uint32_t flags, uint64_t most_form_bytes,
+		                                    uint32_t most_requests, uint32_t seconds, st_route_fn fn);
+		/* Who sent the request a public route's handler answers: 32 hexadecimal characters, the same on every server of the
+		   database for whoever comes from the same network, until the day (UTC) ends; they say nothing else of the sender.
+		   Empty where that is not known, and outside such a handler. Lives as long as the environment. 0: see get_error. (v18) */
+		int(STRATA_CALL* route_sender)(st_env* env, st_str* name);
+		/* The fields of the form a public route's handler answers, in the order they were sent; none when it was no form. 0: see
+		   get_error. (v18) */
+		int(STRATA_CALL* route_form)(st_env* env, const st_form_field** fields, uint32_t* count);
+	};
 
 	/* ---- what an app library exposes ---- */
 
-	typedef struct st_app_info
+	struct st_app_info
 	{
 		uint32_t abi_version;
 		uint32_t struct_size;
@@ -678,19 +754,19 @@ extern "C"
 		const char* depends;
 		const char* summary;
 		int(STRATA_CALL* define)(const st_host_api* api, st_appdef* app); /* 1 = ok */
-	} st_app_info;
+	};
 
 /* Fingerprint of the struct layouts above, compared during the handshake. The highest 16 bits are the size of the
  * function table the library was built with: the host's own may be longer, the rest has to be the same. */
-#define STRATA_LAYOUT_TABLE_BITS 48
-#define STRATA_LAYOUT_HASH                                                                            \
-	(STRATA_SIZE64(st_value) | (STRATA_SIZE64(st_call) << 8) | (STRATA_SIZE64(st_model) << 16) |      \
-	 (STRATA_SIZE64(st_rs) << 24) | (STRATA_SIZE64(st_cache) << 32) | (STRATA_SIZE64(st_env) << 40) | \
-	 (STRATA_SIZE64(st_host_api) << 48))
+#define STRATA_LAYOUT_TABLE_BITS 48u
+#define STRATA_LAYOUT_HASH                                                                               \
+	(STRATA_SIZE64(st_value) | (STRATA_SIZE64(st_call) << 8u) | (STRATA_SIZE64(st_model) << 16u) |       \
+	 (STRATA_SIZE64(st_rs) << 24u) | (STRATA_SIZE64(st_cache) << 32u) | (STRATA_SIZE64(st_env) << 40u) | \
+	 (STRATA_SIZE64(st_host_api) << 48u))
 
 /* The one symbol the host looks for in a mounted library. */
 #define STRATA_ENTRY_SYMBOL "strata_app_entry"
-	typedef const st_app_info*(STRATA_CALL* st_entry_fn)(void);
+	STRATA_FUNCTION(const st_app_info*, st_entry_fn, (void));
 
 #ifdef __cplusplus
 }

@@ -3,6 +3,8 @@
 
 #include "documents/Document.h"
 
+#include <algorithm>
+
 namespace Strata::Documents
 {
 
@@ -16,10 +18,10 @@ namespace Strata::Documents
 		double TitleSize = 18;
 	};
 
-	constexpr FColor Ink{0.13f, 0.15f, 0.18f}, Quiet{0.42f, 0.45f, 0.50f}, White{1, 1, 1};
+	inline constexpr FColor Ink{.Red = 0.13F, .Green = 0.15F, .Blue = 0.18F}, Quiet{.Red = 0.42F, .Green = 0.45F, .Blue = 0.50F}, White{.Red = 1, .Green = 1, .Blue = 1};
 
 	// From one line of writing to the next.
-	constexpr double Step(const FTextStyle& Style)
+	constexpr double Step(const FTextStyle& Style) noexcept
 	{
 		return Style.Size * 1.4;
 	}
@@ -28,59 +30,66 @@ namespace Strata::Documents
 	struct FLookOnPaper
 	{
 		FLookOnPaper(const FLook& Look, double PaperWidth);
+		FLookOnPaper(const FLookOnPaper&) = delete;
+		FLookOnPaper& operator=(const FLookOnPaper&) = delete;
+		FLookOnPaper(FLookOnPaper&&) = delete;
+		FLookOnPaper& operator=(FLookOnPaper&&) = delete;
+		~FLookOnPaper() = default;
 
 		const FColor Primary, Secondary;
 		const FShape Shape;
 		const double Side, Right, Inside; // the margin, the right end, and what is between
-		const FTextStyle Plain{9.5, false, Ink}, Bold{9.5, true, Ink}, Small{8, false, Quiet};
+		const FTextStyle Plain{.Size = 9.5, .bBold = false, .Color = Ink}, Bold{.Size = 9.5, .bBold = true, .Color = Ink}, Small{.Size = 8, .bBold = false, .Color = Quiet};
 
-		FTextStyle InPrimary(double Size) const
+		[[nodiscard]] FTextStyle InPrimary(double Size) const noexcept
 		{
-			return {Size, true, Primary};
+			return {.Size = Size, .bBold = true, .Color = Primary};
 		}
 		// What can be read on the company's colour.
-		FColor OnPrimary() const
+		[[nodiscard]] FColor OnPrimary() const noexcept
 		{
 			return Primary.IsDark() ? White : Ink;
 		}
 		// The headings of a table: on the colour, or in it.
-		FTextStyle Heading() const
+		[[nodiscard]] FTextStyle Heading() const noexcept
 		{
-			return {8.5, true, Shape.bFilled ? OnPrimary() : Primary};
+			return {.Size = 8.5, .bBold = true, .Color = Shape.bFilled ? OnPrimary() : Primary};
 		}
 	};
 
 	class FPages
 	{
 	public:
-		FPages(IPaper& InPaper, const FSender& InSender, const FLook& InLook)
-			: Paper(InPaper), Sender(InSender), Look(InLook, InPaper.Width)
-		{
-		}
+		FPages(IPaper& InPaper, const FSender& InSender, const FLook& InLook);
+		FPages(const FPages&) = delete;
+		FPages& operator=(const FPages&) = delete;
+		FPages(FPages&&) = delete;
+		FPages& operator=(FPages&&) = delete;
+		~FPages() = default;
 
-		const FLookOnPaper& LookOf() const
+		[[nodiscard]] const FLookOnPaper& LookOf() const noexcept
 		{
 			return Look;
 		}
 
 		// How far down the page is written, where that began (under the company's head), and where it has to end.
-		double Down() const
+		[[nodiscard]] double Down() const noexcept
 		{
 			return Written;
 		}
-		double Top() const
+		[[nodiscard]] double Top() const noexcept
 		{
 			return Began;
 		}
-		double Bottom() const
+		[[nodiscard]] double Bottom() const noexcept
 		{
-			return Paper.Height - Look.Side - Step(Look.Small) * 2.2;
+			return Paper.Height - Look.Side - (Step(Look.Small) * 2.2);
 		}
-		void GoTo(double Place)
+		void GoTo(double Place) noexcept
 		{
 			Written = Place;
 		}
-		void MoveDown(double By)
+		void MoveDown(double By) noexcept
 		{
 			Written += By;
 		}
@@ -89,19 +98,49 @@ namespace Strata::Documents
 		// A new page when so much does not fit on this one any more.
 		void MakeRoom(double Needed);
 
-		// One line of writing whose top is at `Top`; `bToRight`: it ends at FromLeft instead of beginning there.
+		// How deep a text is, broken to `Most`; one deeper than the paper is measured no further than that.
+		double DeepOf(std::string_view Text, double Most, const FTextStyle& Style);
+
+		// One line of writing whose top is at `Top`, as much of it as is on the paper; `bToRight`: it ends at FromLeft instead of
+		// beginning there.
 		void WriteAt(std::string_view Text, double FromLeft, double Top, const FTextStyle& Style, bool bToRight = false);
-		// Lines under each other, broken to `Most`; answers where they end.
+		// Lines under each other, broken to `Most`, down to the paper's lower edge; answers where they end.
 		double WriteLines(const std::vector<std::string>& Texts, double FromLeft, double Top, double Most, const FTextStyle& Style, bool bToRight = false);
 		void Frame(double FromLeft, double Top, double BoxWidth, double BoxHeight);
-		// The company's last lines and "Page 1 / 3", which `Words` says as "Page {0} / {1}".
-		void DrawFoot(std::string Words, size_t Page, size_t Pages);
+		// On the pages from `First` on: the company's last lines and "Page 1 / 3", which `Words` says as "Page {0} / {1}".
+		void DrawFeet(const std::string& Words, size_t First);
 
 	private:
 		IPaper& Paper;
 		const FSender& Sender;
 		const FLookOnPaper Look;
 		double Written = 0, Began = 0;
+
+		// The company at the head of each page, broken into lines once: beside its logo there is only its address.
+		std::vector<std::string> Name{}, Tagline{}, Address{};
+		double HeadDeep = 0;
+
+		[[nodiscard]] double HeadTop() const noexcept
+		{
+			return Look.Side * 0.8;
+		}
+		[[nodiscard]] double LogoHeight() const noexcept
+		{
+			return std::min(46.0, Paper.Height * 0.15);
+		}
+		[[nodiscard]] FTextStyle AddressStyle() const noexcept
+		{
+			return Look.Shape.bBand ? FTextStyle{.Size = 8, .bBold = false, .Color = Look.OnPrimary()} : Look.Small;
+		}
+		[[nodiscard]] FTextStyle NameStyle() const noexcept
+		{
+			return {.Size = 16, .bBold = true, .Color = Look.Shape.bBand ? Look.OnPrimary() : Look.Primary};
+		}
+
+		// The lines of a text that begin within this depth.
+		std::vector<std::string> LinesWithin(double Depth, std::string_view Text, double Most, const FTextStyle& Style);
+		double WriteBroken(const std::vector<std::string>& Lines, double FromLeft, double Top, const FTextStyle& Style, bool bToRight = false);
+		void DrawHead();
 	};
 
 } // namespace Strata::Documents

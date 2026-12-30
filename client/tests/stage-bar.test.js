@@ -2,15 +2,16 @@
 // in sight, folded stages under More, a clickable move through the form's save with a refused
 // save put back, and the sideways scroll of a phone.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { h, nextTick, provide, reactive } from 'vue'
 import { createApp } from './drawing.js'
-import { loadComponent, moduleOf } from './component.js'
+import { loadComponent, moduleOf, sourceOf } from './component.js'
+import { doTimes } from './waiting.js'
 
 const componentFile = new URL('../src/fields/StageBar.vue', import.meta.url)
-const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
+const read = (path) => sourceOf(new URL(path, import.meta.url))
 
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 globalThis.__stageBar = { api: async () => ({ records: [] }) }
 globalThis.window = { addEventListener() {}, removeEventListener() {} }
 
@@ -21,12 +22,7 @@ const StageBar = await loadComponent(componentFile, {
 StageBar.render = () => null
 
 
-const settle = async () => {
-  for (let at = 0; at < 12; at += 1) {
-    await Promise.resolve()
-    await nextTick()
-  }
-}
+const settle = () => doTimes(12, () => nextTick())
 
 function makeForm(values) {
   const calls = []
@@ -298,22 +294,20 @@ test('the current stage is scrolled into view when the bar is wider than a phone
 
 test('the stage bar is drawn as chevrons at the header right, More opens folded stages, and FormView reports whether the settle saved', () => {
   const bar = read('../src/fields/StageBar.vue')
-  assert.match(bar, /class="status-track"/)
-  assert.match(bar, /class="field-menu status-more"/)
-  assert.match(bar, /t\('More'\)/)
-  assert.match(bar, /:class="\{ on: step\.value === here \}"/)
-  assert.match(bar, /:disabled="!clickable"/)
-  assert.match(bar, /:aria-current="step\.value === here \? 'step' : undefined"/)
-  assert.match(bar, /const saved = await form\.settle\(props\.field\.name\)/)
-  assert.match(bar, /if \(saved === false\) \{\s*form\.setValue\(props\.field\.name, before\)/)
+  assert.match(bar, /class="status-track"/u)
+  assert.match(bar, /class="field-menu status-more"/u)
+  assert.match(bar, /t\('More'\)/u)
+  assert.match(bar, /:class="\{ on: step\.value === here \}"/u)
+  assert.match(bar, /:disabled="!clickable"/u)
+  assert.match(bar, /:aria-current="step\.value === here \? 'step' : undefined"/u)
+  assert.match(bar, /const saved = await form\.settle\(props\.field\.name\)/u)
+  assert.match(bar, /if \(saved === false\) \{\s*form\.setValue\(props\.field\.name, before\)/u)
 
   const view = read('../src/forms/FormView.vue')
-  assert.match(view, /settle: async \(name\) => \{\s*await onchange\(name\)\s*return form\.id \? await save\(\) : true\s*\}/)
+  assert.match(view, /settle: async \(name\) => \{\s*await onchange\(name\)\s*return form\.id \? save\(\) : true\s*\}/u)
 
   const css = read('../src/styles/tables-and-forms.css')
-  assert.match(css, /\.f-header \.f-wide \{\s*margin-left: auto;\s*min-width: 0;\s*max-width: 100%;/)
-  assert.match(css, /\.status-track \{[\s\S]*?overflow-x: auto;/)
-  assert.match(css, /clip-path: polygon\(/)
-  const phone = read('../src/styles/phone.css')
-  assert.match(phone, /:root\.is-phone \.status-track \{\s*flex: 1 1 auto;\s*scroll-snap-type: x proximity;/)
+  assert.match(css, /\.f-header \.f-wide \{\s*margin-left: auto;\s*min-width: 0;\s*max-width: 100%;/u)
+  assert.match(css, /\.status-track \{[\s\S]*?overflow-x: auto;/u)
+  assert.match(css, /clip-path: polygon\(/u)
 })

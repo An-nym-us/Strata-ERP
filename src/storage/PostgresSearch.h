@@ -13,13 +13,18 @@ namespace Strata::Core
 {
 
 	// How SQL writes the four comparisons that put values in order.
-	FSql ComparisonSign(uint32_t OperatorCode);
+	FWrittenSql ComparisonSign(uint32_t OperatorCode) noexcept;
 
 	// One statement over a table, which is known in it as t0. Its values go to `Params`, never into the text.
 	class FSearchText
 	{
 	public:
 		FSearchText(const FPostgresConnection& InConnection, const std::string& InTable, const std::vector<FStoreTerm>& Terms, FParams& InParams);
+		FSearchText(const FSearchText&) = delete;
+		FSearchText& operator=(const FSearchText&) = delete;
+		FSearchText(FSearchText&&) = delete;
+		FSearchText& operator=(FSearchText&&) = delete;
+		~FSearchText() = default;
 
 		// The ids of the records on the page, and these columns of them.
 		FSql Records(const FStorePage& Page, const std::vector<std::string>& ColumnList);
@@ -43,28 +48,28 @@ namespace Strata::Core
 		static FSql SetsText(const std::vector<uint64_t>& Sets, size_t Count);
 
 	private:
-		FSql Quoted(const std::string& Name) const
+		[[nodiscard]] FSql Quoted(const std::string& Name) const
 		{
 			return Connection.QuotedName(Name);
 		}
 		// The column at the end of some links, the tables on the way being joined once each (Joined).
 		FSql ColumnOf(const FStorePath& Through, const std::string& Column);
-		FSql Conditions(const std::vector<FStoreTerm>& Terms, const FSql& Alias);
-		FSql Combined(const FStoreTerm& Term, const FSql& Alias);
-		FSql OfLinked(const FStoreLink& Link, const FSql& Alias);
-		FSql Comparison(const FStoreTerm& Term, const FSql& ColumnText);
+		FSql Conditions(const std::vector<FStoreTerm>& Terms, FSqlView Alias);
+		FSql Combined(const FStoreTerm& Term, FSqlView Alias);
+		FSql OfLinked(const FStoreLink& Link, FSqlView Alias);
+		FSql Comparison(const FStoreTerm& Term, FSqlView ColumnText);
 		FSql GroupColumn(const FStoreGroup& Group, size_t Place);
 		// The records after the one whose keys are `Start`, in this order; `bAndItself`: that one too.
 		FSql AfterStart(const std::vector<FStoreOrder>& Order, const std::vector<FVal>& Start, bool bAndItself);
-		FSql OneValue(const FSql& ColumnText, uint32_t OperatorCode, const FVal& Value);
+		FSql OneValue(FSqlView ColumnText, uint32_t OperatorCode, const FVal& Value);
 
 		const FPostgresConnection& Connection;
 		FParams& Params;
 		FSql Table;
-		int Aliases = 0;                    // the linked tables named so far
-		FSql Joins;                         // the tables beside t0
-		std::map<std::string, FSql> Joined; // the way to a linked table -> what it is known as
-		FSql Where;                         // with the word itself; empty when every record is meant
+		int Aliases = 0;                      // the linked tables named so far
+		FSql Joins{};                         // the tables beside t0
+		std::map<std::string, FSql> Joined{}; // the way to a linked table -> what it is known as
+		FSql Where;                           // with the word itself; empty when every record is meant
 	};
 
 } // namespace Strata::Core

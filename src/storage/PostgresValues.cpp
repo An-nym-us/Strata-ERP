@@ -1,8 +1,23 @@
 // The values of PostgreSQL's answers (PostgresValues.h): what each type of column looks like in either form.
 
 #include "storage/PostgresValues.h"
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
+#include "storage/PostgresQuery.h"
+#include "storage/PostgresWire.h"
+#include "storage/Store.h"
 
+#include "basics/Text.h"
+
+#include <bit>
+#include <cstdint>
 #include <cstdlib>
+#include <libpq-fe.h>
+#include <optional>
+#include <postgres_ext.h>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -10,29 +25,40 @@ namespace Strata::Core
 	namespace
 	{
 
+		// What PostgreSQL may write out and Strata cannot read (a year of five digits, a day before Christ) is no day at all.
+		const char* const Unreadable = "PostgreSQL answered with a date or a moment that Strata cannot read";
+
 		// A moment in text form, as microseconds.
 		int64_t MomentFromText(std::string_view Text)
 		{
+			if (const std::optional<int64_t> Furthest = Wire::InfinityFromText(Text, INT64_MAX, INT64_MIN))
+			{
+				return *Furthest;
+			}
 			if (const size_t Zone = Text.find('+', 10); Zone != std::string_view::npos)
 			{
 				Text = Text.substr(0, Zone); // the session runs in UTC: the offset is +00
 			}
 			FDatetimeValue Moment;
-			FDatetimeValue::Parse(Text, Moment);
+			if (!FDatetimeValue::Parse(Text, Moment))
+			{
+				throw FError(Unreadable);
+			}
 			return Moment.Micros;
 		}
 
 		// Bytes in text form: "\x", then two hexadecimal digits for each.
 		std::string BytesFromText(std::string_view Text)
 		{
-			const auto Nibble = [](char Character)
+			const auto Nibble = [](char Character) noexcept
 			{
-				return Character <= '9' ? Character - '0' : (Character | 32) - 'a' + 10;
+				const auto Letter = NumberCutTo<uint32_t>(Character);
+				return Character <= '9' ? Letter - '0' : (Letter | 32U) - 'a' + 10;
 			};
 			std::string Bytes;
 			for (size_t At = 2; At + 1 < Text.size(); At += 2)
 			{
-				Bytes += static_cast<char>(Nibble(Text[At]) << 4 | Nibble(Text[At + 1]));
+				Bytes += NumberCutTo<char>(Nibble(Text.at(At)) << 4U | Nibble(Text.at(At + 1)));
 			}
 			return Bytes;
 		}
@@ -41,32 +67,35 @@ namespace Strata::Core
 		FVal FromText(const PGresult* Result, int Row, int Column)
 		{
 			FVal Value;
-			const char* Text = PQgetvalue(Result, Row, Column);
-			const size_t Length = static_cast<size_t>(PQgetlength(Result, Row, Column));
+			const std::string_view Text(PQgetvalue(Result, Row, Column), NumberAs<size_t>(PQgetlength(Result, Row, Column)));
 			switch (PQftype(Result, Column))
 			{
 				case OidBool:
 					Value.Type = ST_BOOL;
-					Value.IntValue = Text[0] == 't';
+					Value.IntValue = static_cast<int64_t>(Text == "t");
 					break;
 				case OidInt8:
 				case OidInt2:
 				case OidInt4:
 					Value.Type = ST_INT;
-					Value.IntValue = std::strtoll(Text, nullptr, 10);
+					Value.IntValue = WholeNumber(Text).value_or(0);
 					break;
 				case OidFloat4:
 				case OidFloat8:
 				case OidNumeric:
 					Value.Type = ST_FLOAT;
-					Value.FloatValue = std::strtod(Text, nullptr);
+					Value.FloatValue = DecimalNumber(Text);
 					break;
 				case OidDate:
 				{
 					FDateValue Date;
-					FDateValue::Parse(Text, Date);
+					const std::optional<int64_t> Furthest = Wire::InfinityFromText(Text, Wire::MostDays, Wire::LeastDays);
+					if (!Furthest && !FDateValue::Parse(Text, Date))
+					{
+						throw FError(Unreadable);
+					}
 					Value.Type = ST_DATE;
-					Value.IntValue = Date.Days;
+					Value.IntValue = Furthest.value_or(Date.Days);
 					break;
 				}
 				case OidTimestamp:
@@ -76,27 +105,47 @@ namespace Strata::Core
 					break;
 				case OidBytea:
 					Value.Type = ST_BYTES;
-					Value.StringValue = BytesFromText({Text, Length});
+					Value.StringValue = BytesFromText(Text);
 					break;
 				default:
 					Value.Type = ST_STR;
-					Value.StringValue.assign(Text, Length);
+					Value.StringValue = Text;
 					break;
 			}
 			return Value;
+		}
+
+		// Whether a value of this type may have so many bytes: most types have a set size.
+		bool IsLengthOf(Oid Type, size_t Length) noexcept
+		{
+			switch (Type)
+			{
+				case OidBool:
+					return Length == 1;
+				case OidInt8:
+				case OidFloat8:
+				case OidTimestamp:
+				case OidTimestampTz:
+					return Length == 8;
+				case OidInt4:
+				case OidXid:
+				case OidFloat4:
+				case OidDate:
+					return Length == 4;
+				case OidInt2:
+					return Length == 2;
+				case OidJsonb:
+					return Length >= 1;
+				default:
+					return true;
+			}
 		}
 
 		// A value of a type of a set size must have that size, and a version byte comes before a jsonb: what does not is
 		// refused before it is read, whoever sent it.
 		void RefuseWrongLength(Oid Type, size_t Length)
 		{
-			const bool bRight = Type == OidBool                                                                          ? Length == 1
-			                    : Type == OidInt8 || Type == OidFloat8 || Type == OidTimestamp || Type == OidTimestampTz ? Length == 8
-			                    : Type == OidInt4 || Type == OidXid || Type == OidFloat4 || Type == OidDate              ? Length == 4
-			                    : Type == OidInt2                                                                        ? Length == 2
-			                    : Type == OidJsonb                                                                       ? Length >= 1
-			                                                                                                             : true;
-			if (!bRight)
+			if (!IsLengthOf(Type, Length))
 			{
 				throw FError("PostgreSQL answered a value of " + std::to_string(Length) + " bytes where its type has another size");
 			}
@@ -106,25 +155,25 @@ namespace Strata::Core
 		FVal FromBinary(const PGresult* Result, int Row, int Column)
 		{
 			FVal Value;
-			const char* Bytes = PQgetvalue(Result, Row, Column);
-			const size_t Length = static_cast<size_t>(PQgetlength(Result, Row, Column));
-			RefuseWrongLength(PQftype(Result, Column), Length);
+			const std::string_view Bytes(PQgetvalue(Result, Row, Column), NumberAs<size_t>(PQgetlength(Result, Row, Column)));
+			RefuseWrongLength(PQftype(Result, Column), Bytes.size());
 			switch (PQftype(Result, Column))
 			{
 				case OidBool:
 					Value.Type = ST_BOOL;
-					Value.IntValue = Bytes[0] != 0;
+					Value.IntValue = static_cast<int64_t>(Bytes.front() != 0);
 					break;
 				case OidXid: // RowStampColumn: four bytes without a sign
-					Value.Type = ST_INT;
-					Value.IntValue = Wire::Take<uint32_t>(Bytes);
-					break; // untested: the next case reads the same bytes with a sign, which differs only past two thousand million transactions
+					Value = FVal::OfInt(Wire::Take<uint32_t>(Bytes));
+					break; // untested: the next case reads the same four bytes, as the same number
 				case OidInt8:
+					Value = FVal::OfInt(Wire::Take<int64_t>(Bytes));
+					break;
 				case OidInt4:
+					Value = FVal::OfInt(Wire::Take<int32_t>(Bytes));
+					break;
 				case OidInt2:
-					Value.Type = ST_INT;
-					Value.IntValue = Length == 8 ? Wire::Take<int64_t>(Bytes) : Length == 4 ? Wire::Take<int32_t>(Bytes)
-					                                                                        : Wire::Take<int16_t>(Bytes);
+					Value = FVal::OfInt(Wire::Take<int16_t>(Bytes));
 					break;
 				case OidFloat8:
 					Value.Type = ST_FLOAT;
@@ -132,32 +181,32 @@ namespace Strata::Core
 					break;
 				case OidFloat4:
 					Value.Type = ST_FLOAT;
-					Value.FloatValue = static_cast<double>(std::bit_cast<float>(Wire::Take<uint32_t>(Bytes))); // untested: no column of Strata's is of this kind; a table from elsewhere may have one
+					Value.FloatValue = NumberCutTo<double>(std::bit_cast<float>(Wire::Take<uint32_t>(Bytes))); // untested: no column of Strata's is of this kind; a table from elsewhere may have one
 					break;
 				case OidNumeric:
 					Value.Type = ST_FLOAT;
-					Value.FloatValue = Wire::TakeNumeric(Bytes, Length);
+					Value.FloatValue = Wire::TakeNumeric(Bytes);
 					break;
 				case OidDate:
 					Value.Type = ST_DATE;
-					Value.IntValue = Wire::Take<int32_t>(Bytes) + Wire::EpochDays;
+					Value.IntValue = Wire::DayFromWire(Wire::Take<int32_t>(Bytes));
 					break;
 				case OidTimestamp:
 				case OidTimestampTz:
 					Value.Type = ST_DATETIME;
-					Value.IntValue = Wire::Take<int64_t>(Bytes) + Wire::EpochMicros;
+					Value.IntValue = Wire::MomentFromWire(Wire::Take<int64_t>(Bytes));
 					break;
 				case OidBytea:
 					Value.Type = ST_BYTES;
-					Value.StringValue.assign(Bytes, Length);
+					Value.StringValue = Bytes;
 					break;
 				case OidJsonb: // a version before the text
 					Value.Type = ST_STR;
-					Value.StringValue.assign(Bytes + 1, Length - 1);
+					Value.StringValue = Bytes.substr(1);
 					break;
 				default:
 					Value.Type = ST_STR;
-					Value.StringValue.assign(Bytes, Length);
+					Value.StringValue = Bytes;
 					break;
 			}
 			return Value;
@@ -167,21 +216,27 @@ namespace Strata::Core
 
 	FVal ValueAt(const PGresult* Result, int Row, int Column)
 	{
-		if (PQgetisnull(Result, Row, Column))
+		if (PQgetisnull(Result, Row, Column) != 0)
 		{
 			return FVal{};
 		}
 		return PQfformat(Result, Column) == 1 ? FromBinary(Result, Row, Column) : FromText(Result, Row, Column);
 	}
 
-	FIdPairs ReadPairs(const FQueryResult& Result)
+	void TakeIds(const PGresult* Piece, std::vector<st_id>& Out)
 	{
-		FIdPairs Out;
-		for (int Row = 0, RowCount = PQntuples(Result.get()); Row < RowCount; ++Row)
+		for (const int Row : RowNumbers(Piece))
 		{
-			Out.emplace_back(IdAt(Result, Row, 0), IdAt(Result, Row, 1));
+			Out.push_back(IdAt(Piece, Row));
 		}
-		return Out;
+	}
+
+	void TakePairs(const PGresult* Piece, FIdPairs& Out)
+	{
+		for (const int Row : RowNumbers(Piece))
+		{
+			Out.emplace_back(IdAt(Piece, Row, 0), IdAt(Piece, Row, 1));
+		}
 	}
 
 } // namespace Strata::Core

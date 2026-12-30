@@ -1,27 +1,43 @@
 // The conversation with an ACME certificate authority. See Acme.h.
-#ifdef _WIN32
-#	ifndef NOMINMAX
-#		define NOMINMAX
-#	endif
-#endif
-#include <httplib.h>
+#include "wire/HttpLibrary.h"
 
-#include "server/Acme.h"
-#include "server/CheckedClient.h"
+#include "Strata/Sdk.h"
 #include "basics/Crypto.h"
 #include "basics/OutsideJson.h"
+#include "basics/OutsideText.h"
+#include "basics/WithoutThrowing.h"
+#include "json.hpp"
+#include "server/Acme.h"
+#include "server/Certificate.h"
+#include "server/CheckedClient.h"
+
+#include <Strata/sdk/SdkLetters.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace Strata::Server::Acme
 {
+	IChallenges::~IChallenges() = default;
+
+	const char* FAcmeRefusal::what() const noexcept
+	{
+		return FError::what();
+	}
+
 	namespace
 	{
 		using FJson = nlohmann::ordered_json;
 
-		constexpr size_t MostAnswer = size_t{1} << 20;
+		constexpr size_t MostAnswer = size_t{1} << 20U;
 		// A nonce the authority refuses is asked for again (it may refuse any, RFC 8555 6.5): this many times at the most.
 		constexpr int MostNonceTries = 20;
 		// How often an authorization or an order is looked at before it is given up, and how long is waited in between.
@@ -32,15 +48,10 @@ namespace Strata::Server::Acme
 			return Core::Crypto::ToBase64(Bytes, Core::Crypto::EBase64::Url);
 		}
 
-		// What the authority said, as it may stand in a message: printable letters, at most 300 of them.
+		// What the authority said, as it may stand in a message.
 		std::string Said(const std::string& Text)
 		{
-			std::string Out;
-			for (const char Letter : Text.substr(0, 300))
-			{
-				Out += static_cast<unsigned char>(Letter) < 0x20 || Letter == 0x7F ? ' ' : Letter;
-			}
-			return Out;
+			return Core::PlainText(Text, Core::EReader::Page, 300);
 		}
 
 		std::string TextOf(const FJson& Value, const char* Key)
@@ -50,19 +61,18 @@ namespace Strata::Server::Acme
 		}
 
 		// A token of a challenge, as it may stand in an address: base64url letters only (RFC 8555 8.3).
-		bool IsToken(const std::string& Token)
+		bool IsToken(const std::string& Token) noexcept
 		{
-			return !Token.empty() && Token.size() <= 128 && std::all_of(Token.begin(), Token.end(), [](unsigned char Letter)
-			{ return std::isalnum(Letter) || Letter == '-' || Letter == '_'; });
+			return !Token.empty() && Token.size() <= 128 && Ascii::AreLettersDigitsOr(Token, "-_");
 		}
 
 		struct FAnswer
 		{
 			int Status = 0;
-			FJson Body;       // when it was JSON
-			std::string Text; // as it came
-			std::string Location;
 			int Wait = LeastWait; // from Retry-After, for looking again
+			FJson Body{};         // the object it was; an empty one when it was anything else
+			std::string Text{};   // as it came
+			std::string Location{};
 			int64_t AskAfter = 0; // the same as it came, in seconds: 0 when it said none
 		};
 
@@ -75,7 +85,7 @@ namespace Strata::Server::Acme
 
 		FAnswer Expect(FAnswer Answer, std::initializer_list<int> Wanted, const char* What)
 		{
-			if (std::find(Wanted.begin(), Wanted.end(), Answer.Status) == Wanted.end())
+			if (std::ranges::find(Wanted, Answer.Status) == Wanted.end())
 			{
 				const std::string Text = std::string(What) + ": the certificate authority says " + ProblemOf(Answer);
 				if (TextOf(Answer.Body, "type") == "urn:ietf:params:acme:error:rateLimited" && Answer.AskAfter > 0)
@@ -92,8 +102,13 @@ namespace Strata::Server::Acme
 		{
 		public:
 			explicit FAuthority(const FAcmePlace& Place);
+			FAuthority(const FAuthority&) = delete;
+			FAuthority& operator=(const FAuthority&) = delete;
+			FAuthority(FAuthority&&) = delete;
+			FAuthority& operator=(FAuthority&&) = delete;
+			~FAuthority() = default;
 
-			FJson Directory;
+			FJson Directory{};
 
 			// POST of a signed request: `Payload` JSON text, or empty to read what is at the address (POST-as-GET). With an
 			// account that has no address yet, its key goes with it instead.
@@ -113,9 +128,9 @@ namespace Strata::Server::Acme
 		private:
 			std::string Origin;
 			httplib::Client Client;
-			std::string Nonce;
+			std::string Nonce{};
 
-			std::string PathOf(const std::string& Address) const;
+			[[nodiscard]] std::string PathOf(const std::string& Address) const;
 			FAnswer Read(const httplib::Result& Result);
 			std::string SignedBody(const std::string& Address, const std::string& Payload, const FAccount& Account);
 		};
@@ -133,7 +148,7 @@ namespace Strata::Server::Acme
 			CheckServersOf(Client, Place.TrustedFile);
 			const FAnswer Answer = Read(Client.Get(PathOf(Place.Directory)));
 			Directory = Expect(Answer, {200}, "the certificate authority's directory cannot be read").Body;
-			if (!Directory.is_object())
+			if (Directory.empty())
 			{
 				throw FError("the certificate authority's directory is not one");
 			}
@@ -158,11 +173,11 @@ namespace Strata::Server::Acme
 			FAnswer Out;
 			Out.Status = Result->status;
 			Out.Text = Result->body;
-			Out.Body = Core::ReadOutsideJson(Out.Text);
+			Out.Body = Core::ReadOutsideJson(Out.Text); // not a body: what the authority answered
+			Out.Body = Out.Body.is_object() ? Out.Body : FJson::object();
 			Out.Location = Result->get_header_value("Location");
 			const std::string After = Result->get_header_value("Retry-After");
-			Out.AskAfter = After.size() <= 9 && !After.empty() && std::all_of(After.begin(), After.end(), [](unsigned char Digit)
-			{ return std::isdigit(Digit); })
+			Out.AskAfter = After.size() <= 9 && !After.empty() && std::ranges::all_of(After, Ascii::IsDigit)
 			                   ? std::stoll(After)
 			                   : 0;
 			Out.Wait = static_cast<int>(std::clamp<int64_t>(Out.AskAfter, LeastWait, LongestWait));
@@ -194,7 +209,8 @@ namespace Strata::Server::Acme
 				Protected["kid"] = Account.Address;
 			}
 			Nonce.clear(); // each is used once
-			const std::string Head = Url64(Protected.dump()), Body = Url64(Payload);
+			const std::string Head = Url64(Protected.dump());
+			const std::string Body = Url64(Payload);
 			return FJson{{"protected", Head}, {"payload", Body}, {"signature", Url64(SignForAcme(Account.Key, Head + "." + Body))}}.dump();
 		}
 
@@ -251,7 +267,7 @@ namespace Strata::Server::Acme
 				if (State != "pending" && State != "processing" && State != "ready")
 				{
 					const FJson Challenges = Answer.Body.value("challenges", FJson::array());
-					const auto Failed = std::find_if(Challenges.begin(), Challenges.end(), [](const FJson& One)
+					const auto Failed = std::ranges::find_if(Challenges, [](const FJson& One)
 					{ return One.contains("error"); });
 					const FJson Error = Failed != Challenges.end() ? (*Failed)["error"] : Answer.Body.value("error", FJson::object());
 					throw FError(std::string(What) + ": " + Said(State) + (TextOf(Error, "detail").empty() ? "" : ", " + Said(TextOf(Error, "detail"))));
@@ -266,23 +282,21 @@ namespace Strata::Server::Acme
 		class FPublished
 		{
 		public:
-			FPublished(IChallenges& InChallenges, const std::string& InToken, const std::string& Answer)
-				: Challenges(InChallenges), Token(InToken)
+			FPublished(IChallenges& InChallenges, std::string InToken, const std::string& Answer)
+				: Challenges(InChallenges), Token(std::move(InToken))
 			{
 				Challenges.Publish(Token, Answer);
 			}
 			~FPublished()
 			{
-				try
-				{
-					Challenges.Withdraw(Token);
-				}
-				catch (const std::exception&) // untested: the database went away in between; the token is cleared at the next ask
-				{
-				}
+				// untested: the database went away in between; the token is cleared at the next ask
+				Core::WithoutThrowing("taking back what the certificate authority was shown", [this]
+				{ Challenges.Withdraw(Token); });
 			}
 			FPublished(const FPublished&) = delete;
 			FPublished& operator=(const FPublished&) = delete;
+			FPublished(FPublished&&) = delete;
+			FPublished& operator=(FPublished&&) = delete;
 
 		private:
 			IChallenges& Challenges;
@@ -298,7 +312,7 @@ namespace Strata::Server::Acme
 				return;
 			}
 			const FJson Offered = Authorization.value("challenges", FJson::array());
-			const auto Http = std::find_if(Offered.begin(), Offered.end(), [](const FJson& One)
+			const auto Http = std::ranges::find_if(Offered, [](const FJson& One)
 			{ return TextOf(One, "type") == "http-01"; });
 			if (Http == Offered.end() || !IsToken(TextOf(*Http, "token")))
 			{
@@ -334,7 +348,7 @@ namespace Strata::Server::Acme
 		Expect(Authority.Post(TextOf(Order.Body, "finalize"), Request, Account), {200}, "the certificate cannot be asked for");
 		const FJson Done = WaitFor(Authority, Account, Order.Location, "valid", "the certificate was not given out");
 		const FAnswer Chain = Expect(Authority.Post(TextOf(Done, "certificate"), "", Account), {200}, "the certificate cannot be fetched");
-		const Core::FCertificate Pair{Chain.Text, Key};
+		const Core::FCertificate Pair{.Certificate = Chain.Text, .Key = Key};
 		for (const std::string& Name : Place.Names)
 		{
 			if (const std::vector<std::string> Problems = Core::CertificateProblems(Pair, Name); !Problems.empty())

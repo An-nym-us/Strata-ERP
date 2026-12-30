@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { fixedClaims, fixMissingHere, fixNamedBy, inThisLine, problemEntries, proofMissing, proofNamedBy, stateOf } from '../fixed.mjs'
+import { fixMissingHere, fixNamedBy, fixedClaims, inThisLine, problemEntries, proofMissing, proofNamedBy, stateOf } from '../fixed.mjs'
 
 // An entry as ROADMAP.md has them: wrapped, the test's words broken over two lines.
 const onABranch = `371. **Behind a proxy every login is recorded as coming from 127.0.0.1** (found in e6175133): to do.

@@ -122,9 +122,48 @@
   overflow: auto;
 }
 
-.chatter-top.note .writer-text {
-  border-style: dashed;
-  background: color-mix(in srgb, var(--series-4) 9%, transparent);
+/* The notes, below the messages: a yellow sheet of their own, so that nobody takes one for a message, or misses them. */
+.notes {
+  margin-top: 18px;
+  padding: 10px 12px 12px;
+  border: 1px dashed color-mix(in srgb, var(--series-4) 60%, var(--line));
+  border-left: 4px solid var(--series-4);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--series-4) 8%, transparent);
+  animation: rise var(--dur-base) var(--ease-out);
+}
+
+.notes-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.notes-title svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--series-4);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+
+.notes-title .muted {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.notes .msg {
+  padding: 8px 0;
+}
+
+.notes .msg + .msg {
+  border-top: 1px solid color-mix(in srgb, var(--series-4) 25%, transparent);
+  border-radius: 0;
 }
 
 .writer-foot {
@@ -325,10 +364,6 @@
   border-radius: var(--radius);
 }
 
-.msg.note {
-  background: color-mix(in srgb, var(--series-4) 9%, transparent);
-}
-
 .msg-body {
   flex: 1;
   min-width: 0;
@@ -513,7 +548,7 @@ button.bar-icon {
   color: #fff;
 }
 
-.bar-notice .notice-list {
+.bar-notice .bar-drop-list {
   left: auto;
   right: 0;
   width: min(380px, 92vw);

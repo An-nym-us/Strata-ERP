@@ -2,6 +2,15 @@
 // that says what is wrong, and what a model declared rightly gets: its table, delegation, related fields, what may be
 // written, what methods are told of, the rules it keeps and the fields that hold files.
 #include "Harness.h"
+#include "Strata/Base.h"
+#include "Strata/Host.h"
+#include "records/Environment.h"
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include <base/models/ir_wording.h>
 
@@ -9,10 +18,10 @@ using namespace Strata;
 
 namespace
 {
-	TMethod<void()> TotalHere{"_t_total_here"}, SplitHere{"_t_split_here"}, NoneHere{"_t_none_here"}, WorkHere{"_t_work_here"}, CountHere{"_t_count_here"}, MarkedHere{"_t_marked_here"}, ShowHere{"_t_show_here"}, SameWork{"_t_same_work"}, PointHere{"_t_point_here"};
-	TMethod<int64_t()> IntHere{"_t_int_here"};
-	TMethod<FVals()> WarnHere{"_t_warn_here"};
-	TMethod<FRecordset(FDomain)> ColumnsHere{"_t_columns_here"};
+	constexpr TMethod<void()> TotalHere{"_t_total_here"}, SplitHere{"_t_split_here"}, NoneHere{"_t_none_here"}, WorkHere{"_t_work_here"}, CountHere{"_t_count_here"}, MarkedHere{"_t_marked_here"}, ShowHere{"_t_show_here"}, SameWork{"_t_same_work"}, PointHere{"_t_point_here"};
+	constexpr TMethod<int64_t()> IntHere{"_t_int_here"};
+	constexpr TMethod<FVals()> WarnHere{"_t_warn_here"};
+	constexpr TMethod<FRecordset(FDomain)> ColumnsHere{"_t_columns_here"};
 	int GCounted = 0, GMarked = 0; // how often the methods told of changes ran
 	st_id GPointedFile = 0;        // the file a worked-out link points at
 
@@ -94,7 +103,10 @@ STRATA_STATIC_APP(AppTrglong, "trglong", "1.0", "")
 }
 // Defaults, dependencies and what is worked out.
 STRATA_REFUSED_APP(AppTrg18, "trg18", Field("title", Char().DefaultFrom("_t_columns_here")).Method(ColumnsHere, [](TCall<FRecordset(FDomain)>& Self, const FDomain&)
-{ return FRecordset(Self); }))
+{
+	const FRecordset& All = Self;
+	return All;
+}))
 STRATA_REFUSED_APP(AppTrg19, "trg19", Field("title", Char().Compute(NoneHere).DefaultFrom("_t_none_here")))
 STRATA_REFUSED_APP(AppTrg20, "trg20", Field("parent_id", Many2one("t.bad")).Field("child_ids", One2many("t.bad", "parent_id").DefaultFrom("_t_none_here")))
 STRATA_REFUSED_APP(AppTrg21, "trg21", Field("title", Char().Compute(NoneHere).Depends({"name.size"})))
@@ -114,6 +126,9 @@ STRATA_REFUSED_APP(AppTrg64, "trg64", STRATA_T_CHILDREN.Field("total", Float().C
 STRATA_REFUSED_APP(AppTrg65, "trg65", STRATA_T_CHILDREN.Field("name_total", Float().Attr("sum_of", FValue("child_ids.parent_id"))))
 STRATA_REFUSED_APP(AppTrg66, "trg66", STRATA_T_CHILDREN.Field("count", Integer().Compute(NoneHere).Stored().Depends({"child_ids"})))
 STRATA_REFUSED_APP(AppTrg67, "trg67", STRATA_T_CHILDREN.Field("total", Float().Attr("sum_of", FValue("child_ids.child_ids.weight"))))
+// A worked-out list that names no field its records link back with (595): there is nothing to wait on.
+STRATA_REFUSED_APP(AppTrg68, "trg68", Field("near_ids", One2many("t.bad", "").Compute(NoneHere)).Field("count", Integer().Compute(NoneHere).Stored().Depends({"near_ids"})))
+STRATA_REFUSED_APP(AppTrg69, "trg69", Field("near_ids", One2many("t.bad", "").Compute(NoneHere)).Field("count", Integer().Compute(NoneHere).Depends({"near_ids.name"})))
 STRATA_REFUSED_APP(AppTrg25, "trg25", Field("title", Char().DependsContext({"lang"})))
 STRATA_REFUSED_APP(AppTrg26, "trg26", Field("title", Char().Compute(NoneHere).Stored().DependsContext({"lang"})))
 STRATA_REFUSED_APP(AppTrg27, "trg27", Field("parent_id", Many2one("t.bad")).Field("child_ids", One2many("t.bad", "parent_id").Compute(NoneHere).Inverse("_t_none_here")))
@@ -124,6 +139,18 @@ STRATA_REFUSED_APP(AppTrg28, "trg28", Field("other_id", Many2one("t.bad").Attr("
 STRATA_REFUSED_APP(AppTrg29, "trg29", Field("other_id", Many2one("t.bad").Attr("ondelete", FValue(ST_OD_CASCADE + 1))))
 STRATA_REFUSED_APP(AppTrg30, "trg30", Field("weight", Float().Digits(-1)))
 STRATA_REFUSED_APP(AppTrg31, "trg31", Field("weight", Float().Digits(16)))
+// Numbers of more than 32 bits whose last 32 would be one a field takes.
+namespace
+{
+	constexpr int64_t PastFourBytes = int64_t{UINT32_MAX} + 1;
+} // namespace
+STRATA_REFUSED_APP(AppTrg70, "trg70", Field("other_id", Many2one("t.bad").Attr("ondelete", FValue(PastFourBytes + ST_OD_CASCADE))))
+STRATA_REFUSED_APP(AppTrg71, "trg71", Field("weight", Float().Attr("digits", FValue(PastFourBytes + 2))))
+STRATA_REFUSED_APP(AppTrg72, "trg72", Field("code", Char().Attr("size", FValue(PastFourBytes + 8))))
+STRATA_REFUSED_APP(AppTrg73, "trg73", Field("title", Char().DependsOnModels({"t.bad"})))
+STRATA_REFUSED_APP(AppTrg74, "trg74", Field("title", Char().Compute(NoneHere).Stored().DependsOnModels({"t.bad"})))
+STRATA_REFUSED_APP(AppTrg75, "trg75", Field("title", Char().Compute(NoneHere).DependsOnModels({"t.nowhere"})))
+STRATA_REFUSED_APP(AppTrg76, "trg76", Field("title", Char().Compute(NoneHere).DependsOnModels({"t.bad"})).Field("kept", Char().Compute(NoneHere).Stored().Depends({"title"})))
 STRATA_REFUSED_APP(AppTrg32, "trg32", Field("shown", Char().Attr("related", FValue("next_id.name"))))
 STRATA_REFUSED_APP(AppTrg33, "trg33", Field("shown", Related("next_id.name").Compute(NoneHere)))
 STRATA_REFUSED_APP(AppTrg34, "trg34", Field("shown", Related("next_id.nothing")))
@@ -207,7 +234,7 @@ STRATA_STATIC_APP(AppTrgwatch, "trgwatch", "1.0", "")
 	App.Model("t.watched").Field("name", Char()).Field("size", Integer()).Field("plain", Char()).Field("worked", Char().Compute(WorkHere).Stored().Depends({"name"}).Attr("t_watch", FValue(true)));
 	App.Extend("t.watched").AfterChange("_t_count_here", {"name"}).AfterChange("_t_marked_here", {"@t_watch"}).Method(WorkHere, [](TCall<void()>& Self)
 	{
-		for (const FRecordset One : FRecordset(Self))
+		for (const FRecordset&& One : Self)
 		{
 			One.Set("worked", std::string(One.Get("name").AsStr()) + "!");
 		}
@@ -219,34 +246,34 @@ STRATA_STATIC_APP(AppTrgwatch, "trgwatch", "1.0", "")
 	App.Model("t.base").Field("name", Char());
 	App.Model("t.over").Delegate("t.base", "base_id").Field("base_id", Many2one("t.base").Required().OnDelete(Cascade)).Field("shown", Char().Compute(ShowHere).Depends({"name"})).Method(ShowHere, [](TCall<void()>& Self)
 	{
-		for (const FRecordset One : FRecordset(Self))
+		for (const FRecordset&& One : Self)
 		{
 			One.Set("shown", "<" + std::string(One.Get("name").AsStr()) + ">");
 		}
 	});
 	App.Model("t.parted").Field("part", Integer()).Field("total", Integer().Compute(TotalHere).Depends({"part"}).Stored().Inverse("_t_split_here").Readonly(false)).Method(TotalHere, [](TCall<void()>& Self)
 	{
-		for (const FRecordset One : FRecordset(Self))
+		for (const FRecordset&& One : Self)
 		{
 			One.Set("total", One.Get("part").AsInt() * 2);
 		}
 	}).Method(SplitHere, [](TCall<void()>& Self)
 	{
-		for (const FRecordset One : FRecordset(Self))
+		for (const FRecordset&& One : Self)
 		{
 			One.Set("part", One.Get("total").AsInt() / 2);
 		}
 	});
 	App.Model("t.two").Field("name", Char()).Field("worked", Char().Compute(SameWork).Depends({"name"})).Method(SameWork, [](TCall<void()>& Self)
 	{
-		for (const FRecordset One : FRecordset(Self))
+		for (const FRecordset&& One : Self)
 		{
 			One.Set("worked", One.Get("name"));
 		}
 	});
 	App.Model("t.one").Field("other_id", Many2one("t.two")).Field("result", Char().Compute(SameWork).Depends({"other_id.name"})).Method(SameWork, [](TCall<void()>& Self)
 	{
-		for (const FRecordset One : FRecordset(Self))
+		for (const FRecordset&& One : Self)
 		{
 			One.Set("result", One.Related("other_id").Get("worked"));
 		}
@@ -258,7 +285,7 @@ STRATA_STATIC_APP(AppTrgfiles, "trgfiles", "1.0", "")
 	App.Extend("ir.attachment").Field("t_thumb_id", File()).Field("t_owner_id", Many2one("t.shows"));
 	App.Model("t.shows").Field("name", Char()).Field("shown_id", Many2one("ir.attachment").Compute(PointHere)).Field("file_ids", One2many("ir.attachment", "t_owner_id")).Method(PointHere, [](TCall<void()>& Self)
 	{
-		for (const FRecordset One : FRecordset(Self))
+		for (const FRecordset&& One : Self)
 		{
 			One.Set("shown_id", FValue::Ref(GPointedFile));
 		}
@@ -272,7 +299,7 @@ namespace
 		Run("registry: every way of declaring a model or a field wrongly is refused at the install, saying what is wrong", []
 		{
 			Begin({});
-			const std::pair<const char*, const char*> Wrong[] = {
+			constexpr auto Wrong = std::to_array<std::pair<const char*, const char*>>({
 				{"trg1", "cannot change the table of model 't.bad' while extending it"},
 				{"trg2", "inherits from unknown model 't.nowhere'"},
 				{"trg3", "abstract model 't.bad' cannot inherit from non-abstract model 't.plain'"},
@@ -330,17 +357,26 @@ namespace
 				{"trg55", "a column of the relation table of field 't.bad.y_ids' 'Left_id' may hold only"},
 				{"trg56", "take and return nothing, or take nothing and return FVals"},
 				{"trg57", "is checked by method '_t_warn_here', which has to take and return nothing"},
-				{"trg58", "'t.bad.total' is stored and worked out from 'child_ids.weight', but t.bad records are not parts of t.bad (deleting it does not delete them): every change to one of them would rewrite it, and whoever changes another would wait. Declare a total that is worked out when read, SumOf(\"child_ids\", \"weight\"), or leave out Store()."},
+				{"trg58", R"('t.bad.total' is stored and worked out from 'child_ids.weight', but t.bad records are not parts of t.bad (deleting it does not delete them): every change to one of them would rewrite it, and whoever changes another would wait. Declare a total that is worked out when read, SumOf("child_ids", "weight"), or leave out Store().)"},
 				{"trg59", "is stored and worked out from 'tag_ids.weight', but t.bad records are not parts of t.bad"},
 				{"trg60", "is a total of children, worked out when it is read: it is never stored. Leave out Store()."},
 				{"trg61", "adds up 'parent_id', which is not a list of children (One2many)"},
 				{"trg62", "adds up 'guess', which is not a number kept in the database"},
 				{"trg63", "is a total of children, so it is a Float or Monetary field (SumOf) or an Integer one (CountOf, or SumOf whole numbers)"},
-				{"trg64", "is a total of children: SumOf(\"children\", \"number\") or CountOf(\"children\"), with no compute method and no other path"},
+				{"trg64", R"(is a total of children: SumOf("children", "number") or CountOf("children"), with no compute method and no other path)"},
 				{"trg65", "adds up 'parent_id', which is not a number kept in the database"},
 				{"trg66", "is stored and worked out from 'child_ids', but t.bad records are not parts of t.bad (deleting it does not delete them): every change to one of them would rewrite it, and whoever changes another would wait. Declare a total that is worked out when read, CountOf(\"child_ids\"), or leave out Store()."},
 				{"trg67", "with no compute method and no other path"},
-			};
+				{"trg68", "the list 'near_ids' names no field that links its records back to the record it is on"},
+				{"trg69", "the list 'near_ids' names no field that links its records back to the record it is on"},
+				{"trg70", "on_delete takes SetNull, Restrict or Cascade"},
+				{"trg71", "Digits() takes 0 to 15 decimals"},
+				{"trg72", "Size() takes a number of characters"},
+				{"trg73", "DependsOnModels() belongs on a computed field that is not stored"},
+				{"trg74", "DependsOnModels() belongs on a computed field that is not stored"},
+				{"trg75", "DependsOnModels() names 't.nowhere', which is no model"},
+				{"trg76", "is stored, but worked out from one that adds up records of 't.bad'"},
+			});
 			for (const auto& [App, Reason] : Wrong)
 			{
 				std::string Why;
@@ -373,7 +409,7 @@ namespace
 			auto Handle = Host::NewEnv();
 			FEnv Env(Handle.get());
 			const auto Transient = [&](const char* Model)
-			{ return Base::Search(Env["ir.model"], FDomain{{"model", ST_EQ, Model}}).Get("transient").AsBool(); };
+			{ return Base::Search(Env["ir.model"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = Model}}).Get("transient").AsBool(); };
 			CHECK(!Transient("t.kept") && Transient("t.passing"));
 			const FRecordset Kept = Base::Create(Env["t.kept"], Env.Vals({{"name", "here"}, {"code", "x"}, {"whole", 2.0}, {"fine", 0.5}}));
 			CHECK_EQ(Kept.Get("code").AsStr(), "x");
@@ -418,7 +454,7 @@ namespace
 			CHECK(Install({"trgwatch"}, &Why));
 			CHECK_EQ(Why, "");
 			auto Handle = Host::NewEnv();
-			FEnv Env(Handle.get());
+			const FEnv Env(Handle.get());
 			const FRecordset One = Base::Create(Env["t.watched"], Env.Vals({{"name", "a"}, {"size", 1}}));
 			Env.Commit();
 			GCounted = GMarked = 0;
@@ -456,7 +492,8 @@ namespace
 				Env.Rollback();
 				return bWritten;
 			};
-			const st_id Admin = Env.Ref("base.user_admin").Id(), Company = Env.Ref("base.main_company").Id();
+			const st_id Admin = Env.Ref("base.user_admin").Id();
+			const st_id Company = Env.Ref("base.main_company").Id();
 			CHECK(!Counts("res.users", Admin, "login", FValue("renamed")) && Counts("res.users", Admin, "active", FValue(true)));
 			CHECK(!Counts("res.company", Company, "name", FValue("Renamed")) && Counts("res.company", Company, "parent_id", FValue()));
 		});
@@ -468,7 +505,7 @@ namespace
 			CHECK(Install({"trgfiles"}, &Why));
 			CHECK_EQ(Why, "");
 			auto Handle = Host::NewEnv();
-			FEnv Env(Handle.get());
+			const FEnv Env(Handle.get());
 			const FRecordset Free = Base::Create(Env["ir.attachment"], Env.Vals({{"name", "free"}}));
 			GPointedFile = Free.Id();
 			const FRecordset Shows = Base::Create(Env["t.shows"], Env.Vals({{"name", "x"}})); // what it points at by working it out is not taken
@@ -480,12 +517,13 @@ namespace
 	}
 } // namespace
 
-static const FArea GArea("registry",
-                         {&AppTrg1, &AppTrg2, &AppTrg3, &AppTrg4, &AppTrg5, &AppTrg6, &AppTrg7, &AppTrg8, &AppTrg9, &AppTrg10, &AppTrg11, &AppTrg12, &AppTrg13, &AppTrg14, &AppTrg15, &AppTrg16,
-                          &AppTrg17, &AppTrg18, &AppTrg19, &AppTrg20, &AppTrg21, &AppTrg22, &AppTrg23, &AppTrg24, &AppTrg25, &AppTrg26, &AppTrg27, &AppTrg28, &AppTrg29, &AppTrg30, &AppTrg31, &AppTrg32,
-                          &AppTrg33, &AppTrg34, &AppTrg35, &AppTrg36, &AppTrg37, &AppTrg38, &AppTrg39, &AppTrg40, &AppTrg41, &AppTrg42, &AppTrg43, &AppTrg44, &AppTrg45, &AppTrg46, &AppTrg47, &AppTrg48, &AppTrg49, &AppTrg50, &AppTrg51, &AppTrg52, &AppTrg53, &AppTrg54, &AppTrg55, &AppTrg56, &AppTrg57, &AppTrg58, &AppTrg59, &AppTrg60, &AppTrg61, &AppTrg62, &AppTrg63, &AppTrg64, &AppTrg65, &AppTrg66, &AppTrg67, &AppTrglong, &AppTrgok, &AppTrgflags,
-                          &AppTrgwatch, &AppTrgfiles},
-                         []
+extern const FArea ModelsRegistryTests;
+constinit const FArea ModelsRegistryTests("registry",
+                                          {&AppTrg1, &AppTrg2, &AppTrg3, &AppTrg4, &AppTrg5, &AppTrg6, &AppTrg7, &AppTrg8, &AppTrg9, &AppTrg10, &AppTrg11, &AppTrg12, &AppTrg13, &AppTrg14, &AppTrg15, &AppTrg16,
+                                           &AppTrg17, &AppTrg18, &AppTrg19, &AppTrg20, &AppTrg21, &AppTrg22, &AppTrg23, &AppTrg24, &AppTrg25, &AppTrg26, &AppTrg27, &AppTrg28, &AppTrg29, &AppTrg30, &AppTrg31, &AppTrg32,
+                                           &AppTrg33, &AppTrg34, &AppTrg35, &AppTrg36, &AppTrg37, &AppTrg38, &AppTrg39, &AppTrg40, &AppTrg41, &AppTrg42, &AppTrg43, &AppTrg44, &AppTrg45, &AppTrg46, &AppTrg47, &AppTrg48, &AppTrg49, &AppTrg50, &AppTrg51, &AppTrg52, &AppTrg53, &AppTrg54, &AppTrg55, &AppTrg56, &AppTrg57, &AppTrg58, &AppTrg59, &AppTrg60, &AppTrg61, &AppTrg62, &AppTrg63, &AppTrg64, &AppTrg65, &AppTrg66, &AppTrg67, &AppTrg68, &AppTrg69, &AppTrg70, &AppTrg71, &AppTrg72, &AppTrg73, &AppTrg74, &AppTrg75, &AppTrg76, &AppTrglong, &AppTrgok, &AppTrgflags,
+                                           &AppTrgwatch, &AppTrgfiles},
+                                          []
 {
 	RegistryTests();
 });

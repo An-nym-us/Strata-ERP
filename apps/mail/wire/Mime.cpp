@@ -1,12 +1,24 @@
 // Writing letters. See Mime.h; reading them is in MimeRead.cpp.
 #include "Mime.h"
+#include "Connection.h"
 
+#include "Strata/Sdk.h"
 #include "Web.h"
+
+#include <Strata/sdk/SdkDates.h>
+#include <Strata/sdk/SdkLetters.h>
+#include <Strata/sdk/SdkMemory.h>
 
 #include <openssl/evp.h>
 
 #include <algorithm>
+#include <chrono>
+#include <climits>
+#include <cstddef>
 #include <format>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace Mail::Wire
 {
@@ -20,7 +32,7 @@ namespace Mail::Wire
 		// Text of a header without the signs that would end its line: nothing in it then becomes a header of its own.
 		std::string HeaderSafe(std::string Text)
 		{
-			std::replace_if(Text.begin(), Text.end(), IsControl, ' ');
+			std::ranges::replace_if(Text, IsControl, ' ');
 			return Text;
 		}
 
@@ -41,7 +53,7 @@ namespace Mail::Wire
 		std::string HeaderText(std::string Text)
 		{
 			Text = HeaderSafe(Text);
-			if (IsPlain(Text) && Text.size() < 900 && Text.find("=?") == std::string::npos)
+			if (IsPlain(Text) && Text.size() < 900 && !Strata::HasPart(Text, "=?"))
 			{
 				return Text;
 			}
@@ -57,7 +69,7 @@ namespace Mail::Wire
 				return "<" + One.Address + ">";
 			}
 			const std::string Name = HeaderSafe(One.Name);
-			if (IsPlain(Name) && Name.find("=?") == std::string::npos)
+			if (IsPlain(Name) && !Strata::HasPart(Name, "=?"))
 			{
 				std::string Quoted = "\"";
 				for (const char Character : Name)
@@ -79,7 +91,7 @@ namespace Mail::Wire
 			for (size_t At = 0; At < List.size(); ++At)
 			{
 				const size_t Prefix = At == 0 ? Header.size() + 2 : 1; // the first line carries the header's name
-				Out += (At == 0 ? std::string(Header) + ": " : ",\r\n ") + AddressText(List[At], MostLineBytes - Prefix);
+				Out += (At == 0 ? std::string(Header) + ": " : ",\r\n ") + AddressText(List.at(At), MostLineBytes - Prefix);
 			}
 			Out += List.empty() ? "" : LineEnd;
 		}
@@ -88,7 +100,7 @@ namespace Mail::Wire
 		{
 			const std::string Whole = ToBase64(Bytes);
 			std::string Out;
-			Out.reserve(Whole.size() + Whole.size() / LineLength * 2 + 2);
+			Out.reserve(Whole.size() + (Whole.size() / LineLength * 2) + 2);
 			for (size_t At = 0; At < Whole.size(); At += LineLength)
 			{
 				Out.append(Whole, At, LineLength).append(LineEnd);
@@ -99,7 +111,8 @@ namespace Mail::Wire
 		// Text as "quoted-printable": readable as it is, and whole whatever a server on the way does to long lines.
 		std::string QuotedPrintable(std::string_view Text)
 		{
-			std::string Out, Line;
+			std::string Out;
+			std::string Line;
 			const auto Finish = [&](std::string_view Ending)
 			{
 				Out.append(Line).append(Ending).append(LineEnd);
@@ -107,16 +120,17 @@ namespace Mail::Wire
 			};
 			for (size_t At = 0; At < Text.size(); ++At)
 			{
-				const char One = Text[At];
+				const char One = Text.at(At);
+				const std::string_view Next = Text.substr(At + 1, 1);
 				if (One == '\r' || One == '\n')
 				{
-					At += One == '\r' && At + 1 < Text.size() && Text[At + 1] == '\n';
+					At += static_cast<size_t>(One == '\r' && Next == "\n");
 					Finish("");
 					continue;
 				}
-				const bool bLast = At + 1 == Text.size() || Text[At + 1] == '\r' || Text[At + 1] == '\n';
+				const bool bLast = Next.empty() || Next == "\r" || Next == "\n";
 				const bool bPlain = (One > ' ' && One < 127 && One != '=') || (One == ' ' && !bLast);
-				const std::string Written = bPlain ? std::string(1, One) : std::format("={:02X}", static_cast<unsigned char>(One));
+				const std::string Written = bPlain ? std::string(1, One) : std::format("={:02X}", Strata::NumberCutTo<unsigned char>(One));
 				if (Line.size() + Written.size() > LineLength - 1)
 				{
 					Finish("=");
@@ -134,19 +148,20 @@ namespace Mail::Wire
 		// A file's name as a parameter (RFC 2231), with a plain one beside it for programs that know no better.
 		std::string NameParameters(const std::string& Name)
 		{
-			std::string Plain, Whole;
+			std::string Plain;
+			std::string Whole;
 			for (const char One : Name)
 			{
-				const bool bSafe = (One >= '0' && One <= '9') || (One >= 'A' && One <= 'Z') || (One >= 'a' && One <= 'z') || One == '.' || One == '-' || One == '_';
+				const bool bSafe = Strata::Ascii::IsLetterOrDigit(One) || One == '.' || One == '-' || One == '_';
 				Plain += bSafe || One == ' ' ? One : '_';
-				Whole += bSafe ? std::string(1, One) : std::format("%{:02X}", static_cast<unsigned char>(One));
+				Whole += bSafe ? std::string(1, One) : std::format("%{:02X}", Strata::NumberCutTo<unsigned char>(One));
 			}
 			return "; filename=\"" + Plain + "\";\r\n filename*=UTF-8''" + Whole;
 		}
 
 		std::string FilePart(const FEnclosed& File)
 		{
-			const bool bKnown = IsPlain(File.Kind) && File.Kind.find('/') != std::string::npos && File.Kind.find(';') == std::string::npos;
+			const bool bKnown = IsPlain(File.Kind) && Strata::HasPart(File.Kind, '/') && !Strata::HasPart(File.Kind, ';');
 			std::string Out = "Content-Type: " + (bKnown ? File.Kind : "application/octet-stream") + "\r\nContent-Transfer-Encoding: base64\r\n";
 			Out += File.ContentId.empty() ? "Content-Disposition: attachment" : "Content-ID: <" + File.ContentId + ">\r\nContent-Disposition: inline";
 			return Out + NameParameters(File.Name) + "\r\n\r\n" + Base64Lines(File.Bytes);
@@ -159,14 +174,15 @@ namespace Mail::Wire
 			std::string Out = "Content-Type: multipart/" + std::string(Kind) + ";\r\n boundary=\"" + Border + "\"\r\n\r\n";
 			for (const std::string& Part : Parts)
 			{
-				Out += "--" + Border + "\r\n" + Part + "\r\n";
+				Out.append("--").append(Border).append("\r\n").append(Part).append("\r\n");
 			}
 			return Out + "--" + Border + "--\r\n";
 		}
 
 		std::string Headers(const FLetter& Letter)
 		{
-			std::string Out = std::format("Date: {:%a, %d %b %Y %H:%M:%S} +0000\r\n", Letter.Date);
+			const std::string Moment = Strata::FDatetimeValue{Letter.Date.time_since_epoch().count() * 1000000}.ToString(); // "2026-12-31 23:59:59"
+			std::string Out = std::format("Date: {:%a, %d %b %Y} {} +0000\r\n", std::chrono::year_month_day(std::chrono::floor<Strata::FDays>(Letter.Date)), Moment.substr(11));
 			AddAddresses(Out, "From", {Letter.From});
 			AddAddresses(Out, "To", Letter.To);
 			AddAddresses(Out, "Cc", Letter.CopiesTo);
@@ -187,37 +203,24 @@ namespace Mail::Wire
 
 	} // namespace
 
-	bool IsControl(char One)
+	std::string CutTo(std::string Text, size_t Most)
 	{
-		return static_cast<unsigned char>(One) < ' ' || One == 127;
-	}
-
-	bool IsInsideCharacter(char One)
-	{
-		return (static_cast<unsigned char>(One) & 0xC0) == 0x80;
-	}
-
-	size_t WholeCharacters(std::string_view Text, size_t Most)
-	{
-		size_t Length = std::min(Most, Text.size());
-		while (Length > 1 && Length < Text.size() && IsInsideCharacter(Text[Length]))
-		{
-			--Length;
-		}
-		return Length;
-	}
-
-	bool IsPlain(std::string_view Text)
-	{
-		return std::all_of(Text.begin(), Text.end(), [](char One)
-		{ return !IsControl(One) && static_cast<unsigned char>(One) < 128; });
+		const size_t Length = WholeCharacters(Text, Most);
+		Text.resize(Length < Text.size() && IsInsideCharacter(Text.at(Length)) ? 0 : Length); // not even the first character fits
+		return Text;
 	}
 
 	std::string ToBase64(std::string_view Bytes)
 	{
-		std::string Out((Bytes.size() + 2) / 3 * 4 + 1, '\0');
-		const int Length = EVP_EncodeBlock(reinterpret_cast<unsigned char*>(Out.data()), reinterpret_cast<const unsigned char*>(Bytes.data()), static_cast<int>(Bytes.size()));
-		Out.resize(static_cast<size_t>(Length));
+		constexpr size_t Most = size_t{INT_MAX} / 2; // OpenSSL counts what it writes with an int
+		const size_t Size = Bytes.size();
+		if (Size > Most) // untested: the files of a letter together are far smaller (MostLetterBytes)
+		{
+			throw FWireError(ETrouble::ForGood, "The letter is too long.");
+		}
+		std::string Out(((Size + 2) / 3 * 4) + 1, '\0');
+		const int Length = EVP_EncodeBlock(Strata::Detail::RoomIn(Out).data(), Strata::Detail::BytesOf(Bytes).data(), Strata::NumberAs<int>(Size));
+		Out.resize(Strata::NumberAs<size_t>(Length));
 		return Out;
 	}
 

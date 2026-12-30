@@ -1,16 +1,21 @@
 // strata passwd and strata master-password: passwords set from the console by whoever runs the server.
 #include "commands/Commands.h"
+#include "Strata/Host.h"
+#include "server/ServerSettings.h"
 
 #include "databases/DatabaseManager.h"
+#include "databases/ManagerState.h"
 #include "login/Passwords.h"
 #include "login/TwoFactor.h"
 
+#include <exception>
 #include <iostream>
+#include <string>
+#include <vector>
 
 #ifdef _WIN32
 #	define WIN32_LEAN_AND_MEAN
-#	define NOMINMAX
-#	include <windows.h>
+#	include "basics/WindowsNames.h"
 #else
 #	include <termios.h>
 #	include <unistd.h>
@@ -26,9 +31,9 @@ namespace Strata::Commands
 		std::string ReadHidden()
 		{
 #ifdef _WIN32
-			const HANDLE Console = GetStdHandle(STD_INPUT_HANDLE);
+			auto* const Console = GetStdHandle(STD_INPUT_HANDLE);
 			DWORD Mode = 0;
-			const bool bConsole = GetConsoleMode(Console, &Mode) && SetConsoleMode(Console, Mode & ~static_cast<DWORD>(ENABLE_ECHO_INPUT));
+			const bool bConsole = (GetConsoleMode(Console, &Mode) != 0) && (SetConsoleMode(Console, Mode & ~static_cast<DWORD>(ENABLE_ECHO_INPUT)) != 0);
 #else
 			termios Mode{};
 			const bool bConsole = tcgetattr(STDIN_FILENO, &Mode) == 0;
@@ -75,6 +80,19 @@ namespace Strata::Commands
 		}
 		Databases::KeepMasterPassword(Settings.File, New);
 		std::cout << "kept, sealed, as admin_passwd in " << Settings.File << ": a server that runs takes it up when it is started again\n";
+		// review: the password is changed, whatever comes next: the installers go on only on 0. Nothing is made here, neither the
+		// manager's database nor its folder; servers started with the new password know no pass of the old one.
+		try
+		{ // what was let in with the old one is let in no more, on any server, even before they are started again
+			if (Databases::FManagerState(Settings).EndPassesIfKept())
+			{
+				std::cout << "the passes given for the old one are ended\n";
+			}
+		}
+		catch (const std::exception&)
+		{
+			std::cerr << "warning: PostgreSQL could not be reached, so the passes given for the old one were not ended at once: servers started again with the new one know none of them\n";
+		}
 		return 0;
 	}
 
@@ -98,7 +116,16 @@ namespace Strata::Commands
 			return 2;
 		}
 		std::string ErrorText;
+		if (!MayLoadApps(Settings))
+		{
+			return 1;
+		}
 		MountAll(Settings);
+		if (!HasKeyFolder(Settings))
+		{
+			return 1; // untested: as in HasKeyFolder
+		}
+		const FOwnFolders Folders(Settings); // untested: the commands are in no test; what an upgrade does without the key is ("email out: an upgrade seals")
 		if (!Host::Open(Settings.Storage, ErrorText))
 		{
 			std::cerr << "could not open the database: " << ErrorText << "\n";

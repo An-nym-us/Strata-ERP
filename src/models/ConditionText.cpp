@@ -1,5 +1,14 @@
 // A rule an app gives a model as code, written as the Python condition that says the same.
 #include "models/Definitions.h"
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -13,7 +22,16 @@ namespace Strata::Core
 			std::string Out = "'";
 			for (const char Character : Text)
 			{
-				Out += Character == '\\' || Character == '\'' ? std::string("\\") + Character : (Character == '\n' ? std::string("\\n") : std::string(1, Character));
+				if (Character == '\n')
+				{
+					Out += "\\n";
+					continue;
+				}
+				if (Character == '\\' || Character == '\'')
+				{
+					Out += '\\';
+				}
+				Out += Character;
 			}
 			return Out + "'";
 		}
@@ -39,11 +57,11 @@ namespace Strata::Core
 					return List + "]";
 				}
 				case ST_BOOL:
-					return Given.IntValue ? "True" : "False";
+					return (Given.IntValue != 0) ? "True" : "False";
 				case ST_ENVREF:
 				{
-					static const char* const Names[] = {"user.id", "user.partner_id.id", "company_id", "company_ids"};
-					return Given.IntValue >= ST_ENVREF_USER && Given.IntValue <= ST_ENVREF_COMPANIES ? Names[Given.IntValue - 1] : "None";
+					static constexpr std::array<const char*, 4> Names{{"user.id", "user.partner_id.id", "company_id", "company_ids"}};
+					return Given.IntValue >= ST_ENVREF_USER && Given.IntValue <= ST_ENVREF_COMPANIES ? Names.at(NumberAs<size_t>(Given.IntValue) - 1) : "None";
 				}
 				case ST_STR:
 				case ST_DATE:
@@ -59,9 +77,9 @@ namespace Strata::Core
 	// A rule's conditions, written as Odoo's domain_force text. The conditions after an "any" are its list.
 	std::string DomainText(const std::vector<FConstraintDef::FCondition>& Conditions)
 	{
-		const uint32_t Count = static_cast<uint32_t>(Conditions.size());
+		const auto Count = NumberAs<uint32_t>(Conditions.size());
 		const std::vector<uint32_t> Ends = ConditionEnds(Count, [&Conditions](uint32_t Index)
-		{ return Conditions[Index].OperatorCode; });
+		{ return Conditions.at(Index).OperatorCode; });
 		std::vector<uint32_t> Closing; // where the lists of the "any" written so far end
 		std::string Out = "[";
 		for (uint32_t Index = 0; Index < Count; ++Index)
@@ -70,12 +88,12 @@ namespace Strata::Core
 			{
 				Out += "])";
 			}
-			const FConstraintDef::FCondition& Condition = Conditions[Index];
+			const FConstraintDef::FCondition& Condition = Conditions.at(Index);
 			Out += Out.back() == '[' ? "" : ", ";
 			if (Condition.OperatorCode == ST_ANY || Condition.OperatorCode == ST_NOT_ANY)
 			{
 				Out += "(" + Quoted(NameToText(Condition.Field)) + (Condition.OperatorCode == ST_ANY ? ", 'any', [" : ", 'not any', [");
-				Closing.push_back(std::min(Ends[Index + 1], Count));
+				Closing.push_back(std::min(Ends.at(Index + size_t{1}), Count));
 				continue;
 			}
 			switch (Condition.OperatorCode)

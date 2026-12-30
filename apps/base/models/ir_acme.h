@@ -10,6 +10,7 @@ namespace Strata
 	// an administrator. One record for each authority asked.
 	struct FIrAcmeAccount : TModel<FIrAcmeAccount>
 	{
+		STRATA_MODEL_CLASS(FIrAcmeAccount)
 		static constexpr auto _name = "ir.acme.account";
 		static constexpr auto _description = "Certificate Authority Account";
 		static constexpr auto _rec_name = "directory";
@@ -26,6 +27,7 @@ namespace Strata
 	// once it has checked.
 	struct FIrAcmeChallenge : TModel<FIrAcmeChallenge>
 	{
+		STRATA_MODEL_CLASS(FIrAcmeChallenge)
 		static constexpr auto _name = "ir.acme.challenge";
 		static constexpr auto _description = "Certificate Authority Challenge";
 		static constexpr auto _rec_name = "token";

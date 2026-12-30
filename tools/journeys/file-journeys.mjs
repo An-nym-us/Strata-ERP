@@ -14,7 +14,7 @@ export const choose = (page, input, name, content) =>
   })()`)
 
 // A picture too large for a small copy of itself, red and as wide as two of its heights.
-const PICTURE = `new Promise((done) => {
+export const PICTURE = `new Promise((done) => {
   const canvas = Object.assign(document.createElement('canvas'), { width: 1600, height: 800 })
   const draw = canvas.getContext('2d')
   draw.fillStyle = 'rgb(200, 30, 30)'
@@ -26,7 +26,7 @@ const PICTURE = `new Promise((done) => {
 const widthOf = (page, place) => page.run(`(() => { const one = document.querySelector(${valueInCode(place)}); return one && one.complete ? one.naturalWidth : 0 })()`)
 
 export async function addPicture({ page, contacts, until }) {
-  page.where = 'a picture of a contact'
+  page.at('a picture of a contact')
   await page.go(`/a/${contacts.id}?v=list`)
   await page.click('.record-row')
   await choose(page, '.form-body .picture input[type=file]', 'face.png', PICTURE)
@@ -46,7 +46,7 @@ export async function addPicture({ page, contacts, until }) {
 }
 
 export async function addFiles({ page, contacts, until }) {
-  page.where = 'files of a record'
+  page.at('files of a record')
   const files = () => page.run(`[...document.querySelectorAll('.chatter-files .file:not(.going) .file-name')].map((one) => one.textContent)`)
   await page.go(`/a/${contacts.id}?v=list`)
   await page.click('.record-row')
@@ -73,7 +73,7 @@ export async function addFiles({ page, contacts, until }) {
 // A long file is imported in the background: the window follows it, is closed while it goes on, and the top bar
 // opens what came of it, with the one line that could not be saved.
 export async function importInBackground({ page, contacts, boss, ask, until }) {
-  page.where = 'an import in the background'
+  page.at('an import in the background')
   const good = 3000
   const lines = Array.from({ length: good + 1 }, (_, at) => `Brought ${at},${at === 2500 ? 'a lot' : at}`)
   const press = (text) => page.run(`(() => { const one = [...document.querySelectorAll('button, .menu-item')].find((each) => each.offsetParent && each.textContent.trim().startsWith(${valueInCode(text)})); one && one.click(); return !!one })()`)
@@ -82,7 +82,7 @@ export async function importInBackground({ page, contacts, boss, ask, until }) {
   await until('the list', () => page.count('.record-row'))
   await page.click('.gear .btn')
   await until('the entry that imports', () => press('Import records'))
-  await choose(page, '.dialog input[type=file]', 'brought.csv', `new Blob([${valueInCode(['Name,Credit limit', ...lines].join('\n'))}], { type: 'text/csv' })`)
+  await choose(page, '.dialog input[type=file]', 'brought.csv', `new Blob([${valueInCode(['Name,Credit Limit of Every Company', ...lines].join('\n'))}], { type: 'text/csv' })`)
   await until('a try', () => press('Try it out'))
   await until('the window that follows it', () => page.count('.dialog .job-mark.large'))
   await page.look('.dialog')
@@ -92,7 +92,7 @@ export async function importInBackground({ page, contacts, boss, ask, until }) {
   await page.click('.dialog-head .tag-x')
   await page.look('.bar')
   await until('its end', () => page.run(`!!document.querySelector('.notice .job-mark.done')`))
-  await page.click('.notice-list .notice')
+  await page.click('.bar-notice .notice')
   await until('what came of it', () => says('3000new0changed'))
   await until('the line left out', () => says('1line(s)wereleftout'))
   await page.look('.dialog')
@@ -106,7 +106,7 @@ export async function importInBackground({ page, contacts, boss, ask, until }) {
 
 // Everybody chooses the picture of themselves, shown beside their name from then on.
 export async function ownPicture({ page, until }) {
-  page.where = 'a picture of oneself'
+  page.at('a picture of oneself')
   await page.go('/account')
   await until('the place for it', () => page.count('.own-picture input[type=file]'))
   await choose(page, '.own-picture input[type=file]', 'me.png', PICTURE)

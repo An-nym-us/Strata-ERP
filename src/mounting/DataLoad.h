@@ -20,7 +20,12 @@ namespace Strata::Core
 	class FDataLoad
 	{
 	public:
-		FDataLoad(FEnv& LoadingEnv, const std::string& LoadedApp);
+		FDataLoad(FEnv& LoadingEnv, std::string LoadedApp);
+		FDataLoad(const FDataLoad&) = delete;
+		FDataLoad& operator=(const FDataLoad&) = delete;
+		FDataLoad(FDataLoad&&) = delete;
+		FDataLoad& operator=(FDataLoad&&) = delete;
+		~FDataLoad() = default;
 
 		// One file; what goes wrong is thrown with the app's and the file's name.
 		void LoadFile(const FAppDef::FFile& File);
@@ -46,37 +51,38 @@ namespace Strata::Core
 		void DropUnseen(bool bLeaving);
 
 		// The roles the files gave that the database did not have.
-		const std::vector<st_id>& NewRoles() const
+		[[nodiscard]] const std::vector<st_id>& NewRoles() const noexcept
 		{
 			return MadeRoles;
 		}
-		const std::string& AppName() const
+		[[nodiscard]] const std::string& AppName() const noexcept
 		{
 			return App;
 		}
 		// The environment the records are made in: the host's own, and as apps use it.
-		FEnv& HostEnv() const
+		[[nodiscard]] FEnv& HostEnv() const noexcept
 		{
 			return Env;
 		}
-		const Strata::FEnv& AppEnv() const
+		[[nodiscard]] const Strata::FEnv& AppEnv() const noexcept
 		{
 			return EnvForApps;
 		}
 
 	private:
 		// The row of ir.model.data for an external id; empty when there is none.
-		FRecordset DataRow(const std::string& Full) const;
-		// Whether the record a row of ir.model.data names is gone now; false when something still needs it.
-		bool DeleteUnlessNeeded(const FRecordset& Row, const std::string& ModelName) const;
+		[[nodiscard]] FRecordset DataRow(const std::string& Full) const;
+		// Whether the record a row of ir.model.data names is gone now; false when something still needs it. One deleted here
+		// is said in the server's log, as the files of `App` no longer have it (`Why`).
+		bool DeleteUnlessNeeded(const FRecordset& Row, const std::string& ModelName, const char* Why) const;
 
 		FEnv& Env;
 		const Strata::FEnv EnvForApps;
 		const std::string App;
-		std::string Place;
-		std::set<std::string> Seen;                       // "app.id" of every record the files gave
-		std::unordered_map<std::string, FReferred> Known; // by external id
-		std::vector<st_id> MadeRoles;
+		std::string Place{};
+		std::set<std::string> Seen{};                       // "app.id" of every record the files gave
+		std::unordered_map<std::string, FReferred> Known{}; // by external id
+		std::vector<st_id> MadeRoles{};
 	};
 
 } // namespace Strata::Core

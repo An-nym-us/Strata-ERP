@@ -1,0 +1,6 @@
+{
+  "name": "key_owner",
+  "version": "1.0",
+  "summary": "Has the method two others call by a wrong key",
+  "depends": []
+}

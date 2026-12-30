@@ -1,8 +1,16 @@
 // The rows of an import as the request holds them, and its list of what went wrong (ImportParts.h).
 #include "exchange/ImportParts.h"
+#include "exchange/Columns.h"
+#include "exchange/Exchange.h"
 #include "exchange/RequestParts.h"
+#include "exchange/Sheets.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Strata::Server::Exchange
 {
@@ -17,7 +25,7 @@ namespace Strata::Server::Exchange
 			const FJson& Rows = ListOf(In, "rows", "a list of rows, each a list of texts and numbers");
 			for (const FJson& Row : Rows)
 			{
-				if (!Row.is_array() || !std::all_of(Row.begin(), Row.end(), [](const FJson& Cell)
+				if (!Row.is_array() || !std::ranges::all_of(Row, [](const FJson& Cell) noexcept
 				{ return Cell.is_null() || Cell.is_string() || Cell.is_number(); }))
 				{
 					RefuseImport("\"rows\" is a list of rows, each a list of texts and numbers");
@@ -40,7 +48,7 @@ namespace Strata::Server::Exchange
 
 	bool FImportRows::IsNumber(FPlace Place) const
 	{
-		return Place.Column < Rows[Place.Row].size() && Rows[Place.Row][Place.Column].is_number(); // untested (without "Place.Column < Rows[Place.Row].size()"; < as <=): what is behind the end would be read
+		return Place.Column < Rows[Place.Row].size() && Rows[Place.Row][Place.Column].is_number();
 	}
 
 	std::string FImportRows::Text(FPlace Place) const
@@ -55,8 +63,8 @@ namespace Strata::Server::Exchange
 
 	bool FImportRows::Fills(size_t Row, const std::vector<FColumn>& Wanted) const
 	{
-		return std::any_of(Wanted.begin(), Wanted.end(), [&](const FColumn& Column)
-		{ return !Text({Row, Column.At}).empty(); });
+		return std::ranges::any_of(Wanted, [&](const FColumn& Column)
+		{ return !Text({.Row = Row, .Column = Column.At}).empty(); });
 	}
 
 	void FImportProblems::AddRemark(size_t Row, int64_t Column, const std::string& Message, bool bWarning)

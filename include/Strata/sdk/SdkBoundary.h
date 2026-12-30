@@ -5,6 +5,7 @@
 
 #include "SdkEnv.h"
 
+#include <memory>
 #include <type_traits>
 
 namespace Strata
@@ -28,21 +29,21 @@ namespace Strata
 	{
 		using Raw = uint8_t;
 		static constexpr uint64_t Code = ST_SIG_BOOL;
-		static Raw ToRaw(const bool& bValue)
+		static Raw ToRaw(const bool& bValue) noexcept
 		{
-			return static_cast<Raw>(bValue);
+			return bValue ? Raw{1} : Raw{0};
 		}
-		static bool FromRaw(st_env*, Raw RawValue)
+		static bool FromRaw(st_env* /*unused*/, Raw RawValue) noexcept
 		{
 			return RawValue != 0;
 		}
-		static st_value ToValue(st_env*, Raw RawValue)
+		static st_value ToValue(st_env* /*unused*/, Raw RawValue) noexcept
 		{
 			return FValue(RawValue != 0).Raw;
 		}
-		static Raw FromValue(st_env*, const st_value& Value)
+		static Raw FromValue(st_env* /*unused*/, const st_value& Value) noexcept
 		{
-			return static_cast<Raw>(FValue(Value).AsBool());
+			return ToRaw(FValue(Value).AsBool());
 		}
 	};
 	template <>
@@ -50,19 +51,19 @@ namespace Strata
 	{
 		using Raw = int64_t;
 		static constexpr uint64_t Code = ST_SIG_INT;
-		static Raw ToRaw(const int64_t& Value)
+		static Raw ToRaw(const int64_t& Value) noexcept
 		{
 			return Value;
 		}
-		static int64_t FromRaw(st_env*, Raw RawValue)
+		static int64_t FromRaw(st_env* /*unused*/, Raw RawValue) noexcept
 		{
 			return RawValue;
 		}
-		static st_value ToValue(st_env*, Raw RawValue)
+		static st_value ToValue(st_env* /*unused*/, Raw RawValue) noexcept
 		{
 			return FValue(RawValue).Raw;
 		}
-		static Raw FromValue(st_env*, const st_value& Value)
+		static Raw FromValue(st_env* /*unused*/, const st_value& Value) noexcept
 		{
 			return FValue(Value).AsInt();
 		}
@@ -72,19 +73,19 @@ namespace Strata
 	{
 		using Raw = double;
 		static constexpr uint64_t Code = ST_SIG_FLOAT;
-		static Raw ToRaw(const double& Value)
+		static Raw ToRaw(const double& Value) noexcept
 		{
 			return Value;
 		}
-		static double FromRaw(st_env*, Raw RawValue)
+		static double FromRaw(st_env* /*unused*/, Raw RawValue) noexcept
 		{
 			return RawValue;
 		}
-		static st_value ToValue(st_env*, Raw RawValue)
+		static st_value ToValue(st_env* /*unused*/, Raw RawValue) noexcept
 		{
 			return FValue(RawValue).Raw;
 		}
-		static Raw FromValue(st_env*, const st_value& Value)
+		static Raw FromValue(st_env* /*unused*/, const st_value& Value) noexcept
 		{
 			return FValue(Value).AsFloat();
 		}
@@ -94,22 +95,21 @@ namespace Strata
 	{
 		using Raw = st_str;
 		static constexpr uint64_t Code = ST_SIG_TEXT;
-		static Raw ToRaw(const std::string_view& Text)
+		static Raw ToRaw(const std::string_view& Text) noexcept
 		{
-			return st_str{Text.data(), Text.size()};
+			return st_str{.ptr = Text.data(), .len = Text.size()};
 		}
-		static std::string_view FromRaw(st_env*, Raw RawValue)
+		static std::string_view FromRaw(st_env* /*unused*/, Raw RawValue) noexcept
 		{
-			return std::string_view(RawValue.ptr, static_cast<size_t>(RawValue.len));
+			return {RawValue.ptr, RawValue.len};
 		}
-		static st_value ToValue(st_env*, Raw RawValue)
+		static st_value ToValue(st_env* /*unused*/, Raw RawValue)
 		{
-			return FValue(std::string_view(RawValue.ptr, static_cast<size_t>(RawValue.len))).Raw;
+			return FValue(std::string_view(RawValue.ptr, RawValue.len)).Raw;
 		}
-		static Raw FromValue(st_env*, const st_value& Value)
+		static Raw FromValue(st_env* /*unused*/, const st_value& Value)
 		{
-			std::string_view Text = FValue(Value).AsStr();
-			return st_str{Text.data(), Text.size()};
+			return ToRaw(FValue(Value).AsStr());
 		}
 	};
 	template <>
@@ -117,19 +117,19 @@ namespace Strata
 	{
 		using Raw = st_value;
 		static constexpr uint64_t Code = ST_SIG_VALUE;
-		static Raw ToRaw(const FValue& Value)
+		static Raw ToRaw(const FValue& Value) noexcept
 		{
 			return Value.Raw;
 		}
-		static FValue FromRaw(st_env*, Raw RawValue)
+		static FValue FromRaw(st_env* /*unused*/, Raw RawValue) noexcept
 		{
-			return FValue(RawValue);
+			return {RawValue};
 		}
-		static st_value ToValue(st_env*, Raw RawValue)
+		static st_value ToValue(st_env* /*unused*/, Raw RawValue) noexcept
 		{
 			return RawValue;
 		}
-		static Raw FromValue(st_env*, const st_value& Value)
+		static Raw FromValue(st_env* /*unused*/, const st_value& Value) noexcept
 		{
 			return Value;
 		}
@@ -139,24 +139,21 @@ namespace Strata
 	{
 		using Raw = st_vals*;
 		static constexpr uint64_t Code = ST_SIG_VALS;
-		static Raw ToRaw(const FVals& Vals)
+		static Raw ToRaw(const FVals& Vals) noexcept
 		{
 			return Vals.Raw();
 		}
-		static FVals FromRaw(st_env*, Raw RawValue)
+		static FVals FromRaw(st_env* /*unused*/, Raw RawValue) noexcept
 		{
 			return FVals(RawValue);
 		}
-		static st_value ToValue(st_env*, Raw RawValue)
+		static st_value ToValue(st_env* /*unused*/, const st_vals* RawValue) noexcept
 		{
-			st_value Value{};
-			Value.type = ST_PTR;
-			Value.u.p = RawValue;
-			return Value;
+			return Detail::PointerValue(RawValue);
 		}
-		static Raw FromValue(st_env*, const st_value& Value)
+		static Raw FromValue(st_env* /*unused*/, const st_value& Value)
 		{
-			return Value.type == ST_PTR ? static_cast<st_vals*>(const_cast<void*>(Value.u.p)) : nullptr;
+			return Value.type == ST_PTR ? static_cast<st_vals*>(const_cast<void*>(Detail::PointedAtBy<void>(Value))) : nullptr;
 		}
 	};
 	template <>
@@ -164,28 +161,19 @@ namespace Strata
 	{
 		using Raw = st_rs;
 		static constexpr uint64_t Code = ST_SIG_RECORDS;
-		static Raw ToRaw(const FRecordset& Record)
+		static Raw ToRaw(const FRecordset& Record) noexcept
 		{
 			return Record.Raw();
 		}
-		static FRecordset FromRaw(st_env* Env, Raw RawValue)
+		static FRecordset FromRaw(st_env* Env, Raw RawValue) noexcept
 		{
-			return FRecordset(Env, RawValue);
+			return {Env, RawValue};
 		}
 		static st_value ToValue(st_env* Env, Raw RawValue)
 		{
-			st_id* Ids = static_cast<st_id*>(Detail::TakeMemory(Env, sizeof(st_id) * (RawValue.n ? RawValue.n : 1)));
-			for (uint32_t Index = 0; Index < RawValue.n; ++Index)
-			{
-				Ids[Index] = RawValue.cache->ids[RawValue.rows[Index]];
-			}
-			st_value Value{};
-			Value.type = ST_IDS;
-			Value.len = RawValue.n;
-			Value.u.ids = Ids;
-			return Value;
+			return FValue::Ids(FRecordset(Env, RawValue)).Raw;
 		}
-		static Raw FromValue(st_env* Env, const st_value&)
+		static Raw FromValue(st_env* Env, const st_value& /*unused*/) noexcept
 		{
 			Detail::SetError(Env, "recordset arguments are not supported in name-based calls");
 			return st_rs{};
@@ -200,17 +188,18 @@ namespace Strata
 		{
 			return Domain.Raw();
 		}
-		static FDomain FromRaw(st_env*, Raw RawValue)
+		static FDomain FromRaw(st_env* /*unused*/, Raw RawValue)
 		{
 			return FDomain::FromRaw(RawValue);
 		}
-		static st_value ToValue(st_env*, Raw)
+		static st_value ToValue(st_env* /*unused*/, Raw /*unused*/) noexcept
 		{
 			return st_value{};
 		}
-		static Raw FromValue(st_env*, const st_value& Value)
+		static Raw FromValue(st_env* /*unused*/, const st_value& Value)
 		{
-			return Value.type == ST_PTR && Value.u.p ? *static_cast<const st_domain*>(Value.u.p) : st_domain{};
+			const st_domain* const Given = Value.type == ST_PTR ? Detail::PointedAtBy<st_domain>(Value) : nullptr;
+			return (Given != nullptr) ? *Given : st_domain{};
 		}
 	};
 
@@ -218,73 +207,61 @@ namespace Strata
 	{
 		// The signature the host is told: 4 bits per type, the return type first (see st_sig).
 		template <class ResultType, class... ArgumentTypes>
-		constexpr uint64_t Signature()
+		constexpr uint64_t Signature() noexcept
 		{
 			static_assert(sizeof...(ArgumentTypes) <= 15, "a method takes at most 15 arguments");
-			const uint64_t Codes[] = {TAbi<ResultType>::Code, TAbi<ArgumentTypes>::Code...};
 			uint64_t MethodSignature = 0;
-			int Shift = 0;
-			for (uint64_t Code : Codes)
+			uint32_t Shift = 0;
+			for (const uint64_t TypeCode : {TAbi<ResultType>::Code, TAbi<ArgumentTypes>::Code...})
 			{
-				MethodSignature |= Code << Shift;
+				MethodSignature |= TypeCode << Shift;
 				Shift += 4;
 			}
 			return MethodSignature;
 		}
 		template <class ResultType, class... ArgumentTypes>
-		using TRawFn = typename TAbi<ResultType>::Raw(STRATA_CALL*)(st_call*, typename TAbi<ArgumentTypes>::Raw...);
+		using TRawFn = TAbi<ResultType>::Raw(STRATA_CALL*)(st_call*, typename TAbi<ArgumentTypes>::Raw...);
 	} // namespace Detail
 
 	template <class T>
-	T FEnv::Setting(const TField<T>& Key) const
+	T FEnv::Setting(const TField<T>& SettingKey) const
 	{
-		return TAbi<T>::FromRaw(Ptr, TAbi<T>::FromValue(Ptr, Setting(Key.Text).Raw));
+		return TAbi<T>::FromRaw(Ptr, TAbi<T>::FromValue(Ptr, Setting(SettingKey.Text).Raw));
 	}
 
 	// ---- typed method keys -----------------------------------------------------
-	// TMethod<bool(FVals)> Write{"write"};   then   Write(Records, Vals)
-	// Declared outside of functions: keys get their numbers once, when their library is loaded.
+	// inline constexpr TMethod<bool(FVals)> Write{"write"};   then   Write(Records, Vals)
+	// Best declared outside of functions: then the host looks as the app is mounted whether the method has these arguments and this result.
 
 	template <class ResultType, class... ArgumentTypes>
 	struct TMethod<ResultType(ArgumentTypes...)> : Detail::FKey
 	{
-		const char* Text;
-		st_name Name = 0;
-		uint32_t Id = 0;
-		explicit TMethod(const char* Str)
-			: Text(Str)
+		constexpr explicit TMethod(const char* InText) noexcept
+			: FKey(InText, Detail::Signature<ResultType, ArgumentTypes...>())
 		{
-		}
-
-		void Bind() override
-		{
-			Name = Detail::MakePermanentName(Text);
-			Id = GApi->method_id(Name, Detail::Signature<ResultType, ArgumentTypes...>());
-			if (!Id)
-			{
-				throw FError(std::string("method '") + Text + "' is already declared with a different signature");
-			}
 		}
 
 		ResultType operator()(const FRecordset& RawRecords, std::type_identity_t<ArgumentTypes>... Args) const
 		{
-			st_rs Self = RawRecords.Raw();
-			st_env* Env = RawRecords.RawEnv();
-			if (!Self.cache)
+			const st_rs Self = RawRecords.Raw();
+			st_env* const Env = RawRecords.RawEnv();
+			if (Self.cache == nullptr)
 			{
 				throw FError(std::string("method '") + Text + "' called on a null recordset");
 			}
 			const st_model* Model = Self.cache->model;
-			if (Id >= Model->nchains || Model->chains[Id].len == 0)
+			const TListView<const st_chain> Chains = Detail::ListOf(Model->chains, Model->nchains);
+			const uint32_t Number = Numbers().Method;
+			const st_chain* const MethodChain = Number < Chains.size() ? &Chains.at(Number) : nullptr;
+			if ((MethodChain == nullptr) || MethodChain->len == 0)
 			{
 				throw FError("model '" + Detail::NameStr(Model->name) + "' has no method '" + Text + "'");
 			}
-			const st_chain* MethodChain = &Model->chains[Id];
-			st_call Call{Env, Self, MethodChain, 0, Id};
-			auto FunctionPointer = reinterpret_cast<Detail::TRawFn<ResultType, ArgumentTypes...>>(MethodChain->fns[0]);
+			st_call Call{.env = Env, .self = Self, .chain = MethodChain, .pos = 0, .method = Number};
+			auto& Function = RequirePointed(Detail::FunctionAt<Detail::TRawFn<ResultType, ArgumentTypes...>>(Detail::ListOf(MethodChain->fns, MethodChain->len).at(0)));
 			if constexpr (std::is_void_v<ResultType>)
 			{
-				FunctionPointer(&Call, TAbi<ArgumentTypes>::ToRaw(Args)...);
+				Function(&Call, TAbi<ArgumentTypes>::ToRaw(Args)...);
 				if (Detail::Failed(Env))
 				{
 					Detail::Raise(Env);
@@ -292,7 +269,7 @@ namespace Strata
 			}
 			else
 			{
-				auto Result = FunctionPointer(&Call, TAbi<ArgumentTypes>::ToRaw(Args)...);
+				const auto Result = Function(&Call, TAbi<ArgumentTypes>::ToRaw(Args)...);
 				if (Detail::Failed(Env))
 				{
 					Detail::Raise(Env);
@@ -307,7 +284,7 @@ namespace Strata
 	struct TCall<ResultType(ArgumentTypes...)> : FRecordset
 	{
 		st_call* Frame;
-		explicit TCall(st_call* Call)
+		explicit TCall(st_call* Call) noexcept
 			: FRecordset(Call->env, Call->self), Frame(Call)
 		{
 		}
@@ -315,7 +292,8 @@ namespace Strata
 		// Runs the next implementation in the chain: the app installed before this one.
 		ResultType Super(std::type_identity_t<ArgumentTypes>... Args) const
 		{
-			if (Frame->pos + 1 >= Frame->chain->len)
+			const size_t Next = NumberAs<size_t>(Frame->pos) + 1;
+			if (Next >= Frame->chain->len)
 			{
 				if constexpr (std::is_void_v<ResultType>)
 				{
@@ -329,11 +307,11 @@ namespace Strata
 			// The frame is reused: step to the next implementation, call it, step
 			// back. Implementations never throw across the boundary, so the step
 			// back always runs.
-			auto FunctionPointer = reinterpret_cast<Detail::TRawFn<ResultType, ArgumentTypes...>>(Frame->chain->fns[Frame->pos + 1]);
+			auto& Function = RequirePointed(Detail::FunctionAt<Detail::TRawFn<ResultType, ArgumentTypes...>>(Detail::ListOf(Frame->chain->fns, Frame->chain->len).at(Next)));
 			if constexpr (std::is_void_v<ResultType>)
 			{
 				Frame->pos++;
-				FunctionPointer(Frame, TAbi<ArgumentTypes>::ToRaw(Args)...);
+				Function(Frame, TAbi<ArgumentTypes>::ToRaw(Args)...);
 				Frame->pos--;
 				if (Detail::Failed(Frame->env))
 				{
@@ -343,7 +321,7 @@ namespace Strata
 			else
 			{
 				Frame->pos++;
-				auto Result = FunctionPointer(Frame, TAbi<ArgumentTypes>::ToRaw(Args)...);
+				const auto Result = Function(Frame, TAbi<ArgumentTypes>::ToRaw(Args)...);
 				Frame->pos--;
 				if (Detail::Failed(Frame->env))
 				{
@@ -361,11 +339,13 @@ namespace Strata
 		template <class F, class ResultType, class... ArgumentTypes>
 		struct TTramp
 		{
-			static typename TAbi<ResultType>::Raw STRATA_CALL FunctionPointer(st_call* Call, typename TAbi<ArgumentTypes>::Raw... Args) noexcept
+			static TAbi<ResultType>::Raw STRATA_CALL FunctionPointer(st_call* Call, typename TAbi<ArgumentTypes>::Raw... Args) noexcept
 			{
 				try
 				{
-					TCall<ResultType(ArgumentTypes...)> Self(Call);
+					using FCalled = TCall<ResultType(ArgumentTypes...)>;
+					// Unchanged for a method that asks for it so.
+					std::conditional_t<std::is_invocable_v<F, const FCalled&, ArgumentTypes...>, const FCalled, FCalled> Self(Call);
 					if constexpr (std::is_void_v<ResultType>)
 					{
 						F{}(Self, TAbi<ArgumentTypes>::FromRaw(Call->env, Args)...);
@@ -396,22 +376,22 @@ namespace Strata
 		struct TThunk
 		{
 			template <size_t... Positions>
-			static int Run(void* Function, st_call* Call, const st_value* Args, st_value* Returned, std::index_sequence<Positions...>)
+			static int Run(void* Function, st_call* Call, const st_value* Args, st_value* Returned, std::index_sequence<Positions...> /*unused*/)
 			{
-				(void)Args;
-				auto FunctionPointer = reinterpret_cast<TRawFn<ResultType, ArgumentTypes...>>(Function);
+				[[maybe_unused]] const TListView<const st_value> Given = ListOf(Args, sizeof...(ArgumentTypes));
+				auto& Called = RequirePointed(FunctionAt<TRawFn<ResultType, ArgumentTypes...>>(Function));
 				if constexpr (std::is_void_v<ResultType>)
 				{
-					FunctionPointer(Call, TAbi<ArgumentTypes>::FromValue(Call->env, Args[Positions])...);
+					Called(Call, TAbi<ArgumentTypes>::FromValue(Call->env, Given.at(Positions))...);
 					*Returned = st_value{};
 				}
 				else
 				{
-					auto Result = FunctionPointer(Call, TAbi<ArgumentTypes>::FromValue(Call->env, Args[Positions])...);
-					*Returned = TAbi<ResultType>::ToValue(Call->env, Result);
+					*Returned = TAbi<ResultType>::ToValue(Call->env, Called(Call, TAbi<ArgumentTypes>::FromValue(Call->env, Given.at(Positions))...));
 				}
 				return Failed(Call->env) ? 0 : 1;
 			}
+			// Exceptions stop here too: the answer is made after the implementation returns, and memory for it may run out (416).
 			static int STRATA_CALL FunctionPointer(void* Function, st_call* Call, const st_value* Args, uint32_t Count, st_value* Returned) noexcept
 			{
 				if (Count != sizeof...(ArgumentTypes))
@@ -419,7 +399,19 @@ namespace Strata
 					SetError(Call->env, "wrong number of arguments");
 					return 0;
 				}
-				return Run(Function, Call, Args, Returned, std::index_sequence_for<ArgumentTypes...>{});
+				try
+				{
+					return Run(Function, Call, Args, Returned, std::index_sequence_for<ArgumentTypes...>{});
+				}
+				catch (const std::exception& Exception)
+				{
+					Fail(Call->env, &Exception);
+				}
+				catch (...)
+				{
+					Fail(Call->env, nullptr); // untested: only what is no exception of the standard library comes here
+				}
+				return 0;
 			}
 		};
 
@@ -430,7 +422,7 @@ namespace Strata
 			{
 				try
 				{
-					return new ServiceType();
+					return std::make_unique<ServiceType>().release();
 				}
 				catch (...)
 				{
@@ -439,7 +431,7 @@ namespace Strata
 			}
 			static void STRATA_CALL Free(void* Ptr) noexcept
 			{
-				delete static_cast<ServiceType*>(Ptr);
+				const std::unique_ptr<ServiceType> Freed(static_cast<ServiceType*>(Ptr));
 			}
 		};
 
@@ -475,11 +467,11 @@ namespace Strata
 		{
 			// untested: checked when compiled; a test that broke it would not build
 			static_assert(IsLambdaWithoutCaptures<F>, "a subscriber is given as a lambda without captures: [](FEnv Env, const FValue* Args, uint32_t Count) { ... }. To use a named function, call it from one");
-			static void STRATA_CALL FunctionPointer(st_env* Env, void*, const st_value* Args, uint32_t Count) noexcept
+			static void STRATA_CALL FunctionPointer(st_env* Env, void* /*unused*/, const st_value* Args, uint32_t Count) noexcept
 			{
 				try
 				{
-					F{}(FEnv(Env), reinterpret_cast<const FValue*>(Args), Count);
+					F{}(FEnv(Env), TwinOf<FValue>(Args), Count);
 				}
 				catch (const std::exception& CaughtError)
 				{

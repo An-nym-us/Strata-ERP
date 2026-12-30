@@ -9,7 +9,7 @@
 
 function tokenize(source) {
   const tokens = []
-  const pattern = /\s*(?:(\d+\.\d*|\.\d+|\d+)|'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|([A-Za-z_][A-Za-z0-9_.]*)|(==|!=|<=|>=|<|>|\(|\)|\[|\]|\{|\}|:|-|,))/y
+  const pattern = /\s*(?:(\d+\.\d*|\.\d+|\d+)|'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|([A-Za-z_][A-Za-z0-9_.]*)|(==|!=|<=|>=|<|>|\(|\)|\[|\]|\{|\}|:|-|,))/yu
   let at = 0
   while (at < source.length) {
     pattern.lastIndex = at
@@ -21,23 +21,20 @@ function tokenize(source) {
       throw new Error(`cannot read "${source}" at character ${at}`)
     }
     at = pattern.lastIndex
-    if (match[1] !== undefined) {
-      tokens.push({ kind: 'value', value: Number(match[1]) })
-    } else if (match[2] !== undefined || match[3] !== undefined) {
-      tokens.push({ kind: 'value', value: (match[2] !== undefined ? match[2] : match[3]).replace(/\\(.)/g, '$1') })
-    } else if (match[4] !== undefined) {
-      const word = match[4]
-      if (word === 'True' || word === 'False') {
-        tokens.push({ kind: 'value', value: word === 'True' })
-      } else if (word === 'None') {
-        tokens.push({ kind: 'value', value: null })
-      } else if (word === 'and' || word === 'or' || word === 'not' || word === 'in') {
-        tokens.push({ kind: 'op', value: word })
-      } else {
-        tokens.push({ kind: 'name', value: word })
-      }
+    const [, number, single, double, word, sign] = match
+    const text = single ?? double
+    if (number !== undefined) {
+      tokens.push({ kind: 'value', value: Number(number) })
+    } else if (text !== undefined) {
+      tokens.push({ kind: 'value', value: text.replace(/\\(.)/gu, '$1') })
+    } else if (word === undefined) {
+      tokens.push({ kind: 'op', value: sign })
+    } else if (word === 'True' || word === 'False') {
+      tokens.push({ kind: 'value', value: word === 'True' })
+    } else if (word === 'None') {
+      tokens.push({ kind: 'value', value: null })
     } else {
-      tokens.push({ kind: 'op', value: match[5] })
+      tokens.push({ kind: ['and', 'or', 'not', 'in'].includes(word) ? 'op' : 'name', value: word })
     }
   }
   return tokens
@@ -50,6 +47,10 @@ function plain(value) {
   }
   return value === undefined ? null : value
 }
+
+// Whether `value` itself holds the name. It is asked with `in` first, which Vue follows: a condition worked out before its
+// record was read is worked out again once the field is there. Object.hasOwn alone is not followed.
+const hasIn = (value, name) => value !== null && typeof value === 'object' && name in value && Object.hasOwn(value, name)
 
 function truthy(value) {
   if (Array.isArray(value)) {
@@ -67,143 +68,195 @@ function same(left, right) {
   return norm(left) === norm(right)
 }
 
+// Whether a list holds a value, or a text a piece of text (`in`).
+function isAmong(value, list) {
+  return Array.isArray(list) ? list.some((item) => same(item, value)) : String(list ?? '').includes(String(value))
+}
+
 // Brackets inside brackets are read by the reader calling itself; past this many it refuses,
 // before a text made of a hundred thousand brackets runs the stack out. No view needs more.
 const DEEPEST = 100
 
-// `strict`: a name that is not among the values is an error, not an empty value.
-export function evaluate(source, values = {}, strict = false) {
-  const tokens = tokenize(String(source))
-  let at = 0
-  let depth = 0
-  const peek = (value) => at < tokens.length && tokens[at].kind === 'op' && tokens[at].value === value
-  const take = (value) => {
-    if (peek(value)) {
-      at += 1
+// Reads one expression from its start to its end, each method one kind of part: they call each other as the parts stand in
+// each other. `strict`: a name that is not among the values is an error, not an empty value.
+class ExpressionReader {
+  #source
+
+  #values
+
+  #strict
+
+  #tokens
+
+  #at = 0
+
+  #depth = 0
+
+  constructor(source, values, strict) {
+    this.#source = source
+    this.#values = values
+    this.#strict = strict
+    this.#tokens = tokenize(String(source))
+  }
+
+  whole() {
+    const result = this.#or()
+    if (this.#at !== this.#tokens.length) {
+      throw new Error(`"${this.#source}": there is more after the expression`)
+    }
+    return result
+  }
+
+  #peek(value) {
+    const token = this.#tokens[this.#at]
+    return Boolean(token) && token.kind === 'op' && token.value === value
+  }
+
+  #take(value) {
+    if (this.#peek(value)) {
+      this.#at += 1
       return true
     }
     return false
   }
-  const atom = () => {
-    const token = tokens[at++]
+
+  // A name, or .get('key') of one. Only what the values themselves hold: a name like "constructor" is not taken from what every
+  // object has.
+  #named(name) {
+    const parts = name.split('.')
+    const asks = this.#peek('(') && parts.length > 1 && parts[parts.length - 1] === 'get' ? parts.pop() : ''
+    if (this.#strict && !hasIn(this.#values, parts[0])) {
+      throw new Error(`"${this.#source}": ${parts[0]} is not known here`)
+    }
+    let value = this.#values
+    for (const part of parts) {
+      value = hasIn(value, part) ? value[part] : null
+    }
+    if (asks) {
+      const given = [].concat(this.#atom())
+      return hasIn(value, String(given[0])) ? plain(value[given[0]]) : plain(given[1])
+    }
+    return plain(value)
+  }
+
+  // What stands in {} after the first of them: keys with their values.
+  #keyed() {
+    const out = {}
+    while (!this.#take('}')) {
+      const key = String(this.#atom())
+      if (!this.#take(':')) {
+        throw new Error(`"${this.#source}": : is missing`)
+      }
+      // review: keys that mean something to JavaScript itself (__proto__), and braces in braces, which are not counted as brackets are
+      out[key] = this.#or()
+      if (!this.#take(',') && !this.#peek('}')) {
+        throw new Error(`"${this.#source}": } is missing`)
+      }
+    }
+    return out
+  }
+
+  // What stands in () or [] after the first of them: a list, or in () one value alone.
+  #bracketed(open) {
+    this.#depth += 1
+    if (this.#depth > DEEPEST) {
+      throw new Error(`"${String(this.#source).slice(0, 40)}...": it is nested too deep`)
+    }
+    const close = open === '(' ? ')' : ']'
+    const items = []
+    let bList = open === '['
+    while (!this.#take(close)) {
+      items.push(this.#or())
+      if (this.#take(',')) {
+        bList = true
+      } else if (!this.#peek(close)) {
+        throw new Error(`"${this.#source}": ${close} is missing`)
+      }
+    }
+    this.#depth -= 1
+    return bList || items.length !== 1 ? items : items[0]
+  }
+
+  #atom() {
+    const token = this.#tokens[this.#at]
+    this.#at += 1
     if (!token) {
-      throw new Error(`"${source}" ends too soon`)
+      throw new Error(`"${this.#source}" ends too soon`)
     }
     if (token.kind === 'value') {
       return token.value
     }
     if (token.kind === 'name') {
-      // Only what the values themselves hold: a name like "constructor" is not taken from what every object has.
-      const parts = token.value.split('.')
-      const asks = peek('(') && parts.length > 1 && parts[parts.length - 1] === 'get' ? parts.pop() : ''
-      if (strict && !Object.hasOwn(values, parts[0])) {
-        throw new Error(`"${source}": ${parts[0]} is not known here`)
-      }
-      let value = values
-      for (const part of parts) {
-        value = value !== null && typeof value === 'object' && Object.hasOwn(value, part) ? value[part] : null
-      }
-      if (asks) {
-        const given = [].concat(atom())
-        return value !== null && typeof value === 'object' && Object.hasOwn(value, String(given[0])) ? plain(value[given[0]]) : plain(given[1])
-      }
-      return plain(value)
+      return this.#named(token.value)
     }
     if (token.value === '-') {
-      return -atom()
+      return -this.#atom()
     }
     if (token.value === '{') {
-      const out = {}
-      while (!take('}')) {
-        const key = String(atom())
-        if (!take(':')) {
-          throw new Error(`"${source}": : is missing`)
-        }
-        out[key] = or()
-        if (!take(',') && !peek('}')) {
-          throw new Error(`"${source}": } is missing`)
-        }
-      }
-      return out
+      return this.#keyed()
     }
     if (token.value === '(' || token.value === '[') {
-      if (++depth > DEEPEST) {
-        throw new Error(`"${String(source).slice(0, 40)}...": it is nested too deep`)
-      }
-      const close = token.value === '(' ? ')' : ']'
-      const items = []
-      let bList = token.value === '['
-      while (!take(close)) {
-        items.push(or())
-        if (take(',')) {
-          bList = true
-        } else if (!peek(close)) {
-          throw new Error(`"${source}": ${close} is missing`)
-        }
-      }
-      depth -= 1
-      return bList || items.length !== 1 ? items : items[0]
+      return this.#bracketed(token.value)
     }
-    throw new Error(`"${source}": ${token.value} is not expected there`)
+    throw new Error(`"${this.#source}": ${token.value} is not expected there`)
   }
-  const comparison = () => {
-    let left = atom()
+
+  #comparison() {
+    let left = this.#atom()
     for (;;) {
-      if (take('==')) {
-        left = same(left, atom())
-      } else if (take('!=')) {
-        left = !same(left, atom())
-      } else if (take('<=')) {
-        left = left <= atom()
-      } else if (take('>=')) {
-        left = left >= atom()
-      } else if (take('<')) {
-        left = left < atom()
-      } else if (take('>')) {
-        left = left > atom()
-      } else if (take('in')) {
-        const list = atom()
-        left = Array.isArray(list) ? list.some((item) => same(item, left)) : String(list ?? '').includes(String(left))
-      } else if (peek('not') && tokens[at + 1] && tokens[at + 1].value === 'in') {
-        at += 2
-        const list = atom()
-        left = !(Array.isArray(list) ? list.some((item) => same(item, left)) : String(list ?? '').includes(String(left)))
+      if (this.#take('==')) {
+        left = same(left, this.#atom())
+      } else if (this.#take('!=')) {
+        left = !same(left, this.#atom())
+      } else if (this.#take('<=')) {
+        left = left <= this.#atom()
+      } else if (this.#take('>=')) {
+        left = left >= this.#atom()
+      } else if (this.#take('<')) {
+        left = left < this.#atom()
+      } else if (this.#take('>')) {
+        left = left > this.#atom()
+      } else if (this.#take('in')) {
+        left = isAmong(left, this.#atom())
+      } else if (this.#peek('not') && this.#tokens[this.#at + 1] && this.#tokens[this.#at + 1].value === 'in') {
+        this.#at += 2
+        left = !isAmong(left, this.#atom())
       } else {
         return left
       }
     }
   }
+
   // "not not not x": counted, not read by calling itself once per word.
-  const not = () => {
+  #not() {
     let count = 0
-    while (take('not')) {
+    while (this.#take('not')) {
       count += 1
     }
-    const value = comparison()
+    const value = this.#comparison()
     return count === 0 ? value : count % 2 === 1 ? !truthy(value) : truthy(value)
   }
-  const and = () => {
-    let left = not()
-    while (take('and')) {
-      const right = not()
+
+  #and() {
+    let left = this.#not()
+    while (this.#take('and')) {
+      const right = this.#not()
       left = truthy(left) ? right : left
     }
     return left
   }
-  function or() {
-    let left = and()
-    while (take('or')) {
-      const right = and()
+
+  #or() {
+    let left = this.#and()
+    while (this.#take('or')) {
+      const right = this.#and()
       left = truthy(left) ? left : right
     }
     return left
   }
-  const result = or()
-  if (at !== tokens.length) {
-    throw new Error(`"${source}": there is more after the expression`)
-  }
-  return result
 }
+
+export const evaluate = (source, values = {}, strict = false) => new ExpressionReader(source, values, strict).whole()
 
 // Whether an attribute like invisible="..." holds for a record. Missing: false.
 export function holds(expression, values) {
@@ -211,6 +264,7 @@ export function holds(expression, values) {
     return false
   }
   try {
+    // review: whether a condition that cannot be read should be false for each use: hidden and readonly leave the field shown and open
     return truthy(evaluate(expression, values))
   } catch {
     return false

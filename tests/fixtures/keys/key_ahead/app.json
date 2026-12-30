@@ -1,0 +1,6 @@
+{
+  "name": "key_ahead",
+  "version": "1.0",
+  "summary": "Calls a method of an app it needs by a wrong key",
+  "depends": ["key_owner"]
+}

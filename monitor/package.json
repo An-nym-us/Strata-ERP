@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "description": "The standalone Strata monitor hub, host agent and fake Strata sender",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "node hub.mjs",
     "agent": "node agent.mjs",

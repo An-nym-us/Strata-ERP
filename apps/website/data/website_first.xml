@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- What a new website begins with (FirstPage.h): how it looks, and the page "Home", not published. Each is made by a
+         method, and only where there is none yet: a record written here would be put back as shipped at every upgrade, over
+         what people made of it. -->
+    <function model="website" name="_make_website"/>
+    <function model="website.page" name="_make_first_page"/>
+    <record id="cron_publish_pages" model="ir.cron">
+        <field name="name">Website: show pages at their time</field>
+        <field name="model">website.page</field>
+        <field name="method">_cron_publish</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">minutes</field>
+    </record>
+</odoo>

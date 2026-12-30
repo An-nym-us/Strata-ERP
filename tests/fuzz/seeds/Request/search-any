@@ -1,0 +1,2 @@
+search
+{"domain": [["line_ids", "any", [["qty", ">", 1], "|", ["name", "in", ["x", "y", null]], ["partner_id", "not any", [["name", "=", "Ada"]]]]]], "order": "name, id desc", "fields": ["name", "name"]}

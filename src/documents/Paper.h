@@ -21,9 +21,9 @@ namespace Strata::Documents
 		// "#1f4e79", as a company keeps it; nothing for anything else.
 		static std::optional<FColor> Read(std::string_view Text);
 		// This colour with so much white in it: 0 is the colour, 1 is white.
-		FColor Lighter(float White) const;
+		[[nodiscard]] FColor Lighter(float White) const noexcept;
 		// Whether white can be read on it better than black.
-		bool IsDark() const;
+		[[nodiscard]] bool IsDark() const noexcept;
 	};
 
 	struct FTextStyle
@@ -34,17 +34,17 @@ namespace Strata::Documents
 	};
 
 	// A picture as a page takes it: its points, three bytes each, and how much of each is there when it can be seen through;
-	// or a whole JPEG, which goes into the file as it is.
+	// or a whole JPEG, written again for the file (JpegPicture.cpp).
 	struct FPicture
 	{
 		uint32_t Width = 0, Height = 0;
-		std::string Colors, Cover, Jpeg;
+		std::string Colors{}, Cover{}, Jpeg{};
 	};
 
 	// A PNG or a JPEG, as far as they are read here; nothing for anything else, or one that is broken or too large.
 	std::optional<FPicture> ReadPicture(std::string_view Bytes);
 
-	enum class ELetters
+	enum class ELetters : uint8_t
 	{
 		Sans,
 		Serif
@@ -52,7 +52,12 @@ namespace Strata::Documents
 
 	struct IPaper
 	{
-		virtual ~IPaper() = default;
+		IPaper() = default;
+		virtual ~IPaper();
+		IPaper(const IPaper&) = delete;
+		IPaper& operator=(const IPaper&) = delete;
+		IPaper(IPaper&&) = delete;
+		IPaper& operator=(IPaper&&) = delete;
 
 		double Width = 595, Height = 842;
 		// The letters of the pages written from here on.
@@ -60,7 +65,7 @@ namespace Strata::Documents
 
 		// Places are counted from the top left corner; a text's is where its line of writing is.
 		virtual void AddPage() = 0;
-		virtual size_t Pages() const = 0;
+		[[nodiscard]] virtual size_t Pages() const = 0;
 		virtual void GoToPage(size_t Page) = 0; // one that is there already, counted from 0: what is drawn from here on is on it
 		virtual double WidthOf(std::string_view Text, const FTextStyle& Style) = 0;
 		virtual void Write(std::string_view Text, double FromLeft, double FromTop, const FTextStyle& Style) = 0;
@@ -68,8 +73,18 @@ namespace Strata::Documents
 		virtual void DrawLine(double FromLeft, double FromTop, double EndFromLeft, double EndFromTop, double Thick, const FColor& Color) = 0;
 		virtual void DrawPicture(const FPicture& Picture, double FromLeft, double FromTop, double BoxWidth, double BoxHeight) = 0;
 
-		// The lines a text takes in this width: at its own line breaks, between words, and inside a word that is wider.
-		std::vector<std::string> LinesOf(std::string_view Text, const FTextStyle& Style, double Most);
+		// As much of a text's beginning as fits on a line, one letter at the least: how many bytes that is, and how wide. No
+		// more of the text is looked at than that, however long it is.
+		struct FBeginning
+		{
+			size_t Size = 0;
+			double Width = 0;
+		};
+		FBeginning BeginningOf(std::string_view Text, const FTextStyle& Style, double Most);
+
+		// The lines a text takes in this width: at its own line breaks, between words, and inside a word that is wider. No
+		// line after the first `MostLines` is looked for.
+		std::vector<std::string> LinesOf(std::string_view Text, const FTextStyle& Style, double Most, size_t MostLines = SIZE_MAX);
 	};
 
 	// The pages as a PDF file.
@@ -80,9 +95,11 @@ namespace Strata::Documents
 		~FPdfPaper() override;
 		FPdfPaper(const FPdfPaper&) = delete;
 		FPdfPaper& operator=(const FPdfPaper&) = delete;
+		FPdfPaper(FPdfPaper&&) = delete;
+		FPdfPaper& operator=(FPdfPaper&&) = delete;
 
 		void AddPage() override;
-		size_t Pages() const override;
+		[[nodiscard]] size_t Pages() const noexcept override;
 		void GoToPage(size_t Page) override;
 		void SetLetters(ELetters Letters) override;
 		double WidthOf(std::string_view Text, const FTextStyle& Style) override;

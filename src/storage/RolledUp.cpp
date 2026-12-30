@@ -1,14 +1,20 @@
 // Grouping sets added up from the finest groups, in their database's order.
 #include "storage/RolledUp.h"
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
+#include "storage/Store.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <map>
+#include <vector>
 
 namespace Strata::Core
 {
 	namespace
 	{
-		FVal Number(double Value)
+		FVal Number(double Value) noexcept
 		{
 			FVal Out;
 			Out.Type = ST_FLOAT;
@@ -31,7 +37,10 @@ namespace Strata::Core
 			if (Kind == EAggregate::Least || Kind == EAggregate::Most)
 			{
 				const int Order = Compare(Value, Into);
-				Into = (Kind == EAggregate::Least ? Order < 0 : Order > 0) ? Value : Into;
+				if (Kind == EAggregate::Least ? Order < 0 : Order > 0)
+				{
+					Into = Value;
+				}
 				return;
 			}
 			if (Into.Type == ST_INT && Value.Type == ST_INT)
@@ -44,14 +53,14 @@ namespace Strata::Core
 
 		struct FSetGroup
 		{
-			std::vector<int64_t> Ranks; // the order of its values
-			std::vector<FVal> Keys, Totals;
+			std::vector<int64_t> Ranks{}; // the order of its values
+			std::vector<FVal> Keys{}, Totals{};
 		};
 	} // namespace
 
 	bool CanRollUp(const std::vector<FStoreAggregate>& Aggregates)
 	{
-		return std::none_of(Aggregates.begin(), Aggregates.end(), [](const FStoreAggregate& One)
+		return std::ranges::none_of(Aggregates, [](const FStoreAggregate& One) noexcept
 		{ return One.TotalKind == EAggregate::Different; });
 	}
 
@@ -65,7 +74,8 @@ namespace Strata::Core
 				Out.push_back(One);
 				continue;
 			}
-			FStoreAggregate Sum = One, Filled = One;
+			FStoreAggregate Sum = One;
+			FStoreAggregate Filled = One;
 			Sum.TotalKind = EAggregate::Sum;
 			Sum.Ftype = ST_F_FLOAT; // added up as the average would be
 			Filled.TotalKind = EAggregate::Filled;
@@ -86,25 +96,26 @@ namespace Strata::Core
 			for (const std::vector<FVal>& Line : Fine)
 			{
 				std::vector<int64_t> Ranks;
+				Ranks.reserve(ByCount);
 				for (size_t Index = 0; Index < ByCount; ++Index)
 				{
-					Ranks.push_back(Set >> Index & 1 ? Line[KeyCount + Asked.size() + Places[Index]].IntValue : 0);
+					Ranks.push_back(((Set >> Index & 1U) != 0U) ? Line.at(KeyCount + Asked.size() + Places.at(Index)).IntValue : 0);
 				}
 				FSetGroup& Group = Groups[Ranks];
 				if (Group.Totals.empty())
 				{
 					for (size_t Index = 0; Index < ByCount; ++Index)
 					{
-						Group.Keys.push_back(Set >> Index & 1 ? Line[Places[Index]] : FVal{});
+						Group.Keys.push_back(((Set >> Index & 1U) != 0U) ? Line.at(Places.at(Index)) : FVal{});
 					}
 					Group.Totals.resize(Asked.size());
 				}
 				for (size_t Index = 0; Index < Asked.size(); ++Index)
 				{
-					AddUp(Group.Totals[Index], Line[KeyCount + Index], Asked[Index].TotalKind);
+					AddUp(Group.Totals.at(Index), Line.at(KeyCount + Index), Asked.at(Index).TotalKind);
 				}
 			}
-			if (Groups.empty() && !Set)
+			if (Groups.empty() && (Set == 0U))
 			{ // totals over nothing are still one line, as in SQL
 				FSetGroup& Whole = Groups[std::vector<int64_t>(ByCount, 0)];
 				Whole.Keys.resize(ByCount);
@@ -116,42 +127,55 @@ namespace Strata::Core
 		// A set's line: its place, its values, then each total asked for, an average from its sum and how many it holds.
 		std::vector<FVal> SetLine(size_t SetIndex, const FSetGroup& Group, const std::vector<FStoreAggregate>& Aggregates)
 		{
-			std::vector<FVal> Line{FVal::OfInt(static_cast<int64_t>(SetIndex))};
+			std::vector<FVal> Line{FVal::OfInt(NumberAs<int64_t>(SetIndex))};
 			Line.insert(Line.end(), Group.Keys.begin(), Group.Keys.end());
-			for (size_t Index = 0, At = 0; Index < Aggregates.size(); ++Index, ++At)
+			size_t At = 0;
+			for (const FStoreAggregate& Asked : Aggregates)
 			{
-				const EAggregate Kind = Aggregates[Index].TotalKind;
+				const EAggregate Kind = Asked.TotalKind;
+				const FVal& Total = Group.Totals.at(At++);
 				if (Kind == EAggregate::Average)
 				{
-					const FVal &Sum = Group.Totals[At], &Filled = Group.Totals[++At];
-					Line.push_back(Filled.IsNull() || Filled.IntValue == 0 ? FVal{} : Number(Sum.Num() / static_cast<double>(Filled.IntValue)));
+					const FVal& Sum = Total;
+					const FVal& Filled = Group.Totals.at(At++);
+					Line.push_back(Filled.IsNull() || Filled.IntValue == 0 ? FVal{} : Number(Sum.Num() / NumberCutTo<double>(Filled.IntValue)));
 					continue;
 				}
 				const bool bCounts = Kind == EAggregate::Records || Kind == EAggregate::Filled;
-				Line.push_back(bCounts && Group.Totals[At].IsNull() ? FVal::OfInt(0) : Group.Totals[At]);
+				Line.push_back(bCounts && Total.IsNull() ? FVal::OfInt(0) : Total);
 			}
 			return Line;
 		}
 	} // namespace
 
 	std::vector<std::vector<FVal>> RollUp(const std::vector<std::vector<FVal>>& Fine, uint64_t Used, size_t ByCount, const std::vector<FStoreAggregate>& Aggregates,
-	                                      const std::vector<uint64_t>& Sets, uint32_t Limit)
+	                                      const FStorePage& Page)
 	{
 		std::vector<size_t> Places; // where each grouping of `By` stands in a fine line, if it is there
 		for (size_t Index = 0, Next = 0; Index < ByCount; ++Index)
 		{
-			Places.push_back(Used >> Index & 1 ? Next++ : SIZE_MAX);
+			Places.push_back(((Used >> Index & 1U) != 0U) ? Next++ : SIZE_MAX);
 		}
-		const size_t KeyCount = static_cast<size_t>(std::count_if(Places.begin(), Places.end(), [](size_t One)
+		const auto KeyCount = NumberAs<size_t>(std::ranges::count_if(Places, [](size_t One) noexcept
 		{ return One != SIZE_MAX; }));
 		const std::vector<FStoreAggregate> Asked = FineTotals(Aggregates);
 		std::vector<std::vector<FVal>> Out;
-		for (size_t SetIndex = 0; SetIndex < Sets.size(); ++SetIndex)
+		size_t Bytes = 0;
+		for (const std::vector<FVal>& Line : Fine)
 		{
-			for (const auto& [Ranks, Group] : GroupsOfSet(Fine, Places, KeyCount, Asked, Sets[SetIndex]))
+			Bytes += BytesOf(Line); // still held, and once more by the groups of the set under way
+		}
+		for (size_t SetIndex = 0; SetIndex < Page.Sets.size(); ++SetIndex)
+		{
+			for (const auto& [Ranks, Group] : GroupsOfSet(Fine, Places, KeyCount, Asked, Page.Sets.at(SetIndex)))
 			{
 				Out.push_back(SetLine(SetIndex, Group, Aggregates));
-				if (Out.size() == Limit) // never so with no limit (0): a line is there
+				Bytes += BytesOf(Out.back());
+				if (Page.Held)
+				{
+					Page.Held(Bytes);
+				}
+				if (Out.size() == Page.Limit) // never so with no limit (0): a line is there
 				{
 					return Out;
 				}

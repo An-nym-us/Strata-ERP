@@ -18,6 +18,7 @@ namespace Strata
 	// as underscores>, as Odoo does, so a data file names it: model_id:id = sale.model_sale_order.
 	struct FIrModel : TModel<FIrModel>
 	{
+		STRATA_MODEL_CLASS(FIrModel)
 		static constexpr auto _name = "ir.model";
 		static constexpr auto _description = "Models";
 		static constexpr auto _order = "model";
@@ -37,6 +38,7 @@ namespace Strata
 	// the file again finds the record through it and updates it. Env().Ref() reads it.
 	struct FIrModelData : TModel<FIrModelData>
 	{
+		STRATA_MODEL_CLASS(FIrModelData)
 		static constexpr auto _name = "ir.model.data";
 		static constexpr auto _description = "Model Data";
 		static constexpr auto _order = "module, model, name";
@@ -61,8 +63,8 @@ namespace Strata
 				throw FError("an external id is written 'app.name' and names one record");
 			}
 			const FRecordset Rows = Env["ir.model.data"];
-			const FVals Values = Env.Vals({{"module", ExternalId.substr(0, Dot)}, {"name", ExternalId.substr(Dot + 1)}, {"model", Record.Model()}, {"res_id", static_cast<int64_t>(Record.Id())}, {"noupdate", true}});
-			const FRecordset Had = Base::Search(Rows, FDomain{{"module", ST_EQ, ExternalId.substr(0, Dot)}, {"name", ST_EQ, ExternalId.substr(Dot + 1)}});
+			const FVals Values = Env.Vals({{"module", ExternalId.substr(0, Dot)}, {"name", ExternalId.substr(Dot + 1)}, {"model", Record.Model()}, {"res_id", Record.Id()}, {"noupdate", true}});
+			const FRecordset Had = Base::Search(Rows, FDomain{{.Field = "module", .OperatorCode = ST_EQ, .Value = ExternalId.substr(0, Dot)}, {.Field = "name", .OperatorCode = ST_EQ, .Value = ExternalId.substr(Dot + 1)}});
 			if (Had.IsEmpty())
 			{
 				Base::Create(Rows, Values);
@@ -76,7 +78,7 @@ namespace Strata
 		STRATA_METHOD("_compute_complete_name", ComputeCompleteName)
 		void ComputeCompleteName_Implementation()
 		{
-			for (FIrModelData& Row : *this)
+			for (const FIrModelData& Row : *this)
 			{
 				Row.CompleteName = std::string(Row.Module) + "." + std::string(Row.Name);
 			}
@@ -92,6 +94,7 @@ namespace Strata
 	// forbid (holds for this role and every role built on it; it wins over any allow).
 	struct FIrModelAccess : TModel<FIrModelAccess>
 	{
+		STRATA_MODEL_CLASS(FIrModelAccess)
 		static constexpr auto _name = "ir.model.access";
 		static constexpr auto _description = "Model Access";
 		static constexpr auto _order = "model_id, group_id, name, id";
@@ -110,7 +113,7 @@ namespace Strata
 		                      .Help("Allow: the role may. Remove: what a role this one is built on allows, this role does not (roles built on this one are not touched). Forbid: no user holding this role may, whatever other roles allow; roles built on it cannot undo it.");
 
 		// A row for every user can only allow: there is no role to remove from, and a forbid for everyone is no access row at all.
-		FConstraint AllowOnlyForAll = Check("allow_only_for_all", FDomain{{"group_id", ST_NE, FValue()}} || FDomain{{"mode", ST_EQ, "allow"}}, "An access row for every user (no group) can only allow.");
+		FConstraint AllowOnlyForAll = Check("allow_only_for_all", FDomain{{.Field = "group_id", .OperatorCode = ST_NE, .Value = FValue()}} || FDomain{{.Field = "mode", .OperatorCode = ST_EQ, .Value = "allow"}}, "An access row for every user (no group) can only allow.");
 	};
 
 } // namespace Strata

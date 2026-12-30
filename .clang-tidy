@@ -1,30 +1,32 @@
-# What clang-tidy reads the C++ for (tools/test.ps1 -Analyze): paths that end in a fault
-# (clang-analyzer), what is nearly always a mistake (bugprone), threads, and moves that copy.
-# Every finding stops the check. What is off, and why:
-#   bugprone-easily-swappable-parameters     two parameters of one type next to each other
-#   bugprone-throwing-static-initialization  a table made at start that could run out of memory
-#   bugprone-exception-escape                running out of memory while a failure is being dealt with ends the program, on purpose
-#   bugprone-crtp-constructor-accessibility  TModel<F> is meant to be written by an app's author
-#   bugprone-empty-catch                     each has its reason in the braces, which the check does not read
-#   clang-analyzer-optin.core.EnumCastOutOfRange   EPerm is a set of bits: Read | Write is no name of its own
-#   clang-analyzer-optin.performance.Padding       the order of a struct's fields
-Checks: >
-  -*,
-  clang-analyzer-*,
-  -clang-analyzer-optin.core.EnumCastOutOfRange,
-  -clang-analyzer-optin.performance.Padding,
-  bugprone-*,
-  -bugprone-easily-swappable-parameters,
-  -bugprone-throwing-static-initialization,
-  -bugprone-exception-escape,
-  -bugprone-crtp-constructor-accessibility,
-  -bugprone-empty-catch,
-  concurrency-*,
-  performance-no-automatic-move,
-  performance-move-const-arg,
-  performance-move-constructor-init,
-  performance-noexcept-move-constructor,
-  performance-for-range-copy
-CheckOptions:
-  bugprone-unused-return-value.AllowCastToVoid: true # what is thrown away in so many words is meant
+# What clang-tidy reads the C++ for (tools/test.ps1 -Analyze): everything it knows. Every check is on, and every finding
+# stops the run. The owner's rule (2026-12-24): no check is taken out here, or turned down by an option, without the
+# owner's written consent. What a check says is mended in the code. The names with that consent are on here like all others;
+# tools/tidy.mjs reads them from cmake/warnings-shown.txt, counts them and goes on.
+Checks: '*'
+WarningsAsErrors: '*'
 HeaderFilterRegex: '(include[\\/]Strata|src|apps|tests|bench)[\\/].*\.h$'
+# The one option set (the owner's yes, 2026-12-25): the types whose [] asks by itself whether there is such a place, or makes it.
+CheckOptions:
+  cppcoreguidelines-pro-bounds-avoid-unchecked-container-access.ExcludeClasses: '::Strata::TListView;::Strata::CheckedJson::TItems;::std::map;::std::unordered_map;::std::flat_map;::nlohmann::basic_json;::Strata::FEnv;::Strata::FRecordset'
+# Checks of our own, as clang's own language for its syntax tree has them. C++ promises no single address for one word that
+# stands in two files, nor for one in a program and in a library: what compares addresses may hold on Windows and not on Linux.
+CustomChecks:
+  - Name: text-compared-by-address
+    Query: |
+      let Text hasCanonicalType(pointerType(pointee(isAnyCharacter())))
+      let Nothing ignoringParenImpCasts(anyOf(cxxNullPtrLiteralExpr(), gnuNullExpr(), integerLiteral()))
+      match binaryOperator(isComparisonOperator(), unless(isExpansionInSystemHeader()), hasLHS(expr(hasType(Text), unless(Nothing))), hasRHS(expr(hasType(Text), unless(Nothing)))).bind("place")
+    Diagnostic:
+      - BindName: place
+        Message: 'two texts are compared by where they stand, not by what they say: compare them as std::string_view'
+        Level: Warning
+  - Name: text-kept-by-address
+    Query: |
+      let Text hasCanonicalType(pointerType(pointee(isAnyCharacter())))
+      let Holds hasDeclaration(cxxRecordDecl(unless(hasAnyName("::std::basic_string_view", "::std::basic_string")), anyOf(has(fieldDecl(hasType(Text))), classTemplateSpecializationDecl(hasAnyName("::std::pair", "::std::tuple", "::std::array", "::std::vector", "::std::optional"), hasAnyTemplateArgument(refersToType(Text))))))
+      let Keyed classTemplateSpecializationDecl(hasAnyName("::std::set", "::std::map", "::std::multiset", "::std::multimap", "::std::unordered_set", "::std::unordered_map", "::std::unordered_multiset", "::std::unordered_multimap"), hasTemplateArgument(0, refersToType(anyOf(Text, Holds))))
+      match valueDecl(anyOf(varDecl(), fieldDecl()), unless(isExpansionInSystemHeader()), hasType(hasCanonicalType(hasDeclaration(Keyed)))).bind("place")
+    Diagnostic:
+      - BindName: place
+        Message: 'the keys are texts by where they stand, not by what they say: keep them as std::string_view'
+        Level: Warning

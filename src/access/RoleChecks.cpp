@@ -2,12 +2,22 @@
 // thing, it does not undo a forbid of a role it is built on, a limit of it to companies limits something, and somebody is
 // left who can administer.
 #include "access/RoleChecks.h"
+#include "Strata/Base.h"
+#include "access/Access.h"
 #include "access/AccessParts.h"
 #include "access/RoleRights.h"
+#include "records/Environment.h"
 
 #include <Strata/BaseModels.h>
 
 #include <algorithm>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -16,11 +26,11 @@ namespace Strata::Core
 		// An item as a sentence part: "create on sale.order", "the rule 'Confirmed orders'".
 		std::string ItemText(const Strata::FEnv& Env, const FItem& Item)
 		{
-			if (!Item.Operation)
+			if (Item.Operation == 0U)
 			{
 				return "the rule '" + RuleSentence(Owner(Env.Raw()), Item.Target) + "'";
 			}
-			return std::string(Item.Operation) + " on " + std::string(Env["ir.model"].Browse({Item.Target}).Get("model").AsStr());
+			return std::string(Operations.at(static_cast<size_t>(std::countr_zero(Item.Operation))).second) + " on " + std::string(Env["ir.model"].Browse({Item.Target}).Get("model").AsStr());
 		}
 	} // namespace
 
@@ -33,7 +43,7 @@ namespace Strata::Core
 			std::map<std::string, std::set<FItem>> Own = WhatRoleItselfSays(Env, Role);
 			for (const FItem& Item : Own["allow"])
 			{
-				if (Own["remove"].count(Item))
+				if (Own["remove"].contains(Item))
 				{
 					throw FError("role " + RoleName(Env, Role) + " both allows and removes " + ItemText(Env, Item) + "; keep one of the two");
 				}
@@ -45,7 +55,7 @@ namespace Strata::Core
 				{
 					for (const FItem& Item : Own[Mode])
 					{
-						if (Forbidden.count(Item))
+						if (Forbidden.contains(Item))
 						{
 							throw FError("role " + RoleName(Env, Role) + " cannot " + Mode + " " + ItemText(Env, Item) + ": it is forbidden by " + RoleName(Env, Base) +
 							             "; a forbid cannot be undone by a role built on it");
@@ -58,13 +68,14 @@ namespace Strata::Core
 
 	void RequireLimitMeans(const FRecordset& Line)
 	{
-		const FRecordset Role = Line.Related("group_id"), Person = Line.Related("user_id");
+		const FRecordset Role = Line.Related("group_id");
+		const FRecordset Person = Line.Related("user_id");
 		if (Line.Related("company_ids").IsEmpty())
 		{
 			throw FError(NSLOCTEXT("Access", "LimitWhere", "Say in which companies the role counts, or take the line away: without it the role counts in all of them."));
 		}
 		const std::vector<st_id> Given = Person.Related("group_ids").Ids();
-		if (std::find(Given.begin(), Given.end(), Role.Id()) == Given.end())
+		if (std::ranges::find(Given, Role.Id()) == Given.end())
 		{ // it may come with another role, which would go on giving it everywhere
 			throw FError(FLocText::Format(NSLOCTEXT("Access", "LimitNotGiven", "{0} was not given the role '{1}' itself, so this line would limit nothing: limit the role it comes with, or give it first."), std::string(Base::DisplayName(Person)), std::string(Base::DisplayName(Role))));
 		}
@@ -82,19 +93,22 @@ namespace Strata::Core
 		}
 	}
 
-	// Refuses a limit of a role that another role of the same person brings along everywhere: it would limit nothing.
-	static void RequireNotBroughtAlong(const Strata::FEnv& SystemEnv, const FRecordset& Person, const FRecordset& Role)
+	namespace
 	{
-		const FRoleLimits Limits(Person);
-		const FRecordset Given = Person.Related("group_ids");
-		for (uint32_t Index = 0; Index < Given.Num(); ++Index)
+		// Refuses a limit of a role that another role of the same person brings along everywhere: it would limit nothing.
+		void RequireNotBroughtAlong(const Strata::FEnv& SystemEnv, const FRecordset& Person, const FRecordset& Role)
 		{
-			if (!Limits.Has(Given.Id(Index)) && WithBases(SystemEnv, {Given.Id(Index)}).count(Role.Id()))
+			const FRoleLimits Limits(Person);
+			const FRecordset Given = Person.Related("group_ids");
+			for (uint32_t Index = 0; Index < Given.Num(); ++Index)
 			{
-				throw FError(FLocText::Format(NSLOCTEXT("Access", "LimitBrought", "{0} has the role '{1}' everywhere, as it comes with their role '{2}': limit that one too, or take the line for '{1}' away."), std::string(Base::DisplayName(Person)), std::string(Base::DisplayName(Role)), std::string(Base::DisplayName(Given[Index]))));
+				if (!Limits.Has(Given.Id(Index)) && (WithBases(SystemEnv, {Given.Id(Index)}).contains(Role.Id())))
+				{
+					throw FError(FLocText::Format(NSLOCTEXT("Access", "LimitBrought", "{0} has the role '{1}' everywhere, as it comes with their role '{2}': limit that one too, or take the line for '{1}' away."), std::string(Base::DisplayName(Person)), std::string(Base::DisplayName(Role)), std::string(Base::DisplayName(Given[Index]))));
+				}
 			}
 		}
-	}
+	} // namespace
 
 	void RequireLimitsAllowed(const Strata::FEnv& SystemEnv)
 	{
@@ -123,7 +137,7 @@ namespace Strata::Core
 		Owner(SystemEnv.Raw())->Store().LockRow("res_groups", Settings);
 		const std::vector<st_id> Roles = WithBuiltOn(SystemEnv, {Settings});
 		// "active" said, so that a request's context (active_test false) cannot count archived people (S42).
-		if (Base::Search(SystemEnv["res.users"], FDomain{{"group_ids", ST_IN, FValue::Ids(Roles)}, {"active", ST_EQ, true}}.Limit(1)).IsEmpty())
+		if (Base::Search(SystemEnv["res.users"], FDomain{{.Field = "group_ids", .OperatorCode = ST_IN, .Value = FValue::Ids(Roles)}, {.Field = "active", .OperatorCode = ST_EQ, .Value = true}}.Limit(1)).IsEmpty())
 		{
 			throw FError(NSLOCTEXT("Base", "KeepAnAdministrator", "This would leave nobody to administer the database. At least one active user must hold the Settings role."));
 		}

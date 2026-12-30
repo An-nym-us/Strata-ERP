@@ -1,12 +1,24 @@
 // The AI agents of a person (Agents.h): /api/session/agents. What they connect with is in ServerMcp.cpp.
 #include "Strata/Host.h"
+#include "Strata/Sdk.h"
+#include "Strata/Server.h"
 #include "access/Access.h"
-#include "basics/Texts.h"
+#include "basics/OutsideJson.h"
+#include "basics/Values.h"
 #include "login/Agents.h"
+#include "login/Auth.h"
+#include "models/ModelClass.h"
 #include "models/Registry.h"
+#include "records/Environment.h"
 #include "server/SessionParts.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace Strata::Server::Session
@@ -51,10 +63,10 @@ namespace Strata::Server::Session
 			{
 				const auto Ticked = [&](const char* Name)
 				{ return One.is_object() && One.value(Name, FJson()) == true; };
-				const Auth::Agents::FTick Tick{One.is_object() ? TextOf(One, "app") : std::string(), Ticked("look"), Ticked("change"), Ticked("delete")};
-				const bool bTwice = std::any_of(Out.begin(), Out.end(), [&](const Auth::Agents::FTick& Before)
+				const Auth::Agents::FTick Tick{.App = One.is_object() ? TextOf(One, "app") : std::string(), .bLook = Ticked("look"), .bChange = Ticked("change"), .bDelete = Ticked("delete")};
+				const bool bTwice = std::ranges::any_of(Out, [&](const Auth::Agents::FTick& Before) noexcept
 				{ return Before.App == Tick.App; });
-				if (bTwice || !There.count(Tick.App))
+				if (bTwice || (!There.contains(Tick.App)))
 				{
 					Why = "\"apps\" names each app once, of those GET /api/session/agents lists";
 				}
@@ -64,7 +76,7 @@ namespace Strata::Server::Session
 				}
 				Out.push_back(Tick);
 			}
-			Why = Out.empty() ? "say what it may touch: {\"apps\": [{\"app\": \"sale\", \"look\": true}]}" : Why;
+			Why = Out.empty() ? R"(say what it may touch: {"apps": [{"app": "sale", "look": true}]})" : Why;
 			return Out;
 		}
 
@@ -76,10 +88,13 @@ namespace Strata::Server::Session
 			const std::optional<int64_t> Until = UntilOf(Asked.Given);
 			std::string Why;
 			const std::vector<Auth::Agents::FTick> Ticks = TicksOf(Asked, Why);
-			if (Name.empty() || !Until || !Why.empty())
+			if (Name.empty())
 			{
-				return Refuse(422, Name.empty() ? "give the agent a name, to know it by later" : !Until ? NoMoment
-				                                                                                        : Why);
+				return Refuse(422, "give the agent a name, to know it by later");
+			}
+			if (!Until || !Why.empty())
+			{
+				return Refuse(422, !Until ? NoMoment : Why);
 			}
 			const Auth::Agents::FMade Made = Auth::Agents::Make(Asked.By(), TextOf(Asked.Given, "password"), Name, *Until, Ticks);
 			if (Made.Result == Auth::EResult::Refused)
@@ -137,8 +152,8 @@ namespace Strata::Server::Session
 		FJson NameOfModel(Core::FEnv* Env, const std::string& Name)
 		{
 			const st_name Known = Core::FindPermanentName(Name);
-			const Core::FModelClass* const Model = Known ? Env->ModelRegistry->Get(Known) : nullptr;
-			return Model && Core::KnowsModel(Env, Model) ? FJson(Core::DeclaredText(Model, "model", Model->Description)) : FJson();
+			const Core::FModelClass* const Model = (Known != 0U) ? Env->ModelRegistry->Get(Known) : nullptr;
+			return (Model != nullptr) && Core::KnowsModel(Env, Model) ? FJson(Core::DeclaredText(Model, "model", Model->Description)) : FJson();
 		}
 
 		// What an agent of one's own did.
@@ -149,8 +164,8 @@ namespace Strata::Server::Session
 				const Host::FEnvPtr Handle = Host::NewEnvAs(Asked.Who.Uid);
 				Core::FEnv* const Env = Core::Owner(Handle.get());
 				FJson Out = FJson::array();
-				const FJson Before = Asked.Given.value("before", FJson(0));
-				for (const Auth::Agents::FDeed& One : Auth::Agents::DeedsOf(Asked.Who.Uid, Which, Before.is_number_integer() ? Before.get<st_id>() : 0))
+				const int64_t Before = Core::WholeNumberIn(Asked.Given.value("before", FJson(0))).value_or(0);
+				for (const Auth::Agents::FDeed& One : Auth::Agents::DeedsOf(Asked.Who.Uid, Which, Before))
 				{
 					// An agent may ask for anything: its person is not told that it is there. What it changed they know, also
 					// of an app that is gone.
@@ -166,11 +181,11 @@ namespace Strata::Server::Session
 
 	void AddAgentRoutes(FRoutes& Routes)
 	{
-		Routes["agents"] = {OwnAgents, MakeAgent};
-		Routes["agents/change"] = {nullptr, ChangeAgent};
-		Routes["agents/stop"] = {nullptr, StopAgent};
-		Routes["agents/did"] = {nullptr, DeedsOfAgent};
-		Routes["agents/of"] = {nullptr, AgentsOfAnother};
+		Routes["agents"] = {.Get = OwnAgents, .Post = MakeAgent};
+		Routes["agents/change"] = {.Get = nullptr, .Post = ChangeAgent};
+		Routes["agents/stop"] = {.Get = nullptr, .Post = StopAgent};
+		Routes["agents/did"] = {.Get = nullptr, .Post = DeedsOfAgent};
+		Routes["agents/of"] = {.Get = nullptr, .Post = AgentsOfAnother};
 	}
 
 } // namespace Strata::Server::Session

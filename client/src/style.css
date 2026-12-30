@@ -1,16 +1,22 @@
 /* The whole look of the client, by subject, in the order it is read: a later file may say more of what an earlier
-   one began. No component carries styles of its own. */
+   one began. No component carries styles of its own (tests/looks.test.js). */
 @import './styles/colours.css';
+@import './debug/debug.css';
+@import './documents/station.css';
+@import './settings/app-changes.css';
 @import './app/bar.css';
 @import './app/home.css';
 @import './styles/controls.css';
+@import './styles/search.css';
 @import './styles/tables-and-forms.css';
+@import './forms/smart-buttons.css';
 @import './styles/settings.css';
 @import './styles/values.css';
 @import './boards/boards.css';
 @import './styles/motion.css';
 @import './charts/charts.css';
 @import './calendar/time.css';
+@import './calendar/gantt.css';
 @import './chatter/chatter.css';
 @import './chatter/mail.css';
 @import './documents/documents.css';
@@ -20,3 +26,5 @@
 @import './jobs/jobs.css';
 @import './server/live.css';
 @import './styles/phone.css';
+@import './styles/phone-screens.css';
+@import './styles/touch.css';

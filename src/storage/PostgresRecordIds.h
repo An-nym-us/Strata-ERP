@@ -19,16 +19,21 @@ namespace Strata::Core
 			: Connection(InConnection)
 		{
 		}
+		FRecordIds(const FRecordIds&) = delete;
+		FRecordIds& operator=(const FRecordIds&) = delete;
+		FRecordIds(FRecordIds&&) = delete;
+		FRecordIds& operator=(FRecordIds&&) = delete;
+		~FRecordIds() = default;
 
 		st_id Next(const std::string& Table);
 		// Ids of this table were taken and are not used yet.
-		bool HasSpare(const std::string& Table) const
+		[[nodiscard]] bool HasSpare(const std::string& Table) const
 		{
 			const auto Found = Tables.find(Table);
 			return Found != Tables.end() && !Found->second.Spare.empty(); // untested (without "!Found->second.Spare.empty()"): more ids are then taken ahead, the next ones
 		}
 		// The transaction they were taken for ends.
-		void Forget()
+		void Forget() noexcept
 		{
 			Tables.clear();
 		}
@@ -36,12 +41,12 @@ namespace Strata::Core
 	private:
 		struct FTakenIds
 		{
-			std::vector<st_id> Spare; // the lowest last
-			uint32_t Block = 0;       // how many were taken the last time
+			std::vector<st_id> Spare{}; // the lowest last
+			uint32_t Block = 0;         // how many were taken the last time
 		};
 
 		FPostgresConnection& Connection; // asked without sending the rows held back first
-		std::unordered_map<std::string, FTakenIds> Tables;
+		std::unordered_map<std::string, FTakenIds> Tables{};
 	};
 
 } // namespace Strata::Core

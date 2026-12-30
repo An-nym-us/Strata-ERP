@@ -5,14 +5,18 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { choicesOf, labelOf, piecesOf, writtenIn } from './letter-text.js'
 import { t } from '../shared/texts.js'
+import FieldMenu from '../charts/FieldMenu.vue'
 
 const PAUSE = 700 // milliseconds without a key before the example under it is made anew
 
 export default {
   name: 'LetterText',
+  components: { FieldMenu },
   props: { modelValue: String, model: String, single: Boolean, readonly: Boolean, placeholder: String, label: String },
   emits: ['update:modelValue', 'done'],
-  setup(props, { emit }) {
+
+  setup(props, { emit, expose }) {
+    expose({})
     const box = ref(null)
     const choices = ref([])
     let waiting = 0
@@ -42,6 +46,8 @@ export default {
       clearTimeout(waiting)
       waiting = setTimeout(() => emit('done'), PAUSE)
     }
+    // Where the next field goes: where one last was in the text, else at its end.
+    let caret = null
     const leave = () => {
       if (!box.value) {
         return // the screen is gone: the form kept every key already
@@ -51,8 +57,6 @@ export default {
       clearTimeout(waiting)
       emit('done')
     }
-    // Where the next field goes: where one last was in the text, else at its end.
-    let caret = null
     const add = (chosen) => {
       const range = caret && box.value.contains(caret.startContainer) ? caret : document.createRange()
       if (range !== caret) {
@@ -62,7 +66,7 @@ export default {
       range.deleteContents()
       const after = document.createTextNode('​') // for the caret to stand in behind a mark at the end
       range.insertNode(after)
-      range.insertNode(markFor(chosen.replace(':', '.').replace(/\.$/, '')))
+      range.insertNode(markFor(chosen.replace(':', '.').replace(/\.$/u, '')))
       box.value.focus()
       window.getSelection().collapse(after, 1)
       typing()
@@ -71,7 +75,7 @@ export default {
     const paste = (event) => {
       event.preventDefault()
       const text = event.clipboardData.getData('text/plain')
-      document.execCommand('insertText', false, props.single ? text.replace(/\s+/g, ' ') : text)
+      document.execCommand('insertText', false, props.single ? text.replace(/\s+/gu, ' ') : text)
     }
     return { box, choices, typing, leave, add, press, paste, t }
   },
@@ -79,8 +83,8 @@ export default {
 </script>
 
 <template>
-<div class="letter-text" :class="{ single }">
-  <div ref="box" class="letter-box" :class="readonly ? 'f-read' : 'f-input'" :contenteditable="!readonly" role="textbox" :aria-multiline="!single" :aria-label="label" :data-empty="modelValue ? null : placeholder || null" @input="typing" @blur="leave" @keydown="press" @paste="paste"></div>
-  <field-menu v-if="!readonly && choices.length" class="letter-add" :options="choices" @pick="add">+ {{ t('Field') }}</field-menu>
-</div>
+  <div class="letter-text" :class="{single}">
+    <div ref="box" class="letter-box" :class="readonly ? 'f-read' : 'f-input'" :contenteditable="!readonly" role="textbox" :aria-multiline="!single" :aria-label="label" :data-empty="modelValue ? null : placeholder || null" @input="typing" @blur="leave" @keydown="press" @paste="paste" />
+    <FieldMenu v-if="!readonly && choices.length" class="letter-add" :options="choices" @pick="add">+ {{ t('Field') }}</FieldMenu>
+  </div>
 </template>

@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { projectFiles, read, renameClashes, renamedCode, renamesFor, renamesSince, root } from './lib.mjs'
 
 const renames = renamesSince('HEAD')
-const files = projectFiles().filter((file) => /^(src|include|apps|tests|bench)\/.*\.(cpp|h)$/.test(file))
+const files = projectFiles().filter((file) => /^(src|include|apps|tests|bench)\/.*\.(cpp|h)$/u.test(file))
 const texts = new Map(files.map((file) => [file, read(file)]))
 const clashes = renameClashes(texts, renames)
 console.log(clashes.map((one) => `cannot: ${one}`).join('\n'))
@@ -32,4 +32,4 @@ for (const [file, text] of texts) {
   }
 }
 console.log([...uses].map(([what, count]) => `${what} (${count})`).join(', '))
-process.exit(clashes.length ? 1 : 0)
+process.exitCode = clashes.length ? 1 : 0

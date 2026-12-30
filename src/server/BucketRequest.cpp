@@ -1,27 +1,29 @@
 // See BucketRequest.h.
-#ifdef _WIN32
-#	ifndef NOMINMAX
-#		define NOMINMAX
-#	endif
-#endif
-#include <httplib.h>
+#include "wire/HttpLibrary.h"
 
+#include "Strata/Sdk.h"
 #include "server/BucketRequest.h"
+#include "server/CheckedClient.h"
 #include "server/KeptConnections.h"
 
 #include "basics/Crypto.h"
+#include "basics/OutsideText.h"
 #include "basics/Text.h"
 
-#include <Strata/Sdk.h>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
 
 #include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <format>
 #include <iostream>
-#include <mutex>
 #include <pugixml.hpp>
-#include <sstream>
 #include <thread>
 
 namespace Strata::Server
@@ -31,7 +33,7 @@ namespace Strata::Server
 	namespace
 	{
 
-		constexpr size_t MostBucketAnswer = size_t{72} << 20; // the largest letter's file, asked for at once, and some room
+		constexpr size_t MostBucketAnswer = size_t{72} << 20U; // the largest letter's file, asked for at once, and some room
 		constexpr int Tries = 3;
 
 		// A name or a value as it stands in an address: all but letters, digits and - _ . ~ as %XX. Amazon signs the escaped text,
@@ -41,8 +43,8 @@ namespace Strata::Server
 			std::string Out;
 			for (const char Letter : Text)
 			{
-				const unsigned char Byte = static_cast<unsigned char>(Letter);
-				const bool bPlain = std::isalnum(Byte) || std::string_view("-_.~").find(Letter) != std::string_view::npos;
+				const auto Byte = NumberCutTo<unsigned char>(Letter);
+				const bool bPlain = (std::isalnum(Byte) != 0) || Strata::HasPart(std::string_view("-_.~"), Letter);
 				Out += bPlain ? std::string(1, Letter) : std::format("%{:02X}", Byte);
 			}
 			return Out;
@@ -67,16 +69,18 @@ namespace Strata::Server
 
 		std::string Now()
 		{
-			return std::format("{:%Y%m%dT%H%M%SZ}", std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
+			std::string Out = Strata::FDatetimeValue{Strata::Now().Micros / 1000000 * 1000000}.ToString(); // "2026-12-31 23:59:59"
+			std::erase_if(Out, [](char Letter) noexcept
+			{ return Letter == '-' || Letter == ':'; });
+			std::ranges::replace(Out, ' ', 'T');
+			return Out + "Z";
 		}
 
 		// "2009-10-12T17:50:30.000Z" as seconds since 1970; 0 when it is none, which is older than anything looked for.
 		int64_t MomentOf(const std::string& Text)
 		{
-			std::istringstream Reader(Text);
-			std::chrono::sys_time<std::chrono::milliseconds> Moment;
-			std::chrono::from_stream(Reader, "%FT%TZ", Moment);
-			return Reader.fail() ? 0 : std::chrono::duration_cast<std::chrono::seconds>(Moment.time_since_epoch()).count();
+			Strata::FDatetimeValue Moment;
+			return Text.ends_with('Z') && Strata::FDatetimeValue::Parse(std::string_view(Text).substr(0, Text.size() - 1), Moment) ? Moment.Micros / 1000000 : 0;
 		}
 
 	} // namespace
@@ -103,21 +107,23 @@ namespace Strata::Server
 
 	std::string WhyNoBucketName(const std::string& Name)
 	{
-		const bool bPlain = std::ranges::all_of(Name, [](unsigned char Letter)
-		{ return std::islower(Letter) || std::isdigit(Letter) || Letter == '-' || Letter == '.'; });
+		const bool bPlain = std::ranges::all_of(Name, [](char Letter) noexcept
+		{ return Ascii::IsSmallLetter(Letter) || Ascii::IsDigit(Letter) || Letter == '-' || Letter == '.'; });
 		return bPlain && Name.size() >= 3 && Name.size() <= 63 ? "" : "s3_bucket is 3 to 63 small letters, digits, - and .";
 	}
 
 	std::string SignBucketRequest(const FBucketPlace& Place, const FBucketRequest& Request, const std::string& Path, const std::map<std::string, std::string>& Headers, const std::string& Moment)
 	{
-		std::string Lines, Names;
+		std::string Lines;
+		std::string Names;
 		for (const auto& [Name, Value] : Headers)
 		{
-			Lines += Name + ":" + Value + "\n";
+			Lines.append(Name).append(":").append(Value).append("\n");
 			Names += (Names.empty() ? "" : ";") + Name;
 		}
 		const std::string Whole = Request.Method + "\n" + Path + "\n" + QueryText(Request.Query) + "\n" + Lines + "\n" + Names + "\n" + Crypto::Sha256Hex(Request.Body);
-		const std::string Day = Moment.substr(0, 8), Scope = Day + "/" + Place.Region + "/s3/aws4_request";
+		const std::string Day = Moment.substr(0, 8);
+		const std::string Scope = Day + "/" + Place.Region + "/s3/aws4_request";
 		const std::string ForDay = Crypto::SealBytes("AWS4" + Place.SecretKey, Day);
 		const std::string Key = Crypto::SealBytes(Crypto::SealBytes(Crypto::SealBytes(ForDay, Place.Region), "s3"), "aws4_request");
 		return "AWS4-HMAC-SHA256 Credential=" + Place.AccessKey + "/" + Scope + ",SignedHeaders=" + Names +
@@ -135,7 +141,7 @@ namespace Strata::Server
 		FBucketList Out;
 		for (const pugi::xml_node& One : Document.document_element().children("Contents"))
 		{
-			Out.Objects.push_back({One.child_value("Key"), One.child("Size").text().as_ullong(), MomentOf(One.child_value("LastModified"))});
+			Out.Objects.push_back({.Name = One.child_value("Key"), .Size = One.child("Size").text().as_ullong(), .Written = MomentOf(One.child_value("LastModified"))});
 		}
 		if (std::string_view(Document.document_element().child_value("IsTruncated")) == "true")
 		{
@@ -154,7 +160,7 @@ namespace Strata::Server
 		Out->set_read_timeout(std::chrono::seconds(60));       // untested: one that does not answer is waited for longer
 		Out->set_write_timeout(std::chrono::seconds(60));      // untested: as above
 		Out->set_payload_max_length(MostBucketAnswer);         // untested: only what was asked for comes; this is for a store gone wrong
-		Out->set_ca_cert_path(Certificates);                   // empty: those the system knows
+		CheckServersOf(*Out, Certificates);
 		return Out;
 	}))
 	{
@@ -167,9 +173,9 @@ namespace Strata::Server
 		const std::string Path = "/" + Place.Bucket + (Request.Object.empty() ? "" : "/" + Request.Object);
 		const std::string Address = Path + (Request.Query.empty() ? "" : "?" + QueryText(Request.Query));
 		std::string Trouble;
-		for (int Try = 1; Try <= Tries; ++Try)
+		for (int Failed = 0; Failed < Tries; ++Failed)
 		{
-			std::this_thread::sleep_for(std::chrono::milliseconds(200) * (Try - 1)); // untested: a busy store is given a moment
+			std::this_thread::sleep_for(std::chrono::milliseconds(200) * Failed); // untested: a busy store is given a moment
 			std::map<std::string, std::string> Signed = Request.Headers;
 			const std::string Moment = Now();
 			Signed["host"] = HostOf(Place.Address);
@@ -186,11 +192,11 @@ namespace Strata::Server
 			if (Answer && (Answer->status < 500 || Answer->status == 507) && Answer->status != 429) // 507: it is full, and stays so
 			{
 				Connections->GiveBack(std::move(Connection)); // untested: as where they are taken
-				return {Answer->status, Answer->body};
+				return {.Status = Answer->status, .Body = Answer->body};
 			}
 			Trouble = Answer ? "it answered " + std::to_string(Answer->status) : httplib::to_string(Answer.error()); // untested: it is for the log
 		}
-		std::cerr << "strata: the file store " << Place.Address << " could not be asked: " << Trouble << "\n";
+		std::cerr << Core::PlainText("strata: the file store " + Place.Address + " could not be asked: " + Trouble, Core::EReader::Log) << "\n";
 		throw FError("The file store does not answer.");
 	}
 
@@ -222,7 +228,7 @@ namespace Strata::Server
 		Request.Object = To;
 		Request.Headers["x-amz-copy-source"] = Source; // signed with the rest
 		FBucketAnswer Answer = Ask(Request);
-		if (Answer.Status == 200 && Answer.Body.find("<CopyObjectResult") == std::string::npos)
+		if (Answer.Status == 200 && !Strata::HasPart(Answer.Body, "<CopyObjectResult"))
 		{
 			Answer.Status = 500; // it failed after the answer had begun: what it says then is an error
 		}

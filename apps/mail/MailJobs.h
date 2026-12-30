@@ -11,6 +11,7 @@
 
 struct FMailJob : Strata::TModel<FMailJob>
 {
+	STRATA_MODEL_CLASS(FMailJob)
 	static constexpr auto _name = "ir.job";
 	static constexpr auto _inherit = "ir.job, mail.activity.mixin";
 
@@ -18,9 +19,9 @@ struct FMailJob : Strata::TModel<FMailJob>
 	void TellFailed_Implementation(Strata::FSuper Super)
 	{
 		Super();
-		for (const Strata::FRecordset Job : *this)
+		for (const Strata::FRecordset& Job : *this)
 		{
-			for (const Strata::FRecordset Person : Strata::Base::HoldersOf(Env(), "base.group_system"))
+			for (const Strata::FRecordset&& Person : Strata::Base::HoldersOf(Env(), "base.group_system"))
 			{
 				Strata::Base::Create(Env()["ir.job.activity"], Env().Vals({{"res_id", Strata::FValue::Ref(Job.Id())}, {"user_id", Strata::FValue::Ref(Person.Id())}, {"summary", LOCTEXT("JobFailed", "A background job failed").ToString()}}));
 			}
@@ -32,6 +33,9 @@ struct FMailJob : Strata::TModel<FMailJob>
 		Super();
 		Strata::Base::Unlink(Sudo().Mapped("activity_ids"));
 	}
+	// The letters that waited in the database this one was made of do not go out from here as well.
+	STRATA_METHOD("_settle_copy", SettleCopy)
+	void SettleCopy_Implementation(Strata::FSuper Super); // MailOut.cpp
 };
 
 #undef LOCTEXT_NAMESPACE

@@ -1,7 +1,9 @@
 // The tests' mail server. See PretendMail.h.
 #ifdef _WIN32
-#	include <winsock2.h>
-#	include <ws2tcpip.h>
+#	include <WinSock2.h>
+
+#	include "basics/WindowsNames.h"
+#	include <WS2tcpip.h>
 #else
 #	include <netdb.h>
 #	include <poll.h>
@@ -10,22 +12,53 @@
 #	include <unistd.h>
 #endif
 
+#include "OutgoingRule.h"
+#include "Strata/Sdk.h"
+#include "mail/wire/Mime.h"
+#include "worlds/OfTest.h"
 #include "worlds/PretendMail.h"
+#include "worlds/TrustedRoots.h"
 
-#include <server/Certificate.h>
 #include <basics/Crypto.h>
 #include <basics/Text.h>
+#include <basics/WithoutThrowing.h>
+#include <server/Certificate.h>
+#include <wire/ServerConnection.h>
+#include <wire/SocketAddress.h>
+
+#include <Strata/sdk/SdkChecks.h>
+#include <Strata/sdk/SdkMemory.h>
 
 #include <openssl/param_build.h>
 #include <openssl/pem.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <bit>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <openssl/asn1.h>
+#include <openssl/bio.h>
+#include <openssl/bn.h>
+#include <openssl/evp.h>
+#include <openssl/obj_mac.h>
+#include <openssl/params.h>
+#include <openssl/tls1.h>
+#include <openssl/x509.h>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace Pretend
 {
@@ -35,14 +68,14 @@ namespace Pretend
 #ifdef _WIN32
 		using FHandle = SOCKET;
 		using FSendLength = int; // what send() takes: int on Windows, size_t elsewhere
-		void CloseHandleOf(FHandle Handle)
+		void CloseHandleOf(FHandle Handle) noexcept
 		{
 			closesocket(Handle);
 		}
 #else
 		using FHandle = int;
 		using FSendLength = size_t;
-		void CloseHandleOf(FHandle Handle)
+		void CloseHandleOf(FHandle Handle) noexcept
 		{
 			shutdown(Handle, SHUT_RDWR);
 			close(Handle);
@@ -52,8 +85,12 @@ namespace Pretend
 		// One certificate for every pretend server of a test: making one takes a while.
 		const FShown& OwnPair()
 		{
-			static const FShown Pair = ShownFor({"localhost", "127.0.0.1"});
-			return Pair;
+			static constinit TOfTest<FShown> Pair;
+			if (Pair->Certificate.empty())
+			{
+				*Pair = ShownFor({"localhost", "127.0.0.1"});
+			}
+			return *Pair;
 		}
 
 		using FContext = std::shared_ptr<SSL_CTX>;
@@ -61,7 +98,7 @@ namespace Pretend
 		using FX509 = std::unique_ptr<X509, decltype(&X509_free)>;
 		using FPrivateKey = std::shared_ptr<EVP_PKEY>;
 
-		FX509 CertificateIn(const FShown& Shown)
+		FX509 CertificateIn(const FShown& Shown) noexcept
 		{
 			const FMemory Text(BIO_new_mem_buf(Shown.Certificate.data(), -1), &BIO_free);
 			return {PEM_read_bio_X509(Text.get(), nullptr, nullptr, nullptr), &X509_free};
@@ -77,13 +114,13 @@ namespace Pretend
 			return {PEM_read_bio_PrivateKey(Text.get(), nullptr, nullptr, nullptr), &EVP_PKEY_free};
 		}
 
-		std::string PemOf(X509* Certificate)
+		std::string PemOf(const X509* Certificate)
 		{
 			const FMemory Out(BIO_new(BIO_s_mem()), &BIO_free);
 			PEM_write_bio_X509(Out.get(), Certificate);
 			char* Text = nullptr;
-			const long Size = BIO_get_mem_data(Out.get(), &Text);
-			return std::string(Text, static_cast<size_t>(Size));
+			const auto Size = BIO_get_mem_data(Out.get(), &Text);
+			return {Text, static_cast<size_t>(Size)};
 		}
 
 		FContext ServerContext(const FShown& Shown)
@@ -97,13 +134,15 @@ namespace Pretend
 
 #ifdef _WIN32
 		// A key that looks like the one a certificate was made for, and signs nothing anybody would believe: its secret half is made up.
-		FPrivateKey KeyLikeThatOf(X509* Certificate)
+		FPrivateKey KeyLikeThatOf(const X509* Certificate)
 		{
-			BIGNUM *Product = nullptr, *Public = nullptr;
-			EVP_PKEY* const Theirs = X509_get0_pubkey(Certificate);
+			BIGNUM* Product = nullptr;
+			BIGNUM* Public = nullptr;
+			const EVP_PKEY* const Theirs = X509_get0_pubkey(Certificate);
 			EVP_PKEY_get_bn_param(Theirs, "n", &Product);
 			EVP_PKEY_get_bn_param(Theirs, "e", &Public);
-			const std::unique_ptr<BIGNUM, decltype(&BN_free)> FreeProduct(Product, &BN_free), FreePublic(Public, &BN_free);
+			const std::unique_ptr<BIGNUM, decltype(&BN_free)> FreeProduct(Product, &BN_free);
+			const std::unique_ptr<BIGNUM, decltype(&BN_free)> FreePublic(Public, &BN_free);
 			const std::unique_ptr<OSSL_PARAM_BLD, decltype(&OSSL_PARAM_BLD_free)> Parts(OSSL_PARAM_BLD_new(), &OSSL_PARAM_BLD_free);
 			OSSL_PARAM_BLD_push_BN(Parts.get(), "n", Product);
 			OSSL_PARAM_BLD_push_BN(Parts.get(), "e", Public);
@@ -122,6 +161,18 @@ namespace Pretend
 		}
 #endif
 
+		// Whether something comes at a connection, or somebody to be let in at a listening port, in so many milliseconds.
+		bool HearsSomething(FHandle Handle, int Milliseconds) noexcept
+		{
+#ifdef _WIN32
+			WSAPOLLFD One{.fd = Handle, .events = POLLRDNORM, .revents = 0};
+			return WSAPoll(&One, 1, Milliseconds) > 0;
+#else
+			pollfd One{Handle, POLLIN, 0};
+			return poll(&One, 1, Milliseconds) > 0;
+#endif
+		}
+
 		// One of this computer's own addresses, as the system takes it.
 		struct FPlace
 		{
@@ -137,20 +188,27 @@ namespace Pretend
 				{
 					throw std::runtime_error("the pretended mail server knows no address " + Address);
 				}
-				std::memcpy(&Bytes, Found->ai_addr, Found->ai_addrlen);
-				Size = static_cast<socklen_t>(Found->ai_addrlen);
+				std::array<char, sizeof(sockaddr_storage)> Room{};
+				size_t Place = 0;
+				for (const char Byte : Strata::Network::BytesOfAddress(Found->ai_addr, Found->ai_addrlen))
+				{
+					Room.at(Place) = Byte;
+					++Place;
+				}
+				Bytes = std::bit_cast<sockaddr_storage>(Room);
+				Size = Strata::NumberAs<socklen_t>(Found->ai_addrlen);
 				freeaddrinfo(Found);
 			}
-			sockaddr* Get()
+			sockaddr* Get() noexcept
 			{
-				return reinterpret_cast<sockaddr*>(&Bytes);
+				return Strata::Network::AddressIn(Bytes);
 			}
 		};
 
 		// What a server says in place of its own answer to `Line`, by how the line begins; nothing where it answers itself.
 		const std::string* SaidFor(const std::map<std::string, std::string>& Says, const std::string& Line)
 		{
-			const auto Said = std::find_if(Says.begin(), Says.end(), [&Line](const auto& One)
+			const auto Said = std::ranges::find_if(Says, [&Line](const auto& One) noexcept
 			{ return Line.starts_with(One.first); });
 			return Said == Says.end() ? nullptr : &Said->second;
 		}
@@ -169,24 +227,30 @@ namespace Pretend
 			FHandle Handle;
 			FContext Context;
 			std::unique_ptr<SSL, decltype(&SSL_free)> Ssl{nullptr, &SSL_free};
-			std::string Came;
+			std::string Came{};
 
 		public:
-			FSocketTalk(FHandle InHandle, FContext InContext)
+			FSocketTalk(FHandle InHandle, FContext InContext) noexcept
 				: Handle(InHandle), Context(std::move(InContext))
 			{
 			}
+			FSocketTalk(const FSocketTalk&) = delete;
+			FSocketTalk& operator=(const FSocketTalk&) = delete;
+			FSocketTalk(FSocketTalk&&) = delete;
+			FSocketTalk& operator=(FSocketTalk&&) = delete;
+			~FSocketTalk() override = default;
 			void Encrypt() override
 			{
 				Ssl.reset(SSL_new(Context.get()));
-				SSL_set_fd(Ssl.get(), static_cast<int>(Handle));
+				SSL_set_fd(Ssl.get(), Strata::NumberAs<int>(Handle));
 				SSL_accept(Ssl.get());
 			}
 			bool ReadMore()
 			{
-				char Part[4096];
-				const int Read = Ssl ? SSL_read(Ssl.get(), Part, sizeof Part) : static_cast<int>(recv(Handle, Part, sizeof Part, 0));
-				Came.append(Part, static_cast<size_t>(Read > 0 ? Read : 0));
+				constexpr int Room = 4096;
+				std::array<char, Room> Part{};
+				const int Read = Ssl ? SSL_read(Ssl.get(), Part.data(), Room) : Strata::NumberAs<int>(recv(Handle, Part.data(), Room, 0));
+				Came.append(Part.data(), Strata::NumberAs<size_t>((std::max)(Read, 0)));
 				return Read > 0;
 			}
 			std::string ReadBytes(size_t Count) override
@@ -216,37 +280,33 @@ namespace Pretend
 				}
 				return true;
 			}
-			bool Wait(int Milliseconds) override
+			bool Wait(int Milliseconds) noexcept override
 			{
 				if (!Came.empty() || (Ssl && SSL_pending(Ssl.get()) > 0))
 				{
 					return true;
 				}
-				fd_set Some;
-				FD_ZERO(&Some);
-				FD_SET(Handle, &Some);
-				timeval Most{0, Milliseconds * 1000};
-				return select(static_cast<int>(Handle) + 1, &Some, nullptr, nullptr, &Most) > 0;
+				return HearsSomething(Handle, Milliseconds);
 			}
-			std::string AskedName() const override
+			[[nodiscard]] std::string AskedName() const override
 			{
 				const char* const Name = Ssl ? SSL_get_servername(Ssl.get(), TLSEXT_NAMETYPE_host_name) : nullptr;
-				return Name ? Name : "";
+				return (Name != nullptr) ? Name : "";
 			}
-			bool SaidItEnds() const override
+			[[nodiscard]] bool SaidItEnds() const noexcept override
 			{
-				return Ssl && (SSL_get_shutdown(Ssl.get()) & SSL_RECEIVED_SHUTDOWN) != 0;
+				return Ssl && (Strata::NumberCutTo<unsigned>(SSL_get_shutdown(Ssl.get())) & unsigned{SSL_RECEIVED_SHUTDOWN}) != 0;
 			}
 			void Write(const std::string& Text) override
 			{
 				BeLate();
 				if (Ssl)
 				{
-					SSL_write(Ssl.get(), Text.data(), static_cast<int>(Text.size()));
+					SSL_write(Ssl.get(), Text.data(), Strata::NumberAs<int>(Text.size()));
 				}
 				else
 				{
-					send(Handle, Text.data(), static_cast<FSendLength>(Text.size()), 0);
+					send(Handle, Text.data(), Strata::NumberAs<FSendLength>(Text.size()), 0);
 				}
 			}
 		};
@@ -254,7 +314,8 @@ namespace Pretend
 		// The address between "<" and ">".
 		std::string Between(const std::string& Line)
 		{
-			const size_t From = Line.find('<'), To = Line.find('>');
+			const size_t From = Line.find('<');
+			const size_t To = Line.find('>');
 			return From == std::string::npos || To == std::string::npos ? std::string() : Line.substr(From + 1, To - From - 1);
 		}
 
@@ -280,36 +341,39 @@ namespace Pretend
 	FShown ShownFor(const std::vector<std::string>& Names)
 	{
 		const Strata::Core::FCertificate Made = Strata::Core::MakeCertificate(Names);
-		return {Made.Certificate, Made.Key};
+		return {.Certificate = Made.Certificate, .Key = Made.Key};
 	}
 
-	FShown ShownSignedByAnother()
+	FShown ShownSignedByAnother(const std::string& SignerAt)
 	{
-		const FShown Own = ShownFor({"localhost"}), Another = ShownFor({"somebody.example"});
+		const FShown Own = ShownFor({"localhost"});
+		const FShown Another = ShownFor({"somebody.example"});
 		const FX509 Certificate = CertificateIn(Own);
 		const std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)> Name(X509_NAME_new(), &X509_NAME_free);
-		X509_NAME_add_entry_by_txt(Name.get(), "CN", MBSTRING_UTF8, reinterpret_cast<const unsigned char*>("Somebody"), -1, -1, 0);
+		X509_NAME_add_entry_by_txt(Name.get(), "CN", MBSTRING_UTF8, Strata::Detail::BytesOf("Somebody").data(), -1, -1, 0);
 		X509_set_issuer_name(Certificate.get(), Name.get());
+		if (!SignerAt.empty())
+		{
+			const std::unique_ptr<X509_EXTENSION, decltype(&X509_EXTENSION_free)> Where(X509V3_EXT_conf_nid(nullptr, nullptr, NID_info_access, ("caIssuers;URI:" + SignerAt).c_str()), &X509_EXTENSION_free);
+			X509_add_ext(Certificate.get(), Where.get(), -1);
+		}
 		X509_sign(Certificate.get(), KeyIn(Another).get(), EVP_sha256());
-		return {PemOf(Certificate.get()), Own.Key};
+		return {.Certificate = PemOf(Certificate.get()), .Key = Own.Key};
 	}
 
 	std::optional<FShown> ShownTrustedHere()
 	{
 		std::optional<FShown> Out;
 #ifdef _WIN32
-		const HCERTSTORE Store = CertOpenSystemStoreW(0, L"ROOT");
-		for (const CERT_CONTEXT* One = CertEnumCertificatesInStore(Store, nullptr); One; One = CertEnumCertificatesInStore(Store, One))
+		for (const FTrustedRoot& Certificate : RootsAddedBy([](X509_STORE* Trusted) noexcept
+		{ Strata::Network::AddRootsOfThisComputer(Trusted, Strata::Network::ELimitedRoots::LeaveOut); }))
 		{
-			const unsigned char* Bytes = One->pbCertEncoded;
-			const FX509 Certificate(d2i_X509(nullptr, &Bytes, static_cast<long>(One->cbCertEncoded)), &X509_free);
-			const bool bGood = Certificate && X509_cmp_current_time(X509_get0_notAfter(Certificate.get())) > 0 && X509_check_purpose(Certificate.get(), X509_PURPOSE_SSL_SERVER, 0) == 1;
-			if (!Out && bGood && EVP_PKEY_is_a(X509_get0_pubkey(Certificate.get()), "RSA") && EVP_PKEY_get_bits(X509_get0_pubkey(Certificate.get())) >= 2048)
+			const bool bGood = X509_cmp_current_time(X509_get0_notAfter(Certificate.get())) > 0 && X509_check_purpose(Certificate.get(), X509_PURPOSE_SSL_SERVER, 0) == 1;
+			if (!Out && bGood && (EVP_PKEY_is_a(X509_get0_pubkey(Certificate.get()), "RSA") != 0) && EVP_PKEY_get_bits(X509_get0_pubkey(Certificate.get())) >= 2048)
 			{
-				Out = FShown{PemOf(Certificate.get()), "", KeyLikeThatOf(Certificate.get())};
+				Out = FShown{.Certificate = PemOf(Certificate.get()), .Key = "", .OddKey = KeyLikeThatOf(Certificate.get())};
 			}
 		}
-		CertCloseStore(Store, 0);
 #endif
 		return Out;
 	}
@@ -318,10 +382,13 @@ namespace Pretend
 	{
 #ifdef _WIN32
 		DWORD Count = 0;
-		GetProcessHandleCount(GetCurrentProcess(), &Count);
-		return static_cast<int>(Count);
+		if (GetProcessHandleCount(GetCurrentProcess(), &Count) == 0)
+		{
+			throw std::runtime_error("the system does not say how many things this process holds open");
+		}
+		return Strata::NumberAs<int>(Count);
 #else
-		return static_cast<int>(std::distance(std::filesystem::directory_iterator("/proc/self/fd"), std::filesystem::directory_iterator()));
+		return Strata::NumberAs<int>(std::distance(std::filesystem::directory_iterator("/proc/self/fd"), std::filesystem::directory_iterator()));
 #endif
 	}
 
@@ -334,19 +401,22 @@ namespace Pretend
 #endif
 		FPlace Own("127.0.0.1", Port);
 		const FHandle Other = socket(Own.Bytes.ss_family, SOCK_STREAM, 0);
-		const int On = 1;
-		setsockopt(Other, SOL_SOCKET, Sharing, reinterpret_cast<const char*>(&On), sizeof(On));
+		constexpr int Yes = 1;
+		const void* const On = &Yes;
+		setsockopt(Other, SOL_SOCKET, Sharing, static_cast<const char*>(On), sizeof Yes);
 		const bool bListens = bind(Other, Own.Get(), Own.Size) == 0 && listen(Other, 1) == 0;
 		CloseHandleOf(Other);
 		return bListens;
 	}
+
+	FTalk::~FTalk() = default;
 
 	bool FHeardLines::Hear(FTalk& Talk, std::string& Line)
 	{
 		const bool bThere = Talk.ReadLine(Line);
 		if (bThere)
 		{
-			const std::lock_guard Lock(Mutex);
+			const std::scoped_lock<std::mutex> Lock(Mutex);
 			Lines.push_back(Line);
 		}
 		return bThere;
@@ -354,24 +424,12 @@ namespace Pretend
 
 	std::vector<std::string> FHeardLines::All() const
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		return Lines;
 	}
 
 	namespace
 	{
-		// Whether somebody waits to be let in at a listening port, asked for a tenth of a second at the most.
-		bool IsKnocking(FHandle Listening)
-		{
-#ifdef _WIN32
-			WSAPOLLFD One{Listening, POLLRDNORM, 0};
-			return WSAPoll(&One, 1, 100) > 0;
-#else
-			pollfd One{Listening, POLLIN, 0};
-			return poll(&One, 1, 100) > 0;
-#endif
-		}
-
 		// Takes a free port at an address and gives its number; who connects to it is let in only when `bListening`.
 		int TakePort(FHandle& Taken, const std::string& Address, bool bListening)
 		{
@@ -386,9 +444,10 @@ namespace Pretend
 				throw std::runtime_error("the pretended mail server cannot listen at " + Address);
 			}
 			getsockname(Taken, Own.Get(), &Own.Size);
-			char Digits[16] = {};
-			getnameinfo(Own.Get(), Own.Size, nullptr, 0, Digits, sizeof Digits, NI_NUMERICSERV);
-			return std::stoi(Digits);
+			constexpr unsigned Room = 16;
+			std::array<char, Room> Digits{};
+			getnameinfo(Own.Get(), Own.Size, nullptr, 0, Digits.data(), Room, NI_NUMERICSERV);
+			return std::stoi(Digits.data());
 		}
 	} // namespace
 
@@ -397,7 +456,7 @@ namespace Pretend
 		FHandle Taken{};
 	};
 
-	FNobody::FNobody()
+	FNobody::FNobody() noexcept(false)
 		: State(std::make_unique<FState>())
 	{
 		Port = TakePort(State->Taken, "127.0.0.1", false);
@@ -410,13 +469,31 @@ namespace Pretend
 
 	struct FListener::FState
 	{
+		FState() = default;
+		FState(const FState&) = delete;
+		FState& operator=(const FState&) = delete;
+		FState(FState&&) = delete;
+		FState& operator=(FState&&) = delete;
+		~FState() = default;
+
 		FHandle Listening{};
 		std::atomic<bool> bStop = false;
 	};
 
-	FListener::FListener(bool bTls, std::function<void(FTalk&)> InServe, const std::string& InAddress, const std::optional<FShown>& InShown, bool bTogether)
-		: Address(InAddress), State(std::make_unique<FState>())
+	void AllowPretendServers()
 	{
+		Strata::Network::FOutgoingRule Rule;
+		for (const char* const Place : {"127.0.0.1:*", "127.0.0.2:*", "[::1]:*"})
+		{
+			Rule.Inside.push_back(Strata::Network::ReadInsidePlace(Place, true));
+		}
+		Strata::Network::SetRuleOfTheSettings(Rule);
+	}
+
+	FListener::FListener(bool bTls, std::function<void(FTalk&)> InServe, std::string InAddress, const std::optional<FShown>& InShown, bool bTogether)
+		: Address(std::move(InAddress)), State(std::make_unique<FState>())
+	{
+		AllowPretendServers();
 		const FShown& Shown = InShown ? *InShown : OwnPair();
 		Certificate = Shown.Certificate;
 		Port = TakePort(State->Listening, Address, true);
@@ -438,7 +515,7 @@ namespace Pretend
 			std::vector<std::thread> Together;
 			while (!State->bStop)
 			{
-				if (!IsKnocking(State->Listening))
+				if (!HearsSomething(State->Listening, 100))
 				{
 					continue;
 				}
@@ -462,11 +539,12 @@ namespace Pretend
 	FListener::~FListener()
 	{
 		State->bStop = true; // seen within a tenth of a second: waking it by connecting failed when the computer had no ports left
-		Thread.join();
+		Strata::Core::WithoutThrowing("waiting for a pretended server to end", [this]
+		{ Thread.join(); });
 		CloseHandleOf(State->Listening);
 	}
 
-	FPostOffice::FPostOffice(ESafety InSafety, const std::string& Address, const std::optional<FShown>& Shown)
+	FPostOffice::FPostOffice(ESafety InSafety, const std::string& Address, const std::optional<FShown>& Shown) noexcept(false)
 		: Safety(InSafety)
 	{
 		Listener = std::make_unique<FListener>(Safety == ESafety::Tls, [this](FTalk& Talk)
@@ -475,8 +553,18 @@ namespace Pretend
 
 	std::vector<FTaken> FPostOffice::Taken() const
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		return Letters;
+	}
+
+	FTaken FPostOffice::LastTaken() const
+	{
+		const std::scoped_lock<std::mutex> Lock(Mutex);
+		if (Letters.empty())
+		{
+			throw std::runtime_error("the pretended mail server took no letter");
+		}
+		return Letters.back();
 	}
 
 	// The login, in whichever of the three ways it is asked for. Gives the answer, which begins with 235 for who is let in.
@@ -505,7 +593,8 @@ namespace Pretend
 		}
 		else if (Way == "LOGIN")
 		{
-			const std::string Name = Ask("VXNlcm5hbWU6"), Word = Ask("UGFzc3dvcmQ6");
+			const std::string Name = Ask("VXNlcm5hbWU6");
+			const std::string Word = Ask("UGFzc3dvcmQ6");
 			bRight = Name == User && Word == Password;
 		}
 		else
@@ -520,7 +609,7 @@ namespace Pretend
 	}
 
 	// The answer to "MAIL FROM" and "RCPT TO", with what they name put into the letter that begins.
-	std::string FPostOffice::Begin(const std::string& Line, bool bIn, FTaken& Now)
+	std::string FPostOffice::Begin(const std::string& Line, bool bIn, FTaken& Now) const
 	{
 		if (Line.starts_with("MAIL FROM"))
 		{
@@ -538,8 +627,8 @@ namespace Pretend
 		}
 		Now.To = Between(Line);
 		const std::string Both = Now.From + Now.To;
-		if (Now.bLetters != std::any_of(Both.begin(), Both.end(), [](char One)
-		{ return static_cast<unsigned char>(One) > 127; }))
+		if (Now.bLetters != std::ranges::any_of(Both, [](char One) noexcept
+		{ return Strata::NumberCutTo<unsigned char>(One) > 127; }))
 		{
 			return "553 5.6.7 letters beyond ASCII, and nobody said so";
 		}
@@ -557,7 +646,7 @@ namespace Pretend
 		{
 			WhileTaken();
 		}
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		Letters.push_back(std::exchange(Now, {}));
 	}
 
@@ -565,13 +654,14 @@ namespace Pretend
 	{
 		++Count;
 		Talk.Write(Hello + "\r\n");
-		bool bIn = User.empty(), bOpen = Safety == ESafety::StartTls;
+		bool bIn = User.empty();
+		bool bOpen = Safety == ESafety::StartTls;
 		FTaken Now;
 		for (std::string Line; Lines.Hear(Talk, Line) && Line != "QUIT";)
 		{
 			if (const std::string* Said = SaidFor(Says, Line))
-			{
-				Talk.Write(*Said);
+			{ // always a whole line: a test that forgot its end had each client wait its ten minutes for the rest
+				Talk.Write(*Said + (Said->ends_with("\r\n") ? "" : "\r\n"));
 			}
 			else if (Line.starts_with("EHLO"))
 			{
@@ -614,7 +704,7 @@ namespace Pretend
 		}
 	}
 
-	FProvider::FProvider()
+	FProvider::FProvider() noexcept(false)
 	{
 		Listener = std::make_unique<FListener>(true, [this](FTalk& Talk)
 		{ Serve(Talk); });
@@ -622,7 +712,7 @@ namespace Pretend
 
 	std::vector<std::string> FProvider::Asked() const
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		return Forms;
 	}
 
@@ -648,7 +738,7 @@ namespace Pretend
 		if (bCode)
 		{
 			std::string Who = Mail::Wire::ToBase64(Claims.empty() ? R"({"email": ")" + Address + R"("})" : Claims);
-			std::erase_if(Who, [](char One)
+			std::erase_if(Who, [](char One) noexcept
 			{ return One == '=' || One == '\r' || One == '\n'; });
 			Out += R"(, "refresh_token": ")" + Refresh + R"(", "id_token": "e30.)" + Who + R"(.x")";
 		}
@@ -669,18 +759,26 @@ namespace Pretend
 		{
 			return; // it did not trust this server, and said nothing
 		}
-		const std::string Form = Talk.ReadBytes(Length), Said = !WholeAnswer.empty() ? WholeAnswer : Trouble == "away" ? ""
-		                                                                                                               : Answer(Form);
+		if (WhileAsked)
 		{
-			const std::lock_guard Lock(Mutex);
+			WhileAsked();
+		}
+		const std::string Form = Talk.ReadBytes(Length);
+		std::string Said = WholeAnswer;
+		if (Said.empty() && Trouble != "away")
+		{
+			Said = Answer(Form);
+		}
+		{
+			const std::scoped_lock<std::mutex> Lock(Mutex);
 			Forms.push_back(Form);
 		}
-		Talk.Write("HTTP/1.1 " + std::string(Said.empty() ? "503 Away" : WholeAnswer.empty() && Said.starts_with(R"({"error")") ? "400 Bad Request"
-		                                                                                                                        : Status) +
+		const std::string Went = WholeAnswer.empty() && Said.starts_with(R"({"error")") ? "400 Bad Request" : Status;
+		Talk.Write("HTTP/1.1 " + (Said.empty() ? "503 Away" : Went) +
 		           "\r\nContent-Type: application/json\r\nContent-Length: " + std::to_string(Said.size()) + "\r\nConnection: close\r\n\r\n" + Said);
 	}
 
-	FMailbox::FMailbox(FPostOffice::ESafety InSafety, const std::string& Address)
+	FMailbox::FMailbox(FPostOffice::ESafety InSafety, const std::string& Address) noexcept(false)
 		: Safety(InSafety)
 	{
 		Listener = std::make_unique<FListener>(Safety == FPostOffice::ESafety::Tls, [this](FTalk& Talk)
@@ -689,21 +787,21 @@ namespace Pretend
 
 	uint32_t FMailbox::Put(const std::string& Raw)
 	{
-		const std::lock_guard Lock(Mutex);
-		Letters.push_back({Next, Raw});
+		const std::scoped_lock<std::mutex> Lock(Mutex);
+		Letters.push_back({.Number = Next, .Raw = Raw});
 		return Next++;
 	}
 
 	void FMailbox::Remove(uint32_t Number)
 	{
-		const std::lock_guard Lock(Mutex);
-		std::erase_if(Letters, [Number](const FKept& One)
+		const std::scoped_lock<std::mutex> Lock(Mutex);
+		std::erase_if(Letters, [Number](const FKept& One) noexcept
 		{ return One.Number == Number; });
 	}
 
 	std::vector<uint32_t> FMailbox::Read() const
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		std::vector<uint32_t> Out;
 		for (const FKept& One : Letters)
 		{
@@ -718,22 +816,23 @@ namespace Pretend
 	// What a "UID FETCH" gives: of every letter from a number on its size, or one letter.
 	std::string FMailbox::Fetched(const std::string& Command)
 	{
-		const std::lock_guard Lock(Mutex);
-		const uint32_t Number = static_cast<uint32_t>(std::stoul(Command.substr(10)));
-		const bool bSizes = Command.find("RFC822.SIZE") != std::string::npos, bHead = Command.find("[HEADER]") != std::string::npos;
+		const std::scoped_lock<std::mutex> Lock(Mutex);
+		const auto Number = Strata::NumberAs<uint32_t>(std::stoul(Command.substr(10)));
+		const bool bSizes = Strata::HasPart(Command, "RFC822.SIZE");
+		const bool bHead = Strata::HasPart(Command, "[HEADER]");
 		std::string Out;
 		for (size_t At = 0; At < Letters.size(); ++At)
 		{
-			const FKept& One = Letters[At];
+			const FKept& One = Letters.at(At);
 			const std::string Begin = "* " + std::to_string(At + 1) + " FETCH (UID " + std::to_string(One.Number);
 			if (bSizes && (One.Number >= Number || At + 1 == Letters.size())) // "*" is the last one, however low its number
 			{
-				Out += Begin + " RFC822.SIZE " + std::to_string(SaidSize ? SaidSize.load() : One.Raw.size()) + ")\r\n";
+				Out += Begin + " RFC822.SIZE " + std::to_string((SaidSize != 0U) ? SaidSize.load() : One.Raw.size()) + ")\r\n";
 			}
 			else if (!bSizes && One.Number == Number && Number != Gone)
 			{
 				const std::string Text = bHead ? One.Raw.substr(0, One.Raw.find("\r\n\r\n") + 4) : One.Raw;
-				Out += Begin + (bHead ? " BODY[HEADER] {" : " BODY[] {") + std::to_string(LieAboutSize ? LieAboutSize.load() : Text.size()) + "}\r\n" + Text + ")\r\n";
+				Out.append(Begin).append(bHead ? " BODY[HEADER] {" : " BODY[] {").append(std::to_string((LieAboutSize != 0U) ? LieAboutSize.load() : Text.size())).append("}\r\n").append(Text).append(")\r\n");
 			}
 		}
 		return Out;
@@ -743,7 +842,7 @@ namespace Pretend
 	{
 		const auto Last = [this]
 		{
-			const std::lock_guard Lock(Mutex);
+			const std::scoped_lock<std::mutex> Lock(Mutex);
 			return Next;
 		};
 		const uint32_t Before = Last();
@@ -781,22 +880,33 @@ namespace Pretend
 
 	std::string FMailbox::Opened()
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		return "* " + std::to_string(Letters.size()) + " EXISTS\r\n* OK [UIDVALIDITY " + std::to_string(Edition) + "] same numbers\r\n* OK [UIDNEXT " + std::to_string(Next) + "] next\r\n";
+	}
+
+	void FMailbox::MarkRead(uint32_t Number)
+	{
+		const std::scoped_lock<std::mutex> Lock(Mutex);
+		for (FKept& One : Letters)
+		{
+			One.bRead = One.bRead || One.Number == Number;
+		}
 	}
 
 	void FMailbox::Serve(FTalk& Talk)
 	{
 		++Count;
 		Talk.Write("* OK pretend mailbox\r\n");
-		bool bIn = false, bOpen = Safety == FPostOffice::ESafety::StartTls;
+		bool bIn = false;
+		bool bOpen = Safety == FPostOffice::ESafety::StartTls;
 		for (std::string Line; Lines.Hear(Talk, Line);)
 		{
 			const size_t Space = Line.find(' ');
-			const std::string Name = Line.substr(0, Space), Command = Space == std::string::npos ? "" : Line.substr(Space + 1);
+			const std::string Name = Line.substr(0, Space);
+			const std::string Command = Space == std::string::npos ? "" : Line.substr(Space + 1);
 			const auto End = [&](bool bGood, const std::string& Text)
 			{
-				Talk.Write(Name + (bGood ? " OK " : " NO ") + Text + "\r\n");
+				Talk.Write(std::string(Name).append(bGood ? " OK " : " NO ").append(Text).append("\r\n"));
 			};
 			if (Command == "LOGOUT")
 			{
@@ -842,7 +952,7 @@ namespace Pretend
 			}
 			else if (Command.starts_with("UID FETCH "))
 			{
-				if (WhileFetched && Command.find("RFC822.SIZE") == std::string::npos)
+				if (WhileFetched && !Strata::HasPart(Command, "RFC822.SIZE"))
 				{
 					WhileFetched(Talk);
 				}
@@ -851,11 +961,7 @@ namespace Pretend
 			}
 			else if (Command.starts_with("UID STORE "))
 			{
-				const std::lock_guard Lock(Mutex);
-				for (FKept& One : Letters)
-				{
-					One.bRead = One.bRead || One.Number == std::stoul(Command.substr(10));
-				}
+				MarkRead(Strata::NumberAs<uint32_t>(std::stoul(Command.substr(10))));
 				End(true, "stored");
 			}
 			else if (Command == "IDLE")
@@ -873,22 +979,23 @@ namespace Pretend
 	std::string SentAsWritten(int Port, const std::vector<std::string>& Pieces, std::chrono::milliseconds Between, bool bLeaves)
 	{
 		BIO* const Connection = BIO_new_connect(("127.0.0.1:" + std::to_string(Port)).c_str());
-		if (!Connection || BIO_do_connect(Connection) != 1) // the fuzz programs use this file too, without the test macros
+		if ((Connection == nullptr) || BIO_do_connect(Connection) != 1) // the fuzz programs use this file too, without the test macros
 		{
 			BIO_free_all(Connection);
 			throw std::runtime_error("The pretended server does not answer on port " + std::to_string(Port) + ".");
 		}
 		for (const std::string& Piece : Pieces)
 		{
-			BIO_write(Connection, Piece.data(), static_cast<int>(Piece.size()));
+			BIO_write(Connection, Piece.data(), Strata::NumberAs<int>(Piece.size()));
 			std::this_thread::sleep_for(Between);
 		}
 		std::string Out;
-		char Part[4096];
+		constexpr int Room = 4096;
+		std::array<char, Room> Part{};
 		for (int Size = 1; !bLeaves && Size > 0;)
 		{
-			Size = BIO_read(Connection, Part, sizeof(Part));
-			Out.append(Part, Size > 0 ? static_cast<size_t>(Size) : 0);
+			Size = BIO_read(Connection, Part.data(), Room);
+			Out.append(Part.data(), Strata::NumberAs<size_t>((std::max)(Size, 0)));
 		}
 		BIO_free_all(Connection);
 		return Out;

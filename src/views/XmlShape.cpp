@@ -1,10 +1,11 @@
 // Measuring an XML node or document (XmlShape.h) in one walk that calls nothing once per level.
 #include "views/XmlShape.h"
 
+#include <algorithm>
 #include <pugixml.hpp>
 
-#include <algorithm>
 #include <cstring>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -17,27 +18,28 @@ namespace Strata::Core
 		{
 			Shape.Depth = std::max(Shape.Depth, Now + 1);
 			++Shape.Nodes;
-			const size_t Text = std::strlen(Node.value());
-			Shape.Characters += Text;
+			const size_t Text = std::string_view(Node.value()).size();
+			Shape.Characters += Text + std::string_view(Node.name()).size();
 			Shape.DeepText += Node.type() == pugi::node_pcdata || Node.type() == pugi::node_cdata ? Text * static_cast<size_t>(Now) : 0;
 			std::vector<std::string_view> Names;
 			for (const pugi::xml_attribute& Attribute : Node.attributes())
 			{
 				Names.emplace_back(Attribute.name());
-				Shape.Characters += Names.back().size() + std::strlen(Attribute.value());
+				Shape.Characters += Names.back().size() + std::string_view(Attribute.value()).size();
 			}
+			Shape.Attributes += Names.size();
 			Shape.Widest = std::max(Shape.Widest, static_cast<int>(Names.size()));
 			if (Shape.Repeated.empty() && Names.size() > 1)
 			{
-				std::sort(Names.begin(), Names.end());
-				const auto Twice = std::adjacent_find(Names.begin(), Names.end());
+				std::ranges::stable_sort(Names);
+				const auto Twice = std::ranges::adjacent_find(Names);
 				if (Twice != Names.end())
 				{
 					Shape.Repeated = "<" + std::string(Node.name()) + "> has the attribute '" + std::string(*Twice) + "' twice";
 				}
 			}
 			int Children = 0;
-			for (pugi::xml_node Child = Node.first_child(); Child; Child = Child.next_sibling())
+			for (pugi::xml_node Child = Node.first_child(); Child != nullptr; Child = Child.next_sibling())
 			{
 				++Children;
 			}
@@ -48,7 +50,7 @@ namespace Strata::Core
 		// of the walk's first node less one in the view.
 		struct FMeasuring : pugi::xml_tree_walker
 		{
-			FXmlShape Shape;
+			FXmlShape Shape{};
 			int Above = 0;
 
 			bool for_each(pugi::xml_node& Node) override

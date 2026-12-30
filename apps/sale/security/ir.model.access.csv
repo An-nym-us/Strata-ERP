@@ -3,3 +3,7 @@ access_sale_order,sale.order salesman,model_sale_order,group_sale_salesman,1,1,1
 access_sale_order_manager,sale.order manager,model_sale_order,group_sale_manager,1,1,1,1
 access_sale_order_line,sale.order.line salesman,model_sale_order_line,group_sale_salesman,1,1,1,1
 access_res_partner_sale_user,res.partner salesman,base.model_res_partner,group_sale_salesman,1,1,1,0
+access_product_product_salesman,product.product salesman,stock.model_product_product,group_sale_salesman,1,0,0,0
+access_product_category_salesman,product.category salesman,stock.model_product_category,group_sale_salesman,1,0,0,0
+access_uom_uom_salesman,uom.uom salesman,stock.model_uom_uom,group_sale_salesman,1,0,0,0
+access_uom_category_salesman,uom.category salesman,stock.model_uom_category,group_sale_salesman,1,0,0,0

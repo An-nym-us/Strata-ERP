@@ -1,11 +1,22 @@
 // The rules and indexes of a table (PostgresRules.h): which are added and which go, and how one is written in SQL.
 
 #include "storage/PostgresRules.h"
+#include "Strata/Sdk.h"
+#include "basics/Values.h"
+#include "storage/PostgresQuery.h"
+#include "storage/PostgresSql.h"
+#include "storage/PostgresWire.h"
+#include "storage/Store.h"
 
 #include "storage/PostgresNames.h"
 #include "storage/PostgresSearch.h"
 
+#include <libpq-fe.h>
+#include <map>
 #include <set>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -27,7 +38,7 @@ namespace Strata::Core
 		}
 		for (const auto& [Name, Held] : Have)
 		{
-			if (!Wanted.count(Name) && Held.Says.rfind(Ours, 0) == 0)
+			if ((!Wanted.contains(Name)) && Held.Says.starts_with(Ours))
 			{
 				Statements.InTransaction([&]
 				{ Remove(Table, Name, Held.bIndex); });
@@ -57,9 +68,9 @@ namespace Strata::Core
 				FSql("WHERE i.indrelid = to_regclass($1) AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)"),
 			Params, "checking the rules of a table");
 		std::map<std::string, FHeld> Have;
-		for (int Row = 0, RowCount = PQntuples(Result.get()); Row < RowCount; ++Row)
+		for (const int Row : RowNumbers(Result.get()))
 		{
-			Have[PQgetvalue(Result.get(), Row, 0)] = FHeld{PQgetvalue(Result.get(), Row, 1), std::string_view(PQgetvalue(Result.get(), Row, 2)) == "t"};
+			Have[PQgetvalue(Result.get(), Row, 0)] = FHeld{.Says = PQgetvalue(Result.get(), Row, 1), .bIndex = std::string_view(PQgetvalue(Result.get(), Row, 2)) == "t"};
 		}
 		return Have;
 	}
@@ -73,7 +84,7 @@ namespace Strata::Core
 
 	// `Replaced`: the one of that name there is already, which says something else.
 	// speed: making an index reads the whole table and holds back its writers meanwhile; it is done on an upgrade.
-	void FPostgresRules::Add(const std::string& Table, const FStoreConstraint& Rule, const FSql& Says, const FHeld* Replaced)
+	void FPostgresRules::Add(const std::string& Table, const FStoreConstraint& Rule, FSqlView Says, const FHeld* Replaced)
 	{
 		const std::string Doing = "adding the rule \"" + Rule.Name + "\"";
 		const FSql Comment = QuotedValue(FVal::OfStr(Ours + std::string(Says.Text())));
@@ -124,7 +135,7 @@ namespace Strata::Core
 		return What + ")";
 	}
 
-	FSql FPostgresRules::Conditions(const std::vector<FStoreTerm>& Terms, const FSql& Joiner) const
+	FSql FPostgresRules::Conditions(const std::vector<FStoreTerm>& Terms, FSqlView Joiner) const
 	{
 		FSql Sql;
 		for (const FStoreTerm& Term : Terms)
@@ -152,7 +163,7 @@ namespace Strata::Core
 		if (Term.OperatorCode == ST_IN || Term.OperatorCode == ST_NOT_IN)
 		{
 			FSql List;
-			for (st_id Id : Term.Ids)
+			for (const st_id Id : Term.Ids)
 			{
 				List += (List.IsEmpty() ? FSql() : FSql(",")) + FSql::Number(Id);
 			}
@@ -198,7 +209,7 @@ namespace Strata::Core
 		switch (Value.Type)
 		{
 			case ST_BOOL:
-				return Value.IntValue ? FSql("TRUE") : FSql("FALSE");
+				return (Value.IntValue != 0) ? FSql("TRUE") : FSql("FALSE");
 			case ST_INT:
 			case ST_REF:
 				return FSql::Number(Value.IntValue);

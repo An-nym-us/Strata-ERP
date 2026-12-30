@@ -15,14 +15,20 @@ import { cpus, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { untilGiven } from '../client/src/shared/in-turn.js'
 import { chosenBy } from './lib.mjs'
 
+const wait = (ms) => new Promise((done) => {
+  setTimeout(done, ms)
+})
+
 // A test is stopped by the work it did, not by how long it took on a busy computer (427). `limit` is the processor time one
-// test may have (milliseconds, all its threads; the sanitizers' builds take about six times a normal one's). One that does
+// test may have (milliseconds, all its threads; STRATA_TEST_SECONDS says another, as tools/test.ps1 does for the sanitizers'
+// builds, which take about six times a normal one's). One that does
 // nothing is not stopped for it: it may rightly wait (for PostgreSQL, a server it started, a lock another run holds). The
 // clock has a ceiling all the same, which only a test that hangs reaches: a program that does not say its work
 // (STRATA_TEST_WORK) is held to `limit`.
-export const limit = 900_000
+export const limit = (Number(process.env.STRATA_TEST_SECONDS) || 900) * 1000
 export const ceilingOf = (most) => Math.max(3 * most, 1_800_000)
 
 // Why a test is to be stopped now, or '' when not: `work` is what it said last of its work (undefined when nothing), `began`
@@ -46,8 +52,8 @@ export const retryLimit = limit * 3
 export function retryTimeouts(ms, hung = false) {
   const base = hung ? limit : Math.min(ms, limit)
   return {
-    retry: Math.min(base * 8 + 15_000, retryLimit),
-    afterCrash: Math.min(base * 20 + 60_000, retryLimit),
+    retry: Math.min((base * 8) + 15_000, retryLimit),
+    afterCrash: Math.min((base * 20) + 60_000, retryLimit),
   }
 }
 
@@ -55,7 +61,7 @@ export function retryTimeouts(ms, hung = false) {
 // by its whole path, as it runs in its own folder: a path relative to here would be read from there.
 export function listTests(program, args = []) {
   const run = spawnSync(resolve(program), ['--list', ...args], { cwd: dirname(program), encoding: 'utf8' })
-  const lines = (run.stdout || '').split(/\r?\n/).filter(Boolean)
+  const lines = (run.stdout || '').split(/\r?\n/u).filter(Boolean)
   if (run.status !== 0 || lines.length === 0) {
     throw new Error(`${program} does not say its tests: ${run.error?.message || run.stderr || `exit ${run.status}`}`)
   }
@@ -69,28 +75,15 @@ let runs = 0
 // itself past it, says "over its memory", and is not run again. No test was seen to need more.
 export const memory = Number(process.env.STRATA_TEST_MEMORY) || 8192
 // Why a test was stopped: by the runner (`watched`), or by itself over its memory, as the test program says it.
-export const stopOf = (watched, out) => watched || (/^ {2}over its memory$/m.test(out) ? 'memory' : '')
+export const stopOf = (watched, out) => watched || (/^ {2}over its memory$/mu.test(out) ? 'memory' : '')
 // The most of what a test prints that is kept (letters): its beginning and its end, where its summary is.
 const OUT_MOST = 16 * 1024 * 1024
 export function keptOut(out) {
   return out.length <= OUT_MOST ? out : `${out.slice(0, OUT_MOST / 4)}\n  ... what it printed past ${OUT_MOST / 1024 / 1024} MB is cut ...\n${out.slice(-OUT_MOST / 2)}`
 }
 
-// A computer without memory left starts no program, or one that ends at once with one of these: that says nothing
-// about the test, so it is started again when there may be some. One that printed something had begun, and has answered.
-const NO_MEMORY = new Set([0xc0000017, 0xc000012d, 0xc0000142])
-export async function runTest(...asked) {
-  for (let tries = 0; ; tries += 1) {
-    const result = await runOnce(...asked).catch((problem) => ({ problem }))
-    if ((!result.problem && !(NO_MEMORY.has(result.code) && !result.out)) || tries >= 40) {
-      if (result.problem) {
-        throw result.problem
-      }
-      return result
-    }
-    await new Promise((wait) => setTimeout(wait, 15_000))
-  }
-}
+// How many tests go at once: a test waits more than it works (password hashing apart).
+export const width = () => Number(process.env.STRATA_TEST_JOBS) || Math.max(2, cpus().length - 2)
 
 // Places for tests on this computer, shared by every run of them at once (a break test beside a full check, two checks of
 // two copies): a test takes one before it starts, so all of them together never ask for more processors than there are, and
@@ -107,27 +100,31 @@ const isRunning = (pid) => {
     return false
   }
 }
-async function takePlace() {
-  mkdirSync(placesFolder, { recursive: true })
-  const places = Math.max(width(), cpus().length - 2)
-  for (;;) {
-    for (let at = 0; at < places; at += 1) {
-      const place = join(placesFolder, String(at))
+// Takes the first of `places` that is free, and gives its file; nothing when none is. One whose run is gone is free the next time.
+function takeFree(places) {
+  for (let at = 0; at < places; at += 1) {
+    const place = join(placesFolder, String(at))
+    try {
+      writeFileSync(place, String(process.pid), { flag: 'wx' })
+      return place
+    } catch {
+      let owner = 0
       try {
-        writeFileSync(place, String(process.pid), { flag: 'wx' })
-        return place
+        owner = Number(readFileSync(place, 'utf8'))
       } catch {
-        let owner = 0
-        try {
-          owner = Number(readFileSync(place, 'utf8'))
-        } catch {}
-        if (!isRunning(owner)) {
-          rmSync(place, { force: true })
-        }
+        // given back this very moment, or not written in yet: nobody's
+      }
+      if (!isRunning(owner)) {
+        rmSync(place, { force: true })
       }
     }
-    await new Promise((wait) => setTimeout(wait, 250))
   }
+  return ''
+}
+function takePlace() {
+  mkdirSync(placesFolder, { recursive: true })
+  const places = Math.max(width(), cpus().length - 2)
+  return untilGiven(async () => takeFree(places) || wait(250))
 }
 
 // Watches a test's process by the processor time it writes to `said`, and stops it when stopWhy says so. Gives a function
@@ -144,10 +141,10 @@ function watchWork(child, said, most, ceiling) {
     } catch {
       // not written yet
     }
-    if (/^\d+$/.test(text)) {
+    if (/^\d+$/u.test(text)) {
       work = Number(text)
     }
-    stopped = stopped || stopWhy(work, began, Date.now(), most, ceiling)
+    stopped ||= stopWhy(work, began, Date.now(), most, ceiling)
     if (stopped) {
       child.kill()
     }
@@ -156,6 +153,77 @@ function watchWork(child, said, most, ceiling) {
     clearInterval(look)
     return { stopped, work: work ?? -1 }
   }
+}
+
+// Passes what one stream says on to `keep` in whole lines only. A program's two streams come in pieces that end anywhere: joined as
+// they come, a line of the one could begin in the middle of the other's, and "  skip" was then no line of its own any more: a
+// test cut short was counted as a whole one. `end` passes on what stood without an end of its line, as a line. A line of more
+// than a megabyte is passed on in parts.
+const LINE_MOST = 1024 * 1024
+export function byLine(keep) {
+  let held = ''
+  return {
+    take(piece) {
+      held += piece
+      const whole = held.length > LINE_MOST ? held.length : held.lastIndexOf('\n') + 1
+      if (whole > 0) {
+        keep(held.slice(0, whole))
+        held = held.slice(whole)
+      }
+    },
+    end() {
+      if (held) {
+        keep(`${held}\n`)
+        held = ''
+      }
+    },
+  }
+}
+
+// Runs `program` with `words` until it ends: what it printed (kept by keptOut), its exit code, and what `watch(child)` gave
+// back when it was called at its end. One that could not be started ends with a code of its own, and says why in `out`.
+function runToEnd(program, words, env, watch) {
+  return new Promise((done) => {
+    const child = spawn(resolve(program), words, { cwd: dirname(program), env })
+    const watching = watch(child)
+    let out = ''
+    const keep = (piece) => (out = keptOut(out + piece))
+    const streams = [child.stdout, child.stderr].map((stream) => {
+      const lines = byLine(keep)
+      stream.setEncoding('utf8') // a letter of several bytes may come in two pieces
+      stream.on('data', lines.take)
+      return lines
+    })
+    child.on('error', (failure) => keep(failure.message))
+    child.on('close', (code) => {
+      streams.forEach((lines) => lines.end())
+      done({ out, code, watched: watching() })
+    })
+  })
+}
+
+// Gives back a test's folder and place. A folder that something still holds (an antivirus, a process of the test's still
+// ending) is tried for some seconds and then left, and said: it is no failed test.
+export async function giveBack(folder, place) {
+  await rm(folder, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }).catch((failure) => {
+    console.log(`  the folder ${folder} stays: ${failure.code || failure.message}`)
+  })
+  await rm(place, { force: true, maxRetries: 8, retryDelay: 250 }).catch((failure) => console.log(`  the place ${place} stays: ${failure.code || failure.message}`))
+}
+
+// Whether a sanitizer reported something in what a test printed: of the test program, or of a server it started, whose lines
+// it passes on ('[acme] ==12==ERROR: AddressSanitizer: ...'), and whose exit code nobody reads.
+export const sanitizerSaid = (out) => /(ERROR|SUMMARY): [A-Za-z]*Sanitizer|runtime error:/u.test(out)
+
+// What a test's run came to, from what it printed, its exit code and why it was stopped ('' when it was not): its checks
+// and failures as its summary line says them, and whether it crashed. A program says its summary and then ends: what ends
+// after main() (threads, the apps, a sanitizer's report at exit) may still crash it or hang, and its exit code says so. A run
+// stopped, ended with another code than its summary's, or with no summary crashed, and failed once at least.
+export function outcomeOf(out, code, stopped) {
+  const sum = [...out.matchAll(/^(\d+) checks, (\d+) failed\r?$/gmu)].at(-1) // the program's own, a whole line, the last
+  const failed = sum ? Number(sum[2]) : 1
+  const crashed = !sum || Boolean(stopped) || code !== (failed ? 1 : 0) || sanitizerSaid(out)
+  return { checks: sum ? Number(sum[1]) : 0, failed: crashed ? Math.max(failed, 1) : failed, crashed, hung: Boolean(stopped) }
 }
 
 // Runs test number `at`; gives { at, checks, failed, crashed, hung, stopped, code, out, ms, work }. One that did not come to its end could not
@@ -188,44 +256,26 @@ export async function runOnce(program, at, args = [], env = process.env, most = 
   }
 }
 
-// Runs `program` with `words` until it ends: what it printed (kept by keptOut), its exit code, and what `watch(child)` gave
-// back when it was called at its end. Rejects when it could not be started.
-function runToEnd(program, words, env, watch) {
-  return new Promise((done, failed) => {
-    const child = spawn(resolve(program), words, { cwd: dirname(program), env })
-    const watching = watch(child)
-    let out = ''
-    const keep = (piece) => (out = keptOut(out + piece))
-    child.stdout.on('data', keep)
-    child.stderr.on('data', keep)
-    child.on('error', (failure) => keep(failure.message))
-    child.on('close', (code) => done({ out, code, watched: watching() }))
+// A computer without memory left starts no program, or one that ends at once with one of these: that says nothing
+// about the test, so it is started again when there may be some. One that printed something had begun, and has answered.
+const NO_MEMORY = new Set([0xc0000017, 0xc000012d, 0xc0000142])
+export function runTest(...asked) {
+  let tries = 0
+  return untilGiven(async () => {
+    const result = await runOnce(...asked).catch((problem) => ({ problem }))
+    if ((!result.problem && !(NO_MEMORY.has(result.code) && !result.out)) || tries >= 40) {
+      if (result.problem) {
+        throw result.problem
+      }
+      return result
+    }
+    tries += 1
+    return wait(15_000)
   })
 }
 
-// Gives back a test's folder and place. A folder that something still holds (an antivirus, a process of the test's still
-// ending) is tried for some seconds and then left, and said: it is no failed test.
-export async function giveBack(folder, place) {
-  await rm(folder, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }).catch((failure) => {
-    console.log(`  the folder ${folder} stays: ${failure.code || failure.message}`)
-  })
-  await rm(place, { force: true, maxRetries: 8, retryDelay: 250 }).catch((failure) => console.log(`  the place ${place} stays: ${failure.code || failure.message}`))
-}
-
-// What a test's run came to, from what it printed, its exit code and why it was stopped ('' when it was not): its checks
-// and failures as its summary line says them, and whether it crashed. A program says its summary and then ends: what ends
-// after main() (threads, the apps, a sanitizer's report at exit) may still crash it or hang, and its exit code says so. A run
-// stopped, ended with another code than its summary's, or with no summary crashed, and failed once at least.
-export function outcomeOf(out, code, stopped) {
-  const sum = [...out.matchAll(/^(\d+) checks, (\d+) failed\r?$/gm)].at(-1) // the program's own, a whole line, the last
-  const failed = sum ? Number(sum[2]) : 1
-  const crashed = !sum || Boolean(stopped) || code !== (failed ? 1 : 0) || sanitizerSaid(out)
-  return { checks: sum ? Number(sum[1]) : 0, failed: crashed ? Math.max(failed, 1) : failed, crashed, hung: Boolean(stopped) }
-}
-
-// Whether a sanitizer reported something in what a test printed: of the test program, or of a server it started, whose lines
-// it passes on ('[acme] ==12==ERROR: AddressSanitizer: ...'), and whose exit code nobody reads.
-export const sanitizerSaid = (out) => /(ERROR|SUMMARY): [A-Za-z]*Sanitizer|runtime error:/.test(out)
+// What a test that failed printed about it: the checks, and what its helpers noted beside them (a login that was refused).
+export const saidOfFailure = (out) => out.split(/\r?\n/u).filter((line) => /FAIL|^ {2}beside: /u.test(line)).join('\n')
 
 // What stopped a test that did not end by itself, in words.
 export function whyStopped(result, most) {
@@ -240,21 +290,46 @@ export function whyStopped(result, most) {
 
 // Whether a test run failed: a check failed, or it made no checks and did not say it was skipped.
 export function testFailed(result) {
-  return result.failed > 0 || (result.checks === 0 && !/^\s*skip /m.test(result.out))
+  return result.failed > 0 || (result.checks === 0 && !/^ {2}skip /mu.test(result.out))
 }
 
-// Runs `jobs` (functions giving a promise) with at most `width` at once; the results in their order.
-export async function inParallel(jobs, width) {
+// What a test said it lacks (Skip in tests/Harness.cpp): `wants`, and whether it stopped `short`, with some checks made, or made
+// none at all. Nothing when it said no such thing, or failed.
+export function skipOf(result) {
+  const said = /^ {2}skip ([^:\r\n]+): /mu.exec(result.out)
+  return said && !testFailed(result) ? { wants: said[1], short: result.checks > 0 } : null
+}
+
+// The tests that did nothing, or stopped half-way, by what they lacked: how many of each, and a line for each lack with every
+// name, so that a run without PostgreSQL is not taken for one with it (621). `names` and `results` are in the same order.
+export function saidOfSkips(names, results) {
+  const told = { skipped: 0, short: 0, lines: [] }
+  const lists = new Map()
+  results.forEach((result, index) => {
+    const skip = skipOf(result)
+    if (skip) {
+      told[skip.short ? 'short' : 'skipped'] += 1
+      const head = `${skip.short ? 'cut short' : 'skipped'} for want of ${skip.wants}`
+      lists.set(head, [...(lists.get(head) || []), names[index]])
+    }
+  })
+  told.lines = [...lists].sort(([a], [b]) => (a < b ? 1 : -1)).map(([head, list]) => `  ${head}, ${list.length}: ${list.join(' | ')}`)
+  return told
+}
+
+// Runs `jobs` (functions giving a promise) with at most `atOnce` at a time; the results in their order.
+export async function inParallel(jobs, atOnce) {
   const results = new Array(jobs.length)
   let next = 0
-  const worker = async () => {
-    while (next < jobs.length) {
-      const at = next
-      next += 1
+  const doNext = async () => {
+    const at = next
+    next += 1
+    if (at < jobs.length) {
       results[at] = await jobs[at]()
     }
+    return at >= jobs.length
   }
-  await Promise.all(Array.from({ length: Math.min(width, jobs.length) }, worker))
+  await Promise.all(Array.from({ length: Math.min(atOnce, jobs.length) }, () => untilGiven(doNext)))
   return results
 }
 
@@ -274,49 +349,47 @@ export const ceilingForBreak = (ms) => Math.max(20 * ms, 600_000)
 // memory; one that was stopped (its work, the clock, its memory) has answered.
 export const asksAgain = (result) => result.crashed && !result.stopped
 
-// How many tests go at once: a test waits more than it works (password hashing apart).
-export const width = () => Number(process.env.STRATA_TEST_JOBS) || Math.max(2, cpus().length - 2)
+// What is printed about a test that failed or crashed.
+function whatFailed(result, name) {
+  if (!result.crashed) {
+    return result.failed ? saidOfFailure(result.out) : `  FAIL ${name}: it checks nothing`
+  }
+  const lines = result.out.split(/\r?\n/u).filter(Boolean)
+  // A sanitizer ends with its table of shadow bytes: what it found is said at its top and in its summary.
+  const found = lines.filter((line) => /ERROR: \w+Sanitizer|^SUMMARY: \w+Sanitizer|runtime error:/u.test(line))
+  const why = result.hung ? whyStopped(result, limit) : `crashed (exit ${result.code})`
+  return [`  FAIL ${name}: ${why}`, ...(found.length ? found : lines.slice(-14))].join('\n')
+}
 
+// Runs the tests that were asked for, says what came of them, and gives the program's exit code.
 async function main() {
   const split = process.argv.indexOf('--')
   const own = split < 0 ? process.argv.slice(2) : process.argv.slice(2, split)
   const passed = split < 0 ? [] : process.argv.slice(split + 1)
-  const program = own[0]
+  const [program] = own
   const accept = own.includes('--accept')
   const env = { ...process.env, STRATA_ACCEPT: accept ? '1' : '' } // only said here: no setting left behind accepts anything
   if (!program) {
     console.log('usage: node tools/tests.mjs <strata_tests program> [--match <words>] [--accept] [--slow] [-- <arguments for it>]')
-    process.exit(2)
+    return 2
   }
   tidyCatalog(program, env)
   const names = listTests(program, passed)
   const matched = own.includes('--match') ? chosenBy(own[own.indexOf('--match') + 1], names) : names
-  const wanted = new Set(accept ? names.filter((name) => /^(snapshot|released): /.test(name)) : matched)
+  const wanted = new Set(accept ? names.filter((name) => /^(snapshot|released): /u.test(name)) : matched)
   const chosen = names.map((name, at) => ({ name, at })).filter((test) => wanted.has(test.name))
   const results = await inParallel(
-    chosen.map((test) => () => runTest(program, test.at, passed, env)),
+    chosen.map((test) => async () => {
+      const result = await runTest(program, test.at, passed, env)
+      if (result.crashed || testFailed(result)) {
+        console.log(whatFailed(result, test.name)) // as it happens: a long run is not waited out to mend the first
+      }
+      return result
+    }),
     width(),
   )
-  let checks = 0
-  let failed = 0
-  results.forEach((result, index) => {
-    checks += result.checks
-    failed += result.failed
-    if (result.crashed) {
-      console.log(`  FAIL ${chosen[index].name}: ${result.hung ? whyStopped(result, limit) : `crashed (exit ${result.code})`}`)
-      const lines = result.out.split(/\r?\n/).filter(Boolean)
-      // A sanitizer ends with its table of shadow bytes: what it found is said at its top and in its summary.
-      const found = lines.filter((line) => /ERROR: \w+Sanitizer|^SUMMARY: \w+Sanitizer|runtime error:/.test(line))
-      console.log((found.length ? found : lines.slice(-14)).join('\n'))
-    } else if (testFailed(result)) {
-      if (result.failed) {
-        console.log(result.out.split(/\r?\n/).filter((line) => /FAIL/.test(line)).join('\n'))
-      } else {
-        failed += 1
-        console.log(`  FAIL ${chosen[index].name}: it checks nothing`)
-      }
-    }
-  })
+  const checks = results.reduce((sum, result) => sum + result.checks, 0)
+  const failed = results.reduce((sum, result) => sum + Math.max(result.failed, Number(testFailed(result))), 0)
   if (own.includes('--slow')) {
     // The tests nearest to their limit: by the processor time of all their threads, which the limit counts.
     const slow = results.map((result, index) => ({ ...result, name: chosen[index].name })).sort((a, b) => b.work - a.work)
@@ -325,10 +398,13 @@ async function main() {
   if (chosen.some((test, index) => test.name.startsWith('snapshot: ') && results[index].failed)) {
     console.log('  a change that is meant is accepted with: tools\\test.ps1 -Accept')
   }
-  console.log(`${chosen.length} tests, ${checks} checks, ${failed} failed`)
-  process.exit(failed || !chosen.length ? 1 : 0)
+  const skips = saidOfSkips(chosen.map((test) => test.name), results)
+  skips.lines.forEach((line) => console.log(line))
+  console.log(`${chosen.length} tests, ${checks} checks, ${failed} failed, ${skips.skipped} skipped, ${skips.short} cut short`)
+  // review: which tests may be skipped or cut short and the run still pass, where nobody reads the counts (GitHub, before a commit)
+  return failed || !chosen.length ? 1 : 0
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  await main()
+  process.exitCode = await main()
 }

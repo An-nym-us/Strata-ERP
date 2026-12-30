@@ -1,0 +1,19 @@
+multipart/form-data; boundary=cut
+--cut
+Content-Disposition: form-data; name="cv"; filename="../../etc/passwd"
+
+x
+--cut
+Content-Disposition: form-data; name="cv"; filename="C:\\files\\..\\cv.pdf"
+
+x
+--cut
+Content-Disposition: form-data; name="cv"; filename*=UTF-8''%2e%2e%2fcv%0a.pdf
+
+x
+--cut
+Content-Disposition: form-data; name="cv"; filename=""
+Content-Type: application/octet-stream
+
+
+--cut--

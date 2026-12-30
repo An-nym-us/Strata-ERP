@@ -1,11 +1,19 @@
 // Finding the texts people read in the XML of a view (ViewTexts.h): some attributes, and the words between tags.
 #include "views/ViewTexts.h"
+#include "Strata/Base.h"
 #include "basics/Text.h"
 #include "basics/Texts.h"
 #include "records/Database.h"
 #include "records/Environment.h"
 #include "views/InheritedViews.h"
+#include "views/WholeXml.h"
 #include "views/XmlShape.h"
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include <pugixml.hpp>
 
@@ -14,7 +22,7 @@ namespace Strata::Core
 	namespace
 	{
 		// The attributes of a view that hold texts people read.
-		constexpr const char* ShownTexts[] = {"string", "title", "placeholder", "help", "confirm"};
+		constexpr auto ShownTexts = std::to_array<const char*>({"string", "title", "placeholder", "help", "confirm"});
 
 		// The words a view has between its tags (<a type="open">Settings</a>), without the space
 		// around them; none where the node is an element or only lays the file out.
@@ -32,12 +40,12 @@ namespace Strata::Core
 			{
 				if (const pugi::xml_attribute Shown = Node.attribute(Name))
 				{
-					Out.push_back({Model, std::string("view.") + Shown.value(), Shown.value()});
+					Out.push_back({{Model, std::string("view.") + Shown.value(), Shown.value()}});
 				}
 			}
 			if (const std::string Words(WordsOf(Node)); !Words.empty())
 			{
-				Out.push_back({Model, "view." + Words, Words});
+				Out.push_back({{Model, "view." + Words, Words}});
 			}
 			for (const pugi::xml_node& Child : Node.children())
 			{
@@ -49,25 +57,25 @@ namespace Strata::Core
 
 	void TranslateNode(pugi::xml_node Node, const FModelClass* Model)
 	{
-		// untested (without "!Words.empty()"; without "!GLang.empty()"): no text is kept for no words or for no language, so looking for one only takes longer
-		if (const std::string Words(WordsOf(Node)); !Words.empty() && !GLang.empty())
+		// untested (without "!Words.empty()"; without "!GLang.IsEmpty()"): no text is kept for no words or for no language, so looking for one only takes longer
+		if (const std::string Words(WordsOf(Node)); !Words.empty() && !GLang.IsEmpty())
 		{
 			if (const std::string* Text = TextFor(GLang, Model->NameText, "view." + Words, Words))
 			{ // the space around them stays: it keeps them apart from what stands beside them
 				std::string Whole = Node.value();
 				Whole.replace(Whole.find(Words), Words.size(), *Text);
-				Node.set_value(Whole.c_str());
+				RequireWritten(Node.set_value(Whole.c_str()));
 			}
 		}
-		if (!GLang.empty())
+		if (!GLang.IsEmpty())
 		{
 			for (const char* Name : ShownTexts)
 			{
 				pugi::xml_attribute Shown = Node.attribute(Name);
-				const std::string* Text = Shown ? TextFor(GLang, Model->NameText, std::string("view.") + Shown.value(), Shown.value()) : nullptr;
-				if (Text)
+				const std::string* Text = (Shown != nullptr) ? TextFor(GLang, Model->NameText, std::string("view.") + Shown.value(), Shown.value()) : nullptr;
+				if (Text != nullptr)
 				{
-					Shown.set_value(Text->c_str());
+					RequireWritten(Shown.set_value(Text->c_str()));
 				}
 			}
 		}
@@ -77,31 +85,35 @@ namespace Strata::Core
 	{
 		FEnv Core(&Database);
 		const Strata::FEnv Env(&Core.Abi);
-		const FRecordset Rows = Base::Search(Env["ir.model.data"], FDomain{{"module", ST_EQ, App}}.OrderBy("id"));
+		const FRecordset Rows = Base::Search(Env["ir.model.data"], FDomain{{.Field = "module", .OperatorCode = ST_EQ, .Value = App}}.OrderBy("id"));
 		for (uint32_t Index = 0; Index < Rows.Num(); ++Index)
 		{
-			const std::string Model(Rows[Index].Get("model").AsStr()), Key = App + "." + std::string(Rows[Index].Get("name").AsStr());
-			if (Model != "ir.ui.menu" && Model != "ir.actions.act_window" && Model != "ir.ui.view")
+			const std::string Model(Rows[Index].Get("model").AsStr());
+			const std::string Key = App + "." + std::string(Rows[Index].Get("name").AsStr());
+			if (Model != "ir.ui.menu" && Model != "ir.actions.act_window" && Model != "ir.client.screen" && Model != "ir.ui.view")
 			{
 				continue;
 			}
-			const FRecordset Record = Env[Model].Browse({static_cast<st_id>(Rows[Index].Get("res_id").AsInt())}).Exists();
+			const FRecordset Record = Env[Model].Browse({Rows[Index].Get("res_id").AsInt()}).Exists();
 			if (Record.IsEmpty())
 			{
 				continue;
 			}
 			if (Model != "ir.ui.view")
 			{
-				Out.push_back({Model, Key, std::string(Record.Get("name").AsStr())});
+				Out.push_back({{Model, Key, std::string(Record.Get("name").AsStr())}});
 				continue;
 			}
 			pugi::xml_document Document;
 			const std::string Xml = Record.Get("arch_db").IsNull() ? std::string() : std::string(Record.Get("arch_db").AsStr());
 			const FRecordset Root = RootOf(Record);
 			// not fuzzed here: an app's own views as kept, each checked when saved as the View target checks it
-			if (Document.load_buffer(Xml.data(), Xml.size()) && XmlShape(Document).Depth <= DeepestXml && !Root.Get("model").IsNull())
+			if (ReadXml(Document, Xml) && XmlShape(Document).Depth <= DeepestXml && !Root.Get("model").IsNull())
 			{
-				AddTexts(Document.document_element(), std::string(Root.Get("model").AsStr()), Out);
+				for (const pugi::xml_node& Top : Document.children()) // changes may stand side by side
+				{
+					AddTexts(Top, std::string(Root.Get("model").AsStr()), Out);
+				}
 			}
 		}
 	}

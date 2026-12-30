@@ -2,40 +2,51 @@
 // input gets and gives back, and what happens with a find. Built into every fuzz program
 // and into strata_tests.
 #include "Fuzz.h"
+#include "Strata/Host.h"
+#include "worlds/OfTest.h"
 
 #include <Strata/Base.h>
 #include <Strata/BaseModels.h>
 #include <Strata/Model.h>
 #include <Strata/Server.h>
 
-#include <records/Environment.h>
-#include <records/Files.h>
 #include <basics/PythonText.h>
+#include <basics/WithoutThrowing.h>
 #include <json.hpp>
+#include <login/FirstLogin.h>
 #include <pugixml.hpp>
+#include <records/Files.h>
 
-#include <cstdio>
+#include <algorithm>
+#include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <iostream>
 #include <mutex>
+#include <string>
+#include <vector>
 
 using namespace Strata;
 
 // ---- the harness's own app: a model with every kind of field, and its screens ----------
 
-// Whether what is being saved is to be refused at its end (Fuzz::FTakenBack).
-static bool GTakeBack = false;
-static void RefuseTakenBack()
+namespace
 {
-	if (GTakeBack)
+	// Whether what is being saved is to be refused at its end (Fuzz::FTakenBack).
+	bool GTakeBack = false;
+	void RefuseTakenBack()
 	{
-		throw FError("taken back");
+		if (GTakeBack)
+		{
+			throw FError("taken back");
+		}
 	}
-}
+} // namespace
 
 struct FFuzzLine : TModel<FFuzzLine>
 {
+	STRATA_MODEL_CLASS(FFuzzLine)
 	static constexpr auto _name = "fuzz.line";
 
 	FChar Name = Char("name").Required();
@@ -51,6 +62,7 @@ struct FFuzzLine : TModel<FFuzzLine>
 
 struct FFuzzThing : TModel<FFuzzThing>
 {
+	STRATA_MODEL_CLASS(FFuzzThing)
 	static constexpr auto _name = "fuzz.thing";
 	static constexpr auto _description = "Thing";
 
@@ -137,25 +149,41 @@ STRATA_STATIC_APP(AppFuzz, "fuzz", "1.0", "sale")
 	App.Texts("fr", FuzzFrench);
 }
 
+#ifdef STRATA_FUZZING
+// A fuzz program has no test that ends: it is over when libFuzzer calls exit().
+void AtTestEnd(std::function<void()> Work)
+{
+	static constinit std::vector<std::function<void()>>* All = nullptr;
+	if (!All)
+	{
+		All = std::make_unique<std::vector<std::function<void()>>>().release();
+		static_cast<void>(std::atexit([]() noexcept // a piece that throws ends the program there, which libFuzzer reports
+		{
+			const std::unique_ptr<std::vector<std::function<void()>>> Ending(All);
+			while (!Ending->empty())
+			{
+				const std::function<void()> Last = std::move(Ending->back());
+				Ending->pop_back();
+				Last();
+			}
+		}));
+	}
+	All->push_back(std::move(Work));
+}
+#endif
+
 namespace Strata::Fuzz
 {
-	std::vector<FEntry>& Targets()
+	const char* FFound::what() const noexcept
 	{
-		static std::vector<FEntry> All;
-		return All;
-	}
-
-	bool Add(const char* Key, FTarget FunctionPointer)
-	{
-		Targets().push_back({Key, FunctionPointer});
-		return true;
+		return What.c_str();
 	}
 
 	void Found(const std::string& What)
 	{
 #ifdef STRATA_FUZZING
-		std::fprintf(stderr, "\nstrata fuzz: FOUND %s\n", What.c_str());
-		std::fflush(stderr);
+		std::cerr << "\nstrata fuzz: FOUND " << What << "\n"
+				  << std::flush;
 		std::abort(); // libFuzzer keeps the input that got here
 #else
 		throw FFound{What};
@@ -175,6 +203,7 @@ namespace Strata::Fuzz
 		}
 		catch (const FError&)
 		{ // the reader refused the input: that is allowed
+			return;
 		}
 		catch (const FFound&)
 		{
@@ -190,12 +219,13 @@ namespace Strata::Fuzz
 		}
 	}
 
-	void Setup()
+	void Setup(const std::string& Storage)
 	{
 		static std::once_flag Once;
-		std::call_once(Once, []
+		std::call_once(Once, [&Storage]
 		{
-			bool bSale = false, bFuzz = false;
+			bool bSale = false;
+			bool bFuzz = false;
 			for (const Host::FAppInfo& App : Host::Apps())
 			{
 				bSale = bSale || App.Name == "sale";
@@ -230,20 +260,26 @@ namespace Strata::Fuzz
 		}
 	}
 
-	FScope::FScope()
+	FScope::FScope() noexcept(false)
 		: Handle(Host::NewEnv())
 	{
 	}
 
 	FScope::~FScope()
 	{
-		Strata::FEnv(Handle.get()).Rollback();
+		const auto Undo = [this]
+		{ Strata::FEnv(Handle.get()).Rollback(); };
+		if (!Core::EndsWell("undoing what an input did", Undo, Core::EAfterTrouble::Ends))
+		{
+			std::terminate(); // the next input would not find the store as this one did
+		}
 	}
 
 	// The first password must be changed before anything else is answered.
 	const std::string& AdministratorsCookie()
 	{
-		static const std::string Cookie = []
+		static constinit TOfTest<std::string> Cookie;
+		const auto LoggedIn = []
 		{
 			const auto Post = [](const char* Path, const nlohmann::json& Body, const Server::FHeaders& In)
 			{
@@ -256,14 +292,18 @@ namespace Strata::Fuzz
 				}
 				return std::string();
 			};
-			const std::string First = Post("/api/session/login", {{"login", "admin"}, {"password", "admin"}}, {});
+			const std::string First = Post("/api/session/login", {{"login", "admin"}, {"password", Core::Auth::FirstLoginCode()}}, {});
 			const std::string Next = Post("/api/session/password", {{"new", Password}}, {{"Cookie", First}});
 			return Next.empty() ? First : Next;
-		}();
-		return Cookie;
+		};
+		if (Cookie->empty())
+		{
+			*Cookie = LoggedIn();
+		}
+		return *Cookie;
 	}
 
-	FTakenBack::FTakenBack()
+	FTakenBack::FTakenBack() noexcept
 	{
 		GTakeBack = true;
 	}
@@ -291,7 +331,7 @@ namespace Strata::Fuzz
 		{
 			const size_t Colon = std::min(Line.find(':'), Line.size());
 			const std::string_view Value = Line.substr(std::min(Colon + 1, Line.size()));
-			Out.Headers.push_back({std::string(Line.substr(0, Colon)), std::string(Value.starts_with(' ') ? Value.substr(1) : Value)});
+			Out.Headers.emplace_back(std::string(Line.substr(0, Colon)), std::string(Value.starts_with(' ') ? Value.substr(1) : Value));
 		}
 		Out.Body = Input;
 		return Out;
@@ -331,7 +371,7 @@ namespace Strata::Fuzz
 					{
 						const pugi::xml_attribute Twin = Node.attribute((std::string(Name) + "-json").c_str());
 						std::string Json;
-						if (Twin)
+						if (Twin != nullptr)
 						{ // the host's own: what it made of the attribute beside it, and nothing a view's author wrote
 							Expect(Core::PythonToJson(Node.attribute(Name).value(), Json) && Json == Twin.value(), "get_view gave a -json twin the host did not make");
 							Expect(!nlohmann::json::parse(Twin.value(), nullptr, false).is_discarded(), "get_view gave a condition as JSON that is not JSON");
@@ -351,11 +391,13 @@ namespace Strata::Fuzz
 // on nothing first. Nothing is the first input libFuzzer tries anyway, and the replay of the finds tries it in the tests.
 extern "C" int LLVMFuzzerInitialize(int*, char***)
 {
+	static constinit TOfTest<Strata::Host::FProgramRun> Run; // ends when libFuzzer ends the program
+	*Run;
 	Strata::Fuzz::Setup();
 	const auto& All = Strata::Fuzz::Targets();
 	if (All.size() == 1)
 	{
-		Strata::Fuzz::RunOne(All[0], std::string_view());
+		Strata::Fuzz::RunOne(*All.at(0), std::string_view());
 	}
 	return 0;
 }
@@ -366,10 +408,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* Data, size_t Size)
 	const auto& All = Strata::Fuzz::Targets();
 	if (All.size() != 1)
 	{
-		std::fprintf(stderr, "strata fuzz: a fuzz program needs exactly one target, it has %zu\n", All.size());
+		std::cerr << "strata fuzz: a fuzz program needs exactly one target, it has " << All.size() << "\n"
+				  << std::flush;
 		std::abort();
 	}
-	Strata::Fuzz::RunOne(All[0], std::string_view(reinterpret_cast<const char*>(Data), Size));
+	Strata::Fuzz::RunOne(*All.at(0), Strata::Detail::TextFrom(Data, Size));
 	return 0;
 }
 #endif

@@ -15,6 +15,13 @@ namespace Strata::Server
 	class FGate
 	{
 	public:
+		FGate() = default;
+		FGate(const FGate&) = delete;
+		FGate& operator=(const FGate&) = delete;
+		FGate(FGate&&) = delete;
+		FGate& operator=(FGate&&) = delete;
+		~FGate() = default;
+
 		void Enter();
 		void Leave();
 		// False when the others are not done in time (SetPatience): a long job, or somebody else who is changing the apps.
@@ -23,33 +30,36 @@ namespace Strata::Server
 		void Open();
 		// Whether somebody is alone inside, or waits to be.
 		bool IsTaken();
-		void SetPatience(int Milliseconds);
+		void SetPatience(int Milliseconds) noexcept;
 
 	private:
-		std::mutex Mutex;
-		std::condition_variable Moved;
+		std::mutex Mutex{};
+		std::condition_variable Moved{};
 		int Inside = 0;
 		bool bAlone = false;
 		std::atomic<int> Patience{GatePatience}; // milliseconds
 	};
 
 	// The one of this server.
-	FGate& Gate();
+	FGate& Gate() noexcept;
 
 	// Work that goes on beside other work: a request, a scheduled job.
 	class FInside
 	{
 	public:
-		FInside();
+		explicit FInside(FGate& InThrough);
 		~FInside();
 		FInside(const FInside&) = delete;
 		FInside& operator=(const FInside&) = delete;
+		FInside(FInside&&) = delete;
+		FInside& operator=(FInside&&) = delete;
 
 		// An attempt to log in that sleeps out its delay is not inside meanwhile: a stranger who guesses passwords
 		// would keep the apps from being changed, and everyone behind that change waiting.
 		static void WaitOutside(bool bAway);
 
 	private:
+		FGate& Through;
 		static thread_local bool bHere; // this thread is inside
 	};
 
@@ -57,10 +67,15 @@ namespace Strata::Server
 	class FAlone
 	{
 	public:
-		FAlone();
+		explicit FAlone(FGate& InWithin);
 		~FAlone();
 		FAlone(const FAlone&) = delete;
 		FAlone& operator=(const FAlone&) = delete;
+		FAlone(FAlone&&) = delete;
+		FAlone& operator=(FAlone&&) = delete;
+
+	private:
+		FGate& Within;
 	};
 
 } // namespace Strata::Server

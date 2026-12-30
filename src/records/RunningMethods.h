@@ -5,7 +5,9 @@
 #include <Strata/Abi.h>
 
 #include <cstdint>
+#include <deque>
 #include <map>
+#include <ranges>
 #include <utility>
 #include <vector>
 
@@ -21,14 +23,14 @@ namespace Strata::Core
 		using FAssigned = std::map<uint32_t, std::vector<st_id>>; // field slot -> records it has set
 		struct FRun
 		{
-			const FModelClass* ModelClass;
-			uint32_t Method, Slot; // none (0) for a related field, which no method works out; the field it was called for
-			FAssigned Assigned;
+			const FModelClass* ModelClass = nullptr;
+			uint32_t Method = 0, Slot = 0; // none (0) for a related field, which no method works out; the field it was called for
+			FAssigned Assigned{};
 		};
 
 		void Begin(const FModelClass* ModelClass, uint32_t Method, uint32_t Slot)
 		{
-			Running.push_back(FRun{ModelClass, Method, Slot, {}});
+			Running.emplace_back(ModelClass, Method, Slot);
 		}
 		// The innermost one is done. Gives what it has set.
 		FAssigned End()
@@ -37,22 +39,27 @@ namespace Strata::Core
 			Running.pop_back();
 			return Assigned;
 		}
-		FRun& Innermost()
+		FRun& Innermost() noexcept
 		{
 			return Running.back();
 		}
-		const FRun& Innermost() const
+		[[nodiscard]] const FRun& Innermost() const noexcept
 		{
 			return Running.back();
+		}
+		// Whether a value is being worked out right now: until its method has set it, it reads as empty.
+		[[nodiscard]] bool IsAny() const noexcept
+		{
+			return !Running.empty();
 		}
 		// The innermost one that works this field out, with the compute method `Method`; null when none does.
-		FRun* Find(const FModelClass* ModelClass, uint32_t Slot, uint32_t Method)
+		FRun* Find(const FModelClass* ModelClass, uint32_t Slot, uint32_t Method) noexcept
 		{
-			for (auto Run = Running.rbegin(); Run != Running.rend(); ++Run)
+			for (auto& Run : std::views::reverse(Running))
 			{
-				if (Run->ModelClass == ModelClass && (Run->Slot == Slot || (Run->Method && Run->Method == Method)))
+				if (Run.ModelClass == ModelClass && (Run.Slot == Slot || ((Run.Method != 0) && Run.Method == Method)))
 				{
-					return &*Run;
+					return &Run;
 				}
 			}
 			return nullptr;
@@ -61,11 +68,11 @@ namespace Strata::Core
 		// By cache, a mark for each field that the running method reads without saying so (FModelClass::Undeclared).
 		using FMarks = std::vector<std::pair<FCache*, const uint8_t*>>;
 		// From now on an app is refused these fields and no others. Gives the ones refused until now.
-		FMarks Refuse(FMarks Marks);
+		FMarks Refuse(FMarks Marks) noexcept;
 
 	private:
-		std::vector<FRun> Running; // the innermost last
-		FMarks Refused;            // the caches whose `undeclared` is set, and to what
+		std::deque<FRun> Running{}; // the innermost last; each stays where it is as others come
+		FMarks Refused{};           // the caches whose `undeclared` is set, and to what
 	};
 
 } // namespace Strata::Core

@@ -179,10 +179,15 @@ UTF8_Encoder_EncodeText_Func  (HPDF_Encoder        encoder,
 			       HPDF_UINT           len,
 			       HPDF_UINT          *length)
 {
-    char *result = malloc(len * 2);
+    char *result = HPDF_GetMem (encoder->mmgr, len * 2);
     char *c = result;
     HPDF_ParseText_Rec  parse_state;
     HPDF_UINT i;
+
+    if (!result) {
+        *length = 0;
+        return NULL;
+    }
 
     HPDF_Encoder_SetParseText (encoder, &parse_state,
 			       (const HPDF_BYTE *)text, len);

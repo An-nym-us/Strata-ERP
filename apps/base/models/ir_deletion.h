@@ -11,6 +11,7 @@ namespace Strata
 	// again. Only the server writes these.
 	struct FIrDeletion : TModel<FIrDeletion>
 	{
+		STRATA_MODEL_CLASS(FIrDeletion)
 		static constexpr auto _name = "ir.deletion";
 		static constexpr auto _description = "Deletion in Steps";
 		static constexpr auto _rec_name = "res_model";
@@ -35,6 +36,7 @@ namespace Strata
 	// One record on its way out. A search leaves it out by looking here (Core::NotOnTheirWayOut).
 	struct FIrDeletionRecord : TModel<FIrDeletionRecord>
 	{
+		STRATA_MODEL_CLASS(FIrDeletionRecord)
 		static constexpr auto _name = "ir.deletion.record";
 		static constexpr auto _description = "Record on its Way Out";
 		static constexpr auto _rec_name = "res_id";

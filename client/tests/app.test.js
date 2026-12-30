@@ -2,8 +2,10 @@
 // and going on from there to an app begins it once, showing the "Cooking..." screen no longer stuck.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { effectScope, nextTick } from 'vue'
+import { effectScope } from 'vue'
 import { loadComponent, moduleOf } from './component.js'
+import { inTurn } from '../src/shared/in-turn.js'
+import { passTurns } from './waiting.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
@@ -26,6 +28,8 @@ const routeStub = moduleOfLines([
   `import { reactive } from '${vueUrl}'`,
   "export const route = reactive({ name: 'databases', params: {}, query: {} })",
   'export const navigated = []',
+  'export const RouterLink = {}',
+  'export const RouterView = {}',
   'export function useRoute() { return route }',
   'export function useRouter() {',
   '  return {',
@@ -41,6 +45,13 @@ const signInStub = moduleOfLines([
   "export const finishSignIn = async () => ({ told: '', model: '', id: 0 })",
 ])
 
+// The bar measures itself (fitting.js, bar-menu.test.js): here nothing has a width.
+function NothingSeen() {
+  return { observe() {}, disconnect() {} }
+}
+globalThis.ResizeObserver = NothingSeen
+globalThis.MutationObserver = NothingSeen
+
 const stubs = {
   vue: vueStub,
   'vue-router': routeStub,
@@ -48,10 +59,14 @@ const stubs = {
   '../chatter/sign-in.js': signInStub,
   '../jobs/BarJobs.vue': componentStub,
   '../chatter/BarNotices.vue': componentStub,
+  './BarDrop.vue': componentStub,
   './CompanyPicker.vue': componentStub,
+  './MenuEntry.vue': componentStub,
+  './MenuList.vue': componentStub,
+  './ActionWindow.vue': componentStub,
   '../jobs/JobWindow.vue': componentStub,
-  '../people/Login.vue': componentStub,
-  '../people/Password.vue': componentStub,
+  '../people/LoginScreen.vue': componentStub,
+  '../people/PasswordScreen.vue': componentStub,
   '../people/PasswordLink.vue': componentStub,
   '../people/TwoFactorFirst.vue': componentStub,
   '../debug/BugMenu.vue': componentStub,
@@ -61,12 +76,7 @@ const stubs = {
 const App = await loadComponent(appFile, { vue: vueStub, 'vue-router': routeStub, ...stubs })
 const { mounted } = await import(vueStub)
 const { route, navigated } = await import(routeStub)
-const settle = async () => {
-  await nextTick()
-  await new Promise((done) => setImmediate(done))
-  await nextTick()
-  await new Promise((done) => setImmediate(done))
-}
+const settle = () => passTurns(2)
 
 // Puts the session back as a fresh window on the databases address would have it, and counts what
 // the server is asked while the frame starts.
@@ -93,6 +103,7 @@ function arrange() {
     asked.menus += 1
     return []
   }
+  api.screens = async () => []
   api.info = async () => {
     asked.info += 1
     return { languages: [], inbox: false }
@@ -102,7 +113,7 @@ function arrange() {
 
 async function mountFrame() {
   const scope = effectScope()
-  const warn = console.warn
+  const {warn} = console
   console.warn = () => {}
   let frame
   try {
@@ -110,9 +121,7 @@ async function mountFrame() {
   } finally {
     console.warn = warn
   }
-  for (const hook of mounted) {
-    await hook()
-  }
+  await inTurn(mounted, (hook) => hook())
   return { frame, stop: () => scope.stop() }
 }
 

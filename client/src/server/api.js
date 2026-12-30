@@ -15,6 +15,9 @@ export const session = reactive({
   pending: 0, // requests the server has not answered yet: the bar shows a line while there are any
 })
 
+const CLASHED = -32001 // the JSON-RPC code of a 409
+const NOT_RUN = -32002 // of a call that was fine itself, but another of its batch failed
+
 // `code` is the server's word for the refusal ('login_required', 'wrong_login', 'busy', ...), or ''.
 export class ApiError extends Error {
   constructor(message, status, code = '', kind = '', details = null) {
@@ -40,19 +43,35 @@ function noteRefusal(status, code) {
   }
 }
 
+// What goes with a request beside its body: its kind, whether the window asked by itself, and for whom the page was drawn.
+function headersOf(body, byItself) {
+  const kind = body instanceof Blob ? 'application/octet-stream' : 'application/json' // a piece of a file
+  return {
+    ...(body === undefined ? {} : { 'Content-Type': kind }),
+    ...(byItself ? { 'Asked-By-Itself': '1' } : {}),
+    ...(session.user && session.user.uid ? { 'Asked-For-User': String(session.user.uid) } : {}),
+  }
+}
+
+// The error a refusal is thrown as, once the session knows of it.
+function errorOf(status, data) {
+  const error = (data && data.error) || {}
+  noteRefusal(status, error.code || '')
+  return new ApiError(error.message || `The server answered ${status}`, status, error.code || '', error.name || '', error.details || null)
+}
+
 // `quiet`: asked for by nobody in particular (once a minute), so the bar shows no line for it. `byItself`: and the window asked
 // it, not the person, so their login does not last longer for it.
 async function send(method, path, body, quiet = false, byItself = false) {
   let response
   let data = null
-  const bytes = body instanceof Blob // a piece of a file
   session.pending += quiet ? 0 : 1
   try {
     try {
       response = await fetch(`/api${path}`, {
         method,
-        headers: { ...(body === undefined ? {} : { 'Content-Type': bytes ? 'application/octet-stream' : 'application/json' }), ...(byItself ? { 'Asked-By-Itself': '1' } : {}), ...(session.user && session.user.uid ? { 'Asked-For-User': String(session.user.uid) } : {}) },
-        body: body === undefined || bytes ? body : JSON.stringify(body),
+        headers: headersOf(body, byItself),
+        body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
       })
     } catch {
       throw new ApiError('The server cannot be reached. Is "strata serve" running?', 0)
@@ -66,10 +85,7 @@ async function send(method, path, body, quiet = false, byItself = false) {
     session.pending -= quiet ? 0 : 1
   }
   if (!response.ok) {
-    const code = (data && data.error && data.error.code) || ''
-    noteRefusal(response.status, code)
-    const error = (data && data.error) || {}
-    throw new ApiError(error.message || `The server answered ${response.status}`, response.status, code, error.name || '', error.details || null)
+    throw errorOf(response.status, data)
   }
   return data
 }
@@ -95,6 +111,10 @@ export const api = {
   // was mailed, else `key` is to pass on); whether the login page offers one to who forgot theirs, and asking for it; and
   // choosing the password with one (the answer's `login` is the one to log in with).
   makePasswordLink: (id, own) => send('POST', '/session/password/link', { id, password: own }),
+  // Who manages users says that the e-mail address of user `id`, as it was shown, counts for these links, giving their own
+  // password; and where one's own links go while a new address awaits that ({ until }, or {}).
+  confirmAddress: (id, email, own) => send('POST', '/session/password/address', { id, email, password: own }),
+  ownAddress: () => send('GET', '/session/password/address'),
   forgotOffered: () => send('GET', '/session/password/forgot'),
   askForgotLink: (login) => send('POST', '/session/password/forgot', { login }),
   chooseWithLink: (key, fresh) => send('POST', '/session/password/choose', { key, new: fresh }),
@@ -138,11 +158,25 @@ export const api = {
   endTwoFactor: (password, id = 0) => send('POST', '/session/twofactor/off', id ? { password, id } : { password }),
   info: () => send('GET', ''),
   menus: () => (session.lang ? send('POST', '/menus', spoken()) : send('GET', '/menus')),
+  screens: () => (session.lang ? send('POST', '/screens', spoken()) : send('GET', '/screens')), // the apps' own (ir.client.screen)
   action: (id) => (session.lang ? send('POST', `/actions/${id}`, spoken()) : send('GET', `/actions/${id}`)),
   // search, count, read, create, write, unlink, default_get, name_search,
   // onchange, read_group, get_views, export, import, and `call/<method>`.
   model: (model, action, body, quiet) => send('POST', `/models/${encodeURIComponent(model)}/${action}`, bodyOf(action, body), quiet, quiet),
+  // What a model is: its fields for this person, and `name_field`, the one its records are called by, where they may see it.
+  describe: (model) => send('GET', `/models/${encodeURIComponent(model)}`, undefined, true),
   bodyOf,
+  // Several calls, each [model, action, body], in one transaction: all of them are kept, or none. Gives their answers in order.
+  together: async (calls) => {
+    const said = await send('POST', '/rpc/atomic', calls.map(([model, action, body], id) => ({ jsonrpc: '2.0', id, method: `${model}.${action}`, params: bodyOf(action, body) })))
+    const answers = [].concat(said) // a refusal of the whole is no list
+    const failed = answers.filter((one) => one.error)
+    if (failed.length) {
+      const { code, message } = (failed.find((one) => one.error.code !== NOT_RUN) || failed[0]).error
+      throw new ApiError(message, code === CLASHED ? 409 : 0)
+    }
+    return answers.map((one) => one.result)
+  },
   // What is different now on the screens that are open (live.js).
   live: (body) => send('POST', '/live', body, true),
   // The apps of the server, for administrators; what changes them ('look', 'sale/install') answers the new list.
@@ -150,7 +184,7 @@ export const api = {
   changeApps: (what, body = {}) => send('POST', `/apps/${what}`, spoken(body)),
   // The certificate given on the Settings screen, for Settings administrators: what is kept; files to check and keep
   // ({ certificate, key, password }, the files as base64); or forgetting it ('forget').
-  certificate: (body, what = '') => (body === undefined && !what ? send('GET', '/certificate') : send('POST', `/certificate${what ? '/' + what : ''}`, body || {})),
+  certificate: (body, what = '') => (body === undefined && !what ? send('GET', '/certificate') : send('POST', `/certificate${what ? `/${what}` : ''}`, body || {})),
   // A file the person chose, as rows of text ('read'), or rows as a file ('write').
   sheets: (action, body) => send('POST', `/sheets/${action}`, spoken(body)),
   // A file being added (files.js): said first, then sent piece by piece, with a small copy where it is a picture.

@@ -2,12 +2,26 @@
 // methods it overrides in the order the apps' versions run; the apps that extend its own models; and the screens of others
 // it changes, with what in them each change is anchored on.
 #include "server/ServerApps.h"
+#include "Strata/Base.h"
+#include "Strata/Host.h"
+#include "Strata/Server.h"
+#include "basics/Values.h"
+#include "models/Definitions.h"
+#include "models/Field.h"
+#include "models/ModelClass.h"
 #include "models/Registry.h"
+#include "server/ServerReply.h"
+#include "server/ServerRequest.h"
 
 #include "views/InheritedViews.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <map>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Strata::Server
 {
@@ -51,7 +65,8 @@ namespace Strata::Server
 		// beside another app's, with every app's version, the one that runs first first.
 		FJson ModelChanges(const Core::FModelClass& Model, const std::string& App)
 		{
-			FJson Fields = FJson::array(), Methods = FJson::array();
+			FJson Fields = FJson::array();
+			FJson Methods = FJson::array();
 			for (const Core::FField& Field : Model.Fields)
 			{
 				if (Has(Field.Apps, App))
@@ -83,7 +98,7 @@ namespace Strata::Server
 		std::map<st_id, std::string> ExternalIds(const Strata::FEnv& System, std::string_view Model, const FDomain& More)
 		{
 			std::map<st_id, std::string> Out;
-			for (const FRecordset Row : Base::Search(System["ir.model.data"], FDomain{{"model", ST_EQ, std::string(Model)}} && More))
+			for (const FRecordset&& Row : Base::Search(System["ir.model.data"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = std::string(Model)}} && More))
 			{
 				Out[Row.Get("res_id").AsInt()] = std::string(Row.Get("module").AsStr()) + "." + std::string(Row.Get("name").AsStr());
 			}
@@ -94,15 +109,16 @@ namespace Strata::Server
 		FJson ScreenChanges(const Strata::FEnv& Asking, const std::string& App)
 		{
 			const Strata::FEnv System = Asking.Sudo(); // access: the caller holds Settings (ChangeApps), who reads every screen anyway
-			const std::map<st_id, std::string> Own = ExternalIds(System, "ir.ui.view", FDomain{{"module", ST_EQ, App}});
+			const std::map<st_id, std::string> Own = ExternalIds(System, "ir.ui.view", FDomain{{.Field = "module", .OperatorCode = ST_EQ, .Value = App}});
 			std::vector<st_id> Ids;
+			Ids.reserve(Own.size());
 			for (const auto& [Id, Name] : Own)
 			{
 				Ids.push_back(Id);
 			}
 			FJson Out = FJson::array();
 			const std::map<st_id, std::string> All = ExternalIds(System, "ir.ui.view", FDomain());
-			for (const FRecordset View : System["ir.ui.view"].Browse(Ids).Exists())
+			for (const FRecordset&& View : System["ir.ui.view"].Browse(Ids).Exists())
 			{
 				const FRecordset Target = View.Related("inherit_id");
 				const auto Named = All.find(Target.Id());
@@ -126,7 +142,8 @@ namespace Strata::Server
 		{
 			RefuseRequest(422, "'" + App + "' is not installed");
 		}
-		FJson Changes = FJson::array(), ChangedBy = FJson::array();
+		FJson Changes = FJson::array();
+		FJson ChangedBy = FJson::array();
 		for (const auto& Model : ClientRequest.Env()->ModelRegistry->AllModels())
 		{
 			const std::string Maker = MakerOf(*Model);

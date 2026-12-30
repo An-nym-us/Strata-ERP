@@ -4,11 +4,12 @@
 // on the database, open environments, and inspect the result.
 #pragma once
 
-#include "Abi.h"
+#include "Abi.h" // IWYU pragma: export
 
+#include <cstdint>
 #include <memory>
-#include <string_view>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Strata::Host
@@ -16,7 +17,7 @@ namespace Strata::Host
 
 	struct FEnvDeleter
 	{
-		void operator()(st_env* Env) const;
+		void operator()(st_env* Env) const noexcept;
 	};
 	using FEnvPtr = std::unique_ptr<st_env, FEnvDeleter>;
 
@@ -38,30 +39,50 @@ namespace Strata::Host
 	{
 		std::string Name; // its file name without extension, which the build makes the app's name
 		std::string Why;
-		bool bWeak = false; // only for the protections it was built without: RunWeak() takes it all the same
+		bool bWeak = false;     // only for the protections it was built without: RunWeak() takes it all the same
+		bool bUnlisted = false; // the list of what may be loaded does not have it, or there is no list
 	};
 
 	// Something wrong between the mounted apps, their libraries and the database.
 	struct FAppProblem
 	{
-		enum EKind
+		enum class EKind : std::uint8_t
 		{
 			Error,   // refused: the database is not opened (the server does not start), the app is not installed
 			Warning, // it runs, but its library was built against other code than what is mounted now
 			Note     // a choice the admin made, said so it is not forgotten
 		};
+		using enum EKind;
 		EKind Kind = Error;
-		std::string App; // the app it is about
-		std::string Text;
+		std::string App{}; // the app it is about
+		std::string Text{};
 	};
 
 	struct FFieldInfo
 	{
 		bool bFound = false;
-		std::string Type, Label, DefaultValue, Selection, Apps, Comodel, Relation;
-		std::string Column1, Column2; // many2many: the relation table's columns for this model's record and for the linked one
-		std::string Depends;          // for a computed field: what it is worked out from, comma separated
+		std::string Type{}, Label{}, DefaultValue{}, Selection{}, Apps{}, Comodel{}, Relation{};
+		std::string Column1{}, Column2{}; // many2many: the relation table's columns for this model's record and for the linked one
+		std::string Depends{};            // for a computed field: what it is worked out from, comma separated
 		bool bRequired = false, bReadonly = false, bInherited = false, bComputed = false, bStored = false;
+	};
+
+	// The program's work with Strata, from here to the end of the block it is made in: made first in main(), so that all it
+	// works with ends there, by an early return or an exception as well, while the rest of the program still stands. One at
+	// a time, and nothing below works without one. Throws when STRATA_MEMORY_MB is not a whole number of megabytes.
+	class FProgramRun
+	{
+	public:
+		FProgramRun() noexcept(false);
+		~FProgramRun();
+		FProgramRun(const FProgramRun&) = delete;
+		FProgramRun& operator=(const FProgramRun&) = delete;
+		FProgramRun(FProgramRun&&) = delete;
+		FProgramRun& operator=(FProgramRun&&) = delete;
+
+	private:
+		struct FImpl;
+		std::unique_ptr<FImpl> Impl;
 	};
 
 	const st_host_api* Api();
@@ -75,6 +96,14 @@ namespace Strata::Host
 	// one ("sale-1.3.dll"), since a library that runs cannot be written over; of several versions the
 	// newest is mounted. That of an installed app waits until the app is upgraded. Gives what was found.
 	std::vector<std::string> LookAgain(std::vector<std::string>& Errors);
+	// From now on a library is loaded only when the list in this file names it with the SHA-256 of its bytes (`strata apps
+	// allow` writes one; it is read again whenever a library is). An empty name: every library of the folders given is
+	// loaded, as a test or a developer's own computer has it, and as it is before the first call.
+	void LoadOnlyListed(const std::string& ListFile);
+	// From now on that list and the folders are read no more, until the next start: LookAgain() finds nothing, and what is written
+	// to the list counts for nothing. For a server strangers use.
+	void ReadAppsNoMore();
+	bool LooksForNewApps();
 	bool RegisterStatic(st_entry_fn Entry, std::string& ErrorText);
 	std::vector<FAppInfo> Apps();
 	std::vector<FRefused> Refused();
@@ -93,7 +122,7 @@ namespace Strata::Host
 	// "memory": nothing of that is kept, and no server takes it.)
 	bool Open(const std::string& Storage, std::string& ErrorText);
 	bool Close(std::string& ErrorText); // refused while environments are open
-	bool Install(const std::vector<std::string>& Apps, std::string& ErrorText);
+	bool Install(const std::vector<std::string>& Names, std::string& ErrorText);
 	// Takes an app away with all it keeps: its tables, the columns it added to other apps' tables, and the
 	// records its files brought. There is no way back but a backup. It is all done or, when something fails, nothing.
 	bool Uninstall(const std::string& App, std::string& ErrorText);
@@ -106,13 +135,16 @@ namespace Strata::Host
 	};
 	bool WhatUninstallDeletes(const std::string& App, std::vector<FDeletedRecords>& Deleted, std::string& ErrorText);
 	// Loads the data files of installed apps again, and runs the migration steps
-	// of any whose stored version is older than the one mounted. A newer library
-	// that waits (LookAgain) takes over first; when that fails, the one before it
-	// goes on. Opening the database does this by itself for every app whose version changed.
-	bool Upgrade(const std::vector<std::string>& Apps, std::string& ErrorText);
+	// of any whose stored version is older than the one mounted. Every installed app that
+	// inherits one of them (depends on it, straight or through another app; all of them do on
+	// base) is taken along, after it. A newer library that waits (LookAgain) takes over first.
+	// When one fails, all stay as they were. Opening the database does this by itself for
+	// every app whose version or build changed.
+	bool Upgrade(const std::vector<std::string>& Names, std::string& ErrorText);
 	// Takes up a change of apps that another server of the same database made: installed, taken away, switched off or
-	// upgraded. Nothing when there is none, or no database is open. Refused when an app was upgraded to a version whose
-	// library this server does not have: the classes stay as they were.
+	// upgraded. Nothing when there is none, no database is open, or a server is changing them at this moment (the next call
+	// finds what it did). Refused when this server does not have the library of an app at the version and build the database
+	// was set up with: the classes stay as they were.
 	bool FollowStoredApps(std::string& ErrorText);
 	// App dependencies. Opening a database refuses, listing every problem, when an installed
 	// app's library is missing, could not be mounted (built for another interface), is older
@@ -178,9 +210,9 @@ namespace Strata::Host
 	// The most memory one environment may hold for the records it has read, in
 	// megabytes; 0 is no limit. Work that goes over is stopped with an error that
 	// says to go a batch at a time. Starts from the environment variable STRATA_MEMORY_MB.
-	void SetMemoryLimit(size_t Megabytes);
+	void SetMemoryLimit(size_t Megabytes) noexcept;
 	std::vector<std::string> Chain(const std::string& Model, const std::string& Method);
-	FFieldInfo Field(const std::string& Model, const std::string& Field);
+	FFieldInfo Field(const std::string& Model, const std::string& Name);
 	std::string Describe();
 
 } // namespace Strata::Host

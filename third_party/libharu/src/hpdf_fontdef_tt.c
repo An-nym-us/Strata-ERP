@@ -1197,7 +1197,7 @@ HPDF_TTFontDef_GetGlyphid  (HPDF_FontDef   fontdef,
         HPDF_UINT idx = attr->cmap.id_range_offset[i] / 2 +
             (unicode - attr->cmap.start_count[i]) - (seg_count - i);
 
-        if (idx > attr->cmap.glyph_id_array_count) {
+        if (idx >= attr->cmap.glyph_id_array_count) {
             HPDF_PTRACE((" HPDF_TTFontDef_GetGlyphid[%u] %u > %u\n",
                         i, idx, (HPDF_UINT)attr->cmap.glyph_id_array_count));
             return 0;

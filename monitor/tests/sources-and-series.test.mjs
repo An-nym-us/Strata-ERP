@@ -3,22 +3,23 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { isValidSourceName } from '../src/names.mjs'
-import { readSeriesParameters, thinEvenly } from '../src/series.mjs'
-import { summarizeSources, sourceLiveness } from '../src/sources.mjs'
+import { MAX_SERIES_MINUTES, RAW_SERIES_MAX_MINUTES, TEN_SECOND_SERIES_MAX_MINUTES, readSeriesParameters, resolutionForMinutes, thinEvenly } from '../src/series.mjs'
+import { sourceLiveness, summarizeSources } from '../src/sources.mjs'
 
-test('live becomes late and then silent strictly from an injected clock', () => {
+test('live becomes late after 2 seconds and silent after 5 seconds, strictly from an injected clock', () => {
   const heard = new Date('2026-01-01T00:00:00.000Z')
   const at = (milliseconds) => new Date(heard.getTime() + milliseconds)
   assert.deepEqual(sourceLiveness(heard, heard), { state: 'live', lastHeardSeconds: 0 })
-  assert.equal(sourceLiveness(heard, at(15000)).state, 'live')
-  assert.equal(sourceLiveness(heard, at(15001)).state, 'late')
-  assert.equal(sourceLiveness(heard, at(30000)).state, 'late')
-  assert.equal(sourceLiveness(heard, at(30001)).state, 'silent')
+  assert.equal(sourceLiveness(heard, at(2000)).state, 'live')
+  assert.equal(sourceLiveness(heard, at(2001)).state, 'late')
+  assert.equal(sourceLiveness(heard, at(5000)).state, 'late')
+  assert.equal(sourceLiveness(heard, at(5001)).state, 'silent')
   assert.deepEqual(sourceLiveness(null, heard), { state: 'silent', lastHeardSeconds: null })
   assert.equal(sourceLiveness(at(5000), heard).state, 'live')
+  assert.deepEqual(sourceLiveness(at(5001), heard), { state: 'silent', lastHeardSeconds: null }) // heard by a clock that was ahead
   assert.equal(sourceLiveness(heard, at(40000), 45).state, 'late')
   assert.equal(sourceLiveness(heard, at(45001), 45).state, 'silent')
-  assert.equal(sourceLiveness(heard, at(70000)).lastHeardSeconds, 70)
+  assert.equal(sourceLiveness(heard, at(7000)).lastHeardSeconds, 7)
 })
 
 test('overview rows carry state, last-heard seconds and latest numbers', () => {
@@ -44,15 +45,26 @@ test('overview rows carry state, last-heard seconds and latest numbers', () => {
   assert.equal(overview[1].last_seen, null)
 })
 
-test('series parameters accept only valid source, kind and 1..1440 whole minutes', () => {
+test('series parameters accept only valid source, kind and 1..129600 whole minutes', () => {
   assert.deepEqual(readSeriesParameters(new URLSearchParams('source=erp-1&kind=strata&minutes=1')), { source: 'erp-1', kind: 'strata', minutes: 1 })
   assert.deepEqual(readSeriesParameters(new URLSearchParams('source=erp.db&kind=postgres&minutes=1440')), { source: 'erp.db', kind: 'postgres', minutes: 1440 })
-  for (const minutes of ['0', '1441', '-1', '1.5', 'abc', '', '1e2']) {
-    assert.throws(() => readSeriesParameters(new URLSearchParams(`source=erp-1&kind=strata&minutes=${minutes}`)), /minutes/)
+  assert.deepEqual(readSeriesParameters(new URLSearchParams('source=erp-1&kind=strata&minutes=1441')), { source: 'erp-1', kind: 'strata', minutes: 1441 })
+  assert.deepEqual(readSeriesParameters(new URLSearchParams(`source=erp-1&kind=strata&minutes=${MAX_SERIES_MINUTES}`)), { source: 'erp-1', kind: 'strata', minutes: MAX_SERIES_MINUTES })
+  for (const minutes of ['0', '129601', '-1', '1.5', 'abc', '', '1e2']) {
+    assert.throws(() => readSeriesParameters(new URLSearchParams(`source=erp-1&kind=strata&minutes=${minutes}`)), /minutes/u)
   }
-  assert.throws(() => readSeriesParameters(new URLSearchParams('source=erp-1&kind=other&minutes=15')), /kind/)
-  assert.throws(() => readSeriesParameters(new URLSearchParams('source=bad/name&kind=strata&minutes=15')), /source/)
-  assert.throws(() => readSeriesParameters(new URLSearchParams('source=erp-1&kind=strata')), /minutes/)
+  assert.throws(() => readSeriesParameters(new URLSearchParams('source=erp-1&kind=other&minutes=15')), /kind/u)
+  assert.throws(() => readSeriesParameters(new URLSearchParams('source=bad/name&kind=strata&minutes=15')), /source/u)
+  assert.throws(() => readSeriesParameters(new URLSearchParams('source=erp-1&kind=strata')), /minutes/u)
+})
+
+test('series resolution picks raw samples up to an hour, ten-second rollups up to two days and minute rollups beyond', () => {
+  assert.equal(RAW_SERIES_MAX_MINUTES, 60)
+  assert.equal(TEN_SECOND_SERIES_MAX_MINUTES, 2880)
+  assert.equal(MAX_SERIES_MINUTES, 129600)
+  for (const [minutes, expected] of [[1, 1], [15, 1], [60, 1], [61, 10], [360, 10], [1440, 10], [2880, 10], [2881, 60], [10080, 60], [43200, 60], [129600, 60]]) {
+    assert.equal(resolutionForMinutes(minutes), expected, String(minutes))
+  }
 })
 
 test('source names refuse dot-only segments that a URL would normalize away', () => {
@@ -61,8 +73,8 @@ test('source names refuse dot-only segments that a URL would normalize away', ()
   assert.equal(isValidSourceName('...'), true)
   assert.equal(isValidSourceName('.hidden'), true)
   assert.equal(isValidSourceName('erp.1'), true)
-  assert.throws(() => readSeriesParameters(new URLSearchParams('source=.&kind=strata&minutes=15')), /source/)
-  assert.throws(() => readSeriesParameters(new URLSearchParams('source=..&kind=strata&minutes=15')), /source/)
+  assert.throws(() => readSeriesParameters(new URLSearchParams('source=.&kind=strata&minutes=15')), /source/u)
+  assert.throws(() => readSeriesParameters(new URLSearchParams('source=..&kind=strata&minutes=15')), /source/u)
 })
 
 test('thinning keeps endpoints, spreads points evenly and never exceeds the limit', () => {

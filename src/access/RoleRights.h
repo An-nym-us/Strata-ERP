@@ -4,9 +4,11 @@
 
 #include "access/Access.h"
 
+#include <array>
 #include <compare>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -17,33 +19,22 @@ namespace Strata::Core
 	class FRights;
 
 	// The operations on a model: the field of an access row that switches each on, and its word. In the order of the st_perm bits.
-	inline constexpr std::pair<const char*, const char*> Operations[] = {{"perm_read", "read"}, {"perm_write", "write"}, {"perm_create", "create"}, {"perm_unlink", "unlink"}};
+	inline constexpr std::array<std::pair<const char*, const char*>, 4> Operations{{{"perm_read", "read"}, {"perm_write", "write"}, {"perm_create", "create"}, {"perm_unlink", "unlink"}}};
 
 	// One thing a role can allow, remove or forbid: an operation on a model (by its
 	// ir.model id), or a record rule (Operation 0, by its ir.rule id).
 	struct FItem
 	{
 		st_id Target = 0;
-		const char* Operation = nullptr;
+		uint8_t Operation = 0; // its st_perm bit, never its word: two files need not have a word at one address (825)
 		auto operator<=>(const FItem&) const = default;
-		// The operation as its st_perm bit; 0 for a record rule.
-		uint8_t OperationBit() const
-		{
-			uint8_t Bit = 0;
-			for (uint32_t Which = 0; Which < 4; ++Which)
-			{
-				Bit |= Operations[Which].second == Operation ? static_cast<uint8_t>(1u << Which) : uint8_t(0);
-			}
-			return Bit;
-		}
 	};
 
 	// The access rows in force: an archived row gives and takes nothing (Odoo reads only active
 	// ones), also when the context asks searches for archived records (active_test false).
-	inline const FDomain& ActiveAccessRows()
+	inline FDomain ActiveAccessRows()
 	{
-		static const FDomain Active{{"active", ST_EQ, true}};
-		return Active;
+		return {{.Field = "active", .OperatorCode = ST_EQ, .Value = true}};
 	}
 
 	// What one role says itself, by mode ("allow", "remove", "forbid").
@@ -67,7 +58,7 @@ namespace Strata::Core
 	// so a remove holds for the role and those built on it, and a forbid for every role built on it.
 	struct FRoleRights
 	{
-		std::set<FItem> Allow, Forbid;
+		std::set<FItem> Allow{}, Forbid{};
 	};
 	// Works that out from the tables, each role once however many are built on it.
 	class FRoleReader
@@ -78,12 +69,19 @@ namespace Strata::Core
 			: SystemEnv(InSystemEnv)
 		{
 		}
-		const FRoleRights& RightsOf(st_id Role);
+		FRoleReader(const FRoleReader&) = delete;
+		FRoleReader& operator=(const FRoleReader&) = delete;
+		FRoleReader(FRoleReader&&) = delete;
+		FRoleReader& operator=(FRoleReader&&) = delete;
+		~FRoleReader() = default;
+		std::shared_ptr<const FRoleRights> RightsOf(st_id Role);
 
 	private:
+		// What a role says itself, on top of the roles it is built on, which are all in `Known`.
+		[[nodiscard]] std::shared_ptr<const FRoleRights> PutTogether(st_id Role, const std::vector<st_id>& Bases) const;
+
 		const Strata::FEnv SystemEnv;
-		std::map<st_id, FRoleRights> Known; // the roles worked out already
-		std::set<st_id> Busy;               // and those being worked out
+		std::map<st_id, std::shared_ptr<const FRoleRights>> Known{}; // the roles worked out already
 	};
 
 	// What a role may do, as the Settings screen shows it (res.groups' access_summary): for each

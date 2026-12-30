@@ -20,14 +20,14 @@ namespace Strata::Core
 
 		void Add(uint32_t Model, uint32_t Slot, st_id Id, FVal Value)
 		{
-			Waiting.push_back(FWaiting{Model, Slot, Id, std::move(Value)});
+			Waiting.push_back(FWaiting{.Model = Model, .Slot = Slot, .Id = Id, .Value = std::move(Value)});
 		}
-		bool IsEmpty() const
+		[[nodiscard]] bool IsEmpty() const noexcept
 		{
 			return Waiting.empty();
 		}
 		// There are enough for a batch: more of them only take memory.
-		bool IsFull() const
+		[[nodiscard]] bool IsFull() const noexcept
 		{
 			return Waiting.size() >= 100000;
 		}
@@ -43,7 +43,7 @@ namespace Strata::Core
 			return Taken;
 		}
 		// What they came from was taken back.
-		void Forget()
+		void Forget() noexcept
 		{
 			Waiting.clear();
 		}
@@ -55,7 +55,7 @@ namespace Strata::Core
 			st_id Id;
 			FVal Value;
 		};
-		std::vector<FWaiting> Waiting; // the newest last
+		std::vector<FWaiting> Waiting{}; // the newest last
 	};
 
 } // namespace Strata::Core

@@ -12,7 +12,9 @@
 
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,8 +24,8 @@ namespace Strata::Server
 {
 	using namespace Strata::Core;
 
-	// LimitRequestTime's seconds (Strata/Server.h); background jobs have none (FRequest::LiftTimeLimit).
-	inline std::atomic<int> GRequestSeconds{120};
+	// LimitRequestTime's seconds (Strata/Server.h); background jobs have their own (FRequest::LimitAsJob).
+	extern std::atomic<int> GRequestSeconds;
 	// A statement of `Env` that takes longer than GRequestSeconds is stopped: a request's, signed in or a stranger's.
 	void LimitToRequestTime(Core::FEnv* Env);
 
@@ -33,22 +35,21 @@ namespace Strata::Server
 	{
 	public:
 		explicit FRequest(const Core::Auth::FWho& Who);
-		// The work of a background job, which takes as long as it needs: what is long is sent there for that.
-		void LiftTimeLimit()
-		{
-			OwnEnv->Transaction.LimitTime(0);
-		}
+		// The work of a background job, where what is long is sent: only the limit on jobs counts (Jobs::LimitWork).
+		void LimitAsJob();
 		~FRequest();
 		FRequest(const FRequest&) = delete;
 		FRequest& operator=(const FRequest&) = delete;
+		FRequest(FRequest&&) = delete;
+		FRequest& operator=(FRequest&&) = delete;
 
-		Core::FEnv* Env() const
+		[[nodiscard]] Core::FEnv* Env() const noexcept
 		{
 			return OwnEnv;
 		}
 		// The environment of the request this thread is answering, or none: what tells whether a model or a
 		// field is there for the person asking (Core::KnowsModel, Core::FieldShown).
-		static Core::FEnv* AskingEnv()
+		static Core::FEnv* AskingEnv() noexcept
 		{
 			return Asking;
 		}
@@ -62,16 +63,72 @@ namespace Strata::Server
 
 		// Room for what values and domains only point at; it lasts as long as the request.
 		std::vector<st_id>& NewIds();
+		std::vector<st_value>& NewValues();
 		FDomain& NewDomain();
 		const st_domain* Keep(const st_domain& Domain);
+
+		// Does `Work` in an environment beside the request's own, which it takes the place of meanwhile: for the same person, in
+		// the same transaction. What it held of records is gone afterwards, so work done a piece at a time holds one piece.
+		void WorkBeside(const std::function<void()>& Work);
+		// Models of which the answer was made from more records than the request's environment holds: those read beside it, and
+		// those only their ids were wanted of.
+		void NoteManyRead(const FModelClass* Model)
+		{
+			ManyRead.insert(Model->NameText);
+		}
+		[[nodiscard]] const std::set<std::string>& ModelsOfManyRead() const noexcept
+		{
+			return ManyRead;
+		}
+
+		// How many commands ([4, id] and the like) the lists of this request give, with `More`, each once for every record they
+		// are carried out for (ServerInput.cpp says how many it may).
+		size_t CountCommands(size_t More) noexcept
+		{
+			return Commands += More * ValuesFor;
+		}
+		// The same for records named in a list, all of which one record links to in one go.
+		size_t CountLinks(size_t More) noexcept
+		{
+			return Links += More * ValuesFor;
+		}
+		[[nodiscard]] size_t ReadsValuesFor() const noexcept
+		{
+			return ValuesFor;
+		}
+
+		// For as long as this lives the values read are for so many records, all of them for each. For 0, their commands are not
+		// counted: an import makes them of the rows of its file, and there are no more of them than it has rows.
+		class FReadingFor
+		{
+		public:
+			FReadingFor(FRequest& InRequest, size_t Many) noexcept
+				: Request(InRequest), Before(std::exchange(InRequest.ValuesFor, Many))
+			{
+			}
+			~FReadingFor()
+			{
+				Request.ValuesFor = Before; // a batch goes on with the same request
+			}
+			FReadingFor(const FReadingFor&) = delete;
+			FReadingFor& operator=(const FReadingFor&) = delete;
+			FReadingFor(FReadingFor&&) = delete;
+			FReadingFor& operator=(FReadingFor&&) = delete;
+
+		private:
+			FRequest& Request;
+			size_t Before;
+		};
 
 		// Nothing a request did is kept unless this succeeds. A change that takes from the user a right over access they had
 		// (Core::RightsOverAccess) is refused, so that they are asked first, unless they said to save it anyway.
 		void KeepChanges();
+		// The first half of it, for work whose changes are kept elsewhere (a background job's end keeps them).
+		void AskBeforeLosingAccess() const;
 		// What the person is told before such a save.
 		static std::string LosingOwnAccess();
 		// {"context": {"lose_own_access": true}}: the person was asked and saves anyway.
-		void LetLoseOwnAccess()
+		void LetLoseOwnAccess() noexcept
 		{
 			bMayLoseOwnAccess = true;
 		}
@@ -82,7 +139,7 @@ namespace Strata::Server
 		class FFillingIn
 		{
 		public:
-			explicit FFillingIn(FRequest& InRequest)
+			explicit FFillingIn(FRequest& InRequest) noexcept
 				: Request(InRequest)
 			{
 				Request.bForm = true;
@@ -93,11 +150,13 @@ namespace Strata::Server
 			}
 			FFillingIn(const FFillingIn&) = delete;
 			FFillingIn& operator=(const FFillingIn&) = delete;
+			FFillingIn(FFillingIn&&) = delete;
+			FFillingIn& operator=(FFillingIn&&) = delete;
 
 		private:
 			FRequest& Request;
 		};
-		bool IsForm() const
+		[[nodiscard]] bool IsForm() const noexcept
 		{
 			return bForm;
 		}
@@ -105,16 +164,20 @@ namespace Strata::Server
 	private:
 		static thread_local Core::FEnv* Asking;
 
-		Core::FRequestNamesScope RequestNames; // what the request names that no code knows; before all that may hold such a name
+		Core::FRequestNamesScope RequestNames{}; // what the request names that no code knows; before all that may hold such a name
 		Host::FEnvPtr Handle;
 		Core::FEnv* OwnEnv;
-		bool bForm = false;
+		size_t Commands = 0, Links = 0, ValuesFor = 1;
 		uint8_t RightsAtStart = 0; // over access (Core::RightsOverAccess), before anything was changed
+		bool bForm = false;
 		bool bMayLoseOwnAccess = false;
-		std::deque<std::vector<st_id>> Lists;
-		std::deque<FDomain> Domains;
-		std::deque<st_domain> RawDomains;
-		std::map<std::pair<const FModelClass*, st_id>, std::string> Names; // display names looked up so far
+		std::deque<std::vector<st_id>> Lists{};
+		std::deque<std::vector<st_value>> ValueLists{};
+		std::deque<FDomain> Domains{};
+		std::deque<st_domain> RawDomains{};
+		using FNames = std::map<std::pair<const FModelClass*, st_id>, std::string>;
+		FNames Names{}; // display names looked up so far
+		std::set<std::string> ManyRead{};
 	};
 
 	// The language a request asks for with {"context": {"lang": "fr"}}, for the routes that are not about one model.
@@ -125,9 +188,11 @@ namespace Strata::Server
 		~FSpoken();
 		FSpoken(const FSpoken&) = delete;
 		FSpoken& operator=(const FSpoken&) = delete;
+		FSpoken(FSpoken&&) = delete;
+		FSpoken& operator=(FSpoken&&) = delete;
 
 	private:
-		const std::string Before = Core::GLang;
+		const Core::FLanguageName Before = Core::GLang;
 	};
 
 	// Whether the person asking administers the database (Settings). Only they are told which apps

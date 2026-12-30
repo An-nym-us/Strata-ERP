@@ -15,7 +15,9 @@ namespace Strata::Server::Exchange
 	// A request that is not put together as these functions ask.
 	struct FMalformed : FError
 	{
+		FMalformed() = delete; // it says what is wrong
 		using FError::FError;
+		[[nodiscard]] const char* what() const noexcept override;
 	};
 
 	using FProgress = std::function<void(int64_t Done, int64_t Total)>; // told as it goes how many lines are behind it
@@ -29,9 +31,9 @@ namespace Strata::Server::Exchange
 	// {"fields": ["name", "partner_id/city"], "format": "xlsx" or "csv", "compatible": true}: a file of
 	// these records. "compatible" heads the columns with the fields' own names, as an import takes them. For
 	// holders of base.group_allow_export. `Progress` is told how many of the records are written.
-	FExportedFile ExportFile(Core::FEnv* Env, Core::FModelClass* Model, const FRecordset& Records, const FJson& In, const FProgress& Progress = nullptr);
+	FExportedFile ExportFile(Core::FEnv* Env, const Core::FModelClass* Model, const FRecordset& Records, const FJson& In, const FProgress& Progress = nullptr);
 	// The same, as {"name", "data" (base64), "rows"}.
-	FJson Export(Core::FEnv* Env, Core::FModelClass* Model, const FRecordset& Records, const FJson& In);
+	FJson Export(Core::FEnv* Env, const Core::FModelClass* Model, const FRecordset& Records, const FJson& In);
 
 	// Turns {"field": value} as a client sends it into values to save, with the same checks.
 	using FValuesOf = std::function<FVals(const Core::FModelClass*, const FJson&)>;

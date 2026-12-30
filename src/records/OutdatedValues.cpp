@@ -1,5 +1,11 @@
 // The stored computed values that are out of date: noted, and taken to be worked out.
 #include "records/OutdatedValues.h"
+#include "Strata/Sdk.h"
+
+#include <cstdint>
+#include <optional>
+#include <set>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -15,6 +21,7 @@ namespace Strata::Core
 				News.push_back(Id);
 			}
 		}
+		Number += News.size();
 		return News;
 	}
 
@@ -24,7 +31,7 @@ namespace Strata::Core
 		{
 			for (const st_id Id : Ids)
 			{
-				Field->second.erase(Id);
+				Number -= Field->second.erase(Id);
 			}
 		}
 	}
@@ -33,14 +40,19 @@ namespace Strata::Core
 	{
 		if (const auto Field = Waiting.find({Model, Slot}); Field != Waiting.end())
 		{
-			Field->second.erase(Id);
+			Number -= Field->second.erase(Id);
 		}
 	}
 
 	std::vector<st_id> FOutdatedValues::Take(uint32_t Model, uint32_t Slot)
 	{
 		const auto Field = Waiting.extract({Model, Slot});
-		return Field ? std::vector<st_id>(Field.mapped().begin(), Field.mapped().end()) : std::vector<st_id>();
+		if (!Field)
+		{
+			return {};
+		}
+		Number -= Field.mapped().size();
+		return {Field.mapped().begin(), Field.mapped().end()};
 	}
 
 	std::optional<FOutdatedValues::FWaiting> FOutdatedValues::TakeNext()
@@ -50,7 +62,7 @@ namespace Strata::Core
 			return std::nullopt;
 		}
 		const auto [Model, Slot] = Waiting.begin()->first;
-		return FWaiting{Model, Slot, Take(Model, Slot)};
+		return FWaiting{.Model = Model, .Slot = Slot, .Ids = Take(Model, Slot)};
 	}
 
 	const std::set<st_id>* FOutdatedValues::Find(uint32_t Model, uint32_t Slot) const

@@ -1,18 +1,35 @@
 // Drawing on pages (Paper.h): breaking text into lines, and the PDF file, which libHaru writes.
 #include "documents/Paper.h"
+#include "basics/HeldMemory.h"
+#include "basics/MemoryOperators.h"
+
+#include "basics/WorkMeasure.h"
 
 #include "Strata/Sdk.h"
 
 #include <hpdf.h>
 
-#include <charconv>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <hpdf_consts.h>
+#include <hpdf_doc.h>
+#include <hpdf_font.h>
+#include <hpdf_objects.h>
+#include <hpdf_types.h>
 #include <map>
 #include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace Strata::Documents
 {
+
+	IPaper::~IPaper() = default;
 
 	// The fonts inside the program, written by the build from third_party/noto.
 	extern const uint64_t NotoSans_Regular[], NotoSans_Bold[], NotoSerif_Regular[], NotoSerif_Bold[];
@@ -21,116 +38,243 @@ namespace Strata::Documents
 	std::optional<FColor> FColor::Read(std::string_view Text)
 	{
 		unsigned Value = 0;
-		const bool bRead = Text.size() == 7 && Text[0] == '#' && std::from_chars(Text.data() + 1, Text.data() + 7, Value, 16).ptr == Text.data() + 7;
-		return bRead ? std::optional(FColor{static_cast<float>(Value >> 16) / 255, static_cast<float>(Value >> 8 & 255) / 255, static_cast<float>(Value & 255) / 255}) : std::nullopt;
+		const std::string_view Digits = Text.substr(Text.starts_with('#') ? 1 : 0);
+		const bool bRead = Text.size() == 7 && Digits.size() == 6 && ReadNumber(Digits, Value, 16).bWholeText;
+		return bRead ? std::optional(FColor{.Red = static_cast<float>(Value >> 16U) / 255, .Green = static_cast<float>(Value >> 8U & 255U) / 255, .Blue = static_cast<float>(Value & 255U) / 255}) : std::nullopt;
 	}
 
-	FColor FColor::Lighter(float White) const
+	FColor FColor::Lighter(float White) const noexcept
 	{
-		return {Red + (1 - Red) * White, Green + (1 - Green) * White, Blue + (1 - Blue) * White};
+		return {.Red = Red + ((1 - Red) * White), .Green = Green + ((1 - Green) * White), .Blue = Blue + ((1 - Blue) * White)};
 	}
 
-	bool FColor::IsDark() const
+	bool FColor::IsDark() const noexcept
 	{
-		return Red * 0.299f + Green * 0.587f + Blue * 0.114f < 0.6f;
+		return (Red * 0.299F) + (Green * 0.587F) + (Blue * 0.114F) < 0.6F;
 	}
 
 	namespace
 	{
 
-		// How many bytes the letter starting here takes in UTF-8.
-		size_t LetterSize(std::string_view Text, size_t At)
+		// How many bytes the first letter of a text takes in UTF-8.
+		constexpr size_t FirstLetterSize(std::string_view Text) noexcept
 		{
-			size_t End = At + 1;
-			while (End < Text.size() && (static_cast<unsigned char>(Text[End]) & 0xC0) == 0x80)
+			size_t Size = 0;
+			for (const char Byte : Text)
 			{
-				++End;
+				if (Size > 0 && (NumberCutTo<unsigned char>(Byte) & 0xC0U) != 0x80)
+				{
+					break;
+				}
+				++Size;
 			}
-			return End - At;
+			return Size;
 		}
 
-		// The lines of one paragraph, its words put on a line for as long as they fit.
-		void BreakParagraph(IPaper& Paper, std::string_view Words, const FTextStyle& Style, double Most, std::vector<std::string>& Out)
+		// Breaks a text into lines, for as many as are asked for. Each letter is measured about once, however long a word is (495).
+		class FLineBreaking
 		{
-			std::string Line;
-			const double Gap = Paper.WidthOf(" ", Style);
-			double Used = 0;
-			while (!Words.empty())
+		public:
+			FLineBreaking(IPaper& InPaper, const FTextStyle& InStyle, double InMost, size_t InMostLines)
+				: Paper(InPaper), Style(InStyle), Most(InMost), Gap(InPaper.WidthOf(" ", InStyle)), MostLines(InMostLines)
 			{
-				const size_t End = std::min(Words.find(' '), Words.size());
-				const std::string_view Word = Words.substr(0, End);
-				Words.remove_prefix(std::min(End + 1, Words.size()));
-				const double Wide = Paper.WidthOf(Word, Style);
-				if (!Line.empty() && Used + Gap + Wide > Most)
+			}
+			FLineBreaking(const FLineBreaking&) = delete;
+			FLineBreaking& operator=(const FLineBreaking&) = delete;
+			FLineBreaking(FLineBreaking&&) = delete;
+			FLineBreaking& operator=(FLineBreaking&&) = delete;
+			~FLineBreaking() = default;
+
+			std::vector<std::string> Break(std::string_view Text)
+			{
+				while (!Text.empty() && !IsFull())
 				{
-					Out.push_back(std::exchange(Line, {}));
-					Used = 0;
-				}
-				Used += (Line.empty() ? 0 : Gap) + Wide;
-				Line += (Line.empty() ? "" : " ") + std::string(Word);
-				while (Used > Most && Line.size() > LetterSize(Line, 0))
-				{ // a word wider than the line: as many of its letters as fit
-					size_t Fits = LetterSize(Line, 0);
-					while (Paper.WidthOf(std::string_view(Line).substr(0, Fits + LetterSize(Line, Fits)), Style) <= Most)
+					const size_t End = std::min(Text.find('\n'), Text.size());
+					std::string_view Paragraph = Text.substr(0, End);
+					Text.remove_prefix(std::min(End + 1, Text.size()));
+					if (Paragraph.ends_with('\r'))
 					{
-						Fits += LetterSize(Line, Fits);
+						Paragraph.remove_suffix(1);
 					}
-					Out.push_back(Line.substr(0, Fits));
-					Line.erase(0, Fits);
-					Used = Paper.WidthOf(Line, Style);
+					AddParagraph(Paragraph);
+				}
+				return std::move(Out);
+			}
+
+		private:
+			IPaper& Paper;
+			const FTextStyle& Style;
+			const double Most, Gap;
+			const size_t MostLines;
+			std::vector<std::string> Out{};
+			std::string Line{}; // the one words are put on
+			double Used = 0;
+
+			[[nodiscard]] bool IsFull() const noexcept
+			{
+				return Out.size() >= MostLines;
+			}
+
+			// Counted before it is kept: letters may have no width, and a line of them no end.
+			void PutOnLine(std::string_view Text)
+			{
+				Core::FWorkMeasure::CountAnswer(Text.size());
+				Line += Text;
+			}
+
+			// A line of nothing takes a place in the list, too.
+			void EndLine()
+			{
+				Core::FWorkMeasure::CountAnswer(3 * sizeof(std::string));
+				Out.push_back(std::exchange(Line, {}));
+				Used = 0;
+			}
+
+			// The words of a paragraph are put on a line for as long as they fit; blanks begin none.
+			void AddParagraph(std::string_view Words)
+			{
+				while (!Words.empty() && !IsFull())
+				{
+					if (Line.empty())
+					{ // untested: only spares looking at each of them
+						Words.remove_prefix(std::min(Words.find_first_not_of(' '), Words.size()));
+					}
+					const size_t End = std::min(Words.find(' '), Words.size());
+					AddWord(Words.substr(0, End));
+					Words.remove_prefix(std::min(End + 1, Words.size()));
+				}
+				if (!IsFull())
+				{
+					EndLine();
 				}
 			}
-			Out.push_back(std::move(Line));
-		}
+
+			// A word wider than the line begins one of its own and goes on over the next ones.
+			void AddWord(std::string_view Word)
+			{
+				IPaper::FBeginning Fits = Paper.BeginningOf(Word, Style, Most);
+				if (!Line.empty() && (Fits.Size < Word.size() || Used + Gap + Fits.Width > Most))
+				{
+					EndLine();
+				}
+				while (Fits.Size < Word.size() && !IsFull())
+				{
+					PutOnLine(Word.substr(0, Fits.Size));
+					EndLine();
+					Word.remove_prefix(Fits.Size);
+					Fits = Paper.BeginningOf(Word, Style, Most);
+				}
+				Used += (Line.empty() ? 0 : Gap) + Fits.Width;
+				PutOnLine(Line.empty() ? "" : " ");
+				PutOnLine(Word.substr(0, Fits.Size));
+			}
+		};
 
 	} // namespace
 
-	std::vector<std::string> IPaper::LinesOf(std::string_view Text, const FTextStyle& Style, double Most)
+	IPaper::FBeginning IPaper::BeginningOf(std::string_view Text, const FTextStyle& Style, double Most)
 	{
-		std::vector<std::string> Out;
-		while (!Text.empty())
+		constexpr size_t FewLetters = 64; // measured at once first: most texts are short, and fit
+		const double Whole = Text.size() <= FewLetters ? WidthOf(Text, Style) : 0;
+		if (Text.size() <= FewLetters && Whole <= Most)
 		{
-			const size_t End = std::min(Text.find('\n'), Text.size());
-			std::string_view Paragraph = Text.substr(0, End);
-			Text.remove_prefix(std::min(End + 1, Text.size()));
-			if (Paragraph.ends_with('\r'))
+			return {.Size = Text.size(), .Width = Whole};
+		}
+		constexpr double Hair = 0.001; // letters added up one by one may come out a hair wider than all at once
+		FBeginning Out;
+		while (Out.Size < Text.size())
+		{
+			const size_t Size = FirstLetterSize(Text.substr(Out.Size));
+			const double Wide = WidthOf(Text.substr(Out.Size, Size), Style);
+			if (Out.Size > 0 && Out.Width + Wide > Most + Hair)
 			{
-				Paragraph.remove_suffix(1);
+				break;
 			}
-			BreakParagraph(*this, Paragraph, Style, Most, Out);
+			Out.Size += Size;
+			Out.Width += Wide;
 		}
 		return Out;
 	}
 
+	std::vector<std::string> IPaper::LinesOf(std::string_view Text, const FTextStyle& Style, double Most, size_t MostLines)
+	{
+		return FLineBreaking(*this, Style, Most, MostLines).Break(Text);
+	}
+
+	namespace
+	{
+		// libHaru's memory is on the account of whoever prints. It is never refused any, as it does not outlive that everywhere: the
+		// print is stopped before the next thing is drawn (FHeldMemory::Check).
+		void* HPDF_STDCALL TakeForHaru(HPDF_UINT Bytes) noexcept
+		{
+			return Counted::TakeBlock(Bytes);
+		}
+		void HPDF_STDCALL GiveOfHaru(void* Block) noexcept
+		{
+			Counted::GiveBlock(Block);
+		}
+	} // namespace
+
 	struct FPdfPaper::FHaru
 	{
-		const std::unique_ptr<std::remove_pointer_t<HPDF_Doc>, decltype(&HPDF_Free)> Owned{HPDF_New(nullptr, nullptr), &HPDF_Free};
-		const HPDF_Doc File = Owned.get();
+		FHaru() = default;
+		FHaru(const FHaru&) = delete;
+		FHaru& operator=(const FHaru&) = delete;
+		FHaru(FHaru&&) = delete;
+		FHaru& operator=(FHaru&&) = delete;
+		~FHaru() = default;
+
+		const std::unique_ptr<std::remove_pointer_t<HPDF_Doc>, decltype(&HPDF_Free)> Owned{HPDF_NewEx(nullptr, &TakeForHaru, &GiveOfHaru, 0, nullptr), &HPDF_Free};
+		std::remove_pointer_t<HPDF_Doc>* const File = Owned.get();
 		HPDF_Font SansPlain = nullptr, SansBold = nullptr, SerifPlain = nullptr, SerifBold = nullptr;
 		ELetters Letters = ELetters::Sans;
-		std::vector<HPDF_Page> Pages;
+		std::vector<HPDF_Page> Pages{};
 		HPDF_Page Page = nullptr; // the one being drawn on
-		std::map<const FPicture*, HPDF_Image> Pictures;
+		std::map<const FPicture*, HPDF_Image> Pictures{};
 
-		HPDF_Font Font(const FTextStyle& Style) const
+		[[nodiscard]] HPDF_Font Font(const FTextStyle& Style) const noexcept
 		{
 			const bool bSans = Letters == ELetters::Sans;
-			return bSans ? (Style.bBold ? SansBold : SansPlain) : (Style.bBold ? SerifBold : SerifPlain);
+			if (bSans)
+			{
+				return Style.bBold ? SansBold : SansPlain;
+			}
+			return Style.bBold ? SerifBold : SerifPlain;
+		}
+
+		[[nodiscard]] FError Trouble() const
+		{
+			FError Said("the PDF could not be made (libHaru " + std::to_string(HPDF_GetError(File)) + ")");
+			return Said;
+		}
+
+		// Before more is put in the file: counts what libHaru will keep of it until the file is made, unpacked, and does not
+		// go on after trouble, of which libHaru loses its state of the page (829).
+		void Take(size_t Bytes) const
+		{
+			Core::FWorkMeasure::CountAnswer(Bytes);
+			if (HPDF_GetError(File) != HPDF_OK)
+			{
+				throw Trouble();
+			}
 		}
 
 		// libHaru counts from the bottom of the page.
-		static float Real(double Value)
+		static constexpr float Real(double Value) noexcept
 		{
 			return static_cast<float>(Value);
 		}
-		float Up(double FromTop) const
+		[[nodiscard]] float Up(double FromTop) const noexcept
 		{
 			return HPDF_Page_GetHeight(Page) - Real(FromTop);
 		}
 
-		HPDF_Font AddFont(const uint64_t* Numbers, size_t Size) const
+		// review: libHaru believes what a font file says of itself. These are the program's own; one that somebody gives must
+		// never come here before every number in it was looked at.
+		HPDF_Font AddFont(const uint64_t* Numbers, size_t Size) const noexcept
 		{
-			const char* const Name = HPDF_LoadTTFontFromMemory(File, reinterpret_cast<const HPDF_BYTE*>(Numbers), static_cast<HPDF_UINT>(Size), HPDF_TRUE);
+			const void* const Whole = Numbers; // any memory may be read as bytes
+			const char* const Name = HPDF_LoadTTFontFromMemory(File, static_cast<const HPDF_BYTE*>(Whole), NumberCutTo<HPDF_UINT>(Size), HPDF_TRUE);
 			return HPDF_GetFont(File, Name, "UTF-8");
 		}
 
@@ -144,10 +288,11 @@ namespace Strata::Documents
 			{
 				return;
 			}
+			Take(3 * (bSans ? NotoSans_RegularSize + NotoSans_BoldSize : NotoSerif_RegularSize + NotoSerif_BoldSize)); // as they are, and the tables made of them
 			HPDF_Font& Regular = bSans ? SansPlain : SerifPlain;
 			HPDF_Font& Heavy = bSans ? SansBold : SerifBold;
-			Regular = bSans ? AddFont(NotoSans_Regular, NotoSans_RegularSize) : AddFont(NotoSerif_Regular, NotoSerif_RegularSize);
-			Heavy = bSans ? AddFont(NotoSans_Bold, NotoSans_BoldSize) : AddFont(NotoSerif_Bold, NotoSerif_BoldSize);
+			Regular = bSans ? AddFont(&NotoSans_Regular[0], NotoSans_RegularSize) : AddFont(&NotoSerif_Regular[0], NotoSerif_RegularSize);
+			Heavy = bSans ? AddFont(&NotoSans_Bold[0], NotoSans_BoldSize) : AddFont(&NotoSerif_Bold[0], NotoSerif_BoldSize);
 		}
 	};
 
@@ -171,18 +316,18 @@ namespace Strata::Documents
 		{
 			throw FError("a file of more than " + std::to_string(MostPages) + " pages is not made: print fewer records, or fewer lines, at once");
 		}
-		// A page is not asked for after trouble: libHaru then gives none, and what is drawn on none crashes.
-		Haru->Page = HPDF_GetError(Haru->File) == HPDF_OK ? HPDF_AddPage(Haru->File) : nullptr;
-		if (!Haru->Page)
-		{
-			throw FError("the PDF could not be made (libHaru " + std::to_string(HPDF_GetError(Haru->File)) + ")");
+		Haru->Take(size_t{16} * 1024); // an empty one
+		Haru->Page = HPDF_AddPage(Haru->File);
+		if (Haru->Page == nullptr)
+		{ // untested: only without memory; what is drawn on no page crashes
+			throw Haru->Trouble();
 		}
 		Haru->Pages.push_back(Haru->Page);
 		HPDF_Page_SetWidth(Haru->Page, FHaru::Real(Width));
 		HPDF_Page_SetHeight(Haru->Page, FHaru::Real(Height));
 	}
 
-	size_t FPdfPaper::Pages() const
+	size_t FPdfPaper::Pages() const noexcept
 	{
 		return Haru->Pages.size();
 	}
@@ -199,12 +344,14 @@ namespace Strata::Documents
 
 	double FPdfPaper::WidthOf(std::string_view Text, const FTextStyle& Style)
 	{
-		const HPDF_TextWidth Wide = HPDF_Font_TextWidth(Haru->Font(Style), reinterpret_cast<const HPDF_BYTE*>(Text.data()), static_cast<HPDF_UINT>(Text.size()));
+		const HPDF_TextWidth Wide = HPDF_Font_TextWidth(Haru->Font(Style), Detail::BytesOf(Text).data(), NumberAs<HPDF_UINT>(Text.size()));
 		return Wide.width * Style.Size / 1000;
 	}
 
 	void FPdfPaper::Write(std::string_view Text, double FromLeft, double FromTop, const FTextStyle& Style)
 	{
+		Core::FHeldMemory::Check();
+		Haru->Take(128 + (5 * Text.size())); // each letter is written as four, which pack to one at the most when the file is made
 		const std::string Ended(Text);
 		HPDF_Page_BeginText(Haru->Page);
 		HPDF_Page_SetFontAndSize(Haru->Page, Haru->Font(Style), FHaru::Real(Style.Size));
@@ -215,6 +362,7 @@ namespace Strata::Documents
 
 	void FPdfPaper::FillBox(double FromLeft, double FromTop, double BoxWidth, double BoxHeight, const FColor& Color)
 	{
+		Haru->Take(128);
 		HPDF_Page_SetRGBFill(Haru->Page, Color.Red, Color.Green, Color.Blue);
 		HPDF_Page_Rectangle(Haru->Page, FHaru::Real(FromLeft), Haru->Up(FromTop + BoxHeight), FHaru::Real(BoxWidth), FHaru::Real(BoxHeight));
 		HPDF_Page_Fill(Haru->Page);
@@ -222,6 +370,7 @@ namespace Strata::Documents
 
 	void FPdfPaper::DrawLine(double FromLeft, double FromTop, double EndFromLeft, double EndFromTop, double Thick, const FColor& Color)
 	{
+		Haru->Take(128);
 		HPDF_Page_SetLineWidth(Haru->Page, FHaru::Real(Thick));
 		HPDF_Page_SetRGBStroke(Haru->Page, Color.Red, Color.Green, Color.Blue);
 		HPDF_Page_MoveTo(Haru->Page, FHaru::Real(FromLeft), Haru->Up(FromTop));
@@ -231,35 +380,36 @@ namespace Strata::Documents
 
 	void FPdfPaper::DrawPicture(const FPicture& Picture, double FromLeft, double FromTop, double BoxWidth, double BoxHeight)
 	{
+		Core::FHeldMemory::Check();
 		HPDF_Image& Image = Haru->Pictures[&Picture];
-		if (!Image)
-		{ // once in the file, however many pages show it
-			const auto Raw = [&](const std::string& Points, HPDF_ColorSpace Space)
-			{ return HPDF_LoadRawImageFromMem(Haru->File, reinterpret_cast<const HPDF_BYTE*>(Points.data()), Picture.Width, Picture.Height, Space, 8); };
+		if (Image == nullptr)
+		{ // once in the file, however many pages show it: beside the pages, and again when they are packed
+			Haru->Take(2 * (Picture.Colors.size() + Picture.Cover.size() + Picture.Jpeg.size()));
+			const auto Raw = [&](const std::string& Points, HPDF_ColorSpace Space) noexcept
+			{ return HPDF_LoadRawImageFromMem(Haru->File, Detail::BytesOf(Points).data(), Picture.Width, Picture.Height, Space, 8); };
 			Image = Picture.Jpeg.empty() ? Raw(Picture.Colors, HPDF_CS_DEVICE_RGB)
-			                             : HPDF_LoadJpegImageFromMem(Haru->File, reinterpret_cast<const HPDF_BYTE*>(Picture.Jpeg.data()), static_cast<HPDF_UINT>(Picture.Jpeg.size()));
+			                             : HPDF_LoadJpegImageFromMem(Haru->File, Detail::BytesOf(Picture.Jpeg).data(), NumberAs<HPDF_UINT>(Picture.Jpeg.size()));
 			if (!Picture.Cover.empty())
 			{
 				HPDF_Image_AddSMask(Image, Raw(Picture.Cover, HPDF_CS_DEVICE_GRAY));
 			}
 		}
+		Haru->Take(128);
 		HPDF_Page_DrawImage(Haru->Page, Image, FHaru::Real(FromLeft), Haru->Up(FromTop + BoxHeight), FHaru::Real(BoxWidth), FHaru::Real(BoxHeight));
 	}
 
 	std::string FPdfPaper::Finish(const std::string& Title)
 	{
+		Core::FHeldMemory::Check();                  // the file is made of all its pages at once
 		HPDF_SetCurrentEncoder(Haru->File, "UTF-8"); // the title's letters, whatever the language
 		HPDF_SetInfoAttr(Haru->File, HPDF_INFO_CREATOR, "Strata");
 		HPDF_SetInfoAttr(Haru->File, HPDF_INFO_TITLE, Title.c_str());
 		HPDF_SaveToStream(Haru->File);
+		Haru->Take(size_t{2} * HPDF_GetStreamSize(Haru->File)); // as libHaru has it, and as it is given
 		std::string Out(HPDF_GetStreamSize(Haru->File), '\0');
-		HPDF_UINT32 Size = static_cast<HPDF_UINT32>(Out.size());
-		HPDF_ReadFromStream(Haru->File, reinterpret_cast<HPDF_BYTE*>(Out.data()), &Size);
-		// After its first trouble libHaru does nothing more and keeps what it was: asked once, at the end.
-		if (const HPDF_STATUS Trouble = HPDF_GetError(Haru->File))
-		{
-			throw FError("the PDF could not be made (libHaru " + std::to_string(Trouble) + ")");
-		}
+		auto Size = NumberAs<HPDF_UINT32>(Out.size());
+		HPDF_ReadFromStream(Haru->File, Detail::RoomIn(Out).data(), &Size);
+		Haru->Take(0);
 		return Out;
 	}
 

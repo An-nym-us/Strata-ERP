@@ -1,12 +1,15 @@
 <script>
 // The database manager as whoever runs the server opens it: it asks for the master password, shows what the server says there is
 // and passes on what is to be done. The server checks the master password with every change; nothing is decided here.
-import { computed, onBeforeUnmount, onMounted, provide, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, reactive, ref } from 'vue'
 
 import DatabaseManager from './DatabaseManager.vue'
 import PasswordField from './PasswordField.vue'
-import { linkTo, openManager, withTheNewOne } from './manager.js'
+import { linkTo, openManager, saveBackup, withTheNewOne } from './manager.js'
 import { sizeText } from '../files/files.js'
+import { questions } from '../shared/newest.js'
+import { oneAtATime } from '../shared/one-at-a-time.js'
+import { submitForm } from '../shared/submit-form.js'
 import { problemText, t } from '../shared/texts.js'
 
 const LOOK_EVERY = 1500
@@ -14,7 +17,9 @@ const LOOK_EVERY = 1500
 export default {
   name: 'ManagerPage',
   components: { DatabaseManager, PasswordField },
-  setup() {
+
+  setup(_props, { expose }) {
+    expose({})
     const manager = openManager()
     const inside = ref(false)
     const password = ref('')
@@ -32,53 +37,77 @@ export default {
     const trouble = computed(() => problem.value || (!busy.value && work.value && asked.value ? work.value.problem : ''))
     const backup = computed(() => (!busy.value && work.value && work.value.backup) || null)
 
-    const look = async () => {
+    const download = async () => {
+      try {
+        saveBackup(await manager.backupWord())
+      } catch (failure) {
+        problem.value = problemText(failure)
+      }
+    }
+    // What is there now. An answer from before a wish was taken says nothing of it: the backup made before would be downloaded again.
+    const asking = questions()
+    const look = async (isWanted = asking.begin()) => {
       const got = await manager.list()
+      if (!isWanted()) {
+        return
+      }
       const ended = work.value && work.value.going && got.work && !got.work.going
       databases.value = got.databases
       work.value = got.work
       problem.value = ''
       if (ended && asked.value && got.work.backup) {
-        window.location.assign(got.work.backup.link) // a file to keep: the page stays
+        await download()
+      }
+    }
+    const stop = async () => {
+      try {
+        await manager.stop()
+        work.value &&= { ...work.value, stopping: true }
+      } catch (failure) {
+        problem.value = problemText(failure)
       }
     }
     // Asked for by the clock: a server that is away for a moment is asked again.
-    const lookAgain = async () => {
+    const lookAgain = oneAtATime(async () => {
       if (!inside.value || document.hidden) {
         return
       }
+      const isWanted = asking.begin()
       try {
-        await look()
+        await look(isWanted)
       } catch (failure) {
-        problem.value = problemText(failure)
-        inside.value = failure.status !== 401
+        if (isWanted()) {
+          problem.value = problemText(failure)
+          inside.value &&= failure.status !== 401 // and no older question that fails otherwise brings the databases back
+        }
       }
-    }
+    })
     let clock = 0
     onMounted(() => {
       clock = setInterval(lookAgain, LOOK_EVERY)
     })
     onBeforeUnmount(() => clearInterval(clock))
 
-    const enter = async () => {
-      waiting.value = true
-      problem.value = ''
-      try {
-        await manager.enter(password.value)
-        await look()
-        inside.value = true
-      } catch (failure) {
-        problem.value = problemText(failure)
-      } finally {
-        password.value = ''
-        waiting.value = false
-      }
+    const letIn = (taken) => {
+      inside.value = taken
+      password.value = ''
     }
+    const enter = () =>
+      submitForm(
+        reactive({ busy: waiting, problem }),
+        async () => {
+          await manager.enter(password.value)
+          await look()
+          letIn(true)
+        },
+        () => letIn(false),
+      )
     // Passes a wish on; whether the server took it.
     const change = async (what, body) => {
       refused.value = ''
       try {
         const answer = await manager.change(what, body)
+        asking.leave()
         if (answer.work) {
           work.value = answer.work
           asked.value = true
@@ -119,25 +148,25 @@ export default {
       const found = databases.value.find((one) => one.name === database)
       window.open(linkTo(found.address, window.location), '_blank', 'noopener')
     }
-    return { act, backup, busy, enter, inside, open, password, shown, sizeText, t, trouble, waiting }
+    return { act, backup, busy, download, enter, inside, open, password, shown, sizeText, stop, t, trouble, waiting }
   },
 }
 </script>
 
 <template>
-<database-manager v-if="inside" :databases="shown" :busy="busy" :problem="trouble" :act="act" @open="open">
-  <p v-if="backup" class="databases-ready" role="status">
-    <span>{{ t('The backup is ready: {0}', backup.name) }} <span class="muted">{{ sizeText(backup.size) }}</span></span>
-    <a class="btn primary" :href="backup.link" download>{{ t('Download') }}</a>
-  </p>
-</database-manager>
-<main v-else class="databases-page databases-entry">
-  <form class="databases-gate" @submit.prevent="enter">
-    <h1 class="title">{{ t('Databases') }}</h1>
-    <p class="muted">{{ t('For whoever runs this server. The master password opens it, not the password of any person who logs in.') }}</p>
-    <password-field v-model="password" :label="t('Master password')" name="master-password" focus required></password-field>
-    <p v-if="trouble" class="database-problem" role="alert">{{ trouble }}</p>
-    <button class="btn primary" type="submit" :disabled="waiting || !password">{{ t('Continue') }}</button>
-  </form>
-</main>
+  <DatabaseManager v-if="inside" :databases="shown" :busy="busy" :problem="trouble" :act="act" @open="open" @stop="stop">
+    <p v-if="backup" class="databases-ready" role="status">
+      <span>{{ t('The backup is ready: {0}', backup.name) }} <span class="muted">{{ sizeText(backup.size) }}</span></span>
+      <button class="btn primary" type="button" @click="download">{{ t('Download') }}</button>
+    </p>
+  </DatabaseManager>
+  <main v-else class="databases-entry databases-page">
+    <form class="databases-gate" @submit.prevent="enter">
+      <h1 class="title">{{ t('Databases') }}</h1>
+      <p class="muted">{{ t('For whoever runs this server. The master password opens it, not the password of any person who logs in.') }}</p>
+      <PasswordField v-model="password" :label="t('Master password')" name="master-password" focus required />
+      <p v-if="trouble" class="database-problem" role="alert">{{ trouble }}</p>
+      <button class="btn primary" type="submit" :disabled="waiting || !password">{{ t('Continue') }}</button>
+    </form>
+  </main>
 </template>

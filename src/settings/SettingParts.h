@@ -5,6 +5,7 @@
 
 #include "settings/Settings.h"
 
+#include <array>
 #include <string>
 
 namespace Strata::Core
@@ -16,7 +17,12 @@ namespace Strata::Core
 	inline constexpr const char* UserModel = "res.users.settings";
 
 	// What a row of ir.setting calls the levels of FSetting.
-	inline constexpr const char* Levels[] = {"database", "company", "user"};
+	inline constexpr std::array<const char*, 3> Levels{{"database", "company", "user"}};
+
+	inline const char* LevelOf(const FSetting& Setting)
+	{
+		return Levels.at(static_cast<size_t>(Setting.Level));
+	}
 
 	// The app a setting belongs to: the one that declared it first.
 	inline const std::string& AppOf(const FSetting& Setting)

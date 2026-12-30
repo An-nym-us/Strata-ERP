@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Inventory overview: a strip of numbers over everything open, and a card for each operation type with what is
+     ready, waiting and late. Every number leads to the transfers it counts. -->
+<odoo>
+    <record id="action_picking_tiles" model="ir.actions.act_window">
+        <field name="name">Transfers</field>
+        <field name="res_model">stock.picking</field>
+        <field name="view_mode">list,kanban,calendar,graph,pivot,form</field>
+        <field name="search_view_id" ref="view_picking_search"/>
+    </record>
+    <record id="action_picking_type_transfers" model="ir.actions.act_window">
+        <field name="name">Transfers to Do</field>
+        <field name="res_model">stock.picking</field>
+        <field name="view_mode">list,kanban,calendar,graph,pivot,activity,form</field>
+        <field name="domain">[('picking_type_id', '=', active_id)]</field>
+        <field name="context">{'default_picking_type_id': active_id, 'search_default_to_do': 1}</field>
+        <field name="search_view_id" ref="view_picking_search"/>
+        <field name="help" type="html"><p>Nothing to do here.</p><p>Create a transfer, or look at those done with the filters above.</p></field>
+    </record>
+    <record id="action_picking_type_ready" model="ir.actions.act_window">
+        <field name="name">Ready Transfers</field>
+        <field name="res_model">stock.picking</field>
+        <field name="view_mode">list,kanban,calendar,form</field>
+        <field name="domain">[('picking_type_id', '=', active_id)]</field>
+        <field name="context">{'default_picking_type_id': active_id, 'search_default_ready': 1}</field>
+        <field name="search_view_id" ref="view_picking_search"/>
+        <field name="help" type="html"><p>Nothing is ready.</p></field>
+    </record>
+    <record id="action_picking_type_waiting" model="ir.actions.act_window">
+        <field name="name">Waiting Transfers</field>
+        <field name="res_model">stock.picking</field>
+        <field name="view_mode">list,kanban,calendar,form</field>
+        <field name="domain">[('picking_type_id', '=', active_id)]</field>
+        <field name="context">{'default_picking_type_id': active_id, 'search_default_waiting': 1}</field>
+        <field name="search_view_id" ref="view_picking_search"/>
+        <field name="help" type="html"><p>Nothing waits for stock.</p></field>
+    </record>
+    <record id="action_picking_type_late" model="ir.actions.act_window">
+        <field name="name">Late Transfers</field>
+        <field name="res_model">stock.picking</field>
+        <field name="view_mode">list,kanban,calendar,form</field>
+        <field name="domain">[('picking_type_id', '=', active_id)]</field>
+        <field name="context">{'default_picking_type_id': active_id, 'search_default_late': 1}</field>
+        <field name="search_view_id" ref="view_picking_search"/>
+        <field name="help" type="html"><p>Nothing is late.</p></field>
+    </record>
+
+    <record id="view_picking_type_overview" model="ir.ui.view">
+        <field name="name">stock.picking.type.overview</field>
+        <field name="model">stock.picking.type</field>
+        <field name="priority">20</field>
+        <field name="arch" type="xml">
+            <kanban type="action" action="%(action_picking_type_transfers)d" records_draggable="0">
+                <field name="count_picking"/>
+                <tiles>
+                    <tile string="Ready" action="%(action_picking_tiles)d" domain="[('state', '=', 'assigned')]" of="[('state', 'in', ['assigned', 'confirmed', 'waiting'])]" tone="success"/>
+                    <tile string="Waiting" action="%(action_picking_tiles)d" domain="[('state', 'in', ['confirmed', 'waiting'])]" tone="warning"/>
+                    <tile string="Late" action="%(action_picking_tiles)d" domain="[('state', 'in', ['assigned', 'confirmed', 'waiting']), ('scheduled_date', '&lt;', 'now')]" tone="danger"/>
+                    <tile string="Planned Today" action="%(action_picking_tiles)d" domain="[('state', 'in', ['assigned', 'confirmed', 'waiting']), ('scheduled_date', '&gt;=', 'today'), ('scheduled_date', '&lt;', 'today +1d')]" tone="info"/>
+                    <tile string="Done, 7 days" action="%(action_picking_tiles)d" domain="[('state', '=', 'done'), ('date_done', '&gt;=', 'today -7d')]" tone="success"/>
+                </tiles>
+                <menu groups="stock.group_stock_manager">
+                    <a type="open">Settings</a>
+                </menu>
+                <card>
+                    <field name="name" class="card-name"/>
+                    <field name="warehouse_id" class="muted"/>
+                    <div class="card-numbers" name="numbers">
+                        <a type="action" name="%(action_picking_type_ready)d"><field name="count_picking_ready"/> ready</a>
+                        <a type="action" name="%(action_picking_type_waiting)d" invisible="not count_picking_waiting"><field name="count_picking_waiting"/> waiting</a>
+                        <span class="danger" invisible="not count_picking_late"><a type="action" name="%(action_picking_type_late)d"><field name="count_picking_late"/> late</a></span>
+                        <span invisible="not count_picking_draft"><field name="count_picking_draft"/> drafts</span>
+                    </div>
+                    <div invisible="not count_picking"><field name="ready_share" widget="percentpie"/> <span class="muted">of what is open is ready</span></div>
+                    <footer>
+                        <span><field name="count_picking_done"/> done in 7 days</span>
+                    </footer>
+                </card>
+            </kanban>
+        </field>
+    </record>
+
+    <record id="action_stock_overview" model="ir.actions.act_window">
+        <field name="name">Inventory Overview</field>
+        <field name="res_model">stock.picking.type</field>
+        <field name="view_mode">kanban,form</field>
+        <field name="view_id" ref="view_picking_type_overview"/>
+        <field name="search_view_id" ref="view_picking_type_search"/>
+        <field name="help" type="html"><p>No operation types yet.</p><p>Each warehouse brings its own receipts and deliveries. Create one more for work of its own kind, such as repairs or goods on loan.</p></field>
+    </record>
+    <menuitem id="menu_stock_overview" name="Overview" parent="menu_stock_root" action="action_stock_overview" sequence="5" groups="stock.group_stock_user"/>
+</odoo>

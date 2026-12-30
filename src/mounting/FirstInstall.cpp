@@ -1,14 +1,20 @@
 // What a new database starts with that is not in a data file, because people change it: which currencies are in use, the
 // countries, the first company, the system user and the first administrator; and the public user, kept as base ships it.
 #include "mounting/FirstInstall.h"
+#include "Strata/Base.h"
 #include "base/BaseApp.h"
+#include "base/models/ir_model.h"
+#include "base/models/ir_notice.h"
+#include "login/FirstLogin.h"
 #include "records/Environment.h"
 
 #include <Strata/BaseModels.h>
 
+#include <cstdint>
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Strata::Core
@@ -16,7 +22,7 @@ namespace Strata::Core
 	void BaseFirstInstall(const Strata::FEnv& Env)
 	{
 		// Every currency is there to pick from; two are in use to begin with.
-		const FRecordset Unused = Base::Search(Env["res.currency"], FDomain{{"name", ST_NE, "USD"}} && FDomain{{"name", ST_NE, "EUR"}});
+		const FRecordset Unused = Base::Search(Env["res.currency"], FDomain{{.Field = "name", .OperatorCode = ST_NE, .Value = "USD"}} && FDomain{{.Field = "name", .OperatorCode = ST_NE, .Value = "EUR"}});
 		if (!Unused.IsEmpty())
 		{
 			Base::Write(Unused, Env.Vals({{"active", false}}));
@@ -42,7 +48,7 @@ namespace Strata::Core
 		{
 			return true;
 		}
-		if (Base::Search(Users, FDomain{{"id", ST_EQ, int64_t(1)}}.WithArchived()).IsEmpty())
+		if (Base::Search(Users, FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = int64_t{1}}}.WithArchived()).IsEmpty())
 		{
 			throw FError("the database has users but not the system user (id 1, base.user_root), whom everything the system does names; "
 			             "it cannot be opened until res_users has it back");
@@ -79,7 +85,7 @@ namespace Strata::Core
 		Make("root", 1, AppEnv.Vals({{"name", "System"}, {"active", false}}), AppEnv.Vals({{"login", "__system__"}, {"active", false}}));
 		Env.SetWho(FPrincipal{});                                  // from here on, what is made is made by the system user
 		Make("admin", 2, AppEnv.Vals({{"name", "Administrator"}}), // their contacts are every company's: no company is listed on them
-		     AppEnv.Vals({{"login", "admin"}, {"password", "admin"}, {"must_change_password", true}, {"group_ids", FValue::Ids({AppEnv.Ref("base.group_system").Id(), AppEnv.Ref("base.group_partner_manager").Id(), AppEnv.Ref("base.group_allow_export").Id()})}}));
+		     AppEnv.Vals({{"login", "admin"}, {"password", Auth::StartingPassword}, {"must_change_password", true}, {"group_ids", FValue::Ids({AppEnv.Ref("base.group_system").Id(), AppEnv.Ref("base.group_partner_manager").Id(), AppEnv.Ref("base.group_allow_export").Id()})}}));
 	}
 
 	namespace
@@ -88,7 +94,8 @@ namespace Strata::Core
 		// later (all_companies), as each company's published pages are for everyone.
 		FVals AsPublicUser(const Strata::FEnv& AppEnv, const FRecordset& Contact)
 		{
-			return AppEnv.Vals({{"active", false}, {"share", true}, {"partner_id", FValue::Ref(Contact.Id())}, {"company_ids", FValue::Ids(Base::Search(AppEnv["res.company"], FDomain().WithArchived()).Ids())}, {"all_companies", true}});
+			const std::vector<st_id> Companies = Base::Search(AppEnv["res.company"], FDomain().WithArchived()).Ids();
+			return AppEnv.Vals({{"active", false}, {"share", true}, {"partner_id", FValue::Ref(Contact.Id())}, {"company_ids", FValue::Ids(Companies)}, {"all_companies", true}});
 		}
 
 		// The public user's contact, made again where its row is gone.
@@ -126,16 +133,16 @@ namespace Strata::Core
 			{ return !AppEnv.Ref("base.user_public", false).Exists().IsEmpty(); };
 			if (IsThere())
 			{
-				return std::string();
+				return {};
 			}
 			// access: the system's own; of two servers starting together the second waits here and finds the user made
 			Env.Store().LockKey("base.user_public");
 			if (IsThere())
 			{
-				return std::string();
+				return {};
 			}
 			const FRecordset Contact = PublicContact(AppEnv);
-			const FRecordset Found = Base::Search(AppEnv["res.users"], FDomain{{"login", ST_EQ, "__public__"}}.WithArchived());
+			const FRecordset Found = Base::Search(AppEnv["res.users"], FDomain{{.Field = "login", .OperatorCode = ST_EQ, .Value = "__public__"}}.WithArchived());
 			if (!Found.IsEmpty())
 			{
 				RequireMadeBySystem(Found);
@@ -150,7 +157,7 @@ namespace Strata::Core
 			Values.Set("company_id", FValue::Ref(AppEnv.Ref("base.main_company").Id()));
 			Values.Set("group_ids", FValue::Ids(Roles));
 			FIrModelData::Assign(AppEnv, "base.user_public", Base::Create(AppEnv["res.users"], Values));
-			return std::string();
+			return {};
 		}
 
 		// "a, b, c"
@@ -167,7 +174,8 @@ namespace Strata::Core
 		// What the public user holds beyond the Public role, or lacks of it, in words for the operator.
 		std::vector<std::string> PublicUserExtras(const FRecordset& Public, const FRecordset& Shipped)
 		{
-			const FRecordset Held = Public.Related("group_ids"), Limits = Public.Related("role_limit_ids");
+			const FRecordset Held = Public.Related("group_ids");
+			const FRecordset Limits = Public.Related("role_limit_ids");
 			std::vector<std::string> Taken;
 			for (uint32_t Index = 0; Index < Held.Num(); ++Index)
 			{
@@ -178,7 +186,7 @@ namespace Strata::Core
 			}
 			if (!Held.Contains(Shipped.Id()))
 			{
-				Taken.push_back("the role 'Public' given back");
+				Taken.emplace_back("the role 'Public' given back");
 			}
 			for (uint32_t Index = 0; Index < Limits.Num(); ++Index)
 			{
@@ -186,7 +194,11 @@ namespace Strata::Core
 			}
 			if (!Public.Get("password").AsStr().empty())
 			{
-				Taken.push_back("a password taken away");
+				Taken.emplace_back("a password taken away");
+			}
+			if (Public.Get("must_change_password").AsBool()) // left by whoever gave it one
+			{
+				Taken.emplace_back("the demand for a new password taken away");
 			}
 			return Taken;
 		}
@@ -196,6 +208,7 @@ namespace Strata::Core
 		{
 			const FRecordset Bases = Shipped.Related("implied_ids");
 			std::vector<std::string> Names;
+			Names.reserve(Bases.Num());
 			for (uint32_t Index = 0; Index < Bases.Num(); ++Index)
 			{
 				Names.push_back("'" + std::string(Bases[Index].Get("full_name").AsStr()) + "'");
@@ -217,7 +230,8 @@ namespace Strata::Core
 			Taken.push_back(std::move(Found));
 		}
 		const Strata::FEnv AppEnv(&Env.Abi);
-		const FRecordset Public = AppEnv.Ref("base.user_public"), Shipped = AppEnv.Ref("base.group_public");
+		const FRecordset Public = AppEnv.Ref("base.user_public");
+		const FRecordset Shipped = AppEnv.Ref("base.group_public");
 		// access: the system's own repair; the row is taken first, so that of two servers starting together the second
 		// reads what the first left, and finds nothing to do
 		Env.Store().LockRow("res_users", Public.Id());
@@ -231,7 +245,7 @@ namespace Strata::Core
 		if (!Extras.empty())
 		{
 			Base::Unlink(Public.Related("role_limit_ids"));
-			Base::Write(Public, AppEnv.Vals({{"group_ids", FValue::Ids({Shipped.Id()})}, {"password", ""}}));
+			Base::Write(Public, AppEnv.Vals({{"group_ids", FValue::Ids({Shipped.Id()})}, {"password", ""}, {"must_change_password", false}}));
 		}
 		const std::string PutBack = Taken.empty() ? std::string() : "The public user (base.user_public), as whom whoever is not logged in works, was not as base ships it, and was put back: " + Listed(Taken) + ".";
 		const std::string Text = PutBack + (PutBack.empty() || LeftAsIs.empty() ? "" : " ") + LeftAsIs;

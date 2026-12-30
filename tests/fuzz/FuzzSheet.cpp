@@ -2,12 +2,16 @@
 // Excel workbook (a sheet, its texts, its styles, the list of sheets), zipped here, since random bytes
 // hardly ever make a zip file; any other is the file itself. What was read can be written and read again.
 #include "Fuzz.h"
-
-#include <exchange/Sheets.h>
+#include "exchange/Sheets.h"
+#include "worlds/SheetFiles.h"
 
 #include <miniz.h>
 
 #include <array>
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace
 {
@@ -18,11 +22,11 @@ namespace
 		mz_zip_writer_init_heap(&Zip, 0, 0);
 		for (size_t At = 0; At < Parts.size(); ++At)
 		{
-			mz_zip_writer_add_mem(&Zip, Names[At], Parts[At].data(), Parts[At].size(), MZ_BEST_SPEED);
+			mz_zip_writer_add_mem(&Zip, Names.at(At), Parts.at(At).data(), Parts.at(At).size(), MZ_BEST_SPEED);
 		}
 		if (Parts.size() < Names.size())
 		{
-			static constexpr std::string_view Book = "<workbook><sheets><sheet name=\"One\" sheetId=\"1\" r:id=\"a\"/></sheets></workbook>";
+			static constexpr std::string_view Book = R"(<workbook><sheets><sheet name="One" sheetId="1" r:id="a"/></sheets></workbook>)";
 			mz_zip_writer_add_mem(&Zip, Names.back(), Book.data(), Book.size(), MZ_BEST_SPEED);
 		}
 		// Without it nothing in the workbook is found, and the sheet is never read.
@@ -50,7 +54,7 @@ STRATA_FUZZ_TARGET(Sheet)
 		Sheets::FRow& Cells = Rows.emplace_back();
 		for (const std::string& Text : Row)
 		{
-			Cells.push_back({Text});
+			Cells.push_back({.Text = Text});
 		}
 	}
 	Sheets::Read(Sheets::ToXlsx("Again", Rows));

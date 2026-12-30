@@ -1,33 +1,49 @@
 // AI agents over MCP and programs over JSON-RPC, whose calls are of one shape: a read tool keeps the stored computed values the
 // framework settles while it reads, as a plain read does, and work that clashes with somebody else's is done again.
+#include "server/PersonsShare.h"
+#include "Harness.h"
+#include "Strata/Base.h"
+#include "Strata/Model.h"
+#include "Strata/Server.h"
+#include "basics/FairTurns.h"
 #include "worlds/LoginWorld.h"
+#include "worlds/OfTest.h"
 
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <thread>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 using namespace Strata;
 
 namespace
 {
-	std::function<void(st_id)> GBeforeWrite; // what the test does just before a reading that was read is changed
+	constinit TOfTest<std::function<void(st_id)>> GBeforeWrite; // what the test does just before a reading that was read is changed
 } // namespace
 
 // A reading whose kept value is worked out from one that is worked out on every read.
 struct FMcpReading : TModel<FMcpReading>
 {
+	STRATA_MODEL_CLASS(FMcpReading)
 	static constexpr auto _name = "tmcp.reading";
 	static constexpr auto _description = "Reading";
 	FInteger Base = Integer("base");
+	FText Note = Text("note");
 	FInteger Twice = Integer("twice").Compute("_compute_twice").Depends({"base"});
 	FInteger Kept = Integer("kept").Compute("_compute_kept").Depends({"twice"}).Store();
 
 	STRATA_METHOD("write", OnWrite)
 	bool OnWrite_Implementation(FSuper Super, FVals Vals)
 	{
-		if (const std::function<void(st_id)> Before = std::exchange(GBeforeWrite, nullptr))
+		if (const std::function<void(st_id)> Before = std::exchange(*GBeforeWrite, nullptr))
 		{
-			(void)Get("base").AsInt(); // read, so that a change of somebody else's is a clash
+			std::ignore = Get("base").AsInt(); // read, so that a change of somebody else's is a clash
 			Before(Id());
-			GBeforeWrite = Before;
+			*GBeforeWrite = Before;
 		}
 		return Super(Vals);
 	}
@@ -35,7 +51,7 @@ struct FMcpReading : TModel<FMcpReading>
 	STRATA_METHOD("_compute_twice", ComputeTwice)
 	void ComputeTwice_Implementation()
 	{
-		for (const FRecordset One : *this)
+		for (const FRecordset& One : *this)
 		{
 			One.Set("twice", One.Get("base").AsInt() * 2);
 		}
@@ -44,7 +60,7 @@ struct FMcpReading : TModel<FMcpReading>
 	STRATA_METHOD("_compute_kept", ComputeKept)
 	void ComputeKept_Implementation()
 	{
-		for (const FRecordset One : *this)
+		for (const FRecordset& One : *this)
 		{
 			One.Set("kept", One.Get("twice").AsInt() * 10);
 		}
@@ -86,124 +102,183 @@ namespace
 		{ Out = Env["tmcp.reading"].Browse({Id}).Get("kept").AsInt(); });
 		return Out;
 	}
-} // namespace
 
-static const FArea GArea("mcp", {&AppTmcp}, []
-{
-	Run("mcp: a read tool keeps the stored value it settled while reading", []
+	void ServerMcpTestsEach()
 	{
-		const FLoginWorld World(true, {"sale", "tmcp"});
-		const Server::FHeaders Agent = MadeAgent(LogIn("sal", SalPw), SalPw, "tmcp");
-		st_id Id = 0;
-		AsSystem([&](FEnv& Env)
+		Run("mcp: a read tool keeps the stored value it settled while reading", []
 		{
-			Id = Base::Create(Env["tmcp.reading"], Env.Vals({{"base", 1}})).Id();
-			Env.Commit();
-		});
-		CHECK_EQ(StoredKept(Id), int64_t(20));
-		PutRaw("tmcp_reading", Id, "base", FValue(int64_t(2))); // the kept value 20 is now out of date
-		const FJsonDoc Got = Use(Agent, "read_records", {{"model", "tmcp.reading"}, {"ids", {Id}}, {"fields", {"twice", "kept"}}});
-		CHECK_EQ(Got["records"][0]["twice"], FJsonDoc(4));
-		CHECK_EQ(Got["records"][0]["kept"], FJsonDoc(40));
-		CHECK_EQ(StoredKept(Id), int64_t(40));
-	});
-
-	Run("clashes: a call of JSON-RPC, a batch kept as one, and an agent's tool are done three times in all, as a request is", []
-	{
-		const FLoginWorld World(true, {"sale", "tmcp"});
-		const Server::FHeaders Sal = LogIn("sal", SalPw), Agent = MadeAgent(Sal, SalPw, "tmcp", true);
-		const auto Give = [](st_id Id, int Value)
-		{ return FJsonDoc{{"ids", {Id}}, {"values", {{"base", Value}}}}; };
-		const auto Call = [&](const char* Path, const char* Method, const FJsonDoc& Params)
-		{ return AskAs(std::string_view(Path) == "/api/mcp" ? Agent : Sal, "POST", Path, {{"jsonrpc", "2.0"}, {"id", 1}, {"method", Method}, {"params", Params}}).Body; };
-		const auto Values = [](const std::vector<st_id>& Ids)
-		{
-			std::vector<int64_t> Out;
+			const FLoginWorld World(true, {"sale", "tmcp"});
+			const Server::FHeaders Agent = MadeAgent(LogIn("sal", SalPw), SalPw, "tmcp");
+			st_id Id = 0;
 			AsSystem([&](FEnv& Env)
 			{
-				for (const FRecordset One : Env["tmcp.reading"].Browse(Ids))
-				{
-					Out.push_back(One.Get("base").AsInt());
-				}
-			});
-			return Out;
-		};
-		// Two readings of 0. Somebody makes the second one -1, -2 ... under the first `Most` writes of it, while `Asks` is answered.
-		int Tries = 0;
-		std::vector<st_id> Ids;
-		const auto Meets = [&](int Most, const std::function<FJsonDoc()>& Asks)
-		{
-			AsSystem([&](FEnv& Env)
-			{
-				Ids = {Base::Create(Env["tmcp.reading"], Env.Vals({{"base", 0}})).Id(), Base::Create(Env["tmcp.reading"], Env.Vals({{"base", 0}})).Id()};
+				Id = Base::Create(Env["tmcp.reading"], Env.Vals({{"base", 1}})).Id();
 				Env.Commit();
 			});
-			Tries = 0;
-			GBeforeWrite = [&, Most](st_id Written)
+			CHECK_EQ(StoredKept(Id), int64_t{20});
+			PutRaw("tmcp_reading", Id, "base", FValue(int64_t{2})); // the kept value 20 is now out of date
+			const FJsonDoc Got = Use(Agent, "read_records", {{"model", "tmcp.reading"}, {"ids", {Id}}, {"fields", {"twice", "kept"}}});
+			CHECK_EQ(Got["records"][0]["twice"], FJsonDoc(4));
+			CHECK_EQ(Got["records"][0]["kept"], FJsonDoc(40));
+			CHECK_EQ(StoredKept(Id), int64_t{40});
+		});
+
+		Run("mcp: records that hold more text than an answer may are refused with what to ask instead, fewer of them are read", []
+		{
+			const FLoginWorld World(true, {"sale", "tmcp"});
+			const Server::FHeaders Agent = MadeAgent(LogIn("sal", SalPw), SalPw, "tmcp");
+			std::vector<st_id> Ids;
+			AsSystem([&](FEnv& Env)
 			{
-				if (Written == Ids[1] && ++Tries <= Most)
+				const std::string Long(size_t{1} << 20U, 'x');
+				Ids = Env["tmcp.reading"].CreateMany(std::vector<FVals>(9, Env.Vals({{"note", Env.Hold(Long)}}))).Ids();
+				Env.Commit();
+			});
+			const auto Read = [&]
+			{ return AskAs(Agent, "POST", "/api/mcp", {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"}, {"params", {{"name", "read_records"}, {"arguments", {{"model", "tmcp.reading"}, {"ids", Ids}, {"fields", {"note"}}}}}}}).Body.at("result"); };
+			const FJsonDoc Refused = Read();
+			CHECK(Refused["isError"] == true && Has(Refused.dump(), "ask for fewer records at once"));
+			Ids.resize(3);
+			const FJsonDoc Got = Read();
+			CHECK(Got["isError"] == false && Got.dump().size() > size_t{3} << 20U);
+		});
+
+		Run("mcp: an agent has its person's share of the server, waits when that is taken, and finds itself stopped if it was meanwhile", []
+		{
+			const FLoginWorld World(true, {"sale", "tmcp"});
+			const Server::FHeaders Sal = LogIn("sal", SalPw);
+			const Server::FHeaders Agent = MadeAgent(Sal, SalPw, "tmcp");
+			const FJsonDoc Ping{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "ping"}};
+			CHECK_EQ(AskAs(Agent, "POST", "/api/mcp", Ping).Status, 200);
+			Core::FFairTurns& Turns = Server::PersonsTurns();
+			for (const bool bStopped : {false, true})
+			{
+				int Held = 0;
+				while (Turns.Take(World.Sal, std::chrono::milliseconds::zero()) == Core::ECame::Mine)
 				{
-					AsSystem([&](FEnv& Other)
-					{
-						Base::Write(Other["tmcp.reading"].Browse({Ids[1]}), Other.Vals({{"base", -Tries}}));
-						Other.Commit();
-					});
+					++Held;
 				}
+				int Status = 0;
+				std::thread Waits([&]
+				{ Status = AskAs(Agent, "POST", "/api/mcp", Ping).Status; });
+				CHECK(Becomes([&]
+				{ return Turns.Waiting() == 1; }));
+				if (bStopped)
+				{
+					const st_id Id = AskAs(Sal, "GET", "/api/session/agents").Body.at("agents").at(0).at("id");
+					CHECK_EQ(AskAs(Sal, "POST", "/api/session/agents/stop", {{"id", Id}}).Status, 200);
+				}
+				for (; Held; --Held)
+				{
+					Turns.Leave(World.Sal);
+				}
+				Waits.join();
+				CHECK_EQ(Status, bStopped ? 401 : 200);
+				CHECK_EQ(Turns.Held(), 0);
+			}
+		});
+
+		Run("clashes: a call of JSON-RPC, a batch kept as one, and an agent's tool are done three times in all, as a request is", []
+		{
+			const FLoginWorld World(true, {"sale", "tmcp"});
+			const Server::FHeaders Sal = LogIn("sal", SalPw);
+			const Server::FHeaders Agent = MadeAgent(Sal, SalPw, "tmcp", true);
+			const auto Give = [](st_id Id, int Value)
+			{ return FJsonDoc{{"ids", {Id}}, {"values", {{"base", Value}}}}; };
+			const auto Call = [&](const char* Path, const char* Method, const FJsonDoc& Params)
+			{ return AskAs(std::string_view(Path) == "/api/mcp" ? Agent : Sal, "POST", Path, {{"jsonrpc", "2.0"}, {"id", 1}, {"method", Method}, {"params", Params}}).Body; };
+			const auto Values = [](const std::vector<st_id>& Ids)
+			{
+				std::vector<int64_t> Out;
+				AsSystem([&](FEnv& Env)
+				{
+					for (const FRecordset&& One : Env["tmcp.reading"].Browse(Ids))
+					{
+						Out.push_back(One.Get("base").AsInt());
+					}
+				});
+				return Out;
 			};
-			const FJsonDoc Out = Asks();
-			GBeforeWrite = nullptr;
-			return Out;
-		};
-		const std::string Words = "Somebody else changed the same records at the same time: try again";
-		const auto One = [&]
-		{ return Call("/api/rpc", "tmcp.reading.write", Give(Ids[1], 5)); };
-		CHECK(!Meets(1, One).contains("error"));
-		CHECK(Tries == 2 && Values(Ids) == std::vector<int64_t>({0, 5}));
-		CHECK_EQ(Meets(9, One)["error"], (FJsonDoc{{"code", -32001}, {"message", Words}}));
-		CHECK(Tries == 3 && Values(Ids) == std::vector<int64_t>({0, -3}));
-
-		// Its clash is found when the batch is kept, or, where `bLooks`, by a third call: a search by what was written needs it stored.
-		bool bLooks = false;
-		const auto Batch = [&]
-		{
-			FJsonDoc Calls = FJsonDoc::array();
-			for (int At = 0; At < 2; ++At)
+			// Two readings of 0. Somebody makes the second one -1, -2 ... under the first `Most` writes of it, while `Asks` is answered.
+			int Tries = 0;
+			std::vector<st_id> Ids;
+			const auto Meets = [&](int Most, const std::function<FJsonDoc()>& Asks)
 			{
-				Calls.push_back({{"jsonrpc", "2.0"}, {"id", At}, {"method", "tmcp.reading.write"}, {"params", Give(Ids[static_cast<size_t>(At)], 5 + At)}});
-			}
-			if (bLooks)
-			{
-				Calls.push_back({{"jsonrpc", "2.0"}, {"id", 2}, {"method", "tmcp.reading.count"}, {"params", {{"domain", FJsonDoc::array({FJsonDoc::array({"base", "=", 6}), FJsonDoc::array({"id", "=", Ids[1]})})}}}});
-			}
-			return AskAs(Sal, "POST", "/api/rpc/atomic", Calls).Body;
-		};
-		for (const bool bLooksNow : {false, true})
-		{
-			bLooks = bLooksNow;
-			const size_t Asked = bLooks ? 3 : 2;
-			const FJsonDoc Kept = Meets(1, Batch);
-			CHECK(Kept.size() == Asked && !Kept[0].contains("error") && !Kept[1].contains("error"));
-			CHECK(!bLooks || Kept[2]["result"]["count"] == 1);
-			CHECK(Tries == 2 && Values(Ids) == std::vector<int64_t>({5, 6}));
-			const FJsonDoc Stopped = Meets(9, Batch);
-			CHECK_EQ(Stopped.size(), Asked);
-			for (const FJsonDoc& Answer : Stopped)
-			{ // each of them, as nothing of the batch is kept
-				CHECK_EQ(Answer["error"], (FJsonDoc{{"code", -32001}, {"message", Words}}));
-			}
+				AsSystem([&](FEnv& Env)
+				{
+					Ids = {Base::Create(Env["tmcp.reading"], Env.Vals({{"base", 0}})).Id(), Base::Create(Env["tmcp.reading"], Env.Vals({{"base", 0}})).Id()};
+					Env.Commit();
+				});
+				Tries = 0;
+				*GBeforeWrite = [&, Most](st_id Written)
+				{
+					if (Written == Ids.at(1) && ++Tries <= Most)
+					{
+						AsSystem([&](FEnv& Other)
+						{
+							Base::Write(Other["tmcp.reading"].Browse({Ids.at(1)}), Other.Vals({{"base", -Tries}}));
+							Other.Commit();
+						});
+					}
+				};
+				const FJsonDoc Out = Asks();
+				*GBeforeWrite = nullptr;
+				return Out;
+			};
+			const std::string Words = "Somebody else changed the same records at the same time: try again";
+			const auto One = [&]
+			{ return Call("/api/rpc", "tmcp.reading.write", Give(Ids.at(1), 5)); };
+			CHECK(!Meets(1, One).contains("error"));
+			CHECK(Tries == 2 && Values(Ids) == std::vector<int64_t>({0, 5}));
+			CHECK_EQ(Meets(9, One)["error"], (FJsonDoc{{"code", -32001}, {"message", Words}}));
 			CHECK(Tries == 3 && Values(Ids) == std::vector<int64_t>({0, -3}));
-		}
 
-		const auto Tool = [&]
-		{
-			FJsonDoc Given = Give(Ids[1], 5);
-			Given["model"] = "tmcp.reading";
-			return Call("/api/mcp", "tools/call", {{"name", "change_records"}, {"arguments", Given}})["result"];
-		};
-		CHECK(Meets(1, Tool)["isError"] == false);
-		CHECK(Tries == 2 && Values(Ids) == std::vector<int64_t>({0, 5}));
-		const FJsonDoc Told = Meets(9, Tool);
-		CHECK(Told["isError"] == true && Told["content"][0]["text"] == Words);
-		CHECK(Tries == 3 && Values(Ids) == std::vector<int64_t>({0, -3}));
-	});
-});
+			// Its clash is found when the batch is kept, or, where `bLooks`, by a third call: a search by what was written needs it stored.
+			bool bLooks = false;
+			const auto Batch = [&]
+			{
+				FJsonDoc Calls = FJsonDoc::array();
+				for (int At = 0; At < 2; ++At)
+				{
+					Calls.push_back({{"jsonrpc", "2.0"}, {"id", At}, {"method", "tmcp.reading.write"}, {"params", Give(Ids.at(static_cast<size_t>(At)), 5 + At)}});
+				}
+				if (bLooks)
+				{
+					Calls.push_back({{"jsonrpc", "2.0"}, {"id", 2}, {"method", "tmcp.reading.count"}, {"params", {{"domain", FJsonDoc::array({FJsonDoc::array({"base", "=", 6}), FJsonDoc::array({"id", "=", Ids.at(1)})})}}}});
+				}
+				return AskAs(Sal, "POST", "/api/rpc/atomic", Calls).Body;
+			};
+			for (const bool bLooksNow : {false, true})
+			{
+				bLooks = bLooksNow;
+				const size_t Asked = bLooks ? 3 : 2;
+				const FJsonDoc Kept = Meets(1, Batch);
+				CHECK(Kept.size() == Asked && !Kept[0].contains("error") && !Kept[1].contains("error"));
+				CHECK(!bLooks || Kept[2]["result"]["count"] == 1);
+				CHECK(Tries == 2 && Values(Ids) == std::vector<int64_t>({5, 6}));
+				const FJsonDoc Stopped = Meets(9, Batch);
+				CHECK_EQ(Stopped.size(), Asked);
+				for (const FJsonDoc& Answer : Stopped)
+				{ // each of them, as nothing of the batch is kept
+					CHECK_EQ(Answer["error"], (FJsonDoc{{"code", -32001}, {"message", Words}}));
+				}
+				CHECK(Tries == 3 && Values(Ids) == std::vector<int64_t>({0, -3}));
+			}
+
+			const auto Tool = [&]
+			{
+				FJsonDoc Given = Give(Ids.at(1), 5);
+				Given["model"] = "tmcp.reading";
+				return Call("/api/mcp", "tools/call", {{"name", "change_records"}, {"arguments", Given}})["result"];
+			};
+			CHECK(Meets(1, Tool)["isError"] == false);
+			CHECK(Tries == 2 && Values(Ids) == std::vector<int64_t>({0, 5}));
+			const FJsonDoc Told = Meets(9, Tool);
+			CHECK(Told["isError"] == true && Told["content"][0]["text"] == Words);
+			CHECK(Tries == 3 && Values(Ids) == std::vector<int64_t>({0, -3}));
+		});
+	}
+} // namespace
+
+extern const FArea ServerMcpTests;
+constinit const FArea ServerMcpTests("mcp", {&AppTmcp}, ServerMcpTestsEach);

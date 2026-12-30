@@ -7,7 +7,7 @@
       "project": "CMakeLists.txt",
       "projectTarget": "strata.exe",
       "name": "Strata server (http://127.0.0.1:8700)",
-      "args": ["serve", "${cmake.buildRoot}\\apps", "-c", "${workspaceRoot}\\local\\strata.conf", "--install", "contacts,sale,loyalty", "--client", "${workspaceRoot}\\client\\dist", "--port", "8700"],
+      "args": ["serve", "${cmake.buildRoot}\\apps", "--apps-trust-folder", "--allow-unsafe-start", "-c", "${workspaceRoot}\\local\\strata.conf", "--install", "contacts,sale,loyalty", "--client", "${workspaceRoot}\\client\\dist", "--port", "8700"],
       "currentDir": "${workspaceRoot}",
       "env": { "PATH": "${workspaceRoot}\\local\\pgsql\\bin;${env.PATH}" }
     },

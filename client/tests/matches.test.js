@@ -2,20 +2,20 @@
 // a hide that has not happened yet is called off when the box is focused again.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { rememberValues, settlePromises } from './waiting.js'
+
+import { ref } from 'vue'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
 const { api } = await import('../src/server/api.js')
 const { useMatches } = await import('../src/shared/matches.js')
 
-const flush = async () => {
-  await Promise.resolve()
-  await Promise.resolve()
-}
+const flush = () => settlePromises(2)
 
 // Timers that only run when the test says so; `clearTimeout` marks one as called off.
 function heldTimers() {
-  const actualSet = globalThis.setTimeout
+  const restore = rememberValues(globalThis, 'setTimeout', 'clearTimeout')
   const actualClear = globalThis.clearTimeout
   const timers = []
   globalThis.setTimeout = (run, after) => {
@@ -36,18 +36,17 @@ function heldTimers() {
       timer.called = true
       timer.run()
     }),
-    restore: () => {
-      globalThis.setTimeout = actualSet
-      globalThis.clearTimeout = actualClear
-    },
+    restore,
   }
 }
 
 test('an older failed search does not clear the matches a newer one found', async () => {
   const timers = heldTimers()
   const answers = []
-  const actual = api.model
-  api.model = (model, action, body) => new Promise((resolve, reject) => answers.push({ resolve, reject, body }))
+  const putBack = rememberValues(api, 'model')
+  api.model = (model, action, body) => new Promise((resolve, reject) => {
+    answers.push({ resolve, reject, body })
+  })
   try {
     const matches = useMatches(() => 'res.partner', () => [])
     matches.state.typed = 'new'
@@ -80,14 +79,47 @@ test('an older failed search does not clear the matches a newer one found', asyn
     await flush()
     assert.deepEqual(matches.state.found, [[3, 'Newest']])
   } finally {
-    api.model = actual
+    putBack()
+    timers.restore()
+  }
+})
+
+test('a box that links to another kind of record forgets the matches of the kind before, and those still asked for', async () => {
+  const timers = heldTimers()
+  const answers = []
+  const putBack = rememberValues(api, 'model')
+  api.model = (model) => new Promise((resolve) => {
+    answers.push({ model, resolve })
+  })
+  try {
+    const kind = ref('res.partner')
+    const matches = useMatches(() => kind.value, () => [])
+    matches.ask()
+    timers.run(150)
+    answers[0].resolve({ result: [[7, 'A person']] })
+    await flush()
+    assert.deepEqual(matches.state.found, [[7, 'A person']])
+    matches.ask()
+    timers.run(150)
+    kind.value = 'product.product'
+    assert.deepEqual(matches.state.found, [], 'nothing of the kind before can be picked')
+    answers[1].resolve({ result: [[8, 'Another person']] })
+    await flush()
+    assert.deepEqual(matches.state.found, [])
+    matches.ask()
+    timers.run(150)
+    answers[2].resolve({ result: [[9, 'A product']] })
+    await flush()
+    assert.deepEqual([answers[2].model, matches.state.found], ['product.product', [[9, 'A product']]])
+  } finally {
+    putBack()
     timers.restore()
   }
 })
 
 test('focusing the box again calls off a hide that has not run yet', async () => {
   const timers = heldTimers()
-  const actual = api.model
+  const putBack = rememberValues(api, 'model')
   api.model = async () => ({ result: [] })
   try {
     const matches = useMatches(() => 'res.partner', () => [])
@@ -104,7 +136,7 @@ test('focusing the box again calls off a hide that has not run yet', async () =>
     await flush()
     assert.equal(matches.state.open, false)
   } finally {
-    api.model = actual
+    putBack()
     timers.restore()
   }
 })

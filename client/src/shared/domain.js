@@ -65,10 +65,31 @@ export function textSearch(text, fieldNames) {
 
 const UNIT = { d: 1, w: 7 }
 
-// 'today', 'now', 'today +7d', 'now -2H': the moments Odoo 19 lets a condition name, worked out on
-// the person's clock. Anything else is null.
+// `months` later, on the same day or the last one that month has: a month after 31 January is 28 February.
+function addMonths(wall, months) {
+  const day = wall.getUTCDate()
+  wall.setUTCDate(1)
+  wall.setUTCMonth(wall.getUTCMonth() + months)
+  const last = new Date(Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth() + 1, 0)).getUTCDate()
+  wall.setUTCDate(Math.min(day, last))
+}
+
+// Sets a part of the clock: '=1d' the first of the month, '=1m' January, '=monday' the Monday of the week.
+function setPart(wall, part) {
+  const [, count, unit] = /^(\d+)([dm])$/u.exec(part) || []
+  if (part === 'monday') {
+    wall.setUTCDate(wall.getUTCDate() - ((wall.getUTCDay() + 6) % 7))
+  } else if (unit === 'd') {
+    wall.setUTCDate(Number(count))
+  } else {
+    addMonths(wall, Number(count) - 1 - wall.getUTCMonth())
+  }
+}
+
+// 'today', 'now', 'today +7d', 'now -2H', 'today =1d -1m' (when last month began): the moments Odoo 19 lets a condition
+// name, worked out on the person's clock, one step after the other. Anything else is null.
 export function relativeMoment(text, type, now = Date.now()) {
-  const match = /^(today|now)((?:\s*[+-]\s*\d+[HdwmyM])*)$/.exec(String(text))
+  const match = /^(today|now)((?:\s*(?:[+-]\s*\d+[HdwmyM]|=\d+[dm]|=monday))*)$/u.exec(String(text))
   if (!match) {
     return null
   }
@@ -76,18 +97,18 @@ export function relativeMoment(text, type, now = Date.now()) {
   if (match[1] === 'today') {
     wall.setUTCHours(0, 0, 0, 0)
   }
-  for (const [, sign, count, unit] of match[2].matchAll(/([+-])\s*(\d+)([HdwmyM])/g)) {
+  for (const [, sign, count, unit, part] of match[2].matchAll(/([+-])\s*(\d+)([HdwmyM])|=(\w+)/gu)) {
     const by = (sign === '-' ? -1 : 1) * Number(count)
-    if (unit === 'H') {
+    if (part) {
+      setPart(wall, part)
+    } else if (unit === 'H') {
       wall.setUTCHours(wall.getUTCHours() + by)
     } else if (unit === 'M') {
       wall.setUTCMinutes(wall.getUTCMinutes() + by)
-    } else if (unit === 'm') {
-      wall.setUTCMonth(wall.getUTCMonth() + by)
-    } else if (unit === 'y') {
-      wall.setUTCFullYear(wall.getUTCFullYear() + by)
+    } else if (unit === 'm' || unit === 'y') {
+      addMonths(wall, unit === 'm' ? by : 12 * by)
     } else {
-      wall.setUTCDate(wall.getUTCDate() + by * UNIT[unit])
+      wall.setUTCDate(wall.getUTCDate() + (by * UNIT[unit]))
     }
   }
   return valueOfFace(wall.getTime(), type)

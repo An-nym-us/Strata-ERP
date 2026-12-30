@@ -33,6 +33,8 @@ test('configuration reads options and resolves each watch password_file beside m
         'http_port = 9001',
         'silent_after = 45',
         'keep_days = 7',
+        'collect_seconds = 9',
+        'database_size_seconds = 120',
         'db_host = history.internal',
         'db_port = 5544',
         'db_name = history',
@@ -55,6 +57,8 @@ test('configuration reads options and resolves each watch password_file beside m
     assert.equal(config.httpPort, 9001)
     assert.equal(config.silentAfterSeconds, 45)
     assert.equal(config.keepDays, 7)
+    assert.equal(config.collectSeconds, 9)
+    assert.equal(config.databaseSizeSeconds, 120)
     assert.equal(config.dbHost, 'history.internal')
     assert.equal(config.dbPort, 5544)
     assert.equal(config.dbName, 'history')
@@ -70,19 +74,26 @@ test('configuration reads options and resolves each watch password_file beside m
 })
 
 test('configuration rejects unknown sections and settings, duplicates, bad ranges and missing passwords', () => {
-  assert.throws(() => parseMonitorConfiguration('http_port = 8790\n'), /\[options\] is missing/)
-  assert.throws(() => parseMonitorConfiguration('[other]\nfoo = bar\n'), /unknown section/)
-  assert.throws(() => parseMonitorConfiguration('[options]\nunknown_key = 1\n'), /does not know/)
-  assert.throws(() => parseMonitorConfiguration('[options]\nhttp_port = 1\nhttp_port = 2\n'), /more than once/)
-  assert.throws(() => configurationFromText('[options]\nhttp_port = 0\n'), /http_port must be between/)
-  assert.throws(() => configurationFromText('[options]\nsilent_after = 14\n'), /silent_after must be between 15/)
-  assert.throws(() => configurationFromText('[options]\nkeep_days = nope\n'), /keep_days must be a whole number/)
-  assert.throws(() => parseMonitorConfiguration('[options]\n\n[watch:bad name]\nuser = monitor\npassword_file = x\n'), /watch name/)
+  assert.throws(() => parseMonitorConfiguration('http_port = 8790\n'), /\[options\] is missing/u)
+  assert.throws(() => parseMonitorConfiguration('[other]\nfoo = bar\n'), /unknown section/u)
+  assert.throws(() => parseMonitorConfiguration('[options]\nunknown_key = 1\n'), /does not know/u)
+  assert.throws(() => parseMonitorConfiguration('[options]\nhttp_port = 1\nhttp_port = 2\n'), /more than once/u)
+  assert.throws(() => configurationFromText('[options]\nhttp_port = 0\n'), /http_port must be between/u)
+  assert.throws(() => configurationFromText('[options]\nsilent_after = 0\n'), /silent_after must be between 1/u)
+  assert.throws(() => configurationFromText('[options]\nkeep_days = nope\n'), /keep_days must be a whole number/u)
+  assert.throws(() => configurationFromText('[options]\nkeep_days = 0\n'), /keep_days must be between 1/u)
+  assert.throws(() => configurationFromText('[options]\ncollect_seconds = 0\n'), /collect_seconds must be between 1 and 86400/u)
+  assert.throws(() => configurationFromText('[options]\ncollect_seconds = 86401\n'), /collect_seconds must be between 1 and 86400/u)
+  assert.throws(() => configurationFromText('[options]\ncollect_seconds = nope\n'), /collect_seconds must be a whole number/u)
+  assert.throws(() => configurationFromText('[options]\ndatabase_size_seconds = 0\n'), /database_size_seconds must be between 1 and 86400/u)
+  assert.throws(() => configurationFromText('[options]\ndatabase_size_seconds = 86401\n'), /database_size_seconds must be between 1 and 86400/u)
+  assert.throws(() => configurationFromText('[options]\ndatabase_size_seconds = nope\n'), /database_size_seconds must be a whole number/u)
+  assert.throws(() => parseMonitorConfiguration('[options]\n\n[watch:bad name]\nuser = monitor\npassword_file = x\n'), /watch name/u)
   for (const dotName of ['.', '..']) {
-    assert.throws(() => parseMonitorConfiguration(`[options]\n\n[watch:${dotName}]\nuser = monitor\npassword_file = x\n`), /watch name/)
-    assert.throws(() => parseMonitorConfiguration(`[options]\n\n[server:${dotName}]\nkey_file = x\n`), /server name/)
+    assert.throws(() => parseMonitorConfiguration(`[options]\n\n[watch:${dotName}]\nuser = monitor\npassword_file = x\n`), /watch name/u)
+    assert.throws(() => parseMonitorConfiguration(`[options]\n\n[server:${dotName}]\nkey_file = x\n`), /server name/u)
   }
-  assert.throws(() => configurationFromText('[options]\n\n[watch:erp]\nuser = monitor\n'), /password_file is required/)
+  assert.throws(() => configurationFromText('[options]\n\n[watch:erp]\nuser = monitor\n'), /password_file is required/u)
 })
 
 test('configuration template parses into the documented option and watch shape', () => {
@@ -91,7 +102,21 @@ test('configuration template parses into the documented option and watch shape',
   assert.equal(parsed.watches.size, 1)
   assert.equal(parsed.options.get('http_interface').value, '127.0.0.1')
   assert.equal(parsed.options.get('db_name').value, 'strata_monitor')
+  assert.equal(parsed.options.get('collect_seconds').value, '5')
+  assert.equal(parsed.options.get('database_size_seconds').value, '60')
+  assert.equal(parsed.options.get('silent_after').value, '5')
+  assert.equal(parsed.options.get('keep_days').value, '90')
   assert.equal(parsed.watches.get('erp-db').get('user').value.length > 0, true)
+})
+
+test('configuration defaults listen locally, collect every 5 seconds and keep 90 days of minute rollups', () => {
+  const config = configurationFromText('[options]\n')
+  assert.equal(config.httpInterface, '127.0.0.1')
+  assert.equal(config.httpPort, 8790)
+  assert.equal(config.collectSeconds, 5)
+  assert.equal(config.databaseSizeSeconds, 60)
+  assert.equal(config.silentAfterSeconds, 5)
+  assert.equal(config.keepDays, 90)
 })
 
 test('configuration enforces the report key length bounds at load time', () => {
@@ -106,7 +131,7 @@ test('configuration enforces the report key length bounds at load time', () => {
       writeFileSync(keyPath, bad, 'utf8')
       assert.throws(
         () => readMonitorConfiguration(configPath),
-        /key_file must hold 32 to 512 letters, digits or signs, no spaces/,
+        /key_file must hold 32 to 512 letters, digits or signs, no spaces/u,
       )
     }
   } finally {

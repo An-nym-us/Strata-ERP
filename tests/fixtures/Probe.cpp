@@ -12,106 +12,135 @@
 //   strata_probe sdl        reads through a pointer after delete        stopped by /sdl (the pointer is spoiled)
 //   strata_probe heap       reads past a block on the heap              stopped by the address sanitizer
 //   strata_probe overflow   adds past the largest int                   stopped by the undefined-behaviour sanitizer
+//
+// tools/tidy.mjs looks for two of them in what clang-tidy says, to see that it works: ReadAfterDelete, and IsOneWord.
+#include <array>
+#include <bit>
 #include <climits>
+#include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
+#include <iostream>
+#include <iterator>
+#include <memory>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <vector>
 #ifdef _WIN32
+#	include "basics/WindowsNames.h"
+#	include <WerApi.h>
 #	include <intrin.h>
-#	include <windows.h>
-#	include <werapi.h>
 #endif
 
 #ifdef _MSC_VER
 #	define PROBE_NOINLINE __declspec(noinline)
 #else
 #	define PROBE_NOINLINE __attribute__((noinline))
-#	pragma GCC diagnostic ignored "-Wpragmas"
-#	pragma GCC diagnostic ignored "-Wuse-after-free"
 #endif
+
+// The name the guidelines of C++ give to a pointer whose holder lets go of what it points at.
+namespace gsl
+{
+	template <class PointerType>
+	using owner = PointerType;
+} // namespace gsl
 
 namespace
 {
 	// Each value comes from the command line's length, so the compiler cannot see the rule broken.
 	PROBE_NOINLINE int OverrunStack(const std::string& Text)
 	{
-		char Buffer[16];
-		std::memcpy(Buffer, Text.data(), Text.size());
-		return Buffer[0] + Buffer[15];
+		std::array<char, 16> Buffer{};
+		Text.copy(Buffer.data(), Text.size());
+		return Buffer.at(0) + Buffer.at(15);
 	}
 
 #ifdef _WIN32
 	// Where ReturnElsewhere lands when nothing stops it. It is entered by a return, not a call, so
 	// the stack is aligned wrongly for the C library: only plain system calls are used.
-	PROBE_NOINLINE void Landed()
+	PROBE_NOINLINE void Landed() noexcept
 	{
-		static const char Text[] = "return: went through\n";
+		static constexpr std::string_view Text = "return: went through\n";
+		constexpr DWORD Length = std::integral_constant<DWORD, Text.size()>::value;
 		DWORD Written = 0;
-		WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), Text, sizeof(Text) - 1, &Written, nullptr);
+		WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), Text.data(), Length, &Written, nullptr);
 		TerminateProcess(GetCurrentProcess(), 0);
 	}
 
 	// Overwrites its own return address, as a stack overrun aimed past /GS's check value would.
-	PROBE_NOINLINE int ReturnElsewhere(int One)
+	PROBE_NOINLINE int ReturnElsewhere(bool bElsewhere)
 	{
 		PROCESS_MITIGATION_USER_SHADOW_STACK_POLICY Policy{};
-		if (!GetProcessMitigationPolicy(GetCurrentProcess(), ProcessUserShadowStackPolicy, &Policy, sizeof(Policy)) || !Policy.EnableUserShadowStack)
+		if (GetProcessMitigationPolicy(GetCurrentProcess(), ProcessUserShadowStackPolicy, &Policy, sizeof(Policy)) == FALSE || (std::bit_cast<DWORD>(Policy) & 1U) == 0) // bytes: a structure of 32 flags; the first says whether it is on
 		{
-			std::printf("return: the shadow stack is off in this process\n");
-			std::fflush(stdout);
+			std::cout << "return: the shadow stack is off in this process\n";
+			std::cout << std::flush;
 			TerminateProcess(GetCurrentProcess(), 4);
 		}
-		void** Slot = static_cast<void**>(_AddressOfReturnAddress());
-		if (One)
+		auto* const Slot = static_cast<uintptr_t*>(_AddressOfReturnAddress());
+		if (bElsewhere && Slot != nullptr)
 		{
-			*Slot = reinterpret_cast<void*>(&Landed);
+			*Slot = std::bit_cast<uintptr_t>(&Landed);
 		}
-		return One;
+		return bElsewhere ? 1 : 0;
 	}
 #endif
 
-	PROBE_NOINLINE int ReadPastVector(size_t Index)
+	// The first of none: the block has room for four, so without the library's check something is read.
+	PROBE_NOINLINE constexpr int ReadPastVector(size_t Count)
 	{
 		std::vector<int> Values(4, 1);
-		return Values[Index];
+		Values.resize(Count);
+		return Values.front();
 	}
 
-	PROBE_NOINLINE int Target()
+	PROBE_NOINLINE int Target() noexcept
 	{
 		return 7;
 	}
 
-	PROBE_NOINLINE int CallIntoTheMiddle(uintptr_t Offset)
+	PROBE_NOINLINE int CallIntoTheMiddle(uintptr_t Offset) noexcept
 	{
-		volatile uintptr_t Address = reinterpret_cast<uintptr_t>(&Target) + Offset;
-		return reinterpret_cast<int (*)()>(Address)();
+		const volatile uintptr_t Address = std::bit_cast<uintptr_t>(&Target) + Offset;
+		const uintptr_t Place = Address;
+		return std::bit_cast<int (*)() noexcept>(Place)();
 	}
+
+#ifdef _MSC_VER
+#	pragma warning(push)
+#	pragma warning(default : 26409) // by hand and on purpose (cmake/warnings-shown.txt)
+#endif
+	PROBE_NOINLINE void LetGo(gsl::owner<int*>& Block) noexcept
+	{
+		delete Block; // /sdl spoils the pointer here
+	}
+#ifdef _MSC_VER
+#	pragma warning(pop)
+#endif
 
 	PROBE_NOINLINE int ReadAfterDelete(int Value)
 	{
-		int* Kept = new int(Value);
-		delete Kept;
-#ifdef _MSC_VER
-#	pragma warning(suppress : 6001) // reading what was deleted is what this probe is for
-#endif
-		int* volatile Seen = Kept;
-		return *Seen;
+		int* Kept = std::make_unique<int>(Value).release();
+		LetGo(Kept);
+		return Kept != nullptr ? *Kept : Value; // it points somewhere still, which is no place of this program any more
 	}
 
-	PROBE_NOINLINE int ReadPastHeap(size_t Index)
+	PROBE_NOINLINE constexpr int ReadPastHeap(std::ptrdiff_t Index)
 	{
-		int* Block = new int[4]{1, 2, 3, 4};
-		const int Value = Block[Index];
-		delete[] Block;
-		return Value;
+		const std::vector<int> Block = {1, 2, 3, 4};
+		return *std::next(Block.data(), Index);
 	}
 
-	PROBE_NOINLINE int AddPastMost(int By)
+	// Whether two words stand in one place, which says nothing of whether they are the same.
+	bool IsOneWord(const char* Left, const char* Right) noexcept
 	{
-		volatile int Most = INT_MAX;
-		return Most + By;
+		return Left == Right;
+	}
+
+	PROBE_NOINLINE constexpr int AddPastMost(int By) noexcept
+	{
+		return INT_MAX + By;
 	}
 } // namespace
 
@@ -122,44 +151,45 @@ int main(int ArgCount, char** Args)
 	SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
 	WerSetFlags(WER_FAULT_REPORTING_NO_UI);
 #endif
-	const std::string Rule = ArgCount > 1 ? Args[1] : "";
-	const int One = ArgCount > 1 ? 1 : 0; // 1, unknown to the compiler
+	const bool bNamed = Args != nullptr && ArgCount > 1;
+	const std::string Rule = bNamed ? *std::next(Args) : "";
+	const bool bBreaks = bNamed && !IsOneWord(*Args, *std::next(Args)); // true, unknown to the compiler
 	int Result = 0;
 	if (Rule == "stack")
 	{
-		Result = OverrunStack(std::string(static_cast<size_t>(20 * One), 'x'));
+		Result = OverrunStack(std::string(bBreaks ? 20 : 0, 'x'));
 	}
 #ifdef _WIN32
 	else if (Rule == "return")
 	{
-		Result = ReturnElsewhere(One);
+		Result = ReturnElsewhere(bBreaks);
 	}
 #endif
 	else if (Rule == "stl")
 	{
-		Result = ReadPastVector(static_cast<size_t>(10 * One));
+		Result = ReadPastVector(bBreaks ? 0 : 4);
 	}
 	else if (Rule == "guard")
 	{
-		Result = CallIntoTheMiddle(static_cast<uintptr_t>(One));
+		Result = CallIntoTheMiddle(bBreaks ? 1 : 0);
 	}
 	else if (Rule == "sdl")
 	{
-		Result = ReadAfterDelete(One);
+		Result = ReadAfterDelete(bBreaks ? 1 : 0);
 	}
 	else if (Rule == "heap")
 	{
-		Result = ReadPastHeap(static_cast<size_t>(4 * One));
+		Result = ReadPastHeap(bBreaks ? 4 : 0);
 	}
 	else if (Rule == "overflow")
 	{
-		Result = AddPastMost(One);
+		Result = AddPastMost(bBreaks ? 1 : 0);
 	}
 	else
 	{
-		std::printf("usage: strata_probe stack|return|stl|guard|sdl|heap|overflow\n");
+		std::cout << "usage: strata_probe stack|return|stl|guard|sdl|heap|overflow\n";
 		return 2;
 	}
-	std::printf("%s: went through (%d)\n", Rule.c_str(), Result);
+	std::cout << Rule << ": went through (" << Result << ")\n";
 	return 0;
 }

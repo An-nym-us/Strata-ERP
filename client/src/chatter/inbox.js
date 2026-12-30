@@ -18,7 +18,7 @@ export async function look() {
     return
   }
   const asking = session.user
-  const epoch = state.epoch // of the companies worked in
+  const {epoch} = state // of the companies worked in
   try {
     const found = JSON.parse(await api.call('mail.notification', [], 'systray', [today()], true))
     if (session.user === asking && state.epoch === epoch) {

@@ -1,0 +1,19 @@
+/* The Print Station. */
+
+/* ---- the page ---- */
+.print-station { padding: 0 16px 24px; }
+.station-card { display: flex; gap: 18px; align-items: center; max-width: 640px; margin: 12px auto; padding: 22px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--sheet); }
+.station-words { display: grid; gap: 4px; }
+.station-problem { color: var(--danger); }
+.station-pulse { position: relative; width: 22px; height: 22px; flex: none; }
+.station-pulse span, .station-pulse::after { position: absolute; inset: 0; border-radius: 50%; background: var(--accent); content: ''; }
+.station-pulse::after { animation: station-ring 2.4s ease-out infinite; }
+.station-card.busy .station-pulse::after { animation-duration: 0.8s; }
+.station-card.problem .station-pulse span, .station-card.problem .station-pulse::after { background: var(--danger); }
+@keyframes station-ring { from { transform: scale(1); opacity: 0.6; } to { transform: scale(2.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .station-pulse::after { animation: none; } }
+.station-printed { max-width: 640px; margin: 0 auto; padding: 0; list-style: none; display: grid; gap: 6px; }
+.station-printed li { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-radius: 8px; background: var(--sheet); }
+.station-printed .muted { margin-left: auto; }
+.station-tick { color: var(--accent); }
+.print-frame { position: fixed; right: 0; bottom: 0; width: 0; height: 0; border: 0; }

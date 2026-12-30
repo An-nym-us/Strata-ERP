@@ -9,7 +9,9 @@ import { pictureOf } from './store.js'
 export default {
   name: 'FaceMark',
   props: { name: String, model: String, id: Number },
-  setup(props) {
+
+  setup(props, { expose }) {
+    expose({})
     const picture = computed(() => (props.model && props.id ? pictureOf(props.model, props.id) : 0))
     return { picture, colorOf, initialsOf }
   },
@@ -17,6 +19,6 @@ export default {
 </script>
 
 <template>
-<img v-if="picture" class="face" :src="`/api/files/${picture}/small`" :alt="name" :title="name">
-<span v-else class="face" :style="{ background: colorOf(name || '') }" :title="name">{{ initialsOf(name || '') }}</span>
+  <img v-if="picture" class="face" :src="`/api/files/${picture}/small`" :alt="name" :title="name">
+  <span v-else class="face" :style="{background: colorOf(name || '')}" :title="name">{{ initialsOf(name || '') }}</span>
 </template>

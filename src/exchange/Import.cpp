@@ -1,9 +1,21 @@
 // Records out of a file (Exchange.h): the rows are read as the fields of their columns, saved, and taken back again when only
 // a test was asked for or something went wrong.
 #include "access/Access.h"
+#include "Strata/Sdk.h"
+#include "basics/WorkMeasure.h"
+#include "exchange/CellValues.h"
+#include "exchange/Columns.h"
+#include "exchange/Exchange.h"
+#include "exchange/ImportParts.h"
 #include "exchange/RecordReader.h"
 #include "exchange/RecordSaver.h"
 #include "exchange/RequestParts.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
 
 #define LOCTEXT_NAMESPACE "Exchange"
 
@@ -19,9 +31,11 @@ namespace Strata::Server::Exchange
 			FJson Failed = FJson::array();
 			for (size_t Index = 0; Index < Parsed.size(); ++Index)
 			{
-				const size_t Next = Index + 1 < Parsed.size() ? Parsed[Index + 1].Row : Lines;
-				for (size_t Row = Parsed[Index].Row; Problems.HasFailed(Parsed[Index].Row) && Row < Next; ++Row)
+				const size_t First = Parsed.at(Index).Row;
+				const size_t Next = Index + 1 < Parsed.size() ? Parsed.at(Index + 1).Row : Lines;
+				for (size_t Row = First; Problems.HasFailed(First) && Row < Next; ++Row)
 				{
+					FWorkMeasure::CountAnswer(3 * sizeof(FJson));
 					Failed.push_back(Row);
 				}
 			}
@@ -47,21 +61,22 @@ namespace Strata::Server::Exchange
 		{
 			RequireRight(Env, Model, ST_PERM_CREATE);
 		}
-		const Strata::FEnv Work(Env->Raw());
+		Core::FEnv& Asked = RequirePointed(Env);
+		const Strata::FEnv Work(Asked.Raw());
 		// As Odoo: nobody is told of records made by an import and nothing is noted in the history of
 		// those it changes, unless the person asks for it (the owner, 2026-12-12: "Back to Odoo's way").
 		const FContextScope Quietly = Work.WithContext({{"import_file", true}, {"tracking_disable", !FlagOf(In, "tracking")}});
-		const std::string Dates = OneOf(In, "dates", {"iso", "dmy", "mdy"}), Decimal = OneOf(In, "decimal", {".", ","});
+		const std::string Dates = OneOf(In, "dates", {"iso", "dmy", "mdy"});
+		const std::string Decimal = OneOf(In, "decimal", {".", ","});
 		const FCellValues CellValues(Dates, Decimal, ClockOf(Env));
 		FImportProblems Problems;
-		const std::vector<FParsed> Parsed = FRecordReader(Env, Rows, CellValues, Problems).ReadAll(Model, Columns);
+		const uint32_t Before = Asked.Savepoint(); // what is not kept goes back to here: a batch around it keeps its earlier calls (534)
+		FWorkMeasure::FHeld Held;                  // for as long as the records are
+		const std::vector<FParsed> Parsed = FRecordReader(Env, Rows, CellValues, Problems, Held).ReadAll(Model, Columns);
 
 		FSaved Saved = FRecordSaver(Env, Model, Values, Problems).SaveAll(Parsed, Rows.Num(), Progress);
 		const bool bKeep = Mode != "test" && !Saved.Ids.empty() && (Mode == "good" || !Problems.AnyFailed());
-		if (!bKeep)
-		{
-			Work.Rollback();
-		}
+		Asked.SavepointEnd(Before, bKeep);
 		Saved.Ids.resize(bKeep ? std::min<size_t>(Saved.Ids.size(), 1000) : 0); // for a client to show: not the whole list of a large file
 		FJson Out = FJson::object();
 		Out["saved"] = bKeep;

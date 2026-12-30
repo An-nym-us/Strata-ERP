@@ -1,5 +1,7 @@
 // What only the names of apps decide: where two apps change one thing and neither says that it comes after the other.
 #include "mounting/AppOrder.h"
+#include "basics/Values.h"
+#include "models/Definitions.h"
 #include "mounting/Apps.h"
 #include "mounting/Runtime.h"
 #include "records/Environment.h"
@@ -7,7 +9,16 @@
 #include <Strata/Base.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <map>
 #include <mutex>
+#include <set>
+#include <shared_mutex>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Strata::Host
 {
@@ -21,11 +32,16 @@ namespace Strata::Host
 		{
 		public:
 			explicit FNameOrder(const FRegistry& Installed);
+			FNameOrder(const FNameOrder&) = delete;
+			FNameOrder& operator=(const FNameOrder&) = delete;
+			FNameOrder(FNameOrder&&) = delete;
+			FNameOrder& operator=(FNameOrder&&) = delete;
+			~FNameOrder() = default;
 
 			void LookAtModels();
 			void LookAtEventsAndRecords();
 			void LookAtViews(const Strata::FEnv& AppEnv);
-			std::vector<std::string> Found() const
+			[[nodiscard]] std::vector<std::string> Found() const
 			{
 				return {Out.begin(), Out.end()};
 			}
@@ -36,10 +52,10 @@ namespace Strata::Host
 			std::vector<std::string> InOrder(std::vector<std::string> Apps);
 
 			const FRegistry& ModelRegistry;
-			std::map<std::string, size_t> Place; // where each app comes in the order they are set up in
+			std::map<std::string, size_t> Place{}; // where each app comes in the order they are set up in
 			// What comes before each app for a reason: what it depends on and what it names in "after", followed through.
-			std::map<std::string, std::set<std::string>> Before;
-			std::set<std::string> Out;
+			std::map<std::string, std::set<std::string>> Before{};
+			std::set<std::string> Out{};
 		};
 
 		FNameOrder::FNameOrder(const FRegistry& Installed)
@@ -48,13 +64,15 @@ namespace Strata::Host
 			std::set<std::string> Names;
 			for (const FAppDef* App : ModelRegistry.AllApps())
 			{
-				Place.emplace(App->Name, Place.size());
-				Names.insert(App->Name);
+				const std::string& Name = RequirePointed(App).Name;
+				Place.emplace(Name, Place.size());
+				Names.insert(Name);
 			}
 			for (const FAppDef* App : ModelRegistry.AllApps())
 			{
-				std::set<std::string>& Mine = Before[App->Name];
-				for (const std::string& Other : AppsToSetUpBefore(*App, Names))
+				const FAppDef& Asked = RequirePointed(App);
+				std::set<std::string>& Mine = Before[Asked.Name];
+				for (const std::string& Other : AppsToSetUpBefore(Asked, Names))
 				{
 					Mine.insert(Other);
 					Mine.insert(Before[Other].begin(), Before[Other].end());
@@ -68,10 +86,11 @@ namespace Strata::Host
 			{
 				for (size_t Second = First + 1; Second < Apps.size(); ++Second)
 				{
-					const std::string &One = Apps[First], &Two = Apps[Second];
-					if (One != Two && One != "base" && !Before[Two].count(One) && !Before[One].count(Two))
+					const std::string& One = Apps.at(First);
+					const std::string& Two = Apps.at(Second);
+					if (One != Two && One != "base" && (!Before[Two].contains(One)) && (!Before[One].contains(Two)))
 					{
-						Out.insert(Where + ": '" + One + "' comes before '" + Two + "' only because " + Why);
+						Out.insert(std::format("{}: '{}' comes before '{}' only because {}", Where, One, Two, Why));
 					}
 				}
 			}
@@ -79,7 +98,7 @@ namespace Strata::Host
 
 		std::vector<std::string> FNameOrder::InOrder(std::vector<std::string> Apps)
 		{
-			std::sort(Apps.begin(), Apps.end(), [&](const std::string& Left, const std::string& Right)
+			std::ranges::stable_sort(Apps, [&](const std::string& Left, const std::string& Right)
 			{ return Place[Left] < Place[Right]; });
 			return Apps;
 		}
@@ -108,16 +127,18 @@ namespace Strata::Host
 		void FNameOrder::LookAtEventsAndRecords()
 		{
 			// Subscribers to one event are called in the order of their apps.
-			std::map<std::string, std::vector<std::string>> Events, Writers;
+			std::map<std::string, std::vector<std::string>> Events;
+			std::map<std::string, std::vector<std::string>> Writers;
 			for (const FAppDef* App : ModelRegistry.AllApps())
 			{
-				for (const FSubDef& Sub : App->Subs)
+				const FAppDef& Asked = RequirePointed(App);
+				for (const FSubDef& Sub : Asked.Subs)
 				{
-					Events[NameToText(Sub.Event)].push_back(App->Name);
+					Events[NameToText(Sub.Event)].push_back(Asked.Name);
 				}
-				for (const std::string& Id : DataIds(*App))
+				for (const std::string& Id : DataIds(Asked))
 				{
-					Writers[Id].push_back(App->Name);
+					Writers[Id].push_back(Asked.Name);
 				}
 			}
 			for (const auto& [Event, Apps] : Events)
@@ -134,16 +155,17 @@ namespace Strata::Host
 		// Changes to one view at the same priority are applied in the order their records were made.
 		void FNameOrder::LookAtViews(const Strata::FEnv& AppEnv)
 		{
-			std::map<st_id, std::string> Owner, Named; // a view: the app its record is from; its external id
-			const FRecordset Ids = Base::Search(AppEnv["ir.model.data"], FDomain{{"model", ST_EQ, "ir.ui.view"}});
+			std::map<st_id, std::string> Owner;
+			std::map<st_id, std::string> Named; // a view: the app its record is from; its external id
+			const FRecordset Ids = Base::Search(AppEnv["ir.model.data"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = "ir.ui.view"}});
 			for (uint32_t Index = 0; Index < Ids.Num(); ++Index)
 			{
 				const FRecordset Row = Ids[Index];
-				const st_id View = static_cast<st_id>(Row.Get("res_id").AsInt());
+				const st_id View = Row.Get("res_id").AsInt();
 				Owner[View] = std::string(Row.Get("module").AsStr());
 				Named[View] = Owner[View] + "." + std::string(Row.Get("name").AsStr());
 			}
-			const FRecordset Changes = Base::Search(AppEnv["ir.ui.view"], FDomain{{"inherit_id", ST_NE, FValue()}}.OrderBy("priority, id"));
+			const FRecordset Changes = Base::Search(AppEnv["ir.ui.view"], FDomain{{.Field = "inherit_id", .OperatorCode = ST_NE, .Value = FValue()}}.OrderBy("priority, id"));
 			std::map<std::pair<int64_t, int64_t>, std::vector<std::string>> Changers; // (view changed, priority): the apps, in order
 			for (uint32_t Index = 0; Index < Changes.Num(); ++Index)
 			{
@@ -165,7 +187,7 @@ namespace Strata::Host
 	std::vector<std::string> NameDecided()
 	{
 		FRuntime& Runtime = TheRuntime();
-		std::unique_lock Lock(Runtime.Mutex);
+		std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
 		FDatabase& Database = Runtime.OwningDatabase();
 		FNameOrder Order(*Database.ModelRegistry);
 		Order.LookAtModels();

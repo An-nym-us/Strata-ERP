@@ -1,18 +1,21 @@
 // What the model ir.attachment does (ir_attachment.h): a file's bytes go to the file store (src/records/Files.h), its row
-// to the database; files nobody names any more are cleared away once a day.
-#include <base/models/ir_attachment.h>
-#include <base/models/ir_config_parameter.h>
+// to the database; files nobody saved are cleared away once a day.
+#include "Strata/Base.h"
+#include "Strata/Model.h"
+
 #include "basics/Crypto.h"
-#include "basics/Text.h"
-#include "records/Database.h"
-#include "records/EnvParts.h"
 #include "records/Environment.h"
 #include "records/Files.h"
+#include <base/models/ir_attachment.h>
 
 #include <algorithm>
 #include <chrono>
-#include <iostream>
-#include <set>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace Strata
 {
@@ -41,9 +44,11 @@ namespace Strata
 			throw FError("a file's name is " + std::to_string(Core::MostFileNameBytes) + " bytes at the most");
 		}
 		const std::string Key = Core::Crypto::Hex(Core::Crypto::RandomBytes(32));
-		RequireStore()->Put(Key, 0, Bytes);
+		const std::shared_ptr<Core::IFileStore> Store = RequireStore();
+		Core::RequireRoomForFiles(Sudo(), Bytes.size());
+		Store->Put(Key, 0, Bytes);
 		Core::NoteBytesStored(Core::Owner(Env().Raw()), Key);
-		const int64_t Size = static_cast<int64_t>(Bytes.size());
+		const auto Size = NumberAs<int64_t>(Bytes.size());
 		const FRecordset All = Sudo();
 		return Base::Create(All, All.Env().Vals({{"name", Called}, {"file_size", Size}, {"received", Size}, {"ready", true}, {"store_key", Key}, {"mimetype", All.Env().Hold(Core::KindOfBytes(Bytes.substr(0, 512)).Mime)}}));
 	}
@@ -51,107 +56,65 @@ namespace Strata
 	std::string_view FIrAttachment::Bytes_Implementation(int64_t At, int64_t Most)
 	{ // one file: reading its fields says so of several
 		const FRecordset File = Sudo();
-		const int64_t Left = std::max<int64_t>(0, File.Get("file_size").AsInt() - At);
-		return Env().Hold(RequireStore()->Read(std::string(File.Get("store_key").AsStr()), static_cast<uint64_t>(At), static_cast<size_t>(std::min(Left, Most))));
+		const int64_t Left = std::max<int64_t>(0, File.Get("received").AsInt() - At);
+		const auto Asked = NumberAs<size_t>(std::min(Left, Most));
+		std::string const Bytes = RequireStore()->Read(std::string(File.Get("store_key").AsStr()), NumberAs<uint64_t>(At), Asked);
+		if (Bytes.size() != Asked)
+		{ // part of a file is never handed out as if it were all of it
+			throw FError("The file cannot be read right now.");
+		}
+		return Env().Hold(Bytes);
 	}
 
-	namespace
+	Strata::FRecordset FIrAttachment::CopyNamingSameBytes_Implementation(FSuper Super, FVals Values)
 	{
-		// The files of the database that are still where every database kept its files, or under the name of the database it
-		// is a copy of, are brought to its own place, once: a setting says it was done. One that cannot be moved now is moved
-		// when it is next read. A copy made before copies brought their files over does it once more.
-		// speed: a copy of a database with files in a bucket asks the store once for each file, and copies it there
-		void BringFilesHome(const FRecordset& All, Core::IFileStore& Store)
-		{
-			FIrConfigParameter Parameters = Cast<FIrConfigParameter>(All.Env()["ir.config_parameter"]);
-			if (Parameters.GetParam("database.files_home", "") == Store.HomeName())
-			{
-				return;
-			}
-			st_id After = 0;
-			for (FRecordset Batch; !(Batch = Base::Search(All, FDomain{{"id", ST_GT, FValue(After)}}.OrderBy("id").Limit(1000))).IsEmpty();)
-			{ // speed: a stat and a rename for each file, once in the life of a database
-				for (const FRecordset One : Batch)
-				{
-					for (const char* Key : {"store_key", "small_key"})
-					{
-						if (!One.Get(Key).IsNull())
-						{
-							Store.TakeHome(std::string(One.Get(Key).AsStr()));
-						}
-					}
-					After = One.Id();
-				}
-			}
-			Parameters.SetParam("database.files_home", Store.HomeName());
-		}
+		// Only code makes files (_by_code): anybody else is refused before a file is read, so whether one is there tells them
+		// nothing. The copy names the bytes as any row made does (CreateNamingBytes), and is refused once they are going.
+		FRecordset::Browse({}).CheckAccess(EPerm::Create);
+		return Super(Values);
+	}
 
-		// Which of these keys a file row or a deletion still to finish names.
-		std::set<std::string> NamedKeys(const FRecordset& All, const std::vector<std::string>& Keys)
-		{
-			std::set<std::string> Out;
-			for (const auto& [Model, Field] : {std::pair{"ir.attachment", "store_key"}, {"ir.attachment", "small_key"}, {"ir.attachment.going", "store_key"}})
-			{
-				FDomain Either;
-				for (size_t Index = 1; Index < Keys.size(); ++Index)
-				{
-					Either.Operator(ST_OR);
-				}
-				for (const std::string& Key : Keys)
-				{
-					Either.Where(Field, ST_EQ, Key);
-				}
-				for (const FRecordset One : Base::Search(All.Env()[Model], Either))
-				{
-					Out.emplace(One.Get(Field).AsStr());
-				}
-			}
-			return Out;
-		}
+	// Whoever may not make files is refused first; the bytes are asked for before the row is made, so that a refusal leaves no
+	// row behind. Bytes this work stored are nobody else's to wait for.
+	Strata::FRecordset FIrAttachment::CreateNamingBytes_Implementation(FSuper Super, FVals Values)
+	{
+		FRecordset::Browse({}).CheckAccess(EPerm::Create);
+		Core::RequireBytesStillNamed(Core::Owner(Env().Raw()), Core::KeysInValues(Values), {});
+		return Super(Values);
+	}
 
-		// Bytes in the database's own folder that no row names a day after they were written: a save that never came, from a
-		// server that stopped in between. Each day looks at what was written since the day before last looked; never at what
-		// is outside that folder, which may be another database's.
-		void SweepStrayBytes(const FRecordset& All, Core::IFileStore& Store)
-		{
-			using FTime = Core::IFileStore::FTime;
-			FIrConfigParameter Parameters = Cast<FIrConfigParameter>(All.Env()["ir.config_parameter"]);
-			const FTime Before = std::chrono::system_clock::now() - std::chrono::hours(24);
-			const int64_t Since = Core::WholeNumber(Parameters.GetParam("database.files_swept", "")).value_or(0);
-			const std::vector<std::string> Old = Store.KeysWritten(FTime(std::chrono::seconds(Since)), Before, 1000000);
-			Parameters.SetParam("database.files_swept", std::to_string(std::chrono::duration_cast<std::chrono::seconds>(Before.time_since_epoch()).count()));
-			for (size_t At = 0; At < Old.size(); At += 200)
-			{
-				const std::vector<std::string> Batch(Old.begin() + static_cast<std::ptrdiff_t>(At), Old.begin() + static_cast<std::ptrdiff_t>(std::min(Old.size(), At + 200)));
-				const std::set<std::string> Named = NamedKeys(All, Batch);
-				for (const std::string& Key : Batch)
-				{
-					try
-					{
-						if (!Named.contains(Key))
-						{
-							Store.Remove(Key);
-						}
-					}
-					catch (const std::exception& Problem)
-					{                                                                                                     // untested: somebody holds the file open
-						std::cerr << "strata: a file nobody saved could not be cleared away: " << Problem.what() << "\n"; // untested: as above
-					}
-				}
-			}
+	bool FIrAttachment::WriteNamingBytes_Implementation(FSuper Super, FVals Values)
+	{
+		std::vector<std::string> Keys = Core::KeysInValues(Values);
+		// untested (always so): a write that names no bytes would hold the rows and read them again first, and so not be refused
+		// as a clash with a change made since they were read; no test writes a file's row so
+		if (!Keys.empty())
+		{ // what they named before is theirs still: read once the rows are held (which asks first whether they may change
+			// them), and before their bytes are held, as a deletion holds them; asked before the write, so that a refusal leaves
+			// the rows as they were
+			LockForChange();
+			const std::vector<std::string> Named = Core::KeysOf(Sudo());
+			std::erase_if(Keys, [&](const std::string& Key)
+			{ return std::ranges::find(Named, Key) != Named.end(); });
+			Core::RequireBytesStillNamed(Core::Owner(Env().Raw()), Keys, Ids());
 		}
-	} // namespace
+		return Super(Values);
+	}
 
 	void FIrAttachment::ClearUnused_Implementation()
 	{
-		const FDatetimeValue Yesterday{FDatetimeValue::Now().Micros - Detail::MicrosPerDay};
-		Base::Unlink(Base::Search(*this, FDomain{{"res_model", ST_EQ, FValue()}, {"write_date", ST_LT, FValue(Yesterday)}}));
-		Core::Owner(Env().Raw())->AfterCommit.NoteFilesGoing(); // also when none was found: what could not be cleared before is tried again
 		if (const std::shared_ptr<Core::IFileStore> Store = Core::FileStore())
 		{
-			BringFilesHome(Sudo(), *Store);
-			SweepStrayBytes(Sudo(), *Store);
+			Core::TellWhatStays(Sudo().Env(), *Store);
+			Store->ClearHalfCopies(std::chrono::system_clock::now() - std::chrono::hours(24));
 		}
+		// Last, so that the files and their bytes are held for the deletion alone, not while the store is looked through.
+		// Taken, not found: a file somebody is handing to a record now is held by them and passed over, and the conditions are
+		// asked again of each row as it is taken, so that one saved meanwhile stays (413)
+		const FDatetimeValue Yesterday{FDatetimeValue::Now().Micros - Detail::MicrosPerDay};
+		// review: deleted for good after a day without a record: that no app, import or document keeps files that way on purpose
+		Base::Unlink(Sudo().TakeFree(FDomain{{.Field = "res_model", .OperatorCode = ST_EQ, .Value = FValue()}, {.Field = "write_date", .OperatorCode = ST_LT, .Value = FValue(Yesterday)}}));
+		Core::Owner(Env().Raw())->AfterCommit.NoteFilesGoing(Core::LotsOfCleanUp); // also when none was found: what could not be cleared before is tried again
 	}
 
 } // namespace Strata

@@ -1,0 +1,320 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Batch picking: the pick rounds, the screen a picker walks with, and what was picked by whom. -->
+<odoo>
+    <!-- The picker's screen: the stops in walking order. A card says where, what, how many and into which slots, and takes
+         "all of it" with one press; opened, it takes any other quantity. -->
+    <record id="view_picking_batch_line_search" model="ir.ui.view">
+        <field name="name">stock.picking.batch.line.search</field>
+        <field name="model">stock.picking.batch.line</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="walk_name"/>
+                <field name="product_id"/>
+                <field name="lot_id" groups="stock.group_production_lot"/>
+                <field name="package_id" groups="stock.group_tracking_lot"/>
+                <filter name="left_to_pick" string="Left to Pick" domain="[('pick_state', '!=', 'picked')]"/>
+                <filter name="changed" string="Changed Meanwhile" domain="[('changed', '=', True)]"/>
+                <filter name="by_person" string="Picked by" context="{'group_by': 'picked_by'}"/>
+                <filter name="by_day" string="Picked on" context="{'group_by': 'picked_on:day'}"/>
+                <filter name="by_product" string="Product" context="{'group_by': 'product_id'}"/>
+                <filter name="by_batch" string="Batch Transfer" context="{'group_by': 'batch_id'}"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_picking_batch_line_kanban" model="ir.ui.view">
+        <field name="name">stock.picking.batch.line.kanban</field>
+        <field name="model">stock.picking.batch.line</field>
+        <field name="arch" type="xml">
+            <kanban create="0" records_draggable="0" quick_create="0">
+                <field name="changed"/>
+                <card>
+                    <field name="walk_name" class="card-name"/>
+                    <field name="product_id"/>
+                    <span class="muted" groups="stock.group_production_lot" invisible="not lot_id">Lot <field name="lot_id"/></span>
+                    <span groups="stock.group_production_lot" invisible="not past_date"><field name="past_date"/></span>
+                    <span class="muted" groups="stock.group_tracking_lot" invisible="not package_id">Package <field name="package_id"/></span>
+                    <span><field name="quantity_picked"/> of <field name="quantity"/> <field name="uom_id"/></span>
+                    <span>Slots <field name="slots"/></span>
+                    <span class="muted" invisible="not changed">The quantity changed: open this and say how many you took.</span>
+                    <footer>
+                        <field name="pick_state"/>
+                        <div class="ms-auto">
+                            <button name="action_pick_all" type="object" string="All picked" class="btn-primary" invisible="pick_state == 'picked' or changed"/>
+                            <button name="action_pick_none" type="object" string="Put back" invisible="pick_state == 'to_pick'"/>
+                        </div>
+                    </footer>
+                </card>
+            </kanban>
+        </field>
+    </record>
+    <record id="view_picking_batch_line_list" model="ir.ui.view">
+        <field name="name">stock.picking.batch.line.list</field>
+        <field name="model">stock.picking.batch.line</field>
+        <field name="arch" type="xml">
+            <list create="0" delete="0" editable="bottom">
+                <field name="batch_id" optional="hide" readonly="1"/>
+                <field name="walk_name" readonly="1"/>
+                <field name="product_id" readonly="1"/>
+                <field name="lot_id" groups="stock.group_production_lot" readonly="1"/>
+                <field name="past_date" groups="stock.group_production_lot" readonly="1"/>
+                <field name="package_id" groups="stock.group_tracking_lot" readonly="1"/>
+                <field name="slots" readonly="1"/>
+                <field name="quantity" readonly="1"/>
+                <field name="quantity_picked"/>
+                <field name="uom_id" readonly="1"/>
+                <field name="pick_state" readonly="1"/>
+                <field name="changed" readonly="1"/>
+                <field name="picked_by" optional="hide" readonly="1"/>
+                <field name="picked_on" optional="hide" readonly="1"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_picking_batch_line_slot_list" model="ir.ui.view">
+        <field name="name">stock.picking.batch.line.slot.list</field>
+        <field name="model">stock.picking.batch.line.slot</field>
+        <field name="arch" type="xml">
+            <list create="0" delete="0" editable="bottom">
+                <field name="slot" readonly="1"/>
+                <field name="picking_id" readonly="1"/>
+                <field name="quantity" readonly="1"/>
+                <field name="quantity_picked"/>
+            </list>
+        </field>
+    </record>
+    <record id="action_picking_batch_line_slots" model="ir.actions.act_window">
+        <field name="name">Share Out by Slot</field>
+        <field name="res_model">stock.picking.batch.line.slot</field>
+        <field name="view_mode">list</field>
+        <field name="domain">[('line_id', '=', active_id)]</field>
+    </record>
+    <record id="view_picking_batch_line_form" model="ir.ui.view">
+        <field name="name">stock.picking.batch.line.form</field>
+        <field name="model">stock.picking.batch.line</field>
+        <field name="arch" type="xml">
+            <form string="Line to Pick" create="0" delete="0">
+                <header>
+                    <button name="action_pick_all" string="All picked" type="object" class="btn-primary" invisible="pick_state == 'picked' or changed" help="All that is asked for here is in the slots."/>
+                    <button name="action_pick_none" string="Put back" type="object" invisible="pick_state == 'to_pick'" help="Nothing of this is on the cart."/>
+                    <button name="%(action_picking_batch_line_slots)d" string="Share out by slot" type="action" help="Say yourself who goes short."/>
+                    <field name="pick_state" widget="statusbar"/>
+                </header>
+                <sheet>
+                    <h1><field name="walk_name" readonly="1"/></h1>
+                    <p class="muted" invisible="not changed">The quantity asked for changed after the round started. Say how many you took.</p>
+                    <group>
+                        <group name="what">
+                            <field name="product_id" readonly="1"/>
+                            <field name="lot_id" groups="stock.group_production_lot" readonly="1" invisible="not lot_id"/>
+                            <field name="past_date" groups="stock.group_production_lot" readonly="1" invisible="not past_date"/>
+                            <field name="package_id" groups="stock.group_tracking_lot" readonly="1" invisible="not package_id"/>
+                            <field name="batch_id" readonly="1"/>
+                        </group>
+                        <group name="how_many">
+                            <field name="quantity" readonly="1"/>
+                            <field name="quantity_picked"/>
+                            <field name="uom_id" readonly="1"/>
+                            <field name="slots" readonly="1"/>
+                            <field name="picked_by" readonly="1" invisible="not picked_by"/>
+                            <field name="picked_on" readonly="1" invisible="not picked_on"/>
+                            <field name="changed" invisible="1"/>
+                        </group>
+                    </group>
+                    <field name="slot_ids" readonly="1">
+                        <list>
+                            <field name="slot"/>
+                            <field name="picking_id"/>
+                            <field name="quantity"/>
+                            <field name="quantity_picked"/>
+                        </list>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_picking_batch_line_graph" model="ir.ui.view">
+        <field name="name">stock.picking.batch.line.graph</field>
+        <field name="model">stock.picking.batch.line</field>
+        <field name="arch" type="xml">
+            <graph string="Lines Picked">
+                <field name="picked_on" interval="day"/>
+                <field name="picked_by"/>
+            </graph>
+        </field>
+    </record>
+    <record id="view_picking_batch_line_pivot" model="ir.ui.view">
+        <field name="name">stock.picking.batch.line.pivot</field>
+        <field name="model">stock.picking.batch.line</field>
+        <field name="arch" type="xml">
+            <pivot string="Lines Picked">
+                <field name="picked_by" type="row"/>
+                <field name="picked_on" interval="week" type="col"/>
+            </pivot>
+        </field>
+    </record>
+    <record id="action_picking_batch_pick" model="ir.actions.act_window">
+        <field name="name">Pick</field>
+        <field name="res_model">stock.picking.batch.line</field>
+        <field name="view_mode">kanban,list,form</field>
+        <field name="domain">[('batch_id', '=', active_id)]</field>
+        <field name="search_view_id" ref="view_picking_batch_line_search"/>
+        <field name="help" type="html"><p>Nothing to pick.</p><p>The lines appear when the batch is started, for the stock held back for its transfers.</p></field>
+    </record>
+    <record id="action_picking_batch_line_report" model="ir.actions.act_window">
+        <field name="name">Lines Picked</field>
+        <field name="res_model">stock.picking.batch.line</field>
+        <field name="view_mode">graph,pivot,list</field>
+        <field name="domain">[('picked_by', '!=', False)]</field>
+        <field name="search_view_id" ref="view_picking_batch_line_search"/>
+        <field name="help" type="html"><p>Nothing was picked in a batch yet.</p></field>
+    </record>
+
+    <!-- The batches -->
+    <record id="view_picking_batch_search" model="ir.ui.view">
+        <field name="name">stock.picking.batch.search</field>
+        <field name="model">stock.picking.batch</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="user_id"/>
+                <field name="picking_type_id"/>
+                <filter name="my_batches" string="My Batches" domain="[('user_id', '=', uid)]"/>
+                <filter name="unassigned" string="Unassigned" domain="[('user_id', '=', False)]"/>
+                <separator/>
+                <filter name="to_do" string="To Do" domain="[('state', 'in', ['draft', 'in_progress'])]"/>
+                <filter name="in_progress" string="In Progress" domain="[('state', '=', 'in_progress')]"/>
+                <filter name="done" string="Done" domain="[('state', '=', 'done')]"/>
+                <filter name="by_user" string="Responsible" context="{'group_by': 'user_id'}"/>
+                <filter name="by_type" string="Operation Type" context="{'group_by': 'picking_type_id'}"/>
+                <filter name="by_state" string="State" context="{'group_by': 'state'}"/>
+                <filter name="by_day" string="Scheduled Date" context="{'group_by': 'scheduled_date:day'}"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_picking_batch_kanban" model="ir.ui.view">
+        <field name="name">stock.picking.batch.kanban</field>
+        <field name="model">stock.picking.batch</field>
+        <field name="arch" type="xml">
+            <kanban default_group_by="user_id" group_create="0" quick_create="0">
+                <progressbar field="state" colors='{"done": "success", "in_progress": "info", "draft": "warning", "cancel": "danger"}'/>
+                <card>
+                    <field name="name" class="card-name"/>
+                    <field name="picking_type_id" class="muted"/>
+                    <span class="muted"><field name="picking_count"/> transfers</span>
+                    <span class="muted" invisible="not line_count"><field name="picked_count"/> of <field name="line_count"/> lines picked</span>
+                    <footer>
+                        <field name="scheduled_date" widget="remaining_days" invisible="state in ('done', 'cancel')"/>
+                        <field name="activity_date_deadline" widget="next_activity"/>
+                        <div class="ms-auto">
+                            <field name="state"/>
+                            <field name="user_id" widget="many2one_avatar_user"/>
+                        </div>
+                    </footer>
+                </card>
+            </kanban>
+        </field>
+    </record>
+    <record id="view_picking_batch_list" model="ir.ui.view">
+        <field name="name">stock.picking.batch.list</field>
+        <field name="model">stock.picking.batch</field>
+        <field name="arch" type="xml">
+            <list>
+                <header>
+                    <button name="action_merge" string="Merge" type="object" help="Makes one batch of those chosen: the first keeps its number and takes the others' transfers."/>
+                </header>
+                <field name="name"/>
+                <field name="picking_type_id"/>
+                <field name="user_id" widget="many2one_avatar_user"/>
+                <field name="scheduled_date"/>
+                <field name="picking_count"/>
+                <field name="line_count"/>
+                <field name="picked_count"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+                <field name="state"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_picking_batch_form" model="ir.ui.view">
+        <field name="name">stock.picking.batch.form</field>
+        <field name="model">stock.picking.batch</field>
+        <field name="arch" type="xml">
+            <form string="Batch Transfer">
+                <header>
+                    <button name="action_start" string="Start" type="object" class="btn-primary" invisible="state != 'draft' or not picking_count" help="The round begins: its transfers take no new products from now on."/>
+                    <button name="%(action_picking_batch_pick)d" string="Pick" type="action" class="btn-primary" invisible="state != 'in_progress'"/>
+                    <button name="action_done" string="Validate" type="object" invisible="state != 'in_progress' or must_ask_approval" help="What was picked of its transfers moves now; when nothing is marked as picked, all that is held back. When a rest is left, or goods are past their expiration date, you are asked first."/>
+                    <button name="action_assign" string="Check Availability" type="object" invisible="state not in ('draft', 'in_progress') or not picking_count" help="Hold back the stock that is free now for its transfers."/>
+                    <button name="action_call_off" string="Call off" type="object" invisible="state not in ('draft', 'in_progress')" confirm="End this batch without moving anything? Its open transfers go back to being on their own, and what was picked stays marked on them."/>
+                    <field name="state" widget="statusbar"/>
+                    <field name="has_expired_lots" groups="stock.group_production_lot" invisible="1"/>
+                </header>
+                <sheet>
+                    <p groups="stock.group_production_lot" invisible="not has_expired_lots">Goods past their expiration date would go with this round. Lines to Pick shows which: take another lot on the transfer, or send them all the same when you are asked.</p>
+                    <h1><field name="name" readonly="1"/></h1>
+                    <group>
+                        <group name="main">
+                            <field name="picking_type_id" readonly="picking_count"/>
+                            <field name="user_id" readonly="state in ('done', 'cancel')"/>
+                            <field name="note" readonly="state in ('done', 'cancel')"/>
+                        </group>
+                        <group name="schedule">
+                            <field name="scheduled_date" invisible="not scheduled_date"/>
+                            <field name="date_started" invisible="not date_started"/>
+                            <field name="date_done" invisible="not date_done"/>
+                            <field name="picking_count"/>
+                            <field name="line_count" invisible="not line_count"/>
+                            <field name="picked_count" invisible="not line_count"/>
+                            <field name="company_id" groups="base.group_multi_company"/>
+                        </group>
+                    </group>
+                    <notebook name="batch_pages">
+                        <page string="Transfers" name="transfers">
+                            <p class="muted" invisible="state != 'draft'">Choose transfers in their list and put them in a batch, or name the batch on a transfer.</p>
+                            <field name="picking_ids" readonly="1">
+                                <list>
+                                    <field name="batch_slot"/>
+                                    <field name="name"/>
+                                    <field name="partner_id"/>
+                                    <field name="origin"/>
+                                    <field name="scheduled_date"/>
+                                    <field name="state"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Lines to Pick" name="lines" invisible="not line_count">
+                            <field name="line_ids" readonly="1">
+                                <list>
+                                    <field name="walk_name"/>
+                                    <field name="product_id"/>
+                                    <field name="lot_id" groups="stock.group_production_lot"/>
+                                    <field name="past_date" groups="stock.group_production_lot"/>
+                                    <field name="package_id" groups="stock.group_tracking_lot"/>
+                                    <field name="slots"/>
+                                    <field name="quantity"/>
+                                    <field name="quantity_picked"/>
+                                    <field name="pick_state"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+    <record id="action_picking_batch" model="ir.actions.act_window">
+        <field name="name">Batch Transfers</field>
+        <field name="res_model">stock.picking.batch</field>
+        <field name="view_mode">kanban,list,form</field>
+        <field name="context">{'search_default_to_do': 1}</field>
+        <field name="search_view_id" ref="view_picking_batch_search"/>
+        <field name="help" type="html"><p>No batches yet.</p><p>A batch is one walk through the warehouse for several transfers. Choose transfers in their list and put them in a batch, or let an operation type make batches by itself.</p></field>
+    </record>
+    <record id="action_picking_type_batches" model="ir.actions.act_window">
+        <field name="name">Batches</field>
+        <field name="res_model">stock.picking.batch</field>
+        <field name="view_mode">kanban,list,form</field>
+        <field name="domain">[('picking_type_id', '=', active_id)]</field>
+        <field name="context">{'default_picking_type_id': active_id, 'search_default_to_do': 1}</field>
+        <field name="search_view_id" ref="view_picking_batch_search"/>
+    </record>
+</odoo>

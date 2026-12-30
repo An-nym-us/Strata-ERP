@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What approvals add to the screens of transfers, operation types, pick rounds, the overview and the settings. Whoever does
+     not validate a transfer sees "Ask for Approval" where the others see the buttons that validate it (picking_views.xml,
+     stock_batch_views.xml); the server refuses them all the same (StockApproval.cpp). -->
+<odoo>
+    <record id="view_picking_form_approval" model="ir.ui.view">
+        <field name="name">stock.picking.form.approval</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="stock.view_picking_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header/button[@name='action_validate']" position="after">
+                <button name="action_validate" string="Approve and Validate" type="object" class="btn-primary" groups="stock.group_stock_manager" invisible="approval_state != 'to_approve' or state in ('draft', 'done', 'cancel') or must_ask_approval or availability == 'none'" help="You are named as who approved it, and the stock is where it goes from now on."/>
+                <button name="action_ask_approval" string="Ask for Approval" type="object" class="btn-primary" invisible="not must_ask_approval or approval_state == 'to_approve' or state in ('draft', 'done', 'cancel') or availability == 'none'" help="An Inventory administrator validates this transfer. Nothing moves until then."/>
+                <button name="action_send_approval_back" string="Send Back" type="object" groups="stock.group_stock_manager" invisible="approval_state != 'to_approve' or must_ask_approval" help="It does not wait for approval any more: those who prepare it look at it again."/>
+            </xpath>
+            <xpath expr="//sheet/h1/field[@name='name']" position="after">
+                <span class="tag tint-2" invisible="approval_state != 'to_approve'">To Approve</span>
+            </xpath>
+            <xpath expr="//sheet/div[@name='button_box']" position="before">
+                <p invisible="approval_state != 'to_approve' or not must_ask_approval">This transfer waits for an Inventory administrator. The goods move when they validate it.</p>
+                <p invisible="approval_state != 'to_approve' or must_ask_approval">Approval was asked for. Validating this transfer approves it.</p>
+            </xpath>
+            <xpath expr="//group[@name='schedule']" position="inside">
+                <field name="approval_asked_by_id" invisible="not approval_asked_by_id"/>
+                <field name="approval_asked_on" invisible="not approval_asked_on"/>
+                <field name="approved_by_id" invisible="not approved_by_id"/>
+                <field name="approved_on" invisible="not approved_on"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_picking_list_approval" model="ir.ui.view">
+        <field name="name">stock.picking.list.approval</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="stock.view_picking_list"/>
+        <field name="arch" type="xml">
+            <xpath expr="//list/field[@name='state']" position="before">
+                <field name="approval_state" widget="badge" decoration-warning="approval_state == 'to_approve'" decoration-success="approval_state == 'approved'"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_picking_kanban_approval" model="ir.ui.view">
+        <field name="name">stock.picking.kanban.approval</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="stock.view_picking_kanban"/>
+        <field name="arch" type="xml">
+            <xpath expr="//card/field[@name='name']" position="after">
+                <field name="approval_state" class="tag tint-2" invisible="approval_state != 'to_approve'"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_picking_search_approval" model="ir.ui.view">
+        <field name="name">stock.picking.search.approval</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="stock.view_picking_search"/>
+        <field name="arch" type="xml">
+            <xpath expr="//filter[@name='waiting']" position="after">
+                <filter name="to_approve" string="To Approve" domain="[('approval_state', '=', 'to_approve')]"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_picking_type_form_approval" model="ir.ui.view">
+        <field name="name">stock.picking.type.form.approval</field>
+        <field name="model">stock.picking.type</field>
+        <field name="inherit_id" ref="stock.view_picking_type_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//group[@name='settings']" position="inside">
+                <field name="needs_approval" invisible="not uses_approvals"/>
+                <field name="uses_approvals" invisible="1"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_picking_batch_form_approval" model="ir.ui.view">
+        <field name="name">stock.picking.batch.form.approval</field>
+        <field name="model">stock.picking.batch</field>
+        <field name="inherit_id" ref="stock.view_picking_batch_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header/button[@name='action_done']" position="before">
+                <button name="action_done" string="Ask for Approval" type="object" invisible="state != 'in_progress' or not must_ask_approval" confirm="Ask an Inventory administrator to approve what was picked? Nothing moves until then, and the batch stays open. When nothing is marked as picked, all that is held back is asked for." help="An Inventory administrator validates the transfers of this round."/>
+            </xpath>
+            <xpath expr="//header/field[@name='state']" position="after">
+                <field name="must_ask_approval" invisible="1"/>
+            </xpath>
+            <xpath expr="//field[@name='picking_ids']/list/field[@name='state']" position="before">
+                <field name="approval_state" widget="badge" decoration-warning="approval_state == 'to_approve'" decoration-success="approval_state == 'approved'"/>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="action_picking_type_to_approve" model="ir.actions.act_window">
+        <field name="name">Transfers to Approve</field>
+        <field name="res_model">stock.picking</field>
+        <field name="view_mode">list,kanban,calendar,form</field>
+        <field name="domain">[('picking_type_id', '=', active_id)]</field>
+        <field name="context">{'default_picking_type_id': active_id, 'search_default_to_approve': 1}</field>
+        <field name="search_view_id" ref="view_picking_search"/>
+        <field name="help" type="html"><p>Nothing waits for approval.</p></field>
+    </record>
+    <record id="view_picking_type_overview_approval" model="ir.ui.view">
+        <field name="name">stock.picking.type.overview.approval</field>
+        <field name="model">stock.picking.type</field>
+        <field name="inherit_id" ref="stock.view_picking_type_overview"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='numbers']" position="inside">
+                <a type="action" name="%(action_picking_type_to_approve)d" invisible="not count_picking_to_approve"><field name="count_picking_to_approve"/> to approve</a>
+            </xpath>
+        </field>
+    </record>
+</odoo>

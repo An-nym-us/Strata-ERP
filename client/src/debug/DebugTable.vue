@@ -9,7 +9,9 @@ import { t } from '../shared/texts.js'
 export default {
   name: 'DebugTable',
   props: { columns: { type: Array, default: () => [] }, rows: { type: Array, default: () => [] } },
-  setup(props) {
+
+  setup(props, { expose }) {
+    expose({})
     const search = ref('')
     const sort = ref({ name: '', direction: '' })
     const showAll = ref(false)
@@ -58,41 +60,27 @@ export default {
 
 <template>
   <div class="debug-table">
-    <input class="f-input debug-search" type="search" :value="search" :placeholder="t('Search...')" :aria-label="t('Search...')" @input="typed">
+    <input class="debug-search f-input" type="search" :value="search" :placeholder="t('Search...')" :aria-label="t('Search...')" @input="typed">
     <div class="sheet-table">
-      <table class="grid debug-grid">
+      <table class="debug-grid grid">
         <thead>
           <tr>
-            <th v-for="column in columns" :key="column.name" :class="{ num: column.kind === 'number' }" :aria-sort="sortState(column)">
+            <th v-for="column in columns" :key="column.name" :class="{num: column.kind === 'number'}" :aria-sort="sortState(column)">
               <button class="debug-sort" type="button" :title="t('Sort by {0}', column.label)" @click="sortBy(column)">{{ column.label }}<span v-if="sortMark(column)" class="debug-mark" aria-hidden="true">{{ sortMark(column) }}</span></button>
             </th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="(row, at) in visible" :key="at">
-            <td v-for="column in columns" :key="column.name" :class="{ num: column.kind === 'number' }">
+            <td v-for="column in columns" :key="column.name" :class="{num: column.kind === 'number'}">
               <code v-if="column.kind === 'code'">{{ cellText(row[column.name]) }}</code>
-              <span v-else-if="column.kind === 'yes'" class="debug-yes" :class="{ no: !row[column.name] }">{{ yesText(row[column.name]) }}</span>
+              <span v-else-if="column.kind === 'yes'" class="debug-yes" :class="{no: !row[column.name]}">{{ yesText(row[column.name]) }}</span>
               <template v-else>{{ cellText(row[column.name]) }}</template>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
-    <button v-if="hidden" class="btn quiet debug-more" type="button" @click="showEverything">{{ t('Show all {0}', shown.length) }}</button>
+    <button v-if="hidden" class="btn debug-more quiet" type="button" @click="showEverything">{{ t('Show all {0}', shown.length) }}</button>
   </div>
 </template>
-
-<style>
-.debug-table { display: flex; flex-direction: column; gap: 8px; }
-.debug-search { max-width: 280px; }
-.debug-table .debug-grid th { padding: 0; }
-.debug-sort { display: flex; align-items: center; gap: 4px; width: 100%; padding: 9px 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.debug-sort:hover { background: var(--hover); }
-.debug-grid th.num .debug-sort { justify-content: flex-end; text-align: right; }
-.debug-mark { color: var(--accent); font-size: 10px; }
-.debug-grid code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
-.debug-yes { color: var(--accent); font-weight: 600; }
-.debug-yes.no { color: var(--ink-soft); font-weight: 400; }
-.debug-more { align-self: flex-start; }
-</style>

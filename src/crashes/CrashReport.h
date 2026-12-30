@@ -12,27 +12,27 @@ namespace Strata::Crashes
 	// the function when it is known.
 	struct FCrashFrame
 	{
-		std::string Module;
-		uint64_t Offset;
-		std::string Function;
+		std::string Module{};
+		uint64_t Offset = 0;
+		std::string Function{};
 	};
 
 	// One crash, as much as is kept of it: what happened, when, in which build and system, and the stack with the
 	// innermost frame first. It holds no host name, login, address, request, SQL or database name.
 	struct FCrashReport
 	{
-		std::string Id; // 32 small hexadecimal digits
-		int64_t When;   // seconds since 1 January 1970
-		std::string Type, Message, Release, System;
-		std::vector<FCrashFrame> Frames; // innermost first
+		std::string Id{}; // 32 small hexadecimal digits
+		int64_t When = 0; // seconds since 1 January 1970
+		std::string Type{}, Message{}, Release{}, System{};
+		std::vector<FCrashFrame> Frames{}; // innermost first
 	};
 
 	// Where a Sentry server or one that speaks its protocol is: the parts of the address it was given.
 	struct FSentryPlace
 	{
-		std::string Scheme, Host;
-		int Port;
-		std::string Path, PublicKey, Project;
+		std::string Scheme{}, Host{};
+		int Port = 0;
+		std::string Path{}, PublicKey{}, Project{};
 	};
 
 	// Reads the address of a Sentry server, https://<key>@<host>[:port][/path]/<project>. Throws an FError saying

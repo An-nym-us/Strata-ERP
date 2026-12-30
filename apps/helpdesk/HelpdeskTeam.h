@@ -16,12 +16,13 @@ namespace Helpdesk
 	// For the record rules of what belongs to a team: those open to every Help Desk user, and those the user is a member of.
 	inline Strata::FDomain OfSeenTeam()
 	{
-		return Strata::FDomain{{"team_id.privacy_visibility", ST_EQ, "internal"}} || Strata::FDomain{{"team_id.member_ids", ST_EQ, Strata::UserId}};
+		return Strata::FDomain{{.Field = "team_id.privacy_visibility", .OperatorCode = ST_EQ, .Value = "internal"}} || Strata::FDomain{{.Field = "team_id.member_ids", .OperatorCode = ST_EQ, .Value = Strata::UserId}};
 	}
 } // namespace Helpdesk
 
 struct FHelpdeskTag : Strata::TModel<FHelpdeskTag>
 {
+	STRATA_MODEL_CLASS(FHelpdeskTag)
 	static constexpr auto _name = "helpdesk.tag";
 	static constexpr auto _description = "Ticket Tags";
 	static constexpr auto _order = "name";
@@ -33,6 +34,7 @@ struct FHelpdeskTag : Strata::TModel<FHelpdeskTag>
 // A column of the board of every team it belongs to. A ticket in a folded one is closed.
 struct FHelpdeskStage : Strata::TModel<FHelpdeskStage>
 {
+	STRATA_MODEL_CLASS(FHelpdeskStage)
 	static constexpr auto _name = "helpdesk.stage";
 	static constexpr auto _description = "Ticket Stage";
 	static constexpr auto _order = "sequence, id";
@@ -62,6 +64,7 @@ struct FHelpdeskStage : Strata::TModel<FHelpdeskStage>
 // Who takes the tickets with a tag, for a team that hands them out by what people know.
 struct FHelpdeskTagAssignment : Strata::TModel<FHelpdeskTagAssignment>
 {
+	STRATA_MODEL_CLASS(FHelpdeskTagAssignment)
 	static constexpr auto _name = "helpdesk.tag.assignment";
 	static constexpr auto _description = "Who takes a Tag";
 	static constexpr auto _rec_name = "tag_id";
@@ -72,13 +75,14 @@ struct FHelpdeskTagAssignment : Strata::TModel<FHelpdeskTagAssignment>
 
 	Strata::FConstraint OneEach = Unique("tag_team_unique", {"team_id", "tag_id"}, "This tag is there already: add the people to it.");
 
-	Strata::FRecordRule CompanyRule = Rule("helpdesk_tag_assignment_comp_rule", LOCTEXT("RuleTagCompany", "Who takes which tag, in teams of the user's companies"), Strata::FDomain{{"team_id.company_id", ST_IN, Strata::UserCompanies}}).Global();
+	Strata::FRecordRule CompanyRule = Rule("helpdesk_tag_assignment_comp_rule", LOCTEXT("RuleTagCompany", "Who takes which tag, in teams of the user's companies"), Strata::FDomain{{.Field = "team_id.company_id", .OperatorCode = ST_IN, .Value = Strata::UserCompanies}}).Global();
 	Strata::FRecordRule VisibleRule = Rule("helpdesk_tag_assignment_visibility_rule", LOCTEXT("RuleTagVisible", "Who takes which tag, in the teams the user sees"), Helpdesk::OfSeenTeam()).OnFor({"helpdesk.group_helpdesk_user"});
 	Strata::FRecordRule AllRule = Rule("helpdesk_tag_assignment_manager_rule", LOCTEXT("RuleTagAll", "Who takes which tag, in every team"), Strata::FDomain()).OnFor({"helpdesk.group_helpdesk_manager"});
 };
 
 struct FHelpdeskTeam : Strata::TModel<FHelpdeskTeam>
 {
+	STRATA_MODEL_CLASS(FHelpdeskTeam)
 	static constexpr auto _name = "helpdesk.team";
 	static constexpr auto _inherit = "mail.thread";
 	static constexpr auto _description = "Helpdesk Team";
@@ -129,11 +133,11 @@ struct FHelpdeskTeam : Strata::TModel<FHelpdeskTeam>
 	Strata::FInteger SuccessRate = Integer("success_rate").String("Promises kept (%)").Compute("_compute_counts").Help("Of the promises that ended in the last 30 days.");
 	Strata::FInteger RatingPercentage = Integer("rating_percentage").String("Satisfied (%)").Compute("_compute_counts").Help("Of the ratings of the last 30 days.");
 
-	Strata::FConstraint SomeDays = Check("check_auto_close_day", Strata::FDomain{{"auto_close_day", ST_GT, 0}}, "A ticket is silent for one day at the least.");
+	Strata::FConstraint SomeDays = Check("check_auto_close_day", Strata::FDomain{{.Field = "auto_close_day", .OperatorCode = ST_GT, .Value = 0}}, "A ticket is silent for one day at the least.");
 
-	Strata::FRecordRule CompanyRule = Rule("helpdesk_team_comp_rule", LOCTEXT("RuleTeamCompany", "Teams of the companies the user works in"), Strata::FDomain{{"company_id", ST_IN, Strata::UserCompanies}}).Global();
+	Strata::FRecordRule CompanyRule = Rule("helpdesk_team_comp_rule", LOCTEXT("RuleTeamCompany", "Teams of the companies the user works in"), Strata::FDomain{{.Field = "company_id", .OperatorCode = ST_IN, .Value = Strata::UserCompanies}}).Global();
 	Strata::FRecordRule VisibleRule = Rule("helpdesk_team_visibility_rule", LOCTEXT("RuleTeamVisible", "Teams open to every Help Desk user, and those the user is a member of"),
-	                                       Strata::FDomain{{"privacy_visibility", ST_EQ, "internal"}} || Strata::FDomain{{"member_ids", ST_EQ, Strata::UserId}})
+	                                       Strata::FDomain{{.Field = "privacy_visibility", .OperatorCode = ST_EQ, .Value = "internal"}} || Strata::FDomain{{.Field = "member_ids", .OperatorCode = ST_EQ, .Value = Strata::UserId}})
 	                                      .OnFor({"helpdesk.group_helpdesk_user"});
 	Strata::FRecordRule AllRule = Rule("helpdesk_team_manager_rule", LOCTEXT("RuleTeamAll", "Every team"), Strata::FDomain()).OnFor({"helpdesk.group_helpdesk_manager"});
 
@@ -165,7 +169,7 @@ struct FHelpdeskTeam : Strata::TModel<FHelpdeskTeam>
 		const bool bDone = Super(Vals);
 		if (Vals.Has("alias_name") || Vals.Has("company_id"))
 		{
-			for (const Strata::FRecordset Team : *this)
+			for (const Strata::FRecordset& Team : *this)
 			{
 				KeepAddress(Team);
 			}
@@ -175,7 +179,11 @@ struct FHelpdeskTeam : Strata::TModel<FHelpdeskTeam>
 	STRATA_METHOD("unlink", OnUnlink)
 	bool OnUnlink_Implementation(Strata::FSuper Super)
 	{
-		const Strata::FRecordset Addresses = Sudo().Mapped("alias_id");
+		Strata::FRecordset Addresses = Env().Sudo()["mail.alias"];
+		for (const Strata::FRecordset& Team : *this)
+		{
+			Addresses = Addresses | OwnAddress(Team);
+		}
 		const bool bDone = Super();
 		Strata::Base::Unlink(Addresses);
 		return bDone;
@@ -184,15 +192,19 @@ struct FHelpdeskTeam : Strata::TModel<FHelpdeskTeam>
 	STRATA_METHOD("_compute_counts", ComputeCounts)
 	void ComputeCounts_Implementation()
 	{
-		const Strata::FDomain Open{{"stage_id.fold", ST_EQ, false}};
-		const Strata::FDatetimeValue Week = Strata::Now().AddSeconds(-7.0 * 86400), Month = Strata::Now().AddSeconds(-30.0 * 86400);
-		const FCounts All = CountBy("helpdesk.ticket", Open), Nobody = CountBy("helpdesk.ticket", Open && Strata::FDomain{{"user_id", ST_EQ, Strata::FValue()}}),
-					  Urgent = CountBy("helpdesk.ticket", Open && Strata::FDomain{{"priority", ST_EQ, "3"}}), Late = CountBy("helpdesk.ticket", Open && Strata::FDomain{{"sla_state", ST_EQ, "failed"}}),
-					  Closed = CountBy("helpdesk.ticket", Strata::FDomain{{"close_date", ST_GE, Week}}), Rated = CountBy("helpdesk.ticket", Strata::FDomain{{"rating_date", ST_GE, Month}}),
-					  Happy = CountBy("helpdesk.ticket", Strata::FDomain{{"rating_date", ST_GE, Month}, {"rating", ST_EQ, "good"}}),
-					  Kept = CountBy("helpdesk.sla.status", Strata::FDomain{{"status", ST_EQ, "reached"}, {"reached_datetime", ST_GE, Month}}),
-					  Broken = CountBy("helpdesk.sla.status", Strata::FDomain{{"status", ST_EQ, "failed"}, {"deadline", ST_GE, Month}});
-		for (FHelpdeskTeam& Team : *this)
+		const Strata::FDomain Open{{.Field = "stage_id.fold", .OperatorCode = ST_EQ, .Value = false}};
+		const Strata::FDatetimeValue Week = Strata::Now().AddSeconds(-7.0 * 86400);
+		const Strata::FDatetimeValue Month = Strata::Now().AddSeconds(-30.0 * 86400);
+		const FCounts All = CountBy("helpdesk.ticket", Open);
+		const FCounts Nobody = CountBy("helpdesk.ticket", Open && Strata::FDomain{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = Strata::FValue()}});
+		const FCounts Urgent = CountBy("helpdesk.ticket", Open && Strata::FDomain{{.Field = "priority", .OperatorCode = ST_EQ, .Value = "3"}});
+		const FCounts Late = CountBy("helpdesk.ticket", Open && Strata::FDomain{{.Field = "sla_state", .OperatorCode = ST_EQ, .Value = "failed"}});
+		const FCounts Closed = CountBy("helpdesk.ticket", Strata::FDomain{{.Field = "close_date", .OperatorCode = ST_GE, .Value = Week}});
+		const FCounts Rated = CountBy("helpdesk.ticket", Strata::FDomain{{.Field = "rating_date", .OperatorCode = ST_GE, .Value = Month}});
+		const FCounts Happy = CountBy("helpdesk.ticket", Strata::FDomain{{.Field = "rating_date", .OperatorCode = ST_GE, .Value = Month}, {.Field = "rating", .OperatorCode = ST_EQ, .Value = "good"}});
+		const FCounts Kept = CountBy("helpdesk.sla.status", Strata::FDomain{{.Field = "status", .OperatorCode = ST_EQ, .Value = "reached"}, {.Field = "reached_datetime", .OperatorCode = ST_GE, .Value = Month}});
+		const FCounts Broken = CountBy("helpdesk.sla.status", Strata::FDomain{{.Field = "status", .OperatorCode = ST_EQ, .Value = "failed"}, {.Field = "deadline", .OperatorCode = ST_GE, .Value = Month}});
+		for (const FHelpdeskTeam& Team : *this)
 		{
 			const st_id Id = Team.Id();
 			Team.OpenTicketCount = Of(All, Id);
@@ -207,7 +219,7 @@ struct FHelpdeskTeam : Strata::TModel<FHelpdeskTeam>
 
 private:
 	// The stages the app came with, those that are still there.
-	std::vector<st_id> FirstStages() const
+	[[nodiscard]] std::vector<st_id> FirstStages() const
 	{
 		std::vector<st_id> Found;
 		for (const char* Known : {"helpdesk.stage_new", "helpdesk.stage_in_progress", "helpdesk.stage_on_hold", "helpdesk.stage_solved", "helpdesk.stage_cancelled"})
@@ -224,26 +236,39 @@ private:
 		const auto Found = Counts.find(Team);
 		return Found == Counts.end() ? 0 : Found->second;
 	}
-	static int64_t PercentOf(int64_t Part, int64_t Whole)
+	static constexpr int64_t PercentOf(int64_t Part, int64_t Whole) noexcept
 	{
-		return Whole ? (Part * 100 + Whole / 2) / Whole : 0;
+		return (Whole != 0) ? ((Part * 100) + (Whole / 2)) / Whole : 0;
 	}
 	// How many records there are of each of these teams, of those the user may see.
 	FCounts CountBy(const char* Model, const Strata::FDomain& Which) const
 	{
 		FCounts Out;
-		for (const std::vector<Strata::FValue>& Row : Env()[Model].ReadGroup(Which && Strata::FDomain{{"team_id", ST_IN, Strata::FValue::Ids(*this)}}, {"team_id"}, {"__count"}))
+		for (const std::vector<Strata::FValue>& Row : Env()[Model].ReadGroup(Which && Strata::FDomain{{.Field = "team_id", .OperatorCode = ST_IN, .Value = Strata::FValue::Ids(*this)}}, {"team_id"}, {"__count"}))
 		{
-			Out[Row[0].AsInt()] = Row[1].AsInt();
+			Out[Row.at(0).AsInt()] = Row.at(1).AsInt();
 		}
 		return Out;
 	}
 
+	// The values its address has for new tickets.
+	static std::string DefaultsOf(const Strata::FRecordset& Team)
+	{
+		return "{\"team_id\": " + std::to_string(Team.Id()) + "}";
+	}
+	// The address that was made for this team. A link somebody gave it to another address is no reason to change that one.
+	static Strata::FRecordset OwnAddress(const Strata::FRecordset& Team)
+	{
+		return Team.Sudo().Related("alias_id").Filtered([&](const Strata::FRecordset& Alias)
+		{ return Alias.Get("alias_defaults").AsStr() == DefaultsOf(Team); });
+	}
 	// The address among those that make records (mail.alias), as the team has it now.
 	static void KeepAddress(const Strata::FRecordset& Team)
 	{
-		const Strata::FRecordset Own = Team.Sudo(), Kept = Own.Related("alias_id");
-		const std::string Address(Mail::Trimmed(Own.Get("alias_name").AsStr())), Defaults = "{\"team_id\": " + std::to_string(Team.Id()) + "}";
+		const Strata::FRecordset Own = Team.Sudo();
+		const Strata::FRecordset Kept = OwnAddress(Own);
+		const std::string Address(Mail::Trimmed(Own.Get("alias_name").AsStr()));
+		const std::string Defaults = DefaultsOf(Team);
 		const Strata::FEnv Root = Own.Env();
 		if (Address.empty())
 		{

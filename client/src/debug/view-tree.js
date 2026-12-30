@@ -9,7 +9,7 @@ const ROOT_PATH = '0'
 
 // Reads the XML text of a view into a tree, or says why it cannot be read.
 export function readViewTree(text) {
-  const source = text == null ? '' : String(text)
+  const source = String(text ?? '')
   if (!source.trim()) {
     return { root: null, problem: 'The view is empty.' }
   }
@@ -23,6 +23,40 @@ export function readViewTree(text) {
 // Whether a parsed child becomes a row: an element, or text that has something in it.
 function isRowChild(child) {
   return Boolean(child && (child.tag || (typeof child.text === 'string' && child.text.trim() !== '')))
+}
+
+// The paths that hold the search text in a tag, an attribute's name or value, or text,
+// in document order and whatever the case of either.
+export function findRows(root, search) {
+  const needle = String(search ?? '').trim().toLowerCase()
+  if (!root || !needle) {
+    return []
+  }
+  const paths = []
+  const stack = [{ node: root, path: ROOT_PATH }]
+  while (stack.length) {
+    const { node, path } = stack.pop()
+    if (!node.tag) {
+      if (String(node.text).toLowerCase().includes(needle)) {
+        paths.push(path)
+      }
+      continue
+    }
+    const attrs = Object.entries(node.attrs || {})
+    const holdsSearch =
+      node.tag.toLowerCase().includes(needle) ||
+      attrs.some(([name, value]) => name.toLowerCase().includes(needle) || String(value).toLowerCase().includes(needle))
+    if (holdsSearch) {
+      paths.push(path)
+    }
+    const children = node.children || []
+    for (let at = children.length - 1; at >= 0; at -= 1) {
+      if (isRowChild(children[at])) {
+        stack.push({ node: children[at], path: `${path}/${at}` })
+      }
+    }
+  }
+  return paths
 }
 
 // The rows to draw, top to bottom: only elements whose ancestors are unfolded, with the
@@ -57,43 +91,9 @@ export function treeRows(root, open, search) {
   return rows
 }
 
-// The paths that hold the search text in a tag, an attribute's name or value, or text,
-// in document order and whatever the case of either.
-export function findRows(root, search) {
-  const needle = String(search == null ? '' : search).trim().toLowerCase()
-  if (!root || !needle) {
-    return []
-  }
-  const paths = []
-  const stack = [{ node: root, path: ROOT_PATH }]
-  while (stack.length) {
-    const { node, path } = stack.pop()
-    if (!node.tag) {
-      if (String(node.text).toLowerCase().includes(needle)) {
-        paths.push(path)
-      }
-      continue
-    }
-    const attrs = Object.entries(node.attrs || {})
-    const holdsSearch =
-      node.tag.toLowerCase().includes(needle) ||
-      attrs.some(([name, value]) => name.toLowerCase().includes(needle) || String(value).toLowerCase().includes(needle))
-    if (holdsSearch) {
-      paths.push(path)
-    }
-    const children = node.children || []
-    for (let at = children.length - 1; at >= 0; at -= 1) {
-      if (isRowChild(children[at])) {
-        stack.push({ node: children[at], path: `${path}/${at}` })
-      }
-    }
-  }
-  return paths
-}
-
 // The paths to unfold to show the row at `path`, outermost first; the row itself is not one.
 export function pathsAbove(path) {
-  const parts = String(path == null ? '' : path).split('/').filter(Boolean)
+  const parts = String(path ?? '').split('/').filter(Boolean)
   const above = []
   for (let at = 1; at < parts.length; at += 1) {
     above.push(parts.slice(0, at).join('/'))
@@ -141,14 +141,14 @@ function locateNode(root, path) {
   if (!root) {
     return null
   }
-  const parts = String(path == null ? '' : path).split('/')
+  const parts = String(path ?? '').split('/')
   if (parts[0] !== ROOT_PATH) {
     return null
   }
   let node = root
   const ancestors = []
   for (let at = 1; at < parts.length; at += 1) {
-    if (!/^\d+$/.test(parts[at])) {
+    if (!/^\d+$/u.test(parts[at])) {
       return null
     }
     const index = Number(parts[at])
@@ -232,7 +232,7 @@ export function xpathOf(root, path) {
     return ''
   }
   const target = found.node
-  const ancestors = found.ancestors
+  const {ancestors} = found
   const counts = countNames(root)
   const ownName = usableName(target, counts)
   if (ownName !== null) {

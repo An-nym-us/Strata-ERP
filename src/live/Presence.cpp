@@ -2,14 +2,18 @@
 #include "live/Presence.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 namespace Strata::Live
 {
 
 	bool FPresence::Renew(const FOpened& Record, int64_t Person, FMoment At)
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		const auto People = Open.find(Record);
 		if (People == Open.end())
 		{
@@ -27,7 +31,7 @@ namespace Strata::Live
 
 	void FPresence::Add(const FOpened& Record, int64_t Person, FMoment At)
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		// Those who are gone are cleared away now and then.
 		if (At - Swept > Lasts) // untested: how often only changes the time and memory it takes, as Renew and Others pass by who is gone
 		{
@@ -37,15 +41,15 @@ namespace Strata::Live
 				std::erase_if(People, [At](const auto& One)
 				{ return One.second.Until < At; });
 			}
-			std::erase_if(Open, [](const auto& One)
+			std::erase_if(Open, [](const auto& One) noexcept
 			{ return One.second.empty(); });
 		}
-		Open[Record][Person] = {At + Lasts, At};
+		Open[Record][Person] = {.Until = At + Lasts, .Checked = At};
 	}
 
 	std::vector<int64_t> FPresence::Others(const FOpened& Record, int64_t Person, FMoment At) const
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		std::vector<int64_t> Out;
 		const auto People = Open.find(Record);
 		if (People != Open.end())
@@ -63,13 +67,13 @@ namespace Strata::Live
 
 	int FPace::Next(FMoment At)
 	{
-		const std::lock_guard Lock(Mutex);
+		const std::scoped_lock<std::mutex> Lock(Mutex);
 		const double Seconds = std::chrono::duration<double>(At - Began).count();
 		constexpr double Span = 5; // what is counted over
 		if (Seconds >= Span)
 		{ // as many screens as asked in that time, each once a wait: how long that has to be for them all to have their turn
 			const double Screens = Seconds > 2 * Span ? 0 : Asked / Seconds * Wait / 1000;
-			Wait = std::clamp(Screens / MostASecond * 1000, double(Soonest), double(Latest));
+			Wait = std::clamp(Screens / MostASecond * 1000, double{Soonest}, double{Latest});
 			Began = At;
 			Asked = 0;
 		}
@@ -77,7 +81,7 @@ namespace Strata::Live
 		return static_cast<int>(Wait);
 	}
 
-	FTurns& Looks()
+	FTurns& Looks() noexcept
 	{
 		static FTurns Turns(std::max(4, static_cast<int>(std::thread::hardware_concurrency()))); // untested (always so): the computer's
 		return Turns;

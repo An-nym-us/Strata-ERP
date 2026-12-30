@@ -1,14 +1,22 @@
 // The values of a record in a data file, read for the fields they are for: plain text, external ids, and Python.
 #include "mounting/GivenRecord.h"
+#include "Strata/Sdk.h"
 #include "basics/PythonText.h"
 #include "basics/Text.h"
+#include "basics/Values.h"
+#include "models/Field.h"
 #include "mounting/DataLoad.h"
 #include "records/Environment.h"
 
 #include <algorithm>
-#include <charconv>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -20,8 +28,9 @@ namespace Strata::Core
 		template <class T>
 		const T* Kept(FEnv& Env, const std::vector<T>& Items)
 		{
-			T* const Copy = static_cast<T*>(GApi->alloc(&Env.Abi, sizeof(T) * std::max<size_t>(1, Items.size())));
-			std::copy(Items.begin(), Items.end(), Copy);
+			// bytes: room for as many, filled one by one
+			T* const Copy = static_cast<T*>(Detail::TakeMemory(&Env.Abi, sizeof(T) * std::max<size_t>(1, Items.size())));
+			std::ranges::copy(Items, Detail::ListOf(Copy, Items.size()).begin());
 			return Copy;
 		}
 
@@ -30,20 +39,17 @@ namespace Strata::Core
 		struct FWrittenCommand
 		{
 			int OperatorCode = -1;
-			std::vector<const FPythonValue*> Given;
+			std::vector<const FPythonValue*> Given{};
 		};
 
 		// Command.link(ref('a'))
 		FWrittenCommand ReadNamedCommand(const FPythonValue& Item)
 		{
-			static const char* const Names[] = {"create", "update", "delete", "unlink", "link", "clear", "set"};
+			static constexpr std::array<std::string_view, 7> Names{{"create", "update", "delete", "unlink", "link", "clear", "set"}};
 			FWrittenCommand Out;
-			for (int Index = 0; Index < 7; ++Index)
+			if (const auto Found = std::ranges::find(Names, Item.Text.substr(8)); Found != Names.end())
 			{
-				if (Item.Text.substr(8) == Names[Index])
-				{
-					Out.OperatorCode = Index;
-				}
+				Out.OperatorCode = NumberAs<int>(Found - Names.begin());
 			}
 			for (const FPythonValue& Arg : Item.Items)
 			{
@@ -56,20 +62,20 @@ namespace Strata::Core
 		FWrittenCommand ReadNumberedCommand(const FPythonValue& Item)
 		{
 			FWrittenCommand Out;
-			const int OperatorCode = Out.OperatorCode = static_cast<int>(Item.Items[0].Number);
+			const int OperatorCode = Out.OperatorCode = NumberAs<int>(Item.Items.at(0).Number);
 			const size_t Has = Item.Items.size();
 			if ((OperatorCode == 0 || OperatorCode == 6) && Has > 2)
 			{
-				Out.Given.push_back(&Item.Items[2]);
+				Out.Given.push_back(&Item.Items.at(2));
 			}
 			else if (OperatorCode == 1 && Has > 2)
 			{
-				Out.Given.push_back(&Item.Items[1]);
-				Out.Given.push_back(&Item.Items[2]);
+				Out.Given.push_back(&Item.Items.at(1));
+				Out.Given.push_back(&Item.Items.at(2));
 			}
 			else if (OperatorCode >= 2 && OperatorCode <= 4 && Has > 1)
 			{
-				Out.Given.push_back(&Item.Items[1]);
+				Out.Given.push_back(&Item.Items.at(1));
 			}
 			return Out;
 		}
@@ -80,7 +86,7 @@ namespace Strata::Core
 			{
 				return ReadNamedCommand(Item);
 			}
-			if (Item.Kind == FPythonValue::List && !Item.Items.empty() && Item.Items[0].Kind == FPythonValue::Int && Item.Items[0].Number >= 0 && Item.Items[0].Number <= 6)
+			if (Item.Kind == FPythonValue::List && !Item.Items.empty() && Item.Items.at(0).Kind == FPythonValue::Int && Item.Items.at(0).Number >= 0 && Item.Items.at(0).Number <= 6)
 			{
 				return ReadNumberedCommand(Item);
 			}
@@ -96,12 +102,12 @@ namespace Strata::Core
 
 	const FField& FGivenRecord::FieldOf(std::string_view Name) const
 	{
-		const int Slot = Model->Find(FindPermanentName(Name)); // looked up, not added: a name nobody has is no field
-		if (Slot < 0)
+		const FField* const Named = Model->FieldNamed(FindPermanentName(Name)); // looked up, not added: a name nobody has is no field
+		if (Named == nullptr)
 		{
 			Load.Fail("model '" + Model->NameText + "' has no field '" + std::string(Name) + "'");
 		}
-		return Model->Fields[static_cast<size_t>(Slot)];
+		return *Named;
 	}
 
 	std::string FGivenRecord::WhichField(const FField& Field) const
@@ -109,7 +115,7 @@ namespace Strata::Core
 		return "field '" + NameToText(Field.Name) + "' of " + Model->NameText;
 	}
 
-	void FGivenRecord::Give(const FField& Field, const FValue& Value)
+	void FGivenRecord::Give(const FField& Field, const FValue& Value) noexcept(false)
 	{
 		GApi->vals_set(Values.Raw(), Field.Name, Value.Raw);
 	}
@@ -133,7 +139,7 @@ namespace Strata::Core
 			Give(Field, Load.AppEnv().Hold(Target.Text()));
 			return;
 		}
-		Give(Field, Field.Type == ST_F_MANY2ONE ? FValue::Ref(Target.Id) : FValue(static_cast<int64_t>(Target.Id)));
+		Give(Field, Field.Type == ST_F_MANY2ONE ? FValue::Ref(Target.Id) : FValue(Target.Id));
 	}
 
 	void FGivenRecord::SetRecords(const FField& Field, const std::vector<st_id>& Ids)
@@ -169,58 +175,51 @@ namespace Strata::Core
 			return PythonCommands(Field, Python);
 		}
 		const bool bNumber = Field.Type == ST_F_FLOAT || Field.Type == ST_F_MONETARY;
-		switch (Python.Kind)
+		const bool bYesOrNo = Python.Kind == FPythonValue::Bool;
+		const bool bWhole = Python.Kind == FPythonValue::Int;
+		if (Python.Kind == FPythonValue::None)
 		{
-			case FPythonValue::None:
-				return FValue();
-			case FPythonValue::Bool:
-				if (Field.Type == ST_F_BOOL)
-				{
-					return FValue(Python.Number != 0);
-				}
-				if (!Python.Number)
-				{
-					return FValue(); // False: nothing, as Odoo writes it
-				}
-				break;
-			case FPythonValue::Int:
-				if (Field.Type == ST_F_MANY2ONE)
-				{
-					return FValue::Ref(Python.Number);
-				}
-				if (Field.Type == ST_F_BOOL)
-				{
-					return FValue(Python.Number != 0);
-				}
-				return bNumber ? FValue(static_cast<double>(Python.Number)) : Field.Type == ST_F_INT ? FValue(Python.Number)
-				                                                                                     : TextValue(Field, std::to_string(Python.Number));
-			case FPythonValue::Float:
-				if (bNumber)
-				{
-					return FValue(Python.Real);
-				}
-				if (Field.Type == ST_F_INT)
-				{
-					return FValue(static_cast<int64_t>(std::llround(Python.Real)));
-				}
-				break;
-			case FPythonValue::Str:
-				return TextValue(Field, Python.Text);
-			case FPythonValue::List:
-			case FPythonValue::Dict:
-			case FPythonValue::Call:
-				break;
+			return {};
+		}
+		if ((bYesOrNo || bWhole) && Field.Type == ST_F_BOOL)
+		{
+			return {Python.Number != 0};
+		}
+		if (bYesOrNo && (Python.Number == 0))
+		{
+			return {}; // False: nothing, as Odoo writes it
+		}
+		if (bWhole && Field.Type == ST_F_MANY2ONE)
+		{
+			return FValue::Ref(Python.Number);
+		}
+		if (bWhole)
+		{
+			if (bNumber)
+			{
+				return NumberCutTo<double>(Python.Number);
+			}
+			return Field.Type == ST_F_INT ? FValue(Python.Number) : TextValue(Field, std::to_string(Python.Number));
+		}
+		if (Python.Kind == FPythonValue::Float && bNumber)
+		{
+			return {Python.Real};
+		}
+		if (Python.Kind == FPythonValue::Float && Field.Type == ST_F_INT)
+		{
+			const int64_t Nearest = std::llround(Python.Real);
+			return {Nearest};
+		}
+		if (Python.Kind == FPythonValue::Str)
+		{
+			return TextValue(Field, Python.Text);
 		}
 		Load.Fail("that value does not fit " + WhichField(Field));
 	}
 
 	FValue FGivenRecord::CommandsValue(const std::vector<st_command>& Commands) const
 	{
-		FValue Out;
-		Out.Raw.type = ST_COMMANDS;
-		Out.Raw.len = static_cast<uint32_t>(Commands.size());
-		Out.Raw.u.p = Kept(Load.HostEnv(), Commands);
-		return Out;
+		return {Detail::PointerValue<ST_COMMANDS>(Kept(Load.HostEnv(), Commands), NumberAs<uint32_t>(Commands.size()))};
 	}
 
 	st_command FGivenRecord::SetCommand(const std::vector<st_id>& Ids) const
@@ -228,19 +227,20 @@ namespace Strata::Core
 		st_command Command{};
 		Command.op = ST_CMD_SET;
 		Command.ids = Kept(Load.HostEnv(), Ids);
-		Command.n = static_cast<uint32_t>(Ids.size());
+		Command.n = NumberAs<uint32_t>(Ids.size());
 		return Command;
 	}
 
 	st_command FGivenRecord::SetCommand(const FField& Field, const FPythonValue& List) const
 	{
-		const bool bRecords = List.Kind == FPythonValue::List && std::all_of(List.Items.begin(), List.Items.end(), [](const FPythonValue& Item)
+		const bool bRecords = List.Kind == FPythonValue::List && std::ranges::all_of(List.Items, [](const FPythonValue& Item) noexcept
 		{ return Item.Kind == FPythonValue::Int; });
 		if (!bRecords)
 		{
 			Load.Fail(WhichField(Field) + ": a list of records is expected, like [ref('a'), ref('b')]");
 		}
 		std::vector<st_id> Ids;
+		Ids.reserve(List.Items.size());
 		for (const FPythonValue& Item : List.Items)
 		{
 			Ids.push_back(Item.Number);
@@ -250,7 +250,7 @@ namespace Strata::Core
 
 	FValue FGivenRecord::PythonCommands(const FField& Field, const FPythonValue& Python) const
 	{
-		if (Python.Kind == FPythonValue::None || (Python.Kind == FPythonValue::Bool && !Python.Number))
+		if (Python.Kind == FPythonValue::None || (Python.Kind == FPythonValue::Bool && (Python.Number == 0)))
 		{
 			st_command Clear{};
 			Clear.op = ST_CMD_CLEAR;
@@ -260,13 +260,14 @@ namespace Strata::Core
 		{
 			Load.Fail(WhichField(Field) + " lists records: give it a list");
 		}
-		const bool bPlain = std::all_of(Python.Items.begin(), Python.Items.end(), [](const FPythonValue& Item)
+		const bool bPlain = std::ranges::all_of(Python.Items, [](const FPythonValue& Item) noexcept
 		{ return Item.Kind == FPythonValue::Int; });
 		if (bPlain)
 		{
 			return CommandsValue({SetCommand(Field, Python)});
 		}
 		std::vector<st_command> Commands;
+		Commands.reserve(Python.Items.size());
 		for (const FPythonValue& Item : Python.Items)
 		{
 			Commands.push_back(PythonCommand(Field, Item));
@@ -276,32 +277,33 @@ namespace Strata::Core
 
 	st_command FGivenRecord::PythonCommand(const FField& Field, const FPythonValue& Item) const
 	{
-		static const size_t Needs[] = {1, 2, 1, 1, 1, 0, 1};
+		static constexpr std::array<size_t, 7> Needs{{1, 2, 1, 1, 1, 0, 1}};
 		const auto [OperatorCode, Given] = ReadCommand(Item);
-		if (OperatorCode < 0 || Given.size() != Needs[OperatorCode])
+		if (OperatorCode < 0 || Given.size() != Needs.at(static_cast<size_t>(OperatorCode)))
 		{
 			Load.Fail(WhichField(Field) + ": each entry is a command, like (0, 0, {'name': 'x'}), (4, ref('a')), (6, 0, [ref('a')]) or Command.link(ref('a'))");
 		}
+		st_command Command{};
 		if (OperatorCode == ST_CMD_SET)
 		{
-			return SetCommand(Field, *Given[0]);
+			Command = SetCommand(Field, *Given.at(0));
+			return Command;
 		}
-		st_command Command{};
-		Command.op = static_cast<uint32_t>(OperatorCode);
+		Command.op = NumberAs<uint32_t>(OperatorCode);
 		if (OperatorCode == ST_CMD_CREATE)
 		{
-			Command.vals = NestedValues(Field.LinkedModel, *Given[0]);
+			Command.vals = NestedValues(Field.LinkedModel, *Given.at(0));
 		}
 		else if (OperatorCode != ST_CMD_CLEAR)
 		{
-			if (Given[0]->Kind != FPythonValue::Int)
+			if (Given.at(0)->Kind != FPythonValue::Int)
 			{
 				Load.Fail(WhichField(Field) + ": a command names its record with ref('id')");
 			}
-			Command.id = Given[0]->Number;
+			Command.id = Given.at(0)->Number;
 			if (OperatorCode == ST_CMD_UPDATE)
 			{
-				Command.vals = NestedValues(Field.LinkedModel, *Given[1]);
+				Command.vals = NestedValues(Field.LinkedModel, *Given.at(1));
 			}
 		}
 		return Command;
@@ -309,19 +311,19 @@ namespace Strata::Core
 
 	st_vals* FGivenRecord::NestedValues(const FModelClass* Of, const FPythonValue& Dict) const
 	{
-		if (Dict.Kind != FPythonValue::Dict || !Of)
+		if (Dict.Kind != FPythonValue::Dict || (Of == nullptr))
 		{
 			Load.Fail("the values of a record are written {'field': value, ...}");
 		}
 		FGivenRecord Nested(Load, Of);
 		for (size_t Index = 0; Index + 1 < Dict.Items.size(); Index += 2)
 		{
-			if (Dict.Items[Index].Kind != FPythonValue::Str)
+			if (Dict.Items.at(Index).Kind != FPythonValue::Str)
 			{
 				Load.Fail("the values of a record are written {'field': value, ...}");
 			}
-			const FField& Field = Nested.FieldOf(Dict.Items[Index].Text);
-			Nested.Give(Field, Nested.PythonValue(Field, Dict.Items[Index + 1]));
+			const FField& Field = Nested.FieldOf(Dict.Items.at(Index).Text);
+			Nested.Give(Field, Nested.PythonValue(Field, Dict.Items.at(Index + 1)));
 		}
 		return Nested.Values.Raw();
 	}
@@ -333,8 +335,8 @@ namespace Strata::Core
 		{
 			case ST_F_BOOL:
 				Out.Type = ST_BOOL;
-				Out.IntValue = Text == "1" || Text == "true" || Text == "True";
-				return Out.IntValue || Text.empty() || Text == "0" || Text == "false" || Text == "False" ? nullptr : "true or false";
+				Out.IntValue = static_cast<int64_t>(Text == "1" || Text == "true" || Text == "True");
+				return (Out.IntValue != 0) || Text.empty() || Text == "0" || Text == "false" || Text == "False" ? nullptr : "true or false";
 			case ST_F_INT:
 			case ST_F_MANY2ONE:
 				Out.Type = Type == ST_F_INT ? ST_INT : ST_REF;
@@ -346,11 +348,8 @@ namespace Strata::Core
 			case ST_F_FLOAT:
 			case ST_F_MONETARY:
 				Out.Type = ST_FLOAT;
-				{ // written in decimals, and one there is: not hex, nan or inf, nor too large for a double
-					const char* const Last = Text.data() + Text.size();
-					const auto [Stopped, Error] = std::from_chars(Text.data(), Last, Out.FloatValue);
-					return Error == std::errc() && Stopped == Last && std::isfinite(Out.FloatValue) ? nullptr : "a number";
-				}
+				// written in decimals, and one there is: not hex, nan or inf, nor too large for a double
+				return ReadNumber(Text, Out.FloatValue).bWholeText && std::isfinite(Out.FloatValue) ? nullptr : "a number";
 			case ST_F_DATE:
 			{
 				FDateValue Day;

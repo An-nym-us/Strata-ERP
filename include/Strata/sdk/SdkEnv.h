@@ -3,8 +3,10 @@
 // Values to write, domains, and the environment (part of Strata/Sdk.h).
 #pragma once
 
+#include "SdkLetters.h"
 #include "SdkRecords.h"
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -20,41 +22,52 @@ namespace Strata
 
 	public:
 		FVals() = default;
-		explicit FVals(st_vals* Vals)
+		explicit FVals(st_vals* Vals) noexcept
 			: Ptr(Vals)
 		{
 		}
-		FVals& Set(std::string_view Field, const FValue& Value)
+		FVals& Set(const std::string_view& Field, const FValue& Value)
 		{
 			GApi->vals_set(Ptr, Detail::MakePermanentName(Field), Value.Raw);
 			return *this;
 		}
+		template <class T, Detail::CNoValueOf<T> OtherType>
+		FVals& Set(const TField<T>& Field, const OtherType& Value) = delete;
 		template <class T>
 		FVals& Set(const TField<T>& Field, std::type_identity_t<T> Value)
 		{
-			GApi->vals_set(Ptr, Field.Name, FValue(Value).Raw);
+			GApi->vals_set(Ptr, Field.NameNumber(), FValue(Value).Raw);
 			return *this;
 		}
-		bool Has(std::string_view Field) const
+		[[nodiscard]] bool Has(const std::string_view& Field) const
 		{
-			st_value Value{};
+			st_value Value = Detail::NoValue();
 			return GApi->vals_get(Ptr, Detail::MakePermanentName(Field), &Value) != 0;
 		}
-		FValue Get(std::string_view Field) const
+		[[nodiscard]] FValue Get(const std::string_view& Field) const
 		{
-			st_value Value{};
+			st_value Value = Detail::NoValue();
 			GApi->vals_get(Ptr, Detail::MakePermanentName(Field), &Value);
-			return FValue(Value);
+			return {Value};
 		}
-		uint32_t Num() const
+		[[nodiscard]] uint32_t Num() const noexcept
 		{
 			return GApi->vals_count(Ptr);
 		}
-		st_vals* Raw() const
+		[[nodiscard]] st_vals* Raw() const noexcept
 		{
 			return Ptr;
 		}
 	};
+
+	namespace Detail
+	{
+		// Whether a value views bytes that are not its own (a text, or bytes): what a copy of it that is kept has to copy.
+		inline bool ViewsBytes(const st_value& Value) noexcept
+		{
+			return IsOneOf(Value.type, TextKinds);
+		}
+	} // namespace Detail
 
 	struct FTerm
 	{
@@ -71,40 +84,51 @@ namespace Strata
 	//   Domain.OrderBy("name desc, id").Offset(40).Limit(20)           the third page of twenty
 	class FDomain
 	{
-		std::vector<st_term> Terms; // "and", "or" and "not" stand before what they apply to, as in Odoo
-		std::vector<st_order> Orders;
+		std::vector<st_term> Terms{}; // "and", "or" and "not" stand before what they apply to, as in Odoo
+		std::vector<st_order> Orders{};
 		uint32_t MaxRows = 0;
 		uint32_t Skip = 0;
 		// What the conditions' texts and lists of ids view: copies of the domain's own, shared with its copies. A domain kept
 		// in a variable never views a value that went at the end of the line that made it (problem 323).
-		std::vector<std::shared_ptr<const void>> Held;
+		std::vector<std::shared_ptr<const void>> Held{};
 
 		// The value with what it views copied into the domain.
 		st_value Kept(const st_value& Value)
 		{
 			st_value Out = Value;
-			if ((Value.type == ST_STR || Value.type == ST_BYTES) && Value.len)
+			if (Detail::ViewsBytes(Value) && (Value.len != 0U)) // untested (without "Value.len"): an empty one is copied as empty
 			{
-				auto Text = std::make_shared<const std::string>(Value.u.s, Value.len);
-				Out.u.s = Text->data();
+				auto Text = std::make_shared<const std::string>(Detail::TextIn(Value));
+				Out = Detail::TextValue(*Text);
+				Out.type = Value.type;
 				Held.push_back(std::move(Text));
 			}
-			else if (Value.type == ST_IDS && Value.len)
+			else if (Value.type == ST_IDS && (Value.len != 0U))
 			{
-				auto Ids = std::make_shared<const std::vector<st_id>>(Value.u.ids, Value.u.ids + Value.len);
-				Out.u.ids = Ids->data();
+				const TListView<const st_id> Given = Detail::IdsIn(Value);
+				auto Ids = std::make_shared<const std::vector<st_id>>(Given.begin(), Given.end());
+				Out = Detail::IdsValue(Ids->data(), Value.len);
 				Held.push_back(std::move(Ids));
 			}
 			return Out;
 		}
 
 		// Whether the operator applies to the one condition after it: "not", "any" and "not any".
-		static bool AppliesToNext(uint32_t OperatorCode)
+		static constexpr bool AppliesToNext(uint32_t OperatorCode) noexcept
 		{
 			return OperatorCode == ST_NOT || OperatorCode == ST_ANY || OperatorCode == ST_NOT_ANY;
 		}
+		// How many more conditions wait for their end after a term than before it: an "and" or "or" takes two in place of one.
+		static constexpr int OpenedBy(uint32_t OperatorCode) noexcept
+		{
+			if (OperatorCode == ST_AND || OperatorCode == ST_OR)
+			{
+				return 1;
+			}
+			return AppliesToNext(OperatorCode) ? 0 : -1;
+		}
 		// How many complete conditions stand side by side.
-		uint32_t Roots() const
+		[[nodiscard]] uint32_t Roots() const noexcept
 		{
 			uint32_t Count = 0;
 			int64_t Open = 0;
@@ -115,7 +139,7 @@ namespace Strata
 					++Count;
 					Open = 1;
 				}
-				Open += (Term.op == ST_AND || Term.op == ST_OR) ? 1 : (AppliesToNext(Term.op) ? 0 : -1);
+				Open += OpenedBy(Term.op);
 			}
 			return Count;
 		}
@@ -135,7 +159,7 @@ namespace Strata
 			Terms.insert(Terms.end(), Part.Terms.begin(), Part.Terms.end());
 			Held.insert(Held.end(), Part.Held.begin(), Part.Held.end());
 		}
-		static FDomain Linking(std::string_view Path, st_op OperatorCode, const FDomain& Linked)
+		static FDomain Linking(const std::string_view& Path, st_op OperatorCode, const FDomain& Linked)
 		{
 			FDomain Out;
 			return Out.WhereLinkedNamed(Detail::MakePermanentName(Path), OperatorCode == ST_NOT_ANY, Linked);
@@ -163,26 +187,26 @@ namespace Strata
 				Where(Term.Field, Term.OperatorCode, Term.Value);
 			}
 		}
-		FDomain& Where(std::string_view Field, st_op OperatorCode, const FValue& Value)
+		FDomain& Where(const std::string_view& Field, st_op OperatorCode, const FValue& Value)
 		{
 			return WhereNamed(Detail::MakePermanentName(Field), OperatorCode, Value);
 		}
 		// The same, for a field whose name the host has already looked up.
 		FDomain& WhereNamed(st_name Field, st_op OperatorCode, const FValue& Value)
 		{
-			Terms.push_back(st_term{Field, static_cast<uint32_t>(OperatorCode), Kept(Value.Raw)});
+			Terms.push_back(st_term{.field = Field, .op = static_cast<uint32_t>(OperatorCode), .value = Kept(Value.Raw)});
 			return *this;
 		}
 		// One more condition, as SomeLinked or (with `bNone`) NoLinked make it, for a path whose name the host has already looked up.
 		FDomain& WhereLinkedNamed(st_name Path, bool bNone, const FDomain& Linked)
 		{
-			Terms.push_back(st_term{Path, static_cast<uint32_t>(bNone ? ST_NOT_ANY : ST_ANY), FValue().Raw});
+			Terms.push_back(st_term{.field = Path, .op = static_cast<uint32_t>(bNone ? ST_NOT_ANY : ST_ANY), .value = FValue().Raw});
 			AppendWhole(Linked);
 			return *this;
 		}
 		// The value every record has to have in `Field`: that of a condition "field = value" these
 		// conditions hold as a whole ("project_id", in the conditions of one project's board). Null without one.
-		FValue Fixed(std::string_view Field) const
+		[[nodiscard]] FValue Fixed(const std::string_view& Field) const
 		{
 			const st_name Name = Detail::MakePermanentName(Field);
 			int Open = 0; // how many conditions still belong to an operator
@@ -192,21 +216,19 @@ namespace Strata
 				{
 					continue; // both its sides must hold
 				}
-				const bool bJoins = Term.op == ST_AND || Term.op == ST_OR;
 				if (Open == 0 && Term.op == ST_EQ && Term.field == Name)
 				{
-					return FValue(Term.value);
+					return {Term.value};
 				}
-				Open += bJoins ? (Open == 0 ? 2 : 1) : AppliesToNext(Term.op) ? (Open == 0 ? 1 : 0)
-				                                                              : (Open == 0 ? 0 : -1);
+				Open += OpenedBy(Term.op) + (Open == 0 ? 1 : 0); // a condition that begins here is one more
 			}
-			return FValue();
+			return {};
 		}
 		// For writing conditions the way Odoo does: ST_OR and ST_AND apply to the next
 		// two conditions, ST_NOT to the next one. Any() and Not() are easier to read.
 		FDomain& Operator(st_op OperatorCode)
 		{
-			Terms.push_back(st_term{0, static_cast<uint32_t>(OperatorCode), FValue().Raw});
+			Terms.push_back(st_term{.field = 0, .op = static_cast<uint32_t>(OperatorCode), .value = FValue().Raw});
 			return *this;
 		}
 		// Records that meet every one of `Parts`.
@@ -217,17 +239,17 @@ namespace Strata
 		// Records that meet at least one of `Parts`.
 		static FDomain Any(std::initializer_list<FDomain> Parts)
 		{
-			return Parts.size() == 0 ? Not(FDomain()) : Join(ST_OR, Parts);
+			return std::empty(Parts) ? Not(FDomain()) : Join(ST_OR, Parts);
 		}
 		// Records of which some record `Path` leads to meets `Linked`, as Odoo's "any": orders with a line over 100 are
 		// FDomain::SomeLinked("order_line", {{"price_subtotal", ST_GT, 100.0}}). Records it leads to that the user may not read
 		// do not count.
-		static FDomain SomeLinked(std::string_view Path, const FDomain& Linked)
+		static FDomain SomeLinked(const std::string_view& Path, const FDomain& Linked)
 		{
 			return Linking(Path, ST_ANY, Linked);
 		}
 		// Records of which no record `Path` leads to meets `Linked`, as Odoo's "not any"; one that leads nowhere is among them.
-		static FDomain NoLinked(std::string_view Path, const FDomain& Linked)
+		static FDomain NoLinked(const std::string_view& Path, const FDomain& Linked)
 		{
 			return Linking(Path, ST_NOT_ANY, Linked);
 		}
@@ -241,13 +263,14 @@ namespace Strata
 		}
 		// Records whose field has one of these values: FDomain::In("state", {"draft", "sent"}).
 		// (For ids, {"partner_id", ST_IN, FValue::Ids(...)} does the same in one comparison.)
-		static FDomain In(std::string_view Field, std::initializer_list<FValue> Values)
+		static FDomain In(const std::string_view& Field, std::initializer_list<FValue> Values)
 		{
-			if (Values.size() == 0)
-			{
-				return Not(FDomain()); // nothing is in an empty list
-			}
 			FDomain Out;
+			if (std::empty(Values))
+			{
+				Out = Not(FDomain()); // nothing is in an empty list
+				return Out;
+			}
 			for (size_t Index = 1; Index < Values.size(); ++Index)
 			{
 				Out.Operator(ST_OR);
@@ -258,10 +281,16 @@ namespace Strata
 			}
 			return Out;
 		}
-		static FDomain NotIn(std::string_view Field, std::initializer_list<FValue> Values)
+		static FDomain NotIn(const std::string_view& Field, std::initializer_list<FValue> Values)
 		{
 			return Not(In(Field, Values));
 		}
+		// gcc says of the next two that both sides are worked out, always: true, and harmless for conditions, which are only joined.
+		// Its name for that says much more, which goes on stopping the build; cmake/warnings-shown.txt lets it be here alone.
+#if defined(__GNUC__) && !defined(__clang__)
+#	pragma GCC diagnostic push
+#	pragma GCC diagnostic warning "-Weffc++"
+#endif
 		friend FDomain operator&&(const FDomain& Left, const FDomain& Right)
 		{
 			return All({Left, Right});
@@ -270,6 +299,9 @@ namespace Strata
 		{
 			return Any({Left, Right});
 		}
+#if defined(__GNUC__) && !defined(__clang__)
+#	pragma GCC diagnostic pop
+#endif
 		FDomain operator!() const
 		{
 			return Not(*this);
@@ -277,19 +309,20 @@ namespace Strata
 
 		// The order of the result: stored fields of the model, or "id". Without one,
 		// the model's own order applies. Records that tie come in id order.
-		FDomain& OrderBy(std::string_view Field, bool bDescending)
+		FDomain& OrderBy(const std::string_view& Field, bool bDescending)
 		{
-			Orders.push_back(st_order{Detail::MakePermanentName(Field), bDescending ? 1u : 0u});
+			Orders.push_back(st_order{.field = Detail::MakePermanentName(Field), .desc = bDescending ? 1U : 0U});
 			return *this;
 		}
 		// The same, written as Odoo does: "name desc, id". `Named` turns a field's text into its name.
-		FDomain& OrderBy(std::string_view Spec, st_name (*Named)(std::string_view) = &Detail::MakePermanentName)
+		FDomain& OrderBy(const std::string_view& Spec, st_name (*Named)(std::string_view) = &Detail::MakePermanentName)
 		{
-			while (!Spec.empty())
+			std::string_view Rest = Spec;
+			while (!Rest.empty())
 			{
-				const size_t Comma = Spec.find(',');
-				std::string_view Part = Spec.substr(0, Comma);
-				Spec = Comma == std::string_view::npos ? std::string_view() : Spec.substr(Comma + 1);
+				const size_t Comma = Rest.find(',');
+				std::string_view Part = Rest.substr(0, Comma);
+				Rest = Comma == std::string_view::npos ? std::string_view() : Rest.substr(Comma + 1);
 				while (!Part.empty() && Part.front() == ' ')
 				{
 					Part.remove_prefix(1);
@@ -299,11 +332,7 @@ namespace Strata
 					Part.remove_suffix(1);
 				}
 				const size_t Space = Part.find(' ');
-				std::string Direction(Space == std::string_view::npos ? std::string_view() : Part.substr(Space + 1));
-				for (char& MethodChain : Direction)
-				{
-					MethodChain = (MethodChain >= 'A' && MethodChain <= 'Z') ? static_cast<char>(MethodChain - 'A' + 'a') : MethodChain;
-				}
+				std::string Direction = Ascii::Lower(Space == std::string_view::npos ? std::string_view() : Part.substr(Space + 1));
 				while (!Direction.empty() && Direction.front() == ' ')
 				{
 					Direction.erase(0, 1);
@@ -316,11 +345,11 @@ namespace Strata
 				{
 					throw FError("an order is written like \"name desc, id\"; a field name is missing");
 				}
-				Orders.push_back(st_order{Named(Part.substr(0, Space)), Direction == "desc" ? 1u : 0u});
+				Orders.push_back(st_order{.field = RequirePointed(Named)(Part.substr(0, Space)), .desc = Direction == "desc" ? 1U : 0U});
 			}
 			return *this;
 		}
-		FDomain& Limit(uint32_t Count)
+		FDomain& Limit(uint32_t Count) noexcept
 		{
 			MaxRows = Count;
 			return *this;
@@ -329,11 +358,11 @@ namespace Strata
 		// the conditions name "active" themselves or this is asked for.
 		FDomain& WithArchived()
 		{
-			Terms.push_back(st_term{0, ST_WITH_ARCHIVED, st_value{}});
+			Terms.push_back(st_term{.field = 0, .op = ST_WITH_ARCHIVED, .value = st_value{}});
 			return *this;
 		}
 		// Skips this many records from the start of the result.
-		FDomain& Offset(uint32_t Count)
+		FDomain& Offset(uint32_t Count) noexcept
 		{
 			Skip = Count;
 			return *this;
@@ -341,18 +370,19 @@ namespace Strata
 		static FDomain FromRaw(st_domain Domain)
 		{
 			FDomain Conditions;
-			for (uint32_t Index = 0; Index < Domain.n; ++Index)
+			for (const st_term& Term : Detail::ListOf(Domain.terms, Domain.n))
 			{
-				Conditions.Terms.push_back(st_term{Domain.terms[Index].field, Domain.terms[Index].op, Conditions.Kept(Domain.terms[Index].value)});
+				Conditions.Terms.push_back(st_term{.field = Term.field, .op = Term.op, .value = Conditions.Kept(Term.value)});
 			}
-			Conditions.Orders.assign(Domain.order, Domain.order + Domain.norder);
+			const auto Orders = Detail::ListOf(Domain.order, Domain.norder);
+			Conditions.Orders.assign(Orders.begin(), Orders.end());
 			Conditions.MaxRows = Domain.limit;
 			Conditions.Skip = Domain.offset;
 			return Conditions;
 		}
-		st_domain Raw() const
+		[[nodiscard]] st_domain Raw() const
 		{
-			return st_domain{Terms.data(), static_cast<uint32_t>(Terms.size()), MaxRows, Skip, static_cast<uint32_t>(Orders.size()), Orders.data()};
+			return st_domain{.terms = Terms.data(), .n = NumberAs<uint32_t>(Terms.size()), .limit = MaxRows, .offset = Skip, .norder = NumberAs<uint32_t>(Orders.size()), .order = Orders.data()};
 		}
 	};
 
@@ -367,30 +397,30 @@ namespace Strata
 	{
 		st_command Raw{};
 
-		static FCommand Create(const FVals& Values)
+		static FCommand Create(const FVals& Values) noexcept
 		{
 			return Make(ST_CMD_CREATE, 0, Values.Raw());
 		}
-		static FCommand Update(st_id Id, const FVals& Values)
+		static FCommand Update(st_id Id, const FVals& Values) noexcept
 		{
 			return Make(ST_CMD_UPDATE, Id, Values.Raw());
 		}
 		// Deletes the record itself.
-		static FCommand Delete(st_id Id)
+		static FCommand Delete(st_id Id) noexcept
 		{
 			return Make(ST_CMD_DELETE, Id, nullptr);
 		}
 		// Takes the record out of the list; the record stays. For a user, only one they may see is taken out: the link to any
 		// other stays, without a word. Under Sudo() every one. The same for Clear and Set, which replace what the user is shown.
-		static FCommand Unlink(st_id Id)
+		static FCommand Unlink(st_id Id) noexcept
 		{
 			return Make(ST_CMD_UNLINK, Id, nullptr);
 		}
-		static FCommand Link(st_id Id)
+		static FCommand Link(st_id Id) noexcept
 		{
 			return Make(ST_CMD_LINK, Id, nullptr);
 		}
-		static FCommand Clear()
+		static FCommand Clear() noexcept
 		{
 			return Make(ST_CMD_CLEAR, 0, nullptr);
 		}
@@ -398,22 +428,18 @@ namespace Strata
 		{
 			FCommand Command = Make(ST_CMD_SET, 0, nullptr);
 			Command.Raw.ids = Ids.begin();
-			Command.Raw.n = static_cast<uint32_t>(Ids.size());
+			Command.Raw.n = NumberAs<uint32_t>(Ids.size());
 			return Command;
 		}
 		// The value to write to the field. The list is not copied here: pass it on (into vals) in the same statement.
 		static FValue List(std::initializer_list<FCommand> Commands)
 		{
 			static_assert(sizeof(FCommand) == sizeof(st_command));
-			FValue Result;
-			Result.Raw.type = ST_COMMANDS;
-			Result.Raw.len = static_cast<uint32_t>(Commands.size());
-			Result.Raw.u.p = Commands.begin();
-			return Result;
+			return {Detail::PointerValue<ST_COMMANDS>(Commands.begin(), NumberAs<uint32_t>(Commands.size()))};
 		}
 
 	private:
-		static FCommand Make(uint32_t OperatorCode, st_id Id, st_vals* Values)
+		static FCommand Make(uint32_t OperatorCode, st_id Id, st_vals* Values) noexcept
 		{
 			FCommand Command;
 			Command.Raw.op = OperatorCode;
@@ -430,7 +456,7 @@ namespace Strata
 		uint32_t Pushed;
 
 	public:
-		FContextScope(st_env* RawEnv, uint32_t Token)
+		FContextScope(st_env* RawEnv, uint32_t Token) noexcept
 			: Env(RawEnv), Pushed(Token)
 		{
 		}
@@ -441,9 +467,10 @@ namespace Strata
 		}
 		FContextScope(const FContextScope&) = delete;
 		FContextScope& operator=(const FContextScope&) = delete;
+		FContextScope& operator=(FContextScope&&) = delete;
 		~FContextScope()
 		{
-			if (Env)
+			if (Env != nullptr)
 			{
 				GApi->context_pop(Env, Pushed);
 			}
@@ -455,29 +482,42 @@ namespace Strata
 		st_env* Ptr;
 
 	public:
-		explicit FEnv(st_env* Env)
+		explicit FEnv(st_env* Env) noexcept
 			: Ptr(Env)
 		{
 		}
 
-		FRecordset operator[](std::string_view Model) const
+		// Texts are taken by reference all over these classes: a small class passed by value is worked out by cl in an order of
+		// its own (its warnings C4866 and C4868), also where C++ says that what stands to the left comes first.
+		FRecordset operator[](const std::string_view& Model) const
 		{
 			return At(Detail::MakePermanentName(Model));
 		}
 		FRecordset operator[](const FName& Model) const
 		{
-			return At(Model.Id);
+			return At(Model.NameNumber());
 		}
-		FRecordset At(st_name Model) const
+		[[nodiscard]] FRecordset At(st_name Model) const
 		{
 			st_cache* Cache = GApi->env_cache(Ptr, Model);
-			if (!Cache)
+			if (Cache == nullptr)
 			{
 				Detail::Raise(Ptr);
 			}
-			return FRecordset(Ptr, st_rs{Cache, nullptr, 0, 0});
+			return FRecordset(Ptr, st_rs{.cache = Cache, .rows = nullptr, .n = 0, .reserved = 0});
 		}
-		FVals Vals(std::initializer_list<std::pair<std::string_view, FValue>> Items = {}) const
+		// Whether an installed app has a model of this name: for code that works with another app's records when they are
+		// there. Whether a user may see any is another question.
+		[[nodiscard]] bool HasModel(const std::string_view& Model) const // since 18
+		{
+			const bool bHas = GApi->env_cache(Ptr, Detail::MakePermanentName(Model)) != nullptr;
+			if (!bHas)
+			{
+				GApi->clear_error(Ptr);
+			}
+			return bHas;
+		}
+		[[nodiscard]] FVals Vals(std::initializer_list<std::pair<std::string_view, FValue>> Items = {}) const
 		{
 			FVals Vals(GApi->vals_new(Ptr));
 			for (const auto& NameAndValue : Items)
@@ -487,53 +527,56 @@ namespace Strata
 			return Vals;
 		}
 		// Copies text into request memory, so a string_view of it can be returned from a method.
-		std::string_view Hold(std::string_view Text) const
+		[[nodiscard]] std::string_view Hold(const std::string_view& Text) const
 		{
-			char* Pointer = static_cast<char*>(Detail::TakeMemory(Ptr, Text.size() + 1));
-			std::memcpy(Pointer, Text.data(), Text.size());
-			Pointer[Text.size()] = 0;
-			return std::string_view(Pointer, Text.size());
+			char* const Pointer = static_cast<char*>(Detail::TakeMemory(Ptr, Text.size() + 1));
+			*std::ranges::copy(Text, Detail::ListOf(Pointer, Text.size() + 1).begin()).out = 0;
+			return {Pointer, Text.size()};
 		}
-		// Conditions as a value a method can return: they and the values in them are copied into request memory.
-		FValue Hold(const FDomain& Conditions) const
+		// Conditions as a value a method can return: they and the values in them are copied into request memory. Only the
+		// conditions: they become part of another search (a field's search method), where a limit, an offset or an order of
+		// their own would mean nothing.
+		[[nodiscard]] FValue Hold(const FDomain& Conditions) const
 		{
 			const st_domain Given = Conditions.Raw();
-			st_domain* const Kept = static_cast<st_domain*>(Detail::TakeMemory(Ptr, sizeof(st_domain)));
-			st_term* const Terms = static_cast<st_term*>(Detail::TakeMemory(Ptr, sizeof(st_term) * (Given.n + 1)));
-			for (uint32_t Index = 0; Index < Given.n; ++Index)
+			auto* const Kept = static_cast<st_domain*>(Detail::TakeMemory(Ptr, sizeof(st_domain)));
+			const TListView<const st_term> From = Detail::ListOf(Given.terms, Given.n);
+			auto* const Terms = static_cast<st_term*>(Detail::TakeMemory(Ptr, sizeof(st_term) * (From.size() + 1)));
+			const TListView<st_term> Copied = Detail::ListOf(Terms, From.size());
+			std::ranges::copy(From, Copied.begin());
+			for (st_term& Term : Copied)
 			{
-				Terms[Index] = Given.terms[Index];
-				st_value& Value = Terms[Index].value;
-				if (Value.type == ST_STR)
+				st_value& Value = Term.value;
+				if (Detail::ViewsBytes(Value))
 				{
-					Value.u.s = Hold(std::string_view(Value.u.s, Value.len)).data();
+					const uint32_t Kind = Value.type;
+					Value = Detail::TextValue(Hold(Detail::TextIn(Value)));
+					Value.type = Kind;
 				}
 				else if (Value.type == ST_IDS)
 				{
-					st_id* const Ids = static_cast<st_id*>(Detail::TakeMemory(Ptr, sizeof(st_id) * (Value.len + 1)));
-					std::copy_n(Value.u.ids, Value.len, Ids);
-					Value.u.ids = Ids;
+					const TListView<const st_id> Listed = Detail::IdsIn(Value);
+					auto* const Ids = static_cast<st_id*>(Detail::TakeMemory(Ptr, sizeof(st_id) * (Listed.size() + 1)));
+					std::ranges::copy(Listed, Detail::ListOf(Ids, Listed.size()).begin());
+					Value = Detail::IdsValue(Ids, Value.len);
 				}
 			}
-			*Kept = st_domain{Terms, Given.n, 0, 0, 0, nullptr};
-			FValue Out;
-			Out.Raw.type = ST_PTR;
-			Out.Raw.u.p = Kept;
-			return Out;
+			*Kept = st_domain{.terms = Terms, .n = Given.n, .limit = 0, .offset = 0, .norder = 0, .order = nullptr};
+			return {Detail::PointerValue(Kept)};
 		}
 		template <class ServiceType>
-		ServiceType& Service(std::string_view Name) const
+		[[nodiscard]] ServiceType& Service(const std::string_view& Name) const
 		{
-			void* Pointer = GApi->service(Ptr, Detail::MakePermanentName(Name));
+			void* const Pointer = GApi->service(Ptr, Detail::MakePermanentName(Name));
 			if (!Pointer)
 			{
 				Detail::Raise(Ptr);
 			}
 			return *static_cast<ServiceType*>(Pointer);
 		}
-		void Emit(std::string_view Event, std::initializer_list<FValue> Args = {}) const
+		void Emit(const std::string_view& Event, std::initializer_list<FValue> Args = {}) const
 		{
-			GApi->emit(Ptr, Detail::MakePermanentName(Event), Args.size() ? &Args.begin()->Raw : nullptr, static_cast<uint32_t>(Args.size()));
+			GApi->emit(Ptr, Detail::MakePermanentName(Event), std::empty(Args) ? nullptr : &Args.begin()->Raw, NumberAs<uint32_t>(Args.size()));
 			if (Detail::Failed(Ptr))
 			{
 				Detail::Raise(Ptr);
@@ -543,62 +586,75 @@ namespace Strata
 		// by its name): the one kept for the company the work is done for, else its parent company's,
 		// else the one every company starts with. A user's setting is the one of the user at work.
 		//   Env().Setting("default_credit").AsFloat()      Env().Setting(Sale::DefaultCredit)
-		FValue Setting(std::string_view Key) const
+		[[nodiscard]] FValue Setting(const std::string_view& Key) const
 		{
-			st_value Value{};
-			if (!GApi->setting_get(Ptr, Detail::MakePermanentName(Key), &Value))
+			st_value Value = Detail::NoValue();
+			if (GApi->setting_get(Ptr, Detail::MakePermanentName(Key), &Value) == 0)
 			{
 				Detail::Raise(Ptr);
 			}
-			return FValue(Value);
+			return {Value};
 		}
 		template <class T>
-		T Setting(const TField<T>& Key) const;
+		T Setting(const TField<T>& SettingKey) const;
 		// Sets one, for the same company or user. Outside sudo, only for someone who may change it on the screen.
-		void SetSetting(std::string_view Key, const FValue& Value) const
+		void SetSetting(const std::string_view& Key, const FValue& Value) const
 		{
-			if (!GApi->setting_set(Ptr, Detail::MakePermanentName(Key), Value.Raw))
+			if (GApi->setting_set(Ptr, Detail::MakePermanentName(Key), Value.Raw) == 0)
 			{
 				Detail::Raise(Ptr);
 			}
 		}
 
+		// Who sent the request a public route answers, as a name that says nothing else of them: the same for whoever comes from
+		// the same network, on every server of the database, until the day (UTC) ends. To count in the database how much one
+		// sender sent. Empty where it is not known, and outside a public route.
+		[[nodiscard]] std::string RouteSender() const
+		{
+			st_str Name{};
+			if (GApi->route_sender(Ptr, &Name) == 0)
+			{
+				Detail::Raise(Ptr);
+			}
+			return (Name.ptr != nullptr) ? std::string(Name.ptr, Name.len) : std::string();
+		}
+
 		// What travels with the work being done, as Odoo's context does: the company,
 		// a date, whether archived records show ("active_test"). Null when not set.
-		FValue Context(std::string_view Key) const
+		[[nodiscard]] FValue Context(const std::string_view& Key) const
 		{
-			st_value Value{};
-			if (!GApi->context_get(Ptr, Detail::MakePermanentName(Key), &Value) && Ptr->main->error)
+			st_value Value = Detail::NoValue();
+			if ((GApi->context_get(Ptr, Detail::MakePermanentName(Key), &Value) == 0) && (Ptr->main->error != 0U))
 			{ // refused, not unset: a company the context names that is not one of the user's
 				Detail::Raise(Ptr);
 			}
-			return FValue(Value);
+			return {Value};
 		}
 		// Sets context values for as long as the result is kept:
 		//   auto Scope = Env().WithContext({{"active_test", false}});
 		// Everything called until Scope goes away sees them, then the earlier values are back.
 		[[nodiscard]] FContextScope WithContext(std::initializer_list<std::pair<std::string_view, FValue>> Items) const
 		{
-			return FContextScope(Ptr, GApi->context_push(Ptr, Vals(Items).Raw()));
+			return {Ptr, GApi->context_push(Ptr, Vals(Items).Raw())};
 		}
 		// The same, for the company the work is done for.
 		[[nodiscard]] FContextScope WithCompany(const FRecordset& Company) const
 		{
-			return WithContext({{"company_id", FValue(static_cast<int64_t>(Company.IsEmpty() ? 0 : Company.Id()))}});
+			return WithContext({{"company_id", FValue(Company.IsEmpty() ? st_id{0} : Company.Id())}});
 		}
 		// The record a data file made, by the id the file gave it, as Odoo's env.ref():
 		//   Env().Ref("base.USD")        "<app>.<id>"
 		// Throws when there is none, or gives an empty recordset if asked not to throw.
-		FRecordset Ref(std::string_view ExternalId, bool bRaiseIfNotFound = true) const;
+		[[nodiscard]] FRecordset Ref(const std::string_view& ExternalId, bool bRaiseIfNotFound = true) const;
 		// The language of the work being done ("fr", "fr_BE"); empty when none is set.
-		std::string Lang() const
+		[[nodiscard]] std::string Lang() const
 		{
 			const FValue Value = Context("lang");
 			return Value.IsNull() ? std::string() : std::string(Value.AsStr());
 		}
 		// The company the work is being done for: the one set with WithCompany, or
 		// else the first company there is. Empty when there are no companies.
-		FRecordset Company() const
+		[[nodiscard]] FRecordset Company() const
 		{
 			const FRecordset Companies = (*this)["res.company"];
 			const int64_t Id = Context("company_id").AsInt();
@@ -610,23 +666,23 @@ namespace Strata
 		// without committing - throws it away.
 		// Keeps a name to this work until it is committed or taken back, on every server: whoever keeps the same name meanwhile
 		// waits. For what has no record yet to lock: Env.LockKey("stock.picking open for group " + std::to_string(GroupId)).
-		void LockKey(std::string_view Key) const
+		void LockKey(const std::string_view& Key) const
 		{
-			if (!GApi->lock_key(Ptr, Key.data(), Key.size()))
+			if (GApi->lock_key(Ptr, Key.data(), Key.size()) == 0)
 			{
 				Detail::Raise(Ptr);
 			}
 		}
 		void Commit() const
 		{
-			if (!GApi->commit(Ptr))
+			if (GApi->commit(Ptr) == 0)
 			{
 				Detail::Raise(Ptr);
 			}
 		}
 		void Rollback() const
 		{
-			if (!GApi->rollback(Ptr))
+			if (GApi->rollback(Ptr) == 0)
 			{
 				Detail::Raise(Ptr);
 			}
@@ -645,7 +701,7 @@ namespace Strata
 			}
 			try
 			{
-				Body();
+				std::forward<F>(Body)();
 			}
 			catch (...)
 			{
@@ -658,24 +714,24 @@ namespace Strata
 				Detail::Raise(Ptr);
 			}
 		}
-		st_env* Raw() const
+		[[nodiscard]] st_env* Raw() const noexcept
 		{
 			return Ptr;
 		}
 
 		// The user the work is done for (a res.users id), the same under sudo.
-		st_id Uid() const
+		[[nodiscard]] st_id Uid() const noexcept
 		{
 			return Ptr->uid;
 		}
 		// That user's record, read under sudo as Odoo's env.user is, so code can always read who it works for.
-		FRecordset User() const
+		[[nodiscard]] FRecordset User() const
 		{
 			return Sudo()["res.users"].Browse({Uid()});
 		}
 		// Whether the user holds the role with this external id, directly or through a role built on
 		// it, as Odoo's has_group("sale.group_sale_manager"). False for a role that does not exist.
-		bool HasGroup(std::string_view Xmlid) const
+		[[nodiscard]] bool HasGroup(const std::string_view& Xmlid) const
 		{
 			const int Holds = GApi->has_group(Ptr, Detail::MakePermanentName(Xmlid));
 			if (Detail::Failed(Ptr))
@@ -685,32 +741,32 @@ namespace Strata
 			return Holds != 0;
 		}
 		// This environment with checks skipped (On) or applied (Off): see FRecordset::Sudo.
-		FEnv Sudo(bool bOn = true) const
+		[[nodiscard]] FEnv Sudo(bool bOn = true) const noexcept
 		{
 			return FEnv(GApi->env_sudo(Ptr, bOn ? 1 : 0));
 		}
-		bool IsSudo() const
+		[[nodiscard]] bool IsSudo() const noexcept
 		{
-			return (Ptr->flags & ST_ENV_SU) != 0;
+			return HasFlag(Ptr->flags, ST_ENV_SU);
 		}
 	};
 
 	inline FRecordset FRecordset::TakeFree(const FDomain& Conditions) const
 	{
-		const st_rs Taken = GApi->take_free(EnvPtr, RawRecords, Conditions.Raw());
+		const st_rs Taken = GApi->take_free(Through(), RawRecords, Conditions.Raw());
 		if (Detail::Failed(EnvPtr))
 		{
 			Detail::Raise(EnvPtr);
 		}
-		return FRecordset(EnvPtr, Taken);
+		return {EnvPtr, Taken};
 	}
 	inline FRecordset FRecordset::Seen() const
 	{
-		return IsSudo() || IsEmpty() ? *this : AllowedFor(Env().Uid());
+		return IsEmpty() || IsSudo() ? *this : AllowedFor(Env().Uid());
 	}
 	inline FEnv FRecordset::Env() const
 	{
-		return FEnv(EnvPtr);
+		return FEnv(Through());
 	}
 
 } // namespace Strata

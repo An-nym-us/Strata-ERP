@@ -3,6 +3,8 @@
 // or the session asks through here, so the same question is asked everywhere.
 import { reactive } from 'vue'
 
+import { firstInTurn } from '../shared/in-turn.js'
+
 // The answer the question is waiting for: its function while the question is shown, else null.
 export const unsavedQuestion = reactive({ answer: null })
 
@@ -50,12 +52,5 @@ export async function leaveWithChanges() {
   if (!dirty.length) {
     return true
   }
-  return settleUnsaved(async () => {
-    for (const screen of dirty) {
-      if (!(await screen.save())) {
-        return false
-      }
-    }
-    return true
-  })
+  return settleUnsaved(async () => !(await firstInTurn(dirty, async (screen) => !(await screen.save()))))
 }

@@ -4,12 +4,35 @@
 // says, the letter ends sent, or not sent or to be tried later with what went wrong written on it, never in a fault, and
 // never waits longer than the mail_patience setting, which is a few seconds here.
 #include "FuzzMail.h"
+#include "Strata/Sdk.h"
+#include "fuzz/Fuzz.h"
+#include "worlds/OfTest.h"
+
+#include <cstddef>
+#include <cstdint>
 
 using namespace Strata;
 
+namespace
+{
+	struct FOffice : Fuzz::FPretendPostOffice
+	{
+		FOffice() noexcept(false)
+			: FPretendPostOffice("mail@house.example")
+		{
+		}
+		FOffice(const FOffice&) = delete;
+		FOffice& operator=(const FOffice&) = delete;
+		FOffice(FOffice&&) = delete;
+		FOffice& operator=(FOffice&&) = delete;
+		~FOffice() = default;
+	};
+	constinit TOfTest<FOffice> GOffice;
+} // namespace
+
 STRATA_FUZZ_TARGET(MailSendAnswers)
 {
-	static Fuzz::FPretendPostOffice Here("mail@house.example");
+	Fuzz::FPretendPostOffice& Here = *GOffice;
 	const size_t End = Input.find('\n');
 	if (End == std::string_view::npos || End == 0)
 	{

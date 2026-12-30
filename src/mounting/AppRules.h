@@ -21,6 +21,10 @@ namespace Strata::Core
 	// database brought) is left as it is: an undeclared rule fails closed, and removing one
 	// could widen access.
 	void ReflectRules(const FDataLoad& Load, const FAppDef& App);
+	// The rows and rules of what the app adds to models it does not need (IsOptional), where it has none yet: such a model
+	// comes with another app, which may be new or a newer version of one, and nothing else sets this app up again then.
+	// Where the model is gone the app's id for it goes, so that its coming back is seen.
+	void TieOptional(const FDataLoad& Load, const FAppDef& App);
 	// The app is leaving: every rule under its name goes, with the switches on them, and so do
 	// the switches its code gave on rules of apps that stay, unless an app that stays gives the
 	// same one. (An administrator's switch is the same link and goes with it.)

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sheet somebody walks along the shelves with, to write down what is there. A blind count's says nowhere what stock
+     expects, whoever prints it. -->
+<odoo>
+    <record id="document_count_sheet" model="ir.ui.view">
+        <field name="name">stock.count.document.sheet</field>
+        <field name="model">stock.count</field>
+        <field name="arch" type="xml">
+            <document string="Count Sheet">
+                <title string="Count Sheet"><field name="name"/></title>
+                <group>
+                    <field name="warehouse_id"/>
+                    <field name="location_ids" string="Locations"/>
+                    <field name="kind"/>
+                    <field name="user_id"/>
+                    <field name="date_start"/>
+                    <field name="date_posted"/>
+                </group>
+                <p domain="[('state', '!=', 'to_approve'), ('state', '!=', 'posted'), ('state', '!=', 'cancel')]">Write down what is there, 0 when there is none, and add what is not on the list. Note the time you counted at, and type it in with the numbers.</p>
+                <field name="line_ids" domain="[('blind', '=', True)]">
+                    <list>
+                        <field name="location_id"/>
+                        <field name="product_id"/>
+                        <field name="lot_id" groups="stock.group_production_lot"/>
+                        <field name="package_id" groups="stock.group_tracking_lot"/>
+                        <field name="uom_id"/>
+                        <field name="qty_counted"/>
+                        <field name="note"/>
+                    </list>
+                </field>
+                <field name="line_ids" domain="[('blind', '!=', True)]">
+                    <list>
+                        <field name="location_id"/>
+                        <field name="product_id"/>
+                        <field name="lot_id" groups="stock.group_production_lot"/>
+                        <field name="package_id" groups="stock.group_tracking_lot"/>
+                        <field name="qty_expected"/>
+                        <field name="uom_id"/>
+                        <field name="qty_counted"/>
+                        <field name="note"/>
+                    </list>
+                </field>
+            </document>
+        </field>
+    </record>
+</odoo>

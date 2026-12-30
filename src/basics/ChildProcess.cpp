@@ -1,20 +1,31 @@
 // Programs started by this one (ChildProcess.h), as Windows does it and as Linux does.
 #include "basics/ChildProcess.h"
-#include "basics/Text.h"
 #include "Strata/Sdk.h"
+#include "basics/Text.h"
+#include "basics/Values.h"
+#include "basics/WithoutThrowing.h"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
+#include <filesystem>
+#include <functional>
+#include <iterator>
+#include <memory>
 #include <mutex>
+#include <new>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #ifdef _WIN32
-#	ifndef NOMINMAX
-#		define NOMINMAX
-#	endif
-#	include <Windows.h>
+#	include "basics/WindowsNames.h"
+#	include <corecrt_wstring.h>
 #	include <cwchar>
 #	include <shellapi.h>
 #else
@@ -35,13 +46,13 @@ namespace Strata::Core
 
 #ifdef _WIN32
 		using FRawHandle = HANDLE;
-		void CloseRaw(FRawHandle Open)
+		void CloseRaw(FRawHandle Open) noexcept
 		{
 			CloseHandle(Open);
 		}
 #else
 		using FRawHandle = int;
-		void CloseRaw(FRawHandle Open)
+		void CloseRaw(FRawHandle Open) noexcept
 		{
 			close(Open);
 		}
@@ -52,8 +63,12 @@ namespace Strata::Core
 		{
 		public:
 			FHandle() = default;
-			explicit FHandle(FRawHandle InRaw)
+			explicit FHandle(FRawHandle InRaw) noexcept
 				: Raw(InRaw), bOpen(true)
+			{
+			}
+			FHandle(FHandle&& Other) noexcept
+				: Raw(Other.Raw), bOpen(std::exchange(Other.bOpen, false))
 			{
 			}
 			FHandle& operator=(FHandle&& Other) noexcept
@@ -73,18 +88,18 @@ namespace Strata::Core
 			FHandle(const FHandle&) = delete;
 			FHandle& operator=(const FHandle&) = delete;
 
-			void Close()
+			void Close() noexcept
 			{
 				if (std::exchange(bOpen, false))
 				{
 					CloseRaw(Raw);
 				}
 			}
-			bool IsOpen() const
+			[[nodiscard]] bool IsOpen() const noexcept
 			{
 				return bOpen;
 			}
-			FRawHandle Get() const
+			[[nodiscard]] FRawHandle Get() const noexcept
 			{
 				return Raw;
 			}
@@ -97,29 +112,43 @@ namespace Strata::Core
 		struct FPipe
 		{
 			FHandle Reads, Writes;
+
+			FPipe(FHandle&& InReads, FHandle&& InWrites) noexcept
+				: Reads(std::move(InReads)), Writes(std::move(InWrites))
+			{
+			}
+			FPipe(const FPipe&) = delete;
+			FPipe& operator=(const FPipe&) = delete;
+			FPipe(FPipe&&) = delete;
+			FPipe& operator=(FPipe&&) = delete;
+			~FPipe() = default;
 		};
 
 #ifdef _WIN32
 		FPipe MakePipe()
 		{
-			SECURITY_ATTRIBUTES Inherited{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-			HANDLE Reads = nullptr, Writes = nullptr;
-			if (!CreatePipe(&Reads, &Writes, &Inherited, 0))
+			SECURITY_ATTRIBUTES Inherited{.nLength = sizeof(SECURITY_ATTRIBUTES), .lpSecurityDescriptor = nullptr, .bInheritHandle = TRUE};
+			HANDLE Reads = nullptr;
+			HANDLE Writes = nullptr;
+			if (CreatePipe(&Reads, &Writes, &Inherited, 0) == 0)
 			{
 				throw FError("no pipe could be made to a program"); // untested: only a system at its end comes here
 			}
-			return {FHandle(Reads), FHandle(Writes)};
+			FHandle Reading(Reads);
+			FHandle Writing(Writes);
+			return {std::move(Reading), std::move(Writing)};
 		}
-		size_t ReadSome(FRawHandle From, std::array<char, 4096>& Into)
+		size_t ReadSome(FRawHandle From, std::array<char, 4096>& Into) noexcept
 		{
 			DWORD Got = 0;
-			return ReadFile(From, Into.data(), static_cast<DWORD>(Into.size()), &Got, nullptr) ? Got : 0;
+			return (ReadFile(From, Into.data(), NumberCutTo<DWORD>(Into.size()), &Got, nullptr) != 0) ? Got : 0;
 		}
 		// Writes it all, as far as anybody still reads.
-		void WriteAll(FRawHandle To, std::string_view Text)
+		void WriteAll(FRawHandle To, std::string_view Text) noexcept
 		{
+			constexpr size_t MostAtOnce = size_t{1} << 30U; // Windows takes a number of 32 bits
 			DWORD Done = 0;
-			while (!Text.empty() && WriteFile(To, Text.data(), static_cast<DWORD>(Text.size()), &Done, nullptr))
+			while (!Text.empty() && (WriteFile(To, Text.data(), NumberCutTo<DWORD>(std::min(Text.size(), MostAtOnce)), &Done, nullptr) != 0))
 			{
 				Text.remove_prefix(Done);
 			}
@@ -143,32 +172,55 @@ namespace Strata::Core
 			return Out + L"\"";
 		}
 
-		// This program's environment with those in place of its own, as CreateProcess takes it: each ends with a zero, all with another.
-		std::wstring EnvironmentWith(const FEnvironment& Given)
+		// The folders of the system's own programs, as PATH names them.
+		std::string SystemPath()
+		{
+			std::wstring Folder(MAX_PATH, L'\0');
+			Folder.resize(GetSystemDirectoryW(Folder.data(), NumberAs<UINT>(Folder.size())));
+			return Utf8Of(Folder);
+		}
+
+		// This program's environment, or of it what a bare start keeps, with those in place of its own, as CreateProcess takes it:
+		// each ends with a zero, all with another.
+		std::wstring EnvironmentWith(const FEnvironment& Given, ESurroundings Surroundings)
 		{
 			std::wstring Out;
 			const std::unique_ptr<wchar_t, decltype(&FreeEnvironmentStringsW)> Own(GetEnvironmentStringsW(), &FreeEnvironmentStringsW);
-			for (const wchar_t* One = Own.get(); *One; One += std::wcslen(One) + 1)
+			if (!Own)
 			{
-				const std::wstring_view Entry = One;
+				throw std::bad_alloc(); // untested: Windows had no memory for a copy
+			}
+			std::ptrdiff_t Read = 0;
+			for (std::wstring_view Entry = Own.get(); !Entry.empty(); Entry = std::next(Own.get(), Read))
+			{
+				Read += std::ssize(Entry) + 1;
 				const bool bReplaced = std::ranges::any_of(Given, [&](const auto& New)
 				{
-					const std::wstring Name = PathFrom(New.first).wstring() + L"=";
-					return Entry.size() >= Name.size() && _wcsnicmp(One, Name.c_str(), Name.size()) == 0;
+					const std::wstring Name = WideTextOf(New.first) + L"=";
+					return _wcsicmp(std::wstring(Entry.substr(0, Name.size())).c_str(), Name.c_str()) == 0;
 				});
-				if (!bReplaced)
+				const bool bLeftOut = Surroundings == ESurroundings::Bare && !IsKeptBare(Utf8Of(std::wstring(Entry.substr(0, Entry.find(L'=', 1))))); // from 1: Windows keeps some of its own that begin with =
+				if (!bReplaced && !bLeftOut)
 				{
 					Out.append(Entry).push_back(L'\0');
 				}
 			}
 			for (const auto& [Name, Value] : Given)
 			{
-				Out.append(PathFrom(Name + "=" + Value).wstring()).push_back(L'\0');
+				std::string Entry = Name;
+				Entry.append("=").append(Value);
+				Out.append(WideTextOf(Entry)).push_back(L'\0');
 			}
 			Out.push_back(L'\0'); // untested (always so): the block's end, without which Windows reads on into what follows
 			return Out;
 		}
 #else
+		// The folders of the system's own programs, as PATH names them.
+		std::string SystemPath()
+		{
+			return "/usr/bin:/bin";
+		}
+
 		FPipe MakePipe()
 		{
 			std::array<int, 2> Ends{};
@@ -176,19 +228,21 @@ namespace Strata::Core
 			{
 				throw FError("no pipe could be made to a program"); // untested: only a system at its end comes here
 			}
-			return {FHandle(Ends[0]), FHandle(Ends[1])};
+			FHandle Reading(Ends.front());
+			FHandle Writing(Ends.back());
+			return {std::move(Reading), std::move(Writing)};
 		}
-		size_t ReadSome(FRawHandle From, std::array<char, 4096>& Into)
+		size_t ReadSome(FRawHandle From, std::array<char, 4096>& Into) noexcept
 		{
 			ssize_t Got = -1;
 			do
 			{
 				Got = read(From, Into.data(), Into.size());
 			} while (Got < 0 && errno == EINTR); // untested (never so): a signal in the middle of it
-			return Got > 0 ? static_cast<size_t>(Got) : 0;
+			return Got > 0 ? NumberCutTo<size_t>(Got) : 0;
 		}
 		// Writes it all, as far as anybody still reads.
-		void WriteAll(FRawHandle To, std::string_view Text)
+		void WriteAll(FRawHandle To, std::string_view Text) noexcept
 		{
 			while (!Text.empty())
 			{
@@ -197,7 +251,7 @@ namespace Strata::Core
 				{
 					return;
 				}
-				Text.remove_prefix(static_cast<size_t>(Done));
+				Text.remove_prefix(NumberCutTo<size_t>(Done));
 			}
 		}
 #endif
@@ -206,49 +260,56 @@ namespace Strata::Core
 
 	struct FChildProcess::FImpl
 	{
-		std::mutex Mutex; // of `ToIt`
-		FHandle ToIt;
-		FHandle FromIt;
-		std::thread Reader;
+		FImpl() = default;
+		FImpl(const FImpl&) = delete;
+		FImpl& operator=(const FImpl&) = delete;
+		FImpl(FImpl&&) = delete;
+		FImpl& operator=(FImpl&&) = delete;
+		~FImpl() = default;
+
+		std::mutex Mutex{}; // of `ToIt`
+		FHandle ToIt{};
+		FHandle FromIt{};
+		std::thread Reader{};
 #ifdef _WIN32
 		FHandle Process;
 		FHandle Job; // ends whatever is in it when this program is gone, however it went
 #else
 		pid_t Process = 0;
-		mutable std::mutex Waiting;
+		mutable std::mutex Waiting{};
 		mutable bool bEnded = false;
 		mutable int Status = 0;
 #endif
 
-		bool IsRunning() const
+		[[nodiscard]] bool IsRunning() const noexcept
 		{
 #ifdef _WIN32
 			return WaitForSingleObject(Process.Get(), 0) == WAIT_TIMEOUT;
 #else
-			const std::lock_guard Lock(Waiting);
+			const std::lock_guard<std::mutex> Lock(Waiting);
 			bEnded = bEnded || waitpid(Process, &Status, WNOHANG) != 0;
 			return !bEnded;
 #endif
 		}
 		// Asked once it runs no more.
-		int Code() const
+		[[nodiscard]] int Code() const noexcept
 		{
 #ifdef _WIN32
 			DWORD Out = 1;
 			GetExitCodeProcess(Process.Get(), &Out);
-			return static_cast<int>(Out);
+			return NumberCutTo<int>(Out);
 #else
-			const std::lock_guard Lock(Waiting);
+			const std::lock_guard<std::mutex> Lock(Waiting);
 			return WIFEXITED(Status) ? WEXITSTATUS(Status) : 1; // one that was ended by a signal did not go well
 #endif
 		}
-		void End()
+		void End() const noexcept
 		{
 #ifdef _WIN32
 			TerminateProcess(Process.Get(), 1);
 			WaitForSingleObject(Process.Get(), INFINITE);
 #else
-			const std::lock_guard Lock(Waiting);
+			const std::lock_guard<std::mutex> Lock(Waiting);
 			if (!bEnded)
 			{
 				kill(Process, SIGKILL);
@@ -257,21 +318,21 @@ namespace Strata::Core
 			}
 #endif
 		}
-		void Start(const std::filesystem::path& Program, const std::vector<std::string>& Words, const FEnvironment& Environment, const FHandle& Reads, const FHandle& Writes);
-		void TellLines(const std::function<void(const std::string&)>& OnLine);
+		void Start(const std::filesystem::path& Program, const std::vector<std::string>& Words, const FEnvironment& Environment, ESurroundings Surroundings, const FHandle& Reads, const FHandle& Writes);
+		void TellLines(const std::function<void(const std::string&)>& OnLine) const;
 	};
 
 #ifdef _WIN32
-	void FChildProcess::FImpl::Start(const std::filesystem::path& Program, const std::vector<std::string>& Words, const FEnvironment& Environment, const FHandle& Reads, const FHandle& Writes)
+	void FChildProcess::FImpl::Start(const std::filesystem::path& Program, const std::vector<std::string>& Words, const FEnvironment& Environment, ESurroundings Surroundings, const FHandle& Reads, const FHandle& Writes)
 	{
 		std::wstring Line = QuotedWord(Program.wstring());
 		for (const std::string& Word : Words)
 		{
-			Line += L" " + QuotedWord(PathFrom(Word).wstring());
+			Line += L" " + QuotedWord(WideTextOf(Word));
 		}
-		std::wstring Surroundings = EnvironmentWith(Environment);
+		std::wstring Around = EnvironmentWith(Environment, Surroundings);
 		// It gets the three it talks through and nothing else that happens to be open here.
-		std::array<HANDLE, 2> Given{Reads.Get(), Writes.Get()};
+		std::array<HANDLE, 2> Given{{Reads.Get(), Writes.Get()}};
 		SIZE_T Size = 0;
 		InitializeProcThreadAttributeList(nullptr, 1, 0, &Size);
 		std::vector<std::byte> Room(Size);
@@ -281,14 +342,16 @@ namespace Strata::Core
 		How.StartupInfo.hStdInput = Reads.Get();
 		How.StartupInfo.hStdOutput = Writes.Get();
 		How.StartupInfo.hStdError = Writes.Get();
-		How.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(Room.data());
-		if (!How.lpAttributeList || !InitializeProcThreadAttributeList(How.lpAttributeList, 1, 0, &Size))
+		void* const Start = Room.data(); // Windows alone knows what is in it
+		How.lpAttributeList = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(Start);
+		if ((How.lpAttributeList == nullptr) || (InitializeProcThreadAttributeList(How.lpAttributeList, 1, 0, &Size) == 0))
 		{ // untested (always so): Windows told no size for a list of one, or would not make it there
 			throw FError("a program could not be started: " + Utf8Of(Program));
 		}
 		PROCESS_INFORMATION Made{};
-		const bool bStarted = UpdateProcThreadAttribute(How.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, static_cast<void*>(Given.data()), sizeof(Given), nullptr, nullptr) &&
-		                      CreateProcessW(Program.c_str(), Line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, Surroundings.data(), nullptr, &How.StartupInfo, &Made);
+		// bytes: a list of handles, which Windows reads one by one
+		const bool bStarted = (UpdateProcThreadAttribute(How.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &Given, sizeof(Given), nullptr, nullptr) != 0) &&
+		                      (CreateProcessW(Program.c_str(), Line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, Around.data(), nullptr, &How.StartupInfo, &Made) != 0);
 		DeleteProcThreadAttributeList(How.lpAttributeList); // untested (always so): frees memory only
 		if (!bStarted)
 		{
@@ -300,12 +363,12 @@ namespace Strata::Core
 		Job = FHandle(CreateJobObjectW(nullptr, nullptr));
 		JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits{};
 		Limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-		SetInformationJobObject(Job.Get(), JobObjectExtendedLimitInformation, &Limits, sizeof(Limits));
+		SetInformationJobObject(Job.Get(), JobObjectExtendedLimitInformation, &Limits, sizeof(Limits)); // bytes: Windows reads its own structure by its members
 		AssignProcessToJobObject(Job.Get(), Process.Get());
 		ResumeThread(Thread.Get());
 	}
 #else
-	void FChildProcess::FImpl::Start(const std::filesystem::path& Program, const std::vector<std::string>& Words, const FEnvironment& Environment, const FHandle& Reads, const FHandle& Writes)
+	void FChildProcess::FImpl::Start(const std::filesystem::path& Program, const std::vector<std::string>& Words, const FEnvironment& Environment, ESurroundings Surroundings, const FHandle& Reads, const FHandle& Writes)
 	{
 		KeepRunningWhenReadersLeave(); // a program that is gone is no reason to end
 		std::vector<std::string> Held{Program.string()};
@@ -316,21 +379,22 @@ namespace Strata::Core
 			Given.push_back(Word.data());
 		}
 		Given.push_back(nullptr);
-		std::vector<std::string> Surroundings;
-		for (char** One = environ; *One; ++One)
+		std::vector<std::string> Entries;
+		for (char** One = environ; *One; One = std::next(One))
 		{
 			const std::string Entry = *One;
-			if (!Environment.contains(Entry.substr(0, Entry.find('='))))
+			const std::string Name = Entry.substr(0, Entry.find('='));
+			if (!Environment.contains(Name) && (Surroundings == ESurroundings::Own || IsKeptBare(Name)))
 			{
-				Surroundings.push_back(Entry);
+				Entries.push_back(Entry);
 			}
 		}
 		for (const auto& [Name, Value] : Environment)
 		{
-			Surroundings.push_back(Name + "=" + Value);
+			Entries.push_back(Name + "=" + Value);
 		}
 		std::vector<char*> Around;
-		for (std::string& Entry : Surroundings)
+		for (std::string& Entry : Entries)
 		{
 			Around.push_back(Entry.data());
 		}
@@ -340,6 +404,8 @@ namespace Strata::Core
 		posix_spawn_file_actions_adddup2(&Actions, Reads.Get(), 0);
 		posix_spawn_file_actions_adddup2(&Actions, Writes.Get(), 1);
 		posix_spawn_file_actions_adddup2(&Actions, Writes.Get(), 2);
+		// It gets the three it talks through and nothing else that happens to be open here: a connection, another database's file (468).
+		posix_spawn_file_actions_addclosefrom_np(&Actions, 3);
 		posix_spawnattr_t How;
 		posix_spawnattr_init(&How);
 		posix_spawnattr_setpgroup(&How, 0); // Ctrl+C is for this program, which then tells the others
@@ -356,29 +422,38 @@ namespace Strata::Core
 #endif
 
 	// What a program says in one line is held up to this many bytes; the rest of the line is not kept (S49).
-	constexpr size_t MostLineBytes = size_t(64) * 1024;
+	constexpr size_t MostLineBytes = size_t{64} * 1024;
 
-	// A line as it is told: one that was cut ends where a letter begins, so that it stays UTF-8 if it was.
-	static std::string AsTold(std::string Line)
+	namespace
 	{
-		for (int Bytes = 0; Line.size() == MostLineBytes && Bytes < 3 && !Core::IsUtf8(Line); ++Bytes)
+		// A line as it is told: one that was cut ends where a letter begins, so that it stays UTF-8 if it was.
+		std::string AsTold(std::string Line)
 		{
-			Line.pop_back();
+			for (int Bytes = 0; Line.size() == MostLineBytes && Bytes < 3 && !Core::IsUtf8(Line); ++Bytes)
+			{
+				Line.pop_back();
+			}
+			return Line;
 		}
-		return Line;
-	}
+	} // namespace
 
-	void FChildProcess::FImpl::TellLines(const std::function<void(const std::string&)>& OnLine)
+	void FChildProcess::FImpl::TellLines(const std::function<void(const std::string&)>& OnLine) const
 	{
 		std::array<char, 4096> Piece{};
 		std::string Line;
+		// One line that nobody could be told ends no reading: a program whose words nobody takes stands still once the pipe is full.
+		const auto Tell = [&OnLine](std::string Said) noexcept
+		{
+			WithoutThrowing("telling what another program says", [&]
+			{ OnLine(AsTold(std::move(Said))); });
+		};
 		while (const size_t Size = ReadSome(FromIt.Get(), Piece))
 		{
 			for (const char Letter : std::string_view(Piece.data(), Size))
 			{
 				if (Letter == '\n')
 				{
-					OnLine(AsTold(std::exchange(Line, {})));
+					Tell(std::exchange(Line, {}));
 				}
 				else if (Letter != '\r' && Line.size() < MostLineBytes)
 				{
@@ -388,43 +463,67 @@ namespace Strata::Core
 		}
 		if (!Line.empty())
 		{
-			OnLine(AsTold(Line));
+			Tell(std::move(Line));
 		}
 	}
 
-	FChildProcess::FChildProcess(const std::filesystem::path& Program, const std::vector<std::string>& Words, std::function<void(const std::string&)> OnLine, const FEnvironment& Environment)
+	// review: whether what is kept for PostgreSQL's programs can hold a secret or change what they do, or where a backup goes
+	bool IsKeptBare(std::string Name)
+	{
+#ifdef _WIN32
+		static constexpr std::array<std::string_view, 7> OfSystem{{"systemroot", "systemdrive", "windir", "temp", "tmp", "appdata", "userprofile"}};
+		constexpr std::string_view Libpq = "pg";
+		constexpr std::string_view Password = "pgpassword";
+		Name = Lower(Name); // Windows takes a name in small or capital letters
+#else
+		static constexpr std::array<std::string_view, 6> OfSystem{{"HOME", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TZ"}};
+		constexpr std::string_view Libpq = "PG", Password = "PGPASSWORD";
+#endif
+		return std::ranges::find(OfSystem, Name) != OfSystem.end() || (Name.starts_with(Libpq) && Name != Password);
+	}
+
+	FChildProcess::FChildProcess(const std::filesystem::path& Program, const std::vector<std::string>& Words, std::function<void(const std::string&)> OnLine, const FEnvironment& Environment, ESurroundings Surroundings)
 		: Impl(std::make_unique<FImpl>())
 	{
-		FPipe In = MakePipe(), Out = MakePipe();
-		Impl->Start(Program, Words, Environment, In.Reads, Out.Writes);
+		FPipe In = MakePipe();
+		FPipe Out = MakePipe();
+		FEnvironment Given = Environment;
+		if (Surroundings == ESurroundings::Bare)
+		{
+			Given.try_emplace("PATH", SystemPath());
+		}
+		Impl->Start(Program, Words, Given, Surroundings, In.Reads, Out.Writes);
 		Impl->ToIt = std::move(In.Writes);
 		Impl->FromIt = std::move(Out.Reads);
 		Out.Writes.Close(); // only the program holds it now: when that is gone, the reading ends; untested (always so): Stop() ends it too
-		Impl->Reader = std::thread([this, Tell = std::move(OnLine)]
-		{ Impl->TellLines(Tell); });
+		Impl->Reader = std::thread(ForThread("reading what another program says", [this, Tell = std::move(OnLine)]
+		{ Impl->TellLines(Tell); }));
 	}
 
 	FChildProcess::~FChildProcess()
 	{
-		Stop(10);
-		Impl->Reader.join();
+		WithoutThrowing("stopping another program", [this]
+		{ Stop(10); });
+		// review: Stop ends the program but not what it started, which may hold the output open: whether this can wait for ever
+		WithoutThrowing("reading the last another program said", [this]
+		{ Impl->Reader.join(); });
 	}
 
 	void FChildProcess::WriteLine(const std::string& Text)
 	{
-		const std::lock_guard Lock(Impl->Mutex);
+		const std::scoped_lock<std::mutex> Lock(Impl->Mutex);
 		if (Impl->ToIt.IsOpen()) // untested (always so): writing to one that is closed fails quietly as well
 		{
 			WriteAll(Impl->ToIt.Get(), Text + "\n");
 		}
 	}
 
-	bool FChildProcess::IsRunning() const
+	bool FChildProcess::IsRunning() const noexcept
 	{
 		return Impl->IsRunning();
 	}
 
-	std::optional<int> FChildProcess::EndedWith() const
+	std::optional<int> FChildProcess::EndedWith() const noexcept
 	{
 		return Impl->IsRunning() ? std::nullopt : std::optional(Impl->Code());
 	}
@@ -432,7 +531,7 @@ namespace Strata::Core
 	void FChildProcess::Stop(int Seconds)
 	{
 		{
-			const std::lock_guard Lock(Impl->Mutex);
+			const std::scoped_lock<std::mutex> Lock(Impl->Mutex);
 			Impl->ToIt.Close();
 		}
 		const auto Until = std::chrono::steady_clock::now() + std::chrono::seconds(Seconds);
@@ -446,7 +545,7 @@ namespace Strata::Core
 		}
 	}
 
-	FProgramResult RunToEnd(const std::filesystem::path& Program, const std::vector<std::string>& Words, const FEnvironment& Environment, const std::string& Given, const std::function<bool()>& MayGoOn)
+	FProgramResult RunToEnd(const std::filesystem::path& Program, const std::vector<std::string>& Words, const FEnvironment& Environment, const std::string& Given, const std::function<bool()>& MayGoOn, ESurroundings Surroundings)
 	{
 		constexpr size_t MostLines = 100;
 		FProgramResult Result;
@@ -458,7 +557,7 @@ namespace Strata::Core
 				{
 					Result.Lines.erase(Result.Lines.begin());
 				}
-			}, Environment);
+			}, Environment, Surroundings);
 			Child.WriteLine(Given);
 			std::optional<int> Code = Child.EndedWith();
 			while (!Code)
@@ -475,28 +574,26 @@ namespace Strata::Core
 		return Result;
 	}
 
-	std::filesystem::path FindProgram(const std::string& Name, const std::string& Folder)
+	std::filesystem::path ProgramIn(const std::string& Name, const std::string& Folder)
 	{
-#ifdef _WIN32
-		const std::string File = Name + ".exe";
-		constexpr char Between = ';';
-#else
-		const std::string& File = Name;
-		constexpr char Between = ':';
-#endif
-		for (const std::string& One : Folder.empty() ? Split(EnvironmentValue("PATH"), Between) : std::vector<std::string>{Folder})
+		if (!PathFrom(Folder).is_absolute())
 		{
-			std::error_code Ignored;
-			const std::filesystem::path Path = PathFrom(One) / PathFrom(File);
-			if (!One.empty() && std::filesystem::is_regular_file(Path, Ignored))
-			{
-				return Path;
-			}
+			throw FError("there are no backups on this server yet: they need PostgreSQL's " + Name + ", which is started from one folder only. Whoever runs the server has to name it as a whole path with pg_path in strata.conf");
 		}
-		throw FError(Name + " is not on this computer" + (Folder.empty() ? ": it comes with PostgreSQL; name its folder with pg_path in strata.conf" : ": it is not in " + Folder));
+		const std::filesystem::path Path = PathFrom(Folder) / PathFrom(Name + Utf8Of(OwnProgram().extension()));
+		if (std::error_code Ignored; !std::filesystem::is_regular_file(Path, Ignored))
+		{
+			throw FError(Name + " is not in " + Folder + ", which pg_path names");
+		}
+		return Path;
 	}
 
-	void KeepRunningWhenReadersLeave()
+	FProgramResult RunPostgresProgram(const std::string& Name, const std::string& Folder, const std::vector<std::string>& Words, const FEnvironment& Environment, const std::function<bool()>& MayGoOn)
+	{
+		return RunToEnd(ProgramIn(Name, Folder), Words, Environment, "", MayGoOn, ESurroundings::Bare);
+	}
+
+	void KeepRunningWhenReadersLeave() noexcept
 	{
 #ifndef _WIN32
 		// untested (always so): Linux alone has the signal; there the mailbox and certificate tests die of it without this line
@@ -510,13 +607,14 @@ namespace Strata::Core
 		int Found = 0;
 		const std::unique_ptr<LPWSTR, decltype(&LocalFree)> Wide(CommandLineToArgvW(GetCommandLineW(), &Found), &LocalFree);
 		std::vector<std::string> Out;
-		for (int Index = 0; Wide && Index < Found; ++Index)
+		for (const wchar_t* const Word : Detail::ListOf(Wide.get(), Wide ? NumberAs<size_t>(Found) : 0))
 		{
-			Out.push_back(Utf8Of(Wide.get()[Index]));
+			Out.push_back(Utf8Of(Word));
 		}
 		return Out;
 #else
-		return {Words, Words + Count};
+		const TListView<const char* const> All = Detail::ListOf(Words, NumberAs<size_t>(Count));
+		return {All.begin(), All.end()};
 #endif
 	}
 
@@ -524,7 +622,7 @@ namespace Strata::Core
 	{
 #ifdef _WIN32
 		std::wstring Path(32768, L'\0'); // as long as a path of Windows can be
-		Path.resize(GetModuleFileNameW(nullptr, Path.data(), static_cast<DWORD>(Path.size())));
+		Path.resize(GetModuleFileNameW(nullptr, Path.data(), NumberAs<DWORD>(Path.size())));
 		return Path;
 #else
 		return std::filesystem::read_symlink("/proc/self/exe");

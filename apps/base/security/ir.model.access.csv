@@ -45,6 +45,7 @@ access_ir_actions_client_group_system,ir_actions_client group_system,model_ir_ac
 access_res_company_background_group_user,res_company_background group_user,model_res_company_background,group_user,1,0,0,0
 access_res_company_background_group_system,res_company_background group_system,model_res_company_background,group_system,1,1,1,1
 access_ir_certificate_group_system,ir_certificate group_system,model_ir_certificate,group_system,1,0,0,0
+access_ir_client_screen_group_system,ir_client_screen group_system,model_ir_client_screen,group_system,1,0,0,0
 access_ir_printer_group_user,ir_printer group_user,model_ir_printer,group_user,1,0,0,0
 access_ir_printer_group_system,ir_printer group_system,model_ir_printer,group_system,1,1,1,1
 access_ir_printer_job_group_user,ir_printer_job group_user,model_ir_printer_job,group_user,1,0,0,0

@@ -15,6 +15,7 @@ namespace Strata
 	// contacts app gives it its screens.
 	struct FResPartner : TModel<FResPartner>
 	{
+		STRATA_MODEL_CLASS(FResPartner)
 		static constexpr auto _name = "res.partner";
 		static constexpr auto _description = "Contact";
 
@@ -43,14 +44,14 @@ namespace Strata
 		// speed: every read of contacts asks this through the link table (two sub-queries); a stored
 		// "has no company" flag would make the common case a plain column. Not measured at a million yet.
 		FRecordRule CompanyRule = Rule("res_partner_rule", FLocText("Base", "RulePartnerCompany", "Contacts of every company, and of the companies the user works in"),
-		                               FDomain{{"company_ids", ST_EQ, FValue()}} || FDomain{{"company_ids", ST_PARENT_OF, UserCompanies}})
+		                               FDomain{{.Field = "company_ids", .OperatorCode = ST_EQ, .Value = FValue()}} || FDomain{{.Field = "company_ids", .OperatorCode = ST_PARENT_OF, .Value = UserCompanies}})
 		                              .Global();
 		TMany2one<FResPartner> ParentId = Many2one("parent_id", "res.partner").String("Related Company").Index();
 		TOne2many<FResPartner> ChildIds = One2many("child_ids", "res.partner", "parent_id").String("Contact");
 		FOne2many UserIds = One2many("user_ids", "res.users", "partner_id").String("Users");
 
 		// Odoo's check_name: a contact has a name; an invoice, delivery or other address may go without.
-		FConstraint CheckName = Check("check_name", FDomain{{"type", ST_NE, "contact"}} || FDomain{{"name", ST_NE, FValue()}}, "Contacts require a name");
+		FConstraint CheckName = Check("check_name", FDomain{{.Field = "type", .OperatorCode = ST_NE, .Value = "contact"}} || FDomain{{.Field = "name", .OperatorCode = ST_NE, .Value = FValue()}}, "Contacts require a name");
 	};
 
 	namespace Base
@@ -58,7 +59,7 @@ namespace Strata
 		// A contact's address, its lines one under the other as its country writes them, the country in the language of the work
 		// ("lang" in the context) and left out where it is the one given by its id. Empty for a contact without an address.
 		//   Base::AddressOf(Order.Related("partner_id"), CompanyCountry.Id())
-		inline TMethod<std::string_view(int64_t)> AddressOf{"_address_lines"};
+		inline constexpr TMethod<std::string_view(int64_t)> AddressOf{"_address_lines"};
 	} // namespace Base
 
 } // namespace Strata

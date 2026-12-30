@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Which shelf goods are put on, and how much a shelf holds: putaway rules and storage categories, and both on a place.
+         Shown, as places are, only while the Storage Locations setting is on. -->
+    <record id="view_putaway_search" model="ir.ui.view">
+        <field name="name">stock.putaway.rule.search</field>
+        <field name="model">stock.putaway.rule</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="location_in_id" groups="stock.group_stock_multi_locations"/>
+                <field name="location_out_id" groups="stock.group_stock_multi_locations"/>
+                <field name="product_id" groups="stock.group_stock_multi_locations"/>
+                <field name="category_id" groups="stock.group_stock_multi_locations"/>
+                <filter name="archived" string="Archived" domain="[('active', '=', False)]" groups="stock.group_stock_multi_locations"/>
+                <filter name="by_arrival" string="When Goods Arrive In" context="{'group_by': 'location_in_id'}" groups="stock.group_stock_multi_locations"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_putaway_list" model="ir.ui.view">
+        <field name="name">stock.putaway.rule.list</field>
+        <field name="model">stock.putaway.rule</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="sequence" groups="stock.group_stock_multi_locations"/>
+                <field name="location_in_id" groups="stock.group_stock_multi_locations"/>
+                <field name="product_id" groups="stock.group_stock_multi_locations"/>
+                <field name="category_id" groups="stock.group_stock_multi_locations"/>
+                <field name="package_type_ids" widget="many2many_tags" groups="stock.group_tracking_lot"/>
+                <field name="location_out_id" groups="stock.group_stock_multi_locations"/>
+                <field name="sublocation" groups="stock.group_stock_multi_locations"/>
+                <field name="storage_category_id" groups="stock.group_stock_multi_locations"/>
+                <field name="active" groups="stock.group_stock_multi_locations"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_putaway_form" model="ir.ui.view">
+        <field name="name">stock.putaway.rule.form</field>
+        <field name="model">stock.putaway.rule</field>
+        <field name="arch" type="xml">
+            <form string="Putaway Rule">
+                <sheet groups="stock.group_stock_multi_locations">
+                    <group>
+                        <group name="which" string="Which Goods">
+                            <field name="location_in_id"/>
+                            <field name="product_id" placeholder="Every product"/>
+                            <field name="category_id" placeholder="Every category"/>
+                            <field name="package_type_ids" widget="many2many_tags" groups="stock.group_tracking_lot"/>
+                        </group>
+                        <group name="where" string="Where They Go">
+                            <field name="location_out_id"/>
+                            <field name="sublocation"/>
+                            <field name="storage_category_id" invisible="sublocation != 'closest_location'"/>
+                        </group>
+                    </group>
+                    <group name="settings">
+                        <field name="sequence"/>
+                        <field name="company_id"/>
+                        <field name="active"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_storage_category_search" model="ir.ui.view">
+        <field name="name">stock.storage.category.search</field>
+        <field name="model">stock.storage.category</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name" groups="stock.group_stock_multi_locations"/>
+                <field name="company_id" groups="stock.group_stock_multi_locations"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_storage_category_list" model="ir.ui.view">
+        <field name="name">stock.storage.category.list</field>
+        <field name="model">stock.storage.category</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="name" groups="stock.group_stock_multi_locations"/>
+                <field name="max_weight" groups="stock.group_stock_multi_locations"/>
+                <field name="allow_new_product" groups="stock.group_stock_multi_locations"/>
+                <field name="company_id" groups="stock.group_stock_multi_locations"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_storage_category_form" model="ir.ui.view">
+        <field name="name">stock.storage.category.form</field>
+        <field name="model">stock.storage.category</field>
+        <field name="arch" type="xml">
+            <form string="Storage Category">
+                <sheet groups="stock.group_stock_multi_locations">
+                    <group>
+                        <group name="main">
+                            <field name="name"/>
+                            <field name="max_weight"/>
+                        </group>
+                        <group name="settings">
+                            <field name="allow_new_product"/>
+                            <field name="company_id"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Capacity" name="capacity">
+                            <p class="muted">How much of a product, in its own unit, one location of this category takes.</p>
+                            <p class="muted" groups="stock.group_tracking_lot">A line may also say how many packages of a type it takes.</p>
+                            <field name="capacity_ids">
+                                <list editable="bottom">
+                                    <field name="product_id"/>
+                                    <field name="package_type_id" groups="stock.group_tracking_lot"/>
+                                    <field name="quantity"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Locations" name="locations">
+                            <field name="location_ids" readonly="1">
+                                <list>
+                                    <field name="complete_name"/>
+                                    <field name="usage"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_location_form_putaway" model="ir.ui.view">
+        <field name="name">stock.location.form.putaway</field>
+        <field name="model">stock.location</field>
+        <field name="inherit_id" ref="view_location_form"/>
+        <field name="arch" type="xml">
+            <data>
+                <xpath expr="//group[@name='stock']" position="inside">
+                    <field name="storage_category_id"/>
+                </xpath>
+                <xpath expr="//group[@name='inventory']" position="after">
+                    <group string="Putaway Rules" name="putaway">
+                        <field name="putaway_rule_ids" nolabel="1">
+                            <list>
+                                <field name="sequence"/>
+                                <field name="product_id"/>
+                                <field name="category_id"/>
+                                <field name="location_out_id"/>
+                                <field name="sublocation"/>
+                                <field name="storage_category_id"/>
+                            </list>
+                        </field>
+                    </group>
+                </xpath>
+            </data>
+        </field>
+    </record>
+
+    <record id="action_putaway" model="ir.actions.act_window">
+        <field name="name">Putaway Rules</field>
+        <field name="res_model">stock.putaway.rule</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_putaway_search"/>
+        <field name="help" type="html"><p>No putaway rules yet.</p><p>A rule says on which shelf goods are put when they arrive at a place: all of them, or only some.</p></field>
+    </record>
+    <record id="action_storage_category" model="ir.actions.act_window">
+        <field name="name">Storage Categories</field>
+        <field name="res_model">stock.storage.category</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_storage_category_search"/>
+        <field name="help" type="html"><p>No storage categories yet.</p><p>A category says how much a shelf of its kind holds: give it to locations, and putaway rules look for one with room.</p></field>
+    </record>
+    <menuitem id="menu_stock_putaway" name="Putaway Rules" parent="menu_stock_warehouse_management" action="action_putaway" sequence="60" groups="stock.group_stock_multi_locations"/>
+    <menuitem id="menu_stock_storage_category" name="Storage Categories" parent="menu_stock_warehouse_management" action="action_storage_category" sequence="70" groups="stock.group_stock_multi_locations"/>
+</odoo>

@@ -1,0 +1,1305 @@
+# Texts of the app 'purchase'. Written by `strata gather`.
+# Copy it to <language>.po (fr.po, pt_BR.po) and fill in each msgstr.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+#: app.json
+msgctxt "app.purchase,summary"
+msgid "Purchase: requests for quotation, orders to vendors and what they charge, received through Inventory"
+msgstr ""
+
+#: Purchase.h
+msgctxt "Purchase,RuleLineCompany"
+msgid "Lines of purchase orders of the companies the user works in"
+msgstr ""
+
+#: Purchase.h
+msgctxt "Purchase,RuleCompany"
+msgid "Purchase orders of the companies the user works in"
+msgstr ""
+
+#: PurchaseLine.cpp
+msgctxt "Purchase,LinesStay"
+msgid "{0} is locked or cancelled: its lines stay as they are."
+msgstr ""
+
+#: PurchaseLine.cpp
+msgctxt "Purchase,GoodsCameForLine"
+msgid "Goods were received for the line of {0}: it stays, with its product. Set its quantity to what was received, and add another line for something else."
+msgstr ""
+
+#: PurchaseLine.cpp
+msgctxt "Purchase,QuantityChanged"
+msgid "Quantity: {0} -> {1}"
+msgstr ""
+
+#: PurchaseLine.cpp
+msgctxt "Purchase,PriceChanged"
+msgid "Unit Price: {0} -> {1}"
+msgstr ""
+
+#: PurchaseLine.cpp
+msgctxt "Purchase,NotBought"
+msgid "{0} is not a product that is bought: see \"Can be Purchased\" on the product."
+msgstr ""
+
+#: PurchaseLine.cpp
+msgctxt "Purchase,LineAdded"
+msgid "Added to the order: {0}"
+msgstr ""
+
+#: PurchaseLine.cpp
+msgctxt "Purchase,LineKeepsProduct"
+msgid "A line stays with its order, and once the order is confirmed it keeps its product and unit. Add another line instead."
+msgstr ""
+
+#: PurchaseLine.cpp
+msgctxt "Purchase,PlacedLineStays"
+msgid "A line of a confirmed order is not deleted: set its quantity to 0 instead."
+msgstr ""
+
+#: PurchaseNeeds.cpp
+msgctxt "Purchase,NobodySellsIt"
+msgid "Nobody is known to sell {0}"
+msgstr ""
+
+#: PurchaseNeeds.cpp
+msgctxt "Purchase,TakenFromStock"
+msgid "It was to be bought for this delivery and is taken from stock instead. Add a vendor on the Purchase page of the product."
+msgstr ""
+
+#: PurchaseNeeds.cpp
+msgctxt "Purchase,BuyRule"
+msgid "{0}: Buy"
+msgstr ""
+
+#: PurchaseNeeds.cpp
+msgctxt "Purchase,NobodySells"
+msgid "Nobody is known to sell {0}, so it cannot be bought. Add a vendor on the Purchase page of the product."
+msgstr ""
+
+#: PurchaseNeeds.cpp
+msgctxt "Purchase,NeededNoMore"
+msgid "What this order was made for is not needed any more"
+msgstr ""
+
+#: PurchaseNeeds.cpp
+msgctxt "Purchase,AskedForLess"
+msgid "Less is needed, and was taken off this request"
+msgstr ""
+
+#: PurchaseNeeds.h
+msgctxt "Purchase,RuleOrderpointCompany"
+msgid "Replenishment rules of the companies the user works in"
+msgstr ""
+
+#: PurchaseOrder.cpp
+msgctxt "Purchase,NotAReceipt"
+msgid "An order is delivered to an operation type that receives goods."
+msgstr ""
+
+#: PurchaseOrder.cpp
+msgctxt "Purchase,PlacedStays"
+msgid "{0} is no request any more: its vendor, company, currency and place of delivery stay. Cancel it and make a new one instead."
+msgstr ""
+
+#: PurchaseOrder.cpp
+msgctxt "Purchase,CancelFirst"
+msgid "{0} is not cancelled: cancel it before you delete it."
+msgstr ""
+
+#: PurchaseOrder.cpp
+msgctxt "Purchase,GoodsCame"
+msgid "Goods were received for this order: it stays, cancelled."
+msgstr ""
+
+#: PurchaseOrder.cpp
+msgctxt "Purchase,LockedNotCancelled"
+msgid "{0} is locked: a Purchase administrator unlocks it before it is cancelled."
+msgstr ""
+
+#: PurchaseOrder.cpp
+msgctxt "Purchase,CancelBeforeDraft"
+msgid "{0} is placed with the vendor: cancel it before you make it a request again."
+msgstr ""
+
+#: PurchaseOrder.cpp
+msgctxt "Purchase,OnlyPlacedLocked"
+msgid "{0} is not confirmed: only a confirmed order is locked."
+msgstr ""
+
+#: PurchaseOrder.cpp
+msgctxt "Purchase,OnlyManagerUnlocks"
+msgid "Only a Purchase administrator unlocks an order."
+msgstr ""
+
+#: PurchasePrices.cpp
+msgctxt "Purchase,OtherKindOfUnit"
+msgid "{0} is not measured in {1}: choose a unit of the same kind as {2}."
+msgstr ""
+
+#: PurchasePrices.cpp
+msgctxt "Purchase,PriceEndsFirst"
+msgid "The last day of a price cannot be before its first."
+msgstr ""
+
+#: PurchasePrices.h
+msgctxt "Purchase,RulePriceCompany"
+msgid "Vendor prices of every company, and of the companies the user works in"
+msgstr ""
+
+#: PurchaseReceipts.cpp
+msgctxt "Purchase,GoodsMissing"
+msgid "Received short: the rest is not expected any more"
+msgstr ""
+
+#: PurchaseReceipts.cpp
+msgctxt "Purchase,LessThanReceived"
+msgid "You cannot order less of {0} than was received already. Return the goods first."
+msgstr ""
+
+#: PurchaseReceipts.cpp
+msgctxt "Purchase,OrderCancelled"
+msgid "Purchase order {0}, which this belongs to, was cancelled."
+msgstr ""
+
+#: PurchaseReplenish.cpp
+msgctxt "Purchase,NotReplenished"
+msgid "This cannot be replenished"
+msgstr ""
+
+#: PurchaseReplenish.cpp
+msgctxt "Purchase,MostBelowLeast"
+msgid "The most to have in stock cannot be less than the least."
+msgstr ""
+
+#: PurchaseReplenish.cpp
+msgctxt "Purchase,NotKept"
+msgid "{0} is not tracked in stock, so nobody knows when it runs low."
+msgstr ""
+
+#: PurchaseStock.h
+msgctxt "Purchase,RuleBuyerMoves"
+msgid "Moves of the receipts of purchase orders"
+msgstr ""
+
+#: PurchaseStock.h
+msgctxt "Purchase,RuleClerkMoves"
+msgid "Every move, for whoever works in Inventory"
+msgstr ""
+
+#: PurchaseStock.h
+msgctxt "Purchase,RuleBuyerMoveLines"
+msgid "Move lines of the receipts of purchase orders"
+msgstr ""
+
+#: PurchaseStock.h
+msgctxt "Purchase,RuleClerkMoveLines"
+msgid "Every move line, for whoever works in Inventory"
+msgstr ""
+
+#: PurchaseStock.h
+msgctxt "Purchase,RuleBuyerPickings"
+msgid "Receipts of purchase orders"
+msgstr ""
+
+#: PurchaseStock.h
+msgctxt "Purchase,RuleClerkPickings"
+msgid "Every transfer, for whoever works in Inventory"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,field.purchase_order_ids"
+msgid "Purchase Orders"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,field.buyer_id"
+msgid "Buyer"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,help.buyer_id"
+msgid "Whose the requests are that are made by themselves for this vendor. Empty: nobody's."
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,field.purchase_order_count"
+msgid "Purchase Order Count"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,field.po_lock"
+msgid "Confirmed Orders"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,help.po_lock"
+msgid "Whether a purchase order is locked as soon as it is confirmed. A locked order is changed only once a Purchase administrator unlocked it."
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,selection.po_lock.edit"
+msgid "Can still be changed"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,selection.po_lock.lock"
+msgid "Are locked"
+msgstr ""
+
+#: model stock.warehouse
+msgctxt "stock.warehouse,field.buy_to_resupply"
+msgid "Buy to Resupply"
+msgstr ""
+
+#: model stock.warehouse
+msgctxt "stock.warehouse,help.buy_to_resupply"
+msgid "What is needed here and not in stock is put on a draft order for the product's vendor."
+msgstr ""
+
+#: model stock.rule
+msgctxt "stock.rule,field.action"
+msgid "Action"
+msgstr ""
+
+#: model stock.rule
+msgctxt "stock.rule,selection.action.pull"
+msgid "Pull from"
+msgstr ""
+
+#: model stock.rule
+msgctxt "stock.rule,selection.action.push"
+msgid "Push to"
+msgstr ""
+
+#: model stock.rule
+msgctxt "stock.rule,selection.action.pull_push"
+msgid "Pull and push"
+msgstr ""
+
+#: model stock.rule
+msgctxt "stock.rule,selection.action.buy"
+msgid "Buy"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,field.seller_ids"
+msgid "Vendors"
+msgstr ""
+
+#: model stock.move
+msgctxt "stock.move,field.purchase_line_id"
+msgid "Purchase Order Line"
+msgstr ""
+
+#: model stock.move
+msgctxt "stock.move,field.replaces_counted"
+msgid "Replaces Counted Goods"
+msgstr ""
+
+#: model stock.move
+msgctxt "stock.move,help.replaces_counted"
+msgid "What it brings replaces goods whose return changed nothing of the order: they still count as received, so these do not."
+msgstr ""
+
+#: model stock.move
+msgctxt "stock.move,field.created_purchase_line_id"
+msgid "Bought by"
+msgstr ""
+
+#: model stock.picking
+msgctxt "stock.picking,field.purchase_id"
+msgid "Purchase Order"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,model"
+msgid "Purchase Order Line"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,rule.product_qty_not_negative"
+msgid "You cannot order less than nothing."
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.order_id"
+msgid "Order"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.sequence"
+msgid "Sequence"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.product_id"
+msgid "Product"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.name"
+msgid "Description"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.product_qty"
+msgid "Quantity"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.uom_id"
+msgid "Unit"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.uom_category_id"
+msgid "Kind of Unit"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.price_unit"
+msgid "Unit Price"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,help.price_unit"
+msgid "What one costs, in the order's currency."
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.discount"
+msgid "Discount (%)"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.priced_for_id"
+msgid "Priced for"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,help.priced_for_id"
+msgid "The vendor whose price and description the line took. When the order goes to another one, it takes theirs."
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.technical_price_unit"
+msgid "Price Filled In"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.technical_name"
+msgid "Description Filled In"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.technical_date_planned"
+msgid "Arrival Filled In"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.price_subtotal"
+msgid "Subtotal"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.date_planned"
+msgid "Expected Arrival"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,help.date_planned"
+msgid "When the vendor is to have delivered it."
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.move_ids"
+msgid "Stock Moves"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.move_dest_ids"
+msgid "Downstream Moves"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.qty_received"
+msgid "Received"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,help.qty_received"
+msgid "What the vendor delivered, less what went back to them, in the line's unit."
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.state"
+msgid "Status"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,selection.state.draft"
+msgid "RFQ"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,selection.state.sent"
+msgid "RFQ Sent"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,selection.state.purchase"
+msgid "Purchase Order"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,selection.state.locked"
+msgid "Locked"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,selection.state.cancel"
+msgid "Cancelled"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.partner_id"
+msgid "Vendor"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.company_id"
+msgid "Company"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.currency_id"
+msgid "Currency"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,model"
+msgid "Purchase Order"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.name"
+msgid "Order Reference"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.priority"
+msgid "Priority"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,selection.priority.0"
+msgid "Normal"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,selection.priority.1"
+msgid "Urgent"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.origin"
+msgid "Source Document"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,help.origin"
+msgid "What asked for this order."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.partner_id"
+msgid "Vendor"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.partner_ref"
+msgid "Vendor Reference"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,help.partner_ref"
+msgid "The number the vendor gave the order."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.company_id"
+msgid "Company"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.currency_id"
+msgid "Currency"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.user_id"
+msgid "Buyer"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.date_order"
+msgid "Order Deadline"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,help.date_order"
+msgid "Until when the request is to become an order."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.date_approve"
+msgid "Confirmation Date"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.date_planned"
+msgid "Expected Arrival"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,help.date_planned"
+msgid "The first day one of its lines is expected. Another day given here is every line's."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.state"
+msgid "Status"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,selection.state.draft"
+msgid "RFQ"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,selection.state.sent"
+msgid "RFQ Sent"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,selection.state.purchase"
+msgid "Purchase Order"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,selection.state.locked"
+msgid "Locked"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,selection.state.cancel"
+msgid "Cancelled"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.picking_type_id"
+msgid "Deliver To"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,help.picking_type_id"
+msgid "The receipts the goods come in by, and with them the warehouse."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.order_line"
+msgid "Order Lines"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.amount_untaxed"
+msgid "Total"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.receipt_status"
+msgid "Receipt Status"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,help.receipt_status"
+msgid "Not Received: nothing came yet. Partially Received: some came and more is expected. Fully Received: nothing more is expected."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,selection.receipt_status.pending"
+msgid "Not Received"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,selection.receipt_status.partial"
+msgid "Partially Received"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,selection.receipt_status.full"
+msgid "Fully Received"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.picking_ids"
+msgid "Receptions"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.incoming_picking_count"
+msgid "Incoming Shipment count"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,model"
+msgid "Supplier Pricelist"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,rule.min_qty_not_negative"
+msgid "The least quantity cannot be less than nothing."
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,rule.delay_not_negative"
+msgid "A vendor cannot deliver before the order."
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.partner_id"
+msgid "Vendor"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.product_id"
+msgid "Product"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.product_name"
+msgid "Vendor Product Name"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,help.product_name"
+msgid "What the vendor calls the product: printed on the orders to them."
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.product_code"
+msgid "Vendor Product Code"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,help.product_code"
+msgid "The vendor's number of the product: printed on the orders to them."
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.sequence"
+msgid "Sequence"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,help.sequence"
+msgid "The vendor with the lowest is asked first."
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.min_qty"
+msgid "Quantity"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,help.min_qty"
+msgid "The least quantity to buy at this price, in the unit beside it."
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.uom_id"
+msgid "Unit"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.uom_category_id"
+msgid "Kind of Unit"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.price"
+msgid "Unit Price"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,help.price"
+msgid "What one of the unit costs."
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.discount"
+msgid "Discount (%)"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.currency_id"
+msgid "Currency"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.date_start"
+msgid "Start Date"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.date_end"
+msgid "End Date"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,help.date_end"
+msgid "The last day of this price."
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.delay"
+msgid "Delivery Lead Time"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,help.delay"
+msgid "The days between the confirmed order and the goods."
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,field.company_id"
+msgid "Company"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,help.company_id"
+msgid "Empty: shared by every company."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,model"
+msgid "Minimum Inventory Rule"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,rule.product_warehouse_uniq"
+msgid "A warehouse has one replenishment rule for each product."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,rule.product_min_qty_not_negative"
+msgid "The least quantity cannot be less than nothing."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.name"
+msgid "Name"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.active"
+msgid "Active"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.product_id"
+msgid "Product"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.product_uom"
+msgid "Unit"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.warehouse_id"
+msgid "Warehouse"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.company_id"
+msgid "Company"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.trigger"
+msgid "Trigger"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.trigger"
+msgid "Auto: looked at whenever goods are asked for, and every day. Manual: only when somebody presses Order."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,selection.trigger.auto"
+msgid "Auto"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,selection.trigger.manual"
+msgid "Manual"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.product_min_qty"
+msgid "Min Quantity"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.product_min_qty"
+msgid "When less than this is forecasted, more is ordered."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.product_max_qty"
+msgid "Max Quantity"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.product_max_qty"
+msgid "As much is ordered as brings the forecast up to this."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.qty_forecast"
+msgid "Forecast"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.qty_forecast"
+msgid "On hand, with what is to come in, what is asked for on draft orders, and less what is to go out."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.qty_to_order"
+msgid "To Order"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.vendor_id"
+msgid "Vendor"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.vendor_id"
+msgid "Who it would be bought from."
+msgstr ""
+
+#: model purchase.order.message
+msgctxt "purchase.order.message,model"
+msgid "Message"
+msgstr ""
+
+#: model purchase.order.message
+msgctxt "purchase.order.message,field.res_id"
+msgid "Purchase Order"
+msgstr ""
+
+#: model purchase.order.activity
+msgctxt "purchase.order.activity,model"
+msgid "Activity"
+msgstr ""
+
+#: model purchase.order.activity
+msgctxt "purchase.order.activity,field.res_id"
+msgid "Purchase Order"
+msgstr ""
+
+#: model stock.warehouse.orderpoint.message
+msgctxt "stock.warehouse.orderpoint.message,model"
+msgid "Message"
+msgstr ""
+
+#: model stock.warehouse.orderpoint.message
+msgctxt "stock.warehouse.orderpoint.message,field.res_id"
+msgid "Minimum Inventory Rule"
+msgstr ""
+
+#: model stock.warehouse.orderpoint.activity
+msgctxt "stock.warehouse.orderpoint.activity,model"
+msgid "Activity"
+msgstr ""
+
+#: model stock.warehouse.orderpoint.activity
+msgctxt "stock.warehouse.orderpoint.activity,field.res_id"
+msgid "Minimum Inventory Rule"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.My Orders"
+msgid "My Orders"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Requests for Quotation"
+msgid "Requests for Quotation"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Purchase Orders"
+msgid "Purchase Orders"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Cancelled"
+msgid "Cancelled"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.To Receive"
+msgid "To Receive"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Received"
+msgid "Received"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Urgent"
+msgid "Urgent"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Vendor"
+msgid "Vendor"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Status"
+msgid "Status"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Receipt Status"
+msgid "Receipt Status"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Buyer"
+msgid "Buyer"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Order Date"
+msgid "Order Date"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Confirm Order"
+msgid "Confirm Order"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Confirm the selected requests? Those confirmed already stay as they are."
+msgid "Confirm the selected requests? Those confirmed already stay as they are."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Expected Arrivals"
+msgid "Expected Arrivals"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Purchase Order"
+msgid "Purchase Order"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.The order is placed with the vendor."
+msgid "The order is placed with the vendor."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Mark as Sent"
+msgid "Mark as Sent"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.The vendor was asked for this quotation."
+msgid "The vendor was asked for this quotation."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Lock"
+msgid "Lock"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Nothing of the order changes until a Purchase administrator unlocks it."
+msgid "Nothing of the order changes until a Purchase administrator unlocks it."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Unlock"
+msgid "Unlock"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Set to RFQ"
+msgid "Set to RFQ"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Cancel"
+msgid "Cancel"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Cancel this order?"
+msgid "Cancel this order?"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Receipts"
+msgid "Receipts"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Products"
+msgid "Products"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Other Information"
+msgid "Other Information"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,purchase.action_purchase_rfq"
+msgid "Requests for Quotation"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,purchase.action_purchase_orders"
+msgid "Purchase Orders"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,purchase.action_partner_purchase_orders"
+msgid "Purchase Orders"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,purchase.action_purchase_products"
+msgid "Products"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,purchase.action_purchase_receipts"
+msgid "Receipts"
+msgstr ""
+
+#: model stock.picking
+msgctxt "stock.picking,view.stock.group_stock_user"
+msgid "stock.group_stock_user"
+msgstr ""
+
+#: model stock.picking
+msgctxt "stock.picking,view.Purchase Order"
+msgid "Purchase Order"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,view.Purchases"
+msgid "Purchases"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,view.Purchase"
+msgid "Purchase"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,view.Purchase"
+msgid "Purchase"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,view.Orders"
+msgid "Orders"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,purchase.menu_purchase_root"
+msgid "Purchase"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,purchase.menu_purchase_orders"
+msgid "Orders"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,purchase.menu_purchase_rfq"
+msgid "Requests for Quotation"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,purchase.menu_purchase_order"
+msgid "Purchase Orders"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,purchase.menu_purchase_vendors"
+msgid "Vendors"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,purchase.menu_purchase_products"
+msgid "Products"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,purchase.menu_purchase_product"
+msgid "Products"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,purchase.menu_purchase_config"
+msgid "Configuration"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,view.In Force Today"
+msgid "In Force Today"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,view.Product"
+msgid "Product"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,view.Vendor"
+msgid "Vendor"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,view.Vendor Pricelist"
+msgid "Vendor Pricelist"
+msgstr ""
+
+#: model product.supplierinfo
+msgctxt "product.supplierinfo,view.Pricelist"
+msgid "Pricelist"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,purchase.action_supplierinfo"
+msgid "Vendor Pricelists"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,purchase.menu_purchase_supplierinfo"
+msgid "Vendor Pricelists"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Auto"
+msgid "Auto"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Manual"
+msgid "Manual"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Archived"
+msgid "Archived"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Warehouse"
+msgid "Warehouse"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Product"
+msgid "Product"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Order"
+msgid "Order"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Replenishment Rule"
+msgid "Replenishment Rule"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.Ask for as many as there may be at most: what is missing is put on a draft order for the vendor, or brought from the warehouse that supplies this one."
+msgid "Ask for as many as there may be at most: what is missing is put on a draft order for the vendor, or brought from the warehouse that supplies this one."
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,purchase.action_orderpoints"
+msgid "Replenishment"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,purchase.menu_purchase_replenish"
+msgid "Replenishment"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,purchase.menu_stock_replenish"
+msgid "Replenishment"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Request for Quotation"
+msgid "Request for Quotation"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Cancelled Order"
+msgid "Cancelled Order"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Your Reference"
+msgid "Your Reference"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Date"
+msgid "Date"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Expected Arrival"
+msgid "Expected Arrival"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Description"
+msgid "Description"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Needed by"
+msgid "Needed by"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Expected"
+msgid "Expected"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Total"
+msgid "Total"
+msgstr ""

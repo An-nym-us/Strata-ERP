@@ -6,14 +6,19 @@ import { t } from './texts.js'
 
 export const MOST_BYTES = 20 * 1024 * 1024 // of a file: a request to the server holds 32 MB, and a file grows by a third on the way
 
-const asked = new Map() // what fields each model has, as far as it was asked for
-export function fieldsOf(model) {
-  if (!asked.has(model)) {
-    asked.set(model, api.model(model, 'fields_get', {}).then((got) => got.fields))
-    asked.get(model).catch(() => asked.delete(model))
+const asked = new Map() // what was asked of each model, once; a refusal is not kept
+const askOnce = (what, ask) => {
+  if (!asked.has(what)) {
+    asked.set(what, ask())
+    asked.get(what).catch(() => asked.delete(what))
   }
-  return asked.get(model)
+  return asked.get(what)
 }
+export const fieldsOf = (model) => askOnce(model, async () => (await api.model(model, 'fields_get', {})).fields)
+// The field a model's records are called by, where this person can search it for a piece of text; '' where there is none. Taken
+// from what the server says of the model.
+export const nameFieldIn = ({ name_field: name, fields }) => (fields.some((field) => field.name === name && field.searchable && ['char', 'text'].includes(field.type)) ? name : '')
+export const nameFieldOf = (model) => askOnce(`the name of ${model}`, async () => nameFieldIn(await api.describe(model)))
 // Another language, another person: the labels and the fields may be others.
 export const forgetFields = () => asked.clear()
 
@@ -52,9 +57,9 @@ export function importable(fields, childrenOf = () => []) {
 }
 
 // The field a column fills, however it names the record: a link is said once, by its name, 'x/id' or 'x/.id'.
-export const rootOf = (name) => (/^\.?id$/.test(name) ? 'id' : name.replace(/\/\.?id$/, ''))
+export const rootOf = (name) => (/^\.?id$/u.test(name) ? 'id' : name.replace(/\/\.?id$/u, ''))
 
-const plain = (text) => String(text).toLowerCase().replace(/[_*]/g, ' ').replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ').trim()
+const plain = (text) => String(text).toLowerCase().replace(/[_*]/gu, ' ').replace(/\s*\/\s*/gu, '/').replace(/\s+/gu, ' ').trim()
 
 // Which field each column is meant for, by what stands above it: the field's own name or its label. '' where none fits.
 export function matched(heads, options) {
@@ -83,17 +88,26 @@ export function samplesOf(rows, at, most = 3, texts = false) {
   return [...seen]
 }
 
+// In what order days are written: 'iso' where none begins with a day or a month, else what a number over 12 says, else `usual`.
+function dayOrder(days, usual) {
+  const parts = days.map((text) => /^(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}/u.exec(text)).filter(Boolean)
+  const isOver = (at) => parts.some((part) => Number(part[at]) > 12)
+  if (parts.length === 0) {
+    return 'iso'
+  }
+  const guess = usual === 'iso' ? 'dmy' : usual
+  return isOver(1) ? 'dmy' : isOver(2) ? 'mdy' : guess
+}
+
 // How a file writes its days and its numbers, from what the columns for such fields say:
 // { dates: 'iso' | 'dmy' | 'mdy', decimal: '.' | ',' }. Where the file leaves it open, `usual` holds.
 export function waysOf(rows, names, options, usual) {
   const typeOf = new Map(options.map((one) => [one.name, one.type]))
   const said = (types) => names.flatMap((name, at) => (types.includes(typeOf.get(name)) ? samplesOf(rows, at, 1000, true) : []))
-  const days = said(['date', 'datetime']).map((text) => /^(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}/.exec(text))
-  const parts = days.filter(Boolean)
-  const dates = !parts.length ? 'iso' : parts.some((part) => Number(part[1]) > 12) ? 'dmy' : parts.some((part) => Number(part[2]) > 12) ? 'mdy' : usual.dates === 'iso' ? 'dmy' : usual.dates
+  const dates = dayOrder(said(['date', 'datetime']), usual.dates)
   const numbers = said(['float', 'monetary'])
-  const comma = numbers.some((text) => /,\d*$/.test(text) && !/^[-+]?\d{1,3}(,\d{3})+$/.test(text))
-  const point = numbers.some((text) => /\.\d*$/.test(text) && !/^[-+]?\d{1,3}(\.\d{3})+$/.test(text))
+  const comma = numbers.some((text) => /,\d*$/u.test(text) && !/^[-+]?\d{1,3}(,\d{3})+$/u.test(text))
+  const point = numbers.some((text) => /\.\d*$/u.test(text) && !/^[-+]?\d{1,3}(\.\d{3})+$/u.test(text))
   return { dates, decimal: comma === point ? usual.decimal : comma ? ',' : '.' }
 }
 
