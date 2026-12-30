@@ -14,11 +14,11 @@ export function broughtBack(search) {
   return state && (said.get('code') || said.get('error')) ? { state, code: said.get('code') || '', refused: !said.get('code') } : null
 }
 
-// The mark this tab keeps while its person is at a provider's page.
+// Where in Strata this tab was when its person left for a provider's page: they come back to it when nothing came of it.
 const AWAY = 'strata.sign-in'
 
 // What this page was opened with, gone from its address and from the browser's history. Nothing unless this tab left for
-// a provider's page before: a link from elsewhere says nothing here.
+// a provider's page before: a link from elsewhere says nothing here. `from`: where in Strata the tab was then.
 export function takeBroughtBack(tab = globalThis) {
   const brought = broughtBack(tab.location.search)
   if (brought) {
@@ -26,7 +26,7 @@ export function takeBroughtBack(tab = globalThis) {
   }
   const away = tab.sessionStorage.getItem(AWAY)
   tab.sessionStorage.removeItem(AWAY)
-  return away ? brought : null
+  return away && brought ? { ...brought, from: away.startsWith('#/') ? away.slice(1) : '/' } : null
 }
 
 // Gives { told, model, id }: what to say to the person, and where they go on.
@@ -49,7 +49,7 @@ export async function leaveFor(answer, tab = globalThis) {
     return false
   }
   // review: says only that the tab went away, not for which sign-in: the server binds the answer to the person, not to the session
-  tab.sessionStorage.setItem(AWAY, '1')
+  tab.sessionStorage.setItem(AWAY, tab.location.hash || '#/')
   tab.location.assign(pageIn(answer))
   return true
 }

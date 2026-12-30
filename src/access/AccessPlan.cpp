@@ -351,9 +351,9 @@ namespace Strata::Core
 			{
 				if (Cache && Cache->ModelClass->bAccessTable)
 				{
-					for (auto& Column : Cache->States)
+					for (uint32_t Slot = 0; Slot < Cache->States.size(); ++Slot)
 					{
-						std::ranges::fill(Column, uint8_t{0});
+						Cache->ForgetField(Slot);
 					}
 					std::fill(Cache->Gone.begin(), Cache->Gone.end(), uint8_t{0});
 				}

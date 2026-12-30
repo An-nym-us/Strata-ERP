@@ -15,11 +15,13 @@
                 <field name="user_id"/>
                 <filter name="my_orders" string="My Orders" domain="[('user_id', '=', uid)]"/>
                 <separator/>
-                <filter name="requests" string="Requests for Quotation" domain="[('state', 'in', ['draft', 'sent'])]"/>
+                <filter name="requests" string="Requests for Quotation" domain="[('state', 'in', ['draft', 'sent', 'to approve'])]"/>
+                <filter name="to_approve" string="To Approve" domain="[('state', '=', 'to approve')]"/>
                 <filter name="orders" string="Purchase Orders" domain="[('state', 'in', ['purchase', 'locked'])]"/>
                 <filter name="cancelled" string="Cancelled" domain="[('state', '=', 'cancel')]"/>
                 <separator/>
                 <filter name="to_receive" string="To Receive" domain="[('receipt_status', 'in', ['pending', 'partial'])]"/>
+                <filter name="not_acknowledged" string="Not Acknowledged" domain="[('state', 'in', ['purchase', 'locked']), ('acknowledged', '=', False)]"/>
                 <filter name="received" string="Received" domain="[('receipt_status', '=', 'full'), ('state', 'in', ['purchase', 'locked'])]"/>
                 <separator/>
                 <filter name="urgent" string="Urgent" domain="[('priority', '=', '1')]"/>
@@ -39,6 +41,7 @@
             <list>
                 <header>
                     <button name="button_confirm" string="Confirm Order" type="object" confirm="Confirm the selected requests? Those confirmed already stay as they are."/>
+                    <button name="action_merge_requests" string="Merge" type="object" confirm="Make one request of those that go to the same vendor? The one with the earliest deadline stays, the others are cancelled."/>
                 </header>
                 <field name="priority" widget="priority"/>
                 <field name="name"/>
@@ -51,7 +54,7 @@
                 <field name="activity_date_deadline" widget="next_activity"/>
                 <field name="amount_untaxed" sum="Total"/>
                 <field name="currency_id"/>
-                <field name="state" widget="badge" decoration-success="state in ('purchase', 'locked')" decoration-info="state in ('draft', 'sent')" decoration-muted="state == 'cancel'"/>
+                <field name="state" widget="badge" decoration-success="state in ('purchase', 'locked')" decoration-info="state in ('draft', 'sent')" decoration-warning="state == 'to approve'" decoration-muted="state == 'cancel'"/>
                 <field name="receipt_status" widget="badge" decoration-success="receipt_status == 'full'" decoration-warning="receipt_status == 'partial'" decoration-info="receipt_status == 'pending'"/>
             </list>
         </field>
@@ -123,11 +126,16 @@
             <form string="Purchase Order">
                 <header>
                     <button name="button_confirm" string="Confirm Order" type="object" class="btn-primary" invisible="state not in ('draft', 'sent')" help="The order is placed with the vendor."/>
+                    <button name="button_approve" string="Approve Order" type="object" class="btn-primary" invisible="state != 'to approve'" groups="purchase.group_purchase_manager" help="The order is placed with the vendor."/>
+                    <button name="%(email_request)d" document="%(document_purchase_order)d" string="Send by Email" type="email" invisible="state not in ('draft', 'sent')" help="Gets an email to the vendor ready, with the request as a PDF, for you to read and send."/>
+                    <button name="%(email_order)d" document="%(document_purchase_order)d" string="Send by Email" type="email" invisible="state not in ('purchase', 'locked')" help="Gets an email to the vendor ready, with the order as a PDF, for you to read and send."/>
+                    <button name="%(email_reminder)d" document="%(document_purchase_order)d" string="Send Reminder" type="email" groups="purchase.group_send_reminder" invisible="state not in ('purchase', 'locked') or acknowledged or receipt_status == 'full'" help="Gets the reminder to the vendor ready, for you to read and send now."/>
+                    <button name="action_acknowledge" string="Acknowledge" type="object" invisible="state not in ('purchase', 'locked') or acknowledged" help="The vendor confirmed that they deliver. They are not reminded any more."/>
                     <button name="action_mark_sent" string="Mark as Sent" type="object" invisible="state != 'draft'" help="The vendor was asked for this quotation."/>
                     <button name="button_lock" string="Lock" type="object" invisible="state != 'purchase'" help="Nothing of the order changes until a Purchase administrator unlocks it."/>
                     <button name="button_unlock" string="Unlock" type="object" invisible="state != 'locked'" groups="purchase.group_purchase_manager"/>
                     <button name="button_draft" string="Set to RFQ" type="object" invisible="state != 'cancel'"/>
-                    <button name="button_cancel" string="Cancel" type="object" invisible="state not in ('draft', 'sent', 'purchase')" confirm="Cancel this order?"/>
+                    <button name="button_cancel" string="Cancel" type="object" invisible="state not in ('draft', 'sent', 'to approve', 'purchase')" confirm="Cancel this order?"/>
                     <field name="state" widget="statusbar" statusbar_visible="draft,sent,purchase"/>
                 </header>
                 <sheet>
@@ -143,22 +151,27 @@
                     </h1>
                     <group>
                         <group name="vendor">
-                            <field name="partner_id" readonly="state not in ('draft', 'sent')"/>
+                            <field name="partner_id" readonly="state not in ('draft', 'sent', 'to approve')"/>
                             <field name="partner_ref"/>
-                            <field name="currency_id" readonly="state not in ('draft', 'sent')"/>
-                            <field name="company_id" groups="base.group_multi_company" readonly="state not in ('draft', 'sent')"/>
+                            <field name="currency_id" readonly="state not in ('draft', 'sent', 'to approve')"/>
+                            <field name="company_id" groups="base.group_multi_company" readonly="state not in ('draft', 'sent', 'to approve')"/>
                             <field name="company_id" groups="!base.group_multi_company" invisible="1"/>
                         </group>
                         <group name="dates">
                             <field name="date_order" readonly="state in ('locked', 'cancel')"/>
                             <field name="date_approve" invisible="not date_approve"/>
                             <field name="date_planned" readonly="state in ('locked', 'cancel')"/>
-                            <field name="picking_type_id" readonly="state not in ('draft', 'sent')"/>
+                            <field name="receipt_reminder_email" groups="purchase.group_send_reminder" readonly="state in ('locked', 'cancel')"/>
+                            <field name="reminder_date_before_receipt" groups="purchase.group_send_reminder" invisible="not receipt_reminder_email" readonly="state in ('locked', 'cancel')"/>
+                            <field name="reminded_on" groups="purchase.group_send_reminder" invisible="not reminded_on"/>
+                            <field name="acknowledged" invisible="not acknowledged"/>
+                            <field name="picking_type_id" readonly="state not in ('draft', 'sent', 'to approve')"/>
                             <field name="receipt_status" invisible="not receipt_status or state not in ('purchase', 'locked')"/>
                         </group>
                     </group>
                     <notebook>
                         <page string="Products" name="products">
+                            <button name="%(action_purchase_catalog)d" string="Catalog" type="action" invisible="state in ('locked', 'cancel')" help="Choose products from their pictures"/>
                             <field name="order_line" readonly="state in ('locked', 'cancel')" context="{'order_vendor': partner_id, 'order_company': company_id, 'order_currency': currency_id, 'order_date': date_order}">
                                 <list editable="bottom">
                                     <field name="sequence" widget="handle"/>
@@ -171,8 +184,10 @@
                                     <field name="product_id" readonly="state in ('purchase', 'locked', 'cancel')"/>
                                     <field name="name"/>
                                     <field name="date_planned" optional="hide"/>
+                                    <field name="date_promised" optional="hide" column_invisible="parent.state in ('draft', 'sent', 'to approve')"/>
                                     <field name="product_qty"/>
-                                    <field name="qty_received" readonly="1" column_invisible="parent.state in ('draft', 'sent')"/>
+                                    <field name="qty_received_method" column_invisible="1"/>
+                                    <field name="qty_received" readonly="qty_received_method != 'manual' or parent.state == 'locked'" column_invisible="parent.state in ('draft', 'sent', 'to approve')"/>
                                     <field name="uom_id" groups="stock.group_uom" readonly="state in ('purchase', 'locked', 'cancel')"/>
                                     <!-- Whoever is shown no units saves the one the price is for all the same: a form keeps only what its view names. -->
                                     <field name="uom_id" groups="!stock.group_uom" column_invisible="1"/>
@@ -291,10 +306,17 @@
                 <button class="oe_stat_button" type="action" name="%(action_partner_purchase_orders)d" invisible="not id" groups="purchase.group_purchase_user">
                     <field name="purchase_order_count" widget="statinfo" string="Purchases"/>
                 </button>
+                <button class="oe_stat_button" type="action" name="%(action_partner_purchase_orders)d" icon="truck" invisible="not id or on_time_rate &lt; 0" groups="purchase.group_purchase_user" help="Of the goods of the last 365 days' orders that began to arrive, how many of a hundred came by the promised day.">
+                    <field name="on_time_rate" widget="statinfo" string="% On Time"/>
+                </button>
             </xpath>
             <xpath expr="//sheet" position="inside">
                 <group string="Purchase" name="purchase" groups="purchase.group_purchase_user">
+                    <field name="group_rfq"/>
+                    <field name="group_on" invisible="group_rfq != 'week'"/>
                     <field name="buyer_id"/>
+                    <field name="receipt_reminder_email" groups="purchase.group_send_reminder"/>
+                    <field name="reminder_date_before_receipt" groups="purchase.group_send_reminder" invisible="not receipt_reminder_email"/>
                 </group>
             </xpath>
         </field>
@@ -310,6 +332,18 @@
                     <block title="Orders" name="purchase_setting_container">
                         <setting id="po_lock">
                             <field name="po_lock"/>
+                        </setting>
+                        <setting id="po_order_approval">
+                            <field name="po_order_approval"/>
+                        </setting>
+                        <setting id="po_double_validation_amount" invisible="not po_order_approval">
+                            <field name="po_double_validation_amount"/>
+                        </setting>
+                        <setting id="days_to_purchase">
+                            <field name="days_to_purchase"/>
+                        </setting>
+                        <setting id="group_send_reminder">
+                            <field name="group_send_reminder"/>
                         </setting>
                     </block>
                 </app>

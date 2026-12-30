@@ -186,6 +186,9 @@ namespace Everything
 		return Text.size() > 300 ? Text.substr(0, 300) + "..." : Text;
 	}
 
+	// Every switch of the Settings screen on: what is off is described to nobody.
+	void SwitchEverythingOn();
+
 	// A check whose place is the model, user and way in, not the line.
 	inline void Hold(bool bHolds, const std::string& Where, const std::string& What)
 	{

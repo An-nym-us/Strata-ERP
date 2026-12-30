@@ -1,0 +1,78 @@
+/* An automation in Studio: its cards, the lines between them and the path of a try, in the client's colours
+   (client/src/styles/colours.css). Sides are said from where the page is read, so that it turns round by itself. */
+.fl-canvas { container: fl-canvas / inline-size; display: flex; flex-direction: column; gap: 14px; min-height: 100%; }
+.fl-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fl-top h1 { flex: 1 1 200px; margin: 0; font-size: 20px; overflow-wrap: anywhere; }
+.fl-room { flex: 1; padding: 10px 6px 30px; overflow-x: auto; }
+.fl-room > * { margin-inline: auto; }
+.fl-list { display: flex; flex-direction: column; align-items: center; width: max-content; min-width: 100%; }
+.fl-card { position: relative; display: flex; align-items: flex-start; gap: 11px; width: 250px; padding: 11px 13px; text-align: start; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-inline-start: 4px solid var(--tone); border-radius: 10px; cursor: pointer; animation: st-rise .24s var(--st-ease); transition: border-color .2s, box-shadow .2s, opacity .3s, transform .15s var(--st-ease); }
+.fl-card:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgb(0 0 0 / .18); }
+.fl-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.fl-card.picked { border-color: var(--accent); border-inline-start-color: var(--tone); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
+.fl-card > i { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 9px; color: color-mix(in srgb, var(--tone) 65%, var(--ink)); background: color-mix(in srgb, var(--tone) 17%, transparent); }
+.fl-card > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.fl-card b { font-size: 14px; }
+.fl-card small { font-size: 12.5px; color: var(--ink-soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.fl-card .fl-does { font-size: 11.5px; }
+.fl-card em { margin-top: 4px; font-style: normal; font-size: 12.5px; color: var(--danger); }
+.fl-mark { position: absolute; inset-block-start: -9px; inset-inline-end: -9px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: #fff; background: #1f9d61; text-decoration: none; animation: st-pop .24s var(--st-ease); }
+.fl-spot { position: relative; display: flex; justify-content: center; width: 100%; height: 26px; transition: height .16s var(--st-ease); }
+.fl-spot svg { width: 2px; height: 100%; overflow: visible; }
+:is(.fl-spot, .fl-fork) path { fill: none; stroke: var(--line-strong); stroke-width: 2; vector-effect: non-scaling-stroke; transition: stroke .3s; }
+:is(.fl-spot, .fl-fork) path.lit { stroke: #1f9d61; stroke-width: 3; }
+.fl-spot.end { height: 16px; }
+.fl-list > .fl-spot.end:last-child svg { opacity: .5; }
+/* the place under what is dragged opens before it is let go */
+.fl-spot.lands { height: 66px; }
+.fl-spot.lands::after { content: ''; position: absolute; inset-block: 10px; width: 250px; max-width: 100%; border: 2px dashed var(--accent); border-radius: 10px; background: color-mix(in srgb, var(--accent) 16%, var(--paper)); }
+/* a question and its two ways; both are as wide as the wider one, so that the lines meet the middle of each */
+.fl-ways { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+.fl-fork { grid-column: 1 / -1; width: 100%; height: 30px; }
+[dir='rtl'] .fl-fork { transform: scaleX(-1); }
+.fl-way { display: flex; flex-direction: column; align-items: center; min-width: 264px; padding-inline: 7px; }
+.fl-answer { padding: 2px 13px; font-size: 12.5px; color: var(--ink-soft); background: var(--hover); border: 1px solid var(--line); border-radius: 11px; transition: color .3s, background .3s; }
+.fl-way.lit > .fl-answer { color: #fff; background: #1f9d61; border-color: transparent; }
+.fl-way > .fl-list { flex: 1; }
+.fl-way > .fl-list > .fl-spot.end:last-child { flex: 1 0 16px; }
+.fl-nothing { margin: 8px 0 0; font-size: 12.5px; color: var(--ink-soft); }
+.fl-blank { display: flex; flex-direction: column; gap: 5px; width: 250px; padding: 18px; text-align: center; color: var(--ink-soft); border: 1px dashed var(--line-strong); border-radius: 10px; }
+.fl-blank b { color: var(--ink); }
+/* a try: what it did not come by goes pale, and what is still to come waits */
+.tried .fl-card.past { opacity: .4; }
+.tried .fl-card.waits { opacity: .7; }
+.tried .fl-card:is(.done, .yes, .no) { border-color: #1f9d61; box-shadow: 0 0 0 3px color-mix(in srgb, #1f9d61 26%, transparent); }
+.tried .fl-card.left { border-color: #d28e05; }
+.fl-card.left .fl-mark { background: #a86f00; }
+.tried .fl-card.failed { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 26%, transparent); animation: st-look .5s; }
+.fl-card.failed .fl-mark { background: var(--danger-bg); }
+.fl-said { max-width: 640px; width: 100%; margin-inline: auto; }
+.fl-said ol { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.fl-said li { padding-inline-start: 10px; border-inline-start: 3px solid #1f9d61; overflow-wrap: anywhere; animation: st-rise .24s var(--st-ease); }
+.fl-said .left { border-color: #d28e05; }
+.fl-said .failed { border-color: var(--danger); }
+.fl-letter { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; padding: 12px 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; animation: st-rise .24s var(--st-ease); }
+.fl-letter small { color: var(--ink-soft); }
+.fl-letter p { margin: 0; white-space: pre-wrap; }
+.fl-only { display: flex; align-items: center; gap: 7px; margin: 0; font-weight: 600; }
+/* the panel and the windows */
+.fl-kind { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 15px; }
+.fl-kind i { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: color-mix(in srgb, var(--tone) 65%, var(--ink)); background: color-mix(in srgb, var(--tone) 17%, transparent); }
+.fl-value { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line-soft); }
+.st-row .fl-below { margin-top: 6px; }
+.st-row .fl-below.missing { border-color: var(--danger); }
+.fl-rename { margin-top: 6px; }
+.fl-asked { margin-top: 12px; }
+.fl-chip { margin-inline-start: auto; padding: 1px 8px; font-size: 11.5px; color: var(--ink-soft); border: 1px solid var(--line); border-radius: 9px; }
+.fl-chip.on { color: #1f9d61; border-color: currentColor; }
+/* where there is no room for two ways beside each other, no follows yes, each with an edge in a colour of its own */
+@container fl-canvas (max-width: 600px) {
+  .fl-list { width: 100%; }
+  .fl-card, .fl-blank, .fl-spot.lands::after { width: 100%; }
+  .fl-ways { display: flex; flex-direction: column; gap: 10px; padding-block: 10px; }
+  .fl-fork { display: none; }
+  .fl-way { min-width: 0; align-items: stretch; padding-inline: 10px 0; border-inline-start: 3px solid var(--series-3); }
+  .fl-way.no { border-color: var(--series-2); }
+  .fl-answer { align-self: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) { .fl-canvas *, .fl-canvas *::after { animation: none !important; transition: none !important; } }

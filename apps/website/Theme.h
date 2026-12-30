@@ -63,6 +63,18 @@ namespace Website
 	// other. [on main] is the colour words have on it, light or dark, whichever is read better.
 	std::string Painted(std::string_view Pattern, const FTheme& Theme);
 
+	// How well one colour is read on another, from 1 for not at all to 21 (WCAG 2); words need 4.5.
+	inline constexpr double Readable = 4.5;
+	double ContrastOf(std::string_view One, std::string_view Other);
+
+	// As much of `To` in `From` as lets words of this colour be read on it, and on every step between the two; empty where they
+	// can be read on nothing that one would see.
+	std::string ReadableMix(std::string_view From, std::string_view To, std::string_view Words);
+	// A colour of the look for words on this ground: as near to it as can be read there, at the last the words' own colour.
+	std::string ReadableWords(std::string_view Colour, std::string_view Words, std::string_view Ground);
+	// A slight shade of `From`, darker or lighter, on which words of this colour are read better.
+	std::string ShadeAwayFrom(std::string_view From, std::string_view Words);
+
 	// Whether words are lighter than the page they stand on.
 	bool IsDark(const FTheme& Theme);
 } // namespace Website

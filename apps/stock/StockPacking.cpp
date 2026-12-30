@@ -129,7 +129,7 @@ namespace StockEngine
 			return;
 		}
 		const FRecordset All = TreesOf(Along.Mapped("package_id"));
-		const FPackageTrees Trees(All);
+		const FPackageTrees Trees(All, ENesting::Now);
 		const FTakenWhole Taken(Trees, StockIn(All), Along);
 		const FRecordset Opened = Along.Filtered([&](const FRecordset& Line)
 		{ return !Taken.IsWhole(IdIn(Line, "package_id")); });
@@ -151,7 +151,7 @@ namespace StockEngine
 			return;
 		}
 		const FRecordset All = TreesOf(FromPackages.Mapped("package_id"));
-		const FPackageTrees Trees(All);
+		const FPackageTrees Trees(All, ENesting::Now);
 		const FRecordset Quants = StockIn(All);
 		for (const FRecordset&& Transfer : Transfers)
 		{
@@ -189,7 +189,7 @@ namespace
 	// Each package added holds something, at a place the transfer takes from.
 	void RequireMovable(const FRecordset& Transfer, const FRecordset& Added, const FRecordset& Quants)
 	{
-		const FPackageTrees Trees(PackagesInside(Added));
+		const FPackageTrees Trees(PackagesInside(Added), ENesting::Now);
 		std::set<st_id> Holding;
 		for (const st_id Within : Quants.Mapped("package_id").Ids())
 		{
@@ -215,7 +215,7 @@ namespace
 	// The lines that move everything the quants say, each in its own package, all of one package added to one place.
 	std::vector<FVals> LinesForAll(const FRecordset& Transfer, const FRecordset& Added, const FRecordset& Quants)
 	{
-		const FPackageTrees Trees(PackagesInside(Added));
+		const FPackageTrees Trees(PackagesInside(Added), ENesting::Now);
 		std::map<st_id, st_id> MoveOf;
 		std::map<st_id, FValue> PlaceOf; // by the outermost package added
 		std::vector<FVals> Lines;
@@ -388,7 +388,7 @@ namespace
 	{
 		const FRecordset Into = Lines.Sudo().Mapped("result_package_id");
 		const FRecordset All = TreesOf(Into);
-		const FPackageTrees Trees(All);
+		const FPackageTrees Trees(All, ENesting::Planned);
 		const std::set<st_id> Going = GoingAlong(Into, All, Trees);
 		std::vector<st_id> Outermost;
 		for (const st_id Package : Trees.Downwards)
@@ -428,7 +428,7 @@ namespace
 			{
 				const FRecordset Going = OutermostGoing(Lines);
 				RequireSeen(Going);
-				Base::Write(Going.Sudo(), Going.Sudo().Env().Vals({{"parent_package_id", FValue::Ref(Package.Id())}}));
+				NestWhenDone(Going, Package); // as Odoo: they stand in it once the transfer is done
 			}
 			Answer = PutInto(Package);
 		});
@@ -442,7 +442,7 @@ FRecordset StockEngine::PackagesOn(const FRecordset& Transfer)
 	const FRecordset Lines = Base::Search(Transfer.Env().Sudo()["stock.move.line"], FDomain{{.Field = "picking_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Transfer)}, {.Field = "state", .OperatorCode = ST_NE, .Value = "cancel"}});
 	const FRecordset Into = Lines.Mapped("result_package_id") | Transfer.Sudo().Mapped("package_ids");
 	const FRecordset All = TreesOf(Into);
-	const std::set<st_id> Going = GoingAlong(Into, All, FPackageTrees(All));
+	const std::set<st_id> Going = GoingAlong(Into, All, FPackageTrees(All, ENesting::Planned));
 	return All.Filtered([&](const FRecordset& Package)
 	{ return Going.contains(Package.Id()); });
 }

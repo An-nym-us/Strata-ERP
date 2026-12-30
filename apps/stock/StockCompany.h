@@ -6,8 +6,6 @@
 
 #include <string>
 
-#define LOCTEXT_NAMESPACE "Stock"
-
 namespace Stock
 {
 	// Where a company's count losses go and its finds come from, and where what it scraps goes: its own place, else the
@@ -44,5 +42,3 @@ struct FStockCompany : Strata::TExtend<FStockCompany, Strata::FResCompany>
 	STRATA_METHOD("_make_missing_stock_places", MakeMissingPlaces)
 	void MakeMissingPlaces_Implementation();
 };
-
-#undef LOCTEXT_NAMESPACE

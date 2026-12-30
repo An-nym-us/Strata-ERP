@@ -22,7 +22,7 @@ using namespace StockEngine;
 namespace
 {
 	using FLinks = std::pair<std::string_view, std::string_view>;
-	constexpr auto TypeLinks = std::to_array<FLinks>({{"warehouse_id", "stock.warehouse"}, {"default_location_src_id", "stock.location"}, {"default_location_dest_id", "stock.location"}, {"return_picking_type_id", "stock.picking.type"}, {"reject_location_id", "stock.location"}, {"sequence_id", "ir.sequence"}, {"company_id", "res.company"}});
+	constexpr auto TypeLinks = std::to_array<FLinks>({{"warehouse_id", "stock.warehouse"}, {"default_location_src_id", "stock.location"}, {"default_location_dest_id", "stock.location"}, {"return_picking_type_id", "stock.picking.type"}, {"reject_location_id", "stock.location"}, {"sequence_id", "ir.sequence"}, {"company_id", "res.company"}, {"wave_location_ids", "stock.location"}, {"wave_category_ids", "product.category"}});
 
 	// What the numbers of a type's transfers start with: "WH001/IN/", or "IN/" for one of no warehouse.
 	std::string PrefixFor(const FRecordset& Type)

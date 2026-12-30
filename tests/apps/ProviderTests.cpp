@@ -891,6 +891,28 @@ namespace
 			CHECK_EQ(World.InForm(World.Provider.Asked().at(0), "client_secret"), "our-secret");
 			CHECK(On(World.AsSal, "mail.provider", "read", {{"ids", {World.ProviderId}}, {"fields", {"client_id"}}}).Status != 200);
 		});
+
+		Run("provider: while Strata does not know its own address it names none to register, and nobody is sent to the provider", []
+		{
+			const FProviderWorld World;
+			FProviderWorld::Write("ir.mail_server", World.MailServer, {{"provider_id", FValue::Ref(World.ProviderId)}});
+			const auto SetBase = [](const char* Address)
+			{
+				AsSystem([&](FEnv& Env)
+				{
+					Cast<FIrConfigParameter>(Env["ir.config_parameter"]).SetParam("web.base.url", Address);
+					Env.Commit();
+				});
+			};
+			const auto SignIn = [&]
+			{ return FProviderWorld::Call(World.AsAdmin, "ir.mail_server", {World.MailServer}, "action_sign_in"); };
+			const auto Redirect = [&]
+			{ return On(World.AsAdmin, "mail.provider", "read", {{"ids", {World.ProviderId}}, {"fields", {"redirect"}}}).Body.at("records").at(0).at("redirect"); };
+			SetBase("");
+			CHECK(Redirect().is_null() && SignIn().Status == 422 && Has(Wrong(SignIn().Body), "Strata does not know its own address yet"));
+			SetBase("https://erp.example");
+			CHECK(Redirect() == "https://erp.example/" && SignIn().Status == 200);
+		});
 	}
 
 	void AppsProviderTestsEach()

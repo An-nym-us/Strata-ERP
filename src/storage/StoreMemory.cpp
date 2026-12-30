@@ -45,6 +45,45 @@ namespace Strata::Core
 			return std::string(RowStampColumn);
 		}
 
+		// The sort of column PostgreSQL would keep this value in; a JSON document is held as its text.
+		EColumnSort SortOfValue(const FVal& Value) noexcept
+		{
+			switch (Value.Type)
+			{
+				case ST_BOOL:
+					return EColumnSort::Flag;
+				case ST_FLOAT:
+					return EColumnSort::Decimal;
+				case ST_DATE:
+					return EColumnSort::Day;
+				case ST_DATETIME:
+					return EColumnSort::Moment;
+				case ST_BYTES:
+					return EColumnSort::Bytes;
+				case ST_STR:
+					return EColumnSort::Text;
+				default:
+					return EColumnSort::Whole;
+			}
+		}
+
+		// A whole number in a column of another sort, as PostgreSQL casts it (IStore::ChangeColumn).
+		FVal AsOtherSort(const FVal& Value, EColumnSort Sort)
+		{
+			if (Value.IsNull())
+			{
+				return Value;
+			}
+			if (Sort == EColumnSort::Text)
+			{
+				return FVal::OfStr(std::to_string(Value.IntValue));
+			}
+			FVal Number;
+			Number.Type = ST_FLOAT;
+			Number.FloatValue = Value.Num();
+			return Number;
+		}
+
 		// What every connection shares.
 		struct FSharedMemory
 		{
@@ -64,6 +103,7 @@ namespace Strata::Core
 			std::vector<std::string> Apps{};                           // the installed apps, as SaveApps last gave them
 			std::map<std::string, std::string> AppBuilds{};            // KeepAppBuild's
 			std::map<std::string, std::string, std::less<>> Secrets{}; // KeptSecret's
+			std::vector<FFieldNote> FieldNotes{};                      // KeepFieldNotes'
 			const std::string Fingerprint = "memory " + Crypto::Hex(Crypto::RandomBytes(16));
 		};
 
@@ -183,6 +223,20 @@ namespace Strata::Core
 				PutBuild(App, Build);
 			}
 
+			std::vector<FFieldNote> LoadFieldNotes() override
+			{
+				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				return Shared->FieldNotes;
+			}
+			void KeepFieldNotes(const std::vector<FFieldNote>& Notes) override
+			{
+				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				Undo.RememberHowToUndo([Kept = Shared, Was = Shared->FieldNotes](FMemoryTables&)
+				{ Kept->FieldNotes = Was; });
+				Shared->FieldNotes = Notes;
+				std::ranges::stable_sort(Shared->FieldNotes);
+			}
+
 			void Begin() noexcept override
 			{
 				Undo.Begin();
@@ -235,6 +289,14 @@ namespace Strata::Core
 				if (Shared->Tables.Seen(Shared->Tables.Table(Table), Id) != nullptr) // one that another made and has not saved is not there for it (338)
 				{
 					KeepRow(Lock, Table, Id);
+				}
+			}
+			void LockRows(const std::string& Table, const std::vector<st_id>& Ids, bool /*bShared*/) override
+			{
+				auto Lock = HoldStoreLock();
+				for (const st_id Id : std::set<st_id>(Ids.begin(), Ids.end()))
+				{
+					KeepRows(Lock, Table, {Id}); // each is looked for after the wait for the one before
 				}
 			}
 			void LockKey(const std::string& Key) override
@@ -295,6 +357,10 @@ namespace Strata::Core
 			std::vector<FMovedColumn> EnsureTable(const std::string& Table, const std::vector<FColumnSpec>& ColumnList) override
 			{
 				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				if (Shared->Tables.IsRelation(Table))
+				{
+					throw FError(TableOfLinks(Table));
+				}
 				std::map<st_id, FMemoryRow>& Rows = Shared->Tables.Table(Table).Rows;
 				std::set<std::string> Have;
 				for (const auto& [Id, Row] : Rows)
@@ -330,6 +396,43 @@ namespace Strata::Core
 				}
 				Shared->Tables.NotesOf(Table) = std::move(Plan.Notes);
 				return std::move(Plan.Moved);
+			}
+
+			std::map<std::string, std::map<std::string, EColumnSort>> ColumnSorts() override
+			{
+				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				std::map<std::string, std::map<std::string, EColumnSort>> Out;
+				Shared->Tables.ForEachTable([&](const std::string& Name, const FMemoryTable& Table)
+				{
+					for (const auto& [Id, Row] : Table.Rows)
+					{
+						for (const auto& [Column, Value] : Row)
+						{
+							if (!Value.IsNull())
+							{
+								Out[Name][Column] = SortOfValue(Value);
+							}
+						}
+					}
+				});
+				return Out;
+			}
+			void ChangeColumn(const FColumnChange& Change, const std::function<void()>& Check) override
+			{
+				Check();
+				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				for (auto& [Id, Row] : Shared->Tables.Table(Change.Table).Rows)
+				{
+					FVal& Value = Row[Change.Column]; // one that is not there is as one that holds nothing
+					Undo.RememberHowToUndo([Name = std::string(Change.Table), Column = std::string(Change.Column), Id, Was = Value](FMemoryTables& Tables)
+					{ Tables.Table(Name).Rows[Id][Column] = Was; });
+					Value = Change.bEmptied ? FVal{} : AsOtherSort(Value, SortOfField(Change.Type));
+				}
+			}
+			int64_t CountLinks(const std::string& RelationTable) override
+			{
+				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
+				return NumberAs<int64_t>(Shared->Tables.KeptRelation(RelationTable).Pairs.size());
 			}
 
 			void DeleteStored(const FStoredParts& Parts) override

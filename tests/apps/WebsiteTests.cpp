@@ -12,9 +12,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -56,13 +56,14 @@ namespace
 			const FWebsiteWorld World;
 			CHECK_EQ(Visit("/site").Status, 404);
 			CHECK_EQ(Visit("/site", World.Writer).Status, 404); // the public address answers as the public, an editor too
-			World.Release(World.Home, WorkOn(World.Writer, World.Home)["content"], 0);
+			World.Release(World.Home, WorkOn(World.Writer, World.Home).at("content"), 0);
 			for (const char* const Path : {"/site", "/site/"})
 			{
 				const Server::FReply Page = Visit(Path);
 				CHECK_EQ(Page.Status, 200);
-				CHECK(Has(Page.Body, "<title>Home</title>") && Has(Page.Body, "Fernhill Cycles") && Has(Page.Body, "/site/assets/theme/1f5c4a-"));
+				CHECK(Has(Page.Body, "<title>Home</title>") && Has(Page.Body, "Your name") && Has(Page.Body, "/site/assets/theme/1f5c4a-"));
 				CHECK(!Has(Page.Body, "data-section") && !Has(Page.Body, "data-item") && !Has(Page.Body, "data-words") && !Has(Page.Body, "data-label") && !Has(Page.Body, "data-part") && !Has(Page.Body, "data-entry"));
+				CHECK(!Has(Page.Body, "data-line") && !Has(Page.Body, "data-long") && !Has(Page.Body, "data-number") && !Has(Page.Body, "data-picture") && !Has(Page.Body, "typed-words"));
 			}
 			CHECK_EQ(Visit("/site", World.Reader).Status, 200);
 			CHECK_EQ(Visit("/site", {{Server::QueryString, "from=a&b=/site/none"}}).Status, 200);
@@ -74,8 +75,8 @@ namespace
 		Run("website: once chosen as the server's front page it answers there too, and the program stays at its own address", []
 		{
 			const FWebsiteWorld World;
-			World.Release(World.Home, WorkOn(World.Writer, World.Home)["content"], 0);
-			CHECK(!Has(Visit("/").Body, "Fernhill Cycles"));
+			World.Release(World.Home, WorkOn(World.Writer, World.Home).at("content"), 0);
+			CHECK(!Has(Visit("/").Body, "<header class=\"head"));
 			CHECK(!Has(Visit("/robots.txt").Body, "Allow: /$"));
 			AsSystem([](FEnv& Env)
 			{
@@ -89,7 +90,7 @@ namespace
 				CHECK_EQ(Front.Body, Visit("/site").Body);
 			}
 			CHECK_EQ(Server::Handle("POST", "/", "", {}).Status, 404);
-			CHECK(!Has(Visit("/web").Body, "Fernhill Cycles"));
+			CHECK(!Has(Visit("/web").Body, "<header class=\"head"));
 			CHECK(Visit("/robots.txt").Body.starts_with("User-agent: *\nAllow: /site\nAllow: /$\nDisallow: /\n"));
 		});
 
@@ -143,7 +144,7 @@ namespace
 				const auto Kept = [&](const std::string& Asked)
 				{
 					const Server::FReply Answer = Visit(File, {{Server::QueryString, Asked}});
-					CHECK(Answer.Status == 200 && !Answer.Body.empty());
+					CHECK(Answer.Status == 200 && !Answer.Body.empty() && Has(Answer.Header("Content-Security-Policy"), "default-src 'none'"));
 					return Answer.Header("Cache-Control");
 				};
 				CHECK_EQ(Kept(Version), std::string("public, max-age=31536000, immutable"));
@@ -171,7 +172,7 @@ namespace
 			{
 				const Server::FReply Answer = Visit(Path);
 				CHECK_EQ(Answer.Status, 404);
-				CHECK(Has(Answer.Body, "There is no page here</h1>") && Has(Answer.Body, "href=\"/site\""));
+				CHECK(Has(Answer.Body, "There is no page here</h1>") && Has(Answer.Body, "href=\"/site\"") && Has(Answer.Body, ">To the front page</a>"));
 			}
 		});
 	}
@@ -287,7 +288,7 @@ namespace
 			CHECK_EQ(On(World.Writer, "website", "call/_make_website", FJsonDoc::object()).Status, 403);
 			CHECK_EQ(AskShared(World.Writer, "_put_in_place", FJsonDoc::array({World.Site, Text})).Status, 403);
 			CHECK_EQ(AskShared(World.Writer, "work_on", FJsonDoc::array({World.Site + 999})).Status, 404);
-			CHECK(Has(Visit("/site").Body, "Fernhill Cycles"));
+			CHECK(Has(Visit("/site").Body, "Your name"));
 			// Nor by making another website, for whoever is given the right to make one.
 			AsSystem([](FEnv& Env)
 			{
@@ -377,7 +378,7 @@ namespace
 			CHECK_EQ(AskAs({}, "GET", "/api/studio/sides").Status, 401);
 			CHECK_EQ(Sides(World.Reader), FStrings());
 			CHECK_EQ(Sides(World.Writer), FStrings{"website"});
-			CHECK_EQ(Sides(LogIn("admin", AdminPw)), (FStrings{"screens", "website"}));
+			CHECK_EQ(Sides(LogIn("admin", AdminPw)), (FStrings{"screens", "apps", "dashboards", "website"}));
 			const FJsonDoc Side = AskAs(World.Writer, "GET", "/api/studio/sides").Body.at(0);
 			CHECK(Side["module"] == "/website-editor/side.js" && Side["style"] == "/website-editor/side.css");
 			const Server::FReply NoFile = Visit("/website-editor/nothing.js");
@@ -397,7 +398,7 @@ namespace
 				return Ask(World.Writer, "keep_draft", FJsonDoc::array({World.Home, Said.dump(), 0, Mark})).Body.at("result").get<std::string>();
 			};
 			const auto Kept = [&]
-			{ return WorkOn(World.Writer, World.Home)["draft"]; };
+			{ return WorkOn(World.Writer, World.Home).at("draft"); };
 			const std::string First = KeepOn("one", "");
 			CHECK(!First.empty() && Kept()["mark"] == First);
 			CHECK_EQ(KeepOn("another", ""), std::string()); // a window that knows of no draft
@@ -418,7 +419,7 @@ namespace
 			const auto Long = [](size_t Bytes)
 			{ return PageOf(FJsonDoc::array({{{"type", "words"}, {"text", FJsonDoc::array({{{"t", std::string(Bytes, 'a')}}})}}})); };
 			FJsonDoc Shared = World.Shared();
-			Shared["footer"] = Long(700000)["sections"];
+			Shared["footer"] = Long(700000).at("sections");
 			Shared["footer"][0]["id"] = "foot";
 			CHECK_EQ(Draw(World.Writer, World.Home, Long(700000), Shared).Status, 200);
 			CHECK_EQ(Draw(World.Writer, World.Home, Long(1400000), Shared).Status, 422);
@@ -444,14 +445,14 @@ namespace
 			const FWebsiteWorld World;
 			World.Release(World.Home, GoodContent(), 0);
 			FJsonDoc Shared = World.Shared();
-			CHECK_EQ(Shared["header"]["name"], "Fernhill Cycles"); // the one the website brought
+			CHECK_EQ(Shared["header"]["name"], "Your name"); // the one the website brought
 			Shared["header"]["name"] = "Mill Bikes";
 			Shared["theme"]["main"] = "#a8321e";
 			const FJsonDoc Kept = FJsonDoc::array({World.Site, Shared.dump(), 0, ""});
 			CHECK_EQ(AskShared(World.Writer, "keep_draft", Kept).Status, 200);
 			CHECK_EQ(AskShared(World.Second, "keep_draft", Kept).Status, 200);
 			CHECK_EQ(On(World.Second, "website.version", "search", {{"fields", {"content"}}}).Body.at("records").size(), 1U); // one's own draft alone
-			CHECK(Has(Visit("/site").Body, "Fernhill Cycles"));
+			CHECK(Has(Visit("/site").Body, "Your name"));
 			CHECK_EQ(AskShared(World.Writer, "publish", FJsonDoc::array({World.Site, "", 0})).Status, 200);
 			for (const char* const Path : {"/site", "/site/none"})
 			{
@@ -465,7 +466,7 @@ namespace
 				Base::Unlink(Base::Search(Env["website"], FDomain()));
 				Env.Commit();
 			});
-			CHECK(Has(Visit("/site").Body, "<span>Fernhill Cycles</span>"));
+			CHECK(Has(Visit("/site").Body, "<span>Your name</span>"));
 		});
 
 		Run("website: an older version is put back from the history", []
@@ -478,7 +479,7 @@ namespace
 			CHECK_EQ(Old.Status, 200);
 			World.Release(World.Home, FJsonDoc::parse(Old.Body["result"].get<std::string>()), 2);
 			CHECK(Has(Visit("/site").Body, "the old one") && !Has(Visit("/site").Body, "the new one"));
-			const FJsonDoc History = WorkOn(World.Writer, World.Home)["history"];
+			const FJsonDoc History = WorkOn(World.Writer, World.Home).at("history");
 			CHECK(History.size() == 3 && History[0]["number"] == 3 && History[2]["number"] == 1);
 			CHECK_EQ(Ask(World.Writer, "content_of", FJsonDoc::array({World.Home, 4})).Status, 404);
 			CHECK_EQ(Ask(World.Writer, "work_on", FJsonDoc::array({World.Home + 999})).Status, 404);
@@ -692,7 +693,7 @@ namespace
 			}
 			CHECK(Install({"website"}, &Why));
 			CHECK_EQ(Visit("/site").Status, 404);
-			CHECK(Has(Visit("/site").Body, "There is no page here"));
+			CHECK(Has(Visit("/site").Body, "There is no page here") && !Has(Visit("/site").Body, "To the front page")); // that is where they are
 		});
 	}
 
@@ -701,7 +702,7 @@ namespace
 		Run("website: a section is kept for every editor and nobody else, and holds only what a page can", []
 		{
 			const FWebsiteWorld World;
-			const FJsonDoc Section = GoodContent()["sections"][0];
+			const FJsonDoc Section = GoodContent().at("sections").at(0);
 			const auto KeepSection = [&](const Server::FHeaders& Who, const FJsonDoc& Content)
 			{ return On(Who, "website.section", "create", {{"values", {{"name", "Morning"}, {"content", Content}}}}); };
 			const FRemote Kept = KeepSection(World.Writer, Section);
@@ -717,6 +718,35 @@ namespace
 			const FRemote Written = On(World.Second, "website.section", "write", {{"ids", {Kept.Body["id"]}}, {"values", {{"content", FJsonDoc::array()}}}});
 			CHECK(Written.Status != 200);
 			CHECK_EQ(On(World.Second, "website.section", "unlink", {{"ids", {Kept.Body["id"]}}}).Status, 200);
+		});
+
+		Run("website: a page is kept as a template for every editor and nobody else, and holds only what a page can", []
+		{
+			const FWebsiteWorld World;
+			const auto KeepTemplate = [&](const Server::FHeaders& Who, const FJsonDoc& Values)
+			{ return On(Who, "website.template", "create", {{"values", Values}}); };
+			const auto Templates = [&]
+			{ return On(World.Second, "website.template", "search", {{"fields", {"name", "content"}}}).Body.at("records"); };
+			const FRemote Workshop = KeepTemplate(World.Writer, {{"name", "Workshop"}, {"content", GoodContent()}});
+			CHECK_EQ(Workshop.Error(), std::string());
+			CHECK_EQ(KeepTemplate(World.Second, {{"name", "Bare"}}).Error(), std::string());
+			const FJsonDoc Found = Templates();
+			CHECK(Found.size() == 2 && Found[0]["name"] == "Bare" && Found[0]["content"] == ParseJson(R"({"sections": []})") && Found[1]["name"] == "Workshop" && Found[1]["content"] == GoodContent());
+			CHECK(KeepTemplate(World.Reader, {{"name", "Mine"}}).Status != 200);
+			CHECK(On(World.Reader, "website.template", "search", FJsonDoc::object()).Status != 200);
+			CHECK(Has(KeepTemplate(World.Writer, {{"name", "Vast"}, {"content", Changed("/sections/0/room", "vast")}}).Error(), "\"room\" cannot be \"vast\""));
+			CHECK_EQ(KeepTemplate(World.Writer, {{"name", "Long"}, {"content", std::string(2000000, 'x')}}).Error(), std::string("This arrangement cannot be read.")); // longer than any page may be
+			// The database writes a page with more spaces than it came with: one may read longer here than an editor could send it.
+			FJsonDoc Longest = PageOf(ParseJson(R"([{"type": "words"}])"));
+			Longest["sections"][0]["items"][0]["text"] = FJsonDoc::array({{{"t", std::string(1200000, 'x')}}});
+			const FRemote Large = KeepTemplate(World.Writer, {{"name", "Large"}, {"content", Longest}});
+			CHECK_EQ(Large.Error(), std::string());
+			CHECK_EQ(On(World.Writer, "website.template", "unlink", {{"ids", {Large.Body["id"]}}}).Status, 200);
+			const FJsonDoc Which = FJsonDoc::array({Workshop.Body["id"]});
+			CHECK(On(World.Second, "website.template", "write", {{"ids", Which}, {"values", {{"content", FJsonDoc::array()}}}}).Status != 200);
+			CHECK_EQ(On(World.Second, "website.template", "write", {{"ids", Which}, {"values", {{"name", "Atelier"}}}}).Status, 200);
+			CHECK_EQ(On(World.Writer, "website.template", "unlink", {{"ids", Which}}).Status, 200);
+			CHECK_EQ(Templates().size(), 1U);
 		});
 	}
 

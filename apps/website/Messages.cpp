@@ -1,8 +1,12 @@
 // Taking what visitors send, and what becomes of it (Messages.h).
 #include "Messages.h"
+#include "Brought.h"
 #include "Content.h"
+#include "FormRules.h"
 #include "Languages.h"
+#include "OwnWords.h"
 #include "Page.h"
+#include "PageDrawing.h"
 #include "Strata/Sdk.h"
 #include "studio/Documents.h"
 #include "website/Pieces.h"
@@ -14,6 +18,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,6 +27,7 @@
 
 using namespace Strata;
 using Studio::FDocument;
+using Website::EOwnWord;
 using Website::MemberOf;
 using Website::TextIn;
 
@@ -41,25 +47,40 @@ namespace
 		std::string Person{}, Email{}, Phone{}, Text{};
 	};
 
-	[[noreturn]] void RefuseAnswer(const FLocText& Why, std::string_view Question)
+	// A question, its words as they were asked, its number among the answers, and the words to say what is wrong with one.
+	struct FQuestion
 	{
-		throw FValidationError(FLocText::Format(Why, Question));
+		const FDocument* Line;
+		std::string_view Asked;
+		size_t Number;
+		const Website::FOwnWords* Own;
+	};
+
+	[[noreturn]] void RefuseAnswer(EOwnWord Why, const FQuestion& Question)
+	{
+		throw Website::FAnswerRefused(Question.Own->With(Why, Question.Asked), Question.Number);
 	}
 
-	// The form of that id among sections, or null.
-	const FDocument* FormIn(const FDocument& Sections, std::string_view Id)
+	// The form of that id on a page, or in the footer all pages share; or null.
+	const FDocument* FormIn(const FDocument& Content, std::string_view Id)
 	{
-		for (const FDocument& Section : Sections)
+		const std::vector<const FDocument*> Forms = Website::FormsIn(Content);
+		const auto Found = std::ranges::find_if(Forms, [&](const FDocument* Form)
+		{ return TextIn(MemberOf(*Form, "id")) == Id; });
+		return Found == Forms.end() ? nullptr : *Found;
+	}
+
+	// What the page holds that a form was sent from, in the language it was shown in: what can be chosen has other words there. As
+	// visitors find it (AnswerAt in Website.cpp), the website's own or else one of an app; none where no page stands.
+	std::optional<FDocument> PageSentFrom(const FEnv& Env, const FDocument& Site, const Website::FPlace& Place, std::string_view Query)
+	{
+		if (const FRecordset Page = Website::PublishedAt(Env, Place.Path); !Page.IsEmpty())
 		{
-			for (const FDocument& Item : MemberOf(Section, "items"))
-			{
-				if (TextIn(MemberOf(Item, "type")) == "form" && TextIn(MemberOf(Item, "id")) == Id)
-				{
-					return &Item;
-				}
-			}
+			return Website::InLanguage(Studio::Parsed(Page.Get("content").AsStr()), Place.Language);
 		}
-		return nullptr;
+		Website::FKindsAsked Kinds(Env);
+		const std::optional<Website::FBroughtPage> Page = Website::PageBrought(Env, Website::AskedOf(Env, Site, Place, Query), Kinds);
+		return Page && Page->Onward.empty() ? std::optional(Website::InLanguage(Page->Content, Place.Language)) : std::nullopt;
 	}
 
 	// Without what no keyboard types into a form: control characters, a line break where there is one line. Ends are trimmed.
@@ -101,18 +122,19 @@ namespace
 	}
 
 	// One answer to a question, refused where the question cannot be answered so. Empty is no answer.
-	std::string ReadAnswer(const FDocument& Question, std::string_view Asked, const std::vector<std::string>& Choices, const FDocument& Given)
+	std::string ReadAnswer(const FQuestion& Question, const std::vector<std::string>& Choices, const FDocument& Given)
 	{
-		const std::string_view Kind = Website::IsAmong(Website::QuestionKinds, TextIn(MemberOf(Question, "kind"))) ? TextIn(MemberOf(Question, "kind")) : Website::QuestionKinds.front();
+		const std::string_view Said = TextIn(MemberOf(*Question.Line, "kind"));
+		const std::string_view Kind = Website::IsAmong(Website::QuestionKinds, Said) ? Said : Website::QuestionKinds.front();
 		if (!Given.is_string())
 		{
-			RefuseAnswer(LOCTEXT("Unreadable", "\"{0}\" cannot be read."), Asked);
+			RefuseAnswer(EOwnWord::Unreadable, Question);
 		}
 		std::string const Answer = Cleaned(TextIn(Given), Kind == "long");
 		const bool bChosen = Kind == "one" || Kind == "many"; // one of the choices, however long that is
 		if (!bChosen && Answer.size() > (Kind == "long" ? LongestAnswer : LongestLine))
 		{
-			RefuseAnswer(LOCTEXT("AnswerTooLong", "What you wrote for \"{0}\" is too long."), Asked);
+			RefuseAnswer(EOwnWord::AnswerTooLong, Question);
 		}
 		if (Answer.empty())
 		{
@@ -120,44 +142,44 @@ namespace
 		}
 		if (Kind == "email" && !IsEmail(Answer))
 		{
-			RefuseAnswer(LOCTEXT("NoEmail", "\"{0}\" has to be an e-mail address, like name@example.com."), Asked);
+			RefuseAnswer(EOwnWord::NoEmail, Question);
 		}
 		if (Kind == "phone" && !IsPhone(Answer))
 		{
-			RefuseAnswer(LOCTEXT("NoPhone", "\"{0}\" has to be a phone number."), Asked);
+			RefuseAnswer(EOwnWord::NoPhone, Question);
 		}
 		if (Kind == "number" && !IsNumber(Answer))
 		{
-			RefuseAnswer(LOCTEXT("NoNumber", "\"{0}\" has to be a number."), Asked);
+			RefuseAnswer(EOwnWord::NoNumber, Question);
 		}
 		if (Kind == "date" && !Website::IsMoment(Answer + " 00:00"))
 		{
-			RefuseAnswer(LOCTEXT("NoDate", "\"{0}\" has to be a day."), Asked);
+			RefuseAnswer(EOwnWord::NoDate, Question);
 		}
 		if (bChosen && std::ranges::find(Choices, Answer) == Choices.end())
 		{
-			RefuseAnswer(LOCTEXT("NoChoice", "For \"{0}\", choose from what is offered."), Asked);
+			RefuseAnswer(EOwnWord::NoChoice, Question);
 		}
-		return Kind == "yes" ? LOCTEXT("Yes", "Yes").ToString() : Answer;
+		return Kind == "yes" ? Question.Own->TextOf(EOwnWord::Yes) : Answer;
 	}
 
 	// Every answer to one question, one below the other: several only where several can be chosen.
-	std::string ReadAnswers(const FDocument& Question, std::string_view Asked, const FDocument& Given)
+	std::string ReadAnswers(const FQuestion& Question, const FDocument& Given)
 	{
-		const std::vector<std::string> Choices = Website::ChoicesOf(Question);
+		const std::vector<std::string> Choices = Website::ChoicesOf(*Question.Line);
 		std::string Out;
-		if (TextIn(MemberOf(Question, "kind")) != "many")
+		if (TextIn(MemberOf(*Question.Line, "kind")) != "many")
 		{
-			Out = ReadAnswer(Question, Asked, Choices, Given);
+			Out = ReadAnswer(Question, Choices, Given);
 			return Out;
 		}
 		if (!Given.is_array() || Given.size() > Choices.size())
 		{
-			RefuseAnswer(LOCTEXT("Unreadable", "\"{0}\" cannot be read."), Asked);
+			RefuseAnswer(EOwnWord::Unreadable, Question);
 		}
 		for (const FDocument& One : Given)
 		{
-			const std::string Answer = ReadAnswer(Question, Asked, Choices, One);
+			const std::string Answer = ReadAnswer(Question, Choices, One);
 			Out += (Out.empty() || Answer.empty() ? "" : "\n") + Answer;
 		}
 		return Out;
@@ -177,38 +199,57 @@ namespace
 		return Kind == "phone" ? &Out.Phone : nullptr;
 	}
 
-	FAnswered ReadForm(const FDocument& Form, const FDocument& Answers)
+	// Adds what was answered to the message, and to what is known of the person where it is the first of its kind.
+	void AddAnswer(FAnswered& To, const FQuestion& Question, const std::string& Answer)
 	{
-		const FDocument& Questions = MemberOf(Form, "list");
-		if (!Answers.is_array() || Answers.size() != Questions.size())
+		if (std::string* const First = PlaceFor(TextIn(MemberOf(*Question.Line, "kind")), To); (First != nullptr) && First->empty())
 		{
-			throw FValidationError(LOCTEXT("OtherForm", "The form was changed in the meantime. Load the page again, please."));
+			*First = Answer;
+		}
+		if (!Answer.empty())
+		{
+			To.Text += (To.Text.empty() ? "" : "\n\n") + std::string(Question.Asked) + "\n" + Answer;
+		}
+	}
+
+	// Reads what was sent for each question that is asked after the answers before it. For the others it may be anything: it is
+	// neither read nor kept.
+	FAnswered ReadForm(const FDocument& Form, const FDocument& Sent, const Website::FOwnWords& Own)
+	{
+		const FDocument& Lines = Website::LinesOfForm(Form);
+		const FDocument& Answers = MemberOf(Sent, "answers");
+		const size_t Questions = Lines.size() - NumberAs<size_t>(std::ranges::count_if(Lines, Website::IsStep));
+		if (TextIn(MemberOf(Sent, "edition")) != Website::FormEdition(Form) || !Answers.is_array() || Answers.size() != Questions)
+		{
+			throw FValidationError(Own.TextOf(EOwnWord::OtherForm));
 		}
 		FAnswered Out;
+		std::vector<Website::FGivenAnswer> Given;
 		size_t Written = 0;
-		for (size_t Nth = 0; Nth < Questions.size(); ++Nth)
+		for (size_t Nth = 0; Nth < Lines.size(); ++Nth)
 		{
-			const FDocument& Question = Questions[Nth];
-			const std::string_view Asked = TextIn(MemberOf(Question, "title"));
-			const std::string_view Kind = TextIn(MemberOf(Question, "kind"));
-			const std::string Answer = ReadAnswers(Question, Asked, Answers[Nth]);
-			if (Answer.empty() && MemberOf(Question, "needed") == FDocument(true))
+			if (Website::IsStep(Lines[Nth]))
 			{
-				RefuseAnswer(LOCTEXT("Needed", "\"{0}\" is still open."), Asked);
+				continue;
+			}
+			if (const std::optional<Website::FRule> Rule = Website::RuleOf(Form, Nth); Rule && !Website::IsAsked(*Rule, Given))
+			{
+				Given.emplace_back();
+				continue;
+			}
+			const FQuestion Question{.Line = &Lines[Nth], .Asked = TextIn(MemberOf(Lines[Nth], "title")), .Number = Given.size(), .Own = &Own};
+			const std::string Answer = ReadAnswers(Question, Answers[Question.Number]);
+			if (Answer.empty() && MemberOf(*Question.Line, "needed") == FDocument(true))
+			{
+				RefuseAnswer(EOwnWord::Needed, Question);
 			}
 			Written += Answer.size();
 			if (Written > LongestMessage)
 			{
-				throw FValidationError(LOCTEXT("TooLongTogether", "Your answers are too long together. Make them shorter, please."));
+				throw FValidationError(Own.TextOf(EOwnWord::TooLongTogether));
 			}
-			if (std::string* const First = PlaceFor(Kind, Out); (First != nullptr) && First->empty())
-			{
-				*First = Answer;
-			}
-			if (!Answer.empty())
-			{
-				Out.Text += (Out.Text.empty() ? "" : "\n\n") + std::string(Asked) + "\n" + Answer;
-			}
+			AddAnswer(Out, Question, Answer);
+			Given.emplace_back(Answer);
 		}
 		return Out;
 	}
@@ -224,42 +265,60 @@ namespace
 	}
 } // namespace
 
+const char* Website::FAnswerRefused::what() const noexcept
+{
+	return FValidationError::what();
+}
+
 Website::FTaken Website::TakeMessage(const FEnv& Env, const FDocument& Sent)
 {
 	const FDocument Site = PublishedSite(Env);
 	const FPlace Place = PlaceOf(Site, TextIn(MemberOf(Sent, "path")));
-	const std::string_view Path = Place.Path;
+	const FOwnWords Own(Site, LanguageRead(Site, Place.Language, Env.Lang()));
 	const std::string_view Id = TextIn(MemberOf(Sent, "form"));
-	const FRecordset Page = IsPagePath(Path) ? Base::Search(Env["website.page"], FDomain{{.Field = "path", .OperatorCode = ST_EQ, .Value = Path}, {.Field = "is_published", .OperatorCode = ST_EQ, .Value = true}}.Limit(1)) : Env["website.page"].Browse({});
-	// In the language it was shown in: what can be chosen has other words there.
-	const FDocument Content = InLanguage(Page.IsEmpty() ? FDocument() : Studio::Parsed(Page.Get("content").AsStr()), Place.Language);
+	const std::optional<FDocument> Page = PageSentFrom(Env, Site, Place, TextIn(MemberOf(Sent, "query")));
 	const FDocument Shared = InLanguage(Site, Place.Language);
-	const FDocument* const OnPage = FormIn(MemberOf(Content, "sections"), Id);
-	const FDocument* const Form = (OnPage != nullptr) ? OnPage : FormIn(MemberOf(Shared, "footer"), Id);
+	const FDocument* const OnPage = Page ? FormIn(*Page, Id) : nullptr;
+	const FDocument* const Form = (OnPage != nullptr) ? OnPage : FormIn(Shared, Id);
 	if (Form == nullptr)
 	{
-		return {.Status = 404, .What = LOCTEXT("NoForm", "This form is not here any more. Load the page again, please.").ToString(), .Onward = {}};
+		return {.Status = 404, .What = Own.TextOf(EOwnWord::NoForm), .Onward = {}};
 	}
 	const std::string_view Said = TextIn(MemberOf(*Form, "thanks"));
 	const std::string_view To = TextIn(MemberOf(*Form, "to"));
 	const auto Thanks = [&]
-	{ return FTaken{.Status = 200, .What = Said.empty() ? LOCTEXT("Thanks", "Thank you. We have your message.").ToString() : std::string(Said), .Onward = std::string(IsSafeLink(To) ? To : std::string_view())}; };
+	{ return FTaken{.Status = 200, .What = Said.empty() ? Own.TextOf(EOwnWord::Thanks) : std::string(Said), .Onward = std::string(IsSafeLink(To) ? To : std::string_view())}; };
 	if (!TextIn(MemberOf(Sent, "website")).empty()) // a field no person sees: a robot filled it in, and is not told
 	{
 		return Thanks();
 	}
-	const FAnswered Read = ReadForm(*Form, MemberOf(Sent, "answers"));
+	const FAnswered Read = ReadForm(*Form, Sent, Own);
 	if (Read.Text.empty())
 	{
-		throw FValidationError(LOCTEXT("NothingSaid", "Nothing is filled in yet."));
+		throw FValidationError(Own.TextOf(EOwnWord::NothingSaid));
 	}
 	if (IsTooMuch(Env))
 	{
-		return {.Status = 429, .What = LOCTEXT("TooMuch", "Many messages are arriving just now. Try again in a while, please.").ToString(), .Onward = {}};
+		return {.Status = 429, .What = Own.TextOf(EOwnWord::TooMuch), .Onward = {}};
 	}
 	const std::string_view Called = TextIn(MemberOf(*Form, "name"));
-	Base::Create(Env.Sudo()["website.message"], Env.Vals({{"name", Called.empty() ? LOCTEXT("Message", "Message").ToString() : std::string(Called)}, {"person", Read.Person}, {"email", Read.Email}, {"phone", Read.Phone}, {"answers", Read.Text}, {"path", Page.IsEmpty() ? std::string("/site") : AddressOf(Place)}}));
+	Base::Create(Env.Sudo()["website.message"], Env.Vals({{"name", Called.empty() ? LOCTEXT("Message", "Message").ToString() : std::string(Called)}, {"person", Read.Person}, {"email", Read.Email}, {"phone", Read.Phone}, {"answers", Read.Text}, {"path", Page ? AddressOf(Place) : std::string("/site")}}));
 	return Thanks();
+}
+
+bool FWebsiteMessage::OnWrite_Implementation(FSuper Super, FVals Vals)
+{
+	for (const FRecordset& Message : *this)
+	{
+		for (const std::string_view Said : {"name", "person", "email", "phone", "answers", "path"})
+		{
+			if (Vals.Has(Said) && Message.Get(Said).AsStr() != Vals.Get(Said).AsStr())
+			{
+				throw FUserError(LOCTEXT("StaysAsSent", "What a visitor wrote stays as it was sent."));
+			}
+		}
+	}
+	return Super(Vals);
 }
 
 bool FWebsiteMessage::MakeContact_Implementation()

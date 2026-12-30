@@ -5,10 +5,12 @@
 #include "Strata/Server.h"
 #include "access/Access.h"
 #include "basics/Values.h"
+#include "basics/Version.h"
 #include "models/Definitions.h"
 #include "models/Field.h"
 #include "models/ModelClass.h"
 #include "models/Registry.h"
+#include "server/ServerLive.h"
 #include "server/ServerReply.h"
 #include "server/ServerRequest.h"
 #include "storage/Store.h"
@@ -218,6 +220,15 @@ namespace Strata::Server
 			}
 		}
 
+		// What to use in place of a field or method that a later version no longer has.
+		void SayDeprecated(FJson& Json, std::string_view Kind, const std::string& Name)
+		{
+			if (std::string Text = Core::DeprecationOf(Kind, Name); !Text.empty())
+			{
+				Json["deprecated"] = std::move(Text);
+			}
+		}
+
 		FJson FieldJson(const FModelClass* Model, const Core::FField& Field)
 		{
 			FJson Json = FJson::object();
@@ -259,6 +270,7 @@ namespace Strata::Server
 			{
 				Json["kept_on"] = NameToText(Field.ParentModel);
 			}
+			SayDeprecated(Json, "field", Model->NameText + "." + Name);
 			if (IsAdministrator())
 			{
 				Json["apps"] = Field.Apps;
@@ -276,6 +288,7 @@ namespace Strata::Server
 			Json["order"] = Order.empty() ? "id" : Order;
 			Json["abstract"] = Model->bAbstract;
 			Json["transient"] = Model->bTransient;
+			SayDeprecated(Json, "model", Model->NameText);
 			return Json;
 		}
 
@@ -301,6 +314,7 @@ namespace Strata::Server
 				Method["args"] = std::move(Args);
 				Method["returns"] = SigName(MethodSignature & 15U);
 				Method["remote"] = IsCallableFromOutside(Model, Id, Name, MethodSignature);
+				SayDeprecated(Method, "method", Model->NameText + "." + Name);
 				if (IsAdministrator())
 				{
 					Method["apps"] = Model->Chains.AppsOf(Id); // newest override first
@@ -369,6 +383,7 @@ namespace Strata::Server
 	{
 		FJson Json = FJson::object();
 		Json["name"] = "strata";
+		Json["version"] = Core::StrataVersion;
 		Json["interface"] = STRATA_ABI_VERSION;
 		if (IsAdministrator())
 		{
@@ -382,6 +397,7 @@ namespace Strata::Server
 		Json["default_limit"] = DefaultLimit;
 		const FModelClass* const Inbox = ClientRequest.Env()->ModelRegistry->Get(FindPermanentName("mail.notification"));
 		Json["inbox"] = (Inbox != nullptr) && IsOperationAllowed(ClientRequest.Env(), Inbox, ST_PERM_READ); // whether the top bar's bell and clock have something to show this person
+		Json["screens"] = MarkOfScreens(ClientRequest.Env());                                               // to ask with whether any screen's XML was changed since (POST /api/live)
 		Json["languages"] = Host::Languages();                                                              // those the apps have texts for, besides the one they are written in
 		return Json;
 	}

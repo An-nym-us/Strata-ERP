@@ -2,6 +2,7 @@
 // how it is run.
 #include "views/ElementSearch.h"
 #include "Strata/Sdk.h"
+#include "views/ViewMarks.h"
 #include "views/WholeXml.h"
 #include "views/XmlShape.h"
 
@@ -663,7 +664,7 @@ namespace Strata::Core
 	bool IsAboutTheChange(const pugi::xml_attribute& Attribute)
 	{
 		const std::string_view Name = Attribute.name();
-		return Name == "position" || Name == "version" || (Name == "optional" && std::string_view(Attribute.value()) == "1");
+		return Name == "position" || Name == "version" || IsMark(Name) || (Name == "optional" && std::string_view(Attribute.value()) == "1");
 	}
 
 	void FViewWork::CountWork(size_t Cost)

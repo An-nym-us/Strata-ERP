@@ -11,11 +11,15 @@ namespace pugi
 namespace Strata::Core
 {
 
+	struct FEnv;
+	struct FViewKind;
+
 	// Refuses a view that is not what its type says or asks its model for what that does not have. It is checked as a
 	// client would get it: the whole of the view it changes, with the changes of every other.
 	void CheckView(const FRecordset& View);
-	// The same for a view put together already: `Top` is its outermost element, `Root` the view that stands on its own, and
-	// `View` the one a refusal names. FMissingPart when it names a field or method that is not there.
-	void CheckWhole(const FRecordset& View, const FRecordset& Root, const pugi::xml_node& Top);
+	// The same for a view put together already: `Top` is its outermost element, `Kind` what it is of, and `View` the one a
+	// refusal names. FMissingPart when it names a field or method that is not there. `Asker`: who is changing the view just now.
+	// In what the changes being edited had to do with (ViewMarks.h), a field kept from that user is one that is not there.
+	void CheckWhole(const FRecordset& View, const FViewKind& Kind, const pugi::xml_node& Top, FEnv* Asker = nullptr);
 
 } // namespace Strata::Core

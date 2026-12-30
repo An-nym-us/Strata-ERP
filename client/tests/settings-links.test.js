@@ -13,8 +13,8 @@ test('the Email section of Settings links to each of its six screens', () => {
   const app = findAll(record, 'app').find((node) => node.attrs.name === 'mail')
   const pages = settingsPages({ children: [app] }, {})
   assert.deepEqual([pages[0].name, pages[0].label], ['mail', 'Email'])
-  assert.deepEqual(pages[0].blocks.map((block) => block.title), ['Email screens'])
-  const actions = pages[0].blocks[0].settings.flatMap((setting) => setting.actions)
+  assert.deepEqual(pages[0].blocks.map((block) => block.title), ['How email stands', 'Email screens'])
+  const actions = pages[0].blocks[1].settings.flatMap((setting) => setting.actions)
   assert.deepEqual(actions.map((action) => action.label), ['Mail Servers', 'Emails', 'Incoming Mailboxes', 'Email Texts', 'Email Addresses', 'Mail Providers'])
   assert.deepEqual(actions.map((action) => action.id), [
     '%(action_mail_server)d',

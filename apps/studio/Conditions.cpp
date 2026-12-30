@@ -19,7 +19,9 @@ namespace Studio
 {
 	namespace
 	{
-		constexpr std::array<std::string_view, 10> Operators{{"=", "!=", "<", "<=", ">", ">=", "ilike", "not ilike", "in", "not in"}};
+		constexpr std::array<std::string_view, 11> Operators{{"=", "!=", "<", "<=", ">", ">=", "ilike", "not ilike", "=ilike", "in", "not in"}};
+		constexpr std::array<std::string_view, 6> PrintOperators{{"=", "!=", "<", "<=", ">", ">="}};
+		constexpr size_t MostPrintRules = 5;
 		constexpr size_t MostConditions = 200; // in one list, in a whole filter, and values of one condition
 		constexpr size_t LongestPath = 200;    // letters of the way to a field through linked records: a dozen long names
 
@@ -108,6 +110,48 @@ namespace Studio
 			return "(" + Quoted(Condition[0].get<std::string>()) + ", " + Quoted(Operator) + ", " + Value + ")";
 		}
 
+		// What follows is asked of conditions that ConditionsText took: nothing in them has to be looked at twice.
+
+		// Adds that a field has one of these values, or none of them.
+		void AddAmong(FDomain& Out, const std::string& Field, const FDocument& Values, bool bNone)
+		{
+			if (bNone)
+			{
+				Out.Operator(ST_NOT);
+			}
+			if (Values.empty())
+			{
+				Out.Operator(ST_NOT).Operator(ST_TRUE); // nothing is among none
+			}
+			for (size_t Index = 1; Index < Values.size(); ++Index)
+			{
+				Out.Operator(ST_OR);
+			}
+			for (const FDocument& Value : Values)
+			{
+				Out.Where(Field, ST_EQ, PlainValue(Value));
+			}
+		}
+
+		void AddCondition(FDomain& Out, const FDocument& Condition)
+		{
+			static constexpr std::array<st_op, 9> Compares{{ST_EQ, ST_NE, ST_LT, ST_LE, ST_GT, ST_GE, ST_ILIKE, ST_NOT_ILIKE, ST_EQ_ILIKE}}; // as Operators begins
+			const std::string Field = Condition[0].get<std::string>();
+			const std::string Operator = Condition[1].get<std::string>();
+			if (LeadsFurther(Operator))
+			{
+				Out.WhereLinkedNamed(Detail::MakePermanentName(Field), Operator == "not any", ConditionsDomain(Condition[2]));
+			}
+			else if (Operator.ends_with("in"))
+			{
+				AddAmong(Out, Field, Condition[2], Operator == "not in");
+			}
+			else
+			{
+				Out.Where(Field, Compares.at(NumberAs<size_t>(std::ranges::find(Operators, Operator) - Operators.begin())), PlainValue(Condition[2]));
+			}
+		}
+
 		// Adds the fields of `Conditions` to `Out`, each by the way to it, which begins with `Way`. How long a way is and how
 		// many there are is asked before one is written: conditions within conditions repeat the way to all that is in them.
 		void GatherFields(const FDocument& Conditions, const std::string& Way, std::vector<std::string>& Out)
@@ -129,10 +173,37 @@ namespace Studio
 		}
 	} // namespace
 
-	bool IsPlainName(std::string_view Name)
+	FValue PlainValue(const FDocument& Value)
 	{
-		return !Name.empty() && std::ranges::all_of(Name, [](char Letter) noexcept
-		{ return (Letter >= 'a' && Letter <= 'z') || (Letter >= 'A' && Letter <= 'Z') || (Letter >= '0' && Letter <= '9') || Letter == '_' || Letter == '.' || Letter == '-'; });
+		if (const auto* const Text = Value.get_ptr<const std::string*>())
+		{
+			return FValue(std::string_view(*Text));
+		}
+		if (IsTooGreat(Value))
+		{
+			RefuseRules();
+		}
+		return Value.is_boolean() ? FValue(Value.get<bool>()) : Value.is_number_integer() ? FValue(Value.get<int64_t>())
+		                                                                                  : FValue(Value.get<double>());
+	}
+
+	FDomain ConditionsDomain(const FDocument& Conditions)
+	{
+		ConditionsText(Conditions); // refuses all that is not whole and plain
+		FDomain Out;
+		for (const FDocument& One : Conditions)
+		{
+			if (One.is_string())
+			{
+				Out.Operator(One == "|" ? ST_OR : One == "&" ? ST_AND
+				                                             : ST_NOT);
+			}
+			else
+			{
+				AddCondition(Out, One);
+			}
+		}
+		return Out;
 	}
 
 	std::string ConditionsText(const FDocument& Conditions)
@@ -165,6 +236,25 @@ namespace Studio
 			RefuseRules();
 		}
 		return "[" + Out + "]";
+	}
+
+	std::string PrintRulesText(const FDocument& Rules)
+	{
+		if (!Rules.is_array() || Rules.size() > MostPrintRules)
+		{
+			RefuseRules();
+		}
+		std::string Out;
+		for (const FDocument& Rule : Rules)
+		{
+			Out += Out.empty() ? "" : ", ";
+			Out += ConditionText(Rule);
+			if (std::ranges::find(PrintOperators, Rule[1].get<std::string>()) == PrintOperators.end() || IsTooGreat(Rule[2]))
+			{
+				RefuseRules();
+			}
+		}
+		return Out.empty() ? Out : "[" + Out + "]";
 	}
 
 	std::vector<std::string> FieldsIn(const FDocument& Conditions)

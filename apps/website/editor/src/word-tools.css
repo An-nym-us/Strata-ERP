@@ -1,0 +1,35 @@
+/* The bar over words that are typed on the page (WordTools.vue) and its windows, and how the words look in their box, which the
+   stylesheet of the page does not reach: the same sizes, colours and lists as StylesheetWords.h has. */
+.ws-tools { flex-direction: column; }
+.ws-tools .ws-tool-row { display: flex; flex-wrap: wrap; gap: 2px; }
+@media not (pointer: coarse) { .ws-tools .ws-tool-row button { width: 30px; } }
+.ws-tools .ws-tool-row button:is([aria-pressed='true'], [aria-expanded='true']) { background: var(--hover); color: var(--accent); box-shadow: inset 0 -2px var(--accent); }
+.ws-tools button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ws-tools > :is(.ws-word-look, .ws-word-link) { position: absolute; z-index: 1; top: calc(100% + 4px); inset-inline-start: -1px; box-sizing: border-box; width: max-content; max-width: 100%; padding: 4px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 22px rgb(0 0 0 / .35); }
+.ws-tools.upwards > :is(.ws-word-look, .ws-word-link) { top: auto; bottom: calc(100% + 4px); }
+.ws-tools > .ws-word-look { min-width: 180px; }
+.ws-tools .ws-word-look button { display: flex; align-items: center; gap: 8px; width: 100%; height: auto; min-height: 30px; padding: 3px 8px; text-align: start; }
+.ws-tools .ws-word-look button span { flex: 1; }
+.ws-tools .ws-word-look small { max-width: 260px; padding: 4px 8px; color: var(--ink-soft); }
+.ws-tools .ws-word-colour { width: 16px; height: 16px; border: 1px solid var(--line-strong); border-radius: 50%; background: currentcolor; }
+.ws-tools > .ws-word-link { flex-flow: column; gap: 6px; width: 246px; padding: 8px; }
+.ws-tools .ws-word-link :is(input:not([type='checkbox']), select) { width: 100%; }
+.ws-tools .ws-word-link > button { align-self: flex-end; width: auto; padding: 0 14px; background: var(--accent); color: var(--paper); }
+.ws-tools .ws-word-link .ws-link-new button { width: auto; padding: 0 10px; }
+.ws-tools .ws-word-link > button:hover { background: var(--accent); color: var(--paper); filter: brightness(1.1); }
+:is(.ws-words, .ws-word-look) .words-small { font-size: .85em; }
+:is(.ws-words, .ws-word-look) .words-large { font-size: 1.25em; }
+:is(.ws-words, .ws-word-look) .words-larger { font-size: 1.6em; line-height: 1.25; }
+:is(.ws-words, .ws-word-look) .words-largest { font-size: 2.1em; line-height: 1.15; }
+.ws-words.heading .words-larger { font-size: 1.35em; }
+.ws-words.heading .words-largest { font-size: 1.6em; }
+:is(.ws-words, .ws-tools) { --in-rest: currentcolor; --in-main: currentcolor; --in-second: currentcolor; --in-spark: currentcolor; } /* until the bar says others */
+.ws-word-look .in-rest { color: var(--in-rest); }
+:is(.ws-words, .ws-word-look) .in-main { color: var(--in-main); }
+:is(.ws-words, .ws-word-look) .in-second { color: var(--in-second); }
+:is(.ws-words, .ws-word-look) .in-spark { color: var(--in-spark); }
+.ws-words a { color: inherit; }
+.ws-words :is(p, ul, ol) { margin: 0; }
+.ws-words > * + :is(p, ul, ol) { margin-top: .6em; }
+.ws-words :is(ul, ol) { padding-inline-start: 1.4em; }
+.ws-words li + li { margin-top: .25em; }

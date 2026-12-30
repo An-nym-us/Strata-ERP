@@ -8,7 +8,7 @@
             <form string="Mailbox">
                 <header>
                     <button name="action_sign_in" string="Sign in" type="object" class="oe_highlight" invisible="not provider_id"/>
-                    <button name="test_connection" string="Try it" type="object"/>
+                    <button name="test_connection" string="Try it" type="object" help="Connects and logs in. Nothing is fetched."/>
                 </header>
                 <sheet>
                     <group>
@@ -18,6 +18,7 @@
                             <field name="server" placeholder="imap.example.com"/>
                             <field name="encryption"/>
                             <field name="port"/>
+                            <p class="muted">Your provider's help pages name them, often under "IMAP". Most take TLS on port 993.</p>
                         </group>
                         <group name="login" string="Login">
                             <field name="provider_id"/>
@@ -25,15 +26,18 @@
                             <field name="user" placeholder="mail@example.com"/>
                             <field name="has_password" invisible="1"/>
                             <field name="password" invisible="provider_id" widget="password" options="{'kept': 'has_password'}"/>
+                            <p class="muted" invisible="provider_id">Many providers ask for an app password here, made in the account there.</p>
+                            <p class="muted" invisible="not provider_id">Save, then press Sign in: you allow it on the provider's own page, and Strata never sees the password.</p>
                         </group>
                         <group name="seen" string="How it goes">
                             <field name="date"/>
-                            <field name="error_message"/>
+                            <field name="error_message" invisible="not error_message"/>
                             <field name="note" invisible="not note"/>
                             <field name="active"/>
                         </group>
                         <group name="trust" string="Own certificate">
                             <field name="certificate"/>
+                            <p class="muted">Only for a server that signs its own certificate, as one in your own network may. Leave it empty for a provider's.</p>
                         </group>
                     </group>
                 </sheet>
@@ -65,6 +69,7 @@
                         <field name="alias_name" placeholder="support@example.com"/>
                         <field name="alias_model"/>
                         <field name="company_id"/>
+                        <p class="muted">Each letter to this address makes a new record of that kind. Your email provider has to deliver the address into a mailbox that stands under Incoming Mailboxes.</p>
                     </group>
                 </sheet>
             </form>
@@ -110,6 +115,7 @@
                             <field name="new_kind" invisible="state not in ('unsorted', 'aside')"/>
                             <field name="reason" invisible="not reason"/>
                             <field name="problem" invisible="not problem"/>
+                            <p class="muted" invisible="state not in ('unsorted', 'aside')">Choose the record it belongs on, or what to make of it, then press the button that appears above.</p>
                         </group>
                     </group>
                     <field name="body" nolabel="1"/>
@@ -153,17 +159,20 @@
         <field name="name">Incoming Mailboxes</field>
         <field name="res_model">fetchmail.server</field>
         <field name="view_mode">list,form</field>
+        <field name="help" type="html"><p>No mailbox yet, so answers from customers do not come onto their records. Create one for the mailbox your company's address belongs to.</p></field>
     </record>
     <record id="action_mail_alias" model="ir.actions.act_window">
         <field name="name">Email Addresses</field>
         <field name="res_model">mail.alias</field>
         <field name="view_mode">list,form</field>
+        <field name="help" type="html"><p>No addresses yet. Each letter to an address given here makes a new record, a support ticket for example.</p></field>
     </record>
     <record id="action_mail_received" model="ir.actions.act_window">
         <field name="name">Emails to Sort</field>
         <field name="res_model">mail.received</field>
         <field name="view_mode">list,form</field>
         <field name="context">{'search_default_to_sort': 1}</field>
+        <field name="help" type="html"><p>Nothing to sort. Letters that answer no record and came to no address that makes one wait here for somebody to place them.</p></field>
     </record>
     <menuitem id="menu_mail_received_root" name="Emails to Sort" action="action_mail_received" sequence="90" web_icon="mail,static/icon.svg" groups="mail.group_mail_sorter,base.group_system"/>
 </odoo>

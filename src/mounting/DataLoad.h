@@ -5,6 +5,7 @@
 
 #include <Strata/Base.h>
 
+#include <cstddef>
 #include <set>
 #include <string>
 #include <string_view>
@@ -15,6 +16,9 @@ namespace Strata::Core
 {
 
 	struct FEnv;
+
+	// The most bytes a file has that a data file names with file="...". The build refuses a larger one, too (cmake/StrataApp.cmake).
+	inline constexpr size_t LargestPackedFile = size_t{1024} * 1024;
 
 	// What the files of one app gave so far, in one environment. Reading a file is its format's work (DataFormats.h).
 	class FDataLoad
@@ -34,14 +38,26 @@ namespace Strata::Core
 		{
 			Place = NewPlace;
 		}
+		[[nodiscard]] const std::string& WhereNow() const noexcept
+		{
+			return Place;
+		}
 		[[noreturn]] void Fail(const std::string& Why) const;
 
 		// The model of this name; `Where` names it, for when records cannot be given for it.
 		const FModelClass* ModelOf(const std::string& Name, const std::string& Where) const;
+		// The bytes of a file packed into the app's own library, written as Odoo does with the app before it
+		// ("sale/static/terms.html"). Only its name is compared with those of the packed files: nothing is opened, so no
+		// path leads to a file of the server or of another app. Fails when there is none, or it is larger than LargestPackedFile.
+		[[nodiscard]] std::string_view PackedFile(std::string_view Path) const;
 		// The record an external id names; fails when there is none.
 		const FReferred& RecordOf(std::string_view Id);
 		// Makes the record an external id names, or updates it when it is there already.
 		void MakeOrUpdateRecord(const FModelClass* Model, const std::string& Id, const FVals& Values);
+		// Gives a record that another app's files gave until now, or this app's under another id, the id it has from now on, so that
+		// it is updated instead of made anew: what leads to it, and what a sequence counted, stays. Nothing when there is none, or
+		// when the new id has its record already.
+		void TakeOver(const FModelClass* Model, const std::string& Id, const std::string& Formerly);
 		// Deletes the record an external id names, with the id; nothing when there is none.
 		void DeleteRecord(std::string_view Id);
 		// The records an app's files gave before and give no more go away, newest

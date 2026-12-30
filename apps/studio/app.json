@@ -3,5 +3,5 @@
   "version": "1.0",
   "summary": "Arrange any screen by dragging, try it in a draft, publish it and take it back",
   "depends": [],
-  "data": ["security/ir.model.access.csv", "views/studio_menus.xml", "views/studio_screens.xml"]
+  "data": ["security/ir.model.access.csv", "data/ir_cron_data.xml", "views/studio_menus.xml", "views/studio_screens.xml"]
 }

@@ -257,10 +257,10 @@ test('a letter waits for the document that is being made for it, and keeps the f
   assert.equal(letter.making, 2)
   asked[1].answer({ id: 3 })
   await making[1]
-  assert.deepEqual([letter.making, letter.files], [1, [{ id: 1 }, { id: 3 }]])
+  assert.deepEqual([letter.making, letter.files], [1, [{ id: 1 }, { id: 3, document: 8 }]])
   asked[0].refuse(new Error('no'))
   await making[0]
-  assert.deepEqual([letter.making, letter.files, state.message.text], [0, [{ id: 1 }, { id: 3 }], 'no'], 'one that cannot be made does not hold the letter back')
+  assert.deepEqual([letter.making, letter.files, state.message.text], [0, [{ id: 1 }, { id: 3, document: 8 }], 'no'], 'one that cannot be made does not hold the letter back')
   const last = got.attach({ id: 7 })
   close() // a note is written instead: the letter is there still, and waits no longer than for its document
   asked[2].answer({ id: 4 })

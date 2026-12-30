@@ -67,7 +67,9 @@ export function sharedDifferences(before, after, nameOf) {
     [same(before.menu, after.menu), t('The menu changed')],
     [same(before.notice, after.notice), after.notice.title ? t('A notice above every page: {0}', after.notice.title) : t('The notice is gone')],
     [same(before.languages || [], after.languages || []), t('The languages of the website changed')],
+    [(before.first_visit === 'written') === (after.first_visit === 'written'), after.first_visit === 'written' ? t('A first visit no longer goes by the language of the browser') : t('A first visit goes by the language of the browser')],
     [same(before.texts || {}, after.texts || {}), t('A translation changed')],
+    [same(before.own_words || {}, after.own_words || {}), t('The small words of the website changed')],
     [before.copyright === after.copyright && same(before.footer, after.footer), t('The footer changed')],
   ]
   return [...said.filter(([isSame]) => !isSame).map(([, words]) => `${words} (${t('on every page')})`), ...pieceChanges(before.footer, after.footer, nameOf)]

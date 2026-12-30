@@ -1,24 +1,28 @@
 <script>
-// Typing in a page's words where they stand, in the letters they have there, with bold, italic, marked words and links.
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { StudioIcon, notify, t } from 'studio-kit'
+// The box in which words of the page are typed where they stand, in the letters they have there. It stays the same box while one goes on
+// from words to words, or a phone would put its keyboard away. Its bar is WordTools.vue with LineTools.vue in it, what is pasted into it
+// comes through pasting.js, and what its keys do is `typing.does` (typing-on-page.js).
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-import LinkPicker from './LinkPicker.vue'
-import { LINK, readRuns, show } from './runs.js'
+import LineTools from './LineTools.vue'
+import WordTools from './WordTools.vue'
+import { putCursor, wordsAround } from './cursor-in-words.js'
+import { pasteInto } from './pasting.js'
+import { plain, readRuns, show } from './runs.js'
+
+// What a phone's keyboard tells of Backspace as well, which tells no key.
+const BACK = ['deleteContentBackward', 'deleteWordBackward', 'deleteSoftLineBackward', 'deleteHardLineBackward']
 
 export default {
   name: 'WordsOnPage',
-  components: { LinkPicker, StudioIcon },
+  components: { LineTools, WordTools },
   props: { typing: Object, place: Object },
   emits: ['done', 'said'],
 
   setup(props, { emit, expose }) {
     expose({})
     const box = ref(null)
-    const tools = ref(null)
-    const fit = ref({}) // how the tools are kept within the page
-    const link = ref(null) // where the marked words shall lead, null while nobody asks
-    let chosen = null // what was marked when the link was asked for
+    const hasRows = computed(() => ['runs', 'long'].includes(props.typing.kind))
     let done = false
     const finish = () => {
       if (!done) {
@@ -28,89 +32,70 @@ export default {
     }
     // What is typed is in the draft at once, so that nothing is lost when the page is left in the middle of a word.
     const say = () => done || emit('said', readRuns(box.value))
-    const make = (what) => document.execCommand(what)
-    // Takes the mark off every marked piece the choice reaches; the browser's own command leaves a <mark> as it is.
-    const takeMarks = (selection, { startContainer, startOffset, endContainer, endOffset }) => {
-      const marked = [...box.value.querySelectorAll('mark, [style*="background-color"]')].filter((one) => selection.containsNode(one, true))
-      marked.forEach((one) => (one.matches('mark') ? one.replaceWith(...one.childNodes) : (one.style.backgroundColor = '')))
-      if (startContainer.isConnected && endContainer.isConnected) {
-        selection.setBaseAndExtent(startContainer, startOffset, endContainer, endOffset)
-      }
-      say()
+    // 'kept': the cursor stays where it is, before the same words as it was.
+    const fill = () => {
+      const { runs, caret } = props.typing
+      const next = caret === 'kept' ? Math.max(0, plain(runs).length - wordsAround(box.value).after.length) : caret
+      show(runs, box.value)
+      putCursor(box.value, next)
     }
-    // Marks the words that are chosen, or takes the mark away where they begin with one.
-    const mark = () => {
-      const selection = getSelection()
-      if (!selection.rangeCount || selection.isCollapsed) {
-        notify(t('Choose the words to mark first.'))
+    // Words that are chosen, as all are where Tab led to, stay: they stand before the cursor then.
+    const enter = (event, isForced) => {
+      if (wordsAround(box.value).isChosen) {
+        getSelection().collapseToEnd()
+      }
+      if (props.typing.does.enter({ ...wordsAround(box.value), isForced })) {
+        event.preventDefault()
+      }
+    }
+    // While letters of Japanese or Chinese are put together, these keys are the keyboard's own.
+    const press = (event) => {
+      if (event.isComposing) {
         return
       }
-      const range = selection.getRangeAt(0)
-      const chosenWords = document.createElement('div')
-      chosenWords.append(range.cloneContents())
-      const [first] = readRuns(chosenWords)
-      const inner = range.commonAncestorContainer
-      const around = (inner.nodeType === Node.ELEMENT_NODE ? inner : inner.parentElement).closest('.ws-words mark, .ws-words [style*="background-color"]')
-      const isMarked = (first && first.m) || (around && !['transparent', 'rgba(0, 0, 0, 0)'].includes(around.style.backgroundColor))
-      if (isMarked) {
-        takeMarks(selection, range)
-      } else {
-        document.execCommand('hiliteColor', false, '#ffd23f')
+      if (event.key === 'Tab') {
+        event.preventDefault()
+        props.typing.does.step(event.shiftKey ? -1 : 1)
+      } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+        enter(event, true)
       }
     }
-    const askLink = () => {
-      const selection = getSelection()
-      chosen = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null
-      const around = chosen && chosen.startContainer.parentElement.closest('.ws-words a')
-      if (chosen && chosen.collapsed) {
-        if (!around) {
-          notify(t('Mark the words that shall lead somewhere first.'))
-          return
+    const change = (event) => {
+      if (event.isComposing) {
+        return
+      }
+      if (event.inputType === 'insertParagraph' || (event.inputType === 'insertLineBreak' && !hasRows.value)) {
+        enter(event, false)
+      } else if (BACK.includes(event.inputType)) {
+        const { before, isChosen } = wordsAround(box.value)
+        if (!before && !isChosen) {
+          event.preventDefault()
+          props.typing.does.back()
         }
-        chosen.selectNodeContents(around)
       }
-      link.value = around ? around.getAttribute('href') : ''
     }
-    const setLink = () => {
-      const selection = getSelection()
-      box.value.focus()
-      selection.removeAllRanges()
-      if (chosen) {
-        selection.addRange(chosen)
-      }
-      document.execCommand(LINK.test(link.value) ? 'createLink' : 'unlink', false, link.value)
-      link.value = null
-    }
-    // Pasted words come without the looks they had elsewhere.
-    const paste = (event) => document.execCommand('insertText', false, event.clipboardData.getData('text/plain'))
     const outside = (event) => event.target.closest('.ws-typing') || finish()
-    async function keepWithin() {
-      const page = tools.value.closest('.ws-page').getBoundingClientRect()
-      fit.value = { maxWidth: `${page.width}px` }
-      await nextTick()
-      const over = tools.value ? tools.value.getBoundingClientRect().right - page.right : 0
-      fit.value = { ...fit.value, ...(over > 0 ? { marginLeft: `${-over}px` } : {}) }
-    }
-    watch(link, keepWithin, { flush: 'post' })
     onMounted(() => {
-      keepWithin()
-      show(props.typing.runs, box.value)
-      box.value.focus()
-      getSelection().selectAllChildren(box.value)
+      fill()
       addEventListener('pointerdown', outside, true)
     })
+    watch(
+      () => props.typing.runs,
+      () => {
+        fill()
+        box.value.scrollIntoView({ block: 'nearest' })
+      },
+      { flush: 'post' },
+    )
     onBeforeUnmount(() => removeEventListener('pointerdown', outside, true))
-    return { box, tools, fit, link, finish, say, make, mark, askLink, setLink, paste, t }
+    return { box, hasRows, finish, say, press, change, pasteInto }
   },
 }
 </script>
 
 <template>
-  <div class="ws-typing" :style="{...place, height: 'auto', minHeight: place.height}" @pointerdown.stop @dblclick.stop>
-    <div ref="tools" class="ws-tools" :class="{below: typing.box.top < 50}" :style="fit" @mousedown="$event.target.closest('select, input') || $event.preventDefault()">
-      <template v-if="link === null"><template v-if="!typing.isPlain"><button type="button" :title="t('Bold')" @click="make('bold')"><StudioIcon name="bold" /></button><button type="button" :title="t('Italic')" @click="make('italic')"><StudioIcon name="italic" /></button><button type="button" :title="t('Marked')" @click="mark"><StudioIcon name="marker" /></button><button type="button" :title="t('Link')" @click="askLink"><StudioIcon name="link" /></button></template><button type="button" :title="t('Done')" @click="finish"><StudioIcon name="tick" /></button></template>
-      <form v-else @submit.prevent="setLink"><LinkPicker v-model="link" :none="t('No link')" /><button type="submit" :title="t('Done')"><StudioIcon name="tick" /></button></form>
-    </div>
-    <div ref="box" class="ws-words" contenteditable="true" spellcheck="true" :style="typing.style" @input="say" @keydown.esc.stop.prevent="finish" @keydown.enter="($event.ctrlKey || typing.isPlain) && ($event.preventDefault(), finish())" @paste.prevent="paste" />
+  <div class="picked ws-typing" :style="{...place, height: 'auto', minHeight: place.height}" @pointerdown.stop @dblclick.stop>
+    <WordTools :box="box" :typing="typing" @changed="say" @done="finish"><LineTools v-if="typing.acts" :acts="typing.acts" @act="typing.does.act($event)" /></WordTools>
+    <div ref="box" class="ws-words" contenteditable="true" spellcheck="true" role="textbox" :aria-label="typing.label" :aria-multiline="hasRows" :inputmode="typing.kind === 'number' ? 'numeric' : null" :style="typing.style" @input="say" @keydown.esc.stop.prevent="finish" @keydown="press" @beforeinput="change" @paste.prevent="pasteInto($event, typing.isPlain)" />
   </div>
 </template>

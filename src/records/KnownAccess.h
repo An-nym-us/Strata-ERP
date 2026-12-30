@@ -108,7 +108,18 @@ namespace Strata::Core
 		}
 		void AskAgain() noexcept
 		{
-			++SeenEpoch;
+			SeenEpoch = ++LastEpoch;
+		}
+		// Another company was at work for a while, and the one of before is again: what was known then holds as it did, unless
+		// what the user may read changed meanwhile.
+		void GoBackTo(uint64_t Before, uint64_t Since) noexcept
+		{
+			if (SeenEpoch != Since)
+			{
+				AskAgain();
+				return;
+			}
+			SeenEpoch = Before;
 		}
 
 		// The companies the user is working in (Odoo's allowed_company_ids), the current one first; none: all of theirs. Set by
@@ -170,6 +181,7 @@ namespace Strata::Core
 		std::optional<FOwnSettings> HeldOwnSettings{};
 		std::vector<st_id> Working{};
 		uint64_t SeenEpoch = 1;
+		uint64_t LastEpoch = 1; // the highest there was: no number is given twice
 		uint64_t Written = 0;
 		bool bWritten = false;
 		bool bPlanning = false;

@@ -4,8 +4,8 @@
 //
 //   node tools/interface.mjs            say what would break an app that is in use
 //   node tools/interface.mjs --release  keep the interface as it is now: a folder in tests/released with today's
-//                                       headers and the app tests/fixtures/Kept.cpp. Then build, run tools\test.ps1 -Accept
-//                                       (it writes the folder's two texts) and go on with the next number
+//                                       headers and the apps tests/fixtures/Kept.cpp and KeptFiles.cpp. Then build, run tools\test.ps1 -Accept
+//                                       (it writes the folder's three texts) and go on with the next number
 //
 // Before the first release there is no such folder, and nothing an app could rely on.
 //
@@ -242,6 +242,7 @@ export function release(source = root) {
   const headers = packed(headersOf(source))
   mkdirSync(folder, { recursive: true })
   cpSync(join(source, 'tests/fixtures/Kept.cpp'), join(folder, 'App.cpp'))
+  cpSync(join(source, 'tests/fixtures/KeptFiles.cpp'), join(folder, 'Files.cpp'))
   writeFileSync(join(folder, 'headers.tar.gz'), headers)
   return version
 }

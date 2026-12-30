@@ -10,6 +10,7 @@ import { session } from '../server/api.js'
 import { printing } from '../documents/printing.js'
 import { theSearch } from './search.js'
 import { device } from '../shared/device.js'
+import { formatNumber } from '../server/moments.js'
 import { t } from '../shared/texts.js'
 import { listColumns, offered } from '../views/views.js'
 import ExportDialog from '../exchange/ExportDialog.vue'
@@ -27,8 +28,9 @@ export default {
     ExportDialog, GearMenu, ImportDialog, LowBar, RouterLink, SearchBox, ViewIcon,
   },
 
-  // phone, which shows no column heads to press, offers to sort by
-  props: { crumbs: { type: Array, default: () => [] }, title: String, picked: { type: Array, default: () => [] }, acts: { type: Array, default: () => [] }, sorts: { type: Array, default: () => [] } },
+  // `shown`: where a list shows only some of what it finds, { count, ids(): asks for them }: then the gear puts those in a file, and no
+  // others. `sorts`: what a phone, which shows no column heads to press, offers to sort by
+  props: { crumbs: { type: Array, default: () => [] }, title: String, picked: { type: Array, default: () => [] }, acts: { type: Array, default: () => [] }, sorts: { type: Array, default: () => [] }, shown: { type: Object, default: null } },
 
   setup(props, { expose }) {
     expose({})
@@ -45,6 +47,14 @@ export default {
       what.value = ids ? { ids } : { domain: search.domain(), order: search.view.order || undefined }
       dialog.value = 'export'
     }
+    const exportShown = async () => {
+      const ids = await props.shown.ids()
+      if (ids) {
+        exportThem([...ids])
+      }
+    }
+    const exportMost = computed(() => (props.shown ? { label: t('Export the {0} shown', formatNumber(props.shown.count)), run: exportShown } : { label: t('Export all'), run: () => exportThem(null) }))
+    const listTitle = computed(() => (props.picked.length ? (props.shown ? t('The list') : t('All of them')) : ''))
     const gear = computed(() => [
       ...(props.picked.length ? [printing(search.action.res_model, documents, [...props.picked], printers)] : []),
       {
@@ -52,8 +62,8 @@ export default {
         items: props.picked.length ? [...(session.user.may_export ? [{ label: t('Export'), run: () => exportThem([...props.picked]) }] : []), ...props.acts] : [],
       },
       {
-        title: props.picked.length ? t('All of them') : '',
-        items: [...(offered(list, may).create && session.user.may_import ? [{ label: t('Import records'), run: () => (dialog.value = 'import') }] : []), ...(session.user.may_export ? [{ label: t('Export all'), run: () => exportThem(null) }] : [])],
+        title: listTitle.value,
+        items: [...(offered(list, may).create && session.user.may_import ? [{ label: t('Import records'), run: () => (dialog.value = 'import') }] : []), ...(session.user.may_export ? [exportMost.value] : [])],
       },
     ])
     const showThem = (ids) => {

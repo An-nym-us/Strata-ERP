@@ -252,3 +252,39 @@ button.state-mark:not(:disabled) {
   color: var(--ink);
   background: var(--accent-soft);
 }
+
+/* A value drawn as a pill: a state on a list, a form or a phone's card. */
+/* What a form tells whoever reads it, in the tone its view gives it: a customer over their credit limit. */
+.banner {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, var(--paper));
+  border-left: 4px solid var(--tone);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tone) 14%, var(--paper));
+}
+
+.banner.danger {
+  --tone: var(--danger);
+}
+
+.pill {
+  display: inline-block;
+  max-width: 100%;
+  height: 22px;
+  vertical-align: middle;
+  padding: 0 10px;
+  overflow: hidden;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--tone) 22%, var(--paper));
+  color: color-mix(in srgb, var(--tone) 55%, var(--ink));
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pill.danger {
+  --tone: var(--danger);
+}

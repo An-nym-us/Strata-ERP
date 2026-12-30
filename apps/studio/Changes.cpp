@@ -1,5 +1,7 @@
 // Turning a person's changes to a screen into an inheriting view (Changes.h). What a change may say is a closed list: the
 // view is written here, never by the person.
+#include "Buttons.h"
+#include "ChangeParts.h"
 #include "Changes.h"
 #include "Conditions.h"
 #include "Strata/Sdk.h"
@@ -22,11 +24,11 @@ namespace Studio
 	namespace
 	{
 		// The elements that can be picked, and the attributes that can be set on them.
-		constexpr std::array<std::string_view, 19> Tags{{"field", "group", "page", "button", "notebook", "separator", "sheet", "header", "form", "list", "graph", "pivot", "calendar", "gantt", "kanban", "card", "footer", "search", "filter"}};
-		constexpr std::array<std::string_view, 4> Makeable{{"group", "notebook", "page", "separator"}};                                           // new ones, beside fields
-		constexpr std::array<std::string_view, 9> Outermost{{"form", "list", "graph", "pivot", "calendar", "gantt", "kanban", "search", "card"}}; // and a board's one card
-		constexpr std::array<std::string_view, 4> Closed{{"field", "button", "separator", "filter"}};                                             // nothing is put into these
-		constexpr std::array<std::string_view, 4> Words{{"string", "help", "placeholder", "sum"}};                                                // sum: a column with its total under it, called so
+		constexpr std::array<std::string_view, 23> Tags{{"box", "field", "group", "page", "button", "notebook", "separator", "sheet", "header", "form", "list", "graph", "pivot", "calendar", "gantt", "kanban", "card", "footer", "search", "filter", "document", "title", "p"}};
+		constexpr std::array<std::string_view, 4> Makeable{{"group", "notebook", "page", "separator"}};                                                        // new ones, beside fields
+		constexpr std::array<std::string_view, 10> Outermost{{"form", "list", "graph", "pivot", "calendar", "gantt", "kanban", "search", "card", "document"}}; // and a board's one card
+		constexpr std::array<std::string_view, 5> Closed{{"field", "button", "separator", "filter", "p"}};                                                     // nothing is put into these
+		constexpr std::array<std::string_view, 4> Words{{"string", "help", "placeholder", "sum"}};                                                             // sum: a column with its total under it, called so
 		constexpr std::array<std::string_view, 3> Switches{{"invisible", "readonly", "required"}};
 		// What a chart, a table or a calendar is drawn from: attributes that name a field, and those of a few values.
 		constexpr std::array<std::string_view, 5> FieldNames{{"date_start", "date_stop", "color", "default_group_by", "highlight_color"}};
@@ -34,20 +36,43 @@ namespace Studio
 		constexpr std::array<std::string_view, 6> Parts{{"hour", "day", "week", "month", "quarter", "year"}}; // of the calendar
 		constexpr std::array<std::string_view, 15> Chosen{{"bar", "line", "pie", "row", "col", "measure", "hour", "day", "week", "month", "quarter", "year", "asc", "desc", "0"}};
 
-		template <size_t Count>
-		bool IsAmong(const std::array<std::string_view, Count>& Known, std::string_view Asked)
+		// What else can be set: an attribute, the tags it is for and the values it takes, with a blank between them. No values: the name of a field.
+		struct FSetting
 		{
-			return std::ranges::find(Known, Asked) != Known.end();
-		}
+			std::string_view Attribute, Tags, Values;
+		};
+		constexpr std::string_view Screens = "form list kanban calendar gantt";
+		constexpr std::array<FSetting, 12> Settings{{
+			{"editable", "list", "bottom top"},
+			{"create", Screens, "0"},
+			{"edit", Screens, "0"},
+			{"delete", Screens, "0"},
+			{"quick_create", "kanban calendar", "0"},
+			{"all_day", "calendar", ""},
+			{"date_delay", "calendar", ""},
+			{"progress", "gantt", ""},
+			{"optional", "field", "show hide"},
+			{"column_invisible", "field", "0"}, // to show a column of lines the app hides
+			{"widget", "field", "radio priority state_selection badge statusbar percentpie float_time color_picker many2one_avatar_user many2many_avatar_user remaining_days avatar"},
+			{"precision", "field", "minute hour day"},
+		}};
 
-		[[noreturn]] void RefuseChange()
+		constexpr std::array<std::string_view, 3> OnPaper{{"document", "title", "p"}}; // the parts only a printed document has
+
+		// The path of a column of lines, or of the list it is in.
+		std::string PathInLines(const std::string& Lines, const std::string& Tag, const std::string& Name)
 		{
-			throw FError(LOCTEXT("NoSuchChange", "This is no change Studio can make."));
+			const bool bColumn = Tag == "field" && !Name.empty(), bList = Tag == "list" && Name.empty();
+			if ((!bColumn && !bList) || !IsPlainName(Lines) || Lines.find('.') != std::string::npos)
+			{
+				RefuseChange();
+			}
+			return "(//field[@name='" + Lines + "']/list" + (bColumn ? "/field[@name='" + Name + "']" : "") + ")";
 		}
 
 		// The XPath of a place. `bAnyKind`: also of an element nobody can pick.
 		// review: that only names from the closed list or of plain letters ever reach a path, however a change is made up
-		std::string PathTo(const FDocument& Place, bool bAnyKind)
+		std::string PathTo(const FDocument& Place, bool bAnyKind = false)
 		{
 			const std::string Tag = TextOf(Place, "tag");
 			const std::string Name = TextOf(Place, "name");
@@ -56,42 +81,17 @@ namespace Studio
 			{
 				RefuseChange();
 			}
-			return "(//" + Tag + (Name.empty() ? "" : "[@name='" + Name + "']") + ")[" + std::to_string(Nth) + "]";
-		}
-
-		std::string Opening(const FDocument& Place, std::string_view Position, bool bAnyKind = false)
-		{
-			return "<xpath expr=\"" + PathTo(Place, bAnyKind) + "\" position=\"" + std::string(Position) + "\"";
-		}
-
-		std::string SettingOf(const FDocument& Place, const std::string& Attribute, const std::string& Value)
-		{
-			const bool bKeeps = Attribute == "and_groups" || (Attribute == "invisible" && Value == "1");
-			return Opening(Place, "attributes", bKeeps && CanBeKept(TextOf(Place, "tag"))) + "><attribute name=\"" + Attribute + "\">" + Escaped(Value) + "</attribute></xpath>";
-		}
-
-		// Puts an element where the change says.
-		std::string PuttingOf(const FDocument& Change, const std::string& Element)
-		{
-			const std::string Where = TextOf(Change, "where");
-			const FDocument At = PlaceOf(Change, "at");
-			// Beside the outermost element, or within one that holds nothing of its own, it would be lost.
-			const bool bLost = Where == "inside" ? !CanHold(TextOf(At, "tag")) : IsAmong(Outermost, TextOf(At, "tag"));
-			if (!IsAmong(std::array<std::string_view, 3>{{"before", "after", "inside"}}, Where) || bLost)
+			if (MemberOf(Place, "lines") != nullptr)
 			{
-				RefuseChange();
+				return PathInLines(TextOf(Place, "lines"), Tag, Name) + "[" + std::to_string(Nth) + "]";
 			}
-			return Opening(At, Where) + ">" + Element + "</xpath>";
-		}
-
-		std::string MoveOf(const FDocument& Change)
-		{
-			const FDocument What = PlaceOf(Change, "what");
-			if (IsAmong(Outermost, TextOf(What, "tag")))
+			if (Tag == "box")
 			{
-				RefuseChange();
+				return "(//div[@name='button_box'])[" + std::to_string(Nth) + "]";
 			}
-			return PuttingOf(Change, Opening(What, "move") + "/>");
+			// On a screen that is made out of the one a button of Studio's is on, its name is a number, which changes; its id lasts.
+			const std::string Lasting = Tag == "button" && Name.starts_with("studio_") ? " or @id='" + Name + "'" : "";
+			return "(//" + Tag + (Name.empty() ? "" : "[@name='" + Name + "'" + Lasting + "]") + ")[" + std::to_string(Nth) + "]";
 		}
 
 		// The field a new filter groups by, as "date_order" or "date_order:month"; empty where it holds conditions.
@@ -115,19 +115,47 @@ namespace Studio
 			       (Grouped.empty() ? "domain=\"" + Escaped(ConditionsText(ListOf(New, "conditions", None))) : "context=\"" + Escaped("{'group_by': '" + Grouped + "'}")) + "\"/>";
 		}
 
+		// A new bar at the top of a form, or a new box of smart buttons.
+		std::string PuttingButtonsPlace(const FDocument& Change, const std::string& Tag, const std::string& Name)
+		{
+			const FDocument& At = PlaceOf(Change, "at");
+			const std::string Where = TextOf(Change, "where"), Holder = TextOf(At, "tag");
+			const bool bBox = Tag == "box";
+			if ((bBox ? !Name.empty() : !Name.starts_with("studio_") || !IsPlainName(Name)) || (Holder != "form" && !(bBox && Holder == "sheet")) || (Where != "first" && Where != "inside"))
+			{
+				RefuseChange();
+			}
+			const std::string Element = bBox ? R"(<div name="button_box" class="oe_button_box"/>)" : "<header name=\"" + Name + "\"/>";
+			// Before whatever comes first, which may be an app's own HTML and no place by itself.
+			return Where == "first" ? "<xpath expr=\"" + PathTo(At) + "/*[1]\" position=\"before\">" + Element + "</xpath>" : PuttingOf(Change, Element);
+		}
+
+		// The `id` stays when the name has become a number, so that another view can still find the button.
+		std::string ButtonOf(const FDocument& New)
+		{
+			const FButton Button = ButtonIn(New);
+			const std::string Look = Button.Field.empty() ? Button.bMain ? " class=\"btn-primary\"" : "" : " class=\"oe_stat_button\"";
+			return "<button id=\"" + Button.Name + "\" name=\"" + Button.Name + "\" type=\"action\"" + Look + (Button.Ask.empty() ? "" : " confirm=\"" + Escaped(Button.Ask) + "\"") + "/>";
+		}
+
 		std::string AddOf(const FDocument& Change)
 		{
 			const FDocument New = PlaceOf(Change, "new");
 			const std::string Tag = TextOf(New, "tag");
 			const std::string Name = TextOf(New, "name");
+			if (Tag == "header" || Tag == "box")
+			{
+				return PuttingButtonsPlace(Change, Tag, Name);
+			}
 			// A field of that name has to be there: the engine refuses the view otherwise.
-			const bool bFilter = Tag == "filter";
-			const bool bKnown = Tag == "field" || ((bFilter || IsAmong(Makeable, Tag)) && Name.starts_with("studio_"));
+			const bool bFilter = Tag == "filter", bButton = Tag == "button";
+			const bool bKnown = Tag == "field" || ((bFilter || bButton || IsAmong(Makeable, Tag)) && Name.starts_with("studio_"));
 			if (!bKnown || !IsPlainName(Name))
 			{
 				RefuseChange();
 			}
-			return PuttingOf(Change, bFilter ? FilterOf(New) : "<" + Tag + " name=\"" + Name + "\"/>");
+			return PuttingOf(Change, bFilter ? FilterOf(New) : bButton ? ButtonOf(New)
+			                                                           : "<" + Tag + " name=\"" + Name + "\"/>");
 		}
 
 		std::string RemovalOf(const FDocument& Change)
@@ -140,9 +168,22 @@ namespace Studio
 			return Opening(What, "replace") + "/>";
 		}
 
+		// Whether a word stands in a list of them with a blank between each two.
+		bool IsOneOf(std::string_view Listed, const std::string& Word)
+		{
+			return IsPlainName(Word) && (" " + std::string(Listed) + " ").find(" " + Word + " ") != std::string::npos;
+		}
+
 		// Whether an element of this tag may be given this attribute with this value; an empty one takes the attribute away.
 		bool CanBeSet(const std::string& Tag, const std::string& Attribute, const std::string& Value)
 		{
+			for (const FSetting& Setting : Settings)
+			{
+				if (Setting.Attribute == Attribute)
+				{
+					return IsOneOf(Setting.Tags, Tag) && (Value.empty() || (Setting.Values.empty() ? IsPlainName(Value) : IsOneOf(Setting.Values, Value)));
+				}
+			}
 			if (IsAmong(Words, Attribute))
 			{
 				return true;
@@ -161,66 +202,96 @@ namespace Studio
 			const std::string Attribute = TextOf(Change, "attribute");
 			const std::string Value = TextOf(Change, "value");
 			const FDocument What = PlaceOf(Change, "what");
-			if (!CanBeSet(TextOf(What, "tag"), Attribute, Value))
+			if (!CanBeSet(TextOf(What, "tag"), Attribute, Value) || (Attribute == "column_invisible" && TextOf(What, "lines").empty()))
 			{
 				RefuseChange();
 			}
 			return SettingOf(What, Attribute, Value);
 		}
 
-		// Roles are asked for beside those the app shipped, never in their place.
-		std::string RolesOf(const FDocument& Change)
+		// Refuses what only a printed document has (PaperChanges.cpp).
+		void RefusePaper(const FDocument& Change)
 		{
-			std::string Listed;
-			for (const std::string& Role : RolesNamed(Change))
+			for (const char* Key : {"what", "at"})
 			{
-				Listed += (Listed.empty() ? "" : ",") + Role;
+				const FDocument* const Place = MemberOf(Change, Key);
+				if ((Place != nullptr) && IsAmong(OnPaper, TextOf(*Place, "tag")))
+				{
+					RefuseChange();
+				}
 			}
-			const FDocument What = PlaceOf(Change, "what");
-			if (Listed.empty() || !CanBeKept(TextOf(What, "tag")))
-			{
-				RefuseChange(); // no role would be nobody; and a whole screen has none: they would be passed over
-			}
-			return SettingOf(What, "and_groups", Listed);
-		}
-	} // namespace
-
-	std::string LayerOf(const FDocument& Changes)
-	{
-		if (!Changes.is_array() || Changes.size() > MostChanges)
-		{
-			RefuseChange();
-		}
-		std::string Out;
-		for (const FDocument& Change : Changes)
-		{
-			const std::string Doing = TextOf(Change, "do");
-			if (Doing == "move")
-			{
-				Out += MoveOf(Change);
-			}
-			else if (Doing == "add")
-			{
-				Out += AddOf(Change);
-			}
-			else if (Doing == "remove")
-			{
-				Out += RemovalOf(Change);
-			}
-			else if (Doing == "set")
-			{
-				Out += SetOf(Change);
-			}
-			else if (Doing == "roles")
-			{
-				Out += RolesOf(Change);
-			}
-			else
+			const FDocument* const New = MemberOf(Change, "new");
+			if ((New != nullptr) && ((MemberOf(*New, "text") != nullptr) || (MemberOf(*New, "kind") != nullptr) || (MemberOf(*New, "columns") != nullptr)))
 			{
 				RefuseChange();
 			}
 		}
-		return Out.empty() ? Out : "<data>" + Out + "</data>";
+
+		// A column stays in the table it is in, and nothing but a field can become one.
+		void RequireSameTable(const FDocument& Change, bool bNew)
+		{
+			const FDocument Put = PlaceOf(Change, bNew ? "new" : "what");
+			const std::string Lines = TextOf(PlaceOf(Change, "at"), "lines");
+			if (bNew ? !Lines.empty() && TextOf(Put, "tag") != "field" : Lines != TextOf(Put, "lines"))
+			{
+				RefuseChange();
+			}
+		}
+
+		// One change of any other screen as a piece of the view.
+		std::string ScreenChangeOf(const FDocument& Change)
+		{
+			RefusePaper(Change);
+			const std::string Doing = TextOf(Change, "do");
+			if (Doing == "add")
+			{
+				RequireSameTable(Change, true);
+				return AddOf(Change);
+			}
+			if (Doing == "remove")
+			{
+				return RemovalOf(Change);
+			}
+			if (Doing == "set")
+			{
+				return SetOf(Change);
+			}
+			if (Doing == "roles")
+			{
+				return RolesOf(Change);
+			}
+			if (Doing == "when")
+			{
+				return WhenOf(Change);
+			}
+			if (Doing == "bar")
+			{
+				return BarOf(Change);
+			}
+			if (Doing != "move")
+			{
+				RefuseChange();
+			}
+			RequireSameTable(Change, false);
+			return MoveOf(Change);
+		}
+	} // namespace
+
+	void RefuseChange()
+	{
+		throw FError(LOCTEXT("NoSuchChange", "This is no change Studio can make."));
+	}
+
+	void RequireOnly(const FDocument& Document, std::initializer_list<std::string_view> Known)
+	{
+		MemberOf(Document, ""); // refuses what has no members
+		for (const auto& Member : Document.items())
+		{
+			if (std::ranges::find(Known, Member.key()) == Known.end())
+			{
+				RefuseChange();
+			}
+		}
 	}
 
 	FDocument PlaceOf(const FDocument& Change, const char* Key)
@@ -240,7 +311,76 @@ namespace Studio
 
 	bool CanBeKept(std::string_view Tag)
 	{
-		return !IsAmong(Outermost, Tag) && Tag != "tree"; // which is a list by its older name
+		return !IsAmong(Outermost, Tag) && Tag != "title" && Tag != "tree"; // the last is a list by its older name
+	}
+
+	std::string Opening(const FDocument& Place, std::string_view Position, bool bAnyKind)
+	{
+		return "<xpath expr=\"" + PathTo(Place, bAnyKind) + "\" position=\"" + std::string(Position) + "\"";
+	}
+
+	std::string SettingOf(const FDocument& Place, const std::string& Attribute, const std::string& Value)
+	{
+		const bool bKeeps = Attribute == "and_groups" || (Attribute == "invisible" && Value == "1");
+		return Opening(Place, "attributes", bKeeps && CanBeKept(TextOf(Place, "tag"))) + "><attribute name=\"" + Attribute + "\">" + Escaped(Value) + "</attribute></xpath>";
+	}
+
+	std::string PuttingOf(const FDocument& Change, const std::string& Element)
+	{
+		const std::string Where = TextOf(Change, "where");
+		const FDocument At = PlaceOf(Change, "at");
+		// Beside the outermost element, or within one that holds nothing of its own, it would be lost.
+		const bool bLost = Where == "inside" ? !CanHold(TextOf(At, "tag")) : IsAmong(Outermost, TextOf(At, "tag"));
+		if (!IsAmong(std::array<std::string_view, 3>{{"before", "after", "inside"}}, Where) || bLost)
+		{
+			RefuseChange();
+		}
+		return Opening(At, Where) + ">" + Element + "</xpath>";
+	}
+
+	std::string MoveOf(const FDocument& Change)
+	{
+		const FDocument What = PlaceOf(Change, "what");
+		if (IsAmong(Outermost, TextOf(What, "tag")))
+		{
+			RefuseChange();
+		}
+		return PuttingOf(Change, Opening(What, "move") + "/>");
+	}
+
+	// Roles are asked for beside those the app shipped, never in their place.
+	std::string RolesOf(const FDocument& Change)
+	{
+		std::string Listed;
+		for (const std::string& Role : RolesNamed(Change))
+		{
+			Listed += (Listed.empty() ? "" : ",") + Role;
+		}
+		const FDocument What = PlaceOf(Change, "what");
+		if (Listed.empty() || !CanBeKept(TextOf(What, "tag")))
+		{
+			RefuseChange(); // no role would be nobody; and a whole screen has none: they would be passed over
+		}
+		return SettingOf(What, "and_groups", Listed);
+	}
+
+	std::string LayerOf(const FDocument& Changes, std::string_view Kind, const std::map<std::string, int64_t>& Opens)
+	{
+		// What says where a button leads is one change more, also while it is only a draft: one that is kept can be published.
+		if (!Changes.is_array() || Changes.size() + ButtonsIn(Changes).size() > MostChanges)
+		{
+			RefuseChange();
+		}
+		std::string Out;
+		for (const FDocument& Change : Changes)
+		{
+			Out += Kind == PaperKind ? PaperChangeOf(Change) : ScreenChangeOf(Change);
+		}
+		for (const auto& [Name, Window] : Opens)
+		{
+			Out += SettingOf({{"tag", "button"}, {"name", Name}}, "name", std::to_string(Window));
+		}
+		return Out.empty() ? Out : "<data>" + Out + "</data>";
 	}
 
 	std::vector<std::string> RolesNamed(const FDocument& Change)

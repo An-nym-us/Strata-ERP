@@ -85,10 +85,10 @@ struct FMailProvider : Strata::TModel<FMailProvider>
 	STRATA_METHOD("_compute_redirect", ComputeRedirect)
 	void ComputeRedirect_Implementation()
 	{
-		const std::string Address = Strata::Cast<Strata::FIrConfigParameter>(Env().Sudo()["ir.config_parameter"]).GetParam("web.base.url", "") + "/";
+		const std::string Address = Strata::Cast<Strata::FIrConfigParameter>(Env().Sudo()["ir.config_parameter"]).GetParam("web.base.url", "");
 		for (const FMailProvider& One : *this)
 		{
-			One.Set("redirect", Env().Hold(Address));
+			One.Set("redirect", Address.empty() ? Strata::FValue() : Strata::FValue(Env().Hold(Address + "/"))); // unknown until an administrator logged in over https
 		}
 	}
 

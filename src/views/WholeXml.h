@@ -15,7 +15,7 @@ namespace Strata::Core
 	void RequireWritten(bool bWritten);
 
 	// Reads a text as the library does, and answers what it does: what is no XML is for the caller to refuse or leave.
-	pugi::xml_parse_result ReadXml(pugi::xml_document& Document, std::string_view Text);
+	pugi::xml_parse_result ReadXml(pugi::xml_document& Document, std::string_view Text, pugi::xml_encoding Encoding = pugi::encoding_auto);
 
 	// That a copy holds every name, value and text of its original.
 	void RequireWholeCopy(const pugi::xml_node& Copy, const pugi::xml_node& Original);
@@ -25,7 +25,7 @@ namespace Strata::Core
 	// Sets an attribute, a new one where the element has none of that name.
 	void WriteAttribute(pugi::xml_node Node, const char* Name, const std::string& Value);
 
-	// An element with all that is in it, as text without a space added.
-	std::string PrintedXml(const pugi::xml_node& Node);
+	// An element with all that is in it, as text: without a space added, or indented for a person to read.
+	std::string PrintedXml(const pugi::xml_node& Node, bool bIndented = false);
 
 } // namespace Strata::Core

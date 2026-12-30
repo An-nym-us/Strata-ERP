@@ -351,7 +351,7 @@
 }
 
 :root.is-phone .board-page {
-  height: calc(100dvh - 52px - env(safe-area-inset-top) - var(--space) - var(--low-room));
+  height: calc(100dvh - 52px - env(safe-area-inset-top) - var(--space) - var(--low-room) - var(--noted, 0px));
 }
 
 :root.is-phone .page:has(> .board-page:not(.time-page)) {

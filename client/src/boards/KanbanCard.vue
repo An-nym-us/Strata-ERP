@@ -1,8 +1,9 @@
 <script>
 // One card of a board: the view's "card" template over a record, its colour along the edge, and
 // its ⋮ menu with what the view's "menu" template offers and, where cards may move, Move to….
-import { ref, watch } from 'vue'
+import { inject, ref, watch } from 'vue'
 
+import CatalogCount from './CatalogCount.vue'
 import KanbanNode from './KanbanNode.vue'
 import { staggerOf } from '../shared/motion.js'
 import { partFor } from '../shared/own-parts.js'
@@ -11,13 +12,14 @@ import MenuDrop from '../shared/MenuDrop.vue'
 
 export default {
   name: 'KanbanCard',
-  components: { MenuDrop },
+  components: { CatalogCount, MenuDrop },
   props: { record: Object, parts: Object, at: Number, menu: Boolean, hasMenu: Boolean, mayDelete: Boolean, moves: { type: Array, default: () => [] } },
   emits: ['open', 'menu', 'remove', 'move'],
 
   setup(props, { expose }) {
     expose({})
     const moving = ref(false)
+    const { catalog = null } = inject('board', {})
     const CardNode = partFor('KanbanNode', KanbanNode)
     watch(
       () => props.menu,
@@ -27,7 +29,7 @@ export default {
         }
       },
     )
-    return { CardNode, staggerOf, moving, t }
+    return { CardNode, catalog, staggerOf, moving, t }
   },
 }
 </script>
@@ -35,6 +37,7 @@ export default {
 <template>
   <article class="card" :class="parts.color ? `tint-${(record[parts.color] || 0) % 12}` : null" :data-id="record.id" :style="{'--i': staggerOf(at % 40)}" tabindex="0" @click="$emit('open')" @keyup.enter.self="$emit('open')">
     <component :is="CardNode" :node="parts.card" :record="record" />
+    <CatalogCount v-if="catalog" :catalog="catalog" :product="record.id" :called="record.name || ''" />
     <button v-if="hasMenu" class="card-more" type="button" :title="t('More')" :aria-label="t('More')" @click.stop="$emit('menu')">⋮</button>
     <MenuDrop :open="menu" :title="t('More')" look="card-menu" @close="$emit('menu')" @click.stop>
       <component :is="CardNode" v-if="parts.menu" :node="parts.menu" :record="record" />

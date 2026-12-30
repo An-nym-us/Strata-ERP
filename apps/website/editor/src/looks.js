@@ -3,11 +3,11 @@ import { t } from 'studio-kit'
 
 const look = (key, label, main, second, spark, ground, ink, heading, text, corner) => ({ label, theme: { look: key, main, second, spark, ground, ink, heading, text, corner, room: 48 } })
 export const LOOKS = [
-  look('fernhill', 'Fernhill', '#1f5c4a', '#8fb996', '#f2b441', '#fbf7ee', '#1b2a26', 'georgia', 'segoe', 14),
+  look('fernhill', 'Forest', '#1f5c4a', '#8fb996', '#f2b441', '#fbf7ee', '#1b2a26', 'georgia', 'segoe', 14),
   look('signal', 'Signal', '#cf3a29', '#2b4c7e', '#ffd23f', '#ffffff', '#1a1d29', 'arialblack', 'arial', 2),
   look('harbour', 'Harbour', '#14507a', '#6fb7c9', '#ff9b54', '#f3f8fa', '#10293a', 'trebuchet', 'segoe', 22),
   look('plum', 'Plum', '#6b2d5c', '#c98bb9', '#f0c808', '#fdf6fa', '#2b1526', 'palatino', 'segoe', 18),
-  look('night', 'Night ride', '#5ee0b5', '#4657b8', '#ff6b9a', '#12151f', '#eef1fa', 'bahnschrift', 'segoe', 10),
+  look('night', 'Night', '#5ee0b5', '#4657b8', '#ff6b9a', '#12151f', '#eef1fa', 'bahnschrift', 'segoe', 10),
   look('paper', 'Paper', '#2c2c2c', '#a8a29a', '#d9573b', '#f6f4ef', '#1c1b19', 'times', 'georgia', 0),
   look('orchard', 'Orchard', '#a8321e', '#7a9e4a', '#f5b13d', '#fff9f0', '#33190f', 'cambria', 'verdana', 26),
   look('mint', 'Mint', '#0f766e', '#99d5c9', '#f97362', '#f1fbf8', '#0f2f2b', 'segoe', 'segoe', 30),

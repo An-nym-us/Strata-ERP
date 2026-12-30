@@ -23,7 +23,7 @@ using namespace Strata;
 namespace
 {
 	// The apps that are shipped; the snapshots are of a database that has them all.
-	constexpr std::array<const char*, 10> Shipped{{"contacts", "sale", "loyalty", "project", "resource", "helpdesk", "stock", "purchase", "studio", "website"}};
+	constexpr std::array<const char*, 11> Shipped{{"contacts", "sale", "loyalty", "project", "resource", "helpdesk", "stock", "purchase", "purchase_requisition", "studio", "website"}};
 
 	// The external id of a record, or its name in quotes where it has none.
 	std::string IdOf(const FEnv& Env, const FRecordset& Record)
@@ -169,7 +169,8 @@ namespace
 		{
 			for (const Core::FField& Field : Model->Fields)
 			{
-				if (Model->bAbstract || Field.bInherited || !Field.Stored() || Field.Type == ST_F_ONE2MANY)
+				const bool bKept = Field.Type == ST_F_MANY2MANY ? !Field.Computed() : Field.Stored() && Field.Type != ST_F_ONE2MANY; // links have a table of their own
+				if (Model->bAbstract || Field.bInherited || !bKept)
 				{
 					continue;
 				}

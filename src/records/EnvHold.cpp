@@ -5,6 +5,7 @@
 #include "access/Access.h"
 #include "basics/Values.h"
 #include "basics/WorkMeasure.h"
+#include "models/Field.h"
 #include "records/EnvParts.h"
 #include "records/Environment.h"
 #include "storage/Store.h"
@@ -29,13 +30,26 @@ namespace Strata::Core
 	{
 
 		// The record is this transaction's from here, whatever became of it before: what was read of it earlier is read again.
-		void ReadAgain(FCache* Cache, uint32_t Row)
+		void ReadAgain(FCache& Cache, uint32_t Row)
 		{
-			for (std::vector<uint8_t>& States : Cache->States)
+			for (uint32_t Slot = 0; Slot < Cache.States.size(); ++Slot)
 			{
-				States.at(Row) = 0;
+				Cache.ForgetCell(Row, Slot);
 			}
-			Cache->Stamps.at(Row) = FCache::StampKept;
+			Cache.Stamps.at(Row) = FCache::StampKept;
+		}
+
+		// The same of a record kept already: nobody else has changed its row since, but who is in its lists, and what is worked out
+		// from others when it is read, may be another.
+		void ReadAround(FCache& Cache, uint32_t Row)
+		{
+			for (const FField& Field : RequirePointed(Cache.ModelClass).Fields)
+			{
+				if (IsMany(Field.Type) || !Field.Stored())
+				{
+					Cache.ForgetCell(Row, Field.Slot);
+				}
+			}
 		}
 
 		// The field a number is added to in the database's own step: of the type asked, stored and of its own (not worked
@@ -59,7 +73,7 @@ namespace Strata::Core
 		}
 
 		// After it: what depends on the field is worked out anew, and whoever follows the field hears what each held before.
-		void AfterAdding(FEnv* Env, FModelClass* Model, const FField& Field, const std::vector<st_id>& Ids, const std::vector<FVal>& Before)
+		void AfterAdding(FEnv* Env, const FModelClass* Model, const FField& Field, const std::vector<st_id>& Ids, const std::vector<FVal>& Before)
 		{
 			MarkDependentsOutOfDate(Env, Model, {Field.Slot}, Ids, EWhen::After);
 			if (Field.bFollowed) // untested (always so): noted for nobody, it only takes time
@@ -93,7 +107,7 @@ namespace Strata::Core
 			{
 				return Was;
 			}
-			ReadAgain(Cache, Row);
+			ReadAgain(RequirePointed(Cache), Row);
 			RequirePointed(Cache).Set(Row, Field->Slot, FVal::OfInt(*Was + By)); // untested: without it the number is read again, the same
 			AfterAdding(Env, Model, *Field, Ids, {FVal::OfInt(*Was)});
 			return Was;
@@ -144,7 +158,7 @@ namespace Strata::Core
 			const std::vector<FVal> Before = RequirePointed(Env).Store().AddTo(Model->Table, Field->Column, Ids, Sums, Field->Digits);
 			for (const st_id Id : Ids)
 			{
-				ReadAgain(Cache, RequirePointed(Cache).Row(Id)); // what the database added up is read from it, rounded as it rounded
+				ReadAgain(RequirePointed(Cache), RequirePointed(Cache).Row(Id)); // what the database added up is read from it, rounded as it rounded
 			}
 			AfterAdding(Env, Model, *Field, Ids, Before);
 		}
@@ -186,6 +200,15 @@ namespace Strata::Core
 			}
 		}
 
+		// After a wait somebody else may have changed who may do what, or a record they may do it to.
+		void ForgetWhatWasAllowed(const FEnv& Env) noexcept
+		{
+			if (Env.CreatedInBatch != nullptr)
+			{
+				Env.CreatedInBatch->ForgetAllowed();
+			}
+		}
+
 		// The longest name a lock may have: enough for a model, a few ids and words, not a document.
 		constexpr uint64_t LongestLockKey = 1000;
 
@@ -205,6 +228,7 @@ namespace Strata::Core
 				}
 				// access: a name is no record; whoever runs code may make others who keep the same name wait
 				Env->Store().LockKey(Name);
+				ForgetWhatWasAllowed(*Env);
 				return 1;
 			}
 			catch (const std::exception& Exception)
@@ -342,7 +366,7 @@ namespace Strata::Core
 				RequireRows(Env, Model, ST_PERM_WRITE, Ids); // those found to read are refused whole if one may not be changed
 				for (uint32_t Index = 0; Index < Taken.n; ++Index)
 				{
-					ReadAgain(Cache, Detail::RowsOf(Taken).at(Index));
+					ReadAgain(RequirePointed(Cache), Detail::RowsOf(Taken).at(Index));
 				}
 				return Taken;
 			}
@@ -359,12 +383,12 @@ namespace Strata::Core
 			try
 			{
 				RequireRowsThere(Records);
-				FCache* Cache = CacheOf(Records.cache);
+				FCache& Cache = RequirePointed(CacheOf(Records.cache)); // also of none: a set of no model at all is refused
 				if (Records.n == 0)
 				{
 					return 1; // none: nothing to keep, and nothing is asked (S15)
 				}
-				FModelClass* Model = Cache->ModelClass;
+				FModelClass* Model = Cache.ModelClass;
 				std::vector<std::pair<st_id, uint32_t>> Taken;
 				Taken.reserve(Records.n);
 				for (uint32_t Index = 0; Index < Records.n; ++Index)
@@ -377,11 +401,25 @@ namespace Strata::Core
 				// Only who may change a record may make others wait for it.
 				RequireRight(Env, Model, ST_PERM_WRITE);
 				RequireRows(Env, Model, ST_PERM_WRITE, Ids);
-				Flush(Env); // what waits was worked out from the records as they were read
+				Flush(Env);                // what waits was worked out from the records as they were read
+				std::vector<st_id> Others; // those this transaction does not keep yet
 				for (const auto& [Id, Row] : Taken)
 				{
-					Env->Store().LockRow(Model->Table, Id); // access: asked just above
-					ReadAgain(Cache, Row);
+					if (Cache.Stamps.at(Row) == FCache::StampKept)
+					{
+						ReadAround(Cache, Row);
+						continue;
+					}
+					Others.push_back(Id);
+				}
+				if (!Others.empty())
+				{
+					Env->Store().LockRows(Model->Table, Others, false); // access: asked just above
+					ForgetWhatWasAllowed(*Env);
+				}
+				for (const st_id Id : Others)
+				{
+					ReadAgain(Cache, Cache.Row(Id));
 				}
 				return 1;
 			}

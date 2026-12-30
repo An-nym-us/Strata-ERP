@@ -1,8 +1,9 @@
 // Apps that were built for an earlier Strata, and what they were built on. The app of tests/fixtures/Kept.cpp uses what this Strata
-// offers. At a release `node tools/interface.mjs --release` keeps it in a folder tests/released/<number>, with the headers of that
-// day (headers.tar.gz); run with STRATA_ACCEPT, the tests write there what that app tells of itself (story.txt) and every method and
-// field the base app has (promise.txt), and never touch an older one's. From then on that app, built with those headers, has to
-// run with every later Strata as it did then, and once more, unchanged, with the headers of the later one.
+// offers, the one of KeptFiles.cpp brings views and data files. At a release `node tools/interface.mjs --release` keeps both in a
+// folder tests/released/<number>, with the headers of that day (headers.tar.gz); run with STRATA_ACCEPT, the tests write there what
+// those apps tell of themselves (story.txt, files-story.txt) and every method and field the base app has (promise.txt), and never
+// touch an older one's. From then on those apps, built with those headers, have to run with every later Strata as they did then, and
+// once more, unchanged, with the headers of the later one.
 #include "Harness.h"
 #include "Strata/Host.h"
 #include "Strata/Sdk.h"
@@ -110,6 +111,17 @@ namespace
 		CHECK_EQ(Server::Handle("POST", "/keptform", "name=Ann", {{Server::BodyKind, "application/x-www-form-urlencoded"}, {Server::RemoteAddress, "203.0.113.7"}}).Body, std::string("kept hears Ann from somewhere"));
 	}
 
+	// The app with the files, from its library `File`: what it tells of what they made is still what `Kept` says.
+	void RunKeptFiles(const std::string& File, const std::filesystem::path& Kept)
+	{
+		std::string Why;
+		CHECK(Host::LoadApp(STRATA_FIXTURES_DIR "/" + File + STRATA_LIB_EXT, Why));
+		CHECK_EQ(Why, std::string());
+		Begin({"files"});
+		auto Handle = Host::NewEnv();
+		CheckStillSo(Kept, std::string(FEnv(Handle.get())["files.shelf"].CallDynamic("files_story").AsStr()));
+	}
+
 	void MountingReleasedTestsEach()
 	{
 		Run("libraries: one of an interface that is taken is read, and none of another, with other structs or another table of functions (407)", []
@@ -164,6 +176,12 @@ namespace
 			const std::string Again = "released: an app written for interface " + Number + " builds unchanged with today's headers, and then runs as it did";
 			Run(Again.c_str(), [&]
 			{ RunKept("now-" + Number, CheckStory); });
+			const std::string Files = "released: the views and data files of an app built for interface " + Number + " are read as they were then";
+			Run(Files.c_str(), [&]
+			{ RunKeptFiles("released-files-" + Number, Folder.path() / "files-story.txt"); });
+			const std::string FilesAgain = "released: an app with views and data files written for interface " + Number + " builds unchanged with today's headers, and they are read as they were then";
+			Run(FilesAgain.c_str(), [&]
+			{ RunKeptFiles("now-files-" + Number, Folder.path() / "files-story.txt"); });
 			const std::string There = "released: what apps built for interface " + Number + " build on is still there";
 			Run(There.c_str(), [&]
 			{

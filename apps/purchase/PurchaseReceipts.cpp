@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <format>
 #include <map>
 #include <string>
@@ -54,9 +55,17 @@ namespace
 		return OpenReceipts(Line).Filtered([](const FRecordset& Move)
 		{ return IsOfItsLine(Move) && !Move.Get("replaces_counted").AsBool(); });
 	}
-	bool AreGoods(const FRecordset& Line)
+
+	// Whether a move brings its vendor goods of a line that orders less than nothing. A return made of a receipt does not:
+	// somebody asked for it by hand.
+	bool IsSentForLine(const FRecordset& Move)
 	{
-		return Line.Related("product_id").Get("type").AsStr() == "consu";
+		return Touches(Move, "location_dest_id", "supplier") && Move.Get("origin_returned_move_id").IsNull() && Move.Related("corrected_move_id").IsEmpty() && IsOfItsLine(Move);
+	}
+	FRecordset OpenSendings(const FRecordset& Lines)
+	{
+		return Lines.Sudo().Mapped("move_ids").Filtered([](const FRecordset& Move)
+		{ return Purchase::IsOpen(Move) && IsSentForLine(Move); });
 	}
 
 	// How much of a line's product a done move counts for, in the unit given: what came from the vendor, less what went
@@ -95,9 +104,9 @@ namespace
 		bool bCame = false;
 		for (const FRecordset&& Move : Order.Mapped("order_line.move_ids"))
 		{
-			const bool bFromVendor = Touches(Move, "location_id", "supplier");
-			bOpen = bOpen || (bFromVendor && Purchase::IsOpen(Move));
-			bCame = bCame || (bFromVendor && Move.Get("state").AsStr() == "done");
+			const bool bCounts = Touches(Move, "location_id", "supplier") || IsSentForLine(Move);
+			bOpen = bOpen || (bCounts && Purchase::IsOpen(Move));
+			bCame = bCame || (bCounts && Move.Get("state").AsStr() == "done");
 		}
 		if (bOpen)
 		{
@@ -109,7 +118,7 @@ namespace
 	void NoteExpected(const FRecordset& Move)
 	{
 		const FRecordset Order = Move.Related("purchase_line_id").Related("order_id");
-		if (Order.IsEmpty() || !Purchase::IsOpen(Move) || !Touches(Move, "location_id", "supplier"))
+		if (Order.IsEmpty() || !Purchase::IsOpen(Move) || (!Touches(Move, "location_id", "supplier") && !IsSentForLine(Move)))
 		{
 			return;
 		}
@@ -178,18 +187,27 @@ namespace
 		const auto [Unit, Amount] = Purchase::SaidIn(Move.Related("uom_id"), Move.Related("product_id").Related("uom_id"), Quantity);
 		Base::Write(Move, Move.Env().Vals({{"uom_id", FValue::Ref(Unit.Id())}, {"product_uom_qty", FValue(Amount)}}));
 	}
-	// Where the goods of a receipt are kept in the end, when it brings them only as far as a place before: said on it, as in
-	// Odoo, so that the forecast of the stock knows they are coming before the next step is there. Nothing when it does.
-	FValue KeptInTheEnd(const FRecordset& Type)
+	// Where a receipt brings a line's goods, and where they are kept in the end when that is further on: said on it, as in
+	// Odoo, so that the forecast of the stock knows they are coming before the next step is there.
+	struct FReceiptEnds
+	{
+		FValue Arrives{}, Kept{};
+	};
+	FReceiptEnds EndsOf(const FRecordset& Line, const FRecordset& Type)
 	{
 		const FRecordset Stock = Type.Related("warehouse_id").Related("lot_stock_id");
-		const FValue Place = Type.Get("default_location_dest_id");
-		if (Stock.IsEmpty() || Place.IsNull())
+		const FRecordset Usual = Type.Related("default_location_dest_id");
+		if (Stock.IsEmpty() || Usual.IsEmpty())
 		{
-			return {};
+			return {.Arrives = Type.Get("default_location_dest_id")};
 		}
-		const bool bThere = Base::SearchCount(Type.Env()["stock.location"], FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = Place}, {.Field = "id", .OperatorCode = ST_CHILD_OF, .Value = FValue::Ref(Stock.Id())}}) > 0;
-		return bThere ? FValue() : FValue::Ref(Stock.Id());
+		const FRecordset Named = Line.Related("location_final_id");
+		const bool bNamed = !Named.IsEmpty() && Stock::IsWithin(Named, Stock); // it is of another warehouse once the order goes there
+		if (Stock::IsWithin(Usual, Stock))
+		{
+			return {.Arrives = FValue::Ref(bNamed ? Named.Id() : Usual.Id())};
+		}
+		return {.Arrives = FValue::Ref(Usual.Id()), .Kept = FValue::Ref(bNamed ? Named.Id() : Stock.Id())};
 	}
 	// The order's number and the one its vendor gave it, as whoever receives the goods looks for either.
 	std::string NameWithTheirs(const FRecordset& Order)
@@ -197,32 +215,48 @@ namespace
 		const std::string Theirs(Order.Get("partner_ref").AsStr());
 		return std::string(Order.Get("name").AsStr()) + (Theirs.empty() ? "" : " - " + Theirs);
 	}
-	// A move, a draft still, by which the vendor is to bring `Quantity` of the line's product, in the product's own unit.
+	// A move, a draft still, by which the vendor is to bring `Quantity` of the line's product, in the product's own unit. The
+	// vendors' place, which is where it comes from, or goes back to, is said by MakeReceipts, once for all of them.
 	FVals ReceiptOf(const FRecordset& Line, double Quantity)
 	{
 		const FRecordset Order = Line.Related("order_id");
 		const FRecordset Type = Order.Related("picking_type_id");
 		const FEnv System = Line.Env();
 		const auto [Unit, Amount] = Purchase::SaidIn(Line.Related("uom_id"), Line.Related("product_id").Related("uom_id"), Quantity);
+		const FReceiptEnds Ends = EndsOf(Line, Type);
 		const bool bMoreSteps = Type.Related("warehouse_id").Get("reception_steps").AsStr() != "one_step"; // they are cancelled with it
 		return System.Vals({{"product_id", Line.Get("product_id")},
 		                    {"description_picking", Line.Get("name")},
 		                    {"uom_id", FValue::Ref(Unit.Id())},
 		                    {"product_uom_qty", FValue(Amount)},
-		                    {"location_id", FValue::Ref(System.Ref("stock.stock_location_suppliers").Id())},
-		                    {"location_dest_id", Type.Get("default_location_dest_id")},
-		                    {"location_final_id", KeptInTheEnd(Type)},
+		                    {"location_dest_id", Ends.Arrives},
+		                    {"location_final_id", Ends.Kept},
 		                    {"picking_type_id", FValue::Ref(Type.Id())},
 		                    {"warehouse_id", Type.Get("warehouse_id")},
 		                    {"company_id", Order.Get("company_id")},
 		                    {"partner_id", Order.Get("partner_id")},
 		                    {"date", Line.Get("date_planned")},
-		                    {"date_deadline", Line.Get("date_planned")},
+		                    {"date_deadline", Line.Get(Line.Get("date_promised").IsNull() ? "date_planned" : "date_promised")},
 		                    {"origin", System.Hold(std::string_view(NameWithTheirs(Order)))},
 		                    {"origin_model", Purchase::OrderModel},
 		                    {"origin_id", FValue(Order.Id())},
 		                    {"propagate_cancel", bMoreSteps},
 		                    {"purchase_line_id", FValue::Ref(Line.Id())}});
+	}
+	// A move, a draft still, by which the vendor is sent `Quantity` of a line that orders less than nothing: by the operation
+	// the order's receipts go back with, as Odoo turns a negative need around.
+	FVals SendingOf(const FRecordset& Line, double Quantity)
+	{
+		const FRecordset Received = Line.Related("order_id").Related("picking_type_id");
+		const FRecordset Warehouse = Received.Related("warehouse_id");
+		const FRecordset Back = Received.Related("return_picking_type_id");
+		const FRecordset Type = Back.IsEmpty() ? Warehouse.Related("out_type_id") : Back;
+		FVals Values = ReceiptOf(Line, Quantity);
+		Values.Set("location_id", FValue::Ref(Warehouse.Related("lot_stock_id").Id()));
+		Values.Set("location_final_id", FValue());
+		Values.Set("picking_type_id", FValue::Ref(Type.Id()));
+		Values.Set("to_refund", FValue(true));
+		return Values;
 	}
 
 	// How much the moves ask for together, in the product's own unit.
@@ -235,16 +269,16 @@ namespace
 		}
 		return Asked;
 	}
-	// Has the open receipts of a line bring `Wanted` together, in the product's own unit: the last of them asks for the rest
-	// or gives up what is too much. Gives the move to be made, if there is no open one to ask.
-	void Expect(const FRecordset& Line, double Wanted, std::vector<FVals>& ToMake)
+	// Has open moves of a line bring `Wanted` together, in the product's own unit: the last of them asks for the rest or
+	// gives up what is too much. Gives the move to be made (as `Make` says), if there is no open one to ask.
+	void Expect(const FRecordset& Line, double Wanted, const FRecordset& Moves, FVals (&Make)(const FRecordset&, double), std::vector<FVals>& ToMake)
 	{
-		const FRecordset Open = CountingReceipts(Line).Sorted([](const FRecordset& Move)
+		const FRecordset Open = Moves.Sorted([](const FRecordset& Move)
 		{ return -Move.Id(); });
 		double Lacking = Wanted - AskedBy(Open);
 		if (Lacking > Purchase::QuantityStep / 2 && Open.IsEmpty())
 		{
-			ToMake.push_back(ReceiptOf(Line, Lacking));
+			ToMake.push_back(Make(Line, Lacking));
 			return;
 		}
 		if (Lacking > Purchase::QuantityStep / 2)
@@ -305,11 +339,16 @@ namespace
 		}
 	}
 	// Makes the moves in one step, so that they come in one receipt, and has Inventory plan them.
-	void MakeReceipts(const FEnv& System, const std::vector<FVals>& ToMake)
+	void MakeReceipts(const FEnv& System, std::vector<FVals>& ToMake)
 	{
 		if (ToMake.empty())
 		{
 			return;
+		}
+		const FValue Vendors = FValue::Ref(System.Ref("stock.stock_location_suppliers").Id());
+		for (FVals& Values : ToMake)
+		{
+			Values.Set(Values.Get("to_refund").AsBool() ? "location_dest_id" : "location_id", Vendors);
 		}
 		const FRecordset Moves = System["stock.move"].CreateMany(ToMake);
 		Moves.Call(Stock::ConfirmMoves);
@@ -328,7 +367,7 @@ namespace
 		(Lines.Mapped("order_id") | Moves.Sudo().Mapped("picking_id.purchase_id")).LockForChange();
 		Lines.LockForChange(); // read as whoever had the order left them
 	}
-	// Goods somebody added to an order's receipt by hand and that came are the order's too, as Odoo's _action_synch_order: of a
+	// Goods somebody added by hand to an order's receipt, or to a return of one, and that came or went back are the order's too, as Odoo's _action_synch_order: of a
 	// line of the same product, or of a new one that asked for none.
 	void OrderWhatWasAdded(const FRecordset& Moves)
 	{
@@ -336,7 +375,7 @@ namespace
 		{
 			const FRecordset Transfer = Move.Related("picking_id").IsEmpty() ? Move.Related("correction_id").Related("picking_id") : Move.Related("picking_id");
 			const FRecordset Order = Transfer.Related("purchase_id");
-			if (Order.IsEmpty() || !Move.Related("purchase_line_id").IsEmpty() || Move.Get("state").AsStr() != "done" || !Touches(Move, "location_id", "supplier"))
+			if (Order.IsEmpty() || !Move.Related("purchase_line_id").IsEmpty() || Move.Get("state").AsStr() != "done" || !(Touches(Move, "location_id", "supplier") || Touches(Move, "location_dest_id", "supplier")))
 			{
 				continue;
 			}
@@ -372,14 +411,17 @@ std::pair<FRecordset, double> Purchase::SaidIn(const FRecordset& Unit, const FRe
 	return std::abs(InUnit(Said, Unit, Own) - Quantity) < Purchase::QuantityStep / 2 ? std::pair(Unit, Said) : std::pair(Own, Quantity);
 }
 
-void Purchase::ExpectGoods(const FRecordset& Lines)
+void Purchase::ExpectGoods(const FRecordset& Lines, bool bPlacing)
 {
 	std::vector<FVals> ToMake;
 	const FRecordset Read = Lines.Sudo();
-	for (const FRecordset&& Line : Read.Filtered(AreGoods))
+	for (const FRecordset&& Line : Read.Filtered(&Purchase::IsOfGoods))
 	{
 		const FRecordset Own = Line.Related("product_id").Related("uom_id");
-		Expect(Line, InUnit(Line.Get("product_qty").AsFloat(), Line.Related("uom_id"), Own) - ReceivedIn(Line, Own), ToMake);
+		const double Ordered = Line.Get("product_qty").AsFloat();
+		const double Wanted = InUnit(Ordered, Line.Related("uom_id"), Own) - ReceivedIn(Line, Own);
+		Expect(Line, std::max(Wanted, 0.0), CountingReceipts(Line), ReceiptOf, ToMake);
+		Expect(Line, bPlacing || Ordered < 0 ? std::max(-Wanted, 0.0) : 0.0, OpenSendings(Line), SendingOf, ToMake);
 	}
 	MakeReceipts(Read.Env(), ToMake);
 	SupplyWaiting(Read);
@@ -389,7 +431,7 @@ void Purchase::FollowQuantity(const FRecordset& Line, double Before)
 {
 	const FRecordset Read = Line.Sudo();
 	const double Now = Read.Get("product_qty").AsFloat();
-	if (!AreGoods(Read) || std::abs(Now - Before) < Purchase::QuantityStep / 2)
+	if (!Purchase::IsOfGoods(Read) || std::abs(Now - Before) < Purchase::QuantityStep / 2)
 	{
 		return;
 	}
@@ -399,35 +441,92 @@ void Purchase::FollowQuantity(const FRecordset& Line, double Before)
 		return;
 	}
 	const FRecordset Own = Read.Related("product_id").Related("uom_id");
-	const double Left = InUnit(Now, Read.Related("uom_id"), Own) - ReceivedIn(Read, Own);
-	if (Left < -Purchase::QuantityStep / 2)
+	const double Received = ReceivedIn(Read, Own);
+	const double Left = InUnit(Now, Read.Related("uom_id"), Own) - Received;
+	if (Now < 0 && Received > Purchase::QuantityStep / 2)
 	{
-		throw FError(FLocText::Format(LOCTEXT("LessThanReceived", "You cannot order less of {0} than was received already. Return the goods first."), std::string(Read.Related("product_id").Get("name").AsStr())));
+		throw FError(FLocText::Format(LOCTEXT("LessThanReceived", "{0} was received already: it cannot be ordered back. Return the goods first."), std::string(Read.Related("product_id").Get("name").AsStr())));
 	}
 	// What somebody gave up in the warehouse does not come back because less is ordered.
-	std::vector<FVals> None;
-	Expect(Read, std::min(Left, AskedBy(CountingReceipts(Read))), None);
+	const FRecordset Coming = CountingReceipts(Read);
+	std::vector<FVals> ToMake;
+	Expect(Read, std::max(std::min(Left, AskedBy(Coming)), 0.0), Coming, ReceiptOf, ToMake);
+	Expect(Read, Now < 0 ? std::max(-Left, 0.0) : 0.0, OpenSendings(Read), SendingOf, ToMake);
+	MakeReceipts(Read.Env(), ToMake);
 }
 
 void Purchase::FollowDays(const FRecordset& Lines)
 {
 	for (const FRecordset&& Line : Lines.Sudo())
 	{
-		const FRecordset Open = OpenReceipts(Line);
+		const FRecordset Open = OpenReceipts(Line) | OpenSendings(Line);
 		Base::Write(Open, Line.Env().Vals({{"date", Line.Get("date_planned")}})); // as Odoo: the deadline stays the day that was promised
 		PlanTransfers(Open);
 	}
 }
 
+void Purchase::FollowPromise(const FRecordset& Line)
+{
+	const FRecordset Read = Line.Sudo(); // access: the receipts of a line the user changed
+	Base::Write(OpenReceipts(Read), Read.Env().Vals({{"date_deadline", Read.Get("date_promised")}}));
+}
+
 void Purchase::CancelReceipts(const FRecordset& Orders)
 {
 	const FRecordset Lines = Orders.Sudo().Mapped("order_line");
-	const FRecordset Open = OpenReceipts(Lines);
+	const FRecordset Open = OpenReceipts(Lines) | OpenSendings(Lines);
 	LetWaitingGo(Lines); // first: whoever waits for the goods is not cancelled with them
 	Open.Call(Stock::CancelMoves);
 	for (const FRecordset&& Receipt : DoneMovesOf(Lines).Mapped("picking_id"))
 	{
 		Stock::PostNote(Receipt, FLocText::Format(LOCTEXT("OrderCancelled", "Purchase order {0}, which this belongs to, was cancelled."), std::string(Receipt.Related("purchase_id").Get("name").AsStr())));
+	}
+}
+
+// ---- how often a vendor is on time ----
+
+namespace
+{
+	constexpr double DaysJudged = 365;
+	constexpr uint32_t LinesAtOnce = 1000;
+
+	struct FPunctuality
+	{
+		double Ordered = 0, OnTime = 0; // in each product's own unit
+	};
+	// Counts one line: all it orders, and what of it came on the promised day or before.
+	// access: the moves are read as the system, of a line the user sees: the sum alone is told
+	void Judge(FPunctuality& Vendor, const FRecordset& Line)
+	{
+		const FRecordset Own = Line.Related("product_id").Related("uom_id");
+		const FDateValue Promised = Line.Get("date_promised").AsDatetime().Date();
+		Vendor.Ordered += InUnit(Line.Get("product_qty").AsFloat(), Line.Related("uom_id"), Own);
+		for (const FRecordset&& Move : Purchase::DoneMovesOf(Line.Sudo()))
+		{
+			if (Move.Get("date").AsDatetime().Date() <= Promised)
+			{
+				Vendor.OnTime += std::max(Counted(Move, Own), 0.0);
+			}
+		}
+	}
+} // namespace
+
+// speed: a year of lines of the vendor is read whenever their contact is opened
+void FPurchasePartner::ComputeOnTimeRate_Implementation()
+{
+	const FDomain Placed = FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "purchase"}} || FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "locked"}};
+	for (const FPurchasePartner& Contact : *this)
+	{
+		FPunctuality Theirs;
+		const FDomain Lines = Placed && FDomain{{.Field = "partner_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Contact.Id())}, {.Field = "order_id.date_order", .OperatorCode = ST_GT, .Value = Now().AddDays(-DaysJudged)}, {.Field = "qty_received", .OperatorCode = ST_NE, .Value = 0.0}, {.Field = "date_promised", .OperatorCode = ST_NE, .Value = FValue()}, {.Field = "product_id.type", .OperatorCode = ST_NE, .Value = "service"}};
+		Env()["purchase.order.line"].ForEachBatch(Lines, LinesAtOnce, [&](const FRecordset& Some)
+		{
+			for (const FRecordset&& Line : Some)
+			{
+				Judge(Theirs, Line);
+			}
+		});
+		Contact.OnTimeRate = Theirs.Ordered > 0 ? Theirs.OnTime / Theirs.Ordered * 100 : -1.0;
 	}
 }
 
@@ -438,14 +537,18 @@ void Purchase::CountReceived(const FRecordset& Lines)
 	const FRecordset Read = Lines.Sudo();
 	const FRecordset Orders = Read.Mapped("order_id");
 	Orders.LockForChange();
-	for (const FRecordset&& Line : Read)
+	std::map<st_id, double> Received;
+	for (const FRecordset&& Line : Read.Filtered(&Purchase::IsOfGoods)) // of a service somebody types it
 	{
-		Base::Write(Line, Line.Env().Vals({{"qty_received", FValue(ReceivedIn(Line, Line.Related("uom_id")))}}));
+		Received[Line.Id()] = ReceivedIn(Line, Line.Related("uom_id"));
 	}
+	Stock::WriteEach(Read, "qty_received", Received);
+	std::map<st_id, std::string> Statuses;
 	for (const FRecordset&& Order : Orders)
 	{
-		Base::Write(Order, Order.Env().Vals({{"receipt_status", ReceiptStatusOf(Order)}}));
+		Statuses[Order.Id()] = ReceiptStatusOf(Order).AsStr();
 	}
+	Stock::WriteEach(Orders, "receipt_status", Statuses);
 }
 
 FVals FPurchaseOrder::ActionViewPicking_Implementation()
@@ -495,6 +598,12 @@ bool FPurchaseMove::CountOnUnlink_Implementation(FSuper Super)
 	const bool bDone = Super();
 	Purchase::CountReceived(Lines);
 	return bDone;
+}
+
+std::string FPurchaseMove::AlikeKey_Implementation(FSuper Super)
+{
+	const std::string Key(Super());
+	return std::format("{},{},{},{}", Key, Get("purchase_line_id").AsInt(), Get("created_purchase_line_id").AsInt(), Get("replaces_counted").AsBool());
 }
 
 void FPurchaseMove::ActionDone_Implementation(FSuper Super, bool bCancelRest)

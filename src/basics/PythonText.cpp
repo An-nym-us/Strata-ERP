@@ -25,12 +25,13 @@ namespace Strata::Core
 		{
 			const std::function<int64_t(std::string_view)>* RecordId;
 			std::string_view SourceText;
+			std::string_view Attribute;
 			size_t At = 0;
 
 			[[noreturn]] void RefuseText(const std::string& Why) const
 			{
-				throw FError("eval=\"" + std::string(SourceText) + "\": " + Why +
-				             ". An eval can hold True, False, None, numbers, quoted texts, ref('id'), lists, and Command.create, update, delete, unlink, link, clear or set");
+				throw FError(std::string(Attribute) + "=\"" + std::string(SourceText) + "\": " + Why +
+				             ". It can hold True, False, None, numbers, quoted texts, ref('id'), lists, and Command.create, update, delete, unlink, link, clear or set");
 			}
 			void Skip()
 			{
@@ -286,8 +287,8 @@ namespace Strata::Core
 			}
 
 		public:
-			FPyReader(std::string_view Source, const std::function<int64_t(std::string_view)>& InRecordId) noexcept
-				: RecordId(&InRecordId), SourceText(Source)
+			FPyReader(std::string_view Source, const std::function<int64_t(std::string_view)>& InRecordId, std::string_view InAttribute) noexcept
+				: RecordId(&InRecordId), SourceText(Source), Attribute(InAttribute)
 			{
 			}
 			FPythonValue ReadWholeText()
@@ -373,9 +374,9 @@ namespace Strata::Core
 		}
 	} // namespace
 
-	FPythonValue ReadPython(std::string_view Source, const std::function<int64_t(std::string_view)>& RecordId)
+	FPythonValue ReadPython(std::string_view Source, const std::function<int64_t(std::string_view)>& RecordId, std::string_view Attribute)
 	{
-		return FPyReader(Source, RecordId).ReadWholeText();
+		return FPyReader(Source, RecordId, Attribute).ReadWholeText();
 	}
 
 	bool PythonToJson(std::string_view Source, std::string& Json)

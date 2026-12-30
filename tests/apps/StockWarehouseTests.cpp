@@ -101,7 +101,7 @@ namespace
 				CHECK_EQ(std::string(Wh.Of("in_type_id").Get("code").AsStr()), "incoming");
 				CHECK_EQ(Wh.Of("in_type_id").Related("return_picking_type_id").Id(), Wh.Of("out_type_id").Id());
 				CHECK_EQ(Wh.Of("out_type_id").Related("return_picking_type_id").Id(), Wh.Of("in_type_id").Id());
-				CHECK(Wh.Of("pack_type_id").Get("package_required").AsBool());
+				CHECK(!Wh.Of("pack_type_id").Get("package_required").AsBool()); // as Odoo: who wants every line packed says so
 				CHECK_EQ(Wh.NameHeldBy("reception_route_id"), "Hub: Receive in 1 step");
 				CHECK_EQ(Wh.NameHeldBy("delivery_route_id"), "Hub: Deliver in 1 step");
 				// A warehouse begins with one step each way: goods come straight into stock and go straight out.

@@ -19,7 +19,7 @@ namespace Strata::Server
 	struct FKnownPath
 	{
 		std::string_view First;
-		TFixedList<std::string_view, 7> Rest;
+		TFixedList<std::string_view, 10> Rest;
 	};
 	TListView<const FKnownPath> KnownPaths();
 	bool IsKnownPath(std::string_view First);

@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 using namespace Strata;
 using namespace SaleStockWorld;
@@ -134,8 +135,77 @@ namespace
 		});
 	}
 
+	void RouteTests()
+	{
+		// Odoo's test_multiple_warehouses_generate_multiple_pickings
+		Run("sale follow: a line with the route of another warehouse is delivered from there, the others from the order's own", []
+		{
+			const FSaleWorld World;
+			World.Receive(9);
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Far = Base::Create(Env["stock.warehouse"], Env.Vals({{"name", "Far"}, {"code", "FAR"}}));
+				const FRecordset FarRoute = Far.Related("delivery_route_id");
+				const FRecordset Order = World.MakeOrder(Env);
+				const st_id Own = Order.Related("warehouse_id").Id();
+				const FRecordset Here = World.AddLine(Order, 2);
+				const FRecordset There = World.AddLine(Order, 3);
+				const auto GiveRoutes = [&](const FRecordset& Line, const std::vector<st_id>& Routes)
+				{ Base::Write(Line, Env.Vals({{"route_ids", FValue::Ids(Routes)}})); };
+				GiveRoutes(There, {FarRoute.Id()});
+				CHECK_EQ(There.Get("qty_available_today").AsFloat(), 0.0); // of the warehouse it leaves from
+				CHECK_EQ(Here.Get("qty_available_today").AsFloat(), 9.0);
+				GiveRoutes(Here, {FarRoute.Id(), Order.Related("warehouse_id").Related("delivery_route_id").Id()}); // the order's own goes before
+				Sale::Confirm(Order);
+				const FRecordset Deliveries = OpenTransfers(Order);
+				CHECK_EQ(Deliveries.Num(), 2U);
+				const auto Leaves = [](const FRecordset& Line)
+				{ return Line.Related("move_ids").Related("location_id").Related("warehouse_id").Id(); };
+				CHECK_EQ(Leaves(Here), Own);
+				CHECK_EQ(Leaves(There), Far.Id());
+				// More of it with another route is another move; with the same route the open one asks for more.
+				Base::Write(There, Env.Vals({{"product_uom_qty", 4.0}}));
+				CHECK_EQ(There.Related("move_ids").Num(), 1U);
+				GiveRoutes(There, {});
+				CHECK_EQ(There.Related("move_ids").Num(), 1U); // the route alone moves nothing
+				Base::Write(There, Env.Vals({{"product_uom_qty", 6.0}}));
+				CHECK_EQ(There.Related("move_ids").Num(), 2U);
+				CHECK_EQ(OpenDemand(Order, "outgoing"), 8.0); // with the two from here
+			});
+		});
+
+		Run("sale follow: the route of another company is refused, and a line made to order is not warned about", []
+		{
+			const FSaleWorld World;
+			st_id Theirs = 0;
+			st_id ToOrder = 0;
+			st_id Id = 0;
+			AsSystem([&](FEnv& Env)
+			{
+				Theirs = Base::Create(Env["stock.route"], Env.Vals({{"name", "Their way"}, {"company_id", FValue::Ref(World.South)}})).Id();
+				ToOrder = Env.Ref("stock.route_warehouse0_mto").Id();
+				CHECK(Env["stock.route"].Browse({ToOrder}).Get("sale_selectable").AsBool());
+				const FRecordset Order = World.MakeOrder(Env);
+				const FRecordset Line = World.AddLine(Order, 1);
+				Id = Line.Id();
+				CHECK_ERROR("Their way is a route of another company", Env.Atomic([&]
+				{ Base::Write(Line, Env.Vals({{"route_ids", FValue::Ids(&Theirs, 1)}})); }));
+				CHECK(Line.Related("route_ids").IsEmpty());
+				Env.Commit();
+			});
+			AsUser(World.Sam, [&](FEnv& Env)
+			{ CHECK_ACCESS("does not exist, or you may not", Base::Write(Env["sale.order.line"].Browse({Id}), Env.Vals({{"route_ids", FValue::Ids(&Theirs, 1)}}))); });
+			const auto Typed = [&](const std::vector<st_id>& Routes)
+			{ return On(World.AsSam, "sale.order.line", "onchange", FJsonDoc{{"values", {{"product_id", World.Product}, {"product_uom_qty", 5}, {"name", "Lamp"}, {"route_ids", Routes}}}, {"field", "product_uom_qty"}, {"context", {{"warehouse_id", World.Warehouse}}}}).Body; };
+			CHECK(!Typed({})["warning"].is_null());
+			const FJsonDoc MadeToOrder = Typed({ToOrder});
+			CHECK(!MadeToOrder.contains("warning") || MadeToOrder["warning"].is_null());
+		});
+	}
+
 	void AppsSaleFollowTestsEach()
 	{
+		RouteTests();
 		WarehouseTests();
 		AddressTests();
 		NoteTests();

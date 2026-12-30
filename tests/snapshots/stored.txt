@@ -24,7 +24,9 @@ helpdesk.sla keeps the rule helpdesk_sla_check_time
 helpdesk.sla.active boolean
 helpdesk.sla.create_date datetime
 helpdesk.sla.create_uid link to res.users, is cleared
+helpdesk.sla.exclude_stage_ids links to helpdesk.stage in helpdesk_sla_exclude_stage_rel(sla_id, stage_id)
 helpdesk.sla.name char, required
+helpdesk.sla.partner_ids links to res.partner in helpdesk_sla_res_partner_rel(helpdesk_sla_id, res_partner_id)
 helpdesk.sla.priority selection, required: 0, 1, 2, 3
 helpdesk.sla.stage_id link to helpdesk.stage, goes with it, required
 helpdesk.sla.status keeps the rule helpdesk_sla_status_ticket_sla_unique
@@ -41,6 +43,7 @@ helpdesk.sla.status.ticket_id link to helpdesk.ticket, goes with it, required, i
 helpdesk.sla.status.user_id link to res.users, is cleared, indexed
 helpdesk.sla.status.write_date datetime
 helpdesk.sla.status.write_uid link to res.users, is cleared
+helpdesk.sla.tag_ids links to helpdesk.tag in helpdesk_sla_helpdesk_tag_rel(helpdesk_sla_id, helpdesk_tag_id)
 helpdesk.sla.team_id link to helpdesk.team, goes with it, required, indexed
 helpdesk.sla.time float, required
 helpdesk.sla.write_date datetime
@@ -52,6 +55,7 @@ helpdesk.stage.create_uid link to res.users, is cleared
 helpdesk.stage.fold boolean
 helpdesk.stage.name char, required
 helpdesk.stage.sequence integer
+helpdesk.stage.team_ids links to helpdesk.team in helpdesk_stage_helpdesk_team_rel(helpdesk_stage_id, helpdesk_team_id)
 helpdesk.stage.template_id link to mail.template, is cleared
 helpdesk.stage.write_date datetime
 helpdesk.stage.write_uid link to res.users, is cleared
@@ -60,6 +64,7 @@ helpdesk.tag.assignment.create_date datetime
 helpdesk.tag.assignment.create_uid link to res.users, is cleared
 helpdesk.tag.assignment.tag_id link to helpdesk.tag, goes with it, required
 helpdesk.tag.assignment.team_id link to helpdesk.team, goes with it, required, indexed
+helpdesk.tag.assignment.user_ids links to res.users in helpdesk_tag_assignment_res_users_rel(helpdesk_tag_assignment_id, res_users_id)
 helpdesk.tag.assignment.write_date datetime
 helpdesk.tag.assignment.write_uid link to res.users, is cleared
 helpdesk.tag.color integer
@@ -73,6 +78,7 @@ helpdesk.team.active boolean
 helpdesk.team.alias_id link to mail.alias, is cleared
 helpdesk.team.alias_name char
 helpdesk.team.assign_method selection, required: randomly, balanced, tags
+helpdesk.team.attachment_ids links to ir.attachment in helpdesk_team_attachment_ids_rel(helpdesk_team_id, ir_attachment_id)
 helpdesk.team.auto_assignment boolean
 helpdesk.team.auto_close_day integer
 helpdesk.team.auto_close_ticket boolean
@@ -81,7 +87,10 @@ helpdesk.team.company_id link to res.company, keeps it from being deleted, requi
 helpdesk.team.create_date datetime
 helpdesk.team.create_uid link to res.users, is cleared
 helpdesk.team.description text
+helpdesk.team.from_stage_ids links to helpdesk.stage in helpdesk_team_from_stage_rel(team_id, stage_id)
+helpdesk.team.member_ids links to res.users in helpdesk_team_res_users_rel(helpdesk_team_id, res_users_id)
 helpdesk.team.message.activity json
+helpdesk.team.message.attachment_ids links to ir.attachment in helpdesk_team_message_attachment_ids_rel(helpdesk_team_message_id, ir_attachment_id)
 helpdesk.team.message.author_id link to res.users, is cleared
 helpdesk.team.message.body text
 helpdesk.team.message.by_email boolean
@@ -96,13 +105,16 @@ helpdesk.team.message.from_name char
 helpdesk.team.message.kind selection, required: comment, note, change, done
 helpdesk.team.message.named json
 helpdesk.team.message.partner_id link to res.partner, is cleared, indexed
+helpdesk.team.message.record_went_on boolean
 helpdesk.team.message.res_id link to helpdesk.team, goes with it, required, indexed
 helpdesk.team.message.write_date datetime
 helpdesk.team.message.write_uid link to res.users, is cleared
+helpdesk.team.message_follower_ids links to res.users in helpdesk_team_follower_rel(res_id, user_id)
 helpdesk.team.name char, required
 helpdesk.team.privacy_visibility selection, required: invited_internal, internal
 helpdesk.team.resource_calendar_id link to resource.calendar, keeps it from being deleted
 helpdesk.team.sequence integer
+helpdesk.team.stage_ids links to helpdesk.stage in helpdesk_stage_helpdesk_team_rel(helpdesk_team_id, helpdesk_stage_id)
 helpdesk.team.to_stage_id link to helpdesk.stage, is cleared
 helpdesk.team.use_rating boolean
 helpdesk.team.use_sla boolean
@@ -121,6 +133,7 @@ helpdesk.ticket.activity.write_date datetime
 helpdesk.ticket.activity.write_uid link to res.users, is cleared
 helpdesk.ticket.assign_date datetime
 helpdesk.ticket.assign_hours float
+helpdesk.ticket.attachment_ids links to ir.attachment in helpdesk_ticket_attachment_ids_rel(helpdesk_ticket_id, ir_attachment_id)
 helpdesk.ticket.close_date datetime, indexed
 helpdesk.ticket.close_hours float
 helpdesk.ticket.color integer
@@ -132,6 +145,7 @@ helpdesk.ticket.description html
 helpdesk.ticket.first_response_date datetime
 helpdesk.ticket.first_response_hours float
 helpdesk.ticket.message.activity json
+helpdesk.ticket.message.attachment_ids links to ir.attachment in helpdesk_ticket_message_attachment_ids_rel(helpdesk_ticket_message_id, ir_attachment_id)
 helpdesk.ticket.message.author_id link to res.users, is cleared
 helpdesk.ticket.message.body text
 helpdesk.ticket.message.by_email boolean
@@ -146,9 +160,11 @@ helpdesk.ticket.message.from_name char
 helpdesk.ticket.message.kind selection, required: comment, note, change, done
 helpdesk.ticket.message.named json
 helpdesk.ticket.message.partner_id link to res.partner, is cleared, indexed
+helpdesk.ticket.message.record_went_on boolean
 helpdesk.ticket.message.res_id link to helpdesk.ticket, goes with it, required, indexed
 helpdesk.ticket.message.write_date datetime
 helpdesk.ticket.message.write_uid link to res.users, is cleared
+helpdesk.ticket.message_follower_ids links to res.users in helpdesk_ticket_follower_rel(res_id, user_id)
 helpdesk.ticket.name char, required, indexed, any part of it indexed
 helpdesk.ticket.opened_on datetime, indexed
 helpdesk.ticket.partner_email char, indexed
@@ -161,6 +177,7 @@ helpdesk.ticket.rating_text text
 helpdesk.ticket.sla_deadline datetime, indexed
 helpdesk.ticket.sla_state selection, indexed: ongoing, reached, failed
 helpdesk.ticket.stage_id link to helpdesk.stage, keeps it from being deleted, indexed
+helpdesk.ticket.tag_ids links to helpdesk.tag in helpdesk_tag_helpdesk_ticket_rel(helpdesk_ticket_id, helpdesk_tag_id)
 helpdesk.ticket.team_id link to helpdesk.team, keeps it from being deleted, required, indexed
 helpdesk.ticket.ticket_ref char, indexed
 helpdesk.ticket.user_id link to res.users, is cleared, indexed
@@ -220,8 +237,10 @@ ir.actions.client.write_uid link to res.users, is cleared
 ir.actions.server.binding_model_id link to ir.model, goes with it, indexed
 ir.actions.server.binding_type selection, required: action, report
 ir.actions.server.binding_view_types char
+ir.actions.server.child_ids links to ir.actions.server in rel_server_actions(server_id, action_id)
 ir.actions.server.create_date datetime
 ir.actions.server.create_uid link to res.users, is cleared
+ir.actions.server.group_ids links to res.groups in ir_act_server_group_rel(act_id, gid)
 ir.actions.server.method char
 ir.actions.server.model_id link to ir.model, goes with it, required, indexed
 ir.actions.server.model_name char
@@ -267,6 +286,7 @@ ir.client.screen keeps the rule ir_client_screen_tag_uniq
 ir.client.screen.bar selection: always, view
 ir.client.screen.create_date datetime
 ir.client.screen.create_uid link to res.users, is cleared
+ir.client.screen.group_ids links to res.groups in ir_client_screen_group_rel(screen_id, gid)
 ir.client.screen.icon char
 ir.client.screen.module char, required
 ir.client.screen.name char, required
@@ -327,6 +347,7 @@ ir.filters.model_id char, required, indexed
 ir.filters.name char, required
 ir.filters.sort char, required
 ir.filters.user_id link to res.users, goes with it, indexed
+ir.filters.user_ids links to res.users in ir_filters_res_users_rel(filter_id, user_id)
 ir.filters.write_date datetime
 ir.filters.write_uid link to res.users, is cleared
 ir.job.activity.activity_type_id link to mail.activity.type, keeps it from being deleted, required
@@ -386,6 +407,7 @@ ir.mail_server.smtp_host char, required
 ir.mail_server.smtp_port integer, required
 ir.mail_server.smtp_sealed text
 ir.mail_server.smtp_user char
+ir.mail_server.tested_on datetime
 ir.mail_server.write_date datetime
 ir.mail_server.write_uid link to res.users, is cleared
 ir.model keeps the rule ir_model_obj_name_uniq
@@ -432,13 +454,15 @@ ir.module.module.state selection, indexed: uninstallable, uninstalled, installed
 ir.module.module.summary char
 ir.module.module.write_date datetime
 ir.module.module.write_uid link to res.users, is cleared
+ir.notice.attachment_ids links to ir.attachment in ir_notice_attachment_ids_rel(ir_notice_id, ir_attachment_id)
 ir.notice.create_date datetime
 ir.notice.create_uid link to res.users, is cleared
 ir.notice.done boolean, indexed
 ir.notice.key char, required, indexed
-ir.notice.kind selection, required, indexed: job, schedule, server, certificate, view, studio
+ir.notice.kind selection, required, indexed: job, schedule, server, certificate, view, deprecated, studio
 ir.notice.last_date datetime, required
 ir.notice.message.activity json
+ir.notice.message.attachment_ids links to ir.attachment in ir_notice_message_attachment_ids_rel(ir_notice_message_id, ir_attachment_id)
 ir.notice.message.author_id link to res.users, is cleared
 ir.notice.message.body text
 ir.notice.message.by_email boolean
@@ -453,9 +477,11 @@ ir.notice.message.from_name char
 ir.notice.message.kind selection, required: comment, note, change, done
 ir.notice.message.named json
 ir.notice.message.partner_id link to res.partner, is cleared, indexed
+ir.notice.message.record_went_on boolean
 ir.notice.message.res_id link to ir.notice, goes with it, required, indexed
 ir.notice.message.write_date datetime
 ir.notice.message.write_uid link to res.users, is cleared
+ir.notice.message_follower_ids links to res.users in ir_notice_follower_rel(res_id, user_id)
 ir.notice.name char, required
 ir.notice.times integer
 ir.notice.write_date datetime
@@ -488,6 +514,7 @@ ir.printer.job.write_uid link to res.users, is cleared
 ir.printer.last_seen datetime
 ir.printer.name char, required
 ir.printer.station_user_id link to res.users, goes with it, required, indexed
+ir.printer.user_ids links to res.users in ir_printer_res_users_rel(printer_id, user_id)
 ir.printer.write_date datetime
 ir.printer.write_uid link to res.users, is cleared
 ir.rule.active boolean
@@ -495,6 +522,7 @@ ir.rule.create_date datetime
 ir.rule.create_uid link to res.users, is cleared
 ir.rule.domain_force text
 ir.rule.global boolean
+ir.rule.groups links to res.groups in rule_group_rel(rule_group_id, group_id)
 ir.rule.model_id link to ir.model, goes with it, required, indexed
 ir.rule.name char, indexed
 ir.rule.perm_create boolean
@@ -536,6 +564,7 @@ ir.ui.menu.action char
 ir.ui.menu.active boolean
 ir.ui.menu.create_date datetime
 ir.ui.menu.create_uid link to res.users, is cleared
+ir.ui.menu.group_ids links to res.groups in ir_ui_menu_group_rel(menu_id, gid)
 ir.ui.menu.name char, required
 ir.ui.menu.parent_id link to ir.ui.menu, keeps it from being deleted, indexed
 ir.ui.menu.sequence integer
@@ -544,6 +573,14 @@ ir.ui.menu.write_date datetime
 ir.ui.menu.write_uid link to res.users, is cleared
 ir.ui.view.active boolean
 ir.ui.view.arch_db text
+ir.ui.view.change.arch text
+ir.ui.view.change.create_date datetime
+ir.ui.view.change.create_uid link to res.users, is cleared
+ir.ui.view.change.model char, required, indexed
+ir.ui.view.change.type char
+ir.ui.view.change.view_id link to ir.ui.view, goes with it, indexed
+ir.ui.view.change.write_date datetime
+ir.ui.view.change.write_uid link to res.users, is cleared
 ir.ui.view.create_date datetime
 ir.ui.view.create_uid link to res.users, is cleared
 ir.ui.view.inherit_id link to ir.ui.view, keeps it from being deleted, indexed
@@ -603,6 +640,7 @@ mail.mail.reply_to char
 mail.mail.res_id integer, required, indexed
 mail.mail.res_model char, required, indexed
 mail.mail.send_at datetime, required, indexed
+mail.mail.server_id link to ir.mail_server, is cleared, indexed
 mail.mail.state selection, required, indexed: outgoing, sent, exception
 mail.mail.subject char
 mail.mail.taken_at datetime, indexed
@@ -675,8 +713,10 @@ mail.provider.steps text
 mail.provider.token_url char, required
 mail.provider.write_date datetime
 mail.provider.write_uid link to res.users, is cleared
+mail.received.attachment_ids links to ir.attachment in mail_received_attachment_ids_rel(mail_received_id, ir_attachment_id)
 mail.received.automatic boolean
 mail.received.body text
+mail.received.company_ids links to res.company in mail_received_company_rel(received_id, company_id)
 mail.received.create_date datetime
 mail.received.create_uid link to res.users, is cleared
 mail.received.earlier text
@@ -695,14 +735,15 @@ mail.received.sorter_id link to res.users, is cleared
 mail.received.state selection, required, indexed: unsorted, placed, returned, ignored, aside
 mail.received.stranger_bytes integer, indexed
 mail.received.subject char
-mail.received.target_id reference: res.partner, ir.notice, project.project, project.task, helpdesk.team, helpdesk.ticket, product.product, stock.lot, stock.picking, stock.scrap, stock.correction, stock.count, stock.picking.batch, purchase.order, stock.warehouse.orderpoint, sale.order
+mail.received.target_id reference: res.partner, ir.notice, project.project, project.task, helpdesk.team, helpdesk.ticket, product.product, stock.lot, stock.picking, stock.scrap, stock.correction, stock.count, stock.picking.batch, stock.warehouse.orderpoint, purchase.order, purchase.requisition, sale.order
+mail.received.whole_ids links to ir.attachment in mail_received_whole_ids_rel(mail_received_id, ir_attachment_id)
 mail.received.write_date datetime
 mail.received.write_uid link to res.users, is cleared
 mail.template.active boolean
 mail.template.body text, required
 mail.template.create_date datetime
 mail.template.create_uid link to res.users, is cleared
-mail.template.model selection, required: res.partner, ir.notice, project.project, project.task, helpdesk.team, helpdesk.ticket, product.product, stock.lot, stock.picking, stock.scrap, stock.correction, stock.count, stock.picking.batch, purchase.order, stock.warehouse.orderpoint, sale.order
+mail.template.model selection, required: res.partner, ir.notice, project.project, project.task, helpdesk.team, helpdesk.ticket, product.product, stock.lot, stock.picking, stock.scrap, stock.correction, stock.count, stock.picking.batch, stock.warehouse.orderpoint, purchase.order, purchase.requisition, sale.order
 mail.template.name char, required
 mail.template.other keeps the rule mail_template_other_template_lang_unique
 mail.template.other.body text, required
@@ -723,8 +764,69 @@ product.category.name char, required
 product.category.parent_id link to product.category, goes with it, indexed
 product.category.parent_path char, indexed
 product.category.removal_strategy_id link to product.removal, keeps it from being deleted
+product.category.route_ids links to stock.route in product_category_stock_route_rel(product_category_id, stock_route_id)
 product.category.write_date datetime
 product.category.write_uid link to res.users, is cleared
+product.label.layout keeps the rule product_label_layout_custom_quantity_positive
+product.label.layout.create_date datetime
+product.label.layout.create_uid link to res.users, is cleared
+product.label.layout.custom_quantity integer, required
+product.label.layout.extra_text char of 120
+product.label.layout.has_lots boolean
+product.label.layout.has_transfer boolean
+product.label.layout.how_many selection, required: custom, moved
+product.label.layout.kind selection, required: product, lot
+product.label.layout.line.create_date datetime
+product.label.layout.line.create_uid link to res.users, is cleared
+product.label.layout.line.currency_id link to res.currency, goes with it
+product.label.layout.line.is_lot boolean
+product.label.layout.line.layout_id link to product.label.layout, goes with it, required, indexed
+product.label.layout.line.lot_name char
+product.label.layout.line.moved_pieces integer
+product.label.layout.line.product_id link to product.product, goes with it, required
+product.label.layout.line.write_date datetime
+product.label.layout.line.write_uid link to res.users, is cleared
+product.label.layout.price_included boolean
+product.label.layout.print_format selection, required: dymo, 2x7, 4x7, 4x12
+product.label.layout.write_date datetime
+product.label.layout.write_uid link to res.users, is cleared
+product.pricelist.active boolean
+product.pricelist.company_id link to res.company, goes with it
+product.pricelist.country_ids links to res.country in product_pricelist_res_country_rel(product_pricelist_id, res_country_id)
+product.pricelist.create_date datetime
+product.pricelist.create_uid link to res.users, is cleared
+product.pricelist.currency_id link to res.currency, keeps it from being deleted, required
+product.pricelist.item keeps the rule product_pricelist_item_fixed_price_fits
+product.pricelist.item keeps the rule product_pricelist_item_min_quantity_fits
+product.pricelist.item keeps the rule product_pricelist_item_price_discount_fits
+product.pricelist.item keeps the rule product_pricelist_item_price_markup_fits
+product.pricelist.item keeps the rule product_pricelist_item_price_round_fits
+product.pricelist.item.applied_on selection, required: 0_product_variant, 2_product_category, 3_global
+product.pricelist.item.base selection, required: list_price, pricelist
+product.pricelist.item.base_pricelist_id link to product.pricelist, keeps it from being deleted
+product.pricelist.item.categ_id link to product.category, goes with it
+product.pricelist.item.company_id link to res.company, keeps it from being deleted
+product.pricelist.item.compute_price selection, required: fixed, discount, markup
+product.pricelist.item.create_date datetime
+product.pricelist.item.create_uid link to res.users, is cleared
+product.pricelist.item.date_end datetime
+product.pricelist.item.date_start datetime
+product.pricelist.item.fixed_price float
+product.pricelist.item.min_quantity float
+product.pricelist.item.price_discount float
+product.pricelist.item.price_markup float
+product.pricelist.item.price_max_margin float
+product.pricelist.item.price_min_margin float
+product.pricelist.item.price_round float
+product.pricelist.item.price_surcharge float
+product.pricelist.item.pricelist_id link to product.pricelist, goes with it, required, indexed
+product.pricelist.item.product_id link to product.product, goes with it, indexed
+product.pricelist.item.write_date datetime
+product.pricelist.item.write_uid link to res.users, is cleared
+product.pricelist.name char, required
+product.pricelist.sequence integer
+product.pricelist.write_date datetime
+product.pricelist.write_uid link to res.users, is cleared
 product.product keeps the rule product_product_count_value_not_negative
 product.product keeps the rule product_product_lot_days_not_negative
 product.product keeps the rule product_product_sale_delay_not_negative
@@ -740,6 +842,7 @@ product.product.activity.user_id link to res.users, goes with it, required, inde
 product.product.activity.write_date datetime
 product.product.activity.write_uid link to res.users, is cleared
 product.product.alert_time integer
+product.product.attachment_ids links to ir.attachment in product_product_attachment_ids_rel(product_product_id, ir_attachment_id)
 product.product.barcode char, indexed, any part of it indexed
 product.product.categ_id link to product.category, keeps it from being deleted, required
 product.product.company_id link to res.company, keeps it from being deleted, indexed
@@ -757,6 +860,7 @@ product.product.expiration_time integer
 product.product.image_1920 link to ir.attachment, is cleared
 product.product.list_price monetary
 product.product.message.activity json
+product.product.message.attachment_ids links to ir.attachment in product_product_message_attachment_ids_rel(product_product_message_id, ir_attachment_id)
 product.product.message.author_id link to res.users, is cleared
 product.product.message.body text
 product.product.message.by_email boolean
@@ -771,13 +875,17 @@ product.product.message.from_name char
 product.product.message.kind selection, required: comment, note, change, done
 product.product.message.named json
 product.product.message.partner_id link to res.partner, is cleared, indexed
+product.product.message.record_went_on boolean
 product.product.message.res_id link to product.product, goes with it, required, indexed
 product.product.message.write_date datetime
 product.product.message.write_uid link to res.users, is cleared
+product.product.message_follower_ids links to res.users in product_product_follower_rel(res_id, user_id)
 product.product.name char, required, any part of it indexed
+product.product.product_tag_ids links to product.tag in product_product_product_tag_rel(product_product_id, product_tag_id)
 product.product.purchase_ok boolean
 product.product.removal_time integer
 product.product.responsible_id link to res.users, is cleared
+product.product.route_ids links to stock.route in product_product_stock_route_rel(product_product_id, stock_route_id)
 product.product.sale_delay integer
 product.product.sale_ok boolean
 product.product.serial_prefix_format char
@@ -797,6 +905,18 @@ product.removal.method selection, required: fifo, lifo, fefo, closest, least_pac
 product.removal.name char, required
 product.removal.write_date datetime
 product.removal.write_uid link to res.users, is cleared
+product.replenish.create_date datetime
+product.replenish.create_uid link to res.users, is cleared
+product.replenish.date_planned datetime
+product.replenish.forecasted_quantity float
+product.replenish.product_id link to product.product, goes with it, required
+product.replenish.quantity float, required
+product.replenish.route_id link to stock.route, goes with it
+product.replenish.supplier_id link to product.supplierinfo, goes with it
+product.replenish.uom_id link to uom.uom, goes with it
+product.replenish.warehouse_id link to stock.warehouse, goes with it, required
+product.replenish.write_date datetime
+product.replenish.write_uid link to res.users, is cleared
 product.supplierinfo keeps the rule product_supplierinfo_delay_not_negative
 product.supplierinfo keeps the rule product_supplierinfo_min_qty_not_negative
 product.supplierinfo.company_id link to res.company, keeps it from being deleted, indexed
@@ -813,6 +933,7 @@ product.supplierinfo.price float, required
 product.supplierinfo.product_code char
 product.supplierinfo.product_id link to product.product, goes with it, required, indexed
 product.supplierinfo.product_name char
+product.supplierinfo.purchase_requisition_line_id link to purchase.requisition.line, goes with it, indexed
 product.supplierinfo.sequence integer
 product.supplierinfo.uom_id link to uom.uom, keeps it from being deleted, required
 product.supplierinfo.write_date datetime
@@ -835,6 +956,7 @@ project.project.activity.summary char
 project.project.activity.user_id link to res.users, goes with it, required, indexed
 project.project.activity.write_date datetime
 project.project.activity.write_uid link to res.users, is cleared
+project.project.attachment_ids links to ir.attachment in project_project_attachment_ids_rel(project_project_id, ir_attachment_id)
 project.project.color integer
 project.project.company_id link to res.company, keeps it from being deleted
 project.project.create_date datetime
@@ -844,7 +966,9 @@ project.project.date_start date
 project.project.description html
 project.project.first_date date
 project.project.first_date_start date
+project.project.member_ids links to res.users in project_project_res_users_rel(project_project_id, res_users_id)
 project.project.message.activity json
+project.project.message.attachment_ids links to ir.attachment in project_project_message_attachment_ids_rel(project_project_message_id, ir_attachment_id)
 project.project.message.author_id link to res.users, is cleared
 project.project.message.body text
 project.project.message.by_email boolean
@@ -859,13 +983,17 @@ project.project.message.from_name char
 project.project.message.kind selection, required: comment, note, change, done
 project.project.message.named json
 project.project.message.partner_id link to res.partner, is cleared, indexed
+project.project.message.record_went_on boolean
 project.project.message.res_id link to project.project, goes with it, required, indexed
 project.project.message.write_date datetime
 project.project.message.write_uid link to res.users, is cleared
+project.project.message_follower_ids links to res.users in project_project_follower_rel(res_id, user_id)
 project.project.name char, required, any part of it indexed
 project.project.partner_id link to res.partner, is cleared
 project.project.privacy_visibility selection, required: followers, employees
 project.project.sequence integer
+project.project.tag_ids links to project.tags in project_project_project_tags_rel(project_project_id, project_tags_id)
+project.project.type_ids links to project.task.type in project_project_project_task_type_rel(project_project_id, project_task_type_id)
 project.project.user_id link to res.users, is cleared
 project.project.write_date datetime
 project.project.write_uid link to res.users, is cleared
@@ -888,17 +1016,21 @@ project.task.activity.user_id link to res.users, goes with it, required, indexed
 project.task.activity.write_date datetime
 project.task.activity.write_uid link to res.users, is cleared
 project.task.allocated_hours float
+project.task.attachment_ids links to ir.attachment in project_task_attachment_ids_rel(project_task_id, ir_attachment_id)
 project.task.color integer
 project.task.company_id link to res.company, keeps it from being deleted, indexed
 project.task.create_date datetime
 project.task.create_uid link to res.users, is cleared
 project.task.date_deadline datetime, indexed
 project.task.date_end datetime
+project.task.depend_on_ids links to project.task in task_dependencies_rel(task_id, depends_on_id)
+project.task.dependent_ids links to project.task in task_dependencies_rel(depends_on_id, task_id)
 project.task.description html
 project.task.displayed_image_id link to ir.attachment, is cleared
 project.task.first_date_begin datetime
 project.task.first_date_deadline datetime
 project.task.message.activity json
+project.task.message.attachment_ids links to ir.attachment in project_task_message_attachment_ids_rel(project_task_message_id, ir_attachment_id)
 project.task.message.author_id link to res.users, is cleared
 project.task.message.body text
 project.task.message.by_email boolean
@@ -913,9 +1045,11 @@ project.task.message.from_name char
 project.task.message.kind selection, required: comment, note, change, done
 project.task.message.named json
 project.task.message.partner_id link to res.partner, is cleared, indexed
+project.task.message.record_went_on boolean
 project.task.message.res_id link to project.task, goes with it, required, indexed
 project.task.message.write_date datetime
 project.task.message.write_uid link to res.users, is cleared
+project.task.message_follower_ids links to res.users in project_task_follower_rel(res_id, user_id)
 project.task.name char, required, indexed, any part of it indexed
 project.task.parent_id link to project.task, goes with it, indexed
 project.task.partner_id link to res.partner, is cleared
@@ -925,16 +1059,21 @@ project.task.project_id link to project.project, goes with it, indexed
 project.task.sequence integer
 project.task.stage_id link to project.task.type, keeps it from being deleted, indexed
 project.task.state selection, required, indexed: 01_in_progress, 02_changes_requested, 03_approved, 1_done, 1_canceled, 04_waiting_normal
+project.task.tag_ids links to project.tags in project_tags_project_task_rel(project_task_id, project_tags_id)
 project.task.type.active boolean
 project.task.type.create_date datetime
 project.task.type.create_uid link to res.users, is cleared
 project.task.type.fold boolean
 project.task.type.name char, required
+project.task.type.project_ids links to project.project in project_project_project_task_type_rel(project_task_type_id, project_project_id)
 project.task.type.sequence integer
 project.task.type.write_date datetime
 project.task.type.write_uid link to res.users, is cleared
+project.task.user_ids links to res.users in project_task_res_users_rel(project_task_id, res_users_id)
 project.task.write_date datetime
 project.task.write_uid link to res.users, is cleared
+purchase.order keeps the rule purchase_order_reminder_date_before_receipt_not_negative
+purchase.order.acknowledged boolean
 purchase.order.activity.activity_type_id link to mail.activity.type, keeps it from being deleted, required
 purchase.order.activity.create_date datetime
 purchase.order.activity.create_uid link to res.users, is cleared
@@ -946,6 +1085,7 @@ purchase.order.activity.user_id link to res.users, goes with it, required, index
 purchase.order.activity.write_date datetime
 purchase.order.activity.write_uid link to res.users, is cleared
 purchase.order.amount_untaxed monetary
+purchase.order.attachment_ids links to ir.attachment in purchase_order_attachment_ids_rel(purchase_order_id, ir_attachment_id)
 purchase.order.company_id link to res.company, keeps it from being deleted, required, indexed
 purchase.order.create_date datetime
 purchase.order.create_uid link to res.users, is cleared
@@ -953,13 +1093,14 @@ purchase.order.currency_id link to res.currency, keeps it from being deleted, re
 purchase.order.date_approve datetime
 purchase.order.date_order datetime, required
 purchase.order.date_planned datetime, indexed
-purchase.order.line keeps the rule purchase_order_line_product_qty_not_negative
 purchase.order.line.company_id link to res.company, keeps it from being deleted, indexed
 purchase.order.line.create_date datetime
 purchase.order.line.create_uid link to res.users, is cleared
 purchase.order.line.currency_id link to res.currency, is cleared
 purchase.order.line.date_planned datetime, required
+purchase.order.line.date_promised datetime
 purchase.order.line.discount float
+purchase.order.line.location_final_id link to stock.location, is cleared
 purchase.order.line.name text, required
 purchase.order.line.order_id link to purchase.order, goes with it, required, indexed
 purchase.order.line.partner_id link to res.partner, is cleared, indexed
@@ -970,7 +1111,7 @@ purchase.order.line.product_id link to product.product, keeps it from being dele
 purchase.order.line.product_qty float, required
 purchase.order.line.qty_received float
 purchase.order.line.sequence integer
-purchase.order.line.state selection: draft, sent, purchase, locked, cancel
+purchase.order.line.state selection: draft, sent, to approve, purchase, locked, cancel
 purchase.order.line.technical_date_planned datetime
 purchase.order.line.technical_name text
 purchase.order.line.technical_price_unit float
@@ -978,6 +1119,7 @@ purchase.order.line.uom_id link to uom.uom, keeps it from being deleted, require
 purchase.order.line.write_date datetime
 purchase.order.line.write_uid link to res.users, is cleared
 purchase.order.message.activity json
+purchase.order.message.attachment_ids links to ir.attachment in purchase_order_message_attachment_ids_rel(purchase_order_message_id, ir_attachment_id)
 purchase.order.message.author_id link to res.users, is cleared
 purchase.order.message.body text
 purchase.order.message.by_email boolean
@@ -992,20 +1134,101 @@ purchase.order.message.from_name char
 purchase.order.message.kind selection, required: comment, note, change, done
 purchase.order.message.named json
 purchase.order.message.partner_id link to res.partner, is cleared, indexed
+purchase.order.message.record_went_on boolean
 purchase.order.message.res_id link to purchase.order, goes with it, required, indexed
 purchase.order.message.write_date datetime
 purchase.order.message.write_uid link to res.users, is cleared
+purchase.order.message_follower_ids links to res.users in purchase_order_follower_rel(res_id, user_id)
 purchase.order.name char, required, any part of it indexed
 purchase.order.origin char
 purchase.order.partner_id link to res.partner, keeps it from being deleted, required, indexed
 purchase.order.partner_ref char
 purchase.order.picking_type_id link to stock.picking.type, keeps it from being deleted, required
 purchase.order.priority selection: 0, 1
+purchase.order.receipt_reminder_email boolean
 purchase.order.receipt_status selection, indexed: pending, partial, full
-purchase.order.state selection, required, indexed: draft, sent, purchase, locked, cancel
+purchase.order.reminded_on date
+purchase.order.reminder_date_before_receipt integer
+purchase.order.requisition_id link to purchase.requisition, is cleared, indexed
+purchase.order.state selection, required, indexed: draft, sent, to approve, purchase, locked, cancel
 purchase.order.user_id link to res.users, is cleared, indexed
 purchase.order.write_date datetime
 purchase.order.write_uid link to res.users, is cleared
+purchase.requisition.active boolean
+purchase.requisition.activity.activity_type_id link to mail.activity.type, keeps it from being deleted, required
+purchase.requisition.activity.create_date datetime
+purchase.requisition.activity.create_uid link to res.users, is cleared
+purchase.requisition.activity.date_deadline date, required, indexed
+purchase.requisition.activity.note text
+purchase.requisition.activity.res_id link to purchase.requisition, goes with it, required, indexed
+purchase.requisition.activity.summary char
+purchase.requisition.activity.user_id link to res.users, goes with it, required, indexed
+purchase.requisition.activity.write_date datetime
+purchase.requisition.activity.write_uid link to res.users, is cleared
+purchase.requisition.attachment_ids links to ir.attachment in purchase_requisition_attachment_ids_rel(purchase_requisition_id, ir_attachment_id)
+purchase.requisition.company_id link to res.company, keeps it from being deleted, required, indexed
+purchase.requisition.create_date datetime
+purchase.requisition.create_uid link to res.users, is cleared
+purchase.requisition.currency_id link to res.currency, keeps it from being deleted, required
+purchase.requisition.date_end date
+purchase.requisition.date_start date
+purchase.requisition.description text
+purchase.requisition.line keeps the rule purchase_requisition_line_price_unit_not_negative
+purchase.requisition.line keeps the rule purchase_requisition_line_product_qty_not_negative
+purchase.requisition.line.company_id link to res.company, keeps it from being deleted, indexed
+purchase.requisition.line.create_date datetime
+purchase.requisition.line.create_uid link to res.users, is cleared
+purchase.requisition.line.currency_id link to res.currency, is cleared
+purchase.requisition.line.price_subtotal monetary
+purchase.requisition.line.price_unit float
+purchase.requisition.line.product_id link to product.product, keeps it from being deleted, required, indexed
+purchase.requisition.line.product_qty float
+purchase.requisition.line.requisition_id link to purchase.requisition, goes with it, required, indexed
+purchase.requisition.line.sequence integer
+purchase.requisition.line.technical_price_unit float
+purchase.requisition.line.uom_id link to uom.uom, keeps it from being deleted, required
+purchase.requisition.line.write_date datetime
+purchase.requisition.line.write_uid link to res.users, is cleared
+purchase.requisition.message.activity json
+purchase.requisition.message.attachment_ids links to ir.attachment in purchase_requisition_message_attachment_ids_rel(purchase_requisition_message_id, ir_attachment_id)
+purchase.requisition.message.author_id link to res.users, is cleared
+purchase.requisition.message.body text
+purchase.requisition.message.by_email boolean
+purchase.requisition.message.changed_field char
+purchase.requisition.message.changes json
+purchase.requisition.message.create_date datetime
+purchase.requisition.message.create_uid link to res.users, is cleared
+purchase.requisition.message.earlier text
+purchase.requisition.message.edited_on datetime
+purchase.requisition.message.email_from char
+purchase.requisition.message.from_name char
+purchase.requisition.message.kind selection, required: comment, note, change, done
+purchase.requisition.message.named json
+purchase.requisition.message.partner_id link to res.partner, is cleared, indexed
+purchase.requisition.message.record_went_on boolean
+purchase.requisition.message.res_id link to purchase.requisition, goes with it, required, indexed
+purchase.requisition.message.write_date datetime
+purchase.requisition.message.write_uid link to res.users, is cleared
+purchase.requisition.message_follower_ids links to res.users in purchase_requisition_follower_rel(res_id, user_id)
+purchase.requisition.name char, required, any part of it indexed
+purchase.requisition.picking_type_id link to stock.picking.type, is cleared
+purchase.requisition.reference char
+purchase.requisition.requisition_type selection, required: blanket_order, purchase_template
+purchase.requisition.state selection, required, indexed: draft, confirmed, done, cancel
+purchase.requisition.user_id link to res.users, is cleared, indexed
+purchase.requisition.vendor_id link to res.partner, keeps it from being deleted, indexed
+purchase.requisition.write_date datetime
+purchase.requisition.write_uid link to res.users, is cleared
+purchase.vendor.reminder keeps the rule purchase_vendor_reminder_days_before_not_negative
+purchase.vendor.reminder keeps the rule purchase_vendor_reminder_vendor_company_uniq
+purchase.vendor.reminder.company_id link to res.company, goes with it, required
+purchase.vendor.reminder.create_date datetime
+purchase.vendor.reminder.create_uid link to res.users, is cleared
+purchase.vendor.reminder.days_before integer
+purchase.vendor.reminder.partner_id link to res.partner, goes with it, required, indexed
+purchase.vendor.reminder.reminds boolean
+purchase.vendor.reminder.write_date datetime
+purchase.vendor.reminder.write_uid link to res.users, is cleared
 res.company keeps the rule res_company_paper_size
 res.company.active boolean
 res.company.background.company_id link to res.company, goes with it, required, indexed
@@ -1037,6 +1260,7 @@ res.company.resource_calendar_id link to resource.calendar, keeps it from being 
 res.company.scrap_location_id link to stock.location, keeps it from being deleted
 res.company.secondary_color char
 res.company.sequence integer
+res.company.user_ids links to res.users in res_company_users_rel(cid, user_id)
 res.company.write_date datetime
 res.company.write_uid link to res.users, is cleared
 res.country keeps the rule res_country_code_uniq
@@ -1084,8 +1308,12 @@ res.groups keeps the rule res_groups_session_days_in_bounds
 res.groups.comment text
 res.groups.create_date datetime
 res.groups.create_uid link to res.users, is cleared
+res.groups.forbid_rule_ids links to ir.rule in rule_group_forbid_rel(group_id, rule_group_id)
 res.groups.full_name char
+res.groups.implied_by_ids links to res.groups in res_groups_implied_rel(hid, gid)
+res.groups.implied_ids links to res.groups in res_groups_implied_rel(gid, hid)
 res.groups.limit keeps the rule res_groups_limit_user_group_uniq
+res.groups.limit.company_ids links to res.company in res_groups_limit_company_rel(limit_id, company_id)
 res.groups.limit.create_date datetime
 res.groups.limit.create_uid link to res.users, is cleared
 res.groups.limit.group_id link to res.groups, goes with it, required, indexed
@@ -1101,9 +1329,12 @@ res.groups.privilege.sequence integer
 res.groups.privilege.write_date datetime
 res.groups.privilege.write_uid link to res.users, is cleared
 res.groups.privilege_id link to res.groups.privilege, is cleared, indexed
+res.groups.remove_rule_ids links to ir.rule in rule_group_remove_rel(group_id, rule_group_id)
+res.groups.rule_groups links to ir.rule in rule_group_rel(group_id, rule_group_id)
 res.groups.sequence integer
 res.groups.session_days integer
 res.groups.share boolean
+res.groups.user_ids links to res.users in res_groups_users_rel(gid, uid)
 res.groups.write_date datetime
 res.groups.write_uid link to res.users, is cleared
 res.partner keeps the rule res_partner_check_name
@@ -1118,18 +1349,23 @@ res.partner.activity.summary char
 res.partner.activity.user_id link to res.users, goes with it, required, indexed
 res.partner.activity.write_date datetime
 res.partner.activity.write_uid link to res.users, is cleared
+res.partner.attachment_ids links to ir.attachment in res_partner_attachment_ids_rel(res_partner_id, ir_attachment_id)
 res.partner.buyer_id link to res.users, is cleared
 res.partner.city char
+res.partner.company_ids links to res.company in res_partner_company_rel(partner_id, company_id)
 res.partner.consignment_vendor boolean
 res.partner.country_id link to res.country, keeps it from being deleted
 res.partner.create_date datetime
 res.partner.create_uid link to res.users, is cleared
 res.partner.credit_limit float
 res.partner.email char, any part of it indexed
+res.partner.group_on selection: default, 1, 2, 3, 4, 5, 6, 7
+res.partner.group_rfq selection: default, day, week, all
 res.partner.image_1920 link to ir.attachment, is cleared
 res.partner.kind selection, required: person, company, reseller
 res.partner.lang char
 res.partner.message.activity json
+res.partner.message.attachment_ids links to ir.attachment in res_partner_message_attachment_ids_rel(res_partner_message_id, ir_attachment_id)
 res.partner.message.author_id link to res.users, is cleared
 res.partner.message.body text
 res.partner.message.by_email boolean
@@ -1144,9 +1380,11 @@ res.partner.message.from_name char
 res.partner.message.kind selection, required: comment, note, change, done
 res.partner.message.named json
 res.partner.message.partner_id link to res.partner, is cleared, indexed
+res.partner.message.record_went_on boolean
 res.partner.message.res_id link to res.partner, goes with it, required, indexed
 res.partner.message.write_date datetime
 res.partner.message.write_uid link to res.users, is cleared
+res.partner.message_follower_ids links to res.users in res_partner_follower_rel(res_id, user_id)
 res.partner.name char, indexed, any part of it indexed
 res.partner.parent_id link to res.partner, is cleared, indexed
 res.partner.phone char
@@ -1158,8 +1396,10 @@ res.partner.street2 char
 res.partner.tag.create_date datetime
 res.partner.tag.create_uid link to res.users, is cleared
 res.partner.tag.name char, required
+res.partner.tag.partner_ids links to res.partner in res_partner_res_partner_tag_rel(res_partner_tag_id, res_partner_id)
 res.partner.tag.write_date datetime
 res.partner.tag.write_uid link to res.users, is cleared
+res.partner.tag_ids links to res.partner.tag in res_partner_res_partner_tag_rel(res_partner_id, res_partner_tag_id)
 res.partner.type selection: contact, invoice, delivery, other
 res.partner.vat char
 res.partner.write_date datetime
@@ -1212,10 +1452,12 @@ res.users.apikeys.user_id link to res.users, goes with it, required, indexed
 res.users.apikeys.write_date datetime
 res.users.apikeys.write_uid link to res.users, is cleared
 res.users.company_id link to res.company, keeps it from being deleted, required
+res.users.company_ids links to res.company in res_company_users_rel(user_id, cid)
 res.users.create_date datetime
 res.users.create_uid link to res.users, is cleared
 res.users.email_awaits_confirmation boolean
 res.users.email_until_confirmed char
+res.users.group_ids links to res.groups in res_groups_users_rel(uid, gid)
 res.users.history.by_id link to res.users, is cleared
 res.users.history.create_date datetime
 res.users.history.create_uid link to res.users, is cleared
@@ -1324,6 +1566,14 @@ sale.customer.credit.has_limit boolean
 sale.customer.credit.partner_id link to res.partner, goes with it, required, indexed
 sale.customer.credit.write_date datetime
 sale.customer.credit.write_uid link to res.users, is cleared
+sale.customer.pricelist keeps the rule sale_customer_pricelist_customer_company_uniq
+sale.customer.pricelist.company_id link to res.company, goes with it, required
+sale.customer.pricelist.create_date datetime
+sale.customer.pricelist.create_uid link to res.users, is cleared
+sale.customer.pricelist.partner_id link to res.partner, goes with it, required, indexed
+sale.customer.pricelist.pricelist_id link to product.pricelist, goes with it, required
+sale.customer.pricelist.write_date datetime
+sale.customer.pricelist.write_uid link to res.users, is cleared
 sale.order.activity.activity_type_id link to mail.activity.type, keeps it from being deleted, required
 sale.order.activity.create_date datetime
 sale.order.activity.create_uid link to res.users, is cleared
@@ -1335,17 +1585,32 @@ sale.order.activity.user_id link to res.users, goes with it, required, indexed
 sale.order.activity.write_date datetime
 sale.order.activity.write_uid link to res.users, is cleared
 sale.order.amount float
+sale.order.attachment_ids links to ir.attachment in sale_order_attachment_ids_rel(sale_order_id, ir_attachment_id)
+sale.order.client_order_ref char
+sale.order.commitment_date datetime
 sale.order.company_id link to res.company, keeps it from being deleted, required
 sale.order.create_date datetime
 sale.order.create_uid link to res.users, is cleared
+sale.order.currency_id link to res.currency, is cleared
+sale.order.currency_rate float
 sale.order.date_confirmed datetime
 sale.order.date_order datetime, required
 sale.order.delivery_status selection: pending, started, partial, full, cancelled
+sale.order.discount keeps the rule sale_order_discount_discount_amount_not_negative
+sale.order.discount keeps the rule sale_order_discount_discount_percentage_fits
+sale.order.discount.create_date datetime
+sale.order.discount.create_uid link to res.users, is cleared
+sale.order.discount.discount_amount float
+sale.order.discount.discount_percentage float
+sale.order.discount.discount_type selection, required: sol_discount, so_discount, amount
+sale.order.discount.sale_order_id link to sale.order, goes with it, required
+sale.order.discount.write_date datetime
+sale.order.discount.write_uid link to res.users, is cleared
 sale.order.line keeps the rule sale_order_line_customer_lead_not_negative
-sale.order.line keeps the rule sale_order_line_product_uom_qty_not_negative
 sale.order.line.create_date datetime
 sale.order.line.create_uid link to res.users, is cleared
 sale.order.line.customer_lead integer, required
+sale.order.line.discount float
 sale.order.line.name char, required
 sale.order.line.order_id link to sale.order, goes with it, required
 sale.order.line.price float
@@ -1355,9 +1620,12 @@ sale.order.line.product_id link to product.product, keeps it from being deleted,
 sale.order.line.product_uom_id link to uom.uom, keeps it from being deleted
 sale.order.line.product_uom_qty float, required
 sale.order.line.qty_delivered float
+sale.order.line.route_ids links to stock.route in sale_order_line_stock_route_rel(sale_order_line_id, stock_route_id)
 sale.order.line.write_date datetime
 sale.order.line.write_uid link to res.users, is cleared
+sale.order.locked boolean
 sale.order.message.activity json
+sale.order.message.attachment_ids links to ir.attachment in sale_order_message_attachment_ids_rel(sale_order_message_id, ir_attachment_id)
 sale.order.message.author_id link to res.users, is cleared
 sale.order.message.body text
 sale.order.message.by_email boolean
@@ -1372,20 +1640,32 @@ sale.order.message.from_name char
 sale.order.message.kind selection, required: comment, note, change, done
 sale.order.message.named json
 sale.order.message.partner_id link to res.partner, is cleared, indexed
+sale.order.message.record_went_on boolean
 sale.order.message.res_id link to sale.order, goes with it, required, indexed
 sale.order.message.write_date datetime
 sale.order.message.write_uid link to res.users, is cleared
+sale.order.message_follower_ids links to res.users in sale_order_follower_rel(res_id, user_id)
 sale.order.name char, required, any part of it indexed
 sale.order.note text
 sale.order.partner_id link to res.partner, keeps it from being deleted, required
 sale.order.partner_shipping_id link to res.partner, keeps it from being deleted
-sale.order.state selection: draft, sale, cancel
+sale.order.picking_policy selection, required: direct, one
+sale.order.pricelist_id link to product.pricelist, keeps it from being deleted
+sale.order.state selection: draft, sent, sale, cancel
 sale.order.total_amount float
+sale.order.total_in_company float
 sale.order.user_id link to res.users, is cleared
 sale.order.validity_date date
 sale.order.warehouse_id link to stock.warehouse, keeps it from being deleted
 sale.order.write_date datetime
 sale.order.write_uid link to res.users, is cleared
+stock.add.to.wave.create_date datetime
+stock.add.to.wave.create_uid link to res.users, is cleared
+stock.add.to.wave.line_ids links to stock.move.line in stock_add_to_wave_stock_move_line_rel(stock_add_to_wave_id, stock_move_line_id)
+stock.add.to.wave.user_id link to res.users, goes with it
+stock.add.to.wave.wave_id link to stock.picking.batch, goes with it
+stock.add.to.wave.write_date datetime
+stock.add.to.wave.write_uid link to res.users, is cleared
 stock.at.date.categ_id link to product.category, is cleared
 stock.at.date.counted_at datetime
 stock.at.date.create_date datetime
@@ -1431,6 +1711,7 @@ stock.backorder.confirmation.line.to_backorder boolean
 stock.backorder.confirmation.line.wizard_id link to stock.backorder.confirmation, goes with it, required, indexed
 stock.backorder.confirmation.line.write_date datetime
 stock.backorder.confirmation.line.write_uid link to res.users, is cleared
+stock.backorder.confirmation.pick_ids links to stock.picking in stock_backorder_confirmation_stock_picking_rel(stock_backorder_confirmation_id, stock_picking_id)
 stock.backorder.confirmation.show_transfers boolean
 stock.backorder.confirmation.told text
 stock.backorder.confirmation.write_date datetime
@@ -1467,6 +1748,7 @@ stock.correction.activity.summary char
 stock.correction.activity.user_id link to res.users, goes with it, required, indexed
 stock.correction.activity.write_date datetime
 stock.correction.activity.write_uid link to res.users, is cleared
+stock.correction.attachment_ids links to ir.attachment in stock_correction_attachment_ids_rel(stock_correction_id, ir_attachment_id)
 stock.correction.company_id link to res.company, keeps it from being deleted, indexed
 stock.correction.create_date datetime
 stock.correction.create_uid link to res.users, is cleared
@@ -1489,6 +1771,7 @@ stock.correction.line.result_package_id link to stock.package, keeps it from bei
 stock.correction.line.write_date datetime
 stock.correction.line.write_uid link to res.users, is cleared
 stock.correction.message.activity json
+stock.correction.message.attachment_ids links to ir.attachment in stock_correction_message_attachment_ids_rel(stock_correction_message_id, ir_attachment_id)
 stock.correction.message.author_id link to res.users, is cleared
 stock.correction.message.body text
 stock.correction.message.by_email boolean
@@ -1503,9 +1786,11 @@ stock.correction.message.from_name char
 stock.correction.message.kind selection, required: comment, note, change, done
 stock.correction.message.named json
 stock.correction.message.partner_id link to res.partner, is cleared, indexed
+stock.correction.message.record_went_on boolean
 stock.correction.message.res_id link to stock.correction, goes with it, required, indexed
 stock.correction.message.write_date datetime
 stock.correction.message.write_uid link to res.users, is cleared
+stock.correction.message_follower_ids links to res.users in stock_correction_follower_rel(res_id, user_id)
 stock.correction.name char, required, indexed
 stock.correction.picking_id link to stock.picking, keeps it from being deleted, required, indexed
 stock.correction.reason text, required
@@ -1526,7 +1811,9 @@ stock.count.activity.user_id link to res.users, goes with it, required, indexed
 stock.count.activity.write_date datetime
 stock.count.activity.write_uid link to res.users, is cleared
 stock.count.approved_by_id link to res.users, is cleared
+stock.count.attachment_ids links to ir.attachment in stock_count_attachment_ids_rel(stock_count_id, ir_attachment_id)
 stock.count.blind boolean
+stock.count.categ_ids links to product.category in product_category_stock_count_rel(stock_count_id, product_category_id)
 stock.count.company_id link to res.company, keeps it from being deleted, required, indexed
 stock.count.counted_at datetime
 stock.count.create_date datetime
@@ -1566,7 +1853,9 @@ stock.count.line.unexpected boolean
 stock.count.line.unit_value monetary
 stock.count.line.write_date datetime
 stock.count.line.write_uid link to res.users, is cleared
+stock.count.location_ids links to stock.location in stock_count_stock_location_rel(stock_count_id, stock_location_id)
 stock.count.message.activity json
+stock.count.message.attachment_ids links to ir.attachment in stock_count_message_attachment_ids_rel(stock_count_message_id, ir_attachment_id)
 stock.count.message.author_id link to res.users, is cleared
 stock.count.message.body text
 stock.count.message.by_email boolean
@@ -1581,11 +1870,14 @@ stock.count.message.from_name char
 stock.count.message.kind selection, required: comment, note, change, done
 stock.count.message.named json
 stock.count.message.partner_id link to res.partner, is cleared, indexed
+stock.count.message.record_went_on boolean
 stock.count.message.res_id link to stock.count, goes with it, required, indexed
 stock.count.message.write_date datetime
 stock.count.message.write_uid link to res.users, is cleared
+stock.count.message_follower_ids links to res.users in stock_count_follower_rel(res_id, user_id)
 stock.count.name char, required, indexed
 stock.count.posted_by_id link to res.users, is cleared
+stock.count.product_ids links to product.product in product_product_stock_count_rel(stock_count_id, product_product_id)
 stock.count.state selection, required, indexed: draft, in_progress, to_approve, posted, cancel
 stock.count.user_id link to res.users, is cleared
 stock.count.value_found monetary
@@ -1652,12 +1944,14 @@ stock.lot.activity.user_id link to res.users, goes with it, required, indexed
 stock.lot.activity.write_date datetime
 stock.lot.activity.write_uid link to res.users, is cleared
 stock.lot.alert_date datetime, indexed
+stock.lot.attachment_ids links to ir.attachment in stock_lot_attachment_ids_rel(stock_lot_id, ir_attachment_id)
 stock.lot.company_id link to res.company, keeps it from being deleted, indexed
 stock.lot.create_date datetime
 stock.lot.create_uid link to res.users, is cleared
 stock.lot.expiration_date datetime
 stock.lot.expiry_reminded boolean
 stock.lot.message.activity json
+stock.lot.message.attachment_ids links to ir.attachment in stock_lot_message_attachment_ids_rel(stock_lot_message_id, ir_attachment_id)
 stock.lot.message.author_id link to res.users, is cleared
 stock.lot.message.body text
 stock.lot.message.by_email boolean
@@ -1672,9 +1966,11 @@ stock.lot.message.from_name char
 stock.lot.message.kind selection, required: comment, note, change, done
 stock.lot.message.named json
 stock.lot.message.partner_id link to res.partner, is cleared, indexed
+stock.lot.message.record_went_on boolean
 stock.lot.message.res_id link to stock.lot, goes with it, required, indexed
 stock.lot.message.write_date datetime
 stock.lot.message.write_uid link to res.users, is cleared
+stock.lot.message_follower_ids links to res.users in stock_lot_follower_rel(res_id, user_id)
 stock.lot.name char, required, indexed
 stock.lot.note html
 stock.lot.product_id link to product.product, keeps it from being deleted, required, indexed
@@ -1733,6 +2029,8 @@ stock.move.line.write_uid link to res.users, is cleared
 stock.move.location_dest_id link to stock.location, keeps it from being deleted, required, indexed
 stock.move.location_final_id link to stock.location, is cleared
 stock.move.location_id link to stock.location, keeps it from being deleted, required, indexed
+stock.move.move_dest_ids links to stock.move in stock_move_move_rel(move_orig_id, move_dest_id)
+stock.move.move_orig_ids links to stock.move in stock_move_move_rel(move_dest_id, move_orig_id)
 stock.move.origin char
 stock.move.origin_id integer
 stock.move.origin_model char
@@ -1753,7 +2051,9 @@ stock.move.quantity float
 stock.move.reference char, indexed
 stock.move.replaces_counted boolean
 stock.move.replaces_delivered boolean
+stock.move.restrict_lot_ids links to stock.lot in stock_move_restrict_lot_rel(move_id, lot_id)
 stock.move.restrict_partner_id link to res.partner, keeps it from being deleted
+stock.move.route_ids links to stock.route in stock_route_move(move_id, route_id)
 stock.move.rule_id link to stock.rule, is cleared
 stock.move.sale_line_id link to sale.order.line, is cleared, indexed
 stock.move.sequence integer
@@ -1763,12 +2063,20 @@ stock.move.uom_id link to uom.uom, keeps it from being deleted, required
 stock.move.warehouse_id link to stock.warehouse, is cleared
 stock.move.write_date datetime
 stock.move.write_uid link to res.users, is cleared
+stock.orderpoint.snooze.create_date datetime
+stock.orderpoint.snooze.create_uid link to res.users, is cleared
+stock.orderpoint.snooze.orderpoint_ids links to stock.warehouse.orderpoint in stock_orderpoint_snooze_stock_warehouse_orderpoint_rel(stock_orderpoint_snooze_id, stock_warehouse_orderpoint_id)
+stock.orderpoint.snooze.predefined_date selection, required: day, week, month, custom
+stock.orderpoint.snooze.snoozed_until date
+stock.orderpoint.snooze.write_date datetime
+stock.orderpoint.snooze.write_uid link to res.users, is cleared
 stock.package.company_id link to res.company, keeps it from being deleted, indexed
 stock.package.create_date datetime
 stock.package.create_uid link to res.users, is cleared
 stock.package.location_id link to stock.location, is cleared, indexed
 stock.package.name char, required, indexed
 stock.package.pack_date date
+stock.package.package_dest_id link to stock.package, is cleared, indexed
 stock.package.package_type_id link to stock.package.type, keeps it from being deleted, indexed
 stock.package.parent_package_id link to stock.package, keeps it from being deleted, indexed
 stock.package.parent_path char, indexed
@@ -1790,12 +2098,16 @@ stock.package.type.max_weight float
 stock.package.type.name char, required
 stock.package.type.package_use selection, required: disposable, reusable
 stock.package.type.packaging_length float
+stock.package.type.route_ids links to stock.route in stock_package_type_stock_route_rel(stock_package_type_id, stock_route_id)
 stock.package.type.sequence integer
 stock.package.type.width float
 stock.package.type.write_date datetime
 stock.package.type.write_uid link to res.users, is cleared
 stock.package.write_date datetime
 stock.package.write_uid link to res.users, is cleared
+stock.picking keeps the rule stock_picking_done_lately
+stock.picking keeps the rule stock_picking_list_order
+stock.picking keeps the rule stock_picking_overview
 stock.picking keeps the rule stock_picking_picking_name_uniq
 stock.picking.activity.activity_type_id link to mail.activity.type, keeps it from being deleted, required
 stock.picking.activity.create_date datetime
@@ -1812,6 +2124,7 @@ stock.picking.approval_asked_on datetime
 stock.picking.approval_state selection, indexed: to_approve, approved
 stock.picking.approved_by_id link to res.users, is cleared
 stock.picking.approved_on datetime
+stock.picking.attachment_ids links to ir.attachment in stock_picking_attachment_ids_rel(stock_picking_id, ir_attachment_id)
 stock.picking.backorder_id link to stock.picking, is cleared, indexed
 stock.picking.batch keeps the rule stock_picking_batch_draft_type
 stock.picking.batch.activity.activity_type_id link to mail.activity.type, keeps it from being deleted, required
@@ -1824,12 +2137,14 @@ stock.picking.batch.activity.summary char
 stock.picking.batch.activity.user_id link to res.users, goes with it, required, indexed
 stock.picking.batch.activity.write_date datetime
 stock.picking.batch.activity.write_uid link to res.users, is cleared
+stock.picking.batch.attachment_ids links to ir.attachment in stock_picking_batch_attachment_ids_rel(stock_picking_batch_id, ir_attachment_id)
 stock.picking.batch.called_off boolean
 stock.picking.batch.company_id link to res.company, keeps it from being deleted, required, indexed
 stock.picking.batch.create_date datetime
 stock.picking.batch.create_uid link to res.users, is cleared
 stock.picking.batch.date_done datetime
 stock.picking.batch.date_started datetime
+stock.picking.batch.is_wave boolean
 stock.picking.batch.line.batch_id link to stock.picking.batch, goes with it, required, indexed
 stock.picking.batch.line.changed boolean
 stock.picking.batch.line.company_id link to res.company, keeps it from being deleted, required, indexed
@@ -1861,6 +2176,7 @@ stock.picking.batch.line.write_date datetime
 stock.picking.batch.line.write_uid link to res.users, is cleared
 stock.picking.batch.line_count integer
 stock.picking.batch.message.activity json
+stock.picking.batch.message.attachment_ids links to ir.attachment in stock_picking_batch_message_attachment_ids_rel(stock_picking_batch_message_id, ir_attachment_id)
 stock.picking.batch.message.author_id link to res.users, is cleared
 stock.picking.batch.message.body text
 stock.picking.batch.message.by_email boolean
@@ -1875,9 +2191,11 @@ stock.picking.batch.message.from_name char
 stock.picking.batch.message.kind selection, required: comment, note, change, done
 stock.picking.batch.message.named json
 stock.picking.batch.message.partner_id link to res.partner, is cleared, indexed
+stock.picking.batch.message.record_went_on boolean
 stock.picking.batch.message.res_id link to stock.picking.batch, goes with it, required, indexed
 stock.picking.batch.message.write_date datetime
 stock.picking.batch.message.write_uid link to res.users, is cleared
+stock.picking.batch.message_follower_ids links to res.users in stock_picking_batch_follower_rel(res_id, user_id)
 stock.picking.batch.name char, required, indexed
 stock.picking.batch.note text
 stock.picking.batch.picked_count integer
@@ -1899,6 +2217,7 @@ stock.picking.date_done datetime
 stock.picking.location_dest_id link to stock.location, keeps it from being deleted, required, indexed
 stock.picking.location_id link to stock.location, keeps it from being deleted, required, indexed
 stock.picking.message.activity json
+stock.picking.message.attachment_ids links to ir.attachment in stock_picking_message_attachment_ids_rel(stock_picking_message_id, ir_attachment_id)
 stock.picking.message.author_id link to res.users, is cleared
 stock.picking.message.body text
 stock.picking.message.by_email boolean
@@ -1913,16 +2232,19 @@ stock.picking.message.from_name char
 stock.picking.message.kind selection, required: comment, note, change, done
 stock.picking.message.named json
 stock.picking.message.partner_id link to res.partner, is cleared, indexed
+stock.picking.message.record_went_on boolean
 stock.picking.message.res_id link to stock.picking, goes with it, required, indexed
 stock.picking.message.write_date datetime
 stock.picking.message.write_uid link to res.users, is cleared
+stock.picking.message_follower_ids links to res.users in stock_picking_follower_rel(res_id, user_id)
 stock.picking.move_type selection, required: direct, one
-stock.picking.name char, indexed
+stock.picking.name char, indexed, any part of it indexed
 stock.picking.note html
-stock.picking.origin char, indexed
+stock.picking.origin char, indexed, any part of it indexed
 stock.picking.origin_id integer
 stock.picking.origin_model char
 stock.picking.owner_id link to res.partner, keeps it from being deleted
+stock.picking.package_ids links to stock.package in stock_picking_package_rel(picking_id, package_id)
 stock.picking.partner_id link to res.partner, is cleared, indexed
 stock.picking.picking_type_id link to stock.picking.type, keeps it from being deleted, required, indexed
 stock.picking.priority selection: 0, 1
@@ -1962,16 +2284,23 @@ stock.picking.type.sequence integer
 stock.picking.type.sequence_code char, required
 stock.picking.type.sequence_id link to ir.sequence, is cleared
 stock.picking.type.step selection: receive, inspect, put_away, pick, pack, ship, transfer, internal
-stock.picking.type.step_days float
 stock.picking.type.use_create_lots boolean
 stock.picking.type.use_existing_lots boolean
 stock.picking.type.warehouse_id link to stock.warehouse, is cleared, indexed
+stock.picking.type.wave_category_ids links to product.category in product_category_stock_picking_type_rel(stock_picking_type_id, product_category_id)
+stock.picking.type.wave_date_granularity selection, required: day, week
+stock.picking.type.wave_group_by_category boolean
+stock.picking.type.wave_group_by_date boolean
+stock.picking.type.wave_group_by_location boolean
+stock.picking.type.wave_group_by_product boolean
+stock.picking.type.wave_location_ids links to stock.location in stock_location_stock_picking_type_rel(stock_picking_type_id, stock_location_id)
 stock.picking.type.write_date datetime
 stock.picking.type.write_uid link to res.users, is cleared
 stock.picking.unique_number char
 stock.picking.user_id link to res.users, is cleared
 stock.picking.write_date datetime
 stock.picking.write_uid link to res.users, is cleared
+stock.put.in.pack keeps the rule stock_put_in_pack_package_capacity_not_negative
 stock.put.in.pack.create_date datetime
 stock.put.in.pack.create_uid link to res.users, is cleared
 stock.put.in.pack.hint char
@@ -1986,8 +2315,10 @@ stock.put.in.pack.line.quantity_left float
 stock.put.in.pack.line.wizard_id link to stock.put.in.pack, goes with it, required, indexed
 stock.put.in.pack.line.write_date datetime
 stock.put.in.pack.line.write_uid link to res.users, is cleared
+stock.put.in.pack.location_dest_id link to stock.location, goes with it
 stock.put.in.pack.look_for char
 stock.put.in.pack.more_left boolean
+stock.put.in.pack.package_capacity float
 stock.put.in.pack.package_type_id link to stock.package.type, goes with it
 stock.put.in.pack.packed boolean
 stock.put.in.pack.picking_id link to stock.picking, goes with it, required, indexed
@@ -2002,6 +2333,7 @@ stock.putaway.rule.create_date datetime
 stock.putaway.rule.create_uid link to res.users, is cleared
 stock.putaway.rule.location_in_id link to stock.location, goes with it, required, indexed
 stock.putaway.rule.location_out_id link to stock.location, goes with it, required
+stock.putaway.rule.package_type_ids links to stock.package.type in stock_package_type_stock_putaway_rule_rel(stock_putaway_rule_id, stock_package_type_id)
 stock.putaway.rule.product_id link to product.product, goes with it
 stock.putaway.rule.sequence integer
 stock.putaway.rule.storage_category_id link to stock.storage.category, keeps it from being deleted
@@ -2029,12 +2361,28 @@ stock.quant.relocate.create_uid link to res.users, is cleared
 stock.quant.relocate.dest_location_id link to stock.location, goes with it
 stock.quant.relocate.dest_package_id link to stock.package, goes with it
 stock.quant.relocate.message char
+stock.quant.relocate.quant_ids links to stock.quant in stock_quant_stock_quant_relocate_rel(stock_quant_relocate_id, stock_quant_id)
 stock.quant.relocate.write_date datetime
 stock.quant.relocate.write_uid link to res.users, is cleared
 stock.quant.removal_date datetime
 stock.quant.reserved_quantity float
 stock.quant.write_date datetime
 stock.quant.write_uid link to res.users, is cleared
+stock.replenishment.info keeps the rule stock_replenishment_info_nothing_negative
+stock.replenishment.info.based_on selection, required: one_week, one_month, three_months, one_year, last_year, last_year_2, last_year_3, last_year_quarter
+stock.replenishment.info.cover_days float
+stock.replenishment.info.create_date datetime
+stock.replenishment.info.create_uid link to res.users, is cleared
+stock.replenishment.info.daily_demand float
+stock.replenishment.info.frequency_days float
+stock.replenishment.info.lead_days float
+stock.replenishment.info.old_max_qty float
+stock.replenishment.info.old_min_qty float
+stock.replenishment.info.orderpoint_id link to stock.warehouse.orderpoint, goes with it
+stock.replenishment.info.percent_factor integer, required
+stock.replenishment.info.product_id link to product.product, goes with it
+stock.replenishment.info.write_date datetime
+stock.replenishment.info.write_uid link to res.users, is cleared
 stock.return.picking.create_date datetime
 stock.return.picking.create_uid link to res.users, is cleared
 stock.return.picking.exchange_picking_id link to stock.picking, is cleared
@@ -2062,11 +2410,14 @@ stock.route.company_id link to res.company, keeps it from being deleted
 stock.route.create_date datetime
 stock.route.create_uid link to res.users, is cleared
 stock.route.name char, required
+stock.route.package_type_selectable boolean
 stock.route.product_categ_selectable boolean
 stock.route.product_selectable boolean
+stock.route.sale_selectable boolean
 stock.route.sequence integer
 stock.route.supplied_wh_id link to stock.warehouse, is cleared
 stock.route.supplier_wh_id link to stock.warehouse, is cleared
+stock.route.warehouse_ids links to stock.warehouse in stock_route_stock_warehouse_rel(stock_route_id, stock_warehouse_id)
 stock.route.warehouse_selectable boolean
 stock.route.write_date datetime
 stock.route.write_uid link to res.users, is cleared
@@ -2102,6 +2453,7 @@ stock.scrap.activity.summary char
 stock.scrap.activity.user_id link to res.users, goes with it, required, indexed
 stock.scrap.activity.write_date datetime
 stock.scrap.activity.write_uid link to res.users, is cleared
+stock.scrap.attachment_ids links to ir.attachment in stock_scrap_attachment_ids_rel(stock_scrap_id, ir_attachment_id)
 stock.scrap.company_id link to res.company, keeps it from being deleted, required, indexed
 stock.scrap.create_date datetime
 stock.scrap.create_uid link to res.users, is cleared
@@ -2109,6 +2461,7 @@ stock.scrap.date_done datetime
 stock.scrap.location_id link to stock.location, keeps it from being deleted, required
 stock.scrap.lot_id link to stock.lot, keeps it from being deleted
 stock.scrap.message.activity json
+stock.scrap.message.attachment_ids links to ir.attachment in stock_scrap_message_attachment_ids_rel(stock_scrap_message_id, ir_attachment_id)
 stock.scrap.message.author_id link to res.users, is cleared
 stock.scrap.message.body text
 stock.scrap.message.by_email boolean
@@ -2123,9 +2476,11 @@ stock.scrap.message.from_name char
 stock.scrap.message.kind selection, required: comment, note, change, done
 stock.scrap.message.named json
 stock.scrap.message.partner_id link to res.partner, is cleared, indexed
+stock.scrap.message.record_went_on boolean
 stock.scrap.message.res_id link to stock.scrap, goes with it, required, indexed
 stock.scrap.message.write_date datetime
 stock.scrap.message.write_uid link to res.users, is cleared
+stock.scrap.message_follower_ids links to res.users in stock_scrap_follower_rel(res_id, user_id)
 stock.scrap.move_id link to stock.move, keeps it from being deleted, indexed
 stock.scrap.name char, required, indexed
 stock.scrap.origin char
@@ -2143,6 +2498,7 @@ stock.scrap.reason.tag.write_date datetime
 stock.scrap.reason.tag.write_uid link to res.users, is cleared
 stock.scrap.scrap_location_id link to stock.location, keeps it from being deleted, required
 stock.scrap.scrap_qty float, required
+stock.scrap.scrap_reason_tag_ids links to stock.scrap.reason.tag in stock_scrap_stock_scrap_reason_tag_rel(stock_scrap_id, stock_scrap_reason_tag_id)
 stock.scrap.should_replenish boolean
 stock.scrap.state selection, indexed: draft, done
 stock.scrap.uom_id link to uom.uom, keeps it from being deleted, required
@@ -2192,8 +2548,9 @@ stock.warehouse.in_type_id link to stock.picking.type, is cleared
 stock.warehouse.int_type_id link to stock.picking.type, is cleared
 stock.warehouse.lot_stock_id link to stock.location, is cleared
 stock.warehouse.name char, required
+stock.warehouse.orderpoint keeps the rule stock_warehouse_orderpoint_product_location_uniq
 stock.warehouse.orderpoint keeps the rule stock_warehouse_orderpoint_product_min_qty_not_negative
-stock.warehouse.orderpoint keeps the rule stock_warehouse_orderpoint_product_warehouse_uniq
+stock.warehouse.orderpoint keeps the rule stock_warehouse_orderpoint_qty_to_order_manual_not_negative
 stock.warehouse.orderpoint.active boolean
 stock.warehouse.orderpoint.activity.activity_type_id link to mail.activity.type, keeps it from being deleted, required
 stock.warehouse.orderpoint.activity.create_date datetime
@@ -2205,10 +2562,14 @@ stock.warehouse.orderpoint.activity.summary char
 stock.warehouse.orderpoint.activity.user_id link to res.users, goes with it, required, indexed
 stock.warehouse.orderpoint.activity.write_date datetime
 stock.warehouse.orderpoint.activity.write_uid link to res.users, is cleared
+stock.warehouse.orderpoint.attachment_ids links to ir.attachment in stock_warehouse_orderpoint_attachment_ids_rel(stock_warehouse_orderpoint_id, ir_attachment_id)
+stock.warehouse.orderpoint.by_forecast boolean
 stock.warehouse.orderpoint.company_id link to res.company, keeps it from being deleted, indexed
 stock.warehouse.orderpoint.create_date datetime
 stock.warehouse.orderpoint.create_uid link to res.users, is cleared
+stock.warehouse.orderpoint.location_id link to stock.location, goes with it, indexed
 stock.warehouse.orderpoint.message.activity json
+stock.warehouse.orderpoint.message.attachment_ids links to ir.attachment in stock_warehouse_orderpoint_message_attachment_ids_rel(stock_warehouse_orderpoint_message_id, ir_attachment_id)
 stock.warehouse.orderpoint.message.author_id link to res.users, is cleared
 stock.warehouse.orderpoint.message.body text
 stock.warehouse.orderpoint.message.by_email boolean
@@ -2223,13 +2584,22 @@ stock.warehouse.orderpoint.message.from_name char
 stock.warehouse.orderpoint.message.kind selection, required: comment, note, change, done
 stock.warehouse.orderpoint.message.named json
 stock.warehouse.orderpoint.message.partner_id link to res.partner, is cleared, indexed
+stock.warehouse.orderpoint.message.record_went_on boolean
 stock.warehouse.orderpoint.message.res_id link to stock.warehouse.orderpoint, goes with it, required, indexed
 stock.warehouse.orderpoint.message.write_date datetime
 stock.warehouse.orderpoint.message.write_uid link to res.users, is cleared
+stock.warehouse.orderpoint.message_follower_ids links to res.users in stock_warehouse_orderpoint_follower_rel(res_id, user_id)
+stock.warehouse.orderpoint.min_max_based_on selection, required: one_week, one_month, three_months, one_year, last_year, last_year_2, last_year_3, last_year_quarter
+stock.warehouse.orderpoint.min_max_based_on_factor integer, required
 stock.warehouse.orderpoint.name char, required
 stock.warehouse.orderpoint.product_id link to product.product, goes with it, required, indexed
 stock.warehouse.orderpoint.product_max_qty float, required
 stock.warehouse.orderpoint.product_min_qty float, required
+stock.warehouse.orderpoint.qty_to_order_manual float
+stock.warehouse.orderpoint.replenishment_uom_id link to uom.uom, keeps it from being deleted
+stock.warehouse.orderpoint.route_id link to stock.route, is cleared
+stock.warehouse.orderpoint.snoozed_until date
+stock.warehouse.orderpoint.supplier_id link to product.supplierinfo, is cleared
 stock.warehouse.orderpoint.trigger selection, required: auto, manual
 stock.warehouse.orderpoint.warehouse_id link to stock.warehouse, goes with it, required
 stock.warehouse.orderpoint.write_date datetime
@@ -2241,6 +2611,7 @@ stock.warehouse.pick_type_id link to stock.picking.type, is cleared
 stock.warehouse.qc_type_id link to stock.picking.type, is cleared
 stock.warehouse.reception_route_id link to stock.route, is cleared
 stock.warehouse.reception_steps selection, required: one_step, two_steps, three_steps
+stock.warehouse.resupply_wh_ids links to stock.warehouse in stock_warehouse_stock_warehouse_rel(stock_warehouse_id, stock_warehouse_rel_id)
 stock.warehouse.sequence integer
 stock.warehouse.store_type_id link to stock.picking.type, is cleared
 stock.warehouse.view_location_id link to stock.location, is cleared
@@ -2251,6 +2622,90 @@ stock.warehouse.wh_qc_stock_loc_id link to stock.location, is cleared
 stock.warehouse.wh_reject_stock_loc_id link to stock.location, is cleared
 stock.warehouse.write_date datetime
 stock.warehouse.write_uid link to res.users, is cleared
+studio.app.author_id link to res.users, is cleared
+studio.app.create_date datetime
+studio.app.create_uid link to res.users, is cleared
+studio.app.is_own boolean
+studio.app.name char
+studio.app.picture char
+studio.app.root_id link to ir.ui.menu, goes with it, indexed
+studio.app.version.app_id link to studio.app, goes with it, required, indexed
+studio.app.version.author_id link to res.users, is cleared
+studio.app.version.based_on integer
+studio.app.version.content json, required
+studio.app.version.create_date datetime
+studio.app.version.create_uid link to res.users, is cleared
+studio.app.version.note char
+studio.app.version.number integer
+studio.app.version.published_on datetime
+studio.app.version.state selection, required: draft, published, past
+studio.app.version.times_kept integer
+studio.app.version.write_date datetime
+studio.app.version.write_uid link to res.users, is cleared
+studio.app.write_date datetime
+studio.app.write_uid link to res.users, is cleared
+studio.automation.company_id link to res.company, goes with it, required, indexed
+studio.automation.create_date datetime
+studio.automation.create_uid link to res.users, is cleared
+studio.automation.is_on boolean
+studio.automation.model char, required
+studio.automation.name char, required
+studio.automation.owner_id link to res.users, is cleared
+studio.automation.published integer
+studio.automation.version.author_id link to res.users, is cleared
+studio.automation.version.automation_id link to studio.automation, goes with it, required, indexed
+studio.automation.version.based_on integer
+studio.automation.version.content json, required
+studio.automation.version.create_date datetime
+studio.automation.version.create_uid link to res.users, is cleared
+studio.automation.version.note char
+studio.automation.version.number integer
+studio.automation.version.published_on datetime
+studio.automation.version.state selection, required: draft, published, past
+studio.automation.version.times_kept integer
+studio.automation.version.write_date datetime
+studio.automation.version.write_uid link to res.users, is cleared
+studio.automation.write_date datetime
+studio.automation.write_uid link to res.users, is cleared
+studio.button keeps the rule studio_button_view_name_uniq
+studio.button.action_id integer, required
+studio.button.create_date datetime
+studio.button.create_uid link to res.users, is cleared
+studio.button.name char, required
+studio.button.view_id link to ir.ui.view, goes with it, required, indexed
+studio.button.write_date datetime
+studio.button.write_uid link to res.users, is cleared
+studio.dashboard.action_id link to ir.actions.client, is cleared
+studio.dashboard.author_id link to res.users, is cleared
+studio.dashboard.create_date datetime
+studio.dashboard.create_uid link to res.users, is cleared
+studio.dashboard.menu_id link to ir.ui.menu, is cleared, indexed
+studio.dashboard.name char
+studio.dashboard.screen_id link to ir.client.screen, is cleared
+studio.dashboard.state selection, required: draft, shown, taken_down
+studio.dashboard.version.author_id link to res.users, is cleared
+studio.dashboard.version.based_on integer
+studio.dashboard.version.content json, required
+studio.dashboard.version.create_date datetime
+studio.dashboard.version.create_uid link to res.users, is cleared
+studio.dashboard.version.dashboard_id link to studio.dashboard, goes with it, required, indexed
+studio.dashboard.version.note char
+studio.dashboard.version.number integer
+studio.dashboard.version.published_on datetime
+studio.dashboard.version.state selection, required: draft, published, past
+studio.dashboard.version.times_kept integer
+studio.dashboard.version.write_date datetime
+studio.dashboard.version.write_uid link to res.users, is cleared
+studio.dashboard.write_date datetime
+studio.dashboard.write_uid link to res.users, is cleared
+studio.entry.action_id integer
+studio.entry.app_id link to studio.app, goes with it, required, indexed
+studio.entry.create_date datetime
+studio.entry.create_uid link to res.users, is cleared
+studio.entry.menu_id link to ir.ui.menu, goes with it, required, indexed
+studio.entry.name char, required
+studio.entry.write_date datetime
+studio.entry.write_uid link to res.users, is cleared
 studio.screen.author_id link to res.users, is cleared
 studio.screen.based_on integer
 studio.screen.content json, required
@@ -2336,8 +2791,10 @@ website.page.write_uid link to res.users, is cleared
 website.picture keeps the rule website_picture_key_uniq
 website.picture.create_date datetime
 website.picture.create_uid link to res.users, is cleared
+website.picture.cut json
 website.picture.key char, required
 website.picture.name char, required
+website.picture.original_id link to website.picture, is cleared, indexed
 website.picture.picture link to ir.attachment, keeps it from being deleted, required
 website.picture.write_date datetime
 website.picture.write_uid link to res.users, is cleared
@@ -2347,6 +2804,12 @@ website.section.create_uid link to res.users, is cleared
 website.section.name char, required
 website.section.write_date datetime
 website.section.write_uid link to res.users, is cleared
+website.template.content json, required
+website.template.create_date datetime
+website.template.create_uid link to res.users, is cleared
+website.template.name char, required
+website.template.write_date datetime
+website.template.write_uid link to res.users, is cleared
 website.version.author_id link to res.users, is cleared
 website.version.based_on integer
 website.version.content json, required

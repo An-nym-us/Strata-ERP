@@ -19,6 +19,7 @@
 #include "StockLots.h"
 #include "Strata/Base.h"
 #include "stock/StockEngineParts.h"
+#include "stock/StockMoves.h"
 
 #include <algorithm>
 #include <map>
@@ -202,18 +203,28 @@ namespace StockEngine
 	}
 	// review: two receipts of one product at one place, a part of the first scrapped and both arriving in one step: what is
 	// free there is then of both, and the first one's steps may ask for as much as before the scrap
-	double ToTakeOn(const FRecordset& Origins, const FRecordset& Asking)
+	std::map<st_id, double> ToTakeOn(const FRecordset& Origins, const FRecordset& Asking)
 	{
 		const FMovesAbout About = MovesAbout(Origins);
-		double Sum = 0;
-		for (const auto& [Key, Quantity] : ThereAmong(About, Asking.Sudo()))
+		std::map<st_id, double> Sums;
+		FRecordset First; // the step what still comes is for, as nobody knows yet where it is put: the one that starts highest up
+		for (const FRecordset&& Step : Asking.Sudo())
 		{
-			Sum += Quantity;
+			Sums.try_emplace(IdIn(Step, "rule_id"));
+			if (First.IsEmpty() || (IdIn(Step, "location_id") != IdIn(First, "location_id") && Stock::IsWithin(First.Related("location_id"), Step.Related("location_id"))))
+			{
+				First = Step;
+			}
+		}
+		const std::map<FQuantKey, double> There = ThereAmong(About, Asking.Sudo());
+		for (const auto& [Key, Rule] : StepsTakingOn(DoneOf(About.Bringing), Asking.Sudo(), There))
+		{
+			Sums[Rule] += There.at(Key);
 		}
 		for (const auto& [Product, Quantity] : ComingByProduct(About))
 		{
-			Sum += Quantity;
+			Sums[IdIn(First, "rule_id")] += Quantity;
 		}
-		return Sum;
+		return Sums;
 	}
 } // namespace StockEngine

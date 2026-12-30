@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Tells what lost its place on arranged screens. Whatever changes such a screen asks for it once that is saved; this is for
+         what was missed. -->
+    <record id="ir_cron_tell_of_screens" model="ir.cron">
+        <field name="name">Tell what has no place on arranged screens any more</field>
+        <field name="model">studio.screen</field>
+        <field name="method">_cron_tell_of_screens</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">days</field>
+    </record>
+</odoo>

@@ -264,6 +264,11 @@ namespace Strata::Core
 			{
 				Store.RelRemove(RelationTable, {Id}, &Ids);
 			}
+			NoteNewLinks(Env, Cache->ModelClass, Field.Slot, {Id});
+			for (const auto& [Facing, FacingSlot] : Field.Mirrors)
+			{ // the same links seen from the other side
+				NoteNewLinks(Env, Facing, FacingSlot, Ids);
+			}
 			Cache->States.at(Field.Slot).at(Row) = 0;
 			Invalidate(Env, Field.Mirrors);
 			MarkDependentsOutOfDate(Env, Cache->ModelClass, {Field.Slot}, {Id}, EWhen::After);

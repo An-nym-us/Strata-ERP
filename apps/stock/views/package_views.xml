@@ -51,6 +51,7 @@
                         </group>
                         <group string="Use" name="use">
                             <field name="package_use" widget="radio"/>
+                            <field name="route_ids" widget="many2many_tags" groups="stock.group_stock_multi_locations"/>
                             <field name="barcode"/>
                             <field name="company_id" groups="base.group_multi_company"/>
                             <field name="active"/>
@@ -177,6 +178,7 @@
                         <group name="main">
                             <field name="package_type_id"/>
                             <field name="parent_package_id"/>
+                            <field name="package_dest_id" invisible="not package_dest_id"/>
                             <field name="location_id" readonly="1"/>
                             <field name="company_id" groups="base.group_multi_company" readonly="1"/>
                         </group>
@@ -224,13 +226,12 @@
         <field name="help" type="html"><p>No packages yet.</p><p>Put goods into a package on a transfer, with "Put in Pack". From then on the package is moved like one thing, and is where its contents are.</p></field>
     </record>
 
-    <!-- review: a document cannot draw a barcode yet; the number is printed large instead -->
     <record id="document_package_label" model="ir.ui.view">
         <field name="name">stock.package.document.label</field>
         <field name="model">stock.package</field>
         <field name="arch" type="xml">
             <document string="Package Label">
-                <title string="Package"><field name="name"/></title>
+                <title string="Package"><field name="name"/><field name="name" widget="barcode"/></title>
                 <group>
                     <field name="package_type_id"/>
                     <field name="pack_date"/>

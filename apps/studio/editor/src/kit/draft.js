@@ -12,6 +12,9 @@ const PAUSE = 600 // milliseconds without a change before the draft is sent
 const AGAIN = 5000 // milliseconds until a draft the server did not take is sent once more
 const ONE_STEP = 1200 // changes of the same thing within this time are one step of undo
 
+// Of contents one after the other, those that are another one than the one before.
+const apart = (contents) => contents.filter((one, at) => at === 0 || !same(one, contents[at - 1]))
+
 // `model`: the model with the versions. `unseen()`: whether nobody can see the thing yet, so that it can be published as it
 // is. The content is replaced whole with every change, never changed in place.
 export function useDraft(model, unseen = () => false) {
@@ -206,6 +209,21 @@ export function useDraft(model, unseen = () => false) {
       put(from.pop())
     }
   }
+  // Takes a change back as if it had never been made: neither undo nor redo leads to it. `stood`: what stood before it;
+  // `without(content)`: a content there was since, without it. False where nothing shows any more what stood before it.
+  function takeBack(stood, without) {
+    const from = draft.done.findLastIndex((one) => same(one, stood))
+    if (from < 0) {
+      return false
+    }
+    const steps = apart([stood, ...[...draft.done.slice(from + 1), draft.content].map(without)])
+    const content = steps.pop()
+    const [, ...ahead] = apart([content, ...draft.undone.map(without).reverse()])
+    Object.assign(draft, { done: [...draft.done.slice(0, from), ...steps], undone: ahead.reverse() })
+    lastStep = { key: '', at: 0 }
+    put(content)
+    return true
+  }
   return Object.assign(draft, {
     // Shows what the server has. Of a thing that is open already, what it does not have yet stays.
     open: (thing) =>
@@ -241,6 +259,7 @@ export function useDraft(model, unseen = () => false) {
     amend: (next) => put(copy(next)),
     undo: () => step(draft.done, draft.undone),
     redo: () => step(draft.undone, draft.done),
+    takeBack,
     // Sends what the server does not have yet; true once it has everything.
     keep() {
       clearTimeout(timer)

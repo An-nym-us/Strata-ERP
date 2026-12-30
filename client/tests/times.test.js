@@ -13,7 +13,7 @@ const { useTimes } = await loadModule(new URL('../src/calendar/times.js', import
 })
 const { changeOf, rowChange } = await import('../src/calendar/changes.js')
 const { takenBack } = await import('../src/shared/taking-back.js')
-const { answer, state } = await import('../src/shared/store.js')
+const { answer, flashSaved, notify, state } = await import('../src/shared/store.js')
 const { api } = await import('../src/server/api.js')
 const { setFormats } = await import('../src/server/moments.js')
 const { HOUR } = await import('../src/calendar/timeline.js')
@@ -229,4 +229,14 @@ test('several calls in one: a refusal of the whole, and one that only fell with 
   await assert.rejects(api.together([]), /the reason/u)
   wire([{ result: 1 }, { result: 2 }])
   assert.deepEqual(await api.together([]), [1, 2])
+})
+
+test('what was wrong is no longer said once it is saved, and other words stay', () => {
+  notify('The address is none')
+  flashSaved()
+  assert.equal(state.message, null)
+  notify('It works', 'ok')
+  flashSaved()
+  assert.equal(state.message.text, 'It works')
+  state.message = null
 })

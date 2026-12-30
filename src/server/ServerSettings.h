@@ -108,6 +108,9 @@ namespace Strata::Server
 
 	// Every option of the command line with its explanation, a line or more each.
 	std::string ExplainOptions();
+	// What is promised of every setting (docs/STABILITY.md), a line for each thing: its name, what it takes and between which
+	// numbers, what it is unless said, and the other ways to give it.
+	std::vector<std::string> SettingsPromised();
 	// A settings file to begin with: every setting, explained and commented out.
 	std::string NewSettingsFile();
 

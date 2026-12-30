@@ -256,6 +256,22 @@ class ExpressionReader {
   }
 }
 
+// The names an expression asks for, each up to its first point; for `parent` the ones after it are asked of the record its
+// lines are of: { own, parent }. Of what cannot be read, none.
+export function namesAsked(source) {
+  try {
+    const names = tokenize(String(source))
+      .filter((token) => token.kind === 'name')
+      .map((token) => token.value.split('.'))
+    return {
+      own: names.map(([first]) => first).filter((name) => name !== 'parent'),
+      parent: names.filter(([first, second]) => first === 'parent' && second).map(([, second]) => second),
+    }
+  } catch {
+    return { own: [], parent: [] }
+  }
+}
+
 export const evaluate = (source, values = {}, strict = false) => new ExpressionReader(source, values, strict).whole()
 
 // Whether an attribute like invisible="..." holds for a record. Missing: false.

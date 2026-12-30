@@ -7,10 +7,12 @@
 #include "models/Registry.h"
 #include "records/AfterCommit.h"
 #include "records/Cache.h"
+#include "records/ContextSwitch.h"
 #include "records/ContextValues.h"
 #include "records/FilledFields.h"
 #include "records/FollowedChanges.h"
 #include "records/GivenValues.h"
+#include "records/InputsRead.h"
 #include "records/KeptOut.h"
 #include "records/KnownAccess.h"
 #include "records/MadeTogether.h"
@@ -118,9 +120,11 @@ namespace Strata::Core
 		// Null: the framework's own work, or an app's under sudo.
 		const FAskedToDelete* AskedToDelete = nullptr;
 		FTransaction Transaction; // of its own, or lent by another environment
+		FInputsRead InputsRead{}; // what stored values were worked out from in this transaction (EnvInputs.cpp)
 		FAfterCommit AfterCommit{};
 		FContextValues Context{};
-		st_id DefaultCompany = 0; // the first company there is, once looked up
+		FContextSwitches ContextSwitches{}; // one for each frame of the context
+		st_id DefaultCompany = 0;           // the first company there is, once looked up
 		// The job that goes on with the first unlink here of too many records to delete in one go (BaseUnlink); 0: there was
 		// none. The first, as an app's own unlink may delete something else once the records it was asked for are gone.
 		st_id DeletionJob = 0;
@@ -209,6 +213,10 @@ namespace Strata::Core
 			{
 				AfterCommit.NoteTouched(Model, Ids);
 			}
+			if (CreatedInBatch != nullptr)
+			{
+				CreatedInBatch->ForgetAllowed(Model);
+			}
 		}
 		void Commit();
 		void Rollback();
@@ -245,6 +253,7 @@ namespace Strata::Core
 	private:
 		// Everything since the savepoint with this number and name is undone, in the database and in what is held of it.
 		void TakeBackTo(uint32_t Savepoint, const std::string& Name);
+		void EndStep(bool bKeep);
 		// Refuses to end the work while CreateMany makes its records.
 		void RequireNotMakingTogether() const;
 

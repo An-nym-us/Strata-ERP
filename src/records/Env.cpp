@@ -196,6 +196,7 @@ namespace Strata::Core
 		}
 		Transaction.RequireUnshared();
 		Flush(this); // if a value cannot be worked out, nothing is committed and the transaction stays open
+		RequireInputsUnchanged(this);
 		const bool bAccess = Access.TakeWritten();
 		Changes.ForgetMade();
 		try
@@ -208,6 +209,7 @@ namespace Strata::Core
 			Forget();                   // untested: as said above
 			throw;                      // untested: as said above
 		}
+		InputsRead.Forget();
 		// The rows are no longer kept to this environment: what it holds of them is a copy anybody may have changed since,
 		// and is read again when it is next needed.
 		for (const auto& Cache : Caches)
@@ -231,6 +233,7 @@ namespace Strata::Core
 		KeptOut.ForgetSince(0); // untested: a form's answer has taken it all back; only one whose connection was lost leaves any
 		Changes.ForgetMade();   // untested: what it made is gone, and their ids are never given again: only memory is freed
 		AfterCommit.Forget();
+		InputsRead.Forget();
 		const bool bChanged = Transaction.IsOpen();
 		const bool bAccess = Access.TakeWritten(); // the change to the access tables is gone with the rest: Forget() asks again
 		Transaction.End(false);
@@ -251,12 +254,23 @@ namespace Strata::Core
 		{
 			TellOfChanges(this);
 		}
+		if (CreatedInBatch != nullptr && CreatedInBatch->bInOneGo)
+		{
+			CreatedInBatch->NoteStep();
+			return Transaction.MarkStep();
+		}
 		return Transaction.SetSavepoint();
 	}
 
 	void FEnv::SavepointEnd(uint32_t Savepoint, bool bKeep)
 	{
+		const bool bStepOnly = Transaction.IsStepOnly(Savepoint);
 		const std::string Name = Transaction.CloseSavepoint(Savepoint);
+		if (bStepOnly)
+		{
+			EndStep(bKeep);
+			return;
+		}
 		if (bKeep)
 		{
 			try
@@ -274,6 +288,31 @@ namespace Strata::Core
 			}
 		}
 		TakeBackTo(Savepoint, Name);
+	}
+
+	// The end of a step the database was not told of. One that fails cannot be taken back alone: what is in memory of it goes, and
+	// whoever makes these records together takes back all of them and makes them anew (ApiCreateMany).
+	void FEnv::EndStep(bool bKeep)
+	{
+		FMadeTogether& Together = RequirePointed(CreatedInBatch);
+		if (bKeep)
+		{
+			try
+			{
+				Flush(this);
+				return;
+			}
+			catch (...)
+			{
+				Together.NoteFailedStep();
+				ForgetWork();
+				Forget();
+				throw;
+			}
+		}
+		Together.NoteFailedStep();
+		ForgetWork();
+		Forget();
 	}
 
 	void FEnv::SavepointGiveUp(uint32_t Savepoint) noexcept
@@ -314,6 +353,7 @@ namespace Strata::Core
 		Access.AskAgain();         // untested: the plan is settled anew after such an end, which asks again as well (a change taken back hides again: AccessTests, B2)
 		Access.ForgetOwnSettings();
 		DefaultCompany = 0;
+		InputsRead.ForgetKept(); // going back to a savepoint lets go of the rows taken since
 		for (const auto& Cache : Caches)
 		{
 			if (Cache)

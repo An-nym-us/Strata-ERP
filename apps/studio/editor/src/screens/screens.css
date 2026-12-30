@@ -1,0 +1,19 @@
+/* The screens and documents of the ERP while they are arranged, beside what studio.css says of them. */
+
+/* The messages of a record stand below its form and not beside it: there the panel of Studio is, and the form needs the room. */
+.st-screen:not(.looking) .f-form.with-chatter { grid-template-columns: minmax(0, 1fr); }
+.st-screen:not(.looking) .with-chatter > .chatter { grid-column: 1; grid-row: auto; margin-top: 16px; }
+/* Nobody can choose columns in here, and the button would cover the heading under it. */
+.st-screen:not(.looking) .columns-menu { display: none; }
+/* What the app keeps to some roles has a small lock at its corner. */
+.st-few .st-icon { position: absolute; inset-inline-start: -7px; top: -8px; padding: 1px; color: var(--ink-soft); background: var(--paper); border-radius: 3px; }
+/* What is said of a title is as large as what is said of any other part of a document. */
+.st-sheet h1 .st-why { font-size: .45em; }
+.look-bold .st-sheet h1 .st-why { font-size: .34em; }
+.look-striped .st-sheet h1 .st-why { font-size: .4em; }
+/* What is not printed for this record is grey and not see-through: its words have to be read. */
+.st-paper .st-sheet .pale { opacity: 1; color: #6b7078; }
+.st-paper .st-sheet .pale :is(b, span, td) { color: inherit; }
+/* The panel goes to its heading when something was picked from the list. */
+.st-head:focus { outline: 0; }
+.st-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }

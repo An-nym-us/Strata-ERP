@@ -9,7 +9,7 @@ import { and, or, single, textSearch } from '../src/shared/domain.js'
 import { formatValue, sameValue, toServer } from '../src/shared/format.js'
 import { broughtBy, levelOf, roleLines, withLevel, withRole } from '../src/people/roles.js'
 import { evaluate, holds } from '../src/views/pyexpr.js'
-import { fieldNames, listColumns, offered, searchParts } from '../src/views/views.js'
+import { domainOf, fieldNames, listColumns, offered, readNames, searchParts } from '../src/views/views.js'
 import { findAll, parseXml } from '../src/views/xml.js'
 
 test('a view is read into a tree', () => {
@@ -145,6 +145,19 @@ test('what a list and a search panel take from their views', () => {
   assert.deepEqual(listColumns(lines, fields, { parent: { state: 'done' } }).map((column) => column.name), ['name', 'total'])
   assert.deepEqual(listColumns(lines, fields, { parent: { state: 'draft' } }).map((column) => column.name), ['name'])
   assert.deepEqual(fieldNames(list), ['name', 'partner_id', 'secret', 'total'])
+  // What a condition names is asked for though no field of the view shows it, and what a list inside asks of its record.
+  const asking = parseXml(
+    `<form><button name="go" invisible="state != 'draft' or total &gt; 3"/><field name="line_ids" context="{'house': house_id, 'state': 'x'}">` +
+      `<list decoration-danger="late"><field name="name" readonly="parent.locked and done"/></list></field><p readonly="it's unreadable"/></form>`,
+  )
+  assert.deepEqual(fieldNames(asking), ['line_ids', 'state', 'total', 'house_id', 'locked'])
+  // What a field's model lets be chosen counts where the view says nothing of it, and what that names is asked for as well.
+  const choosing = parseXml('<form><field name="uom_id"/><field name="place_id" domain="[(\'house\', \'=\', house_id)]"/></form>')
+  const chosen = { uom_id: { domain: "[('kind', '=', kind_id)]" }, place_id: { domain: "[('id', '=', other_id)]" } }
+  assert.deepEqual(fieldNames(choosing, chosen), ['uom_id', 'place_id', 'kind_id', 'house_id'])
+  assert.deepEqual([domainOf({}, chosen.uom_id), domainOf({ domain: '[]' }, chosen.uom_id), domainOf({}, null)], ["[('kind', '=', kind_id)]", '[]', ''])
+  const marked = parseXml(`<list decoration-muted="secret"><field name="name" decoration-danger="total &lt; 0"/><field name="partner_id" invisible="1"/></list>`)
+  assert.deepEqual(readNames(marked, listColumns(marked, fields), fields), ['name', 'secret', 'total'])
   const search = parseXml(
     `<search><field name="name"/><field name="partner_id"/><field name="total"/>` +
       `<filter name="draft" string="Draft" domain="[('state', '=', 'draft')]" domain-json="[[&quot;state&quot;,&quot;=&quot;,&quot;draft&quot;]]"/>` +
@@ -152,7 +165,10 @@ test('what a list and a search panel take from their views', () => {
       `<filter name="by_who" string="Customer" context="{'group_by': 'partner_id'}" context-json="{&quot;group_by&quot;:&quot;partner_id&quot;}"/></search>`,
   )
   const parts = searchParts(search, fields)
-  assert.deepEqual(parts.textFields, ['name']) // texts only: a number or a link is not searched by typing
+  assert.deepEqual(parts.textFields, ['name']) // texts, not the numbers and links behind them
+  const typed = (inside) => searchParts(parseXml(`<search>${inside}</search>`), fields).textFields
+  assert.deepEqual(typed('<field name="partner_id"/><field name="name"/>'), ['partner_id', 'name']) // the link the view names first is searched by its name
+  assert.deepEqual(typed('<field name="total"/><field name="partner_id"/>'), []) // neither a number nor a link behind it
   assert.deepEqual(parts.filters, [{ name: 'draft', label: 'Draft', domain: [['state', '=', 'draft']], set: 0 }])
   assert.deepEqual(parts.groups, [{ name: 'by_who', label: 'Customer', field: 'partner_id', by: '' }])
 })
@@ -373,12 +389,12 @@ test('trail: the address holds the screens a person came through', async () => {
 
 test('trail: what a list shows is kept in the address beside the menu', async () => {
   const { listQuery, listState, sameAddress, sameQuery } = await import('../src/shared/trail.js')
-  const nothing = { text: '', said: '', compare: '', filters: [], group: '', order: '', kind: '', chart: '', table: '', at: '', scale: '', tint: '', rows: '', within: '', withinName: '', custom: '', offset: 0, top: 0, end: false }
+  const nothing = { text: '', said: '', compare: '', filters: [], group: '', order: '', kind: '', chart: '', table: '', at: '', scale: '', tint: '', rows: '', within: '', withinName: '', custom: '', offset: 0, top: 0, range: '', end: false }
   assert.deepEqual(listState({}), nothing)
   assert.deepEqual(listState(undefined), nothing)
-  const shown = { text: 'ada', said: '[{"f":"who","id":5,"l":"Ada"}]', compare: 'year', filters: ['people', 'mine'], group: 'kind', order: 'name desc', kind: 'kanban', chart: 'pie,amount,who,,,', table: 'amount,who,', at: '', scale: '', tint: '', rows: '', within: '[["who","=",5]]', withinName: 'Ada', custom: '[{"domain":[["who","!=",false]],"words":"Who is set"}]', offset: 160, top: 4012, end: false }
+  const shown = { text: 'ada', said: '[{"f":"who","id":5,"l":"Ada"}]', compare: 'year', filters: ['people', 'mine'], group: 'kind', order: 'name desc', kind: 'kanban', chart: 'pie,amount,who,,,', table: 'amount,who,', at: '', scale: '', tint: '', rows: '', within: '[["who","=",5]]', withinName: 'Ada', custom: '[{"domain":[["who","!=",false]],"words":"Who is set"}]', offset: 160, top: 4012, range: '101-500', end: false }
   const query = listQuery({ m: '9', q: 'old', p: '80', a: '7' }, shown)
-  assert.deepEqual(query, { m: '9', q: 'ada', s: '[{"f":"who","id":5,"l":"Ada"}]', j: 'year', f: 'people,mine', g: 'kind', o: 'name desc', v: 'kanban', p: '160', a: '4012', c: 'pie,amount,who,,,', r: 'amount,who,', d: '[["who","=",5]]', dn: 'Ada', u: '[{"domain":[["who","!=",false]],"words":"Who is set"}]' })
+  assert.deepEqual(query, { m: '9', q: 'ada', s: '[{"f":"who","id":5,"l":"Ada"}]', j: 'year', f: 'people,mine', g: 'kind', o: 'name desc', v: 'kanban', p: '160', a: '4012', x: '101-500', c: 'pie,amount,who,,,', r: 'amount,who,', d: '[["who","=",5]]', dn: 'Ada', u: '[{"domain":[["who","!=",false]],"words":"Who is set"}]' })
   assert.deepEqual(listState(query), shown)
   assert.deepEqual(listQuery(query, nothing), { m: '9' }) // nothing empty is written
   // A page that is no page (typed by hand) is the first page; a part given twice is not read.

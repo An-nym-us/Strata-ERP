@@ -5,6 +5,7 @@
 #include "records/Connections.h"
 #include "storage/Store.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <set>
@@ -62,6 +63,14 @@ namespace Strata::Core
 
 		// Sets a savepoint and gives its number, never 0.
 		uint32_t SetSavepoint();
+		// A number as for a savepoint, which the database is not told of (FMadeTogether::bInOneGo): it ends as one does, and
+		// nobody goes back to it.
+		uint32_t MarkStep();
+		// Whether this open one is such a mark.
+		[[nodiscard]] bool IsStepOnly(uint32_t Number) const noexcept
+		{
+			return std::ranges::find(Steps, Number) != Steps.end();
+		}
 		// The number of the one set last, open or not; 0: none was. Whatever is done now is undone by going back to that one or
 		// to one before it.
 		[[nodiscard]] uint32_t LatestSavepoint() const noexcept
@@ -121,6 +130,7 @@ namespace Strata::Core
 		uint64_t TablesThen = 0; // how often tables had gone when the connection was taken (FConnections)
 		std::string Noted{};
 		std::vector<uint32_t> Savepoints{}; // the open ones, oldest first
+		std::vector<uint32_t> Steps{};      // those of them the database does not know
 		std::set<int> HeldBytesGroups{};
 		std::vector<std::unordered_set<st_id>> There{}; // by the model's place in the registry
 	};

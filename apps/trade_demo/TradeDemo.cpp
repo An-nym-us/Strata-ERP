@@ -129,7 +129,7 @@ namespace
 		{
 			Order.CallDynamic("button_confirm");
 		}
-		// One part in so many of each move; what is left goes to a backorder. In a package, where the step asks for one.
+		// One part in so many of each move; what is left goes to a backorder. At a warehouse's packing table it goes into a package.
 		static void Validate(const FRecordset& Transfer, uint32_t PartOf)
 		{
 			for (const FRecordset&& Move : Transfer.Related("move_ids"))
@@ -140,7 +140,8 @@ namespace
 					Base::Write(Move, Move.Env().Vals({{"quantity", std::max(1.0, static_cast<double>(static_cast<int64_t>(Whole / PartOf)))}}));
 				}
 			}
-			if (Transfer.Related("picking_type_id").Get("package_required").AsBool())
+			const FRecordset Step = Transfer.Related("picking_type_id");
+			if (Step.Id() == Step.Related("warehouse_id").Related("pack_type_id").Id())
 			{
 				Transfer.Call(Stock::PutInPack);
 			}

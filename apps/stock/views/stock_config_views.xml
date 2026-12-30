@@ -274,6 +274,7 @@
                 <field name="product_selectable" groups="stock.group_stock_multi_locations"/>
                 <field name="product_categ_selectable" groups="stock.group_stock_multi_locations"/>
                 <field name="warehouse_selectable" groups="stock.group_stock_multi_locations"/>
+                <field name="package_type_selectable" optional="hide" groups="stock.group_tracking_lot"/>
                 <field name="active" groups="stock.group_stock_multi_locations"/>
             </list>
         </field>
@@ -295,6 +296,7 @@
                             <field name="product_selectable"/>
                             <field name="product_categ_selectable"/>
                             <field name="warehouse_selectable"/>
+                            <field name="package_type_selectable" groups="stock.group_tracking_lot"/>
                         </group>
                     </group>
                     <group string="Warehouses" name="warehouses">

@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <string>
 #include <utility>
@@ -28,6 +29,7 @@ namespace Strata::Commands
 	int Usage()
 	{
 		std::cout << "strata - runtime-composed models in C++\n\n"
+					 "  strata --version                       which version this is, and the interfaces of the apps it takes\n"
 					 "  strata new <name> [folder]             create a new app (default folder: apps/<name>)\n"
 					 "  strata list [<apps-folder>] [options of serve]\n"
 					 "                                         mount every app library in a folder and list them. This, apps check,\n"
@@ -57,6 +59,9 @@ namespace Strata::Commands
 					 "  strata passwd [<apps-folder>] <login> [options of serve] [--two-factor-off]\n"
 					 "                                         give a user a new password, read from the next line typed:\n"
 					 "                                         for an administrator who forgot theirs\n"
+					 "  strata views [<apps-folder>] [options of serve] [--take-back <number>[,<number>...]|all]\n"
+					 "                                         the screens whose XML was changed in the browser (debug mode); with\n"
+					 "                                         --take-back these are as the apps ship them again\n"
 					 "  strata master-password [-c <file>]     the password of the database manager, asked for and kept in the settings file\n"
 					 "  strata config [file]                   write a settings file to begin with (strata.conf), every setting explained\n"
 					 "  strata serve [<apps-folder>] [options] answer JSON requests from this computer (http://127.0.0.1:8700/api)\n"
@@ -209,6 +214,33 @@ namespace Strata::Commands
 		{ Core::SetFileStore(nullptr); });
 	}
 
+	int OnDatabase(Server::FServerSettings& Settings, const std::function<bool()>& Work)
+	{
+		if (Settings.Storage.empty())
+		{
+			std::cerr << "say which database: db_name in the settings file, --db <storage>, or STRATA_DATABASE\n";
+			return 2;
+		}
+		std::string ErrorText;
+		if (!MayLoadApps(Settings))
+		{
+			return 1;
+		}
+		MountAll(Settings);
+		if (!HasKeyFolder(Settings))
+		{
+			return 1; // untested: as in HasKeyFolder
+		}
+		const FOwnFolders Folders(Settings); // untested: no command in a test needs the key or a file; what an upgrade does without the key is ("email out: an upgrade seals")
+		if (!Host::Open(Settings.Storage, ErrorText))
+		{
+			std::cerr << "could not open the database: " << ErrorText << "\n";
+			return 1;
+		}
+		const bool bDone = Work();
+		return Host::Close(ErrorText) && bDone ? 0 : 1;
+	}
+
 	void TakeAppsFolder(std::vector<std::string>& Left, Server::FServerSettings& Settings)
 	{
 		if (!Left.empty() && !Left.front().starts_with('-'))
@@ -309,7 +341,7 @@ namespace Strata::Commands
 		}
 		if (!Warnings.empty())
 		{
-			PrintFramedWarning("WARNING: " + std::to_string(Warnings.size()) + " problem(s) with the apps: they run, but may misbehave", Warnings);
+			PrintFramedWarning("WARNING: " + std::to_string(Warnings.size()) + " problem(s) with the apps: they run for now, and may misbehave", Warnings);
 		}
 		for (const std::string& Note : Lines(Problems, Host::FAppProblem::Note))
 		{

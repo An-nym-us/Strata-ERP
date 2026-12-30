@@ -43,6 +43,13 @@ export function pairDrafts(page, shared) {
     )
     return known.reverse().filter((drafts) => drafts.length)
   }
+  // Forgets the newest steps of one of the two, as many as it has less than before, and leaves those of the other in their order.
+  function forgetNewest(way, draft, before) {
+    for (let more = before - draft[way].length; more > 0; more -= 1) {
+      const newest = pair[way].findLastIndex((drafts) => drafts.includes(draft))
+      pair[way] = pair[way].map((drafts, at) => (at === newest ? drafts.filter((one) => one !== draft) : drafts)).filter((drafts) => drafts.length)
+    }
+  }
   // The steps the drafts themselves forgot are forgotten here too: all of them after publishing, none after a refusal.
   const forgetSteps = () => ['done', 'undone'].forEach((way) => (pair[way] = stillThere(way)))
   // Does `work` to both as one thing: whoever leaves the page meanwhile waits until the second is done as well (keep).
@@ -76,6 +83,19 @@ export function pairDrafts(page, shared) {
       pair.undone = []
       both.forEach((draft) => (draft.undone = []))
     },
+    // Takes a change of one of the two back as if it had never been made (kit/draft.js); false where that cannot be any more.
+    takeBack(draft, stood, without) {
+      const [done, undone] = [draft.done.length, draft.undone.length]
+      const isBack = draft.takeBack(stood, without)
+      if (isBack) {
+        forgetNewest('done', draft, done)
+        forgetNewest('undone', draft, undone)
+      }
+      return isBack
+    },
+    // Reads anew what every page shares, after the server changed one's own draft of it by itself. Its steps of undo go with it, and
+    // those of the page stay.
+    readShared: () => asOne((draft) => draft !== shared || shared.open(shared.thing)),
     undo: () => step('undo', pair.done, pair.undone),
     redo: () => step('redo', pair.undone, pair.done),
     // Sends what the server does not have yet of both; true once it has everything.

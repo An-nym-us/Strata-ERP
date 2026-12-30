@@ -23,6 +23,6 @@ export default {
 </script>
 
 <template>
-  <button v-if="doesSomething" type="button" @click="followMenu(menu.action)">{{ menu.name }}</button>
+  <button v-if="doesSomething" type="button" @click="followMenu(menu.action, root.id)">{{ menu.name }}</button>
   <RouterLink v-else-if="target" :to="target">{{ menu.name }}</RouterLink>
 </template>

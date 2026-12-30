@@ -14,6 +14,7 @@ import { groupingsFrom, keysOfKept, textOfGrouping } from './conditions.js'
 import { dateDomain, dateSpans, dateWords, pressDate, startDates } from './dates.js'
 import { offersOf, readWords, wordGroups } from './offers.js'
 import { firstOf } from './saved.js'
+import { AT_START, useTyping } from './typing.js'
 
 // A list an address holds as JSON, of what `fits`. An address that was typed wrong says nothing.
 const listIn = (text, fits = () => true) => {
@@ -65,6 +66,7 @@ function startOf(action, parts, fields) {
   return start
 }
 const COMPARES = ['graph', 'pivot'] // the views that can set one time beside another
+const NARROWED = ['list', 'kanban'] // those that show what is typed while one types
 const isEmpty = (start) => !start.filters.length && !start.group && !start.said && !start.custom && !start.order
 
 // Called once by a view's component, with its props ({ action, screens, trail, kind }). `follow(load, options)`, called once
@@ -73,8 +75,10 @@ const isEmpty = (start) => !start.filters.length && !start.group && !start.said 
 export function useSearch(props) {
   const live = useLive()
   let load = null // follow()
+  let isBusy = () => false
   const follow = (reads, options) => {
     load = reads
+    isBusy = (options && options.busy) || isBusy
     live.follow(reads, options)
   }
   const route = useRoute()
@@ -94,7 +98,17 @@ export function useSearch(props) {
     return said.within && start.custom ? said : { ...said, ...start, filters: [...start.filters], order: said.order || start.order }
   }
   const view = reactive(read(route.query))
-  const written = (shown = view) => listQuery(route.query, isBare(shown) && !isEmpty(start) ? { ...shown, filters: [NOTHING] } : shown)
+  // Something else is looked for: what is still on its way for the search before is not waited for.
+  const loadAnew = () => {
+    if (NARROWED.includes(props.kind)) {
+      live.overtake()
+    }
+    load()
+  }
+  const typed = reactive({ text: '', panel: false })
+  const typing = useTyping({ parts, view, load: loadAnew, isBusy: () => isBusy() })
+  watch(() => typed.text, (text) => NARROWED.includes(props.kind) && typing.listen(text))
+  const written = (shown = typing.told()) => listQuery(route.query, isBare(shown) && !isEmpty(start) ? { ...shown, filters: [NOTHING] } : shown)
   // Puts it in the address as a step of its own, so that back leads through each search, filter
   // and page ('replace' when the address held something that is not there).
   // Not once the person has gone on to a record or another action: a view that is still there a moment longer, or a
@@ -109,11 +123,11 @@ export function useSearch(props) {
     const query = written()
     return sameQuery(query, route.query) ? null : router[how](routeOf(withRecord(props.trail, ''), query))
   }
-  const typed = reactive({ text: '', panel: false })
   const changed = () => {
-    Object.assign(view, { offset: 0, top: 0, end: false })
+    typing.startAgain()
+    Object.assign(view, AT_START)
     keep()
-    load()
+    loadAnew()
   }
 
   // The part of a chart or a pivot table that was opened.
@@ -121,7 +135,8 @@ export function useSearch(props) {
   const customFilters = computed(() => listIn(view.custom, isCustom)) // the custom filters added (conditions.js), and a kept search in use
   // Every word looked for: the one looked for in all text fields, and those of one field each.
   const words = computed(() => [...(view.text.trim() ? [{ f: '', v: view.text.trim() }] : []), ...readWords(view.said, parts, fields)])
-  const wanted = computed(() => wordGroups(words.value, parts, fields, action.names))
+  const groupsWith = (more) => wordGroups([...words.value, ...more], parts, fields, action.names)
+  const wanted = computed(() => groupsWith([]))
   // The filters that are on, those of one set together: [{ set, filters }], any of a set being enough.
   const filterSets = computed(() => {
     const sets = new Map()
@@ -143,12 +158,12 @@ export function useSearch(props) {
   const comparing = computed(() => canCompare && Boolean(beside.value))
 
   // What the person searches for: the filters, the custom ones and the words typed; not the action's own conditions. `then`: with the
-  // time that is compared with in place of the one ticked.
-  const searchedFor = (then = false) => {
+  // time that is compared with in place of the one ticked; `more`: words looked for besides, those only typed.
+  const searchedFor = (then = false, more = []) => {
     const dates = dateFilters.value.map(({ filter, chosen }) => dateDomain(filter.field, chosen, then && beside.value && beside.value.filter === filter ? beside.value.how : ''))
-    return and(...filterSets.value.map((one) => one.domain), ...dates, ...customFilters.value.map((one) => one.domain), ...wanted.value.map((one) => one.domain))
+    return and(...filterSets.value.map((one) => one.domain), ...dates, ...customFilters.value.map((one) => one.domain), ...groupsWith(more).map((one) => one.domain))
   }
-  const domain = (then = false) => dated(and(action.domain || [], searchedFor(then), within.value), fields)
+  const domain = (then = false) => dated(and(action.domain || [], searchedFor(then, typing.words()), within.value), fields)
   // The two times of a comparison, for a chart and a pivot table: what each is called, its conditions and its days (dates.js). Null without one.
   const compared = () => {
     if (!beside.value) {
@@ -210,6 +225,7 @@ export function useSearch(props) {
     } else if (!same) {
       view.said = JSON.stringify([...readWords(view.said, parts, fields), word])
     }
+    typing.forget()
     typed.text = ''
     changed()
   }
@@ -254,6 +270,10 @@ export function useSearch(props) {
       ...(view.within ? [facet('i', 'within', '', [view.withinName], () => Object.assign(view, { within: '', withinName: '' }))] : []),
     ]
   })
+  const orderBy = (order) => {
+    view.order = order
+    changed()
+  }
   // What is kept of it under a name (saved.js).
   const toKeep = () => ({ domain: searchedFor(), groups: groupings.value.map(textOfGrouping), order: view.order })
   // The other views of the action, opened on the same records.
@@ -261,8 +281,8 @@ export function useSearch(props) {
     if (kind === props.kind) {
       return
     }
-    view.kind = kind
-    view.offset = 0
+    typing.forget()
+    Object.assign(view, { ...AT_START, kind })
     keep()
   }
   // A list of the records behind a bar or a cell: these conditions are added to what is asked for already. `then`: a bar of the
@@ -272,7 +292,7 @@ export function useSearch(props) {
     const days = filter ? dateDomain(filter.field, chosen, how) : []
     const filters = view.filters.filter((one) => !filter || !one.startsWith(`${filter.name}~`))
     const behind = { within: JSON.stringify(and(within.value, days, conditions)), withinName: [view.withinName, name].filter(Boolean).join(' / ') }
-    return router.push(routeOf(withRecord(props.trail, ''), written({ ...view, ...behind, filters, compare: '', kind: 'list', group: '', offset: 0 })))
+    return router.push(routeOf(withRecord(props.trail, ''), written({ ...view, ...behind, filters, compare: '', kind: 'list', group: '', ...AT_START })))
   }
   // `around`: the ids of the records the view shows, in its order, for the form's "previous" and "next".
   const open = (record, around = []) => {
@@ -295,15 +315,16 @@ export function useSearch(props) {
       const now = trailOf(route)
       const said = read(route.query)
       if (now && !now.record && now.action === shownAction && (said.kind || action.kinds[0]) === props.kind && !sameQuery(written(), route.query)) {
+        typing.forget()
         Object.assign(view, said)
         typed.text = ''
-        load()
+        loadAnew()
       }
     },
   )
   const search = {
-    live, follow, action, screens, fields, parts, view, typed, reload: () => load(), kinds: action.kinds, kind: props.kind, keep, domain, toKeep, compared, canCompare, comparing, facets, groupings, grouping,
-    addCustom, useSaved, isUsed, toggleFilter, toggleDate, chosenOf, dateFilters, compareWith, addWord, toggleGroup, switchTo, open, openNew, opening, openFrom, openWithin,
+    live, follow, action, screens, fields, parts, view, typed, typing, reload: () => load(), kinds: action.kinds, kind: props.kind, keep, domain, toKeep, compared, canCompare, comparing, facets, groupings, grouping,
+    addCustom, useSaved, isUsed, toggleFilter, toggleDate, chosenOf, dateFilters, compareWith, addWord, toggleGroup, orderBy, switchTo, open, openNew, opening, openFrom, openWithin,
   }
   provide('search', search)
   return search

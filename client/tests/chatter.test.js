@@ -170,13 +170,13 @@ test('email: an address is one when it is whole, and a receiver is the same by c
 
 test('email: a comment names its receivers, and a note goes to nobody outside', () => {
   const letter = { ...newLetter(), text: 'Hi @Eva', people: [{ id: 5, name: 'Eva' }, { id: 6, name: 'Odo' }], subject: 'Offer', files: [{ id: 8 }], to: [{ id: 3, name: 'Bob', email: 'b@x.org' }, { id: 0, name: 'e@x.org', email: 'e@x.org' }] }
-  assert.deepEqual(letterFor(letter, 'comment'), { body: 'Hi @Eva', kind: 'comment', mentions: [5], files: [8], partners: [3], addresses: ['e@x.org'], subject: 'Offer' })
+  assert.deepEqual(letterFor(letter, 'comment'), { body: 'Hi @Eva', kind: 'comment', mentions: [5], files: [8], document: false, partners: [3], addresses: ['e@x.org'], subject: 'Offer' })
   assert.deepEqual([letterFor(letter, 'note').partners, letterFor(letter, 'note').addresses, letterFor(letter, 'note').files], [[], [], [8]])
 })
 
 test('email: how far each one is, and why one waits longer or was not sent', () => {
-  const tones = emailsOf({ emails: [{ name: 'a', state: 'outgoing', problem: '' }, { name: 'b', state: 'outgoing', problem: 'busy' }, { name: 'c', state: 'sent', problem: '' }, { name: 'd', state: 'exception', problem: 'no such box' }] })
-  assert.deepEqual(tones.map((one) => [one.tone, one.words]), [['waiting', 'waiting'], ['waiting', 'waiting, tried before: busy'], ['sent', 'sent'], ['failed', 'not sent: no such box']])
+  const tones = emailsOf({ emails: [{ name: 'a', state: 'outgoing', problem: '' }, { name: 'b', state: 'outgoing', problem: 'busy' }, { name: 'c', state: 'sent', problem: '' }, { name: 'd', state: 'exception', problem: 'no such box' }, { name: 'f', state: 'sending', problem: '' }] })
+  assert.deepEqual(tones.map((one) => [one.tone, one.words]), [['waiting', 'waiting'], ['waiting', 'waiting, tried before: busy'], ['sent', 'sent'], ['failed', 'not sent: no such box'], ['waiting', 'is being sent']])
   assert.deepEqual(emailsOf({}), [])
   // one that went out and was reported back is neither "sent" nor "not sent", and has no words of the report
   assert.deepEqual(emailsOf({ emails: [{ name: 'e', state: 'returned', problem: '' }] }), [{ name: 'e', tone: 'returned', words: 'sent; an email that came later says it did not arrive' }])

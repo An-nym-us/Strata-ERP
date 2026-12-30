@@ -17,6 +17,8 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace Strata::Core
@@ -101,6 +103,11 @@ namespace Strata::Core
 			{
 				Column.reserve(Rows);
 			}
+			for (FColumnAside& Old : Aside)
+			{
+				Old.Cells.reserve(Rows);
+				Old.States.reserve(Rows);
+			}
 		}
 		catch (...)
 		{
@@ -128,6 +135,11 @@ namespace Strata::Core
 		{
 			Cells.at(Index).push_back(st_cell{});
 			States.at(Index).push_back(0);
+		}
+		for (FColumnAside& Old : Aside)
+		{
+			Old.Cells.push_back(st_cell{});
+			Old.States.push_back(0);
 		}
 		Abi.nrows = Row + 1; // the columns are where they were (MakeRoom)
 		return Row;
@@ -219,9 +231,9 @@ namespace Strata::Core
 		for (const auto& [ModelClass, Slot] : Targets)
 		{
 			FCache* Cache = Env->Caches.Find(ModelClass);
-			if (Cache != nullptr && !FCarriedValue::PutOff(Env->Carried, ModelClass, Slot))
+			if (Cache != nullptr)
 			{
-				std::fill(Cache->States.at(Slot).begin(), Cache->States.at(Slot).end(), uint8_t{0});
+				Cache->ForgetField(Slot, FCarriedValue::PutOff(Env->Carried, ModelClass, Slot));
 			}
 		}
 	}
@@ -275,11 +287,94 @@ namespace Strata::Core
 		return FVal::From(CellValue(ModelClass->Fields.at(Slot), Cells.at(Slot).at(Row), States.at(Slot).at(Row)));
 	}
 
+	void FCache::PutAside(uint32_t Slot)
+	{
+		FColumnAside Old{.Slot = Slot, .Reader = ReaderOf.at(Slot), .HoldsKept = HoldsKept.at(Slot)};
+		Old.Cells.reserve(Room); // so that a row more finds its place in every column (MakeRoom)
+		Old.States.reserve(Room);
+		Old.Cells.resize(Ids.size());
+		Old.States.resize(Ids.size());
+		Aside.push_back(std::move(Old)); // the last that may be refused memory
+		Aside.back().Cells.swap(Cells.at(Slot));
+		Aside.back().States.swap(States.at(Slot));
+		ReaderOf.at(Slot) = 0;
+		HoldsKept.at(Slot) = 0;
+		Sync();
+	}
+
+	void FCache::TakeBack(uint32_t Slot) noexcept
+	{
+		FColumnAside& Old = Aside.back(); // they are taken back in the turn they were put aside, the newest first
+		Cells.at(Slot).swap(Old.Cells);
+		States.at(Slot).swap(Old.States);
+		ReaderOf.at(Slot) = Old.Reader;
+		HoldsKept.at(Slot) = Old.HoldsKept;
+		Aside.pop_back();
+		Sync();
+	}
+
+	void FCache::ForgetCell(uint32_t Row, uint32_t Slot) noexcept
+	{
+		States.at(Slot).at(Row) = 0;
+		for (FColumnAside& Old : Aside)
+		{
+			if (Old.Slot == Slot && Old.States.at(Row) != 3) // one that a method is working out waits for what it sets
+			{
+				Old.States.at(Row) = 0;
+			}
+		}
+	}
+
+	size_t FCache::TimesAside(uint32_t Slot) const noexcept
+	{
+		size_t Times = 0;
+		for (const FColumnAside& Old : Aside)
+		{
+			Times += Old.Slot == Slot ? 1 : 0;
+		}
+		return Times;
+	}
+
+	void FCache::ForgetField(uint32_t Slot, std::optional<size_t> Kept) noexcept
+	{
+		size_t Level = 0;
+		for (FColumnAside& Old : Aside)
+		{
+			if (Old.Slot == Slot && Level++ != Kept)
+			{
+				std::ranges::replace_if(Old.States, [](uint8_t State) noexcept
+				{ return State != 3; }, uint8_t{0});
+			}
+		}
+		if (Level != Kept)
+		{
+			std::ranges::fill(States.at(Slot), uint8_t{0});
+		}
+	}
+
+	void FCache::HandToWhoAsked(uint32_t Row, uint32_t Slot, size_t AsideBefore) noexcept
+	{
+		for (size_t Index = AsideBefore; Index < Aside.size(); ++Index)
+		{
+			if (FColumnAside& Old = Aside.at(Index); Old.Slot == Slot)
+			{
+				Old.Cells.at(Row) = Cells.at(Slot).at(Row);
+				Old.States.at(Row) = std::exchange(States.at(Slot).at(Row), uint8_t{0});
+				Old.HoldsKept = NumberCutTo<uint8_t>(Old.HoldsKept | HoldsKept.at(Slot));
+				return;
+			}
+		}
+	}
+
 	void FCache::ForgetValues()
 	{
 		for (auto& Column : States)
 		{
 			std::ranges::fill(Column, uint8_t{0});
+		}
+		for (FColumnAside& Old : Aside)
+		{
+			std::ranges::fill(Old.States, uint8_t{0});
 		}
 		std::ranges::fill(Gone, uint8_t{0});
 		std::ranges::fill(Unasked, uint8_t{0}); // the values are gone: what is loaded again is asked
@@ -309,7 +404,7 @@ namespace Strata::Core
 		{
 			if (Cache)
 			{ // a cell and its state for every field, the id, and its place in the index
-				Total += Cache->Ids.size() * ((Cache->Cells.size() * (sizeof(st_cell) + 1)) + 64);
+				Total += Cache->Ids.size() * (((Cache->Cells.size() + Cache->Aside.size()) * (sizeof(st_cell) + 1)) + 64);
 			}
 		}
 		return Total;

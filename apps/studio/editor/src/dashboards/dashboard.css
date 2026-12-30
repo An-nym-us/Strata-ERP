@@ -1,0 +1,112 @@
+/* A dashboard: its page in the ERP and the canvas in Studio, in the client's colours (client/src/styles/colours.css). Places are said
+   from the side the page is read from, so that it turns round by itself where people read from the right. */
+.ds-page { height: 100%; overflow: auto; padding: 18px; }
+.ds-name { max-width: 1240px; margin: 0 auto 14px; font-size: 22px; overflow-wrap: anywhere; }
+.ds-board { container: ds-board / inline-size; max-width: 1240px; margin: 0 auto; }
+.ds-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: 30px; gap: 10px; }
+.ds-tile { --tone: var(--accent); grid-area: var(--row) / var(--col) / span var(--rows) / span var(--span); display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; animation: ds-rise .32s cubic-bezier(.2, .7, .2, 1) backwards; animation-delay: calc(var(--i, 0) * 1ms); transition: border-color .3s, box-shadow .3s; }
+.ds-tile.success { --tone: #1f9d61; }
+.ds-tile.warning { --tone: #d28e05; }
+.ds-tile.danger { --tone: #e5484d; }
+.ds-tile.info { --tone: #2f8fd8; }
+.ds-tile.number { background: linear-gradient(120deg, color-mix(in srgb, var(--tone) 15%, var(--paper)), var(--paper) 65%); border-inline-start: 4px solid var(--tone); }
+.ds-tile.lit { border-color: var(--tone); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 28%, transparent); }
+.ds-title { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px 0; }
+.ds-title:has(.ds-aside) { flex-wrap: wrap; row-gap: 0; }
+.ds-title:has(.ds-aside) h2 { flex: 1 1 auto; max-width: 100%; }
+.ds-title h2 { flex: 1; min-width: 0; margin: 0; font-size: 13.5px; font-weight: 600; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-aside { flex: 0 1 auto; max-width: 100%; min-width: 0; font-size: 12px; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-as-of { flex: none; padding: 0; font: inherit; font-size: 12px; color: var(--ink-soft); background: none; border: 0; border-bottom: 1px dotted currentColor; cursor: pointer; }
+.ds-words { margin: 0; padding: 10px 14px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.ds-nothing { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; margin: 0; padding: 12px; text-align: center; color: var(--ink-soft); font-size: 13.5px; }
+.ds-nothing b { color: var(--ink); }
+.ds-page > .ds-nothing { min-height: 50vh; font-size: 15px; }
+.ds-asked { flex: 1; margin: 14px; border-radius: 8px; background: linear-gradient(100deg, var(--hover) 30%, var(--line-soft) 50%, var(--hover) 70%) 0 0 / 300% 100%; animation: ds-wait 1.6s linear infinite; }
+.ds-number { flex: 1; display: flex; flex-direction: column; justify-content: center; min-height: 0; width: 100%; container: ds-number / size; padding: 4px 14px 8px; font: inherit; color: inherit; text-align: start; background: none; border: 0; }
+.ds-number b { font-size: clamp(18px, 13cqi, 34px); line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ds-number > span { font-size: 12.5px; color: var(--ink-soft); }
+.ds-number :is(.ds-change, .ds-goal) { overflow-wrap: anywhere; line-height: 1.35; }
+.ds-change i { font-style: normal; }
+.ds-goal > i { display: block; height: 6px; margin: 4px 0 2px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--tone) 20%, transparent); }
+.ds-goal > i > i { display: block; height: 100%; border-radius: inherit; background: var(--tone); }
+/* Where not all lines have room, the time goes first and the goal second: a number cut in half says something else. */
+@container ds-number (max-height: 72px) { .with-1 > .ds-when { display: none; } }
+@container ds-number (max-height: 98px) { .with-2 > .ds-when { display: none; } }
+@container ds-number (max-height: 80px) { .with-2 > .ds-goal { display: none; } }
+@container ds-number (max-height: 55px) { .ds-title:has(.ds-aside) + .ds-number > .ds-when { display: none; } }
+button.ds-number { cursor: pointer; }
+button.ds-number:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--tone) 9%, transparent); }
+.ds-chart { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 4px 10px 10px; }
+.ds-drawing { position: relative; flex: 1; min-height: 0; }
+.ds-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 3px 12px; max-height: 44px; margin: 0; padding: 4px 6px 0; overflow: auto; font-size: 12px; color: var(--ink-soft); }
+.ds-legend i { display: inline-block; width: 9px; height: 9px; margin-inline-end: 5px; border-radius: 3px; }
+.ds-cut { padding: 0 6px; font-size: 12px; color: var(--ink-soft); }
+.ds-records { flex: 1; min-height: 0; overflow: auto; padding: 4px 0 6px; }
+.ds-records table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+/* A word is cut only where it is longer than a column may be, and a number never: what has no room is scrolled to. */
+.ds-records :is(th, td) { max-width: 240px; padding: 6px 14px; text-align: start; border-bottom: 1px solid var(--line-soft); overflow-wrap: break-word; }
+.ds-records th { font-size: 12px; font-weight: 500; color: var(--ink-soft); }
+.ds-records .number { text-align: end; font-variant-numeric: tabular-nums; }
+.ds-records td.number { white-space: nowrap; }
+.ds-records tr { transition: background .3s; }
+.ds-records .pressed { cursor: pointer; }
+.ds-records .pressed:hover { background: var(--hover); }
+.ds-records tr.lit { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.ds-records button { padding: 0; font: inherit; color: inherit; text-align: inherit; background: none; border: 0; cursor: pointer; }
+.ds-records .ds-more { padding: 8px 14px 2px; font-size: 12.5px; color: var(--accent); }
+/* what readers can choose for all of it */
+.ds-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 1240px; margin: 0 auto 14px; }
+.ds-filter { display: flex; flex: none; max-width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--paper); overflow: hidden; }
+.ds-filter button { min-height: 38px; font: inherit; font-size: 13.5px; color: inherit; background: none; border: 0; cursor: pointer; }
+.ds-filter button:is(:hover, :focus-visible) { background: var(--hover); }
+.ds-filter button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
+.ds-filter .ds-step { flex: none; width: 40px; padding: 0; font-size: 20px; }
+.ds-choose { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 12px; }
+.ds-choose span { flex: none; color: var(--ink-soft); }
+.ds-choose b { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-choose i { flex: none; width: 7px; height: 7px; margin: -4px 2px 0; border: solid var(--ink-soft); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.ds-clear { min-height: 40px; padding: 0 8px; font: inherit; font-size: 13.5px; color: var(--accent); background: none; border: 0; cursor: pointer; }
+.ds-window { display: flex; flex-direction: column; gap: 14px; }
+.ds-ticks { display: flex; flex-wrap: wrap; gap: 8px; }
+.ds-ticks button { min-height: 40px; padding: 0 14px; font: inherit; color: inherit; background: none; border: 1px solid var(--line-strong); border-radius: 8px; cursor: pointer; }
+.ds-ticks button:hover { background: var(--hover); }
+.ds-ticks button:disabled { opacity: .5; cursor: default; }
+.ds-ticks button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); font-weight: 600; }
+.ds-days { display: flex; flex-wrap: wrap; gap: 12px; }
+.ds-days label { flex: 1 1 150px; }
+:is(.ds-days, .ds-word) span { display: block; margin-bottom: 4px; font-size: 12.5px; color: var(--ink-soft); }
+.ds-window .f-input { width: 100%; }
+.ds-note { margin: 0; font-size: 12.5px; color: var(--ink-soft); }
+@container ds-board (max-width: 700px) {
+  .ds-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: auto; }
+  .ds-tile { grid-area: auto; min-height: 88px; }
+  .ds-tile:not(.number) { grid-column: 1 / -1; }
+  .ds-tile.chart { height: 300px; }
+  .ds-number { container-type: inline-size; } /* it is as high as what it says */
+  .ds-tile.records { max-height: 420px; }
+  .ds-records :is(th, td) { max-width: 150px; padding-inline: 6px; }
+  .ds-records :is(th, td):first-child { padding-inline-start: 14px; }
+  .ds-records :is(th, td):last-child { padding-inline-end: 14px; }
+}
+@keyframes ds-rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ds-fade { from { opacity: 0; } }
+@keyframes ds-wait { to { background-position: -150% 0; } }
+@media (max-width: 760px) {
+  .ds-page { padding: 12px; }
+  /* One line that is pushed sideways by itself; the page is not. */
+  .ds-filters { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+  .ds-filter { max-width: 80vw; }
+  .ds-filter button { min-height: 40px; }
+  .ds-clear { flex: none; }
+}
+@media (prefers-reduced-motion: reduce) { .ds-board *, .ds-tile { animation: none !important; transition: none !important; } }
+/* the canvas and the panel in Studio */
+.ds-said > .st-choice { flex: 1; width: auto; min-width: 0; background: none; border-color: transparent; }
+.ds-pick { display: flex; gap: 6px; }
+.ds-pick > .st-choice { flex: 1; width: auto; min-width: 0; }
+.ds-paper { position: relative; min-height: 460px; padding-bottom: 120px; }
+.ds-paper .ds-tile { animation-name: ds-fade; } /* it does not move: what is outlined is measured at once */
+.ds-blank { position: absolute; inset: 40px 0 auto; z-index: 21; display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 0 auto; padding: 26px; max-width: 420px; text-align: center; color: var(--ink-soft); border: 1px dashed var(--line-strong); border-radius: 12px; pointer-events: none; }
+.ds-blank b { color: var(--ink); }
+.ds-blank p { margin: 0 0 6px; }
+.ds-blank button { pointer-events: auto; }

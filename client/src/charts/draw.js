@@ -13,6 +13,7 @@ import { t } from '../shared/texts.js'
 Chart.register(ArcElement, BarController, BarElement, CategoryScale, DoughnutController, Filler, LinearScale, LineController, LineElement, PointElement, Tooltip)
 
 const LONGEST = 22 // letters of a name under a bar
+const ALL_NAMED = 12 // so many bars at the most are each named, slanted where there is little room; of more, some are
 const CROWDED = 60 // points on a line before they lose their dots
 
 const ink = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
@@ -107,7 +108,7 @@ function scales(shown) {
   const piled = Boolean(by) && stacked
   const soft = ink('--ink-soft')
   const nameOf = (at) => cut(xs[at] ? xs[at].label : '', lying ? LONGEST_LYING : LONGEST)
-  const names = { stacked: piled, grid: { display: false }, border: { color: ink('--line-strong') }, ticks: { color: soft, maxRotation: 40, autoSkipPadding: 14, callback: nameOf } }
+  const names = { stacked: piled, grid: { display: false }, border: { color: ink('--line-strong') }, ticks: { color: soft, maxRotation: 40, autoSkip: xs.length > ALL_NAMED, autoSkipPadding: 14, callback: nameOf } }
   const numbers = { stacked: piled, beginAtZero: true, grid: { color: ink('--line-soft'), drawTicks: false }, border: { display: false }, ticks: { color: soft, padding: 8, maxTicksLimit: 7, precision: digitsOfMeasure(measure) ? undefined : 0, callback: short } }
   if (!lying) {
     return { x: names, y: numbers }

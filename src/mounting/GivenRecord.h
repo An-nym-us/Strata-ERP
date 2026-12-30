@@ -14,6 +14,15 @@ namespace Strata::Core
 
 	class FDataLoad;
 	struct FPythonValue;
+	struct FReferred;
+
+	// A record looked for by its values, as <field search="..." model="..." use="..."/> writes it.
+	struct FSearched
+	{
+		std::string Conditions{}; // in Python: [('name', '=', 'X')]
+		std::string Model{};      // whose records; empty: those the field leads to
+		std::string Use{};        // the field of theirs that is given; empty: the record itself
+	};
 
 	class FGivenRecord
 	{
@@ -39,6 +48,11 @@ namespace Strata::Core
 		void SetPython(const FField& Field, std::string_view Source);
 		// The record with this external id: a link, a reference, or its number.
 		void SetRecord(const FField& Field, std::string_view Id);
+		// The record that meets some conditions, or none when none does; several are refused, except for a field that lists
+		// records, which gets them all.
+		void SetFound(const FField& Field, const FSearched& Asked);
+		// Bytes, for a binary field.
+		void SetBytes(const FField& Field, std::string_view Bytes);
 		// These records and no others, for a field that lists records.
 		void SetRecords(const FField& Field, const std::vector<st_id>& Ids);
 
@@ -47,6 +61,9 @@ namespace Strata::Core
 
 	private:
 		void Give(const FField& Field, const FValue& Value) noexcept(false); // what a value views is copied, which may need memory
+		void GiveRecord(const FField& Field, const FReferred& Target);
+		// The field `Name` of a found record that is given to `Field`, null for the record itself; fails when it does not fit.
+		[[nodiscard]] const FField* UsedField(const FField& Field, const FModelClass* Found, const std::string& Name) const;
 		[[nodiscard]] FValue TextValue(const FField& Field, std::string_view Given) const;
 		[[nodiscard]] FValue PythonValue(const FField& Field, const FPythonValue& Python) const;
 		// Commands for a field that lists records: Odoo's [(0, 0, {...}), (4, id), (6, 0, [ids])],

@@ -766,7 +766,7 @@ namespace
 			CHECK(Fields["total_amount"]["computed"] == true && Fields["total_amount"]["stored"] == true && Fields["total_amount"]["readonly"] == true);
 			CHECK(Fields["total_amount"]["depends"] == ParseJson(R"(["line_ids.price_subtotal"])"));
 			CHECK(Fields["partner_email"]["related"] == "partner_id.email" && Fields["partner_email"]["searchable"] == false);
-			CHECK(Fields["state"]["selection"] == ParseJson(R"([{"value": "draft", "label": "Draft"}, {"value": "sale", "label": "Confirmed"}, {"value": "cancel", "label": "Cancelled"}])"));
+			CHECK(Fields["state"]["selection"] == ParseJson(R"([{"value": "draft", "label": "Quotation"}, {"value": "sent", "label": "Quotation Sent"}, {"value": "sale", "label": "Sales Order"}, {"value": "cancel", "label": "Cancelled"}])"));
 			CHECK(Fields["partner_id"]["on_delete"] == "restrict" && Fields["partner_id"]["model"] == "res.partner");
 
 			const st_id Card = Make("/api/models/loyalty.card", {{"name", "Nia"}, {"points", 7}, {"email", "nia@example.com"}});

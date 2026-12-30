@@ -10,6 +10,7 @@
 #include "mounting/Apps.h"
 #include "mounting/AppsTurn.h"
 #include "mounting/DataLoad.h"
+#include "mounting/FieldNotes.h"
 #include "mounting/FirstInstall.h"
 #include "mounting/LeftOutOfViews.h"
 #include "mounting/NewFields.h"
@@ -128,12 +129,14 @@ namespace Strata::Core
 			const FRecordset Modules;
 			std::unordered_map<std::string, FAppRow> Rows{}; // by app, as they were at the start
 			std::set<std::string> Installed{};
-			std::set<const FField*> DefaultsFilled{}, ComputedFilled{}; // of every app so far (NewFields.h)
+			FFilling Defaults{}, Computed{}; // of every app so far (NewFields.h)
 		};
 
 		FAppSync::FAppSync(FEnv& SyncEnv, const FSync& Wanted)
 			: Env(SyncEnv), AppEnv(&SyncEnv.Abi), What(Wanted), Modules(AppEnv["ir.module.module"])
 		{
+			Defaults.Kept = PlacesKept(Env.Store());
+			Computed.Kept = Defaults.Kept;
 			const FRecordset All = Base::Search(Modules, FDomain());
 			for (uint32_t Index = 0; Index < All.Num(); ++Index)
 			{
@@ -172,12 +175,12 @@ namespace Strata::Core
 			{
 				Before = Env.ModelRegistry.get();
 			}
-			FillDefaults(Env, App.Name, Before, DefaultsFilled);
+			FillDefaults(Env, App.Name, Before, Defaults);
 			if (bOlder)
 			{
 				RunSteps(Env, App, Had->Version);
 			}
-			FillComputed(Env, App.Name, Before, ComputedFilled);
+			FillComputed(Env, App.Name, Before, Computed);
 			LoadWhatItBrings(App, bNew);
 			if (bNoUsers)
 			{
@@ -284,6 +287,7 @@ namespace Strata::Core
 		try
 		{
 			Env.Store().LiftTimeLimits(); // the turn lasts as long as the work, and so does the transaction the work is done in
+			Database.ChangeColumns(Env.Store());
 			FAppSync Sync(Env, What);
 			Env.UnfitViews = &Unfit;
 			for (const FAppDef* App : Order)
@@ -304,7 +308,11 @@ namespace Strata::Core
 			KeepPublicUserAsShipped(Env); // also where nothing was set up: a start is when what was written past the checks is found
 			NoteLeftOutOfViews(Env);
 			Sync.ListOthers(Database);
+			// untested: the list of apps, read just above, sends it already; what is looked at below must not hang on that
+			Flush(&Env); // what the steps and hooks wrote
+			Database.RequireValuesFit(Env.Store());
 			Database.NoteMovesDone(Env.Store()); // with the change: from now on the new columns hold what is newest
+			Database.RenewFieldNotes(Env.Store());
 			Turn.RequireHeld();
 			Env.Commit();
 		}

@@ -35,6 +35,16 @@ namespace StockEngine
 	}
 } // namespace StockEngine
 
+FRecordset StockEngine::AnotherLike(const FRecordset& Transfer, FVals Values)
+{
+	for (const std::string_view Field : {"picking_type_id", "location_id", "location_dest_id", "partner_id", "origin", "origin_model", "origin_id", "company_id", "scheduled_date", "move_type", "owner_id", "return_id", "priority"})
+	{
+		Values.Set(Field, Transfer.Get(Field));
+	}
+	Values.Set("user_id", FValue());
+	return Base::Create(Transfer.Env()["stock.picking"], Values);
+}
+
 namespace
 {
 	// When what the line takes came in: as old as the quant it is taken from; what comes from outside comes in now.
@@ -148,13 +158,7 @@ namespace
 		st_id& Backorder = Made[Transfer.Id()];
 		if (Backorder == 0)
 		{
-			FVals Values = Transfer.Env().Vals({{"backorder_id", FValue::Ref(Transfer.Id())}});
-			for (const std::string_view Field : {"picking_type_id", "location_id", "location_dest_id", "partner_id", "origin", "origin_model", "origin_id", "company_id", "scheduled_date", "move_type", "owner_id", "return_id", "priority"})
-			{
-				Values.Set(Field, Transfer.Get(Field));
-			}
-			Values.Set("user_id", FValue()); // nobody's yet, as Odoo's: whoever takes it
-			Backorder = Base::Create(Transfer.Env()["stock.picking"], Values).Id();
+			Backorder = AnotherLike(Transfer, Transfer.Env().Vals({{"backorder_id", FValue::Ref(Transfer.Id())}})).Id();
 		}
 		return Backorder;
 	}
@@ -215,19 +219,27 @@ namespace
 	// done is written in the product's unit, where it is exact.
 	void WriteDone(const FRecordset& Finished, const std::map<st_id, double>& DoneOf)
 	{
+		const auto Doing = [&](double Quantity)
+		{ return Finished.Env().Vals({{"state", "done"}, {"date", FValue(Now())}, {"picked", true}, {"quantity", FValue(Quantity)}}); };
+		std::map<double, std::vector<st_id>> Whole; // the moves all of which was done, or more, by how much
 		for (const FRecordset&& Move : Finished)
 		{
 			const auto Found = DoneOf.find(Move.Id()); // none for a move asked for less than a step of its product's unit
 			const double Done = Found == DoneOf.end() ? 0 : Found->second;
-			FVals Values = Move.Env().Vals({{"state", "done"}, {"date", FValue(Now())}, {"picked", true}, {"quantity", FValue(InProductUnit(Move, Done, true))}});
-			if (!IsAboutZero(RestOf(Move, Done))) // part done: the demand is what was done, as the rest asks for the others
+			if (IsAboutZero(RestOf(Move, Done)))
 			{
-				const auto [Unit, Amount] = InMoveUnitIfExact(Move, Done);
-				Values.Set("uom_id", FValue::Ref(Unit));
-				Values.Set("product_uom_qty", FValue(Amount));
-				Values.Set("quantity", FValue(Amount));
+				Whole[InProductUnit(Move, Done, true)].push_back(Move.Id());
+				continue;
 			}
-			Base::Write(Move, Values); // all or more done: as Odoo from 17 on, the demand stays as asked
+			const auto [Unit, Amount] = InMoveUnitIfExact(Move, Done);
+			FVals Values = Doing(Amount); // part done: the demand is what was done, as the rest asks for the others
+			Values.Set("uom_id", FValue::Ref(Unit));
+			Values.Set("product_uom_qty", FValue(Amount));
+			Base::Write(Move, Values);
+		}
+		for (const auto& [Quantity, Ids] : Whole) // as Odoo from 17 on, the demand stays as asked
+		{
+			Base::Write(Finished.Browse(Ids), Doing(Quantity));
 		}
 	}
 
@@ -260,12 +272,18 @@ namespace
 	// Odoo's button_validate: a transfer none of whose lines is picked is done with all of them, its lines picked.
 	void PickAllWhereNoneIs(const FRecordset& Transfers)
 	{
+		std::vector<st_id> Lines; // of all of them, written in one go
 		for (const FRecordset&& Transfer : Transfers)
 		{
-			Base::Write(LinesToDo(Unfinished(AllLinked(Transfer, "move_ids"))).Filtered([](const FRecordset& Line)
-			{ return !Line.Get("picked").AsBool(); }),
-			            Transfer.Env().Vals({{"picked", true}}));
+			for (const FRecordset&& Line : LinesToDo(Unfinished(AllLinked(Transfer, "move_ids"))))
+			{
+				if (!Line.Get("picked").AsBool())
+				{
+					Lines.push_back(Line.Id());
+				}
+			}
 		}
+		Base::Write(Transfers.Env()["stock.move.line"].Browse(Lines), Transfers.Env().Vals({{"picked", true}}));
 	}
 	// The transfers' moves that are drafts, whoever may read them.
 	FRecordset DraftMovesOf(const FRecordset& Transfers)
@@ -303,7 +321,7 @@ namespace
 			for (const FRecordset&& After : Unfinished(Move.Related("move_dest_ids")))
 			{
 				const FRecordset From = After.Related("location_id");
-				if (IsUnder(From, Brought) || IsUnder(Brought, From))
+				if (Stock::IsWithin(From, Brought) || Stock::IsWithin(Brought, From))
 				{
 					Next = Next | After;
 					continue;
@@ -340,11 +358,6 @@ namespace
 		return Short;
 	}
 } // namespace
-
-bool StockEngine::IsUnder(const FRecordset& Place, const FRecordset& Other)
-{
-	return !Base::Search(Place.Env().Sudo()["stock.location"], FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Place.Id())}, {.Field = "id", .OperatorCode = ST_CHILD_OF, .Value = FValue::Ref(Other.Id())}}).IsEmpty();
-}
 
 std::string_view StockEngine::AvailabilityOf(const FRecordset& Transfer)
 {
@@ -471,6 +484,72 @@ bool FStockPicking::ButtonValidate_Implementation()
 		const FRecordset Never = FRecordset::Filtered(&MakesNoBackorder);
 		Cast<FStockMove>(AllLinked(*this - Never, "move_ids")).ActionDone(false);
 		Cast<FStockMove>(AllLinked(Never, "move_ids")).ActionDone(true);
+	});
+	return true; // untested (return false): the screens read the record again whatever a button answers
+}
+
+namespace
+{
+	// Refuses when there is nothing to split: the lines say nothing, all there is, or more than was asked for.
+	void RequireSomethingToSplit(const FRecordset& Moves, const std::map<st_id, double>& SaidOf)
+	{
+		if (SaidOf.empty())
+		{
+			throw FError(LOCTEXT("SplitNothingSaid", "There is nothing to split off: say on the lines how much stays on this transfer. The rest goes to a new one."));
+		}
+		bool bAnyMissing = false;
+		for (const FRecordset&& Move : Moves)
+		{
+			const auto Said = SaidOf.find(Move.Id());
+			const double Stays = Said == SaidOf.end() ? 0 : Said->second;
+			if (Stays > Move.Get("product_qty").AsFloat() + (QuantityStep / 2)) // untested (> as >=): no quantity is over by exactly half a step
+			{
+				throw FError(FLocText::Format(LOCTEXT("SplitTooMuch", "{0}: more is on its lines than was asked for. Take the surplus off before the transfer is split."), NameForUser(Move.Env(), Move.Related("product_id"))));
+			}
+			bAnyMissing = bAnyMissing || !IsAboutZero(RestOf(Move, Stays));
+		}
+		if (!bAnyMissing)
+		{
+			throw FError(LOCTEXT("SplitAllReady", "There is nothing to split off: all that was asked for is ready. Lower the quantity of what is to go later."));
+		}
+	}
+} // namespace
+
+bool FStockPicking::ActionSplitTransfer_Implementation()
+{
+	EnsureOne();
+	RequireMayChangeTransfers(*this);
+	Env().Atomic([&]
+	{
+		const FRecordset Moves = AllLinked(*this, "move_ids");
+		RequirePlacesSeen(Moves);
+		LockTransfersThenMoves(WithWhatTheyRead(Moves));
+		const FRecordset Open = Unfinished(Moves);
+		if (Open.IsEmpty() || StateOf(*this) == "draft")
+		{
+			throw FError(LOCTEXT("SplitUnderWay", "Only a transfer that is confirmed and not done yet can be split."));
+		}
+		const std::map<st_id, double> SaidOf = DoneByMove(Open.Mapped("move_line_ids").Filtered([](const FRecordset& Line)
+		{ return !IsAboutZero(Line.Get("quantity").AsFloat()); }));
+		RequireSomethingToSplit(Open, SaidOf);
+		std::map<st_id, st_id> Made;
+		FRecordset Later = Open.Browse(std::vector<st_id>{});
+		for (const FRecordset&& Move : Open)
+		{
+			const auto Said = SaidOf.find(Move.Id());
+			const double Rest = RestOf(Move, Said == SaidOf.end() ? 0 : Said->second);
+			if (IsAboutZero(Rest))
+			{
+				continue;
+			}
+			const FRecordset Left = Said == SaidOf.end() ? FRecordset(Move) : SplitOff(Move, Rest, Env().Vals({}), true);
+			Base::Write(Left, Env().Vals({{"picking_id", FValue::Ref(BackorderOf(*this, Made))}}));
+			Later = Later | Left;
+		}
+		Cast<FStockMove>(Later).ActionConfirm();
+		FollowLines(Open | Later);
+		FollowMoves((Open | Later).Mapped("picking_id"));
+		Cast<FStockMove>(Later.Filtered(&ReservesByItself)).ActionAssign();
 	});
 	return true; // untested (return false): the screens read the record again whatever a button answers
 }

@@ -1,0 +1,10 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_product_attribute_user,product.attribute user,model_product_attribute,stock.group_stock_user,1,0,0,0
+access_product_attribute_manager,product.attribute manager,model_product_attribute,stock.group_stock_manager,1,1,1,1
+access_product_attribute_value_user,product.attribute.value user,model_product_attribute_value,stock.group_stock_user,1,0,0,0
+access_product_attribute_value_manager,product.attribute.value manager,model_product_attribute_value,stock.group_stock_manager,1,1,1,1
+access_product_family_value_user,product.family.value user,model_product_family_value,stock.group_stock_user,1,0,0,0
+access_product_family_value_manager,product.family.value manager,model_product_family_value,stock.group_stock_manager,1,1,1,1
+access_product_picture_user,product.picture user,model_product_picture,stock.group_stock_user,1,0,0,0
+access_product_picture_manager,product.picture manager,model_product_picture,stock.group_stock_manager,1,1,1,1
+access_product_choice_manager,product.choice manager,model_product_choice,stock.group_stock_manager,1,1,1,0

@@ -10,6 +10,7 @@
 #include "StockCount.h"
 #include "StockEngineParts.h"
 #include "StockForecast.h"
+#include "StockLabels.h"
 #include "StockLoose.h"
 #include "StockLots.h"
 #include "StockMoves.h"
@@ -19,16 +20,21 @@
 #include "StockPutInPack.h"
 #include "StockPutaway.h"
 #include "StockRelocate.h"
+#include "StockReplenish.h"
 #include "StockReturn.h"
+#include "StockRoles.h"
 #include "StockScrap.h"
 #include "StockScreens.h"
 #include "StockSteps.h"
+#include "StockSuggest.h"
+#include "StockWave.h"
 #include "Strata/Base.h"
 #include "Strata/Model.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
 #include <map>
 #include <optional>
@@ -43,13 +49,28 @@ using namespace Strata;
 
 namespace
 {
-	// The names from the root down to a record, joined as Odoo writes a complete category or location name.
-	std::string CompleteNameOf(const FRecordset& Record, std::string_view ParentField)
+	// How a tree's records are called by their whole way down, as Odoo writes it.
+	struct FWayDown
+	{
+		const char* Model;
+		const char* Parent;
+		const char* Between;
+		bool bAnewAtViews; // begins at the nearest one of type View
+	};
+	constexpr FWayDown WholeCategoryNames{.Model = "product.category", .Parent = "parent_id", .Between = " / ", .bAnewAtViews = false};
+	// "WH/Stock/Shelf 1": what is above the warehouse says nothing to who reads it.
+	constexpr FWayDown WholePlaceNames{.Model = "stock.location", .Parent = "location_id", .Between = "/", .bAnewAtViews = true};
+
+	std::string CompleteNameOf(const FRecordset& Record, const FWayDown& Way)
 	{
 		std::vector<std::string> Names;
-		for (FRecordset At = Record; !At.IsEmpty(); At = At.Related(ParentField))
+		for (FRecordset At = Record; !At.IsEmpty(); At = At.Related(Way.Parent))
 		{
 			Names.emplace_back(At.Get("name").AsStr());
+			if (Way.bAnewAtViews && At.Get("usage").AsStr() == "view")
+			{
+				break;
+			}
 		}
 		std::ranges::reverse(Names);
 		std::string Out;
@@ -57,33 +78,38 @@ namespace
 		{
 			if (!Out.empty())
 			{
-				Out += " / ";
+				Out += Way.Between;
 			}
 			Out += Name;
 		}
 		return Out;
 	}
 
-	// Gives these records and those below them their complete names, after a name or a parent changed: every one below, as
-	// the system, whoever may see it and archived or not, else one restored or read by another company says an old name. The
-	// right to the records themselves was asked by whoever wrote them; the name only follows from it.
-	// review: the complete name is kept by this hook instead of a stored compute, which cannot depend on itself through its parent.
-	void RefreshCompleteNames(const FEnv& Where, std::string_view Model, std::string_view ParentField, const std::vector<st_id>& Ids)
+	// Gives these records the complete names they do not have yet, as the system.
+	void KeepCompleteNames(const FRecordset& Records, const FWayDown& Way)
 	{
-		const FEnv System = Where.Sudo();
-		const FContextScope Archived = System.WithContext({{"active_test", false}});
-		const FRecordset Affected = Base::Search(System[Model], FDomain{{.Field = "id", .OperatorCode = ST_CHILD_OF, .Value = FValue::Ids(Ids)}});
-		for (const FRecordset&& Record : Affected)
+		for (const FRecordset&& Record : Records)
 		{
-			const std::string Complete = CompleteNameOf(Record, ParentField);
+			const std::string Complete = CompleteNameOf(Record, Way);
 			// untested (never so): writing the complete name it already has changes nothing a reader can see.
 			if (std::string(Record.Get("complete_name").AsStr()) == Complete)
 			{
 				// untested: leaving out the write of a complete name that already matches changes nothing a reader can see.
 				continue;
 			}
-			Base::Write(Record, System.Vals({{"complete_name", FValue(std::string_view(Complete))}}));
+			Base::Write(Record, Record.Env().Vals({{"complete_name", FValue(std::string_view(Complete))}}));
 		}
+	}
+
+	// Gives these records and those below them their complete names, after a name or a parent changed: every one below, as
+	// the system, whoever may see it and archived or not, else one restored or read by another company says an old name. The
+	// right to the records themselves was asked by whoever wrote them; the name only follows from it.
+	// review: the complete name is kept by this hook instead of a stored compute, which cannot depend on itself through its parent.
+	void RefreshCompleteNames(const FEnv& Where, const FWayDown& Way, const std::vector<st_id>& Ids)
+	{
+		const FEnv System = Where.Sudo();
+		const FContextScope Archived = System.WithContext({{"active_test", false}});
+		KeepCompleteNames(Base::Search(System[Way.Model], FDomain{{.Field = "id", .OperatorCode = ST_CHILD_OF, .Value = FValue::Ids(Ids)}}), Way);
 	}
 
 	// review: the server's menu filter checks the roles a user holds rather than the yes-or-no settings that stand for
@@ -91,53 +117,29 @@ namespace
 	// a menu check that read switches would let these hooks go.
 	// The units and storage location menus ask for their roles. Inventory users hold each only while its setting is on,
 	// so the server's own menu filter hides the menus when it is off and shows them for every Inventory user when it is on.
-	// Whether the switch is on now, when that is new; nothing when it was so already.
-	std::optional<bool> KeepRoleInStep(const FEnv& Where, std::string_view SettingKey, std::string_view RoleId)
-	{
-		const FEnv System = Where.Sudo();
-		const FRecordset Inventory = System.Ref("stock.group_stock_user", false);
-		const FRecordset Role = System.Ref(RoleId, false);
-		// untested: the roles exist whenever an installed Inventory setting is written; the guard covers an app half installed or removed.
-		if (Inventory.IsEmpty() || Role.IsEmpty())
-		{
-			return std::nullopt; // the app's records are not loaded yet, or are being removed
-		}
-		const bool bOn = System.Setting(SettingKey).AsBool();
-		const std::vector<st_id> Bases = Inventory.Related("implied_ids").Ids();
-		const bool bImplied = std::ranges::find(Bases, Role.Id()) != Bases.end();
-		// untested (never so): writing a link that is already there, or removing one that is not, changes nothing.
-		if (bOn == bImplied)
-		{
-			return std::nullopt;
-		}
-		const st_id RoleNumber = Role.Id();
-		Base::Write(Inventory, System.Vals({{"implied_ids", FValue::Ids(&RoleNumber, 1, bOn ? ST_IDS_ADD : ST_IDS_REMOVE)}}));
-		return bOn;
-	}
-
 	void KeepFeatureRolesInStep(const FEnv& Where)
 	{
-		KeepRoleInStep(Where, "group_uom", "stock.group_uom");
-		KeepRoleInStep(Where, "group_stock_multi_locations", "stock.group_stock_multi_locations");
-		if (KeepRoleInStep(Where, "group_stock_production_lot", "stock.group_production_lot") == false)
+		Stock::KeepRoleInStep(Where, "group_uom", "stock.group_uom");
+		Stock::KeepRoleInStep(Where, "group_stock_multi_locations", "stock.group_stock_multi_locations");
+		if (Stock::KeepRoleInStep(Where, "group_stock_production_lot", "stock.group_production_lot") == false)
 		{
 			StockEngine::RequireNoNumberedProducts(Where);
 		}
-		if (KeepRoleInStep(Where, "group_tracking_lot", "stock.group_tracking_lot"))
+		if (Stock::KeepRoleInStep(Where, "group_tracking_lot", "stock.group_tracking_lot"))
 		{
 			StockEngine::RequireNothingCounted(Where);
 			StockEngine::FollowOpenBatches(Where);
 		}
-		KeepRoleInStep(Where, "group_lot_on_delivery_slip", "stock.group_lot_on_delivery_slip");
-		if (KeepRoleInStep(Where, "group_stock_tracking_owner", "stock.group_tracking_owner") == false)
+		Stock::KeepRoleInStep(Where, "group_lot_on_delivery_slip", "stock.group_lot_on_delivery_slip");
+		if (Stock::KeepRoleInStep(Where, "group_stock_tracking_owner", "stock.group_tracking_owner") == false)
 		{
 			StockEngine::RequireNoGoodsOfOthers(Where);
 		}
-		if (KeepRoleInStep(Where, "group_stock_picking_batch", "stock.group_stock_picking_batch") == false)
+		if (Stock::KeepRoleInStep(Where, "group_stock_picking_batch", "stock.group_stock_picking_batch") == false)
 		{
 			StockEngine::CallOffOpenBatches(Where);
 		}
-		KeepRoleInStep(Where, "group_warning_stock", "stock.group_warning_stock");
+		Stock::KeepRoleInStep(Where, "group_warning_stock", "stock.group_warning_stock");
 		StockEngine::OfferRemovalStrategies(Where);
 	}
 } // namespace
@@ -245,6 +247,7 @@ namespace
 	// The routes a product or category is given, and a product's company: one the user may not see is answered as one
 	// that is not there.
 	constexpr auto RoutesGiven = std::to_array<std::pair<std::string_view, std::string_view>>({{"route_ids", "stock.route"}});
+	constexpr uint32_t PlacesAtOnce = 500;
 	constexpr auto ProductLinks = std::to_array<std::pair<std::string_view, std::string_view>>({{"route_ids", "stock.route"}, {"company_id", "res.company"}});
 } // namespace
 
@@ -259,7 +262,7 @@ FRecordset FStockLocation::OnCreate_Implementation(FSuper Super, FVals Vals)
 		// The rules were asked before the warehouse was known: asked again, of what the places are now, first.
 		Stock::RefreshWarehouses(Env(), Made.Ids());
 		StockEngine::RequireSeen(Env()["stock.location"].Browse(Made.Ids()));
-		RefreshCompleteNames(Env(), "stock.location", "location_id", Made.Ids());
+		RefreshCompleteNames(Env(), WholePlaceNames, Made.Ids());
 	});
 	return Made;
 }
@@ -446,12 +449,20 @@ bool FStockLocation::OnWrite_Implementation(FSuper Super, FVals Vals)
 			StockEngine::RequireSeen(Env()["stock.location"].Browse(Stock::RefreshWarehouses(Env(), Ids())));
 		}
 		// untested (always so): refreshing on any other write finds every complete name already right and changes nothing.
-		if (Vals.Has("name") || Vals.Has("location_id"))
+		if (Vals.Has("name") || Vals.Has("location_id") || Vals.Has("usage"))
 		{
-			RefreshCompleteNames(Env(), "stock.location", "location_id", Ids());
+			RefreshCompleteNames(Env(), WholePlaceNames, Ids());
 		}
 	});
 	return bDone;
+}
+
+void FStockLocation::NameAnew_Implementation()
+{
+	const FEnv System = Env().Sudo(); // access: a name that follows from those of the places, at an upgrade
+	const FContextScope Archived = System.WithContext({{"active_test", false}});
+	System["stock.location"].ForEachBatch(FDomain(), PlacesAtOnce, [](const FRecordset& Some)
+	{ KeepCompleteNames(Some, WholePlaceNames); });
 }
 
 // The database would delete the places under it too, whoever's they are, and leave warehouses and operation types without
@@ -482,7 +493,7 @@ FRecordset FProductCategory::OnCreate_Implementation(FSuper Super, FVals Vals)
 {
 	StockEngine::TakeStartingLinks(*this, Vals, RoutesGiven);
 	const FRecordset Made = Super(Vals);
-	RefreshCompleteNames(Env(), "product.category", "parent_id", Made.Ids());
+	RefreshCompleteNames(Env(), WholeCategoryNames, Made.Ids());
 	return Made;
 }
 
@@ -493,7 +504,7 @@ bool FProductCategory::OnWrite_Implementation(FSuper Super, FVals Vals)
 	// untested (always so): refreshing on any other write finds every complete name already right and changes nothing.
 	if (Vals.Has("name") || Vals.Has("parent_id"))
 	{
-		RefreshCompleteNames(Env(), "product.category", "parent_id", Ids());
+		RefreshCompleteNames(Env(), WholeCategoryNames, Ids());
 	}
 	return bDone;
 }
@@ -618,6 +629,24 @@ bool FProductProduct::OnWrite_Implementation(FSuper Super, FVals Vals)
 	return bDone;
 }
 
+// A product is called what it is called, costs what was said of it alone, and may be ordered, until another app says otherwise.
+std::string FProductProduct::NameOnPapers_Implementation(std::string_view Called)
+{
+	EnsureOne();
+	return std::string(Called.empty() ? Get("name").AsStr() : Called);
+}
+
+FRecordset FProductProduct::PricedAs_Implementation() noexcept(false)
+{
+	const FRecordset& Mine = *this;
+	return Mine;
+}
+
+void FProductProduct::CheckMayBeOrdered_Implementation()
+{
+	EnsureOne();
+}
+
 #undef LOCTEXT_NAMESPACE
 
 FRecordset FStockSetting::OnCreate_Implementation(FSuper Super, FVals Vals)
@@ -645,9 +674,11 @@ STRATA_APP()
 	App.Register<FStockPickingBatch, FStockPickingBatchLine, FStockPickingBatchLineSlot, FStockPickingInBatch, FStockMoveInBatch, FStockMoveLineInBatch, FStockPickingTypeOfBatches>();
 	App.Register<FStockContactPlaces, FStockUserWarehouse, FStockContact, FStockUser, FStockUserSettings, FStockScreenSettings, FStockPartner, FStockProductFigures, FStockOverviewCard, FStockQuantScreen, FStockMoveLineScreen, FStockMoveScreen, FStockPickingScreen>();
 	App.Register<FStockApprovalSettings, FStockApprovalType, FStockApprovalPicking, FStockApprovalMove, FStockApprovalBatch, FStockApprovalCount>();
-	App.Register<FPackageSettings, FPackagePicking, FPackageMoveLine, FPackingTransfer, FPackingLine, FStockPutInPack, FStockPutInPackLine>();
+	App.Register<FPackageSettings, FPackagePicking, FPackageMoveLine, FPackingTransfer, FPackingLine, FStockPutInPack, FStockPutInPackLine, FStockAddToWave, FWaveLine>();
 	App.Register<FLotSettings, FProductRemoval, FRemovalCategory, FRemovalLocation, FLotProduct, FDatedLot, FDatedQuant, FLotMove, FLotTransfer, FLotLine, FConsignmentPartner, FStockAtDate, FStockAtDateLine>();
 	App.Register<FStepsMove, FStepsMoveLine, FStepsPicking, FStepsWarehouse, FStepsCompany, FStockStorageCategory, FStockStorageCapacity, FStockPutawayRule, FPutawayLocation>();
 	App.Register<FProductTag, FProductScreen, FCategoryScreen, FRouteScreen, FProductNoteOnMove>();
 	App.Register<FStockQuantRelocate, FStockChangeQuantity, FRelocateQuant, FQuantityOfProduct, FStockForecast, FStockForecastLine, FForecastOfProduct>();
+	App.Register<FReplenishSettings, FReplenishedProduct, FReplenishRule, FReplenishProduct, FReplenishSnooze, FReplenishSuggestion, FReplenishMove>();
+	App.Register<FLabelWindow, FLabelLine, FLabelledProduct, FLabelledTransfer>();
 }

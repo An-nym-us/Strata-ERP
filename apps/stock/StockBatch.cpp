@@ -188,6 +188,10 @@ namespace StockEngine
 	}
 	void NoteForBatches(const FEnv& Env, const FBatchNotes& More)
 	{
+		if (More.IsEmpty())
+		{
+			return;
+		}
 		if (FBatchedStep* const Step = FBatchedStep::Outermost(Env))
 		{
 			Step->Note(More);
@@ -327,6 +331,19 @@ namespace StockEngine
 bool Stock::IsBeingPicked(const FRecordset& Transfer)
 {
 	return !Transfer.IsEmpty() && Transfer.Sudo().Get("being_picked").AsBool();
+}
+bool Stock::TakesNewMoves(const FRecordset& Transfer)
+{
+	const FRecordset Round = Transfer.Sudo().Related("batch_id");
+	return !IsBeingPicked(Transfer) && (Round.IsEmpty() || !Round.Get("is_wave").AsBool());
+}
+FDomain Stock::MayTakeMoves(const FEnv& Env, const FDomain& Wanted)
+{
+	const FDomain Free = Wanted && FDomain{{.Field = "being_picked", .OperatorCode = ST_EQ, .Value = false}};
+	// access: which transfers are on a wave is asked as the system, as batches are not everybody's to see; the search this
+	// narrows is the user's
+	const FRecordset OnWaves = Base::Search(Env.Sudo()["stock.picking"], Free && FDomain{{.Field = "batch_id.is_wave", .OperatorCode = ST_EQ, .Value = true}});
+	return OnWaves.IsEmpty() ? Free : Free && FDomain{{.Field = "id", .OperatorCode = ST_NOT_IN, .Value = FValue::Ids(OnWaves)}};
 }
 
 // ---- transfers join and leave ----
@@ -503,9 +520,26 @@ bool FStockPickingInBatch::ValidateInStep_Implementation(FSuper Super)
 	return bDone;
 }
 
+namespace
+{
+	// The transfers that may be in a batch: not those made just now without one, which nobody else has seen yet.
+	std::set<st_id> MayBeInBatch(const FRecordset& Transfers)
+	{
+		std::set<st_id> May;
+		for (const FRecordset&& Transfer : Transfers.Sudo())
+		{
+			if (!Transfer.IsMadeNow() || !Transfer.Get("batch_id").IsNull())
+			{
+				May.insert(Transfer.Id());
+			}
+		}
+		return May;
+	}
+} // namespace
+
 void FStockPickingInBatch::AfterState_Implementation()
 {
-	FBatchNotes Notes{.Transfers = IdSet(*this)};
+	FBatchNotes Notes{.Transfers = MayBeInBatch(*this)};
 	for (const FRecordset& Transfer : *this)
 	{
 		if (StateOf(Transfer) == "assigned")
@@ -518,7 +552,7 @@ void FStockPickingInBatch::AfterState_Implementation()
 
 void FStockPickingInBatch::AfterPlan_Implementation()
 {
-	NoteForBatches(Env(), {.Transfers = IdSet(*this)});
+	NoteForBatches(Env(), {.Transfers = MayBeInBatch(*this)});
 }
 
 // ---- the steps of moves and lines ----
@@ -696,6 +730,19 @@ namespace
 	}
 } // namespace
 
+namespace
+{
+	// A day given to batches is every open transfer's of theirs, as in Odoo. Emptied, it is the first transfer's again.
+	void PlanTransfersOf(const FRecordset& Batches, const FValue& Day)
+	{
+		if (!Day.IsNull())
+		{
+			Base::Write(Batches.Env()["stock.picking"].Browse(Unfinished(TransfersOf(Batches)).Ids()), Batches.Env().Vals({{"scheduled_date", Day}}));
+		}
+		NoteForBatches(Batches.Env(), {.Batches = IdSet(Batches)});
+	}
+} // namespace
+
 FRecordset FStockPickingBatch::NumberOnCreate_Implementation(FSuper Super, FVals Vals)
 {
 	TakeStartingLinks(*this, Vals, GivenToBatch);
@@ -716,7 +763,7 @@ FRecordset FStockPickingBatch::NumberOnCreate_Implementation(FSuper Super, FVals
 	{
 		Made = Super(Vals);
 		RequireOwnPeople(Made);
-		NoteForBatches(Env(), {.Batches = IdSet(Made)});
+		PlanTransfersOf(Made, Vals.Get("scheduled_date"));
 	});
 	return Made;
 }
@@ -733,6 +780,12 @@ bool FStockPickingBatch::CheckOnWrite_Implementation(FSuper Super, FVals Vals)
 	bool bDone = false;
 	InBatchedStep(Env(), [&]
 	{
+		if (Vals.Has("scheduled_date"))
+		{
+			RequireSeen(*this);
+			KeepBatches(*this, KeepTransfersOf(*this));
+			RequireRoundIs(*this, {"draft", "in_progress"});
+		}
 		if (Vals.Has("picking_type_id"))
 		{
 			RequireSeen(*this);
@@ -746,6 +799,10 @@ bool FStockPickingBatch::CheckOnWrite_Implementation(FSuper Super, FVals Vals)
 		if (Vals.Has("user_id") || Vals.Has("picking_type_id"))
 		{
 			RequireOwnPeople(*this);
+		}
+		if (Vals.Has("scheduled_date"))
+		{
+			PlanTransfersOf(*this, Vals.Get("scheduled_date"));
 		}
 	});
 	return bDone;
@@ -859,6 +916,13 @@ namespace
 		if (IdSet(Batches).size() < 2)
 		{
 			throw FError(LOCTEXT("MergeSeveral", "Choose two batches or more to merge."));
+		}
+		const size_t Waves = Batches.Filtered([](const FRecordset& Batch)
+		{ return Batch.Get("is_wave").AsBool(); })
+		                         .Num();
+		if (Waves != 0 && Waves != Batches.Num())
+		{
+			throw FError(LOCTEXT("MergeWaves", "Waves are merged with waves, and batches with batches."));
 		}
 		if (Batches.Mapped("picking_type_id").Ids().size() != 1)
 		{

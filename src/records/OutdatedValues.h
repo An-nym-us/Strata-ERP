@@ -44,6 +44,18 @@ namespace Strata::Core
 			const std::set<st_id>* const Ids = Find(Model, Slot);
 			return (Ids != nullptr) && Ids->contains(Id);
 		}
+		// Whether a value of one of the model's records waits.
+		[[nodiscard]] bool IsOf(uint32_t Model) const
+		{
+			for (auto Field = Waiting.lower_bound({Model, 0U}); Field != Waiting.end() && Field->first.first == Model; ++Field)
+			{
+				if (!Field->second.empty())
+				{
+					return true;
+				}
+			}
+			return false;
+		}
 		// What they were worked out from was taken back.
 		void Forget() noexcept
 		{

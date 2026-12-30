@@ -3,6 +3,7 @@
 #pragma once
 
 #include "storage/PostgresQuery.h"
+#include "storage/PostgresSavepoints.h"
 
 #include <cstdint>
 #include <functional>
@@ -69,6 +70,8 @@ namespace Strata::Core
 		// Each distinct statement is prepared once on the server and then reused. With `bBinary` the
 		// answer comes in binary form, which ValueAt() and IdAt() read as well as text, and faster.
 		FQueryResult RunPrepared(FSqlView Sql, const FParams& Params, const char* Doing, bool bBinary = false);
+		// Every statement is prepared anew from here on: one that answered in a column's former type is refused by the server.
+		void ForgetPrepared();
 		// Something that stops the statement under way on this connection when called, from any thread, also once the
 		// connection is gone; what was asked then fails.
 		[[nodiscard]] std::function<void()> Stopper() const;
@@ -80,7 +83,17 @@ namespace Strata::Core
 		// One that may fail: whether it did is for the caller to see in the answer, or not to care about.
 		FQueryResult TryStatement(FSqlView Sql)
 		{
+			SendSavepoints();
 			return FQueryResult(PQexec(Handle.get(), std::string(Sql.Text()).c_str()));
+		}
+		// Savepoints inside the transaction that is open. PostgreSQL hears of one with the first statement after it.
+		void Savepoint(const std::string& Name);
+		void RollbackTo(const std::string& Name);
+		void Release(const std::string& Name);
+		// The transaction ends, and every savepoint with it.
+		void ForgetSavepoints() noexcept
+		{
+			Savepoints.Forget();
 		}
 		// Sends a COPY ... FROM STDIN and the data it loads.
 		void CopyIn(FSqlView Sql, const std::string& Data, const char* Doing);
@@ -97,6 +110,15 @@ namespace Strata::Core
 		void RefuseSchemasOthersMayWrite();
 		void PrepareFunctions();
 		void PrepareNoted();
+		// Before anything else is sent.
+		void SendSavepoints()
+		{
+			if (!Savepoints.IsEmpty())
+			{
+				TellSavepoints();
+			}
+		}
+		void TellSavepoints();
 		const std::string& PreparedName(FSqlView Sql, const char* Doing);
 		// Throws unless the statement went well.
 		void Check(const PGresult* Result, const char* Doing) const;
@@ -115,6 +137,7 @@ namespace Strata::Core
 		std::unique_ptr<PGconn, FCloseConnection> Handle;
 		FPreparedStatements Prepared{};
 		std::string Noted{};
+		FWaitingSavepoints Savepoints{};
 	};
 
 } // namespace Strata::Core

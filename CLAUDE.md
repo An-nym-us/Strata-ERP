@@ -57,6 +57,7 @@ the released branch, and the owner merges it.
   - Code of others (`third_party`, the compiler's own headers): "We dont care about warning or errors in third party libraries" (the owner, 2026-12-25). Shown, never a
     reason to stop or to ask again. Our own code stays strict.
   - Of 2026-12-28: nine names of clang-tidy in the interface kept at 18 (`tests/released/18`), in that copy only, each in the header the list names.
+  - ZXing-C++ (`third_party/zxing`, taken in on 2026-12-28 with the owner's yes) has a place of its own, `barcodes`, under the yes for the code of others.
   - Copies broken on purpose by `tools/noticed.mjs`, and apps that others build on their own.
   - Put off to the next release (ROADMAP 860) and named in README.md: gcc's thirteen kinds in `third_party`, and `leading-whitespace`.
 

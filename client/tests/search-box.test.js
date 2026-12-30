@@ -26,14 +26,15 @@ const SearchBox = await loadComponent(new URL('../src/search/SearchBox.vue', imp
 })
 const fields = { name: { name: 'name', label: 'Name', type: 'char', searchable: true, sortable: true }, partner_id: { name: 'partner_id', label: 'Customer', type: 'many2one', model: 'res.partner', searchable: true, sortable: true } }
 
-function fieldWith({ facets = [] } = {}) {
+function fieldWith({ facets = [], narrowedBy = [] } = {}) {
   globalThis.__fields = Object.values(fields)
   globalThis.__said = []
   const added = []
   const custom = []
+  const held = []
   const parts = offersOf({ fields, list: parseXml('<list><field name="name"/><field name="partner_id"/></list>') }, {})
   const chips = ref(facets)
-  globalThis.__search = { parts, fields, typed: reactive({ text: '', panel: false }), facets: chips, action: { res_model: 'sale.order' }, addWord: (word) => added.push(word), addCustom: (...args) => custom.push(args), reload: () => added.push('again') }
+  globalThis.__search = { parts, fields, typed: reactive({ text: '', panel: false }), typing: { words: () => narrowedBy, hold: () => held.push('held') }, facets: chips, action: { res_model: 'sale.order' }, addWord: (word) => added.push(word), addCustom: (...args) => custom.push(args), reload: () => added.push('again') }
   const app = createApp({ ...SearchBox, render: () => null })
   app.mount({})
   const box = app._instance.setupState
@@ -41,7 +42,7 @@ function fieldWith({ facets = [] } = {}) {
   const place = (name) => ({ focus: () => focused.push(name) })
   box.root = { querySelector: (what) => place(what), querySelectorAll: () => chips.value.map((one) => place(one.key)) }
   const press = (key, more = {}) => box.pressed({ key, target: { selectionStart: globalThis.__search.typed.text.length }, preventDefault() {}, ...more })
-  return { box, press, added, custom, focused, typed: globalThis.__search.typed, chips, leave: () => app.unmount() }
+  return { box, press, added, custom, focused, held, typed: globalThis.__search.typed, chips, leave: () => app.unmount() }
 }
 
 test('search field: the arrows walk the lines round, Enter takes the one lit, and Escape puts them away until more is typed', async () => {
@@ -70,6 +71,26 @@ test('search field: the arrows walk the lines round, Enter takes the one lit, an
   await nextTurn()
   assert.ok(box.lines.length)
   leave()
+})
+
+test('search field: Escape forgets the pause that runs, and once the records are narrowed it empties the field that narrows them', async () => {
+  const waiting = fieldWith()
+  waiting.typed.text = 'ad'
+  await nextTurn()
+  waiting.press('Escape')
+  assert.deepEqual([waiting.typed.text, waiting.box.lines.length, waiting.held], ['ad', 0, ['held']])
+  waiting.press('Escape')
+  assert.equal(waiting.typed.text, '')
+  waiting.leave()
+  const narrowed = fieldWith({ narrowedBy: [{ f: 'name', v: 'ad' }] })
+  narrowed.typed.text = 'ad'
+  await nextTurn()
+  narrowed.typed.panel = true
+  narrowed.press('Escape') // the panel first
+  assert.deepEqual([narrowed.typed.panel, narrowed.typed.text], [false, 'ad'])
+  narrowed.press('Escape')
+  assert.equal(narrowed.typed.text, '')
+  narrowed.leave()
 })
 
 test('search field: a link opens on its records with the right arrow, one of them is taken, and the left arrow closes it', async () => {

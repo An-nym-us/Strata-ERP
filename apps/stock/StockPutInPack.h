@@ -73,6 +73,11 @@ struct FStockPutInPack : Strata::TModel<FStockPutInPack>
 	Strata::FMany2one PickingId = Many2one("picking_id", "stock.picking").String("Transfer").Required().Index().OnDelete(Strata::Cascade);
 	Strata::FMany2one ResultPackageId = Many2one("result_package_id", "stock.package").String("Package").Groups("stock.group_tracking_lot").OnDelete(Strata::Cascade).Help("Empty: a new package is made.");
 	Strata::FMany2one PackageTypeId = Many2one("package_type_id", "stock.package.type").String("Type of the New Package").Groups("stock.group_tracking_lot").OnDelete(Strata::Cascade);
+	Strata::FFloat PackageCapacity = Float("package_capacity").String("Package Size").Groups("stock.group_tracking_lot").Digits(Stock::QuantityDigits).Default(0.0).Help("How much of the one item goes into each package, in its unit: as many new packages are made as it takes, the last with what remains. Zero: all of it goes into one.");
+	// Odoo's stock.package.destination, asked in this window.
+	Strata::FMany2one LocationDestId = Many2one("location_dest_id", "stock.location").String("Goes To").Groups("stock.group_tracking_lot").OnDelete(Strata::Cascade).Help("Where the whole package goes, when what goes in was meant for several places.");
+	Strata::FMany2many PlaceChoiceIds = Many2many("place_choice_ids", "stock.location").String("Places They Were Meant For").Groups("stock.group_tracking_lot").Compute("_compute_place_choices").Depends({"picking_id", "result_package_id", "line_ids.quantity", "line_ids.move_line_id"});
+	Strata::FBoolean HasSeveralPlaces = Boolean("has_several_places").String("Is Meant for Several Places").Groups("stock.group_tracking_lot").Compute("_compute_place_choices").Depends({"picking_id", "result_package_id", "line_ids.quantity", "line_ids.move_line_id"});
 	Strata::FOne2many LineIds = One2many("line_ids", "stock.put.in.pack.line", "wizard_id").String("Left to Pack");
 	Strata::FBoolean Packed = Boolean("packed").String("Is Done").Default(false).Readonly().Copy(false);
 	Strata::FChar LastPacked = Char("last_packed").String("Just Done").Readonly().Copy(false);
@@ -82,10 +87,14 @@ struct FStockPutInPack : Strata::TModel<FStockPutInPack>
 	Strata::FMany2many PackageChoiceIds = Many2many("package_choice_ids", "stock.package").String("Packages of the Transfer").Groups("stock.group_tracking_lot").Compute("_compute_package_choices").Depends({"picking_id"});
 	Strata::FOne2many PackedLineIds = One2many("packed_line_ids", "stock.move.line").String("Already Packed").Compute("_compute_packed_lines").Depends({"picking_id"});
 
+	Strata::FConstraint SizeNotNegative = Check("package_capacity_not_negative", Strata::FDomain{{.Field = "package_capacity", .OperatorCode = ST_GE, .Value = 0.0}}, "A package size cannot be negative.");
+
 	Strata::FRecordRule OwnRule = Rule("stock_put_in_pack_own_rule", LOCTEXT("RuleOwnPacking", "Goods the user is packing"), Strata::FDomain{{.Field = "create_uid", .OperatorCode = ST_EQ, .Value = Strata::UserId}}).Global();
 
 	STRATA_METHOD("_compute_package_choices", ComputePackageChoices)
 	void ComputePackageChoices_Implementation();
+	STRATA_METHOD("_compute_place_choices", ComputePlaceChoices)
+	void ComputePlaceChoices_Implementation();
 	STRATA_METHOD("_compute_packed_lines", ComputePackedLines)
 	void ComputePackedLines_Implementation();
 	// What it is given is asked of the user, before it is kept.

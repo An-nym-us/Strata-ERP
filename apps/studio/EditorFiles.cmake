@@ -8,7 +8,7 @@ function(studio_pack_editor target folder function)
   set(packed "${CMAKE_CURRENT_BINARY_DIR}/${function}.cpp")
   find_program(STUDIO_NODE node)
   if(STUDIO_NODE AND EXISTS "${client}/node_modules/vite/package.json")
-    file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${folder}/*.js" "${folder}/*.mjs" "${folder}/*.vue" "${folder}/*.css" "${folder}/*.html" "${folder}/*.svg" "${client}/src/*")
+    file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${folder}/*.js" "${folder}/*.mjs" "${folder}/*.vue" "${folder}/*.css" "${folder}/*.html" "${folder}/*.svg" "${folder}/../static/*.svg" "${client}/src/*")
     add_custom_command(OUTPUT "${packed}"
       COMMAND "${STUDIO_NODE}" "${STUDIO_EDITOR_TOOLS}/pack.mjs" "${folder}" "${packed}" "${function}"
       DEPENDS ${sources} "${STUDIO_EDITOR_TOOLS}/pack.mjs"

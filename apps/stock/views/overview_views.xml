@@ -57,7 +57,7 @@
                     <tile string="Waiting" action="%(action_picking_tiles)d" domain="[('state', 'in', ['confirmed', 'waiting'])]" tone="warning"/>
                     <tile string="Late" action="%(action_picking_tiles)d" domain="[('state', 'in', ['assigned', 'confirmed', 'waiting']), ('scheduled_date', '&lt;', 'now')]" tone="danger"/>
                     <tile string="Planned Today" action="%(action_picking_tiles)d" domain="[('state', 'in', ['assigned', 'confirmed', 'waiting']), ('scheduled_date', '&gt;=', 'today'), ('scheduled_date', '&lt;', 'today +1d')]" tone="info"/>
-                    <tile string="Done, 7 days" action="%(action_picking_tiles)d" domain="[('state', '=', 'done'), ('date_done', '&gt;=', 'today -7d')]" tone="success"/>
+                    <tile string="Done, 7 days" action="%(action_picking_tiles)d" domain="[('state', '=', 'done'), ('date_done', '&gt;=', 'now -7d')]" tone="success"/>
                 </tiles>
                 <menu groups="stock.group_stock_manager">
                     <a type="open">Settings</a>

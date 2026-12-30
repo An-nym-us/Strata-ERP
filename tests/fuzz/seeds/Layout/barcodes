@@ -1,0 +1,10 @@
+<document string="Slip">
+    <title><field name="name"/><field name="code" widget="barcode"/></title>
+    <field name="name" string="Code" widget="barcode"/>
+    <field name="line_ids">
+        <list>
+            <field name="name" widget="barcode" hide_empty="1"/>
+            <field name="qty" hide_empty="1"/>
+        </list>
+    </field>
+</document>

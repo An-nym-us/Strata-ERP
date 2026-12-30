@@ -18,6 +18,17 @@ struct FMailSettings : Strata::TExtend<FMailSettings, Strata::FResConfigSettings
 	Strata::FChar MailFrom = Char("mail_from").String("Sender address").Help("Messages to customers come from this address, with the writer's name in front of it: \"Ada Lovelace (Your Company)\".");
 	Strata::FChar NoticeAddress = Char("notice_address").String("Notices go to").Help("Where a letter goes whenever there is a new notice to whoever runs the server: a job that failed, a server error, a certificate that ends soon. Empty: only the bell of whoever holds Settings.").ForDatabase();
 	Strata::FInteger MailPatience = Integer("mail_patience").String("Wait for mail servers").Help("How many seconds a mail server may take to answer before it counts as not answering, 300 at the most. Connecting and logging in may take twice that together.").Default(30);
+
+	// An address that is none, or a wait nobody would sit through, is refused here: kept, it would show weeks later, in a
+	// letter that did not go out.
+	STRATA_METHOD("set_values", KeepValues)
+	bool KeepValues_Implementation(Strata::FSuper Super, Strata::FVals Vals);
+	// How email stands for the company worked in, for whoever looks after the settings, as JSON (MailState.cpp).
+	STRATA_METHOD("mail_state", MailState)
+	std::string MailState_Implementation();
+	// A test letter by the server the company's letters go through (FIrMailServer::SendTestLetter).
+	STRATA_METHOD("mail_test", MailTest)
+	std::string MailTest_Implementation();
 };
 
 // What each person chooses for themselves.
@@ -34,7 +45,9 @@ struct FMailMessageOut : Strata::TExtend<FMailMessageOut, FMailMessage>
 	Strata::FMany2many MessageFiles = Files("attachment_ids").String("Files");
 	Strata::FJson Emails = Json("emails").String("Sent to").Compute("_compute_emails").Depends({"res_id"}).Help("To whom the message went by email, of those the reader may see, and what became of it.");
 
-	// [{"name", "state": "outgoing", "sent", "exception", or "returned" for one that went out and that a later letter
+	Strata::FBoolean RecordWentOn = Boolean("record_went_on").String("The record went on with it").Help("A document of the record went with it, and the record changed for that: taken back, it changes back as well.");
+
+	// [{"name", "state": "outgoing", "sending" while a mail server has it, "sent", "exception", or "returned" for one that went out and that a later letter
 	// says did not arrive, "problem"}]
 	STRATA_METHOD("_compute_emails", ComputeEmails)
 	void ComputeEmails_Implementation()
@@ -51,8 +64,10 @@ struct FMailMessageOut : Strata::TExtend<FMailMessageOut, FMailMessage>
 				if ((Contact == 0) || (bContacts && !Contacts.Browse({Contact}).Exists().IsEmpty()))
 				{
 					const std::string Name(Letter.Get("to_name").AsStr());
-					const std::string State(Letter.Get("state").AsStr());
-					List.push_back({{"name", Name.empty() ? std::string(Letter.Get("email_to").AsStr()) : Name}, {"state", State == "sent" && Letter.Get("came_back").AsBool() ? "returned" : State}, {"problem", std::string(Letter.Get("failure_reason").AsStr())}});
+					// While a letter is handed over it is noted as one that may have gone (MailOut.cpp): no failure to anybody who looks just then.
+					const bool bSending = !Letter.Get("taken_at").IsNull();
+					const std::string State = bSending ? "sending" : std::string(Letter.Get("state").AsStr());
+					List.push_back({{"name", Name.empty() ? std::string(Letter.Get("email_to").AsStr()) : Name}, {"state", State == "sent" && Letter.Get("came_back").AsBool() ? "returned" : State}, {"problem", bSending ? std::string() : std::string(Letter.Get("failure_reason").AsStr())}});
 				}
 			}
 			Message.Set("emails", Env().Hold(List.dump()));
@@ -64,7 +79,8 @@ struct FMailThreadOut : Strata::TExtend<FMailThreadOut, FMailThread>
 {
 	STRATA_MODEL_CLASS(FMailThreadOut)
 	// Whom a message on this record can go to by email, and why each is named:
-	// {"from": "Ada (My Company) <mail@...>" or "" when none can be sent, "subject", "people": [{"id", "name", "email", "reason":
+	// {"from": "Ada (My Company) <mail@...>" or "" when none can be sent, "why": then why, "settings": the action that mends it,
+	// for whoever may, "subject", "people": [{"id", "name", "email", "reason":
 	// "customer" or "took part", "ticked"}], "contacts": whether the user may look for other contacts, "notes": whether
 	// they are one of those notes are for, "texts": [{"id", "name"}], those ready to use here}. Nobody is ticked who was not part of the conversation before.
 	STRATA_METHOD("message_recipients", MessageRecipients)
@@ -74,6 +90,12 @@ struct FMailThreadOut : Strata::TExtend<FMailThreadOut, FMailThread>
 		Mail::RequireReadable(*this);
 		const Mail::FSender Sender = Mail::SenderOf(*this, true);
 		Mail::FDocument Out{{"from", Sender.Address.empty() ? std::string() : Sender.Name + " <" + Sender.Address + ">"}, {"subject", std::string(Strata::Base::DisplayName(*this))}, {"contacts", Mail::MayReadSome(Env().Sudo(false)["res.partner"])}, {"notes", IsInsider()}, {"people", Mail::FDocument::array()}};
+		if (Sender.Address.empty())
+		{ // which address is set and which servers there are is for whoever looks after them
+			const bool bMayMend = Env().HasGroup("base.group_system");
+			Out["why"] = bMayMend ? Mail::WhyNoSender(Mail::CompanyOf(*this)) : LOCTEXT("AskForEmail", "Email is not set up yet, so customers get no letters from here. Whoever looks after the settings can set it up.").ToString();
+			Out["settings"] = bMayMend ? Env().Sudo().Ref("base.action_general_configuration").Id() : 0;
+		}
 		std::set<std::string> AlreadyListed;
 		const auto Add = [&](st_id Id, const std::string& Name, const std::string& Email, const char* Reason, bool bTicked)
 		{
@@ -139,7 +161,8 @@ struct FMailThreadOut : Strata::TExtend<FMailThreadOut, FMailThread>
 	}
 
 	// Writes a message and sends it to those named. `Letter` is JSON: {"body", "kind": "comment" or "note", "mentions":
-	// [users], "files": [files added before], "partners": [contacts], "addresses": ["bob@example.com"], "subject"}.
+	// [users], "files": [files added before], "partners": [contacts], "addresses": ["bob@example.com"], "subject", "document": whether the record's own document is among the
+	// files}. A quotation whose document goes to a customer is one that was sent (_document_sent).
 	// Gives {"id": the message, "emails": how many letters wait, "undo": for how many seconds they can be taken back}.
 	STRATA_METHOD("message_send", MessageSend)
 	std::string MessageSend_Implementation(std::string_view Letter)
@@ -147,7 +170,7 @@ struct FMailThreadOut : Strata::TExtend<FMailThreadOut, FMailThread>
 		const Mail::FDocument Given = Strata::ReadJson(Letter);
 		if (!Given.is_object())
 		{
-			throw Strata::FError(R"(message_send takes {"body", "kind", "mentions", "files", "partners", "addresses", "subject"})");
+			throw Strata::FError(R"(message_send takes {"body", "kind", "mentions", "files", "partners", "addresses", "subject", "document"})");
 		}
 		const std::string Kind = Mail::ValueOf(Given, "kind", std::string(Mail::Comment));
 		const std::vector<Mail::FReceiver> To = ReceiversIn(Given);
@@ -166,6 +189,11 @@ struct FMailThreadOut : Strata::TExtend<FMailThreadOut, FMailThread>
 		if (!To.empty())
 		{
 			SendLetters(Message, Sender, To, Mail::Trimmed(Mail::ValueOf(Given, "subject", std::string())));
+			// Whoever may only read the record can write to its customer: the record stays as it is then.
+			if (!Attached.empty() && Mail::ValueOf(Given, "document", false) && Mail::MayWriteAll(*this) && Call(Mail::DocumentSent))
+			{
+				Strata::Base::Write(Env().Sudo()[Model() + ".message"].Browse({Message}), Env().Vals({{"record_went_on", true}}));
+			}
 		}
 		return Mail::FDocument{{"id", Message}, {"emails", To.size()}, {"undo", To.empty() ? 0 : Mail::UndoSeconds}}.dump();
 	}
@@ -238,7 +266,22 @@ struct FMailThreadOut : Strata::TExtend<FMailThreadOut, FMailThread>
 		}
 		// Its files are the writer's again, to go with what they write instead.
 		Strata::Base::Write(Env().Sudo()[Model() + ".message"].Browse({MessageId}).Related("attachment_ids"), Env().Vals({{"res_model", Strata::FValue()}, {"res_field", Strata::FValue()}, {"res_id", Strata::FValue()}}));
-		return MessageDelete(MessageId);
+		const bool bWentOn = Env().Sudo()[Model() + ".message"].Browse({MessageId}).Get("record_went_on").AsBool();
+		const bool bDone = MessageDelete(MessageId);
+		if (bWentOn && Mail::MayWriteAll(*this))
+		{
+			Call(Mail::DocumentTakenBack);
+		}
+		return bDone;
+	}
+	STRATA_METHOD("_document_sent", OnDocumentSent)
+	bool OnDocumentSent_Implementation() noexcept(false)
+	{
+		return false;
+	}
+	STRATA_METHOD("_document_taken_back", OnDocumentTakenBack)
+	void OnDocumentTakenBack_Implementation() noexcept(false)
+	{
 	}
 
 	// The letters of a message that could not be sent are tried again.

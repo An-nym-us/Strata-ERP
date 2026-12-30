@@ -77,7 +77,7 @@
         <field name="model">stock.picking</field>
         <field name="arch" type="xml">
             <document string="Return Slip" address="partner_id" lang="partner_id.lang">
-                <title string="Return Slip"><field name="name"/></title>
+                <title string="Return Slip"><field name="name"/><field name="name" widget="barcode"/></title>
                 <group>
                     <field name="return_id" string="Return of"/>
                     <field name="origin"/>

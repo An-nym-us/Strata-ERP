@@ -1,5 +1,6 @@
 // The stock engine: what its parts share, the lines that hold back what they take, and the steps of a move that do not
-// move stock (confirming, reserving, cancelling, unreserving). Reserving is in StockReserve.cpp, doing in StockDone.cpp.
+// move stock (confirming, reserving, cancelling, unreserving). Reserving is in StockReserve.cpp, doing in StockDone.cpp,
+// a transfer as a whole in StockTransfers.cpp.
 //
 // The order rows are kept in: the names of the transfers' groups a confirmation joins, in name order; then transfers,
 // then moves, each by id, with every move the step will change or read (those before and after them: WithWhatTheyRead,
@@ -16,7 +17,6 @@
 #include "StockEngineParts.h"
 #include "StockLots.h"
 #include "StockPackageParts.h"
-#include "StockTransferNumber.h"
 #include "Strata/Base.h"
 #include "Strata/Model.h"
 #include "stock/StockMoves.h"
@@ -29,7 +29,9 @@
 #include <functional>
 #include <initializer_list>
 #include <map>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -42,6 +44,11 @@ namespace StockEngine
 	bool IsAboutZero(double Amount) noexcept
 	{
 		return std::abs(Amount) < QuantityStep / 2; // untested (< as <=): no quantity kept is exactly half a step
+	}
+	bool GivesAny(const FVals& Vals, TListView<const std::string_view> Fields)
+	{
+		return std::ranges::any_of(Fields, [&](std::string_view Field)
+		{ return Vals.Has(Field); });
 	}
 	std::string StateOf(const FRecordset& One)
 	{
@@ -180,124 +187,6 @@ namespace StockEngine
 		RequireOneCompany(Moves, {"product_id", "location_id", "picking_id", "picking_type_id", "restrict_partner_id"});
 		RequireOneCompany(Moves.Mapped("picking_id"), {"location_id", "location_dest_id", "picking_type_id", "partner_id", "owner_id", "backorder_id"});
 	}
-	namespace
-	{
-		[[noreturn]] void RefuseOutOfReach()
-		{
-			throw FAccessError(LOCTEXT("OutOfReach", "This step works on records that do not exist, or that you may not read."));
-		}
-	} // namespace
-	void RequireSeen(const FRecordset& Records)
-	{
-		if (!(Records - Records.Seen()).IsEmpty())
-		{
-			RefuseOutOfReach();
-		}
-	}
-	namespace
-	{
-		// The records a value written to a link names: one, a list, or those Odoo's commands link, take out, set, change
-		// or delete (a record a command makes is asked by its own model's create).
-		std::vector<st_id> IdsNamedBy(const FValue& Value)
-		{
-			std::vector<st_id> Given;
-			if (Value.Raw.type == ST_COMMANDS)
-			{
-				for (const st_command& Command : Detail::CommandsIn(Value.Raw))
-				{
-					if (Command.op == ST_CMD_SET)
-					{
-						const auto Listed = Detail::ListOf(Command.ids, Command.n);
-						Given.insert(Given.end(), Listed.begin(), Listed.end());
-					}
-					else if (Command.op != ST_CMD_CREATE && Command.op != ST_CMD_CLEAR)
-					{
-						Given.push_back(Command.id);
-					}
-				}
-				return Given;
-			}
-			for (uint32_t Index = 0; Index < Value.Count(); ++Index)
-			{
-				Given.push_back(Value.IdAt(Index));
-			}
-			if (!Value.IsIds() && !Value.IsNull())
-			{
-				Given.push_back(Value.AsInt());
-			}
-			return Given;
-		}
-	} // namespace
-
-	// review: the links to ask about are lists kept by hand: each against all the links its model has, other apps' included
-	void RequireGivenSeen(const FEnv& UserEnv, const FVals& Vals, TListView<const std::pair<std::string_view, std::string_view>> Links)
-	{
-		for (const auto& Link : Links)
-		{
-			const std::string_view Field = Link.first;
-			const std::string_view Model = Link.second;
-			const std::vector<st_id> Given = IdsNamedBy(Vals.Has(Field) ? Vals.Get(Field) : FValue());
-			if (Given.empty())
-			{
-				continue;
-			}
-			if (UserEnv.Sudo()[Model].Browse(Given).Exists().Ids().size() < Given.size())
-			{
-				RefuseOutOfReach();
-			}
-			const FRecordset Seen = UserEnv[Model].Browse(Given);
-			Model == "stock.move" ? RequirePlacesSeen(Seen) : RequireSeen(Seen);
-		}
-	}
-	void TakeStartingLinks(const FRecordset& Model, FVals& Vals, TListView<const std::pair<std::string_view, std::string_view>> Links)
-	{
-		for (const auto& Link : Links)
-		{
-			const std::string_view Field = Link.first;
-			if (Vals.Has(Field) || Model.Env().Context("default_" + std::string(Field)).IsNull())
-			{
-				continue;
-			}
-			const FVals Start = Base::DefaultGet(Model); // which leaves out what the person may not fill in
-			if (Start.Has(Field))
-			{
-				Vals.Set(Field, Start.Get(Field));
-			}
-		}
-		RequireGivenSeen(Model.Env(), Vals, Links);
-	}
-	void RequirePlacesSeen(const FRecordset& Records)
-	{
-		RequireSeen(Records);
-		for (const std::string_view Link : {"picking_id", "location_id", "location_dest_id"})
-		{
-			RequireSeen(AllLinked(Records, Link));
-		}
-	}
-	void RequireMayChange(const FRecordset& Records)
-	{
-		RequireSeen(Records);
-		if (!Records.IsEmpty())
-		{
-			Records.CheckAccess(EPerm::Write);
-		}
-	}
-	void RequireMayChangeMoves(const FRecordset& Moves)
-	{
-		RequireMayChange(Moves); // untested (without it): the engine writes moves as the user, who is refused there too, only later
-		Moves.Env()["stock.move.line"].CheckAccess(EPerm::Write);
-	}
-	void RequireMayChangeTransfers(const FRecordset& Transfers)
-	{
-		RequireMayChange(Transfers);
-		RequireMayChangeMoves(AllLinked(Transfers, "move_ids"));
-	}
-	FRecordset AllLinked(const FRecordset& Records, std::string_view Link)
-	{
-		const FRecordset All = Records.Sudo().Mapped(Link);
-		return Records.Env()[All.Model()].Browse(All.Ids());
-	}
-
 	double InProductUnit(const FRecordset& One, double Quantity, bool bOutOf)
 	{
 		// A line that is being filled in may have no product yet.
@@ -351,7 +240,6 @@ namespace StockEngine
 	{
 		return FDomain{{.Field = "product_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Key.Product)}, {.Field = "location_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Key.Location)}, {.Field = "lot_id", .OperatorCode = ST_EQ, .Value = LinkOrNone(Key.Lot)}, {.Field = "package_id", .OperatorCode = ST_EQ, .Value = LinkOrNone(Key.Package)}, {.Field = "owner_id", .OperatorCode = ST_EQ, .Value = LinkOrNone(Key.Owner)}};
 	}
-	// speed: one search for each quant the lines take from
 	FQuantChanges HoldWhatIsFree(const FRecordset& Lines, const FQuantChanges& Released)
 	{
 		FQuantChanges Holds;
@@ -363,13 +251,14 @@ namespace StockEngine
 				Keys[KeyOfLine(Line, false)];
 			}
 		}
-		TakeQuantsInIdOrder(Lines.Env(), Keys);
+		const std::map<FQuantKey, FRecordset> Quants = TakeQuantsInIdOrder(Lines.Env(), Keys);
 		std::map<FQuantKey, double> Free;
 		for (const auto& [Key, Change] : Keys)
 		{
-			const FRecordset Quant = Base::Search(Lines.Env().Sudo()["stock.quant"], KeyDomain(Key).Limit(1));
-			Free[Key] = (Quant.IsEmpty() ? 0.0 : FreeIn(Quant)) - Change.Reserved; // what is let go of is free again
+			const auto Quant = Quants.find(Key);
+			Free[Key] = (Quant == Quants.end() ? 0.0 : FreeIn(Quant->second)) - Change.Reserved; // what is let go of is free again
 		}
+		std::map<double, std::vector<st_id>> Saying; // the lines that are to say they hold this much
 		for (const FRecordset&& Line : Lines.Sudo())
 		{
 			double Held = 0;
@@ -382,8 +271,14 @@ namespace StockEngine
 			}
 			if (!IsAboutZero(Held - Line.Get("quantity_held").AsFloat()))
 			{
-				Base::Write(Line, Line.Env().Vals({{"quantity_held", FValue(Held)}}));
+				Saying[Held].push_back(Line.Id());
 			}
+		}
+		for (const auto& [Held, Ids] : Saying)
+		{
+			const FRecordset Together = Lines.Sudo().Browse(Ids);
+			const FWritingOwnFigures Writing(Together);
+			Base::Write(Together, Together.Env().Vals({{"quantity_held", FValue(Held)}}));
 		}
 		return Holds;
 	}
@@ -445,7 +340,7 @@ namespace StockEngine
 	} // namespace
 
 	// speed: every quant of the products at the places is read to find those of the keys
-	void TakeQuantsInIdOrder(const FEnv& Env, const FQuantChanges& Changes)
+	std::map<FQuantKey, FRecordset> TakeQuantsInIdOrder(const FEnv& Env, const FQuantChanges& Changes)
 	{
 		std::vector<st_id> Products;
 		std::vector<st_id> Places;
@@ -455,9 +350,15 @@ namespace StockEngine
 			Places.push_back(Key.Location);
 		}
 		const FRecordset Quants = Base::Search(Env.Sudo()["stock.quant"], FDomain{{.Field = "product_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Products)}, {.Field = "location_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Places)}});
-		Quants.Filtered([&](const FRecordset& Quant)
-		{ return Changes.contains(KeyOfQuant(Quant)); })
-			.LockForChange();
+		const FRecordset Wanted = Quants.Filtered([&](const FRecordset& Quant)
+		{ return Changes.contains(KeyOfQuant(Quant)); });
+		Wanted.LockForChange();
+		std::map<FQuantKey, FRecordset> Taken;
+		for (const FRecordset&& Quant : Wanted)
+		{
+			Taken.emplace(KeyOfQuant(Quant), Quant); // of two of one key the first, as KeyDomain finds it
+		}
+		return Taken;
 	}
 	// review: each quant key changed keeps a name (an advisory lock of PostgreSQL) to the commit, as each transfer group
 	// does (PutInTransfers): a step keeps one for each place, product, lot, package and owner its lines take from or
@@ -516,9 +417,9 @@ namespace StockEngine
 		return Held;
 	}
 
-	// speed: one write for each move; a write for all of them at once, by state, if a large transfer shows it
 	void FollowLines(const FRecordset& Moves)
 	{
+		std::map<std::pair<std::string, double>, std::vector<st_id>> Saying; // the moves that are to say this state and quantity
 		for (const FRecordset&& Move : Moves)
 		{
 			// A done move after a cancelled one, its chain link let go of, stays done (and its lines may not change).
@@ -541,15 +442,26 @@ namespace StockEngine
 			{
 				State = "waiting";
 			}
-			Base::Write(Move, Move.Env().Vals({{"quantity", FValue(InProductUnit(Move, Held, true))}, {"state", State}}));
+			const double Quantity = InProductUnit(Move, Held, true);
+			if (StateOf(Move) == State && IsAboutZero(Move.Get("quantity").AsFloat() - Quantity)) // untested (always so): the same written again only costs a write
+			{
+				continue;
+			}
+			Saying[{State, Quantity}].push_back(Move.Id());
+		}
+		for (const auto& [Figures, Ids] : Saying)
+		{
+			const FRecordset Together = Moves.Browse(Ids);
+			const FWritingOwnFigures Writing(Together);
+			Base::Write(Together, Moves.Env().Vals({{"quantity", FValue(Figures.second)}, {"state", FValue(std::string_view(Figures.first))}}));
 		}
 	}
 
 	namespace
 	{
 		// A transfer's state from its moves, as Odoo's: draft while one is, done or cancelled when all are; else ready when
-		// one move is (all, when it ships everything at once), waiting when every move waits for another, and waiting for
-		// stock otherwise.
+		// one move is (all, when it ships everything at once), waiting when one waits for another (each of them, when it
+		// ships everything at once), and waiting for stock otherwise.
 		std::string StateFromMoves(const FRecordset& Transfer)
 		{
 			const FRecordset Moves = Transfer.Sudo().Related("move_ids");
@@ -582,29 +494,59 @@ namespace StockEngine
 			{
 				return "assigned";
 			}
-			return Count({"waiting"}) == Open.Ids().size() ? "waiting" : "confirmed";
+			// As Odoo: one that goes all at once says what is furthest from ready, any other what is nearest to it.
+			const bool bWaits = bAllAtOnce ? Count({"confirmed", "partially_available"}) == 0 : Count({"waiting"}) > 0;
+			return bWaits ? "waiting" : "confirmed";
 		}
 	} // namespace
 
 	void FollowMoves(const FRecordset& Transfers)
 	{
+		std::map<std::string, std::vector<st_id>> Becoming;
 		for (const FRecordset&& Transfer : Transfers)
 		{
 			const std::string State = StateFromMoves(Transfer);
 			if (State != StateOf(Transfer)) // untested (always so): the same state written again only costs a write
 			{
-				FVals Values = Transfer.Env().Vals({{"state", FValue(std::string_view(State))}});
-				if (State == "done")
-				{
-					Values.Set("date_done", FValue(Now()));
-				}
-				Base::Write(Transfer, Values);
+				Becoming[State].push_back(Transfer.Id());
 			}
+		}
+		for (const auto& [State, Ids] : Becoming)
+		{
+			FVals Values = Transfers.Env().Vals({{"state", FValue(std::string_view(State))}});
+			if (State == "done")
+			{
+				Values.Set("date_done", FValue(Now()));
+				Values.Set("priority", "0"); // as Odoo: what is done is not urgent any more
+			}
+			Base::Write(Transfers.Browse(Ids), Values);
 		}
 	}
 	namespace
 	{
+		// As Odoo: a transfer is planned for the first of its open moves, or for the last when it goes all at once.
+		void FollowDates(const FRecordset& Transfers)
+		{
+			for (const FRecordset&& Transfer : Transfers.Sudo())
+			{
+				const bool bAllAtOnce = Transfer.Get("move_type").AsStr() == "one";
+				const FRecordset InOrder = Unfinished(Transfer.Related("move_ids")).Sorted([](const FRecordset& Move)
+				{ return Move.Get("date").AsDatetime().Micros; });
+				if (InOrder.IsEmpty())
+				{
+					continue;
+				}
+				const FDatetimeValue Planned = InOrder[bAllAtOnce ? InOrder.Num() - 1 : 0].Get("date").AsDatetime();
+				if (Planned != Transfer.Get("scheduled_date").AsDatetime()) // untested (always so): the same day written again only costs a write
+				{
+					Base::Write(Transfer, Transfer.Env().Vals({{"scheduled_date", FValue(Planned)}}));
+				}
+			}
+		}
+
 		thread_local int GFollowingLater = 0;
+		thread_local const FWritingOwnFigures* GWritingOwnFigures = nullptr;
+		thread_local FHoldingTogether* GHoldingTogether = nullptr;
 	} // namespace
 	FFollowingLater::FFollowingLater() noexcept
 	{
@@ -617,6 +559,46 @@ namespace StockEngine
 	bool FFollowingLater::IsOn() noexcept
 	{
 		return GFollowingLater > 0;
+	}
+	FWritingOwnFigures::FWritingOwnFigures(const FRecordset& Records) noexcept
+		: Written(Records), Before(GWritingOwnFigures)
+	{
+		GWritingOwnFigures = this;
+	}
+	FWritingOwnFigures::~FWritingOwnFigures()
+	{
+		GWritingOwnFigures = Before;
+	}
+	bool FWritingOwnFigures::IsOf(const FRecordset& Records, const FVals& Vals)
+	{
+		if (GWritingOwnFigures == nullptr || GWritingOwnFigures->Written.Model() != Records.Model() || GWritingOwnFigures->Written.Ids() != Records.Ids())
+		{
+			return false;
+		}
+		uint32_t Own = 0;
+		for (const std::string_view Field : {"state", "quantity", "quantity_held"})
+		{
+			Own += Vals.Has(Field) ? 1U : 0U;
+		}
+		return Own == Vals.Num();
+	}
+	FHoldingTogether::FHoldingTogether(const FRecordset& InMoves) noexcept
+		: Moves(InMoves), Before(GHoldingTogether)
+	{
+		GHoldingTogether = this;
+	}
+	FHoldingTogether::~FHoldingTogether()
+	{
+		GHoldingTogether = Before;
+	}
+	FHoldingTogether* FHoldingTogether::Of(const FVals& Vals)
+	{
+		const bool bItsMove = GHoldingTogether != nullptr && Vals.Has("move_id") && !Vals.Get("move_id").IsNull() && GHoldingTogether->Moves.Contains(Vals.Get("move_id").AsInt());
+		return bItsMove ? GHoldingTogether : nullptr;
+	}
+	void FHoldingTogether::Add(const FRecordset& Line)
+	{
+		Made.push_back(Line.Id());
 	}
 	void FollowChangedLines(const FRecordset& Moves)
 	{
@@ -759,10 +741,52 @@ namespace
 	}
 } // namespace
 
+// The lines of a step that keeps their moves already, written together and only then held back together: what is asked,
+// kept and followed is asked, kept and followed once for all of them.
+FRecordset StockEngine::MakeHeldLines(const FEnv& Env, const std::vector<FVals>& Rows)
+{
+	const FRecordset Lines = Env["stock.move.line"];
+	FRecordset Made = Lines.Browse(std::vector<st_id>{});
+	Env.Atomic([&]
+	{
+		FAskingOnce Asking(Env);
+		RequireGivenSeen(Env, Rows, MoveLinks); // of all of them at once: each line's own create finds it asked
+		std::vector<st_id> Of;
+		Of.reserve(Rows.size());
+		for (const FVals& Row : Rows)
+		{
+			Of.push_back(Row.Get("move_id").AsInt());
+		}
+		const FRecordset Moves = Env["stock.move"].Browse(Of);
+		LockTransfersThenMoves(Moves);
+		RefuseFinishedMoves(Moves);
+		{
+			const FHoldingTogether Together(Moves);
+			Made = Lines.CreateMany(Rows);
+			if (Together.Lines().size() != Made.Num()) // an app made more beside them, or a step of one failed and all were made anew
+			{
+				Made = Lines.Browse(Together.Lines()).Exists();
+			}
+		}
+		RequirePlacesSeen(Made);
+		RefuseLinesOfOtherProduct(Made);
+		ApplyToQuants(Env, HoldWhatIsFree(Made, {}));
+		FollowChangedLines(Made.Mapped("move_id"));
+		Asking.AskAgain(Env);
+	});
+	return Made;
+}
+
 FRecordset FStockMoveLine::HoldOnCreate_Implementation(FSuper Super, FVals Vals)
 {
 	TakeStartingLinks(*this, Vals, MoveLinks);
 	FRecordset Made;
+	if (FHoldingTogether* const Together = FHoldingTogether::Of(Vals); Together != nullptr)
+	{
+		Made = Super(Vals);
+		Together->Add(Made);
+		return Made;
+	}
 	Env().Atomic([&]
 	{
 		GiveLineAMove(*this, Vals);
@@ -783,11 +807,6 @@ FRecordset FStockMoveLine::HoldOnCreate_Implementation(FSuper Super, FVals Vals)
 // transfer it is given is kept and checked as well.
 namespace
 {
-	bool GivesAny(const FVals& Vals, TListView<const std::string_view> Fields)
-	{
-		return std::ranges::any_of(Fields, [&](std::string_view Field)
-		{ return Vals.Has(Field); });
-	}
 	// What says what a line moved or holds back: not changed once its move is done or cancelled (RefuseFinishedMoves).
 	constexpr auto LineFrozenOnceDone = std::to_array<std::string_view>({"quantity", "uom_id", "product_id", "location_id", "lot_id", "package_id", "owner_id", "move_id", "location_dest_id", "picking_id", "result_package_id", "lot_name", "picked", "date", "company_id", "quantity_held", "expiration_date", "consigned_quantity", "inspection_result"});
 	// Of those, what decides what it holds back.
@@ -796,7 +815,7 @@ namespace
 
 bool FStockMoveLine::HoldOnWrite_Implementation(FSuper Super, FVals Vals)
 {
-	if (FRelabellingUnits::IsOn())
+	if (FRelabellingUnits::IsOn() || FWritingOwnFigures::IsOf(*this, Vals))
 	{
 		return Super(Vals);
 	}
@@ -816,14 +835,17 @@ bool FStockMoveLine::HoldOnWrite_Implementation(FSuper Super, FVals Vals)
 	{
 		RefuseFinishedMoves(KeepLinesMoves(*this, Vals)); // the moves the lines leave, and the one they go to, as kept
 		RefuseFinishedTransferGiven(Env(), Vals);
+		const FRecordset Left = Vals.Has("result_package_id") ? Sudo().Mapped("result_package_id") : Env().Sudo()["stock.package"];
 		if (!GivesAny(Vals, LineHolding))
 		{
 			bDone = Super(Vals);
+			ForgetPlannedNesting(Left);
 			return;
 		}
 		const FQuantChanges Released = HeldBy(*this, -1);
 		const FRecordset Before = Mapped("move_id");
 		bDone = Super(Vals);
+		ForgetPlannedNesting(Left);
 		RequirePlacesSeen(*this);
 		RefuseLinesOfOtherProduct(*this);
 		FQuantChanges Changes = Released;
@@ -843,7 +865,9 @@ bool FStockMoveLine::HoldOnUnlink_Implementation(FSuper Super)
 		RefuseFinishedMoves(KeepLinesMoves(*this, Env().Vals({})));
 		const FQuantChanges Changes = HeldBy(*this, -1);
 		const FRecordset Moves = Mapped("move_id");
+		const FRecordset Left = Sudo().Mapped("result_package_id");
 		bDone = Super();
+		ForgetPlannedNesting(Left);
 		ApplyToQuants(Env(), Changes);
 		FollowChangedLines(Moves.Exists());
 	});
@@ -865,7 +889,8 @@ bool StockEngine::ReservesByItself(const FRecordset& Move)
 {
 	const FRecordset Type = Move.Related("picking_type_id");
 	const FValue Day = Move.Get("reservation_date");
-	return Type.IsEmpty() || std::string(Type.Get("reservation_method").AsStr()) == "at_confirm" || (!Day.IsNull() && Day.AsDate() <= FDateValue::Today());
+	const bool bReturn = IdIn(Move, "origin_returned_move_id") != 0; // as Odoo: what comes back is held at once
+	return Type.IsEmpty() || bReturn || std::string(Type.Get("reservation_method").AsStr()) == "at_confirm" || (!Day.IsNull() && Day.AsDate() <= FDateValue::Today());
 }
 
 void FStockMove::ComputeProductQty_Implementation()
@@ -878,6 +903,7 @@ void FStockMove::ComputeProductQty_Implementation()
 
 void FStockMove::ActionConfirm_Implementation()
 {
+	FAskingOnce Asking(Env());
 	RequirePlacesSeen(*this);
 	const FRecordset Asked = FRecordset::Filtered([](const FRecordset& Move)
 	{ return StateOf(Move) == "draft"; });
@@ -902,11 +928,13 @@ void FStockMove::ActionConfirm_Implementation()
 		}
 		// Every transfer of the confirmation is made here, those of the chained moves among them, filled, given its state
 		// and reserved.
+		Asking.AskAgain(Env());
 	});
 }
 
 void FStockMove::ActionAssign_Implementation()
 {
+	FAskingOnce Asking(Env());
 	RequirePlacesSeen(*this);
 	Env().Atomic([&]
 	{
@@ -915,36 +943,16 @@ void FStockMove::ActionAssign_Implementation()
 		// the moves after it) waits.
 		LockTransfersThenMoves(WithWhatTheyRead(*this));
 		const FRecordset Open = FRecordset::Filtered(&IsReservable);
-		for (const FRecordset&& Move : Open)
-		{
-			const double Missing = Move.Get("product_qty").AsFloat() - HeldForMove(Move);
-			if (Missing < QuantityStep / 2 || LacksItsSupply(Move)) // untested (< as <=): nothing is missing by exactly half a step
-			{
-				continue;
-			}
-			if (!KeepsStock(Move.Related("location_id"))) // a vendor, a customer, a count: what comes from there is all there
-			{
-				TakeFromOutside(Move, Missing);
-			}
-			else if (!CountsStock(Move, "location_id"))
-			{
-				TakeUncounted(Move, Missing);
-			}
-			else if (!Move.Sudo().Related("move_orig_ids").IsEmpty())
-			{
-				TakeFromOrigins(Move, Missing);
-			}
-			else
-			{
-				TakeFromStock(Move, Missing);
-			}
-		}
+		std::optional<FFollowingLater> Later(std::in_place); // each follows its lines once, below, when all have theirs
+		ReserveEach(Open);
+		Later.reset();
 		KeepWholePackages(Open.Mapped("picking_id"));
 		// Those filled by hand too: a line picked, or sent to a shelf already, stays where it goes.
 		PutLinesAway(Unfinished(*this).Filtered([](const FRecordset& Move)
 		{ return StateOf(Move) != "draft"; }));
 		FollowLines(Open);
 		FollowMoves(Open.Mapped("picking_id"));
+		Asking.AskAgain(Env());
 	});
 }
 
@@ -985,6 +993,7 @@ void FStockMove::ActionCancel_Implementation()
 	{
 		const FRecordset Reach = CancelReach(*this);
 		LockTransfersThenMoves(Reach);
+		KeepPlannedNesting(AllLinked(Unfinished(Reach), "move_line_ids"));
 		// The quants all their open lines hold back at, in one step before the first is let go of: a cancel along the chain
 		// lets go level by level, and would take them in that order.
 		TakeQuantsInIdOrder(Env(), HeldBy(AllLinked(Unfinished(Reach), "move_line_ids"), -1));
@@ -1016,10 +1025,13 @@ namespace
 	// at the top of this file
 	void FollowDemandAndOrigins(const FRecordset& Moves, const FVals& Vals, const FRecordset& TooMuch)
 	{
-		Cast<FStockMove>(TooMuch).DoUnreserve();
-		Cast<FStockMove>(TooMuch.Filtered([](const FRecordset& Move)
-		{ return std::string(Move.Sudo().Related("location_id").Get("usage").AsStr()) == "supplier"; }))
-			.ActionAssign();
+		if (!TooMuch.IsEmpty()) // untested (always so): of none, both only ask the database about nothing
+		{
+			Cast<FStockMove>(TooMuch).DoUnreserve();
+			Cast<FStockMove>(TooMuch.Filtered([](const FRecordset& Move)
+			{ return std::string(Move.Sudo().Related("location_id").Get("usage").AsStr()) == "supplier"; }))
+				.ActionAssign();
+		}
 		if (IsAsked(Vals, "product_uom_qty") || Vals.Has("move_orig_ids"))
 		{
 			FollowChangedLines(Unfinished(Moves.Sudo()) - TooMuch.Sudo());
@@ -1055,13 +1067,16 @@ namespace
 		}
 		if (Wanted > Held + (QuantityStep / 2))
 		{
+			FReservation Reservation(Move.Env());
 			if (!KeepsStock(Move.Related("location_id")))
 			{
-				TakeFromOutside(Move, Wanted - Held);
+				TakeFromOutside(Reservation, Move, Wanted - Held);
+				Reservation.MakeLines();
 				PutLinesAway(Move);
 				return;
 			}
-			const double Rest = Wanted - Held - TakeFromStock(Move, Wanted - Held);
+			const double Rest = Wanted - Held - TakeFromStock(Reservation, Move, Wanted - Held);
+			Reservation.MakeLines();
 			if (Rest > QuantityStep / 2)
 			{
 				Base::Create(Move.Env()["stock.move.line"], LineFor(Move, Move.Env()["stock.quant"], Rest));
@@ -1140,7 +1155,10 @@ namespace
 			// A draft keeps its state; what its lines hold is said in its new unit.
 			Base::Write(Draft, Draft.Env().Vals({{"quantity", FValue(InProductUnit(Draft, HeldForMove(Draft), true))}}));
 		}
-		Cast<FStockMove>(Lost).ActionAssign();
+		if (!Lost.IsEmpty()) // untested (always so): as above
+		{
+			Cast<FStockMove>(Lost).ActionAssign();
+		}
 	}
 } // namespace
 
@@ -1187,7 +1205,7 @@ namespace
 
 bool FStockMove::CheckOnWrite_Implementation(FSuper Super, FVals Vals)
 {
-	if (FRelabellingUnits::IsOn())
+	if (FRelabellingUnits::IsOn() || FWritingOwnFigures::IsOf(*this, Vals))
 	{
 		return Super(Vals);
 	}
@@ -1234,21 +1252,13 @@ bool FStockMove::CheckOnWrite_Implementation(FSuper Super, FVals Vals)
 		{
 			ShiftDeadlines(*this, DeadlinesBefore);
 		}
+		if (IsAsked(Vals, "date"))
+		{
+			FollowDates(Mapped("picking_id"));
+		}
 	});
 	return bDone;
 }
-
-namespace
-{
-	constexpr auto TransferLinks = std::to_array<std::pair<std::string_view, std::string_view>>({{"location_id", "stock.location"}, {"location_dest_id", "stock.location"}, {"picking_type_id", "stock.picking.type"}, {"backorder_id", "stock.picking"}, {"return_id", "stock.picking"}, {"company_id", "res.company"}, {"user_id", "res.users"}});
-	// A transfer and the places it goes from and to, as the user sees them: what moves it is the user's when they are.
-	void RequireTransferPlacesSeen(const FRecordset& Transfers)
-	{
-		RequireSeen(Transfers);
-		RequireSeen(AllLinked(Transfers, "location_id"));
-		RequireSeen(AllLinked(Transfers, "location_dest_id"));
-	}
-} // namespace
 
 namespace
 {
@@ -1267,53 +1277,6 @@ bool FStockLot::CheckOnWrite_Implementation(FSuper Super, FVals Vals)
 	return Super(Vals);
 }
 
-// A transfer given another type or places is one the user sees, at places they see, before and after.
-namespace
-{
-	// What says what a transfer moved, from where to where, for whom: not changed once it is done or cancelled.
-	constexpr auto TransferFrozenOnceDone = std::to_array<std::string_view>({"picking_type_id", "location_id", "location_dest_id", "partner_id", "owner_id", "name", "move_type", "company_id"});
-} // namespace
-
-bool FStockPicking::CheckOnWrite_Implementation(FSuper Super, FVals Vals)
-{
-	const bool bMoved = Vals.Has("picking_type_id") || Vals.Has("location_id") || Vals.Has("location_dest_id");
-	RequireGivenSeen(Env(), Vals, TransferLinks);
-	if (bMoved)
-	{
-		RequireTransferPlacesSeen(*this);
-	}
-	bool bDone = false;
-	Env().Atomic([&]
-	{
-		// As Odoo's _autoconfirm_picking: what is added to a transfer under way is under way too, not left a draft in it.
-		const FRecordset UnderWay = Vals.Has("move_ids") ? FRecordset::Filtered([](const FRecordset& Transfer)
-		{ return StateOf(Transfer) != "draft" && !IsFinished(Transfer); })
-		                                                 : Env()["stock.picking"];
-		if (GivesAny(Vals, TransferFrozenOnceDone))
-		{
-			RequireSeen(*this);     // one not seen is answered as one not there, not as one done
-			Sudo().LockForChange(); // its state read as kept
-			if (!Sudo().Filtered(&IsFinished).IsEmpty())
-			{
-				throw FError(LOCTEXT("FinishedTransfer", "A done or cancelled transfer is not changed in what it moved, from where, to where or for whom: what was moved is corrected by a move back."));
-			}
-		}
-		const FRecordset Renumbered = WhoseNumberChanges(*this, Vals);
-		if (Vals.Has("name") && !Renumbered.IsEmpty())
-		{
-			KeepNumber(Vals);
-		}
-		bDone = Super(Vals);
-		RequireNumbersFree(Renumbered);
-		if (bMoved)
-		{
-			RequireTransferPlacesSeen(*this);
-		}
-		Cast<FStockMove>(AllLinked(UnderWay, "move_ids")).ActionConfirm(); // the drafts among them
-	});
-	return bDone;
-}
-
 bool FStockMove::RefuseUnlink_Implementation(FSuper Super)
 {
 	// The lines go with their moves, each letting go of what it held: theirs too are the user's to see. Asked before
@@ -1324,91 +1287,21 @@ bool FStockMove::RefuseUnlink_Implementation(FSuper Super)
 	Env().Atomic([&]
 	{
 		LockTransfersThenMoves(*this);
-		if (!Filtered([](const FRecordset& Move)
-		{ const std::string Now = StateOf(Move); return Now != "draft" && Now != "cancel"; }).IsEmpty())
+		// As Odoo: also one that is confirmed, unless other steps hang on it. It is cancelled first, which lets go of its goods.
+		const FRecordset Confirmed = FRecordset::Filtered([](const FRecordset& Move)
+		{ const std::string Now = StateOf(Move); return Now != "draft" && Now != "cancel"; });
+		for (const FRecordset&& Move : Confirmed)
 		{
-			throw FError(LOCTEXT("UnlinkMove", "Only moves never confirmed, or cancelled, can be deleted: cancel the others first."));
+			if (StateOf(Move) == "done")
+			{
+				throw FError(LOCTEXT("UnlinkDone", "What was done is not deleted: correct it, or make a return."));
+			}
+			if (!AllLinked(Move, "move_orig_ids").IsEmpty() || !AllLinked(Move, "move_dest_ids").IsEmpty())
+			{
+				throw FError(LOCTEXT("UnlinkMove", "Another step goes on with these goods: cancel the line instead of deleting it."));
+			}
 		}
-		bDone = Super();
-	});
-	return bDone;
-}
-
-// ---- the transfers ----
-
-FRecordset FStockPicking::NumberOnCreate_Implementation(FSuper Super, FVals Vals)
-{
-	TakeStartingLinks(*this, Vals, TransferLinks); // a copy too: of what the user sees, at places they see
-	const bool bTyped = Vals.Has("name") && Vals.Get("name").AsStr() != "/";
-	if (!bTyped)
-	{
-		const FRecordset Type = Env()["stock.picking.type"].Browse({Vals.Get("picking_type_id").AsInt()});
-		// The numbering is the operation type's, whoever makes the transfer: users of Inventory do not read sequences.
-		const FRecordset Numbering = Type.Exists().Related("sequence_id").Sudo(); // none of a type gone: none of a numbering
-		if (!Numbering.IsEmpty())
-		{
-			Vals.Set("name", FValue(std::string_view(NextFreeNumber(Numbering, Vals.Get("company_id").AsInt()))));
-		}
-	}
-	FRecordset Made;
-	Env().Atomic([&]
-	{
-		if (Vals.Has("name"))
-		{
-			KeepNumber(Vals);
-		}
-		Made = Super(Vals);
-		if (bTyped)
-		{
-			RequireNumbersFree(Made); // after the rights: who may not make one is not told which numbers there are
-		}
-	});
-	return Made;
-}
-
-// A transfer's buttons work on all its moves: one the user may not see refuses the step (RequirePlacesSeen) rather than
-// being left out of it.
-bool FStockPicking::ActionConfirm_Implementation()
-{
-	RequireMayChangeTransfers(*this);
-	Cast<FStockMove>(AllLinked(*this, "move_ids")).ActionConfirm();
-	return true; // untested (return false): the screens read the record again whatever a button answers
-}
-
-bool FStockPicking::ActionAssign_Implementation()
-{
-	RequireMayChangeTransfers(*this);
-	const FRecordset Moves = AllLinked(*this, "move_ids");
-	Cast<FStockMove>(Moves).ActionConfirm();
-	Cast<FStockMove>(Moves).ActionAssign();
-	return true; // untested (return false): the screens read the record again whatever a button answers
-}
-
-bool FStockPicking::ActionCancel_Implementation()
-{
-	RequireMayChangeTransfers(*this);
-	Cast<FStockMove>(AllLinked(*this, "move_ids")).ActionCancel();
-	return true; // untested (return false): the screens read the record again whatever a button answers
-}
-
-bool FStockPicking::DoUnreserve_Implementation()
-{
-	RequireMayChangeTransfers(*this);
-	Cast<FStockMove>(AllLinked(*this, "move_ids")).DoUnreserve();
-	return true; // untested (return false): the screens read the record again whatever a button answers
-}
-
-// A transfer deleted takes its moves with it, cancelled first, as in Odoo: none is left without a transfer, holding stock.
-bool FStockPicking::CancelMovesOnUnlink_Implementation(FSuper Super)
-{
-	CheckAccess(EPerm::Unlink);
-	bool bDone = false;
-	Env().Atomic([&]
-	{
-		// Every move, whoever may see it: cancelling asks the user's right to each, before they are deleted as the system.
-		const FRecordset Moves = AllLinked(*this, "move_ids");
-		Cast<FStockMove>(Moves).ActionCancel();
-		Base::Unlink(Moves.Sudo()); // cancelled, they hold nothing; a user who may delete the transfer may delete them with it
+		Cast<FStockMove>(Confirmed).ActionCancel();
 		bDone = Super();
 	});
 	return bDone;

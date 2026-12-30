@@ -207,6 +207,8 @@ STRATA_STATIC_APP(AppTbadlist, "tbadlist", "1.0", "")
 STRATA_STATIC_APP(AppTtypes, "ttypes", "1.0", "")
 {
 	App.Register<FTEvent, FTTask, FTPlain, FTBox>();
+	App.Model("t.label").RecName("box_id").Field("box_id", Many2one("t.box"));
+	App.Model("t.copy").RecName("label_id").Field("label_id", Many2one("t.label"));
 }
 STRATA_STATIC_APP(AppTbadtypes, "tbadtypes", "1.0", "")
 {
@@ -469,6 +471,7 @@ struct FTKeyed : TModel<FTKeyed>
 	FConstraint ProductLotKey = UniqueKey("product_lot_key", {"product", "lot"}, "One a product and lot");
 	FConstraint OpenOnes = Index("open_by_product", {"product", "lot"}, FDomain{{.Field = "state", .OperatorCode = ST_NE, .Value = "done"}});
 	FConstraint ByState = Index("by_state", {"state", "product"});
+	FConstraint InOrder = Index("in_order", {"product desc", "lot", "id desc"});
 };
 
 STRATA_STATIC_APP(AppTkeyed, "tkeyed", "1.0", "")
@@ -478,6 +481,10 @@ STRATA_STATIC_APP(AppTkeyed, "tkeyed", "1.0", "")
 STRATA_STATIC_APP(AppTbadindex, "tbadindex", "1.0", "")
 {
 	App.Model("t.badindex").Field("name", Char()).Index("far", {"name"}, FDomain{{.Field = "nope", .OperatorCode = ST_EQ, .Value = 1}});
+}
+STRATA_STATIC_APP(AppTbadfalling, "tbadfalling", "1.0", "")
+{
+	App.Model("t.badfalling").Field("name", Char()).Unique("falling_uniq", {"name desc"}, "never");
 }
 STRATA_STATIC_APP(AppTbadrule, "tbadrule", "1.0", "")
 {
@@ -495,6 +502,11 @@ STRATA_STATIC_APP(AppTbadany, "tbadany", "1.0", "")
 STRATA_STATIC_APP(AppTbadkept, "tbadkept", "1.0", "")
 {
 	App.Model("t.badkept").Field("name", Char()).Field("parent_id", Many2one("t.badkept")).Field("far", Related("parent_id.name")).Check("kept", FDomain{{.Field = "far", .OperatorCode = ST_EQ, .Value = "x"}}, "never");
+}
+// Records named by the record above them, which is named the same way.
+STRATA_STATIC_APP(AppTbadname, "tbadname", "1.0", "")
+{
+	App.Model("t.badname").RecName("parent_id").Field("parent_id", Many2one("t.badname"));
 }
 // Another app says a rule of t.task anew, and adds one without words.
 STRATA_STATIC_APP(AppTtypesmore, "ttypesmore", "1.0", "ttypes")
@@ -793,6 +805,23 @@ namespace
 			const FTTask Empty = Tasks.Create({{"name", ""}});
 			CHECK_EQ(std::string(Base::DisplayName(Named)), std::string("Ada"));
 			CHECK_EQ(std::string(Base::DisplayName(Empty)), std::string("t.task,") + std::to_string(Empty.Id()));
+			Env.Rollback();
+		});
+
+		Run("display_name: a record named by a link has the name of what it leads to, over several links too, and its address where there is none", [&]
+		{
+			Begin({"ttypes"});
+			auto Handle = Host::NewEnv();
+			const FEnv Env(Handle.get());
+			const FRecordset Box = Base::Create(Env["t.box"], Env.Vals({{"name", "Oak"}}));
+			const FRecordset Label = Base::Create(Env["t.label"], Env.Vals({{"box_id", FValue::Ref(Box.Id())}}));
+			const FRecordset Copy = Base::Create(Env["t.copy"], Env.Vals({{"label_id", FValue::Ref(Label.Id())}}));
+			const FRecordset Unlabelled = Base::Create(Env["t.label"], Env.Vals({}));
+			CHECK_EQ(std::string(Base::DisplayName(Label)), std::string("Oak"));
+			CHECK_EQ(std::string(Base::DisplayName(Copy)), std::string("Oak"));
+			CHECK_EQ(std::string(Base::DisplayName(Unlabelled)), std::string("t.label,") + std::to_string(Unlabelled.Id()));
+			CHECK_EQ(Base::NameSearch(Env["t.copy"], "oa", FDomain(), 10).Id(), Copy.Id()); // and is found by it
+			CHECK(Base::NameSearch(Env["t.copy"], "elm", FDomain(), 10).IsEmpty());
 			Env.Rollback();
 		});
 
@@ -1892,6 +1921,7 @@ namespace
 			CHECK(!Install({"tbadcheck"}, &Why) && Has(Why, "rule 'far' of model 't.badcheck' can only look at the record's own fields"));
 			CHECK(!Install({"tbadany"}, &Why) && Has(Why, "rule 'far' of model 't.badany' can only look at the record's own fields"));
 			CHECK(!Install({"tbadkept"}, &Why) && Has(Why, "rule 'kept' of model 't.badkept' names the field 'far', which is not stored with the record"));
+			CHECK(!Install({"tbadname"}, &Why) && Has(Why, "model 't.badname' names its records by 'parent_id', whose own name leads back to where it began"));
 		});
 
 		Run("rules: a unique key counts no value as a value; an index over some records refuses nothing and is made in the database", [&]
@@ -1925,11 +1955,13 @@ namespace
 				};
 				CHECK(Made("CREATE INDEX t_keyed_open_by_product", "(product, lot) WHERE (state <> 'done'::text)"));
 				CHECK(Made("CREATE INDEX t_keyed_by_state", "(state, product)"));
+				CHECK(Made("CREATE INDEX t_keyed_in_order", "(product DESC, lot, id DESC)"));
 				CHECK(Made("CREATE UNIQUE INDEX t_keyed_product_lot_key", "(product, lot) NULLS NOT DISTINCT"));
-				CHECK_EQ(Indexes.size(), size_t(4)); // and the key of the table
+				CHECK_EQ(Indexes.size(), size_t(5)); // and the key of the table
 			}
 			std::string Why;
 			CHECK(!Install({"tbadindex"}, &Why) && Has(Why, "rule 'far' of model 't.badindex' names the field 'nope', which the model does not have"));
+			CHECK(!Install({"tbadfalling"}, &Why) && Has(Why, "rule 'falling_uniq' of model 't.badfalling' names the field 'name desc', which the model does not have")); // an index alone has a direction
 		});
 
 		Run("rules: one that a later app declares by the same name takes the place of the earlier one", [&]
@@ -2062,4 +2094,4 @@ namespace
 } // namespace
 
 extern const FArea ModelsModelTests;
-constinit const FArea ModelsModelTests("models", {&AppTbadinverse, &AppTbadcurrency, &AppTbadlist, &AppTtypes, &AppTbadtypes, &AppTdoc, &AppTkeyed, &AppTbadindex, &AppTbadrule, &AppTbadcheck, &AppTbadany, &AppTbadkept, &AppTtypesmore, &AppTbaddefault}, ModelsModelTestsEach);
+constinit const FArea ModelsModelTests("models", {&AppTbadinverse, &AppTbadcurrency, &AppTbadlist, &AppTtypes, &AppTbadtypes, &AppTdoc, &AppTkeyed, &AppTbadindex, &AppTbadfalling, &AppTbadrule, &AppTbadcheck, &AppTbadany, &AppTbadkept, &AppTbadname, &AppTtypesmore, &AppTbaddefault}, ModelsModelTestsEach);

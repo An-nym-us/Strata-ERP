@@ -10,8 +10,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 using namespace Strata;
 
@@ -28,6 +32,8 @@ namespace
 	// and after the longest of these there are more left than will ever be given.
 	constexpr size_t MostDigits = 12;
 	constexpr uint32_t NamesAtOnce = 20;
+	// How many numbers one search asks about.
+	constexpr size_t MostAskedAtOnce = 100;
 
 	bool IsNumber(std::string_view Name) noexcept
 	{
@@ -38,6 +44,26 @@ namespace
 	bool IsGivenOut(const FEnv& System, std::string_view Number, st_id Company, st_id ExceptTo)
 	{
 		return !Base::Search(System["stock.picking"], FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = Number}, {.Field = "company_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Company)}, {.Field = "id", .OperatorCode = ST_NE, .Value = ExceptTo}}.Limit(1)).IsEmpty();
+	}
+
+	// Those of the numbers that a transfer of the company has.
+	// access: of every transfer of the company, whoever may see it: a number is given once in it.
+	std::set<std::string> GivenOutOf(const FEnv& System, const std::vector<FVals>& Numbered, st_id Company)
+	{
+		std::set<std::string> Taken;
+		for (size_t From = 0; From < Numbered.size(); From += MostAskedAtOnce)
+		{
+			FDomain Any = FDomain::Any({});
+			for (size_t Index = From; Index < std::min(Numbered.size(), From + MostAskedAtOnce); ++Index)
+			{
+				Any = Any || FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = Numbered.at(Index).Get("name")}};
+			}
+			for (const FRecordset&& Transfer : Base::Search(System["stock.picking"], FDomain{{.Field = "company_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Company)}} && Any))
+			{
+				Taken.emplace(Transfer.Get("name").AsStr());
+			}
+		}
+		return Taken;
 	}
 
 	// What stands before and after the digits of a numbering's numbers, and how many digits they have at the least.
@@ -102,6 +128,8 @@ namespace
 			}
 		}
 	}
+
+	thread_local const StockEngine::FNumbersTogether* GNumbersTogether = nullptr;
 } // namespace
 
 // speed: a search for every length a number can have, each by the index of the names
@@ -140,6 +168,45 @@ std::string StockEngine::NextFreeNumber(const FRecordset& Numbering, st_id Compa
 		}
 	}
 	throw FError(FLocText::Format(LOCTEXT("NumbersGivenOut", "The next numbers of \"{0}\" are all given out already: an administrator gives this operation type a prefix of its own, or its numbering a higher next number."), std::string(Numbering.Sudo().Get("name").AsStr())));
+}
+
+StockEngine::FNumbersTogether::FNumbersTogether(const FEnv& System, const std::vector<FVals>& Rows)
+	: Before(GNumbersTogether)
+{
+	std::map<st_id, std::vector<FVals>> Wanting; // by company
+	for (const FVals& Row : Rows)
+	{
+		const FRecordset Numbering = System["stock.picking.type"].Browse({Row.Get("picking_type_id").AsInt()}).Related("sequence_id");
+		if (!Numbering.IsEmpty())
+		{
+			FVals Numbered = Row; // the same values: the transfer is made with them
+			Numbered.Set("name", FValue(std::string_view(Cast<FIrSequence>(Numbering).NextById())));
+			Wanting[Row.Get("company_id").AsInt()].push_back(Numbered);
+		}
+	}
+	for (auto& [Company, Numbered] : Wanting)
+	{
+		const std::set<std::string> Taken = GivenOutOf(System, Numbered, Company);
+		for (FVals& Row : Numbered)
+		{
+			std::string Number(Row.Get("name").AsStr());
+			while (Taken.contains(Number) || Given.contains({Company, Number})) // given out already, by a numbering that starts alike or by somebody who typed it
+			{
+				Number = NextFreeNumber(System["stock.picking.type"].Browse({Row.Get("picking_type_id").AsInt()}).Related("sequence_id"), Company);
+				Row.Set("name", FValue(std::string_view(Number)));
+			}
+			Given.emplace(Company, std::move(Number));
+		}
+	}
+	GNumbersTogether = this;
+}
+StockEngine::FNumbersTogether::~FNumbersTogether()
+{
+	GNumbersTogether = Before;
+}
+bool StockEngine::FNumbersTogether::HasGiven(const FVals& Vals)
+{
+	return GNumbersTogether != nullptr && Vals.Has("name") && Vals.Has("company_id") && GNumbersTogether->Given.contains({Vals.Get("company_id").AsInt(), std::string(Vals.Get("name").AsStr())});
 }
 
 FRecordset StockEngine::WhoseNumberChanges(const FRecordset& Transfers, const FVals& Vals)

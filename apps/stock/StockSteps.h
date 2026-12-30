@@ -4,8 +4,6 @@
 
 #include "StockMoves.h"
 
-#define LOCTEXT_NAMESPACE "Stock"
-
 namespace Stock
 {
 	// A need is a draft move into the place that needs the goods (location_dest_id), of so much, by then, with its document,
@@ -52,6 +50,9 @@ struct FStepsMove : Strata::TExtend<FStepsMove, FStockMove>
 	{
 		return Values;
 	}
+	// What two moves of one transfer have in common when one is made of them: other apps add their own (StockJoin.cpp).
+	STRATA_METHOD("_alike_key", AlikeKey)
+	std::string AlikeKey_Implementation();
 	// What the move that takes this one's goods on is made with (a push rule's step): other apps add what it carries on.
 	STRATA_METHOD("_next_step_values", NextStepValues)
 	Strata::FVals NextStepValues_Implementation(Strata::FVals Values) noexcept(false)
@@ -88,9 +89,6 @@ struct FStepsPicking : Strata::TExtend<FStepsPicking, FStockPicking>
 	// Opens the transfer that takes on what this one brought, or the list of them.
 	STRATA_METHOD("action_next_transfer", ActionNextTransfer)
 	Strata::FVals ActionNextTransfer_Implementation();
-	// Every line of an inspection not yet decided on is accepted.
-	STRATA_METHOD("action_accept_all", ActionAcceptAll)
-	bool ActionAcceptAll_Implementation();
 };
 
 // class StockWarehouse(models.Model):
@@ -122,5 +120,3 @@ struct FStepsCompany : Strata::TExtend<FStepsCompany, Strata::FResCompany>
 	STRATA_MODEL_CLASS(FStepsCompany)
 	Strata::FMany2one InternalTransitLocationId = Many2one("internal_transit_location_id", "stock.location").String("Internal Transit Location").Copy(false).Readonly().OnDelete(Strata::Restrict).Help("Where goods are while they go from one of the company's warehouses to another.");
 };
-
-#undef LOCTEXT_NAMESPACE

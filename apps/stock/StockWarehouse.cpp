@@ -192,7 +192,6 @@ namespace
 		Set("out_type_id", Steps.bOutput ? Output : Stock, Customers);
 		Base::Write(Warehouse.Related("in_type_id"), System.Vals({{"return_picking_type_id", Place(Warehouse, "out_type_id")}}));
 		Base::Write(Warehouse.Related("out_type_id"), System.Vals({{"return_picking_type_id", Place(Warehouse, "in_type_id")}}));
-		Base::Write(Warehouse.Related("pack_type_id"), System.Vals({{"package_required", true}}));
 	}
 } // namespace
 

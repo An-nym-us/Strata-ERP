@@ -11,6 +11,7 @@
 // records opened from it, so that every way back finds the list as it was left:
 //   ?m=9&q=ada&f=people,ordered~month&g=kind,field:date:week&o=name%20desc&p=80&v=kanban
 // and for a chart or a pivot table how it is drawn (c, r), and which part of it was opened (d, dn).
+// `x` is the part of a list that is shown, by its places, as it was typed in its counter: x=100-500.
 // `w` says what the method that opened an action gave in place of the action's own (its name, views, defaults).
 // `b` keeps what the screens above an action opened from a record were showing.
 
@@ -261,6 +262,7 @@ export function listState(query = {}) {
     custom: text(query.u), // custom filters: a JSON list of { domain, words } (conditions.js)
     offset: Number.isInteger(offset) && offset > 0 ? offset : 0,
     top: Number.isInteger(top) && top > 0 ? top : 0, // the record on top at `offset`: coming back finds it without counting to it
+    range: text(query.x), // the places of the records shown, "100-500": '' for all of them (ranges.js of the lists)
     end: text(query.e) === '1', // the list was taken to its end: coming back asks for the last records again
   }
 }
@@ -270,7 +272,7 @@ export function listState(query = {}) {
 export function listQuery(query, shown) {
   const out = {}
   for (const [key, value] of Object.entries(query || {})) {
-    if (!['q', 's', 'j', 'f', 'g', 'o', 'p', 'a', 'e', 'v', 'c', 'r', 't', 'z', 'k', 'y', 'n', 'd', 'dn', 'u'].includes(key)) {
+    if (!['q', 's', 'j', 'f', 'g', 'o', 'p', 'a', 'e', 'v', 'c', 'r', 't', 'z', 'k', 'y', 'n', 'd', 'dn', 'u', 'x'].includes(key)) {
       out[key] = value
     }
   }
@@ -293,6 +295,7 @@ export function listQuery(query, shown) {
   put('u', shown.custom)
   put('p', shown.offset > 0 ? shown.offset : '')
   put('a', shown.offset > 0 ? shown.top : '')
+  put('x', shown.range)
   put('e', shown.end && shown.offset > 0 ? '1' : '')
   return out
 }

@@ -2,6 +2,7 @@
 // to an environment of its own: those batches, questions about another user's access, an app's data when it goes.
 #include "access/Access.h"
 #include "Strata/Base.h"
+#include "basics/AppHandles.h"
 #include "basics/WithoutThrowing.h"
 #include "models/Field.h"
 #include "records/EnvParts.h"
@@ -14,6 +15,8 @@
 #include <cstdint>
 #include <exception>
 #include <functional>
+#include <iterator>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -33,6 +36,7 @@ namespace Strata::Core
 				: Owner(From), Borrower(To), WrittenBefore(To->Access.TimesWritten())
 			{
 				Owner->Transaction.LendTo(Borrower->Transaction);
+				Owner->InputsRead.MoveTo(Borrower->InputsRead);
 				Borrower->Access.StartFrom(Owner->Access, Uid == 0);
 				Borrower->bOnlyLooks = Owner->bOnlyLooks;
 				if (Uid != 0)
@@ -57,6 +61,7 @@ namespace Strata::Core
 				Borrower->ForgetWork(); // untested: the one who borrowed goes next, and what waits there with it
 				Borrower->Changes.ForgetMade();
 				Owner->Transaction.TakeBack(Borrower->Transaction);
+				Borrower->InputsRead.MoveTo(Owner->InputsRead);
 				// untested (without "WithoutThrowing"): as below; let go of here it would end the whole server
 				WithoutThrowing("what follows a batch was not all noted", [this]() noexcept
 				{ Owner->AfterCommit.TakeOver(Borrower->AfterCommit); });
@@ -216,12 +221,13 @@ namespace Strata::Core
 		class FCreatedTogether
 		{
 		public:
-			explicit FCreatedTogether(FEnv* InEnv) noexcept
+			FCreatedTogether(FEnv* InEnv, bool bInOneGo) noexcept(false) // its lists may ask for memory
 				: Env(InEnv), bOutermost(InEnv->CreatedInBatch == nullptr)
 			{
 				if (bOutermost)
 				{
 					Env->CreatedInBatch = &Made;
+					Made.bInOneGo = bInOneGo;
 				}
 			}
 			~FCreatedTogether()
@@ -241,6 +247,32 @@ namespace Strata::Core
 				{
 					RequireRows(Env, Model, ST_PERM_CREATE, Ids);
 				}
+			}
+
+			// What the values link to is read, and asked for, together (FMadeTogether::AddNamed).
+			void TakeNamed(const FModelClass& Model, TListView<st_vals* const> Values)
+			{
+				for (const st_vals* const Given : Values)
+				{
+					for (const auto& [Name, Value] : HostSide(Given)->Items)
+					{
+						const int Slot = Model.Find(Name);
+						if (Slot < 0 || Value.type != ST_REF || Detail::WholeIn(Value) <= 0)
+						{
+							continue;
+						}
+						const FField& Field = Model.Fields.at(NumberAs<size_t>(Slot));
+						if (Field.Type == ST_F_MANY2ONE)
+						{
+							RequirePointed(Env->Cache(Field.LinkedModel)).Row(Detail::WholeIn(Value));
+							RequirePointed(Env->CreatedInBatch).AddNamed(Field.LinkedModel, Detail::WholeIn(Value));
+						}
+					}
+				}
+			}
+			[[nodiscard]] bool IsToBeMadeAnew(bool bRefused) const noexcept
+			{
+				return bOutermost && Made.IsToBeMadeAnew(bRefused);
 			}
 
 		private:
@@ -283,33 +315,84 @@ namespace Strata::Core
 			return Rows;
 		}
 
+		// All of them, or none. Nothing when they are to be made anew, with a savepoint for each step (FMadeTogether::bInOneGo):
+		// nothing is left of them then.
+		std::optional<std::vector<uint32_t>> MakeAllOrNone(FEnv& Env, FCache* Cache, TListView<st_vals* const> Values, bool bInOneGo)
+		{
+			const uint32_t Mark = Env.Savepoint();
+			std::vector<uint32_t> Rows;
+			bool bAnew = false;
+			{
+				FCreatedTogether Together(&Env, bInOneGo);
+				try
+				{
+					Together.TakeNamed(RequirePointed(Cache->ModelClass), Values);
+					Rows = CreateEach(&Env, Cache, Values);
+					Together.RequireAllowed();
+					bAnew = Together.IsToBeMadeAnew(false);
+				}
+				catch (const std::exception& Problem)
+				{
+					// A clash is no step's: the whole request is done again.
+					bAnew = Together.IsToBeMadeAnew(true) && !IsClash(Problem.what());
+					if (!bAnew)
+					{
+						Env.SavepointEnd(Mark, false);
+						throw;
+					}
+				}
+			}
+			Env.SavepointEnd(Mark, !bAnew);
+			return bAnew ? std::nullopt : std::optional(std::move(Rows));
+		}
+
 		st_rs STRATA_CALL ApiCreateMany(st_env* RawEnv, st_rs ModelRs, st_vals* const* Values, uint32_t Count)
 		{
 			const FEntry Env = Enter(RawEnv);
 			try
 			{
 				FCache* Cache = CacheOf(ModelRs.cache);
-				const uint32_t Mark = Env->Savepoint(); // all of them, or none
-				const FCreatedTogether Together(Env);
-				std::vector<uint32_t> Rows;
-				try
+				const TListView<st_vals* const> Given = Detail::ListOf(Values, Count);
+				if (Count > 1 && !Env->bDraft)
 				{
-					Rows = CreateEach(Env, Cache, Detail::ListOf(Values, Count));
-					Together.RequireAllowed();
+					std::vector<std::vector<std::pair<st_name, st_value>>> AsGiven; // the apps' creates may write into them
+					AsGiven.reserve(Count);
+					std::ranges::transform(Given, std::back_inserter(AsGiven), [](const st_vals* One)
+					{ return HostSide(One)->Items; });
+					if (const std::optional<std::vector<uint32_t>> Rows = MakeAllOrNone(*Env, Cache, Given, true); Rows)
+					{
+						return Env->Rows(Cache, *Rows);
+					}
+					auto Old = AsGiven.begin();
+					for (st_vals* const One : Given)
+					{
+						HostSide(One)->Items = std::move(*Old);
+						++Old;
+					}
 				}
-				catch (...)
-				{
-					Env->SavepointEnd(Mark, false);
-					throw;
-				}
-				Env->SavepointEnd(Mark, true);
-				return Env->Rows(Cache, Rows);
+				return Env->Rows(Cache, MakeAllOrNone(*Env, Cache, Given, false).value_or(std::vector<uint32_t>{}));
 			}
 			catch (const std::exception& Exception)
 			{
 				Env->Fail(Exception);
 			}
 			return st_rs{};
+		}
+
+		// Those of the ids that are known to be allowed, taken out of the list: while records are made together, what was said of
+		// a record before is still so (FMadeTogether::FWhoMay), unless a change of one of its model waits to be stored.
+		std::vector<st_id> TakeKnownAllowed(FEnv& Env, const FMadeTogether::FWhoMay& Who, std::vector<st_id>& Ids)
+		{
+			if (Env.CreatedInBatch == nullptr)
+			{
+				return {};
+			}
+			const uint32_t Index = RequirePointed(Who.Model).Abi.index;
+			if (Env.Computed.IsOf(Index) || Env.Outdated.IsOf(Index))
+			{
+				Env.CreatedInBatch->ForgetAllowed(Who.Model);
+			}
+			return Env.CreatedInBatch->TakeAllowed(Who, Ids);
 		}
 
 		// Which of the records another user may do `Perm` to, by that user's own rights and rules.
@@ -327,17 +410,37 @@ namespace Strata::Core
 				{
 					Among.Ids.push_back(Detail::IdAt(Records, Index));
 				}
-				std::vector<st_id> Found;
-				WorkAsUser(*Env, Uid, [&](FEnv& Other)
+				const FMadeTogether::FWhoMay Who{.Model = Model, .Uid = Uid, .Perm = Perm, .Epoch = Env->Access.Epoch()};
+				std::vector<st_id> Found = TakeKnownAllowed(*Env, Who, Among.Ids);
+				const auto Ask = [&](FEnv& Other)
 				{
 					if (Uid > 0 && !Among.Ids.empty() && IsOperationAllowed(&Other, Model, Perm)) // of no records none is asked for: an abstract model has no table to ask
 					{
 						std::vector<FStoreTerm> Terms = ReachTerms(&Other, Model, Perm);
+						const std::set<st_id> Asked(Among.Ids.begin(), Among.Ids.end());
+						const bool bKept = Env->CreatedInBatch != nullptr && !LooksAtOthers(Terms);
+						for (const st_id Id : bKept ? Env->CreatedInBatch->NamedOf(Model) : std::vector<st_id>{})
+						{
+							if (!Asked.contains(Id))
+							{
+								Among.Ids.push_back(Id);
+							}
+						}
 						Terms.push_back(std::move(Among));
 						// access: this is the check: the other user's rules, asked of storage for exactly these records
-						Found = Other.Store().Search(Model->Table, Terms, FStorePage{});
+						const std::vector<st_id> Readable = Other.Store().Search(Model->Table, Terms, FStorePage{});
+						std::ranges::copy_if(Readable, std::back_inserter(Found), [&](st_id Id)
+						{ return Asked.contains(Id); });
+						if (bKept)
+						{
+							Env->CreatedInBatch->KeepAllowed(Who, Readable);
+						}
 					}
-				});
+				};
+				if (Found.empty() || !Among.Ids.empty())
+				{
+					WorkAsUser(*Env, Uid, Ask);
+				}
 				RequirePointed(Ids) = Env->Arena.KeepCopy<st_id>(Found).data();
 				RequirePointed(Count) = NumberAs<uint32_t>(Found.size());
 				return 1;

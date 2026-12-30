@@ -1,6 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
     <!-- The orders of the contact it is opened from, and of whoever stands below it: a company's people. -->
+    <!-- The products of an order chosen from their cards: opened from the order, whose lines the numbers on the cards are. -->
+    <record id="view_product_kanban_sale_catalog" model="ir.ui.view">
+        <field name="name">product.product.kanban.sale.catalog</field>
+        <field name="model">product.product</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <kanban catalog_of="sale.order" create="0">
+                <card>
+                    <div class="card-person">
+                        <field name="image_1920" widget="avatar"/>
+                        <div>
+                            <field name="name" class="card-name"/>
+                            <field name="default_code" class="muted"/>
+                        </div>
+                    </div>
+                </card>
+            </kanban>
+        </field>
+    </record>
+    <record id="action_sale_catalog" model="ir.actions.act_window">
+        <field name="name">Catalog</field>
+        <field name="res_model">product.product</field>
+        <field name="view_mode">kanban</field>
+        <field name="view_id" ref="view_product_kanban_sale_catalog"/>
+        <field name="domain">[('sale_ok', '=', True)]</field>
+        <field name="help" type="html"><p>No product can be sold yet.</p></field>
+    </record>
     <record id="action_partner_orders" model="ir.actions.act_window">
         <field name="name">Orders</field>
         <field name="res_model">sale.order</field>
@@ -21,6 +48,7 @@
                     <button class="oe_stat_button" type="object" name="action_new_order" string="New Order" groups="sale.group_sale_salesman"/>
                 </xpath>
                 <xpath expr="//group[@name='contact']" position="inside">
+                    <field name="property_product_pricelist" groups="sale.group_product_pricelist"/>
                     <field name="revenue"/>
                     <field name="show_credit_limit" invisible="1"/>
                     <field name="credit_to_invoice" invisible="not show_credit_limit"/>
@@ -53,16 +81,58 @@
         <field name="help" type="html"><p>Nothing is under way for this order.</p><p>Its deliveries are made when it is confirmed, for the lines that sell goods.</p></field>
     </record>
 
+    <!-- What a quotation or an order says on paper. -->
+    <record id="document_order" model="ir.ui.view">
+        <field name="name">sale.order.document</field>
+        <field name="model">sale.order</field>
+        <field name="arch" type="xml">
+            <document string="Quotation / Order" address="partner_id" lang="partner_id.lang">
+                <title string="Quotation" domain="[('state', '!=', 'sale'), ('state', '!=', 'cancel')]"><field name="name"/></title>
+                <title string="Order" domain="[('state', '=', 'sale')]"><field name="name"/></title>
+                <title string="Cancelled Order" domain="[('state', '=', 'cancel')]"><field name="name"/></title>
+                <group>
+                    <field name="date_order" string="Date" widget="date"/>
+                    <field name="validity_date" string="Valid until"/>
+                    <field name="client_order_ref" string="Your reference"/>
+                    <field name="commitment_date" string="Delivery date" widget="date"/>
+                    <field name="user_id"/>
+                    <field name="partner_shipping_id" string="Deliver to"/>
+                </group>
+                <field name="line_ids">
+                    <list>
+                        <field name="name" string="Description"/>
+                        <field name="product_uom_qty"/>
+                        <field name="product_uom_id"/>
+                        <field name="price" widget="monetary"/>
+                        <field name="discount" hide_empty="1"/>
+                        <field name="price_subtotal" widget="monetary"/>
+                    </list>
+                </field>
+                <group class="totals">
+                    <field name="total_amount" string="Subtotal" widget="monetary" domain="[('amount', '!=', 0)]"/>
+                    <field name="amount" widget="monetary" domain="[('amount', '!=', 0)]"/>
+                    <field name="amount_total" string="Total" widget="monetary"/>
+                </group>
+                <field name="note"/>
+            </document>
+        </field>
+    </record>
+
     <record id="view_order_form" model="ir.ui.view">
         <field name="name">sale.order.form</field>
         <field name="model">sale.order</field>
         <field name="arch" type="xml">
             <form string="Sales Order">
                 <header>
-                    <button name="confirm" string="Confirm" type="object" class="btn-primary" invisible="state != 'draft'" help="The goods are asked of the warehouse: its delivery is made."/>
-                    <button name="action_draft" string="Set to Draft" type="object" invisible="state != 'cancel'"/>
-                    <button name="action_cancel" string="Cancel" type="object" invisible="state == 'cancel'" confirm="Cancel this order? What is not delivered yet is cancelled with it. What was delivered stays delivered."/>
-                    <field name="state" widget="statusbar" statusbar_visible="draft,sale"/>
+                    <button name="confirm" string="Confirm" type="object" class="btn-primary" invisible="state not in ('draft', 'sent')" help="The goods are asked of the warehouse: its delivery is made."/>
+                    <button name="%(email_quotation)d" document="%(document_order)d" string="Send by Email" type="email" invisible="state not in ('draft', 'sent')" help="Gets an email to the customer ready, with the quotation as a PDF, for you to read and send."/>
+                    <button name="%(email_order)d" document="%(document_order)d" string="Send by Email" type="email" invisible="state != 'sale'" help="Gets an email to the customer ready, with the order as a PDF, for you to read and send."/>
+                    <button name="action_quotation_sent" string="Mark as Sent" type="object" invisible="state != 'draft'" help="The customer has this quotation."/>
+                    <button name="action_lock" string="Lock" type="object" invisible="state != 'sale' or locked" groups="sale.group_sale_manager" help="Nothing of the order changes until a Sales administrator unlocks it."/>
+                    <button name="action_unlock" string="Unlock" type="object" invisible="not locked" groups="sale.group_sale_manager"/>
+                    <button name="action_draft" string="Set to Quotation" type="object" invisible="state not in ('cancel', 'sent')"/>
+                    <button name="action_cancel" string="Cancel" type="object" invisible="state == 'cancel' or locked" confirm="Cancel this order? What is not delivered yet is cancelled with it. What was delivered stays delivered."/>
+                    <field name="state" widget="statusbar" statusbar_visible="draft,sent,sale"/>
                 </header>
                 <sheet>
                     <div name="button_box">
@@ -71,46 +141,74 @@
                         </button>
                     </div>
                     <field name="partner_credit_warning" nolabel="1" decoration-warning="1" invisible="not partner_credit_warning"/>
+                    <h1>
+                        <field name="name" readonly="1" invisible="name == 'New'"/>
+                    </h1>
                     <group>
-                        <group name="order">
-                            <field name="name" readonly="1"/>
-                            <field name="partner_id" readonly="state != 'draft'"/>
-                            <field name="partner_email"/>
-                            <field name="date_order"/>
-                            <field name="validity_date"/>
-                            <field name="company_id" groups="base.group_multi_company"/>
+                        <group name="customer">
+                            <field name="partner_id" readonly="state not in ('draft', 'sent')"/>
+                            <field name="partner_shipping_id" readonly="state == 'cancel' or locked"/>
+                            <field name="pricelist_id" groups="sale.group_product_pricelist" readonly="state not in ('draft', 'sent')"/>
+                            <field name="pricelist_id" groups="!sale.group_product_pricelist" invisible="1"/>
+                            <field name="currency_id" groups="sale.group_product_pricelist"/>
+                            <field name="client_order_ref"/>
+                            <field name="company_id" groups="base.group_multi_company" readonly="locked"/>
                         </group>
-                        <group name="delivery">
-                            <field name="partner_shipping_id" readonly="state == 'cancel'"/>
-                            <field name="warehouse_id" readonly="state != 'draft'"/>
+                        <group name="dates">
+                            <field name="is_expired" invisible="1"/>
+                            <field name="validity_date" invisible="state not in ('draft', 'sent')" decoration-danger="is_expired"/>
+                            <field name="date_order" invisible="state == 'sale'"/>
                             <field name="date_confirmed" invisible="not date_confirmed"/>
+                            <field name="commitment_date" readonly="state == 'cancel' or locked"/>
+                            <field name="expected_date" invisible="not expected_date"/>
                             <field name="delivery_status" invisible="not delivery_status"/>
-                        </group>
-                        <group name="amounts">
-                            <field name="amount"/>
-                            <field name="total_amount"/>
-                            <field name="amount_total"/>
+                            <field name="locked" invisible="not locked"/>
                         </group>
                     </group>
                     <notebook>
                         <page string="Order Lines" name="lines">
-                            <field name="line_ids" readonly="state == 'cancel'" context="{'warehouse_id': warehouse_id}">
+                            <button name="%(action_sale_catalog)d" string="Catalog" type="action" invisible="state == 'cancel' or locked" help="Choose products from their pictures"/>
+                            <field name="line_ids" readonly="state == 'cancel' or locked" context="{'warehouse_id': warehouse_id, 'commitment_date': commitment_date, 'pricelist_id': pricelist_id or False}">
                                 <list editable="bottom">
-                                    <field name="product_id" domain="[('sale_ok', '=', True)]" readonly="id and parent.state == 'sale'"/>
+                                    <field name="product_id" domain="[('sale_ok', '=', True)]" readonly="id and not product_updatable"/>
+                                    <field name="product_updatable" column_invisible="1"/>
                                     <field name="name"/>
                                     <field name="product_uom_qty"/>
                                     <field name="product_uom_category_id" column_invisible="1"/>
-                                    <field name="product_uom_id" domain="[('category_id', '=', product_uom_category_id)]" readonly="id and parent.state == 'sale'"/>
+                                    <field name="product_uom_id" domain="[('category_id', '=', product_uom_category_id)]" readonly="id and not product_updatable"/>
                                     <field name="qty_available_today" column_invisible="parent.state == 'cancel'"/>
                                     <field name="virtual_available_at_date" column_invisible="parent.state == 'cancel'"/>
-                                    <field name="qty_delivered" column_invisible="parent.state == 'draft'"/>
+                                    <field name="qty_delivered_method" column_invisible="1"/>
+                                    <field name="qty_delivered" column_invisible="parent.state in ('draft', 'sent')" readonly="qty_delivered_method != 'manual'"/>
                                     <field name="customer_lead" optional="hide"/>
+                                    <field name="route_ids" widget="many2many_tags" optional="hide" groups="stock.group_stock_multi_locations"/>
                                     <field name="price"/>
                                     <field name="price_proposed" column_invisible="1"/>
+                                    <field name="discount" optional="show" groups="sale.group_discount_per_so_line"/>
                                     <field name="price_subtotal" widget="monetary"/>
                                 </list>
                             </field>
+                            <group class="totals">
+                                <field name="total_amount" string="Subtotal" invisible="not amount"/>
+                                <field name="amount" readonly="1" invisible="not amount"/>
+                                <field name="amount_total" string="Total"/>
+                            </group>
+                            <button name="%(action_sale_order_discount)d" string="Discount" type="action" invisible="not id or state == 'cancel' or locked" groups="sale.group_discount_per_so_line" help="Gives every line a discount, or takes an amount off the whole order."/>
                             <field name="note" nolabel="1" placeholder="Terms and conditions"/>
+                        </page>
+                        <page string="Other Information" name="other">
+                            <group>
+                                <group string="Sales" name="sales">
+                                    <field name="user_id"/>
+                                    <field name="partner_email"/>
+                                    <field name="amount" readonly="locked"/>
+                                </group>
+                                <group string="Delivery" name="delivery">
+                                    <field name="warehouse_id" readonly="state not in ('draft', 'sent')"/>
+                                    <field name="picking_policy" readonly="state not in ('draft', 'sent')"/>
+                                    <field name="effective_date" invisible="not effective_date"/>
+                                </group>
+                            </group>
                         </page>
                     </notebook>
                 </sheet>
@@ -132,40 +230,6 @@
         </field>
     </record>
 
-    <!-- What a quotation or an order says on paper. -->
-    <record id="document_order" model="ir.ui.view">
-        <field name="name">sale.order.document</field>
-        <field name="model">sale.order</field>
-        <field name="arch" type="xml">
-            <document string="Quotation / Order" address="partner_id" lang="partner_id.lang">
-                <title string="Quotation" domain="[('state', '=', 'draft')]"><field name="name"/></title>
-                <title string="Order" domain="[('state', '=', 'sale')]"><field name="name"/></title>
-                <title string="Cancelled Order" domain="[('state', '=', 'cancel')]"><field name="name"/></title>
-                <group>
-                    <field name="date_order" string="Date" widget="date"/>
-                    <field name="validity_date" string="Valid until"/>
-                    <field name="user_id"/>
-                    <field name="partner_shipping_id" string="Deliver to"/>
-                </group>
-                <field name="line_ids">
-                    <list>
-                        <field name="name" string="Description"/>
-                        <field name="product_uom_qty"/>
-                        <field name="product_uom_id"/>
-                        <field name="price" widget="monetary"/>
-                        <field name="price_subtotal" widget="monetary"/>
-                    </list>
-                </field>
-                <group class="totals">
-                    <field name="total_amount" string="Subtotal" widget="monetary" domain="[('amount', '!=', 0)]"/>
-                    <field name="amount" widget="monetary" domain="[('amount', '!=', 0)]"/>
-                    <field name="amount_total" string="Total" widget="monetary"/>
-                </group>
-                <field name="note"/>
-            </document>
-        </field>
-    </record>
-
     <record id="view_order_list" model="ir.ui.view">
         <field name="name">sale.order.list</field>
         <field name="model">sale.order</field>
@@ -180,7 +244,10 @@
                 <field name="warehouse_id" optional="hide"/>
                 <field name="state"/>
                 <field name="delivery_status" widget="badge" decoration-success="delivery_status == 'full'" decoration-warning="delivery_status == 'partial'" decoration-info="delivery_status in ['pending', 'started']"/>
-                <field name="total_amount" sum="Total"/>
+                <field name="total_amount" sum="Total" groups="!sale.group_product_pricelist"/>
+                <field name="total_amount" groups="sale.group_product_pricelist"/>
+                <field name="currency_id" groups="sale.group_product_pricelist"/>
+                <field name="total_in_company" sum="Total" groups="sale.group_product_pricelist"/>
             </list>
         </field>
     </record>
@@ -193,8 +260,9 @@
                 <field name="name"/>
                 <field name="partner_id"/>
                 <field name="warehouse_id"/>
-                <filter name="draft" string="Draft" domain="[('state', '=', 'draft')]"/>
-                <filter name="confirmed" string="Confirmed" domain="[('state', '=', 'sale')]"/>
+                <filter name="draft" string="Quotations" domain="[('state', 'in', ['draft', 'sent'])]"/>
+                <filter name="expired" string="Expired" domain="[('state', 'in', ['draft', 'sent']), ('validity_date', '&lt;', 'today')]"/>
+                <filter name="confirmed" string="Sales Orders" domain="[('state', '=', 'sale')]"/>
                 <filter name="to_deliver" string="To Deliver" domain="[('state', '=', 'sale'), ('delivery_status', 'in', ['pending', 'started', 'partial'])]"/>
                 <filter name="delivered" string="Fully Delivered" domain="[('delivery_status', '=', 'full')]"/>
                 <filter name="cancelled" string="Cancelled" domain="[('state', '=', 'cancel')]"/>
@@ -213,7 +281,7 @@
             <graph string="Orders">
                 <field name="partner_id"/>
                 <field name="state"/>
-                <field name="total_amount" type="measure"/>
+                <field name="total_in_company" string="Total" type="measure"/>
             </graph>
         </field>
     </record>
@@ -224,7 +292,7 @@
             <pivot string="Orders">
                 <field name="partner_id" type="row"/>
                 <field name="state" type="col"/>
-                <field name="total_amount" type="measure"/>
+                <field name="total_in_company" string="Total" type="measure"/>
             </pivot>
         </field>
     </record>
@@ -237,6 +305,23 @@
         <field name="arch" type="xml">
             <xpath expr="//form" position="inside">
                 <app name="sale" string="Sales">
+                    <block title="Quotations and Orders" name="quotation_order_setting_container">
+                        <setting id="security_lead">
+                            <field name="security_lead"/>
+                        </setting>
+                        <setting id="quotation_validity_days">
+                            <field name="quotation_validity_days"/>
+                        </setting>
+                        <setting id="group_discount_per_so_line">
+                            <field name="group_discount_per_so_line"/>
+                        </setting>
+                        <setting id="group_product_pricelist">
+                            <field name="group_product_pricelist"/>
+                        </setting>
+                        <setting id="group_auto_done_setting">
+                            <field name="group_auto_done_setting"/>
+                        </setting>
+                    </block>
                     <block title="Customers" name="customers_setting_container">
                         <setting id="use_credit_limit">
                             <field name="use_credit_limit"/>
@@ -250,15 +335,60 @@
         </field>
     </record>
 
+    <record id="view_route_form" model="ir.ui.view">
+        <field name="name">stock.route.form.sale</field>
+        <field name="model">stock.route</field>
+        <field name="inherit_id" ref="stock.view_route_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='warehouse_selectable']" position="after">
+                <field name="sale_selectable"/>
+            </xpath>
+        </field>
+    </record>
+
     <record id="action_orders" model="ir.actions.act_window">
         <field name="name">Orders</field>
         <field name="res_model">sale.order</field>
         <field name="view_mode">list,graph,pivot,activity,form</field>
-        <field name="help" type="html"><p>No orders yet. Create one and add its lines.</p></field>
+        <field name="domain">[('state', '=', 'sale')]</field>
+        <field name="help" type="html"><p>Nothing was sold yet.</p><p>Make a quotation: once it is confirmed it stands here.</p></field>
+    </record>
+
+    <!-- Every order, with those that are still quotations picked out until somebody takes the filter away. -->
+    <record id="action_quotations" model="ir.actions.act_window">
+        <field name="name">Quotations</field>
+        <field name="res_model">sale.order</field>
+        <field name="view_mode">list,graph,pivot,activity,form</field>
+        <field name="context">{'search_default_draft': 1}</field>
+        <field name="help" type="html"><p>No quotation yet.</p><p>Once the customer accepts one it is confirmed, and its delivery is made.</p></field>
+    </record>
+    <record id="action_sale_products" model="ir.actions.act_window">
+        <field name="name">Products</field>
+        <field name="res_model">product.product</field>
+        <field name="view_mode">kanban,list,form</field>
+        <field name="domain">[('sale_ok', '=', True)]</field>
+        <field name="help" type="html"><p>No product can be sold yet.</p></field>
+    </record>
+    <record id="action_sale_report" model="ir.actions.act_window">
+        <field name="name">Sales Analysis</field>
+        <field name="res_model">sale.order</field>
+        <field name="view_mode">graph,pivot,list</field>
+        <field name="domain">[('state', '=', 'sale')]</field>
+        <field name="help" type="html"><p>Nothing was sold yet.</p></field>
     </record>
 
     <menuitem id="menu_sale_root" name="Sales" sequence="20" web_icon="sale,static/icon.svg" groups="sale.group_sale_salesman">
-        <menuitem id="menu_orders" action="action_orders" sequence="1"/>
-        <menuitem id="menu_customers" name="Customers" action="contacts.action_partners" sequence="2"/>
+        <menuitem id="menu_sale_orders" name="Orders" sequence="10">
+            <menuitem id="menu_sale_quotations" action="action_quotations" sequence="10"/>
+            <menuitem id="menu_orders" action="action_orders" sequence="20"/>
+            <menuitem id="menu_customers" name="Customers" action="contacts.action_partners" sequence="30"/>
+        </menuitem>
+        <menuitem id="menu_sale_products" name="Products" sequence="20">
+            <menuitem id="menu_sale_product" action="action_sale_products" sequence="10"/>
+            <menuitem id="menu_sale_pricelist" action="action_pricelist" sequence="20" groups="sale.group_product_pricelist"/>
+        </menuitem>
+        <menuitem id="menu_sale_reporting" name="Reporting" sequence="30" groups="sale.group_sale_manager">
+            <menuitem id="menu_sale_report" name="Sales" action="action_sale_report" sequence="10"/>
+        </menuitem>
     </menuitem>
 </odoo>

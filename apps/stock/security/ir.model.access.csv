@@ -56,6 +56,7 @@ access_stock_return_picking_user,stock.return.picking user,model_stock_return_pi
 access_stock_return_picking_line_user,stock.return.picking.line user,model_stock_return_picking_line,group_stock_user,1,1,1,0
 access_stock_put_in_pack_user,stock.put.in.pack user,model_stock_put_in_pack,group_stock_user,1,1,1,0
 access_stock_put_in_pack_line_user,stock.put.in.pack.line user,model_stock_put_in_pack_line,group_stock_user,1,1,0,0
+access_stock_add_to_wave_user,stock.add.to.wave user,model_stock_add_to_wave,group_stock_user,1,1,1,0
 access_stock_quant_relocate_manager,stock.quant.relocate manager,model_stock_quant_relocate,group_stock_manager,1,1,1,0
 access_stock_change_product_qty_user,stock.change.product.qty user,model_stock_change_product_qty,group_stock_user,1,1,1,0
 access_stock_correction_user,stock.correction user,model_stock_correction,group_stock_user,1,0,0,0
@@ -70,3 +71,10 @@ access_stock_picking_batch_user,stock.picking.batch user,model_stock_picking_bat
 access_stock_picking_batch_manager,stock.picking.batch manager,model_stock_picking_batch,group_stock_manager,0,0,0,1
 access_stock_picking_batch_line_user,stock.picking.batch.line user,model_stock_picking_batch_line,group_stock_picking_batch,1,1,0,0
 access_stock_picking_batch_line_slot_user,stock.picking.batch.line.slot user,model_stock_picking_batch_line_slot,group_stock_picking_batch,1,1,0,0
+access_product_replenish_stock_manager,product.replenish stock manager,model_product_replenish,group_stock_manager,1,1,1,0
+access_stock_orderpoint_snooze_stock_manager,stock.orderpoint.snooze stock manager,model_stock_orderpoint_snooze,group_stock_manager,1,1,1,0
+access_stock_replenishment_info_stock_manager,stock.replenishment.info stock manager,model_stock_replenishment_info,group_stock_manager,1,1,1,0
+access_stock_warehouse_orderpoint_stock_user,stock.warehouse.orderpoint stock user,model_stock_warehouse_orderpoint,group_stock_user,1,0,0,0
+access_stock_warehouse_orderpoint_stock_manager,stock.warehouse.orderpoint stock manager,model_stock_warehouse_orderpoint,group_stock_manager,1,1,1,1
+access_product_label_layout_stock_user,product.label.layout stock user,model_product_label_layout,group_stock_user,1,1,0,0
+access_product_label_layout_line_stock_user,product.label.layout.line stock user,model_product_label_layout_line,group_stock_user,1,0,0,0

@@ -7,6 +7,7 @@
 #include "mail/Mail.h"
 #include "mail/MailPermission.h"
 #include "mail/MailServer.h"
+#include "mail/MailWords.h"
 #include "mail/wire/Connection.h"
 #include "mail/wire/Smtp.h"
 #include "mail/wire/Web.h"
@@ -224,6 +225,10 @@ std::string FMailPermission::Begin(const FRecordset& Provider, std::string_view 
 	if (At.Get("client_id").AsStr().empty() || !At.Get("has_secret").AsBool())
 	{
 		throw FError(FLocText::Format(LOCTEXT("NotRegistered", "Strata is not registered with {0} yet. Whoever looks after the settings does that under Settings, Mail Providers."), At.Get("name").AsStr()));
+	}
+	if (RedirectOf(At).empty())
+	{ // the provider would have nowhere to send the person back to
+		throw FError(LOCTEXT("NoAddressOfOurs", "Strata does not know its own address yet, which the provider sends you back to. It learns it when an administrator logs in over https at the address everybody uses."));
 	}
 	if (const std::string Wrong = Cast<FMailProvider>(At).WrongAddresses(); !Wrong.empty())
 	{ // one kept from before this was asked

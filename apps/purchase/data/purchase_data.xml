@@ -8,4 +8,53 @@
         <field name="padding">5</field>
         <field name="company_id" eval="False"/>
     </record>
+
+    <!-- What a vendor reads above the request or the order; change it under Settings, Email Texts. -->
+    <record id="email_request" model="mail.template">
+        <field name="name">Purchase: ask for a quotation</field>
+        <field name="model">purchase.order</field>
+        <field name="subject">{{company_id}}: request for quotation {{name}}</field>
+        <field name="body">Hello {{partner_id}},
+
+Please send us your prices and delivery times for what our request {{name}} lists. You find it as a PDF with this email.
+
+You can answer this email.
+
+{{user_id}}
+{{company_id}}</field>
+    </record>
+    <record id="email_order" model="mail.template">
+        <field name="name">Purchase: send an order</field>
+        <field name="model">purchase.order</field>
+        <field name="subject">{{company_id}}: purchase order {{name}}</field>
+        <field name="body">Hello {{partner_id}},
+
+Here is our purchase order {{name}}, for {{amount_untaxed}} in all. You find it as a PDF with this email. We expect the goods by {{date_planned}}.
+
+Please confirm that you got it by answering this email.
+
+{{user_id}}
+{{company_id}}</field>
+    </record>
+    <record id="email_reminder" model="mail.template">
+        <field name="name">Purchase: remind the vendor</field>
+        <field name="model">purchase.order</field>
+        <field name="subject">{{company_id}}: reminder of purchase order {{name}}</field>
+        <field name="body">Hello {{partner_id}},
+
+We expect the goods of our purchase order {{name}} by {{date_planned}}.
+
+Please answer this email and tell us whether they will come on time.
+
+{{user_id}}
+{{company_id}}</field>
+    </record>
+
+    <record id="ir_cron_remind_vendors" model="ir.cron">
+        <field name="name">Purchase: remind vendors of what they are to deliver</field>
+        <field name="model">purchase.order</field>
+        <field name="method">_cron_remind_vendors</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">hours</field>
+    </record>
 </odoo>

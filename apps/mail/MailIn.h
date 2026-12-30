@@ -71,7 +71,7 @@ struct FFetchServer : Strata::TModel<FFetchServer>
 	Strata::FChar SignedIn = Char("signed_in").String("Signed in as").Compute("_compute_signed_in").Depends({"permission_id"});
 	Strata::FText Certificate = Text("certificate").Help("Only for a server that signs its own certificate: that certificate, as a text that begins with BEGIN CERTIFICATE.");
 	Strata::FInteger Priority = Integer("priority").Default(5);
-	Strata::FBoolean Active = Boolean("active").Default(true);
+	Strata::FBoolean Active = Boolean("active").Default(true).Help("Off: nothing is fetched from it.");
 	Strata::FDatetime Date = Datetime("date").String("Last looked").Readonly();
 	Strata::FText ErrorMessage = Text("error_message").String("What went wrong").Readonly();
 	Strata::FText Note = Text("note").String("Look into it").Readonly();
@@ -81,7 +81,7 @@ struct FFetchServer : Strata::TModel<FFetchServer>
 
 	Strata::FConstraint PortInRange = Check("check_port", Strata::FDomain{{.Field = "port", .OperatorCode = ST_GT, .Value = 0}, {.Field = "port", .OperatorCode = ST_LT, .Value = 65536}}, "A port is a number from 1 to 65535.");
 
-	static constexpr Mail::FServerFields Fields{.Host = "server", .Port = "port", .Encryption = "encryption", .User = "user", .Password = "password", .Sealed = "sealed", .Certificate = "certificate", .ProviderHost = "imap_host"};
+	static constexpr Mail::FServerFields Fields{.Host = "server", .Port = "port", .Encryption = "encryption", .User = "user", .Password = "password", .Sealed = "sealed", .Certificate = "certificate", .ProviderHost = "imap_host", .UsualPorts = "TLS 993, STARTTLS 143", .bAlwaysLogin = true};
 
 	STRATA_METHOD("_compute_nothing", ComputeNothing)
 	void ComputeNothing_Implementation()
@@ -166,6 +166,7 @@ struct FFetchServer : Strata::TModel<FFetchServer>
 			}
 		}
 		const bool bDone = Super(Vals);
+		Mail::ForgetPasswords(*this, Fields, Vals);
 		if (!Elsewhere.empty())
 		{
 			Strata::Base::Write(Env().Sudo()["fetchmail.server"].Browse(Elsewhere.data(), Strata::NumberAs<uint32_t>(Elsewhere.size())), Env().Vals({{"edition", 0}, {"next_number", 0}}));
@@ -175,6 +176,16 @@ struct FFetchServer : Strata::TModel<FFetchServer>
 			SwitchFetching();
 		}
 		return bDone;
+	}
+
+	STRATA_CONSTRAINS("_check_reach", CheckReach, "server", "email")
+	void CheckReach_Implementation()
+	{
+		for (const FFetchServer& One : *this)
+		{
+			Mail::RequireServerName(One.Server.Get());
+			Mail::RequireAddress(One.Address.Get());
+		}
 	}
 
 	// Connects and logs in, and fetches nothing. Throws what is wrong.

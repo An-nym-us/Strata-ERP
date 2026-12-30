@@ -116,7 +116,7 @@ namespace
 			CHECK_EQ(Env.Ref("base.group_erp_manager").Related("implied_ids").Ids(), (std::vector<st_id>{Env.Ref("base.group_user").Id(), Env.Ref("base.group_partner_manager").Id()}));
 			CHECK_EQ(Env.Ref("base.group_user").Related("implied_by_ids").Ids(), (std::vector<st_id>{Env.Ref("base.group_partner_manager").Id(), Env.Ref("base.group_erp_manager").Id()}));
 			const FRecordset Rows = Base::Search(Env["ir.model.access"], FDomain{});
-			CHECK_EQ(Rows.Num(), 52U);
+			CHECK_EQ(Rows.Num(), 53U);
 			CHECK_EQ(Base::Search(Env["ir.model.access"], FDomain{{"mode", ST_NE, "allow"}}).Num(), 0U);
 			const FRecordset Managers = Env.Ref("base.access_res_users_group_erp_manager");
 			CHECK(Managers.Get("perm_unlink").AsBool() && Managers.Get("group_id").AsInt() == Env.Ref("base.group_erp_manager").Id());

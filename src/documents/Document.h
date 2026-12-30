@@ -17,7 +17,8 @@ namespace Strata::Documents
 	struct FColumn
 	{
 		std::string Label;
-		bool bRight = false; // a number: its figures stand under each other
+		bool bRight = false;   // a number: its figures stand under each other
+		bool bBarcode = false; // its texts as bars, each above its text
 	};
 
 	// One part of it, in the order the layout has them.
@@ -28,20 +29,24 @@ namespace Strata::Documents
 			Facts,  // "Date: 14 December 2026", side by side
 			Table,  // lines under headings
 			Totals, // at the right end, the last one the sum of all
-			Words   // a text, with a heading or none
+			Words,  // a text, with a heading or none
+			Barcode // a text as bars (Barcode.h), itself below them
 		};
 		EKind Kind = EKind::Words;
 		std::string Heading{}, Text{};
 		std::vector<FFact> Facts{}; // of Facts and Totals
 		std::vector<FColumn> Columns{};
 		std::vector<std::vector<std::string>> Rows{};
+		bool bLarge = false; // of Words, on a label: larger than the rest, as a price is
 	};
 
 	struct FDocument
 	{
-		std::string Title{}; // "Quotation S00012"
+		std::string Title{};   // "Quotation S00012"
+		std::string Barcode{}; // drawn beside the title
 		std::vector<std::string> Addressee{};
 		std::vector<FPart> Parts{};
+		uint32_t Copies = 1; // of a label
 	};
 
 	// Whose documents they are, as printed on every page.

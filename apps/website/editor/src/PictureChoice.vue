@@ -1,44 +1,44 @@
 <script>
-// Choosing a picture: one of the website's own drawings, shown in its colours, or one people added; and adding one, chosen
-// from the computer or dropped here.
-import { computed, ref } from 'vue'
-import { FileThumb, StudioIcon, api, attempt, inTurn, notify, sure, t, useAdding, useDropping, useSide } from 'studio-kit'
+// Choosing a picture: one of the website's own drawings, shown in its colours and found by what is on it, or one people added;
+// adding one, chosen from the computer or dropped here; and cutting the one that is chosen (CutPicture.vue).
+import { computed, ref, watch } from 'vue'
+import { StudioIcon, attempt, inTurn, t, useDropping, useSide } from 'studio-kit'
 
+import CutPicture from './CutPicture.vue'
+import OwnPicture from './OwnPicture.vue'
+import SendingLines from './SendingLines.vue'
 import { pictureAddress } from './looks.js'
-import { keepPicture, nameOf, sized } from './pictures.js'
+import { addPicture, addingPictures, canCut, forgetPicture, isUnknown, nameOf, picturesAmong } from './pictures.js'
+import { drawingWords, finderOf, firstWord } from './search-words.js'
 
-const MANY = 8 // more are searched
+const MANY = 8 // so many are searched, and of the added ones more are shown when somebody asks for all
 
 export default {
   name: 'PictureChoice',
-  components: { FileThumb, StudioIcon },
-  props: { label: String, modelValue: String, none: Boolean, onlyAdded: Boolean },
+  components: { CutPicture, OwnPicture, SendingLines, StudioIcon },
+  props: { label: String, modelValue: String, none: Boolean, onlyAdded: Boolean, showsAll: Boolean, hint: { type: String, default: '' } },
   emits: ['update:modelValue'],
 
-  setup(_props, { emit, expose }) {
+  setup(props, { emit, expose }) {
     expose({})
     const site = useSide()
     const input = ref(null)
     const wanted = ref('')
     const readying = ref(false)
-    if (!site.own.length) {
-      attempt(site.readOwn)
-    }
-    const adding = useAdding(async (sent) => {
-      const made = await keepPicture(sent)
-      site.own = [made, ...site.own]
-      emit('update:modelValue', nameOf(made))
-    })
+    const read = () => attempt(site.readOwn)
+    watch(
+      () => props.modelValue,
+      (name) => (!site.own.length || isUnknown(site.own, name)) && read(),
+      { immediate: true },
+    )
+    const adding = addingPictures(site, (name) => emit('update:modelValue', name))
     const add = (files) =>
       attempt(async () => {
-        const pictures = [...files].filter((file) => file.type.startsWith('image/'))
-        if (!pictures.length) {
-          notify(t('Choose a picture: a PNG, JPEG, WebP or GIF file'))
-        }
+        const pictures = picturesAmong(files)
         readying.value = true
         try {
           // One after the other: they are shown in the order they were chosen, and a large one takes much memory while it is read.
-          await inTurn(pictures, async (picture) => adding.add([await sized(picture)]))
+          await inTurn(pictures, (picture) => addPicture(adding, picture))
         } finally {
           readying.value = false
         }
@@ -47,28 +47,43 @@ export default {
       add(event.target.files)
       event.target.value = ''
     }
-    const forget = (picture) =>
-      attempt(async () => {
-        if (await sure(t('Delete the picture "{0}"? It is gone for good, also from older versions of your pages.', picture.name), t('Delete'), true)) {
-          await api.model('website.picture', 'unlink', { ids: [picture.id] })
-          site.own = site.own.filter((one) => one.id !== picture.id)
-        }
-      })
+    const forget = (picture) => forgetPicture(site, picture)
     const dropping = useDropping(add)
-    const found = computed(() => site.own.filter((one) => one.name.toLowerCase().includes(wanted.value.trim().toLowerCase())))
-    return { adding, chosen, drag: dropping.drag, dropping, forget, found, input, MANY, nameOf, pictureAddress, readying, site, t, wanted }
+    const isChosen = (picture) => nameOf(picture) === props.modelValue
+    const words = drawingWords()
+    const titleOf = (name) => firstWord(words, name)
+    const wordsOf = (name) => [words[name] || name]
+    const drawings = computed(() => {
+      const names = props.onlyAdded ? [] : site.kit.pictures
+      const fitsOurs = finderOf(wanted.value, names.map(wordsOf))
+      return names.filter((name) => fitsOurs(...wordsOf(name)))
+    })
+    const fits = computed(() => finderOf(wanted.value, site.own.map((one) => [one.name])))
+    // A part of a picture is found where its original is cut; here only the one that is chosen stands beside it.
+    const found = computed(() => site.own.filter((one) => (!one.original_id || isChosen(one)) && fits.value(one.name)))
+    const isMany = computed(() => site.own.length + (props.onlyAdded ? 0 : site.kit.pictures.length) >= MANY)
+    const all = ref(false)
+    const shown = computed(() => (all.value || props.showsAll || wanted.value.trim() ? found.value : found.value.filter((one, at) => at < MANY || isChosen(one))))
+    const toCut = computed(() => site.own.find((one) => isChosen(one) && canCut(one)))
+    const cutting = ref(null) // the picture the window is open for
+    return { adding, all, chosen, cutting, drag: dropping.drag, drawings, dropping, forget, found, input, isChosen, isMany, MANY, nameOf, pictureAddress, readying, shown, site, t, titleOf, toCut, wanted }
   },
 }
 </script>
 
 <template>
   <div class="st-row ws-pictures" :class="{over: drag.over}" @dragenter="dropping.enter" @dragover="dropping.enter" @dragleave="dropping.leave" @drop="dropping.let"><span class="st-label">{{ label }}</span>
-    <button type="button" class="st-button ws-add-picture" @click="input.click()"><StudioIcon name="picture" />{{ readying ? t('One moment…') : t('Add your own') }}</button>
+    <div class="ws-add-picture ws-buttons"><button type="button" class="st-button" @click="input.click()"><StudioIcon name="picture" />{{ readying ? t('One moment…') : t('Add your own') }}</button>
+      <button v-if="toCut" type="button" class="st-button" aria-haspopup="dialog" :title="t('Cut or turn the picture that is chosen')" @click="cutting = toCut"><StudioIcon name="crop" />{{ t('Cut or turn') }}</button></div>
     <input ref="input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden @change="chosen">
-    <p v-for="job in adding.jobs" :key="job.key" class="st-hint ws-sending"><span>{{ job.problem || job.name }}</span><progress v-if="!job.problem" :max="job.size" :value="job.sent" /><button type="button" class="quiet st-button" @click="job.problem ? adding.again(job) : adding.drop(job)">{{ job.problem ? t('Try again') : t('Stop') }}</button></p>
-    <input v-if="site.own.length > MANY" v-model="wanted" class="st-find ws-find" type="search" :placeholder="t('Find a picture')" :aria-label="t('Find a picture')">
+    <SendingLines :adding="adding" />
+    <input v-if="isMany" v-model="wanted" class="st-find ws-find" type="search" :placeholder="t('Find a picture')" :aria-label="t('Find a picture')">
     <div class="ws-arts" role="group" :aria-label="label">
-      <span v-for="picture in found" :key="picture.id" class="ws-own"><button type="button" :class="{on: modelValue === nameOf(picture)}" :aria-pressed="modelValue === nameOf(picture)" :title="picture.name" @click="$emit('update:modelValue', nameOf(picture))"><FileThumb :file="picture.picture" /></button><button type="button" class="ws-forget" :title="t('Delete this picture')" :aria-label="t('Delete the picture {0}', picture.name)" @click="forget(picture)"><StudioIcon name="x" :size="12" /></button></span>
-      <button v-for="name in onlyAdded ? [] : site.kit.pictures" v-show="!wanted" :key="name" type="button" :class="{on: modelValue === name}" :aria-pressed="modelValue === name" :title="name" @click="$emit('update:modelValue', name)"><img :src="pictureAddress(site.theme(), name)" :alt="name" loading="lazy"></button>
-      <button v-if="none" type="button" :class="{on: !modelValue}" :aria-pressed="!modelValue" @click="$emit('update:modelValue', '')">{{ t('None') }}</button></div></div>
+      <OwnPicture v-for="picture in shown" :key="picture.id" :picture="picture" :chosen="isChosen(picture)" @choose="$emit('update:modelValue', nameOf(picture))" @forget="forget(picture)" />
+      <button v-if="!showsAll && !wanted.trim() && found.length > MANY" type="button" @click="all = !all">{{ all ? t('Fewer') : t('All {0}', found.length) }}</button>
+      <button v-for="name in drawings" :key="name" type="button" :class="{on: modelValue === name}" :aria-pressed="modelValue === name" :title="titleOf(name)" @click="$emit('update:modelValue', name)"><img :src="pictureAddress(site.theme(), name)" :alt="titleOf(name)" loading="lazy"></button>
+      <button v-if="none" type="button" :class="{on: !modelValue}" :aria-pressed="!modelValue" @click="$emit('update:modelValue', '')">{{ t('None') }}</button></div>
+    <small v-if="wanted.trim() && !shown.length && !drawings.length" role="status">{{ t('No picture is called that.') }}</small>
+    <small v-if="hint">{{ hint }}</small>
+    <CutPicture v-if="cutting" :picture="cutting" @chosen="$emit('update:modelValue', $event)" @close="cutting = null" /></div>
 </template>

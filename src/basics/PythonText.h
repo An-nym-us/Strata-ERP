@@ -32,8 +32,8 @@ namespace Strata::Core
 	};
 
 	// What a text says; an FError says where it is not the Python that is understood. ref('app.id') is the number
-	// `RecordId` gives for it, or refused without one.
-	FPythonValue ReadPython(std::string_view Source, const std::function<int64_t(std::string_view)>& RecordId = {});
+	// `RecordId` gives for it, or refused without one. `Attribute`: where the text stood, for what is wrong with it.
+	FPythonValue ReadPython(std::string_view Source, const std::function<int64_t(std::string_view)>& RecordId = {}, std::string_view Attribute = "eval");
 	// A value written as Python in a view or an action ("[('state', '=', 'draft')]",
 	// "{'default_type': 'out'}") as JSON text; false when it is more than plain values.
 	bool PythonToJson(std::string_view Source, std::string& Json);

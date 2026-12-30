@@ -12,8 +12,19 @@ import { APP_BRANCH, appMayChange } from '../frozen.mjs'
 import { interfaceProblems, ownersIn, packed, release } from '../interface.mjs'
 import { filesLike, read } from '../lib.mjs'
 import { includeProblems, included } from '../parts.mjs'
-import { STORE_OTHER_METHODS, STORE_READ_METHODS, declaredMethods, handWrittenMemory, heapSorts, methodSignatureProblems, programEndings, shownListProblems, silencedWarningProblems, storeMethodProblems, storeMethods, storeReadMethods, uncountedReads, unlistedTestProblems, unmarkedReads, wholeStructuresAsBytes } from '../rules.mjs'
+import { referenceText } from '../reference.mjs'
+import { STORE_OTHER_METHODS, STORE_READ_METHODS, declaredMethods, handWrittenMemory, heapSorts, methodSignatureProblems, programEndings, shownListProblems, silencedWarningProblems, storeMethodProblems, storeMethods, storeReadMethods, uncountedReads, unlistedTestProblems, unmarkedReads, unregisteredModels, viewsOfListsGone, wholeStructuresAsBytes } from '../rules.mjs'
 import { shownNames } from '../shown.mjs'
+import { emptyTextNamespace } from '../unused.mjs'
+
+test('a file that names a namespace for its texts and has no text is found', () => {
+  const named = '#define LOCTEXT_NAMESPACE "Stock"\n'
+  assert.equal(emptyTextNamespace(`${named}int A;\n`), true)
+  assert.equal(emptyTextNamespace(`${named}// LOCTEXT("A", "a")\n`), true)
+  assert.equal(emptyTextNamespace(`${named}auto A = LOCTEXT("A", "a");\n`), false)
+  assert.equal(emptyTextNamespace(`${named}auto A = NSLOCTEXT("Other", "A", "a");\n`), true)
+  assert.equal(emptyTextNamespace('  "LOCTEXT_NAMESPACE is missing"'), false)
+})
 
 test('the access check catches every IStore read, LoadApps included, and lets marked or non-read calls through', () => {
   const text = 'void F()\n{\n\tauto Apps = Env->Store().LoadApps();\n}'
@@ -53,6 +64,14 @@ test('a method name declared with two signatures is found; an extension of the s
   assert.equal(problems(declared('go', 'void Do_Implementation(int64_t One);'), 'TMethod<bool(int64_t)> Go{"go"};').length, 1)
   assert.deepEqual(problems(declared('go', 'void Do_Implementation();'), declared('come', 'bool Do_Implementation();')), [])
   assert.deepEqual(problems(declared('go', 'void Do_Implementation(const std::string& One);'), declared('go', 'void Do_Implementation(FSuper Super, std::string_view Other);')), [])
+})
+
+test('a model class its app does not register is named, wherever in the app the two stand', () => {
+  const declares = { file: 'apps/one/One.h', text: 'struct FFirst\n{\n\tSTRATA_MODEL_CLASS(FFirst)\n};\nstruct FSecond\n{\n\tSTRATA_MODEL_CLASS(FSecond)\n};' }
+  const registers = (names) => ({ file: 'apps/one/One.cpp', text: `\tApp.Register<${names}>();` })
+  assert.deepEqual(unregisteredModels([declares, registers('FFirst')]), ['apps/one/One.h:7 declares FSecond, which the app never registers: its fields and methods are not there'])
+  assert.deepEqual(unregisteredModels([declares, registers('FFirst,\n\t             FSecond')]), [])
+  assert.equal(unregisteredModels([declares, registers('FFirstOne, FSecond')]).length, 1)
 })
 
 test('a warning switched off in any of its spellings is refused, wherever it stands', () => {
@@ -236,6 +255,27 @@ test("gcc's strict-overflow and alloc-zero are lowered round outside code alone,
       assert.notEqual(problems(read(file).replace(`${include}\n`, `${include}\n${beside}\n`), file), 0, `${include} ${beside}`)
       assert.notEqual(problems(read(file).replace(`${include}\n`, `${beside}\n${include}\n`), file), 0, `${beside} ${include}`)
     }
+  }
+})
+
+test('no code of ours goes over a view of a list that is gone', () => {
+  for (const line of [
+    'for (const st_id Id : IsMany(Field.Type) ? IdsIn(CellValue(Field, Cell, 1)) : Detail::ListOf(&One, 1))',
+    '\t\tfor (const st_id Id : bOne ? Detail::ListOf(&One, 1) : Of(A, B)) {',
+    'for (const st_id Id : bAll ? Listed : TListView<const st_id>())',
+    'const TListView<const st_id> Ids = bOne ? Strata::Detail::ListOf(&One, 1) : IdsOf(Row);',
+  ]) {
+    assert.match(viewsOfListsGone('probe', `// one\n${line}`)[0] ?? '', /^probe:2 /u, line)
+  }
+  for (const line of [
+    'const std::vector<st_id> Ids = bMany ? IdsIn(Cell) : std::vector<st_id>{One};',
+    'for (const st_id Id : bMany ? IdsIn(Cell) : std::vector<st_id>{One})',
+    'for (const st_term& Term : Domain ? Detail::ListOf(Domain->terms, Domain->n) : std::span<const st_term>())',
+    'for (const wchar_t* const Word : Detail::ListOf(Wide.get(), Wide ? NumberAs<size_t>(Found) : 0))',
+    'for (const st_id Id : Core::IdsIn(Cell))',
+    '// for (const st_id Id : bMany ? IdsIn(Cell) : Detail::ListOf(&One, 1))',
+  ]) {
+    assert.deepEqual(viewsOfListsGone('probe', line), [], line)
   }
 })
 
@@ -426,6 +466,7 @@ test('an interface is kept at its release, and from then on only added to under 
     }
     writeFileSync(join(source, 'include/Strata/sdk/SdkText.h'), 'a header')
     writeFileSync(join(source, 'tests/fixtures/Kept.cpp'), 'an app')
+    writeFileSync(join(source, 'tests/fixtures/KeptFiles.cpp'), 'an app with files')
     abi(18, 18, ['one'])
     says() // nothing was released: no folder, and nothing to break
     abi(19, 18, ['one'])
@@ -488,4 +529,12 @@ test('JSON the server reads without counting it is found, but for the one reader
   assert.equal(uncountedReads('src/server/New.cpp', `${line} // not a body:`).length, 1)
   assert.equal(uncountedReads('src/server/New.cpp', '\t// as Core::ReadOutsideJson(Body) does').length, 0)
   assert.equal(uncountedReads('src/server/New.cpp', '\tconst auto In = Strata::ReadJson(Body);').length, 1)
+})
+
+test('the reference for app makers has what the headers offer, links from where it lies, and leaves out how they do it', () => {
+  const text = referenceText('../../')
+  for (const part of ['](../../README.md)', '## base/models/res_partner.h', '## Strata/Base.h', 'type `FResPartner` (model `res.partner`)', '  - fields: name (Char)']) {
+    assert.ok(text.includes(part), part)
+  }
+  assert.ok(!/type `Detail::|## Strata\/(?:Abi|Host|Server)\.h/u.test(text))
 })

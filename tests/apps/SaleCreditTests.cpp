@@ -83,6 +83,8 @@ namespace
 				CHECK_EQ(Warning(Order), "");
 				Base::Write(Order, Env.Vals({{"amount", 100.01}}));
 				CHECK(!Warning(Order).empty());
+				CHECK(Sale::MarkSent(Order));
+				CHECK(!Warning(Order).empty()); // sent, it is a quotation still
 				Base::Write(Buyer, Env.Vals({{"company_credit_limit", 0.0}}));
 				CHECK_EQ(Warning(Order), "");
 				Base::Write(Order, Env.Vals({{"amount", 0.0}}));

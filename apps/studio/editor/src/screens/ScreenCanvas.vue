@@ -1,39 +1,48 @@
 <script>
-// A screen of the ERP as people see it, with a sheet of glass over it: what is under the pointer is outlined, a click picks
-// it, and dragging takes it somewhere else. Nothing on the form itself can be pressed or typed in here.
-import { computed, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch } from 'vue'
+// A screen of the ERP as people see it, with a sheet of glass over it (pointing.js). Nothing on the screen itself can be pressed or
+// typed in here, nor reached with the keys: what stands on it is listed in the panel (PickList.vue). A form is shown with a record, and
+// what is there only at times is drawn pale where it is not there for that one.
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from 'vue'
 
 import { api } from '@client/server/api.js'
+import { nameOf } from '@client/shared/store.js'
 import { t } from '@client/shared/texts.js'
 import { holds } from '@client/views/pyexpr.js'
-import { listColumns } from '@client/views/views.js'
 import StudioIcon from '../kit/StudioIcon.vue'
-import { glassPresses, takeUp } from '../kit/dragging.js'
 import { useSide } from '../kit/own-side.js'
 import { copy } from '../kit/written.js'
-import { moved, rolesAt } from './changes.js'
-import { EditableNode } from './EditableNode.js'
+import { useOnPhone } from './on-phone.js'
+import { EditableList, EditableNode } from './EditableNode.js'
+import LaterLine from './LaterLine.vue'
+import NeedsDialog from './NeedsDialog.vue'
+import OtherRecord from './OtherRecord.vue'
+import PointingGlass from './PointingGlass.vue'
+import ScreenKinds from './ScreenKinds.vue'
 import SearchPaper from './SearchPaper.vue'
-import { isInside, keyOf, mayHold, movable, parentsOf, placeOf, searchList } from './places.js'
+import { whenAt } from './changes.js'
+import { isInside, parentsOf } from './places.js'
+import { usePointing } from './pointing.js'
 
-const VIEWS = { list: 'list-view', kanban: 'kanban-view', graph: 'graph-view', pivot: 'pivot-view', calendar: 'calendar-view', gantt: 'gantt-view' }
+const VIEWS = { list: EditableList, kanban: 'kanban-view', graph: 'graph-view', pivot: 'pivot-view', calendar: 'calendar-view', gantt: 'gantt-view' }
+const ALWAYS = ['1', 'True'] // what is hidden so is not there at any time
 
 export default {
   name: 'ScreenCanvas',
-  components: { EditableNode, SearchPaper, StudioIcon },
+  components: { EditableNode, LaterLine, NeedsDialog, OtherRecord, PointingGlass, ScreenKinds, SearchPaper, StudioIcon },
 
   setup(_props, { expose }) {
     expose({})
     const screen = useSide()
+    const seen = () => screen.later.seen
     const paper = ref(null)
-    const drawn = new Map() // each part that was drawn -> { node, elements } (EditableNode.js)
+    const drawn = new Map() // each part that was drawn -> { node or heading, elements } (EditableNode.js)
     let card = null // on a board: the card under the pointer, or the first; the others are drawn from the same elements
     provide('drawn', drawn)
     const answers = new Map() // what was asked of the server for this record: drawing the form anew asks nothing again
     const form = reactive({
       model: screen.model,
       fields: screen.fields,
-      arch: computed(() => screen.arch),
+      arch: computed(() => seen()),
       values: copy(screen.record.values),
       id: screen.record.id,
       locked: false,
@@ -56,29 +65,62 @@ export default {
       },
     })
     provide('form', form)
+    // Drawn anew, a form begins again with the record it is shown with, which may be another one, and with its lines.
+    watch(
+      () => screen.version,
+      () => Object.assign(form, { values: copy(screen.record.values), id: screen.record.id, lines: {}, lineFields: {} }),
+    )
+    const isChoosing = ref(false) // another record
+    const recordName = computed(() => (screen.kind === 'form' && screen.record?.id ? nameOf(screen.model, screen.record.id) : ''))
+    useOnPhone(() => screen.looking && screen.kind === 'form')
+
+    // ---- what is not shown for this record ----
+
+    // Whether an element of a form is drawn all the same: what Studio shows only at times, and what is picked with all it stands in. A
+    // column stays whatever its condition says, which is about each line.
+    function isPale(node) {
+      const { invisible } = node.attrs || {}
+      if (screen.kind !== 'form' || screen.looking || !invisible || ALWAYS.includes(invisible) || !holds(invisible, form.values)) {
+        return false
+      }
+      const own = screen.later.own.get(node)
+      const home = own && screen.homeOf(own)
+      return Boolean(home) && !home.lines && (isInside(parentsOf(screen.arch), screen.pickedNode(), own) || Boolean(whenAt(screen.homes, home, 'invisible')))
+    }
+    const withoutCondition = (node) => (isPale(node) ? { ...node, attrs: { ...node.attrs, invisible: '' } } : node)
+    // A notebook asks itself which of its tabs are there.
+    provide('drawnAs', (node) => (node.tag === 'notebook' && node.children.some(isPale) ? { ...withoutCondition(node), children: node.children.map(withoutCondition) } : withoutCondition(node)))
+    const isTabThere = (page) => isPale(page) || !holds(page.attrs.invisible, form.values)
+    // Whatever is picked, also from the list in the panel, is on a tab that is open.
+    function openTabs() {
+      const [picked, parents] = [screen.pickedNode(), parentsOf(seen())]
+      const [drawnOne] = [...screen.later.own].find(([, mine]) => mine === picked) || []
+      for (let node = drawnOne; node; node = parents.get(node)) {
+        if (node.tag === 'page') {
+          form.tabs[parents.get(node).children.map((child) => (child.attrs && (child.attrs.name || child.attrs.string)) || '').join('|')] = node.attrs.name || node.attrs.string
+        }
+      }
+    }
 
     // ---- where everything is ----
 
-    // Shallow, so that an element taken from here is the one in the view and not a wrapped copy of it.
-    const boxes = shallowRef([]) // { node, depth, left, top, right, bottom }, those inside after those they are in
-    const over = shallowRef(null)
     const hasCard = ref(true)
-    const landing = shallowRef(null) // while dragging: { line: {left, top, width, height}, what }
     const around = (elements) => {
       const all = elements.map((element) => element.getBoundingClientRect()).filter((box) => box.width && box.height)
       return all.length ? { left: Math.min(...all.map((box) => box.left)), top: Math.min(...all.map((box) => box.top)), right: Math.max(...all.map((box) => box.right)), bottom: Math.max(...all.map((box) => box.bottom)) } : null
     }
-    // A column is as high as the whole table; the table is where columns are put.
-    function addColumns(add) {
-      const table = paper.value.querySelector('table.grid')
+    // A column is as high as the whole table; the table is where columns are put. A column that is not drawn has no box. `list`: the element
+    // of the view, whose table is in one of `holders`.
+    function addColumns(add, list, holders) {
+      const table = holders.map((one) => one.querySelector('table.grid')).find(Boolean)
       if (table) {
         const { left, top, right, bottom } = table.getBoundingClientRect()
-        add(screen.arch, { left, top, right, bottom })
-        const heads = table.querySelectorAll('thead th:not(.check)')
-        listColumns(screen.arch, screen.fields).forEach(({ node }, nth) => {
-          const box = heads[nth] && heads[nth].getBoundingClientRect()
-          add(node, box && { left: box.left, top, right: box.right, bottom })
-        })
+        add(list, { left, top, right, bottom })
+        const heads = new Map([...drawn.values()].map(({ heading, elements }) => [heading, elements]))
+        for (const node of list.children.filter((child) => heads.has(child.attrs))) {
+          const box = around(heads.get(node.attrs))
+          add(node, box && { ...box, top, bottom })
+        }
       }
     }
     // On a board the card things are picked on: the one under the pointer, or the first. Null anywhere else.
@@ -90,198 +132,79 @@ export default {
       hasCard.value = Boolean(card)
       return card
     }
-    function measure() {
-      if (!paper.value) {
-        return
-      }
-      const origin = paper.value.getBoundingClientRect()
-      const parents = parentsOf(screen.arch)
-      const found = []
-      const add = (node, box) => {
-        let depth = 0
-        for (let at = parents.get(node); at; at = parents.get(at)) {
-          depth += 1
-        }
-        if (box) {
-          found.push({ node, depth, left: box.left - origin.left, top: box.top - origin.top, right: box.right - origin.left, bottom: box.bottom - origin.top })
-        }
-      }
+    function drawings(add) {
       if (screen.kind === 'list') {
-        addColumns(add)
+        addColumns(add, seen(), [paper.value])
       }
       const onCard = shownCard()
-      for (const { node, elements: all } of drawn.values()) {
+      for (const { node, elements: all } of [...drawn.values()].filter((one) => one.node)) {
         const elements = onCard ? all.filter((element) => onCard.contains(element)) : all
         add(node, node.tag === 'card' ? onCard && elements.length && onCard.getBoundingClientRect() : around(elements))
         if (node.tag === 'notebook' && elements.length) {
           // A tab is drawn by its notebook: its own box is the button.
-          const pages = node.children.filter((child) => child.tag === 'page' && !holds(child.attrs.invisible, form.values))
+          const pages = node.children.filter((child) => child.tag === 'page' && isTabThere(child))
           elements[0].querySelectorAll(':scope > .tabs > .tab').forEach((button, at) => pages[at] && add(pages[at], button.getBoundingClientRect()))
         }
+        const lines = screen.kind === 'form' && node.tag === 'field' && node.children.find((child) => child.tag === 'list')
+        if (lines) {
+          addColumns(add, lines, elements)
+        }
       }
-      boxes.value = found.filter(({ node }) => placeOf(screen.arch, node)).sort((one, other) => one.depth - other.depth)
     }
-    const at = (event) => {
-      const origin = paper.value.getBoundingClientRect()
-      return { x: event.clientX - origin.left, y: event.clientY - origin.top }
+    // The other card a pointer comes over is the one that is measured from then on.
+    const pointed = (event) => {
+      const isUnder = ({ left, right, top, bottom }) => event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom
+      const now = screen.kind === 'kanban' && [...paper.value.querySelectorAll('article.card')].find((element) => isUnder(element.getBoundingClientRect()))
+      const isOther = Boolean(now) && now !== card
+      card = now || card
+      return isOther
     }
-    const within = (box, { x, y }) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom
-    const under = (event, wanted = () => true) => boxes.value.filter((box) => within(box, at(event)) && wanted(box.node)).pop() || null
-    const boxOf = (node) => boxes.value.find((box) => box.node === node) || null
-    const frame = (box) => (box ? { left: `${box.left}px`, top: `${box.top}px`, width: `${box.right - box.left}px`, height: `${box.bottom - box.top}px` } : null)
+    const pointing = usePointing(screen, { paper, drawings, pointed, isPale })
+    watch(
+      () => screen.picked,
+      async () => {
+        openTabs()
+        await nextTick()
+        pointing.measure()
+      },
+    )
 
-    // ---- dragging ----
-
-    // Nothing is dragged any more.
-    function nowhere() {
-      landing.value = null
-      over.value = null
-    }
-    // The innermost thing under the pointer that may hold what is dragged: for a page its notebook, wherever the pointer is.
-    function holderFor(event, node, parents) {
-      if (node.tag === 'page') {
-        return boxOf(parents.get(node) || boxes.value.map((box) => box.node).find((one) => mayHold(one, node)))
-      }
-      const pageOpen = under(event, (one) => one.tag === 'page')
-      return under(event, (one) => mayHold(one, node) && !isInside(parents, one, node)) || (pageOpen && parents.get(pageOpen.node) && mayHold(pageOpen.node, node) ? pageOpen : null)
-    }
-    // Where the line stands that shows the place: at the top of what is empty, else at the edge of the thing it comes before or
-    // after, upright where things stand beside each other.
-    function lineAt(holder, target, isBefore, flat) {
-      if (!target) {
-        return { left: holder.left, top: holder.top + 6, right: holder.right, bottom: holder.top + 9 }
-      }
-      const edge = flat ? (isBefore ? target.left : target.right) : isBefore ? target.top : target.bottom
-      return flat ? { left: edge - 2, right: edge + 1, top: target.top, bottom: target.bottom } : { left: target.left, right: target.right, top: edge - 2, bottom: edge + 1 }
-    }
-    // The nearest place in the innermost thing under the pointer that may hold what is dragged.
-    function aim(event, node, parents) {
-      const holder = holderFor(event, node, parents)
-      over.value = holder
-      if (!holder) {
-        landing.value = null
-        return
-      }
-      const flat = ['header', 'notebook', 'list', 'footer'].includes(holder.node.tag) || (node.tag === 'group' && holder.node.tag === 'group')
-      const spot = at(event)
-      // A search has three lists beside each other: what is taken from one goes back into it.
-      const isBeside = (child) => holder.node.tag !== 'search' || searchList(child) === searchList(node)
-      const row = holder.node.children.filter((child) => child !== node && boxOf(child) && isBeside(child)).map(boxOf)
-      const next = row.find((box) => (flat ? spot.x < (box.left + box.right) / 2 && spot.y < box.bottom : spot.y < (box.top + box.bottom) / 2))
-      const target = next || row[row.length - 1]
-      landing.value = { line: frame(lineAt(holder, target, Boolean(next), flat)), where: next ? 'before' : target ? 'after' : 'inside', at: screen.homeOf(target ? target.node : holder.node) }
-    }
-    function land(home) {
-      const { where, at: target } = landing.value || {}
-      if (target) {
-        screen.change((changes) => moved(changes, home, where, target))
-      }
-    }
-    // Something new from the panel, on its way to its place.
-    screen.dragNew = (element, name) => {
-      const node = screen.asNode(element)
-      const parents = parentsOf(screen.arch)
-      return { name, scroll: paper.value.closest('.st-canvas'), move: (now) => aim(now, node, parents), drop: () => landing.value && screen.add(element, landing.value.where, landing.value.at), end: nowhere }
-    }
-
-    // ---- pointing and picking ----
-
-    // On a board the card under the pointer becomes the one whose parts are measured.
-    const takeCard = (event) => {
-      const now = screen.kind === 'kanban' && document.elementsFromPoint(event.clientX, event.clientY).find((element) => element.matches('article.card'))
-      if (now && now !== card) {
-        card = now
-        measure()
-      }
-    }
-    const point = (event) => {
-      takeCard(event)
-      over.value = under(event)
-    }
-    function pick(event) {
-      takeCard(event) // a finger was nowhere before
-      measure()
-      const found = under(event)
-      screen.pick(found && found.node)
-      if (found && found.node.tag === 'page') {
-        const book = parentsOf(screen.arch).get(found.node)
-        form.tabs[book.children.map((child) => (child.attrs && (child.attrs.name || child.attrs.string)) || '').join('|')] = found.node.attrs.name || found.node.attrs.string
-        nextTick().then(measure)
-      }
-      return found && found.node
-    }
-    function drag(event, node) {
-      const parents = parentsOf(screen.arch)
-      if (node && movable(parents, node)) {
-        const home = screen.picked
-        takeUp(event, { name: screen.nameNow(home), scroll: paper.value.closest('.st-canvas'), move: (now) => aim(now, node, parents), drop: () => land(home), end: nowhere })
-      }
-    }
-
-    // ---- marks ----
-
-    const shown = computed(() => new Map(boxes.value.map((box) => [keyOf(screen.homeOf(box.node)), box])))
-    const marks = computed(() => {
-      const changed = new Map(screen.homes.map((change) => [keyOf(change.what), change.what]))
-      return [...changed].map(([key, home]) => ({ key, box: shown.value.get(key), kept: rolesAt(screen.homes, home) })).filter((mark) => mark.box)
-    })
-    const pickedBox = computed(() => shown.value.get(keyOf(screen.picked)) || null)
-    const canDrag = computed(() => Boolean(pickedBox.value) && movable(parentsOf(screen.arch), pickedBox.value.node))
-    const { press, tap, hold } = glassPresses({ pick, drag, picked: () => pickedBox.value?.node })
-
-    let watching = null
-    // A list or a board gets its records after it is drawn, without growing: measured again when something in it came or went.
+    // A list, a board or the lines on a form get their records after they are drawn: measured again when something in them came or went.
     let isWaiting = false
     const measureSoon = () => {
-      if (VIEWS[screen.kind] && !isWaiting) {
+      if (!isWaiting) {
         isWaiting = true
         requestAnimationFrame(() => {
           isWaiting = false
-          measure()
+          pointing.measure()
         })
       }
     }
-    // The glass changes with every move of the pointer: only what is under it counts.
-    const drawing = new MutationObserver((changes) => changes.some((change) => !change.target.closest?.('.st-glass')) && measureSoon())
-    onMounted(() => {
-      watching = new ResizeObserver(measure)
-      watching.observe(paper.value)
-      drawing.observe(paper.value, { childList: true, subtree: true })
-      measure()
-    })
-    onBeforeUnmount(() => {
-      watching.disconnect()
-      drawing.disconnect()
-      screen.dragNew = null
-    })
-    watch(
-      () => screen.version,
-      async () => {
-        await nextTick()
-        measure()
-      },
-    )
-    const listed = computed(() => ({ ...screen.views, [screen.kind]: screen.arch }))
+    // The glass, the bar and the menu change with every move of the pointer: only what is under them counts.
+    const drawing = new MutationObserver(measureSoon)
+    const shown = ref(null)
+    onMounted(() => drawing.observe(shown.value, { childList: true, subtree: true }))
+    onBeforeUnmount(() => drawing.disconnect())
+    const listed = computed(() => ({ ...screen.views, [screen.kind]: seen() }))
     const trail = computed(() => ({ action: screen.action.id, record: '', links: [], from: null }))
-    const kindAt = (key) => location.hash.replace(/[^/]*$/u, key)
-    return { VIEWS, measureSoon, hasCard, listed, trail, crumbs: [], kindAt, screen, form, paper, over, landing, marks, pickedBox, canDrag, frame, point, press, tap, hold, t }
+    return { VIEWS, seen, measureSoon, hasCard, isChoosing, recordName, listed, trail, crumbs: [], screen, form, paper, shown, pointing, t }
   },
 }
 </script>
 
 <template>
-  <nav v-if="screen.kinds.length > 1" class="st-kinds"><a v-for="one in screen.kinds" :key="one.key" :href="kindAt(one.key)" :class="{on: one.key === screen.address}">{{ one.label }}</a></nav>
+  <ScreenKinds />
   <p v-if="screen.kind === 'kanban' && !hasCard" class="st-warning">{{ t('There is no record to show as a card yet. Make one, and its card can be arranged here.') }}</p>
+  <LaterLine v-if="screen.later.views.length && !screen.looking" />
+  <p v-if="recordName" class="st-shown"><StudioIcon name="eye" /><span>{{ t('Shown with {0}', recordName) }}</span><button type="button" class="st-button" @click="isChoosing = true">{{ t('Another record') }}</button></p>
+  <OtherRecord v-if="isChoosing" @close="isChoosing = false" />
+  <NeedsDialog v-if="screen.question" :question="screen.question" />
   <div ref="paper" class="st-screen" :class="[`kind-${screen.kind}`, {looking: screen.looking}]" @animationend="measureSoon" @transitionend="measureSoon">
-    <component :is="VIEWS[screen.kind]" v-if="VIEWS[screen.kind]" :key="screen.version" :kind="screen.kind" :action="screen.action" :screens="listed" :trail="trail" :crumbs="crumbs" />
-    <SearchPaper v-else-if="screen.kind === 'search'" :key="screen.version" :arch="screen.arch" :fields="screen.fields" />
-    <EditableNode v-else :key="screen.version" :node="screen.arch" />
-    <div v-if="screen.looking" class="st-glass" />
-    <div v-else class="st-glass" @pointermove="point" @pointerleave="over = null" @pointerdown.prevent="press" @click="tap" @touchmove="hold">
-      <div v-if="over" class="st-over" :style="frame(over)" />
-      <div v-for="mark in marks" :key="mark.key" class="st-changed" :style="frame(mark.box)" :title="mark.kept.length ? t('Only for {0}', mark.kept.map(screen.roleName).join(', ')) : ''"><StudioIcon v-if="mark.kept.length" name="lock" :size="13" /></div>
-      <div v-if="pickedBox" class="st-picked" :class="{loose: canDrag}" :style="frame(pickedBox)" />
-      <div v-if="landing" class="st-landing" :style="landing.line" />
+    <div ref="shown" inert>
+      <component :is="VIEWS[screen.kind]" v-if="VIEWS[screen.kind]" :key="screen.version" :kind="screen.kind" :action="screen.action" :screens="listed" :trail="trail" :crumbs="crumbs" />
+      <SearchPaper v-else-if="screen.kind === 'search'" :key="screen.version" :arch="seen()" :fields="screen.fields" />
+      <EditableNode v-else :key="screen.version" :node="seen()" />
     </div>
+    <PointingGlass :pointing="pointing" />
   </div>
 </template>

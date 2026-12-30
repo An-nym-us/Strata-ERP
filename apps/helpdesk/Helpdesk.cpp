@@ -92,7 +92,9 @@ FRecordset FHelpdeskTicket::OnCreate_Implementation(FSuper Super, FVals Vals)
 	const FRecordset Made = Super(Vals);
 	if (!Env().Context("made_of_letter").AsBool())
 	{
-		Cast<FHelpdeskTicket>(Made).TellCustomer("");
+		// A step of its own begins with what follows from the ticket being made: whose it is, and the address the letter goes to.
+		Env().Atomic([&]
+		{ Cast<FHelpdeskTicket>(Made).TellCustomer(""); });
 	}
 	return Made;
 }

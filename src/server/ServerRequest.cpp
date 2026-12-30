@@ -13,6 +13,7 @@
 #include "models/ModelClass.h"
 #include "models/Registry.h"
 #include "records/Environment.h"
+#include "server/DeprecatedUse.h"
 #include "server/LongAnswer.h"
 #include "server/ServerReply.h"
 #include <Strata/Server.h>
@@ -255,6 +256,7 @@ namespace Strata::Server
 		{ // a model the user is allowed nothing on is answered as one that does not exist
 			RefuseRequest(404, "there is no model '" + NameForMessage(Name) + "'");
 		}
+		NoteUse("model", Name);
 		return Model;
 	}
 
@@ -271,6 +273,7 @@ namespace Strata::Server
 			// token's hash) and one kept for other roles are answered as a field that does not exist
 			RefuseRequest(400, Core::NoSuchField(Model, NameForMessage(Name)));
 		}
+		NoteUse("field", Model->NameText + "." + std::string(Name));
 		return *Field;
 	}
 

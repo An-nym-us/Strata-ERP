@@ -9,8 +9,6 @@
 #include <cstdint>
 #include <string_view>
 
-#define LOCTEXT_NAMESPACE "Stock"
-
 // class ProductTag(models.Model):
 //     _name = 'product.tag'
 struct FProductTag : Strata::TModel<FProductTag>
@@ -97,5 +95,3 @@ struct FProductNoteOnMove : Strata::TExtend<FProductNoteOnMove, FStockMove>
 	STRATA_AFTER_CHANGE("_take_product_note", TakeProductNote, "product_id", "picking_type_id")
 	void TakeProductNote_Implementation();
 };
-
-#undef LOCTEXT_NAMESPACE

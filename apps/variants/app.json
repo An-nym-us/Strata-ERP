@@ -1,0 +1,7 @@
+{
+  "name": "variants",
+  "version": "1.0",
+  "summary": "Choices of a product, such as its color and size, and a product of its own for each combination",
+  "depends": ["stock"],
+  "data": ["security/ir.model.access.csv", "views/attribute_views.xml", "views/product_views.xml", "views/choice_views.xml", "views/stock_views.xml"]
+}

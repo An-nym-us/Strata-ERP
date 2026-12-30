@@ -1,6 +1,5 @@
 // strata passwd and strata master-password: passwords set from the console by whoever runs the server.
 #include "commands/Commands.h"
-#include "Strata/Host.h"
 #include "server/ServerSettings.h"
 
 #include "databases/DatabaseManager.h"
@@ -58,6 +57,25 @@ namespace Strata::Commands
 			return Line;
 		}
 
+		bool SetPasswordAtConsole(const std::string& Login, bool bTwoFactorOff)
+		{
+			std::string ErrorText;
+			std::cout << "new password for " << Login << " (it does not show as you type): " << std::flush;
+			const std::string New = ReadHidden();
+			std::cout << "\n";
+			if (!Core::Auth::SetPassword(Login, New, ErrorText))
+			{
+				std::cerr << "not changed: " << ErrorText << "\n";
+				return false;
+			}
+			std::cout << "the password of " << Login << " is changed, and their open sessions are ended\n";
+			if (bTwoFactorOff)
+			{
+				std::cout << (Core::Auth::TwoFactor::TurnOffAtConsole(Login) ? "two-factor login is switched off for them\n" : "two-factor login was not on for them\n");
+			}
+			return true;
+		}
+
 	} // namespace
 
 	int SetMasterPassword(const FArguments& Args)
@@ -110,41 +128,8 @@ namespace Strata::Commands
 			return Usage();
 		}
 		const std::string& Login = Left.front();
-		if (Settings.Storage.empty())
-		{
-			std::cerr << "say which database: db_name in the settings file, --db <storage>, or STRATA_DATABASE\n";
-			return 2;
-		}
-		std::string ErrorText;
-		if (!MayLoadApps(Settings))
-		{
-			return 1;
-		}
-		MountAll(Settings);
-		if (!HasKeyFolder(Settings))
-		{
-			return 1; // untested: as in HasKeyFolder
-		}
-		const FOwnFolders Folders(Settings); // untested: the commands are in no test; what an upgrade does without the key is ("email out: an upgrade seals")
-		if (!Host::Open(Settings.Storage, ErrorText))
-		{
-			std::cerr << "could not open the database: " << ErrorText << "\n";
-			return 1;
-		}
-		std::cout << "new password for " << Login << " (it does not show as you type): " << std::flush;
-		const std::string New = ReadHidden();
-		std::cout << "\n";
-		if (!Core::Auth::SetPassword(Login, New, ErrorText))
-		{
-			std::cerr << "not changed: " << ErrorText << "\n";
-			return 1;
-		}
-		std::cout << "the password of " << Login << " is changed, and their open sessions are ended\n";
-		if (bTwoFactorOff)
-		{
-			std::cout << (Core::Auth::TwoFactor::TurnOffAtConsole(Login) ? "two-factor login is switched off for them\n" : "two-factor login was not on for them\n");
-		}
-		return Host::Close(ErrorText) ? 0 : 1;
+		return OnDatabase(Settings, [&]
+		{ return SetPasswordAtConsole(Login, bTwoFactorOff); });
 	}
 
 } // namespace Strata::Commands

@@ -27,12 +27,15 @@ namespace
 {
 	// The windows and documents that act on a transfer. The reader of these tests may do anything with them, so that what
 	// refuses is the transfer behind.
-	constexpr auto ActingOnTransfers = FixedSet<std::string_view>({"stock.backorder.confirmation", "stock.backorder.confirmation.goods", "stock.backorder.confirmation.line", "stock.correction", "stock.correction.line", "stock.picking.batch", "stock.picking.batch.line", "stock.picking.batch.line.slot", "stock.put.in.pack", "stock.put.in.pack.line", "stock.return.picking", "stock.return.picking.line", "stock.scrap", "stock.change.product.qty", "stock.quant.relocate"});
-	// These change no transfer and no stock of one: counts have rights and tests of their own, a question about the past or the days ahead only reads.
-	constexpr auto OnTheirOwn = FixedSet<std::string_view>({"stock.at.date", "stock.count", "stock.count.line", "stock.forecast"});
+	constexpr auto ActingOnTransfers = FixedSet<std::string_view>({"stock.backorder.confirmation", "stock.backorder.confirmation.goods", "stock.backorder.confirmation.line", "stock.correction", "stock.correction.line", "stock.picking.batch", "stock.picking.batch.line", "stock.picking.batch.line.slot", "stock.put.in.pack", "stock.put.in.pack.line", "stock.return.picking", "stock.return.picking.line", "stock.scrap", "stock.change.product.qty", "stock.quant.relocate", "stock.add.to.wave", "stock.orderpoint.snooze", "stock.replenishment.info"});
+	// These change no transfer and no stock of one: counts have rights and tests of their own, a question about the past or the days ahead only
+	// reads, and asking for goods by hand is a right of its own, which whoever may open that window has.
+	constexpr auto OnTheirOwn = FixedSet<std::string_view>({"stock.at.date", "stock.count", "stock.count.line", "stock.forecast", "product.replenish"});
+	// What only who manages Inventory may do: put right, move by hand, say how much there should be.
+	constexpr auto OfManagers = FixedSet<std::string_view>({"stock.correction", "stock.quant.relocate", "stock.warehouse.orderpoint", "stock.orderpoint.snooze", "stock.replenishment.info"});
 	// These open a screen and change nothing: the order a delivery was made for, the transfers that take on what one brought,
-	// the shelves' rules for a product, which are looked for with the rights of who asks.
-	constexpr auto Opening = FixedSet<std::string_view>({"action_view_sale", "action_next_transfer", "action_view_related_putaway_rules"});
+	// the shelves' rules for a product, the lines of a stop of a round, the labels of what one moves, which are looked for with the rights of who asks.
+	constexpr auto Opening = FixedSet<std::string_view>({"action_view_sale", "action_next_transfer", "action_view_related_putaway_rules", "action_stop_lines", "action_open_labels"});
 
 	// What was tried on which record, as a failure names it.
 	std::string Named(const std::string& Model, const std::string& Method, st_id Record)
@@ -134,6 +137,12 @@ namespace
 				Env.Commit();
 			});
 		}
+		// A reordering rule for the lamp, made the first time it is asked for.
+		[[nodiscard]] FRecordset RuleOf(const FEnv& System) const
+		{
+			const FRecordset Rule = Base::Search(System["stock.warehouse.orderpoint"], FDomain{{.Field = "product_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Product)}});
+			return Rule.IsEmpty() ? Base::Create(System["stock.warehouse.orderpoint"], System.Vals({{"product_id", FValue::Ref(Product)}, {"warehouse_id", FValue::Ref(Warehouse)}, {"product_min_qty", 5.0}, {"product_max_qty", 8.0}, {"trigger", "manual"}})) : Rule;
+		}
 		// The records of one model to press the buttons of, for one user: a window is their own, opened anew.
 		[[nodiscard]] std::vector<st_id> RecordsOf(const std::string& Model, st_id User) const
 		{
@@ -185,6 +194,10 @@ namespace
 				Out = {Base::Create(Env[Model], Env.Vals({{"picking_id", FValue::Ref(Open)}})).Id()};
 				Base::Create(System["stock.put.in.pack.line"], Env.Vals({{"wizard_id", FValue::Ref(Out.front())}, {"move_line_id", FValue::Ref(Transfer(Open).Related("move_line_ids").Ids().front())}, {"quantity", 1.0}}));
 			}
+			else if (Model == "stock.add.to.wave")
+			{
+				Out = {Base::Create(Env[Model], Env.Vals({{"line_ids", FValue::Ids(Transfer(Open).Related("move_line_ids"))}})).Id()};
+			}
 			else if (Model == "stock.quant.relocate")
 			{
 				Out = {Base::Create(Env[Model], Env.Vals({{"quant_ids", FValue::Ids(RecordsOf("stock.quant", User))}, {"company_id", FValue::Ref(Company)}, {"dest_location_id", FValue::Ref(Near)}})).Id()};
@@ -200,6 +213,18 @@ namespace
 			else if (Model == "stock.correction")
 			{
 				Out = {Base::Create(Env[Model], Env.Vals({{"picking_id", FValue::Ref(Done)}, {"reason", "Counted wrong"}})).Id()};
+			}
+			else if (Model == "stock.warehouse.orderpoint")
+			{
+				Out = RuleOf(System).Ids();
+			}
+			else if (Model == "stock.orderpoint.snooze")
+			{
+				Out = {Base::Create(Env[Model], Env.Vals({{"orderpoint_ids", FValue::Ids(RuleOf(System))}, {"snoozed_until", FValue(FDateValue::Today() + 1)}})).Id()};
+			}
+			else if (Model == "stock.replenishment.info")
+			{
+				Out = {Base::Create(Env[Model], Env.Vals({{"orderpoint_id", FValue::Ref(RuleOf(System).Id())}, {"product_id", FValue::Ref(Product)}})).Id()};
 			}
 			else if (Model == "stock.scrap")
 			{
@@ -221,6 +246,7 @@ namespace
 			Out["stock.picking"] = {"name", "state", "batch_id", "write_date"};
 			Out["stock.picking.batch"] = {"name", "state", "write_date"};
 			Out["stock.count"] = {"name", "state"};
+			Out["stock.warehouse.orderpoint"] = {"product_min_qty", "product_max_qty", "trigger", "snoozed_until", "write_date"};
 			return Out;
 		}
 		[[nodiscard]] std::string Told(const FKept& Kept) const
@@ -315,7 +341,7 @@ namespace
 			{ Methods = MethodsToTry(Env); });
 			for (const auto& [Model, Names] : Methods)
 			{
-				const st_id User = Model == "stock.correction" || Model == "stock.quant.relocate" ? World.Admin : World.Sal; // both are an administrator's
+				const st_id User = OfManagers.contains(Model) ? World.Admin : World.Sal;
 				const std::vector<st_id> Records = World.RecordsOf(Model, User);
 				for (const std::string& Name : Names)
 				{

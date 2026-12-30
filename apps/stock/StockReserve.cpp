@@ -8,9 +8,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <map>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -52,11 +54,18 @@ namespace StockEngine
 	// one under the source where goods wait for their order (chain_only); of such a place, a move that starts there takes what
 	// is held for nobody. Stock to be gone by the day of the move is passed over, unless its lots are asked for or it may be of
 	// any age.
-	FDomain MayTake(const FEnv& Env, const FStockAsked& Asked)
+	FRecordset PlacesToTakeFrom(const FEnv& Env, st_id Source)
 	{
-		const FValue Place = FValue::Ref(Asked.Place);
-		const FRecordset Places = Base::Search(Env["stock.location"], FDomain{{.Field = "id", .OperatorCode = ST_CHILD_OF, .Value = Place}} && (FDomain{{.Field = "chain_only", .OperatorCode = ST_EQ, .Value = false}} || FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = Place}}));
-		FDomain const Here = FDomain{{.Field = "product_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Asked.Product)}, {.Field = "location_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Places)}} && OwnedBy(Asked.Owner) && (FDomain{{.Field = "company_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Asked.Company)}} || FDomain{{.Field = "company_id", .OperatorCode = ST_EQ, .Value = FValue()}});
+		const FValue Place = FValue::Ref(Source);
+		return Base::Search(Env["stock.location"], FDomain{{.Field = "id", .OperatorCode = ST_CHILD_OF, .Value = Place}} && (FDomain{{.Field = "chain_only", .OperatorCode = ST_EQ, .Value = false}} || FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = Place}}));
+	}
+	FDomain MayTake(const FRecordset& Places, const FStockAsked& Asked)
+	{
+		return MayTake(Places, Asked, {Asked.Product});
+	}
+	FDomain MayTake(const FRecordset& Places, const FStockAsked& Asked, const std::vector<st_id>& Products)
+	{
+		FDomain const Here = FDomain{{.Field = "product_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Products)}, {.Field = "location_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Places)}} && OwnedBy(Asked.Owner) && (FDomain{{.Field = "company_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Asked.Company)}} || FDomain{{.Field = "company_id", .OperatorCode = ST_EQ, .Value = FValue()}});
 		if (!Asked.Lots.empty())
 		{
 			return Here && FDomain{{.Field = "lot_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Asked.Lots)}};
@@ -145,16 +154,133 @@ namespace StockEngine
 			double Wanted, Held = 0;
 			std::vector<FVals> Lines{};
 		};
-		// Makes the lines: each one's create holds back what it takes. The move follows them once, at the end.
-		void MakeLines(const FRecordset& Move, const std::vector<FVals>& Lines)
+	} // namespace
+
+	FReservation::FReservation(const FEnv& InEnv)
+		: Env(InEnv)
+	{
+	}
+	void FReservation::Add(const std::vector<FVals>& Lines)
+	{
+		for (const FVals& Line : Lines)
 		{
+			Products.insert(Line.Get("product_id").AsInt());
+			Waiting.push_back(Line);
+		}
+	}
+	void FReservation::MakeLines()
+	{
+		if (!Waiting.empty()) // untested (always so): of none only the database is asked about nothing
+		{
+			MakeHeldLines(Env, std::exchange(Waiting, {}));
+			Products.clear(); // untested: kept, the next lines are only made sooner
+		}
+	}
+	void FReservation::MakeLinesOf(st_id Product)
+	{
+		if (Products.contains(Product) || Waiting.size() >= MostWaiting)
+		{
+			MakeLines();
+		}
+	}
+	const FRecordset& FReservation::PlacesUnder(st_id Source)
+	{
+		auto Found = Places.find(Source);
+		if (Found == Places.end())
+		{
+			Found = Places.emplace(Source, PlacesToTakeFrom(Env, Source)).first;
+		}
+		return Found->second;
+	}
+
+	namespace
+	{
+		// Of what may be taken at any age, what the move may: as MayTake says it to the database.
+		std::vector<FRecordset> YoungEnough(const std::vector<FRecordset>& Quants, const FStockAsked& Asked)
+		{
+			const int64_t Day = std::max(Asked.Date, Now().Micros);
+			std::vector<FRecordset> Young;
+			for (const FRecordset& Quant : Quants)
 			{
-				const FFollowingLater Later;
-				Move.Env()["stock.move.line"].CreateMany(Lines);
+				const FValue Until = Quant.Get("removal_date");
+				if (Asked.bAnyAge || Until.IsNull() || Until.AsDatetime().Micros > Day)
+				{
+					Young.push_back(Quant);
+				}
 			}
-			FollowChangedLines(Move);
+			return Young;
+		}
+		// The first of them the move will draw on, when that one alone has enough; 0 when it is not so simple.
+		st_id FirstToDrawOn(const std::string& Method, const std::vector<FRecordset>& Found, double Wanted)
+		{
+			for (const FRecordset& Quant : InRemovalOrder(Method, Found, Wanted))
+			{
+				const double Free = FreeIn(Quant);
+				if (Free < -QuantityStep / 2)
+				{
+					return 0; // stock below zero: they are all kept first, in the order of their ids (TakeFromStock)
+				}
+				if (Free >= QuantityStep / 2)
+				{
+					return Free > Wanted - (QuantityStep / 2) ? Quant.Id() : 0;
+				}
+			}
+			return 0;
 		}
 	} // namespace
+
+	// review: a quant kept ahead stays kept to the end of the transaction, also when an earlier move of the step leaves its move
+	// nothing of it; others pass over it meanwhile, as over any that this step draws on
+	void FReservation::LookAhead(const std::vector<std::pair<FRecordset, double>>& Wanting)
+	{
+		Ahead.clear();
+		using FAlike = std::tuple<st_id, st_id, st_id, std::string>; // from where, of which company and owner, and the removal method
+		std::map<FAlike, std::vector<std::tuple<FRecordset, double, FStockAsked>>> Alike;
+		for (const auto& [Move, Wanted] : Wanting)
+		{
+			if (const FStockAsked Asked = AskedBy(Move); Asked.Lots.empty())
+			{
+				Alike[{Asked.Place, Asked.Company, Asked.Owner, RemovalMethodFor(Move)}].emplace_back(Move, Wanted, Asked);
+			}
+		}
+		const FRecordset Quants = Env.Sudo()["stock.quant"];
+		std::set<st_id> Firsts;
+		for (const auto& [Kind, Moves] : Alike)
+		{
+			if (Moves.size() < 2)
+			{
+				continue; // it asks for itself
+			}
+			std::vector<st_id> Asking;
+			for (const auto& Each : Moves)
+			{
+				Asking.push_back(std::get<2>(Each).Product);
+			}
+			FStockAsked Any = std::get<2>(Moves.front());
+			Any.bAnyAge = true;
+			std::map<st_id, std::vector<FRecordset>> OfProduct;
+			for (const FRecordset&& Quant : Base::Search(Quants, MayTake(PlacesUnder(Any.Place), Any, Asking).OrderBy(StoredOrderOf(std::get<3>(Kind)))))
+			{
+				OfProduct[IdIn(Quant, "product_id")].push_back(Quant);
+			}
+			for (const auto& [Move, Wanted, Asked] : Moves)
+			{
+				const std::vector<FRecordset>& Found = Ahead[Move.Id()] = YoungEnough(OfProduct[Asked.Product], Asked);
+				Firsts.insert(FirstToDrawOn(std::get<3>(Kind), Found, Wanted));
+			}
+		}
+		Firsts.erase(0);
+		if (!Firsts.empty())
+		{
+			const std::vector<st_id> Ids = Quants.TakeFree(FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(std::vector<st_id>(Firsts.begin(), Firsts.end()))}}).Ids();
+			Kept.insert(Ids.begin(), Ids.end());
+		}
+	}
+	const std::vector<FRecordset>* FReservation::FoundFor(st_id Move) const
+	{
+		const auto Found = Ahead.find(Move);
+		return Found == Ahead.end() ? nullptr : &Found->second;
+	}
 
 	FVals LineFor(const FRecordset& Move, const FRecordset& Quant, double Quantity)
 	{
@@ -172,10 +298,24 @@ namespace StockEngine
 		// from others (design 2.3); one somebody keeps is passed over. When that falls short while others keep some, nothing
 		// is taken and none is kept: the step is undone (PostgreSQL lets go of rows kept since a savepoint when it is
 		// undone). Gives whether it was not short.
-		// speed: a statement for each quant tried
-		bool TakeUnkept(FTaking& Taking, const std::vector<st_id>& InOrder)
+		// speed: a statement for each quant tried, but for those kept ahead (FReservation::LookAhead)
+		bool TakeUnkept(FTaking& Taking, const FReservation& Reservation, const std::vector<st_id>& InOrder)
 		{
 			const FRecordset Quants = Taking.Move.Env().Sudo()["stock.quant"];
+			// Mostly the first has enough: then nothing can fall short, and no step is begun that could be undone.
+			if (!InOrder.empty() && FreeIn(Quants.Browse({InOrder.front()})) > Taking.Wanted - (QuantityStep / 2))
+			{
+				const FRecordset First = Reservation.IsKept(InOrder.front()) ? Quants.Browse({InOrder.front()}) : Quants.TakeFree(FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = FValue::Ref(InOrder.front())}}.Limit(1));
+				if (!First.IsEmpty())
+				{
+					Taking.HoldFrom(First, Taking.Wanted);
+				}
+				if (!Taking.IsShort())
+				{
+					return true;
+				}
+				Taking.StartAgain(); // somebody keeps it, or took of it since it was read
+			}
 			try
 			{
 				Taking.Move.Env().Atomic([&]
@@ -213,14 +353,15 @@ namespace StockEngine
 	// order, and takes what they have free once they are left: of two who reserve at once, both get what there is, and
 	// neither waits holding a quant the other waits for.
 	// speed: every quant of the product under the place is read; page by page if a product is kept in thousands of places
-	double TakeFromStock(const FRecordset& Move, double Wanted)
+	double TakeFromStock(FReservation& Reservation, const FRecordset& Move, double Wanted)
 	{
 		if (!CountsProduct(Move.Sudo().Related("product_id")))
 		{
 			return 0; // it has no quants: there is nothing to hold back
 		}
 		const FRecordset Quants = Move.Env().Sudo()["stock.quant"];
-		const std::vector<FRecordset> Gathered = InRemovalOrder(Move, MayTake(Move.Env(), AskedBy(Move)), Wanted);
+		const std::vector<FRecordset>* const Found = Reservation.FoundFor(Move.Id());
+		const std::vector<FRecordset> Gathered = Found != nullptr ? InRemovalOrder(RemovalMethodFor(Move), *Found, Wanted) : InRemovalOrder(Move, MayTake(Reservation.PlacesUnder(IdIn(Move, "location_id")), AskedBy(Move)), Wanted);
 		const std::vector<st_id> Candidates = FreeAmong(Gathered);
 		FTaking Taking(Move, Wanted);
 		if (std::ranges::any_of(Gathered, [](const FRecordset& Quant)
@@ -244,7 +385,7 @@ namespace StockEngine
 				Left -= Taking.HoldFrom(Quant, Left);
 			}
 		}
-		else if (!TakeUnkept(Taking, Candidates))
+		else if (!TakeUnkept(Taking, Reservation, Candidates))
 		{
 			// review: a step that reserves several moves keeps what the earlier ones took while a later one waits here; two
 			// such at once can wait in a circle, which PostgreSQL ends by refusing one (the order at the top of
@@ -255,14 +396,14 @@ namespace StockEngine
 				Taking.HoldFrom(Quant, Wanted);
 			}
 		}
-		MakeLines(Move, Taking.Lines);
+		Reservation.Add(Taking.Lines);
 		return Taking.Held;
 	}
 
 	// What comes from a vendor, a customer, a count or a production is all there: the lots the move asks for, a serial to a
 	// line; else, where the operation names lots, a line for each piece of a serial product, to be given its number, up to
 	// MostPieceLines; else one line.
-	void TakeFromOutside(const FRecordset& Move, double Wanted)
+	void TakeFromOutside(FReservation& Reservation, const FRecordset& Move, double Wanted)
 	{
 		const FRecordset None = Move.Env()["stock.quant"];
 		const FRecordset Product = Move.Sudo().Related("product_id");
@@ -295,24 +436,33 @@ namespace StockEngine
 			}
 			Lines.push_back(LineFor(Move, None, Left));
 		}
-		MakeLines(Move, Lines);
+		Reservation.Add(Lines);
 	}
 
 	namespace
 	{
 		// What the moves before this one brought and none of those after them took or holds, this one with them, as Odoo's
 		// _get_available_move_lines counts it, corrections and returns too. Kept by the step (WithWhatTheyRead), so two after
-		// the same one read this one after the other.
+		// the same one read this one after the other. A step a push rule made leaves to the others what their rules take on.
 		std::map<FQuantKey, double> BroughtFor(const FRecordset& Move)
 		{
-			return LeftOfBrought(Move.Sudo().Related("move_orig_ids"));
+			const FRecordset Origins = Move.Sudo().Related("move_orig_ids");
+			std::map<FQuantKey, double> Left = LeftOfBrought(Origins);
+			if (FollowsOrigin(Move.Sudo()))
+			{
+				const FRecordset Steps = Unfinished(Origins.Mapped("move_dest_ids")).Filtered(&FollowsOrigin) | Move.Sudo();
+				const std::map<FQuantKey, st_id> Whose = StepsTakingOn(Origins, Steps, Left);
+				std::erase_if(Left, [&](const auto& Goods)
+				{ const auto Found = Whose.find(Goods.first); return Found == Whose.end() || Found->second != IdIn(Move, "rule_id"); });
+			}
+			return Left;
 		}
 	} // namespace
 
 	// As Odoo: a move after others takes only what they brought, as it arrives, part by part; never other stock, which may
 	// be another order's. The quants it was brought to are waited for together, in id order, and read again as they are
 	// left; brought where no stock is kept, nothing is found, as in Odoo's strict reservation.
-	double TakeFromOrigins(const FRecordset& Move, double Wanted)
+	double TakeFromOrigins(FReservation& Reservation, const FRecordset& Move, double Wanted)
 	{
 		const FRecordset Quants = Move.Env().Sudo()["stock.quant"];
 		const FRecordset Asked = Move.Sudo().Related("restrict_lot_ids");
@@ -340,12 +490,12 @@ namespace StockEngine
 				Taking.HoldFrom(Quant, Brought);
 			}
 		}
-		MakeLines(Move, Taking.Lines);
+		Reservation.Add(Taking.Lines);
 		return Taking.Held;
 	}
 
 	// A product that is not counted has no quants: a move of it after others moves what those brought, whatever lot it says.
-	void TakeUncounted(const FRecordset& Move, double Wanted)
+	void TakeUncounted(FReservation& Reservation, const FRecordset& Move, double Wanted)
 	{
 		double Brought = 0;
 		for (const auto& [Key, Quantity] : BroughtFor(Move))
@@ -355,7 +505,7 @@ namespace StockEngine
 		const double Take = Move.Sudo().Related("move_orig_ids").IsEmpty() ? Wanted : std::min(Wanted, Brought);
 		if (Take >= QuantityStep / 2)
 		{
-			MakeLines(Move, {LineFor(Move, Move.Env()["stock.quant"], Take)});
+			Reservation.Add({LineFor(Move, Move.Env()["stock.quant"], Take)});
 		}
 	}
 
@@ -448,5 +598,65 @@ namespace StockEngine
 		            Env.Vals({{"procure_method", "make_to_stock"}, {"move_orig_ids", FValue::Ids(std::vector<st_id>{})}}));
 		Cast<FStockMove>(Moves).ActionAssign();
 		return Following.Mapped("move_orig_ids");
+	}
+
+	namespace
+	{
+		bool TakesFromStock(const FRecordset& Move)
+		{
+			return KeepsStock(Move.Related("location_id")) && CountsStock(Move, "location_id") && Move.Sudo().Related("move_orig_ids").IsEmpty();
+		}
+		void ReserveOne(FReservation& Reservation, const FRecordset& Move, double Missing)
+		{
+			Reservation.MakeLinesOf(IdIn(Move, "product_id")); // what an earlier move took of it is no longer free
+			if (!KeepsStock(Move.Related("location_id")))      // a vendor, a customer, a count: what comes from there is all there
+			{
+				TakeFromOutside(Reservation, Move, Missing);
+			}
+			else if (!CountsStock(Move, "location_id"))
+			{
+				TakeUncounted(Reservation, Move, Missing);
+			}
+			else if (!Move.Sudo().Related("move_orig_ids").IsEmpty())
+			{
+				TakeFromOrigins(Reservation, Move, Missing);
+			}
+			else
+			{
+				TakeFromStock(Reservation, Move, Missing);
+			}
+		}
+	} // namespace
+
+	// Each of the moves, kept already, holds back what it misses, one after the other in their order.
+	void ReserveEach(const FRecordset& Moves)
+	{
+		std::vector<std::pair<FRecordset, double>> Wanting;
+		for (const FRecordset&& Move : Moves)
+		{
+			const double Missing = Move.Get("product_qty").AsFloat() - HeldForMove(Move);
+			if (Missing >= QuantityStep / 2 && !LacksItsSupply(Move)) // untested (>= as >): nothing is missing by exactly half a step
+			{
+				Wanting.emplace_back(Move, Missing);
+			}
+		}
+		FReservation Reservation(Moves.Env());
+		for (size_t From = 0; From < Wanting.size(); ++From)
+		{
+			if (From % FReservation::MostWaiting == 0)
+			{
+				std::vector<std::pair<FRecordset, double>> Next;
+				for (size_t Index = From; Index < std::min(Wanting.size(), From + FReservation::MostWaiting); ++Index)
+				{
+					if (TakesFromStock(Wanting.at(Index).first))
+					{
+						Next.push_back(Wanting.at(Index));
+					}
+				}
+				Reservation.LookAhead(Next);
+			}
+			ReserveOne(Reservation, Wanting.at(From).first, Wanting.at(From).second);
+		}
+		Reservation.MakeLines();
 	}
 } // namespace StockEngine

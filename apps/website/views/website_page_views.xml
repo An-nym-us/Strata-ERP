@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The pages of the website as records: what they are called, where they stand and whether they are published. -->
+<!-- The pages of the website as records: what they are called, where they stand and whether they are published. They are deleted
+     by a button of their own (delete="0"), whose window says first what leads to them (Removal.h). -->
 <odoo>
     <record id="website_page_view_list" model="ir.ui.view">
         <field name="name">website.page.list</field>
         <field name="model">website.page</field>
         <field name="arch" type="xml">
-            <list string="Pages">
+            <list string="Pages" delete="0">
+                <header>
+                    <button name="ask_removal" string="Delete" type="object"/>
+                </header>
                 <field name="name"/>
                 <field name="is_published"/>
                 <field name="path" optional="hide"/>
@@ -16,9 +20,11 @@
         <field name="name">website.page.form</field>
         <field name="model">website.page</field>
         <field name="arch" type="xml">
-            <form string="Page">
+            <form string="Page" delete="0">
                 <header>
+                    <button name="edit_page" string="Edit this page" type="object" class="oe_highlight"/>
                     <button name="take_down" string="Take down" type="object" invisible="not is_published"/>
+                    <button name="ask_removal" string="Delete" type="object"/>
                 </header>
                 <sheet>
                     <h1>
@@ -35,6 +41,33 @@
                         </page>
                     </notebook>
                 </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="website_removal_view_form" model="ir.ui.view">
+        <field name="name">website.removal.form</field>
+        <field name="model">website.removal</field>
+        <field name="arch" type="xml">
+            <form string="Delete the pages?">
+                <sheet>
+                    <field name="is_in_menu" invisible="1"/>
+                    <group>
+                        <field name="page_ids" widget="many2many_tags"/>
+                    </group>
+                    <p>What is deleted goes with all of its history. This cannot be undone.</p>
+                    <p invisible="led_from">Nothing on the website leads there.</p>
+                    <group string="This leads there now" name="led_from" invisible="not led_from">
+                        <p>Visitors who click it will find no page.</p>
+                        <field name="led_from" readonly="1" nolabel="1"/>
+                    </group>
+                    <group name="menu" invisible="not is_in_menu">
+                        <field name="leaves_menu"/>
+                    </group>
+                </sheet>
+                <footer>
+                    <button name="delete_pages" string="Delete" type="object" class="btn-primary"/>
+                    <button string="Keep" special="cancel"/>
+                </footer>
             </form>
         </field>
     </record>
@@ -55,7 +88,7 @@
         <field name="res_model">website.page</field>
         <field name="view_mode">list,form</field>
         <field name="search_view_id" ref="website_page_view_search"/>
-        <field name="help" type="html"><p>No pages yet. Make the first one in Studio.</p></field>
+        <field name="help" type="html"><p>No pages yet. Press Edit website above and make the first one.</p></field>
     </record>
 
     <menuitem id="menu_website_root" name="Website" sequence="70" groups="group_website_editor" web_icon="website,static/icon.svg"/>
@@ -127,6 +160,8 @@
         <field name="help" type="html"><p>Nothing was sent yet. Put a form on a page in Studio, and what visitors send comes here.</p></field>
     </record>
 
+    <!-- It shows no records, so the app opens at its pages as before, though this stands first. -->
+    <menuitem id="menu_website_edit" name="Edit website" parent="menu_website_root" action="website_edit_action" sequence="5"/>
     <menuitem id="menu_website_messages" name="Messages" parent="menu_website_root" action="website_message_action" sequence="20"/>
     <menuitem id="menu_website_pages" name="Pages" parent="menu_website_root" action="website_page_action" sequence="10"/>
 </odoo>

@@ -287,6 +287,22 @@ namespace Strata::Server
 			static Core::TKeptToTheEnd<Live::FPresence> const There;
 			return *There; // numbers and times
 		}
+
+		// What tells one state of the views from another, whichever server is asked: a screen somebody changed on the screen
+		// itself has a new line in its history, and any other change writes, adds or takes away a view. It says nothing of what
+		// changed, or how much there is: it is sealed with a secret of the database, so nobody finds that by trying.
+		std::string VersionOfViews(Core::FEnv* Env)
+		{
+			const Strata::FEnv System = Strata::FEnv(RequirePointed(Env).Raw()).Sudo(); // access: none; only a mark that one thing or another is new gets out
+			const FRecordset Change = Base::Search(System["ir.ui.view.change"], FDomain().OrderBy("id desc").Limit(1));
+			const FRecordset Last = Base::Search(System["ir.ui.view"], FDomain().WithArchived().OrderBy("write_date desc, id desc").Limit(1));
+			const int64_t Views = Base::SearchCount(System["ir.ui.view"], FDomain().WithArchived());
+			const auto IdOf = [](const FRecordset& One)
+			{ return One.IsEmpty() ? std::string() : std::to_string(One.Id()); };
+			const std::string Key = Core::Crypto::SealBytes(KeyOfNotes(Env), "the mark of the screens");
+			return Core::Crypto::Sealed(Key, IdOf(Change) + "," + std::to_string(Views) + "," + IdOf(Last) + "," + std::to_string(Last.Get("write_date").AsInt())).substr(0, 16);
+		}
+
 		Live::FPace GPace;
 
 		// The others who have the record open, as far as the person may see both: [{"id", "name"}].
@@ -326,6 +342,40 @@ namespace Strata::Server
 		return Action == "search" || Action == "search_read" || Action == "read" || Action == "count" || Action == "read_group" || Action == "linked_counts" || (Action.starts_with("call/") && Action.size() > 5);
 	}
 
+	std::string MarkOfScreens(Core::FEnv* Env)
+	{
+		if (!IsSwitchedOn(Env))
+		{
+			return {};
+		}
+		Live::Changes().Listen();
+		const std::string Place = Live::Changes().Place(); // before the views are read: what is saved meanwhile is seen next time
+		return VersionOfViews(Env) + "@" + Place;
+	}
+
+	namespace
+	{
+		// Whether any view is another one than when `Mark` was given; it becomes the mark of now. As long as this server saw
+		// nothing change it asks the database nothing.
+		bool AreScreensNew(Core::FEnv* Env, std::string& Mark)
+		{
+			const size_t At = Mark.find('@');
+			if (At != std::string::npos)
+			{
+				const std::string Place = Live::Changes().Place();
+				const auto Changed = Live::Changes().Since(Mark.substr(At + 1), "ir.ui.view");
+				if (Changed && Changed->empty()) // untested (always so): then the views are asked every time, and are the same
+				{
+					Mark = Mark.substr(0, At + 1) + Place;
+					return false;
+				}
+			}
+			const std::string Before = Mark.substr(0, At);
+			Mark = MarkOfScreens(Env);
+			return Mark.substr(0, Mark.find('@')) != Before;
+		}
+	} // namespace
+
 	std::optional<FReply> AnswerAsLive(const Core::Auth::FWho& Who, const std::vector<std::string>& Parts, const std::string& Body)
 	{
 		std::string Action;
@@ -363,7 +413,7 @@ namespace Strata::Server
 	FReply AnswerLive(const Core::Auth::FWho& Who, const std::string& Body)
 	{
 		const FJson In = ParseBody(Body);
-		RefuseUnknownKeys(In, {"open", "questions"}, "live");
+		RefuseUnknownKeys(In, {"open", "questions", "screens"}, "live");
 		FJson Out = FJson::object();
 		uint64_t Access = 0;
 		std::string Key;
@@ -377,6 +427,12 @@ namespace Strata::Server
 			Access = ClientRequest.Env()->OwningDatabase->Access.Generation();
 			Out["wait"] = GPace.Next(std::chrono::steady_clock::now());
 			Out["others"] = In.contains("open") && !Who.bKey ? OthersAt(ClientRequest, In["open"]) : FJson::array();
+			if (In.contains("screens"))
+			{
+				std::string Mark = In["screens"].get<std::string>();
+				Out["screens_new"] = AreScreensNew(ClientRequest.Env(), Mark);
+				Out["screens"] = std::move(Mark);
+			}
 		}
 		const FJson Questions = In.value("questions", FJson::array());
 		if (!Questions.is_array() || Questions.size() > MostQuestions)

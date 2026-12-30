@@ -67,6 +67,17 @@ struct FStudioVersion : Strata::TModel<FStudioVersion>
 	STRATA_METHOD("_starting_content", StartingContent)
 	std::string StartingContent_Implementation(int64_t Thing);
 
+	// What an assistant is told of an arrangement of the thing, the caller's draft as the server has it, as JSON: {"rules": how to
+	// answer, the same for everybody, "told": what there is}. `Part`: the id of what is picked in it, "" for nothing. Empty, as
+	// here: it cannot be asked about such things.
+	STRATA_METHOD("_tell_assistant", TellAssistant)
+	std::string TellAssistant_Implementation(int64_t Thing, std::string_view Arrangement, std::string_view Part);
+	// That arrangement with the changes an answer names, looked at as if a person had made them; empty where it changes nothing.
+	// `Wish`: what the caller asked for, in their own words. Refuses an answer that is not of the closed list of such things, and
+	// as here every one where there is no list; FMissingError where what it is about is not there (any more).
+	STRATA_METHOD("_with_answer", WithAnswer)
+	std::string WithAnswer_Implementation(int64_t Thing, std::string_view Arrangement, std::string_view Answer, std::string_view Wish);
+
 	// ---- what the editor calls ----
 
 	// What there is to work on, as JSON: {"published": its number, "content": what is published, "draft": the caller's own
@@ -90,9 +101,12 @@ struct FStudioVersion : Strata::TModel<FStudioVersion>
 	STRATA_METHOD("content_of", ContentOf)
 	std::string ContentOf_Implementation(int64_t Thing, int64_t Version);
 
+	// Who publishes a thing, keeps or drops a draft of it, or takes it away does so one after the other: whoever comes second
+	// waits here until the first is done. What they go by is read after this.
+	void KeepToOneself(int64_t Thing);
+
 private:
 	// The versions of the thing, read and written as the system: the methods above have asked RequireEditor first.
 	Strata::FRecordset VersionsOf(int64_t Thing, const Strata::FDomain& Among = {});
 	Strata::FRecordset DraftOf(int64_t Thing);
-	void KeepToOneself(int64_t Thing);
 };

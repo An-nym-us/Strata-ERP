@@ -20,14 +20,16 @@ struct FWebsitePage : Strata::TModel<FWebsitePage>
 	Strata::FChar Name = Char("name").Required();
 	Strata::FChar Path = Char("path").String("Address").Copy(false).Help(R"(Where the page stands: "about-us", or "rides/spring". A new page without one gets it from its name, with a number behind it where that is taken; the page whose address is empty is the front page.)");
 	Strata::FBoolean IsPublished = Boolean("is_published").String("Published").Default(false).Copy(false);
-	Strata::FJson Content = Json("content").Required().Default(Website::EmptyContent);
+	// Only for the editors: it holds more than visitors are shown, such as translations of sentences that were taken away since and
+	// what a section is called in the editor. Pages are drawn, and their forms taken, as the system (PublishedAt).
+	Strata::FJson Content = Json("content").Required().Default(Website::EmptyContent).Groups("website.group_website_editor");
 	Strata::FDatetime PublishAt = Datetime("publish_at").String("Goes public at").Copy(false).Help("A page published before this moment waits for it, and is then shown by itself.");
 	Strata::FChar Description = Char("description").Help("A sentence or two that search engines and shared links show below the name.");
 	Strata::FChar Picture = Char("picture").String("Sharing picture").Help("The website picture a shared link shows, as pages name it.");
-	Strata::FBoolean IsUnlisted = Boolean("is_unlisted").String("Hidden from search engines").Default(false).Help("Whoever has its address still opens it.");
+	Strata::FBoolean IsUnlisted = Boolean("is_unlisted").String("Hidden from search engines").Default(false).Help("Whoever has its address still opens it. Nobody but the website's editors finds it in a list.");
 
 	Strata::FConstraint PathUnique = Unique("path_uniq", {"path"}, "There is a page at this address already.");
-	Strata::FRecordRule PublishedRule = Rule("website_page_published_rule", NSLOCTEXT("Website", "RulePublished", "Published pages"), Strata::FDomain{{.Field = "is_published", .OperatorCode = ST_EQ, .Value = true}}).OnFor({"base.group_public", "base.group_user"});
+	Strata::FRecordRule PublishedRule = Rule("website_page_published_rule", NSLOCTEXT("Website", "RulePublished", "Published pages"), Strata::FDomain{{.Field = "is_published", .OperatorCode = ST_EQ, .Value = true}, {.Field = "is_unlisted", .OperatorCode = ST_EQ, .Value = false}}).OnFor({"base.group_public", "base.group_user"});
 	Strata::FRecordRule EditorRule = Rule("website_page_editor_rule", NSLOCTEXT("Website", "RuleEditor", "Every page"), Strata::FDomain()).OnFor({"website.group_website_editor"});
 
 	// What a page holds and whether it is published change by publishing and taking down alone, so that the history tells it.
@@ -53,6 +55,14 @@ struct FWebsitePage : Strata::TModel<FWebsitePage>
 	// Not published any more, nor waiting to be. What it holds and its history stay.
 	STRATA_METHOD("take_down", TakeDown)
 	bool TakeDown_Implementation();
+
+	// Opens this page in Studio, where it is arranged.
+	STRATA_METHOD("edit_page", EditPage)
+	Strata::FVals EditPage_Implementation();
+
+	// The window that says what leads to these pages, and deletes them (Removal.h).
+	STRATA_METHOD("ask_removal", AskRemoval)
+	Strata::FVals AskRemoval_Implementation();
 
 	// This page is the front page from now on; the one that was gets an address from its name.
 	STRATA_METHOD("make_front_page", MakeFrontPage)
@@ -110,6 +120,11 @@ struct FWebsitePageVersion : Strata::TModel<FWebsitePageVersion>
 	void PutInPlace_Implementation(int64_t Page, std::string_view Arrangement);
 	STRATA_METHOD("_starting_content", StartingContent)
 	std::string StartingContent_Implementation(int64_t Page);
+	// Told and changed as PageTold.h and PageChanges.h say.
+	STRATA_METHOD("_tell_assistant", TellAssistant)
+	std::string TellAssistant_Implementation(int64_t Page, std::string_view Arrangement, std::string_view Part);
+	STRATA_METHOD("_with_answer", WithAnswer)
+	std::string WithAnswer_Implementation(int64_t Page, std::string_view Arrangement, std::string_view Answer, std::string_view Wish);
 };
 
 struct FWebsiteVersion : Strata::TModel<FWebsiteVersion>
@@ -140,6 +155,19 @@ struct FWebsiteVersion : Strata::TModel<FWebsiteVersion>
 
 namespace Website
 {
+	// Refuses who does not arrange the website.
+	void RequireEditorRole(const Strata::FEnv& Env);
+	// Refuses what no page can be called: nothing, and more than a few words.
+	void RequirePageName(std::string_view Name);
+	// Giving a page an address, publishing what all pages share (its languages have addresses too), naming a picture and deleting one
+	// are done one after the other: whoever comes second waits here until the first is done, and sees what they did. So this comes
+	// before anything is read that goes by it, and before a page is written. It is one name for all of that, as one request can do
+	// several of these things: with a name for each, two requests could wait for each other. Whoever keeps a thing to themselves as
+	// well (FStudioVersion::KeepToOneself) does that before this, never after.
+	void HoldWebsite(const Strata::FEnv& Env);
 	// What every page shares, as published; as it is in a new website where there is none.
 	Studio::FDocument PublishedSite(const Strata::FEnv& Env);
+	// The page visitors see at this address, one hidden from search engines too, or none. Read as the system, as whoever has
+	// the address opens it, while no list names it to them: nothing but this page may be told on.
+	Strata::FRecordset PublishedAt(const Strata::FEnv& Env, std::string_view Path);
 } // namespace Website

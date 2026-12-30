@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { loadComponent, moduleOf, sourceOf } from './component.js'
-import { waitUntil } from './waiting.js'
+import { inTurn } from '../src/shared/in-turn.js'
+import { passTurns, waitUntil } from './waiting.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 
-const { computed, reactive } = await import('vue')
+const { computed, reactive, ref } = await import('vue')
 const { api } = await import('../src/server/api.js')
 const { setFormats } = await import('../src/server/moments.js')
 const { parseXml } = await import('../src/views/xml.js')
@@ -25,6 +26,7 @@ globalThis.window = {
 const listFile = new URL('../src/lists/ListView.vue', import.meta.url)
 const searchStub = moduleOf("export function useSearch() { return globalThis.__listSearch() }")
 const ListView = await loadComponent(listFile, { '../search/search.js': searchStub })
+const { state } = await import('../src/shared/store.js')
 
 const fields = {
   id: { name: 'id', label: 'ID', type: 'integer', sortable: true },
@@ -39,7 +41,7 @@ const clone = (value) => JSON.parse(JSON.stringify(value))
 function hugeScreen(total) {
   const asks = []
   let sizeNow = total
-  const view = reactive({ text: '', filters: [], group: '', order: '', kind: 'list', chart: '', table: '', at: '', scale: '', tint: '', rows: '', within: '', withinName: '', custom: '', offset: 0, top: 0, end: false })
+  const view = reactive({ text: '', filters: [], group: '', order: '', kind: 'list', chart: '', table: '', at: '', scale: '', tint: '', rows: '', within: '', withinName: '', custom: '', offset: 0, top: 0, range: '', end: false })
   const recordOf = (id) => ({ id, name: `n${id}`, active: true, amount: 0 })
   const subset = (domain) => {
     const one = (domain || []).find((item) => Array.isArray(item) && item[0] === 'id' && item[1] === 'in')
@@ -61,7 +63,7 @@ function hugeScreen(total) {
     } else if (body.from !== undefined) {
       const at = atId(body.from)
       if (at < 0) {
-        return { ids: [], more: false }
+        return { ids: [], records: [], more: false }
       }
       start = at
       count = Math.min(limit, size - at)
@@ -73,7 +75,7 @@ function hugeScreen(total) {
     } else {
       const at = atId(body.until)
       if (at < 0) {
-        return { ids: [], more: false }
+        return { ids: [], records: [], more: false }
       }
       start = Math.max(0, at - limit)
       count = at - start
@@ -95,17 +97,24 @@ function hugeScreen(total) {
     if (action === 'default_get') {
       return { values: {} }
     }
+    if (action === 'unlink') {
+      sizeNow -= body.ids.length
+      return {}
+    }
     throw new Error(`the paging list asked something else: ${action}`)
   }
   api.model = ask
+  const kept = []
+  const grouping = ref(null)
   globalThis.__listSearch = () => ({
+    typing: { words: () => [] },
     view,
     domain: () => [],
-    grouping: computed(() => null),
-    keep: () => {},
+    grouping: computed(() => grouping.value),
+    keep: (how) => kept.push([how || 'push', view.range]),
     follow: () => {},
     open: async () => {},
-    live: { begin: () => {}, ask, state: { lit: new Set() } },
+    live: { begin: () => {}, ask: (...asked) => api.model(...asked), state: { lit: new Set() } },
   })
   const props = {
     action: { id: 1, active: 0, res_model: 'm', name: 'Records', names: { uid: 1 }, context: {} },
@@ -124,7 +133,7 @@ function hugeScreen(total) {
   }
   const searches = () => asks.filter(({ action }) => action === 'search').map(({ body }) => body)
   const written = () => given.rows.value.filter((one) => one.kind === 'record' && one.record).map((one) => one.record)
-  return { given, asks, view, searches, written, setTotal: (next) => (sizeNow = next) }
+  return { given, asks, view, searches, written, kept, grouping, setTotal: (next) => (sizeNow = next) }
 }
 
 test('paging past MOST asks from the last record held, never by an offset above MOST', async () => {
@@ -233,7 +242,7 @@ test('at the end without a whole count the pager gives no place, and counting th
 
 test('the buttons through a list stand beside the count on a computer and after the last card on a phone, and the table hears scrolling up', () => {
   const source = sourceOf(listFile)
-  const wired = ':prev="canPrev" :next="canNext" @start="toStart" @turn="turn" @end="toEnd"></list-pages>'
+  const wired = ':short="Boolean(range)" :prev="canPrev" :next="canNext" @start="toStart" @turn="turn" @end="toEnd"></list-pages>'
   assert.ok(source.includes(`<list-pages v-if="!device.phone" ${wired}`))
   const cards = source.indexOf('<list-cards ')
   const pages = source.indexOf(`<nav v-if="!grouping && (long || canPrev || canNext)" class="cards-pages" :aria-label="t('Pages')"><list-pages ${wired}`)
@@ -313,4 +322,243 @@ test('a live change at a known end moves the last page and its count together', 
   assert.equal(given.shown.value.last, 15_000_010)
   assert.equal(view.offset, 15_000_010 - CHUNK)
   assert.equal(view.end, true)
+})
+
+// ---- a part of the list by its places (ranges.js) ------------------------------------------------------
+
+const idsOf = (records) => records.map((record) => record.id)
+const shownIn = ({ given }) => [given.shown.value.first + 1, given.shown.value.last]
+// A list of `total` records that shows the places typed, once all it asks for by itself is there.
+async function rangeOf(total, text) {
+  const screen = hugeScreen(total)
+  await screen.given.load()
+  await screen.given.choosePlaces(text)
+  const { given } = screen
+  await waitUntil(() => given.whole.value.ids || !given.whole.value.more || given.whole.value.loaded.size >= given.shown.value.last - given.shown.value.first)
+  return screen
+}
+
+test('places typed show those records and no other, and the address says which', async () => {
+  const screen = await rangeOf(2000, '100-500')
+  const { given, view, searches, kept } = screen
+  assert.deepEqual(shownIn(screen), [100, 500])
+  assert.equal(given.whole.value.ids.length, 401)
+  assert.deepEqual([given.whole.value.ids[0], given.whole.value.ids.at(-1)], [100, 500])
+  assert.deepEqual([view.range, view.offset], ['100-500', 99])
+  assert.deepEqual(kept.at(-1), ['push', '100-500'])
+  assert.ok(searches().every((body) => body.limit <= 401), 'no more is asked for than is shown')
+  assert.deepEqual(given.counted.count, 2000, 'how many there are in all is still said')
+  assert.equal(screen.written()[0].id, 100)
+  // One place is one record, and a range typed backwards is turned round.
+  await given.choosePlaces('500')
+  assert.deepEqual([shownIn(screen), idsOf(screen.written())], [[500, 500], [500]])
+  await given.choosePlaces('20-11')
+  assert.deepEqual([shownIn(screen), idsOf(screen.written())], [[11, 20], [11, 12, 13, 14, 15, 16, 17, 18, 19, 20]])
+})
+
+test('what names no place leaves the list as it was, and what lies past the end is cut to it', async () => {
+  const screen = await rangeOf(120, '11-20')
+  const { given, asks, searches } = screen
+  const before = asks.length
+  await inTurn(['0', '0-5', 'ten', '', '-', '1.5', '1-2-3'], (text) => given.choosePlaces(text))
+  assert.deepEqual([shownIn(screen), screen.view.range, asks.length], [[11, 20], '11-20', before])
+  await given.choosePlaces('101-9000')
+  assert.deepEqual([shownIn(screen), idsOf(screen.written()).at(-1)], [[101, 120], 120])
+  await given.choosePlaces('3000-4000')
+  assert.deepEqual([shownIn(screen), idsOf(screen.written())], [[120, 120], [120]])
+  assert.ok(searches().every(({ offset }) => !offset || offset < 120), 'nothing is asked for past an end that is known')
+  // Where only "10,000+" is known the server is asked, and the end is the same.
+  const many = await rangeOf(12000, '13000-14000')
+  assert.deepEqual([shownIn(many), idsOf(many.written()), many.view.range], [[12000, 12000], [12000], '12000'])
+  assert.deepEqual(many.kept.at(-1), ['replace', '12000'])
+})
+
+test('the arrows go on by as many as are shown, and stop at both ends', async () => {
+  const screen = await rangeOf(1200, '1-500')
+  const { given } = screen
+  assert.deepEqual([given.canPrev.value, given.canNext.value], [false, true])
+  await given.turn(1)
+  assert.deepEqual(shownIn(screen), [501, 1000])
+  await given.turn(1)
+  assert.deepEqual([shownIn(screen), given.canNext.value], [[1001, 1200], false])
+  await given.turn(1)
+  assert.deepEqual(shownIn(screen), [1001, 1200])
+  await given.turn(-1)
+  assert.deepEqual(shownIn(screen), [501, 1000], 'as many as were asked for, not as were left at the end')
+  await given.choosePlaces('100-500')
+  let isPrevented = false
+  await given.wheeled({ deltaY: -120, preventDefault: () => (isPrevented = true) })
+  assert.deepEqual([isPrevented, shownIn(screen)], [false, [100, 500]], 'scrolling up does not leave the range')
+  await given.turn(-1)
+  assert.deepEqual([shownIn(screen), given.canPrev.value], [[1, 401], false])
+  await given.leavePlaces()
+  assert.deepEqual([screen.view.range, screen.view.offset, given.whole.value.base, given.shown.value.first], ['', 0, 0, 0])
+  await waitUntil(() => given.whole.value.total === 1200)
+})
+
+test('all of 1-500 picked and deleted are those 500, whatever the list finds besides', async () => {
+  const screen = await rangeOf(2000, '1-500')
+  const { given, asks } = screen
+  await given.toggleAll()
+  assert.deepEqual([given.selected.size, given.allPicked.value, Math.max(...given.selected)], [500, true, 500])
+  await given.load(true) // somebody else saved something
+  assert.deepEqual([given.selected.size, given.allPicked.value], [500, true], 'those picked stay picked')
+  const done = given.removeSelected()
+  await waitUntil(() => state.question)
+  assert.match(state.question.title, /Delete 500 record/u)
+  state.question.reply(true)
+  await done
+  const [deleted, ...more] = asks.filter(({ action }) => action === 'unlink')
+  assert.deepEqual([deleted.body.ids.length, new Set(deleted.body.ids).size, Math.max(...deleted.body.ids), more.length], [500, 500, 500, 0])
+  assert.deepEqual([given.selected.size, shownIn(screen)], [0, [1, 500]], 'the next 500 stand there now, none of them picked')
+})
+
+test('all are picked at once although their ids are not there yet, and a file of those shown has no other', async () => {
+  const screen = hugeScreen(2000)
+  const { given } = screen
+  await given.load()
+  const showing = given.choosePlaces('201-700')
+  await waitUntil(() => given.whole.value.base === 200)
+  await Promise.all([showing, given.toggleAll()])
+  assert.deepEqual([given.selected.size, Math.min(...given.selected), Math.max(...given.selected)], [500, 201, 700])
+  assert.deepEqual([...(await given.idsShown())], Array.from({ length: 500 }, (_, at) => at + 201))
+})
+
+test('a record two million down is found by its place without the ids above it, and looked at again by itself', async () => {
+  const screen = await rangeOf(15_000_000, '2000000')
+  const { given, searches } = screen
+  assert.deepEqual([shownIn(screen), idsOf(screen.written())], [[2_000_000, 2_000_000], [2_000_000]])
+  const far = searches().filter((body) => body.offset > 0 || body.from)
+  assert.deepEqual(far.map(({ offset, from, limit }) => [offset, from, limit]), [[1_999_999, undefined, 1], [undefined, 2_000_000, 1]])
+  await given.load(true)
+  assert.deepEqual(searches().slice(far.length + 1).map(({ offset, from }) => [offset, from]), [[undefined, 2_000_000]])
+  // A million asked for is the first 100,000 of them, which the counter says, and the arrows go on.
+  await given.choosePlaces('3000001-4000000')
+  assert.deepEqual(shownIn(screen), [3_000_001, 3_000_000 + MOST])
+  assert.match(state.message.text, /100,000 records at a time/u)
+  assert.ok(searches().every((body) => (body.limit ?? Infinity) <= MOST && !(body.fields && body.limit > CHUNK + 1)))
+  await given.turn(1)
+  assert.deepEqual(shownIn(screen), [3_000_001 + MOST, 3_000_000 + (2 * MOST)])
+})
+
+test('when others delete what a range holds it goes up to the last ones, and to nothing when none are left', async () => {
+  const screen = await rangeOf(1200, '1001-1200')
+  const { given, view, setTotal } = screen
+  setTotal(900)
+  await given.load(true)
+  assert.deepEqual([shownIn(screen), view.range], [[701, 900], '701-900'])
+  setTotal(0)
+  await given.load(true)
+  assert.deepEqual([view.range, given.shown.value.last, given.counted.count], ['', 0, 0])
+})
+
+test('an address with places opens on them where it was scrolled to, and a grouped list has none', async () => {
+  const { given, view, grouping, searches } = hugeScreen(2000)
+  Object.assign(view, { range: '100-500', offset: 350, top: 351 })
+  await given.load()
+  await waitUntil(() => given.whole.value.ids)
+  assert.deepEqual([given.shown.value.first + 1, given.shown.value.last], [100, 500])
+  assert.ok(given.whole.value.loaded.get(251)?.id === 351)
+  assert.ok(searches().every((body) => body.from === undefined))
+  Object.assign(view, { range: '1-500', offset: 300, top: 301 })
+  await given.load()
+  assert.deepEqual([given.canPrev.value, given.canNext.value], [false, true], 'the arrows are for the records before and after, however far it is scrolled')
+  grouping.value = { field: 'name', by: '' }
+  assert.equal(given.range.value, null)
+})
+
+test('a list scrolled down that others empty is shown from its start, and is not asked for on and on', async () => {
+  const { given, view, searches, setTotal } = hugeScreen(500)
+  await given.load()
+  await waitUntil(() => given.counted.count === 500 && !given.counted.more)
+  view.offset = 300
+  await given.load()
+  assert.equal(given.shown.value.first, 300)
+  setTotal(5)
+  const before = searches().length
+  await given.load(true)
+  assert.deepEqual([view.offset, given.shown.value.last, given.counted.count], [0, 5, 5])
+  assert.ok(searches().length - before <= 5)
+})
+
+// Counts are answered only once the function it gives is called: how many there are is said last. `isHeld(body)`: which counts.
+function holdCounts(isHeld = () => true) {
+  const answer = api.model
+  let isLetGo = false
+  api.model = async (...asked) => {
+    await (asked[1] === 'count' && isHeld(asked[2]) && waitUntil(() => isLetGo))
+    return answer(...asked)
+  }
+  return () => (isLetGo = true)
+}
+
+test('a list a little longer than what is read at first is filled to its end without a scroll', async () => {
+  const { given } = hugeScreen(95)
+  const sayCounts = holdCounts()
+  await given.load()
+  sayCounts()
+  await waitUntil(() => given.whole.value.loaded.size === 95)
+})
+
+test('places typed while the end is still counted for the ones before are not overtaken by it', async () => {
+  const { given, view } = hugeScreen(12000)
+  await given.load()
+  const sayCounts = holdCounts(({ limit }) => !limit)
+  const past = given.choosePlaces('13000')
+  await passTurns(5)
+  await given.choosePlaces('1-5')
+  sayCounts()
+  await past
+  assert.deepEqual([view.range, view.offset, given.shown.value.last], ['1-5', 0, 5])
+})
+
+test('those picked in a range stay picked although its ids come late, and one that is gone is not', async () => {
+  const { given } = await rangeOf(2000, '1-500')
+  await given.toggleAll()
+  const answer = api.model
+  let areAsked = false
+  api.model = async (...asked) => {
+    if (asked[1] === 'search' && !asked[2].fields) {
+      areAsked = true
+      await passTurns(20)
+    }
+    const found = await answer(...asked)
+    return { ...found, ids: found.ids && found.ids.filter((id) => id !== 400) }
+  }
+  await given.load(true)
+  assert.deepEqual([areAsked, given.selected.size, given.selected.has(400), given.selected.has(499)], [true, 499, false, true])
+})
+
+test('a range far down whose first record is deleted meanwhile is found by its place again', async () => {
+  const { given, view, searches } = await rangeOf(15_000_000, '2000000-2000200')
+  await waitUntil(() => given.whole.value.ids)
+  const answer = api.model
+  api.model = async (...asked) => {
+    const found = await answer(...asked)
+    if (asked[2].from === 2_000_000) {
+      return { ids: [], records: [], more: false }
+    }
+    return asked[2].offset === 1_999_999 && asked[2].limit === 1 ? { ids: [2_000_001], more: true } : found
+  }
+  const before = searches().length
+  await given.load(true)
+  await waitUntil(() => given.whole.value.ids?.length === 201)
+  assert.deepEqual([given.whole.value.ids[0], given.whole.value.ids.at(-1), view.range], [2_000_001, 2_000_201, '2000000-2000200'])
+  // The one after it goes too, between the look at the records and that at their ids: those are found by the place.
+  api.model = async (...asked) => (asked[2].from && !asked[2].fields ? { ids: [], more: false } : answer(...asked))
+  await given.load(true)
+  await waitUntil(() => given.whole.value.ids?.length === 201)
+  assert.equal(searches().slice(before).filter(({ offset, limit }) => offset === 1_999_999 && limit === 201).length, 1)
+})
+
+test('a list that turns out long by its count leaves the address alone until somebody scrolls', async () => {
+  const { given, kept } = hugeScreen(185)
+  const sayCounts = holdCounts()
+  await given.load()
+  sayCounts()
+  await waitUntil(() => given.whole.value.total === 185)
+  await new Promise((done) => {
+    setTimeout(done, 600) // longer than the place in sight waits before it is noted
+  })
+  assert.deepEqual(kept, [])
 })

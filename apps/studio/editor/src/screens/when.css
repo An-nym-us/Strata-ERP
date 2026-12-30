@@ -1,0 +1,14 @@
+/* Whether a thing is there, has to be filled in or can only be read, and the window that asks when (OnlyWhen.vue, WhenRules.vue). */
+
+.st-when { display: flex; flex-direction: column; gap: 7px; }
+.st-when + .st-when { padding-top: 9px; border-top: 1px solid var(--line-soft); }
+.st-when .st-choices button { min-width: 0; overflow-wrap: anywhere; }
+.st-when p { margin: 0; overflow-wrap: anywhere; }
+.st-when > .st-button { align-self: flex-start; }
+.st-when-acts { display: flex; gap: 4px; }
+/* In the window: what comes of the rules stands apart from them. */
+.st-how-many { margin: 14px 0 0; }
+.st-when-said { margin: 14px 0 10px; overflow-wrap: anywhere; }
+.st-when-said ~ .st-hint { margin-top: 8px; }
+.dialog-body > .st-later { overflow-wrap: anywhere; }
+.dialog-body > .st-later + .st-switch { margin: 6px 0 12px; }

@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -134,6 +135,19 @@ namespace Strata::Host
 		int64_t Count = 0;
 	};
 	bool WhatUninstallDeletes(const std::string& App, std::vector<FDeletedRecords>& Deleted, std::string& ErrorText);
+	// What earlier versions of an app kept and the version set up now has no field or model for: the values of a field, or, with
+	// `Field` "", the records of a model. It stays until DeleteKept is asked, or the app is uninstalled; a version that has the
+	// field again finds it.
+	struct FKeptData
+	{
+		std::string App, Model, Field, Description;
+		int64_t Count = 0; // of the records, or links, that hold something
+	};
+	bool WhatIsKept(const std::string& App, std::vector<FKeptData>& Kept, std::string& ErrorText);
+	std::set<std::string> AppsThatKeepData();
+	// Deletes for good what this app's earlier versions left of a field, or of a model (`Field` ""). There is no way back but a
+	// backup. Refused for what an installed app has now.
+	bool DeleteKept(const std::string& App, const std::string& Model, const std::string& Field, std::string& ErrorText);
 	// Loads the data files of installed apps again, and runs the migration steps
 	// of any whose stored version is older than the one mounted. Every installed app that
 	// inherits one of them (depends on it, straight or through another app; all of them do on

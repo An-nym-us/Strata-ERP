@@ -36,7 +36,7 @@ export default {
       const wanted = typed.value.trim().toLowerCase()
       return wanted ? all.value.filter((app) => app.menu.name.toLowerCase().includes(wanted)) : all.value
     })
-    const open = ({ to, deed }) => (to ? router.push(to) : followMenu(deed))
+    const open = ({ menu, to, deed }) => (to ? router.push(to) : followMenu(deed, menu.id))
     const openFirst = () => {
       if (apps.value.length) {
         open(apps.value[0])

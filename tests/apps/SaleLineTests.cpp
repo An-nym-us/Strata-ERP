@@ -74,7 +74,7 @@ namespace
 			});
 		});
 
-		Run("sale lines: a unit that does not convert to the product's, less than nothing and another company's product are refused", []
+		Run("sale lines: a unit that does not convert to the product's and another company's product are refused", []
 		{
 			const FSaleWorld World;
 			const st_id Theirs = FSaleWorld::Make("product.product", {{"name", "Their lamp"}, {"company_id", FValue::Ref(World.South)}});
@@ -84,8 +84,6 @@ namespace
 				const st_id Kilos = Env.Ref("stock.uom_kg").Id();
 				CHECK_ERROR("Lamp is not sold in kg: choose a unit that converts to Units", Env.Atomic([&]
 				{ World.AddLine(Order, 1, 0, Kilos); }));
-				CHECK_ERROR("An order line cannot ask for less than nothing", Env.Atomic([&]
-				{ World.AddLine(Order, -1); }));
 				CHECK_ERROR("Their lamp is not a product of the company that sells it", Env.Atomic([&]
 				{ World.AddLine(Order, 1, Theirs); }));
 				const FRecordset South = Base::Create(Env["sale.order"], Env.Vals({{"partner_id", FValue::Ref(World.Partner)}, {"company_id", FValue::Ref(World.South)}}));
@@ -173,6 +171,47 @@ namespace
 			CHECK_EQ(InDozens["warning"]["message"], "2 Dozens are needed, but Hub has 2 on hand and 1.5 forecasted.");
 			const FJsonDoc OneTooMany = Typed(World, {{"product_id", World.Product}, {"product_uom_qty", 19}, {"product_uom_id", World.Units}, {"name", "Lamp"}}, "product_uom_qty", World.Warehouse);
 			CHECK_EQ(OneTooMany["warning"]["type"], "notification");
+		});
+
+		// Odoo's _compute_qty_at_date
+		Run("sale lines: a quotation counts what there will be on its day, less what the lines before take; a confirmed order counts all", []
+		{
+			const FSaleWorld World;
+			World.Receive(24);
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Move = Env["stock.move"].Browse({World.MakeNeed(Env, 6)}); // leaves in ten days
+				Base::Write(Move, Env.Vals({{"date", FValue(Now().AddDays(10))}}));
+				Move.Call(Stock::FulfilNeeds);
+				const FRecordset Order = World.MakeOrder(Env);
+				const auto Lead = [&](const FRecordset& Line, int Days)
+				{ Base::Write(Line, Env.Vals({{"customer_lead", Days}})); };
+				const FRecordset First = World.AddLine(Order, 1, World.Product, World.Dozens);
+				const FRecordset Second = World.AddLine(Order, 5);
+				const auto Forecast = [](const FRecordset& Line)
+				{ return NumberOf(Line, "virtual_available_at_date"); };
+				CHECK_EQ(Forecast(First), 2.0); // dozens
+				CHECK_EQ(Forecast(Second), 12.0);
+				CHECK_EQ(NumberOf(Second, "qty_available_today"), 24.0);
+				Lead(Second, 11);
+				CHECK_EQ(Forecast(Second), 6.0);
+				Lead(First, 12); // taken after the second's day
+				CHECK_EQ(Forecast(Second), 18.0);
+				Base::Write(Order, Env.Vals({{"commitment_date", FValue(Now().AddDays(3))}}));
+				CHECK_EQ(Forecast(Second), 12.0);
+				Base::Write(Order, Env.Vals({{"commitment_date", FValue(Now().AddDays(20))}}));
+				CHECK_EQ(Forecast(Second), 6.0);
+				Sale::Confirm(Order);
+				CHECK_EQ(Forecast(Second), 1.0);   // 24, without the 6, the dozen and its own 5
+				CHECK_EQ(Forecast(First), 0.0833); // a twelfth of a dozen, in as many digits as a quantity has
+				Env.Commit();
+			});
+			const auto Promised = [&](const std::string& Day)
+			{ return On(World.AsSam, "sale.order.line", "onchange", FJsonDoc{{"values", {{"product_id", World.Product}, {"product_uom_qty", 1}}}, {"field", "product_id"}, {"context", {{"warehouse_id", World.Warehouse}, {"commitment_date", Day}}}}); };
+			const FRemote Soon = Promised(Now().AddDays(2).ToString());
+			const FRemote Later = Promised(Now().AddDays(12).ToString());
+			CHECK(Soon.Body["value"]["virtual_available_at_date"].get<double>() > Later.Body["value"]["virtual_available_at_date"].get<double>());
+			CHECK_EQ(Promised("not a day").Status, 422);
 		});
 
 		Run("sale lines: nobody is told what there is in a warehouse they may not see, nor of a service, nor warned of what is made to order", []

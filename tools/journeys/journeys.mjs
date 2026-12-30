@@ -11,22 +11,26 @@ import { answerTicket } from './helpdesk-journeys.mjs'
 import { followOthers } from './live-journeys.mjs'
 import { emailWithCustomer } from './mail-journeys.mjs'
 import { centerOf, onPhone, tapAt, touchDown, touchUp, walkPhone } from './phone-journeys.mjs'
-import { seeFieldFacts } from './hover-journeys.mjs'
+import { seeFieldFacts, seeMatchesWhole } from './hover-journeys.mjs'
 import { pickListRows } from './picking-journeys.mjs'
 import { printDocuments } from './print-journeys.mjs'
 import { keepNotes, useSmartButtons } from './record-journeys.mjs'
-import { searchField } from './search-journeys.mjs'
+import { chooseFromCatalog, giveDiscount, usePriceList } from './sale-journeys.mjs'
+import { narrowList, searchField } from './search-journeys.mjs'
 import { approveTransfers } from './stock-approval-journeys.mjs'
 import { pickBatch } from './stock-batch-journeys.mjs'
 import { countStock } from './stock-count-journeys.mjs'
 import { makeWarehouse, sayHowMuch, seeProducts, seeUnits, seeWarehouseManagement } from './stock-journeys.mjs'
 import { followLots } from './stock-lot-journeys.mjs'
 import { packGoods } from './stock-package-journeys.mjs'
-import { buyGoods } from './purchase-journeys.mjs'
-import { deliverInSteps } from './delivery-steps-journeys.mjs'
+import { printLabels } from './label-journeys.mjs'
+import { agreeWithVendor } from './agreement-journeys.mjs'
+import { buyGoods, suggestLimits } from './purchase-journeys.mjs'
+import { deliverInSteps, sortOntoShelves, supplyFromAnother } from './delivery-steps-journeys.mjs'
 import { putRight } from './stock-return-journeys.mjs'
 import { moveGoods, receiveFromTheStart, seeInventoryOverview } from './stock-transfer-journeys.mjs'
 import { arrangeForm, askAsEditor, comeToEditors, editThisScreen } from './studio-journeys.mjs'
+import { changeScreens } from './view-journeys.mjs'
 import { buildPage } from './website-journeys.mjs'
 
 // Every action the user's menus open, with the names on the way there.
@@ -159,6 +163,21 @@ export async function wrongCertificate({ page, menus, until }) {
   await until('what is wrong with it', async () => /neither a certificate/u.test(await page.run(`document.querySelector('.setting-problems')?.textContent || ''`)))
   page.expected = () => false
   await page.look('.certificate-setting')
+}
+
+// About Strata, from the person's menu, says the version the server answers with.
+async function aboutStrata({ page, ask, boss, until }) {
+  page.at('about Strata')
+  await page.go('/')
+  await until('the menu of the person', () => page.count('.bar-user button'))
+  await page.click('.bar-user button')
+  await until('its entries', () => page.count('.bar-drop-item'))
+  await page.click('.bar-drop-item', await page.run(`[...document.querySelectorAll('.bar-drop-item')].findIndex((one) => /About/.test(one.textContent))`))
+  const { version } = await ask(boss, '')
+  await until('the version', async () => (await page.run(`document.querySelector('.about-version')?.textContent || ''`)) === version)
+  await page.look('.about')
+  await page.click('.dialog .btn.primary')
+  await until('the box to be gone', async () => !(await page.count('.about')))
 }
 
 // Several companies and branches are switched on by hand, on the Settings screen; a company with a
@@ -845,8 +864,8 @@ async function seeAppChanges({ page, until }) {
 }
 
 const withContacts = (journey) => Object.defineProperty((given) => journey({ ...given, contacts: actionsOf(given.menus).find((one) => /contacts/iu.test(one.way)) }), 'name', { value: journey.name })
-const withOrders = (journey) => Object.defineProperty((given) => journey({ ...given, orders: actionsOf(given.menus).find((one) => one.shows === 'sale.order') }), 'name', { value: journey.name })
-export const journeys = [makeContact, reachFromMenus, withContacts(addPicture), withContacts(editThisScreen), withContacts(addFiles), withContacts(importInBackground), withContacts(runBoundAction), ownPicture, wrongCertificate, typeInList, goAround, linkAnyRecord, writeComment, keepNotes, useSmartButtons, emailWithCustomer, answerTicket, printDocuments, dragCard, dragColumn, walkStageBar, saveChangedMeanwhile, searchList, customFilter, askEveryQuestion, findByLinkedName, withOrders(searchField), leaveChanged, followOthers, longList, seeFieldFacts, seeAppChanges, pickListRows, planOnChart, seeUnits, seeProducts, receiveFromTheStart, sayHowMuch, seeWarehouseManagement, makeWarehouse, moveGoods, seeInventoryOverview, putRight, followLots, packGoods, deliverInSteps, countStock, pickBatch, approveTransfers, buyGoods, walkPhone, withContacts(openForeignLink), confirmNewAddress, withContacts(arrangeForm), buildPage, askAsEditor]
+const withOrders = (journey) => Object.defineProperty((given) => journey({ ...given, orders: actionsOf(given.menus).find((one) => one.shows === 'sale.order' && one.way.endsWith('Orders')) }), 'name', { value: journey.name })
+export const journeys = [makeContact, reachFromMenus, withContacts(addPicture), withContacts(editThisScreen), withContacts(addFiles), withContacts(importInBackground), withContacts(runBoundAction), ownPicture, aboutStrata, wrongCertificate, typeInList, goAround, linkAnyRecord, writeComment, keepNotes, useSmartButtons, emailWithCustomer, answerTicket, printDocuments, dragCard, dragColumn, walkStageBar, saveChangedMeanwhile, searchList, customFilter, askEveryQuestion, findByLinkedName, withOrders(searchField), narrowList, giveDiscount, usePriceList, chooseFromCatalog, leaveChanged, followOthers, changeScreens, longList, seeFieldFacts, seeMatchesWhole, seeAppChanges, pickListRows, planOnChart, seeUnits, seeProducts, receiveFromTheStart, sayHowMuch, seeWarehouseManagement, makeWarehouse, moveGoods, seeInventoryOverview, putRight, followLots, packGoods, printLabels, deliverInSteps, sortOntoShelves, supplyFromAnother, countStock, pickBatch, approveTransfers, buyGoods, agreeWithVendor, suggestLimits, walkPhone, withContacts(openForeignLink), confirmNewAddress, withContacts(arrangeForm), buildPage, askAsEditor]
 
 // What everybody else does.
 export const everybodysJourneys = [comeToEditors]

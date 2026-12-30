@@ -2,6 +2,7 @@
 #include "Strata/Sdk.h"
 #include "Strata/Base.h"
 #include "documents/Document.h"
+#include "documents/Labels.h"
 #include "documents/Paper.h"
 #include "documents/Print.h"
 
@@ -15,7 +16,9 @@
 #include <pugixml.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -59,6 +62,46 @@ namespace Strata::Documents
 			return std::string(View.Get("arch").AsStr());
 		}
 
+		constexpr uint32_t MostLabels = 5000; // in one file, over a hundred sheets
+
+		// The records as labels, side by side on the pages.
+		FPrinted PrintLabels(const FRecordset& Records, int64_t Layout, const pugi::xml_node& Root, const FLabelSheet& Sheet)
+		{
+			const FRecordset Company = CompanyOf(Records[0]);
+			const auto [Width, Height] = Sheet.Paper ? *Sheet.Paper : PaperOf(Company);
+			uint64_t Labels = 0;
+			std::map<std::string, std::string, std::less<>> Layouts; // by language
+			std::vector<FDocument> Documents;
+			for (const FRecordset&& Record : Records)
+			{
+				const FValue Language = LanguageOf(Record, Root);
+				const FContextScope Scope = Record.Env().WithContext({{"lang", Language}});
+				const std::string Spoken(Language.AsStr());
+				if (!Layouts.contains(Spoken)) // untested (always so): the same layout read again is the same, only slower
+				{
+					Layouts.emplace(Spoken, LayoutFor(Records, Layout));
+				}
+				Documents.push_back(Fill(Record, Layouts.at(Spoken)));
+				Labels += Documents.back().Copies;
+			}
+			if (Labels == 0 || Labels > MostLabels)
+			{
+				throw FError(FLocText::Format(LOCTEXT("TooManyLabels", "Between 1 and {0} labels are printed at once, and these are {1}."), std::to_string(MostLabels), std::to_string(Labels)));
+			}
+			const std::string Name = Root.attribute("string").value();
+			FPdfPaper Paper(Width * PointsPerMillimetre, Height * PointsPerMillimetre, LookOf(Company).Letters);
+			DrawLabels(Paper, Documents, Sheet);
+			return {.Name = FileNameOf(Name), .Bytes = Paper.Finish(Name)};
+		}
+
+		void RequireNoMore(const FRecordset& Records, uint32_t Most)
+		{
+			if (Records.IsEmpty() || Records.Num() > Most)
+			{
+				throw FError(FLocText::Format(LOCTEXT("TooManyPrinted", "Choose between 1 and {0} records to print at once."), std::to_string(Most)));
+			}
+		}
+
 	} // namespace
 
 	std::vector<FLayout> LayoutsOf(const FRecordset& Model)
@@ -81,13 +124,10 @@ namespace Strata::Documents
 	// A document holds only what its user may see, however the layout is written
 	FPrinted Print(const FRecordset& Records, int64_t Layout)
 	{
-		if (Records.IsEmpty() || Records.Num() > MostAtOnce)
-		{
-			throw FError(FLocText::Format(LOCTEXT("TooManyPrinted", "Choose between 1 and {0} records to print at once."), std::to_string(MostAtOnce)));
-		}
-		Records.CheckAccess(EPerm::Read);               // untested: the layout is read next, through GetView on these records, which asks the same and says the same
-		std::map<st_id, FSender> Senders;               // kept until the end: a logo is put in the file once
-		const FRecordset First = CompanyOf(Records[0]); // the paper the file starts with; each record sets its own below
+		RequireNoMore(Records, Records.IsEmpty() ? MostAtOnce : MostLabels); // how many of its layout is asked below
+		Records.CheckAccess(EPerm::Read);                                    // untested: the layout is read next, through GetView on these records, which asks the same and says the same
+		std::map<st_id, FSender> Senders;                                    // kept until the end: a logo is put in the file once
+		const FRecordset First = CompanyOf(Records[0]);                      // the paper the file starts with; each record sets its own below
 		const auto [Width, Height] = PaperOf(First);
 		FPdfPaper Paper(Width * PointsPerMillimetre, Height * PointsPerMillimetre, LookOf(First).Letters);
 		const std::string Written = LayoutFor(Records, Layout);
@@ -96,6 +136,11 @@ namespace Strata::Documents
 		pugi::xml_document Asked; // in the language of whoever prints: it says whose language the paper is in
 		// fuzzed: Layout
 		Core::ReadXml(Asked, Written);
+		if (const std::optional<FLabelSheet> Sheet = LabelSheetOf(Asked.document_element()))
+		{
+			return PrintLabels(Records, Layout, Asked.document_element(), *Sheet);
+		}
+		RequireNoMore(Records, MostAtOnce);
 		std::string Name(Asked.document_element().attribute("string").value());
 		Name += " (" + std::to_string(Records.Num()) + ")";
 		for (const FRecordset&& Record : Records)

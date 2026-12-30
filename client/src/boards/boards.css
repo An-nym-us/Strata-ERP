@@ -4,7 +4,7 @@
 .board-page {
   display: flex;
   flex-direction: column;
-  height: calc(100dvh - 46px - 20px); /* under the bar, inside the page's own edges */
+  height: calc(100dvh - 46px - 20px - var(--noted, 0px)); /* under the bar and a line over the screen, inside the page's own edges */
   margin-bottom: -18px;
   min-height: 320px;
 }
@@ -437,4 +437,34 @@
   stroke: var(--tone);
   stroke-linecap: round;
   transition: stroke-dashoffset 900ms var(--ease-out);
+}
+
+/* ---- an order's catalogue: how many of a product are on it ---- */
+.catalog-count {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  cursor: default;
+}
+
+.catalog-price {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.catalog-steps {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.catalog-steps .f-input {
+  width: 64px;
+  text-align: center;
+}
+
+.card:has(.catalog-count.chosen) {
+  border-color: var(--accent);
 }

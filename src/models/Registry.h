@@ -21,6 +21,7 @@ namespace Strata::Core
 	struct FAppNote
 	{
 		std::string App, Text;
+		bool bGoes = false; // it runs now and will not with a later Strata: somebody has to see to it before then
 	};
 	// Whether a definition adds to a model that may not be there (a class with _optional): it is then left out.
 	bool IsOptional(const FModelDef& Definition);
@@ -149,6 +150,7 @@ namespace Strata::Core
 		[[nodiscard]] std::vector<FNode> BasesOf(const FModelDef& Definition, const FModelClass& Model, const std::string& App) const;
 		void MakeOwnTables(FInheritance& Inheritance);
 		void SetupSettings();
+		void WarnOfDeprecated();
 	};
 	// The classes of these apps, set up and not in use yet.
 	std::shared_ptr<FRegistry> MakeRegistry(const std::set<std::string>& Apps);

@@ -351,14 +351,12 @@ namespace Strata::Server
 		st_op OpFrom(const FJson& Json)
 		{
 			const auto& Text = Json.get_ref<const std::string&>();
-			for (const auto& [Name, OperatorCode] : OpNames)
+			const std::optional<st_op> OperatorCode = Core::OperatorNamed(Text);
+			if (!OperatorCode)
 			{
-				if (Text == Name)
-				{
-					return OperatorCode;
-				}
+				RefuseRequest(400, "'" + NameForMessage(Text) + "' is not a search operator; " + Core::OperatorsToUse);
 			}
-			RefuseRequest(400, "'" + NameForMessage(Text) + "' is not a search operator; use =, !=, <, <=, >, >=, like, not like, ilike, not ilike, =like, =ilike, in, not in, child_of, parent_of, any or not any");
+			return *OperatorCode;
 		}
 
 		// Reads search conditions, as Odoo writes them, into a domain one after the other.

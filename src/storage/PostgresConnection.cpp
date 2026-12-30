@@ -123,6 +123,10 @@ namespace Strata::Core
 			RunStatement("CREATE TABLE IF NOT EXISTS strata_moved_column (table_name text, from_column text, to_column text, PRIMARY KEY (table_name, from_column, to_column))", "preparing the database");
 			// The build each app was set up with (IStore::LoadAppBuilds): no model reaches it.
 			RunStatement("CREATE TABLE IF NOT EXISTS strata_app_build (name text PRIMARY KEY, build text NOT NULL)", "preparing the database");
+			// The places that keep the fields' values (IStore::LoadFieldNotes): no model reaches it.
+			RunStatement("CREATE TABLE IF NOT EXISTS strata_field_note (table_name text, column_name text, app text NOT NULL, model text NOT NULL, field text NOT NULL, label text NOT NULL, "
+			             "kind text NOT NULL, detail text NOT NULL, gone boolean NOT NULL, PRIMARY KEY (table_name, column_name))",
+			             "preparing the database");
 			// Where the triggers of a watched table write (FPostgresSchema::EnsureWatched).
 			RunStatement("CREATE TABLE IF NOT EXISTS strata_change (transaction bigint PRIMARY KEY)", "preparing the database");
 			PrepareFunctions();
@@ -177,6 +181,44 @@ namespace Strata::Core
 		            FParams{}, "lifting the time limits");
 	}
 
+	void FPostgresConnection::Savepoint(const std::string& Name)
+	{
+		if (IsTransactionLost()) // it can only be rolled back any more, which is said at once
+		{
+			RunStatement("SAVEPOINT " + QuotedName(Name), "setting a savepoint");
+		}
+		Savepoints.Add(Name);
+	}
+
+	void FPostgresConnection::RollbackTo(const std::string& Name)
+	{
+		if (!Savepoints.GoBackTo(Name))
+		{
+			RunStatement("ROLLBACK TO SAVEPOINT " + QuotedName(Name), "going back to a savepoint");
+		}
+	}
+
+	void FPostgresConnection::Release(const std::string& Name)
+	{
+		if (IsTransactionLost()) // a step that hid a refused statement does not end as if all were well
+		{
+			RunStatement("RELEASE SAVEPOINT " + QuotedName(Name), "ending a savepoint");
+		}
+		Savepoints.End(Name);
+	}
+
+	// speed: a journey of its own; libpq's pipeline mode could send them together with the statement they go in front of
+	void FPostgresConnection::TellSavepoints()
+	{
+		const auto [Ended, Set] = Savepoints.Take();
+		FSql Told(Ended ? "RELEASE SAVEPOINT " + QuotedName(*Ended) + "; " : FSql(""));
+		for (const std::string& Name : Set)
+		{
+			Told += "SAVEPOINT " + QuotedName(Name) + "; ";
+		}
+		RunStatement(Told, "setting a savepoint");
+	}
+
 	void FPostgresConnection::RunStatement(FSqlView Sql, const char* Doing)
 	{
 		Check(TryStatement(Sql).get(), Doing);
@@ -197,6 +239,7 @@ namespace Strata::Core
 	FQueryResult FPostgresConnection::RunPrepared(FSqlView Sql, const FParams& Params, const char* Doing, bool bBinary)
 	{
 		Params.RequireFewEnough();
+		SendSavepoints();
 		FQueryResult Result;
 		if (Params.bPlanEachTime) // untested (always so): the same answer, only slower or faster
 		{
@@ -213,6 +256,7 @@ namespace Strata::Core
 	void FPostgresConnection::RunInPieces(FSqlView Sql, const FParams& Params, const char* Doing, const std::function<void(const PGresult*)>& Take, const FPieces& Pieces)
 	{
 		Params.RequireFewEnough();
+		SendSavepoints();
 		const bool bSent = Params.bPlanEachTime // untested (always so): the same answer, only slower or faster
 		                       ? PQsendQueryParams(Handle.get(), std::string(Sql.Text()).c_str(), Params.Count(), nullptr, Params.Pointers().data(), Params.Length.data(), Params.Format.data(), static_cast<int>(Pieces.bBinary)) == 1
 		                       : PQsendQueryPrepared(Handle.get(), PreparedName(Sql, Doing).c_str(), Params.Count(), Params.Pointers().data(), Params.Length.data(), Params.Format.data(), static_cast<int>(Pieces.bBinary)) == 1;
@@ -259,6 +303,13 @@ namespace Strata::Core
 		Check(Last.get(), Doing);
 	}
 
+	void FPostgresConnection::ForgetPrepared()
+	{
+		RunStatement("DEALLOCATE ALL", "forgetting the statements prepared");
+		Prepared.Clear();
+		PrepareNoted();
+	}
+
 	// The name the server knows a statement by, which it is given here the first time.
 	const std::string& FPostgresConnection::PreparedName(FSqlView Sql, const char* Doing)
 	{
@@ -269,9 +320,7 @@ namespace Strata::Core
 		}
 		if (Prepared.IsFull()) // untested (never so): the server would only keep more and more of them in its memory
 		{
-			RunStatement("DEALLOCATE ALL", Doing);
-			Prepared.Clear();
-			PrepareNoted();
+			ForgetPrepared(); // untested: as above
 		}
 		// Noted first: were memory for that refused afterwards, the server would know a name that is given to the next one again.
 		const std::string& Name = Prepared.Add(Text);

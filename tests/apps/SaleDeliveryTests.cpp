@@ -100,7 +100,8 @@ namespace
 				CHECK_EQ(Transfer.Related("move_ids").Num(), 1U); // the service is not delivered
 				CHECK_EQ(NumberOf(Transfer.Related("move_ids"), "product_uom_qty"), 4.0);
 				CHECK(World.OnShelf(Env) == std::make_pair(10.0, 4.0));
-				CHECK(Sale::Confirm(Made)); // again
+				CHECK_ERROR("is confirmed already", Env.Atomic([&]
+				{ Sale::Confirm(Made); }));
 				Base::Write(Made, Env.Vals({{"state", "sale"}}));
 				CHECK_EQ(TransfersOf(Made), "assigned");
 				CHECK_EQ(OpenDemand(Made), 4.0);
@@ -121,7 +122,7 @@ namespace
 			});
 			const auto Confirm = [Order](FEnv& Env)
 			{ Sale::Confirm(OrderOf(Env, Order)); };
-			CHECK_EQ(AtOnce(Confirm, Confirm, true, World.Sam, World.Sal), "");
+			CHECK(Has(AtOnce(Confirm, Confirm, true, World.Sam, World.Sal), "is confirmed already")); // whoever comes second is told
 			AsSystem([&](FEnv& Env)
 			{
 				CHECK_EQ(OpenDemand(OrderOf(Env, Order)), 4.0);
@@ -340,7 +341,8 @@ namespace
 				Sale::Confirm(Order);
 				CHECK_EQ(OpenDemand(Order), 24.0);
 				const FRecordset First = OpenTransfers(Order).Related("move_ids");
-				Do(Order, First.Related("uom_id").Id() == World.Dozens ? 1.0 : 12.0);
+				CHECK_EQ(First.Related("uom_id").Id(), World.Units); // the product's own, whatever the line says
+				Do(Order, 12.0);
 				CHECK_EQ(Delivered(Order), 1.0);
 				CHECK_EQ(DeliveryStatusOf(Order), "partial");
 				CHECK_EQ(OpenDemand(Order), 12.0); // the backorder is the order's too
@@ -348,6 +350,33 @@ namespace
 				CHECK_EQ(Delivered(Order), 2.0);
 				CHECK_EQ(DeliveryStatusOf(Order), "full");
 				CHECK_EQ(TransfersOf(Order), "done done");
+			});
+		});
+
+		Run("sale deliveries: of orders whose deliveries change together, each is told how far its own are", []
+		{
+			const FSaleWorld World;
+			World.Receive(30);
+			AsSystem([&](FEnv& Env)
+			{
+				std::vector<st_id> Ids;
+				for (int Number = 0; Number < 4; ++Number)
+				{
+					const FRecordset Order = World.MakeOrder(Env);
+					World.AddLine(Order, 2);
+					World.AddLine(Order, 3);
+					Ids.push_back(Order.Id());
+				}
+				const FRecordset Orders = Env["sale.order"].Browse(Ids);
+				const auto Told = [&]
+				{ return FStrings{DeliveryStatusOf(Orders[0]), DeliveryStatusOf(Orders[1]), DeliveryStatusOf(Orders[2]), DeliveryStatusOf(Orders[3])}; };
+				Sale::Confirm(Orders);
+				CHECK_EQ(Told(), (FStrings{"pending", "pending", "pending", "pending"}));
+				CHECK_EQ(Orders.Mapped("picking_ids").Num(), 4U);
+				Base::Write(OpenTransfers(Orders[1]).Related("move_ids")[0], Env.Vals({{"quantity", 1.0}})); // the rest of it waits
+				(OpenTransfers(Orders[0]) | OpenTransfers(Orders[1])).Call(Stock::ValidateTransfer);
+				OpenTransfers(Orders[2]).Related("move_ids").Call(Stock::CancelMoves);
+				CHECK_EQ(Told(), (FStrings{"full", "partial", "cancelled", "pending"}));
 			});
 		});
 
@@ -714,6 +743,64 @@ namespace
 			});
 		});
 
+		// Odoo's test_return_multisteps_receipt
+		Run("sale deliveries: goods the customer adds to a return come off the order, on a line of their own when it sold none", []
+		{
+			const FSaleWorld World;
+			World.Receive(20);
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Order = World.MakeOrder(Env);
+				const FRecordset Line = World.AddLine(Order, 5);
+				Sale::Confirm(Order);
+				const FRecordset Delivery = OpenTransfers(Order);
+				Delivery.Call(Stock::ValidateTransfer);
+				const FRecordset Wizard = Base::Create(Env["stock.return.picking"], Env.Vals({{"picking_id", FValue::Ref(Delivery.Id())}}));
+				Base::Write(Wizard.Related("line_ids"), Env.Vals({{"quantity", 1.0}}));
+				Wizard.Call(Stock::CreateReturn);
+				const FRecordset Back = Wizard.Related("new_picking_id");
+				for (const st_id Item : {World.Product, World.Desk})
+				{
+					const FRecordset Added = MoveOf(Env, World.MakeMove(Env, World.Customers, World.Shelf, Back.Related("picking_type_id").Id(), 2, 0, Item));
+					Base::Write(Added, Env.Vals({{"picking_id", FValue::Ref(Back.Id())}}));
+				}
+				Back.Call(Stock::ValidateTransfer);
+				CHECK_EQ(Line.Get("qty_delivered").AsFloat(), 2.0); // five, less the one returned and the two that came along
+				const FRecordset Lines = Order.Related("line_ids");
+				CHECK_EQ(Lines.Num(), 2U);
+				const FRecordset Desk = Lines - Line;
+				CHECK_EQ(Desk.Related("product_id").Id(), World.Desk);
+				CHECK_EQ(Desk.Get(Sale::QtyOrdered), 0.0);
+				CHECK_EQ(Desk.Get("qty_delivered").AsFloat(), -2.0);
+				CheckStockHolds(Env);
+			});
+		});
+
+		// Odoo's test_return_from_reduced_order_qty_decrements_delivered
+		Run("sale deliveries: an order cancelled, set back for less than was delivered and confirmed again takes the rest back", []
+		{
+			const FSaleWorld World;
+			World.Receive(20);
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Order = World.MakeOrder(Env);
+				const FRecordset Line = World.AddLine(Order, 10);
+				Sale::Confirm(Order);
+				Do(Order, 10);
+				Sale::Cancel(Order);
+				Sale::SetToDraft(Order);
+				Base::Write(Line, Env.Vals({{"product_uom_qty", 4.0}}));
+				CHECK(OpenTransfers(Order).IsEmpty()); // nothing yet
+				Sale::Confirm(Order);
+				CHECK_EQ(OpenDemand(Order, "incoming"), 6.0);
+				CHECK_EQ(OpenTransfers(Order).Num(), 1U);
+				Do(Order, 6, "incoming");
+				CHECK_EQ(Line.Get("qty_delivered").AsFloat(), 4.0);
+				CHECK(World.OnShelf(Env) == std::make_pair(16.0, 0.0));
+				CheckStockHolds(Env);
+			});
+		});
+
 		Run("sale deliveries: with a step before the delivery, the one that is open asks for more and for less, and what is picked too much goes back", []
 		{
 			const FSaleWorld World("pick_ship");
@@ -747,6 +834,9 @@ namespace
 				Ask(3); // one more is picked than goes out: it is proposed back to stock at once, as in Odoo
 				CHECK_EQ(OpenDemand(Order), 3.0);
 				CHECK_EQ(OpenDemand(Order, "internal"), 1.0);
+				CHECK(OpenTransfers(Order).Filtered([](const FRecordset& One)
+				{ return StateOf(One) != "assigned"; })
+				          .IsEmpty()); // the way back holds its goods, ready to be carried
 				CheckStockHolds(Env);
 				for (const FRecordset&& Transfer : OpenTransfers(Order).Filtered([](const FRecordset& One)
 				{ return One.Related("picking_type_id").Get("code").AsStr() == "outgoing"; }))
@@ -773,7 +863,7 @@ namespace
 				const auto GoingBack = [&]
 				{
 					double Sum = 0;
-					for (const FRecordset&& Move : Base::Search(Env["stock.move"], FDomain{{.Field = "origin_returned_move_id", .OperatorCode = ST_NE, .Value = FValue()}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "draft"}}))
+					for (const FRecordset&& Move : Base::Search(Env["stock.move"], FDomain{{.Field = "origin_returned_move_id", .OperatorCode = ST_NE, .Value = FValue()}} && FDomain::In("state", {"draft", "assigned"})))
 					{
 						Sum += Move.Get("product_qty").AsFloat();
 					}
@@ -807,7 +897,8 @@ namespace
 				  { Base::Write(Line, Env.Vals({{Field, FValue::Ref(Id)}})); }); };
 				CHECK_ERROR("its product and unit stay", Give("product_id", World.Desk));
 				CHECK_ERROR("its product and unit stay", Give("product_uom_id", World.Dozens));
-				CHECK_ERROR("its product and unit stay", Give("order_id", World.Own));
+				CHECK_ERROR("it stays in its order", Give("order_id", World.Own));
+				CHECK(!Line.Get("product_updatable").AsBool());
 				Give("product_id", World.Product); // as it is
 				CHECK_ERROR("set the quantity of the line to 0 instead of deleting it", Base::Unlink(Added));
 				CHECK_ERROR("it can be cancelled, not deleted", Base::Unlink(Order));
@@ -830,6 +921,54 @@ namespace
 				Sale::SetToDraft(Order);
 				Base::Write(Order, Env.Vals({{"partner_id", FValue::Ref(Other)}}));
 				CHECK_EQ(Order.Related("partner_id").Id(), Other);
+			});
+		});
+
+		// Odoo lets a confirmed line sell something else while nothing of it is under way.
+		Run("sale deliveries: a confirmed line whose delivery was cancelled may sell another product, which is delivered", []
+		{
+			const FSaleWorld World;
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Order = World.MakeOrder(Env);
+				const FRecordset Line = World.AddLine(Order, 5);
+				const FRecordset Kept = World.AddLine(Order, 3);
+				CHECK(Line.Get("product_updatable").AsBool());
+				Sale::Confirm(Order);
+				CHECK(!Line.Get("product_updatable").AsBool());
+				Line.Related("move_ids").Call(Stock::CancelMoves);
+				CHECK_EQ(OpenDemand(Order), 3.0);
+				CHECK(Line.Get("product_updatable").AsBool() && !Kept.Get("product_updatable").AsBool());
+				Base::Write(Line, Env.Vals({{"product_id", FValue::Ref(World.Desk)}}));
+				CHECK_EQ(OpenDemand(Order), 8.0);
+				CHECK_EQ(OpenDemand(Order, "outgoing"), 8.0);
+				CHECK_EQ(Line.Related("move_ids").Filtered([](const FRecordset& Move)
+				{ return Move.Get("state").AsStr() != "cancel"; })
+				             .Related("product_id")
+				             .Id(),
+				         World.Desk);
+				CHECK(!Line.Get("product_updatable").AsBool());
+				CHECK_ERROR("its product and unit stay", Env.Atomic([&]
+				{ Base::Write(Line, Env.Vals({{"product_id", FValue::Ref(World.Product)}})); }));
+			});
+		});
+
+		Run("sale deliveries: a service is another one until some of it was delivered", []
+		{
+			const FSaleWorld World;
+			AsSystem([&](FEnv& Env)
+			{
+				const st_id Fitting = Base::Create(Env["product.product"], Env.Vals({{"name", "Fitting"}, {"type", "service"}})).Id();
+				const FRecordset Order = World.MakeOrder(Env);
+				const FRecordset Line = World.AddLine(Order, 2, Fitting);
+				Sale::Confirm(Order);
+				Base::Write(Line, Env.Vals({{"product_id", FValue::Ref(World.Product)}}));
+				CHECK_EQ(OpenDemand(Order), 2.0);
+				const FRecordset Second = World.AddLine(Order, 2, Fitting);
+				Base::Write(Second, Env.Vals({{"qty_delivered", 1.0}}));
+				CHECK(!Second.Get("product_updatable").AsBool());
+				CHECK_ERROR("its product and unit stay", Env.Atomic([&]
+				{ Base::Write(Second, Env.Vals({{"product_id", FValue::Ref(World.Desk)}})); }));
 			});
 		});
 
@@ -858,9 +997,9 @@ namespace
 			{
 				const FRecordset Order = World.MakeOrder(Env);
 				World.AddLine(Order, 5);
-				CHECK_ERROR("Only a cancelled order is set back to a draft", Sale::SetToDraft(Order));
+				CHECK_ERROR("Only a cancelled order, or a quotation that was sent, is set back to a draft", Sale::SetToDraft(Order));
 				Sale::Confirm(Order);
-				CHECK_ERROR("Only a cancelled order is set back to a draft", Sale::SetToDraft(Order));
+				CHECK_ERROR("Only a cancelled order, or a quotation that was sent, is set back to a draft", Sale::SetToDraft(Order));
 				Do(Order, 2);
 				CHECK(Sale::Cancel(Order));
 				CHECK_EQ(std::string(Order.Get(Sale::State)), "cancel");

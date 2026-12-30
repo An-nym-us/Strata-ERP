@@ -1,9 +1,10 @@
 # What changed
 
 First what to know before a server is updated, then, for whoever builds apps, what each interface added. From interface 18 on
-an app runs with the interface it was built for and every later one ([README.md](README.md), "What stays as it is").
+an app runs with the interface it was built for and every later one: [what stays as it is](docs/STABILITY.md). What each version of
+Strata added, changed and took away is listed in [docs/VERSIONS.md](docs/VERSIONS.md).
 
-## Updating a server of 2026-12-22 or before
+## 0.9.0: updating a server of 2026-12-22 or before
 
 - **Do not build with Microsoft's compiler 14.51 or 14.52.** They make wrong programs without a word, and the build now refuses them (README.md,
   "Microsoft's compiler"). A server or an app built with one of them is to be built again with 14.50, 14.44 or 14.38.
@@ -24,6 +25,8 @@ an app runs with the interface it was built for and every later one ([README.md]
 - **A record rule that forbids, and that no installed app declares, forbids every record of its model** to the roles it is on. It used to forbid none.
 - **A record named several times in `"ids"` is answered once**, where it first stood.
 - **A background job may use an hour of the processor's time** (`limit_time_cpu_cron`) and is stopped for good past it.
+- **Inventory's locations have shorter names, as in Odoo**: "WH/Stock/Shelf 1" where it was "Physical Locations / WH / Stock / Shelf 1". A search
+  kept, or a file to import, that names a location by its whole name is to be written anew.
 - **A wrong password takes twice as long to refuse.** Its hash is worked out a second time before anybody is refused, and a new password's twice
   before it is kept, so that one wrong result of the computer's memory or processor locks nobody out. A right password takes as long as before.
 - **A custom filter on a field that leads to other records can ask for text in their name again.** "Name contains" and "name does not contain"
@@ -123,6 +126,26 @@ an app runs with the interface it was built for and every later one ([README.md]
   that is refused memory while it clears JSON away (`json.hpp`) ends the server.
   a page. A PNG with more points than are printed (2000 across, 400 down) is reduced to that, so that the file is smaller; it looks
   the same. A JPEG stays as large as it is.
+- **A list and a board follow what is typed in the search field**, a moment after the last letter and without Enter. The address, kept searches and links
+  hold what was chosen from the lines under the field, as before.
+- **The counter of a list takes places**: a click on "1-80" and "100-500" typed there shows those records of all the list finds. What is picked with the
+  box over the column, deleted or exported is then those shown and no other.
+
+## Data files (2026-12-25)
+
+- `search="..."`, with `model=` and `use=`, and `file="..."` work in a `<field>` as in Odoo; both were refused before (README.md, "Data files").
+  `"files"` in `app.json` lists the files that travel in the library for it. Nothing of the interface changed, and no app has to be built again.
+- `type="base64"` on a binary field is read as base64. The letters themselves were kept as the bytes before.
+- An app whose picture in `static/` changed is brought up to date at the next start, as one whose data file changed.
+
+## Upgrades that change or drop a field (2026-12-25)
+
+- **A field may change its type, and nothing saved is lost.** The values are carried over where every one of them fits exactly; otherwise the upgrade is refused,
+  with the field, how many records and the id of one, and the app stays at its version. The same goes for a shorter text, a choice that is gone and a link to another
+  model. Before, the column kept its old type, and what did not fit read as empty (README.md, "Upgrades").
+- **What an app no longer has a field or model for stays until somebody deletes it**: "Kept data" on the Apps screen, for whoever holds Settings.
+  The first start with this version also lists what earlier versions of the apps left. Uninstalling an app deletes it too.
+- **An app whose field had changed its type before may not start with this version** when a value does not fit. The refusal names the field and one record.
 
 ## Updating a server from before 23 December 2026: what it may load
 
@@ -173,12 +196,13 @@ database is prepared); nothing is damaged, and it starts normally when it is sta
   or an AI agent an administrator had given the app, also one that may only look. Update for this reason alone if anybody you do not fully
   trust has either. In an app's code, `Browse` on such a model gives no records.
 
-## 19 (2026-12-27)
+## 0.9.0, not published yet: what an update changes (2026-12-27)
 
-An app built for 18 goes on working. What is new in Strata and its own apps, first what an update changes:
+What is new in Strata and its own apps, first what an update changes:
 
 - **Sales needs Inventory now.** Where Sales is installed the update installs Inventory with it, and every company gets a first warehouse. A confirmed
   order makes its delivery. Orders confirmed before the update get none by themselves.
+- **Inventory insists on less**, as in Odoo: goods an inspection does not reject go on as accepted (the button Accept All is gone); a new warehouse no longer asks for a package on every packed line ("Must Be Packed" on the operation type does, and stays on where it was); a package may be opened at the door; a confirmed line that no other step goes on with can be deleted.
 - **A delivery or a receipt in several steps goes one step at a time**, as in Odoo since 18: the pack is made once the pick is done, the delivery once the
   pack is. It used to make all of them at once. Transfers that are open at the update keep their steps.
 - **Goods that arrive are held for the deliveries that wait for them**, first come first served, and a delivery made to order waits for its own goods and
@@ -194,18 +218,89 @@ An app built for 18 goes on working. What is new in Strata and its own apps, fir
 - **An order starts in its salesperson's own warehouse** where they have one. The dates and addresses of its open deliveries follow the order, and
   changed quantities and prices of a confirmed order are written down beside it.
 - **Several batches can be merged into one.** The first keeps its number.
+- **A wave is a pick round over chosen lines**: "Goods to Pick" lists what is held for transfers, and "Add to Wave" puts lines of several of them on
+  one round. Of a transfer that moves more, only those go, on a transfer of their own. An operation type can make waves by itself, by product,
+  product category, location or day.
+- **On a round more can be picked than was asked for**, and the goods can be said to come from another shelf. As on a transfer, what the shelf does not have can be typed but is not held, and does not go out.
+- **A batch's day can be typed**, for all its transfers, and goods can be packed into several new packages of one size.
+- **A cancelled order set back to a draft may ask for less than was delivered or received**: confirmed again, the difference is brought back. A placed
+  purchase may be lowered below what came; nothing is sent back by itself. Goods a customer adds to a return come off the order.
+- **Packages can stand in packages**, one transfer can be split into two, and alike lines of a transfer become one.
+- **A sales order has a promised day, a shipping policy and a lock.** A quotation can be marked as sent and expires after the company's days; an expired
+  one can still be confirmed. Deliveries are planned the company's days in hand before the promised day. A line may name routes of its own.
+- **A delivery is in the product's own unit**, whatever unit the order's line is in.
+- **A purchase above the company's amount waits for approval** by a Purchase administrator, once the company switches that on.
+- **A vendor can be reminded by email** some days before their goods are expected, once the company switches that on and the vendor is set to it. An order
+  the vendor acknowledged reminds nobody.
+- **The products of an order can be chosen from their cards**: the button Catalog shows them with what one costs there, and a press puts one more on the
+  order. A board does so for any model that has `catalog_cards` and `catalog_put`: `<kanban catalog_of="sale.order">` (`<stock/ProductCatalog.h>`).
+- **Goods of one line that are put on several shelves go on by the rule of their own shelf**, each with a step of its own, and those of a shelf no rule
+  names stay there. A kind of package may bring routes too (a route's "Selectable on Package Types"): what is in such a package goes its way.
+- **Purchase agreements**, an app of their own: a blanket order holds a vendor's prices for a period, and says how much of it was ordered; a template
+  begins a request with its lines.
+- **Labels** for products, for what a transfer moves, for lots, locations and packages, on a roll or on sheets, with their barcode: Print Labels in the
+  menu of a product or a transfer. Transfers, returns and packages have their number as a barcode on paper.
+- **Requests to one vendor can be merged by hand**, and a vendor's contact says how much of what they were to deliver came by the promised day.
+- **Each vendor says which needs share one request**: on order, daily, weekly or always. On order is the default: what a sales order waits for is now
+  asked for with that order alone, where it used to join the vendor's one draft.
+- **A reordering rule** may name a vendor's price and a multiple, a manual one may be snoozed and given a number by hand, and Replenish on a product
+  orders without a rule. What a rule orders is rounded up to whole ones of the unit its vendor sells in. A rule may have a route of its own, and looks
+  as many days ahead as the company says, a year to begin with.
+- **A reordering rule may be for one location**: a shelf has a least and a most of its own, and what is ordered for it is brought there. Locations
+  with "Replenish Location" ticked are looked at by themselves, beside the stock of the whole warehouse. "Step Days" on operation types did nothing
+  and is gone.
+- **The Replenishment menu shows what runs short by itself**: opening it makes a manual rule for every product a warehouse would lack, and takes it away
+  once nothing is lacking. A company may say how many days its requests wait before they are confirmed.
+- **A confirmed sales order is not confirmed a second time**: it says so instead.
+- **What was delivered or received of a service is typed**; goods are counted from their transfers.
 - **A person's columns, kept filters and their defaults** are each person's own; a default filter counts for one company.
+- **A quotation or a purchase order goes out by one button**, Send by Email, with its PDF. A draft counts as sent then, and is a draft again when the
+  letter is taken back in time.
+- **Discounts**, once Settings > Sales switches them on: a percentage on every line of a sales order, and a window that takes a percentage or an amount off
+  the whole order.
+- **An order line may ask for less than nothing**: on a sales order the customer brings the goods back, by the operation deliveries go back with; on a
+  purchase order the vendor is sent them. What is raised, lowered or turned around later is followed, and the order says pending until it is done.
+- **A reordering rule says by which day to order**: as long before the goods run below the minimum as they take to come (a column to switch on).
+- **A reordering rule suggests its minimum and maximum**: "Suggest Limits" looks at how much customers take in a day over a
+  period, says for how many days the minimum lasts, and gives the rule the limits that follow.
+- **Price lists**, once Settings > Sales switches them on: prices by product, category, quantity and period, fixed or worked out from the sales price
+  or from another list, in any currency. A customer has a list of their own for each company, else the first for their country. An order says which
+  one it goes by: choosing another prices its products anew when it is saved, and once it is confirmed the list stays. Whoever sells reads the lists;
+  Sales administrators change them. Orders in other currencies are added up in the company's own.
+- **A line of a confirmed order may sell another product** while nothing of it is under way; the other one is delivered then.
+- **A product's form leads to its reordering rules**, and Automate lets a manual rule order now and by itself from then on.
+- **The Sales menu is laid out anew**: quotations, orders and customers under Orders, then products, and for Sales administrators the report.
+- **A list's own buttons stand beside its title** while records are picked, no longer inside the gear (on a phone they stay there). Text typed into the
+  search bar is also looked for in the first field of the screen's search when that is a link, such as the product of moved goods.
+- **An administrator changes a screen's XML in the browser**, in debug mode. The change is tried before it is kept, stands beside the app's own view and
+  stays through updates. `strata views` lists such changes, and `--take-back` takes them back should one keep people out. A public demo refuses them.
+- **What an unsorted letter quotes is asked for by another name**: `mail.received.quoted`, given only to who may read the record it answers. The field
+  `mail.received.earlier` is told to nobody any more. The method `res.partner.sale_default_credit` is gone; a customer without a limit follows the setting.
+- **Settings > Emails says how email stands**: which server or sender is missing, a letter to try it with, and what waits or failed and why. A record says
+  why nobody can be written to from it.
 
-For whoever builds apps:
+## 19 (2026-12-27)
+
+An app built for 18 goes on working. New for whoever builds apps:
 
 - `DependsOnModels({"stock.quant", "stock.move"})` beside `Compute(...)`: the field adds up records that no field of its own leads to. It is worked out
   again whenever a record of those models is made, changed or deleted. For fields that are not stored.
+- `DependsContext` and `DependsOnModels` stand on a field of a model others delegate to as well, such as a contact's: the users read it through the contact,
+  and see the value of the company at work. Until now an app that said so was refused at start.
 - `_insiders_only = FInsidersOnly{"kind=note"}`: the records this holds for are kept from people outside, such as portal users.
 - `AfterChange`: whoever follows a change is told once a value being worked out is there, not in the middle of it, where it still read as empty.
 - **An app that brings a new field with a default raises its version**: the default is written for the records there are when the version rises.
+- `_rec_name` may name a link: the record has the name of what it leads to, as a stock line that of its product. Names that lead back to where they began are refused.
 - A link to `res.company` refuses the deletion of its company, unless `OnDelete` says otherwise.
+- A condition, a domain or a context may name a field the view does not show: the screen reads it all the same, as in Odoo. It used to count as empty without a word.
+- What a link field's `.Domain(…)` rules out is no longer offered on screens, unless the view gives a domain of its own; it used to be refused only when saved.
+- `formerly="other.x"` on a `<record>` or a `<menuitem>` of a data file: a record that moves from one app to one it builds on stays the same record.
 - In views: `optional="show"` and `"hide"` for columns, `invisible` on a list's cell, `create`, `edit` and `delete` on a list inside a form, and
-  `widget="handle"` to drag its rows into order. A smart button stands on a form for every model that links to it.
+  `widget="handle"` to drag its rows into order. In printed documents `hide_empty="1"` leaves out a column of numbers that has none. `widget="radio"` shows
+  every choice of a selection as a button. A smart button stands on a form for every model that links to it.
+- In printed documents: `widget="barcode"` draws a text as an EAN or a Code 128, a `<field>` may be one of a linked record (`product_id.barcode`), and
+  `<document labels="4x12" paper="57x32" copies="quantity">` prints labels, each record as often as its whole number says. `<button type="print">` prints
+  the form's record, or the records one of its fields lists.
 
 ## 18 (2026-12-25)
 
@@ -216,6 +311,17 @@ For whoever builds apps:
   `Text` is what it is called.
 - `EnsureOne()` refuses when there is not exactly one record, and gives nothing back any more. Write `Order.EnsureOne();` in a line of its own and go on
   with `Order`.
+
+## 0.9.0, not published yet: what else changed since interface 17
+
+- **What stays as it is, is written down** ([docs/STABILITY.md](docs/STABILITY.md)), and Strata has a version of its own from here on:
+  `strata --version`, `"version"` in `GET /api`, and About Strata in the menu under your name. What is said to go is warned of: programs in a
+  header `Warning`, the operator in a notice, whoever starts the server for a setting, and `strata apps check` for apps.
+- **Two methods of the mail app take something else.** `mail.notification.mark_read` takes the entry's number as an argument, and no record: nobody
+  may read an entry as a record, so it could not be named as one. `mail.mailbox.connect_mailbox` takes as a fifth argument the host of the server, as
+  `own_mailbox` gives it ("host"): a password goes to no server but the one the person saw.
+- `GET /api/debug/view` was never answered, and is off the list of addresses. An app built anew has another fingerprint when it has headers in
+  subfolders: they count now, so that an app beside it built with the older ones is warned of.
 - **Strata connects to no address inside on a record's word.** A mail server, a mailbox or a sign-in provider that is this computer, or in a network
   one of its interfaces is on (a public one too), is refused until `mail_inside_addresses` in the settings file names it. The first start after the
   update writes a line to the log for each server in use that has to be named (`strata: no connection to ...`). A server behind a translating router or in a
@@ -243,6 +349,8 @@ For whoever builds apps:
 - **On Windows a crash leaves none either, and no entry in the Application log**: Windows writes no report of it any more, as such a report holds
   pieces of the memory, and with them what is kept secret there. What is left is the server's exit code and Strata's own report in the `crashes`
   folder of its files, which the next start shows as a notice. Whoever watches the Application log for `strata.exe` watches these instead.
+- **What is saved is worked out from what counts at that moment.** Somebody who adds a line to an order while another does the same, or saves a record
+  linked to one that is just being changed, gets the total and the copied values of both changes; the request is done again when it has to be.
 - **The notice of a crash is there now.** The next start was to show one under Settings, Notices, and never did: the log said that it "could not be
   written down". The reports themselves were kept, and sent where `sentry_dsn` says.
 - **A server that ended without being able to write anything down is told of too**: when it was ended from outside, the computer went down, or the system
@@ -403,6 +511,13 @@ A role that is only forbidden something on a model, where no role is allowed any
   a method that runs as the system is the person's again. Before, such a call took the environment's rights: it showed hidden parts of a view, and asked no roles for
   settings, onchange and printed fields.
 
+**Sending a record's document by email** (interface 19; README.md, "Views, actions and menus"):
+
+- **`<button type="email" name="%(app.text)d" document="%(app.document)d"/>`** gets a letter ready in the chatter: the customer, a ready-made text and the record's own document as a PDF. Nothing goes out before the writer
+  has read it and pressed Send. Quotations, orders and requests for quotation have it.
+- **`_document_sent` and `_document_taken_back`** (`Mail::DocumentSent`, `Mail::DocumentTakenBack`) are called on the record once its document went to a customer, and once that was taken back in the seconds there are for it:
+  a quotation is "Quotation Sent" and a draft again. They are called only for whoever may change the record.
+
 **Smart buttons and notes** (interface 19; README.md, "Views, actions and menus", "The chatter"):
 
 - **A model that links to another has a smart button on its form by itself**, with a count of what the reader may read. `<button type="linked" name="sale.order.partner_id"/>` in the button box names,
@@ -413,6 +528,13 @@ A role that is only forbidden something on a model, where no role is allowed any
   An app built for 19 is refused by a Strata of 18, with the words that it needs a newer one; an app built for 18 runs on both, and the host hides the same from it.
 - **Notes stand below the messages in a place of their own, for Internal Users alone**: anybody else who may open a record no longer finds, counts, reads or writes its notes, nor is told of them.
 - **An email text that names `message_ids`** is refused, and one kept before leaves the place open: it could have sent notes to a customer.
+
+**A screen's XML** (interface 19; README.md, "Views, actions and menus"):
+
+- **A screen's XML can be changed in the browser** by the Settings role (README.md, "Views, actions and menus"). The changes to a screen are a layer whose `key` is `strata.own_changes`
+  (`FIrUiView::OwnChangesKey`), one for each screen, applied after every other view; `ir.ui.view.change` keeps who saved what and when, for that role to read. An app's own views are
+  not written to. New: `POST /api/debug/view`, `/view/try`, `/view/save`; `screens` in the answer of `GET /api` and in `POST /api/live`; the context `without_own_changes`, heeded
+  for that role; `strata views`, with `--take-back`.
 
 What else apps notice, some of it once they are built again:
 
@@ -500,8 +622,7 @@ itself: a file is no code by lying in the apps folder. An app that brings a libr
   have done them. "Try again" does one here too. So look through both after moving a database to another server with a backup. A
   delete of many records that was under way goes on.
 - For apps: what waits in a model of your own is settled for such a database by extending `ir.job`'s `_settle_copy`.
-- For apps: `mail.mailbox.connect_mailbox` takes as a fifth argument the host of the server, as `own_mailbox` gives it ("host"). An app that
-  sends links to choose a password itself (`_send_password_link` answers true) ends the user's earlier links once the letter went out;
+- For apps: one that sends links to choose a password itself (`_send_password_link` answers true) ends the user's earlier links once the letter went out;
   who asked for it is `password_link_by` in the context.
 **One person can no longer hold the whole server.** Requests wait for a connection to PostgreSQL in the order they came (`db_maxconn`), and of
 one person only so many are worked on at once; the rest wait for these ([README.md](README.md), "The settings file: strata.conf"). A program that sends many

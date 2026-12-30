@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- How a need becomes an order: the route every warehouse that buys has a rule in, and the daily look at what runs low. -->
+<!-- How a need becomes an order: the route every warehouse that buys has a rule in. -->
 <odoo>
     <record id="route_warehouse0_buy" model="stock.route">
         <field name="name">Buy</field>
@@ -10,20 +10,4 @@
         <field name="company_id" eval="False"/>
     </record>
     <function model="stock.warehouse" name="_apply_buy_rules"/>
-
-    <record id="seq_orderpoint" model="ir.sequence">
-        <field name="name">Replenishment Rule</field>
-        <field name="code">stock.orderpoint</field>
-        <field name="prefix">OP/</field>
-        <field name="padding">5</field>
-        <field name="company_id" eval="False"/>
-    </record>
-
-    <record id="ir_cron_replenish" model="ir.cron">
-        <field name="name">Purchase: order what runs low</field>
-        <field name="model">stock.warehouse.orderpoint</field>
-        <field name="method">_cron_replenish</field>
-        <field name="interval_number">1</field>
-        <field name="interval_type">days</field>
-    </record>
 </odoo>

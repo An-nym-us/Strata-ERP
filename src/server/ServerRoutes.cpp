@@ -46,7 +46,7 @@ namespace Strata::Server
 
 	TListView<const FKnownPath> KnownPaths()
 	{
-		static constexpr auto Names = std::to_array<FKnownPath>({{.First = "actions", .Rest = {"/<id>"}}, {.First = "certificate", .Rest = {"", "/forget"}}, {.First = "debug", .Rest = {"/screen", "/record", "/view"}}, {.First = "apps", .Rest = {"", "/look", "/<app>/install", "/<app>/upgrade", "/<app>/what_goes", "/<app>/uninstall", "/<app>/run_anyway"}}, {.First = "files", .Rest = {"", "/<id>", "/<id>/<what>"}}, {.First = "live", .Rest = {""}}, {.First = "mcp", .Rest = {""}}, {.First = "menus", .Rest = {""}}, {.First = "models", .Rest = {"", "/<model>", "/<model>/call/<method>"}}, {.First = "rpc", .Rest = {"", "/atomic"}}, {.First = "screens", .Rest = {""}}, {.First = "sheets", .Rest = {"/read", "/write"}}});
+		static constexpr auto Names = std::to_array<FKnownPath>({{.First = "actions", .Rest = {"/<id>"}}, {.First = "certificate", .Rest = {"", "/forget"}}, {.First = "debug", .Rest = {"/screen", "/record", "/view", "/view/try", "/view/save"}}, {.First = "apps", .Rest = {"", "/look", "/<app>/install", "/<app>/upgrade", "/<app>/what_goes", "/<app>/changes", "/<app>/uninstall", "/<app>/kept", "/<app>/delete_kept", "/<app>/run_anyway"}}, {.First = "files", .Rest = {"", "/<id>", "/<id>/<what>"}}, {.First = "live", .Rest = {""}}, {.First = "mcp", .Rest = {""}}, {.First = "menus", .Rest = {""}}, {.First = "models", .Rest = {"", "/<model>", "/<model>/call/<method>"}}, {.First = "rpc", .Rest = {"", "/atomic"}}, {.First = "screens", .Rest = {""}}, {.First = "sheets", .Rest = {"/read", "/write"}}});
 		return Detail::ListOf(Names.data(), Names.size());
 	}
 

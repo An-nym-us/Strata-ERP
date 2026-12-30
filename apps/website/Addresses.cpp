@@ -1,5 +1,6 @@
 // Old addresses of pages, and the files search engines ask for (Addresses.h).
 #include "Addresses.h"
+#include "Brought.h"
 #include "Page.h"
 #include "Strata/Model.h"
 #include "website/Content.h"
@@ -9,9 +10,13 @@
 #include <base/models/ir_config_parameter.h>
 #include <studio/Documents.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
+#include <iterator>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -80,11 +85,28 @@ std::string Website::Sitemap(const FEnv& Env)
 	{
 		Languages.push_back(All.at(Nth).Code);
 	}
+	std::vector<std::string> Paths;
 	for (const FRecordset&& Page : Base::Search(Env["website.page"], FDomain{{.Field = "is_published", .OperatorCode = ST_EQ, .Value = true}, {.Field = "is_unlisted", .OperatorCode = ST_EQ, .Value = false}}.OrderBy("path").Limit(MostListed)))
+	{
+		Paths.emplace_back(Page.Get("path").AsStr());
+	}
+	if (std::vector<std::string> Brought = AddressesBrought(Env); !Brought.empty())
+	{
+		// access: also the pages hidden from search engines, only to leave out the address of an app that one of them covers
+		std::set<std::string, std::less<>> Covered;
+		for (const FRecordset&& Page : Base::Search(Env.Sudo()["website.page"], FDomain{{.Field = "is_published", .OperatorCode = ST_EQ, .Value = true}}))
+		{
+			Covered.emplace(Page.Get("path").AsStr());
+		}
+		std::ranges::copy_if(Brought, std::back_inserter(Paths), [&](const std::string& Path)
+		{ return !Covered.contains(Path); });
+		Paths.resize(std::min(Paths.size(), NumberAs<size_t>(MostListed))); // untested: it takes that many pages
+	}
+	for (const std::string& Path : Paths)
 	{
 		for (const std::string& Language : Languages)
 		{
-			Out += std::format("<url><loc>{}</loc></url>\n", Studio::Escaped(Own + AddressOfPage(Page, Language)));
+			Out += std::format("<url><loc>{}</loc></url>\n", Studio::Escaped(Own + AddressOf({.Language = Language, .Path = Path})));
 		}
 	}
 	return Out + "</urlset>\n";

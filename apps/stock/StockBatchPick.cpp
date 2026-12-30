@@ -232,16 +232,12 @@ namespace
 	{
 		return std::max(QuantityStep, Product.Related("uom_id").Get("rounding").AsFloat());
 	}
-	// A quantity a person typed: a number of the product's unit, from nothing up to what is asked for.
+	// A quantity a person typed: a number of the product's unit, or all that is asked for.
 	void RequireSensible(double Quantity, double Asked, const FRecordset& Product)
 	{
 		if (!std::isfinite(Quantity) || Quantity < 0)
 		{
 			throw FError(LOCTEXT("PickNegative", "The quantity picked is nothing or more."));
-		}
-		if (Quantity > Asked + (QuantityStep / 2))
-		{
-			throw FError(FLocText::Format(LOCTEXT("PickTooMuch", "Only {0} are asked for here. To send more, change the transfer."), std::format("{}", RoundTo(Asked, QuantityStep))));
 		}
 		// What is asked for may itself be no whole number of units (a dozen of a kilogram): all of it can be picked.
 		if (!IsAboutZero(Quantity - Asked) && !IsAboutZero(Quantity - RoundTo(Quantity, UnitStep(Product))))
@@ -255,8 +251,41 @@ namespace
 		throw FError(FLocText::Format(LOCTEXT("PickedMeanwhile", "This line changed while you were at it: {0} of {1} are picked now. Look at it again, then say what you took."), std::format("{}", RoundTo(SumOf(Now).Picked, QuantityStep)), std::format("{}", RoundTo(SumOf(Now).Asked, QuantityStep))));
 	}
 
-	// Picks `Target` of the transfer's lines at the stop, those picked before first. A line of which only a part is picked
-	// becomes two: the part, and the rest as it was. The lines are written as the user, each asking their right to it.
+	// What a move's lines hold beyond what it asks for: more of it was picked.
+	double HeldBeyondAsked(const FRecordset& Move)
+	{
+		double Held = 0;
+		for (const FRecordset&& Line : Move.Related("move_line_ids"))
+		{
+			Held += Line.Get("quantity_product_uom").AsFloat();
+		}
+		return std::max(0.0, Held - Move.Get("product_qty").AsFloat());
+	}
+	void WriteTaken(const FRecordset& Line, double Quantity, bool bPicked)
+	{
+		const auto [Unit, Amount] = InMoveUnitIfExact(Line, Quantity);
+		Base::Write(Line, Line.Env().Vals({{"quantity", FValue(Amount)}, {"uom_id", FValue::Ref(Unit)}, {"picked", FValue(bPicked)}}));
+	}
+	// Says that only `Take` of a line is picked: it becomes two, the part and the rest as it was. What the move holds beyond what it
+	// asks for is not kept for later but let go of.
+	void PickPart(const FRecordset& Line, double Holds, double Take)
+	{
+		const double Rest = std::max(0.0, Holds - Take - HeldBeyondAsked(Line.Related("move_id")));
+		if (IsAboutZero(Take))
+		{
+			WriteTaken(Line, Rest, false);
+			return;
+		}
+		WriteTaken(Line, Take, true);
+		if (!IsAboutZero(Rest))
+		{
+			const auto [Unit, Amount] = InMoveUnitIfExact(Line, Rest);
+			Base::Copy(Line, Line.Env().Vals({{"quantity", FValue(Amount)}, {"uom_id", FValue::Ref(Unit)}, {"picked", false}}));
+		}
+	}
+
+	// Picks `Target` of the transfer's lines at the stop, those picked before first; what goes beyond them all is held on the
+	// first as well. The lines are written as the user, each asking their right to it.
 	void PickOnLines(const FRecordset& Lines, double Target)
 	{
 		std::vector<st_id> Order;
@@ -277,19 +306,27 @@ namespace
 			const double Take = std::min(Holds, Wanted);
 			Wanted -= Take;
 			const bool bTaken = !IsAboutZero(Take);
-			if (bTaken && !IsAboutZero(Holds - Take))
+			if (!IsAboutZero(Holds - Take) && (bTaken || !IsAboutZero(HeldBeyondAsked(Line.Related("move_id")))))
 			{
-				const auto [RestUnit, Rest] = InMoveUnitIfExact(Line, Holds - Take);
-				const auto [Unit, Amount] = InMoveUnitIfExact(Line, Take);
-				Base::Write(Line, Line.Env().Vals({{"quantity", FValue(Amount)}, {"uom_id", FValue::Ref(Unit)}, {"picked", true}}));
-				Base::Copy(Line, Line.Env().Vals({{"quantity", FValue(Rest)}, {"uom_id", FValue::Ref(RestUnit)}, {"picked", false}}));
-				continue;
+				PickPart(Line, Holds, Take);
 			}
-			if (Line.Get("picked").AsBool() != bTaken) // untested (always so): said again as it is, only a write more
+			else if (Line.Get("picked").AsBool() != bTaken) // untested (always so): said again as it is, only a write more
 			{
 				Base::Write(Line, Line.Env().Vals({{"picked", FValue(bTaken)}}));
 			}
 		}
+		if (!Order.empty() && !IsAboutZero(Wanted))
+		{
+			const FRecordset First = Lines.Browse({Order.front()});
+			WriteTaken(First, First.Get("quantity_product_uom").AsFloat() + Wanted, true);
+		}
+	}
+
+	// Which of the transfers' lines are at a stop.
+	FDomain LinesAt(const FEnv& Env, const FStop& Stop)
+	{
+		const FDomain Goods{{.Field = "location_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Stop.Place)}, {.Field = "product_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Stop.Product)}, {.Field = "lot_id", .OperatorCode = ST_EQ, .Value = LinkOrNone(Stop.Lot)}};
+		return UsesPackages(Env) ? Goods && FDomain{{.Field = "package_id", .OperatorCode = ST_EQ, .Value = LinkOrNone(Stop.Package)}} : Goods;
 	}
 
 	// Picks at one of the picker's lines. `Shown` is what the picker was looking at: a stop somebody else picked at, or
@@ -301,9 +338,7 @@ namespace
 		const FRecordset Batch = SystemRow.Related("batch_id");
 		const FRecordset Transfers = TransfersOf(Batch);
 		RequireMayChange(UserEnv["stock.picking"].Browse(Transfers.Ids())); // the lines are written as the user below
-		const FStop Stop = StopOf(SystemRow);
-		const FDomain Goods{{.Field = "location_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Stop.Place)}, {.Field = "product_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Stop.Product)}, {.Field = "lot_id", .OperatorCode = ST_EQ, .Value = LinkOrNone(Stop.Lot)}};
-		const FDomain Here = UsesPackages(UserEnv) ? Goods && FDomain{{.Field = "package_id", .OperatorCode = ST_EQ, .Value = LinkOrNone(Stop.Package)}} : Goods;
+		const FDomain Here = LinesAt(UserEnv, StopOf(SystemRow));
 		const FRecordset Concerned = LinesOf(Transfers, Here);
 		LockTransfersThenMoves(Concerned.Mapped("move_id"));
 		// From here on what is read is what counts: whoever picks here, or finishes one of these transfers, waits.
@@ -334,7 +369,8 @@ namespace
 		NoteForBatches(UserEnv, {.Batches = IdSet(Batch), .Picked = IdSet(Row)});
 	}
 
-	// The first slots are filled first, so that the last go short; a finished transfer keeps what it had.
+	// The first slots are filled first, so that the last go short; a finished transfer keeps what it had. More than is asked for
+	// goes to the one transfer there is.
 	FShare InSlots(double Total, const FRecordset& Transfers)
 	{
 		return [Total, Transfers](const FParts& Now, const std::map<st_id, int64_t>& Slots)
@@ -351,11 +387,15 @@ namespace
 			{
 				throw FError(LOCTEXT("PickBelowDone", "More than that went out already with transfers that are done."));
 			}
+			if (Left > QuantityStep / 2 && Now.size() == 1 && Finished(Now.begin()->first))
+			{
+				throw FError(LOCTEXT("PickMoreAfterDone", "The transfer is done: nothing more is picked for it."));
+			}
 			for (const st_id Transfer : InSlotOrder(Now, Slots))
 			{
 				if (!Finished(Transfer))
 				{
-					Out[Transfer].Picked = std::min(Now.at(Transfer).Asked, std::max(Left, 0.0));
+					Out[Transfer].Picked = Now.size() == 1 ? Left : std::min(Now.at(Transfer).Asked, std::max(Left, 0.0));
 					Left -= Out[Transfer].Picked;
 				}
 			}
@@ -376,7 +416,12 @@ namespace
 	}
 	void PickOnRow(const FRecordset& Row, double Total)
 	{
-		RequireSensible(Total, Row.Get("quantity").AsFloat(), Row.Sudo().Related("product_id"));
+		const double Asked = Row.Get("quantity").AsFloat();
+		RequireSensible(Total, Asked, Row.Sudo().Related("product_id"));
+		if (Total > Asked + (QuantityStep / 2) && Row.Related("slot_ids").Num() > 1)
+		{
+			throw FError(FLocText::Format(LOCTEXT("PickMoreForWhom", "Only {0} are asked for here. To take more, say for which transfer: open the line and type it there."), std::format("{}", RoundTo(Asked, QuantityStep))));
+		}
 		PickAt(Row, AsOnRow(Row), InSlots(Total, Row.Env().Sudo()["stock.picking"]));
 	}
 
@@ -489,6 +534,15 @@ bool FStockPickingBatchLine::ActionPickNone_Implementation()
 		}
 	});
 	return true; // untested (return false): the screens read the record again whatever a button answers
+}
+
+FVals FStockPickingBatchLine::ActionStopLines_Implementation()
+{
+	EnsureOne();
+	RequireSeen(*this);
+	const FRecordset Row = Sudo(); // access: only to find the lines, which the user then reads with their own rights
+	const FRecordset Lines = LinesOf(TransfersOf(Row.Related("batch_id")), LinesAt(Env(), StopOf(Row)) && FDomain{{.Field = "state", .OperatorCode = ST_NE, .Value = "done"}});
+	return Env().Vals({{"type", "ir.actions.act_window"}, {"id", FValue(Env().Ref("stock.action_picking_batch_stop_lines").Id())}, {"res_ids", FValue::Ids(Lines.Ids())}});
 }
 
 #undef LOCTEXT_NAMESPACE

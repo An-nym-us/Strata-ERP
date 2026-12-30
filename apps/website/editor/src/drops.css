@@ -1,0 +1,13 @@
+/* Pictures held over the page, and those on their way to their place (PictureDrops.vue); the window to choose one (PictureWindow.vue). */
+.ws-page .ws-drop { z-index: 3; outline: 3px solid var(--accent); outline-offset: -3px; background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.ws-page .ws-drop-said { z-index: 4; display: grid; place-items: center; }
+.ws-drop-said b { padding: 7px 14px; color: #fff; background: rgb(15 20 28 / .88); border-radius: 20px; box-shadow: 0 4px 14px rgb(0 0 0 / .35); white-space: nowrap; }
+.ws-page .ws-arriving { z-index: 3; display: grid; place-items: center; background: rgb(15 20 28 / .5); }
+.ws-arriving > div { max-width: calc(100% - 12px); padding: 8px 12px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 22px rgb(0 0 0 / .35); cursor: default; pointer-events: auto; }
+.ws-arriving p { flex-wrap: wrap; margin: 0; }
+.ws-arriving p span { overflow: hidden; max-width: 100%; text-overflow: ellipsis; }
+.ws-choosing .ws-arts { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; }
+.ws-choosing .ws-arts button:not(.ws-forget) { min-height: 96px; }
+.ws-choosing .ws-arts img { height: 96px; }
+@media (hover: none) { .ws-choosing .ws-arts .ws-forget { width: 44px; height: 44px; } }
+@media (prefers-reduced-motion: no-preference) { .ws-drop-said b, .ws-arriving > div { animation: ws-in .18s; } }

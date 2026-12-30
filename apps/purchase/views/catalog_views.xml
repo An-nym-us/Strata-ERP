@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The products of an order chosen from their cards, those its vendor sells first: opened from the order's form, whose lines the
+     numbers on the cards are (PurchaseCatalog.cpp). -->
+<odoo>
+    <record id="view_product_search_catalog" model="ir.ui.view">
+        <field name="name">product.product.search.purchase.catalog</field>
+        <field name="model">product.product</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="default_code"/>
+                <field name="barcode"/>
+                <field name="categ_id"/>
+                <filter name="from_vendor" string="From This Vendor" domain="[('seller_ids.partner_id.purchase_order_ids', '=', active_id)]"/>
+                <separator/>
+                <filter name="category" string="Category" context="{'group_by': 'categ_id'}"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_product_kanban_purchase_catalog" model="ir.ui.view">
+        <field name="name">product.product.kanban.purchase.catalog</field>
+        <field name="model">product.product</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <kanban catalog_of="purchase.order" create="0">
+                <card>
+                    <div class="card-person">
+                        <field name="image_1920" widget="avatar"/>
+                        <div>
+                            <field name="name" class="card-name"/>
+                            <field name="default_code" class="muted"/>
+                        </div>
+                    </div>
+                </card>
+            </kanban>
+        </field>
+    </record>
+    <record id="action_purchase_catalog" model="ir.actions.act_window">
+        <field name="name">Catalog</field>
+        <field name="res_model">product.product</field>
+        <field name="view_mode">kanban</field>
+        <field name="view_id" ref="view_product_kanban_purchase_catalog"/>
+        <field name="search_view_id" ref="view_product_search_catalog"/>
+        <field name="domain">[('purchase_ok', '=', True)]</field>
+        <field name="context">{'search_default_from_vendor': 1}</field>
+        <field name="help" type="html"><p>This vendor has no price for any product yet.</p><p>Take the filter away to see every product.</p></field>
+    </record>
+</odoo>

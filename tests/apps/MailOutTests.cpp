@@ -111,7 +111,7 @@ namespace
 			const FOutWorld World;
 			const FJsonDoc Before = FOutWorld::Receivers(World.AsSal, World.Own);
 			CHECK_EQ(Before["from"], "sal (My Company) <mail@house.example>");
-			CHECK_EQ(Before["texts"], FJsonDoc::array());
+			CHECK_EQ(Before["texts"].size(), 2U); // those Sales brings
 			CHECK_EQ(Before["people"], FJsonDoc::array({{{"id", World.Partner}, {"name", "Bob"}, {"email", "bob@customer.example"}, {"reason", "customer"}, {"ticked", false}}}));
 			CHECK_EQ(World.Send(World.AsSal, World.Own, {{"body", "both"}, {"subject", " Our offer "}, {"partners", {World.Partner}}, {"addresses", {" eve@else.example "}}})["emails"], 2);
 			const FJsonDoc After = FOutWorld::Receivers(World.AsSal, World.Own)["people"];
@@ -489,7 +489,7 @@ namespace
 				Core::Jobs::RunTaken(*Job, Problems);
 			}
 			Core::Jobs::Interrupt(false);
-			CHECK(Has(During.at(0), "exception 0 It may have arrived, nobody knows: the server stopped") && During.at(1) == "outgoing 0 ");
+			CHECK(Has(During.at(0), "exception 0 It is being sent.") && During.at(1) == "outgoing 0 ");
 			CHECK_EQ(World.Letters(), FStrings({"sent 1 ", "outgoing 0 "}));
 			World.Office.WhileTaken = nullptr;
 			FOutWorld::Deliver();
@@ -521,7 +521,7 @@ namespace
 				SendLetters(Env["mail.mail"]);
 				Env.Commit();
 			});
-			CHECK(EntriesOf(World.Sal) == Before + 1 && World.Office.Taken().empty() && World.Letters().at(0).starts_with("exception "));
+			CHECK(EntriesOf(World.Sal) == Before + 1 && World.Office.Taken().empty() && World.Letters().at(0).starts_with("exception 0 It may have arrived, nobody knows: the server stopped"));
 		});
 
 		Run("email out: what waited in a database when it was copied does not go out from the copy too, unless somebody tries it again", []
@@ -657,7 +657,7 @@ namespace
 			Host::RunDueJobs(Problems);
 			CHECK(!Problems.empty());
 			CHECK_EQ(World.Office.Taken().size(), 1U);
-			CHECK(World.Letters().at(0).starts_with("exception 0 It may have arrived"));
+			CHECK(World.Letters().at(0).starts_with("exception 0 It is being sent. If this still stands here two hours later"));
 			RunByHand(Program().Opened, "DO $$ BEGIN IF (SELECT last_value FROM t_tries) <> 3 THEN RAISE EXCEPTION 'tried another number of times'; END IF; END $$"); // a sequence counts what was taken back too
 		});
 
@@ -1085,11 +1085,11 @@ namespace
 			// administrator names that address (S30); an address the server does not send for is not hers either way.
 			const auto ConnectAs = [&](const char* Address, const char* Login)
 			{ return FOutWorld::Call(World.AsSal, "mail.mailbox", {}, "connect_mailbox", {Server, Address, Login, "sal's mail password", Theirs.Address()}); };
-			CHECK(Has(Wrong(ConnectAs("boss@own.example", "sal@own.example").Body), "only for its own login") && Own(World.AsSal)["mailbox"]["email"] == "sal@own.example");
-			CHECK(Has(Wrong(ConnectAs("sal@else.example", "sal@own.example").Body), "only for its own login"));
+			CHECK(Has(Wrong(ConnectAs("boss@own.example", "sal@own.example").Body), "from the address you log in with") && Own(World.AsSal)["mailbox"]["email"] == "sal@own.example");
+			CHECK(Has(Wrong(ConnectAs("sal@else.example", "sal@own.example").Body), "from the address you log in with"));
 			FOutWorld::Write("ir.mail_server", Server, {{"from_filter", "own.example, Sales@Own.example"}});
 			CHECK(ConnectAs("sales@own.example", "sal@own.example").Body.at("result") == true && Own(World.AsSal)["mailbox"]["email"] == "sales@own.example");
-			CHECK(Has(Wrong(ConnectAs("boss@own.example", "sal@own.example").Body), "only for its own login"));
+			CHECK(Has(Wrong(ConnectAs("boss@own.example", "sal@own.example").Body), "from the address you log in with"));
 			CHECK_EQ(ConnectAs("Sal@Own.Example", "sal@own.example").Body.at("result"), true); // the login's own address, however written
 			CHECK_EQ(Connect("sal@own.example", "sal's mail password").Body.at("result"), true);
 			CHECK(Own(World.AsSal)["mailbox"]["email"] == "sal@own.example" && Own(World.AsAdmin)["mailbox"].is_null());

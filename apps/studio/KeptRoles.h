@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Documents.h"
+#include "KeptThings.h"
 
 #include <string>
 #include <vector>
@@ -10,12 +11,13 @@ namespace Studio
 {
 	// The first role a change keeps something to that is not there, empty where all are. A part that was kept to the same roles
 	// in a version that was published is passed over: nobody has such a role, so it stays hidden. `View`: a screen under Sudo.
-	std::string MissingRole(const Strata::FRecordset& View, const FDocument& Changes);
+	// `Look`: how it is written with other changes.
+	std::string MissingRole(const Strata::FRecordset& View, const FLook& Look, const FDocument& Changes);
 
-	// These changes with none that MissingRole would name: such a one keeps its part to those of its roles that are there. Where
+	// These changes (`Asked`) with none that MissingRole would name: such a one keeps its part to those of its roles that are there. Where
 	// none is, the part and all that was put into it are kept to what they are kept to in the published version, or to nothing if
 	// they were everybody's.
-	FDocument WithRolesThere(const Strata::FRecordset& View, const FDocument& Changes);
+	FDocument WithRolesThere(const Strata::FRecordset& View, const FLook& Look, const FDocument& Asked);
 
 	// The changes of a screen on which not all have a place any more, without those that have none. What was put into something
 	// that is kept to roles, and cannot be put there now, is kept to those roles itself where it stands, or is not added at all. No

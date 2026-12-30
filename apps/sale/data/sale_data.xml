@@ -8,4 +8,35 @@
         <field name="padding">5</field>
         <field name="company_id" eval="False"/>
     </record>
+    <!-- What a customer reads above the quotation or the order; change it under Settings, Email Texts. -->
+    <record id="email_quotation" model="mail.template">
+        <field name="name">Sales: send a quotation</field>
+        <field name="model">sale.order</field>
+        <field name="subject">{{company_id}}: quotation {{name}}</field>
+        <field name="body">Hello {{partner_id}},
+
+Here is our quotation {{name}}, for {{amount_total}} in all. You find it as a PDF with this email.
+
+If you agree with it, or would like something changed, answer this email.
+
+{{user_id}}
+{{company_id}}</field>
+    </record>
+    <record id="email_order" model="mail.template">
+        <field name="name">Sales: send an order</field>
+        <field name="model">sale.order</field>
+        <field name="subject">{{company_id}}: order {{name}}</field>
+        <field name="body">Hello {{partner_id}},
+
+Thank you for your order {{name}}, for {{amount_total}} in all. We are getting it ready. You find it as a PDF with this email.
+
+If anything is not right, answer this email.
+
+{{user_id}}
+{{company_id}}</field>
+    </record>
+
+    <record id="stock.route_warehouse0_mto" model="stock.route">
+        <field name="sale_selectable" eval="True"/>
+    </record>
 </odoo>

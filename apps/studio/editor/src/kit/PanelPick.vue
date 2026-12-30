@@ -1,11 +1,12 @@
 <script>
-// One choice of a few, as buttons side by side, or of many as a list. `choices`: [[value, words, icon], ...].
+// One choice of a few, as buttons side by side, or of many as a list. `choices`: [[value, words, icon], ...];
+// `hint`: what is to be known about the one that is chosen.
 import StudioIcon from './StudioIcon.vue'
 
 export default {
   name: 'PanelPick',
   components: { StudioIcon },
-  props: { label: String, modelValue: [String, Number], choices: Array, listed: Boolean },
+  props: { label: String, modelValue: [String, Number], choices: Array, listed: Boolean, hint: { type: String, default: '' } },
   emits: ['update:modelValue'],
 
   setup(_props, { expose }) {
@@ -23,5 +24,6 @@ export default {
       <button v-for="[value, words, icon] in choices" :key="value" type="button" :class="{on: value === modelValue}" :aria-pressed="value === modelValue" :title="words" @click="$emit('update:modelValue', value)">
         <StudioIcon v-if="icon" :name="icon" /><template v-else>{{ words }}</template>
       </button>
-    </div></div>
+    </div>
+    <small v-if="hint">{{ hint }}</small></div>
 </template>

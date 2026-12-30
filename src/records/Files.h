@@ -189,7 +189,8 @@ namespace Strata::Core
 	std::vector<std::string> HoldFiles(FEnv* Env, const std::vector<st_id>& Ids);
 
 	// After records were written or made: the files their file fields name now belong to them, and the ones they named
-	// before are deleted. Refuses a file that is another record's, or that somebody else is adding. `Slots`: the fields written; none: all.
+	// before are deleted. Refuses a file that is another record's, or that somebody else is adding. `Slots`: the fields written; none:
+	// all, of records made just now.
 	void SettleFiles(FEnv* Env, FModelClass* Model, const std::vector<uint32_t>* Slots, const std::vector<st_id>& Ids);
 	// The field that a file's row names (res_field), as this server's classes call it: a server that runs another build of the
 	// app writes there what the field is called in that one. None when the model has no such field.

@@ -61,6 +61,7 @@ namespace Strata::Core
 		bOpen = false;
 		There.clear(); // from here others may delete them
 		Savepoints.clear();
+		Steps.clear();
 		HeldBytesGroups.clear();
 		if (!Ending)
 		{
@@ -103,6 +104,15 @@ namespace Strata::Core
 		return Number;
 	}
 
+	uint32_t FTransaction::MarkStep()
+	{
+		Store(); // refused while it is lent, as a savepoint is
+		const uint32_t Number = ++LastSavepoint;
+		Savepoints.push_back(Number);
+		Steps.push_back(Number);
+		return Number;
+	}
+
 	std::string FTransaction::CloseSavepoint(uint32_t Number)
 	{
 		if (bLent)
@@ -115,6 +125,8 @@ namespace Strata::Core
 			throw FError("that savepoint is not open any more");
 		}
 		Savepoints.erase(Found, Savepoints.end()); // savepoints set after it end with it
+		std::erase_if(Steps, [&](uint32_t Step) noexcept
+		{ return Step >= Number; });
 		return SavepointName(Number);
 	}
 
@@ -136,6 +148,7 @@ namespace Strata::Core
 		Borrower.bOpen = false;
 		Borrower.bBorrowed = false;
 		Borrower.Savepoints.clear();
+		Borrower.Steps.clear();
 		LastSavepoint = Borrower.LastSavepoint;
 		HeldBytesGroups.swap(Borrower.HeldBytesGroups); // what it was lent is among them; no memory is asked for
 		Borrower.HeldBytesGroups.clear();

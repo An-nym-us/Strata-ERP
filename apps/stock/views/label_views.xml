@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Labels: the window that asks how many of which size, a layout for each size, and those of places, kinds of work, lots and
+     packages, which are printed one for each record from its Print menu. -->
+<odoo>
+    <record id="document_product_label_dymo" model="ir.ui.view">
+        <field name="name">product.label.dymo</field>
+        <field name="model">product.label.layout.line</field>
+        <field name="arch" type="xml">
+            <document string="Product Labels" labels="1x1" paper="57x32" copies="copies">
+                <title><field name="product_id"/></title>
+                <field name="product_id.barcode" widget="barcode"/>
+                <field name="product_id.default_code"/>
+                <field name="layout_id.extra_text"/>
+                <field name="price" class="large" domain="[('layout_id.price_included', '=', True)]"/>
+            </document>
+        </field>
+    </record>
+    <record id="document_product_label_2x7" model="ir.ui.view">
+        <field name="name">product.label.2x7</field>
+        <field name="model">product.label.layout.line</field>
+        <field name="arch" type="xml">
+            <document string="Product Labels" labels="2x7" copies="copies">
+                <title><field name="product_id"/></title>
+                <field name="product_id.barcode" widget="barcode"/>
+                <field name="product_id.default_code"/>
+                <field name="layout_id.extra_text"/>
+                <field name="price" class="large" domain="[('layout_id.price_included', '=', True)]"/>
+            </document>
+        </field>
+    </record>
+    <record id="document_product_label_4x7" model="ir.ui.view">
+        <field name="name">product.label.4x7</field>
+        <field name="model">product.label.layout.line</field>
+        <field name="arch" type="xml">
+            <document string="Product Labels" labels="4x7" copies="copies">
+                <title><field name="product_id"/></title>
+                <field name="product_id.barcode" widget="barcode"/>
+                <field name="product_id.default_code"/>
+                <field name="layout_id.extra_text"/>
+                <field name="price" class="large" domain="[('layout_id.price_included', '=', True)]"/>
+            </document>
+        </field>
+    </record>
+    <record id="document_product_label_4x12" model="ir.ui.view">
+        <field name="name">product.label.4x12</field>
+        <field name="model">product.label.layout.line</field>
+        <field name="arch" type="xml">
+            <document string="Product Labels" labels="4x12" copies="copies">
+                <title><field name="product_id"/></title>
+                <field name="price" class="large" domain="[('layout_id.price_included', '=', True)]"/>
+                <field name="product_id.barcode" widget="barcode"/>
+                <field name="product_id.default_code"/>
+            </document>
+        </field>
+    </record>
+    <record id="document_lot_label" model="ir.ui.view">
+        <field name="name">product.label.lot</field>
+        <field name="model">product.label.layout.line</field>
+        <field name="arch" type="xml">
+            <document string="Lot Labels" labels="4x12" copies="copies">
+                <title><field name="product_id"/></title>
+                <field name="lot_name" widget="barcode" groups="stock.group_production_lot"/>
+                <field name="product_id.default_code"/>
+            </document>
+        </field>
+    </record>
+
+    <record id="document_location_label" model="ir.ui.view">
+        <field name="name">stock.location.label</field>
+        <field name="model">stock.location</field>
+        <field name="arch" type="xml">
+            <document string="Location Labels" labels="4x7">
+                <title><field name="complete_name"/></title>
+                <field name="barcode" widget="barcode" domain="[('barcode', '!=', False)]"/>
+                <field name="complete_name" widget="barcode" domain="[('barcode', '=', False)]"/>
+            </document>
+        </field>
+    </record>
+    <record id="document_operation_type_label" model="ir.ui.view">
+        <field name="name">stock.picking.type.label</field>
+        <field name="model">stock.picking.type</field>
+        <field name="arch" type="xml">
+            <document string="Operation Type Labels" labels="4x7">
+                <title><field name="name"/></title>
+                <field name="warehouse_id"/>
+                <field name="barcode" widget="barcode"/>
+            </document>
+        </field>
+    </record>
+    <record id="document_lot_of_stock_label" model="ir.ui.view">
+        <field name="name">stock.lot.label</field>
+        <field name="model">stock.lot</field>
+        <field name="arch" type="xml">
+            <document string="Lot/Serial Number Labels" labels="4x12">
+                <title><field name="product_id"/></title>
+                <field name="name" widget="barcode"/>
+                <field name="ref"/>
+            </document>
+        </field>
+    </record>
+    <record id="document_package_contents" model="ir.ui.view">
+        <field name="name">stock.package.document.contents</field>
+        <field name="model">stock.package</field>
+        <field name="priority">20</field>
+        <field name="arch" type="xml">
+            <document string="Package Contents">
+                <title string="Package"><field name="name"/><field name="name" widget="barcode"/></title>
+                <group>
+                    <field name="package_type_id"/>
+                    <field name="pack_date"/>
+                    <field name="location_id"/>
+                </group>
+                <field name="contained_quant_ids">
+                    <list>
+                        <field name="product_id"/>
+                        <field name="lot_id" groups="stock.group_production_lot"/>
+                        <field name="quantity"/>
+                        <field name="product_id.uom_id" string="Unit"/>
+                        <field name="product_id.barcode" widget="barcode" hide_empty="1"/>
+                    </list>
+                </field>
+            </document>
+        </field>
+    </record>
+
+    <record id="view_label_window_form" model="ir.ui.view">
+        <field name="name">product.label.layout.form</field>
+        <field name="model">product.label.layout</field>
+        <field name="arch" type="xml">
+            <form string="Print Labels">
+                <field name="has_transfer" invisible="1"/>
+                <field name="has_lots" invisible="1" groups="stock.group_production_lot"/>
+                <group>
+                    <group name="what">
+                        <field name="kind" widget="radio" groups="stock.group_production_lot" invisible="not has_lots"/>
+                        <field name="print_format" invisible="kind == 'lot'"/>
+                        <field name="how_many" widget="radio" invisible="not has_transfer"/>
+                        <field name="custom_quantity" invisible="how_many != 'custom'"/>
+                    </group>
+                    <group name="says">
+                        <field name="price_included" invisible="kind == 'lot'"/>
+                        <field name="extra_text" invisible="kind == 'lot' or print_format == '4x12'"/>
+                        <field name="label_count"/>
+                    </group>
+                </group>
+                <footer>
+                    <button name="%(document_product_label_dymo)d" records="chosen_line_ids" string="Print" type="print" class="btn-primary" invisible="kind == 'lot' or print_format != 'dymo'"/>
+                    <button name="%(document_product_label_2x7)d" records="chosen_line_ids" string="Print" type="print" class="btn-primary" invisible="kind == 'lot' or print_format != '2x7'"/>
+                    <button name="%(document_product_label_4x7)d" records="chosen_line_ids" string="Print" type="print" class="btn-primary" invisible="kind == 'lot' or print_format != '4x7'"/>
+                    <button name="%(document_product_label_4x12)d" records="chosen_line_ids" string="Print" type="print" class="btn-primary" invisible="kind == 'lot' or print_format != '4x12'"/>
+                    <button name="%(document_lot_label)d" records="chosen_line_ids" string="Print" type="print" class="btn-primary" groups="stock.group_production_lot" invisible="kind != 'lot'"/>
+                    <button string="Close" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_server_product_labels" model="ir.actions.server">
+        <field name="name">Print Labels</field>
+        <field name="model_id" ref="model_product_product"/>
+        <field name="state">method</field>
+        <field name="method">action_open_labels</field>
+        <field name="binding_model_id" ref="model_product_product"/>
+        <field name="binding_view_types">list,form</field>
+        <field name="group_ids" eval="[Command.link(ref('group_stock_user'))]"/>
+    </record>
+    <record id="action_server_transfer_labels" model="ir.actions.server">
+        <field name="name">Print Labels</field>
+        <field name="model_id" ref="model_stock_picking"/>
+        <field name="state">method</field>
+        <field name="method">action_open_labels</field>
+        <field name="binding_model_id" ref="model_stock_picking"/>
+        <field name="binding_view_types">list,form</field>
+        <field name="group_ids" eval="[Command.link(ref('group_stock_user'))]"/>
+    </record>
+</odoo>

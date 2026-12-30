@@ -529,6 +529,24 @@ namespace
 			});
 		});
 
+		Run("stock lots: of moves that reserve in one step only those that may take stock past its removal date do", []
+		{
+			const FLotWorld World;
+			AsSystem([&](FEnv& Env)
+			{
+				const st_id Old = World.MakeLot(Env, World.Milk, "Old");
+				const st_id Fresh = World.MakeLot(Env, World.Milk, "Fresh");
+				Base::Write(Env["stock.lot"].Browse({Old}), Env.Vals({{"removal_date", FValue(Now().AddDays(-1))}}));
+				World.Bring(Env, World.Milk, Old, 3);
+				World.Bring(Env, World.Milk, Fresh, 2);
+				const FRecordset Moves = Env["stock.move"].Browse({World.MakeMove(Env, World.Shelf, World.Customers, 0, 3, 0, World.Milk), World.MakeMove(Env, World.Shelf, World.Vendors, 0, 2, 0, World.Milk)});
+				Moves.Call(Stock::ConfirmMoves);
+				CHECK_EQ(StateOf(Moves[0]), "partially_available");
+				CHECK_EQ(Taken(Moves[0], "lot_id"), "Fresh:2");
+				CHECK_EQ(Taken(Moves[1], "lot_id"), "Old:2");
+			});
+		});
+
 		Run("stock lots: a move takes only the lots it asks for, from stock and from a customer; its rest asks for those left", []
 		{
 			const FLotWorld World;

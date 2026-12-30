@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Two parameters whose values stand in files of the app. -->
+<odoo>
+	<record id="apart" model="ir.config_parameter">
+		<field name="key">packing.apart</field>
+		<field name="value" type="text" file="packing/static/more/apart.txt"/>
+	</record>
+	<record id="large" model="ir.config_parameter">
+		<field name="key">packing.large</field>
+		<field name="value" type="text" file="packing/static/large.txt"/>
+	</record>
+</odoo>

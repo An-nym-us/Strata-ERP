@@ -20,6 +20,7 @@ import { formatNumber } from '../server/moments.js'
 import { leaveFor, pageIn } from '../chatter/sign-in.js'
 import { smartButtons } from './smart-buttons.js'
 import { print, printing } from '../documents/printing.js'
+import PrintButton from '../documents/PrintButton.vue'
 import { boundTo, followAction, linkedAction, openAction, runServerAction } from '../shared/actions.js'
 import { attempt, flashSaved, forgetPictures, loadAction, notify, rememberName, selfMayHaveChanged, showWarning, state, sure } from '../shared/store.js'
 import { t } from '../shared/texts.js'
@@ -45,7 +46,7 @@ const copy = (value) => JSON.parse(JSON.stringify(value))
 
 export default {
   name: 'FormView',
-  components: { DialogBox, FaceMark, FieldValue, GearMenu, LowBar, RouterLink, SmartButtons },
+  components: { DialogBox, FaceMark, FieldValue, GearMenu, LowBar, PrintButton, RouterLink, SmartButtons },
   // action: the window action the record was opened in, or nothing for a record reached through a link
   props: { model: String, screens: Object, recordId: Number, action: Object, trail: Object, crumbs: Array, inWindow: Boolean },
   emits: ['done'],
@@ -56,7 +57,7 @@ export default {
     const router = useRouter()
     const { model, screens, recordId, inWindow, action } = givenForLife(props, 'model', 'screens', 'recordId', 'inWindow', 'action')
     const { fields, form: arch } = screens
-    const names = fieldNames(arch).filter((name) => fields[name])
+    const names = fieldNames(arch, fields).filter((name) => fields[name])
     // A model whose records can be archived: the form reads `active` too, for its Archive button.
     const archivable = Boolean(fields.active) && fields.active.type === 'boolean'
     if (archivable && !names.includes('active')) {
@@ -110,6 +111,8 @@ export default {
         chosen.add(name)
       },
       documents: screens.documents || [], // what the record can be printed as
+      printers: screens.printers || [], // and where, besides this computer
+      letterWanted: null, // { text, document }: what a button asks the chatter to get ready (letters.js)
       ask: live.ask, // for what the form shows of other records, its lines: followed as the record is
     })
     const linkNote = computed(() => {
@@ -503,7 +506,39 @@ export default {
       return fromLink.value.length > 0
     }
 
-    // A button of the view: <button name="confirm" type="object"/> calls the model's method on this record; special="cancel"
+    // What the kinds of buttons do that call no method: an action is opened, or the chatter asked for a letter.
+    async function openNext(asking) {
+      const next = await attempt(asking)
+      await (next && (inWindow ? emit('done', next) : openAction(next, opening())))
+    }
+    // The record as a document, or the records one of its fields lists: a window has said all it had to, and closes.
+    async function printAsked({ name, records }) {
+      // asked once: what is printed is what the field lists at the press
+      const read = records && (await attempt(() => api.model(model, 'read', { ids: [form.id], fields: [records] })))
+      if (records && !read) {
+        return
+      }
+      const printed = await (records ? print(fields[records].model, read.records[0][records], Number(name)) : print(model, [form.id], Number(name)))
+      if (printed && inWindow) {
+        emit('done')
+      }
+    }
+    const OPENS = new Map([
+      ['action', ({ name }) => openNext(() => loadAction(Number(name)))],
+      ['linked', (attrs) => openNext(() => linkedAction(attrs, form.id, title.value))],
+      ['print', printAsked],
+      ['email', ({ name, document }) => Object.assign(form, { letterWanted: { text: Number(name), document: Number(document) } })],
+    ])
+    // After a button of the record's own: when that deleted it, back to where it was opened from, as after Delete.
+    async function loadOrLeave() {
+      await opening().reload()
+      if (missing.value) {
+        leaving = true
+        back()
+      }
+    }
+    // A button of the view: <button name="confirm" type="object"/> calls the model's method on this record; type="email" has the
+    // chatter get a letter ready, to be read and sent there; special="cancel"
     // drops what was typed and special="save" keeps it, each closing a window it stands in.
     async function press(node) {
       if (node.attrs.special === 'cancel') {
@@ -520,9 +555,8 @@ export default {
         emit('done')
         return
       }
-      if (node.attrs.type === 'action' || node.attrs.type === 'linked') {
-        const next = await attempt(() => (node.attrs.type === 'linked' ? linkedAction(node.attrs, form.id, title.value) : loadAction(Number(node.attrs.name))))
-        await (next && (inWindow ? emit('done', next) : openAction(next, opening())))
+      if (OPENS.has(node.attrs.type)) {
+        await OPENS.get(node.attrs.type)(node.attrs)
         return
       }
       setBusy(true)
@@ -538,7 +572,7 @@ export default {
         emit('done', told.result)
         return
       }
-      await followAction(told && told.result, opening())
+      await followAction(told && told.result, told ? { ...opening(), reload: loadOrLeave } : opening())
     }
 
     // A button for lines of the record that were ticked: their own model's method, once what was typed is saved. A window
@@ -662,7 +696,7 @@ export default {
     }
 
     expose({ dirty, form })
-    return { boxed, foot, ViewNode: partFor('FormNode', FormNode), keepAndClose, live: live.state, newer, showNewer, linkNote, accessNote, losing, saveAnyway, clash, clashFields, keepMine, takeTheirs, keepAllMine, takeAllTheirs, arch, form, version, missing, dirty, title, may, state, gear, overflow, unsaved, inBar, placeOf, mayAdd, device, settled, print, save, discard, remove, back, another, around, place, step, formatNumber, t }
+    return { boxed, foot, ViewNode: partFor('FormNode', FormNode), keepAndClose, live: live.state, newer, showNewer, linkNote, accessNote, losing, saveAnyway, clash, clashFields, keepMine, takeTheirs, keepAllMine, takeAllTheirs, arch, form, version, missing, dirty, title, may, state, gear, overflow, unsaved, inBar, placeOf, mayAdd, device, settled, save, discard, remove, back, another, around, place, step, formatNumber, t }
   },
 }
 </script>
@@ -696,7 +730,7 @@ export default {
             <button class="btn icon" type="button" :disabled="form.busy" :aria-label="t('Next record')" :title="t('Next record')" @click="step(1)">›</button>
           </span>
           <button v-if="form.id && !missing && may.unlink" class="btn danger quiet" type="button" :disabled="form.busy" @click="remove">{{ t('Delete') }}</button>
-          <button v-if="form.documents.length === 1 && form.id && !missing" class="btn icon print-record" type="button" :disabled="!settled" :title="t('Print')" :aria-label="t('Print')" @click="print(form.model, [form.id], form.documents[0].id)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.500 6V2h7v4M4.500 11.500h-2V6.500h11v5h-2M4.500 9.500h7V14h-7z" /></svg></button>
+          <PrintButton v-if="form.id && !missing" :id="form.id" :model="form.model" :documents="form.documents" :printers="form.printers" :disabled="!settled" />
           <GearMenu :parts="gear" />
         </template>
       </div>

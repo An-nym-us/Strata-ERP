@@ -32,10 +32,10 @@ namespace Strata::Core
 		}
 	}
 
-	pugi::xml_parse_result ReadXml(pugi::xml_document& Document, std::string_view Text)
+	pugi::xml_parse_result ReadXml(pugi::xml_document& Document, std::string_view Text, pugi::xml_encoding Encoding)
 	{
 		// not fuzzed here: each caller says which fuzz target reads its texts
-		const pugi::xml_parse_result Read = Document.load_buffer(Text.data(), Text.size());
+		const pugi::xml_parse_result Read = Document.load_buffer(Text.data(), Text.size(), pugi::parse_default, Encoding);
 		RequireWritten(Read.status != pugi::status_out_of_memory);
 		return Read;
 	}
@@ -64,10 +64,10 @@ namespace Strata::Core
 		RequireWritten(Attribute.set_value(Value.c_str()));
 	}
 
-	std::string PrintedXml(const pugi::xml_node& Node)
+	std::string PrintedXml(const pugi::xml_node& Node, bool bIndented)
 	{
 		FTextWriter Out;
-		Node.print(Out, "", pugi::format_raw);
+		Node.print(Out, bIndented ? "  " : "", bIndented ? pugi::format_indent : pugi::format_raw);
 		return std::move(Out.Text);
 	}
 

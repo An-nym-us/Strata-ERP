@@ -1,0 +1,9 @@
+/* Lines that are dragged into another order (kit/dragging-lines.js): the grip in front of each, and where one would land. */
+.st-grip { display: grid; place-items: center; width: 25px; height: 26px; flex: none; padding: 0; color: var(--ink-soft); background: none; border: 0; border-radius: var(--radius); cursor: grab; touch-action: none; }
+.st-grip:hover { color: inherit; background: var(--hover); }
+.st-grip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (pointer: coarse) { .st-grip { width: 36px; height: 36px; } }
+/* It takes no room, so that nothing moves away under the pointer. */
+.st-line-landing { height: 2px; margin-block: -1px; margin-inline: 0; border-radius: 1px; background: var(--accent); pointer-events: none; }
+/* What only readers hear. */
+.st-only-read { position: absolute; inset-inline-start: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

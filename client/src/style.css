@@ -25,6 +25,7 @@
 @import './files/files.css';
 @import './jobs/jobs.css';
 @import './server/live.css';
+@import './debug/editor.css';
 @import './styles/phone.css';
 @import './styles/phone-screens.css';
 @import './styles/touch.css';

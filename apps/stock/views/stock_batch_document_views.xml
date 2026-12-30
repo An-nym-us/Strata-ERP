@@ -6,7 +6,7 @@
         <field name="model">stock.picking.batch</field>
         <field name="arch" type="xml">
             <document string="Pick List">
-                <title string="Pick List"><field name="name"/></title>
+                <title string="Pick List"><field name="name"/><field name="name" widget="barcode"/></title>
                 <group>
                     <field name="picking_type_id"/>
                     <field name="user_id"/>

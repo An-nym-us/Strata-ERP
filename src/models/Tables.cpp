@@ -14,6 +14,7 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include <string>
 #include <vector>
 
 namespace Strata::Core
@@ -42,7 +43,7 @@ namespace Strata::Core
 		}
 
 		// A table for every model that holds records, with its columns, indexes and rules.
-		void EnsureRecordTables(IStore& Store, const FRegistry& Next, std::vector<FMovedColumn>& Moved)
+		void EnsureRecordTables(IStore& Store, const FRegistry& Next, std::vector<FMovedColumn>& Moved, const std::set<std::string>& Later)
 		{
 			for (const auto& Model : Next.AllModels())
 			{
@@ -60,6 +61,10 @@ namespace Strata::Core
 				}
 				std::vector<FMovedColumn> Renamed = Store.EnsureTable(Model->Table, ColumnList);
 				std::ranges::move(Renamed, std::back_inserter(Moved));
+				if (Later.contains(Model->Table))
+				{
+					continue;
+				}
 				EnsureIndexes(Store, *Model);
 				std::vector<FStoreConstraint> Rules;
 				for (const FModelClass::FRule& Rule : Model->Rules)
@@ -79,7 +84,7 @@ namespace Strata::Core
 		}
 
 		// The link tables of lists, and the references between tables: none is made to a record that is not there.
-		void EnsureLinks(IStore& Store, const FRegistry& Next)
+		void EnsureLinks(IStore& Store, const FRegistry& Next, const std::set<std::string>& Later)
 		{
 			for (const auto& Model : Next.AllModels())
 			{
@@ -102,6 +107,10 @@ namespace Strata::Core
 			{
 				for (const auto& [Owner, Slot] : Model->Referrers)
 				{
+					if (Later.contains(Owner->Table))
+					{
+						continue;
+					}
 					if (Owner->IsKeptByHost(NumberAs<int>(Slot)))
 					{ // who made and changed a record: always somebody who is there, and cleared when a user is deleted (BaseUnlink),
 						// so that not every row of every table pays PostgreSQL for two checks (the owner's decision, 2026-12-11)
@@ -153,10 +162,10 @@ namespace Strata::Core
 		}
 	} // namespace
 
-	void EnsureTables(IStore& Store, const FRegistry& Next, std::vector<FMovedColumn>& Moved)
+	void EnsureTables(IStore& Store, const FRegistry& Next, std::vector<FMovedColumn>& Moved, const std::set<std::string>& Later)
 	{
-		EnsureRecordTables(Store, Next, Moved);
-		EnsureLinks(Store, Next);
+		EnsureRecordTables(Store, Next, Moved, Later);
+		EnsureLinks(Store, Next, Later);
 		WatchAccess(Store, Next);
 	}
 

@@ -1,0 +1,651 @@
+// Reading what a dashboard is made of, and working out what of it is for whom (DashboardContent.h).
+#include "Apps.h"
+#include "Checks.h"
+#include "Conditions.h"
+#include "DashboardContent.h"
+#include "Entries.h"
+#include "FlowValues.h"
+#include "Members.h"
+#include "ScreenFields.h"
+#include "Windows.h"
+
+#include <Strata/Base.h>
+
+#include <algorithm>
+#include <array>
+#include <map>
+#include <optional>
+#include <set>
+#include <tuple>
+
+#define LOCTEXT_NAMESPACE "Studio"
+
+using namespace Strata;
+using Studio::FDocument;
+
+namespace
+{
+	using enum Studio::EMember;
+	using Studio::FMember;
+	using Studio::MemberAt;
+	using Studio::TextIn;
+
+	// ---- the four kinds of tile ----
+
+	constexpr int64_t MostTitle = 100, MostWords = 2000; // characters
+	constexpr int64_t FewestRecords = 3, MostRecords = 20;
+	constexpr size_t MostDigits = 12, MostDecimals = 2; // of a number that is typed
+	constexpr int64_t LongestNumber = MostDigits + 1 + MostDecimals;
+
+	constexpr std::string_view Periods[] = {"", "today", "week", "month", "quarter", "year", "last_month", "last_30", "last_365", "next_7", "late"};
+	constexpr std::string_view Totals[] = {"sum", "avg", "min", "max"};
+	constexpr std::string_view Tones[] = {"", "success", "warning", "danger", "info"};
+	constexpr std::string_view Drawings[] = {"bar", "line", "pie"};
+	constexpr std::string_view DateParts[] = {"", "hour", "day", "week", "month", "quarter", "year"};
+	constexpr std::string_view Orders[] = {"", "asc", "desc"};
+	constexpr std::string_view Against[] = {"", "before", "year"};
+
+	// What every tile can say, and what every one that counts or lists records can.
+	constexpr FMember OfAll[] = {{"title", Label, 0, MostTitle}, {"roles", Names, 0, Studio::MostRoles}};
+	constexpr std::array<FMember, 5> OfSource{{{"model", Name}, {"rules", Rules, 0, Studio::MostRules}, {"date", Name}, {"period", Choice, 0, 0, Periods}, {"follows", Lines, 0, Studio::MostFilters}}};
+	constexpr FMember OfFollowing[] = {{"filter", Code}, {"field", Name}};
+
+	template <size_t NumOwn>
+	constexpr std::array<FMember, OfSource.size() + NumOwn> WithSource(const std::array<FMember, NumOwn>& Own)
+	{
+		std::array<FMember, OfSource.size() + NumOwn> Out{{}};
+		std::ranges::copy(Own, std::ranges::copy(OfSource, Out.begin()).out);
+		return Out;
+	}
+	constexpr auto OfNumber = WithSource(std::array<FMember, 6>{{{"measure", Name}, {"how", Choice, 0, 0, Totals}, {"tone", Choice, 0, 0, Tones}, {"against", Choice, 0, 0, Against}, {"goal", Label, 0, LongestNumber}, {"less", Flag}}});
+	constexpr auto OfChart = WithSource(std::array<FMember, 7>{{{"measure", Name}, {"how", Choice, 0, 0, Totals}, {"drawn", Choice, 0, 0, Drawings}, {"by", Name}, {"part", Choice, 0, 0, DateParts}, {"then_by", Name}, {"order", Choice, 0, 0, Orders}}});
+	constexpr auto OfRecords = WithSource(std::array<FMember, 4>{{{"fields", Names, 1, Studio::MostColumns}, {"sort", Name}, {"down", Flag}, {"most", Number, FewestRecords, MostRecords}}});
+	constexpr FMember OfWords[] = {{"text", Long, 0, MostWords}};
+
+	constexpr std::string_view NumberNeeds[] = {"model"}, ChartNeeds[] = {"model", "by"}, RecordsNeed[] = {"model", "fields"};
+
+	struct FTileKind
+	{
+		std::string_view Type;
+		TListView<const FMember> Members;
+		Studio::FChoices Needed; // of them, which have to say something
+	};
+	constexpr FTileKind TileKinds[] = {{"number", OfNumber, NumberNeeds}, {"chart", OfChart, ChartNeeds}, {"records", OfRecords, RecordsNeed}, {"words", OfWords, {}}};
+
+	// What of a tile names nothing it shows that could be gone: how it looks, where it stands, and what it follows, which is asked by itself.
+	constexpr std::string_view OnlyLooks[] = {"id", "col", "span", "row", "rows", "title", "tone", "drawn", "most", "roles", "against", "goal", "less", "follows"};
+
+	// ---- what readers can choose ----
+
+	constexpr int64_t MostFilterLabel = 60, MostStart = 100; // characters
+	constexpr size_t ShortestFilter = 4;                     // letters of its id, which stands in the address: the names the client has there are shorter
+	constexpr std::string_view FilterKinds[] = {"date", "link", "choice", "text"};
+	constexpr FMember OfFilter[] = {{"kind", Choice, 0, 0, FilterKinds}, {"model", Name}, {"label", Label, 0, MostFilterLabel}, {"start", Label, 0, MostStart}};
+
+	// Whether a filter can begin with this. The keys a choice has are the field's: one that is gone is passed over where it is read.
+	bool CanBeginWith(std::string_view Kind, std::string_view Model, std::string_view Start)
+	{
+		if (Kind == "date")
+		{
+			return Studio::IsAmong(Periods, Start);
+		}
+		return Start.empty() || Kind == "choice" || (Kind == "link" && Model == "res.users" && Start == "me");
+	}
+
+	// A number as it is kept that somebody typed: up to twelve digits, and one or two more after a point.
+	bool IsTypedNumber(std::string_view Text)
+	{
+		const auto AreDigits = [](std::string_view Part, size_t Most)
+		{ return !Part.empty() && Part.size() <= Most && std::ranges::all_of(Part, Ascii::IsDigit); };
+		const size_t Point = std::min(Text.find('.'), Text.size());
+		return AreDigits(Text.substr(0, Point), MostDigits) && (Point == Text.size() || AreDigits(Text.substr(Point + 1), MostDecimals));
+	}
+
+	// Goes through a dashboard with the walk that is shared with everything Studio arranges.
+	class FDashboardCheck : public Studio::TMemberCheck<FDashboardCheck>
+	{
+	public:
+		void CheckDashboard(const FDocument& Content)
+		{
+			static constexpr std::string_view Needed[] = {"name", "place", "roles", "items"};
+			static constexpr FMember Members[] = {{"place", Reference}, {"roles", Names, 0, Studio::MostRoles}};
+			static constexpr FMember Later[] = {{"filters", Lines, 0, Studio::MostFilters}};
+			Place = LOCTEXT("TheDashboard", "The dashboard").ToString();
+			RequireKeys(Content, Needed, Members, Later);
+			CheckMembers(Content, Members, {});
+			if (!Studio::IsOneLine(TextAt(Content, "name"), Studio::LongestEntry))
+			{
+				throw FError(FLocText::Format(LOCTEXT("DashboardLong", "A dashboard has a name of at most {0} characters, on one line."), Studio::LongestEntry));
+			}
+			if (Content.contains("filters"))
+			{
+				const FDocument& Filters = ListAt(Content, "filters", Studio::MostFilters);
+				for (size_t Nth = 0; Nth < Filters.size(); ++Nth)
+				{
+					CheckFilter(Filters[Nth], Nth);
+				}
+				Place = LOCTEXT("TheDashboard", "The dashboard").ToString();
+			}
+			const FDocument& Tiles = ListAt(Content, "items", Studio::MostTiles);
+			for (size_t Nth = 0; Nth < Tiles.size(); ++Nth)
+			{
+				CheckTile(Tiles[Nth], Studio::NameOfTile(Nth));
+			}
+		}
+
+		bool FitsOwn(std::string_view Text, Studio::EMember Kind) const
+		{
+			return Kind == Name && Studio::IsPlainName(Text);
+		}
+
+		void CheckOwn(const FDocument& Object, const FMember& Member) const
+		{
+			if (Member.Kind == Names)
+			{
+				CheckNames(Object, Member);
+			}
+			else if (Member.Kind == Rules)
+			{
+				const FDocument& Conditions = ListAt(Object, Member.Key, static_cast<size_t>(Member.Most));
+				if (!Conditions.empty())
+				{
+					Studio::ConditionsText(Conditions); // refuses what are none
+				}
+			}
+			else if (const FDocument& Record = MemberAt(Object, Member.Key); Record != "" && !Studio::IsReference(Record))
+			{
+				RefuseKind(Member.Key);
+			}
+		}
+
+	private:
+		std::map<std::string, std::string, std::less<>> KindsOfFilters{}; // by their ids
+
+		void CheckFilter(const FDocument& Filter, size_t Nth)
+		{
+			static constexpr std::string_view Needed[] = {"id", "kind"};
+			CheckObject(Filter, FLocText::Format(LOCTEXT("Filter", "Filter {0}"), Nth + 1), Needed, OfFilter, {});
+			TakeId(Filter);
+			const std::string_view Id = TextIn(MemberAt(Filter, "id")), Kind = TextIn(MemberAt(Filter, "kind")), Model = TextIn(MemberAt(Filter, "model"));
+			if (!Id.starts_with('f') || Id.size() < ShortestFilter)
+			{
+				RefuseValue("id", Id);
+			}
+			if ((Kind == "link") == Model.empty())
+			{
+				RefuseValue("model", Model);
+			}
+			if (!CanBeginWith(Kind, Model, TextIn(MemberAt(Filter, "start"))))
+			{
+				throw FError(FLocText::Format(LOCTEXT("FilterStart", "{0}: it cannot begin with that."), Place));
+			}
+			KindsOfFilters.emplace(Id, Kind);
+		}
+
+		// What a tile follows is on the dashboard, once each, by a field of its own records or of records these are linked to.
+		void CheckFollows(const FDocument& Tile) const
+		{
+			std::set<std::string_view> Met;
+			for (const FDocument& Line : MemberAt(Tile, "follows"))
+			{
+				const std::string_view Filter = TextIn(MemberAt(Line, "filter")), Field = TextIn(MemberAt(Line, "field"));
+				if (!KindsOfFilters.contains(Filter))
+				{
+					throw FError(FLocText::Format(LOCTEXT("FollowsNothing", "{0}: it follows something that is not on this dashboard."), Place));
+				}
+				if (Field.empty() || std::ranges::count(Field, '.') > 1 || !Met.insert(Filter).second)
+				{
+					RefuseValue("follows", Field);
+				}
+			}
+		}
+
+		// Whether a tile can be about a time that has one before it: its own, or one a reader chooses.
+		bool HasTimeBefore(const FDocument& Tile) const
+		{
+			const std::string_view Period = TextIn(MemberAt(Tile, "period"));
+			return (!Period.empty() && Period != "late") || std::ranges::any_of(MemberAt(Tile, "follows"), [&](const FDocument& Line)
+			{ return KindsOfFilters.find(TextIn(MemberAt(Line, "filter")))->second == "date"; });
+		}
+
+		// What a number is held against. Other tiles have none of it.
+		void CheckComparison(const FDocument& Tile) const
+		{
+			const std::string_view Goal = TextIn(MemberAt(Tile, "goal"));
+			if (!Goal.empty() && (!IsTypedNumber(Goal) || Goal.find_first_of("123456789") == std::string_view::npos))
+			{
+				throw FError(FLocText::Format(LOCTEXT("NoGoal", "{0}: a goal is a number above 0, with at most {1} digits and {2} decimals."), Place, MostDigits, MostDecimals));
+			}
+			if (!TextIn(MemberAt(Tile, "against")).empty() && !HasTimeBefore(Tile))
+			{
+				throw FError(FLocText::Format(LOCTEXT("NoTimeBefore", "{0}: choose a time that has one before it, to compare with."), Place));
+			}
+		}
+
+		void CheckTile(const FDocument& Tile, const std::string& Called)
+		{
+			Place = Called;
+			const std::string_view Type = Tile.is_object() ? TextIn(MemberAt(Tile, "type")) : std::string_view();
+			const auto* const Kind = std::ranges::find(TileKinds, Type, &FTileKind::Type);
+			if (Kind == std::end(TileKinds))
+			{
+				RefuseKind("type");
+			}
+			RequireKeys(Tile, Studio::PlaceKeys, Kind->Members, OfAll);
+			TakeId(Tile);
+			CheckPlace(Tile);
+			CheckMembers(Tile, OfAll, {});
+			CheckMembers(Tile, Kind->Members, OfFollowing);
+			RequireSaid(Tile, Kind->Needed);
+			for (const std::string_view Key : Kind->Needed)
+			{
+				if (MemberAt(Tile, Key) == "")
+				{
+					RefuseValue(Key, "");
+				}
+			}
+			if (!TextIn(MemberAt(Tile, "period")).empty() && TextIn(MemberAt(Tile, "date")).empty())
+			{
+				RefuseValue("date", "");
+			}
+			CheckFollows(Tile);
+			CheckComparison(Tile);
+		}
+
+		void CheckNames(const FDocument& Object, const FMember& Member) const
+		{
+			const FDocument& List = ListAt(Object, Member.Key, static_cast<size_t>(Member.Most));
+			if (static_cast<int64_t>(List.size()) < Member.Least || !std::ranges::all_of(List, [](const FDocument& One)
+			{ return Studio::IsPlainName(TextIn(One)); }))
+			{
+				RefuseKind(Member.Key);
+			}
+		}
+	};
+
+	// ---- asking for a tile as somebody ----
+
+	std::string Said(const FDocument& Tile, std::string_view Key)
+	{
+		return std::string(TextIn(MemberAt(Tile, Key)));
+	}
+
+	// Asks for what a tile shows as whoever the records are read for, and for none of it: that no record has the number 0 is known
+	// only to the database, and before it is asked, the engine has refused a model, a field and a rule that they may not use.
+	FDomain NothingOf(const FDocument& Tile)
+	{
+		std::vector<std::string> Fields = Studio::FieldsIn(MemberAt(Tile, "rules"));
+		for (const FDocument& Column : MemberAt(Tile, "fields"))
+		{
+			Fields.push_back(Column.get<std::string>());
+		}
+		if (const std::string Date = Said(Tile, "date"); !Date.empty())
+		{
+			Fields.push_back(Date);
+		}
+		FDomain Out{{.Field = "id", .OperatorCode = ST_EQ, .Value = FValue::Ref(0)}};
+		for (const std::string& Field : Fields)
+		{
+			Out.Where(Field, ST_NE, FValue());
+		}
+		return Out;
+	}
+
+	// Whether a field of these records is of one of these types; one that is not there is of none.
+	bool IsOfType(const FRecordset& Records, const std::string& Field, std::initializer_list<uint32_t> Types)
+	{
+		const st_field_slot* const Slot = Studio::SlotOf(Records, Field);
+		return Slot && std::ranges::find(Types, Slot->type) != Types.end();
+	}
+
+	// Adds up as a number or a chart does, of no records at all: refused where whoever asks may not. Its groups: none, one, or one
+	// within the other.
+	void AddUpNothing(const FRecordset& Records, const FDocument& Tile)
+	{
+		const std::string Measure = Said(Tile, "measure"), Part = Said(Tile, "part"), How = Said(Tile, "how"), Then = Said(Tile, "then_by");
+		const std::string Total = Measure.empty() ? "__count" : Measure + ":" + (How.empty() ? "sum" : How);
+		const std::string By = Said(Tile, "by") + (Part.empty() ? "" : ":" + Part);
+		const FDomain Nothing = NothingOf(Tile);
+		if (By.empty())
+		{
+			std::ignore = Records.ReadGroup(Nothing, {}, {Total});
+		}
+		else if (Then.empty())
+		{
+			std::ignore = Records.ReadGroup(Nothing, {By}, {Total});
+		}
+		else
+		{
+			std::ignore = Records.ReadGroup(Nothing, {By, Then}, {Total});
+		}
+	}
+
+	// Whether whoever `Env` works for can be shown a tile: with their rights alone it would be filled. Why not is nobody's business.
+	bool CanBeShown(const FEnv& Env, const FDocument& Tile)
+	{
+		if (MemberAt(Tile, "type") == "words")
+		{
+			return true;
+		}
+		const std::string Model = Said(Tile, "model"), Measure = Said(Tile, "measure"), Date = Said(Tile, "date");
+		if (!Env.HasModel(Model))
+		{
+			return false;
+		}
+		try
+		{
+			const FRecordset Records = Env[Model];
+			if ((!Measure.empty() && !IsOfType(Records, Measure, {ST_F_INT, ST_F_FLOAT, ST_F_MONETARY})) || (!Date.empty() && !IsOfType(Records, Date, {ST_F_DATE, ST_F_DATETIME})))
+			{
+				return false;
+			}
+			if (MemberAt(Tile, "type") == "records")
+			{
+				const std::string Sort = Said(Tile, "sort");
+				Base::Search(Records, Sort.empty() ? NothingOf(Tile) : NothingOf(Tile).OrderBy(Sort, MemberAt(Tile, "down") == true));
+			}
+			else
+			{
+				AddUpNothing(Records, Tile);
+			}
+			return true;
+		}
+		catch (const FFault&) // a mistake of ours or of the app's, not a refusal: it is not told as a tile that is not for them
+		{
+			throw;
+		}
+		catch (const FError&)
+		{
+			return false;
+		}
+	}
+
+	// ---- the fields tiles follow filters by ----
+
+	// The filter a line of a tile's "follows" names. It is there: DashboardIn refuses a dashboard without it.
+	const FDocument& FilterOf(const FDocument& Content, const FDocument& Line)
+	{
+		return *std::ranges::find_if(MemberAt(Content, "filters"), [&](const FDocument& One)
+		{ return MemberAt(One, "id") == MemberAt(Line, "filter"); });
+	}
+
+	// Whether a field of these records is of the kind a filter chooses by.
+	bool IsOfFilter(const FRecordset& Records, const FDocument& Filter, const std::string& Field)
+	{
+		const std::string Kind = Said(Filter, "kind");
+		if (const size_t Point = Field.find('.'); Point != std::string::npos)
+		{
+			// Of several linked records one could be late enough and another early enough: a time is asked for by both, so it needs a single one.
+			const std::string Link = Field.substr(0, Point);
+			const bool bLeads = IsOfType(Records, Link, {ST_F_MANY2ONE}) || (Kind != "date" && IsOfType(Records, Link, {ST_F_ONE2MANY, ST_F_MANY2MANY}));
+			return bLeads && IsOfFilter(Records.Related(Link), Filter, Field.substr(Point + 1));
+		}
+		if (Kind == "date")
+		{
+			return IsOfType(Records, Field, {ST_F_DATE, ST_F_DATETIME});
+		}
+		if (Kind == "choice")
+		{
+			return IsOfType(Records, Field, {ST_F_SELECTION, ST_F_BOOL});
+		}
+		if (Kind == "text")
+		{
+			return IsOfType(Records, Field, {ST_F_CHAR, ST_F_TEXT});
+		}
+		const std::string Model = Said(Filter, "model");
+		return IsOfType(Records, Field, {ST_F_MANY2ONE, ST_F_MANY2MANY}) && Records.Related(Field).Model() == Model && Studio::MayRead(Records.Env(), Model);
+	}
+
+	// The lines of a tile's "follows" that whoever `Env` works for could choose by themselves, asking for the same records. Why not is
+	// nobody's business.
+	// review: that a field behind a link is refused to whom it is not there for, as one of the records themselves is
+	FDocument FollowedBy(const FEnv& Env, const FDocument& Content, const FDocument& Tile)
+	{
+		FDocument Out = FDocument::array();
+		const std::string Model = Said(Tile, "model");
+		if (!Env.HasModel(Model))
+		{
+			return Out;
+		}
+		const FRecordset Records = Env[Model];
+		for (const FDocument& Line : MemberAt(Tile, "follows"))
+		{
+			const std::string Field = Said(Line, "field");
+			if (IsOfFilter(Records, FilterOf(Content, Line), Field) && Studio::CanBeAsked(Records, FDomain{{.Field = Field, .OperatorCode = ST_NE, .Value = FValue()}}))
+			{
+				Out.push_back(Line);
+			}
+		}
+		return Out;
+	}
+
+	// ---- comparing with what stood there before ----
+
+	// What a tile shows, without how it looks.
+	FDocument ShownBy(FDocument Tile)
+	{
+		for (const std::string_view Key : OnlyLooks)
+		{
+			Tile.erase(Key);
+		}
+		return Tile;
+	}
+
+	// What a line of a tile's "follows" means, whatever the ids are.
+	FDocument MeantBy(const FDocument& Content, const FDocument& Tile, const FDocument& Line)
+	{
+		const FDocument& Filter = FilterOf(Content, Line);
+		return FDocument::array({MemberAt(Tile, "model"), MemberAt(Filter, "kind"), MemberAt(Filter, "model"), MemberAt(Line, "field")});
+	}
+
+	// All that dashboards name which may be gone or never was: roles, places in the menu, what tiles show, and what they follow by.
+	struct FNamed
+	{
+		std::set<std::string> Roles;
+		std::set<FDocument> Places, Shown, Followed;
+
+		void Take(const FDocument& Content)
+		{
+			Places.insert(MemberAt(Content, "place"));
+			Roles.merge(RolesIn(Content));
+			for (const FDocument& Tile : MemberAt(Content, "items"))
+			{
+				Roles.merge(RolesIn(Tile));
+				Shown.insert(ShownBy(Tile));
+				for (const FDocument& Line : MemberAt(Tile, "follows"))
+				{
+					Followed.insert(MeantBy(Content, Tile, Line));
+				}
+			}
+		}
+
+	private:
+		static std::set<std::string> RolesIn(const FDocument& Kept)
+		{
+			const std::vector<std::string> List = Studio::RolesOf(Kept);
+			return std::set<std::string>(List.begin(), List.end());
+		}
+	};
+
+	// Refuses a tile that shows nothing or follows by nothing that is there for whoever `Env` works for. `Known`: what stood there before.
+	void RequireTile(const FEnv& Env, const FDocument& Content, size_t Nth, const std::function<const FNamed&()>& Known)
+	{
+		const FDocument& Tiles = MemberAt(Content, "items");
+		const FDocument& Tile = Tiles[Nth];
+		if (!CanBeShown(Env, Tile) && !Known().Shown.contains(ShownBy(Tile)))
+		{
+			throw FError(FLocText::Format(LOCTEXT("TileShowsNothing", "{0}: what it is to show is not there."), Studio::NameOfTile(Nth)));
+		}
+		const FDocument There = FollowedBy(Env, Content, Tile);
+		for (const FDocument& Line : MemberAt(Tile, "follows"))
+		{
+			if (std::ranges::find(There, Line) == There.end() && !Known().Followed.contains(MeantBy(Content, Tile, Line)))
+			{
+				throw FError(FLocText::Format(LOCTEXT("FollowsByNothing", "{0}: a field it is to follow by is not there."), Studio::NameOfTile(Nth)));
+			}
+		}
+	}
+
+	// ---- what a reader is told ----
+
+	// A tile without what is nobody's business, and with those lines of "follows" alone that are there for the reader.
+	FDocument TileFor(const FEnv& Env, const FDocument& Content, const FDocument& Tile)
+	{
+		FDocument Out = Tile;
+		for (const std::string_view Key : {"id", "roles", "follows"})
+		{
+			Out.erase(Key);
+		}
+		if (const FDocument Follows = FollowedBy(Env, Content, Tile); !Follows.empty())
+		{
+			Out["follows"] = Follows;
+		}
+		return Out;
+	}
+
+	// The filters that one of these tiles follows, as TileFor gave them: a reader is not told of one that is about nothing of theirs.
+	FDocument FiltersFor(const FDocument& Content, const FDocument& Items)
+	{
+		std::set<FDocument> Followed;
+		for (const FDocument& Tile : Items)
+		{
+			for (const FDocument& Line : MemberAt(Tile, "follows"))
+			{
+				Followed.insert(MemberAt(Line, "filter"));
+			}
+		}
+		FDocument Out = FDocument::array();
+		for (const FDocument& Filter : MemberAt(Content, "filters"))
+		{
+			if (Followed.contains(MemberAt(Filter, "id")))
+			{
+				Out.push_back(Filter);
+			}
+		}
+		return Out;
+	}
+} // namespace
+
+std::string Studio::NameOfTile(size_t Nth)
+{
+	return FLocText::Format(LOCTEXT("Tile", "Tile {0}"), Nth + 1);
+}
+
+FDocument Studio::DashboardIn(std::string_view Content)
+{
+	FDocument Read = Parsed(Content);
+	FDashboardCheck().CheckDashboard(Read);
+	if (Read.dump().size() > LongestDashboard) // as it is written here: the database writes it with more spaces than it came with
+	{
+		throw FError(LOCTEXT("DashboardFull", "This dashboard holds too much. Take something off it first."));
+	}
+	return Read;
+}
+
+void Studio::RequireOnDashboard(const FEnv& Env, const FDocument& Content, const std::function<std::vector<FDocument>()>& Before)
+{
+	std::optional<FNamed> Had; // read at the first thing that is not there
+	const auto Known = [&]() -> const FNamed&
+	{
+		if (!Had)
+		{
+			Had.emplace();
+			for (const FDocument& One : Before())
+			{
+				Had->Take(One);
+			}
+		}
+		return *Had;
+	};
+	FNamed Now;
+	Now.Take(Content);
+	for (const std::string& Role : Now.Roles)
+	{
+		try
+		{
+			RequireRoles(Env, {Role});
+		}
+		catch (const FError&)
+		{
+			if (!Known().Roles.contains(Role))
+			{
+				throw;
+			}
+		}
+	}
+	if (const FDocument& Place = MemberAt(Content, "place"); Place != "" && !IsAppFor(Env, Place) && !Known().Places.contains(Place))
+	{
+		throw FError(LOCTEXT("NoPlace", "The app this dashboard is to stand in is not there."));
+	}
+	for (size_t Nth = 0; Nth < MemberAt(Content, "items").size(); ++Nth)
+	{
+		RequireTile(Env, Content, Nth, Known);
+	}
+}
+
+std::vector<std::string> Studio::TilesLost(const FEnv& Env, const FDocument& Content)
+{
+	std::vector<std::string> Out;
+	for (const FDocument& Tile : MemberAt(Content, "items"))
+	{
+		if (!CanBeShown(Env, Tile))
+		{
+			Out.push_back(Said(Tile, "id"));
+		}
+	}
+	return Out;
+}
+
+std::vector<std::string> Studio::RolesOf(const FDocument& Kept)
+{
+	const FDocument& Roles = MemberAt(Kept, "roles");
+	return Roles.is_array() ? Roles.get<std::vector<std::string>>() : std::vector<std::string>();
+}
+
+bool Studio::IsForReader(const FEnv& Env, const FDocument& Kept)
+{
+	const std::vector<std::string> Roles = RolesOf(Kept);
+	// not HasGroup, which asks for the role in every company worked in, and the menus in any
+	return Roles.empty() || Base::IsRoleHeldAnywhere(Env["res.groups"].Browse(RolesThere(Env.Sudo(), Roles))); // access: which roles there are, for the server alone
+}
+
+// review: what is left out of a tile and of the filters: nothing a reader could not ask for may be named to them
+FDocument Studio::DashboardFor(const FEnv& Env, const FDocument& Content)
+{
+	const FDocument& All = MemberAt(Content, "items");
+	FDocument Items = FDocument::array();
+	std::vector<FGridPlace> Places;
+	std::map<std::vector<std::string>, bool> Asked; // for whom tiles are, each list of roles asked about once
+	for (const FDocument& Tile : All)
+	{
+		const auto [Answer, bNew] = Asked.try_emplace(RolesOf(Tile), false);
+		if (bNew) // untested (always so): it only spares asking again what was answered
+		{
+			Answer->second = IsForReader(Env, Tile);
+		}
+		if (Answer->second && CanBeShown(Env, Tile))
+		{
+			const auto At = [&](std::string_view Key)
+			{ return MemberAt(Tile, Key).get<int64_t>(); };
+			Places.push_back({{{At("col"), At("row")}}, {{At("span"), At("rows")}}});
+			Items.push_back(TileFor(Env, Content, Tile));
+		}
+	}
+	if (Items.size() < All.size()) // else it is as somebody arranged it, with the room they left
+	{
+		CloseUp(Places);
+	}
+	for (size_t Nth = 0; Nth < Items.size(); ++Nth)
+	{
+		Items[Nth]["col"] = Places[Nth].From[0];
+		Items[Nth]["row"] = Places[Nth].From[1];
+	}
+	FDocument Out{{"name", MemberAt(Content, "name")}, {"items", Items}};
+	if (const FDocument Filters = FiltersFor(Content, Items); !Filters.empty())
+	{
+		Out["filters"] = Filters;
+	}
+	return Out;
+}
+
+#undef LOCTEXT_NAMESPACE

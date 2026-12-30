@@ -17,7 +17,7 @@ export function headerButtons(element, above = []) {
 export const isHidden = ({ asked }, values) => asked.some((condition) => holds(condition, values))
 
 // Whether a press on it can do anything: a kind of button the client does not know is there to be seen only.
-export const canPress = ({ attrs }) => ['object', 'action', 'linked'].includes(attrs.type) || ['cancel', 'save'].includes(attrs.special)
+export const canPress = ({ attrs }) => ['object', 'action', 'linked', 'email', 'print'].includes(attrs.type) || ['cancel', 'save'].includes(attrs.special)
 
 // What it says in one line of words, for a menu: its own text, else what stands inside it, else its method's name.
 export function wordsOf(node, fields, values) {

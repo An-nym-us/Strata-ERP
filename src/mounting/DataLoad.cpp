@@ -10,6 +10,7 @@
 #include "mounting/AppsTurn.h"
 #include "mounting/DataFormats.h"
 #include "mounting/DataLoad.h"
+#include "mounting/Runtime.h"
 #include "records/Environment.h"
 
 #include <cstddef>
@@ -101,6 +102,25 @@ namespace Strata::Core
 		return Model;
 	}
 
+	std::string_view FDataLoad::PackedFile(std::string_view Path) const
+	{
+		const FAppDef* const Own = TheRuntime().Apps.Find(App);
+		const std::vector<FAppDef::FFile> None;
+		for (const FAppDef::FFile& File : (Own == nullptr) ? None : Own->Pictures)
+		{
+			if (App + "/" + File.Name != Path)
+			{
+				continue;
+			}
+			if (File.Bytes.size() > LargestPackedFile)
+			{
+				Fail("the file '" + std::string(Path) + "' has " + std::to_string(File.Bytes.size()) + " bytes; a data file takes one of " + std::to_string(LargestPackedFile) + " at the most");
+			}
+			return File.Bytes;
+		}
+		Fail("there is no file '" + std::string(Path) + "' in the app. file= names one of the app's own, like \"" + App + R"(/static/terms.html", which app.json lists under "files")");
+	}
+
 	FRecordset FDataLoad::DataRow(const std::string& Full) const
 	{
 		const size_t DotAt = Full.find('.');
@@ -163,6 +183,27 @@ namespace Strata::Core
 			}
 		}
 		Known[Full] = {.Model = Model->NameText, .Id = RecordId};
+	}
+
+	void FDataLoad::TakeOver(const FModelClass* Model, const std::string& Id, const std::string& Formerly)
+	{
+		const size_t DotAt = Formerly.find('.');
+		const std::string Full = FullId(App, Id);
+		if (Id.empty() || DotAt == 0 || DotAt == std::string::npos || Formerly == Full)
+		{
+			Fail("formerly=\"" + Formerly + "\" of '" + Full + "' names the external id the record had in another app, or under another name: \"app.id\"");
+		}
+		const FRecordset Row = DataRow(Formerly);
+		if (Row.IsEmpty() || !DataRow(Full).IsEmpty())
+		{
+			return;
+		}
+		if (Row.Get("model").AsStr() != Model->NameText)
+		{
+			Fail("formerly=\"" + Formerly + "\" is a record of " + std::string(Row.Get("model").AsStr()) + ", not of " + Model->NameText);
+		}
+		Base::Write(Row, AppEnv().Vals({{"module", Full.substr(0, Full.find('.'))}, {"name", Full.substr(Full.find('.') + 1)}}));
+		Known.erase(Formerly);
 	}
 
 	void FDataLoad::DeleteRecord(std::string_view Id)

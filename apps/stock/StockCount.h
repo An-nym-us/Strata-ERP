@@ -162,6 +162,7 @@ struct FStockCountLine : Strata::TModel<FStockCountLine>
 	STRATA_MODEL_CLASS(FStockCountLine)
 	static constexpr auto _name = "stock.count.line";
 	static constexpr auto _description = "Stock Count Line";
+	static constexpr auto _rec_name = "product_id";
 	static constexpr auto _order = "location_id, product_id, id";
 
 	Strata::FMany2one CountId = Many2one("count_id", "stock.count").String("Count").Required().Index().OnDelete(Strata::Cascade);

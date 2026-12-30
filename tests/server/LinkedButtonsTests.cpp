@@ -2,6 +2,7 @@
 // replaces them, and their counts, which are of what the reader may read and nothing else.
 #include "worlds/LoginWorld.h"
 #include "Harness.h"
+#include "Strata/Host.h"
 #include "Strata/Server.h"
 
 #include <cstddef>
@@ -202,6 +203,91 @@ namespace
 			// One kept for a role does not come back as another for who does not hold it.
 			CHECK_EQ(FLinkedWorld::Buttons(With("<button type=\"linked\" name=\"tl.thing.box_id\" groups=\"sale.group_sale_manager\"/>")), "tl.label.box_ids ");
 			CHECK_EQ(FLinkedWorld::Buttons(With("<button type=\"linked\" name=\"tl.secret.box_id\"/>")), "tl.thing.box_id tl.label.box_ids ");
+		});
+
+		Run("windows: one whose domain names a field kept from somebody is not there for them, by its number, in the menu or behind a button (789, 1069)", []
+		{
+			const FLinkedWorld World;
+			const std::string Secrets = FLinkedWorld::IdOf("tlinked.secrets");
+			const auto Window = [](const char* Domain, const char* Context = "")
+			{
+				st_id Out = 0;
+				AsSystem([&](FEnv& Env)
+				{
+					Out = Base::Create(Env["ir.actions.act_window"], Env.Vals({{"name", "Boxed"}, {"res_model", "tl.veiled"}, {"domain", Domain}, {"context", Context}})).Id();
+					Base::Create(Env["ir.ui.menu"], Env.Vals({{"name", "To " + std::to_string(Out)}, {"action", "ir.actions.act_window," + std::to_string(Out)}}));
+					Env.Commit();
+				});
+				return std::to_string(Out);
+			};
+			const auto Asked = [](const FHeaders& Who, const std::string& Id)
+			{ return AskAs(Who, "GET", "/api/actions/" + Id); };
+			const auto InMenu = [](const FHeaders& Who, const std::string& Id)
+			{ return Has(AskAs(Who, "GET", "/api/menus").Body.dump(), "\"To " + Id + "\""); };
+			const auto WithButton = [&](const FHeaders& Who, const std::string& Id)
+			{
+				const st_id Of = FLinkedWorld::View("tl.box", R"(<form><button type="action" name=")" + Id + R"(" string="Boxed ones"/><field name="name"/></form>)");
+				return Has(FLinkedWorld::Form(Who, "tl.box", Of), "Boxed ones");
+			};
+			for (const char* Domain : {"[('box_id', '!=', False)]", "[('id', '>', 0), ('box_id.name', '=', 'x')]", R"(['|', ('name', '=', 'It\'s'), ["box_id", '=', 1]])"})
+			{
+				const std::string Id = Window(Domain);
+				const FRemote Got = Asked(World.AsSal, Id);
+				CHECK_EQ(Got.Status, 404);
+				CHECK_EQ(Got.Error(), "there is no window action with id " + Id); // word for word what one that is gone answers
+				CHECK(!InMenu(World.AsSal, Id) && !WithButton(World.AsSal, Id));
+				CHECK_EQ(Asked(World.AsAdmin, Id).Body.at("domain_text"), Domain);
+				CHECK(InMenu(World.AsAdmin, Id) && WithButton(World.AsAdmin, Id));
+			}
+			// One that names it elsewhere is there, without the name; as a value it is only a value.
+			const std::string Named = Window("[('id', '!=', box_id), ('create_uid', '!=', 'box_id')]", "{'search_default_box_id': 1, 'group_by': 'box_id', 'default_name': 'x'}");
+			const FJsonDoc Sals = Asked(World.AsSal, Named).Body;
+			CHECK_EQ(Sals.at("domain_text"), "[('id', '!=', None), ('create_uid', '!=', 'box_id')]");
+			CHECK_EQ(Sals.at("domain"), ParseJson(R"([["id", "!=", null], ["create_uid", "!=", "box_id"]])"));
+			CHECK_EQ(Sals.at("context_text"), "{'': 1, 'group_by': '', 'default_name': 'x'}");
+			CHECK_EQ(Sals.at("context"), ParseJson(R"({"": 1, "group_by": "", "default_name": "x"})"));
+			CHECK(InMenu(World.AsSal, Named) && WithButton(World.AsSal, Named));
+			CHECK_EQ(Asked(World.AsAdmin, Named).Body.at("context_text"), "{'search_default_box_id': 1, 'group_by': 'box_id', 'default_name': 'x'}");
+			// A button to what somebody may not read at all, or to what is gone, is no button either.
+			CHECK(!WithButton(World.AsSal, Secrets) && WithButton(World.AsAdmin, Secrets) && !WithButton(World.AsAdmin, "987654"));
+			AsSystem([&](FEnv& Env) // the system is given every one
+			{ CHECK(Has(std::string(Base::GetView(Env["tl.box"], FLinkedWorld::View("tl.box", "<form><button type=\"action\" name=\"987654\" string=\"Gone\"/></form>"), "").Get("arch").AsStr()), "Gone")); });
+			// A smart button that names such a window opens the one there is for all of them.
+			const st_id Smart = FLinkedWorld::View("tl.box", R"(<form><div name="button_box"><button type="linked" name="tl.thing.box_id" action=")" + Secrets + R"("/></div></form>)");
+			const std::string Opens = "opens=\"" + FLinkedWorld::IdOf("tlinked.things") + "\"";
+			const std::string His = FLinkedWorld::Button(FLinkedWorld::Form(World.AsSal, "tl.box", Smart), "tl.thing.box_id");
+			CHECK(Has(His, Opens) && !Has(His, "action="));
+			CHECK(Has(FLinkedWorld::Button(FLinkedWorld::Form(World.AsAdmin, "tl.box", Smart), "tl.thing.box_id"), "action=\"" + Secrets + "\""));
+		});
+
+		Run("windows: an app asks whether some are there for the user it works for (1070)", []
+		{
+			const FLinkedWorld World;
+			st_id Kept = 0;
+			const auto IdOfLogin = [](FEnv& Env, const char* Login)
+			{ return Base::Search(Env["res.users"], FDomain{{.Field = "login", .OperatorCode = ST_EQ, .Value = Login}}).Id(); };
+			st_id Sal = 0;
+			st_id Admin = 0;
+			AsSystem([&](FEnv& Env)
+			{
+				Kept = Base::Create(Env["ir.actions.act_window"], Env.Vals({{"name", "Boxed"}, {"res_model", "tl.veiled"}, {"domain", "[('box_id', '!=', False)]"}})).Id();
+				Sal = IdOfLogin(Env, "sal");
+				Admin = IdOfLogin(Env, "admin");
+				Env.Commit();
+			});
+			const st_id Things = std::stoll(FLinkedWorld::IdOf("tlinked.things"));
+			const st_id Secrets = std::stoll(FLinkedWorld::IdOf("tlinked.secrets"));
+			const auto Ask = [](st_id User, const std::vector<st_id>& Windows, bool bSudo = false)
+			{
+				const Host::FEnvPtr Handle = Host::NewEnvAs(User);
+				const FEnv Env = FEnv(Handle.get()).Sudo(bSudo);
+				return Base::IsWindowThere(Env["ir.actions.act_window"].Browse(Windows));
+			};
+			CHECK(Ask(Sal, {Things}) && !Ask(Sal, {Kept}) && !Ask(Sal, {Secrets}) && !Ask(Sal, {987654}) && !Ask(Sal, {}));
+			CHECK(!Ask(Sal, {Things, Kept}) && !Ask(Sal, {Kept, Things})); // all of them, or no
+			CHECK(Ask(Admin, {Things, Kept, Secrets}) && !Ask(Admin, {Things, 987654}));
+			CHECK(Ask(Sal, {Things, Kept, Secrets}, true) && !Ask(Sal, {987654}, true));
+			CHECK(On(World.AsSal, "ir.actions.act_window", "_is_window_there", FJsonDoc{{"ids", {Things}}}).Status >= 400); // for apps, not for requests
 		});
 
 		Run("smart buttons: the box is made where a form has none, and what a form lists has no button besides", []

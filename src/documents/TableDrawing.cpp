@@ -1,11 +1,13 @@
 // Drawing the table of a document (TableDrawing.h): its headings on every page it reaches, and lines that may go on over pages.
 #include "documents/TableDrawing.h"
+#include "documents/Barcode.h"
 #include "documents/Document.h"
 #include "documents/Pages.h"
 #include "documents/Paper.h"
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -54,29 +56,60 @@ namespace Strata::Documents
 				return Fits.Size < Text.size() ? Look.Inside : Fits.Width;
 			}
 
+			// How wide a cell wants to be: as its text, or as its bars at their widest.
+			[[nodiscard]] double WidthOfCell(const FColumn& Head, const std::string& Said) const
+			{
+				const std::optional<FBarcode> Barcode = Head.bBarcode ? BarcodeOf(Said) : std::nullopt;
+				return std::max(WidthIn(Said, Look.Plain), Barcode ? std::min(WidthOfBars(*Barcode), Look.Inside) : 0);
+			}
+
+			// How narrow a cell may be: no word of it is broken, unless one is wider than a third of the page, and its bars stay
+			// wide enough for any scanner.
+			[[nodiscard]] double LeastOfCell(const FColumn& Head, std::string_view Said) const
+			{
+				const std::optional<FBarcode> Barcode = Head.bBarcode ? BarcodeOf(Said) : std::nullopt;
+				double Least = Barcode ? WidthOfBars(*Barcode) * 0.75 : 0;
+				for (size_t At = 0; At < Said.size();)
+				{
+					const size_t End = std::min(Said.find(' ', At), Said.size());
+					Least = std::max(Least, WidthIn(Said.substr(At, End - At), Look.Plain));
+					At = End + 1;
+				}
+				return std::min(Least, Look.Inside / 3);
+			}
+
 			// How wide each column is: numbers as wide as their widest, the words share the rest.
 			[[nodiscard]] std::vector<double> WidthsOf() const
 			{
 				std::vector<double> Out;
+				std::vector<double> Least; // of the columns of words
 				double Numbers = 0;
 				double Words = 0;
+				double LeastWords = 0;
 				for (size_t Column = 0; Column < Part.Columns.size(); ++Column)
 				{
 					const FColumn& Head = Part.Columns.at(Column);
 					double Widest = WidthIn(Head.Label, Look.Heading());
+					double Narrowest = Head.bRight ? 0 : Widest;
 					for (const std::vector<std::string>& Row : Part.Rows)
 					{
-						Widest = std::max(Widest, WidthIn(Row.at(Column), Look.Plain));
+						Widest = std::max(Widest, WidthOfCell(Head, Row.at(Column)));
+						Narrowest = Head.bRight ? 0 : std::max(Narrowest, LeastOfCell(Head, Row.at(Column)));
 					}
 					Out.push_back(Widest + 14);
+					Least.push_back(Head.bRight ? 0 : std::min(Narrowest, Widest) + 14);
 					(Head.bRight ? Numbers : Words) += Out.back();
+					LeastWords += Least.back();
 				}
 				// The words take what the numbers leave, however little they say; numbers alone are spread out.
 				const double Left = Words > 0 ? std::max(Look.Inside - Numbers, Look.Inside * 0.3) : 0;
+				// Where there is less than they want, each gets what it cannot do without first.
+				const double Kept = Left < Words && LeastWords < Left ? LeastWords : 0;
 				for (size_t Column = 0; Column < Out.size(); ++Column)
 				{
+					const double Own = Kept > 0 ? Least.at(Column) : 0;
 					const bool bNumber = Part.Columns.at(Column).bRight;
-					Out.at(Column) *= bNumber ? (Look.Inside - Left) / Numbers : Left / Words;
+					Out.at(Column) = bNumber ? Out.at(Column) * (Look.Inside - Left) / Numbers : Own + ((Out.at(Column) - Own) * (Left - Kept) / (Words - Kept));
 				}
 				return Out;
 			}
@@ -116,7 +149,12 @@ namespace Strata::Documents
 				size_t Lines = 1;
 				for (size_t Column = 0; Column < Widths.size(); ++Column)
 				{
-					Cells.push_back(Paper.LinesOf(Part.Rows.at(Row).at(Column), Look.Plain, Widths.at(Column) - 12));
+					const std::string& Said = Part.Rows.at(Row).at(Column);
+					Cells.push_back(Paper.LinesOf(Said, Look.Plain, Widths.at(Column) - 12));
+					if (HasBars(Row, Column))
+					{
+						Cells.back().insert(Cells.back().begin(), LinesOfBars, std::string());
+					}
 					Lines = std::max(Lines, Cells.back().size());
 				}
 				const double One = Step(Look.Plain);
@@ -144,6 +182,14 @@ namespace Strata::Documents
 				}
 			}
 
+			// A cell whose text stands below its bars, which take the room of so many lines of writing.
+			static constexpr size_t LinesOfBars = 2;
+			[[nodiscard]] bool HasBars(size_t Row, size_t Column) const
+			{
+				const std::optional<FBarcode> Barcode = Part.Columns.at(Column).bBarcode ? BarcodeOf(Part.Rows.at(Row).at(Column)) : std::nullopt;
+				return Barcode && BarWithin(*Barcode, Widths.at(Column) - 8) > 0;
+			}
+
 			// The lines from `From` to before `Until` of each cell of a row.
 			void DrawCells(const std::vector<std::vector<std::string>>& Cells, size_t Row, size_t From, size_t Until)
 			{
@@ -158,6 +204,10 @@ namespace Strata::Documents
 					const bool bRight = Part.Columns.at(Column).bRight;
 					const double Wide = Widths.at(Column);
 					const std::vector<std::string>& Lines = Cells.at(Column);
+					if (From == 0 && HasBars(Row, Column))
+					{
+						DrawBarcode(Paper, Part.Rows.at(Row).at(Column), {.FromLeft = FromLeft + 4, .Width = Wide - 8, .Place = 0}, Pages.Down() + 4, (LinesOfBars * Step(Look.Plain)) - 2);
+					}
 					for (size_t Line = From; Line < std::min(Until, Lines.size()); ++Line)
 					{
 						Pages.WriteAt(Lines.at(Line), bRight ? FromLeft + Wide - 7 : FromLeft + 7, Pages.Down() + 4 + (static_cast<double>(Line - From) * Step(Look.Plain)), Look.Plain, bRight);

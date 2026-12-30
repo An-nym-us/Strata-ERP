@@ -1,11 +1,13 @@
 // The `strata` command: scaffold an app, list mounted apps, check how they fit together, describe the models, serve them.
 #include "commands/Commands.h"
 #include "Strata/Host.h"
+#include "Strata/Sdk.h"
 #include "server/ServerSettings.h"
 
 #include "basics/ChildProcess.h"
 #include "basics/Secrets.h"
 #include "basics/Text.h"
+#include "basics/Version.h"
 #include "basics/WithoutThrowing.h"
 #include "crashes/CrashCatcher.h"
 #include "mounting/LibraryFile.h"
@@ -16,6 +18,7 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace Strata;
@@ -108,48 +111,24 @@ namespace
 		return 0;
 	}
 
+	// Those that take the words after their name as they are.
+	constexpr auto CommandsByName = FixedMap<std::string_view, int (*)(const FArguments&)>({{"new", NewApp}, {"list", ListApps}, {"describe", DescribeModels}, {"master-password", SetMasterPassword}, {"prepare-database", PrepareDatabase}, {"config", WriteSettingsFile}, {"serve", Serve}, {"gather", GatherTexts}, {"views", TakeBackViews}, {"passwd", ChangePassword}});
+
 	// Does what the command line asks for; what it gives is what the program ends with.
 	int RunCommand(const std::string& CommandName, const FArguments& Args)
 	{
-		if (CommandName == "new")
+		if (CommandName == "--version" || CommandName == "version")
 		{
-			return NewApp(Args);
-		}
-		if (CommandName == "list")
-		{
-			return ListApps(Args);
+			std::cout << "strata " << Core::StrataVersion << " (apps built for interface " << STRATA_ABI_OLDEST << " to " << STRATA_ABI_VERSION << ")\n";
+			return 0;
 		}
 		if (CommandName == "apps")
 		{
 			return !Args.empty() && Args.front() == "allow" ? AllowApps({Args.begin() + 1, Args.end()}) : CheckApps(Args);
 		}
-		if (CommandName == "describe")
+		if (const auto Command = CommandsByName.find(CommandName); Command != CommandsByName.end())
 		{
-			return DescribeModels(Args);
-		}
-		if (CommandName == "master-password")
-		{
-			return SetMasterPassword(Args);
-		}
-		if (CommandName == "prepare-database")
-		{
-			return PrepareDatabase(Args);
-		}
-		if (CommandName == "config")
-		{
-			return WriteSettingsFile(Args);
-		}
-		if (CommandName == "serve")
-		{
-			return Serve(Args);
-		}
-		if (CommandName == "gather")
-		{
-			return GatherTexts(Args);
-		}
-		if (CommandName == "passwd")
-		{
-			return ChangePassword(Args);
+			return Command->second(Args);
 		}
 		return Usage();
 	}

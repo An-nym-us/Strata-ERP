@@ -7,9 +7,6 @@
         <field name="inherit_id" ref="view_picking_form"/>
         <field name="arch" type="xml">
             <data>
-                <xpath expr="//header/field[@name='state']" position="before">
-                    <button name="action_accept_all" string="Accept All" type="object" invisible="step != 'inspect' or state != 'assigned'" help="Every line not decided on yet is accepted. What is rejected goes to quarantine, and its return is proposed."/>
-                </xpath>
                 <xpath expr="//div[@name='button_box']" position="inside">
                     <button class="oe_stat_button" name="action_next_transfer" type="object" string="Next Transfer" icon="truck" invisible="not show_next_pickings"/>
                 </xpath>
@@ -24,7 +21,7 @@
                 </xpath>
                 <xpath expr="//page[@name='detailed_operations']" position="after">
                     <page string="Inspection" name="inspection" invisible="state == 'draft' or step != 'inspect'">
-                        <p class="muted" invisible="state in ('done', 'cancel')">Say of each line whether its goods are accepted. When part of a line is not, lower its quantity and add a line for the rest.</p>
+                        <p class="muted" invisible="state in ('done', 'cancel')">Mark what is rejected: the rest goes on as accepted. When only part of a line is rejected, lower its quantity and add a line for the rest.</p>
                         <field name="move_line_ids" readonly="state in ('done', 'cancel')">
                             <list editable="bottom">
                                 <field name="product_id" domain="[('type', '=', 'consu')]" readonly="state"/>

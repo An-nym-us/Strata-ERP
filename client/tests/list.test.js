@@ -12,6 +12,7 @@ const { api } = await import('../src/server/api.js')
 const { setFormats } = await import('../src/server/moments.js')
 const { parseXml } = await import('../src/views/xml.js')
 const { holds } = await import('../src/views/pyexpr.js')
+const { device } = await import('../src/shared/device.js')
 
 setFormats({ tz: 'America/Chicago' })
 
@@ -143,6 +144,7 @@ function listScreen({ rows, list = '<list editable="bottom"><field name="name"/>
     crumbs: [],
   }
   globalThis.__listSearch = () => ({
+    typing: { words: () => [] },
     view,
     domain,
     fields,
@@ -407,7 +409,8 @@ test('a button for the rows picked follows what its method said: read again, or 
     ids.forEach((id) => given.toggle(id))
     const before = searches()
     globalThis.location = { hash: '' }
-    await given.acts.value.find((one) => one.label === 'Pack').run()
+    assert.deepEqual([given.own.map((node) => node.attrs.string), given.acts.value.some((one) => one.label === 'Pack')], [['Pack'], false]) // beside the title, so not in the gear as well
+    await given.pressOwn(given.own[0])
     assert.deepEqual(calls.filter(([action]) => action.startsWith('call/')), [['call/pack', { ids }]])
     return { hash: globalThis.location.hash, readAgain: searches() > before }
   }
@@ -415,6 +418,14 @@ test('a button for the rows picked follows what its method said: read again, or 
   const action = { type: 'ir.actions.act_window', id: 9, name: 'Packs', res_model: 'pack', view_mode: ['list'], views: [], target: 'current' }
   assert.equal((await press(action, [2])).hash, '#/a/1/2/t/9?b=') // under the row it was for
   assert.equal((await press(action, [1, 2])).hash, '#/a/9') // of several there is none
+})
+
+test('on a phone the list\'s own buttons stand in the gear, first', () => {
+  device.phone = true
+  const { given } = listScreen({ rows: [{ id: 1, name: 'One' }], list: '<list><header><button name="pack" type="object" string="Pack"/></header><field name="name"/></list>' })
+  assert.equal(given.acts.value[0].label, 'Pack')
+  device.phone = false
+  assert.equal(given.acts.value.some((one) => one.label === 'Pack'), false)
 })
 
 test('a list draws the columns ticked and reads what a cell\'s condition names', async () => {

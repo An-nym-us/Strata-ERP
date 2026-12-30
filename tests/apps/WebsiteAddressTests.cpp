@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 using namespace Strata;
 using namespace WebsiteTests;
@@ -89,6 +90,15 @@ namespace
 			CHECK(World.Read(Rides)["publish_at"].is_null());
 			// What nobody ever published is not shown by a clock.
 			CHECK(World.Read(Unseen)["is_published"] == false && World.Read(Unseen)["publish_at"].is_null());
+			// A moment that is past is none to wait for. Clocks may differ by two minutes.
+			CHECK_EQ(World.Write(Unseen, {{"publish_at", Moment(3600)}}).Status, 200);
+			const FJsonDoc Waiting = World.Read(Unseen).at("publish_at");
+			for (const std::string& Past : {Moment(-125), std::string("2020-02-29")})
+			{
+				CHECK_EQ(World.Write(Unseen, {{"publish_at", Past}}).Error(), std::string("This time is past. Choose a later one."));
+			}
+			CHECK(!Waiting.is_null() && World.Read(Unseen)["publish_at"] == Waiting);
+			CHECK_EQ(World.Write(Unseen, {{"publish_at", "soon"}}).Status, 422);
 		});
 
 		Run("website addresses: a page visitors see waits for no moment, and one taken down forgets its own", []
@@ -261,6 +271,14 @@ namespace
 			CHECK_EQ(World.Write(World.Home, {{"is_unlisted", false}}).Status, 200);
 			CHECK_EQ(World.Write(World.Home, {{"name", "Home"}}).Status, 200);
 			CHECK(Has(World.Write(World.Home, {{"picture", "bike"}}).Error(), "one of the pictures you added"));
+			const std::string Gone = "file:" + std::string(32, 'a');
+			const std::string WhyNot = "Shared links: this picture is not there any more. Choose another one.";
+			CHECK_EQ(World.Write(World.Home, {{"picture", Gone}}).Error(), WhyNot);
+			CHECK_EQ(On(World.Writer, "website.page", "create", {{"values", {{"name", "Rides"}, {"picture", Gone}}}}).Error(), WhyNot);
+			CHECK_EQ(On(World.Writer, "website.page", "copy", {{"ids", {World.Home}}, {"values", {{"picture", Gone}}}}).Error(), WhyNot);
+			PutRaw("website_page", World.Home, "picture", FValue(std::string_view(Gone))); // one that lacks it already is written and copied as ever
+			CHECK_EQ(World.Write(World.Home, {{"name", "Front"}, {"picture", Gone}}).Error(), std::string());
+			CHECK_EQ(On(World.Writer, "website.page", "copy", {{"ids", {World.Home}}}).Error(), std::string());
 			CHECK_EQ(World.Write(World.Home, {{"picture", ""}, {"description", ""}}).Status, 200);
 			CHECK(!Has(Visit("/site").Body, "name=\"description\""));
 		});
@@ -276,7 +294,15 @@ namespace
 			}
 			World.NewPage("Draft");
 			CHECK_EQ(World.Write(Secret, {{"is_unlisted", true}}).Status, 200);
-			CHECK(Has(Visit("/site/secret").Body, "<meta name=\"robots\" content=\"noindex\">"));
+			for (const Server::FHeaders& Who : {World.Reader, Server::FHeaders{}}) // whoever has the address
+			{
+				CHECK(Has(Visit("/site/secret", Who).Body, "<meta name=\"robots\" content=\"noindex\">"));
+			}
+			const auto Listed = [](const Server::FHeaders& Who)
+			{ return On(Who, "website.page", "search", {{"fields", {"name"}}}).Body.dump(); };
+			CHECK(Has(Listed(World.Reader), "Rides") && !Has(Listed(World.Reader), "Secret"));
+			CHECK(On(World.Reader, "website.page", "read", {{"ids", {Secret}}, {"fields", {"name"}}}).Status != 200);
+			CHECK(Has(Listed(World.Writer), "Secret"));
 			FAddressWorld::SetOwnAddress("");
 			CHECK_EQ(Visit("/site/sitemap.xml").Status, 404);
 			CHECK_EQ(Visit("/robots.txt").Body, std::string("User-agent: *\nAllow: /site\nDisallow: /\n"));

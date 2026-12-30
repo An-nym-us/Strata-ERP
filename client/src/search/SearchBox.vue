@@ -27,7 +27,7 @@ export default {
   setup(_props, { expose }) {
     expose({})
     const search = theSearch()
-    const { action, parts, fields, typed, facets } = search
+    const { action, parts, fields, typed, typing, facets } = search
     const root = ref(null)
     const listId = useId()
     const input = () => root.value && root.value.querySelector('.search')
@@ -117,11 +117,22 @@ export default {
         focusChip(facets.value.length - 1)
       }
     }
+    // Away with the lines; and once the records are narrowed by what is typed, away with that, so that the field never says other than they do.
+    const escape = () => {
+      if (typed.panel) {
+        closePanel()
+      } else if (lines.value.length && !typing.words().length) {
+        look.shut = true
+        typing.hold()
+      } else {
+        typed.text = ''
+      }
+    }
     const keys = {
       ArrowDown: () => (lines.value.length ? step(1) : openPanel()),
       ArrowUp: () => lines.value.length && step(-1),
       Enter: () => (lines.value.length ? take(lines.value[look.at]) : typed.text.trim() ? (look.shut = false) : search.reload()),
-      Escape: () => (typed.panel ? closePanel() : lines.value.length ? (look.shut = true) : (typed.text = '')),
+      Escape: escape,
     }
     function pressed(event) {
       if (event.isComposing) {

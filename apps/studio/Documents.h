@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 
@@ -46,6 +48,20 @@ namespace Studio
 			RefuseUnreadable();
 		}
 		return Parsed(Text);
+	}
+
+	// A text without what is blank before and behind it.
+	inline std::string_view Trimmed(std::string_view Text)
+	{
+		constexpr std::string_view Blank = " \t\r\n";
+		const size_t From = Text.find_first_not_of(Blank);
+		return From == std::string_view::npos ? std::string_view() : Text.substr(From, Text.find_last_not_of(Blank) - From + 1);
+	}
+
+	// Whether a number is greater than any reader of whole numbers holds, the database's own among them.
+	inline bool IsTooGreat(const FDocument& Value)
+	{
+		return Value.is_number_unsigned() && Value.get<uint64_t>() > static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
 	}
 
 	// The member of a document by its name, null where there is none; what is no document has no members and is refused.

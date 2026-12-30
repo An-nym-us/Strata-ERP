@@ -5,6 +5,7 @@
 #include <stock/StockMoves.h>
 
 #include <atomic>
+#include <initializer_list>
 
 namespace Sale
 {
@@ -21,9 +22,14 @@ namespace Sale
 	inline constexpr Strata::TField<double> QtyDelivered{"qty_delivered"};   // in the line's unit
 	inline constexpr Strata::TField<int64_t> CustomerLead{"customer_lead"};  // of the line, in days
 	inline constexpr Strata::TField<std::string_view> DeliveryStatus{"delivery_status"};
+	// What a line's stock figures are worked out from: the line, its order, and the lines before it, which take their part.
+	inline constexpr std::initializer_list<std::string_view> StockFiguresFrom{"product_id", "product_uom_id", "customer_lead", "order_id.warehouse_id", "order_id.commitment_date", "order_id.state", "order_id.line_ids.product_id", "order_id.line_ids.product_uom_id", "order_id.line_ids.product_uom_qty", "order_id.line_ids.customer_lead", "order_id.line_ids.route_ids", "route_ids"};
 	inline constexpr Strata::TMethod<bool()> Confirm{"confirm"};
 	inline constexpr Strata::TMethod<bool()> Cancel{"action_cancel"};
 	inline constexpr Strata::TMethod<bool()> SetToDraft{"action_draft"};
+	inline constexpr Strata::TMethod<bool()> MarkSent{"action_quotation_sent"};
+	inline constexpr Strata::TMethod<bool()> Lock{"action_lock"};
+	inline constexpr Strata::TMethod<bool()> Unlock{"action_unlock"};
 	inline constexpr Strata::TMethod<double()> Total{"total"};
 	// Computed fields, and the methods that work them out (another app can override those).
 	inline constexpr Strata::TField<double> TotalAmount{"total_amount"};             // on sale.order: the sum of its lines, stored
@@ -59,7 +65,25 @@ struct FSaleSettings : Strata::TExtend<FSaleSettings, Strata::FResConfigSettings
 {
 	STRATA_MODEL_CLASS(FSaleSettings)
 	Strata::FBoolean UseCreditLimit = Boolean("use_credit_limit").String("Sales Credit Limit").Help("A quotation says when its customer owes more than their credit limit with it. It can be confirmed all the same.").Default(false);
+	Strata::FBoolean LockConfirmed = Boolean("group_auto_done_setting").String("Lock Confirmed Sales").Default(false).Help("An order is locked as soon as it is confirmed: nothing of it changes until a Sales administrator unlocks it.");
+	Strata::FBoolean Discounts = Boolean("group_discount_per_so_line").String("Discounts").Default(false).Help("Order lines can have a discount, in percent, and an order one for all of its lines or an amount taken off.");
+	Strata::FBoolean Pricelists = Boolean("group_product_pricelist").String("Pricelists").Default(false).Help("Prices by customer, country, quantity or period, also in another currency.");
+	Strata::FFloat SecurityLead = Float("security_lead").String("Security Lead Time for Sales").Default(0.0).Help("Deliveries are planned so many days before the day the customer expects them.");
+	Strata::FInteger ValidityDays = Integer("quotation_validity_days").String("Default Quotation Validity").Default(30).Help("How many days a new quotation can be accepted, and 0 for no end.");
 	Strata::FFloat DefaultCredit = Float("default_credit").String("Default Credit Limit").Help("The limit of every customer who has none of their own. 0: any amount.").Default(0.0);
+};
+
+// class IrSetting(models.Model):
+//     _inherit = 'ir.setting'
+//
+// Gives whoever sells the roles that show discounts and price lists, for as long as their switches are on.
+struct FSaleSetting : Strata::TExtend<FSaleSetting, Strata::FIrSetting>
+{
+	STRATA_MODEL_CLASS(FSaleSetting)
+	STRATA_METHOD("create", OnCreate)
+	Strata::FRecordset OnCreate_Implementation(Strata::FSuper Super, Strata::FVals Vals);
+	STRATA_METHOD("write", OnWrite)
+	bool OnWrite_Implementation(Strata::FSuper Super, Strata::FVals Vals);
 };
 
 // class SaleOrderLine(models.Model):
@@ -81,17 +105,20 @@ struct FSaleOrderLine : Strata::TModel<FSaleOrderLine>
 	Strata::FFloat Price = Float("price").String("Unit Price").Default(0.0);
 	// What the product itself costs in the line's unit, when that was last filled in: another price was typed by somebody.
 	Strata::FFloat PriceProposed = Float("price_proposed").String("Proposed Price");
-	Strata::FFloat PriceSubtotal = Float("price_subtotal").String("Subtotal").Compute("_compute_price_subtotal").Depends({"product_uom_qty", "price", "order_id.company_id"}).Store();
+	Strata::FFloat Discount = Float("discount").String("Discount (%)").Digits(2).Default(0.0).Help("How much of the price the customer does not pay.");
+	Strata::FFloat PriceSubtotal = Float("price_subtotal").String("Subtotal").Compute("_compute_price_subtotal").Depends({"product_uom_qty", "price", "discount", "order_id.currency_id"}).Store();
+	Strata::FMany2one CurrencyId = Many2one("currency_id", "res.currency").String("Currency").Related("order_id.currency_id");
 	Strata::FInteger CustomerLead = Integer("customer_lead").String("Lead Time").Default(0).Required().Help("The days between the confirmation of the order and its delivery. The product says how many to begin with.");
+	Strata::FMany2many RouteIds = Many2many("route_ids", "stock.route").String("Routes").Domain("[('sale_selectable', '=', True)]").Help("How the goods of this line are brought, before what the product and the warehouse say.");
 	// The moves that bring this line's goods to the customer, and back from there (SaleDelivery.h). Not the steps before them.
 	Strata::FOne2many MoveIds = One2many("move_ids", "stock.move", "sale_line_id").String("Stock Moves").Groups("stock.group_stock_user");
-	// Written when moves of the line are done (Sale::CountDelivered), by nobody else.
-	Strata::FFloat QtyDelivered = Float("qty_delivered").String("Delivered").Digits(Stock::QuantityDigits).Default(0.0).Readonly().Copy(false).Help("What reached the customer, less what came back, in the line's unit.");
+	// Of goods: written when moves of the line are done (Sale::CountDelivered), by nobody else.
+	Strata::FFloat QtyDelivered = Float("qty_delivered").String("Delivered").Digits(Stock::QuantityDigits).Default(0.0).Copy(false).Help("What reached the customer, less what came back, in the line's unit. Of a service, what somebody typed.");
+	Strata::FSelection QtyDeliveredMethod = Selection("qty_delivered_method", {{"manual", "Typed"}, {"stock_move", "Stock Moves"}}).String("How Delivered Is Known").Compute("_compute_qty_delivered_method").Depends({"product_id"});
+	Strata::FBoolean ProductUpdatable = Boolean("product_updatable").String("Can Become Another Product").Compute("_compute_product_updatable").Depends({"product_id", "qty_delivered", "order_id.state"}).DependsOnModels({"stock.move"}); // since 19
 	// Empty where there is nothing to say: words alone, a service, a warehouse the reader may not see.
-	Strata::FFloat QtyOnHand = Float("qty_available_today").String("On Hand").Digits(Stock::QuantityDigits).Compute("_compute_stock_figures").Depends({"product_id", "product_uom_id", "order_id.warehouse_id"}).DependsContext({"company_id", "warehouse_id"}).Help("What is in the order's warehouse now, in the line's unit.");
-	Strata::FFloat QtyForecast = Float("virtual_available_at_date").String("Forecasted").Digits(Stock::QuantityDigits).Compute("_compute_stock_figures").Depends({"product_id", "product_uom_id", "order_id.warehouse_id"}).DependsContext({"company_id", "warehouse_id"}).Help("On hand in the order's warehouse, with what comes in and without what goes out, in the line's unit.");
-
-	Strata::FConstraint QuantityNotNegative = Check("product_uom_qty_not_negative", Strata::FDomain{{.Field = "product_uom_qty", .OperatorCode = ST_GE, .Value = 0.0}}, "An order line cannot ask for less than nothing.");
+	Strata::FFloat QtyOnHand = Float("qty_available_today").String("On Hand").Digits(Stock::QuantityDigits).Compute("_compute_stock_figures").Depends(Sale::StockFiguresFrom).DependsContext({"company_id", "warehouse_id", "commitment_date"}).Help("What is in the order's warehouse now, in the line's unit.");
+	Strata::FFloat QtyForecast = Float("virtual_available_at_date").String("Forecasted").Digits(Stock::QuantityDigits).Compute("_compute_stock_figures").Depends(Sale::StockFiguresFrom).DependsContext({"company_id", "warehouse_id", "commitment_date"}).Help("What there will be in the order's warehouse when the goods are to leave, less what the lines before this one take, in the line's unit.");
 
 	Strata::FConstraint LeadTimeNotNegative = Check("customer_lead_not_negative", Strata::FDomain{{.Field = "customer_lead", .OperatorCode = ST_GE, .Value = 0}}, "A customer cannot get the goods before the order.");
 
@@ -115,16 +142,24 @@ struct FSaleOrderLine : Strata::TModel<FSaleOrderLine>
 	void OnchangeProduct_Implementation();
 	STRATA_ONCHANGE("_onchange_product_uom_id", OnchangeUnit, "product_uom_id")
 	void OnchangeUnit_Implementation();
+	// A price list may have another price from some quantity on.
+	STRATA_ONCHANGE("_onchange_product_uom_qty", OnchangeQuantity, "product_uom_qty")
+	void OnchangeQuantity_Implementation();
 	// Says when more is asked for than the order's warehouse will have.
 	STRATA_ONCHANGE("_onchange_enough_stock", OnchangeEnoughStock, "product_id", "product_uom_qty", "product_uom_id")
 	Strata::FVals OnchangeEnoughStock_Implementation();
+	STRATA_METHOD("_compute_qty_delivered_method", ComputeDeliveredMethod)
+	void ComputeDeliveredMethod_Implementation();
+	// Until something of a line is under way or was delivered, another product may be sold on it.
+	STRATA_METHOD("_compute_product_updatable", ComputeProductUpdatable)
+	void ComputeProductUpdatable_Implementation();
 	STRATA_METHOD("_compute_stock_figures", ComputeStockFigures)
 	void ComputeStockFigures_Implementation();
 
 	STRATA_METHOD("create", FillOnCreate)
 	Strata::FRecordset FillOnCreate_Implementation(Strata::FSuper Super, Strata::FVals Vals);
 	// A confirmed order's deliveries follow its lines: more is asked for or less, never less than was delivered, and what
-	// is sold and in which unit stays.
+	// is sold and in which unit stays once anything of it is under way.
 	STRATA_METHOD("write", FollowOnWrite)
 	bool FollowOnWrite_Implementation(Strata::FSuper Super, Strata::FVals Vals);
 	// A line whose goods are under way or were delivered is not deleted: its quantity is set to nothing instead.
@@ -150,10 +185,17 @@ struct FSalePartner : Strata::TExtend<FSalePartner, FContactsPartner>
 	// Declared again: one more choice, and it may no longer be left empty.
 	Strata::FSelection KindOrReseller = Selection("kind").SelectionAdd({{"reseller", "Reseller"}}).Required();
 	Strata::FOne2many OrderIds = One2many("order_ids", "sale.order", "partner_id");
+	// Theirs in the company at work: kept in a row of its own (FSaleCustomerPricelist). Code asks Sale::PricelistFor.
+	Strata::FMany2one PropertyProductPricelist = Many2one("property_product_pricelist", "product.pricelist").String("Pricelist").Compute("_compute_product_pricelist").Depends({"kind", "parent_id", "country_id"}).DependsContext({"company_id"}).DependsOnModels({"res.partner", "sale.customer.pricelist", "product.pricelist", "ir.setting"}).Inverse("_inverse_product_pricelist").Copy(false).Groups("sale.group_sale_salesman").Help("What their orders are priced by. Empty: by the first for their country.");
 	// Worked out from the orders' totals, which are themselves worked out from their lines.
 	// Worked out when read: stored, every order would rewrite its customer and wait for the customer's other orders.
-	Strata::FFloat Revenue = Float("revenue").SumOf("order_ids", "total_amount").Groups("sale.group_sale_salesman");
+	Strata::FFloat Revenue = Float("revenue").SumOf("order_ids", "total_in_company").Groups("sale.group_sale_salesman");
 	Strata::FInteger SaleOrderCount = Integer("sale_order_count").String("Sale Order Count").CountOf("order_ids").Groups("sale.group_sale_salesman");
+
+	STRATA_METHOD("_compute_product_pricelist", ComputePricelist)
+	void ComputePricelist_Implementation();
+	STRATA_METHOD("_inverse_product_pricelist", InversePricelist)
+	void InversePricelist_Implementation();
 
 	STRATA_METHOD("_compute_credit_limit", ComputeCreditLimit)
 	void ComputeCreditLimit_Implementation();
@@ -200,20 +242,34 @@ struct FSaleOrder : Strata::TModel<FSaleOrder>
 	Strata::FChar Name = Char("name").String("Order Reference").Required().TextIndex().Default("New").Copy(false);
 	Strata::TMany2one<FSalePartner> PartnerId = Many2one("partner_id", "res.partner").String("Customer").Required().OnDelete(Strata::Restrict).CheckCompany().Tracking(); // a customer with orders cannot be deleted; one the order's company shares
 	Strata::FDatetime DateOrder = Datetime("date_order").String("Order Date").Required().Copy(false).DefaultFrom("sale_default_date").Help("When the quotation was made.");
-	Strata::FDate ValidityDate = Date("validity_date").String("Expiration").Copy(false).Help("Until when the customer can accept it.");
+	Strata::FDate ValidityDate = Date("validity_date").String("Expiration").Copy(false).DefaultFrom("_default_validity_date").Help("Until when the customer can accept it.");
+	Strata::FBoolean IsExpired = Boolean("is_expired").String("Expired").Compute("_compute_is_expired").Depends({"state", "validity_date"});
 	Strata::FText Note = Text("note").String("Terms and conditions");
 	Strata::FFloat Amount = Float("amount").String("Extra Amount").Default(0.0); // charged on top of the lines
-	Strata::FSelection State = Selection("state", {{"draft", "Draft"}, {"sale", "Confirmed"}, {"cancel", "Cancelled"}}).String("Status").Default("draft").Copy(false).Tracking();
+	Strata::FSelection State = Selection("state", {{"draft", "Quotation"}, {"sent", "Quotation Sent"}, {"sale", "Sales Order"}, {"cancel", "Cancelled"}}).String("Status").Default("draft").Copy(false).Tracking();
+	// Changed by its two buttons alone. What it protects: Sale::RefuseLocked.
+	Strata::FBoolean Locked = Boolean("locked").String("Locked").Default(false).Readonly().Copy(false).Tracking().Help("Nothing of a locked order changes until a Sales administrator unlocks it.");
 	Strata::TOne2many<FSaleOrderLine> LineIds = One2many("line_ids", "sale.order.line", "order_id");
 	// Kept up to date whenever a line is added, removed, moved or repriced; stored, so it can be searched.
 	Strata::FFloat TotalAmount = Float("total_amount").Compute("sale_compute_total").Depends({"line_ids.price_subtotal"}).Store().Tracking();
+	// By the customer's list, until somebody chooses another one: then the lines are priced anew when the order is saved.
+	Strata::FMany2one PricelistId = Many2one("pricelist_id", "product.pricelist").String("Pricelist").Compute("_compute_pricelist_id").Depends({"partner_id", "company_id"}).Store().Readonly(false).OnDelete(Strata::Restrict).CheckCompany().Tracking().Help("Choosing another one prices the products of the order anew when it is saved.");
+	Strata::FMany2one CurrencyId = Many2one("currency_id", "res.currency").String("Currency").Compute("_compute_currency_id").Depends({"pricelist_id", "company_id"}).Store();
+	Strata::FFloat CurrencyRate = Float("currency_rate").String("Currency Rate").Compute("_compute_currency_rate").Depends({"currency_id", "company_id", "date_order"}).Store().Help("How much of the order's currency one of the company's is worth on the day of the order.");
+	// What orders in different currencies are added up by.
+	Strata::FFloat TotalInCompany = Float("total_in_company").String("Total in Company Currency").Compute("_compute_total_in_company").Depends({"total_amount", "currency_rate", "company_id"}).Store();
 	// What the customer pays: the lines and the extra amount. Printed on the quotation.
 	Strata::FFloat AmountTotal = Float("amount_total").String("To Pay").Compute("sale_compute_to_pay").Depends({"total_amount", "amount"});
 	// As Odoo's: said on the quotation, and nothing is refused for it (SaleCredit.h).
-	Strata::FText PartnerCreditWarning = Text("partner_credit_warning").String("Credit Warning").Compute("_compute_partner_credit_warning").Depends({"partner_id", "company_id", "state", "amount_total"}).DependsOnModels({"sale.order", "sale.customer.credit", "res.partner", "ir.setting"});
+	Strata::FText PartnerCreditWarning = Text("partner_credit_warning").String("Credit Warning").Compute("_compute_partner_credit_warning").Depends({"partner_id", "company_id", "state", "amount_total", "currency_rate"}).DependsOnModels({"sale.order", "sale.customer.credit", "res.partner", "ir.setting"}) /* since 19 */;
 	Strata::FDatetime DateConfirmed = Datetime("date_confirmed").String("Confirmed On").Readonly().Copy(false);
 	Strata::FMany2one PartnerShippingId = Many2one("partner_shipping_id", "res.partner").String("Delivery Address").Compute("_compute_partner_shipping_id").Depends({"partner_id"}).Store().Readonly(false).OnDelete(Strata::Restrict).CheckCompany().Tracking().Help("Where the goods go. Empty: to the customer.");
 	Strata::FMany2one WarehouseId = Many2one("warehouse_id", "stock.warehouse").String("Warehouse").OnDelete(Strata::Restrict).CheckCompany().Help("Where the goods are taken from.");
+	Strata::FSelection PickingPolicy = Selection("picking_policy", {{"direct", "As soon as possible"}, {"one", "When all products are ready"}}).String("Shipping Policy").Default("direct").Required().Help("All at once: the delivery waits for its last product, and is planned for the longest lead time.");
+	Strata::FDatetime CommitmentDate = Datetime("commitment_date").String("Delivery Date").Copy(false).Tracking().Help("The day promised to the customer. Empty: the day the products can be there.");
+	Strata::FDatetime ExpectedDate = Datetime("expected_date").String("Expected Date").Compute("_compute_expected_date").Depends({"state", "date_confirmed", "picking_policy", "line_ids.customer_lead", "line_ids.product_id"}).Help("When the products can be there, by their lead times.");
+	Strata::FDatetime EffectiveDate = Datetime("effective_date").String("Effective Date").Compute("_compute_effective_date").Depends({"picking_ids", "picking_ids.state", "picking_ids.date_done", "picking_ids.location_dest_id", "picking_ids.location_dest_id.usage"}).Help("When the first delivery was done.");
+	Strata::FChar ClientOrderRef = Char("client_order_ref").String("Customer Reference").Copy(false).Help("The number the customer gave the order.");
 	// Every transfer made for the order: the steps before a delivery, the delivery and what comes back.
 	Strata::FOne2many PickingIds = One2many("picking_ids", "stock.picking", "sale_id").String("Transfers").Groups("stock.group_stock_user");
 	Strata::FInteger DeliveryCount = Integer("delivery_count").String("Deliveries").CountOf("picking_ids").Groups("stock.group_stock_user");
@@ -250,6 +306,11 @@ struct FSaleOrder : Strata::TModel<FSaleOrder>
 		return Strata::Now();
 	}
 
+	STRATA_METHOD("_default_validity_date", DefaultValidity)
+	Strata::FValue DefaultValidity_Implementation();
+	STRATA_METHOD("_compute_is_expired", ComputeIsExpired)
+	void ComputeIsExpired_Implementation();
+
 	// The products of its lines are ones the order's company may sell.
 	STRATA_CONSTRAINS("_check_company_products", CheckCompanyProducts, "company_id")
 	void CheckCompanyProducts_Implementation();
@@ -272,6 +333,15 @@ struct FSaleOrder : Strata::TModel<FSaleOrder>
 		}
 	}
 
+	STRATA_METHOD("_compute_pricelist_id", ComputePricelist)
+	void ComputePricelist_Implementation();
+	STRATA_METHOD("_compute_currency_id", ComputeCurrency)
+	void ComputeCurrency_Implementation();
+	STRATA_METHOD("_compute_currency_rate", ComputeCurrencyRate)
+	void ComputeCurrencyRate_Implementation();
+	STRATA_METHOD("_compute_total_in_company", ComputeTotalInCompany)
+	void ComputeTotalInCompany_Implementation();
+
 	STRATA_METHOD("_compute_partner_credit_warning", ComputeCreditWarning)
 	void ComputeCreditWarning_Implementation();
 
@@ -282,6 +352,13 @@ struct FSaleOrder : Strata::TModel<FSaleOrder>
 	// The customer's own delivery address, or else the customer, until somebody chooses another one.
 	STRATA_METHOD("_compute_partner_shipping_id", ComputePartnerShippingId)
 	void ComputePartnerShippingId_Implementation();
+	STRATA_METHOD("_compute_expected_date", ComputeExpectedDate)
+	void ComputeExpectedDate_Implementation();
+	STRATA_METHOD("_compute_effective_date", ComputeEffectiveDate)
+	void ComputeEffectiveDate_Implementation();
+	// As Odoo: says when a day is promised before the products can be there, and refuses nothing.
+	STRATA_ONCHANGE("_onchange_commitment_date", OnchangeCommitment, "commitment_date")
+	Strata::FVals OnchangeCommitment_Implementation();
 	STRATA_ONCHANGE("_onchange_company_id", OnchangeCompany, "company_id")
 	void OnchangeCompany_Implementation();
 	// As Odoo: a draft goes to the warehouse its salesperson works in.
@@ -312,7 +389,24 @@ struct FSaleOrder : Strata::TModel<FSaleOrder>
 	// Cancels what is not delivered yet, and says in the order's messages what was.
 	STRATA_METHOD("action_cancel", ActionCancel)
 	bool ActionCancel_Implementation();
-	// A cancelled order becomes a draft again, as Odoo's: what it delivered before counts when it is confirmed anew.
+	STRATA_METHOD("action_quotation_sent", ActionQuotationSent)
+	bool ActionQuotationSent_Implementation();
+	// The same once the quotation went to the customer by email, and back when that was taken back in time.
+	STRATA_METHOD("_document_sent", DocumentSent)
+	bool DocumentSent_Implementation(Strata::FSuper Super);
+	STRATA_METHOD("_document_taken_back", DocumentTakenBack)
+	void DocumentTakenBack_Implementation(Strata::FSuper Super);
+	// For Sales administrators.
+	// The catalogue of products opened from the order: their cards, and so many of one put on it (<stock/ProductCatalog.h>).
+	STRATA_METHOD("catalog_cards", CatalogCards)
+	std::string CatalogCards_Implementation(Strata::FValue Products);
+	STRATA_METHOD("catalog_put", CatalogPut)
+	std::string CatalogPut_Implementation(int64_t Product, double Quantity);
+	STRATA_METHOD("action_lock", ActionLock)
+	bool ActionLock_Implementation();
+	STRATA_METHOD("action_unlock", ActionUnlock)
+	bool ActionUnlock_Implementation();
+	// A cancelled order, or a quotation that was sent, becomes a draft again, as Odoo's: what it delivered before counts when it is confirmed anew.
 	STRATA_METHOD("action_draft", ActionDraft)
 	bool ActionDraft_Implementation();
 };

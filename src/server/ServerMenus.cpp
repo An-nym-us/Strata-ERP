@@ -35,13 +35,6 @@ namespace Strata::Server
 			return Value.IsNull() ? std::string() : std::string(Value.AsStr());
 		}
 
-		// The model a window action opens, if the person asking may read it: only then is the action
-		// there for them. Null for an action that is gone, too.
-		const FModelClass* ModelOfAction(const FRequest& ClientRequest, const FRecordset& Action)
-		{
-			return Action.IsEmpty() ? nullptr : ReadableModel(ClientRequest, TextOf(Action, "res_model"));
-		}
-
 	} // namespace
 
 	std::map<st_id, std::string> ExternalIds(const Strata::FEnv& Env, const char* Model)
@@ -116,7 +109,6 @@ namespace Strata::Server
 		const Strata::FEnv Env = Strata::FEnv(ClientRequest.Env()->Raw()).Sudo();
 		const std::map<st_id, std::string> Keys = ExternalIds(Env, "ir.ui.menu");
 		const FRecordset Menus = Base::Search(Env["ir.ui.menu"], FDomain().OrderBy("sequence, id"));
-		const FRecordset Actions = Env["ir.actions.act_window"];
 		FMenuTree Tree;
 		for (uint32_t Index = 0; Index < Menus.Num(); ++Index)
 		{
@@ -140,7 +132,7 @@ namespace Strata::Server
 			{
 				const st_id ActionId = Core::WholeNumber(std::string_view(Action).substr(Comma + 1)).value_or(0);
 				const std::string Kind = Action.substr(0, Comma);
-				const FModelClass* Opened = Kind == "ir.actions.act_window" ? ModelOfAction(ClientRequest, Actions.Browse({ActionId}).Exists()) : nullptr;
+				const FModelClass* Opened = Kind == "ir.actions.act_window" ? Core::ModelOfWindow(ClientRequest.Env(), ActionId) : nullptr;
 				Node["action"] = (Opened != nullptr) ? FJson{{"model", Kind}, {"id", ActionId}, {"res_model", Opened->NameText}} : OtherActionJson(ClientRequest, Kind, ActionId);
 				if (Node["action"].is_null())
 				{
@@ -205,12 +197,12 @@ namespace Strata::Server
 	{
 		FJson Out;
 		const Strata::FEnv Env(ClientRequest.Env()->Raw());
-		// access: ModelOfAction: an action is there for whoever may read the model it opens
-		const FRecordset Action = Env.Sudo()["ir.actions.act_window"].Browse({Id}).Exists();
-		if (ModelOfAction(ClientRequest, Action) == nullptr)
+		const FModelClass* const Model = Core::ModelOfWindow(ClientRequest.Env(), Id);
+		if (Model == nullptr)
 		{
 			return Out;
 		}
+		const FRecordset Action = Env.Sudo()["ir.actions.act_window"].Browse({Id}); // access: ModelOfWindow: it is there for them
 		Out["id"] = Id;
 		Out["type"] = "ir.actions.act_window";
 		Out["name"] = NamedIn(ExternalIds(Env, "ir.actions.act_window"), "ir.actions.act_window", Id, TextOf(Action, "name"));
@@ -225,7 +217,7 @@ namespace Strata::Server
 		PutViewKinds(Out, TextOf(Action, "view_mode"), ViewId.IsNull() ? FJson(nullptr) : FJson(ViewId.AsInt()));
 		for (const char* Name : {"domain", "context"})
 		{
-			const std::string Written = TextOf(Action, Name);
+			const std::string Written = Core::ConditionFor(ClientRequest.Env(), Model, TextOf(Action, Name)); // access: ConditionFor: names no field kept from them
 			Out[Name] = WrittenJson(Written, std::string_view(Name) == "domain" ? FJson::array() : FJson::object());
 			const std::string AsWritten = std::string(Name) + "_text";
 			Out[std::string_view(AsWritten)] = Written;

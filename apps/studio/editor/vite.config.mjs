@@ -23,9 +23,10 @@ export default {
   build: {
     rolldownOptions: {
       // vue.js and kit.js are for the editors of other apps, open.js for the client's bar: they are imported by these names.
-      input: { main: resolve(import.meta.dirname, 'index.html'), vue: resolve(import.meta.dirname, 'src/vue.js'), kit: resolve(import.meta.dirname, 'src/kit.js'), open: resolve(import.meta.dirname, 'src/open.js') },
+      // dashboard.js is the program of a dashboard's page in the ERP (Dashboard.cpp says its address).
+      input: { main: resolve(import.meta.dirname, 'index.html'), vue: resolve(import.meta.dirname, 'src/vue.js'), kit: resolve(import.meta.dirname, 'src/kit.js'), open: resolve(import.meta.dirname, 'src/open.js'), dashboard: resolve(import.meta.dirname, 'src/dashboards/dashboard.js') },
       preserveEntrySignatures: 'exports-only',
-      output: { entryFileNames: (chunk) => (['vue', 'kit', 'open'].includes(chunk.name) ? '[name].js' : 'assets/[name]-[hash].js') },
+      output: { entryFileNames: (chunk) => (['vue', 'kit', 'open', 'dashboard'].includes(chunk.name) ? '[name].js' : 'assets/[name]-[hash].js') },
     },
   },
   server: { port: 5174, strictPort: true, fs: { allow: [resolve(client, '..')] }, proxy: Object.fromEntries(['/api', '/site', '/website-editor'].map((path) => [path, SERVER])) },

@@ -1,8 +1,11 @@
 // The changes a person makes to a screen: a list the server turns into a view (Changes.h). In the editor every change names its
 // elements by their homes (homes.js), so that two about the same element are found, whatever was moved between them.
-import { keyOf, samePlace } from './places.js'
-import { written } from '../kit/written.js'
+import { isWithin, keyOf, samePlace } from './places.js'
+import { same, written } from '../kit/written.js'
+import { screenRules } from './rules.js'
 import { t } from '@client/shared/texts.js'
+
+export const newName = () => `studio_${Math.random().toString(36).slice(2, 10)}`
 
 export const isAbout = (change, home) => samePlace(change.what, home)
 
@@ -16,11 +19,21 @@ export const moved = (changes, what, where, at) => rolesLast([...changes, { do: 
 
 // Sets something of an element. What was set before by the same person gives way; `shipped`: the value stands as the app
 // ships it again, so nothing is left to say.
-function put(changes, change, sameThing, shipped) {
+export function put(changes, change, sameThing, shipped) {
   const rest = changes.filter((one) => !(sameThing(one) && isAbout(one, change.what)))
   return shipped ? rest : rolesLast([...rest, change])
 }
-export const withAttribute = (changes, what, attribute, value, shipped) => put(changes, { do: 'set', what, attribute, value }, (one) => one.do === 'set' && one.attribute === attribute, value === shipped)
+// Something is so always or only at times: of the two that are said of one attribute the later one counts.
+const saysOf = (attribute) => (one) => ['set', 'when'].includes(one.do) && one.attribute === attribute
+export const withAttribute = (changes, what, attribute, value, shipped) => put(changes, { do: 'set', what, attribute, value }, saysOf(attribute), value === shipped)
+// When a thing is shown ('invisible'), has to be filled in ('required') or can only be read ('readonly'): { rules, any, beside }, null where
+// Studio says nothing of it.
+export function whenAt(changes, what, attribute) {
+  const found = changes.find((one) => one.do === 'when' && one.attribute === attribute && isAbout(one, what))
+  return found ? { rules: found.rules, any: Boolean(found.any), beside: found.beside !== false } : null
+}
+// `when` as whenAt gives it; without one it is as the app has it.
+export const withWhen = (changes, what, attribute, when) => put(changes, { do: 'when', what, attribute, ...when }, saysOf(attribute), !when)
 export const rolesAt = (changes, what) => changes.find((one) => isRoles(one) && isAbout(one, what))?.roles || []
 // Puts these roles in the place of those `rolesAt` gives. What an app took along may leave more lists of them on an element, each
 // asked beside the others: those stay, and are shown one after the other as the one before is taken away.
@@ -34,63 +47,202 @@ export function withRoles(changes, what, roles) {
 
 // A new element: { tag, name }; `more`: what is set of it at once. An added field, a tab or a heading is one change to undo.
 export function added(changes, element, where, at, more = {}) {
-  const nth = changes.filter((one) => one.do === 'add' && one.new.tag === element.tag && one.new.name === element.name).length + 1
-  const what = { tag: element.tag, name: element.name, nth, added: true }
+  const lines = at?.lines || '' // a column is counted among those of its own table
+  const nth = changes.filter((one) => one.do === 'add' && one.new.tag === element.tag && one.new.name === element.name && (one.what.lines || '') === lines).length + 1
+  const what = { tag: element.tag, name: element.name, ...(lines ? { lines } : {}), nth, added: true }
   return rolesLast([...changes, { do: 'add', what, new: element, where, at }, ...Object.entries(more).map(([attribute, value]) => ({ do: 'set', what, attribute, value }))])
 }
 
+// The bar at the top and the box of smart buttons come along with the first button put in them, and nobody asked for them by
+// themselves.
+const comesAlong = (home) => Boolean(home.added) && ['header', 'box'].includes(home.tag)
+
+// What an element was made as, null for one that is an app's own.
+export const madeAs = (changes, what) => changes.find((one) => one.do === 'add' && isAbout(one, what))?.new || null
+
+// What stands in a new element after these changes, by its keys: put into it, or before or after something in it. What is in a
+// group of an app's own that was moved there is that group's, and is not named.
+function standingIn(changes, home) {
+  const holders = new Map() // what was added or moved -> the new element it stands in
+  for (const { what, where, at } of changes.filter((one) => one.at || one.what.within)) {
+    // A column that came with a new table is in that table, and so is one put beside it.
+    holders.set(keyOf(what), what.within || at.within || (isWithin(where) ? at.added && keyOf(at) : holders.get(keyOf(at))))
+  }
+  const found = new Set([keyOf(home)])
+  let known = 0
+  while (known < found.size) {
+    known = found.size
+    holders.forEach((holder, key) => found.has(holder) && found.add(key))
+  }
+  found.delete(keyOf(home))
+  return found
+}
+
 // Undoes all that was done to an element. One that was added goes: what was added into it goes along, what was moved into it
-// is where it was before, and what stands beside it stays there.
+// is where it was before, and what stands beside it stays there. What came along with it goes with the last thing in it.
 export function putBack(changes, home) {
+  const along = standingIn(changes, home)
   const gone = new Map() // what was added and goes -> where it stood
-  return changes.flatMap((one) => {
+  const left = changes.flatMap((one, nth) => {
     const lost = one.at && gone.get(keyOf(one.at))
     const now = lost ? { ...one, where: lost.where, at: lost.at } : one
-    if (one.do === 'add' && (isAbout(one, home) || (lost && one.where === 'inside'))) {
+    const isIn = along.has(keyOf(one.what))
+    if (one.do === 'add') {
+      if (!isIn && !isAbout(one, home)) {
+        return [now]
+      }
       gone.set(keyOf(one.what), now)
       return []
     }
-    const isIdle = isAbout(one, home) || gone.has(keyOf(one.what)) || (lost && (one.where === 'inside' || samePlace(now.at, now.what)))
+    const isMovedIn = isIn && one.do === 'move' && standingIn(changes.slice(0, nth + 1), home).has(keyOf(one.what))
+    const isIdle = isMovedIn || isAbout(one, home) || gone.has(keyOf(one.what)) || gone.has(one.what.within) || (lost && (isWithin(one.where) || samePlace(now.at, now.what)))
     return isIdle ? [] : [now]
   })
+  const empty = left.find((one) => one.do === 'add' && comesAlong(one.what) && !left.some((other) => samePlace(other.at, one.what)))
+  return empty ? putBack(left, empty.what) : left
+}
+// All that was done to an element is as it was in the list `before`, and the rest of the changes stay. One that was added and
+// taken off since comes back where it stood, with the bar or the box that went with it, and with all that was in it.
+export function asBefore(changes, before, home) {
+  const holder = before.find((one) => one.do === 'add' && isAbout(one, home))?.at
+  const isLost = holder && comesAlong(holder) && !changes.some((one) => isAbout(one, holder))
+  const along = madeAs(changes, home) ? new Set() : standingIn(before, home)
+  const wentAlong = (one) => along.has(keyOf(one.what)) && (one.what.added || one.do === 'move')
+  const isOfIt = (one) => (isAbout(one, home) && (home.added || one.do !== 'move')) || (isLost && isAbout(one, holder)) || wentAlong(one)
+  return rolesLast([...changes.filter((one) => !isOfIt(one)), ...before.filter(isOfIt)])
 }
 export const hiddenBy = (changes) => changes.filter((one) => one.do === 'remove' || (one.do === 'set' && one.attribute === 'invisible' && one.value === '1')).map((one) => one.what)
 // What is taken off is for nobody: its roles would be said of an element that is not there.
 export const without = (changes, what) => rolesLast([...changes.filter((one) => !isRoles(one) || !isAbout(one, what)), { do: 'remove', what }])
-// Says something else of a new element, where it is made: what a filter of Studio's own groups by.
-export const remade = (changes, what, more) => changes.map((one) => (one.do === 'add' && isAbout(one, what) ? { ...one, new: { ...one.new, ...more } } : one))
+// Says something else of a new element, where it is made: what a filter of Studio's own groups by, what a button opens. What is
+// `undefined` in `more` is said no longer.
+export const remade = (changes, what, more) => changes.map((one) => (one.do === 'add' && isAbout(one, what) ? { ...one, new: Object.fromEntries(Object.entries({ ...one.new, ...more }).filter(([, value]) => value !== undefined)) } : one))
+
+// `changes`, in which a new element was put somewhere else, with the words and roles it had in `before`.
+export function insteadOf(changes, before, what) {
+  const isSaid = (one) => isAbout(one, what) && ['set', 'when', 'roles'].includes(one.do)
+  return rolesLast([...changes, ...before.filter(isSaid)])
+}
+
+// Which of the new elements that are published nobody has put somewhere else since, by their keys. One that stood beside
+// another takes its place when that one goes (putBack), which is no news.
+function stayedOf(changes, published) {
+  const places = new Map() // each new one -> { place: where it would be, stayed }
+  for (const { what, where, at } of published.filter((one) => one.do === 'add')) {
+    const beside = at && places.get(keyOf(at))
+    const place = beside && !beside.stayed ? beside.place : written({ where, at })
+    const now = changes.find((one) => one.do === 'add' && isAbout(one, what))
+    places.set(keyOf(what), { place, stayed: Boolean(now) && written({ where: now.where, at: now.at }) === place })
+  }
+  return new Set([...places].filter(([, { stayed }]) => stayed).map(([key]) => key))
+}
 
 // What `changes` do that the `published` ones do not, and what of those was put back, as sentences. `call`: what an element is
-// called, by its home; `roleName`: a role by its key.
-export function sentences(changes, published, call, roleName) {
+// called, by its home; `roleName`: a role by its key; `deed`: what a new element does, "" for one that does nothing; `others`: how
+// what is said otherwise of this kind of view is said, given the usual ones.
+export function sentences(changes, published, call, roleName, deed = () => '', others = () => ({})) {
+  // A new one that is there already does something else, or looks otherwise.
+  const remadeAs = (one, old) => (!deed(one.new) || deed(one.new) === deed(old) ? t('{0} changed', call(one.what)) : t('{0} does something else now. {1}', call(one.what), deed(one.new)))
   const said = {
-    add: (one) => t('{0} added', call(one.what)),
+    add: (one) => {
+      const old = madeAs(published, one.what)
+      return old ? (same(one.new, old) ? said.move(one) : remadeAs(one, old)) : [t('{0} added', call(one.what)), deed(one.new)].filter(Boolean).join('. ')
+    },
     remove: (one) => t('{0} taken off', call(one.what)),
     move: (one) => t('{0} moved', call(one.what)),
     roles: (one) => t('{0} only for {1}', call(one.what), one.roles.map(roleName).join(', ')),
     set: (one) => {
-      const switched = { invisible: [t('{0} hidden'), t('{0} always shown')], required: [t('{0} has to be filled in'), t('{0} may be left empty')], readonly: [t('{0} cannot be typed in'), t('{0} can be typed in')] }[one.attribute]
-      return switched ? switched[one.value === '1' ? 0 : 1].replace('{0}', call(one.what)) : one.attribute === 'string' ? t('{0} is called "{1}"', call(one.what), one.value) : t('{0}: words changed', call(one.what))
+      const name = call(one.what)
+      const switched = { invisible: [t('{0} hidden', name), t('{0} always shown', name)], required: [t('{0} has to be filled in', name), t('{0} may be left empty', name)], readonly: [t('{0} cannot be typed in', name), t('{0} can be typed in', name)] }[one.attribute]
+      return switched ? switched[one.value === '1' ? 0 : 1] : one.attribute === 'string' ? t('{0} is called "{1}"', name, one.value) : t('{0}: words changed', name)
     },
   }
+  Object.assign(said, others({ ...said }))
   // All that was done to one thing of one element, together: several moves are one.
   const byThing = (list) => {
     const things = new Map()
-    for (const one of list.filter((change) => change.what)) {
-      const key = `${one.do} ${one.attribute || ''} ${keyOf(one.what)}`
+    for (const one of list.filter((change) => change.what && !(change.do === 'add' && comesAlong(change.what)))) {
+      const key = `${one.attribute ? 'say' : one.do} ${one.attribute || ''} ${keyOf(one.what)}`
       things.set(key, [...(things.get(key) || []), one])
     }
     return things
   }
   const [now, before] = [byThing(changes), byThing(published)]
   // Of what is new only that it was added: not what it is called, which stands there, nor where it was taken since.
-  const isSaid = (one) => one.what.added && (one.do === 'move' || one.attribute === 'string') && !published.some((other) => other.do === 'add' && isAbout(other, one.what))
-  const sameIn = (key) => before.has(key) && written(before.get(key)) === written(now.get(key))
-  // Not of what is hidden from everybody, nor of what was added and is gone.
-  const isShown = (home) => !hiddenBy(changes).some((other) => samePlace(other, home)) && (!home.added || changes.some((one) => one.do === 'add' && isAbout(one, home)))
-  const noLonger = (one) => (isRoles(one) && isShown(one.what) ? t('{0} is there for everybody again', call(one.what)) : t('{0} put back as the app has it', call(one.what)))
+  const isNew = (home) => home.added && !madeAs(published, home)
+  const isSaid = (one) => (one.what.within ? !published.some((other) => other.do === 'add' && keyOf(other.what) === one.what.within) : isNew(one.what) && (one.do === 'move' || one.attribute === 'string'))
+  const stayed = stayedOf(changes, published)
+  const isSame = ([was], [is]) => same(was.new, is.new) && stayed.has(keyOf(is.what))
+  const sameIn = (key) => before.has(key) && (key.startsWith('add ') ? isSame(before.get(key), now.get(key)) : same(before.get(key), now.get(key)))
+  const isGone = (home) => home.added && madeAs(published, home) && !madeAs(changes, home)
+  const isGoneAlong = (home) => home.within && !changes.some((one) => one.do === 'add' && keyOf(one.what) === home.within)
+  const isHidden = (home) => hiddenBy(changes).some((other) => samePlace(other, home))
+  const noLonger = (one) => {
+    const name = call(one.what)
+    return isGone(one.what) ? t('{0} taken off', name) : isRoles(one) && !isHidden(one.what) ? t('{0} is there for everybody again', name) : t('{0} put back as the app has it', name)
+  }
   return [
     ...[...now].filter(([key, [first]]) => !sameIn(key) && !isSaid(first)).flatMap(([, list]) => (isRoles(list[0]) ? list : list.slice(-1)).map((one) => said[one.do](one))),
-    ...new Set([...before].filter(([key]) => !now.has(key)).map(([, [one]]) => noLonger(one))),
+    ...new Set([...before].filter(([key, [{ what }]]) => !now.has(key) && !isGoneAlong(what)).map(([, [one]]) => noLonger(one))),
   ]
+}
+
+// ---- what only a screen has ----
+
+// What a look is called that a field can be given (`widget`): those Changes.cpp takes.
+export const LOOKS = { radio: () => t('Round buttons'), priority: () => t('Stars'), state_selection: () => t('A coloured mark'), badge: () => t('A coloured label'), statusbar: () => t('Steps in a row'), percentpie: () => t('A ring, in percent'), float_time: () => t('Hours and minutes'), color_picker: () => t('A row of colours'), many2one_avatar_user: () => t('A face'), many2many_avatar_user: () => t('Faces'), remaining_days: () => t('Days left'), avatar: () => t('Round') }
+const EXACT = { minute: () => t('without seconds'), hour: () => t('without minutes'), day: () => t('the day alone') }
+const SWITCHED = {
+  show: (name) => t('{0} may be switched off by people', name),
+  hide: (name) => t('{0} is off at first, and people may switch it on', name),
+}
+const TYPED = { bottom: () => t('Type in the rows: at the end'), top: () => t('Type in the rows: at the top') }
+// What can be done on a whole screen, or in a table of lines: [taken off, there].
+const DONE = {
+  create: () => [t('"New" taken off this screen'), t('"New" is on this screen')],
+  edit: () => [t('Nothing can be changed on this screen'), t('Can be changed on this screen')],
+  delete: () => [t('"Delete" taken off this screen'), t('"Delete" is on this screen')],
+  quick_create: () => [t('"New" at each column or day taken off'), t('"New" is at each column or day')],
+}
+const DONE_WITH_LINES = {
+  create: () => [t('No lines can be added'), t('Lines can be added')],
+  edit: () => [t('No lines can be changed'), t('Lines can be changed')],
+  delete: () => [t('No lines can be deleted'), t('Lines can be deleted')],
+}
+// Whether a change is about what can be done on a whole screen, which is none of the choices a chart or a board is drawn by.
+export const isSetting = (one) => one.do === 'set' && (one.attribute === 'editable' || one.attribute in DONE)
+
+// How the changes only a screen has are said, beside the usual ones (`others` of sentences). `call`: what an element is called;
+// `fieldsFor`: the fields its rules can be about; `fields`: those of the screen's own records.
+export const saidOnScreens = ({ call, fieldsFor, fields }) => (usual) => {
+  const labelOf = (name) => fields[name]?.label || name
+  const ofTable = (one, words) => (one.what.lines ? `${call({ tag: 'field', name: one.what.lines, nth: 1 })}: ${words}` : words)
+  return {
+    when: (one) => {
+      const said = [call(one.what), screenRules.rulesWords(one.rules, fieldsFor(one.what), one.any)]
+      return { invisible: t('{0} is shown only when {1}', ...said), required: t('{0} has to be filled in when {1}', ...said), readonly: t('{0} can only be read when {1}', ...said) }[one.attribute]
+    },
+    bar: (one) => (one.field ? `${t('A bar over each column: {0}', labelOf(one.field))}${one.sum ? `, ${t('added up: {0}', labelOf(one.sum))}` : ''}` : t('The bar over each column taken off')),
+    set: (one) => {
+      const { attribute, value, what } = one
+      const done = (what.lines ? DONE_WITH_LINES : DONE)[attribute]
+      if (done && what.tag !== 'field') {
+        return ofTable(one, done()[value === '0' ? 0 : 1])
+      }
+      switch (attribute) {
+        case 'editable':
+          return ofTable(one, value ? TYPED[value]() : t('Nobody types in the rows'))
+        case 'column_invisible':
+          return t('{0} always shown', call(what))
+        case 'optional':
+          return value ? SWITCHED[value](call(what)) : t('{0} is always there', call(what))
+        case 'widget':
+          return t('{0} looks like: {1}', call(what), value ? LOOKS[value]() : t('As usual'))
+        case 'precision':
+          return t('{0} is shown {1}', call(what), value ? EXACT[value]() : t('with seconds'))
+        default:
+          return usual.set(one)
+      }
+    },
+  }
 }

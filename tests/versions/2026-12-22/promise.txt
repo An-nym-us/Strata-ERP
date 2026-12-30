@@ -1,0 +1,1691 @@
+released 2026-12-22
+field fetchmail.server.active is boolean
+field fetchmail.server.certificate is text
+field fetchmail.server.create_date is datetime
+field fetchmail.server.create_uid is many2one to res.users
+field fetchmail.server.date is datetime
+field fetchmail.server.email is char
+field fetchmail.server.encryption is selection
+field fetchmail.server.error_message is text
+field fetchmail.server.has_password is boolean
+field fetchmail.server.name is char
+field fetchmail.server.note is text
+field fetchmail.server.password is char
+field fetchmail.server.port is integer
+field fetchmail.server.priority is integer
+field fetchmail.server.provider_id is many2one to mail.provider
+field fetchmail.server.server is char
+field fetchmail.server.signed_in is char
+field fetchmail.server.user is char
+field fetchmail.server.write_date is datetime
+field fetchmail.server.write_uid is many2one to res.users
+field helpdesk.sla.active is boolean
+field helpdesk.sla.create_date is datetime
+field helpdesk.sla.create_uid is many2one to res.users
+field helpdesk.sla.exclude_stage_ids is many2many to helpdesk.stage
+field helpdesk.sla.name is char
+field helpdesk.sla.partner_ids is many2many to res.partner
+field helpdesk.sla.priority is selection
+field helpdesk.sla.stage_id is many2one to helpdesk.stage
+field helpdesk.sla.status.create_date is datetime
+field helpdesk.sla.status.create_uid is many2one to res.users
+field helpdesk.sla.status.deadline is datetime
+field helpdesk.sla.status.paused_hours is float
+field helpdesk.sla.status.paused_since is datetime
+field helpdesk.sla.status.reached_datetime is datetime
+field helpdesk.sla.status.sla_id is many2one to helpdesk.sla
+field helpdesk.sla.status.status is selection
+field helpdesk.sla.status.team_id is many2one to helpdesk.team
+field helpdesk.sla.status.ticket_id is many2one to helpdesk.ticket
+field helpdesk.sla.status.user_id is many2one to res.users
+field helpdesk.sla.status.write_date is datetime
+field helpdesk.sla.status.write_uid is many2one to res.users
+field helpdesk.sla.tag_ids is many2many to helpdesk.tag
+field helpdesk.sla.team_id is many2one to helpdesk.team
+field helpdesk.sla.time is float
+field helpdesk.sla.write_date is datetime
+field helpdesk.sla.write_uid is many2one to res.users
+field helpdesk.stage.active is boolean
+field helpdesk.stage.asks_rating is boolean
+field helpdesk.stage.create_date is datetime
+field helpdesk.stage.create_uid is many2one to res.users
+field helpdesk.stage.fold is boolean
+field helpdesk.stage.name is char
+field helpdesk.stage.sequence is integer
+field helpdesk.stage.team_ids is many2many to helpdesk.team
+field helpdesk.stage.template_id is many2one to mail.template
+field helpdesk.stage.write_date is datetime
+field helpdesk.stage.write_uid is many2one to res.users
+field helpdesk.tag.assignment.create_date is datetime
+field helpdesk.tag.assignment.create_uid is many2one to res.users
+field helpdesk.tag.assignment.tag_id is many2one to helpdesk.tag
+field helpdesk.tag.assignment.team_id is many2one to helpdesk.team
+field helpdesk.tag.assignment.user_ids is many2many to res.users
+field helpdesk.tag.assignment.write_date is datetime
+field helpdesk.tag.assignment.write_uid is many2one to res.users
+field helpdesk.tag.color is integer
+field helpdesk.tag.create_date is datetime
+field helpdesk.tag.create_uid is many2one to res.users
+field helpdesk.tag.name is char
+field helpdesk.tag.write_date is datetime
+field helpdesk.tag.write_uid is many2one to res.users
+field helpdesk.team.active is boolean
+field helpdesk.team.alias_name is char
+field helpdesk.team.assign_method is selection
+field helpdesk.team.attachment_ids is many2many to ir.attachment
+field helpdesk.team.auto_assignment is boolean
+field helpdesk.team.auto_close_day is integer
+field helpdesk.team.auto_close_ticket is boolean
+field helpdesk.team.color is integer
+field helpdesk.team.company_id is many2one to res.company
+field helpdesk.team.create_date is datetime
+field helpdesk.team.create_uid is many2one to res.users
+field helpdesk.team.description is text
+field helpdesk.team.from_stage_ids is many2many to helpdesk.stage
+field helpdesk.team.member_ids is many2many to res.users
+field helpdesk.team.message.activity is json
+field helpdesk.team.message.attachment_ids is many2many to ir.attachment
+field helpdesk.team.message.author_id is many2one to res.users
+field helpdesk.team.message.body is text
+field helpdesk.team.message.changed_field is char
+field helpdesk.team.message.create_date is datetime
+field helpdesk.team.message.create_uid is many2one to res.users
+field helpdesk.team.message.earlier is text
+field helpdesk.team.message.edited_on is datetime
+field helpdesk.team.message.email_from is char
+field helpdesk.team.message.emails is json
+field helpdesk.team.message.from_name is char
+field helpdesk.team.message.kind is selection
+field helpdesk.team.message.mentions is json
+field helpdesk.team.message.partner_id is many2one to res.partner
+field helpdesk.team.message.res_id is many2one to helpdesk.team
+field helpdesk.team.message.tracking is json
+field helpdesk.team.message.write_date is datetime
+field helpdesk.team.message.write_uid is many2one to res.users
+field helpdesk.team.message_follower_ids is many2many to res.users
+field helpdesk.team.message_ids is one2many to helpdesk.team.message
+field helpdesk.team.name is char
+field helpdesk.team.open_ticket_count is integer
+field helpdesk.team.privacy_visibility is selection
+field helpdesk.team.rating_percentage is integer
+field helpdesk.team.resource_calendar_id is many2one to resource.calendar
+field helpdesk.team.sequence is integer
+field helpdesk.team.sla_failed is integer
+field helpdesk.team.sla_ids is one2many to helpdesk.sla
+field helpdesk.team.stage_ids is many2many to helpdesk.stage
+field helpdesk.team.success_rate is integer
+field helpdesk.team.tag_assignment_ids is one2many to helpdesk.tag.assignment
+field helpdesk.team.ticket_closed is integer
+field helpdesk.team.ticket_ids is one2many to helpdesk.ticket
+field helpdesk.team.to_stage_id is many2one to helpdesk.stage
+field helpdesk.team.unassigned_tickets is integer
+field helpdesk.team.urgent_ticket is integer
+field helpdesk.team.use_rating is boolean
+field helpdesk.team.use_sla is boolean
+field helpdesk.team.write_date is datetime
+field helpdesk.team.write_uid is many2one to res.users
+field helpdesk.ticket.active is boolean
+field helpdesk.ticket.activity.activity_type_id is many2one to mail.activity.type
+field helpdesk.ticket.activity.create_date is datetime
+field helpdesk.ticket.activity.create_uid is many2one to res.users
+field helpdesk.ticket.activity.date_deadline is date
+field helpdesk.ticket.activity.note is text
+field helpdesk.ticket.activity.res_id is many2one to helpdesk.ticket
+field helpdesk.ticket.activity.summary is char
+field helpdesk.ticket.activity.user_id is many2one to res.users
+field helpdesk.ticket.activity.write_date is datetime
+field helpdesk.ticket.activity.write_uid is many2one to res.users
+field helpdesk.ticket.activity_date_deadline is date
+field helpdesk.ticket.activity_ids is one2many to helpdesk.ticket.activity
+field helpdesk.ticket.assign_date is datetime
+field helpdesk.ticket.assign_hours is float
+field helpdesk.ticket.attachment_ids is many2many to ir.attachment
+field helpdesk.ticket.close_date is datetime
+field helpdesk.ticket.close_hours is float
+field helpdesk.ticket.color is integer
+field helpdesk.ticket.company_id is many2one to res.company
+field helpdesk.ticket.create_date is datetime
+field helpdesk.ticket.create_uid is many2one to res.users
+field helpdesk.ticket.date_last_stage_update is datetime
+field helpdesk.ticket.description is html
+field helpdesk.ticket.first_response_date is datetime
+field helpdesk.ticket.first_response_hours is float
+field helpdesk.ticket.message.activity is json
+field helpdesk.ticket.message.attachment_ids is many2many to ir.attachment
+field helpdesk.ticket.message.author_id is many2one to res.users
+field helpdesk.ticket.message.body is text
+field helpdesk.ticket.message.changed_field is char
+field helpdesk.ticket.message.create_date is datetime
+field helpdesk.ticket.message.create_uid is many2one to res.users
+field helpdesk.ticket.message.earlier is text
+field helpdesk.ticket.message.edited_on is datetime
+field helpdesk.ticket.message.email_from is char
+field helpdesk.ticket.message.emails is json
+field helpdesk.ticket.message.from_name is char
+field helpdesk.ticket.message.kind is selection
+field helpdesk.ticket.message.mentions is json
+field helpdesk.ticket.message.partner_id is many2one to res.partner
+field helpdesk.ticket.message.res_id is many2one to helpdesk.ticket
+field helpdesk.ticket.message.tracking is json
+field helpdesk.ticket.message.write_date is datetime
+field helpdesk.ticket.message.write_uid is many2one to res.users
+field helpdesk.ticket.message_follower_ids is many2many to res.users
+field helpdesk.ticket.message_ids is one2many to helpdesk.ticket.message
+field helpdesk.ticket.name is char
+field helpdesk.ticket.opened_on is datetime
+field helpdesk.ticket.partner_email is char
+field helpdesk.ticket.partner_id is many2one to res.partner
+field helpdesk.ticket.partner_name is char
+field helpdesk.ticket.priority is selection
+field helpdesk.ticket.rating is selection
+field helpdesk.ticket.rating_date is datetime
+field helpdesk.ticket.rating_text is text
+field helpdesk.ticket.sla_deadline is datetime
+field helpdesk.ticket.sla_state is selection
+field helpdesk.ticket.sla_status_ids is one2many to helpdesk.sla.status
+field helpdesk.ticket.stage_id is many2one to helpdesk.stage
+field helpdesk.ticket.tag_ids is many2many to helpdesk.tag
+field helpdesk.ticket.team_id is many2one to helpdesk.team
+field helpdesk.ticket.ticket_ref is char
+field helpdesk.ticket.user_id is many2one to res.users
+field helpdesk.ticket.write_date is datetime
+field helpdesk.ticket.write_uid is many2one to res.users
+field ir.acme.account.address is char
+field ir.acme.account.asking_until is datetime
+field ir.acme.account.create_date is datetime
+field ir.acme.account.create_uid is many2one to res.users
+field ir.acme.account.directory is char
+field ir.acme.account.failures is integer
+field ir.acme.account.last_problem is char
+field ir.acme.account.write_date is datetime
+field ir.acme.account.write_uid is many2one to res.users
+field ir.acme.challenge.answer is char
+field ir.acme.challenge.create_date is datetime
+field ir.acme.challenge.create_uid is many2one to res.users
+field ir.acme.challenge.token is char
+field ir.acme.challenge.until is datetime
+field ir.acme.challenge.write_date is datetime
+field ir.acme.challenge.write_uid is many2one to res.users
+field ir.actions.act_url.create_date is datetime
+field ir.actions.act_url.create_uid is many2one to res.users
+field ir.actions.act_url.name is char
+field ir.actions.act_url.target is selection
+field ir.actions.act_url.type is char
+field ir.actions.act_url.url is text
+field ir.actions.act_url.write_date is datetime
+field ir.actions.act_url.write_uid is many2one to res.users
+field ir.actions.act_window.context is char
+field ir.actions.act_window.create_date is datetime
+field ir.actions.act_window.create_uid is many2one to res.users
+field ir.actions.act_window.domain is char
+field ir.actions.act_window.help is html
+field ir.actions.act_window.limit is integer
+field ir.actions.act_window.name is char
+field ir.actions.act_window.res_id is integer
+field ir.actions.act_window.res_model is char
+field ir.actions.act_window.search_view_id is many2one to ir.ui.view
+field ir.actions.act_window.target is selection
+field ir.actions.act_window.type is char
+field ir.actions.act_window.view_id is many2one to ir.ui.view
+field ir.actions.act_window.view_mode is char
+field ir.actions.act_window.write_date is datetime
+field ir.actions.act_window.write_uid is many2one to res.users
+field ir.actions.client.create_date is datetime
+field ir.actions.client.create_uid is many2one to res.users
+field ir.actions.client.name is char
+field ir.actions.client.params is text
+field ir.actions.client.res_model is char
+field ir.actions.client.tag is char
+field ir.actions.client.target is selection
+field ir.actions.client.type is char
+field ir.actions.client.write_date is datetime
+field ir.actions.client.write_uid is many2one to res.users
+field ir.actions.server.binding_model_id is many2one to ir.model
+field ir.actions.server.binding_type is selection
+field ir.actions.server.binding_view_types is char
+field ir.actions.server.child_ids is many2many to ir.actions.server
+field ir.actions.server.create_date is datetime
+field ir.actions.server.create_uid is many2one to res.users
+field ir.actions.server.group_ids is many2many to res.groups
+field ir.actions.server.method is char
+field ir.actions.server.model_id is many2one to ir.model
+field ir.actions.server.model_name is char
+field ir.actions.server.name is char
+field ir.actions.server.sequence is integer
+field ir.actions.server.state is selection
+field ir.actions.server.type is char
+field ir.actions.server.update_path is char
+field ir.actions.server.value is text
+field ir.actions.server.write_date is datetime
+field ir.actions.server.write_uid is many2one to res.users
+field ir.attachment.create_date is datetime
+field ir.attachment.create_uid is many2one to res.users
+field ir.attachment.file_size is integer
+field ir.attachment.going.create_date is datetime
+field ir.attachment.going.create_uid is many2one to res.users
+field ir.attachment.going.write_date is datetime
+field ir.attachment.going.write_uid is many2one to res.users
+field ir.attachment.mimetype is char
+field ir.attachment.name is char
+field ir.attachment.ready is boolean
+field ir.attachment.received is integer
+field ir.attachment.res_field is char
+field ir.attachment.res_id is integer
+field ir.attachment.res_model is char
+field ir.attachment.write_date is datetime
+field ir.attachment.write_uid is many2one to res.users
+field ir.certificate.certificate is text
+field ir.certificate.create_date is datetime
+field ir.certificate.create_uid is many2one to res.users
+field ir.certificate.ends_at is datetime
+field ir.certificate.fingerprint is char
+field ir.certificate.issuer is char
+field ir.certificate.name is char
+field ir.certificate.names is text
+field ir.certificate.write_date is datetime
+field ir.certificate.write_uid is many2one to res.users
+field ir.config_parameter.create_date is datetime
+field ir.config_parameter.create_uid is many2one to res.users
+field ir.config_parameter.key is char
+field ir.config_parameter.value is text
+field ir.config_parameter.write_date is datetime
+field ir.config_parameter.write_uid is many2one to res.users
+field ir.cron.active is boolean
+field ir.cron.create_date is datetime
+field ir.cron.create_uid is many2one to res.users
+field ir.cron.failure_count is integer
+field ir.cron.interval_number is integer
+field ir.cron.interval_type is selection
+field ir.cron.last_error is text
+field ir.cron.lastcall is datetime
+field ir.cron.listens is boolean
+field ir.cron.method is char
+field ir.cron.model is char
+field ir.cron.name is char
+field ir.cron.nextcall is datetime
+field ir.cron.priority is integer
+field ir.cron.trigger.call_at is datetime
+field ir.cron.trigger.create_date is datetime
+field ir.cron.trigger.create_uid is many2one to res.users
+field ir.cron.trigger.cron_id is many2one to ir.cron
+field ir.cron.trigger.write_date is datetime
+field ir.cron.trigger.write_uid is many2one to res.users
+field ir.cron.write_date is datetime
+field ir.cron.write_uid is many2one to res.users
+field ir.deletion.create_date is datetime
+field ir.deletion.create_uid is many2one to res.users
+field ir.deletion.job_id is many2one to ir.job
+field ir.deletion.record.deletion_id is many2one to ir.deletion
+field ir.deletion.record.res_id is integer
+field ir.deletion.res_model is char
+field ir.deletion.total_count is integer
+field ir.deletion.write_date is datetime
+field ir.deletion.write_uid is many2one to res.users
+field ir.filters.active is boolean
+field ir.filters.company_id is many2one to res.company
+field ir.filters.context is text
+field ir.filters.create_date is datetime
+field ir.filters.create_uid is many2one to res.users
+field ir.filters.domain is text
+field ir.filters.is_default is boolean
+field ir.filters.model_id is char
+field ir.filters.name is char
+field ir.filters.sort is char
+field ir.filters.user_id is many2one to res.users
+field ir.filters.user_ids is many2many to res.users
+field ir.filters.write_date is datetime
+field ir.filters.write_uid is many2one to res.users
+field ir.job.activity.activity_type_id is many2one to mail.activity.type
+field ir.job.activity.create_date is datetime
+field ir.job.activity.create_uid is many2one to res.users
+field ir.job.activity.date_deadline is date
+field ir.job.activity.note is text
+field ir.job.activity.res_id is many2one to ir.job
+field ir.job.activity.summary is char
+field ir.job.activity.user_id is many2one to res.users
+field ir.job.activity.write_date is datetime
+field ir.job.activity.write_uid is many2one to res.users
+field ir.job.activity_date_deadline is date
+field ir.job.activity_ids is one2many to ir.job.activity
+field ir.job.create_date is datetime
+field ir.job.create_uid is many2one to res.users
+field ir.job.cron_id is many2one to ir.cron
+field ir.job.date_done is datetime
+field ir.job.date_started is datetime
+field ir.job.done_count is integer
+field ir.job.failures is integer
+field ir.job.listens is boolean
+field ir.job.method_name is char
+field ir.job.model_name is char
+field ir.job.most_tries is integer
+field ir.job.name is char
+field ir.job.nextcall is datetime
+field ir.job.problem is text
+field ir.job.progress is json
+field ir.job.result is json
+field ir.job.saves_as_it_goes is boolean
+field ir.job.settled is boolean
+field ir.job.state is selection
+field ir.job.stopping is boolean
+field ir.job.total_count is integer
+field ir.job.user_id is many2one to res.users
+field ir.job.write_date is datetime
+field ir.job.write_uid is many2one to res.users
+field ir.mail_server.active is boolean
+field ir.mail_server.create_date is datetime
+field ir.mail_server.create_uid is many2one to res.users
+field ir.mail_server.for_people is boolean
+field ir.mail_server.from_filter is char
+field ir.mail_server.has_password is boolean
+field ir.mail_server.name is char
+field ir.mail_server.provider_id is many2one to mail.provider
+field ir.mail_server.sequence is integer
+field ir.mail_server.signed_in is char
+field ir.mail_server.smtp_certificate is text
+field ir.mail_server.smtp_encryption is selection
+field ir.mail_server.smtp_host is char
+field ir.mail_server.smtp_pass is char
+field ir.mail_server.smtp_port is integer
+field ir.mail_server.smtp_user is char
+field ir.mail_server.write_date is datetime
+field ir.mail_server.write_uid is many2one to res.users
+field ir.model.access.active is boolean
+field ir.model.access.create_date is datetime
+field ir.model.access.create_uid is many2one to res.users
+field ir.model.access.group_id is many2one to res.groups
+field ir.model.access.mode is selection
+field ir.model.access.model_id is many2one to ir.model
+field ir.model.access.name is char
+field ir.model.access.perm_create is boolean
+field ir.model.access.perm_read is boolean
+field ir.model.access.perm_unlink is boolean
+field ir.model.access.perm_write is boolean
+field ir.model.access.write_date is datetime
+field ir.model.access.write_uid is many2one to res.users
+field ir.model.create_date is datetime
+field ir.model.create_uid is many2one to res.users
+field ir.model.data.complete_name is char
+field ir.model.data.create_date is datetime
+field ir.model.data.create_uid is many2one to res.users
+field ir.model.data.model is char
+field ir.model.data.module is char
+field ir.model.data.name is char
+field ir.model.data.noupdate is boolean
+field ir.model.data.res_id is integer
+field ir.model.data.write_date is datetime
+field ir.model.data.write_uid is many2one to res.users
+field ir.model.info is text
+field ir.model.model is char
+field ir.model.name is char
+field ir.model.transient is boolean
+field ir.model.write_date is datetime
+field ir.model.write_uid is many2one to res.users
+field ir.module.module.create_date is datetime
+field ir.module.module.create_uid is many2one to res.users
+field ir.module.module.latest_version is char
+field ir.module.module.name is char
+field ir.module.module.shortdesc is char
+field ir.module.module.state is selection
+field ir.module.module.summary is char
+field ir.module.module.write_date is datetime
+field ir.module.module.write_uid is many2one to res.users
+field ir.notice.attachment_ids is many2many to ir.attachment
+field ir.notice.create_date is datetime
+field ir.notice.create_uid is many2one to res.users
+field ir.notice.done is boolean
+field ir.notice.key is char
+field ir.notice.kind is selection
+field ir.notice.last_date is datetime
+field ir.notice.message.activity is json
+field ir.notice.message.attachment_ids is many2many to ir.attachment
+field ir.notice.message.author_id is many2one to res.users
+field ir.notice.message.body is text
+field ir.notice.message.changed_field is char
+field ir.notice.message.create_date is datetime
+field ir.notice.message.create_uid is many2one to res.users
+field ir.notice.message.earlier is text
+field ir.notice.message.edited_on is datetime
+field ir.notice.message.email_from is char
+field ir.notice.message.emails is json
+field ir.notice.message.from_name is char
+field ir.notice.message.kind is selection
+field ir.notice.message.mentions is json
+field ir.notice.message.partner_id is many2one to res.partner
+field ir.notice.message.res_id is many2one to ir.notice
+field ir.notice.message.tracking is json
+field ir.notice.message.write_date is datetime
+field ir.notice.message.write_uid is many2one to res.users
+field ir.notice.message_follower_ids is many2many to res.users
+field ir.notice.message_ids is one2many to ir.notice.message
+field ir.notice.name is char
+field ir.notice.times is integer
+field ir.notice.write_date is datetime
+field ir.notice.write_uid is many2one to res.users
+field ir.open.link.answered is datetime
+field ir.open.link.create_date is datetime
+field ir.open.link.create_uid is many2one to res.users
+field ir.open.link.res_id is integer
+field ir.open.link.res_model is char
+field ir.open.link.until is datetime
+field ir.open.link.write_date is datetime
+field ir.open.link.write_uid is many2one to res.users
+field ir.printer.active is boolean
+field ir.printer.company_id is many2one to res.company
+field ir.printer.create_date is datetime
+field ir.printer.create_uid is many2one to res.users
+field ir.printer.job.claimed_until is datetime
+field ir.printer.job.create_date is datetime
+field ir.printer.job.create_uid is many2one to res.users
+field ir.printer.job.document_id is many2one to ir.attachment
+field ir.printer.job.name is char
+field ir.printer.job.printer_id is many2one to ir.printer
+field ir.printer.job.write_date is datetime
+field ir.printer.job.write_uid is many2one to res.users
+field ir.printer.last_seen is datetime
+field ir.printer.name is char
+field ir.printer.station_user_id is many2one to res.users
+field ir.printer.user_ids is many2many to res.users
+field ir.printer.write_date is datetime
+field ir.printer.write_uid is many2one to res.users
+field ir.rule.active is boolean
+field ir.rule.create_date is datetime
+field ir.rule.create_uid is many2one to res.users
+field ir.rule.domain_force is text
+field ir.rule.global is boolean
+field ir.rule.groups is many2many to res.groups
+field ir.rule.model_id is many2one to ir.model
+field ir.rule.name is char
+field ir.rule.perm_create is boolean
+field ir.rule.perm_read is boolean
+field ir.rule.perm_unlink is boolean
+field ir.rule.perm_write is boolean
+field ir.rule.write_date is datetime
+field ir.rule.write_uid is many2one to res.users
+field ir.sequence.active is boolean
+field ir.sequence.code is char
+field ir.sequence.company_id is many2one to res.company
+field ir.sequence.create_date is datetime
+field ir.sequence.create_uid is many2one to res.users
+field ir.sequence.implementation is selection
+field ir.sequence.name is char
+field ir.sequence.number_increment is integer
+field ir.sequence.number_next is integer
+field ir.sequence.number_next_actual is integer
+field ir.sequence.padding is integer
+field ir.sequence.prefix is char
+field ir.sequence.suffix is char
+field ir.sequence.write_date is datetime
+field ir.sequence.write_uid is many2one to res.users
+field ir.setting.app is char
+field ir.setting.company_id is many2one to res.company
+field ir.setting.create_date is datetime
+field ir.setting.create_uid is many2one to res.users
+field ir.setting.is_secret is boolean
+field ir.setting.key is char
+field ir.setting.level is selection
+field ir.setting.scope is char
+field ir.setting.user_id is many2one to res.users
+field ir.setting.value is text
+field ir.setting.write_date is datetime
+field ir.setting.write_uid is many2one to res.users
+field ir.ui.menu.action is char
+field ir.ui.menu.active is boolean
+field ir.ui.menu.child_id is one2many to ir.ui.menu
+field ir.ui.menu.create_date is datetime
+field ir.ui.menu.create_uid is many2one to res.users
+field ir.ui.menu.group_ids is many2many to res.groups
+field ir.ui.menu.name is char
+field ir.ui.menu.parent_id is many2one to ir.ui.menu
+field ir.ui.menu.sequence is integer
+field ir.ui.menu.web_icon is char
+field ir.ui.menu.write_date is datetime
+field ir.ui.menu.write_uid is many2one to res.users
+field ir.ui.view.active is boolean
+field ir.ui.view.arch is text
+field ir.ui.view.arch_db is text
+field ir.ui.view.create_date is datetime
+field ir.ui.view.create_uid is many2one to res.users
+field ir.ui.view.inherit_children_ids is one2many to ir.ui.view
+field ir.ui.view.inherit_id is many2one to ir.ui.view
+field ir.ui.view.key is char
+field ir.ui.view.mode is selection
+field ir.ui.view.model is char
+field ir.ui.view.name is char
+field ir.ui.view.priority is integer
+field ir.ui.view.type is selection
+field ir.ui.view.write_date is datetime
+field ir.ui.view.write_uid is many2one to res.users
+field loyalty.card.active is boolean
+field loyalty.card.activity_date_deadline is date
+field loyalty.card.activity_ids is one2many to res.partner.activity
+field loyalty.card.attachment_ids is many2many to ir.attachment
+field loyalty.card.child_ids is one2many to res.partner
+field loyalty.card.city is char
+field loyalty.card.company_ids is many2many to res.company
+field loyalty.card.country_id is many2one to res.country
+field loyalty.card.create_date is datetime
+field loyalty.card.create_uid is many2one to res.users
+field loyalty.card.credit_limit is float
+field loyalty.card.email is char
+field loyalty.card.image_1920 is many2one to ir.attachment
+field loyalty.card.kind is selection
+field loyalty.card.label is char
+field loyalty.card.lang is char
+field loyalty.card.message_follower_ids is many2many to res.users
+field loyalty.card.message_ids is one2many to res.partner.message
+field loyalty.card.name is char
+field loyalty.card.order_ids is one2many to sale.order
+field loyalty.card.parent_id is many2one to res.partner
+field loyalty.card.partner_id is many2one to res.partner
+field loyalty.card.phone is char
+field loyalty.card.points is integer
+field loyalty.card.revenue is float
+field loyalty.card.sale_order_count is integer
+field loyalty.card.state_id is many2one to res.country.state
+field loyalty.card.street is char
+field loyalty.card.street2 is char
+field loyalty.card.tag_ids is many2many to res.partner.tag
+field loyalty.card.type is selection
+field loyalty.card.user_ids is one2many to res.users
+field loyalty.card.vat is char
+field loyalty.card.write_date is datetime
+field loyalty.card.write_uid is many2one to res.users
+field loyalty.card.zip is char
+field mail.activity.activity_type_id is many2one to mail.activity.type
+field mail.activity.date_deadline is date
+field mail.activity.mixin.activity_date_deadline is date
+field mail.activity.mixin.activity_ids is one2many to mail.activity
+field mail.activity.note is text
+field mail.activity.summary is char
+field mail.activity.type.active is boolean
+field mail.activity.type.create_date is datetime
+field mail.activity.type.create_uid is many2one to res.users
+field mail.activity.type.delay_count is integer
+field mail.activity.type.icon is selection
+field mail.activity.type.name is char
+field mail.activity.type.sequence is integer
+field mail.activity.type.write_date is datetime
+field mail.activity.type.write_uid is many2one to res.users
+field mail.activity.user_id is many2one to res.users
+field mail.alias.alias_model is selection
+field mail.alias.alias_name is char
+field mail.alias.company_id is many2one to res.company
+field mail.alias.create_date is datetime
+field mail.alias.create_uid is many2one to res.users
+field mail.alias.write_date is datetime
+field mail.alias.write_uid is many2one to res.users
+field mail.mail.author_id is many2one to res.users
+field mail.mail.create_date is datetime
+field mail.mail.create_uid is many2one to res.users
+field mail.mail.email_from is char
+field mail.mail.email_to is char
+field mail.mail.failure_reason is text
+field mail.mail.from_name is char
+field mail.mail.kind is selection
+field mail.mail.mailbox_id is many2one to mail.mailbox
+field mail.mail.own is boolean
+field mail.mail.partner_id is many2one to res.partner
+field mail.mail.reply_to is char
+field mail.mail.send_at is datetime
+field mail.mail.state is selection
+field mail.mail.to_name is char
+field mail.mail.tries is integer
+field mail.mail.user_id is many2one to res.users
+field mail.mail.write_date is datetime
+field mail.mail.write_uid is many2one to res.users
+field mail.mailbox.create_date is datetime
+field mail.mailbox.create_uid is many2one to res.users
+field mail.mailbox.email is char
+field mail.mailbox.login is char
+field mail.mailbox.problem is text
+field mail.mailbox.server_id is many2one to ir.mail_server
+field mail.mailbox.user_id is many2one to res.users
+field mail.mailbox.write_date is datetime
+field mail.mailbox.write_uid is many2one to res.users
+field mail.message.activity is json
+field mail.message.attachment_ids is many2many to ir.attachment
+field mail.message.author_id is many2one to res.users
+field mail.message.body is text
+field mail.message.changed_field is char
+field mail.message.earlier is text
+field mail.message.edited_on is datetime
+field mail.message.email_from is char
+field mail.message.emails is json
+field mail.message.from_name is char
+field mail.message.kind is selection
+field mail.message.mentions is json
+field mail.message.partner_id is many2one to res.partner
+field mail.message.tracking is json
+field mail.notification.author_id is many2one to res.users
+field mail.notification.create_date is datetime
+field mail.notification.create_uid is many2one to res.users
+field mail.notification.is_read is boolean
+field mail.notification.message_id is integer
+field mail.notification.reason is selection
+field mail.notification.res_id is integer
+field mail.notification.res_model is char
+field mail.notification.user_id is many2one to res.users
+field mail.notification.write_date is datetime
+field mail.notification.write_uid is many2one to res.users
+field mail.permission.create_date is datetime
+field mail.permission.create_uid is many2one to res.users
+field mail.permission.login is char
+field mail.permission.provider_id is many2one to mail.provider
+field mail.permission.res_id is integer
+field mail.permission.res_model is char
+field mail.permission.user_id is many2one to res.users
+field mail.permission.write_date is datetime
+field mail.permission.write_uid is many2one to res.users
+field mail.provider.authorize_url is char
+field mail.provider.certificate is text
+field mail.provider.client_id is char
+field mail.provider.client_secret is char
+field mail.provider.create_date is datetime
+field mail.provider.create_uid is many2one to res.users
+field mail.provider.extra is char
+field mail.provider.has_secret is boolean
+field mail.provider.imap_host is char
+field mail.provider.name is char
+field mail.provider.redirect is char
+field mail.provider.scopes is char
+field mail.provider.smtp_encryption is selection
+field mail.provider.smtp_host is char
+field mail.provider.steps is text
+field mail.provider.token_url is char
+field mail.provider.write_date is datetime
+field mail.provider.write_uid is many2one to res.users
+field mail.received.attachment_ids is many2many to ir.attachment
+field mail.received.automatic is boolean
+field mail.received.body is text
+field mail.received.create_date is datetime
+field mail.received.create_uid is many2one to res.users
+field mail.received.earlier is text
+field mail.received.email_from is char
+field mail.received.email_to is char
+field mail.received.from_name is char
+field mail.received.new_kind is selection
+field mail.received.reason is text
+field mail.received.sorter_id is many2one to res.users
+field mail.received.state is selection
+field mail.received.subject is char
+field mail.received.target_id is reference
+field mail.received.write_date is datetime
+field mail.received.write_uid is many2one to res.users
+field mail.template.active is boolean
+field mail.template.body is text
+field mail.template.create_date is datetime
+field mail.template.create_uid is many2one to res.users
+field mail.template.example is text
+field mail.template.model is selection
+field mail.template.name is char
+field mail.template.other.body is text
+field mail.template.other.create_date is datetime
+field mail.template.other.create_uid is many2one to res.users
+field mail.template.other.lang is char
+field mail.template.other.model is selection
+field mail.template.other.subject is char
+field mail.template.other.template_id is many2one to mail.template
+field mail.template.other.write_date is datetime
+field mail.template.other.write_uid is many2one to res.users
+field mail.template.other_ids is one2many to mail.template.other
+field mail.template.subject is char
+field mail.template.write_date is datetime
+field mail.template.write_uid is many2one to res.users
+field mail.thread.attachment_ids is many2many to ir.attachment
+field mail.thread.message_follower_ids is many2many to res.users
+field mail.thread.message_ids is one2many to mail.message
+field project.project.active is boolean
+field project.project.activity.activity_type_id is many2one to mail.activity.type
+field project.project.activity.create_date is datetime
+field project.project.activity.create_uid is many2one to res.users
+field project.project.activity.date_deadline is date
+field project.project.activity.note is text
+field project.project.activity.res_id is many2one to project.project
+field project.project.activity.summary is char
+field project.project.activity.user_id is many2one to res.users
+field project.project.activity.write_date is datetime
+field project.project.activity.write_uid is many2one to res.users
+field project.project.activity_date_deadline is date
+field project.project.activity_ids is one2many to project.project.activity
+field project.project.attachment_ids is many2many to ir.attachment
+field project.project.color is integer
+field project.project.company_id is many2one to res.company
+field project.project.create_date is datetime
+field project.project.create_uid is many2one to res.users
+field project.project.date is date
+field project.project.date_start is date
+field project.project.description is html
+field project.project.member_ids is many2many to res.users
+field project.project.message.activity is json
+field project.project.message.attachment_ids is many2many to ir.attachment
+field project.project.message.author_id is many2one to res.users
+field project.project.message.body is text
+field project.project.message.changed_field is char
+field project.project.message.create_date is datetime
+field project.project.message.create_uid is many2one to res.users
+field project.project.message.earlier is text
+field project.project.message.edited_on is datetime
+field project.project.message.email_from is char
+field project.project.message.emails is json
+field project.project.message.from_name is char
+field project.project.message.kind is selection
+field project.project.message.mentions is json
+field project.project.message.partner_id is many2one to res.partner
+field project.project.message.res_id is many2one to project.project
+field project.project.message.tracking is json
+field project.project.message.write_date is datetime
+field project.project.message.write_uid is many2one to res.users
+field project.project.message_follower_ids is many2many to res.users
+field project.project.message_ids is one2many to project.project.message
+field project.project.name is char
+field project.project.open_task_count is integer
+field project.project.partner_id is many2one to res.partner
+field project.project.privacy_visibility is selection
+field project.project.sequence is integer
+field project.project.tag_ids is many2many to project.tags
+field project.project.task_count is integer
+field project.project.task_ids is one2many to project.task
+field project.project.type_ids is many2many to project.task.type
+field project.project.user_id is many2one to res.users
+field project.project.write_date is datetime
+field project.project.write_uid is many2one to res.users
+field project.tags.color is integer
+field project.tags.create_date is datetime
+field project.tags.create_uid is many2one to res.users
+field project.tags.name is char
+field project.tags.write_date is datetime
+field project.tags.write_uid is many2one to res.users
+field project.task.about_id is reference
+field project.task.active is boolean
+field project.task.activity.activity_type_id is many2one to mail.activity.type
+field project.task.activity.create_date is datetime
+field project.task.activity.create_uid is many2one to res.users
+field project.task.activity.date_deadline is date
+field project.task.activity.note is text
+field project.task.activity.res_id is many2one to project.task
+field project.task.activity.summary is char
+field project.task.activity.user_id is many2one to res.users
+field project.task.activity.write_date is datetime
+field project.task.activity.write_uid is many2one to res.users
+field project.task.activity_date_deadline is date
+field project.task.activity_ids is one2many to project.task.activity
+field project.task.allocated_hours is float
+field project.task.attachment_ids is many2many to ir.attachment
+field project.task.child_ids is one2many to project.task
+field project.task.color is integer
+field project.task.company_id is many2one to res.company
+field project.task.create_date is datetime
+field project.task.create_uid is many2one to res.users
+field project.task.date_deadline is datetime
+field project.task.date_end is datetime
+field project.task.depend_on_ids is many2many to project.task
+field project.task.dependent_ids is many2many to project.task
+field project.task.description is html
+field project.task.displayed_image_id is many2one to ir.attachment
+field project.task.message.activity is json
+field project.task.message.attachment_ids is many2many to ir.attachment
+field project.task.message.author_id is many2one to res.users
+field project.task.message.body is text
+field project.task.message.changed_field is char
+field project.task.message.create_date is datetime
+field project.task.message.create_uid is many2one to res.users
+field project.task.message.earlier is text
+field project.task.message.edited_on is datetime
+field project.task.message.email_from is char
+field project.task.message.emails is json
+field project.task.message.from_name is char
+field project.task.message.kind is selection
+field project.task.message.mentions is json
+field project.task.message.partner_id is many2one to res.partner
+field project.task.message.res_id is many2one to project.task
+field project.task.message.tracking is json
+field project.task.message.write_date is datetime
+field project.task.message.write_uid is many2one to res.users
+field project.task.message_follower_ids is many2many to res.users
+field project.task.message_ids is one2many to project.task.message
+field project.task.name is char
+field project.task.parent_id is many2one to project.task
+field project.task.partner_id is many2one to res.partner
+field project.task.planned_date_begin is datetime
+field project.task.priority is selection
+field project.task.project_id is many2one to project.project
+field project.task.sequence is integer
+field project.task.stage_id is many2one to project.task.type
+field project.task.state is selection
+field project.task.tag_ids is many2many to project.tags
+field project.task.type.active is boolean
+field project.task.type.create_date is datetime
+field project.task.type.create_uid is many2one to res.users
+field project.task.type.fold is boolean
+field project.task.type.name is char
+field project.task.type.project_ids is many2many to project.project
+field project.task.type.sequence is integer
+field project.task.type.write_date is datetime
+field project.task.type.write_uid is many2one to res.users
+field project.task.user_ids is many2many to res.users
+field project.task.write_date is datetime
+field project.task.write_uid is many2one to res.users
+field res.company.active is boolean
+field res.company.background.company_id is many2one to res.company
+field res.company.background.create_date is datetime
+field res.company.background.create_uid is many2one to res.users
+field res.company.background.image is many2one to ir.attachment
+field res.company.background.name is char
+field res.company.background.sequence is integer
+field res.company.background.write_date is datetime
+field res.company.background.write_uid is many2one to res.users
+field res.company.child_ids is one2many to res.company
+field res.company.city is char
+field res.company.country_id is many2one to res.country
+field res.company.create_date is datetime
+field res.company.create_uid is many2one to res.users
+field res.company.currency_id is many2one to res.currency
+field res.company.email is char
+field res.company.font is selection
+field res.company.logo is many2one to ir.attachment
+field res.company.name is char
+field res.company.paper_format is selection
+field res.company.paper_height is float
+field res.company.paper_width is float
+field res.company.parent_id is many2one to res.company
+field res.company.partner_id is many2one to res.partner
+field res.company.phone is char
+field res.company.primary_color is char
+field res.company.report_footer is text
+field res.company.report_header is char
+field res.company.report_look is selection
+field res.company.resource_calendar_id is many2one to resource.calendar
+field res.company.secondary_color is char
+field res.company.sequence is integer
+field res.company.state_id is many2one to res.country.state
+field res.company.street is char
+field res.company.street2 is char
+field res.company.user_ids is many2many to res.users
+field res.company.vat is char
+field res.company.write_date is datetime
+field res.company.write_uid is many2one to res.users
+field res.company.zip is char
+field res.config.settings.database_silent is boolean
+field res.config.settings.date_format is selection
+field res.config.settings.default_credit is float
+field res.config.settings.delete_at_once is integer
+field res.config.settings.group_company_branches is boolean
+field res.config.settings.group_multi_company is boolean
+field res.config.settings.home_background is selection
+field res.config.settings.home_background_forced is boolean
+field res.config.settings.home_background_picture_id is many2one to res.company.background
+field res.config.settings.live_screens is boolean
+field res.config.settings.mail_from is char
+field res.config.settings.mail_patience is integer
+field res.config.settings.notice_address is char
+field res.config.settings.number_format is selection
+field res.config.settings.password_minlength is integer
+field res.config.settings.session_days is integer
+field res.config.settings.time_format is selection
+field res.config.settings.two_factor_for is selection
+field res.config.settings.unsaved_files_mb is integer
+field res.country.code is char
+field res.country.create_date is datetime
+field res.country.create_uid is many2one to res.users
+field res.country.name is char
+field res.country.state.code is char
+field res.country.state.country_id is many2one to res.country
+field res.country.state.create_date is datetime
+field res.country.state.create_uid is many2one to res.users
+field res.country.state.name is char
+field res.country.state.write_date is datetime
+field res.country.state.write_uid is many2one to res.users
+field res.country.state_ids is one2many to res.country.state
+field res.country.write_date is datetime
+field res.country.write_uid is many2one to res.users
+field res.country.zip_place is selection
+field res.currency.active is boolean
+field res.currency.create_date is datetime
+field res.currency.create_uid is many2one to res.users
+field res.currency.currency_subunit_label is char
+field res.currency.currency_unit_label is char
+field res.currency.decimal_places is integer
+field res.currency.full_name is char
+field res.currency.name is char
+field res.currency.position is selection
+field res.currency.rate is float
+field res.currency.rate.company_id is many2one to res.company
+field res.currency.rate.create_date is datetime
+field res.currency.rate.create_uid is many2one to res.users
+field res.currency.rate.currency_id is many2one to res.currency
+field res.currency.rate.name is date
+field res.currency.rate.rate is float
+field res.currency.rate.write_date is datetime
+field res.currency.rate.write_uid is many2one to res.users
+field res.currency.rate_ids is one2many to res.currency.rate
+field res.currency.rounding is float
+field res.currency.symbol is char
+field res.currency.write_date is datetime
+field res.currency.write_uid is many2one to res.users
+field res.groups.access_summary is json
+field res.groups.comment is text
+field res.groups.create_date is datetime
+field res.groups.create_uid is many2one to res.users
+field res.groups.forbid_rule_ids is many2many to ir.rule
+field res.groups.full_name is char
+field res.groups.implied_by_ids is many2many to res.groups
+field res.groups.implied_ids is many2many to res.groups
+field res.groups.limit.company_ids is many2many to res.company
+field res.groups.limit.create_date is datetime
+field res.groups.limit.create_uid is many2one to res.users
+field res.groups.limit.group_id is many2one to res.groups
+field res.groups.limit.user_id is many2one to res.users
+field res.groups.limit.write_date is datetime
+field res.groups.limit.write_uid is many2one to res.users
+field res.groups.limit_ids is one2many to res.groups.limit
+field res.groups.model_access is one2many to ir.model.access
+field res.groups.name is char
+field res.groups.privilege.create_date is datetime
+field res.groups.privilege.create_uid is many2one to res.users
+field res.groups.privilege.description is text
+field res.groups.privilege.group_ids is one2many to res.groups
+field res.groups.privilege.name is char
+field res.groups.privilege.sequence is integer
+field res.groups.privilege.write_date is datetime
+field res.groups.privilege.write_uid is many2one to res.users
+field res.groups.privilege_id is many2one to res.groups.privilege
+field res.groups.remove_rule_ids is many2many to ir.rule
+field res.groups.rule_groups is many2many to ir.rule
+field res.groups.sequence is integer
+field res.groups.session_days is integer
+field res.groups.share is boolean
+field res.groups.user_ids is many2many to res.users
+field res.groups.write_date is datetime
+field res.groups.write_uid is many2one to res.users
+field res.partner.active is boolean
+field res.partner.activity.activity_type_id is many2one to mail.activity.type
+field res.partner.activity.create_date is datetime
+field res.partner.activity.create_uid is many2one to res.users
+field res.partner.activity.date_deadline is date
+field res.partner.activity.note is text
+field res.partner.activity.res_id is many2one to res.partner
+field res.partner.activity.summary is char
+field res.partner.activity.user_id is many2one to res.users
+field res.partner.activity.write_date is datetime
+field res.partner.activity.write_uid is many2one to res.users
+field res.partner.activity_date_deadline is date
+field res.partner.activity_ids is one2many to res.partner.activity
+field res.partner.attachment_ids is many2many to ir.attachment
+field res.partner.child_ids is one2many to res.partner
+field res.partner.city is char
+field res.partner.company_ids is many2many to res.company
+field res.partner.country_id is many2one to res.country
+field res.partner.create_date is datetime
+field res.partner.create_uid is many2one to res.users
+field res.partner.credit_limit is float
+field res.partner.email is char
+field res.partner.image_1920 is many2one to ir.attachment
+field res.partner.kind is selection
+field res.partner.lang is char
+field res.partner.message.activity is json
+field res.partner.message.attachment_ids is many2many to ir.attachment
+field res.partner.message.author_id is many2one to res.users
+field res.partner.message.body is text
+field res.partner.message.changed_field is char
+field res.partner.message.create_date is datetime
+field res.partner.message.create_uid is many2one to res.users
+field res.partner.message.earlier is text
+field res.partner.message.edited_on is datetime
+field res.partner.message.email_from is char
+field res.partner.message.emails is json
+field res.partner.message.from_name is char
+field res.partner.message.kind is selection
+field res.partner.message.mentions is json
+field res.partner.message.partner_id is many2one to res.partner
+field res.partner.message.res_id is many2one to res.partner
+field res.partner.message.tracking is json
+field res.partner.message.write_date is datetime
+field res.partner.message.write_uid is many2one to res.users
+field res.partner.message_follower_ids is many2many to res.users
+field res.partner.message_ids is one2many to res.partner.message
+field res.partner.name is char
+field res.partner.order_ids is one2many to sale.order
+field res.partner.parent_id is many2one to res.partner
+field res.partner.phone is char
+field res.partner.revenue is float
+field res.partner.sale_order_count is integer
+field res.partner.state_id is many2one to res.country.state
+field res.partner.street is char
+field res.partner.street2 is char
+field res.partner.tag.create_date is datetime
+field res.partner.tag.create_uid is many2one to res.users
+field res.partner.tag.name is char
+field res.partner.tag.partner_ids is many2many to res.partner
+field res.partner.tag.write_date is datetime
+field res.partner.tag.write_uid is many2one to res.users
+field res.partner.tag_ids is many2many to res.partner.tag
+field res.partner.type is selection
+field res.partner.user_ids is one2many to res.users
+field res.partner.vat is char
+field res.partner.write_date is datetime
+field res.partner.write_uid is many2one to res.users
+field res.partner.zip is char
+field res.users.active is boolean
+field res.users.activity_date_deadline is date
+field res.users.activity_ids is one2many to res.partner.activity
+field res.users.agent.app.agent_id is many2one to res.users.agent
+field res.users.agent.app.app is char
+field res.users.agent.app.create_date is datetime
+field res.users.agent.app.create_uid is many2one to res.users
+field res.users.agent.app.may_change is boolean
+field res.users.agent.app.may_delete is boolean
+field res.users.agent.app.may_look is boolean
+field res.users.agent.app.write_date is datetime
+field res.users.agent.app.write_uid is many2one to res.users
+field res.users.agent.app_ids is one2many to res.users.agent.app
+field res.users.agent.create_date is datetime
+field res.users.agent.create_uid is many2one to res.users
+field res.users.agent.deed.agent_id is many2one to res.users.agent
+field res.users.agent.deed.changed is boolean
+field res.users.agent.deed.create_date is datetime
+field res.users.agent.deed.create_uid is many2one to res.users
+field res.users.agent.deed.fields is char
+field res.users.agent.deed.model is char
+field res.users.agent.deed.record_ids is char
+field res.users.agent.deed.records is integer
+field res.users.agent.deed.refused is boolean
+field res.users.agent.deed.times is integer
+field res.users.agent.deed.tool is char
+field res.users.agent.deed.write_date is datetime
+field res.users.agent.deed.write_uid is many2one to res.users
+field res.users.agent.expiration_date is datetime
+field res.users.agent.index is char
+field res.users.agent.name is char
+field res.users.agent.stopped is datetime
+field res.users.agent.user_id is many2one to res.users
+field res.users.agent.write_date is datetime
+field res.users.agent.write_uid is many2one to res.users
+field res.users.all_companies is boolean
+field res.users.apikeys.create_date is datetime
+field res.users.apikeys.create_uid is many2one to res.users
+field res.users.apikeys.expiration_date is datetime
+field res.users.apikeys.index is char
+field res.users.apikeys.name is char
+field res.users.apikeys.scope is char
+field res.users.apikeys.user_id is many2one to res.users
+field res.users.apikeys.write_date is datetime
+field res.users.apikeys.write_uid is many2one to res.users
+field res.users.attachment_ids is many2many to ir.attachment
+field res.users.child_ids is one2many to res.partner
+field res.users.city is char
+field res.users.company_id is many2one to res.company
+field res.users.company_ids is many2many to res.company
+field res.users.country_id is many2one to res.country
+field res.users.create_date is datetime
+field res.users.create_uid is many2one to res.users
+field res.users.credit_limit is float
+field res.users.email is char
+field res.users.group_ids is many2many to res.groups
+field res.users.history.by_id is many2one to res.users
+field res.users.history.create_date is datetime
+field res.users.history.create_uid is many2one to res.users
+field res.users.history.user_id is many2one to res.users
+field res.users.history.what is selection
+field res.users.history.write_date is datetime
+field res.users.history.write_uid is many2one to res.users
+field res.users.image_1920 is many2one to ir.attachment
+field res.users.kind is selection
+field res.users.lang is char
+field res.users.login is char
+field res.users.message_follower_ids is many2many to res.users
+field res.users.message_ids is one2many to res.partner.message
+field res.users.must_change_password is boolean
+field res.users.name is char
+field res.users.order_ids is one2many to sale.order
+field res.users.parent_id is many2one to res.partner
+field res.users.partner_id is many2one to res.partner
+field res.users.passkey.answered.create_date is datetime
+field res.users.passkey.answered.create_uid is many2one to res.users
+field res.users.passkey.answered.ends is integer
+field res.users.passkey.answered.write_date is datetime
+field res.users.passkey.answered.write_uid is many2one to res.users
+field res.users.passkey.create_date is datetime
+field res.users.passkey.create_uid is many2one to res.users
+field res.users.passkey.host is char
+field res.users.passkey.last_used is datetime
+field res.users.passkey.name is char
+field res.users.passkey.sign_count is integer
+field res.users.passkey.user_id is many2one to res.users
+field res.users.passkey.write_date is datetime
+field res.users.passkey.write_uid is many2one to res.users
+field res.users.password_link.create_date is datetime
+field res.users.password_link.create_uid is many2one to res.users
+field res.users.password_link.expires is datetime
+field res.users.password_link.kind is selection
+field res.users.password_link.user_id is many2one to res.users
+field res.users.password_link.write_date is datetime
+field res.users.password_link.write_uid is many2one to res.users
+field res.users.phone is char
+field res.users.revenue is float
+field res.users.role_limit_ids is one2many to res.groups.limit
+field res.users.sale_order_count is integer
+field res.users.session.address is char
+field res.users.session.browser is char
+field res.users.session.companies is json
+field res.users.session.create_date is datetime
+field res.users.session.create_uid is many2one to res.users
+field res.users.session.device_id is many2one to res.users.session
+field res.users.session.expires is datetime
+field res.users.session.kind is selection
+field res.users.session.last_seen is datetime
+field res.users.session.passkey_id is many2one to res.users.passkey
+field res.users.session.system is char
+field res.users.session.trusted_until is datetime
+field res.users.session.user_id is many2one to res.users
+field res.users.session.write_date is datetime
+field res.users.session.write_uid is many2one to res.users
+field res.users.settings.home_fluid_colours is selection
+field res.users.settings.home_fluid_follows_mouse is boolean
+field res.users.settings.home_fluid_speed is selection
+field res.users.settings.notification_type is selection
+field res.users.settings.own_date_format is selection
+field res.users.settings.own_home_background is selection
+field res.users.settings.own_home_picture_id is many2one to res.company.background
+field res.users.settings.own_number_format is selection
+field res.users.settings.own_time_format is selection
+field res.users.settings.signature is text
+field res.users.settings.theme is selection
+field res.users.settings.tz is char
+field res.users.share is boolean
+field res.users.state_id is many2one to res.country.state
+field res.users.street is char
+field res.users.street2 is char
+field res.users.tag_ids is many2many to res.partner.tag
+field res.users.twofactor.create_date is datetime
+field res.users.twofactor.create_uid is many2one to res.users
+field res.users.twofactor.last_step is integer
+field res.users.twofactor.user_id is many2one to res.users
+field res.users.twofactor.waiting_since is datetime
+field res.users.twofactor.waiting_wrong is integer
+field res.users.twofactor.write_date is datetime
+field res.users.twofactor.write_uid is many2one to res.users
+field res.users.twofactor.wrong_at is datetime
+field res.users.twofactor.wrong_codes is integer
+field res.users.type is selection
+field res.users.user_ids is one2many to res.users
+field res.users.vat is char
+field res.users.write_date is datetime
+field res.users.write_uid is many2one to res.users
+field res.users.zip is char
+field resource.calendar.active is boolean
+field resource.calendar.attendance.calendar_id is many2one to resource.calendar
+field resource.calendar.attendance.create_date is datetime
+field resource.calendar.attendance.create_uid is many2one to res.users
+field resource.calendar.attendance.dayofweek is selection
+field resource.calendar.attendance.hour_from is float
+field resource.calendar.attendance.hour_to is float
+field resource.calendar.attendance.write_date is datetime
+field resource.calendar.attendance.write_uid is many2one to res.users
+field resource.calendar.attendance_ids is one2many to resource.calendar.attendance
+field resource.calendar.company_id is many2one to res.company
+field resource.calendar.create_date is datetime
+field resource.calendar.create_uid is many2one to res.users
+field resource.calendar.hours_per_week is float
+field resource.calendar.leave_ids is one2many to resource.calendar.leaves
+field resource.calendar.leaves.calendar_id is many2one to resource.calendar
+field resource.calendar.leaves.create_date is datetime
+field resource.calendar.leaves.create_uid is many2one to res.users
+field resource.calendar.leaves.date_from is datetime
+field resource.calendar.leaves.date_to is datetime
+field resource.calendar.leaves.name is char
+field resource.calendar.leaves.write_date is datetime
+field resource.calendar.leaves.write_uid is many2one to res.users
+field resource.calendar.name is char
+field resource.calendar.tz is char
+field resource.calendar.write_date is datetime
+field resource.calendar.write_uid is many2one to res.users
+field sale.order.activity.activity_type_id is many2one to mail.activity.type
+field sale.order.activity.create_date is datetime
+field sale.order.activity.create_uid is many2one to res.users
+field sale.order.activity.date_deadline is date
+field sale.order.activity.note is text
+field sale.order.activity.res_id is many2one to sale.order
+field sale.order.activity.summary is char
+field sale.order.activity.user_id is many2one to res.users
+field sale.order.activity.write_date is datetime
+field sale.order.activity.write_uid is many2one to res.users
+field sale.order.activity_date_deadline is date
+field sale.order.activity_ids is one2many to sale.order.activity
+field sale.order.amount is float
+field sale.order.amount_total is float
+field sale.order.attachment_ids is many2many to ir.attachment
+field sale.order.company_id is many2one to res.company
+field sale.order.create_date is datetime
+field sale.order.create_uid is many2one to res.users
+field sale.order.date_order is datetime
+field sale.order.line.create_date is datetime
+field sale.order.line.create_uid is many2one to res.users
+field sale.order.line.name is char
+field sale.order.line.order_id is many2one to sale.order
+field sale.order.line.price is float
+field sale.order.line.write_date is datetime
+field sale.order.line.write_uid is many2one to res.users
+field sale.order.line_ids is one2many to sale.order.line
+field sale.order.message.activity is json
+field sale.order.message.attachment_ids is many2many to ir.attachment
+field sale.order.message.author_id is many2one to res.users
+field sale.order.message.body is text
+field sale.order.message.changed_field is char
+field sale.order.message.create_date is datetime
+field sale.order.message.create_uid is many2one to res.users
+field sale.order.message.earlier is text
+field sale.order.message.edited_on is datetime
+field sale.order.message.email_from is char
+field sale.order.message.emails is json
+field sale.order.message.from_name is char
+field sale.order.message.kind is selection
+field sale.order.message.mentions is json
+field sale.order.message.partner_id is many2one to res.partner
+field sale.order.message.res_id is many2one to sale.order
+field sale.order.message.tracking is json
+field sale.order.message.write_date is datetime
+field sale.order.message.write_uid is many2one to res.users
+field sale.order.message_follower_ids is many2many to res.users
+field sale.order.message_ids is one2many to sale.order.message
+field sale.order.name is char
+field sale.order.note is text
+field sale.order.partner_email is char
+field sale.order.partner_id is many2one to res.partner
+field sale.order.state is selection
+field sale.order.total_amount is float
+field sale.order.user_id is many2one to res.users
+field sale.order.validity_date is date
+field sale.order.write_date is datetime
+field sale.order.write_uid is many2one to res.users
+method base.copy takes (values) and gives records
+method base.create takes (values) and gives records
+method base.default_get takes () and gives values
+method base.display_name takes () and gives text
+method base.get_view takes (integer, text) and gives values
+method base.name_search takes (text, conditions, integer) and gives records
+method base.onchange takes (values, text) and gives values
+method base.search takes (conditions) and gives records
+method base.search_count takes (conditions) and gives integer
+method base.unlink takes () and gives boolean
+method base.write takes (values) and gives boolean
+method fetchmail.server.action_sign_in takes () and gives text
+method fetchmail.server.test_connection takes () and gives text
+method helpdesk.team.mention_suggestions takes (text) and gives text
+method helpdesk.team.message_delete takes (integer) and gives boolean
+method helpdesk.team.message_post takes (text, text, value) and gives integer
+method helpdesk.team.message_recipients takes () and gives text
+method helpdesk.team.message_retry takes (integer) and gives boolean
+method helpdesk.team.message_send takes (text) and gives text
+method helpdesk.team.message_subscribe takes () and gives boolean
+method helpdesk.team.message_text takes (integer, value) and gives text
+method helpdesk.team.message_undo takes (integer) and gives boolean
+method helpdesk.team.message_unsubscribe takes () and gives boolean
+method helpdesk.team.message_update takes (integer, text, value) and gives boolean
+method helpdesk.ticket.activity.action_feedback takes (text) and gives boolean
+method helpdesk.ticket.assign_to_me takes () and gives boolean
+method helpdesk.ticket.mention_suggestions takes (text) and gives text
+method helpdesk.ticket.message_delete takes (integer) and gives boolean
+method helpdesk.ticket.message_post takes (text, text, value) and gives integer
+method helpdesk.ticket.message_recipients takes () and gives text
+method helpdesk.ticket.message_retry takes (integer) and gives boolean
+method helpdesk.ticket.message_send takes (text) and gives text
+method helpdesk.ticket.message_subscribe takes () and gives boolean
+method helpdesk.ticket.message_text takes (integer, value) and gives text
+method helpdesk.ticket.message_undo takes (integer) and gives boolean
+method helpdesk.ticket.message_unsubscribe takes () and gives boolean
+method helpdesk.ticket.message_update takes (integer, text, value) and gives boolean
+method ir.config_parameter.get_param takes (text, text) and gives text
+method ir.config_parameter.set_param takes (text, text) and gives boolean
+method ir.filters.get_filters takes (text) and gives text
+method ir.job.activity.action_feedback takes (text) and gives boolean
+method ir.job.put_aside takes () and gives boolean
+method ir.job.stop takes () and gives boolean
+method ir.job.try_again takes () and gives boolean
+method ir.mail_server.action_sign_in takes () and gives text
+method ir.mail_server.test_smtp_connection takes () and gives text
+method ir.notice.mention_suggestions takes (text) and gives text
+method ir.notice.message_delete takes (integer) and gives boolean
+method ir.notice.message_post takes (text, text, value) and gives integer
+method ir.notice.message_recipients takes () and gives text
+method ir.notice.message_retry takes (integer) and gives boolean
+method ir.notice.message_send takes (text) and gives text
+method ir.notice.message_subscribe takes () and gives boolean
+method ir.notice.message_text takes (integer, value) and gives text
+method ir.notice.message_undo takes (integer) and gives boolean
+method ir.notice.message_unsubscribe takes () and gives boolean
+method ir.notice.message_update takes (integer, text, value) and gives boolean
+method ir.printer.claim_job takes (text) and gives records
+method ir.printer.job.end_claim takes (text, boolean) and gives boolean
+method ir.printer.job.mark_printed takes () and gives boolean
+method ir.printer.job.renew_claim takes (text) and gives boolean
+method ir.printer.take_jobs takes () and gives records
+method ir.sequence.next_by_code takes (text) and gives text
+method ir.sequence.next_by_id takes () and gives text
+method loyalty.card.loyalty_compute_label takes () and gives nothing
+method mail.activity.action_feedback takes (text) and gives boolean
+method mail.mail.retry takes () and gives boolean
+method mail.mailbox.begin_sign_in takes (integer) and gives text
+method mail.mailbox.connect_mailbox takes (integer, text, text, text) and gives boolean
+method mail.mailbox.disconnect_mailbox takes () and gives boolean
+method mail.mailbox.finish_sign_in takes (text, text) and gives text
+method mail.mailbox.own_mailbox takes () and gives text
+method mail.notification.inbox takes (boolean, integer) and gives text
+method mail.notification.mark_all_read takes () and gives boolean
+method mail.notification.mark_read takes () and gives boolean
+method mail.notification.systray takes (text) and gives text
+method mail.received.action_make takes () and gives boolean
+method mail.received.action_place takes () and gives boolean
+method mail.received.action_put_aside takes () and gives boolean
+method mail.received.action_return takes () and gives boolean
+method mail.thread.mention_suggestions takes (text) and gives text
+method mail.thread.message_delete takes (integer) and gives boolean
+method mail.thread.message_post takes (text, text, value) and gives integer
+method mail.thread.message_recipients takes () and gives text
+method mail.thread.message_retry takes (integer) and gives boolean
+method mail.thread.message_send takes (text) and gives text
+method mail.thread.message_subscribe takes () and gives boolean
+method mail.thread.message_text takes (integer, value) and gives text
+method mail.thread.message_undo takes (integer) and gives boolean
+method mail.thread.message_unsubscribe takes () and gives boolean
+method mail.thread.message_update takes (integer, text, value) and gives boolean
+method project.project.activity.action_feedback takes (text) and gives boolean
+method project.project.mention_suggestions takes (text) and gives text
+method project.project.message_delete takes (integer) and gives boolean
+method project.project.message_post takes (text, text, value) and gives integer
+method project.project.message_recipients takes () and gives text
+method project.project.message_retry takes (integer) and gives boolean
+method project.project.message_send takes (text) and gives text
+method project.project.message_subscribe takes () and gives boolean
+method project.project.message_text takes (integer, value) and gives text
+method project.project.message_undo takes (integer) and gives boolean
+method project.project.message_unsubscribe takes () and gives boolean
+method project.project.message_update takes (integer, text, value) and gives boolean
+method project.task.activity.action_feedback takes (text) and gives boolean
+method project.task.mention_suggestions takes (text) and gives text
+method project.task.message_delete takes (integer) and gives boolean
+method project.task.message_post takes (text, text, value) and gives integer
+method project.task.message_recipients takes () and gives text
+method project.task.message_retry takes (integer) and gives boolean
+method project.task.message_send takes (text) and gives text
+method project.task.message_subscribe takes () and gives boolean
+method project.task.message_text takes (integer, value) and gives text
+method project.task.message_undo takes (integer) and gives boolean
+method project.task.message_unsubscribe takes () and gives boolean
+method project.task.message_update takes (integer, text, value) and gives boolean
+method res.config.settings.set_values takes (values) and gives boolean
+method res.currency.compare_amounts takes (float, float) and gives integer
+method res.currency.is_zero takes (float) and gives boolean
+method res.currency.round takes (float) and gives float
+method res.partner.activity.action_feedback takes (text) and gives boolean
+method res.partner.greeting takes () and gives text
+method res.partner.mention_suggestions takes (text) and gives text
+method res.partner.message_delete takes (integer) and gives boolean
+method res.partner.message_post takes (text, text, value) and gives integer
+method res.partner.message_recipients takes () and gives text
+method res.partner.message_retry takes (integer) and gives boolean
+method res.partner.message_send takes (text) and gives text
+method res.partner.message_subscribe takes () and gives boolean
+method res.partner.message_text takes (integer, value) and gives text
+method res.partner.message_undo takes (integer) and gives boolean
+method res.partner.message_unsubscribe takes () and gives boolean
+method res.partner.message_update takes (integer, text, value) and gives boolean
+method res.partner.sale_default_credit takes () and gives value
+method res.users.change_own_picture takes (value) and gives nothing
+method res.users.settings.set_values takes (values) and gives boolean
+method sale.order.activity.action_feedback takes (text) and gives boolean
+method sale.order.confirm takes () and gives boolean
+method sale.order.mention_suggestions takes (text) and gives text
+method sale.order.message_delete takes (integer) and gives boolean
+method sale.order.message_post takes (text, text, value) and gives integer
+method sale.order.message_recipients takes () and gives text
+method sale.order.message_retry takes (integer) and gives boolean
+method sale.order.message_send takes (text) and gives text
+method sale.order.message_subscribe takes () and gives boolean
+method sale.order.message_text takes (integer, value) and gives text
+method sale.order.message_undo takes (integer) and gives boolean
+method sale.order.message_unsubscribe takes () and gives boolean
+method sale.order.message_update takes (integer, text, value) and gives boolean
+method sale.order.sale_compute_to_pay takes () and gives nothing
+method sale.order.sale_compute_total takes () and gives nothing
+method sale.order.sale_default_date takes () and gives value
+method sale.order.sale_default_user takes () and gives value
+method sale.order.total takes () and gives float
+model base
+model fetchmail.server
+model helpdesk.sla
+model helpdesk.sla.status
+model helpdesk.stage
+model helpdesk.tag
+model helpdesk.tag.assignment
+model helpdesk.team
+model helpdesk.team.message
+model helpdesk.ticket
+model helpdesk.ticket.activity
+model helpdesk.ticket.message
+model ir.acme.account
+model ir.acme.challenge
+model ir.actions.act_url
+model ir.actions.act_window
+model ir.actions.client
+model ir.actions.server
+model ir.attachment
+model ir.attachment.going
+model ir.certificate
+model ir.config_parameter
+model ir.cron
+model ir.cron.trigger
+model ir.deletion
+model ir.deletion.record
+model ir.filters
+model ir.job
+model ir.job.activity
+model ir.mail_server
+model ir.model
+model ir.model.access
+model ir.model.data
+model ir.module.module
+model ir.notice
+model ir.notice.message
+model ir.open.link
+model ir.open.page
+model ir.printer
+model ir.printer.job
+model ir.rule
+model ir.secret
+model ir.sequence
+model ir.setting
+model ir.ui.menu
+model ir.ui.view
+model ir.wording
+model loyalty.card
+model mail.activity
+model mail.activity.mixin
+model mail.activity.type
+model mail.alias
+model mail.alias.mixin
+model mail.mail
+model mail.mailbox
+model mail.message
+model mail.notification
+model mail.permission
+model mail.provider
+model mail.received
+model mail.template
+model mail.template.other
+model mail.thread
+model project.project
+model project.project.activity
+model project.project.message
+model project.tags
+model project.task
+model project.task.activity
+model project.task.message
+model project.task.type
+model res.company
+model res.company.background
+model res.config.settings
+model res.country
+model res.country.state
+model res.currency
+model res.currency.rate
+model res.groups
+model res.groups.limit
+model res.groups.privilege
+model res.partner
+model res.partner.activity
+model res.partner.message
+model res.partner.tag
+model res.users
+model res.users.agent
+model res.users.agent.app
+model res.users.agent.deed
+model res.users.apikeys
+model res.users.history
+model res.users.passkey
+model res.users.passkey.answered
+model res.users.password_link
+model res.users.session
+model res.users.settings
+model res.users.twofactor
+model resource.calendar
+model resource.calendar.attendance
+model resource.calendar.leaves
+model sale.order
+model sale.order.activity
+model sale.order.line
+model sale.order.message
+option --db from the variable STRATA_DATABASE
+option --db takes a text
+option --db typed as --db
+option -i takes a list
+option -i typed as --init
+option -i typed as --install
+option -i typed as -i
+option -u takes a list
+option -u typed as --update
+option -u typed as --upgrade
+option -u typed as -u
+option acme_agree_terms takes a text
+option acme_ca_file takes a text
+option acme_directory takes a text
+option acme_directory typed as --acme-directory
+option acme_email takes a text
+option acme_email typed as --acme-email
+option acme_http_port from 1
+option acme_http_port takes a number
+option acme_http_port to 65535
+option acme_http_port typed as --acme-http-port
+option acme_http_port unless said 80
+option acme_names takes a list
+option acme_names typed as --acme-names
+option addons_path takes a list
+option addons_path typed as --addons-path
+option admin_passwd takes a text
+option certificate takes a text
+option certificate typed as --certificate
+option certificate_key takes a text
+option certificate_key typed as --key
+option client_dir takes a text
+option client_dir typed as --client
+option data_dir takes a text
+option data_dir typed as --data-dir
+option data_dir typed as -D
+option db_host from the variable PGHOST
+option db_host takes a text
+option db_host typed as --db_host
+option db_manager_everywhere takes yes or no
+option db_manager_everywhere unless said no
+option db_name takes a text
+option db_name typed as --database
+option db_name typed as -d
+option db_password from the variable PGPASSWORD
+option db_password takes a text
+option db_port from 1
+option db_port from the variable PGPORT
+option db_port takes a number
+option db_port to 65535
+option db_port typed as --db_port
+option db_port unless said 0
+option db_sslmode from the variable PGSSLMODE
+option db_sslmode takes a text
+option db_sslmode typed as --db_sslmode
+option db_user from the variable PGUSER
+option db_user takes a text
+option db_user typed as --db_user
+option db_user typed as -r
+option dbfilter takes a text
+option dbfilter typed as --db-filter
+option files_dir takes a text
+option files_dir typed as --files
+option http_enable takes yes or no
+option http_enable typed as --no-http
+option http_enable typed as --only-jobs
+option http_enable unless said yes
+option http_interface takes a text
+option http_interface typed as --address
+option http_interface typed as --http-interface
+option http_interface unless said 127.0.0.1
+option http_port from 1
+option http_port takes a number
+option http_port to 65535
+option http_port typed as --http-port
+option http_port typed as --port
+option http_port typed as -p
+option http_port unless said 8700
+option https takes yes or no
+option https typed as --https
+option https unless said no
+option limit_memory_mb from 0
+option limit_memory_mb from the variable STRATA_MEMORY_MB
+option limit_memory_mb takes a number
+option limit_memory_mb to 1048576
+option limit_memory_mb typed as --limit-memory-mb
+option limit_memory_mb unless said 0
+option limit_time_real from 0
+option limit_time_real takes a number
+option limit_time_real to 86400
+option limit_time_real typed as --limit-time-real
+option limit_time_real unless said 120
+option list_db takes yes or no
+option list_db typed as --no-database-list
+option list_db unless said yes
+option max_cron_threads from 0
+option max_cron_threads takes a number
+option max_cron_threads to 64
+option max_cron_threads typed as --jobs
+option max_cron_threads typed as --max-cron-threads
+option max_cron_threads unless said 2
+option monitor_ca_file takes a text
+option monitor_key takes a text
+option monitor_name takes a text
+option monitor_url takes a text
+option monitor_url typed as --monitor-url
+option pg_path takes a text
+option pg_path typed as --pg_path
+option proxy_from takes a list
+option proxy_from typed as --proxy-from
+option redis_ca_file takes a text
+option redis_password from the variable REDISCLI_AUTH
+option redis_password takes a text
+option redis_url takes a text
+option redis_url typed as --redis
+option redis_user takes a text
+option s3_access_key from the variable AWS_ACCESS_KEY_ID
+option s3_access_key takes a text
+option s3_bucket takes a text
+option s3_bucket typed as --s3-bucket
+option s3_certificates takes a text
+option s3_endpoint takes a text
+option s3_endpoint typed as --s3-endpoint
+option s3_region from the variable AWS_REGION
+option s3_region takes a text
+option s3_region typed as --s3-region
+option s3_region unless said us-east-1
+option s3_secret_key from the variable AWS_SECRET_ACCESS_KEY
+option s3_secret_key takes a text
+option secrets_dir takes a text
+option secrets_dir typed as --secrets
+option sentry_ca_file takes a text
+option sentry_dsn takes a text
+option server_names takes a list
+option server_names typed as --name

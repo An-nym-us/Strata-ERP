@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Waves: the goods waiting to be picked, whichever transfers they are of, and the window that puts some on one round. -->
+<odoo>
+    <record id="view_add_to_wave_form" model="ir.ui.view">
+        <field name="name">stock.add.to.wave.form</field>
+        <field name="model">stock.add.to.wave</field>
+        <field name="arch" type="xml">
+            <form string="Add to Wave">
+                <field name="picking_type_id" invisible="1"/>
+                <group name="wave">
+                    <field name="wave_id" placeholder="A new wave" domain="[('picking_type_id', '=', picking_type_id), ('state', 'in', ['draft', 'in_progress'])]"/>
+                    <field name="user_id" placeholder="Nobody yet" invisible="wave_id"/>
+                </group>
+                <p class="muted">Of a transfer that moves more than this, only this goes. The rest stays on it.</p>
+                <field name="chosen_ids" readonly="1">
+                    <list create="0" edit="0" delete="0">
+                        <field name="picking_id"/>
+                        <field name="product_id"/>
+                        <field name="lot_id" groups="stock.group_production_lot"/>
+                        <field name="location_id" groups="stock.group_stock_multi_locations"/>
+                        <field name="quantity"/>
+                        <field name="uom_id" groups="stock.group_uom"/>
+                    </list>
+                </field>
+                <footer>
+                    <button name="action_add" string="Add to Wave" type="object" class="btn-primary"/>
+                    <button string="Close" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_goods_to_pick" model="ir.actions.act_window">
+        <field name="name">Goods to Pick</field>
+        <field name="res_model">stock.move.line</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('picking_id', '!=', False), ('state', 'in', ['confirmed', 'waiting', 'partially_available', 'assigned']), ('quantity', '&gt;', 0)]</field>
+        <field name="search_view_id" ref="view_move_line_search"/>
+        <field name="help" type="html"><p>Nothing is held back for a transfer.</p><p>Here stand the goods to pick, whichever transfers they are of. Choose some and add them to a wave: one walk through the warehouse for just these.</p></field>
+    </record>
+    <menuitem id="menu_stock_goods_to_pick" name="Goods to Pick" parent="menu_stock_operations" action="action_goods_to_pick" sequence="55" groups="stock.group_stock_picking_batch"/>
+</odoo>

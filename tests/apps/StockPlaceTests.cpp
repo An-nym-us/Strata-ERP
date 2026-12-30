@@ -156,8 +156,8 @@ namespace
 				Base::Write(Env["stock.location"].Browse({Building}), Env.Vals({{"name", "Old Building"}}));
 				CHECK(Env["stock.location"].Browse({Theirs}).Seen().IsEmpty());
 				Base::Write(Env["stock.location"].Browse({Shelf}), Env.Vals({{"active", true}}));
-				CHECK_EQ(FullName(Env["stock.location"].Browse({Shelf})), "Old Building / Row / Shelf 1");
-				CHECK_EQ(FullName(Env.Sudo()["stock.location"].Browse({Theirs})), "Old Building / South room");
+				CHECK_EQ(FullName(Env["stock.location"].Browse({Shelf})), "Old Building/Row/Shelf 1");
+				CHECK_EQ(FullName(Env.Sudo()["stock.location"].Browse({Theirs})), "Old Building/South room");
 			});
 		});
 	}

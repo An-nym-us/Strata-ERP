@@ -1,0 +1,7 @@
+{
+  "name": "packing",
+  "version": "1.0",
+  "summary": "Packs files its data file reads",
+  "data": ["data/packing.xml"],
+  "files": ["static/more/apart.txt", "static/large.txt"]
+}

@@ -23,7 +23,10 @@ namespace StockEngine
 	std::map<FQuantKey, double> ThereFor(const Strata::FRecordset& Origins, const Strata::FRecordset& Asking);
 
 	// The moves pushed on after `Origins` or after those that bring for the same steps, and how much they are to take on
-	// from now on: what is there for them, and what is still to come.
+	// from now on, by the rule of the step: what is there for them, and what is still to come.
 	Strata::FRecordset FollowingAfter(const Strata::FRecordset& Origins);
-	double ToTakeOn(const Strata::FRecordset& Origins, const Strata::FRecordset& Asking);
+	std::map<st_id, double> ToTakeOn(const Strata::FRecordset& Origins, const Strata::FRecordset& Asking);
+	// Which of the steps pushed on after `Origins` each of the goods they brought is for, by the rule of the step: rules of
+	// several shelves or packages may each take on their own. Goods that are missing here are no step's (StockRules.cpp).
+	std::map<FQuantKey, st_id> StepsTakingOn(const Strata::FRecordset& Origins, const Strata::FRecordset& Steps, const std::map<FQuantKey, double>& Goods);
 } // namespace StockEngine

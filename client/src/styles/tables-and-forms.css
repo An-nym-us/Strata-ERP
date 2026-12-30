@@ -495,6 +495,28 @@ select:disabled {
   height: 16px;
 }
 
+.radio-choice {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding: 4px 0;
+}
+
+.radio-choice label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+}
+
+.radio-choice input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 .statusbar {
   display: flex;
   align-items: center;
@@ -668,12 +690,6 @@ select:disabled {
   overflow-x: auto;
 }
 
-/* Such a frame cuts off below as well: while matches hang from a box in it, it has room for them (.rel-list is 260 high). */
-.lines-frame:has(.rel-list) {
-  margin-bottom: -270px;
-  padding-bottom: 270px;
-}
-
 /* The button for the columns to show stands over the right end of the table's head, outside the frame that cuts off its list. */
 .columns-menu {
   position: relative;
@@ -699,8 +715,23 @@ select:disabled {
   height: 26px;
 }
 
-.grid.chosen thead th:last-child {
-  padding-right: 40px;
+/* A list wider than the window goes by under the button, headings and all: they end at it, and are not read through it. */
+.columns-menu:has(+ .sheet-table) .field-menu {
+  background: var(--paper);
+  box-shadow: 0 0 0 4px var(--paper);
+}
+
+.grid.chosen:not(.inner) thead th:last-child {
+  padding-right: 46px;
+}
+
+/* The lines of a form may be scrolled sideways under it, so there it has a strip of its own beside them. */
+.columns-menu + .lines-frame {
+  margin-right: 34px;
+}
+
+.lines > .columns-menu .field-menu {
+  right: 0;
 }
 
 /* A column is never narrower than its longest word, so that no short one ("Available") is broken in two. */
@@ -710,7 +741,40 @@ select:disabled {
 
 /* A box to choose a record in shows some of the name, where many columns ask for room. */
 .lines-frame td .rel {
-  min-width: 150px;
+  min-width: 90px;
+}
+
+/* The first column says what the line is about: it gets the most of that room. */
+.lines-frame td:is(:first-child, .grip-cell + td, .check + td) :is(.rel, .f-read) {
+  min-width: 130px;
+}
+
+/* A number is never cut, however many columns there are: its box is as wide as what stands in it. */
+.lines-frame td .f-input.num {
+  display: block;
+  width: auto;
+  min-width: 64px;
+  margin-left: auto;
+  padding-right: 0; /* it ends where its head does, and the numbers that are only read */
+  field-sizing: content;
+  appearance: textfield;
+}
+
+.lines-frame td .f-input.num::-webkit-inner-spin-button {
+  display: none; /* its room would push the number away from its end */
+}
+
+@supports not (field-sizing: content) {
+  .lines-frame td .f-input.num {
+    width: 100%;
+    min-width: 100px;
+  }
+}
+
+/* Of a name of several words over a column the words stand above each other before the lines have to be scrolled. */
+.lines-frame .grid.inner th {
+  vertical-align: bottom;
+  white-space: normal;
 }
 
 /* Lists, and lines on a form, read as a table, not as rows of boxes: a cell shows its frame only where one points or types,
@@ -831,16 +895,14 @@ select:disabled {
   padding-right: 46px;
 }
 
+/* The matches under a box: over everything, at the place MatchList.vue gives them. */
 .rel-list {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  right: 0;
-  z-index: 20;
-  max-height: 260px;
+  position: fixed;
+  inset: auto;
   overflow-y: auto;
-  margin-top: 2px;
+  margin: 0;
   padding: 4px;
+  color: inherit;
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: var(--radius);

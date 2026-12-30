@@ -1,17 +1,34 @@
 // What the screens take out of a view's XML.
-import { holds, written } from './pyexpr.js'
+import { holds, namesAsked, written } from './pyexpr.js'
 import { findAll, walk } from './xml.js'
 
-// The fields a view shows, by name, for asking the server for just those.
-// The list inside a one2many field belongs to the other model and is left out.
-export function fieldNames(arch) {
-  const names = []
-  for (const node of findAll(arch, 'field', ['field'])) {
-    if (node.attrs.name && !names.includes(node.attrs.name)) {
-      names.push(node.attrs.name)
-    }
-  }
-  return names
+const ASKING = ['invisible', 'column_invisible', 'readonly', 'required', 'domain', 'context']
+// What may be chosen in a field: what the view says there, else what the model does, as in Odoo.
+export const domainOf = (attrs, field) => attrs.domain || (field && field.domain) || ''
+// The names an element's conditions, domain and context ask for (pyexpr.js namesAsked).
+const askedBy = ({ tag, attrs }, fields) =>
+  [
+    ...Object.entries(attrs)
+      .filter(([key]) => ASKING.includes(key) || key.startsWith('decoration-'))
+      .map(([, text]) => text),
+    tag === 'field' && Object.hasOwn(fields, attrs.name) ? domainOf(attrs, fields[attrs.name]) : '',
+  ].map(namesAsked)
+
+// The names a view's conditions ask for, without those of the lists inside its fields but for what these ask of their `parent`.
+export function askedNames(arch, fields = {}) {
+  const nodes = [arch, ...walk(arch, ['field'])]
+  const inside = nodes.filter((node) => node.tag === 'field').flatMap((node) => node.children.flatMap((view) => [view, ...walk(view)]))
+  const own = nodes.flatMap((node) => askedBy(node, fields)).flatMap((names) => names.own)
+  const ofParent = inside.filter((node) => node.tag).flatMap((node) => askedBy(node, {})).flatMap((names) => names.parent)
+  return [...new Set([...own, ...ofParent])]
+}
+
+// The fields a view needs, by name, for asking the server for just those: the ones it shows, then the ones its conditions
+// name without showing them, as Odoo adds them. Names that are no field are among them: the callers know the fields.
+// The list inside a one2many field belongs to the other model and is left out, but for what it asks of its `parent`.
+export function fieldNames(arch, fields = {}) {
+  const shown = findAll(arch, 'field', ['field']).map((node) => node.attrs.name)
+  return [...new Set([...shown.filter(Boolean), ...askedNames(arch, fields)])]
 }
 
 // The columns of a list: [{ name, label, field, widget, sum, node }]. `names`: what column_invisible may name, for the lines
@@ -31,12 +48,15 @@ export function listColumns(arch, fields, names = {}) {
   return columns
 }
 
-// The fields a list has to ask for to draw its columns; one that is typed in also needs the fields it
-// hides, which its columns' conditions name (readonly="state == 'done'").
+// The fields a list has to ask for to draw its columns.
 export const columnNames = (columns) => columns.map((column) => column.name)
 // Whether the cell of a record in this column stays empty: invisible="..." of a column is asked of each record, as in Odoo.
 export const isCellEmpty = (column, values) => holds(column.node.attrs.invisible, values)
-export const rowNames = (arch, fields) => fieldNames(arch).filter((name) => Object.hasOwn(fields, name) && fields[name].type !== 'binary')
+const lightOnes = (names, fields) => names.filter((name) => Object.hasOwn(fields, name) && fields[name].type !== 'binary')
+// Those of a list that is typed in: also the fields it hides.
+export const rowNames = (arch, fields) => lightOnes(fieldNames(arch, fields), fields)
+// Those of a list that is only read: its columns, and what their conditions name (invisible="state == 'done'").
+export const readNames = (arch, columns, fields) => [...new Set([...columnNames(columns), ...lightOnes(askedNames(arch), fields)])]
 
 // What a list or form offers of what the user may do: a view can leave out making, changing or
 // deleting (`create="0"`, `edit="0"`, `delete="0"`, as Odoo's views do) and never adds to it.
@@ -59,6 +79,7 @@ function jsonAttr(node, name) {
 }
 
 const TEXTS = ['char', 'text', 'html']
+const LINKS = ['many2one', 'one2many', 'many2many']
 const MOMENTS = ['date', 'datetime']
 
 // Puts one <filter> where it belongs: a way to group, a filter by a date, or conditions of its own.
@@ -99,7 +120,8 @@ export function searchParts(arch, fields, names = {}) {
     if (!field || !field.searchable) {
       continue
     }
-    if (TEXTS.includes(field.type)) {
+    // Typed text means the view's first field too when that is a link (the product of moved goods), as in Odoo.
+    if (TEXTS.includes(field.type) || (!parts.fields.length && LINKS.includes(field.type))) {
       parts.textFields.push(field.name)
     }
     if (!parts.fields.some((one) => one.name === field.name)) {

@@ -1,17 +1,22 @@
 // Keeping parts of a screen from people while roles and apps go (KeptRoles.h).
 #include "Changes.h"
+#include "Checks.h"
 #include "KeptRoles.h"
+#include "KeptThings.h"
+#include "Layer.h"
 #include "Screen.h"
 #include "studio/Documents.h"
 
 #include <Strata/Base.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -19,8 +24,7 @@ using namespace Strata;
 
 namespace
 {
-	constexpr uint32_t MostVersions = 100; // read of one screen, as many as its history tells of
-	constexpr const char* Elsewhere = "";  // stands for the parts of the apps something may be in without a change that says so
+	constexpr const char* Elsewhere = ""; // stands for the parts of the apps something may be in without a change that says so
 
 	bool KeepsToRoles(const Studio::FDocument& Change)
 	{
@@ -34,13 +38,14 @@ namespace
 		return Studio::ListOf(Change, "roles", None);
 	}
 
-	// Whether two changes are about parts of the same kind and name. Their numbers are not asked: a part without a name gets
-	// another one as soon as something of its kind comes or goes before it.
+	// Whether two changes are about parts of the same kind and name, in the same table where they are columns. Their numbers are not
+	// asked: a part without a name gets another one as soon as something of its kind comes or goes before it.
 	bool IsSamePart(const Studio::FDocument& One, const Studio::FDocument& Other)
 	{
 		const Studio::FDocument Mine = Studio::PlaceOf(One, "what");
 		const Studio::FDocument Theirs = Studio::PlaceOf(Other, "what");
-		return Studio::TextOf(Mine, "tag") == Studio::TextOf(Theirs, "tag") && Studio::TextOf(Mine, "name") == Studio::TextOf(Theirs, "name");
+		return std::ranges::all_of(std::array<const char*, 3>{{"tag", "name", "lines"}}, [&](const char* Key)
+		{ return Studio::TextOf(Mine, Key) == Studio::TextOf(Theirs, Key); });
 	}
 
 	// Follows a list of changes: what each puts where, and which roles that asks for by what it is put into.
@@ -144,6 +149,10 @@ namespace
 		{
 			const Studio::FDocument& Change = Changes[At];
 			const std::string Doing = Studio::TextOf(Change, "do");
+			if ((Doing == "add" || Doing == "move") && !Studio::TextOf(Studio::PlaceOf(Change, "at"), "lines").empty())
+			{
+				return; // a column stays in its table, and what that is kept to holds for it: a field of the form has the same name, not its roles
+			}
 			if (Doing == "add")
 			{
 				const std::string Element = KeyOf(Studio::PlaceOf(Change, "new"), 1);
@@ -268,41 +277,55 @@ namespace
 
 	bool IsRoleThere(const FEnv& System, const std::string& Role)
 	{
-		const FRecordset Found = System.Ref(Role, false);
-		// One that was deleted keeps the name it was exported by.
-		return !Found.IsEmpty() && Found.Model() == "res.groups" && !Found.Exists().IsEmpty();
+		return !Studio::RoleCalled(System, Role).IsEmpty();
 	}
 
-	// The versions of a screen that were published, the newest first, which is what is published now.
-	FRecordset PublishedOn(const FRecordset& View, uint32_t Most)
+	// What the parts are called that these changes keep to roles.
+	std::set<std::string> NamesKept(const std::vector<Studio::FDocument>& Changes)
 	{
-		return Base::Search(View.Env()["studio.screen"], FDomain{{.Field = "view_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(View.Id())}, {.Field = "state", .OperatorCode = ST_NE, .Value = "draft"}}.OrderBy("number desc").Limit(Most));
+		std::set<std::string> Out;
+		for (const Studio::FDocument& Change : Changes)
+		{
+			Out.insert(Studio::TextOf(Studio::PlaceOf(Change, "what"), "name"));
+		}
+		return Out;
 	}
 
-	// All that a version of a screen, or none, keeps to roles, where that is now.
-	Studio::FDocument KeptIn(const FRecordset& Version)
+	// All that a version of a screen, or none, keeps to roles, where that is now. `For`: the changes it is compared with. A version from
+	// before gives columns their number among all fields of a name, and is asked which one it means where these are about that name.
+	Studio::FDocument KeptIn(const FRecordset& Version, const Studio::FLook& Look, const std::vector<Studio::FDocument>& For)
 	{
-		const Studio::FDocument Had = Version.IsEmpty() ? Studio::FDocument::array() : Studio::Standing(Version)["content"];
+		const Studio::FDocument Had = Version.IsEmpty() ? Studio::FDocument::array() : Studio::WithLines(Look, Studio::Standing(Version)["content"], NamesKept(For));
 		return FPlacing(Had).Keeping();
 	}
 
-	// Those of these changes that keep a part to a role which is not there, unless a version that was published kept that part to
-	// the same roles.
-	std::vector<Studio::FDocument> KeptAnew(const FRecordset& View, const Studio::FDocument& Changes)
+	// Those of a list of changes that keep a part to a role which is not there.
+	std::vector<Studio::FDocument> KeptToGone(const FEnv& System, const Studio::FDocument& Changes)
 	{
-		std::vector<Studio::FDocument> New;
-		std::ranges::copy_if(Changes, std::back_inserter(New), [&](const Studio::FDocument& Change)
+		std::vector<Studio::FDocument> Out;
+		std::ranges::copy_if(Changes, std::back_inserter(Out), [&](const Studio::FDocument& Change)
 		{ return std::ranges::any_of(Studio::RolesNamed(Change), [&](const std::string& Role)
-		  { return !IsRoleThere(View.Env(), Role); }); });
-		if (!New.empty()) // untested (always so): it only spares reading the versions
+		  { return !IsRoleThere(System, Role); }); });
+		return Out;
+	}
+
+	// The same without those whose part a version that was published kept to the same roles. Where there are any, each of the
+	// `Changes` that is about a column says of which lines afterwards.
+	std::vector<Studio::FDocument> KeptAnew(const FRecordset& View, const Studio::FLook& Look, Studio::FDocument& Changes)
+	{
+		std::vector<Studio::FDocument> New = KeptToGone(View.Env(), Changes);
+		if (New.empty()) // untested (always so): it only spares reading the screen and the versions
 		{
-			for (const FRecordset&& Version : PublishedOn(View, MostVersions))
-			{
-				const Studio::FDocument Kept = KeptIn(Version);
-				std::erase_if(New, [&](const Studio::FDocument& Change)
-				{ return std::ranges::any_of(Kept, [&](const Studio::FDocument& Had)
-				  { return IsSamePart(Had, Change) && ListedRoles(Had) == ListedRoles(Change); }); });
-			}
+			return New;
+		}
+		Changes = Studio::WithLines(Look, Changes, NamesKept(New));
+		New = KeptToGone(View.Env(), Changes);
+		for (const FRecordset&& Version : Studio::PublishedOn(View))
+		{
+			const Studio::FDocument Kept = KeptIn(Version, Look, New);
+			std::erase_if(New, [&](const Studio::FDocument& Change)
+			{ return std::ranges::any_of(Kept, [&](const Studio::FDocument& Had)
+			  { return IsSamePart(Had, Change) && ListedRoles(Had) == ListedRoles(Change); }); });
 		}
 		return New;
 	}
@@ -333,9 +356,10 @@ namespace
 	}
 } // namespace
 
-std::string Studio::MissingRole(const FRecordset& View, const FDocument& Changes)
+std::string Studio::MissingRole(const FRecordset& View, const FLook& Look, const FDocument& Changes)
 {
-	for (const FDocument& Change : KeptAnew(View, Changes))
+	FDocument Asked = Changes;
+	for (const FDocument& Change : KeptAnew(View, Look, Asked))
 	{
 		for (const std::string& Role : RolesNamed(Change))
 		{
@@ -348,17 +372,17 @@ std::string Studio::MissingRole(const FRecordset& View, const FDocument& Changes
 	return "";
 }
 
-Studio::FDocument Studio::WithRolesThere(const FRecordset& View, const FDocument& Changes)
+Studio::FDocument Studio::WithRolesThere(const FRecordset& View, const FLook& Look, const FDocument& Asked)
 {
-	const std::vector<FDocument> New = KeptAnew(View, Changes);
-	FDocument Out = Changes;
+	FDocument Changes = Asked;
+	const std::vector<FDocument> New = KeptAnew(View, Look, Changes);
 	if (New.empty())
 	{
-		return Out;
+		return Changes;
 	}
-	const FDocument Published = KeptIn(PublishedOn(View, 1));
+	const FDocument Published = KeptIn(PublishedOn(View, 1), Look, New);
 	const FPlacing Placing(Changes);
-	Out = FDocument::array();
+	FDocument Out = FDocument::array();
 	const auto KeepAsPublished = [&](const FDocument& Change)
 	{
 		for (const FDocument& Kept : AsPublished(Change, Published))

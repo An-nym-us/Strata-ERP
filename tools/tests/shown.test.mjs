@@ -27,6 +27,9 @@ const AGREED = {
   'third_party cl': ['4061', '4127', '4242', '4244', '4365', '4389', '4456', '4464', '4548', '5039', '5286', ...ANALYZED],
   'third_party clang': ['unsafe-buffer-usage', 'unsafe-buffer-usage-in-libc-call', 'old-style-cast', 'sign-conversion', 'zero-as-null-pointer-constant', 'implicit-void-ptr-cast', 'reserved-identifier', 'reserved-macro-identifier', 'extra-semi-stmt', 'double-promotion', 'comma', 'missing-prototypes', 'nrvo', 'switch-enum', 'cast-qual', 'float-equal', 'unused-macros', 'implicit-int-conversion', 'cast-align', 'covered-switch-default', 'unused-member-function', 'shorten-64-to-32', 'bad-function-cast', 'tautological-unsigned-enum-zero-compare', 'implicit-int-float-conversion', 'missing-variable-declarations', 'used-but-marked-unused', 'vla', 'declaration-after-statement', 'unreachable-code-break', 'nonportable-system-include-path', 'exit-time-destructors', 'global-constructors', 'assign-enum', 'documentation-unknown-command', 'shadow', 'float-conversion', 'switch-default', 'language-extension-token', 'implicit-enum-enum-cast'],
   'third_party gcc': ['sign-conversion', 'suggest-attribute=malloc', 'arith-conversion', 'useless-cast', 'double-promotion', 'missing-declarations', 'effc++', 'float-equal', 'conversion', 'switch-enum', 'cast-qual', 'strict-overflow', 'unused-macros', 'null-dereference', 'cast-align', 'redundant-tags', 'nrvo', 'zero-as-null-pointer-constant', 'unused-const-variable', 'redundant-decls', 'format-truncation', 'switch-default', 'sign-compare', 'shadow', 'enum-conversion', 'multiple-inheritance', 'stack-protector'],
+  'barcodes cl': ['4242', '4365', '4625', '4626', '4668', '4800', '5219', '5246', '6239', '6323', '26429', '26440', '26446', '26451', '26472', '26473', '26481', '26482', '26490', '26493', '26494', '26496', '26497', '26814', '28020'],
+  'barcodes clang': ['old-style-cast', 'unsafe-buffer-usage', 'unsafe-buffer-usage-in-libc-call', 'sign-conversion', 'missing-braces', 'double-promotion', 'shadow-uncaptured-local', 'float-conversion', 'comma', 'shorten-64-to-32', 'documentation-unknown-command', 'extra-semi-stmt', 'implicit-int-float-conversion', 'nrvo', 'implicit-int-conversion'],
+  'barcodes gcc': ['missing-braces', 'old-style-cast', 'sign-conversion', 'effc++', 'strict-overflow', 'shadow', 'conversion', 'unused-const-variable', 'double-promotion', 'arith-conversion', 'noexcept', 'nrvo'],
   'domain_signs gcc': ['effc++'],
   'json_library gcc': ['strict-overflow'],
   'standard_sort gcc': ['strict-overflow'],
@@ -84,6 +87,7 @@ test('the list holds the names the owner agreed to, each in its place, and none 
   assert.deepEqual(inOrder(listed), inOrder(AGREED))
   assert.deepEqual(SHOWN.places, {
     third_party: ['third_party/pugixml/', 'third_party/miniz/', 'third_party/libharu/'],
+    barcodes: ['third_party/zxing/'],
   })
   assert.deepEqual(SHOWN.files, {
     domain_signs: ['include/Strata/sdk/SdkEnv.h'],
@@ -291,7 +295,7 @@ test('the build files turn everything on and stop at all that the list does not 
   assert.match(cmake, /list\(APPEND link -Wl,--fatal-warnings\)/u)
   assert.match(cmake, /if\(type STREQUAL "SHARED_LIBRARY"\)[^\n]*\n\s+list\(APPEND link -gz\)/u) // without it stock.so of gcc is larger than any library the host takes
   // The tests' precompiled header is read like any other file (947): said once the compilers are known, before a target or a fuzz build is made.
-  assert.match(read('CMakeLists.txt'), /^project\(strata C CXX\)\n[^(]*(?:\nset\(CMAKE_CXX_\w+ \w+\)|\n#.*)*\nset\(CMAKE_PCH_PROLOGUE ""\)$/mu)
+  assert.match(read('CMakeLists.txt'), /^project\(strata VERSION \$\{strata_version\} LANGUAGES C CXX\)\n[^(]*(?:\nset\(CMAKE_CXX_\w+ \w+\)|\n#.*)*\nset\(CMAKE_PCH_PROLOGUE ""\)$/mu)
   // 5045 is only shown, so what guards the places it names is on wherever a release or a check is built: by default, and nobody asks for less.
   assert.match(cmake, /^set\(STRATA_PROTECT "all" CACHE STRING /mu)
   for (const file of ['.github/workflows/ci.yml', 'tools/test.ps1', 'tools/build.bat', 'tools/fuzz.ps1', 'tools/noticed.mjs']) {

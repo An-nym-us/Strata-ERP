@@ -7,6 +7,17 @@
 #include "Sdk.h" // IWYU pragma: export
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <initializer_list>
+#include <iterator>
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Strata::Base
 {
@@ -41,6 +52,14 @@ namespace Strata::Base
 	// left out of it because they do not fit (a layer's, or written optional="1"), each {"view": id, "name": of the view,
 	// "change": which of its changes, the first being 0, or -1 for all of them, "at": the element it is written as, "why"}.
 	inline constexpr TMethod<FVals(int64_t, std::string_view)> WholeView{"_whole_view"}; // since 18
+	// Whether window actions (ir.actions.act_window) are there for the user of their environment: each still exists, they may
+	// read what it opens, and its domain names no field kept from them. No for none. For an app that names windows to somebody
+	// or lets them choose one: the client gets no other. Under Sudo() every window that exists is there.
+	inline constexpr TMethod<bool()> IsWindowThere{"_is_window_there"};
+	// Whether the user holds one of these roles (res.groups) in any company they work in, as a menu, a screen or an action kept
+	// for roles asks it: what it opens is checked record by record. FEnv::HasGroup asks more: that the role counts in every one.
+	// No for none. True under Sudo().
+	inline constexpr TMethod<bool()> IsRoleHeldAnywhere{"_is_role_held_anywhere"};
 
 	// Defaults any field can take: Date("day").DefaultFrom("_default_today").
 	inline constexpr TMethod<FValue()> DefaultToday{"_default_today"};     // today's date
@@ -165,8 +184,9 @@ namespace Strata
 
 	namespace Detail
 	{
-		// The values of a row's keys as whole numbers: a link is its id, none is 0 (AddByKey).
-		inline std::vector<int64_t> KeyOfRow(const FVals& Row, std::initializer_list<std::string_view> Keys)
+		// The values of a row's keys, or of a record's, as whole numbers: a link is its id, none is 0 (AddByKey).
+		template <class T>
+		std::vector<int64_t> KeyOfRow(const T& Row, const std::vector<std::string_view>& Keys)
 		{
 			std::vector<int64_t> Key;
 			for (const std::string_view Field : Keys)
@@ -181,56 +201,179 @@ namespace Strata
 			}
 			return Key;
 		}
-	} // namespace Detail
-
-	inline FRecordset FRecordset::AddByKey(std::initializer_list<std::string_view> Keys, std::initializer_list<std::string_view> Amounts, const std::vector<FVals>& Rows) const
-	{
-		const FEnv Where = Env();
-		// Each row's key, and the rows in the order of their keys:
-		// two who add to the same keys take them in one order, and neither waits for the other in a circle.
-		std::vector<std::pair<std::vector<int64_t>, size_t>> Ordered;
-		Ordered.reserve(Rows.size());
-		for (const FVals& Row : Rows)
+		using FKeyOfRow = std::vector<int64_t>;
+		// "The key fields hold these values."
+		inline FDomain HoldsKey(const std::vector<std::string_view>& Keys, const FKeyOfRow& Key)
 		{
-			Ordered.emplace_back(Detail::KeyOfRow(Row, Keys), Ordered.size());
-		}
-		std::ranges::stable_sort(Ordered);
-		std::vector<st_id> Made(Rows.size(), 0);
-		for (const auto& [Key, Row] : Ordered)
-		{
-			std::string Name = "add by key: " + Model();
 			FDomain Same;
 			auto Next = Key.begin();
 			for (const std::string_view Field : Keys)
 			{
-				Name += " " + std::to_string(*Next);
 				Same = Same && FDomain{{.Field = Field, .OperatorCode = ST_EQ, .Value = ((*Next) != 0) ? FValue(*Next) : FValue()}};
 				++Next;
 			}
-			// The order things are held in: a record that is there is only added to, which holds its row (AddTo); the key is held
-			// only to make one, and looked for again under it, as whoever made one meanwhile has saved it. So who holds the row
-			// of a key and adds to it never waits for the key while the key's holder waits for that row.
-			// review: two keys held in opposite orders across calls still wait for each other in turn, as any two rows do
-			// access: a key's record is looked for as the system, archived too, so that one hidden from the caller is not made twice
-			const FDomain Looked = Same.WithArchived().Limit(1);
-			std::vector<st_id> Found = Base::Search(Sudo(), Looked).Ids();
-			if (Found.empty())
-			{
-				Where.LockKey(Name); // whoever adds to this key after it finds what it made
-				Found = Base::Search(Sudo(), Looked).Ids();
-			}
-			if (Found.empty())
-			{
-				Made.at(Row) = Base::Create(*this, Rows.at(Row)).Ids().at(0);
-				continue;
-			}
-			for (const std::string_view Amount : Amounts)
-			{
-				const FValue Value = Rows.at(Row).Get(Amount);
-				Browse(Found.data(), 1).AddTo(Amount, {Value.IsNull() ? 0.0 : Value.AsFloat()});
-			}
-			Made.at(Row) = Found.at(0);
+			return Same.WithArchived();
 		}
-		return Browse(Made);
+		// The record of each key, the first of several, looked for together: those that have, in each field, the value of some key.
+		// review: which key a record found has is read as it may have been read before: another transaction that gives a record another
+		// key meanwhile, one that is asked for here too, is noticed by nobody. Nothing in Strata changes the key of such a record
+		inline std::map<FKeyOfRow, st_id> RecordsByKey(const FRecordset& All, const std::vector<std::string_view>& Keys, const std::set<FKeyOfRow>& Wanted)
+		{
+			std::map<FKeyOfRow, st_id> Found;
+			if (Wanted.size() == 1)
+			{
+				for (const st_id Id : Base::Search(All, HoldsKey(Keys, *Wanted.begin()).Limit(1)).Ids())
+				{
+					Found.emplace(*Wanted.begin(), Id);
+				}
+				return Found;
+			}
+			FDomain Near;
+			size_t At = 0;
+			for (const std::string_view Field : Keys)
+			{
+				std::set<st_id> Values;
+				for (const FKeyOfRow& Key : Wanted)
+				{
+					Values.insert(Key.at(At));
+				}
+				const FDomain None{{.Field = Field, .OperatorCode = ST_EQ, .Value = FValue()}};
+				const bool bNone = Values.erase(0) != 0;
+				const FDomain Some{{.Field = Field, .OperatorCode = ST_IN, .Value = FValue::Ids(std::vector<st_id>(Values.begin(), Values.end()))}};
+				Near = Near && (bNone ? None || Some : Some);
+				++At;
+			}
+			for (const FRecordset&& Record : Base::Search(All, Near.WithArchived()))
+			{
+				const FKeyOfRow Key = KeyOfRow(Record, Keys);
+				if (Wanted.contains(Key))
+				{
+					Found.emplace(Key, Record.Id());
+				}
+			}
+			return Found;
+		}
+
+		// One call of AddByKey: the rows, their keys, and the record of each key as far as it is known.
+		class FAddingByKey
+		{
+		public:
+			FAddingByKey(const FRecordset& InModel, std::initializer_list<std::string_view> InKeys, std::initializer_list<std::string_view> InAmounts, const std::vector<FVals>& InRows)
+				: Model(InModel), Keys(InKeys), Amounts(InAmounts), Rows(InRows)
+			{
+				KeyOf.reserve(Rows.get().size());
+				for (const FVals& Row : Rows.get())
+				{
+					KeyOf.push_back(KeyOfRow(Row, Keys));
+				}
+				const std::set<FKeyOfRow> Wanted(KeyOf.begin(), KeyOf.end());
+				for (auto Next = Wanted.begin(); Next != Wanted.end();)
+				{
+					std::set<FKeyOfRow> Some;
+					for (; Next != Wanted.end() && Some.size() < KeysAtOnce; ++Next)
+					{
+						Some.insert(*Next);
+					}
+					// access: a key's record is looked for as the system, archived too, so that one hidden from the caller is not made twice
+					const std::map<FKeyOfRow, st_id> Found = RecordsByKey(Model.Sudo(), Keys, Some);
+					Known.insert(Found.begin(), Found.end());
+				}
+			}
+			// Records that are there are only added to, which holds their rows (AddTo), before any key is held.
+			// review: whoever finds under a key a record made meanwhile waits for its row holding that key; one who holds the
+			// row and wants an earlier key waits in turn. PostgreSQL ends such a circle, and the request is done again
+			std::vector<st_id> Run()
+			{
+				std::vector<size_t> ToAdd;
+				std::map<FKeyOfRow, std::vector<size_t>> Missing; // in the order of the keys: two who make the same ones take them in one order
+				for (size_t Row = 0; Row < KeyOf.size(); ++Row)
+				{
+					if (Known.contains(KeyOf.at(Row)))
+					{
+						ToAdd.push_back(Row);
+					}
+					else
+					{
+						Missing[KeyOf.at(Row)].push_back(Row);
+					}
+				}
+				AddRows(ToAdd);
+				AddRows(MakeMissing(Missing));
+				std::vector<st_id> Ids;
+				Ids.reserve(KeyOf.size());
+				for (const FKeyOfRow& Key : KeyOf)
+				{
+					Ids.push_back(Known.at(Key));
+				}
+				return Ids;
+			}
+
+		private:
+			// Each amount to all of their records in one step of the database, which takes them in the order of their ids.
+			void AddRows(const std::vector<size_t>& Which) const
+			{
+				std::vector<st_id> Ids;
+				Ids.reserve(Which.size());
+				for (const size_t Row : Which)
+				{
+					Ids.push_back(Known.at(KeyOf.at(Row)));
+				}
+				for (const std::string_view Amount : Ids.empty() ? std::vector<std::string_view>{} : Amounts)
+				{
+					std::vector<double> Added;
+					Added.reserve(Which.size());
+					for (const size_t Row : Which)
+					{
+						const FValue Value = Rows.get().at(Row).Get(Amount);
+						Added.push_back(Value.IsNull() ? 0.0 : Value.AsFloat());
+					}
+					Model.Browse(Ids).AddTo(Amount, Added);
+				}
+			}
+			// Makes a record for each key that has none. The key is held for it, and its record looked for again under it, as
+			// whoever made one meanwhile has saved it. Gives the rows that are still to be added.
+			std::vector<size_t> MakeMissing(const std::map<FKeyOfRow, std::vector<size_t>>& Missing)
+			{
+				std::vector<size_t> ToAdd;
+				std::vector<FVals> ToMake;
+				std::vector<FKeyOfRow> Made;
+				for (const auto& [Key, Which] : Missing)
+				{
+					std::string Name = "add by key: " + Model.Model();
+					for (const int64_t Value : Key)
+					{
+						Name += " " + std::to_string(Value);
+					}
+					Model.Env().LockKey(Name); // whoever adds to this key after it finds what it made
+					const std::map<FKeyOfRow, st_id> Found = RecordsByKey(Model.Sudo(), Keys, {Key});
+					Known.insert(Found.begin(), Found.end());
+					if (Found.empty())
+					{
+						ToMake.push_back(Rows.get().at(Which.front()));
+						Made.push_back(Key);
+					}
+					ToAdd.insert(ToAdd.end(), std::next(Which.begin(), Found.empty() ? 1 : 0), Which.end());
+				}
+				const std::vector<st_id> New = ToMake.empty() ? std::vector<st_id>{} : Model.CreateMany(ToMake).Ids();
+				for (size_t Index = 0; Index < New.size(); ++Index)
+				{
+					Known.emplace(Made.at(Index), New.at(Index));
+				}
+				return ToAdd;
+			}
+
+			static constexpr size_t KeysAtOnce = 100; // records that have parts of several keys are read along: at the most the square of it
+
+			FRecordset Model;
+			std::vector<std::string_view> Keys, Amounts;
+			std::reference_wrapper<const std::vector<FVals>> Rows;
+			std::vector<FKeyOfRow> KeyOf{};
+			std::map<FKeyOfRow, st_id> Known{};
+		};
+	} // namespace Detail
+
+	inline FRecordset FRecordset::AddByKey(std::initializer_list<std::string_view> Keys, std::initializer_list<std::string_view> Amounts, const std::vector<FVals>& Rows) const
+	{
+		return Browse(Rows.empty() ? std::vector<st_id>{} : Detail::FAddingByKey(*this, Keys, Amounts, Rows).Run());
 	}
 } // namespace Strata

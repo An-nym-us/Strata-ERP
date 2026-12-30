@@ -3,8 +3,12 @@
 
 #include "Documents.h"
 
+#include <cstdint>
+#include <initializer_list>
+#include <map>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Studio
 {
@@ -12,7 +16,11 @@ namespace Studio
 	//   {"do": "move", "what": <place>, "where": "before" | "after" | "inside", "at": <place>}
 	//   {"do": "add", "new": {"tag": "group", "name": "studio_k3f9"}, "where": ..., "at": <place>}
 	//       a field of the screen's model, or an empty group, tabs, tab or heading, whose name begins with studio_. A new filter of a search says
-	//       more: "conditions": [["state", "=", "sale"]] (Conditions.h) or "group_by": "date_order:month"
+	//       more: "conditions": [["state", "=", "sale"]] (Conditions.h) or "group_by": "date_order:month". So does a button of a
+	//       form: what it does (Buttons.h). It stands in the bar at the top or in the box of smart buttons (RequireButtonPlaces),
+	//       and the editor gives a form without one the bar, {"tag": "header", "name": "studio_..."} in a form, or the box,
+	//       {"tag": "box"} in a form or its sheet. An app may bring its own later, so two are not refused. For these alone "where"
+	//       may be "first" as well: before all that is in there
 	//   {"do": "set", "what": <place>, "attribute": "string", "value": "Our words"}     an empty value takes the attribute away
 	//   {"do": "remove", "what": <place>}      a field or a filter: a chart is not drawn from it, a search does not offer it. On
 	//       other screens the editor hides it instead, so that what an app hangs on it still finds it
@@ -20,12 +28,51 @@ namespace Studio
 	//       asks for. Whatever is moved out of the element afterwards keeps them, so an arrangement says its roles last
 	// A <place> names an element: {"tag": "field", "name": "email", "nth": 1}, the nth such element, counted from 1; one
 	// without a name is the nth of its kind. Counted is every one there is, also inside a field (a list of lines). What is kept to
-	// roles or hidden can be an app's own HTML too, which nobody picks: Studio does so after an app moved it (KeptThings.h).
+	// roles or hidden can be an app's own HTML too, which nobody picks: Studio does so after an app moved it (KeptThings.h). The tag
+	// "box" is the box of smart buttons. A button of Studio's goes by its lasting name, also where a published one opens a window.
+	// The columns of the lines within a form, and the list they are in, go by the field that holds the lines, so that another table an
+	// app puts before it changes nothing:
+	//   {"tag": "field", "name": "product_id", "lines": "order_line", "nth": 1}        a column
+	//   {"tag": "list", "lines": "order_line", "nth": 1}                               the list, to set what can be done in it
+	// A new column is put "inside" such a list, or beside a column of it; a column never leaves its list. Lines within lines have no place.
+	//
+	// "set" says words, what a chart is drawn from, and what stands in Settings of Changes.cpp: how a field looks ("widget"), whether
+	// people type in the rows ("editable"), whether "New" is there ("create"). For what is so only at times there is:
+	//   {"do": "when", "what": <place>, "attribute": "invisible" | "required" | "readonly",
+	//    "rules": [["state", "in", ["cancel"]], ["amount", ">", 5]], "any": false, "beside": true}
+	//       "invisible" says when the thing is SHOWN, the other two when the field is so. One to five rules about fields of the same
+	//       records (on a column: of the line), which all have to hold, or one of them where "any" is true. What the app says there goes on
+	//       to count beside it, unless "beside" is false. The kinds of rules for each kind of field are in ScreenRules.cpp:
+	//       "in" and "not in" for choices and links to one record, "=" with true or false for a yes or no, "=" and "!=" for a line of
+	//       text, those and < <= > >= for numbers, days and moments, and ["name", "!=", false] for what is filled in, "=" for what is not
+	//   {"do": "bar", "what": {"tag": "kanban", "nth": 1}, "field": "state", "tones": {"done": "success"}, "sum": "amount"}
+	//       the bar over the columns of a board: a choice, a colour for each of its values (success, warning, danger, info), and a
+	//       number that is added up, which may be left out. "field": "" takes the app's own bar away. One at the most
+	// These tidy a screen and protect nothing: a client works them out, and nothing but this screen keeps to them.
+	//
+	// Of a printed document (a view of the kind "document") the parts are "document", "title", "group", "field", "list" (of a table)
+	// and "p" (words). What can be done with them is another list, in PaperChanges.cpp. "move" and "roles" are as above, "remove"
+	// takes every part but the whole, "set" takes "string", "nolabel", "widget" and, of the whole, "address". Beside them:
+	//   {"do": "add", "new": {"tag": "p", "name": "studio_k3f9", "text": "Thank you."}, ...}
+	//   {"do": "add", "new": {"tag": "group", "name": "studio_k3f9", "kind": "facts" | "totals"}, ...}
+	//   {"do": "add", "new": {"tag": "field", "name": "line_ids", "columns": ["product_id", "quantity"]}, ...}     a table
+	//   {"do": "say", "what": <p>, "text": "...", "rules": [...]}     other words in its place; "rules": the condition it had
+	//   {"do": "when", "what": <place>, "rules": [["state", "=", "sale"]]}     printed only then (PrintRulesText); no rules: always
+	// Columns go by their number there, and no place says "lines".
+	inline constexpr std::string_view PaperKind = "document";
 
 	inline constexpr size_t MostChanges = 1000; // an element of a view holds no more than this, and each change is one within <data>
 
 	// The XML of the inheriting view that makes these changes, empty for none. A change that is not one of the above is refused.
-	std::string LayerOf(const FDocument& Changes);
+	// `Kind`: of the view that is changed ("form", "document"), which decides which of them there are.
+	// `Opens`: the number of the window each new button opens, by the button's name (WriteActions in Buttons.h). It is said
+	// last, so that every change finds the button by its name; without it, to try or to look at the screen, the button does nothing.
+	std::string LayerOf(const FDocument& Changes, std::string_view Kind, const std::map<std::string, int64_t>& Opens = {});
+
+	[[noreturn]] void RefuseChange();
+
+	// Refuses a document that says anything else than these.
+	void RequireOnly(const FDocument& Document, std::initializer_list<std::string_view> Known);
 
 	// The place a change names under `Key`; a change without one is refused.
 	FDocument PlaceOf(const FDocument& Change, const char* Key);
@@ -33,7 +80,8 @@ namespace Studio
 	// Whether something can be put into an element of this kind.
 	bool CanHold(std::string_view Tag);
 
-	// Whether an element of this kind can be kept to roles: all but those a screen, or the list inside a field, begins with.
+	// Whether an element of this kind can be kept to roles: all but those a screen, or the list inside a field, begins with, and the
+	// title of a document, without which the others would have a paper that has no name.
 	bool CanBeKept(std::string_view Tag);
 
 	// Every role a change names.

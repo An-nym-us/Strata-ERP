@@ -1,9 +1,15 @@
 // The website and its pages (Page.h): their addresses, who may arrange them, and what publishing one does.
 #include "Page.h"
 #include "Addresses.h"
+#include "Brought.h"
 #include "Drawings.h"
 #include "FirstPage.h"
+#include "FormRules.h"
 #include "Languages.h"
+#include "PageChanges.h"
+#include "PageDrawing.h"
+#include "PageTold.h"
+#include "Picture.h"
 #include "Strata/Model.h"
 #include "studio/Documents.h"
 #include "website/Content.h"
@@ -25,18 +31,10 @@ namespace
 	constexpr size_t LongestName = 1000;        // bytes; it stands in the menu, the heading of the window and the shared links
 	constexpr size_t LongestDescription = 1000; // bytes; search engines show the first 160 letters or so
 
-	void RequireEditorRole(const FEnv& Env)
-	{
-		if (!Env.HasGroup("website.group_website_editor"))
-		{
-			throw FAccessError(LOCTEXT("OnlyEditors", "Only an editor of the website arranges its pages."));
-		}
-	}
-
 	// Refuses who may not arrange this record of the website, and one that is not there.
 	void RequireEditorOf(const FRecordset& Thing, const FLocText& Missing)
 	{
-		RequireEditorRole(Thing.Env());
+		Website::RequireEditorRole(Thing.Env());
 		if (Thing.Exists().IsEmpty())
 		{
 			throw FMissingError(Missing);
@@ -94,10 +92,20 @@ namespace
 		return Base::SearchCount(Page.Env().Sudo()["website.page.version"], {{.Field = "page_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Page.Id())}, {.Field = "state", .OperatorCode = ST_NE, .Value = "draft"}}) > 0;
 	}
 
-	// Visitors see a page that is published. One that is to wait for its moment must not be among them.
-	void RequireNotShown(const FRecordset& Pages, const FVals& Vals)
+	// A moment as somebody sent it; this one for what is none, which the field refuses.
+	FDatetimeValue MomentIn(const FValue& Said)
 	{
-		const bool bWaits = !Vals.Get("publish_at").IsNull();
+		FDatetimeValue Out = Said.AsDatetime();
+		return !Said.IsText() || FDatetimeValue::Parse(Said.AsStr(), Out) ? Out : FDatetimeValue::Now();
+	}
+
+	// Visitors see a page that is published: one that is to wait for its moment must not be among them. And a moment that is past
+	// is none to wait for, as the page would go public at once.
+	void RequireCanWait(const FRecordset& Pages, const FVals& Vals)
+	{
+		constexpr int64_t ClocksDiffer = int64_t{2} * 60 * 1000000; // microseconds: the browser's clock is not the server's
+		const FValue Moment = Vals.Get("publish_at");
+		const bool bWaits = !Moment.IsNull();
 		for (const FRecordset&& Page : Pages)
 		{
 			if (bWaits && Page.Get("is_published").AsBool())
@@ -105,6 +113,35 @@ namespace
 				throw FUserError(LOCTEXT("ShownAlready", "Visitors see this page already. Take it down first, then say when it goes public."));
 			}
 		}
+		// untested (< as <=): no test meets the very microsecond
+		if (bWaits && MomentIn(Moment).Micros < FDatetimeValue::Now().Micros - ClocksDiffer)
+		{
+			throw FUserError(LOCTEXT("PastMoment", "This time is past. Choose a later one."));
+		}
+	}
+
+	// The picture for shared links in these values must be there, unless it was that before.
+	void RequireSharedPicture(const FEnv& Env, const FVals& Vals, std::string_view Before)
+	{
+		if (const std::string Key(Website::StoredPictureKey(Vals.Get("picture").AsStr())); !Key.empty())
+		{
+			Website::RequirePictures(Env, {{Key, LOCTEXT("SharedLinks", "Shared links").ToString()}}, Before);
+		}
+	}
+
+	// What the caller had of a thing until now: `Published`, and their own draft. `Link`: the field that leads to the thing. The
+	// thing is kept to the caller first, by the name FStudioVersion::KeepToOneself has for it: publishing does so before it looks
+	// at the pictures, and in another order two people could wait for each other.
+	std::string HeldBefore(const FRecordset& Versions, std::string_view Link, int64_t Thing, std::string Published)
+	{
+		// untested (always so): only two requests in the same instant need it
+		Versions.Env().LockKey("arranging " + std::string(Versions.Model()) + " " + std::to_string(Thing));
+		// access: the caller's own draft alone, after RequireEditor
+		for (const FRecordset&& Draft : Base::Search(Versions.Env().Sudo()[Versions.Model()], FDomain{{.Field = Link, .OperatorCode = ST_EQ, .Value = FValue::Ref(Thing)}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "draft"}, {.Field = "author_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Versions.Env().Uid())}}))
+		{
+			Published.append(Draft.Get("content").AsStr());
+		}
+		return Published;
 	}
 } // namespace
 
@@ -112,10 +149,12 @@ FRecordset FWebsitePage::OnCreate_Implementation(FSuper Super, FVals Vals)
 {
 	CheckAccess(EPerm::Create); // first: addresses are looked after as the system
 	RequirePublishing(Env(), Vals);
+	Website::HoldWebsite(Env());
 	if (!Env().IsSudo()) // said here, a default of the request's own (default_is_published) does not count
 	{
 		Vals.Set("is_published", false);
 		Vals.Set("content", Website::EmptyContent);
+		RequireSharedPicture(Env(), Vals, {});
 	}
 	if (Vals.Get("path").IsNull())
 	{
@@ -131,11 +170,19 @@ bool FWebsitePage::OnWrite_Implementation(FSuper Super, FVals Vals)
 {
 	CheckAccess(EPerm::Write); // first, as above
 	RequirePublishing(Env(), Vals);
-	if (Vals.Has("path") && Vals.Get("path").IsNull())
+	if (Vals.Has("path"))
 	{
-		Vals.Set("path", "");
+		Website::HoldWebsite(Env());
+		if (Vals.Get("path").IsNull())
+		{
+			Vals.Set("path", "");
+		}
 	}
-	RequireNotShown(*this, Vals);
+	RequireCanWait(*this, Vals);
+	for (const FRecordset& Page : *this)
+	{
+		RequireSharedPicture(Env(), Vals, Page.Get("picture").AsStr());
+	}
 	if (Vals.Has("path"))
 	{
 		const std::string Next(Vals.Get("path").AsStr());
@@ -154,8 +201,9 @@ bool FWebsitePage::OnWrite_Implementation(FSuper Super, FVals Vals)
 
 FRecordset FWebsitePage::OnCopy_Implementation(FSuper /*unused*/, FVals Vals)
 {
-	RequireEditorRole(Env());
+	Website::RequireEditorRole(Env());
 	RequirePublishing(Env(), Vals);
+	RequireSharedPicture(Env(), Vals, {});
 	const FRecordset& Pages = *this;
 	FRecordset Copies = Pages.Browse({});
 	for (const FRecordset& Page : *this)
@@ -189,9 +237,10 @@ void FWebsitePage::CheckPath_Implementation()
 
 void FWebsitePage::CheckPageContent_Implementation()
 {
+	const Website::FBroughtKinds Kinds = Website::KindsBrought(Env());
 	for (const FRecordset& Page : *this)
 	{
-		Website::RequireContent(Studio::Parsed(Page.Get("content").AsStr()));
+		Website::RequireContent(Studio::Parsed(Page.Get("content").AsStr()), Kinds);
 	}
 }
 
@@ -199,10 +248,7 @@ void FWebsitePage::CheckSharedAs_Implementation()
 {
 	for (const FRecordset& Page : *this)
 	{
-		if (Page.Get("name").AsStr().size() > LongestName)
-		{
-			throw FValidationError(LOCTEXT("LongName", "A page's name is a few words."));
-		}
+		Website::RequirePageName(Page.Get("name").AsStr());
 		if (Page.Get("description").AsStr().size() > LongestDescription)
 		{
 			throw FValidationError(LOCTEXT("LongDescription", "A description is a sentence or two."));
@@ -226,13 +272,20 @@ void FWebsitePage::PublishDue_Implementation()
 
 bool FWebsitePage::TakeDown_Implementation()
 {
-	RequireEditorRole(Env());
+	Website::RequireEditorRole(Env());
 	return Write({{"is_published", false}, {"publish_at", FValue()}});
+}
+
+FVals FWebsitePage::EditPage_Implementation()
+{
+	Cast<FWebsitePageVersion>(Env()["website.page.version"]).RequireEditor(Id()); // as opening it there asks
+	return Env().Vals({{"type", "ir.actions.act_url"}, {"url", Env().Hold("/studio#/website/" + std::to_string(Id()))}, {"target", "self"}});
 }
 
 bool FWebsitePage::MakeFrontPage_Implementation()
 {
-	RequireEditorRole(Env());
+	Website::RequireEditorRole(Env());
+	Website::HoldWebsite(Env());
 	if (!Get("is_published").AsBool())
 	{
 		throw FUserError(LOCTEXT("PublishFirst", "Publish this page first. Visitors would find nothing at the front."));
@@ -262,14 +315,19 @@ void FWebsitePageVersion::RequireEditor_Implementation(int64_t Page)
 	RequireEditorOf(Env()["website.page"].Browse({Page}), LOCTEXT("NoSuchPage", "This page is not there."));
 }
 
-void FWebsitePageVersion::CheckContent_Implementation(int64_t /*unused*/, std::string_view Arrangement)
+void FWebsitePageVersion::CheckContent_Implementation(int64_t Page, std::string_view Arrangement)
 {
-	Website::RequireContent(Studio::Parsed(Arrangement));
+	const Website::FNamedPictures Named = Website::RequireContent(Studio::Parsed(Arrangement), Website::KindsBrought(Env()));
+	Website::RequirePictures(Env(), Named, HeldBefore(*this, ThingField(), Page, StartingContent(Page)));
 }
 
 void FWebsitePageVersion::PutInPlace_Implementation(int64_t Page, std::string_view Arrangement)
 {
+	const Studio::FDocument Content = Studio::Parsed(Arrangement);
 	const FRecordset Record = Env().Sudo()["website.page"].Browse({Page});
+	Website::RequireWorkingForms(Content);
+	Website::RequireShortPage(Env(), Record, Content);
+	Website::RequirePictures(Env(), Website::RequireContent(Content, Website::KindsBrought(Env())), Record.Get("content").AsStr());
 	const FValue Moment = Record.Get("publish_at");
 	// untested (> as >=): no test publishes in the very microsecond
 	const bool bWaits = Moment.AsDatetime().Micros > FDatetimeValue::Now().Micros; // no moment reads as one long past
@@ -279,6 +337,27 @@ void FWebsitePageVersion::PutInPlace_Implementation(int64_t Page, std::string_vi
 std::string FWebsitePageVersion::StartingContent_Implementation(int64_t Page)
 {
 	return std::string(Env()["website.page"].Browse({Page}).Get("content").AsStr());
+}
+
+std::string FWebsitePageVersion::TellAssistant_Implementation(int64_t Page, std::string_view Arrangement, std::string_view Part)
+{
+	RequireEditor(Page);
+	return Website::TellOfPage(Env()["website.page"].Browse({Page}), Studio::Parsed(Arrangement), Part);
+}
+
+std::string FWebsitePageVersion::WithAnswer_Implementation(int64_t Page, std::string_view Arrangement, std::string_view Answer, std::string_view Wish)
+{
+	RequireEditor(Page);
+	// What is refused is for the assistant to read, so it is said as the program says it: the person's language is told to nobody.
+	const auto Scope = Env().WithContext({{"lang", FValue()}});
+	const Studio::FDocument Before = Studio::Parsed(Arrangement);
+	const Studio::FDocument After = Website::WithChanges(Before, Studio::Received(Answer, Website::LongestAnswer), Website::OfferedOn(Env(), Before, Wish), Website::KindsBrought(Env()));
+	std::string Out = After == Before ? std::string() : After.dump();
+	if (Out.size() > Studio::LongestContent) // as long as a person may send it, and no longer
+	{
+		throw FValidationError("the page would be too long");
+	}
+	return Out;
 }
 
 FRecordset FWebsite::OnCreate_Implementation(FSuper Super, FVals Vals)
@@ -295,10 +374,11 @@ bool FWebsite::OnWrite_Implementation(FSuper Super, FVals Vals)
 
 void FWebsite::CheckSiteContent_Implementation()
 {
+	const Website::FBroughtKinds Kinds = Website::KindsBrought(Env());
 	for (const FRecordset& Site : *this)
 	{
 		const Studio::FDocument Said = Studio::Parsed(Site.Get("content").AsStr());
-		Website::RequireSite(Said);
+		Website::RequireSite(Said, Kinds);
 		for (const FRecordset&& Page : Base::Search(Env().Sudo()["website.page"], FDomain()))
 		{
 			if (const Website::FPlace Place = Website::PlaceOf(Said, Page.Get("path").AsStr()); !Place.Language.empty())
@@ -327,14 +407,21 @@ void FWebsiteVersion::RequireEditor_Implementation(int64_t Website)
 	RequireEditorOf(Env()["website"].Browse({Website}), LOCTEXT("NoSuchWebsite", "This website is not there."));
 }
 
-void FWebsiteVersion::CheckContent_Implementation(int64_t /*unused*/, std::string_view Arrangement)
+void FWebsiteVersion::CheckContent_Implementation(int64_t Website, std::string_view Arrangement)
 {
-	Website::RequireSite(Studio::Parsed(Arrangement));
+	const Website::FNamedPictures Named = Website::RequireSite(Studio::Parsed(Arrangement), Website::KindsBrought(Env()));
+	Website::RequirePictures(Env(), Named, HeldBefore(*this, ThingField(), Website, StartingContent(Website)));
 }
 
 void FWebsiteVersion::PutInPlace_Implementation(int64_t Website, std::string_view Arrangement)
 {
-	Base::Write(Env().Sudo()["website"].Browse({Website}), Env().Vals({{"content", Arrangement}}));
+	Website::HoldWebsite(Env()); // the pages are read from here on
+	const Studio::FDocument Site = Studio::Parsed(Arrangement);
+	const FRecordset Record = Env().Sudo()["website"].Browse({Website});
+	Website::RequireWorkingForms(Site); // the footer has some as well
+	Website::RequireShortPages(Env(), Site);
+	Website::RequirePictures(Env(), Website::RequireSite(Site, Website::KindsBrought(Env())), Record.Get("content").AsStr());
+	Base::Write(Record, Env().Vals({{"content", Arrangement}}));
 }
 
 std::string FWebsiteVersion::StartingContent_Implementation(int64_t Website)
@@ -342,10 +429,37 @@ std::string FWebsiteVersion::StartingContent_Implementation(int64_t Website)
 	return std::string(Env()["website"].Browse({Website}).Get("content").AsStr());
 }
 
+void Website::RequireEditorRole(const FEnv& Env)
+{
+	if (!Env.HasGroup("website.group_website_editor"))
+	{
+		throw FAccessError(LOCTEXT("OnlyEditors", "Only an editor of the website arranges its pages."));
+	}
+}
+
+void Website::RequirePageName(std::string_view Name)
+{
+	if (Name.empty() || Name.size() > LongestName)
+	{
+		throw FValidationError(LOCTEXT("LongName", "A page's name is a few words."));
+	}
+}
+
+void Website::HoldWebsite(const FEnv& Env)
+{
+	Env.LockKey("website pages and pictures");
+}
+
 Studio::FDocument Website::PublishedSite(const FEnv& Env)
 {
 	const FRecordset Site = Base::Search(Env.Sudo()["website"], FDomain().OrderBy("id").Limit(1));
 	return Studio::Parsed(Site.IsEmpty() ? FirstSite() : Site.Get("content").AsStr());
+}
+
+FRecordset Website::PublishedAt(const FEnv& Env, std::string_view Path)
+{
+	const FRecordset Pages = Env.Sudo()["website.page"];
+	return IsPagePath(Path) ? Base::Search(Pages, FDomain{{.Field = "path", .OperatorCode = ST_EQ, .Value = Path}, {.Field = "is_published", .OperatorCode = ST_EQ, .Value = true}}.Limit(1)) : Pages.Browse({}); // what is no address is not looked for
 }
 
 #undef LOCTEXT_NAMESPACE

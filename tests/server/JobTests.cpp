@@ -380,19 +380,6 @@ namespace
 		{ Count = Base::SearchCount(Env["ir.job.activity"], FDomain{{.Field = "user_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Person)}}); });
 		return Count;
 	}
-	// The notices for the operator of this kind, as "<times>: <notice>".
-	FStrings NoticesOf(const char* Kind)
-	{
-		FStrings Out;
-		AsSystem([&](FEnv& Env)
-		{
-			for (const FRecordset&& Notice : Base::Search(Env["ir.notice"], FDomain{{.Field = "kind", .OperatorCode = ST_EQ, .Value = Kind}}.OrderBy("id")))
-			{
-				Out.push_back(std::to_string(Notice.Get("times").AsInt()) + ": " + std::string(Notice.Get("name").AsStr()));
-			}
-		});
-		return Out;
-	}
 	FRemote Call(const Server::FHeaders& Who, st_id Id, const std::string& Method)
 	{
 		return On(Who, "ir.job", "call/" + Method, {{"ids", {Id}}});

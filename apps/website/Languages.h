@@ -5,6 +5,9 @@
 
 #include <studio/Documents.h>
 
+#include <cstddef>
+#include <functional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,15 +24,34 @@ namespace Website
 	// The languages of the website, the one its pages are written in first; none where there is that one alone.
 	std::vector<FLanguage> LanguagesOf(const Studio::FDocument& Site);
 
+	// "pt_BR" as browsers and search engines write it, "pt-BR".
+	std::string WebLanguage(std::string Code);
+	// Whether a language, written as browsers do, is one that is read from the right: Arabic, Persian, Hebrew, Urdu.
+	bool IsFromTheRight(std::string_view Language);
+	// Whether a letter is one of Hebrew, Arabic and the others that are written from the right.
+	bool IsLetterFromTheRight(std::string_view Letter);
+	// Whether a text is in letters that are written from the left, and in none of the others.
+	bool IsAllFromTheLeft(std::string_view Text);
+
 	// An address behind "/site/", taken apart: "fr/about-us" is the page "about-us" in "fr". No language is the first one.
 	struct FPlace
 	{
 		std::string Language, Path;
 	};
 	FPlace PlaceOf(const Studio::FDocument& Site, std::string_view Path);
+	// The language that is read behind an address of this language: for none the one the pages are written in, and `Otherwise`
+	// where the website does not say which that is.
+	std::string LanguageRead(const Studio::FDocument& Site, const std::string& Language, const std::string& Otherwise);
 	// As it stands behind "/site/", and the whole address: "/site/fr/about-us".
 	std::string PathOf(const FPlace& Place);
 	std::string AddressOf(const FPlace& Place);
+
+	// Whether a link leads to a page of the website: "/site/about" and "/site", but neither "/site/assets/..." nor "/sites".
+	bool LeadsToPage(std::string_view Link) noexcept;
+	// Every link of a page, or of what all pages share.
+	std::set<std::string, std::less<>> LinksOf(const Studio::FDocument& Document);
+	// The same page in this language, any other link as it is.
+	std::string LinkInLanguage(std::string_view Link, std::string_view Language);
 
 	// What these words are in a language, by the texts of a document; the words themselves where nobody translated them.
 	std::string_view TranslatedText(const Studio::FDocument& Document, std::string_view Language, std::string_view Words);
@@ -41,4 +63,8 @@ namespace Website
 
 	// Every text of a page, or of what all pages share, that can be translated, each once, in the order it is written.
 	std::vector<std::string> WordsOf(const Studio::FDocument& Document);
+
+	// The languages at least one of those texts reads differently in. A translation stays when the text it was made for is
+	// written anew or taken away, and then it is none of this page.
+	std::set<std::string, std::less<>> TranslatedInto(const Studio::FDocument& Document);
 } // namespace Website

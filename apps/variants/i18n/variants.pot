@@ -1,0 +1,755 @@
+# Texts of the app 'variants'. Written by `strata gather`.
+# Copy it to <language>.po (fr.po, pt_BR.po) and fill in each msgstr.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+#: app.json
+msgctxt "app.variants,summary"
+msgid "Choices of a product, such as its color and size, and a product of its own for each combination"
+msgstr ""
+
+#: Choice.cpp
+msgctxt "Variants,ChoicesChanged"
+msgid "What can be chosen has changed meanwhile. Go on from here."
+msgstr ""
+
+#: Choice.cpp
+msgctxt "Variants,ValueGone"
+msgid "{0}: not offered any more"
+msgstr ""
+
+#: Choice.cpp
+msgctxt "Variants,ChooseTitle"
+msgid "Choose: {0}"
+msgstr ""
+
+#: Choice.cpp
+msgctxt "Variants,NothingToChoose"
+msgid "Every combination of this product is archived, so there is nothing to choose."
+msgstr ""
+
+#: Choice.cpp
+msgctxt "Variants,ChooseFirst"
+msgid "Choose one first."
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,ManyAttributes"
+msgid "A product has {0} kinds of choices at the most, such as color and size."
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,ManyValues"
+msgid "A product has {0} values of \"{1}\" at the most."
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,NotIn"
+msgid "not in {0}"
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,NotWorkedOut"
+msgid "could not be worked out with what is chosen above"
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,NotWithAbove"
+msgid "not with what is chosen above"
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,ChangedFor"
+msgid "{0} {1} is not made in {2}. {0} {3} is chosen now."
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,ChangedUnknown"
+msgid "Whether {0} {1} is made with what is chosen above could not be worked out. {0} {2} is chosen now."
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,Changed"
+msgid "{0} {1} is not made with what is chosen above. {0} {2} is chosen now."
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,NothingOffered"
+msgid "At least one value of \"{0}\" has to be offered."
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,TooTangled"
+msgid "So many values do not go together here that nobody could be told quickly what is left. Take some of these exclusions away, or make two products of this one."
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,NothingGoesTogether"
+msgid "No combination is left that can be chosen. Take an exclusion away."
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,NoSuchValue"
+msgid "This product does not have one of the values chosen."
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,TwoValues"
+msgid "Choose one value of \"{0}\", not two."
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,ValueNotOffered"
+msgid "{0} {1} is not offered any more."
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,NotTogether"
+msgid "{0} {1} is not made in {2}."
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,ValueMissing"
+msgid "Choose a value of \"{0}\" too."
+msgstr ""
+
+#: Choosing.cpp
+msgctxt "Variants,CombinationNotOffered"
+msgid "This combination is not offered any more."
+msgstr ""
+
+#: Combining.cpp
+msgctxt "Variants,ManyCombinations"
+msgid "\"{0}\" has {1} products already, which is the most one product can be made into."
+msgstr ""
+
+#: Combining.cpp
+msgctxt "Variants,SetOnFamily"
+msgid "This is the same for every \"{0}\". Change it on the product with the choices, and this one follows."
+msgstr ""
+
+#: Combining.cpp
+msgctxt "Variants,PriceOfFamily"
+msgid "This price is that of \"{0}\" and what its values cost more. Change it there."
+msgstr ""
+
+#: Family.cpp
+msgctxt "Variants,CombinationAsFamily"
+msgid "\"{0}\" is one combination of a product already. Add the choice to that product."
+msgstr ""
+
+#: Family.cpp
+msgctxt "Variants,MovedProduct"
+msgid "\"{0}\" was moved or is in stock already, so it cannot get choices. Make a new product for the choices."
+msgstr ""
+
+#: Family.cpp
+msgctxt "Variants,PlacedProduct"
+msgid "A putaway rule, a storage category or a reordering rule names \"{0}\", and those are for goods of one kind. Take it out there first, then add the choices."
+msgstr ""
+
+#: Family.cpp
+msgctxt "Variants,OddExclusion"
+msgid "\"{0}\" cannot be said not to go with \"{1}\": choose a value of another choice this product has."
+msgstr ""
+
+#: Family.cpp
+msgctxt "Variants,AttributeAdded"
+msgid "There are products of \"{0}\" already, made without this choice. Make a new product for it."
+msgstr ""
+
+#: Family.cpp
+msgctxt "Variants,ManyPictures"
+msgid "A product has {0} pictures at the most."
+msgstr ""
+
+#: Family.cpp
+msgctxt "Variants,AstrayPicture"
+msgid "A picture belongs to \"{0}\", which this product does not have. Choose another value for the picture, or none."
+msgstr ""
+
+#: Family.cpp
+msgctxt "Variants,ValueInUse"
+msgid "There are products with \"{0}\" already. Switch \"Offered\" off instead: nobody can choose it any more, and those products stay."
+msgstr ""
+
+#: Family.cpp
+msgctxt "Variants,LineMoved"
+msgid "A value stays with its product. Add it to the other product instead."
+msgstr ""
+
+#: Product.cpp
+msgctxt "Variants,MadeByChoosing"
+msgid "The products of a choice are made by choosing one, and stay what they are."
+msgstr ""
+
+#: ProductPicture.cpp
+msgctxt "Variants,OddPicture"
+msgid "A picture of a product is a PNG, JPEG, WebP or GIF file of 5 MB at the most."
+msgstr ""
+
+#: Variants.cpp
+msgctxt "Variants,CopyOf"
+msgid "{0} (copy)"
+msgstr ""
+
+#: Variants.cpp
+msgctxt "Variants,FullName"
+msgid "{0}: {1}"
+msgstr ""
+
+#: Variants.cpp
+msgctxt "Variants,OddColor"
+msgid "A color is written as # and six digits or letters from A to F, such as #C0392B."
+msgstr ""
+
+#: Variants.cpp
+msgctxt "Variants,ValueMoved"
+msgid "A product has this value already, so it stays with its choice. Make a new value instead."
+msgstr ""
+
+#: Variants.cpp
+msgctxt "Variants,FamilyMoved"
+msgid "\"{0}\" comes in several choices. Choose the product of one combination: open \"{0}\" and press \"Choose a Combination\"."
+msgstr ""
+
+#: Variants.cpp
+msgctxt "Variants,FamilyMovedByUser"
+msgid "\"{0}\" comes in several choices. Choose the product of one combination, or ask an Inventory administrator to make it."
+msgstr ""
+
+#: Variants.h
+msgctxt "Variants,RuleFamilyValue"
+msgid "Values of the products the user sees"
+msgstr ""
+
+#: Variants.h
+msgctxt "Variants,RulePicture"
+msgid "Pictures of the products the user sees"
+msgstr ""
+
+#: Variants.h
+msgctxt "Variants,RuleOwnChoice"
+msgid "Combinations the user is choosing"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,rule.product_combination_uniq"
+msgid "This combination is there already."
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,field.is_family"
+msgid "Has Choices"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,field.family_id"
+msgid "Made From"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,help.family_id"
+msgid "The product with the choices this one is a combination of. Its name, unit and price come from there."
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,field.family_value_ids"
+msgid "Choices"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,field.combination_value_ids"
+msgid "Chosen Values"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,field.combination_key"
+msgid "Combination"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,field.combination_words"
+msgid "Combination"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,field.combination_ids"
+msgid "Products Made"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,field.picture_ids"
+msgid "Pictures"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,field.combination_count"
+msgid "Products"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,field.hidden_value_count"
+msgid "Not Offered"
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,model"
+msgid "Product Choice"
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,rule.product_attribute_name_uniq"
+msgid "There is a choice of this name already."
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,field.name"
+msgid "Name"
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,field.sequence"
+msgid "Order"
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,help.sequence"
+msgid "The lowest number is asked first. What is chosen first decides what is left to choose after it."
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,field.display_type"
+msgid "Shown As"
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,help.display_type"
+msgid "How the values look where a product is chosen."
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,selection.display_type.pills"
+msgid "Words"
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,selection.display_type.color"
+msgid "Colors"
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,selection.display_type.image"
+msgid "Pictures"
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,selection.display_type.select"
+msgid "A List"
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,field.create_variant"
+msgid "Makes Products"
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,selection.create_variant.dynamic"
+msgid "When First Used"
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,field.value_ids"
+msgid "Values"
+msgstr ""
+
+#: model product.attribute.value
+msgctxt "product.attribute.value,model"
+msgid "Value of a Product Choice"
+msgstr ""
+
+#: model product.attribute.value
+msgctxt "product.attribute.value,rule.product_attribute_value_name_uniq"
+msgid "This choice has a value of this name already."
+msgstr ""
+
+#: model product.attribute.value
+msgctxt "product.attribute.value,field.attribute_id"
+msgid "Choice"
+msgstr ""
+
+#: model product.attribute.value
+msgctxt "product.attribute.value,field.name"
+msgid "Value"
+msgstr ""
+
+#: model product.attribute.value
+msgctxt "product.attribute.value,field.full_name"
+msgid "Full Name"
+msgstr ""
+
+#: model product.attribute.value
+msgctxt "product.attribute.value,field.sequence"
+msgid "Order"
+msgstr ""
+
+#: model product.attribute.value
+msgctxt "product.attribute.value,field.html_color"
+msgid "Color"
+msgstr ""
+
+#: model product.attribute.value
+msgctxt "product.attribute.value,help.html_color"
+msgid "Such as #C0392B."
+msgstr ""
+
+#: model product.attribute.value
+msgctxt "product.attribute.value,field.html_color2"
+msgid "Second Color"
+msgstr ""
+
+#: model product.attribute.value
+msgctxt "product.attribute.value,help.html_color2"
+msgid "For a value of two colors."
+msgstr ""
+
+#: model product.attribute.value
+msgctxt "product.attribute.value,field.family_line_ids"
+msgid "Products with This Value"
+msgstr ""
+
+#: model product.family.value
+msgctxt "product.family.value,model"
+msgid "Value a Product Comes In"
+msgstr ""
+
+#: model product.family.value
+msgctxt "product.family.value,rule.product_family_value_uniq"
+msgid "The product has this value already. It may stand among those not offered."
+msgstr ""
+
+#: model product.family.value
+msgctxt "product.family.value,field.family_id"
+msgid "Product"
+msgstr ""
+
+#: model product.family.value
+msgctxt "product.family.value,field.value_id"
+msgid "Value"
+msgstr ""
+
+#: model product.family.value
+msgctxt "product.family.value,field.attribute_id"
+msgid "Choice"
+msgstr ""
+
+#: model product.family.value
+msgctxt "product.family.value,field.attribute_sequence"
+msgid "Order of the Choice"
+msgstr ""
+
+#: model product.family.value
+msgctxt "product.family.value,field.name"
+msgid "Name"
+msgstr ""
+
+#: model product.family.value
+msgctxt "product.family.value,field.price_extra"
+msgid "Costs More"
+msgstr ""
+
+#: model product.family.value
+msgctxt "product.family.value,help.price_extra"
+msgid "Added to the sales price of the product. A minus takes something off."
+msgstr ""
+
+#: model product.family.value
+msgctxt "product.family.value,field.sequence"
+msgid "Order"
+msgstr ""
+
+#: model product.family.value
+msgctxt "product.family.value,help.sequence"
+msgid "The lowest number comes first among the values of its choice, and is chosen when nobody chose another."
+msgstr ""
+
+#: model product.family.value
+msgctxt "product.family.value,field.active"
+msgid "Offered"
+msgstr ""
+
+#: model product.family.value
+msgctxt "product.family.value,help.active"
+msgid "While off, nobody can choose it. Products made with it stay."
+msgstr ""
+
+#: model product.family.value
+msgctxt "product.family.value,field.excluded_value_ids"
+msgid "Does Not Go With"
+msgstr ""
+
+#: model product.family.value
+msgctxt "product.family.value,field.excluded_words"
+msgid "Does Not Go With"
+msgstr ""
+
+#: model product.picture
+msgctxt "product.picture,model"
+msgid "Product Picture"
+msgstr ""
+
+#: model product.picture
+msgctxt "product.picture,field.product_id"
+msgid "Product"
+msgstr ""
+
+#: model product.picture
+msgctxt "product.picture,field.picture"
+msgid "Picture"
+msgstr ""
+
+#: model product.picture
+msgctxt "product.picture,field.value_id"
+msgid "Belongs To"
+msgstr ""
+
+#: model product.picture
+msgctxt "product.picture,help.value_id"
+msgid "Shown when this is chosen. Empty: always shown."
+msgstr ""
+
+#: model product.picture
+msgctxt "product.picture,field.sequence"
+msgid "Order"
+msgstr ""
+
+#: model product.picture
+msgctxt "product.picture,field.alt"
+msgid "What It Shows"
+msgstr ""
+
+#: model product.picture
+msgctxt "product.picture,help.alt"
+msgid "In a few words, for people who cannot see the picture."
+msgstr ""
+
+#: model product.choice
+msgctxt "product.choice,model"
+msgid "Choose a Combination"
+msgstr ""
+
+#: model product.choice
+msgctxt "product.choice,field.family_id"
+msgid "Product"
+msgstr ""
+
+#: model product.choice
+msgctxt "product.choice,field.chosen_ids"
+msgid "Chosen So Far"
+msgstr ""
+
+#: model product.choice
+msgctxt "product.choice,field.possible_ids"
+msgid "Possible"
+msgstr ""
+
+#: model product.choice
+msgctxt "product.choice,field.value_id"
+msgid "Your Choice"
+msgstr ""
+
+#: model product.choice
+msgctxt "product.choice,field.words"
+msgid "Not Possible"
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,view.Value"
+msgid "Value"
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,view.Product Choice"
+msgid "Product Choice"
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,view.e.g. Color"
+msgid "e.g. Color"
+msgstr ""
+
+#: model product.attribute
+msgctxt "product.attribute,view.e.g. Red"
+msgid "e.g. Red"
+msgstr ""
+
+#: model product.attribute.value
+msgctxt "product.attribute.value,view.Value of a Product Choice"
+msgid "Value of a Product Choice"
+msgstr ""
+
+#: model product.attribute.value
+msgctxt "product.attribute.value,view.e.g. Red"
+msgid "e.g. Red"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,variants.action_product_attribute"
+msgid "Product Choices"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,variants.menu_product_attribute"
+msgid "Product Choices"
+msgstr ""
+
+#: model product.family.value
+msgctxt "product.family.value,view.Value a Product Comes In"
+msgid "Value a Product Comes In"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,variants.action_family_values_hidden"
+msgid "Not Offered"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,variants.action_family_products"
+msgid "Products of These Choices"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.Products Made"
+msgid "Products Made"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.Not Offered"
+msgid "Not Offered"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.All Choices"
+msgid "All Choices"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.The product this one is a combination of."
+msgid "The product this one is a combination of."
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.Choices"
+msgid "Choices"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.Add the values this product can be chosen in, such as Color: Red and Size: M. A combination then becomes a product of its own, with its own stock, when you press Choose a Combination. New values are added under Configuration, Product Choices."
+msgid "Add the values this product can be chosen in, such as Color: Red and Size: M. A combination then becomes a product of its own, with its own stock, when you press Choose a Combination. New values are added under Configuration, Product Choices."
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.Choose a Combination"
+msgid "Choose a Combination"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.Asks for one choice after the other and opens the product of it."
+msgid "Asks for one choice after the other and opens the product of it."
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.Open a line to say which other values it does not go with."
+msgid "Open a line to say which other values it does not go with."
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.Pictures"
+msgid "Pictures"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.Always shown"
+msgid "Always shown"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.family_id"
+msgid "family_id"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.type != 'consu' or not id or is_family"
+msgid "type != 'consu' or not id or is_family"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.With Choices"
+msgid "With Choices"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.Hide Combinations"
+msgid "Hide Combinations"
+msgstr ""
+
+#: model product.choice
+msgctxt "product.choice,view.Choose a Combination"
+msgid "Choose a Combination"
+msgstr ""
+
+#: model product.choice
+msgctxt "product.choice,view.Next"
+msgid "Next"
+msgstr ""
+
+#: model product.choice
+msgctxt "product.choice,view.Cancel"
+msgid "Cancel"
+msgstr ""
+
+#: model stock.picking
+msgctxt "stock.picking,view.[('type', '=', 'consu'), ('is_family', '=', False)]"
+msgid "[('type', '=', 'consu'), ('is_family', '=', False)]"
+msgstr ""
+
+#: model stock.scrap
+msgctxt "stock.scrap,view.[('type', '=', 'consu'), ('is_family', '=', False)]"
+msgid "[('type', '=', 'consu'), ('is_family', '=', False)]"
+msgstr ""
+
+#: model stock.correction
+msgctxt "stock.correction,view.[('type', '=', 'consu'), ('is_family', '=', False)]"
+msgid "[('type', '=', 'consu'), ('is_family', '=', False)]"
+msgstr ""
+
+#: model stock.count.line
+msgctxt "stock.count.line,view.[('type', '=', 'consu'), ('is_storable', '=', True), ('is_family', '=', False)]"
+msgid "[('type', '=', 'consu'), ('is_storable', '=', True), ('is_family', '=', False)]"
+msgstr ""
+
+#: model stock.count
+msgctxt "stock.count,view.[('type', '=', 'consu'), ('is_family', '=', False)]"
+msgid "[('type', '=', 'consu'), ('is_family', '=', False)]"
+msgstr ""
+
+#: model stock.lot
+msgctxt "stock.lot,view.[('is_family', '=', False)]"
+msgid "[('is_family', '=', False)]"
+msgstr ""
+
+#: model stock.putaway.rule
+msgctxt "stock.putaway.rule,view.[('is_family', '=', False)]"
+msgid "[('is_family', '=', False)]"
+msgstr ""
+
+#: model stock.storage.category
+msgctxt "stock.storage.category,view.[('is_family', '=', False)]"
+msgid "[('is_family', '=', False)]"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,view.[('type', '=', 'consu'), ('is_storable', '=', True), ('is_family', '=', False)]"
+msgid "[('type', '=', 'consu'), ('is_storable', '=', True), ('is_family', '=', False)]"
+msgstr ""

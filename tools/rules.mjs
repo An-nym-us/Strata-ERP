@@ -3,14 +3,14 @@
 import { SHOWN, SHOWN_LIST, shownNames } from './shown.mjs'
 
 // Every virtual method of IStore that reads stored data, as src/storage/Store.h declares it.
-export const STORE_READ_METHODS = ['Read', 'Search', 'SearchRead', 'Count', 'Group', 'RelRead', 'Children', 'LoadApps', 'LoadAppBuilds', 'LockUnchanged', 'KeptSecret']
+export const STORE_READ_METHODS = ['Read', 'Search', 'SearchRead', 'Count', 'Group', 'RelRead', 'Children', 'LoadApps', 'LoadAppBuilds', 'LockUnchanged', 'KeptSecret', 'LoadFieldNotes', 'CountLinks', 'IsLinkedByNobody']
 
 // The other virtual methods of IStore: transactions, schema changes, writes, and the connection's own state or identity.
 export const STORE_OTHER_METHODS = [
   'Connect', 'Begin', 'Commit', 'Rollback', 'Savepoint', 'RollbackTo', 'Release', 'LimitTime', 'LimitLockWait', 'KnowsUnicodeCapitals', 'Alive', 'Reusable',
   'EnsureTable', 'DeleteStored', 'NoteMovesDone', 'NamesOfColumn', 'EnsureReference', 'DropReference', 'Insert', 'InsertAt', 'Update', 'UpdateRows',
-  'Remove', 'BeginBatch', 'EndBatch', 'EnsureIndex', 'EnsureConstraints', 'EnsureRelation', 'RelAdd', 'RelRemove', 'LockRow',
-  'Increment', 'AddTo', 'LockKey', 'TakeKeyIfFree', 'KeyHolder', 'LiftTimeLimits', 'TakeFromCounter', 'CounterTaken', 'LockCounter', 'ForgetCounter', 'EnsureWatched', 'ChangesNoted', 'Fingerprint', 'RunningSince', 'ClockMicros', 'SaveApps', 'BytesOnDisk', 'KeepAppBuild',
+  'Remove', 'BeginBatch', 'EndBatch', 'EnsureIndex', 'EnsureConstraints', 'EnsureRelation', 'RelAdd', 'RelRemove', 'LockRow', 'LockRows',
+  'Increment', 'AddTo', 'LockKey', 'TakeKeyIfFree', 'KeyHolder', 'LiftTimeLimits', 'TakeFromCounter', 'CounterTaken', 'LockCounter', 'ForgetCounter', 'EnsureWatched', 'ChangesNoted', 'Fingerprint', 'RunningSince', 'ClockMicros', 'SaveApps', 'BytesOnDisk', 'KeepAppBuild', 'ColumnSorts', 'ChangeColumn', 'KeepFieldNotes',
 ]
 
 // The virtual methods `header` declares, in order; the destructor is left out.
@@ -178,6 +178,18 @@ export function methodSignatureProblems(methods) {
     }
   }
   return problems
+}
+
+// The model classes of one app's sources ({ file, text }) that its STRATA_APP never registers: their models and fields are
+// written and compiled, but no database has them.
+export function unregisteredModels(sources) {
+  const registered = new Set(sources.flatMap(({ text }) => [...text.matchAll(/\bRegister<([^>;]+)>\(/gu)]).flatMap(([, names]) => names.split(',').map((name) => name.trim())))
+  return sources.flatMap(({ file, text }) =>
+    text.split('\n').flatMap((line, at) => {
+      const name = /^\s*STRATA_MODEL_CLASS\((\w+)\)/u.exec(line)?.[1]
+      return name && !registered.has(name) ? [`${file}:${at + 1} declares ${name}, which the app never registers: its fields and methods are not there`] : []
+    }),
+  )
 }
 
 // What `text` switches off of the compilers' and the analyzers' warnings, or lets be said without stopping the build, each as { line, what }.
@@ -357,6 +369,35 @@ export function heapSorts(file, text) {
   return codeWithoutCommentsOrTexts(text).split('\n').flatMap((line, at) => {
     const [, sort] = /\b(?:std|ranges)::((?:partial_)?sort(?:_copy|_heap)?|nth_element|(?:make|push|pop)_heap|priority_queue)\b/u.exec(line) ?? []
     return sort && !(file === byCompiler && line.trim() === 'std::ranges::sort(Out, {}, Key);') ? [`${file}:${at + 1} sorts with ${sort}: use stable_sort, of which gcc says nothing`] : []
+  })
+}
+
+// Where the `mark` first stands outside every bracket, from `start` on; -1 when it does nowhere. The two colons of a name are no mark.
+function placeOutside(text, mark, start = 0) {
+  let depth = 0
+  for (let at = start; at < text.length; at += 1) {
+    if ('([{'.includes(text[at])) {
+      depth += 1
+    } else if (')]}'.includes(text[at])) {
+      depth -= 1
+    } else if (text.startsWith('::', at)) {
+      at += 1
+    } else if (depth === 0 && text[at] === mark) {
+      return at
+    }
+  }
+  return -1
+}
+
+// A choice between a list a function gives and a view of one (`c ? IdsIn(x) : Detail::ListOf(&One, 1)`) is a view, and the list is gone before
+// anything goes over it: memory that was let go of is read (1051). The compilers and analyzers say nothing of it.
+export function viewsOfListsGone(file, text) {
+  const isView = (part) => /^\s*(?:Strata::)?(?:Detail::(?:ListOf|IdsIn)\(|TListView<|std::span<)/u.test(part)
+  return codeWithoutCommentsOrTexts(text).split('\n').flatMap((line, at) => {
+    const [, over] = /^\s*for \([^:]*(?:::[^:]*)* : (.*)\)\s*\{?$/u.exec(line) ?? /\b(?:TListView|span)<[^=;]*> \w+ = (.*);$/u.exec(line) ?? []
+    const asked = over ? placeOutside(over, '?') : -1
+    const other = asked < 0 ? -1 : placeOutside(over, ':', asked + 1)
+    return other >= 0 && isView(over.slice(asked + 1, other)) !== isView(over.slice(other + 1)) ? [`${file}:${at + 1} chooses between a list and a view of one: the list is gone before it is read. Give it a name first`] : []
   })
 }
 

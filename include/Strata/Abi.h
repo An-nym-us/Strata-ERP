@@ -451,7 +451,7 @@ typedef struct st_app_info st_app_info;
 		ST_C_ONCHANGE = 4,  /* the method called `name` is run when a form changes one of `fields` */
 		ST_C_CHANGED = 5,   /* the method called `name` is told, after the change, of the records on which one of `fields` changed */
 		ST_C_INDEX = 6,     /* an index over `fields`, in that order, of the records meeting `check` (all when there is none): it
-		                      makes finding them faster and refuses nothing */
+		                      makes finding them faster and refuses nothing. " desc" behind a field's name: from the highest down */
 		ST_C_UNIQUE_KEY = 7 /* as ST_C_UNIQUE, an empty value counting as a value: two records both without one clash */
 	};
 

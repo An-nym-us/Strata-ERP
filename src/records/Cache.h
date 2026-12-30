@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <set>
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
@@ -57,6 +59,16 @@ namespace Strata::Core
 		return NumberCutTo<uint8_t>(State & ~uint32_t{KeptFromUser});
 	}
 
+	// The values of a field that is worked out from the context, kept while another value of the context is in force (FContextSwitches).
+	struct FColumnAside
+	{
+		uint32_t Slot = 0;
+		std::vector<st_cell> Cells{};
+		std::vector<uint8_t> States{};
+		uint64_t Reader = 0;
+		uint8_t HoldsKept = 0;
+	};
+
 	// The records of one model that an environment has met, a row each, with the values it has read or set: a column for each field.
 	struct FCache
 	{
@@ -75,6 +87,7 @@ namespace Strata::Core
 		// yet, 1 yes, 2 no. Only remembers what storage answered; it holds while SeenEpoch is the one of the environment's access.
 		std::vector<uint8_t> Seen{};
 		uint64_t SeenEpoch = 0;
+		bool bSeenAsked = false; // whether storage was asked since they last started again: the next question takes the rows beside along
 		// For each field held for its reader (FField::HeldForItsReader): the reader its values are for, as code under sudo
 		// shares the cache with the user: the access epoch twice, and one more under sudo. 0: none yet.
 		std::vector<uint64_t> ReaderOf{};
@@ -85,6 +98,9 @@ namespace Strata::Core
 		// By field: whether some cell of its column may be kept from the user (KeptFromUser), so that a column that has none
 		// is not gone through to find them.
 		std::vector<uint8_t> HoldsKept{};
+		// Fields nobody keeps whose value of one record is forgotten while others' are worked out: they are worked out one by one.
+		std::set<uint32_t> OneByOne{};
+		std::vector<FColumnAside> Aside{}; // the newest last, each with as many rows as the others
 		// Rows a user wrote or made: what the write loaded of them was not asked of the user, so their next read asks (75).
 		std::vector<uint8_t> Unasked{};
 		// Which version of the row its values were first read from (RowStampColumn): the values are a copy of that one, and
@@ -120,6 +136,23 @@ namespace Strata::Core
 			}
 		}
 		[[nodiscard]] FVal Get(uint32_t Row, uint32_t Slot) const;
+		// Starts a field's column anew and keeps the one there was, which TakeBack() brings back.
+		void PutAside(uint32_t Slot);
+		void TakeBack(uint32_t Slot) noexcept;
+		// The value of a record is out of date, also those put aside; or that of every record.
+		void ForgetCell(uint32_t Row, uint32_t Slot) noexcept;
+		// Of the columns there are of the field, those put aside counted from 0 and then the one in use, `Kept` stays as it is.
+		void ForgetField(uint32_t Slot, std::optional<size_t> Kept = std::nullopt) noexcept;
+		// How many columns of the field are put aside.
+		[[nodiscard]] size_t TimesAside(uint32_t Slot) const noexcept;
+		// How many columns are put aside, of all fields.
+		[[nodiscard]] size_t HowManyAside() const noexcept
+		{
+			return Aside.size();
+		}
+		// A compute method set the value of a record. Where it has another value of the context in force than when it began, with
+		// `AsideBefore` columns put aside, the value belongs to the one it began in, and is not of what is in force now.
+		void HandToWhoAsked(uint32_t Row, uint32_t Slot, size_t AsideBefore) noexcept;
 		void Sync() noexcept;
 		void MakeRoom();
 		// Record sets handed out earlier stay usable: rows keep their place, only their values go.

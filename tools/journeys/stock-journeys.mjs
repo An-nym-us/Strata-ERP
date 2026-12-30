@@ -199,7 +199,7 @@ export async function makeWarehouse({ page, boss, ask, until }) {
   const typeText = (label, text) =>
     page.run(`(() => { const input = ${placeField(label)}?.querySelector('input'); if (!input) return false; input.focus(); input.value = ${valueInCode(text)}; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
   const choose = (label, value) =>
-    page.run(`(() => { const select = ${placeField(label)}?.querySelector('select'); if (!select) return false; select.value = ${valueInCode(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+    page.run(`(() => { const choice = [...(${placeField(label)}?.querySelectorAll('input') ?? [])].find((one) => one.value === ${valueInCode(value)}); choice?.click(); return Boolean(choice) })()`)
 
   page.at('making a warehouse from its form')
   await page.go(`/a/${actions.Warehouses.id}?v=list`)

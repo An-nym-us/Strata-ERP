@@ -66,6 +66,31 @@ namespace Strata::Documents
 			return true;
 		}
 
+		// The field a dotted path ends at ("product_id.barcode") and the model that has it; none where it leads nowhere.
+		struct FPathEnd
+		{
+			const Core::FModelClass* Model = nullptr;
+			const Core::FField* Field = nullptr;
+		};
+		FPathEnd EndOf(const Core::FModelClass* Model, std::string_view Path)
+		{
+			for (std::string_view Rest = Path;;)
+			{
+				const size_t DotAt = std::min(Rest.find('.'), Rest.size());
+				const Core::FField* const Field = FieldOf(Model, Rest.substr(0, DotAt));
+				if (Field == nullptr || DotAt == Rest.size())
+				{
+					return {.Model = Model, .Field = Field};
+				}
+				if (Field->Type != ST_F_MANY2ONE)
+				{
+					return {};
+				}
+				Model = Field->LinkedModel;
+				Rest.remove_prefix(DotAt + 1);
+			}
+		}
+
 		// A value of a condition, as the search takes it. The texts stay where `Said` has them.
 		FValue ValueSaid(const Core::FPythonValue& Said)
 		{
@@ -144,6 +169,7 @@ namespace Strata::Documents
 					}
 				}
 				Out.Title = Out.Title.empty() ? Root.attribute("string").value() : Out.Title;
+				Out.Copies = CopiesOf(Root.attribute("copies").value());
 				return std::move(Out);
 			}
 
@@ -164,6 +190,51 @@ namespace Strata::Documents
 				return Core::FieldShownThrough(Record.Env().Raw(), ClassOf(Record), Field);
 			}
 
+			[[nodiscard]] static bool IsBarcode(const pugi::xml_node& Node)
+			{
+				return std::string_view(Node.attribute("widget").value()) == "barcode";
+			}
+
+			// How often a label is printed: what the whole number named by copies="…" says, once where none is named or it is not theirs to see.
+			[[nodiscard]] uint32_t CopiesOf(const std::string& Name) const
+			{
+				if (Name.empty())
+				{
+					return 1;
+				}
+				const Core::FField* const Field = FieldOf(ClassOf(Record), Name);
+				if (Field == nullptr || Field->Type != ST_F_INT)
+				{
+					throw FError("copies=\"" + Name + "\" of a document names no whole number of '" + std::string(Record.Model()) + "'");
+				}
+				return Shown(*Field) ? NumberAs<uint32_t>(std::clamp<int64_t>(Record.Get(Core::NameToText(Field->Name)).AsInt(), 0, UINT32_MAX)) : 1;
+			}
+
+			// Whether a cell stays blank: one of a column that is left out where nothing stands in it (hide_empty="1"), with nothing in it or 0.
+			[[nodiscard]] static bool IsBlank(const pugi::xml_node& Node, const FRecordset& Of)
+			{
+				const Core::FField* const Field = FieldOf(ClassOf(Of), Node.attribute("name").value());
+				return Node.attribute("hide_empty").as_bool() && Field != nullptr && (Field->Type == ST_F_INT || Field->Type == ST_F_FLOAT || Field->Type == ST_F_MONETARY) && Detail::IsNothing(Of.Get(Core::NameToText(Field->Name)).AsFloat());
+			}
+			// Leaves out the columns that say so and have nothing in any row.
+			static void LeaveOutEmpty(FPart& Table, const std::vector<pugi::xml_node>& Fields)
+			{
+				for (size_t Place = Fields.size(); Place > 0; --Place)
+				{
+					const size_t At = Place - 1;
+					if (Fields.at(At).attribute("hide_empty").as_bool() && std::ranges::all_of(Table.Rows, [At](const std::vector<std::string>& Cells)
+					{ return Cells.at(At).empty(); }))
+					{
+						const auto Behind = NumberAs<std::ptrdiff_t>(At);
+						Table.Columns.erase(Table.Columns.begin() + Behind);
+						for (std::vector<std::string>& Cells : Table.Rows)
+						{
+							Cells.erase(Cells.begin() + Behind);
+						}
+					}
+				}
+			}
+
 			// What a <field> shows of a record, in words; nothing where the user may not see it, or where the app that
 			// had the field is gone.
 			[[nodiscard]] std::string ValueOf(const pugi::xml_node& Node, const FRecordset& Of) const
@@ -178,6 +249,7 @@ namespace Strata::Documents
 				Core::FWorkMeasure::CountAnswer(2 * Said.size()); // as it is held until it is drawn, and in the part it stands in
 				const std::string Words(Said);
 				const std::string_view Widget = Words.empty() ? "" : Node.attribute("widget").value(); // what is empty or hidden stays so
+				Core::FWorkMeasure::CountAnswer(Widget == "barcode" ? 4096 : 0);                       // its bars in the file, a box each
 				if (Widget == "monetary")
 				{
 					return std::string(Base::WordedMoney(Currency, Of.Get(Name).AsFloat()));
@@ -189,12 +261,12 @@ namespace Strata::Documents
 			{
 				const pugi::xml_attribute Own = Node.attribute("string");
 				const std::string Name = Node.attribute("name").value();
-				const Core::FField* const Field = FieldOf(Model, Name);
 				if (Own != nullptr)
 				{
 					return Own.value();
 				}
-				return (Field != nullptr) ? Core::DeclaredText(Model, "field." + Name, Field->Label) : Name;
+				const FPathEnd End = EndOf(Model, Name);
+				return (End.Field != nullptr) ? Core::DeclaredText(End.Model, "field." + Core::NameToText(End.Field->Name), End.Field->Label) : Name;
 			}
 
 			// A contact's name on the paper. Counted before it is copied: here, and as one of the lines it is written in.
@@ -232,10 +304,18 @@ namespace Strata::Documents
 				if (Tag == "title")
 				{
 					Out.Title = Node.attribute("string").value();
+					Out.Barcode.clear();
 					for (const pugi::xml_node& Field : Node.children("field"))
 					{
 						const std::string Value = ValueOf(Field, Record);
-						Out.Title += (Out.Title.empty() || Value.empty() ? "" : " ") + Value;
+						if (IsBarcode(Field))
+						{
+							Out.Barcode = Value;
+						}
+						else
+						{
+							Out.Title += (Out.Title.empty() || Value.empty() ? "" : " ") + Value;
+						}
 					}
 				}
 				else if (Tag == "group")
@@ -249,6 +329,8 @@ namespace Strata::Documents
 				else if (Tag == "field" || Tag == "p")
 				{
 					FPart Part;
+					Part.Kind = IsBarcode(Node) ? FPart::EKind::Barcode : FPart::EKind::Words;
+					Part.bLarge = std::string_view(Node.attribute("class").value()) == "large";
 					Part.Text = Tag == "p" ? std::string(Node.child_value()) : ValueOf(Node, Record);
 					Part.Heading = Tag == "p" || Node.attribute("nolabel").as_bool() ? std::string() : LabelOf(Node, ClassOf(Record));
 					Keep(std::move(Part), !Part.Text.empty());
@@ -297,10 +379,10 @@ namespace Strata::Documents
 				std::vector<pugi::xml_node> Fields;
 				for (const pugi::xml_node& Field : Node.child("list").children("field"))
 				{
-					if (const Core::FField* const Column = FieldOf(ClassOf(Rows), Field.attribute("name").value()))
+					if (const Core::FField* const Column = EndOf(ClassOf(Rows), Field.attribute("name").value()).Field)
 					{ // one whose app is gone is left out
 						Fields.push_back(Field);
-						Part.Columns.push_back({.Label = LabelOf(Field, ClassOf(Rows)), .bRight = Column->Type == ST_F_INT || Column->Type == ST_F_FLOAT || Column->Type == ST_F_MONETARY});
+						Part.Columns.push_back({.Label = LabelOf(Field, ClassOf(Rows)), .bRight = Column->Type == ST_F_INT || Column->Type == ST_F_FLOAT || Column->Type == ST_F_MONETARY, .bBarcode = IsBarcode(Field)});
 					}
 				}
 				for (const FRecordset&& Row : Rows)
@@ -308,9 +390,11 @@ namespace Strata::Documents
 					std::vector<std::string>& Cells = Part.Rows.emplace_back();
 					for (const pugi::xml_node& Field : Fields)
 					{
-						Cells.push_back(ValueOf(Field, Row));
+						std::string Said = ValueOf(Field, Row); // nothing where the user may not see it
+						Cells.push_back(!Said.empty() && IsBlank(Field, Row) ? std::string() : std::move(Said));
 					}
 				}
+				LeaveOutEmpty(Part, Fields);
 				Keep(std::move(Part), !Rows.IsEmpty());
 			}
 		};

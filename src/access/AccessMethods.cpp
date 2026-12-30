@@ -6,6 +6,7 @@
 #include "access/RoleRights.h"
 #include "access/ShippedRecords.h"
 #include "models/Definitions.h"
+#include "records/Environment.h"
 
 #include <Strata/BaseModels.h>
 
@@ -88,6 +89,16 @@ namespace Strata::Core
 				const bool bDone = Self.Super();
 				RequireAdministrator(Env);
 				return bDone;
+			});
+		}
+
+		// res.groups: what an app asks about roles.
+		void DefineRoleQuestions(FAppDef& App)
+		{
+			FModelBuilder(ModelDefOf(App, "res.groups")).Method(Base::IsRoleHeldAnywhere, [](TCall<bool()>& Self)
+			{
+				const FEntry Env = HostEnv(Self);
+				return HoldsAny(Env, Self.Ids());
 			});
 		}
 
@@ -187,6 +198,7 @@ namespace Strata::Core
 	void DefineAccessMethods(FAppDef& App)
 	{
 		DefineRoleMethods(App);
+		DefineRoleQuestions(App);
 		DefineExternalIdMethods(App);
 		DefineAccessRowMethods(App);
 		DefineRuleMethods(App);

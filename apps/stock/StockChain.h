@@ -48,8 +48,10 @@ namespace StockEngine
 	// warehouses': nothing is written. Refuses a need no rule answers, and a chain in which one rule comes round twice.
 	FChainPlan PlanChains(const Strata::FRecordset& Drafts);
 	// The step after done moves, by the push rules there are now: one step, as the one after it is made when that one is done
-	// (as Odoo since 18). `LeftOf` says how much of each is to be taken on, asked only where a rule takes goods on.
-	FChainPlan PlanOnward(const Strata::FRecordset& DoneMoves, const std::function<double(const Strata::FRecordset&)>& LeftOf);
+	// (as Odoo since 18). `LeftOf` says how much of each is to be taken on, by where and in which package it lies, asked only where a
+	// rule takes goods on.
+	using FLeftOf = std::function<std::map<FQuantKey, double>(const Strata::FRecordset&)>;
+	FChainPlan PlanOnward(const Strata::FRecordset& DoneMoves, const FLeftOf& LeftOf);
 	// Gives each need (a draft move into the place that needs the goods) the source, operation, supply method and date of
 	// the rule that answers it. Refuses naming product and place when there is none.
 	void AnswerNeeds(const Strata::FRecordset& Needs);
@@ -63,6 +65,9 @@ namespace StockEngine
 	// before it, and those after it when `bSameAfter`; the move asks for so much less. `Extra` may give the part another
 	// supply method (procure_method) and another end (location_dest_id).
 	Strata::FRecordset SplitOff(const Strata::FRecordset& Move, double Quantity, const Strata::FVals& Extra, bool bSameAfter);
+
+	// Splits the lines off their move into one of their own, no draft any more: the move asks for so much less (StockSteps.cpp).
+	Strata::FRecordset SplitLinesOff(const Strata::FRecordset& Move, const Strata::FRecordset& Lines, const Strata::FVals& Extra, bool bSameAfter);
 
 	// The moves that take on what these bring, not those that take it back to where it came from.
 	Strata::FRecordset OnwardFrom(const Strata::FRecordset& Moves);

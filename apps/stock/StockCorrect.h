@@ -69,6 +69,7 @@ struct FStockCorrectionLine : Strata::TModel<FStockCorrectionLine>
 	STRATA_MODEL_CLASS(FStockCorrectionLine)
 	static constexpr auto _name = "stock.correction.line";
 	static constexpr auto _description = "Correction Line";
+	static constexpr auto _rec_name = "product_id";
 	static constexpr auto _order = "id";
 
 	Strata::FMany2one CorrectionId = Many2one("correction_id", "stock.correction").String("Correction").Required().Index().OnDelete(Strata::Cascade);

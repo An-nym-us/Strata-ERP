@@ -5,6 +5,13 @@
 #pragma once
 
 #include "Stock.h"
+#include "Strata/Base.h"
+
+#include <map>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <vector>
 
 #define LOCTEXT_NAMESPACE "Stock"
 
@@ -26,6 +33,37 @@ namespace Stock
 	inline constexpr Strata::TMethod<void()> UnreserveMoves{"_do_unreserve"};
 	inline constexpr Strata::TMethod<bool()> ReserveTransfer{"action_assign"};
 	inline constexpr Strata::TMethod<bool()> ValidateTransfer{"button_validate"};
+	// Whether a place is another one or somewhere in it; one that is archived is in none.
+	inline bool IsWithin(const Strata::FRecordset& Place, const Strata::FRecordset& Other)
+	{
+		const Strata::FRecordset Read = Place.Sudo(); // access: only compared; nothing of the places above it is told
+		Strata::FRecordset At = Read.IsEmpty() || !Read.Get("active").AsBool() ? Read.Browse(std::vector<st_id>{}) : Read;
+		while (!At.IsEmpty() && At.Id() != Other.Id())
+		{
+			At = At.Related("location_id");
+		}
+		return !At.IsEmpty();
+	}
+	// Writes each record its own value of a field, by its id: a number, or a text, of which an empty one is none. Those that
+	// are given the same are written together.
+	template <typename TValue>
+	void WriteEach(const Strata::FRecordset& Records, const std::string_view& Field, const std::map<st_id, TValue>& Values)
+	{
+		std::map<TValue, std::vector<st_id>> Alike;
+		for (const auto& [Id, Value] : Values)
+		{
+			Alike[Value].push_back(Id);
+		}
+		for (const auto& [Value, Ids] : Alike)
+		{
+			Strata::FValue Given(Value);
+			if constexpr (std::is_same_v<TValue, std::string>)
+			{
+				Given = Value.empty() ? Strata::FValue() : Given;
+			}
+			Strata::Base::Write(Records.Browse(Ids), Records.Env().Vals({{Field, Given}}));
+		}
+	}
 	// What a company's records are seen by: the users working in it; with no company, everybody.
 	inline Strata::FDomain InUserCompanies()
 	{
@@ -71,6 +109,7 @@ struct FStockQuant : Strata::TModel<FStockQuant>
 	STRATA_MODEL_CLASS(FStockQuant)
 	static constexpr auto _name = "stock.quant";
 	static constexpr auto _description = "Quants";
+	static constexpr auto _rec_name = "product_id";
 	static constexpr auto _order = "in_date, id";
 
 	Strata::FMany2one ProductId = Many2one("product_id", "product.product").String("Product").Required().OnDelete(Strata::Restrict);
@@ -112,6 +151,7 @@ struct FStockMoveLine : Strata::TModel<FStockMoveLine>
 	STRATA_MODEL_CLASS(FStockMoveLine)
 	static constexpr auto _name = "stock.move.line";
 	static constexpr auto _description = "Product Moves (Stock Move Line)";
+	static constexpr auto _rec_name = "product_id";
 	static constexpr auto _order = "result_package_id desc, id";
 
 	Strata::FMany2one MoveId = Many2one("move_id", "stock.move").String("Stock Operation").Index().OnDelete(Strata::Cascade);
@@ -168,6 +208,7 @@ struct FStockMove : Strata::TModel<FStockMove>
 	STRATA_MODEL_CLASS(FStockMove)
 	static constexpr auto _name = "stock.move";
 	static constexpr auto _description = "Stock Move";
+	static constexpr auto _rec_name = "product_id";
 	static constexpr auto _order = "sequence, id";
 
 	Strata::FChar Reference = Char("reference").String("Reference").Index();
@@ -279,11 +320,11 @@ struct FStockPicking : Strata::TModel<FStockPicking>
 	static constexpr auto _inherit = "mail.thread, mail.activity.mixin";
 	static constexpr auto _order = "priority desc, scheduled_date asc, id desc";
 
-	Strata::FChar Name = Char("name").String("Reference").Default("/").Index().Copy(false);
+	Strata::FChar Name = Char("name").String("Reference").Default("/").Index().TextIndex().Copy(false);
 	// The name again, kept once in the company by the database. Empty for a transfer without a number ("/") and for those of
 	// before this version, two of which may have the same: what was given out is not changed (StockTransferNumber.cpp).
 	Strata::FChar UniqueNumber = Char("unique_number").String("Kept Reference").Readonly().Copy(false);
-	Strata::FChar Origin = Char("origin").String("Source Document").Index();
+	Strata::FChar Origin = Char("origin").String("Source Document").Index().TextIndex();
 	Strata::FChar OriginModel = Char("origin_model").String("Origin Model").Readonly();
 	Strata::FInteger OriginId = Integer("origin_id").String("Origin Record").Readonly();
 	Strata::FMany2one PartnerId = Many2one("partner_id", "res.partner").String("Contact").Index();
@@ -305,6 +346,11 @@ struct FStockPicking : Strata::TModel<FStockPicking>
 	Strata::FOne2many MoveIds = One2many("move_ids", "stock.move", "picking_id").String("Stock Moves").Copy(true);
 	Strata::FOne2many MoveLineIds = One2many("move_line_ids", "stock.move.line", "picking_id").String("Operations");
 
+	// In just the order of _order: the first page of a list of millions is read from here alone.
+	Strata::FConstraint InListOrder = Index("list_order", {"priority desc", "scheduled_date", "id desc"});
+	// What the overview counts of each operation type: the open ones, the late among them, and those done in the last days.
+	Strata::FConstraint ForOverview = Index("overview", {"state", "picking_type_id", "company_id", "scheduled_date"});
+	Strata::FConstraint ForDoneLately = Index("done_lately", {"state", "date_done", "picking_type_id", "company_id"});
 	Strata::FConstraint NumberOnce = Unique("picking_name_uniq", {"unique_number", "company_id"}, "Another transfer of this company has this number already.");
 	Strata::FRecordRule PickingCompanyRule = Rule("stock_picking_rule", LOCTEXT("RulePickingCompany", "Transfers of the companies the user works in"), Strata::FDomain{{.Field = "company_id", .OperatorCode = ST_IN, .Value = Strata::UserCompanies}}).Global();
 
@@ -329,6 +375,9 @@ struct FStockPicking : Strata::TModel<FStockPicking>
 	bool ActionCancel_Implementation();
 	STRATA_METHOD("do_unreserve", DoUnreserve)
 	bool DoUnreserve_Implementation();
+	// Keeps what is held or picked, and puts what is still missing into a transfer of its own, before anything is done.
+	STRATA_METHOD("action_split_transfer", ActionSplitTransfer)
+	bool ActionSplitTransfer_Implementation();
 	// A transfer deleted takes its moves with it, cancelled first; a done one is refused.
 	// The rules are asked of a transfer before it is written: one given another operation type is asked again (StockEngine.cpp).
 	STRATA_METHOD("write", CheckOnWrite)

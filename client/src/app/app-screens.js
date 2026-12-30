@@ -22,10 +22,11 @@ function seenNow() {
   return bugScreen.model ? { model: bugScreen.model, viewType: bugScreen.viewType, viewId: bugScreen.viewId, actionId: bugScreen.actionId, recordId: (record && record.id) || 0 } : null
 }
 
-// Opens an app's screen in place of the one that is on. `params`: what the action that asked for it says.
-export function openOwnScreen(tag, params = {}) {
+// Opens an app's screen in place of the one that is on. `params`: what the action that asked for it says; `menu`: the app whose
+// menu stays over it (the `m` of an address), none for a screen that comes from the bar and belongs to no app's menu.
+export function openOwnScreen(tag, params = {}, menu = '') {
   lookedAt = { tag, params, seen: seenNow(), from: location.hash }
-  location.hash = `#/s/${encodeURIComponent(tag)}`
+  location.hash = `#/s/${encodeURIComponent(tag)}${menu ? `?m=${encodeURIComponent(menu)}` : ''}`
 }
 
 // What the program of a screen is given (README.md, "A screen of your own"), and what ends that when it goes.

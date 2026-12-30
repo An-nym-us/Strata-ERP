@@ -3,15 +3,40 @@
 #include "StockEngineWorld.h"
 #include "Harness.h"
 #include "Strata/Base.h"
+#include "Strata/Model.h"
 #include "stock/StockMoves.h"
 #include "worlds/LoginWorld.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
 using namespace Strata;
 using namespace StockEngineWorld;
+
+// An app that tries something beside every line it is told of, and goes on when that is refused.
+struct FTLineTried : TModel<FTLineTried>
+{
+	STRATA_MODEL_CLASS(FTLineTried)
+	static constexpr auto _inherit = "stock.move.line";
+
+	STRATA_METHOD("create", TryBeside)
+	FRecordset TryBeside_Implementation(FSuper Super, FVals Vals)
+	{
+		const FRecordset Made = Super(Vals);
+		CHECK_ERROR("not this one", Env().Atomic([]
+		{ throw FError("not this one"); }));
+		return Made;
+	}
+};
+
+STRATA_STATIC_APP(AppTlinetried, "tlinetried", "1.0", "stock")
+{
+	App.Register<FTLineTried>();
+}
 
 namespace
 {
@@ -62,6 +87,70 @@ namespace
 				const FRecordset Third = Env["stock.move"].Browse({World.MakeMove(Env, World.Shelf, World.Customers, World.Deliveries, 1)});
 				Third.Call(Stock::ConfirmMoves);
 				CHECK_EQ(Third.Related("picking_id").Id(), Next.Related("picking_id").Id());
+			});
+		});
+
+		Run("stock engine: what several moves hold is held once, also where an app's own step beside each line is refused", []
+		{
+			const FEngineWorld World;
+			CHECK(Install({"tlinetried"}));
+			World.Receive(10, World.Product, World.Shelf);
+			World.Receive(10, World.Desk, World.Shelf);
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Transfer = Env["stock.picking"].Browse({World.MakeTransfer(Env, {{World.Product, 3}, {World.Desk, 4}})});
+				Transfer.Call(TMethod<bool()>{"action_confirm"});
+				CHECK_EQ(StateOf(Transfer), "assigned");
+				CHECK_EQ(Transfer.Related("move_line_ids").Num(), 2U);
+				CHECK(World.OnShelf(Env) == std::make_pair(10.0, 3.0));
+				CHECK(FEngineWorld::OnShelf(Env, World.Shelf, World.Desk) == std::make_pair(10.0, 4.0));
+				Transfer.Call(Stock::ValidateTransfer);
+				CHECK(World.OnShelf(Env) == std::make_pair(7.0, 0.0));
+				CHECK(FEngineWorld::OnShelf(Env, World.Shelf, World.Desk) == std::make_pair(6.0, 0.0));
+			});
+		});
+
+		Run("stock engine: moves of several documents confirmed at once get a transfer for each document, every one with a number of its own", []
+		{
+			const FEngineWorld World;
+			World.Receive(50);
+			AsSystem([&](FEnv& Env)
+			{
+				// Receipts are numbered as deliveries are, from 1 on both; and somebody typed one of the numbers that come.
+				const auto NumberingOf = [&](st_id Type)
+				{ return Env["stock.picking.type"].Browse({Type}).Related("sequence_id"); };
+				Base::Write(NumberingOf(World.Deliveries), Env.Vals({{"prefix", "BOTH/"}, {"number_next", 1}}));
+				Base::Write(NumberingOf(World.Receipts), Env.Vals({{"prefix", "BOTH/"}, {"number_next", 1}}));
+				const std::string Typed = "BOTH/00002";
+				CHECK_EQ(NumberingOf(World.Deliveries).Get("padding").AsInt(), int64_t(5));
+				CHECK(World.MakeTransfer(Env, {}, Typed) != 0);
+				const auto MoveFor = [&](int64_t Document, bool bReceipt)
+				{
+					const st_id Made = bReceipt ? World.MakeMove(Env, World.Vendors, World.Shelf, World.Receipts, 1) : World.MakeMove(Env, World.Shelf, World.Customers, World.Deliveries, 1);
+					Base::Write(Env["stock.move"].Browse({Made}), Env.Vals({{"origin_model", "t.document"}, {"origin_id", Document}}));
+					return Made;
+				};
+				const FRecordset Moves = Env["stock.move"].Browse({MoveFor(501, false), MoveFor(501, false), MoveFor(502, false), MoveFor(503, true), MoveFor(504, true)});
+				Moves.Call(Stock::ConfirmMoves);
+				const auto TransferOf = [&](uint32_t Index)
+				{ return Moves[Index].Related("picking_id"); };
+				CHECK_EQ(TransferOf(0).Id(), TransferOf(1).Id());
+				CHECK_EQ(Moves.Mapped("picking_id").Num(), 4U);
+				CHECK_EQ(TransferOf(2).Get("origin_id").AsInt(), int64_t(502)); // each its own document's
+				CHECK_EQ(TransferOf(3).Related("picking_type_id").Id(), World.Receipts);
+				std::set<std::string> Numbers{Typed};
+				for (const FRecordset&& Transfer : Moves.Mapped("picking_id"))
+				{
+					CHECK(Numbers.emplace(Transfer.Get("name").AsStr()).second);
+					CHECK_EQ(Transfer.Get("unique_number").AsStr(), Transfer.Get("name").AsStr());
+					CHECK(Transfer.Get("name").AsStr().starts_with("BOTH/"));
+				}
+				CHECK_EQ(StateOf(Moves[2]), "assigned");
+				// What comes later for two of the documents joins the open transfer of each.
+				const FRecordset Later = Env["stock.move"].Browse({MoveFor(502, false), MoveFor(501, false)});
+				Later.Call(Stock::ConfirmMoves);
+				CHECK_EQ(Later[0].Related("picking_id").Id(), TransferOf(2).Id());
+				CHECK_EQ(Later[1].Related("picking_id").Id(), TransferOf(0).Id());
 			});
 		});
 
@@ -132,6 +221,33 @@ namespace
 			});
 		});
 
+		Run("stock engine: a confirmed line is deleted and lets go of its goods, unless another step goes on with them", []
+		{
+			const FEngineWorld World;
+			World.Receive(9);
+			World.Receive(3, World.Desk);
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Transfer = Env["stock.picking"].Browse({World.MakeTransfer(Env, {{World.Product, 4}, {World.Desk, 1}})});
+				Transfer.Related("move_ids").Call(Stock::ConfirmMoves);
+				CHECK(World.OnShelf(Env) == std::make_pair(9.0, 4.0));
+				Base::Unlink(Transfer.Related("move_ids").Filtered([&](const FRecordset& Move)
+				{ return Move.Related("product_id").Id() == World.Product; }));
+				CHECK_EQ(Transfer.Related("move_ids").Num(), 1U);
+				CHECK_EQ(StateOf(Transfer), "assigned");
+				CHECK(World.OnShelf(Env) == std::make_pair(9.0, 0.0));
+
+				const FRecordset First = Env["stock.move"].Browse({World.MakeMove(Env, World.Shelf, World.Output, 0, 2)});
+				const FRecordset Next = Env["stock.move"].Browse({World.MakeMove(Env, World.Output, World.Customers, World.Deliveries, 2)});
+				Base::Write(Next, Env.Vals({{"move_orig_ids", FValue::Ids(First)}, {"procure_method", "make_to_order"}}));
+				(First | Next).Call(Stock::ConfirmMoves);
+				CHECK_ERROR("Another step goes on with these goods", Env.Atomic([&]
+				{ Base::Unlink(First); }));
+				CHECK_ERROR("Another step goes on with these goods", Env.Atomic([&]
+				{ Base::Unlink(Next); }));
+			});
+		});
+
 		Run("stock engine: no stock below zero where the place does not allow it; nothing to validate; done stays done", []
 		{
 			const FEngineWorld World;
@@ -149,7 +265,7 @@ namespace
 				CHECK(World.OnShelf(Env) == std::make_pair(-3.0, 0.0));
 				CHECK_ERROR("You cannot cancel a stock move that has been set to 'Done'", Out.Call(Stock::CancelMoves));
 				CHECK_ERROR("a done move cannot be unreserved", Out.Call(Stock::UnreserveMoves));
-				CHECK_ERROR("Only moves never confirmed, or cancelled, can be deleted", Base::Unlink(Out));
+				CHECK_ERROR("What was done is not deleted", Base::Unlink(Out));
 				const FRecordset Empty = Env["stock.move"].Browse({World.MakeMove(Env, World.Shelf, World.Customers, World.Deliveries, 1)});
 				Empty.Call(Stock::ConfirmMoves); // nothing free: it holds nothing
 				CHECK_ERROR("There is nothing to validate", Empty.Related("picking_id").Call(Stock::ValidateTransfer));
@@ -551,4 +667,4 @@ namespace
 } // namespace
 
 extern const FArea AppsStockEngineTests;
-constinit const FArea AppsStockEngineTests("stock engine", {}, AppsStockEngineTestsEach);
+constinit const FArea AppsStockEngineTests("stock engine", {&AppTlinetried}, AppsStockEngineTestsEach);

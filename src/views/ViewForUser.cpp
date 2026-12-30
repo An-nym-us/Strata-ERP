@@ -4,6 +4,10 @@
 #include "access/Access.h"
 #include "basics/Text.h"
 #include "basics/Values.h"
+#include "models/ModelClass.h"
+#include "models/Registry.h"
+#include "records/Environment.h"
+#include "views/LinkedButtons.h"
 #include "views/ViewChanger.h"
 #include "views/WholeXml.h"
 
@@ -14,8 +18,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace Strata::Core
@@ -116,6 +124,29 @@ namespace Strata::Core
 			}
 		};
 
+		// A quoted text as the browser reads it (client/src/views/pyexpr.js): a backslash makes the letter after it one of the
+		// text, a quote too.
+		struct FQuotedText
+		{
+			std::string Text{};   // without the backslashes
+			size_t End = 0;       // the place after its closing quote
+			bool bClosed = false; // or it goes to the end of the source, and nobody can read it
+		};
+		FQuotedText ReadQuotedText(std::string_view Source, size_t At)
+		{
+			const char Quote = Source.at(At);
+			FQuotedText Out{.End = At + 1};
+			while (Out.End < Source.size() && Source.at(Out.End) != Quote)
+			{
+				Out.End += static_cast<size_t>(Source.at(Out.End) == '\\' && Out.End + 1 < Source.size());
+				Out.Text += Source.at(Out.End);
+				++Out.End;
+			}
+			Out.bClosed = Out.End < Source.size();
+			Out.End += static_cast<size_t>(Out.bClosed);
+			return Out;
+		}
+
 		// Whether an element shows anything: a field or a text, however deep in it.
 		bool SaysSomething(const pugi::xml_node& Node)
 		{
@@ -129,8 +160,9 @@ namespace Strata::Core
 		{
 		public:
 			// `InParent`: the model of the record a list inside a field belongs to, or null.
-			FHiding(FEnv* InEnv, const FModelClass* InModel, const FModelClass* InParent) noexcept
-				: Env(InEnv), Model(InModel), Parent(InParent)
+			// `bInOfRoles`: whether what is for other roles goes as well.
+			FHiding(FEnv* InEnv, const FModelClass* InModel, const FModelClass* InParent, bool bInOfRoles) noexcept
+				: Env(InEnv), Model(InModel), Parent(InParent), bOfRoles(bInOfRoles)
 			{
 			}
 
@@ -140,10 +172,25 @@ namespace Strata::Core
 				RemoveHiddenParts(Root);
 			}
 
+			// Whether an element inside the outermost one is taken out for what it is of itself.
+			[[nodiscard]] bool IsGone(const pugi::xml_node& Node) const
+			{
+				return IsHidden(Node, SlotOf(Node)) || IsFilterByHidden(Node) || IsHiddenLink(Node) || IsButtonToHidden(Node) || IsMadeOfHidden(Node);
+			}
+
+			// A domain or context of the model as the user gets it, and whether a text in it names a field that is not there for them.
+			[[nodiscard]] std::pair<std::string, bool> Cleaned(std::string_view Text) const
+			{
+				bool bNames = false;
+				std::string Out = WithoutHiddenNames(Text, bNames);
+				return {std::move(Out), bNames};
+			}
+
 		private:
 			FEnv* Env;
 			const FModelClass* Model;
 			const FModelClass* Parent;
+			bool bOfRoles;
 
 			// Whether a word of a condition ("revenue", "partner_id.name") passes a field that is not there for the user: each
 			// part of a dotted path on the model the part before leads to (S22). What follows ":" ("date:month") is no field.
@@ -193,7 +240,7 @@ namespace Strata::Core
 
 			// A condition, domain or context as a user gets it: fields that are not there for them read as None, which is what a
 			// name nobody knows counts as, and a text that names one ('revenue' to search or group by, 'default_revenue' as a
-			// key) is left empty (S21).
+			// key) is left empty (S21). So is a text that is not closed: anything may stand in it, and nobody can read it.
 			// `bNames`: set when a text in it names such a field.
 			std::string WithoutHiddenNames(std::string_view Text, bool& bNames) const
 			{
@@ -207,13 +254,13 @@ namespace Strata::Core
 					size_t End = At + 1;
 					if (Text.at(At) == '\'' || Text.at(At) == '"')
 					{
-						End = std::min(Text.find(Text.at(At), End), Text.size() - 1) + 1;
-						const std::string_view Quoted = Text.substr(At + 1, End - At - 2);
-						const bool bHidden = NamesHiddenField(Quoted, Where.Now());
+						const FQuotedText Quoted = ReadQuotedText(Text, At);
+						End = Quoted.End;
+						const bool bHidden = NamesHiddenField(Quoted.Text, Where.Now());
 						Where.Read(Text.at(At));
-						if (bHidden)
+						if (bHidden || !Quoted.bClosed)
 						{
-							bNames = true;
+							bNames = bNames || bHidden;
 							Out += std::string(2, Text.at(At));
 							At = End;
 							continue;
@@ -242,27 +289,119 @@ namespace Strata::Core
 				return Out;
 			}
 
-			// The same for every condition an element has. True when it is a filter by a field that is not there for the user. What
-			// a search field looks for besides itself (filter_domain) is left out whole: it is then looked for in that field alone.
-			bool HideNames(pugi::xml_node Node) const
+			static bool IsCondition(std::string_view Attribute)
 			{
-				bool bNames = IsHiddenField(Model, Node.attribute("date").value());
+				static constexpr auto Conditions = FixedSet<std::string_view>({"invisible", "column_invisible", "readonly", "required", "domain", "context", "filter_domain"});
+				return Conditions.contains(Attribute) || Attribute.starts_with("decoration-");
+			}
+
+			// The same for every condition an element has. What a search field looks for besides itself (filter_domain) is left out
+			// whole: it is then looked for in that field alone.
+			void HideNames(pugi::xml_node Node) const
+			{
 				bool bLooksInHidden = false;
 				for (pugi::xml_attribute Written : Node.attributes())
 				{
-					static constexpr auto Conditions = FixedSet<std::string_view>({"invisible", "column_invisible", "readonly", "required", "domain", "context", "filter_domain"});
-					const std::string_view Name = Written.name();
-					if (Conditions.contains(Name) || Name.starts_with("decoration-"))
+					if (IsCondition(Written.name()))
 					{
-						bool& bHidden = Name == "filter_domain" ? bLooksInHidden : bNames;
-						RequireWritten(Written.set_value(WithoutHiddenNames(Written.value(), bHidden).c_str())); // or it would go on naming them
+						bool bNames = false;
+						RequireWritten(Written.set_value(WithoutHiddenNames(Written.value(), bNames).c_str())); // or it would go on naming them
+						bLooksInHidden = bLooksInHidden || (bNames && std::string_view(Written.name()) == "filter_domain");
 					}
 				}
 				if (bLooksInHidden)
 				{
 					RequireWritten(Node.remove_attribute("filter_domain"));
 				}
-				return bNames && std::string_view(Node.name()) == "filter";
+				LeaveOutHiddenNames(Node);
+			}
+
+			// The same for what names a field, or several with how to sort ("date desc, name"): the screen does without, as where it
+			// was never written (1085).
+			void LeaveOutHiddenNames(pugi::xml_node Node) const
+			{
+				static constexpr auto NamesField = FixedSet<std::string_view>({"all_day", "color", "date_delay", "date_start", "date_stop", "default_group_by", "default_order", "dependency_field", "dependency_inverted_field", "done_field", "first_date_start", "first_date_stop", "highlight_color", "progress", "sum_field", "whole_field"});
+				for (pugi::xml_attribute Written = Node.first_attribute(); !Written.empty();)
+				{
+					const pugi::xml_attribute Next = Written.next_attribute();
+					if (NamesField.contains(Written.name()))
+					{
+						std::string Kept;
+						bool bLeftOut = false;
+						for (const std::string& One : Split(Written.value(), ','))
+						{
+							const std::string_view Name = One;
+							const bool bHidden = IsHiddenField(Model, Name.substr(0, Name.find(' ')));
+							bLeftOut = bLeftOut || bHidden;
+							Kept += bHidden ? std::string() : (Kept.empty() ? "" : ", ") + std::string(Name);
+						}
+						if (bLeftOut)
+						{
+							RequireWritten(Kept.empty() ? Node.remove_attribute(Written) : Written.set_value(Kept.c_str()));
+						}
+					}
+					Written = Next;
+				}
+			}
+
+			// Whether all it does is of a field that is not there for the user: the bar over a board's column, a button that prints the
+			// records of one (without it, it would print others), or a tile, whose names are those of the records its window opens. A
+			// tile of a window that is not there goes as a button to it does; one whose window has no number yet is still being written.
+			[[nodiscard]] bool IsMadeOfHidden(const pugi::xml_node& Node) const
+			{
+				const std::string_view Tag = Node.name();
+				if (Tag == "progressbar")
+				{
+					return IsHiddenField(Model, Node.attribute("field").value());
+				}
+				if (Tag == "button")
+				{
+					return IsHiddenField(Model, Node.attribute("records").value());
+				}
+				const std::optional<int64_t> Window = WholeNumber(Node.attribute("action").value());
+				if (Tag != "tile" || Env->bAsSystem || (!Window && !bOfRoles))
+				{
+					return false;
+				}
+				const FModelClass* const Counted = ModelOfWindow(Env, Window.value_or(0));
+				const FHiding OfCounted(Env, Counted, nullptr, bOfRoles);
+				return Counted == nullptr || OfCounted.Cleaned(Node.attribute("domain").value()).second || OfCounted.Cleaned(Node.attribute("of").value()).second || OfCounted.IsHiddenField(Counted, Node.attribute("measure").value());
+			}
+
+			// Whether it is a filter by a field that is not there for the user.
+			[[nodiscard]] bool IsFilterByHidden(const pugi::xml_node& Node) const
+			{
+				if (std::string_view(Node.name()) != "filter")
+				{
+					return false;
+				}
+				bool bNames = IsHiddenField(Model, Node.attribute("date").value());
+				for (const pugi::xml_attribute& Written : Node.attributes())
+				{
+					if (IsCondition(Written.name()) && std::string_view(Written.name()) != "filter_domain")
+					{
+						std::ignore = WithoutHiddenNames(Written.value(), bNames);
+					}
+				}
+				return bNames;
+			}
+
+			// Whether it is a smart button to records the user may not know of. Where roles count, those are made anew
+			// (PutLinkedButtons), without it.
+			[[nodiscard]] bool IsHiddenLink(const pugi::xml_node& Node) const
+			{
+				if (bOfRoles || std::string_view(Node.name()) != "button" || std::string_view(Node.attribute("type").value()) != "linked")
+				{
+					return false;
+				}
+				const FLinkFrom Link = LinkNamed(*Model->ModelRegistry, Model, Node.attribute("name").value());
+				return Link.Owner != nullptr && !IsLinkShown(Env, Link);
+			}
+
+			// Whether it is a button to a window that is not there for the user: pressing it would only say so (789).
+			[[nodiscard]] bool IsButtonToHidden(const pugi::xml_node& Node) const
+			{
+				return std::string_view(Node.name()) == "button" && std::string_view(Node.attribute("type").value()) == "action" && IsHiddenWindow(Env, Node.attribute("name").value());
 			}
 
 			// Whether an element is not there for the user: its roles are not theirs, or it is of the field at `Slot` (below 0: of
@@ -271,7 +410,31 @@ namespace Strata::Core
 			{
 				const auto IsKept = [&](const std::string& Roles)
 				{ return !HoldsNamed(Env, Split(Roles, ',')); };
-				return std::ranges::any_of(RoleLists(Node), IsKept) || (Slot >= 0 && !FieldShown(Env, Model, Model->Fields.at(static_cast<size_t>(Slot))));
+				return (bOfRoles && std::ranges::any_of(RoleLists(Node), IsKept)) || (Slot >= 0 && !FieldShown(Env, Model, Model->Fields.at(static_cast<size_t>(Slot))));
+			}
+
+			void ForgetRolesOf(const pugi::xml_node& Node) const
+			{
+				if (bOfRoles)
+				{
+					ForgetRoles(Node);
+				}
+			}
+
+			// Where the field a <field> or <label for> is of stands in the model; below 0 when it is of none.
+			[[nodiscard]] int SlotOf(const pugi::xml_node& Node) const
+			{
+				const std::string_view Tag = Node.name();
+				const char* Named = "";
+				if (Tag == "field")
+				{
+					Named = Node.attribute("name").value();
+				}
+				else if (Tag == "label")
+				{
+					Named = Node.attribute("for").value();
+				}
+				return std::string_view(Named).empty() ? -1 : Model->Find(FindPermanentName(Named));
 			}
 
 			// Takes out of a view what is not there for the user: every element whose roles they do not
@@ -285,25 +448,19 @@ namespace Strata::Core
 					const pugi::xml_node Next = Child.next_sibling();
 					if (Child.type() == pugi::node_element)
 					{
-						const std::string_view Tag = Child.name();
-						std::string_view Named;
-						if (Tag == "field")
-						{
-							Named = Child.attribute("name").value();
-						}
-						else if (Tag == "label")
-						{
-							Named = Child.attribute("for").value();
-						}
-						const int Slot = Named.empty() ? -1 : Model->Find(FindPermanentName(Named));
-						if (IsHidden(Child, Slot) || HideNames(Child))
+						if (IsGone(Child))
 						{
 							RemoveElement(Child);
 						}
 						else
 						{
-							ForgetRoles(Child);
-							RemoveInside(Child, Tag == "field" && Slot >= 0 ? Model->Fields.at(static_cast<size_t>(Slot)).LinkedModel : nullptr);
+							const int Slot = SlotOf(Child);
+							if (std::string_view(Child.name()) != "tile") // its names are of other records, and were looked at (IsMadeOfHidden)
+							{
+								HideNames(Child);
+							}
+							ForgetRolesOf(Child);
+							RemoveInside(Child, std::string_view(Child.name()) == "field" && Slot >= 0 ? Model->Fields.at(static_cast<size_t>(Slot)).LinkedModel : nullptr);
 						}
 					}
 					Child = Next;
@@ -324,8 +481,8 @@ namespace Strata::Core
 						}
 						else
 						{
-							ForgetRoles(Inner);
-							FHiding(Env, Other, Model).RemoveFrom(Inner);
+							ForgetRolesOf(Inner);
+							FHiding(Env, Other, Model, bOfRoles).RemoveFrom(Inner);
 						}
 					}
 					Inner = Next;
@@ -350,7 +507,59 @@ namespace Strata::Core
 
 	void RemoveHidden(FEnv* Env, pugi::xml_node Root, const FModelClass* Model)
 	{
-		FHiding(Env, Model, nullptr).RemoveFrom(Root);
+		FHiding(Env, Model, nullptr, true).RemoveFrom(Root);
+	}
+
+	void RemoveHiddenFields(FEnv* Env, pugi::xml_node Root, const FModelClass* Model)
+	{
+		FHiding(Env, Model, nullptr, false).RemoveFrom(Root);
+	}
+
+	bool IsKeptFrom(FEnv* Env, const FModelClass* Model, const pugi::xml_node& Node)
+	{
+		std::vector<pugi::xml_node> Way; // from the element itself out
+		for (pugi::xml_node At = Node; At.type() == pugi::node_element; At = At.parent())
+		{
+			Way.push_back(At);
+		}
+		for (const pugi::xml_node& At : Way | std::views::reverse)
+		{
+			if (Model == nullptr)
+			{
+				return false;
+			}
+			if (FHiding(Env, Model, nullptr, false).IsGone(At))
+			{
+				return true;
+			}
+			if (std::string_view(At.name()) == "field")
+			{ // what is written in it is of the records it links to
+				const FField* const Field = Model->FieldNamed(FindPermanentName(At.attribute("name").value()));
+				Model = Field != nullptr ? Field->LinkedModel : nullptr;
+			}
+		}
+		return false;
+	}
+
+	std::string ConditionFor(FEnv* Env, const FModelClass* Model, std::string_view Text)
+	{
+		return FHiding(Env, Model, nullptr, false).Cleaned(Text).first;
+	}
+
+	const FModelClass* ModelOfWindow(FEnv* Env, st_id Id)
+	{
+		// access: read as the system: whether the window is there for the user is what is found out here
+		const FRecordset Window = Strata::FEnv(RequirePointed(Env).Raw()).Sudo()["ir.actions.act_window"].Browse({Id}).Exists();
+		const st_name Named = Window.IsEmpty() ? 0 : FindPermanentName(TextOf(Window, "res_model"));
+		const FModelClass* const Model = Named != 0U ? RequirePointed(Env).ModelRegistry->Get(Named) : nullptr;
+		const bool bShown = Model != nullptr && IsOperationAllowed(Env, Model, ST_PERM_READ) && !FHiding(Env, Model, nullptr, false).Cleaned(TextOf(Window, "domain")).second;
+		return bShown ? Model : nullptr;
+	}
+
+	bool IsHiddenWindow(FEnv* Env, std::string_view Name)
+	{
+		const std::optional<int64_t> Id = WholeNumber(Name);
+		return Id && !Env->bAsSystem && ModelOfWindow(Env, *Id) == nullptr;
 	}
 
 } // namespace Strata::Core

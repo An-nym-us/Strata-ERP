@@ -26,6 +26,7 @@ import CustomFilter from './search/CustomFilter.vue'
 import DayRow from './calendar/DayRow.vue'
 import DialogBox from './shared/DialogBox.vue'
 import DocumentLook from './documents/DocumentLook.vue'
+import EmailState from './settings/EmailState.vue'
 import ExportDialog from './exchange/ExportDialog.vue'
 import FaceMark from './shared/FaceMark.vue'
 import FacetIcon from './search/FacetIcon.vue'
@@ -101,7 +102,7 @@ const GraphView = defineAsyncComponent({ loader: () => import('./charts/GraphVie
 export const parts = {
   ActivityCard, ActivityIcon, ActivityPlan, ActivityView, AppIcon, BarDrop, CalendarDays, CalendarMonth,
   CalendarView, CalendarYear, CameraBox, CertificateSetting, ChangeMany, ChatterMessage, ChatterPanel, ChatterReceivers,
-  ChatterWriter, ControlPanel, CountUp, CustomFilter, DayRow, DialogBox, DocumentLook, ExportDialog, FaceMark,
+  ChatterWriter, ControlPanel, CountUp, CustomFilter, DayRow, DialogBox, DocumentLook, EmailState, ExportDialog, FaceMark,
   FacetIcon, FieldCard, FieldMenu, FieldValue, FieldWidget, FilesField, FileThumb, FileViewer, FormNode, FormView,
   GanttArrows, GanttBar, GanttCard, GanttEnds, GanttStrip, GanttView, GearMenu, GraphView, ImportDialog, JobMark,
   JobWatch, KanbanCard, KanbanNode, KanbanView, LetterText, LineFields,

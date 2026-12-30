@@ -22,11 +22,12 @@
 
 using namespace Strata;
 
-static constexpr TMethod<void()> RefuseState{"_t_refuse_state"}, RefuseName{"_t_refuse_name"}, MakeWaitTotal{"_t_make_wait_total"}, CountPieces{"_t_count_pieces"}, MakeWaitCode{"_t_make_wait_code"}, MakeBest{"_t_make_best"};
+static constexpr TMethod<void()> RefuseState{"_t_refuse_state"}, RefuseName{"_t_refuse_name"}, MakeWaitTotal{"_t_make_wait_total"}, CountPieces{"_t_count_pieces"}, MakeWaitCode{"_t_make_wait_code"}, MakeBest{"_t_make_best"}, MakeMood{"_t_make_mood"}, CountLetters{"_t_count_letters"}, KeepLetters{"_t_keep_letters"}, MakeLoad{"_t_make_load"};
 namespace
 {
 	int GTwinsRefused = 0;    // how often making an order found its twin's name taken
 	int GPiecesWorkedOut = 0; // how often the pieces of orders were counted
+	int GLettersKept = 0;     // how often the letters of visits were kept
 
 	// What making an order does besides, by the order's name: each is something an app's own create may do.
 	void BesidesMaking(const FEnv& Env, const std::string& Name)
@@ -57,6 +58,33 @@ namespace
 			{
 				CHECK_EQ(std::string(Undone.what()), "not after all");
 			}
+		}
+		if (Name == "hides the first")
+		{ // whether user 2 may read it is asked again once it changed, though it was asked in the same batch
+			const FRecordset First = Base::Search(Env["t.w_order"].Sudo(), FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = "first"}});
+			CHECK_EQ(First.AllowedFor(2, EPerm::Create).Num(), 1U);
+			CHECK_EQ(First.AllowedFor(2, EPerm::Create).Num(), 1U);
+			Base::Write(First, Env.Vals({{"name", "forbidden"}}));
+			CHECK_EQ(First.AllowedFor(2, EPerm::Create).Num(), 0U);
+			Base::Write(First, Env.Vals({{"name", "first"}}));
+			CHECK_EQ(First.AllowedFor(2, EPerm::Create).Num(), 1U);
+			Base::Write(First, Env.Vals({{"amount", 657}})); // its total, which a rule looks at, is worked out later
+			CHECK_EQ(First.AllowedFor(2, EPerm::Create).Num(), 0U);
+		}
+		if (Name == "deletes the first")
+		{ // whether a record is there is asked again once one of its model went or came, though it was asked in the same batch
+			const FRecordset Orders = Env["t.w_order"].Sudo();
+			const FRecordset First = Base::Search(Orders, FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = "first"}});
+			const FRecordset Next = Orders.Browse({First.Id() + 1000});
+			for (int Time = 0; Time < 2; ++Time) // the second time from what is remembered
+			{
+				CHECK_EQ(First.Exists().Num(), 1U);
+				CHECK(Next.Exists().IsEmpty());
+			}
+			Base::Unlink(First);
+			CHECK(First.Exists().IsEmpty());
+			const FRecordset Made = Base::Create(Orders, Env.Vals({{"name", "made beside"}}));
+			CHECK_EQ(Made.Exists().Num(), 1U);
 		}
 		if (Name == "brief")
 		{
@@ -100,11 +128,21 @@ STRATA_STATIC_APP(AppTwait, "twait", "1.0", "")
 		.Field("weight", Float().Digits(2))
 		.Field("ratio", Float())
 		.Field("total", Integer().Compute(MakeWaitTotal).Depends({"amount"}).Stored())
-		.Field("parent_id", Many2one("t.w_order"))
+		.Field("stage", Char().Default("draft"))                    // what visits keep; "state" is what no other record keeps
+		.Field("mood", Char().Compute(MakeMood).Depends({"stage"})) // not stored
+		.Method(MakeMood, [](TCall<void()>& Self)
+	{
+		for (const FRecordset&& Order : Self)
+		{
+			Order.Set("mood", Order.Get("stage").AsStr() == "done" ? "glad" : "eager");
+		}
+	}).Field("parent_id", Many2one("t.w_order"))
+		.Field("child_ids", One2many("t.w_order", "parent_id"))
 		.Field("line_ids", One2many("t.w_line", "order_id"))
 		.Field("part_ids", One2many("t.w_part", "order_id"))
 		.Field("pieces", Integer().Compute(CountPieces).Depends({"line_ids", "part_ids"}).Stored())
 		.Rule("not_forbidden", NSLOCTEXT("twait", "NotForbidden", "None that is forbidden"), FDomain{{.Field = "name", .OperatorCode = ST_NE, .Value = "forbidden"}}, EPerm::Create, true)
+		.Rule("not_too_much", NSLOCTEXT("twait", "NotTooMuch", "None of this very total"), FDomain{{.Field = "total", .OperatorCode = ST_NE, .Value = 1314}}, EPerm::Create, true)
 		.AfterChange("_t_refuse_state", {"state"})
 		.Method(RefuseState, [](TCall<void()>& Self)
 	{
@@ -150,7 +188,12 @@ STRATA_STATIC_APP(AppTwait, "twait", "1.0", "")
 		}
 	}).Method(Base::Create, [](TCall<FRecordset(FVals)>& Self, FVals Vals)
 	{
-		BesidesMaking(Self.Env(), Vals.Has("name") ? std::string(Vals.Get("name").AsStr()) : std::string());
+		const std::string Name = Vals.Has("name") ? std::string(Vals.Get("name").AsStr()) : std::string();
+		if (Name == "one more")
+		{
+			Vals.Set("amount", FValue(Vals.Get("amount").AsInt() + 1));
+		}
+		BesidesMaking(Self.Env(), Name);
 		return Self.Super(Vals);
 	});
 	// A line goes with its order, and hands the parts that are to be kept over to a spare line before it goes.
@@ -181,6 +224,50 @@ STRATA_STATIC_APP(AppTwait, "twait", "1.0", "")
 		}
 	});
 	App.Model("t.w_note").Field("order_id", Many2one("t.w_order"));
+	// What is on a shelf is in boxes, which are moved from one shelf to another.
+	App.Model("t.w_item").Field("weight", Integer()).Field("box_id", Many2one("t.w_box").OnDelete(Cascade));
+	App.Model("t.w_box").Field("shelf_id", Many2one("t.w_shelf").OnDelete(Cascade)).Field("item_ids", One2many("t.w_item", "box_id"));
+	App.Model("t.w_shelf").Field("box_ids", One2many("t.w_box", "shelf_id")).Field("load", Integer().Compute(MakeLoad).Depends({"box_ids.item_ids.weight"}).Stored()).Method(MakeLoad, [](TCall<void()>& Self)
+	{
+		for (const FRecordset&& Shelf : Self)
+		{
+			int64_t Load = 0;
+			for (const FRecordset&& Item : Shelf.Mapped("box_ids.item_ids"))
+			{
+				Load += Item.Get("weight").AsInt();
+			}
+			Shelf.Set("load", Load);
+		}
+	});
+	// Keeps what it is told by the order it is linked to, and by its labels.
+	App.Model("t.w_visit")
+		.Field("name", Char())
+		.Field("order_id", Many2one("t.w_order"))
+		.Field("label_ids", Many2many("t.w_label"))
+		.Field("order_stage", Related("order_id.stage").Stored())
+		.Field("order_mood", Related("order_id.mood").Stored())
+		.Field("letters", Integer().Compute(CountLetters).Depends({"label_ids.name"})) // not stored, as many share a label
+		.Field("letters_kept", Integer().Compute(KeepLetters).Depends({"letters"}).Stored())
+		.Method(KeepLetters, [](TCall<void()>& Self)
+	{
+		++GLettersKept;
+		for (const FRecordset&& Visit : Self)
+		{
+			Visit.Set("letters_kept", Visit.Get("letters"));
+		}
+	}).Method(CountLetters, [](TCall<void()>& Self)
+	{
+		for (const FRecordset&& Visit : Self)
+		{
+			int64_t Letters = 0;
+			for (const FRecordset&& Label : Visit.Related("label_ids"))
+			{
+				Letters += NumberAs<int64_t>(Label.Get("name").AsStr().size());
+			}
+			Visit.Set("letters", Letters);
+		}
+	});
+	App.Model("t.w_label").Field("name", Char());
 	App.Model("t.w_tag").Field("name", Char()).Unique("name_uniq", {"name"}, "That name is taken");
 	App.Model("t.w_code").Field("name", Char()).Field("code", Char().Compute(MakeWaitCode).Depends({"name"}).Stored()).Unique("code_uniq", {"code"}, "That code is taken").Method(MakeWaitCode, [](TCall<void()>& Self)
 	{
@@ -408,7 +495,7 @@ namespace
 				Base::Create(Env["t.w_tag"], Env.Vals({{"name", "A"}}));
 				const FRecordset Made = Env["t.w_order"].CreateMany({Env.Vals({{"name", "plain"}}), Env.Vals({{"name", "with twin"}}), Env.Vals({{"name", "plain"}})});
 				Env.Commit();
-				CHECK(Made.Num() == 3 && GTwinsRefused == 1);
+				CHECK(Made.Num() == 3 && GTwinsRefused >= 1); // once more where the records are made anew, each step by itself
 				CHECK_EQ(Saved("t.w_order", FDomain()), 3);
 				CHECK_EQ(Saved("t.w_tag", FDomain()), 1);
 			});
@@ -508,6 +595,50 @@ namespace
 			CHECK_ACCESS("", Orders.CreateMany({Env.Vals({{"name", "plain"}}), Env.Vals({{"name", "forbidden"}})}));
 			Env.Commit();
 			CHECK_EQ(Saved("t.w_order", FDomain()), 3);
+		});
+
+		Run("records made together: a step that is refused is taken back alone, and what the others were given counts once", []
+		{
+			Begin({"twait"});
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Orders = Env["t.w_order"];
+				GTwinsRefused = 0;
+				// The first makes the tag; the second's step is refused by the database, and the third takes back a step itself.
+				const FRecordset Made = Orders.CreateMany({Env.Vals({{"name", "one more"}, {"amount", 1}}), Env.Vals({{"name", "with twin"}}), Env.Vals({{"name", "with twin"}}), Env.Vals({{"name", "tries"}})});
+				CHECK_EQ(NamesOf(Made), (FStrings{"one more", "with twin", "with twin", "tries"}));
+				CHECK_EQ(Made[0].Get("amount").AsInt(), 2);
+				CHECK_EQ(Made[0].Get("total").AsInt(), 4);
+				CHECK(GTwinsRefused >= 1); // once more where they are made anew, each step by itself
+				Env.Commit();
+				CHECK_EQ(SavedTexts("t.w_tag"), FStrings{"A"});
+				CHECK_EQ(SavedTexts("t.w_order"), (FStrings{"one more", "with twin", "with twin", "tries"}));
+				CHECK_EQ(Saved("t.w_order", FDomain{{"amount", ST_EQ, 2}}), 1);
+			});
+		});
+
+		Run("records made together: whether a record may be read is asked again once it changed", []
+		{
+			Begin({"twait"});
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Orders = Env["t.w_order"];
+				Base::Create(Orders, Env.Vals({{"name", "first"}}));
+				CHECK_EQ(Orders.CreateMany({Env.Vals({{"name", "plain"}}), Env.Vals({{"name", "hides the first"}})}).Num(), 2U);
+			});
+		});
+
+		Run("records made together: whether a record is there is asked again once one was deleted or made", []
+		{
+			Begin({"twait"});
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Before = Env["t.w_order"].CreateMany({Env.Vals({{"name", "first"}}), Env.Vals({{"name", "other"}})});
+				Env["t.w_order"].CreateMany({Env.Vals({{"name", "deletes the first"}}), Env.Vals({{"name", "below"}, {"parent_id", FValue::Ref(Before[1].Id())}})});
+				Env.Commit();
+			});
+			CHECK_EQ(Saved("t.w_order", FDomain{{"name", ST_EQ, "first"}}), 0);
+			CHECK_EQ(Saved("t.w_order", FDomain{{"name", ST_NE, "first"}}), 4);
 		});
 
 		Run("records made together: the work is neither committed nor given up in the middle of them", []
@@ -683,6 +814,49 @@ namespace
 			CHECK_EQ(Saved("t.w_order", FDomain{{"amount", ST_EQ, 2}}), 2);
 		});
 
+		Run("clashes: a record taken once more is not read again itself, but who is in its lists is", []
+		{
+			Begin({"twait"});
+			const Host::FEnvPtr MineHandle = Host::NewEnv();
+			const Host::FEnvPtr TheirsHandle = Host::NewEnv();
+			const FEnv Mine(MineHandle.get());
+			const FEnv Theirs(TheirsHandle.get());
+			const FRecordset Order = Base::Create(Mine["t.w_order"], Mine.Vals({{"name", "taken"}}));
+			Mine.Commit();
+			Order.LockForChange();
+			Base::Write(Order, Mine.Vals({{"amount", 4}}));
+			CHECK(Order.Related("child_ids").IsEmpty());
+			Base::Create(Theirs["t.w_order"], Theirs.Vals({{"name", "below"}, {"parent_id", FValue::Ref(Order.Id())}}));
+			Theirs.Commit();
+			Order.LockForChange();
+			CHECK_EQ(Order.Related("child_ids").Num(), 1U);
+			CHECK_EQ(Order.Get("amount").AsInt(), 4);
+			Mine.Commit();
+			CHECK_EQ(Saved("t.w_order", FDomain{{"total", ST_EQ, 8}}), 1);
+		});
+
+		Run("clashes: a change is counted where somebody else has moved the record meanwhile, not where it was read", []
+		{
+			Begin({"twait"});
+			const Host::FEnvPtr MineHandle = Host::NewEnv();
+			const Host::FEnvPtr TheirsHandle = Host::NewEnv();
+			const FEnv Mine(MineHandle.get());
+			const FEnv Theirs(TheirsHandle.get());
+			// Made by the other, so that the shelf the box goes to is one this side has read nothing of: else it would be a clash.
+			const st_id After = Base::Create(Theirs["t.w_shelf"], Theirs.Vals({})).Id();
+			const FRecordset Before = Mine["t.w_shelf"].Browse({Base::Create(Theirs["t.w_shelf"], Theirs.Vals({})).Id()});
+			const FRecordset Box = Mine["t.w_box"].Browse({Base::Create(Theirs["t.w_box"], Theirs.Vals({{"shelf_id", FValue::Ref(Before.Id())}})).Id()});
+			const FRecordset Item = Mine["t.w_item"].Browse({Base::Create(Theirs["t.w_item"], Theirs.Vals({{"box_id", FValue::Ref(Box.Id())}, {"weight", 5}})).Id()});
+			Theirs.Commit();
+			CHECK(Box.Related("shelf_id").Id() == Before.Id() && Before.Get("load").AsInt() == 5 && Item.Get("weight").AsInt() == 5);
+			Base::Write(Theirs["t.w_box"].Browse({Box.Id()}), Theirs.Vals({{"shelf_id", FValue::Ref(After)}}));
+			Theirs.Commit();
+			Base::Write(Item, Mine.Vals({{"weight", 7}}));
+			Mine.Commit();
+			CHECK_EQ(Saved("t.w_shelf", FDomain{{"load", ST_EQ, 7}, {"id", ST_EQ, FValue::Ref(After)}}), 1);
+			CHECK_EQ(Saved("t.w_shelf", FDomain{{"load", ST_EQ, 0}, {"id", ST_EQ, FValue::Ref(Before.Id())}}), 1);
+		});
+
 		Run("clashes: a record taken after somebody else changed it is read as they left it and changed without a clash; who comes then waits", []
 		{
 			Begin({"twait"});
@@ -820,6 +994,244 @@ namespace
 		});
 	}
 
+	constexpr const char* AnswerToClash = "Somebody else changed the same records at the same time: try again";
+
+	// Values that are stored and come from other records, while two change those records at once (502, 504).
+	void StoredFromOthersTests()
+	{
+		// Two at work on one order.
+		struct FBoth
+		{
+			Host::FEnvPtr MineHandle{};
+			Host::FEnvPtr TheirsHandle{};
+			FEnv Mine;
+			FEnv Theirs;
+			st_id Order = 0, Other = 0;
+			explicit FBoth(const char* App)
+				: MineHandle(Started(App)), TheirsHandle(Host::NewEnv()), Mine(MineHandle.get()), Theirs(TheirsHandle.get())
+			{
+				Order = Base::Create(Mine["t.w_order"], Mine.Vals({{"name", "both"}})).Id();
+				Other = Base::Create(Mine["t.w_order"], Mine.Vals({{"name", "other"}, {"stage", "open"}})).Id();
+				Mine.Commit();
+			}
+			FBoth(const FBoth&) = delete;
+			FBoth& operator=(const FBoth&) = delete;
+			FBoth(FBoth&&) = delete;
+			FBoth& operator=(FBoth&&) = delete;
+			~FBoth() = default;
+			static Host::FEnvPtr Started(const char* App)
+			{
+				Begin({App});
+				return Host::NewEnv();
+			}
+			// Another record of `Model` that is linked to the order.
+			FRecordset Add(const FEnv& Env, const char* Model) const
+			{
+				return Base::Create(Env[Model], Env.Vals({{"order_id", FValue::Ref(Order)}}));
+			}
+			static void Change(const FEnv& Env, st_id Id, const char* Field, const FValue& Value)
+			{
+				Base::Write(Env["t.w_order"].Browse({Id}), Env.Vals({{Field, Value}}));
+			}
+			// A visit to the order, or to another one, with what it keeps of it worked out.
+			static void WorkOut(const FRecordset& Visit)
+			{
+				CHECK(!Visit.Get("order_stage").IsNull() && !Visit.Get("order_mood").IsNull());
+			}
+			FRecordset Visit(const FEnv& Env) const
+			{
+				const FRecordset Made = Add(Env, "t.w_visit");
+				WorkOut(Made);
+				return Made;
+			}
+			void TheyChange(const char* Field, const FValue& Value) const
+			{
+				Change(Theirs, Order, Field, Value);
+				Theirs.Commit();
+			}
+			int64_t Pieces() const
+			{
+				int64_t Count = 0;
+				AsSystem([&](FEnv& Env)
+				{ Count = Env["t.w_order"].Browse({Order}).Get("pieces").AsInt(); });
+				return Count;
+			}
+		};
+
+		Run("stored values: of two who each add a line to one order at once, both lines are counted", []
+		{
+			const FBoth Both("twait");
+			Both.Add(Both.Mine, "t.w_line");
+			CHECK_EQ(Both.Mine["t.w_order"].Browse({Both.Order}).Get("pieces").AsInt(), 1); // worked out, and the order is kept from here
+			std::string Problem;
+			std::thread Adding([&]
+			{
+				try
+				{
+					Both.Add(Both.Theirs, "t.w_part");
+					Both.Theirs.Commit();
+				}
+				catch (const std::exception& Error)
+				{
+					Problem = Error.what();
+					Both.Theirs.Rollback();
+				}
+			});
+			std::this_thread::sleep_for(std::chrono::milliseconds(200)); // whether it waits by now or comes later, the answer is the same
+			Both.Mine.Commit();
+			Adding.join();
+			CHECK_EQ(Problem, std::string());
+			CHECK_EQ(Both.Pieces(), 2);
+		});
+
+		Run("stored values: who adds to a list somebody else added to since it was read counts both; with the record itself read before, the work is done again", []
+		{
+			const FBoth Both("twait");
+			const FRecordset Order = Both.Mine["t.w_order"].Browse({Both.Order});
+			const auto TheyAdd = [&]
+			{
+				Both.Add(Both.Theirs, "t.w_line");
+				Both.Theirs.Commit();
+			};
+			const auto AddsToo = [&]
+			{
+				Both.Add(Both.Mine, "t.w_part");
+				Both.Mine.Commit();
+			};
+			CHECK_EQ(Order.Related("line_ids").Num(), 0U);
+			TheyAdd();
+			AddsToo();
+			CHECK_EQ(Both.Pieces(), 2);
+			CHECK(Order.Get("name").AsStr() == "both" && Order.Related("line_ids").Num() == 1);
+			TheyAdd();
+			CHECK_ERROR(AnswerToClash, AddsToo());
+			Both.Mine.Rollback();
+			AddsToo();
+			CHECK_EQ(Both.Pieces(), 4);
+		});
+
+		Run("stored values: what a new record keeps of another is asked for again before it is saved, and the work is done again when it changed", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("memory lets others read what is not saved yet, so they find the new record and wait for it");
+				return;
+			}
+			const FBoth Both("twait");
+			const FEnv& Mine = Both.Mine;
+			const auto Kept = [](const char* State, const char* Mood)
+			{ return Saved("t.w_visit", FDomain{{.Field = "order_stage", .OperatorCode = ST_EQ, .Value = State}, {.Field = "order_mood", .OperatorCode = ST_EQ, .Value = Mood}}); };
+			Both.Visit(Mine);
+			Both.TheyChange("stage", "done"); // they cannot find the visit
+			CHECK_ERROR(AnswerToClash, Mine.Commit());
+			Mine.Rollback();
+			CHECK_EQ(Saved("t.w_visit", FDomain()), 0);
+			const FRecordset Visit = Both.Visit(Mine);
+			Both.TheyChange("amount", 5); // nothing the visit keeps
+			Mine.Commit();
+			CHECK_EQ(Kept("done", "glad"), 1);
+			Both.TheyChange("stage", "draft"); // saved, it is found
+			CHECK_EQ(Kept("draft", "eager"), 1);
+			// A record that is there already and gets another link.
+			Base::Write(Visit, Mine.Vals({{"order_id", FValue::Ref(Both.Other)}}));
+			FBoth::WorkOut(Visit);
+			FBoth::Change(Both.Theirs, Both.Other, "stage", "done");
+			Both.Theirs.Commit();
+			CHECK_ERROR(AnswerToClash, Mine.Commit());
+			Mine.Rollback();
+			// One made in a batch, whose environment has gone by the time of the commit.
+			Mine["t.w_order"].ForEachBatch(FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = Both.Order}}, 10, [&](const FRecordset& Batch)
+			{ Both.Visit(Batch.Env()); });
+			Both.TheyChange("stage", "open");
+			CHECK_ERROR(AnswerToClash, Mine.Commit());
+			Mine.Rollback();
+			CHECK_EQ(Kept("open", "eager"), 1);
+		});
+
+		Run("stored values: reading a value that is not stored has nothing worked out again that is stored", []
+		{
+			const FBoth Both("twait");
+			const FRecordset Visit = Both.Visit(Both.Mine);
+			Both.Mine.Commit();
+			GLettersKept = 0;
+			CHECK_EQ(Visit.Get("letters").AsInt(), 0);
+			Both.Mine.Commit();
+			CHECK_EQ(GLettersKept, 0); // else whoever reads would keep the records of others waiting
+			const FRecordset Label = Base::Create(Both.Mine["t.w_label"], Both.Mine.Vals({{"name", "abc"}}));
+			Base::Write(Visit, Both.Mine.Vals({{"label_ids", FValue::Ids(Label.Ids())}}));
+			CHECK_EQ(Visit.Get("letters").AsInt(), 3); // the one read first, and the other still follows
+			Both.Mine.Commit();
+			CHECK_EQ(Saved("t.w_visit", FDomain{{.Field = "letters_kept", .OperatorCode = ST_EQ, .Value = 3}}), 1);
+			CHECK_EQ(GLettersKept, 1);
+		});
+
+		Run("stored values: who saves a record while somebody changes what it keeps of another waits for them", []
+		{
+			const FBoth Both("twait");
+			Both.Visit(Both.Mine);
+			FBoth::Change(Both.Theirs, Both.Order, "stage", "done");
+			Both.Theirs["t.w_order"].Browse({Both.Order}).LockForChange(); // what was put off is sent
+			std::string Problem;
+			std::thread Saving([&]
+			{
+				try
+				{
+					Both.Mine.Commit();
+				}
+				catch (const std::exception& Error)
+				{
+					Problem = Error.what();
+					Both.Mine.Rollback();
+				}
+			});
+			std::this_thread::sleep_for(std::chrono::milliseconds(200)); // whether it waits by now or comes later, the answer is the same
+			Both.Theirs.Commit();
+			Saving.join();
+			CHECK(Has(Problem, AnswerToClash));
+		});
+
+		Run("stored values: what one changes oneself is no clash, nor is a record one has let go of, or deleted", []
+		{
+			const FBoth Both("twait");
+			const FEnv& Mine = Both.Mine;
+			const FRecordset Visit = Both.Add(Mine, "t.w_visit");
+			CHECK_EQ(Visit.Get("order_stage").AsStr(), "draft");
+			FBoth::Change(Mine, Both.Order, "stage", "mine");
+			CHECK_EQ(Visit.Get("order_stage").AsStr(), "mine");
+			Base::Write(Visit, Mine.Vals({{"order_id", FValue::Ref(Both.Other)}}));
+			CHECK_EQ(Visit.Get("order_stage").AsStr(), "open");
+			FBoth::Change(Mine, Both.Order, "stage", "again"); // nothing keeps it any more
+			Mine.Commit();
+			CHECK_EQ(Saved("t.w_visit", FDomain{{.Field = "order_stage", .OperatorCode = ST_EQ, .Value = "open"}}), 1);
+			const FRecordset Second = Both.Add(Mine, "t.w_visit");
+			CHECK_EQ(Second.Get("order_stage").AsStr(), "again");
+			Base::Unlink(Mine["t.w_order"].Browse({Both.Order}));
+			Mine.Commit();
+			CHECK_EQ(Saved("t.w_visit", FDomain{{.Field = "order_stage", .OperatorCode = ST_EQ, .Value = FValue()}}), 1);
+		});
+
+		Run("stored values: what comes from the records of a new link of many is asked for again too", []
+		{
+			Begin({"twait"});
+			const Host::FEnvPtr MineHandle = Host::NewEnv();
+			const Host::FEnvPtr TheirsHandle = Host::NewEnv();
+			const FEnv Mine(MineHandle.get());
+			const FEnv Theirs(TheirsHandle.get());
+			const st_id Label = Base::Create(Mine["t.w_label"], Mine.Vals({{"name", "abc"}})).Id();
+			const FRecordset Visit = Base::Create(Mine["t.w_visit"], Mine.Vals({{"name", "labelled"}}));
+			Mine.Commit();
+			Base::Write(Visit, Mine.Vals({{"label_ids", FValue::Ids({Label})}}));
+			CHECK_EQ(Visit.Get("letters_kept").AsInt(), 3);
+			Base::Write(Theirs["t.w_label"].Browse({Label}), Theirs.Vals({{"name", "abcde"}}));
+			Theirs.Commit();
+			CHECK_ERROR(AnswerToClash, Mine.Commit());
+			Mine.Rollback();
+			Base::Write(Visit, Mine.Vals({{"label_ids", FValue::Ids({Label})}}));
+			Mine.Commit();
+			CHECK_EQ(Saved("t.w_visit", FDomain{{.Field = "letters_kept", .OperatorCode = ST_EQ, .Value = 5}}), 1);
+		});
+	}
+
 	void KeyTests()
 	{
 		Run("keys: who keeps a name waits for whoever kept it first, and then sees what that one did", []
@@ -934,6 +1346,58 @@ namespace
 			CHECK_ERROR("keys are links or whole numbers: 'name' is not", Orders.AddByKey({"name"}, {"weight"}, {Row(Mine, FValue(), 1, 1)}));
 			CHECK_ERROR("a stored decimal field", Orders.AddByKey({"amount"}, {"amount"}, {Row(Mine, FValue(), 7, 1), Row(Mine, FValue(), 7, 1)}));
 			Mine.Rollback();
+		});
+
+		Run("adding by key: many keys at once, some there, some new, some twice; a record beside them that has a part of each is left alone", []
+		{
+			Begin({"twait"});
+			AsSystem([](FEnv& Env)
+			{
+				const FRecordset Orders = Env["t.w_order"];
+				const st_id Parent = Base::Create(Orders, Env.Vals({{"name", "parent"}})).Id();
+				const auto Row = [&](st_id ParentId, int64_t Amount, double Weight)
+				{ return Env.Vals({{"parent_id", ParentId == 0 ? FValue() : FValue::Ref(ParentId)}, {"amount", Amount}, {"weight", Weight}, {"name", "kept"}}); };
+				const std::vector<st_id> There = Orders.CreateMany({Row(0, 7, 1), Row(Parent, 7, 1), Row(0, 8, 1), Row(Parent, 9, 1)}).Ids();
+				const FRecordset Kept = Orders.AddByKey({"parent_id", "amount"}, {"weight"}, {Row(Parent, 8, 2), Row(0, 7, 4), Row(Parent, 7, 8), Row(0, 7, 16), Row(Parent, 8, 32), Row(Parent, 6, 64)});
+				const std::vector<st_id> Ids = Kept.Ids();
+				CHECK_EQ(Ids.size(), 6U);
+				CHECK_EQ(Ids.at(1), There.at(0));
+				CHECK_EQ(Ids.at(2), There.at(1));
+				CHECK_EQ(Ids.at(3), There.at(0));
+				CHECK_EQ(Ids.at(4), Ids.at(0));
+				const auto WeightOf = [&](st_id Id)
+				{ return Orders.Browse({Id}).Get("weight").AsFloat(); };
+				CHECK_EQ(WeightOf(There.at(0)), 21.0);
+				CHECK_EQ(WeightOf(There.at(1)), 9.0);
+				CHECK_EQ(WeightOf(There.at(2)), 1.0);
+				CHECK_EQ(WeightOf(There.at(3)), 1.0);
+				CHECK_EQ(WeightOf(Ids.at(0)), 34.0);
+				CHECK_EQ(WeightOf(Ids.at(5)), 64.0);
+				CHECK_EQ(Base::SearchCount(Orders, FDomain{{"name", ST_EQ, "kept"}}), int64_t{6});
+				CHECK(Orders.AddByKey({"parent_id", "amount"}, {"weight"}, {}).IsEmpty());
+				// More of them than are looked for at once, of which every other one is there.
+				std::vector<FVals> Many;
+				std::vector<FVals> Half;
+				for (int64_t Amount = 1000; Amount < 1230; ++Amount)
+				{
+					Many.push_back(Row(0, Amount, 1));
+					if (Amount % 2 == 0)
+					{
+						Half.push_back(Row(0, Amount, 1));
+					}
+				}
+				Orders.CreateMany(Half);
+				const FRecordset All = Orders.AddByKey({"parent_id", "amount"}, {"weight"}, Many);
+				int64_t Amount = 1000;
+				for (const FRecordset&& One : All)
+				{
+					CHECK_EQ(One.Get("amount").AsInt(), Amount);
+					CHECK_EQ(One.Get("weight").AsFloat(), Amount % 2 == 0 ? 2.0 : 1.0);
+					++Amount;
+				}
+				CHECK_EQ(Amount, int64_t{1230});
+				CHECK_EQ(Base::SearchCount(Orders, FDomain{{"amount", ST_GE, 1000}}), int64_t{230});
+			});
 		});
 
 		Run("adding by key: who holds the record of a key and adds to it waits for nobody, and of another who adds to it meanwhile both amounts land", []
@@ -1059,6 +1523,7 @@ namespace
 		MadeTogetherTests();
 		KeptCopyTests();
 		ClashTests();
+		StoredFromOthersTests();
 		AddingTests();
 		KeyTests();
 	}

@@ -24,6 +24,10 @@ async function chooseLook({ page, boss, ask, until }) {
   })
 }
 
+// What the browser would save is looked at instead: the name of the file and how it begins.
+export const keepWhatIsPrinted = (page) =>
+  page.run(`(() => { const made = URL.createObjectURL; URL.createObjectURL = (blob) => { blob.slice(0, 5).text().then((text) => (window.printedBegins = text)); return made.call(URL, blob) }; HTMLAnchorElement.prototype.click = function () { window.printedName = this.download } })()`)
+
 async function printOrder({ page, boss, ask, until }) {
   page.at('printing an order')
   const make = async (model, values) => (await ask(boss, `/models/${model}/create`, { values })).id
@@ -31,8 +35,7 @@ async function printOrder({ page, boss, ask, until }) {
   const order = await make('sale.order', { partner_id: customer })
   await make('sale.order.line', { order_id: order, name: 'A walked line', price: 12.5 })
   await page.go(`/a/sale.order/${order}`)
-  // What the browser would save is looked at instead: the name of the file and how it begins.
-  await page.run(`(() => { const made = URL.createObjectURL; URL.createObjectURL = (blob) => { blob.slice(0, 5).text().then((text) => (window.printedBegins = text)); return made.call(URL, blob) }; HTMLAnchorElement.prototype.click = function () { window.printedName = this.download } })()`)
+  await keepWhatIsPrinted(page)
   await until('the print button', () => page.count('.print-record:not(:disabled)'))
   await page.click('.print-record')
   await until('the PDF', () => page.run(`/^Quotation S.*\\.pdf$/.test(window.printedName || '') && window.printedBegins === '%PDF-'`))

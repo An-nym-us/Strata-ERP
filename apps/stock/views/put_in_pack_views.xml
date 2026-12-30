@@ -14,6 +14,12 @@
                 <group name="into" groups="stock.group_tracking_lot" invisible="not line_ids">
                     <field name="result_package_id" placeholder="A new package" domain="[('id', 'in', package_choice_ids)]"/>
                     <field name="package_type_id" placeholder="Any" invisible="result_package_id"/>
+                    <field name="package_capacity" invisible="result_package_id"/>
+                </group>
+                <field name="place_choice_ids" invisible="1"/>
+                <field name="has_several_places" invisible="1"/>
+                <group name="to" invisible="not has_several_places">
+                    <field name="location_dest_id" required="has_several_places" domain="[('id', 'in', place_choice_ids)]"/>
                 </group>
                 <p class="muted" invisible="not line_ids">Say how much of each item goes in. Zero leaves it out.</p>
                 <p invisible="not hint"><field name="hint" readonly="1" nolabel="1"/></p>
@@ -106,7 +112,8 @@
                             <field name="package_type_id"/>
                             <field name="content_description"/>
                             <field name="weight"/>
-                            <field name="parent_package_id"/>
+                            <field name="parent_package_id" string="In"/>
+                            <field name="package_dest_id"/>
                         </list>
                     </field>
                 </page>

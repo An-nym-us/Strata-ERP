@@ -9,9 +9,139 @@ msgctxt "app.studio,summary"
 msgid "Arrange any screen by dragging, try it in a draft, publish it and take it back"
 msgstr ""
 
+#: Apps.cpp
+msgctxt "Studio,NoApp"
+msgid "This app is not there."
+msgstr ""
+
+#: Apps.cpp
+msgctxt "Studio,AppsMost"
+msgid "At most {0} apps can be made. Take one away first."
+msgstr ""
+
+#: Apps.cpp
+msgctxt "Studio,OtherName"
+msgid "The app is called something else. Nothing was taken away."
+msgstr ""
+
+#: Apps.cpp
+msgctxt "Studio,EntriesTogether"
+msgid "All apps together can have at most {0} entries made in Studio."
+msgstr ""
+
+#: Apps.h
+msgctxt "Studio,RuleOwnApps"
+msgid "What is published, and one's own apps"
+msgstr ""
+
+#: Apps.h
+msgctxt "Studio,RuleOwnDrafts"
+msgid "What is published, and one's own drafts"
+msgstr ""
+
+#: AssistantTalk.h
+msgctxt "Studio,NoKey"
+msgid "This is not a key: one is a single word of plain letters, digits and signs. Copy it again, without anything before or behind it."
+msgstr ""
+
+#: Automation.cpp
+msgctxt "Studio,NoAutomation"
+msgid "This automation is not there."
+msgstr ""
+
+#: Automation.cpp
+msgctxt "Studio,AutomationName"
+msgid "An automation has a name of at most {0} characters, on one line."
+msgstr ""
+
+#: Automation.cpp
+msgctxt "Studio,SwitchedOnMost"
+msgid "At most {0} automations can be switched on. Switch one off first."
+msgstr ""
+
+#: Automation.cpp
+msgctxt "Studio,OtherRecords"
+msgid "What an automation is about cannot be changed. Make a new one."
+msgstr ""
+
+#: Automation.cpp
+msgctxt "Studio,NoRecordToTry"
+msgid "This record is not there. Pick another one."
+msgstr ""
+
+#: Automation.cpp
+msgctxt "Studio,NotStartable"
+msgid "An automation cannot be about such records."
+msgstr ""
+
+#: Automation.cpp
+msgctxt "Studio,AutomationsMost"
+msgid "At most {0} automations can be made. Delete one first."
+msgstr ""
+
+#: Automation.cpp
+msgctxt "Studio,NotPublishedYet"
+msgid "Publish it first."
+msgstr ""
+
+#: Automation.cpp
+msgctxt "Studio,WorksAsAnother"
+msgid "It works with the rights of a colleague, who alone can switch it on. Publish it yourself, and it works with yours."
+msgstr ""
+
+#: Automation.cpp
+msgctxt "Studio,OtherAutomation"
+msgid "The automation is called something else. Nothing was deleted."
+msgstr ""
+
+#: Automation.h
+msgctxt "Studio,RuleAutomations"
+msgid "Automations of the companies the user works in"
+msgstr ""
+
+#: Buttons.cpp
+msgctxt "Studio,QuestionLong"
+msgid "The question before a button is one line of at most {0} characters."
+msgstr ""
+
+#: Buttons.cpp
+msgctxt "Studio,ButtonsMost"
+msgid "At most {0} buttons can be added to a screen."
+msgstr ""
+
+#: Buttons.cpp
+msgctxt "Studio,OpensNothing"
+msgid "What this button is to open is not there."
+msgstr ""
+
+#: Buttons.cpp
+msgctxt "Studio,ButtonWords"
+msgid "Give the button words of its own, at most {0} characters."
+msgstr ""
+
+#: Buttons.cpp
+msgctxt "Studio,NoQuestion"
+msgid "Write the question a button asks first, or let it ask nothing."
+msgstr ""
+
 #: Changes.cpp
 msgctxt "Studio,NoSuchChange"
 msgid "This is no change Studio can make."
+msgstr ""
+
+#: Checks.cpp
+msgctxt "Studio,OnlySettings"
+msgid "Only a Settings administrator arranges screens and apps."
+msgstr ""
+
+#: Checks.cpp
+msgctxt "Studio,NoRole"
+msgid "There is no role '{0}'."
+msgstr ""
+
+#: Checks.cpp
+msgctxt "Studio,NotSearched"
+msgid "Nothing can be searched by '{0}'."
 msgstr ""
 
 #: Conditions.cpp
@@ -19,19 +149,569 @@ msgctxt "Studio,NoRules"
 msgid "These rules cannot be read."
 msgstr ""
 
+#: Dashboard.cpp
+msgctxt "Studio,NoDashboard"
+msgid "This dashboard is not there."
+msgstr ""
+
+#: Dashboard.cpp
+msgctxt "Studio,DashboardsMost"
+msgid "At most {0} dashboards can be made. Delete one first."
+msgstr ""
+
+#: Dashboard.cpp
+msgctxt "Studio,OtherDashboard"
+msgid "The dashboard is called something else. Nothing was deleted."
+msgstr ""
+
+#: Dashboard.cpp
+msgctxt "Studio,DashboardUnnamed"
+msgid "Give the dashboard a name first."
+msgstr ""
+
+#: Dashboard.cpp
+msgctxt "Studio,NotForYou"
+msgid "This is not there."
+msgstr ""
+
+#: Dashboard.h
+msgctxt "Studio,RuleOwnDashboards"
+msgid "What was published, and one's own dashboards"
+msgstr ""
+
+#: DashboardContent.cpp
+msgctxt "Studio,TheDashboard"
+msgid "The dashboard"
+msgstr ""
+
+#: DashboardContent.cpp
+msgctxt "Studio,DashboardLong"
+msgid "A dashboard has a name of at most {0} characters, on one line."
+msgstr ""
+
+#: DashboardContent.cpp
+msgctxt "Studio,Tile"
+msgid "Tile {0}"
+msgstr ""
+
+#: DashboardContent.cpp
+msgctxt "Studio,DashboardFull"
+msgid "This dashboard holds too much. Take something off it first."
+msgstr ""
+
+#: DashboardContent.cpp
+msgctxt "Studio,NoPlace"
+msgid "The app this dashboard is to stand in is not there."
+msgstr ""
+
+#: DashboardContent.cpp
+msgctxt "Studio,TileShowsNothing"
+msgid "{0}: what it is to show is not there."
+msgstr ""
+
 #: Documents.h
 msgctxt "Studio,NotRead"
 msgid "This arrangement cannot be read."
 msgstr ""
 
-#: Screen.cpp
-msgctxt "Studio,OnlySettings"
-msgid "Only a Settings administrator arranges screens."
+#: Entries.cpp
+msgctxt "Studio,RolesMost"
+msgid "Choose at most {0} roles."
 msgstr ""
 
-#: Screen.cpp
-msgctxt "Studio,NotSearched"
-msgid "Nothing can be searched by '{0}'."
+#: Entries.cpp
+msgctxt "Studio,EntryLong"
+msgid "An entry is called something of at most {0} characters, on one line."
+msgstr ""
+
+#: Entries.cpp
+msgctxt "Studio,AppLong"
+msgid "An app has a name of at most {0} characters, on one line."
+msgstr ""
+
+#: Entries.cpp
+msgctxt "Studio,EntryOpensNothing"
+msgid "What '{0}' is to open is not there."
+msgstr ""
+
+#: Entries.cpp
+msgctxt "Studio,EntriesMost"
+msgid "At most {0} entries can be added to an app."
+msgstr ""
+
+#: Entries.cpp
+msgctxt "Studio,AppNameless"
+msgid "Give the app a name."
+msgstr ""
+
+#: Entries.cpp
+msgctxt "Studio,EntryNameless"
+msgid "Every entry of the menu needs a name."
+msgstr ""
+
+#: FieldCheck.h
+msgctxt "Studio,NoFieldsHere"
+msgid "No field can be added here."
+msgstr ""
+
+#: FieldCheck.h
+msgctxt "Studio,NoDefinition"
+msgid "This field cannot be read."
+msgstr ""
+
+#: FieldCheck.h
+msgctxt "Studio,NoStart"
+msgid "The starting value does not fit this kind of field."
+msgstr ""
+
+#: FieldCheck.h
+msgctxt "Studio,NoLabel"
+msgid "Give the field a name of at most {0} characters, on one line."
+msgstr ""
+
+#: FieldCheck.h
+msgctxt "Studio,NoHelp"
+msgid "The help text is one line of at most {0} characters."
+msgstr ""
+
+#: FieldCheck.h
+msgctxt "Studio,ChoicesMost"
+msgid "Give 1 to {0} choices."
+msgstr ""
+
+#: FieldCheck.h
+msgctxt "Studio,ChoiceLabel"
+msgid "Give each choice a name of at most {0} characters, on one line."
+msgstr ""
+
+#: FieldCheck.h
+msgctxt "Studio,NoLinkedModel"
+msgid "Choose which kind of record this field links to."
+msgstr ""
+
+#: FieldCheck.h
+msgctxt "Studio,NoCurrency"
+msgid "An amount of money needs a currency, and there is none here to choose. Use a decimal number."
+msgstr ""
+
+#: FieldCheck.h
+msgctxt "Studio,DigitsMost"
+msgid "A decimal number has 0 to {0} decimals."
+msgstr ""
+
+#: Flow.cpp
+msgctxt "Studio,TheAutomation"
+msgid "The automation"
+msgstr ""
+
+#: Flow.cpp
+msgctxt "Studio,TheStart"
+msgid "The start"
+msgstr ""
+
+#: Flow.cpp
+msgctxt "Studio,StepsMost"
+msgid "An automation has at most {0} steps."
+msgstr ""
+
+#: Flow.cpp
+msgctxt "Studio,QuestionsDeep"
+msgid "{0}: at most {1} questions can stand within each other."
+msgstr ""
+
+#: Flow.cpp
+msgctxt "Studio,FlowFull"
+msgid "This automation holds too much. Take something out of it first."
+msgstr ""
+
+#: Flow.cpp
+msgctxt "Studio,Step"
+msgid "Step {0}"
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,NotWatched"
+msgid "The field whose change starts it is not there, or it can never have that value."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,AsksNothing"
+msgid "Say what is asked."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,NoMessages"
+msgid "Nobody writes messages on such records, so nothing can be sent from them."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,WhereAndWhy"
+msgid "{0}: {1}"
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,CannotBeAsked"
+msgid "This cannot be asked of the records. A field may be gone, or cannot have that value."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,SetsNothing"
+msgid "Say which field changes."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,MayNotChange"
+msgid "You may not change such records yourself, so an automation of yours cannot either."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,NotSettable"
+msgid "One of the fields is not there, or it cannot be changed so."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,SetTwice"
+msgid "The same field is changed twice in one step."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,CannotBecome"
+msgid "One of the fields cannot become what is written here."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,TellsNobody"
+msgid "Say who is told."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,SaysNothing"
+msgid "Write what they are told."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,NoSuchWords"
+msgid "The text names a field that is not there. Take it out and put it in again."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,NoSuchPerson"
+msgid "Somebody who is to be told is not there."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,NeverTold"
+msgid "{0} may not see such records, so nothing would ever be said to them. Choose somebody else."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,EmailsNobody"
+msgid "Say which contact gets the email."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,NoEmailText"
+msgid "Choose the text of the email."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,GapInEmail"
+msgid "The email \"{0}\" names a field that is not there, so every letter would have a gap. Mend it in the settings, under Email Texts, or choose another one."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,AfterStop"
+msgid "What stands after \"Stop here\" is never done. Take it out, or put it before."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,NoFlowModel"
+msgid "The records this automation is about are not there."
+msgstr ""
+
+#: FlowCheck.cpp
+msgctxt "Studio,NoSteps"
+msgid "Nothing happens yet. Add a step first."
+msgstr ""
+
+#: FlowSteps.cpp
+msgctxt "Studio,OutOfSight"
+msgid "After this change you may not see the record any more, so the rest is not done."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NotWorkedOut"
+msgid "A field of this kind cannot be worked out."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,SeenByMore"
+msgid "This field would show somebody what they may not see: it is worked out from a field kept for other roles."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NoFormula"
+msgid "This formula cannot be read."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,FormulaLong"
+msgid "This formula has more than {0} parts. Work a piece of it out in a field of its own."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,FormulaDeep"
+msgid "This formula has more than {0} steps within each other. Work a piece of it out in a field of its own."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NoNumber"
+msgid "'{0}' is no number a formula can work with. Write digits, and a point before the decimals: up to 18 digits on each side of it."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NoText"
+msgid "A text in a formula is one line of at most {0} characters."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NoDate"
+msgid "'{0}' is no date. Write it like 2026-12-31."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NotNumbers"
+msgid "Only numbers and amounts of money can be calculated with."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,MoneyAndNumber"
+msgid "An amount of money and a number that is none cannot be put together."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,MoneyTimesMoney"
+msgid "An amount of money can be multiplied by a number, not by another amount."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NumberByMoney"
+msgid "A number cannot be divided by an amount of money."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,RoundTo"
+msgid "A number is rounded to 0 to {0} decimals."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,JoinedMost"
+msgid "At most {0} texts are joined at once."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NotTexts"
+msgid "Only texts can be joined."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NotDaysAfter"
+msgid "Days are added to a date, and only whole days. Round the number first."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NotDates"
+msgid "Days are counted from one date to another."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,Branches"
+msgid "Both answers of an \"if\" have to be of one kind: two numbers, two texts, two dates."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,WholeRecord"
+msgid "'{0}' is a whole record. Choose one of its fields."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,FormulaFields"
+msgid "A formula reads at most {0} fields."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,TooFar"
+msgid "A formula reads the record itself and the records it links to, and no further."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NoLink"
+msgid "'{0}' does not link to one record."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,MoneyElsewhere"
+msgid "'{0}' is money of another record, which can be in another currency."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NoField"
+msgid "There is no field '{0}' here."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NotKept"
+msgid "'{0}' is worked out each time somebody looks at it. A formula reads only what is kept."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,OtherRoles"
+msgid "This formula reads fields that are kept for different roles, so there is nobody its result could be shown to."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NoValue"
+msgid "'{0}' is nothing a formula can work with: it reads texts, numbers, amounts, dates, choices, and yes or no."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NoCurrencyKnown"
+msgid "It is not known in which currency '{0}' is."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,TwoCurrencies"
+msgid "The amounts of this formula can be in different currencies. Use amounts of one currency."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NoSuchTest"
+msgid "An \"if\" compares the whole value of a field. It cannot look for a part of a text or into other records."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NotCompared"
+msgid "'{0}' cannot be compared in this way."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,OtherKind"
+msgid "'{0}' is compared with a value of another kind."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,NoChoice"
+msgid "'{0}' is none of the choices."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,WrongResult"
+msgid "What this formula gives does not fit this kind of field."
+msgstr ""
+
+#: FormulaCheck.h
+msgctxt "Studio,Circle"
+msgid "'{0}' would be worked out from itself."
+msgstr ""
+
+#: Members.h
+msgctxt "Studio,TooWide"
+msgid "{0}: it reaches past the last of the twelve columns."
+msgstr ""
+
+#: Members.h
+msgctxt "Studio,NoObject"
+msgid "{0} cannot be read."
+msgstr ""
+
+#: Members.h
+msgctxt "Studio,Unknown"
+msgid "{0}: \"{1}\" is not known here."
+msgstr ""
+
+#: Members.h
+msgctxt "Studio,Missing"
+msgid "{0}: \"{1}\" is missing."
+msgstr ""
+
+#: Members.h
+msgctxt "Studio,Twice"
+msgid "{0}: the id \"{1}\" is on this page already."
+msgstr ""
+
+#: Members.h
+msgctxt "Studio,Line"
+msgid "{0}, line {1}"
+msgstr ""
+
+#: Members.h
+msgctxt "Studio,Number"
+msgid "{0}: \"{1}\" is a whole number from {2} to {3}."
+msgstr ""
+
+#: Members.h
+msgctxt "Studio,TooMany"
+msgid "{0}: there are more than {1} of \"{2}\"."
+msgstr ""
+
+#: Members.h
+msgctxt "Studio,TooLong"
+msgid "{0}: \"{1}\" is too long."
+msgstr ""
+
+#: Members.h
+msgctxt "Studio,Value"
+msgid "{0}: \"{1}\" cannot be \"{2}\"."
+msgstr ""
+
+#: Members.h
+msgctxt "Studio,Kind"
+msgid "{0}: \"{1}\" cannot be read."
+msgstr ""
+
+#: Needs.cpp
+msgctxt "Studio,HasToStay"
+msgid "Nothing new can be saved on this screen without '{0}', so it has to stay where people can fill it in."
+msgstr ""
+
+#: OwnDocuments.cpp
+msgctxt "Studio,NothingToPrint"
+msgid "There are no records here that could be printed."
+msgstr ""
+
+#: OwnDocuments.cpp
+msgctxt "Studio,DocumentName"
+msgid "Give the document a name of at most {0} characters."
+msgstr ""
+
+#: OwnDocuments.cpp
+msgctxt "Studio,DocumentsMost"
+msgid "At most {0} documents can be made here. Take one away first."
+msgstr ""
+
+#: OwnDocuments.cpp
+msgctxt "Studio,ShippedDocument"
+msgid "This document belongs to an app. Only one made in Studio can be deleted."
+msgstr ""
+
+#: Paper.cpp
+msgctxt "Studio,PaperCondition"
+msgid "What stands in a title or in a table has no condition of its own. Give one to the whole title or table."
+msgstr ""
+
+#: Paper.cpp
+msgctxt "Studio,PaperWriting"
+msgid "'{0}' cannot be written that way: only a number is an amount of money, and only a moment is a day."
+msgstr ""
+
+#: Paper.cpp
+msgctxt "Studio,PaperMisplaced"
+msgid "A part stands where it would not be printed."
+msgstr ""
+
+#: Paper.cpp
+msgctxt "Studio,PaperRule"
+msgid "A part cannot be printed by that condition on '{0}'."
 msgstr ""
 
 #: Screen.cpp
@@ -46,7 +726,7 @@ msgstr ""
 
 #: Screen.cpp
 msgctxt "Studio,SomeLost"
-msgid "An app changed this screen, and some of what was arranged has no place on it any more. It comes back with what it was about, unless you publish the screen before."
+msgid "This screen has changed since it was arranged in Studio, for example because an app was updated or removed. What was arranged there of this has no place on it any more: {0}. If that was meant to be, there is nothing to do. It comes back by itself with what it was about, unless somebody publishes the screen before. If something is missing now, arrange it in Studio again and publish the screen."
 msgstr ""
 
 #: Screen.cpp
@@ -54,19 +734,124 @@ msgctxt "Studio,NoScreen"
 msgid "This screen is not there."
 msgstr ""
 
-#: Screen.cpp
-msgctxt "Studio,NoRole"
-msgid "There is no role '{0}'."
+#: ScreenRules.cpp
+msgctxt "Studio,NoLines"
+msgid "'{0}' has no lines."
 msgstr ""
 
-#: Screen.h
-msgctxt "Studio,RuleOwnDrafts"
-msgid "What is published, and one's own drafts"
+#: ScreenRules.cpp
+msgctxt "Studio,ScreenRule"
+msgid "Nothing on this screen can depend on '{0}' in that way."
+msgstr ""
+
+#: ScreenRules.cpp
+msgctxt "Studio,BarField"
+msgid "'{0}' cannot be shown in a bar over the columns: that takes a choice, and a number to add up."
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,LostSetting"
+msgid "a setting"
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,LostGroup"
+msgid "a group"
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,LostTab"
+msgid "a tab"
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,LostButton"
+msgid "a button"
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,LostHeading"
+msgid "a heading"
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,LostFilter"
+msgid "a filter"
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,LostWords"
+msgid "a paragraph"
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,LostPart"
+msgid "a part of the screen"
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,CalledForm"
+msgid "{0} (form)"
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,CalledList"
+msgid "{0} (list)"
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,CalledBoard"
+msgid "{0} (board)"
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,CalledChart"
+msgid "{0} (chart)"
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,CalledPivot"
+msgid "{0} (pivot table)"
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,CalledCalendar"
+msgid "{0} (calendar)"
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,CalledTimeline"
+msgid "{0} (timeline)"
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,CalledSearch"
+msgid "{0} (search)"
+msgstr ""
+
+#: ScreenWords.cpp
+msgctxt "Studio,CalledPaper"
+msgid "{0} (printed page)"
 msgstr ""
 
 #: Side.h
 msgctxt "Studio,Screens"
 msgid "Screens"
+msgstr ""
+
+#: Side.h
+msgctxt "Studio,Apps"
+msgid "Apps"
+msgstr ""
+
+#: Side.h
+msgctxt "Studio,Dashboards"
+msgid "Dashboards"
+msgstr ""
+
+#: Studio.cpp
+msgctxt "Studio,ViewsBuiltOn"
+msgid "Other views inherit from what was made in Studio: {0}. Delete them or let them inherit from another view first."
 msgstr ""
 
 #: Version.cpp
@@ -122,6 +907,11 @@ msgstr ""
 #: model ir.notice
 msgctxt "ir.notice,selection.kind.view"
 msgid "Change of a screen"
+msgstr ""
+
+#: model ir.notice
+msgctxt "ir.notice,selection.kind.deprecated"
+msgid "Goes in a later version"
 msgstr ""
 
 #: model ir.notice
@@ -304,9 +1094,474 @@ msgctxt "studio.screen,help.stands_now"
 msgid "What is left of the content since an app changed the screen, and what to look at."
 msgstr ""
 
+#: model studio.button
+msgctxt "studio.button,model"
+msgid "Window of a button"
+msgstr ""
+
+#: model studio.button
+msgctxt "studio.button,rule.view_name_uniq"
+msgid "A button of that name is on this screen already."
+msgstr ""
+
+#: model studio.button
+msgctxt "studio.button,field.view_id"
+msgid "Screen"
+msgstr ""
+
+#: model studio.button
+msgctxt "studio.button,field.name"
+msgid "Name"
+msgstr ""
+
+#: model studio.button
+msgctxt "studio.button,help.name"
+msgid "The lasting name of the button on its screen."
+msgstr ""
+
+#: model studio.button
+msgctxt "studio.button,field.action_id"
+msgid "Action"
+msgstr ""
+
+#: model studio.button
+msgctxt "studio.button,help.action_id"
+msgid "The window made for it, by its number."
+msgstr ""
+
 #: model studio.side
 msgctxt "studio.side,model"
 msgid "Side of Studio"
+msgstr ""
+
+#: model studio.need
+msgctxt "studio.need,model"
+msgid "What needs a part of a screen"
+msgstr ""
+
+#: model studio.app
+msgctxt "studio.app,model"
+msgid "App arranged in Studio"
+msgstr ""
+
+#: model studio.app
+msgctxt "studio.app,field.name"
+msgid "Name"
+msgstr ""
+
+#: model studio.app
+msgctxt "studio.app,help.name"
+msgid "Of an app made here; a shipped one is called what its menu says."
+msgstr ""
+
+#: model studio.app
+msgctxt "studio.app,field.picture"
+msgid "Picture"
+msgstr ""
+
+#: model studio.app
+msgctxt "studio.app,help.picture"
+msgid "The drawing on the home screen, one of Studio's."
+msgstr ""
+
+#: model studio.app
+msgctxt "studio.app,field.is_own"
+msgid "Made in Studio"
+msgstr ""
+
+#: model studio.app
+msgctxt "studio.app,field.root_id"
+msgid "Top menu"
+msgstr ""
+
+#: model studio.app
+msgctxt "studio.app,help.root_id"
+msgid "None until an app made here is published."
+msgstr ""
+
+#: model studio.app
+msgctxt "studio.app,field.author_id"
+msgid "Author"
+msgstr ""
+
+#: model studio.app.version
+msgctxt "studio.app.version,model"
+msgid "Version of an app"
+msgstr ""
+
+#: model studio.app.version
+msgctxt "studio.app.version,field.state"
+msgid "State"
+msgstr ""
+
+#: model studio.app.version
+msgctxt "studio.app.version,selection.state.draft"
+msgid "Draft"
+msgstr ""
+
+#: model studio.app.version
+msgctxt "studio.app.version,selection.state.published"
+msgid "Published"
+msgstr ""
+
+#: model studio.app.version
+msgctxt "studio.app.version,selection.state.past"
+msgid "Past"
+msgstr ""
+
+#: model studio.app.version
+msgctxt "studio.app.version,field.number"
+msgid "Number"
+msgstr ""
+
+#: model studio.app.version
+msgctxt "studio.app.version,help.number"
+msgid "Counts what was published of one thing; a draft has none."
+msgstr ""
+
+#: model studio.app.version
+msgctxt "studio.app.version,field.based_on"
+msgid "Based On"
+msgstr ""
+
+#: model studio.app.version
+msgctxt "studio.app.version,help.based_on"
+msgid "The number that was published when the draft began."
+msgstr ""
+
+#: model studio.app.version
+msgctxt "studio.app.version,field.times_kept"
+msgid "Times Kept"
+msgstr ""
+
+#: model studio.app.version
+msgctxt "studio.app.version,help.times_kept"
+msgid "Tells a draft from what it was when a window read it."
+msgstr ""
+
+#: model studio.app.version
+msgctxt "studio.app.version,field.content"
+msgid "Content"
+msgstr ""
+
+#: model studio.app.version
+msgctxt "studio.app.version,field.note"
+msgid "Note"
+msgstr ""
+
+#: model studio.app.version
+msgctxt "studio.app.version,field.author_id"
+msgid "Author"
+msgstr ""
+
+#: model studio.app.version
+msgctxt "studio.app.version,field.published_on"
+msgid "Published On"
+msgstr ""
+
+#: model studio.app.version
+msgctxt "studio.app.version,field.app_id"
+msgid "App"
+msgstr ""
+
+#: model studio.entry
+msgctxt "studio.entry,model"
+msgid "Menu entry made in Studio"
+msgstr ""
+
+#: model studio.entry
+msgctxt "studio.entry,field.app_id"
+msgid "App"
+msgstr ""
+
+#: model studio.entry
+msgctxt "studio.entry,field.name"
+msgid "Name"
+msgstr ""
+
+#: model studio.entry
+msgctxt "studio.entry,help.name"
+msgid "The lasting name of the entry in its app."
+msgstr ""
+
+#: model studio.entry
+msgctxt "studio.entry,field.menu_id"
+msgid "Menu"
+msgstr ""
+
+#: model studio.entry
+msgctxt "studio.entry,field.action_id"
+msgid "Action"
+msgstr ""
+
+#: model studio.entry
+msgctxt "studio.entry,help.action_id"
+msgid "The window made for it, by its number; 0 where it opens a screen there is."
+msgstr ""
+
+#: model studio.dashboard
+msgctxt "studio.dashboard,model"
+msgid "Dashboard"
+msgstr ""
+
+#: model studio.dashboard
+msgctxt "studio.dashboard,field.name"
+msgid "Name"
+msgstr ""
+
+#: model studio.dashboard
+msgctxt "studio.dashboard,help.name"
+msgid "What it was called when it was published last."
+msgstr ""
+
+#: model studio.dashboard
+msgctxt "studio.dashboard,field.state"
+msgid "State"
+msgstr ""
+
+#: model studio.dashboard
+msgctxt "studio.dashboard,selection.state.draft"
+msgid "Not published"
+msgstr ""
+
+#: model studio.dashboard
+msgctxt "studio.dashboard,selection.state.shown"
+msgid "Shown"
+msgstr ""
+
+#: model studio.dashboard
+msgctxt "studio.dashboard,selection.state.taken_down"
+msgid "Taken down"
+msgstr ""
+
+#: model studio.dashboard
+msgctxt "studio.dashboard,field.author_id"
+msgid "Author"
+msgstr ""
+
+#: model studio.dashboard
+msgctxt "studio.dashboard,field.screen_id"
+msgid "Screen"
+msgstr ""
+
+#: model studio.dashboard
+msgctxt "studio.dashboard,field.action_id"
+msgid "Action"
+msgstr ""
+
+#: model studio.dashboard
+msgctxt "studio.dashboard,field.menu_id"
+msgid "Menu"
+msgstr ""
+
+#: model studio.dashboard.version
+msgctxt "studio.dashboard.version,model"
+msgid "Version of a dashboard"
+msgstr ""
+
+#: model studio.dashboard.version
+msgctxt "studio.dashboard.version,field.state"
+msgid "State"
+msgstr ""
+
+#: model studio.dashboard.version
+msgctxt "studio.dashboard.version,selection.state.draft"
+msgid "Draft"
+msgstr ""
+
+#: model studio.dashboard.version
+msgctxt "studio.dashboard.version,selection.state.published"
+msgid "Published"
+msgstr ""
+
+#: model studio.dashboard.version
+msgctxt "studio.dashboard.version,selection.state.past"
+msgid "Past"
+msgstr ""
+
+#: model studio.dashboard.version
+msgctxt "studio.dashboard.version,field.number"
+msgid "Number"
+msgstr ""
+
+#: model studio.dashboard.version
+msgctxt "studio.dashboard.version,help.number"
+msgid "Counts what was published of one thing; a draft has none."
+msgstr ""
+
+#: model studio.dashboard.version
+msgctxt "studio.dashboard.version,field.based_on"
+msgid "Based On"
+msgstr ""
+
+#: model studio.dashboard.version
+msgctxt "studio.dashboard.version,help.based_on"
+msgid "The number that was published when the draft began."
+msgstr ""
+
+#: model studio.dashboard.version
+msgctxt "studio.dashboard.version,field.times_kept"
+msgid "Times Kept"
+msgstr ""
+
+#: model studio.dashboard.version
+msgctxt "studio.dashboard.version,help.times_kept"
+msgid "Tells a draft from what it was when a window read it."
+msgstr ""
+
+#: model studio.dashboard.version
+msgctxt "studio.dashboard.version,field.content"
+msgid "Content"
+msgstr ""
+
+#: model studio.dashboard.version
+msgctxt "studio.dashboard.version,field.note"
+msgid "Note"
+msgstr ""
+
+#: model studio.dashboard.version
+msgctxt "studio.dashboard.version,field.author_id"
+msgid "Author"
+msgstr ""
+
+#: model studio.dashboard.version
+msgctxt "studio.dashboard.version,field.published_on"
+msgid "Published On"
+msgstr ""
+
+#: model studio.dashboard.version
+msgctxt "studio.dashboard.version,field.dashboard_id"
+msgid "Dashboard"
+msgstr ""
+
+#: model studio.automation
+msgctxt "studio.automation,model"
+msgid "Automation"
+msgstr ""
+
+#: model studio.automation
+msgctxt "studio.automation,field.name"
+msgid "Name"
+msgstr ""
+
+#: model studio.automation
+msgctxt "studio.automation,field.model"
+msgid "Records"
+msgstr ""
+
+#: model studio.automation
+msgctxt "studio.automation,help.model"
+msgid "The technical name of the records it is about."
+msgstr ""
+
+#: model studio.automation
+msgctxt "studio.automation,field.company_id"
+msgid "Company"
+msgstr ""
+
+#: model studio.automation
+msgctxt "studio.automation,field.owner_id"
+msgid "Works as"
+msgstr ""
+
+#: model studio.automation
+msgctxt "studio.automation,help.owner_id"
+msgid "Whoever published it last: it may do what they may, and no more."
+msgstr ""
+
+#: model studio.automation
+msgctxt "studio.automation,field.is_on"
+msgid "Switched on"
+msgstr ""
+
+#: model studio.automation
+msgctxt "studio.automation,field.published"
+msgid "Published"
+msgstr ""
+
+#: model studio.automation
+msgctxt "studio.automation,help.published"
+msgid "The number of what was published last; 0 before that."
+msgstr ""
+
+#: model studio.automation.version
+msgctxt "studio.automation.version,model"
+msgid "Version of an automation"
+msgstr ""
+
+#: model studio.automation.version
+msgctxt "studio.automation.version,field.state"
+msgid "State"
+msgstr ""
+
+#: model studio.automation.version
+msgctxt "studio.automation.version,selection.state.draft"
+msgid "Draft"
+msgstr ""
+
+#: model studio.automation.version
+msgctxt "studio.automation.version,selection.state.published"
+msgid "Published"
+msgstr ""
+
+#: model studio.automation.version
+msgctxt "studio.automation.version,selection.state.past"
+msgid "Past"
+msgstr ""
+
+#: model studio.automation.version
+msgctxt "studio.automation.version,field.number"
+msgid "Number"
+msgstr ""
+
+#: model studio.automation.version
+msgctxt "studio.automation.version,help.number"
+msgid "Counts what was published of one thing; a draft has none."
+msgstr ""
+
+#: model studio.automation.version
+msgctxt "studio.automation.version,field.based_on"
+msgid "Based On"
+msgstr ""
+
+#: model studio.automation.version
+msgctxt "studio.automation.version,help.based_on"
+msgid "The number that was published when the draft began."
+msgstr ""
+
+#: model studio.automation.version
+msgctxt "studio.automation.version,field.times_kept"
+msgid "Times Kept"
+msgstr ""
+
+#: model studio.automation.version
+msgctxt "studio.automation.version,help.times_kept"
+msgid "Tells a draft from what it was when a window read it."
+msgstr ""
+
+#: model studio.automation.version
+msgctxt "studio.automation.version,field.content"
+msgid "Content"
+msgstr ""
+
+#: model studio.automation.version
+msgctxt "studio.automation.version,field.note"
+msgid "Note"
+msgstr ""
+
+#: model studio.automation.version
+msgctxt "studio.automation.version,field.author_id"
+msgid "Author"
+msgstr ""
+
+#: model studio.automation.version
+msgctxt "studio.automation.version,field.published_on"
+msgid "Published On"
+msgstr ""
+
+#: model studio.automation.version
+msgctxt "studio.automation.version,field.automation_id"
+msgid "Automation"
 msgstr ""
 
 #: model ir.ui.menu

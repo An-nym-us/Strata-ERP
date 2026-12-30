@@ -1,0 +1,234 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The least and the most a warehouse should have of a product, with what is missing of it. Whom it is bought from is added by Purchase. -->
+<odoo>
+    <record id="view_orderpoint_search" formerly="purchase.view_orderpoint_search" model="ir.ui.view">
+        <field name="name">stock.warehouse.orderpoint.search</field>
+        <field name="model">stock.warehouse.orderpoint</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="product_id"/>
+                <field name="warehouse_id"/>
+                <field name="name"/>
+                <filter name="not_snoozed" string="Not Snoozed" domain="['|', ('snoozed_until', '=', False), ('snoozed_until', '&lt;=', 'today')]"/>
+                <separator/>
+                <filter name="trigger_auto" string="Auto" domain="[('trigger', '=', 'auto')]"/>
+                <filter name="trigger_manual" string="Manual" domain="[('trigger', '=', 'manual')]"/>
+                <separator/>
+                <filter name="by_forecast" string="From the Forecast" domain="[('by_forecast', '=', True)]"/>
+                <filter name="archived" string="Archived" domain="[('active', '=', False)]"/>
+                <filter name="by_warehouse" string="Warehouse" context="{'group_by': 'warehouse_id'}"/>
+                <filter name="by_product" string="Product" context="{'group_by': 'product_id'}"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_orderpoint_list" formerly="purchase.view_orderpoint_list" model="ir.ui.view">
+        <field name="name">stock.warehouse.orderpoint.list</field>
+        <field name="model">stock.warehouse.orderpoint</field>
+        <field name="arch" type="xml">
+            <list>
+                <header>
+                    <button name="action_replenish" string="Order" type="object" groups="stock.group_stock_manager"/>
+                    <button name="action_replenish_auto" string="Automate" type="object" groups="stock.group_stock_manager"/>
+                    <button name="open_snooze" string="Snooze" type="object" groups="stock.group_stock_manager"/>
+                </header>
+                <field name="product_id"/>
+                <field name="warehouse_id"/>
+                <field name="location_id" groups="stock.group_stock_multi_locations"/>
+                <field name="qty_forecast" decoration-danger="qty_to_order &gt; 0"/>
+                <field name="product_min_qty"/>
+                <field name="product_max_qty"/>
+                <field name="replenishment_uom_id" groups="stock.group_uom" optional="hide"/>
+                <field name="qty_to_order"/>
+                <field name="product_uom" groups="stock.group_uom"/>
+                <field name="route_id" groups="stock.group_stock_multi_locations" optional="hide"/>
+                <field name="deadline_date" widget="remaining_days" optional="hide"/>
+                <field name="snoozed_until" optional="hide"/>
+                <field name="trigger"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_orderpoint_form" formerly="purchase.view_orderpoint_form" model="ir.ui.view">
+        <field name="name">stock.warehouse.orderpoint.form</field>
+        <field name="model">stock.warehouse.orderpoint</field>
+        <field name="arch" type="xml">
+            <form string="Replenishment Rule">
+                <header>
+                    <button name="action_replenish" string="Order" type="object" groups="stock.group_stock_manager" class="btn-primary" invisible="not id" help="Ask for as many as there may be at most: what is missing is brought by the routes of the product, bought or from another warehouse."/>
+                    <button name="action_replenish_auto" string="Automate" type="object" groups="stock.group_stock_manager" invisible="not id or trigger != 'manual'" help="Order now, and from now on by itself whenever the forecast falls below the least."/>
+                    <button name="action_replenishment_info" string="Suggest Limits" type="object" groups="stock.group_stock_manager" invisible="not id" help="The least and the most there should be, from how much customers take in a day."/>
+                    <button name="open_snooze" string="Snooze" type="object" groups="stock.group_stock_manager" invisible="not id or trigger != 'manual'" help="Not to be shown among the rules to look at for a while."/>
+                </header>
+                <sheet>
+                    <h1><field name="name" readonly="1" invisible="name == 'New'"/></h1>
+                    <group>
+                        <group name="what">
+                            <field name="product_id"/>
+                            <field name="warehouse_id"/>
+                            <field name="location_id" groups="stock.group_stock_multi_locations" required="1"/>
+                            <field name="company_id" groups="base.group_multi_company"/>
+                            <field name="trigger"/>
+                            <field name="active" widget="boolean_toggle"/>
+                        </group>
+                        <group name="limits">
+                            <field name="product_min_qty"/>
+                            <field name="product_max_qty"/>
+                            <field name="product_uom" groups="stock.group_uom"/>
+                            <field name="qty_forecast"/>
+                            <field name="qty_to_order" readonly="trigger != 'manual'"/>
+                            <field name="deadline_date" widget="remaining_days"/>
+                            <field name="route_id" groups="stock.group_stock_multi_locations"/>
+                            <field name="product_uom_category_id" invisible="1"/>
+                            <field name="replenishment_uom_id" groups="stock.group_uom"/>
+                            <field name="snoozed_until" readonly="1" invisible="not snoozed_until"/>
+                        </group>
+                    </group>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+    <record id="view_orderpoint_snooze_form" formerly="purchase.view_orderpoint_snooze_form" model="ir.ui.view">
+        <field name="name">stock.orderpoint.snooze.form</field>
+        <field name="model">stock.orderpoint.snooze</field>
+        <field name="arch" type="xml">
+            <form string="Snooze">
+                <sheet>
+                    <group>
+                        <field name="predefined_date" widget="radio"/>
+                        <field name="snoozed_until" readonly="predefined_date != 'custom'"/>
+                        <field name="orderpoint_ids" widget="many2many_tags" readonly="1"/>
+                    </group>
+                </sheet>
+                <footer>
+                    <button name="action_snooze" string="Snooze" type="object" class="btn-primary"/>
+                    <button string="Discard" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_replenishment_info_form" formerly="purchase.view_replenishment_info_form" model="ir.ui.view">
+        <field name="name">stock.replenishment.info.form</field>
+        <field name="model">stock.replenishment.info</field>
+        <field name="arch" type="xml">
+            <form string="Min - Max Suggestion">
+                <sheet>
+                    <group>
+                        <group name="demand">
+                            <field name="orderpoint_id" invisible="1"/>
+                            <field name="product_id"/>
+                            <field name="based_on"/>
+                            <field name="percent_factor"/>
+                            <field name="daily_demand"/>
+                            <field name="product_uom" groups="stock.group_uom"/>
+                        </group>
+                        <group name="limits">
+                            <field name="cover_days"/>
+                            <field name="lead_days"/>
+                            <field name="cover" widget="badge" decoration-success="cover == 'enough'" decoration-warning="cover == 'just'" decoration-danger="cover == 'short'" invisible="daily_demand == 0"/>
+                            <field name="frequency_days"/>
+                            <field name="product_min_qty"/>
+                            <field name="product_max_qty"/>
+                        </group>
+                    </group>
+                </sheet>
+                <footer>
+                    <button name="action_save" string="Save" type="object" class="btn-primary"/>
+                    <button string="Discard" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="action_orderpoints" formerly="purchase.action_orderpoints" model="ir.actions.act_window">
+        <field name="name">Replenishment</field>
+        <field name="res_model">stock.warehouse.orderpoint</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_orderpoint_search"/>
+        <field name="context">{'search_default_not_snoozed': 1}</field>
+        <field name="help" type="html"><p>No replenishment rule yet.</p><p>Say how much of a product a warehouse should have at least and at most: what is missing is brought by the routes of the product.</p></field>
+    </record>
+
+    <record id="view_product_replenish" formerly="purchase.view_product_replenish" model="ir.ui.view">
+        <field name="name">product.replenish.form</field>
+        <field name="model">product.replenish</field>
+        <field name="arch" type="xml">
+            <form string="Replenish">
+                <sheet>
+                    <group>
+                        <group name="what">
+                            <field name="product_id"/>
+                            <field name="forecasted_quantity" readonly="1"/>
+                            <field name="quantity"/>
+                            <field name="uom_category_id" invisible="1"/>
+                            <field name="uom_id" groups="stock.group_uom"/>
+                        </group>
+                        <group name="how">
+                            <field name="warehouse_id"/>
+                            <field name="route_id" groups="stock.group_stock_multi_locations"/>
+                            <field name="date_planned"/>
+                        </group>
+                    </group>
+                </sheet>
+                <footer>
+                    <button name="launch_replenishment" string="Confirm" type="object" class="btn-primary"/>
+                    <button string="Discard" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="action_product_replenish" formerly="purchase.action_product_replenish" model="ir.actions.act_window">
+        <field name="name">Low on stock? Let's replenish.</field>
+        <field name="res_model">product.replenish</field>
+        <field name="view_mode">form</field>
+        <field name="view_id" ref="view_product_replenish"/>
+        <field name="target">new</field>
+        <field name="context">{'default_product_id': active_id}</field>
+    </record>
+    <record id="action_product_orderpoints" formerly="purchase.action_product_orderpoints" model="ir.actions.act_window">
+        <field name="name">Reordering Rules</field>
+        <field name="res_model">stock.warehouse.orderpoint</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_orderpoint_search"/>
+        <field name="help" type="html"><p>No warehouse has a rule for this product yet.</p><p>Say how much of it there should be at least and at most: what is missing is ordered.</p></field>
+    </record>
+    <record id="view_product_form_replenish" formerly="purchase.view_product_form_replenish" model="ir.ui.view">
+        <field name="name">product.product.form.replenish</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="view_product_form_quantity"/>
+        <field name="arch" type="xml">
+            <data>
+                <xpath expr="//header" position="inside">
+                    <button name="%(action_product_replenish)d" string="Replenish" type="action" invisible="not id or type != 'consu'" groups="stock.group_stock_manager"/>
+                </xpath>
+                <xpath expr="//div[@name='button_box']" position="inside">
+                    <button type="linked" name="stock.warehouse.orderpoint.product_id" string="Reordering Rules" icon="return" action="%(action_product_orderpoints)d" invisible="not id or type != 'consu' or not is_storable" groups="stock.group_stock_user"/>
+                </xpath>
+            </data>
+        </field>
+    </record>
+
+    <!-- Opened from the menu, the list also has what runs short and nobody made a rule for. -->
+    <record id="action_server_open_orderpoints" formerly="purchase.action_server_open_orderpoints" model="ir.actions.server">
+        <field name="name">Replenishment</field>
+        <field name="model_id" ref="model_stock_warehouse_orderpoint"/>
+        <field name="state">method</field>
+        <field name="method">action_open_orderpoints</field>
+        <field name="group_ids" eval="[Command.link(ref('group_stock_manager'))]"/>
+    </record>
+    <menuitem id="menu_stock_replenish" formerly="purchase.menu_stock_replenish" name="Replenishment" parent="menu_stock_operations" action="action_server_open_orderpoints" sequence="85" groups="stock.group_stock_manager"/>
+
+    <record id="res_config_settings_view_form_replenish" model="ir.ui.view">
+        <field name="name">res.config.settings.form.stock.replenish</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//app[@name='stock']" position="inside">
+                <block title="Replenishment" name="replenishment_setting_container">
+                    <setting id="horizon_days">
+                        <field name="horizon_days"/>
+                    </setting>
+                </block>
+            </xpath>
+        </field>
+    </record>
+</odoo>

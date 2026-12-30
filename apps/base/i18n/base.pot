@@ -95,6 +95,11 @@ msgid "Strata ended unexpectedly at {0}: {1}. {2} The report is kept as {3} in t
 msgstr ""
 
 #: Print.cpp
+msgctxt "Base,TooManyLabels"
+msgid "Between 1 and {0} labels are printed at once, and these are {1}."
+msgstr ""
+
+#: Print.cpp
 msgctxt "Base,TooManyPrinted"
 msgid "Choose between 1 and {0} records to print at once."
 msgstr ""
@@ -364,6 +369,11 @@ msgctxt "Server,NoticeAcmeFailed"
 msgid "No certificate could be had from {0}: {1}. Strata asks again later, after a longer wait each time."
 msgstr ""
 
+#: DeprecatedUse.cpp
+msgctxt "Server,NoticeDeprecated"
+msgid "A program that uses this server asks for something a later version no longer has: {0}."
+msgstr ""
+
 #: ServerActions.cpp
 msgctxt "Server,ChangedMeanwhile"
 msgid "Somebody else saved this record since it was shown here."
@@ -387,6 +397,96 @@ msgstr ""
 #: ServerRequest.cpp
 msgctxt "Access,LosesOwnAccess"
 msgid "After this you can no longer change roles and access yourself: a role of yours forbids it. Save anyway only if someone else can undo it."
+msgstr ""
+
+#: ServerViewEditor.cpp
+msgctxt "Server,ViewHasFaults"
+msgid "Nothing was saved: something in these changes is wrong."
+msgstr ""
+
+#: ServerViewEditor.cpp
+msgctxt "Server,ViewChangedMeanwhile"
+msgid "Somebody else changed this screen since you opened it."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlNotClosed"
+msgid "An element is opened and never closed."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlCrossed"
+msgid "This closes an element that is not the one opened last."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlBadAttribute"
+msgid "An attribute is not written as name=\"value\"."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlBadStart"
+msgid "An element does not begin as <name ...>. A < in a text is written &lt;."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlBadEnd"
+msgid "The end of an element is not written as </name>."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlBadComment"
+msgid "A comment is not closed with -->."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlNoElement"
+msgid "There is no element in the text."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlUnread"
+msgid "The XML cannot be read from here on."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlNoSuchElement"
+msgid "<{0}> cannot be in a screen: it would run, load or draw something by itself."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlWholeView"
+msgid "This is a whole <{0}>. Write what changes in the one there is: <xpath expr=\"...\" position=\"after\">."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlNoSuchAttribute"
+msgid "The attribute '{0}' cannot be in a screen: no scripts, styles or addresses are written in one."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlRunningAddress"
+msgid "An address that runs something cannot be in a screen."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlTwice"
+msgid "<{0}> has the attribute '{1}' twice."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlTooLong"
+msgid "The changes are longer than {0} characters."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlControl"
+msgid "There is a sign here that no text has."
+msgstr ""
+
+#: OwnText.cpp
+msgctxt "Base,XmlTooMuch"
+msgid "The changes are too much for one screen: {0}."
 msgstr ""
 
 #: model base
@@ -4419,6 +4519,51 @@ msgctxt "ir.ui.view,field.write_uid"
 msgid "Last Updated by"
 msgstr ""
 
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,model"
+msgid "Change of a Screen"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,field.view_id"
+msgid "Screen"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,field.model"
+msgid "Model"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,field.type"
+msgid "View Type"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,field.arch"
+msgid "Changes"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,field.create_date"
+msgid "Created on"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,field.write_date"
+msgid "Last Updated on"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,field.create_uid"
+msgid "Created by"
+msgstr ""
+
+#: model ir.ui.view.change
+msgctxt "ir.ui.view.change,field.write_uid"
+msgid "Last Updated by"
+msgstr ""
+
 #: model ir.actions.act_window
 msgctxt "ir.actions.act_window,model"
 msgid "Action Window"
@@ -5132,6 +5277,11 @@ msgstr ""
 #: model ir.notice
 msgctxt "ir.notice,selection.kind.view"
 msgid "Change of a screen"
+msgstr ""
+
+#: model ir.notice
+msgctxt "ir.notice,selection.kind.deprecated"
+msgid "Goes in a later version"
 msgstr ""
 
 #: model ir.notice

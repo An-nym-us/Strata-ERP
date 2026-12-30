@@ -1,0 +1,1343 @@
+request GET /api
+request GET /api answers .default_limit: a number
+request GET /api answers .inbox: yes or no
+request GET /api answers .installed: a list
+request GET /api answers .installed[]: a text
+request GET /api answers .interface: a number
+request GET /api answers .languages: a list
+request GET /api answers .languages[]: a text
+request GET /api answers .name: a text
+request GET /api answers .screens: a text
+request GET /api answers .version: a text
+request GET /api answers an object
+request GET /api/actions/<id>
+request GET /api/actions/<id> answers .context: an object
+request GET /api/actions/<id> answers .context_text: a text
+request GET /api/actions/<id> answers .domain: a list
+request GET /api/actions/<id> answers .domain_text: a text
+request GET /api/actions/<id> answers .help: a text
+request GET /api/actions/<id> answers .id: a number
+request GET /api/actions/<id> answers .limit: a number
+request GET /api/actions/<id> answers .name: a text
+request GET /api/actions/<id> answers .res_id: nothing
+request GET /api/actions/<id> answers .res_model: a text
+request GET /api/actions/<id> answers .search_view_id: nothing
+request GET /api/actions/<id> answers .target: a text
+request GET /api/actions/<id> answers .type: a text
+request GET /api/actions/<id> answers .view_mode: a list
+request GET /api/actions/<id> answers .view_mode[]: a text
+request GET /api/actions/<id> answers .views: a list
+request GET /api/actions/<id> answers .views[]: a list
+request GET /api/actions/<id> answers .views[][]: a text
+request GET /api/actions/<id> answers .views[][]: nothing
+request GET /api/actions/<id> answers an object
+request GET /api/apps
+request GET /api/apps answers [].depends: a list
+request GET /api/apps answers [].depends[]: a text
+request GET /api/apps answers [].icon: a text
+request GET /api/apps answers [].installed: yes or no
+request GET /api/apps answers [].keeps: yes or no
+request GET /api/apps answers [].name: a text
+request GET /api/apps answers [].needed_by: a list
+request GET /api/apps answers [].needed_by[]: a text
+request GET /api/apps answers [].newer: a text
+request GET /api/apps answers [].state: a text
+request GET /api/apps answers [].summary: a text
+request GET /api/apps answers [].version: a text
+request GET /api/apps answers []: an object
+request GET /api/apps answers a list
+request GET /api/certificate
+request GET /api/certificate answers .days_left: a number
+request GET /api/certificate answers .ends_at: a text
+request GET /api/certificate answers .fingerprint: a text
+request GET /api/certificate answers .issuer: a text
+request GET /api/certificate answers .name: a text
+request GET /api/certificate answers .names: a list
+request GET /api/certificate answers .names[]: a text
+request GET /api/certificate answers .stored: yes or no
+request GET /api/certificate answers an object
+request GET /api/files/<id>
+request GET /api/files/<id> answers .id: a number
+request GET /api/files/<id> answers .kind: a text
+request GET /api/files/<id> answers .name: a text
+request GET /api/files/<id> answers .ready: yes or no
+request GET /api/files/<id> answers .received: a number
+request GET /api/files/<id> answers .size: a number
+request GET /api/files/<id> answers .small: yes or no
+request GET /api/files/<id> answers an object
+request GET /api/files/<id>/<what>
+request GET /api/menus
+request GET /api/menus answers [].action.id: a number
+request GET /api/menus answers [].action.model: a text
+request GET /api/menus answers [].action.res_model: a text
+request GET /api/menus answers [].action: an object
+request GET /api/menus answers [].action: nothing
+request GET /api/menus answers [].children: a list
+request GET /api/menus answers [].children[].action.id: a number
+request GET /api/menus answers [].children[].action.model: a text
+request GET /api/menus answers [].children[].action.res_model: a text
+request GET /api/menus answers [].children[].action: an object
+request GET /api/menus answers [].children[].action: nothing
+request GET /api/menus answers [].children[].children: a list
+request GET /api/menus answers [].children[].children[].action.id: a number
+request GET /api/menus answers [].children[].children[].action.model: a text
+request GET /api/menus answers [].children[].children[].action.name: a text
+request GET /api/menus answers [].children[].children[].action.res_model: a text
+request GET /api/menus answers [].children[].children[].action: an object
+request GET /api/menus answers [].children[].children[].action: nothing
+request GET /api/menus answers [].children[].children[].children: a list
+request GET /api/menus answers [].children[].children[].children[].action.id: a number
+request GET /api/menus answers [].children[].children[].children[].action.model: a text
+request GET /api/menus answers [].children[].children[].children[].action.res_model: a text
+request GET /api/menus answers [].children[].children[].children[].action: an object
+request GET /api/menus answers [].children[].children[].children[].children: a list
+request GET /api/menus answers [].children[].children[].children[].id: a number
+request GET /api/menus answers [].children[].children[].children[].name: a text
+request GET /api/menus answers [].children[].children[].children[].sequence: a number
+request GET /api/menus answers [].children[].children[].children[]: an object
+request GET /api/menus answers [].children[].children[].id: a number
+request GET /api/menus answers [].children[].children[].name: a text
+request GET /api/menus answers [].children[].children[].sequence: a number
+request GET /api/menus answers [].children[].children[]: an object
+request GET /api/menus answers [].children[].id: a number
+request GET /api/menus answers [].children[].name: a text
+request GET /api/menus answers [].children[].sequence: a number
+request GET /api/menus answers [].children[]: an object
+request GET /api/menus answers [].icon: a text
+request GET /api/menus answers [].id: a number
+request GET /api/menus answers [].name: a text
+request GET /api/menus answers [].sequence: a number
+request GET /api/menus answers []: an object
+request GET /api/menus answers a list
+request GET /api/models
+request GET /api/models answers [].abstract: yes or no
+request GET /api/models answers [].description: a text
+request GET /api/models answers [].model: a text
+request GET /api/models answers [].order: a text
+request GET /api/models answers [].transient: yes or no
+request GET /api/models answers []: an object
+request GET /api/models answers a list
+request GET /api/models/<model>
+request GET /api/models/<model> answers .abstract: yes or no
+request GET /api/models/<model> answers .description: a text
+request GET /api/models/<model> answers .fields: a list
+request GET /api/models/<model> answers .fields[].apps: a list
+request GET /api/models/<model> answers .fields[].apps[]: a text
+request GET /api/models/<model> answers .fields[].computed: yes or no
+request GET /api/models/<model> answers .fields[].default: a number
+request GET /api/models/<model> answers .fields[].default: a text
+request GET /api/models/<model> answers .fields[].default: yes or no
+request GET /api/models/<model> answers .fields[].depends: a list
+request GET /api/models/<model> answers .fields[].depends[]: a text
+request GET /api/models/<model> answers .fields[].digits: a number
+request GET /api/models/<model> answers .fields[].domain: a text
+request GET /api/models/<model> answers .fields[].file: a text
+request GET /api/models/<model> answers .fields[].help: a text
+request GET /api/models/<model> answers .fields[].inverse: a text
+request GET /api/models/<model> answers .fields[].label: a text
+request GET /api/models/<model> answers .fields[].level: a text
+request GET /api/models/<model> answers .fields[].model: a text
+request GET /api/models/<model> answers .fields[].name: a text
+request GET /api/models/<model> answers .fields[].on_delete: a text
+request GET /api/models/<model> answers .fields[].open: yes or no
+request GET /api/models/<model> answers .fields[].pictured: yes or no
+request GET /api/models/<model> answers .fields[].readonly: yes or no
+request GET /api/models/<model> answers .fields[].related: a text
+request GET /api/models/<model> answers .fields[].required: yes or no
+request GET /api/models/<model> answers .fields[].searchable: yes or no
+request GET /api/models/<model> answers .fields[].secret: yes or no
+request GET /api/models/<model> answers .fields[].selection: a list
+request GET /api/models/<model> answers .fields[].selection[].label: a text
+request GET /api/models/<model> answers .fields[].selection[].value: a text
+request GET /api/models/<model> answers .fields[].selection[]: an object
+request GET /api/models/<model> answers .fields[].sortable: yes or no
+request GET /api/models/<model> answers .fields[].stored: yes or no
+request GET /api/models/<model> answers .fields[].type: a text
+request GET /api/models/<model> answers .fields[]: an object
+request GET /api/models/<model> answers .may.create: yes or no
+request GET /api/models/<model> answers .may.unlink: yes or no
+request GET /api/models/<model> answers .may.write: yes or no
+request GET /api/models/<model> answers .may: an object
+request GET /api/models/<model> answers .methods: a list
+request GET /api/models/<model> answers .methods[].apps: a list
+request GET /api/models/<model> answers .methods[].apps[]: a text
+request GET /api/models/<model> answers .methods[].args: a list
+request GET /api/models/<model> answers .methods[].args[]: a text
+request GET /api/models/<model> answers .methods[].name: a text
+request GET /api/models/<model> answers .methods[].remote: yes or no
+request GET /api/models/<model> answers .methods[].returns: a text
+request GET /api/models/<model> answers .methods[]: an object
+request GET /api/models/<model> answers .model: a text
+request GET /api/models/<model> answers .name_field: a text
+request GET /api/models/<model> answers .order: a text
+request GET /api/models/<model> answers .transient: yes or no
+request GET /api/models/<model> answers an object
+request GET /api/screens
+request GET /api/screens answers a list
+request GET /api/session
+request GET /api/session answers .allowed_company_ids: a list
+request GET /api/session answers .allowed_company_ids[]: a number
+request GET /api/session answers .companies: a list
+request GET /api/session answers .companies[].id: a number
+request GET /api/session answers .companies[].name: a text
+request GET /api/session answers .companies[].parent_id: nothing
+request GET /api/session answers .companies[]: an object
+request GET /api/session answers .company_id: a number
+request GET /api/session answers .company_ids: a list
+request GET /api/session answers .company_ids[]: a number
+request GET /api/session answers .groups: a list
+request GET /api/session answers .groups[]: a number
+request GET /api/session answers .is_admin: yes or no
+request GET /api/session answers .login: a text
+request GET /api/session answers .may_export: yes or no
+request GET /api/session answers .may_import: yes or no
+request GET /api/session answers .multi_company: yes or no
+request GET /api/session answers .must_change_password: yes or no
+request GET /api/session answers .must_set_up_two_factor: yes or no
+request GET /api/session answers .name: a text
+request GET /api/session answers .parent_companies: a list
+request GET /api/session answers .partner_id: a number
+request GET /api/session answers .settings.date_format: a text
+request GET /api/session answers .settings.gantt_moves_waiting: yes or no
+request GET /api/session answers .settings.home.colours: a text
+request GET /api/session answers .settings.home.company_kind: a text
+request GET /api/session answers .settings.home.company_picture_id: nothing
+request GET /api/session answers .settings.home.follows_mouse: yes or no
+request GET /api/session answers .settings.home.forced: yes or no
+request GET /api/session answers .settings.home.kind: a text
+request GET /api/session answers .settings.home.own_kind: nothing
+request GET /api/session answers .settings.home.own_picture_id: nothing
+request GET /api/session answers .settings.home.picture: nothing
+request GET /api/session answers .settings.home.speed: a text
+request GET /api/session answers .settings.home: an object
+request GET /api/session answers .settings.number_format: a text
+request GET /api/session answers .settings.password_minlength: a number
+request GET /api/session answers .settings.theme: a text
+request GET /api/session answers .settings.time_format: a text
+request GET /api/session answers .settings.tz: nothing
+request GET /api/session answers .settings: an object
+request GET /api/session answers .silent: yes or no
+request GET /api/session answers .uid: a number
+request GET /api/session answers an object
+request GET /api/session/agents
+request GET /api/session/agents answers .agents: a list
+request GET /api/session/agents answers .agents[].apps: a list
+request GET /api/session/agents answers .agents[].apps[].app: a text
+request GET /api/session/agents answers .agents[].apps[].change: yes or no
+request GET /api/session/agents answers .agents[].apps[].delete: yes or no
+request GET /api/session/agents answers .agents[].apps[].look: yes or no
+request GET /api/session/agents answers .agents[].apps[]: an object
+request GET /api/session/agents answers .agents[].create_date: a text
+request GET /api/session/agents answers .agents[].expiration_date: nothing
+request GET /api/session/agents answers .agents[].id: a number
+request GET /api/session/agents answers .agents[].last_used: a text
+request GET /api/session/agents answers .agents[].name: a text
+request GET /api/session/agents answers .agents[].stopped: nothing
+request GET /api/session/agents answers .agents[]: an object
+request GET /api/session/agents answers .apps: a list
+request GET /api/session/agents answers .apps[].app: a text
+request GET /api/session/agents answers .apps[].holds: a list
+request GET /api/session/agents answers .apps[].holds[]: a text
+request GET /api/session/agents answers .apps[]: an object
+request GET /api/session/agents answers an object
+request GET /api/session/apikeys
+request GET /api/session/apikeys answers [].create_date: a text
+request GET /api/session/apikeys answers [].expiration_date: nothing
+request GET /api/session/apikeys answers [].id: a number
+request GET /api/session/apikeys answers [].name: a text
+request GET /api/session/apikeys answers []: an object
+request GET /api/session/apikeys answers a list
+request GET /api/session/logins
+request GET /api/session/logins answers [].address: a text
+request GET /api/session/logins answers [].begun: a text
+request GET /api/session/logins answers [].browser: a text
+request GET /api/session/logins answers [].ended: yes or no
+request GET /api/session/logins answers [].id: a number
+request GET /api/session/logins answers [].last_seen: a text
+request GET /api/session/logins answers [].system: a text
+request GET /api/session/logins answers [].this: yes or no
+request GET /api/session/logins answers [].trusted: nothing
+request GET /api/session/logins answers []: an object
+request GET /api/session/logins answers a list
+request GET /api/session/passkeys
+request GET /api/session/passkeys answers [].host: a text
+request GET /api/session/passkeys answers [].id: a number
+request GET /api/session/passkeys answers [].last_used: a text
+request GET /api/session/passkeys answers [].made: a text
+request GET /api/session/passkeys answers [].name: a text
+request GET /api/session/passkeys answers []: an object
+request GET /api/session/passkeys answers a list
+request GET /api/session/password/address
+request GET /api/session/password/address answers an object
+request GET /api/session/password/forgot
+request GET /api/session/password/forgot answers .offered: yes or no
+request GET /api/session/password/forgot answers an object
+request GET /api/session/twofactor
+request GET /api/session/twofactor answers .codes_left: a number
+request GET /api/session/twofactor answers .lately: a list
+request GET /api/session/twofactor answers .lately[].at_server: yes or no
+request GET /api/session/twofactor answers .lately[].by: nothing
+request GET /api/session/twofactor answers .lately[].own: yes or no
+request GET /api/session/twofactor answers .lately[].what: a text
+request GET /api/session/twofactor answers .lately[].when: a text
+request GET /api/session/twofactor answers .lately[]: an object
+request GET /api/session/twofactor answers .on: yes or no
+request GET /api/session/twofactor answers .required: yes or no
+request GET /api/session/twofactor answers an object
+request POST /api/actions/<id> answers .context: an object
+request POST /api/actions/<id> answers .context_text: a text
+request POST /api/actions/<id> answers .domain: a list
+request POST /api/actions/<id> answers .domain_text: a text
+request POST /api/actions/<id> answers .help: a text
+request POST /api/actions/<id> answers .id: a number
+request POST /api/actions/<id> answers .limit: a number
+request POST /api/actions/<id> answers .name: a text
+request POST /api/actions/<id> answers .res_id: nothing
+request POST /api/actions/<id> answers .res_model: a text
+request POST /api/actions/<id> answers .search_view_id: nothing
+request POST /api/actions/<id> answers .target: a text
+request POST /api/actions/<id> answers .type: a text
+request POST /api/actions/<id> answers .view_mode: a list
+request POST /api/actions/<id> answers .view_mode[]: a text
+request POST /api/actions/<id> answers .views: a list
+request POST /api/actions/<id> answers .views[]: a list
+request POST /api/actions/<id> answers .views[][]: a text
+request POST /api/actions/<id> answers .views[][]: nothing
+request POST /api/actions/<id> answers an object
+request POST /api/actions/<id> with {context: {lang: a text}}
+request POST /api/apps answers [].depends: a list
+request POST /api/apps answers [].depends[]: a text
+request POST /api/apps answers [].icon: a text
+request POST /api/apps answers [].installed: yes or no
+request POST /api/apps answers [].keeps: yes or no
+request POST /api/apps answers [].name: a text
+request POST /api/apps answers [].needed_by: a list
+request POST /api/apps answers [].needed_by[]: a text
+request POST /api/apps answers [].newer: a text
+request POST /api/apps answers [].state: a text
+request POST /api/apps answers [].summary: a text
+request POST /api/apps answers [].version: a text
+request POST /api/apps answers []: an object
+request POST /api/apps answers a list
+request POST /api/apps with {context: {lang: a text}}
+request POST /api/apps/<app>/changes answers .app: a text
+request POST /api/apps/<app>/changes answers .changed_by: a list
+request POST /api/apps/<app>/changes answers .models: a list
+request POST /api/apps/<app>/changes answers .models[].fields: a list
+request POST /api/apps/<app>/changes answers .models[].fields[].added: yes or no
+request POST /api/apps/<app>/changes answers .models[].fields[].apps: a list
+request POST /api/apps/<app>/changes answers .models[].fields[].apps[]: a text
+request POST /api/apps/<app>/changes answers .models[].fields[].name: a text
+request POST /api/apps/<app>/changes answers .models[].fields[]: an object
+request POST /api/apps/<app>/changes answers .models[].made_by: a text
+request POST /api/apps/<app>/changes answers .models[].methods: a list
+request POST /api/apps/<app>/changes answers .models[].methods[].apps: a list
+request POST /api/apps/<app>/changes answers .models[].methods[].apps[]: a text
+request POST /api/apps/<app>/changes answers .models[].methods[].name: a text
+request POST /api/apps/<app>/changes answers .models[].methods[]: an object
+request POST /api/apps/<app>/changes answers .models[].model: a text
+request POST /api/apps/<app>/changes answers .models[]: an object
+request POST /api/apps/<app>/changes answers .screens: a list
+request POST /api/apps/<app>/changes answers .screens[].anchors: a list
+request POST /api/apps/<app>/changes answers .screens[].anchors[].at: a text
+request POST /api/apps/<app>/changes answers .screens[].anchors[].named: yes or no
+request POST /api/apps/<app>/changes answers .screens[].anchors[].position: a text
+request POST /api/apps/<app>/changes answers .screens[].anchors[]: an object
+request POST /api/apps/<app>/changes answers .screens[].changes: a text
+request POST /api/apps/<app>/changes answers .screens[].model: a text
+request POST /api/apps/<app>/changes answers .screens[].view: a text
+request POST /api/apps/<app>/changes answers .screens[]: an object
+request POST /api/apps/<app>/changes answers an object
+request POST /api/apps/<app>/changes with {}
+request POST /api/apps/<app>/delete_kept answers .apps: a list
+request POST /api/apps/<app>/delete_kept answers .apps[].depends: a list
+request POST /api/apps/<app>/delete_kept answers .apps[].depends[]: a text
+request POST /api/apps/<app>/delete_kept answers .apps[].icon: a text
+request POST /api/apps/<app>/delete_kept answers .apps[].installed: yes or no
+request POST /api/apps/<app>/delete_kept answers .apps[].keeps: yes or no
+request POST /api/apps/<app>/delete_kept answers .apps[].name: a text
+request POST /api/apps/<app>/delete_kept answers .apps[].needed_by: a list
+request POST /api/apps/<app>/delete_kept answers .apps[].needed_by[]: a text
+request POST /api/apps/<app>/delete_kept answers .apps[].newer: a text
+request POST /api/apps/<app>/delete_kept answers .apps[].state: a text
+request POST /api/apps/<app>/delete_kept answers .apps[].summary: a text
+request POST /api/apps/<app>/delete_kept answers .apps[].version: a text
+request POST /api/apps/<app>/delete_kept answers .apps[]: an object
+request POST /api/apps/<app>/delete_kept answers an object
+request POST /api/apps/<app>/delete_kept with {confirm: a text, field: a text, model: a text}
+request POST /api/apps/<app>/install answers .apps: a list
+request POST /api/apps/<app>/install answers .apps[].depends: a list
+request POST /api/apps/<app>/install answers .apps[].depends[]: a text
+request POST /api/apps/<app>/install answers .apps[].icon: a text
+request POST /api/apps/<app>/install answers .apps[].installed: yes or no
+request POST /api/apps/<app>/install answers .apps[].keeps: yes or no
+request POST /api/apps/<app>/install answers .apps[].name: a text
+request POST /api/apps/<app>/install answers .apps[].needed_by: a list
+request POST /api/apps/<app>/install answers .apps[].needed_by[]: a text
+request POST /api/apps/<app>/install answers .apps[].newer: a text
+request POST /api/apps/<app>/install answers .apps[].state: a text
+request POST /api/apps/<app>/install answers .apps[].summary: a text
+request POST /api/apps/<app>/install answers .apps[].version: a text
+request POST /api/apps/<app>/install answers .apps[]: an object
+request POST /api/apps/<app>/install answers an object
+request POST /api/apps/<app>/install with {}
+request POST /api/apps/<app>/kept answers .kept: a list
+request POST /api/apps/<app>/kept answers an object
+request POST /api/apps/<app>/kept with {}
+request POST /api/apps/<app>/run_anyway answers .apps: a list
+request POST /api/apps/<app>/run_anyway answers .apps[].depends: a list
+request POST /api/apps/<app>/run_anyway answers .apps[].depends[]: a text
+request POST /api/apps/<app>/run_anyway answers .apps[].icon: a text
+request POST /api/apps/<app>/run_anyway answers .apps[].installed: yes or no
+request POST /api/apps/<app>/run_anyway answers .apps[].keeps: yes or no
+request POST /api/apps/<app>/run_anyway answers .apps[].name: a text
+request POST /api/apps/<app>/run_anyway answers .apps[].needed_by: a list
+request POST /api/apps/<app>/run_anyway answers .apps[].needed_by[]: a text
+request POST /api/apps/<app>/run_anyway answers .apps[].newer: a text
+request POST /api/apps/<app>/run_anyway answers .apps[].state: a text
+request POST /api/apps/<app>/run_anyway answers .apps[].summary: a text
+request POST /api/apps/<app>/run_anyway answers .apps[].version: a text
+request POST /api/apps/<app>/run_anyway answers .apps[]: an object
+request POST /api/apps/<app>/run_anyway answers an object
+request POST /api/apps/<app>/run_anyway with {}
+request POST /api/apps/<app>/uninstall answers .apps: a list
+request POST /api/apps/<app>/uninstall answers .apps[].depends: a list
+request POST /api/apps/<app>/uninstall answers .apps[].depends[]: a text
+request POST /api/apps/<app>/uninstall answers .apps[].icon: a text
+request POST /api/apps/<app>/uninstall answers .apps[].installed: yes or no
+request POST /api/apps/<app>/uninstall answers .apps[].keeps: yes or no
+request POST /api/apps/<app>/uninstall answers .apps[].name: a text
+request POST /api/apps/<app>/uninstall answers .apps[].needed_by: a list
+request POST /api/apps/<app>/uninstall answers .apps[].needed_by[]: a text
+request POST /api/apps/<app>/uninstall answers .apps[].newer: a text
+request POST /api/apps/<app>/uninstall answers .apps[].state: a text
+request POST /api/apps/<app>/uninstall answers .apps[].summary: a text
+request POST /api/apps/<app>/uninstall answers .apps[].version: a text
+request POST /api/apps/<app>/uninstall answers .apps[]: an object
+request POST /api/apps/<app>/uninstall answers an object
+request POST /api/apps/<app>/uninstall with {confirm: a text}
+request POST /api/apps/<app>/upgrade answers .apps: a list
+request POST /api/apps/<app>/upgrade answers .apps[].depends: a list
+request POST /api/apps/<app>/upgrade answers .apps[].depends[]: a text
+request POST /api/apps/<app>/upgrade answers .apps[].icon: a text
+request POST /api/apps/<app>/upgrade answers .apps[].installed: yes or no
+request POST /api/apps/<app>/upgrade answers .apps[].keeps: yes or no
+request POST /api/apps/<app>/upgrade answers .apps[].name: a text
+request POST /api/apps/<app>/upgrade answers .apps[].needed_by: a list
+request POST /api/apps/<app>/upgrade answers .apps[].needed_by[]: a text
+request POST /api/apps/<app>/upgrade answers .apps[].newer: a text
+request POST /api/apps/<app>/upgrade answers .apps[].state: a text
+request POST /api/apps/<app>/upgrade answers .apps[].summary: a text
+request POST /api/apps/<app>/upgrade answers .apps[].version: a text
+request POST /api/apps/<app>/upgrade answers .apps[]: an object
+request POST /api/apps/<app>/upgrade answers an object
+request POST /api/apps/<app>/upgrade with {}
+request POST /api/apps/<app>/what_goes answers .records: a list
+request POST /api/apps/<app>/what_goes answers .records[].count: a number
+request POST /api/apps/<app>/what_goes answers .records[].description: a text
+request POST /api/apps/<app>/what_goes answers .records[].model: a text
+request POST /api/apps/<app>/what_goes answers .records[]: an object
+request POST /api/apps/<app>/what_goes answers an object
+request POST /api/apps/<app>/what_goes with {}
+request POST /api/apps/look answers .apps: a list
+request POST /api/apps/look answers .apps[].depends: a list
+request POST /api/apps/look answers .apps[].depends[]: a text
+request POST /api/apps/look answers .apps[].icon: a text
+request POST /api/apps/look answers .apps[].installed: yes or no
+request POST /api/apps/look answers .apps[].keeps: yes or no
+request POST /api/apps/look answers .apps[].name: a text
+request POST /api/apps/look answers .apps[].needed_by: a list
+request POST /api/apps/look answers .apps[].needed_by[]: a text
+request POST /api/apps/look answers .apps[].newer: a text
+request POST /api/apps/look answers .apps[].state: a text
+request POST /api/apps/look answers .apps[].summary: a text
+request POST /api/apps/look answers .apps[].version: a text
+request POST /api/apps/look answers .apps[].weak: yes or no
+request POST /api/apps/look answers .apps[].why: a text
+request POST /api/apps/look answers .apps[]: an object
+request POST /api/apps/look answers .found: a list
+request POST /api/apps/look answers .found[]: a text
+request POST /api/apps/look answers an object
+request POST /api/apps/look with {}
+request POST /api/certificate answers .days_left: a number
+request POST /api/certificate answers .ends_at: a text
+request POST /api/certificate answers .fingerprint: a text
+request POST /api/certificate answers .issuer: a text
+request POST /api/certificate answers .name: a text
+request POST /api/certificate answers .names: a list
+request POST /api/certificate answers .names[]: a text
+request POST /api/certificate answers .stored: yes or no
+request POST /api/certificate answers an object
+request POST /api/certificate with {certificate: a text, key: a text}
+request POST /api/certificate/forget answers .stored: yes or no
+request POST /api/certificate/forget answers an object
+request POST /api/certificate/forget with {}
+request POST /api/debug/record answers .create_date: a text
+request POST /api/debug/record answers .create_uid.id: a number
+request POST /api/debug/record answers .create_uid.name: a text
+request POST /api/debug/record answers .create_uid: an object
+request POST /api/debug/record answers .external_id: nothing
+request POST /api/debug/record answers .id: a number
+request POST /api/debug/record answers .values.activity_date_deadline: nothing
+request POST /api/debug/record answers .values.activity_ids: a list
+request POST /api/debug/record answers .values.amount: a number
+request POST /api/debug/record answers .values.amount_total: a number
+request POST /api/debug/record answers .values.attachment_ids: a list
+request POST /api/debug/record answers .values.client_order_ref: nothing
+request POST /api/debug/record answers .values.commitment_date: nothing
+request POST /api/debug/record answers .values.company_id.id: a number
+request POST /api/debug/record answers .values.company_id.name: a text
+request POST /api/debug/record answers .values.company_id: an object
+request POST /api/debug/record answers .values.currency_id.id: a number
+request POST /api/debug/record answers .values.currency_id.name: a text
+request POST /api/debug/record answers .values.currency_id: an object
+request POST /api/debug/record answers .values.currency_rate: a number
+request POST /api/debug/record answers .values.date_confirmed: nothing
+request POST /api/debug/record answers .values.date_order: a text
+request POST /api/debug/record answers .values.delivery_count: a number
+request POST /api/debug/record answers .values.delivery_status: nothing
+request POST /api/debug/record answers .values.effective_date: nothing
+request POST /api/debug/record answers .values.expected_date: nothing
+request POST /api/debug/record answers .values.is_expired: yes or no
+request POST /api/debug/record answers .values.line_ids: a list
+request POST /api/debug/record answers .values.line_ids[]: a number
+request POST /api/debug/record answers .values.locked: yes or no
+request POST /api/debug/record answers .values.message_follower_ids: a list
+request POST /api/debug/record answers .values.message_follower_ids[]: a number
+request POST /api/debug/record answers .values.message_ids: a list
+request POST /api/debug/record answers .values.name: a text
+request POST /api/debug/record answers .values.note: nothing
+request POST /api/debug/record answers .values.partner_credit_warning: a text
+request POST /api/debug/record answers .values.partner_email: nothing
+request POST /api/debug/record answers .values.partner_id.id: a number
+request POST /api/debug/record answers .values.partner_id.name: a text
+request POST /api/debug/record answers .values.partner_id: an object
+request POST /api/debug/record answers .values.partner_shipping_id.id: a number
+request POST /api/debug/record answers .values.partner_shipping_id.name: a text
+request POST /api/debug/record answers .values.partner_shipping_id: an object
+request POST /api/debug/record answers .values.picking_ids: a list
+request POST /api/debug/record answers .values.picking_policy: a text
+request POST /api/debug/record answers .values.pricelist_id: nothing
+request POST /api/debug/record answers .values.state: a text
+request POST /api/debug/record answers .values.total_amount: a number
+request POST /api/debug/record answers .values.total_in_company: a number
+request POST /api/debug/record answers .values.user_id.id: a number
+request POST /api/debug/record answers .values.user_id.name: a text
+request POST /api/debug/record answers .values.user_id: an object
+request POST /api/debug/record answers .values.validity_date: a text
+request POST /api/debug/record answers .values.warehouse_id.id: a number
+request POST /api/debug/record answers .values.warehouse_id.name: a text
+request POST /api/debug/record answers .values.warehouse_id: an object
+request POST /api/debug/record answers .values: an object
+request POST /api/debug/record answers .write_date: a text
+request POST /api/debug/record answers .write_uid.id: a number
+request POST /api/debug/record answers .write_uid.name: a text
+request POST /api/debug/record answers .write_uid: an object
+request POST /api/debug/record answers an object
+request POST /api/debug/record with {id: a number, model: a text}
+request POST /api/debug/screen answers .access: a list
+request POST /api/debug/screen answers .access[].create: yes or no
+request POST /api/debug/screen answers .access[].group: a text
+request POST /api/debug/screen answers .access[].mode: a text
+request POST /api/debug/screen answers .access[].name: a text
+request POST /api/debug/screen answers .access[].read: yes or no
+request POST /api/debug/screen answers .access[].unlink: yes or no
+request POST /api/debug/screen answers .access[].write: yes or no
+request POST /api/debug/screen answers .access[]: an object
+request POST /api/debug/screen answers .action: nothing
+request POST /api/debug/screen answers .rules: a list
+request POST /api/debug/screen answers .rules[].create: yes or no
+request POST /api/debug/screen answers .rules[].domain: a text
+request POST /api/debug/screen answers .rules[].groups: a list
+request POST /api/debug/screen answers .rules[].groups[]: a text
+request POST /api/debug/screen answers .rules[].name: a text
+request POST /api/debug/screen answers .rules[].read: yes or no
+request POST /api/debug/screen answers .rules[].unlink: yes or no
+request POST /api/debug/screen answers .rules[].write: yes or no
+request POST /api/debug/screen answers .rules[]: an object
+request POST /api/debug/screen answers .search.arch: a text
+request POST /api/debug/screen answers .search.combined: a text
+request POST /api/debug/screen answers .search.id: a number
+request POST /api/debug/screen answers .search.name: a text
+request POST /api/debug/screen answers .search: an object
+request POST /api/debug/screen answers .view.arch: a text
+request POST /api/debug/screen answers .view.combined: a text
+request POST /api/debug/screen answers .view.id: a number
+request POST /api/debug/screen answers .view.inherited: a list
+request POST /api/debug/screen answers .view.name: a text
+request POST /api/debug/screen answers .view: an object
+request POST /api/debug/screen answers an object
+request POST /api/debug/screen with {model: a text, view_type: a text}
+request POST /api/debug/view answers .arch: a text
+request POST /api/debug/view answers .faults: a list
+request POST /api/debug/view answers .history: a list
+request POST /api/debug/view answers .id: a number
+request POST /api/debug/view answers .name: a text
+request POST /api/debug/view answers .shipped: a text
+request POST /api/debug/view answers .type: a text
+request POST /api/debug/view answers .version: a number
+request POST /api/debug/view answers .views.<name>.app: a text
+request POST /api/debug/view answers .views.<name>.name: a text
+request POST /api/debug/view answers .views.<name>: an object
+request POST /api/debug/view answers .views: an object
+request POST /api/debug/view answers .whole: a text
+request POST /api/debug/view answers an object
+request POST /api/debug/view with {model: a text, view_type: a text}
+request POST /api/debug/view/save answers .arch: a text
+request POST /api/debug/view/save answers .faults: a list
+request POST /api/debug/view/save answers .history: a list
+request POST /api/debug/view/save answers .history[].arch: a text
+request POST /api/debug/view/save answers .history[].create_date: a text
+request POST /api/debug/view/save answers .history[].create_uid.id: a number
+request POST /api/debug/view/save answers .history[].create_uid.name: a text
+request POST /api/debug/view/save answers .history[].create_uid: an object
+request POST /api/debug/view/save answers .history[].id: a number
+request POST /api/debug/view/save answers .history[]: an object
+request POST /api/debug/view/save answers .id: a number
+request POST /api/debug/view/save answers .name: a text
+request POST /api/debug/view/save answers .shipped: a text
+request POST /api/debug/view/save answers .type: a text
+request POST /api/debug/view/save answers .version: a number
+request POST /api/debug/view/save answers .views.<name>.app: a text
+request POST /api/debug/view/save answers .views.<name>.name: a text
+request POST /api/debug/view/save answers .views.<name>: an object
+request POST /api/debug/view/save answers .views: an object
+request POST /api/debug/view/save answers .whole: a text
+request POST /api/debug/view/save answers an object
+request POST /api/debug/view/save with {arch: a text, model: a text, version: a number, view_type: a text}
+request POST /api/debug/view/try answers .arch: a text
+request POST /api/debug/view/try answers .faults: a list
+request POST /api/debug/view/try answers .whole: a text
+request POST /api/debug/view/try answers an object
+request POST /api/debug/view/try with {arch: a text, model: a text, view_type: a text}
+request POST /api/files answers .id: a number
+request POST /api/files answers .kind: a text
+request POST /api/files answers .name: a text
+request POST /api/files answers .piece: a number
+request POST /api/files answers .ready: yes or no
+request POST /api/files answers .received: a number
+request POST /api/files answers .size: a number
+request POST /api/files answers .small: yes or no
+request POST /api/files answers an object
+request POST /api/files with {name: a text, size: a number}
+request POST /api/files/<id>/<what> with a text
+request POST /api/live answers .answers: a list
+request POST /api/live answers .answers[].basis: a text
+request POST /api/live answers .answers[]: an object
+request POST /api/live answers .others: a list
+request POST /api/live answers .wait: a number
+request POST /api/live answers an object
+request POST /api/live with {questions: a list}
+request POST /api/mcp answers .id: a number
+request POST /api/mcp answers .jsonrpc: a text
+request POST /api/mcp answers .result.capabilities.tools: an object
+request POST /api/mcp answers .result.capabilities: an object
+request POST /api/mcp answers .result.content: a list
+request POST /api/mcp answers .result.content[].text: a text
+request POST /api/mcp answers .result.content[].type: a text
+request POST /api/mcp answers .result.content[]: an object
+request POST /api/mcp answers .result.instructions: a text
+request POST /api/mcp answers .result.isError: yes or no
+request POST /api/mcp answers .result.protocolVersion: a text
+request POST /api/mcp answers .result.serverInfo.name: a text
+request POST /api/mcp answers .result.serverInfo.title: a text
+request POST /api/mcp answers .result.serverInfo.version: a text
+request POST /api/mcp answers .result.serverInfo: an object
+request POST /api/mcp answers .result.tools: a list
+request POST /api/mcp answers .result.tools[].annotations.destructiveHint: yes or no
+request POST /api/mcp answers .result.tools[].annotations.openWorldHint: yes or no
+request POST /api/mcp answers .result.tools[].annotations.readOnlyHint: yes or no
+request POST /api/mcp answers .result.tools[].annotations: an object
+request POST /api/mcp answers .result.tools[].description: a text
+request POST /api/mcp answers .result.tools[].inputSchema.additionalProperties: yes or no
+request POST /api/mcp answers .result.tools[].inputSchema.properties.<name>.description: a text
+request POST /api/mcp answers .result.tools[].inputSchema.properties.<name>.items.type: a text
+request POST /api/mcp answers .result.tools[].inputSchema.properties.<name>.items: an object
+request POST /api/mcp answers .result.tools[].inputSchema.properties.<name>.maxItems: a number
+request POST /api/mcp answers .result.tools[].inputSchema.properties.<name>.maximum: a number
+request POST /api/mcp answers .result.tools[].inputSchema.properties.<name>.minItems: a number
+request POST /api/mcp answers .result.tools[].inputSchema.properties.<name>.minimum: a number
+request POST /api/mcp answers .result.tools[].inputSchema.properties.<name>.type: a text
+request POST /api/mcp answers .result.tools[].inputSchema.properties.<name>: an object
+request POST /api/mcp answers .result.tools[].inputSchema.properties: an object
+request POST /api/mcp answers .result.tools[].inputSchema.required: a list
+request POST /api/mcp answers .result.tools[].inputSchema.required[]: a text
+request POST /api/mcp answers .result.tools[].inputSchema.type: a text
+request POST /api/mcp answers .result.tools[].inputSchema: an object
+request POST /api/mcp answers .result.tools[].name: a text
+request POST /api/mcp answers .result.tools[]: an object
+request POST /api/mcp answers .result: an object
+request POST /api/mcp answers an object
+request POST /api/mcp with {id: a number, jsonrpc: a text, method: a text, params: {arguments: {fields: a list, ids: a list, model: a text}, name: a text}}
+request POST /api/mcp with {id: a number, jsonrpc: a text, method: a text, params: {capabilities: {}, clientInfo: {name: a text, version: a text}, protocolVersion: a text}}
+request POST /api/mcp with {id: a number, jsonrpc: a text, method: a text, params: {}}
+request POST /api/menus answers [].action.id: a number
+request POST /api/menus answers [].action.model: a text
+request POST /api/menus answers [].action.res_model: a text
+request POST /api/menus answers [].action: an object
+request POST /api/menus answers [].action: nothing
+request POST /api/menus answers [].children: a list
+request POST /api/menus answers [].children[].action.id: a number
+request POST /api/menus answers [].children[].action.model: a text
+request POST /api/menus answers [].children[].action.res_model: a text
+request POST /api/menus answers [].children[].action: an object
+request POST /api/menus answers [].children[].action: nothing
+request POST /api/menus answers [].children[].children: a list
+request POST /api/menus answers [].children[].children[].action.id: a number
+request POST /api/menus answers [].children[].children[].action.model: a text
+request POST /api/menus answers [].children[].children[].action.name: a text
+request POST /api/menus answers [].children[].children[].action.res_model: a text
+request POST /api/menus answers [].children[].children[].action: an object
+request POST /api/menus answers [].children[].children[].action: nothing
+request POST /api/menus answers [].children[].children[].children: a list
+request POST /api/menus answers [].children[].children[].children[].action.id: a number
+request POST /api/menus answers [].children[].children[].children[].action.model: a text
+request POST /api/menus answers [].children[].children[].children[].action.res_model: a text
+request POST /api/menus answers [].children[].children[].children[].action: an object
+request POST /api/menus answers [].children[].children[].children[].children: a list
+request POST /api/menus answers [].children[].children[].children[].id: a number
+request POST /api/menus answers [].children[].children[].children[].name: a text
+request POST /api/menus answers [].children[].children[].children[].sequence: a number
+request POST /api/menus answers [].children[].children[].children[]: an object
+request POST /api/menus answers [].children[].children[].id: a number
+request POST /api/menus answers [].children[].children[].name: a text
+request POST /api/menus answers [].children[].children[].sequence: a number
+request POST /api/menus answers [].children[].children[]: an object
+request POST /api/menus answers [].children[].id: a number
+request POST /api/menus answers [].children[].name: a text
+request POST /api/menus answers [].children[].sequence: a number
+request POST /api/menus answers [].children[]: an object
+request POST /api/menus answers [].icon: a text
+request POST /api/menus answers [].id: a number
+request POST /api/menus answers [].name: a text
+request POST /api/menus answers [].sequence: a number
+request POST /api/menus answers []: an object
+request POST /api/menus answers a list
+request POST /api/menus with {context: {lang: a text}}
+request POST /api/models/<model>/call/<method> answers .result: a text
+request POST /api/models/<model>/call/<method> answers an object
+request POST /api/models/<model>/call/<method> with {args: a list, ids: a list}
+request POST /api/models/<model>/check_save answers .warning: a text
+request POST /api/models/<model>/check_save answers an object
+request POST /api/models/<model>/check_save with {values: {name: a text}}
+request POST /api/models/<model>/copy answers .ids: a list
+request POST /api/models/<model>/copy answers .ids[]: a number
+request POST /api/models/<model>/copy answers an object
+request POST /api/models/<model>/copy with {ids: a list}
+request POST /api/models/<model>/count answers .count: a number
+request POST /api/models/<model>/count answers an object
+request POST /api/models/<model>/count with {domain: a list}
+request POST /api/models/<model>/create answers .id: a number
+request POST /api/models/<model>/create answers an object
+request POST /api/models/<model>/create with {values: {name: a text}}
+request POST /api/models/<model>/default_get answers .values.<name>: a number
+request POST /api/models/<model>/default_get answers .values.<name>: a text
+request POST /api/models/<model>/default_get answers .values.<name>: yes or no
+request POST /api/models/<model>/default_get answers .values: an object
+request POST /api/models/<model>/default_get answers an object
+request POST /api/models/<model>/default_get with {}
+request POST /api/models/<model>/exists answers .ids: a list
+request POST /api/models/<model>/exists answers .ids[]: a number
+request POST /api/models/<model>/exists answers an object
+request POST /api/models/<model>/exists with {ids: a list}
+request POST /api/models/<model>/export answers .data: a text
+request POST /api/models/<model>/export answers .name: a text
+request POST /api/models/<model>/export answers .rows: a number
+request POST /api/models/<model>/export answers an object
+request POST /api/models/<model>/export with {domain: a list, fields: a list, format: a text}
+request POST /api/models/<model>/fields_get answers .fields: a list
+request POST /api/models/<model>/fields_get answers .fields[].apps: a list
+request POST /api/models/<model>/fields_get answers .fields[].apps[]: a text
+request POST /api/models/<model>/fields_get answers .fields[].computed: yes or no
+request POST /api/models/<model>/fields_get answers .fields[].default: a number
+request POST /api/models/<model>/fields_get answers .fields[].default: a text
+request POST /api/models/<model>/fields_get answers .fields[].default: yes or no
+request POST /api/models/<model>/fields_get answers .fields[].depends: a list
+request POST /api/models/<model>/fields_get answers .fields[].depends[]: a text
+request POST /api/models/<model>/fields_get answers .fields[].file: a text
+request POST /api/models/<model>/fields_get answers .fields[].help: a text
+request POST /api/models/<model>/fields_get answers .fields[].inverse: a text
+request POST /api/models/<model>/fields_get answers .fields[].label: a text
+request POST /api/models/<model>/fields_get answers .fields[].model: a text
+request POST /api/models/<model>/fields_get answers .fields[].name: a text
+request POST /api/models/<model>/fields_get answers .fields[].on_delete: a text
+request POST /api/models/<model>/fields_get answers .fields[].open: yes or no
+request POST /api/models/<model>/fields_get answers .fields[].pictured: yes or no
+request POST /api/models/<model>/fields_get answers .fields[].readonly: yes or no
+request POST /api/models/<model>/fields_get answers .fields[].related: a text
+request POST /api/models/<model>/fields_get answers .fields[].required: yes or no
+request POST /api/models/<model>/fields_get answers .fields[].searchable: yes or no
+request POST /api/models/<model>/fields_get answers .fields[].selection: a list
+request POST /api/models/<model>/fields_get answers .fields[].selection[].label: a text
+request POST /api/models/<model>/fields_get answers .fields[].selection[].value: a text
+request POST /api/models/<model>/fields_get answers .fields[].selection[]: an object
+request POST /api/models/<model>/fields_get answers .fields[].sortable: yes or no
+request POST /api/models/<model>/fields_get answers .fields[].stored: yes or no
+request POST /api/models/<model>/fields_get answers .fields[].type: a text
+request POST /api/models/<model>/fields_get answers .fields[]: an object
+request POST /api/models/<model>/fields_get answers an object
+request POST /api/models/<model>/fields_get with {}
+request POST /api/models/<model>/get_views answers .actions: a list
+request POST /api/models/<model>/get_views answers .description: a text
+request POST /api/models/<model>/get_views answers .documents: a list
+request POST /api/models/<model>/get_views answers .documents[].id: a number
+request POST /api/models/<model>/get_views answers .documents[].name: a text
+request POST /api/models/<model>/get_views answers .documents[]: an object
+request POST /api/models/<model>/get_views answers .fields: a list
+request POST /api/models/<model>/get_views answers .fields[].apps: a list
+request POST /api/models/<model>/get_views answers .fields[].apps[]: a text
+request POST /api/models/<model>/get_views answers .fields[].computed: yes or no
+request POST /api/models/<model>/get_views answers .fields[].default: a number
+request POST /api/models/<model>/get_views answers .fields[].default: a text
+request POST /api/models/<model>/get_views answers .fields[].default: yes or no
+request POST /api/models/<model>/get_views answers .fields[].depends: a list
+request POST /api/models/<model>/get_views answers .fields[].depends[]: a text
+request POST /api/models/<model>/get_views answers .fields[].file: a text
+request POST /api/models/<model>/get_views answers .fields[].help: a text
+request POST /api/models/<model>/get_views answers .fields[].inverse: a text
+request POST /api/models/<model>/get_views answers .fields[].label: a text
+request POST /api/models/<model>/get_views answers .fields[].model: a text
+request POST /api/models/<model>/get_views answers .fields[].name: a text
+request POST /api/models/<model>/get_views answers .fields[].on_delete: a text
+request POST /api/models/<model>/get_views answers .fields[].open: yes or no
+request POST /api/models/<model>/get_views answers .fields[].pictured: yes or no
+request POST /api/models/<model>/get_views answers .fields[].readonly: yes or no
+request POST /api/models/<model>/get_views answers .fields[].related: a text
+request POST /api/models/<model>/get_views answers .fields[].required: yes or no
+request POST /api/models/<model>/get_views answers .fields[].searchable: yes or no
+request POST /api/models/<model>/get_views answers .fields[].selection: a list
+request POST /api/models/<model>/get_views answers .fields[].selection[].label: a text
+request POST /api/models/<model>/get_views answers .fields[].selection[].value: a text
+request POST /api/models/<model>/get_views answers .fields[].selection[]: an object
+request POST /api/models/<model>/get_views answers .fields[].sortable: yes or no
+request POST /api/models/<model>/get_views answers .fields[].stored: yes or no
+request POST /api/models/<model>/get_views answers .fields[].type: a text
+request POST /api/models/<model>/get_views answers .fields[]: an object
+request POST /api/models/<model>/get_views answers .guards_access: yes or no
+request POST /api/models/<model>/get_views answers .may.create: yes or no
+request POST /api/models/<model>/get_views answers .may.unlink: yes or no
+request POST /api/models/<model>/get_views answers .may.write: yes or no
+request POST /api/models/<model>/get_views answers .may: an object
+request POST /api/models/<model>/get_views answers .model: a text
+request POST /api/models/<model>/get_views answers .printers: a list
+request POST /api/models/<model>/get_views answers .transient: yes or no
+request POST /api/models/<model>/get_views answers .views.<name>.arch: a text
+request POST /api/models/<model>/get_views answers .views.<name>.id: a number
+request POST /api/models/<model>/get_views answers .views.<name>: an object
+request POST /api/models/<model>/get_views answers .views: an object
+request POST /api/models/<model>/get_views answers an object
+request POST /api/models/<model>/get_views with {views: a list}
+request POST /api/models/<model>/import answers .created: a number
+request POST /api/models/<model>/import answers .failed: a list
+request POST /api/models/<model>/import answers .ids: a list
+request POST /api/models/<model>/import answers .more_problems: a number
+request POST /api/models/<model>/import answers .problems: a list
+request POST /api/models/<model>/import answers .saved: yes or no
+request POST /api/models/<model>/import answers .updated: a number
+request POST /api/models/<model>/import answers an object
+request POST /api/models/<model>/import with {fields: a list, mode: a text, rows: a list}
+request POST /api/models/<model>/linked_counts answers .counts.<name>.count: a number
+request POST /api/models/<model>/linked_counts answers .counts.<name>.more: yes or no
+request POST /api/models/<model>/linked_counts answers .counts.<name>: an object
+request POST /api/models/<model>/linked_counts answers .counts: an object
+request POST /api/models/<model>/linked_counts answers an object
+request POST /api/models/<model>/linked_counts with {id: a number, links: a list}
+request POST /api/models/<model>/name_search answers .result: a list
+request POST /api/models/<model>/name_search answers .result[]: a list
+request POST /api/models/<model>/name_search answers .result[][]: a number
+request POST /api/models/<model>/name_search answers .result[][]: a text
+request POST /api/models/<model>/name_search answers an object
+request POST /api/models/<model>/name_search with {limit: a number, name: a text}
+request POST /api/models/<model>/onchange answers .value.activity_date_deadline: nothing
+request POST /api/models/<model>/onchange answers .value.amount: a number
+request POST /api/models/<model>/onchange answers .value.amount_total: a number
+request POST /api/models/<model>/onchange answers .value.attachment_ids: a list
+request POST /api/models/<model>/onchange answers .value.client_order_ref: nothing
+request POST /api/models/<model>/onchange answers .value.commitment_date: nothing
+request POST /api/models/<model>/onchange answers .value.company_id: a number
+request POST /api/models/<model>/onchange answers .value.currency_id: a number
+request POST /api/models/<model>/onchange answers .value.currency_rate: a number
+request POST /api/models/<model>/onchange answers .value.date_confirmed: nothing
+request POST /api/models/<model>/onchange answers .value.date_order: a text
+request POST /api/models/<model>/onchange answers .value.delivery_count: a number
+request POST /api/models/<model>/onchange answers .value.delivery_status: nothing
+request POST /api/models/<model>/onchange answers .value.effective_date: nothing
+request POST /api/models/<model>/onchange answers .value.expected_date: nothing
+request POST /api/models/<model>/onchange answers .value.is_expired: yes or no
+request POST /api/models/<model>/onchange answers .value.locked: yes or no
+request POST /api/models/<model>/onchange answers .value.message_follower_ids: a list
+request POST /api/models/<model>/onchange answers .value.note: nothing
+request POST /api/models/<model>/onchange answers .value.partner_credit_warning: a text
+request POST /api/models/<model>/onchange answers .value.partner_email: nothing
+request POST /api/models/<model>/onchange answers .value.partner_id: nothing
+request POST /api/models/<model>/onchange answers .value.partner_shipping_id: nothing
+request POST /api/models/<model>/onchange answers .value.picking_policy: a text
+request POST /api/models/<model>/onchange answers .value.pricelist_id: nothing
+request POST /api/models/<model>/onchange answers .value.state: a text
+request POST /api/models/<model>/onchange answers .value.total_amount: a number
+request POST /api/models/<model>/onchange answers .value.total_in_company: a number
+request POST /api/models/<model>/onchange answers .value.user_id: a number
+request POST /api/models/<model>/onchange answers .value.validity_date: a text
+request POST /api/models/<model>/onchange answers .value.warehouse_id: a number
+request POST /api/models/<model>/onchange answers .value: an object
+request POST /api/models/<model>/onchange answers an object
+request POST /api/models/<model>/onchange with {field: a text, values: {name: a text}}
+request POST /api/models/<model>/print answers .data: a text
+request POST /api/models/<model>/print answers .id: a number
+request POST /api/models/<model>/print answers .kind: a text
+request POST /api/models/<model>/print answers .name: a text
+request POST /api/models/<model>/print answers .size: a number
+request POST /api/models/<model>/print answers .small: yes or no
+request POST /api/models/<model>/print answers an object
+request POST /api/models/<model>/print with {document: a number, ids: a list, keep: yes or no}
+request POST /api/models/<model>/print with {document: a number, ids: a list}
+request POST /api/models/<model>/read answers .records: a list
+request POST /api/models/<model>/read answers .records[].<name>.id: a number
+request POST /api/models/<model>/read answers .records[].<name>.name: a text
+request POST /api/models/<model>/read answers .records[].<name>: a list
+request POST /api/models/<model>/read answers .records[].<name>: a number
+request POST /api/models/<model>/read answers .records[].<name>: a text
+request POST /api/models/<model>/read answers .records[].<name>: an object
+request POST /api/models/<model>/read answers .records[].<name>[]: a number
+request POST /api/models/<model>/read answers .records[]: an object
+request POST /api/models/<model>/read answers an object
+request POST /api/models/<model>/read with {fields: a list, ids: a list}
+request POST /api/models/<model>/read_group answers .groups: a list
+request POST /api/models/<model>/read_group answers .groups[]: a list
+request POST /api/models/<model>/read_group answers .groups[][]: a list
+request POST /api/models/<model>/read_group answers .groups[][]: a number
+request POST /api/models/<model>/read_group answers .groups[][][]: a number
+request POST /api/models/<model>/read_group answers .groups[][][]: a text
+request POST /api/models/<model>/read_group answers an object
+request POST /api/models/<model>/read_group with {aggregates: a list, domain: a list, groupby: a list}
+request POST /api/models/<model>/resequence answers .ok: yes or no
+request POST /api/models/<model>/resequence answers an object
+request POST /api/models/<model>/resequence with {ids: a list}
+request POST /api/models/<model>/run_action answers .result: nothing
+request POST /api/models/<model>/run_action answers an object
+request POST /api/models/<model>/run_action with {action: a number, ids: a list}
+request POST /api/models/<model>/search answers .ids: a list
+request POST /api/models/<model>/search answers .ids[]: a number
+request POST /api/models/<model>/search answers .more: yes or no
+request POST /api/models/<model>/search answers .records: a list
+request POST /api/models/<model>/search answers .records[].<name>.id: a number
+request POST /api/models/<model>/search answers .records[].<name>.name: a text
+request POST /api/models/<model>/search answers .records[].<name>: a list
+request POST /api/models/<model>/search answers .records[].<name>: a number
+request POST /api/models/<model>/search answers .records[].<name>: a text
+request POST /api/models/<model>/search answers .records[].<name>: an object
+request POST /api/models/<model>/search answers .records[].<name>[]: a number
+request POST /api/models/<model>/search answers .records[]: an object
+request POST /api/models/<model>/search answers an object
+request POST /api/models/<model>/search with {domain: a list, fields: a list, limit: a number, offset: a number, order: a text}
+request POST /api/models/<model>/search with {domain: a list}
+request POST /api/models/<model>/search_read answers .ids: a list
+request POST /api/models/<model>/search_read answers .ids[]: a number
+request POST /api/models/<model>/search_read answers .more: yes or no
+request POST /api/models/<model>/search_read answers .records: a list
+request POST /api/models/<model>/search_read answers .records[].<name>.id: a number
+request POST /api/models/<model>/search_read answers .records[].<name>.name: a text
+request POST /api/models/<model>/search_read answers .records[].<name>: a list
+request POST /api/models/<model>/search_read answers .records[].<name>: a number
+request POST /api/models/<model>/search_read answers .records[].<name>: a text
+request POST /api/models/<model>/search_read answers .records[].<name>: an object
+request POST /api/models/<model>/search_read answers .records[].<name>[]: a number
+request POST /api/models/<model>/search_read answers .records[]: an object
+request POST /api/models/<model>/search_read answers an object
+request POST /api/models/<model>/search_read with {domain: a list, fields: a list}
+request POST /api/models/<model>/unlink answers .ok: yes or no
+request POST /api/models/<model>/unlink answers an object
+request POST /api/models/<model>/unlink with {ids: a list}
+request POST /api/models/<model>/write answers .ok: yes or no
+request POST /api/models/<model>/write answers an object
+request POST /api/models/<model>/write with {each: a list}
+request POST /api/models/<model>/write with {ids: a list, values: {name: a text}}
+request POST /api/rpc answers .id: a number
+request POST /api/rpc answers .jsonrpc: a text
+request POST /api/rpc answers .result.count: a number
+request POST /api/rpc answers .result: an object
+request POST /api/rpc answers an object
+request POST /api/rpc with {id: a number, jsonrpc: a text, method: a text, params: {domain: a list}}
+request POST /api/rpc/atomic answers [].id: a number
+request POST /api/rpc/atomic answers [].jsonrpc: a text
+request POST /api/rpc/atomic answers [].result.count: a number
+request POST /api/rpc/atomic answers [].result: an object
+request POST /api/rpc/atomic answers []: an object
+request POST /api/rpc/atomic answers a list
+request POST /api/rpc/atomic with a list
+request POST /api/screens answers a list
+request POST /api/screens with {context: {lang: a text}}
+request POST /api/session answers .allowed_company_ids: a list
+request POST /api/session answers .allowed_company_ids[]: a number
+request POST /api/session answers .companies: a list
+request POST /api/session answers .companies[].id: a number
+request POST /api/session answers .companies[].name: a text
+request POST /api/session answers .companies[].parent_id: nothing
+request POST /api/session answers .companies[]: an object
+request POST /api/session answers .company_id: a number
+request POST /api/session answers .company_ids: a list
+request POST /api/session answers .company_ids[]: a number
+request POST /api/session answers .groups: a list
+request POST /api/session answers .groups[]: a number
+request POST /api/session answers .is_admin: yes or no
+request POST /api/session answers .login: a text
+request POST /api/session answers .may_export: yes or no
+request POST /api/session answers .may_import: yes or no
+request POST /api/session answers .multi_company: yes or no
+request POST /api/session answers .must_change_password: yes or no
+request POST /api/session answers .must_set_up_two_factor: yes or no
+request POST /api/session answers .name: a text
+request POST /api/session answers .parent_companies: a list
+request POST /api/session answers .partner_id: a number
+request POST /api/session answers .settings.date_format: a text
+request POST /api/session answers .settings.gantt_moves_waiting: yes or no
+request POST /api/session answers .settings.home.colours: a text
+request POST /api/session answers .settings.home.company_kind: a text
+request POST /api/session answers .settings.home.company_picture_id: nothing
+request POST /api/session answers .settings.home.follows_mouse: yes or no
+request POST /api/session answers .settings.home.forced: yes or no
+request POST /api/session answers .settings.home.kind: a text
+request POST /api/session answers .settings.home.own_kind: nothing
+request POST /api/session answers .settings.home.own_picture_id: nothing
+request POST /api/session answers .settings.home.picture: nothing
+request POST /api/session answers .settings.home.speed: a text
+request POST /api/session answers .settings.home: an object
+request POST /api/session answers .settings.number_format: a text
+request POST /api/session answers .settings.password_minlength: a number
+request POST /api/session answers .settings.theme: a text
+request POST /api/session answers .settings.time_format: a text
+request POST /api/session answers .settings.tz: nothing
+request POST /api/session answers .settings: an object
+request POST /api/session answers .silent: yes or no
+request POST /api/session answers .uid: a number
+request POST /api/session answers an object
+request POST /api/session with {context: {lang: a text}}
+request POST /api/session/agents answers .id: a number
+request POST /api/session/agents answers .key: a text
+request POST /api/session/agents answers an object
+request POST /api/session/agents with {apps: a list, name: a text, password: a text}
+request POST /api/session/agents/change answers an object
+request POST /api/session/agents/change with {apps: a list, id: a number, password: a text}
+request POST /api/session/agents/did answers [].fields: a text
+request POST /api/session/agents/did answers [].id: a number
+request POST /api/session/agents/did answers [].ids: a text
+request POST /api/session/agents/did answers [].model: a text
+request POST /api/session/agents/did answers [].name: a text
+request POST /api/session/agents/did answers [].records: a number
+request POST /api/session/agents/did answers [].refused: yes or no
+request POST /api/session/agents/did answers [].times: a number
+request POST /api/session/agents/did answers [].tool: a text
+request POST /api/session/agents/did answers [].when: a text
+request POST /api/session/agents/did answers []: an object
+request POST /api/session/agents/did answers a list
+request POST /api/session/agents/did with {id: a number}
+request POST /api/session/agents/of answers .agents: a list
+request POST /api/session/agents/of answers .agents[].apps: a list
+request POST /api/session/agents/of answers .agents[].apps[].app: a text
+request POST /api/session/agents/of answers .agents[].apps[].change: yes or no
+request POST /api/session/agents/of answers .agents[].apps[].delete: yes or no
+request POST /api/session/agents/of answers .agents[].apps[].look: yes or no
+request POST /api/session/agents/of answers .agents[].apps[]: an object
+request POST /api/session/agents/of answers .agents[].create_date: a text
+request POST /api/session/agents/of answers .agents[].expiration_date: nothing
+request POST /api/session/agents/of answers .agents[].id: a number
+request POST /api/session/agents/of answers .agents[].last_used: a text
+request POST /api/session/agents/of answers .agents[].name: a text
+request POST /api/session/agents/of answers .agents[].stopped: nothing
+request POST /api/session/agents/of answers .agents[]: an object
+request POST /api/session/agents/of answers an object
+request POST /api/session/agents/of with {id: a number}
+request POST /api/session/agents/stop answers an object
+request POST /api/session/agents/stop with {id: a number}
+request POST /api/session/apikeys answers .id: a number
+request POST /api/session/apikeys answers .key: a text
+request POST /api/session/apikeys answers an object
+request POST /api/session/apikeys with {name: a text, password: a text}
+request POST /api/session/apikeys/of answers [].create_date: a text
+request POST /api/session/apikeys/of answers [].expiration_date: nothing
+request POST /api/session/apikeys/of answers [].id: a number
+request POST /api/session/apikeys/of answers [].name: a text
+request POST /api/session/apikeys/of answers []: an object
+request POST /api/session/apikeys/of answers a list
+request POST /api/session/apikeys/of with {id: a number}
+request POST /api/session/apikeys/revoke answers an object
+request POST /api/session/apikeys/revoke with {id: a number}
+request POST /api/session/companies answers .allowed_company_ids: a list
+request POST /api/session/companies answers .allowed_company_ids[]: a number
+request POST /api/session/companies answers .companies: a list
+request POST /api/session/companies answers .companies[].id: a number
+request POST /api/session/companies answers .companies[].name: a text
+request POST /api/session/companies answers .companies[].parent_id: nothing
+request POST /api/session/companies answers .companies[]: an object
+request POST /api/session/companies answers .company_id: a number
+request POST /api/session/companies answers .company_ids: a list
+request POST /api/session/companies answers .company_ids[]: a number
+request POST /api/session/companies answers .groups: a list
+request POST /api/session/companies answers .groups[]: a number
+request POST /api/session/companies answers .is_admin: yes or no
+request POST /api/session/companies answers .login: a text
+request POST /api/session/companies answers .may_export: yes or no
+request POST /api/session/companies answers .may_import: yes or no
+request POST /api/session/companies answers .multi_company: yes or no
+request POST /api/session/companies answers .must_change_password: yes or no
+request POST /api/session/companies answers .must_set_up_two_factor: yes or no
+request POST /api/session/companies answers .name: a text
+request POST /api/session/companies answers .parent_companies: a list
+request POST /api/session/companies answers .partner_id: a number
+request POST /api/session/companies answers .settings.date_format: a text
+request POST /api/session/companies answers .settings.gantt_moves_waiting: yes or no
+request POST /api/session/companies answers .settings.home.colours: a text
+request POST /api/session/companies answers .settings.home.company_kind: a text
+request POST /api/session/companies answers .settings.home.company_picture_id: nothing
+request POST /api/session/companies answers .settings.home.follows_mouse: yes or no
+request POST /api/session/companies answers .settings.home.forced: yes or no
+request POST /api/session/companies answers .settings.home.kind: a text
+request POST /api/session/companies answers .settings.home.own_kind: nothing
+request POST /api/session/companies answers .settings.home.own_picture_id: nothing
+request POST /api/session/companies answers .settings.home.picture: nothing
+request POST /api/session/companies answers .settings.home.speed: a text
+request POST /api/session/companies answers .settings.home: an object
+request POST /api/session/companies answers .settings.number_format: a text
+request POST /api/session/companies answers .settings.password_minlength: a number
+request POST /api/session/companies answers .settings.theme: a text
+request POST /api/session/companies answers .settings.time_format: a text
+request POST /api/session/companies answers .settings.tz: nothing
+request POST /api/session/companies answers .settings: an object
+request POST /api/session/companies answers .silent: yes or no
+request POST /api/session/companies answers .uid: a number
+request POST /api/session/companies answers an object
+request POST /api/session/companies with {ids: a list}
+request POST /api/session/login answers .allowed_company_ids: a list
+request POST /api/session/login answers .allowed_company_ids[]: a number
+request POST /api/session/login answers .companies: a list
+request POST /api/session/login answers .companies[].id: a number
+request POST /api/session/login answers .companies[].name: a text
+request POST /api/session/login answers .companies[].parent_id: nothing
+request POST /api/session/login answers .companies[]: an object
+request POST /api/session/login answers .company_id: a number
+request POST /api/session/login answers .company_ids: a list
+request POST /api/session/login answers .company_ids[]: a number
+request POST /api/session/login answers .groups: a list
+request POST /api/session/login answers .groups[]: a number
+request POST /api/session/login answers .is_admin: yes or no
+request POST /api/session/login answers .login: a text
+request POST /api/session/login answers .may_export: yes or no
+request POST /api/session/login answers .may_import: yes or no
+request POST /api/session/login answers .multi_company: yes or no
+request POST /api/session/login answers .must_change_password: yes or no
+request POST /api/session/login answers .must_set_up_two_factor: yes or no
+request POST /api/session/login answers .name: a text
+request POST /api/session/login answers .parent_companies: a list
+request POST /api/session/login answers .partner_id: a number
+request POST /api/session/login answers .settings.date_format: a text
+request POST /api/session/login answers .settings.gantt_moves_waiting: yes or no
+request POST /api/session/login answers .settings.home.colours: a text
+request POST /api/session/login answers .settings.home.company_kind: a text
+request POST /api/session/login answers .settings.home.company_picture_id: nothing
+request POST /api/session/login answers .settings.home.follows_mouse: yes or no
+request POST /api/session/login answers .settings.home.forced: yes or no
+request POST /api/session/login answers .settings.home.kind: a text
+request POST /api/session/login answers .settings.home.own_kind: nothing
+request POST /api/session/login answers .settings.home.own_picture_id: nothing
+request POST /api/session/login answers .settings.home.picture: nothing
+request POST /api/session/login answers .settings.home.speed: a text
+request POST /api/session/login answers .settings.home: an object
+request POST /api/session/login answers .settings.number_format: a text
+request POST /api/session/login answers .settings.password_minlength: a number
+request POST /api/session/login answers .settings.theme: a text
+request POST /api/session/login answers .settings.time_format: a text
+request POST /api/session/login answers .settings.tz: nothing
+request POST /api/session/login answers .settings: an object
+request POST /api/session/login answers .silent: yes or no
+request POST /api/session/login answers .uid: a number
+request POST /api/session/login answers an object
+request POST /api/session/login with {login: a text, password: a text}
+request POST /api/session/logins/end answers .ended: a number
+request POST /api/session/logins/end answers an object
+request POST /api/session/logins/end with {others: yes or no}
+request POST /api/session/logins/of answers [].address: a text
+request POST /api/session/logins/of answers [].begun: a text
+request POST /api/session/logins/of answers [].browser: a text
+request POST /api/session/logins/of answers [].ended: yes or no
+request POST /api/session/logins/of answers [].id: a number
+request POST /api/session/logins/of answers [].last_seen: a text
+request POST /api/session/logins/of answers [].system: a text
+request POST /api/session/logins/of answers [].this: yes or no
+request POST /api/session/logins/of answers [].trusted: nothing
+request POST /api/session/logins/of answers []: an object
+request POST /api/session/logins/of answers a list
+request POST /api/session/logins/of with {id: a number}
+request POST /api/session/logout answers an object
+request POST /api/session/logout with {}
+request POST /api/session/passkeys answers [].host: a text
+request POST /api/session/passkeys answers [].id: a number
+request POST /api/session/passkeys answers [].last_used: nothing
+request POST /api/session/passkeys answers [].made: a text
+request POST /api/session/passkeys answers [].name: a text
+request POST /api/session/passkeys answers []: an object
+request POST /api/session/passkeys answers a list
+request POST /api/session/passkeys with {authenticator_data: a text, client_data: a text, id: a text, name: a text, public_key: a text}
+request POST /api/session/passkeys/begin answers .challenge: a text
+request POST /api/session/passkeys/begin answers .host: a text
+request POST /api/session/passkeys/begin answers .known: a list
+request POST /api/session/passkeys/begin answers .user: a text
+request POST /api/session/passkeys/begin answers an object
+request POST /api/session/passkeys/begin with {password: a text}
+request POST /api/session/passkeys/login answers .allowed_company_ids: a list
+request POST /api/session/passkeys/login answers .allowed_company_ids[]: a number
+request POST /api/session/passkeys/login answers .companies: a list
+request POST /api/session/passkeys/login answers .companies[].id: a number
+request POST /api/session/passkeys/login answers .companies[].name: a text
+request POST /api/session/passkeys/login answers .companies[].parent_id: nothing
+request POST /api/session/passkeys/login answers .companies[]: an object
+request POST /api/session/passkeys/login answers .company_id: a number
+request POST /api/session/passkeys/login answers .company_ids: a list
+request POST /api/session/passkeys/login answers .company_ids[]: a number
+request POST /api/session/passkeys/login answers .groups: a list
+request POST /api/session/passkeys/login answers .groups[]: a number
+request POST /api/session/passkeys/login answers .is_admin: yes or no
+request POST /api/session/passkeys/login answers .login: a text
+request POST /api/session/passkeys/login answers .may_export: yes or no
+request POST /api/session/passkeys/login answers .may_import: yes or no
+request POST /api/session/passkeys/login answers .multi_company: yes or no
+request POST /api/session/passkeys/login answers .must_change_password: yes or no
+request POST /api/session/passkeys/login answers .must_set_up_two_factor: yes or no
+request POST /api/session/passkeys/login answers .name: a text
+request POST /api/session/passkeys/login answers .parent_companies: a list
+request POST /api/session/passkeys/login answers .partner_id: a number
+request POST /api/session/passkeys/login answers .settings.date_format: a text
+request POST /api/session/passkeys/login answers .settings.gantt_moves_waiting: yes or no
+request POST /api/session/passkeys/login answers .settings.home.colours: a text
+request POST /api/session/passkeys/login answers .settings.home.company_kind: a text
+request POST /api/session/passkeys/login answers .settings.home.company_picture_id: nothing
+request POST /api/session/passkeys/login answers .settings.home.follows_mouse: yes or no
+request POST /api/session/passkeys/login answers .settings.home.forced: yes or no
+request POST /api/session/passkeys/login answers .settings.home.kind: a text
+request POST /api/session/passkeys/login answers .settings.home.own_kind: nothing
+request POST /api/session/passkeys/login answers .settings.home.own_picture_id: nothing
+request POST /api/session/passkeys/login answers .settings.home.picture: nothing
+request POST /api/session/passkeys/login answers .settings.home.speed: a text
+request POST /api/session/passkeys/login answers .settings.home: an object
+request POST /api/session/passkeys/login answers .settings.number_format: a text
+request POST /api/session/passkeys/login answers .settings.password_minlength: a number
+request POST /api/session/passkeys/login answers .settings.theme: a text
+request POST /api/session/passkeys/login answers .settings.time_format: a text
+request POST /api/session/passkeys/login answers .settings.tz: nothing
+request POST /api/session/passkeys/login answers .settings: an object
+request POST /api/session/passkeys/login answers .silent: yes or no
+request POST /api/session/passkeys/login answers .uid: a number
+request POST /api/session/passkeys/login answers an object
+request POST /api/session/passkeys/login with {authenticator_data: a text, client_data: a text, id: a text, signature: a text}
+request POST /api/session/passkeys/of answers [].host: a text
+request POST /api/session/passkeys/of answers [].id: a number
+request POST /api/session/passkeys/of answers [].last_used: a text
+request POST /api/session/passkeys/of answers [].made: a text
+request POST /api/session/passkeys/of answers [].name: a text
+request POST /api/session/passkeys/of answers []: an object
+request POST /api/session/passkeys/of answers a list
+request POST /api/session/passkeys/of with {id: a number}
+request POST /api/session/passkeys/question answers .challenge: a text
+request POST /api/session/passkeys/question answers .host: a text
+request POST /api/session/passkeys/question answers an object
+request POST /api/session/passkeys/question with {}
+request POST /api/session/passkeys/remove answers an object
+request POST /api/session/passkeys/remove with {id: a number, password: a text}
+request POST /api/session/password answers .allowed_company_ids: a list
+request POST /api/session/password answers .allowed_company_ids[]: a number
+request POST /api/session/password answers .companies: a list
+request POST /api/session/password answers .companies[].id: a number
+request POST /api/session/password answers .companies[].name: a text
+request POST /api/session/password answers .companies[].parent_id: nothing
+request POST /api/session/password answers .companies[]: an object
+request POST /api/session/password answers .company_id: a number
+request POST /api/session/password answers .company_ids: a list
+request POST /api/session/password answers .company_ids[]: a number
+request POST /api/session/password answers .groups: a list
+request POST /api/session/password answers .is_admin: yes or no
+request POST /api/session/password answers .login: a text
+request POST /api/session/password answers .may_export: yes or no
+request POST /api/session/password answers .may_import: yes or no
+request POST /api/session/password answers .multi_company: yes or no
+request POST /api/session/password answers .must_change_password: yes or no
+request POST /api/session/password answers .must_set_up_two_factor: yes or no
+request POST /api/session/password answers .name: a text
+request POST /api/session/password answers .parent_companies: a list
+request POST /api/session/password answers .partner_id: a number
+request POST /api/session/password answers .settings.date_format: a text
+request POST /api/session/password answers .settings.gantt_moves_waiting: yes or no
+request POST /api/session/password answers .settings.home.colours: a text
+request POST /api/session/password answers .settings.home.company_kind: a text
+request POST /api/session/password answers .settings.home.company_picture_id: nothing
+request POST /api/session/password answers .settings.home.follows_mouse: yes or no
+request POST /api/session/password answers .settings.home.forced: yes or no
+request POST /api/session/password answers .settings.home.kind: a text
+request POST /api/session/password answers .settings.home.own_kind: nothing
+request POST /api/session/password answers .settings.home.own_picture_id: nothing
+request POST /api/session/password answers .settings.home.picture: nothing
+request POST /api/session/password answers .settings.home.speed: a text
+request POST /api/session/password answers .settings.home: an object
+request POST /api/session/password answers .settings.number_format: a text
+request POST /api/session/password answers .settings.password_minlength: a number
+request POST /api/session/password answers .settings.theme: a text
+request POST /api/session/password answers .settings.time_format: a text
+request POST /api/session/password answers .settings.tz: nothing
+request POST /api/session/password answers .settings: an object
+request POST /api/session/password answers .silent: yes or no
+request POST /api/session/password answers .uid: a number
+request POST /api/session/password answers an object
+request POST /api/session/password with {new: a text, old: a text}
+request POST /api/session/password/address answers an object
+request POST /api/session/password/address with {email: a text, id: a number, password: a text}
+request POST /api/session/password/choose answers .login: a text
+request POST /api/session/password/choose answers an object
+request POST /api/session/password/choose with {key: a text, new: a text}
+request POST /api/session/password/forgot answers an object
+request POST /api/session/password/forgot with {login: a text}
+request POST /api/session/password/give answers .password: a text
+request POST /api/session/password/give answers an object
+request POST /api/session/password/give with {id: a number, new: a text, password: a text}
+request POST /api/session/password/give with {id: a number, password: a text}
+request POST /api/session/password/link answers .key: a text
+request POST /api/session/password/link answers an object
+request POST /api/session/password/link with {id: a number, password: a text}
+request POST /api/session/password/link/end answers an object
+request POST /api/session/password/link/end with {id: a number}
+request POST /api/session/twofactor/begin answers .secret: a text
+request POST /api/session/twofactor/begin answers an object
+request POST /api/session/twofactor/begin with {password: a text}
+request POST /api/session/twofactor/codes answers .codes: a list
+request POST /api/session/twofactor/codes answers .codes[]: a text
+request POST /api/session/twofactor/codes answers an object
+request POST /api/session/twofactor/codes with {password: a text}
+request POST /api/session/twofactor/confirm answers .codes: a list
+request POST /api/session/twofactor/confirm answers .codes[]: a text
+request POST /api/session/twofactor/confirm answers an object
+request POST /api/session/twofactor/confirm with {code: a text}
+request POST /api/session/twofactor/of answers .codes_left: a number
+request POST /api/session/twofactor/of answers .lately: a list
+request POST /api/session/twofactor/of answers .lately[].at_server: yes or no
+request POST /api/session/twofactor/of answers .lately[].by: nothing
+request POST /api/session/twofactor/of answers .lately[].own: yes or no
+request POST /api/session/twofactor/of answers .lately[].what: a text
+request POST /api/session/twofactor/of answers .lately[].when: a text
+request POST /api/session/twofactor/of answers .lately[]: an object
+request POST /api/session/twofactor/of answers .on: yes or no
+request POST /api/session/twofactor/of answers .required: yes or no
+request POST /api/session/twofactor/of answers an object
+request POST /api/session/twofactor/of with {id: a number}
+request POST /api/session/twofactor/off answers an object
+request POST /api/session/twofactor/off with {password: a text}
+request POST /api/sheets/read answers .rows: a list
+request POST /api/sheets/read answers .rows[]: a list
+request POST /api/sheets/read answers .rows[][]: a number
+request POST /api/sheets/read answers .rows[][]: a text
+request POST /api/sheets/read answers .separator: nothing
+request POST /api/sheets/read answers .sheet: a text
+request POST /api/sheets/read answers .sheets: a list
+request POST /api/sheets/read answers .sheets[]: a text
+request POST /api/sheets/read answers an object
+request POST /api/sheets/read with {data: a text}
+request POST /api/sheets/write answers .data: a text
+request POST /api/sheets/write answers .name: a text
+request POST /api/sheets/write answers an object
+request POST /api/sheets/write with {format: a text, name: a text, rows: a list}

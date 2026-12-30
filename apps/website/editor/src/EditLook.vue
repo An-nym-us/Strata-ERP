@@ -2,14 +2,15 @@
 // The panel for how the whole website looks: a ready look, or colours, letters, corners and room of one's own; and the way
 // to what stands on every page.
 import { computed } from 'vue'
-import { PanelNumber, PanelPart, StudioIcon, same, t, useSide } from 'studio-kit'
+import { PanelNumber, PanelPart, StudioIcon, t, useSide } from 'studio-kit'
 
+import LookTiles from './LookTiles.vue'
 import SiteLanguages from './SiteLanguages.vue'
-import { COLOURS, LOOKS, READABLE, contrast, pictureAddress } from './looks.js'
+import { COLOURS, READABLE, contrast } from './looks.js'
 
 export default {
   name: 'EditLook',
-  components: { PanelNumber, PanelPart, SiteLanguages, StudioIcon },
+  components: { LookTiles, PanelNumber, PanelPart, SiteLanguages, StudioIcon },
 
   setup(_props, { expose }) {
     expose({})
@@ -21,14 +22,14 @@ export default {
     const nameOf = (family) => family.split(',')[0].replaceAll("'", '')
     const PARTS = [['header', 'menu', t('Header and menu')], ['notice', 'words', t('Notice above the page')], ['footer', 'section', t('Footer')]]
     const LETTERS = [['heading', t('Headings')], ['text', t('Everything else')]]
-    return { site, theme, isPale, own, familyOf, nameOf, same, pictureAddress, COLOURS, LOOKS, PARTS, LETTERS, t }
+    return { site, theme, isPale, own, familyOf, nameOf, COLOURS, PARTS, LETTERS, t }
   },
 }
 </script>
 
 <template>
   <p class="st-hint">{{ t('What you change here changes on every page, once it is published.') }}</p>
-  <PanelPart :title="t('Ready looks')"><div class="ws-looks"><button v-for="look in LOOKS" :key="look.theme.look" type="button" :class="{on: same(look.theme, theme)}" :aria-pressed="same(look.theme, theme)" :style="{background: look.theme.ground, color: look.theme.ink, fontFamily: familyOf(look.theme.heading)}" @click="site.setTheme(look.theme)"><img :src="pictureAddress(look.theme, 'hills')" alt="">{{ look.label }}</button></div></PanelPart>
+  <PanelPart :title="t('Ready looks')"><LookTiles :theme="theme" @chosen="site.setTheme($event)" /></PanelPart>
   <PanelPart :title="t('Colours')">
     <div class="ws-colours"><label v-for="[key, words] in COLOURS" :key="key"><input type="color" :value="theme[key]" @input="own({[key]: $event.target.value.toLowerCase()}, `colour ${key}`)">{{ words }}</label></div>
     <p v-if="isPale" class="st-warning">{{ t('Words are hard to read on this page colour. Make one of the two darker or lighter.') }}</p>

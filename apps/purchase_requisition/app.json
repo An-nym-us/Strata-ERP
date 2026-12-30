@@ -1,0 +1,7 @@
+{
+  "name": "purchase_requisition",
+  "version": "1.0",
+  "summary": "Purchase agreements: blanket orders at an agreed price, and templates for what is bought again and again",
+  "depends": ["purchase"],
+  "data": ["security/ir.model.access.csv", "data/agreement_data.xml", "views/agreement_document_views.xml", "views/agreement_views.xml"]
+}

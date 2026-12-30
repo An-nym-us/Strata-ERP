@@ -1,0 +1,15 @@
+/* Typing in the words of the page where they stand: the box (WordsOnPage.vue) and the bar over it (WordTools.vue, LineTools.vue). */
+.st-glass > .ws-typing { pointer-events: auto; z-index: 3; }
+.ws-words { box-sizing: border-box; min-width: 4em; min-height: inherit; outline: 2px solid var(--accent); outline-offset: 4px; cursor: text; user-select: text; white-space: pre-wrap; }
+.ws-tools { position: absolute; z-index: 2; left: -4px; bottom: calc(100% + 10px); width: max-content; display: flex; gap: 2px; padding: 3px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 22px rgb(0 0 0 / .35); }
+.ws-tools.below { top: calc(100% + 10px); bottom: auto; }
+.ws-tools form { display: flex; flex-wrap: wrap; gap: 4px; }
+.ws-tools :is(input, select) { min-height: 30px; width: 210px; padding: 2px 8px; font: inherit; color: inherit; background: var(--ground); border: 1px solid var(--line); border-radius: 4px; }
+.ws-tools button { width: 32px; height: 30px; background: none; border: 0; border-radius: 4px; cursor: pointer; }
+.ws-tools button:hover:not(:disabled) { background: var(--hover); color: var(--accent); }
+.ws-tools button:disabled { opacity: .35; cursor: default; }
+.ws-line-tools { display: flex; gap: 2px; }
+.ws-line-tools:not(:first-child) { margin-inline-start: 3px; padding-inline-start: 5px; border-inline-start: 1px solid var(--line); }
+@media (pointer: coarse) { .ws-tools button { width: 44px; height: 44px; } }
+.ws-page .st-glass > .ws-typing { user-select: text; }
+.ws-words mark { padding: 0 0.1em; background: #ffd23f; color: #1c1405; } /* read on whatever ground they stand */

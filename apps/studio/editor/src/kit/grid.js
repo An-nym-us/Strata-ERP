@@ -1,4 +1,5 @@
-// The grid of twelve columns a section's pieces stand on: where something lands, and how the others make room.
+// The grid of twelve columns the parts of an arrangement stand on, a web page's pieces as a dashboard's tiles: where something
+// lands, and how the others make room. The server's half of it is Grid.h.
 export const COLUMNS = 12
 export const LAST_ROW = 60
 export const MOST_ROWS = 30

@@ -2,7 +2,7 @@
 // of its kind, and every move changes the numbers. So the editor knows each by its home, which never changes: its place on the
 // screen as the apps ship it, or for one that was added its name and `added`. The server takes places as the changes before
 // each left them: `asWritten` makes those of homes, `asHomes` homes of those.
-import { keyOf, nodeAt, placeOf } from './places.js'
+import { isPaper, isWithin, keyOf, nodeAt, placeOf } from './places.js'
 
 // A copy to move about in; each element remembers the one it was made of.
 function twinOf(node, parent = null) {
@@ -13,18 +13,33 @@ function twinOf(node, parent = null) {
 const insidesOf = (node) => [node, ...(node.children || []).filter((child) => child.tag).flatMap(insidesOf)]
 
 function putAt(node, where, target) {
-  const holder = where === 'inside' ? target : target.parent
-  const at = where === 'inside' ? holder.children.length : holder.children.indexOf(target) + (where === 'after' ? 1 : 0)
+  const holder = isWithin(where) ? target : target.parent
+  const first = holder.children.findIndex((child) => child.tag)
+  const at = where === 'first' && first >= 0 ? first : isWithin(where) ? holder.children.length : holder.children.indexOf(target) + (where === 'after' ? 1 : 0)
   holder.children.splice(at, 0, node)
   node.parent = holder
 }
 
+// The list a new table brings along, with its columns. Each is known by the table it came with.
+function listOf(columns, table) {
+  const within = keyOf(table.added)
+  const list = { tag: 'list', attrs: {}, parent: table, added: { tag: 'list', nth: 1, added: true, within } }
+  list.children = columns.map((name) => ({ tag: 'field', attrs: { name }, children: [], parent: list, added: { tag: 'field', name, nth: 1, added: true, within } }))
+  return list
+}
+
+// The field whose lines a list on a screen holds, '' for a list that is the screen itself, and on paper.
+const linesOf = (screen, list) => (list.tag === 'list' && list.parent?.tag === 'field' && !isPaper(screen) ? list.parent.attrs.name : '')
+
 // Does a change as the server does (Changes.h); it gives the element it is about. What cannot be done the server refuses, so
 // here it is left as it was.
 function doIt(screen, change, what, target) {
-  if (change.do === 'add' && target && (change.where === 'inside' || target.parent)) {
-    const nth = insidesOf(screen).filter((node) => node.added && node.tag === change.new.tag && node.attrs.name === change.new.name).length + 1
-    const made = { tag: change.new.tag, attrs: { name: change.new.name }, children: [], added: { tag: change.new.tag, name: change.new.name, nth, added: true } }
+  if (change.do === 'add' && target && (isWithin(change.where) || target.parent)) {
+    const { tag, name, columns } = change.new
+    const lines = linesOf(screen, isWithin(change.where) ? target : target.parent)
+    const nth = insidesOf(screen).filter(({ added }) => added && !added.within && added.tag === tag && added.name === name && (added.lines || '') === lines).length + 1
+    const made = { ...(tag === 'box' ? { tag: 'div', attrs: { name: 'button_box' } } : { tag, attrs: { name } }), children: [], added: { tag, name, ...(lines ? { lines } : {}), nth, added: true } }
+    made.children = columns ? [listOf(columns, made)] : []
     putAt(made, change.where, target)
     return made
   }
@@ -66,7 +81,19 @@ export function asWritten(shipped, changes) {
   })
 }
 
-// The elements of the screen these changes, given as homes, make: enough to read its attributes and fields from.
+// The bar over the columns of a board, as an element of it: a client draws the first there is. One without a field takes the app's away.
+function putBar(screen, { field, tones, sum }) {
+  const at = screen.children.findIndex((child) => child.tag === 'progressbar')
+  if (field) {
+    const colors = JSON.stringify(tones || {})
+    screen.children.unshift({ tag: 'progressbar', attrs: { field, colors, ...(sum ? { sum_field: sum } : {}) }, children: [], parent: screen })
+  } else if (at >= 0) {
+    screen.children.splice(at, 1)
+  }
+}
+
+// The elements of the screen these changes, given as homes, make: enough to read its attributes and fields from. What is there only at
+// times is not among them: that is read from the changes (whenAt in changes.js).
 export function drawnFrom(shipped, changes) {
   const screen = twinOf(shipped)
   for (const change of changes) {
@@ -74,8 +101,17 @@ export function drawnFrom(shipped, changes) {
     if (change.do === 'set' && what) {
       what.attrs = { ...what.attrs, [change.attribute]: change.value }
     }
+    if (change.do === 'bar') {
+      putBar(screen, change)
+    }
   }
   return screen
+}
+
+// The homes of all that stands within an element once these changes, given as homes, are made.
+export function homesIn(shipped, changes, home) {
+  const holder = findHome(drawnFrom(shipped, changes), shipped, home)
+  return holder ? insidesOf(holder).slice(1).map((node) => homeOf(shipped, node)).filter(Boolean) : []
 }
 
 // The screen as these changes leave it: where an element with this home is now, and the home of what is at a place.

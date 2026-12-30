@@ -4,6 +4,7 @@
 #include "access/AgentLimits.h"
 #include "basics/Values.h"
 #include "records/Environment.h"
+#include "server/DeprecatedUse.h"
 #include "server/PublicDemo.h"
 #include "server/ServerActions.h"
 #include "server/ServerDescribe.h"
@@ -118,6 +119,7 @@ namespace Strata::Server
 		RefuseUnknownKeys(In, {"ids", "args"}, "call");
 		const st_name NameId = FindPermanentName(Name);
 		const uint64_t Signature = MethodSig(CallableMethod(ClientRequest, Model, Name, NameId));
+		NoteUse("method", Model->NameText + "." + Name);
 		const FRecordset Self = RecordsFrom(ClientRequest, Model, In, false);
 		const FRequest::FReadingFor Each(ClientRequest, std::max(Self.Num(), 1U)); // "write" is a method as well, and an app's own may write what it is given
 		const std::vector<st_value> Arguments = ArgumentsFrom(ClientRequest, Model, Name, Signature, In);

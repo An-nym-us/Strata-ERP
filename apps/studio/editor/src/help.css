@@ -1,0 +1,20 @@
+/* The window "Help" (HelpDialog.vue), and the first look around: its strip under the bar and its ring (TourStrip.vue). */
+.st-help-tour { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 18px; padding: 12px 14px; border-radius: var(--radius); background: var(--accent-soft); color: var(--accent-soft-ink); }
+.st-help-tour p { flex: 1 1 220px; margin: 0; }
+.st-help-head { margin: 0 0 8px; font-size: 14px; }
+.st-help-notes { margin: 0 0 18px; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 6px; }
+.st-help-keys { margin: 0; }
+.st-help-keys > div { display: grid; grid-template-columns: minmax(120px, 2fr) 3fr; gap: 12px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line-soft); }
+.st-help-keys dd { margin: 0; }
+.st-help-keys kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: 12.5px; background: var(--ground); border: 1px solid var(--line); border-radius: 5px; }
+.st-tour { display: flex; align-items: center; gap: 8px; min-height: 58px; padding: 7px 14px; background: var(--accent-soft); color: var(--accent-soft-ink); flex: none; }
+.st-tour p { flex: 1; min-width: 0; margin: 0 6px; }
+.st-tour p > * { display: block; }
+.st-tour-dots { display: flex; gap: 5px; }
+.st-tour-dots i { width: 9px; height: 9px; border: 1.5px solid currentColor; border-radius: 50%; opacity: .55; transition: background .2s; }
+.st-tour-dots .past { background: currentColor; }
+.st-tour-dots .on { background: currentColor; opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 25%, transparent); }
+.st-tour.done p > span { font-weight: 600; }
+/* over the page and its handles, under every window */
+.st-tour-ring { position: fixed; z-index: 35; box-sizing: border-box; pointer-events: none; border: 3px solid var(--accent); border-radius: calc(var(--radius) + 4px); animation: st-tour-ring 1.1s ease-in-out 3; }
+@keyframes st-tour-ring { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 35%, transparent); } }

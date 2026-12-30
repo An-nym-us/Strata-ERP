@@ -573,6 +573,7 @@ inline void Begin(const FStrings& Apps)
 }
 FStrings StoredColumns(const std::string& Storage, const std::string& Table);
 FStrings StoredTriggers(const std::string& Storage, const std::string& Table);
+FStrings LocksHeld(const std::string& Storage, const std::string& Table);
 FStrings StoredIndexes(const std::string& Storage, const std::string& Table);
 // The names of the btree indexes a table really has over one column.
 FStrings StoredIndexNames(const std::string& Storage, const std::string& Table, const std::string& Column);
@@ -751,6 +752,11 @@ inline FRemote Post(const std::string& Path, const FJsonDoc& Body = FJsonDoc::ob
 inline FRemote Get(const std::string& Path)
 {
 	return Remote("GET", Path);
+}
+// Whether a value of an answer is a text without anything in it. (Its own empty() is of lists and objects.)
+inline bool IsBlank(const FJsonDoc& Value)
+{
+	return Value.is_string() && Value.get_ref<const std::string&>().empty();
 }
 inline bool Has(const std::string& Text, std::string_view Part) noexcept
 {

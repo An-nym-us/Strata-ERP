@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The way from the app into the editor of the website: a screen of its own (/studio/open.js), which goes on to Studio, and the action
+     the menu opens it by. -->
+<odoo>
+    <record id="screen_edit_website" model="ir.client.screen">
+        <field name="name">Edit website</field>
+        <field name="tag">website.edit</field>
+        <field name="module">/studio/open.js</field>
+        <field name="group_ids" eval="[(6, 0, [ref('group_website_editor')])]"/>
+    </record>
+    <record id="website_edit_action" model="ir.actions.client">
+        <field name="name">Edit website</field>
+        <field name="tag">website.edit</field>
+    </record>
+</odoo>

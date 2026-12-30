@@ -3,7 +3,7 @@
 import { written } from '../views/pyexpr.js'
 import { toneOf } from '../shared/states.js'
 import { formatGroup } from '../shared/words.js'
-import { findAll } from '../views/xml.js'
+import { fieldNames } from '../views/views.js'
 
 export const PAGE = 40 // cards a column starts with, and how many more come as one scrolls
 
@@ -12,12 +12,7 @@ export const PAGE = 40 // cards a column starts with, and how many more come as 
 export function boardParts(arch, fields) {
   const part = (name) => arch.children.find((node) => node.tag === name) || null
   const card = part('card') || { tag: 'card', attrs: {}, children: [{ tag: 'field', attrs: { name: 'name' }, children: [] }] }
-  const names = new Set()
-  for (const node of findAll(arch, 'field')) {
-    if (Object.hasOwn(fields, node.attrs.name)) {
-      names.add(node.attrs.name)
-    }
-  }
+  const names = new Set(fieldNames(arch, fields).filter((name) => Object.hasOwn(fields, name)))
   const color = arch.attrs.highlight_color && Object.hasOwn(fields, arch.attrs.highlight_color) ? arch.attrs.highlight_color : ''
   const bar = arch.children.find((node) => node.tag === 'progressbar' && Object.hasOwn(fields, node.attrs.field))
   let progress = null
@@ -37,6 +32,7 @@ export function boardParts(arch, fields) {
     groupBy: arch.attrs.default_group_by || '',
     color,
     progress,
+    catalogOf: arch.attrs.catalog_of || '',
     opens: arch.attrs.type === 'action' ? arch.attrs.action || '' : '',
     quick: !off(arch.attrs.quick_create),
     newColumns: !off(arch.attrs.group_create),

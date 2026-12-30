@@ -8,6 +8,7 @@ import { fromBox, toBox } from '../server/moments.js'
 import { session } from '../server/api.js'
 import { languageName } from './letter-text.js'
 import { namesIn } from '../forms/editing.js'
+import { domainOf } from '../views/views.js'
 import { holds, written } from '../views/pyexpr.js'
 import { state } from '../shared/store.js'
 import { t } from '../shared/texts.js'
@@ -20,6 +21,7 @@ import LetterText from './LetterText.vue'
 import Many2manyTags from './Many2manyTags.vue'
 import Many2oneField from './Many2oneField.vue'
 import PictureField from '../files/PictureField.vue'
+import RadioChoice from './RadioChoice.vue'
 import ReferenceField from './ReferenceField.vue'
 import RoleRights from '../people/RoleRights.vue'
 import RolesPicker from '../people/RolesPicker.vue'
@@ -34,7 +36,7 @@ export default {
 
   components: {
     CountUp, DocumentLook, FieldValue, FilesField, JobMark, LetterText, Many2manyTags, Many2oneField,
-    PictureField, ReferenceField, RoleRights, RolesPicker, StageBar,
+    PictureField, RadioChoice, ReferenceField, RoleRights, RolesPicker, StageBar,
 
     get X2manyList() {
       return X2manyList // each draws the other: it is there once both are read
@@ -77,7 +79,7 @@ export default {
     const showNumber = (number) => formatValue(number, field.value)
     // Beside a password stands whether one is kept, in the field its options name: it never comes to the screen itself.
     const kept = computed(() => form.values[(/'kept':\s*'(\w+)'/u.exec(attrs.value.options || '') || [])[1]])
-    const within = () => written(attrs.value.domain, namesIn(form), [])
+    const within = () => written(domainOf(attrs.value, field.value), namesIn(form), [])
     // The model a text for emails is used on, where the person may see such records: chosen beside the text, or in the form its line is in.
     const textOf = computed(() => {
       const place = [form, form.parent].find((one) => one && one.fields.model && one.values.model)
@@ -108,7 +110,9 @@ export default {
   <ReferenceField v-else-if="field.type === 'reference'" :field="field" :model-value="value" :readonly="readonly" :required="required" :placeholder="attrs.placeholder" @update:model-value="set" />
   <input v-else-if="field.type === 'boolean'" type="checkbox" class="f-check" :checked="Boolean(value)" :disabled="readonly" @change="set($event.target.checked)">
   <CountUp v-else-if="readonly && isNumber(field) && attrs.widget !== 'float_time' && typeof value === 'number'" class="f-read num" :value="value" :show="showNumber" :digits="digitsOf(field)" :arrive="!form.inLine" :place="form.inLine ? '' : `${form.model}/${form.id}/${attrs.name}`" />
+  <span v-else-if="readonly && attrs.widget === 'badge'" class="f-read"><FieldValue :field="field" :attrs="attrs" :value="value" :record="form.values" /></span>
   <span v-else-if="readonly" class="f-read" :class="{num: isNumber(field), lines: field.type === 'text' && !form.inLine}">{{ shown }}</span>
+  <RadioChoice v-else-if="field.type === 'selection' && attrs.widget === 'radio' && !form.inLine" :choices="field.selection" :model-value="value" :label="field.label" @update:model-value="set" />
   <select v-else-if="field.type === 'selection'" class="f-input" :value="value ?? ''" @change="set($event.target.value || null)">
     <option v-if="!required || (value ?? null) === null" value="" />
     <option v-for="choice in field.selection" :key="choice.value" :value="choice.value">{{ choice.label }}</option>

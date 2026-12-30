@@ -1,32 +1,32 @@
 <script>
-// Where something leads, chosen by name: a page, a part of this page, another website, an e-mail or a telephone. Nobody has
-// to write an address of this website.
-import { computed, ref, watch, watchEffect } from 'vue'
-import { t, useSide } from 'studio-kit'
+// Where something leads, chosen by name: a page, one that is made for it here, one that an app has, a part of this page, another
+// website, an e-mail or a telephone. Nobody has to write an address of this website.
+import { computed, nextTick, ref, watch, watchEffect } from 'vue'
+import { StudioIcon, attempt, focus, notify, oneAtATime, t, useSide } from 'studio-kit'
 
-import { LINK, plain } from './runs.js'
+import { TYPED, linkOf } from './links.js'
+import { leadsToApp } from './parts.js'
+import { plain } from './runs.js'
 
-// What is typed for the places outside, and the link it makes; empty while it is not one yet.
-const TYPED = {
-  web: { label: t('Its web address'), example: 'example.com', from: 'https://', link: (text) => (/^https?:\/\//iu.test(text) ? text.replace(/^https?/iu, (scheme) => scheme.toLowerCase()) : `https://${text}`), whole: /[^/.]\.[^/.]/u },
-  mail: { label: t('E-mail address'), example: 'hello@example.com', from: 'mailto:', link: (text) => `mailto:${text.replace(/^mailto:/iu, '')}`, whole: /^\S+@\S+\.\S+$/u },
-  // "+49 (0)30 1234": the 0 in brackets is only for callers of the same country.
-  call: { label: t('Telephone number'), example: '+1 555 0100', from: 'tel:', link: (text) => `tel:${text.replace(/^(\+[\d\s]*)\(0\)/u, '$1').replace(/[^\d+]/gu, '')}`, whole: /\d(\D*\d){2}/u },
-}
+const NEW = 'new' // the choice of a page that is not there yet
 const typedKind = (to) => (/^https?:/u.test(to) ? 'web' : to.startsWith('mailto:') ? 'mail' : to.startsWith('tel:') ? 'call' : '')
 
 export default {
   name: 'LinkPicker',
+  directives: { focus },
+  components: { StudioIcon },
   // `everywhere`: for a link that stands on every page, so that a part is said with its page.
   props: { modelValue: String, label: String, none: { type: String, default: '' }, everywhere: Boolean },
   emits: ['update:modelValue'],
 
   setup(props, { emit, expose }) {
-    expose({})
     const site = useSide()
     const kind = ref('')
     const text = ref('')
     const field = ref(null)
+    const list = ref(null)
+    const isNaming = ref(false) // a new page is asked for; the link stays what it was until that is made
+    const newName = ref('')
     const readLink = (to) => {
       kind.value = typedKind(to)
       text.value = kind.value ? to.replace(TYPED[kind.value].from, '') : ''
@@ -38,27 +38,34 @@ export default {
         return [`${props.everywhere ? site.addressOf(site.page) : ''}#${section.id}`, section.name || (title && plain(title.text)) || t('Section {0}', at + 1)]
       }),
     )
-    const chosen = computed(() => kind.value || props.modelValue || '')
+    const chosen = computed(() => (isNaming.value ? NEW : kind.value || props.modelValue || ''))
     // A part of another page is not looked for: that page is not at hand here.
     const partOf = computed(() => {
       const [address, part] = (kind.value ? '' : chosen.value).split('#')
       const page = address && part && site.pages.find((one) => site.addressOf(one) === address)
       return page && page.id !== site.page.id ? t('A part of "{0}"', page.name) : ''
     })
-    const isLost = computed(() => Boolean(chosen.value) && !kind.value && !partOf.value && ![...pages.value, ...parts.value].some(([to]) => to === chosen.value))
-    const made = computed(() => {
-      const said = text.value.trim()
-      const link = kind.value && TYPED[kind.value].whole.test(said) ? TYPED[kind.value].link(said) : ''
-      return LINK.test(link) ? link : ''
-    })
+    // The pages of other apps, by their address: an app does not say what they are called.
+    const ofApps = computed(() => (site.kit?.addresses || []).filter((path) => !site.pages.some((page) => page.path === path)))
+    // A page of an app that it does not name, or one that is chosen with something behind its address.
+    const ofApp = computed(() => (!kind.value && leadsToApp(chosen.value, ofApps.value) && !ofApps.value.includes(chosen.value.slice(6)) ? chosen.value.slice(6) : ''))
+    const isLost = computed(() => Boolean(chosen.value) && !kind.value && !partOf.value && !leadsToApp(chosen.value, ofApps.value) && ![...pages.value, ...parts.value].some(([to]) => to === chosen.value))
+    const made = computed(() => kind.value && linkOf(kind.value, text.value))
     // Undo changes the link from outside; what is typed here comes back the same.
     watch(
       () => props.modelValue || '',
       (to) => (kind.value ? to !== made.value : typedKind(to)) && readLink(to),
       { immediate: true },
     )
+    // Undo, or a click on something else, leads somewhere by itself: nobody is asked for a page any more.
+    watch(() => props.modelValue, () => (isNaming.value = false))
     watchEffect(() => field.value && field.value.setCustomValidity(made.value ? '' : t('Not finished yet.')), { flush: 'post' })
     const choose = (value) => {
+      isNaming.value = value === NEW
+      if (isNaming.value) {
+        newName.value = ''
+        return
+      }
       kind.value = value in TYPED ? value : ''
       text.value = ''
       if (!kind.value) {
@@ -71,7 +78,35 @@ export default {
         emit('update:modelValue', made.value)
       }
     }
-    return { TYPED, kind, text, field, pages, parts, chosen, partOf, isLost, made, choose, type, t }
+    // Back to the link that was there.
+    const giveUp = async () => {
+      isNaming.value = false
+      await nextTick()
+      list.value?.focus()
+    }
+    const busy = ref(false)
+    const makePage = oneAtATime(() => attempt(async () => {
+      const name = newName.value.trim()
+      if (!name) {
+        return
+      }
+      const page = await site.makePage({ name, content: { sections: [] } })
+      // Something else is asked here by now, or nothing is: the page is there all the same.
+      if (isNaming.value) {
+        emit('update:modelValue', site.addressOf(page))
+        await giveUp()
+      }
+      notify(t('The page "{0}" is there. Nobody sees it yet: open it to fill it.', page.name), 'ok')
+    }), busy)
+    // Whether the link is chosen now, for who ends the choosing: a page that has its name already is made first.
+    const settle = async () => {
+      if (isNaming.value) {
+        await makePage()
+      }
+      return !isNaming.value
+    }
+    expose({ settle })
+    return { TYPED, NEW, isNaming, newName, busy, list, giveUp, makePage, kind, text, field, pages, parts, chosen, partOf, ofApp, ofApps, isLost, made, choose, type, t }
   },
 }
 </script>
@@ -79,15 +114,21 @@ export default {
 <template>
   <div class="ws-link">
     <label class="st-row"><span v-if="label" class="st-label">{{ label }}</span>
-      <select :value="chosen" :aria-label="label || t('Leads to')" @change="choose($event.target.value)">
+      <select ref="list" :value="chosen" :aria-label="label || t('Leads to')" @change="choose($event.target.value)">
         <option v-if="none" value="">{{ none }}</option>
         <option v-if="partOf" :value="chosen">{{ partOf }}</option>
         <option v-if="isLost" :value="chosen">{{ t('A place that is not there any more') }}</option>
-        <optgroup :label="t('A page')"><option v-for="[to, name] in pages" :key="to" :value="to">{{ name }}</option></optgroup>
+        <option v-if="ofApp" :value="chosen">{{ ofApp }}</option>
+        <optgroup :label="t('A page')"><option v-for="[to, name] in pages" :key="to" :value="to">{{ name }}</option><option :value="NEW">{{ t('A new page…') }}</option></optgroup>
+        <optgroup v-if="ofApps.length" :label="t('A page of an app')"><option v-for="path in ofApps" :key="path" :value="`/site/${path}`">{{ path }}</option></optgroup>
         <optgroup :label="t('A part of this page')"><option v-for="[to, name] in parts" :key="to" :value="to">{{ name }}</option></optgroup>
         <optgroup :label="t('Somewhere else')"><option value="web">{{ t('Another website') }}</option><option value="mail">{{ t('An e-mail to somebody') }}</option><option value="call">{{ t('A telephone call') }}</option></optgroup>
       </select></label>
-    <label v-if="kind" class="st-row"><span v-if="label" class="st-label">{{ TYPED[kind].label }}</span>
+    <div v-if="isNaming" class="st-row ws-link-new" @keydown.enter.prevent.stop="makePage" @keydown.esc.prevent.stop="giveUp"><span v-if="label" class="st-label">{{ t('What is the new page called?') }}</span>
+      <input v-focus type="text" required pattern=".*\S.*" maxlength="200" :value="newName" :placeholder="t('What is the new page called?')" :aria-label="t('What is the new page called?')" @input="newName = $event.target.value">
+      <span class="ws-buttons"><button type="button" class="st-button" :disabled="busy || !newName.trim()" @click="makePage">{{ t('Make it') }}</button>
+        <button type="button" class="quiet st-button" :title="t('Leave the link as it was')" :aria-label="t('Leave the link as it was')" @click="giveUp"><StudioIcon name="x" :size="14" /></button></span></div>
+    <label v-else-if="kind" class="st-row"><span v-if="label" class="st-label">{{ TYPED[kind].label }}</span>
       <input ref="field" type="text" :value="text" :placeholder="TYPED[kind].example" :aria-label="TYPED[kind].label" @input="type($event.target.value)">
       <small v-if="label && !made">{{ t('Not finished yet.') }}</small></label>
   </div>

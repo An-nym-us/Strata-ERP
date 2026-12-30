@@ -1,4 +1,5 @@
 // Debug mode's questions to the server: a screen's technical facts for Settings alone, a record's data with one's own rights.
+// Changing a screen's XML is in ViewEditorTests.cpp.
 #include "Strata/Sdk.h"
 #include "Harness.h"
 #include "Strata/Base.h"
@@ -105,14 +106,6 @@ namespace
 			{
 				CHECK_EQ(AskAs(Sal, "POST", "/api/debug/record", Wrong).Status, 400);
 			}
-		});
-		Run("debug: a view's XML is not changed from debug mode, not even by Settings, until Studio says how views are edited", []
-		{
-			const FLoginWorld World;
-			const Server::FHeaders Root = LogIn("admin", AdminPw);
-			const st_id FormView = World.Own; // any id: the address itself is gone
-			const FRemote Asked = AskAs(Root, "POST", "/api/debug/view", FJsonDoc{{"id", FormView}, {"arch", "<form/>"}});
-			CHECK(Asked.Status == 404 && Has(Asked.Error(), "/api/debug/screen and /api/debug/record"));
 		});
 	}
 } // namespace

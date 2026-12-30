@@ -8,6 +8,7 @@
 #include "models/Field.h"
 #include "models/ModelClass.h"
 #include "records/Environment.h"
+#include "worlds/LoginWorld.h"
 
 #include <array>
 #include <cstdint>
@@ -75,6 +76,9 @@ namespace Everything
 			{.Of = "ir.actions.server", .Field = "value", .Value = "null"},
 			{.Of = "ir.cron", .Field = "model", .Value = "ir.job"}, // one an app made to be scheduled
 			{.Of = "ir.cron", .Field = "method", .Value = "_cron_clear"},
+			{.Of = "ir.mail_server", .Field = "smtp_host", .Value = "mail.every.example"}, // only what may be a server's name
+			{.Of = "fetchmail.server", .Field = "server", .Value = "mail.every.example"},
+			{.Of = "fetchmail.server", .Field = "email", .Value = "office@every.example"},
 		});
 		if (Model == "res.users.twofactor" || Model == "res.groups.limit" || Model == "mail.mailbox" || Model == "stock.user.warehouse") // one for each user: it needs somebody who has none
 		{
@@ -111,6 +115,8 @@ namespace Everything
 			{"stock.count.line", {"lot_id", "stock.lot"}},
 			{"stock.put.in.pack.line", {"move_line_id", "stock.move.line"}},
 			{"sale.customer.credit", {"partner_id", "res.partner"}},
+			{"purchase.vendor.reminder", {"partner_id", "res.partner"}},
+			{"sale.customer.pricelist", {"partner_id", "res.partner"}},
 			{"stock.contact.places", {"partner_id", "res.partner"}}, // one for each contact and company
 		});
 		if (const auto Pair = Paired.find(Model); Pair != Paired.end())
@@ -122,7 +128,7 @@ namespace Everything
 		{
 			Vals.Set("model_id", FValue::Ref(Env.Ref("base.model_res_partner").Id()));
 		}
-		if (Model == "stock.move" || Model == "stock.move.line" || Model == "purchase.order.line" || Model == "product.supplierinfo") // in a unit the product can be counted in
+		if (Model == "stock.move" || Model == "stock.move.line" || Model == "purchase.order.line" || Model == "purchase.requisition.line" || Model == "product.supplierinfo") // in a unit the product can be counted in
 		{
 			const FRecordset Product = Env["product.product"].Browse({MakeOne(Env, "product.product", Nth, Depth + 1)});
 			Vals.Set("product_id", FValue::Ref(Product.Id()));
@@ -131,6 +137,10 @@ namespace Everything
 		if (Model == "purchase.order.line") // of a request: one that is placed takes on no other
 		{
 			Vals.Set("order_id", FValue::Ref(MakeOne(Env, "purchase.order", Nth, Depth + 1, Company)));
+		}
+		if (Model == "purchase.requisition.line") // of an agreement of its own company, whose it then is
+		{
+			Vals.Set("requisition_id", FValue::Ref(MakeOne(Env, "purchase.requisition", Nth, Depth + 1, Company)));
 		}
 		if (Model == "stock.warehouse.orderpoint") // of a product tracked in stock that has none yet
 		{
@@ -217,6 +227,24 @@ namespace Everything
 		}
 		const Core::FMakingKeysToLogIn AsTheLoginCode; // a login or a key is there as its flow would make it, to be asked of
 		return Base::Create(Env[Model], Vals).Id();
+	}
+
+	void SwitchEverythingOn()
+	{
+		AsSystem([&](FEnv& Env)
+		{
+			for (const FModelFacts& Model : EveryModel())
+			{
+				for (const FModelFacts::FFieldFacts& Field : Model.Fields)
+				{
+					if (Model.Name == "res.config.settings" && Field.Type == ST_F_BOOL)
+					{
+						Env.SetSetting(Field.Name, true);
+					}
+				}
+			}
+			Env.Commit();
+		});
 	}
 
 } // namespace Everything

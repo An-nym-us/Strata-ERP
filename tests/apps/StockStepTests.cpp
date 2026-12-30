@@ -1,5 +1,5 @@
-// What each step of a chain may do: a pick takes from the shelves, an inspection decides on every line and sets apart what
-// it rejects, what waits for an order goes to that order, packages are shipped whole; and part of a move done by itself.
+// What each step of a chain may do: a pick takes from the shelves, an inspection sets apart what
+// it rejects, what waits for an order goes to that order, a package may be opened at the door; and part of a move done by itself.
 #include "StockChainWorld.h"
 #include "Harness.h"
 #include "StockReturnWorld.h"
@@ -18,9 +18,6 @@
 using namespace Strata;
 using namespace StockChainWorld;
 
-// Beside the namespace, not inside a test: a method's key is given its number when the tests are loaded.
-static constexpr TMethod<bool()> AcceptAll{"action_accept_all"};
-
 namespace
 {
 	FRecordset LinesOf(const FEnv& Env, st_id Move)
@@ -37,7 +34,7 @@ namespace
 
 	void InspectionTests()
 	{
-		Run("stock steps: an inspection decides on every line; what is accepted goes on, what is rejected lies in quarantine with its return proposed", []
+		Run("stock steps: what an inspection does not reject goes on; what is rejected lies in quarantine with its return proposed", []
 		{
 			const FChainWorld World("three_steps");
 			CHECK(World.Quarantine != 0);
@@ -49,14 +46,10 @@ namespace
 				MoveOf(Env, Receipt).Call(Stock::FinishMoves, false);
 				const FRecordset Inspect = MoveOf(Env, Receipt).Related("move_dest_ids");
 				CHECK(Inspect.Related("move_dest_ids").IsEmpty()); // stored once somebody has decided
-				CHECK_ERROR("whether its goods are accepted or rejected", Inspect.Related("picking_id").Call(Stock::ValidateTransfer));
-				CHECK_EQ(StateOf(Inspect), "assigned");
 				// 7 good, 3 broken.
 				const FRecordset Good = LinesOf(Env, Inspect.Id());
 				Base::Write(Good, Env.Vals({{"quantity", FValue(7.0)}}));
 				Base::Write(FEngineWorld::MakeLine(Env, Inspect, World.Input, 3), Env.Vals({{"inspection_result", "rejected"}}));
-				Inspect.Related("picking_id").Call(AcceptAll);
-				CHECK_EQ(std::string(Good.Get("inspection_result").AsStr()), "accepted");
 				Inspect.Related("picking_id").Call(Stock::ValidateTransfer);
 				CHECK(FEngineWorld::OnShelf(Env, World.Quality, World.Product) == std::make_pair(7.0, 7.0));
 				CHECK(FEngineWorld::OnShelf(Env, World.Quarantine, World.Product) == std::make_pair(3.0, 0.0));
@@ -184,7 +177,7 @@ namespace
 			});
 		});
 
-		Run("stock steps: a package brought to the door is shipped whole, not opened there", []
+		Run("stock steps: a package brought to the door may be opened there: part of it leaves, the rest waits in it", []
 		{
 			const FChainWorld World("one_step", "pick_ship", EDeliverySteps::AllAtOnce);
 			World.Receive(4);
@@ -196,18 +189,19 @@ namespace
 				MoveOf(Env, Chain.at(0)).Call(Stock::FinishMoves, false);
 				const FRecordset Line = LinesOf(Env, Chain.at(1));
 				CHECK_EQ(Line.Related("package_id").Id(), Box);
-				Base::Write(Line, Env.Vals({{"result_package_id", FValue()}}));
-				CHECK_ERROR("Package \"BOX1\" is not opened at the door", MoveOf(Env, Chain.at(1)).Call(Stock::FinishMoves, false));
-				Base::Write(Line, Env.Vals({{"result_package_id", FValue::Ref(Box)}}));
+				Base::Write(Line, Env.Vals({{"result_package_id", FValue()}, {"quantity", FValue(3.0)}}));
 				MoveOf(Env, Chain.at(1)).Call(Stock::FinishMoves, false);
 				CHECK_EQ(StatesOf(Env, Chain), "done done");
+				CHECK(LinesOf(Env, Chain.at(1)).Related("result_package_id").IsEmpty());
+				CHECK_EQ(NumberOf(Env["stock.package"].Browse({Box}).Related("quant_ids"), "quantity"), 1.0);
+				CheckStockHolds(Env);
 			});
 		});
 	}
 
 	void PackTests()
 	{
-		Run("stock steps: what is packed leaves the packing in a package, every line of it", []
+		Run("stock steps: where everything must be packed, every line leaves the step in a package", []
 		{
 			const FChainWorld World("one_step", "pick_pack_ship", EDeliverySteps::AllAtOnce);
 			World.Receive(6);
@@ -217,6 +211,7 @@ namespace
 				MoveOf(Env, Chain.at(0)).Call(Stock::FinishMoves, false); // the pick needs none
 				const FRecordset Pack = MoveOf(Env, Chain.at(1));
 				const FRecordset Line = LinesOf(Env, Chain.at(1));
+				Base::Write(Pack.Related("picking_type_id"), Env.Vals({{"package_required", true}}));
 				CHECK_ERROR("Put \"Lamp\" into a package", Pack.Related("picking_id").Call(Stock::ValidateTransfer));
 				CHECK_EQ(StateOf(Pack), "assigned");
 				const st_id Box = Base::Create(Env["stock.package"], Env.Vals({{"name", "BOX1"}})).Id();
@@ -245,6 +240,7 @@ namespace
 				Chain = StockChainWorld::FChainWorld::Answer(Env, World.MakeNeed(Env, 6));
 				MoveOf(Env, Chain.at(0)).Call(Stock::FinishMoves, false);
 				Transfer = TransferOf(Env, Chain.at(1)).Id();
+				Base::Write(MoveOf(Env, Chain.at(1)).Related("picking_type_id"), Env.Vals({{"package_required", true}}));
 				Env.Commit();
 			});
 			World.SwitchParts({{"group_tracking_lot", false}});
@@ -318,11 +314,9 @@ namespace
 				Env.Commit();
 			});
 			const std::string Form = StockChainWorld::FChainWorld::Screen(World.AsClerk, "stock.picking", "form");
-			CHECK(Strata::HasPart(Form, "action_accept_all") && Strata::HasPart(Form, "name=\"inspection\""));
+			CHECK(Strata::HasPart(Form, "name=\"inspection\""));
 			const FJsonDoc It{{"ids", {Transfer}}};
-			CHECK(On(World.AsNobody, "stock.picking", "call/action_accept_all", It).Status != 200);
-			CHECK(On(World.AsClerk, "stock.picking", "call/button_validate", It).Status != 200); // nothing decided yet
-			CHECK_EQ(On(World.AsClerk, "stock.picking", "call/action_accept_all", It).Status, 200);
+			CHECK(On(World.AsNobody, "stock.picking", "call/button_validate", It).Status != 200);
 			CHECK_EQ(On(World.AsClerk, "stock.picking", "call/button_validate", It).Status, 200);
 			AsSystem([&](FEnv& Env)
 			{ CHECK_EQ(StateOf(MoveOf(Env, Inspect)), "done"); });

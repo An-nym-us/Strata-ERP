@@ -7,8 +7,6 @@
 #include <map>
 #include <string>
 
-#define LOCTEXT_NAMESPACE "Stock"
-
 namespace Stock
 {
 	// What there is of a product and what is on its way, in its own unit.
@@ -26,6 +24,9 @@ namespace Stock
 	// The open moves whose goods are meant for the places counted: by their final place where they have one, as in Odoo, so that
 	// the pick of a delivery in several steps goes out already, and by where they end otherwise.
 	Strata::FDomain MeantForPlacesCounted(const Strata::FEnv& Env);
+	// The first day at whose end a product's open moves leave less than `Least` at the place or in the warehouse the context
+	// names, from what is on hand there now; nothing when that is not so up to the day `Until`.
+	inline constexpr Strata::TMethod<Strata::FValue(double, Strata::FValue)> DayBelow{"_day_below"};
 } // namespace Stock
 
 // class ResConfigSettings(models.TransientModel):
@@ -50,19 +51,22 @@ struct FStockPartner : Strata::TExtend<FStockPartner, Strata::FResPartner>
 // class ProductProduct(models.Model):
 //     _inherit = 'product.product'
 //
-// How much there is of a product, as its reader may see it (Stock::FiguresOf): of the companies they work in, and for
+// How much there is of a product, as its reader may see it (Stock::FiguresOf), or how much there will be on the day the
+// context names (`to_date`): of the companies they work in, and for
 // Inventory users alone.
 struct FStockProductFigures : Strata::TExtend<FStockProductFigures, FProductProduct>
 {
 	STRATA_MODEL_CLASS(FStockProductFigures)
-	Strata::FFloat QtyAvailable = Float("qty_available").String("On Hand").Digits(Stock::QuantityDigits).Compute("_compute_quantities").DependsContext({"company_id", "location", "warehouse_id"}).DependsOnModels({"stock.quant", "stock.move"}).Groups("stock.group_stock_user").Help("What is in the warehouses now.");
-	Strata::FFloat FreeQty = Float("free_qty").String("Available").Digits(Stock::QuantityDigits).Compute("_compute_quantities").DependsContext({"company_id", "location", "warehouse_id"}).DependsOnModels({"stock.quant", "stock.move"}).Groups("stock.group_stock_user").Help("On hand and not held back for a move.");
-	Strata::FFloat IncomingQty = Float("incoming_qty").String("Incoming").Digits(Stock::QuantityDigits).Compute("_compute_quantities").DependsContext({"company_id", "location", "warehouse_id"}).DependsOnModels({"stock.quant", "stock.move"}).Groups("stock.group_stock_user").Help("What open moves will bring into the warehouses.");
-	Strata::FFloat OutgoingQty = Float("outgoing_qty").String("Outgoing").Digits(Stock::QuantityDigits).Compute("_compute_quantities").DependsContext({"company_id", "location", "warehouse_id"}).DependsOnModels({"stock.quant", "stock.move"}).Groups("stock.group_stock_user").Help("What open moves will take out of the warehouses.");
-	Strata::FFloat VirtualAvailable = Float("virtual_available").String("Forecasted").Digits(Stock::QuantityDigits).Compute("_compute_quantities").DependsContext({"company_id", "location", "warehouse_id"}).DependsOnModels({"stock.quant", "stock.move"}).Groups("stock.group_stock_user").Help("On hand, with what comes in and without what goes out.");
+	Strata::FFloat QtyAvailable = Float("qty_available").String("On Hand").Digits(Stock::QuantityDigits).Compute("_compute_quantities").DependsContext({"company_id", "location", "warehouse_id", "to_date"}).DependsOnModels({"stock.quant", "stock.move"}).Groups("stock.group_stock_user").Help("What is in the warehouses now.");
+	Strata::FFloat FreeQty = Float("free_qty").String("Available").Digits(Stock::QuantityDigits).Compute("_compute_quantities").DependsContext({"company_id", "location", "warehouse_id", "to_date"}).DependsOnModels({"stock.quant", "stock.move"}).Groups("stock.group_stock_user").Help("On hand and not held back for a move.");
+	Strata::FFloat IncomingQty = Float("incoming_qty").String("Incoming").Digits(Stock::QuantityDigits).Compute("_compute_quantities").DependsContext({"company_id", "location", "warehouse_id", "to_date"}).DependsOnModels({"stock.quant", "stock.move"}).Groups("stock.group_stock_user").Help("What open moves will bring into the warehouses.");
+	Strata::FFloat OutgoingQty = Float("outgoing_qty").String("Outgoing").Digits(Stock::QuantityDigits).Compute("_compute_quantities").DependsContext({"company_id", "location", "warehouse_id", "to_date"}).DependsOnModels({"stock.quant", "stock.move"}).Groups("stock.group_stock_user").Help("What open moves will take out of the warehouses.");
+	Strata::FFloat VirtualAvailable = Float("virtual_available").String("Forecasted").Digits(Stock::QuantityDigits).Compute("_compute_quantities").DependsContext({"company_id", "location", "warehouse_id", "to_date"}).DependsOnModels({"stock.quant", "stock.move"}).Groups("stock.group_stock_user").Help("On hand, with what comes in and without what goes out.");
 
 	STRATA_METHOD("_compute_quantities", ComputeQuantities)
 	void ComputeQuantities_Implementation();
+	STRATA_METHOD("_day_below", DayBelow)
+	Strata::FValue DayBelow_Implementation(double Least, Strata::FValue Until);
 };
 
 // class StockPickingType(models.Model):
@@ -166,5 +170,3 @@ struct FStockPickingScreen : Strata::TExtend<FStockPickingScreen, FStockPicking>
 private:
 	void GoByContact();
 };
-
-#undef LOCTEXT_NAMESPACE

@@ -32,13 +32,16 @@ namespace Strata
 	// naming the element; any app can change any view that way. What a client
 	// gets is the view with every such change applied (Base::GetView). A change that
 	// says optional="1" is left out when what it names is not there. A view with
-	// `layer` holds what people changed on a screen, not an app (ROADMAP 672).
+	// `layer` holds what people changed on a screen, not an app (ROADMAP 672). One whose key is OwnChangesKey holds what
+	// somebody changed of the XML in debug mode: one for each screen, on the view that stands on its own, or, with no
+	// inherited view, on the screen Strata makes of a model nobody wrote one for.
 	struct FIrUiView : TModel<FIrUiView>
 	{
 		STRATA_MODEL_CLASS(FIrUiView)
 		static constexpr auto _name = "ir.ui.view";
 		static constexpr auto _description = "View";
 		static constexpr auto _order = "priority, name, id";
+		static constexpr auto OwnChangesKey = "strata.own_changes"; // since 19
 
 		FChar Name = Char("name").String("View Name").Required();
 		FChar Model = Char("model").Index();
@@ -84,6 +87,105 @@ namespace Strata
 			const std::string Said = Mode;
 			return Said.empty() ? !static_cast<const FRecordset&>(*this).Get("inherit_id").IsNull() : Said == "extension";
 		}
+
+		// What each of these views holds of somebody's own changes to a screen, in their order; "" for any other view, and for
+		// one that is switched off.
+		static std::vector<std::string> OwnTexts(const FRecordset& Views)
+		{
+			std::vector<std::string> Texts;
+			Texts.reserve(Views.Num());
+			for (const FRecordset&& One : Views)
+			{
+				const bool bOwn = One.Get("key").AsStr() == OwnChangesKey && One.Get("active").AsBool();
+				Texts.emplace_back(bOwn ? One.Get("arch_db").AsStr() : std::string_view());
+			}
+			return Texts;
+		}
+
+		// Notes what became of the own changes of these views, which held `Before`.
+		static void NoteOwnTexts(const FRecordset& Views, const std::vector<std::string>& Before, const std::vector<std::string>& After);
+
+		STRATA_METHOD("create", OnCreate)
+		FRecordset OnCreate_Implementation(FSuper Super, FVals Vals)
+		{
+			FRecordset Made;
+			Env().Atomic([&]
+			{
+				Made = Super(Vals);
+				NoteOwnTexts(Made, std::vector<std::string>(Made.Num()), OwnTexts(Made));
+			});
+			return Made;
+		}
+
+		STRATA_METHOD("write", OnWrite)
+		bool OnWrite_Implementation(FSuper Super, FVals Vals)
+		{
+			bool bDone = false;
+			Env().Atomic([&]
+			{
+				const std::vector<std::string> Before = OwnTexts(*this);
+				bDone = Super(Vals);
+				NoteOwnTexts(*this, Before, OwnTexts(*this));
+			});
+			return bDone;
+		}
+
+		// A view takes the own changes to it along: they keep no app from being updated or taken away.
+		STRATA_METHOD("unlink", OnUnlink)
+		bool OnUnlink_Implementation(FSuper Super)
+		{
+			bool bGone = false;
+			Env().Atomic([&]
+			{
+				const FRecordset Own = Base::Search(Env()[_name], FDomain{{.Field = "key", .OperatorCode = ST_EQ, .Value = OwnChangesKey}, {.Field = "inherit_id", .OperatorCode = ST_IN, .Value = FValue::Ids(*this)}}.WithArchived()) - *this;
+				if (!Own.IsEmpty())
+				{
+					Base::Unlink(Own);
+				}
+				NoteOwnTexts(*this, OwnTexts(*this), std::vector<std::string>(Num()));
+				bGone = Super();
+			});
+			return bGone;
+		}
 	};
+
+	// What somebody changed of a screen's XML, each time they did, for whoever administers the database: `arch` is the whole
+	// text of their changes from then on, empty where they were taken back. It goes when the screen does. Since 19.
+	struct FIrUiViewChange : TModel<FIrUiViewChange>
+	{
+		STRATA_MODEL_CLASS(FIrUiViewChange)
+		static constexpr bool _by_code = true; // written beside the change itself (FIrUiView), by nobody
+		static constexpr auto _name = "ir.ui.view.change";
+		static constexpr auto _description = "Change of a Screen";
+		static constexpr auto _order = "id desc";
+		static constexpr auto _rec_name = "model";
+
+		TMany2one<FIrUiView> ViewId = Many2one("view_id", "ir.ui.view").String("Screen").Index().OnDelete(Cascade); // none: the screen is made from the fields
+		FChar Model = Char("model").Required().Index();
+		FChar Type = Char("type").String("View Type");
+		Strata::FText Arch = Text("arch").String("Changes");
+	};
+
+	inline void FIrUiView::NoteOwnTexts(const FRecordset& Views, const std::vector<std::string>& Before, const std::vector<std::string>& After)
+	{
+		// access: the system writes what was done, in the name of who did it
+		const FEnv System = Views.Env().Sudo();
+		for (uint32_t Index = 0; Index < Views.Num(); ++Index)
+		{
+			const std::string& Now = After.at(Index);
+			if (Before.at(Index) == Now)
+			{
+				continue;
+			}
+			const FRecordset View = Views[Index];
+			const FRecordset Changes = System["ir.ui.view.change"];
+			// Written through `arch` a view is written twice, one inside the other: the inner one has noted it.
+			const FRecordset Last = Base::Search(Changes, FDomain{{.Field = "view_id", .OperatorCode = ST_EQ, .Value = View.Get("inherit_id")}, {.Field = "model", .OperatorCode = ST_EQ, .Value = View.Get("model")}, {.Field = "type", .OperatorCode = ST_EQ, .Value = View.Get("type")}}.OrderBy("id desc").Limit(1));
+			if (Last.IsEmpty() || Last.Get("arch").AsStr() != Now)
+			{
+				Base::Create(Changes, System.Vals({{"view_id", View.Get("inherit_id")}, {"model", View.Get("model")}, {"type", View.Get("type")}, {"arch", Now}}));
+			}
+		}
+	}
 
 } // namespace Strata

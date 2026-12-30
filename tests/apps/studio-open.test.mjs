@@ -1,5 +1,5 @@
 // Tests the way from a screen into Studio and back (apps/studio/editor/src/open.js, way-back.js): the button opens the very screen
-// that was looked at, and leaving goes back to it, to nowhere else and only once. Run by itself:
+// that was looked at, the menu entry of an app that app's own side, and leaving goes back to it, to nowhere else and only once. Run by itself:
 // node --import ./client/tests/client-loader.mjs --test tests/apps/studio-open.test.mjs
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
@@ -30,21 +30,34 @@ test('without an action to go by, Studio asks which screen', () => {
 })
 
 test('leaving goes back to where Studio was opened from, once', () => {
-  mount(null, { seen: { actionId: 47, viewType: 'list' }, from: '#/a/47/12?m=3' })
+  mount(null, { tag: 'studio.edit', seen: { actionId: 47, viewType: 'list' }, from: '#/a/47/12?m=3' })
   assert.deepEqual(went, ['/studio#/screens/47.list'])
   assert.equal(placeBefore(), '/web#/a/47/12?m=3')
   assert.equal(placeBefore(), '/')
 })
 
+test('the menu entry of an app opens its own side, and leaving goes back to where one was', () => {
+  mount(null, { tag: 'website.edit', seen: { actionId: 47, viewType: 'list' }, from: '#/a/47?m=3' })
+  assert.deepEqual(went, ['/studio#/website'], 'not the screen that was looked at')
+  assert.equal(placeBefore(), '/web#/a/47?m=3')
+})
+
+test('a tag that names no side opens Studio itself, and no address of its own', () => {
+  for (const tag of [undefined, '', 'website', 'website.edited', 'my.website.edit', 'Website.edit', '../x.edit', '//example.org/.edit', 'a/b.edit', 'a b.edit', 'website.edit\n']) {
+    mount(null, { tag, seen: null, from: '#/a/47' })
+  }
+  assert.deepEqual([...new Set(went)], ['/studio#/'])
+})
+
 test('from a menu, leaving goes home, also after a visit that was not left by its button', () => {
-  mount(null, { seen: null, from: '#/a/47' })
+  mount(null, { tag: 'studio.edit', seen: null, from: '#/a/47' })
   forgetPlace()
   assert.equal(placeBefore(), '/')
 })
 
 test('no other address is ever gone to', () => {
   for (const from of [undefined, '', 'https://example.org/#/a', '//example.org/#/', ...RUNNING_ADDRESSES]) {
-    mount(null, { seen: null, from })
+    mount(null, { tag: 'studio.edit', seen: null, from })
     assert.equal(placeBefore(), '/')
   }
   for (const bad of ['//example.org/#/', '/\\example.org/#/', 'https://example.org/#/', '/web']) {

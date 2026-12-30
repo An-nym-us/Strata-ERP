@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What products can be chosen by, such as color and size, each with its values; found under Configuration. -->
+<odoo>
+    <record id="view_product_attribute_search" model="ir.ui.view">
+        <field name="name">product.attribute.search</field>
+        <field name="model">product.attribute</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="value_ids" string="Value"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_product_attribute_list" model="ir.ui.view">
+        <field name="name">product.attribute.list</field>
+        <field name="model">product.attribute</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="sequence"/>
+                <field name="name"/>
+                <field name="value_ids" widget="many2many_tags"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_product_attribute_form" model="ir.ui.view">
+        <field name="name">product.attribute.form</field>
+        <field name="model">product.attribute</field>
+        <field name="arch" type="xml">
+            <form string="Product Choice">
+                <sheet>
+                    <group>
+                        <group name="main">
+                            <field name="name" placeholder="e.g. Color"/>
+                        </group>
+                        <group name="place">
+                            <field name="sequence"/>
+                        </group>
+                    </group>
+                    <field name="value_ids">
+                        <list editable="bottom">
+                            <field name="name" placeholder="e.g. Red"/>
+                            <field name="sequence"/>
+                        </list>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_product_attribute_value_form" model="ir.ui.view">
+        <field name="name">product.attribute.value.form</field>
+        <field name="model">product.attribute.value</field>
+        <field name="arch" type="xml">
+            <form string="Value of a Product Choice">
+                <sheet>
+                    <group>
+                        <field name="attribute_id" readonly="id"/>
+                        <field name="name" placeholder="e.g. Red"/>
+                        <field name="sequence"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_product_attribute" model="ir.actions.act_window">
+        <field name="name">Product Choices</field>
+        <field name="res_model">product.attribute</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_product_attribute_search"/>
+        <field name="help" type="html"><p>Press New to add something products can be chosen by, such as Color, with values such as Red and Blue.</p><p>Then open a product and say on its Choices page which of these values it comes in.</p></field>
+    </record>
+    <menuitem id="menu_product_attribute" name="Product Choices" parent="stock.menu_stock_configuration" action="action_product_attribute" sequence="35" groups="stock.group_stock_user"/>
+</odoo>

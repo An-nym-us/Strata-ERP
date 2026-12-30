@@ -1,0 +1,204 @@
+option --db from the variable STRATA_DATABASE
+option --db takes a text
+option --db typed as --db
+option -i takes a list
+option -i typed as --init
+option -i typed as --install
+option -i typed as -i
+option -u takes a list
+option -u typed as --update
+option -u typed as --upgrade
+option -u typed as -u
+option acme_agree_terms takes a text
+option acme_ca_file takes a text
+option acme_directory takes a text
+option acme_directory typed as --acme-directory
+option acme_email takes a text
+option acme_email typed as --acme-email
+option acme_http_port from 1
+option acme_http_port takes a number
+option acme_http_port to 65535
+option acme_http_port typed as --acme-http-port
+option acme_http_port unless said 80
+option acme_names takes a list
+option acme_names typed as --acme-names
+option addons_path takes a list
+option addons_path typed as --addons-path
+option admin_passwd takes a text
+option allow_unsafe_start takes yes or no
+option allow_unsafe_start typed as --allow-unsafe-start
+option allow_unsafe_start unless said no
+option apps_allowed from the variable STRATA_APPS_ALLOWED
+option apps_allowed takes a text
+option apps_allowed typed as --apps-allowed
+option apps_read_once takes yes or no
+option apps_read_once typed as --apps-read-once
+option apps_read_once unless said no
+option apps_trust_folder takes yes or no
+option apps_trust_folder typed as --apps-trust-folder
+option apps_trust_folder unless said no
+option certificate takes a text
+option certificate typed as --certificate
+option certificate_key takes a text
+option certificate_key typed as --key
+option client_dir takes a text
+option client_dir typed as --client
+option data_dir takes a text
+option data_dir typed as --data-dir
+option data_dir typed as -D
+option db_host from the variable PGHOST
+option db_host takes a text
+option db_host typed as --db_host
+option db_manager_everywhere takes yes or no
+option db_manager_everywhere unless said no
+option db_maxconn from 0
+option db_maxconn takes a number
+option db_maxconn to 10000
+option db_maxconn typed as --db_maxconn
+option db_maxconn unless said 64
+option db_name takes a text
+option db_name typed as --database
+option db_name typed as -d
+option db_password from the variable PGPASSWORD
+option db_password takes a text
+option db_port from 1
+option db_port from the variable PGPORT
+option db_port takes a number
+option db_port to 65535
+option db_port typed as --db_port
+option db_port unless said 0
+option db_restore_password takes a text
+option db_restore_user takes a text
+option db_sslmode from the variable PGSSLMODE
+option db_sslmode takes a text
+option db_sslmode typed as --db_sslmode
+option db_sslrootcert from the variable PGSSLROOTCERT
+option db_sslrootcert takes a text
+option db_sslrootcert typed as --db_sslrootcert
+option db_user from the variable PGUSER
+option db_user takes a text
+option db_user typed as --db_user
+option db_user typed as -r
+option dbfilter takes a text
+option dbfilter typed as --db-filter
+option demo_disk_mb from 1
+option demo_disk_mb takes a number
+option demo_disk_mb to 1048576
+option demo_disk_mb typed as --demo-disk-mb
+option demo_disk_mb unless said 2048
+option files_dir takes a text
+option files_dir typed as --files
+option files_free_mb from 0
+option files_free_mb takes a number
+option files_free_mb to 1073741824
+option files_free_mb typed as --files-free-mb
+option files_free_mb unless said 512
+option files_most_mb from 0
+option files_most_mb takes a number
+option files_most_mb to 1073741824
+option files_most_mb typed as --files-most-mb
+option files_most_mb unless said 0
+option http_enable takes yes or no
+option http_enable typed as --no-http
+option http_enable typed as --only-jobs
+option http_enable unless said yes
+option http_interface takes a text
+option http_interface typed as --address
+option http_interface typed as --http-interface
+option http_interface unless said 127.0.0.1
+option http_port from 1
+option http_port takes a number
+option http_port to 65535
+option http_port typed as --http-port
+option http_port typed as --port
+option http_port typed as -p
+option http_port unless said 8700
+option https takes yes or no
+option https typed as --https
+option https unless said no
+option limit_memory_all_mb from 0
+option limit_memory_all_mb takes a number
+option limit_memory_all_mb to 1048576
+option limit_memory_all_mb typed as --limit-memory-all-mb
+option limit_memory_all_mb unless said -1
+option limit_memory_mb from 0
+option limit_memory_mb from the variable STRATA_MEMORY_MB
+option limit_memory_mb takes a number
+option limit_memory_mb to 1048576
+option limit_memory_mb typed as --limit-memory-mb
+option limit_memory_mb unless said -1
+option limit_time_batch from 0
+option limit_time_batch takes a number
+option limit_time_batch to 86400
+option limit_time_batch typed as --limit-time-batch
+option limit_time_batch unless said 600
+option limit_time_cpu_cron from 0
+option limit_time_cpu_cron takes a number
+option limit_time_cpu_cron to 86400
+option limit_time_cpu_cron typed as --limit-time-cpu-cron
+option limit_time_cpu_cron unless said 3600
+option limit_time_real from 0
+option limit_time_real takes a number
+option limit_time_real to 86400
+option limit_time_real typed as --limit-time-real
+option limit_time_real unless said 120
+option limit_time_request from 0
+option limit_time_request takes a number
+option limit_time_request to 86400
+option limit_time_request typed as --limit-time-request
+option limit_time_request unless said -1
+option limit_time_restore from 0
+option limit_time_restore takes a number
+option limit_time_restore to 2592000
+option limit_time_restore typed as --limit-time-restore
+option limit_time_restore unless said 259200
+option list_db takes yes or no
+option list_db typed as --no-database-list
+option list_db unless said yes
+option mail_connections takes yes or no
+option mail_connections unless said yes
+option mail_inside_addresses takes a list
+option mail_refused_addresses takes a list
+option max_cron_threads from 0
+option max_cron_threads takes a number
+option max_cron_threads to 64
+option max_cron_threads typed as --jobs
+option max_cron_threads typed as --max-cron-threads
+option max_cron_threads unless said 2
+option monitor_ca_file takes a text
+option monitor_key takes a text
+option monitor_name takes a text
+option monitor_url takes a text
+option monitor_url typed as --monitor-url
+option pg_path takes a text
+option pg_path typed as --pg_path
+option proxy_from takes a list
+option proxy_from typed as --proxy-from
+option public_demo takes yes or no
+option public_demo typed as --public-demo
+option public_demo unless said no
+option redis_ca_file takes a text
+option redis_password from the variable REDISCLI_AUTH
+option redis_password takes a text
+option redis_url takes a text
+option redis_url typed as --redis
+option redis_user takes a text
+option s3_access_key from the variable AWS_ACCESS_KEY_ID
+option s3_access_key takes a text
+option s3_bucket takes a text
+option s3_bucket typed as --s3-bucket
+option s3_certificates takes a text
+option s3_endpoint takes a text
+option s3_endpoint typed as --s3-endpoint
+option s3_region from the variable AWS_REGION
+option s3_region takes a text
+option s3_region typed as --s3-region
+option s3_region unless said us-east-1
+option s3_secret_key from the variable AWS_SECRET_ACCESS_KEY
+option s3_secret_key takes a text
+option secrets_dir takes a text
+option secrets_dir typed as --secrets
+option sentry_ca_file takes a text
+option sentry_dsn takes a text
+option server_names takes a list
+option server_names typed as --name

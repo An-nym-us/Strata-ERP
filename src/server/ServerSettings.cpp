@@ -16,6 +16,7 @@
 #include "basics/ConfigFile.h"
 #include "basics/Text.h"
 #include "basics/Values.h"
+#include "basics/Version.h"
 #include "storage/PostgresReach.h"
 
 #include <Strata/Sdk.h>
@@ -31,6 +32,7 @@
 #include <ios>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -182,11 +184,18 @@ namespace Strata::Server
 			return Option == "--no-http" || Option == "--only-jobs" || Option == "--no-database-list";
 		}
 
+		// What a setting is called: as the file has it, or the first word for it on the command line.
+		std::string NameOfSetting(const FSetting& Setting)
+		{
+			return *Setting.Name != 0 ? Setting.Name : Core::Split(Setting.Options, ' ').front();
+		}
+
 		// Takes the values of the settings, from wherever they come.
 		class FSettingsReader
 		{
 		public:
 			FServerSettings Found{};
+			std::set<std::string> Deprecated{}; // what is said of the settings given that a later version no longer has
 
 			// The folder a path in the settings file is meant from; empty: as it stands.
 			void SetFolder(const std::filesystem::path& Of)
@@ -196,6 +205,10 @@ namespace Strata::Server
 			// `Said` names the setting as whoever gave it wrote it.
 			void Take(const FSetting& Setting, const std::string& Said, const std::string& Value)
 			{
+				if (std::string Text = Core::DeprecationOf("option", NameOfSetting(Setting)); !Text.empty())
+				{
+					Deprecated.insert(std::move(Text));
+				}
 				if (Setting.To.Text != nullptr)
 				{
 					TakeText(Setting.To.Text(Found), Setting.bPath ? Placed(Value) : Value);
@@ -691,6 +704,7 @@ namespace Strata::Server
 				Warnings.emplace_back("--db says a password: whoever lists the programs of this computer reads it there. Write it as db_password into strata.conf, which only the server's account may read, or into the variable PGPASSWORD");
 			}
 		}
+		Warnings.insert(Warnings.end(), Reader.Deprecated.begin(), Reader.Deprecated.end());
 		if (bHalf && Reader.Found.Storage.empty() && Reader.Found.DatabaseName.empty())
 		{ // said here, where the name of the file is known
 			throw FError(Reader.Found.File + " says how to reach PostgreSQL and not which database: db_name is missing");
@@ -743,6 +757,58 @@ namespace Strata::Server
 			}
 		}
 		return Text;
+	}
+
+	namespace
+	{
+		// What a setting takes, in words.
+		const char* KindTakenBy(const FTarget& To) noexcept
+		{
+			if (To.Number != nullptr)
+			{
+				return "a number";
+			}
+			if (To.Choice != nullptr)
+			{
+				return "yes or no";
+			}
+			return (To.List != nullptr) ? "a list" : "a text";
+		}
+	} // namespace
+
+	std::vector<std::string> SettingsPromised()
+	{
+		std::vector<std::string> Out;
+		FServerSettings Unsaid;
+		for (const FSetting& Setting : Settings)
+		{
+			const std::string Name = "option " + NameOfSetting(Setting);
+			const FTarget& To = Setting.To;
+			Out.push_back(Name + " takes " + KindTakenBy(To));
+			if (To.Number != nullptr)
+			{
+				Out.push_back(Name + " from " + std::to_string(Setting.Least));
+				Out.push_back(Name + " to " + std::to_string(Setting.Most));
+				Out.push_back(Name + " unless said " + std::to_string(To.Number(Unsaid)));
+			}
+			else if (To.Choice != nullptr)
+			{
+				Out.push_back(Name + " unless said " + (To.Choice(Unsaid) ? "yes" : "no"));
+			}
+			else if (To.Text != nullptr && !To.Text(Unsaid).empty())
+			{
+				Out.push_back(Name + " unless said " + To.Text(Unsaid));
+			}
+			for (const std::string& Word : Core::Split(Setting.Options, ' '))
+			{
+				Out.push_back(std::string(Name).append(" typed as ").append(Word));
+			}
+			if (*Setting.Variable != 0)
+			{
+				Out.push_back(Name + " from the variable " + Setting.Variable);
+			}
+		}
+		return Out;
 	}
 
 	std::string NewSettingsFile()

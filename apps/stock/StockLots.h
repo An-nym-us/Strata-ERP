@@ -9,8 +9,6 @@
 #include <string>
 #include <string_view>
 
-#define LOCTEXT_NAMESPACE "Stock"
-
 namespace Stock
 {
 	// Gives every open line of a product stored by lot or serial that has no number yet the next one (StockLotNumbers.cpp).
@@ -67,6 +65,10 @@ namespace StockEngine
 	// with a number before those without, then by the removal strategy of the move's product and place. `Wanted`: how much
 	// is to be taken, which decides which packages are opened (StockRemoval.cpp).
 	std::vector<Strata::FRecordset> InRemovalOrder(const Strata::FRecordset& Move, const Strata::FDomain& Which, double Wanted);
+	// The same of quants found already, in the database's order for the method (StoredOrderOf, RemovalMethodFor).
+	std::vector<Strata::FRecordset> InRemovalOrder(const std::string& Method, const std::vector<Strata::FRecordset>& Quants, double Wanted);
+	std::string RemovalMethodFor(const Strata::FRecordset& Move);
+	std::string_view StoredOrderOf(const std::string& Method) noexcept;
 } // namespace StockEngine
 
 // class RemovalStrategy(models.Model):
@@ -275,5 +277,3 @@ struct FConsignmentPartner : Strata::TExtend<FConsignmentPartner, Strata::FResPa
 	STRATA_MODEL_CLASS(FConsignmentPartner)
 	Strata::FBoolean ConsignmentVendor = Boolean("consignment_vendor").String("Consignment Vendor").Default(false).Groups("stock.group_stock_user").Help("Their stock that lies here may be used: it is taken once the company's own is gone. What was used is in Inventory's consignment report.");
 };
-
-#undef LOCTEXT_NAMESPACE

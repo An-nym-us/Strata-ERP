@@ -274,6 +274,21 @@ namespace Strata::Core
 				throw FError("model '" + Model.NameText + "' keeps for insiders the records with '" + Model.InsidersValue + "' in '" + NameToText(Model.InsidersField) + "', which has to be a choice of a stored, required selection of its own, and it has to belong to a record");
 			}
 		}
+
+		// A record named by a link has the name of the record it leads to, which may be named by a link again: that must end somewhere.
+		void RequireNamesToEnd(const FRegistry& Registry, const FModelClass& Model)
+		{
+			const FModelClass* Named = &Model;
+			for (size_t Steps = 0; Named != nullptr && !Named->bAbstract && Named->RecName != 0U; ++Steps)
+			{
+				if (Steps > Registry.AllModels().size()) // untested (> as >=): a circle is as long a little later
+				{
+					throw FError("model '" + Model.NameText + "' names its records by '" + NameToText(Model.RecName) + "', whose own name leads back to where it began: name them by a field that holds a name");
+				}
+				const FField* const Field = Named->FieldNamed(Named->RecName);
+				Named = Field != nullptr && Field->Type == ST_F_MANY2ONE ? Field->LinkedModel : nullptr;
+			}
+		}
 	} // namespace
 
 	// Who may read a record that takes its access from another one is asked of that one, and so on up: it must end somewhere.
@@ -294,6 +309,7 @@ namespace Strata::Core
 			}
 			RequireAboutFieldOfItsOwn(*Up);
 			RequireInsidersChoice(*Up);
+			RequireNamesToEnd(Registry, *Up);
 		}
 	}
 

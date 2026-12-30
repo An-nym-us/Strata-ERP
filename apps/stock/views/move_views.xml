@@ -155,7 +155,10 @@
         <field name="name">stock.move.line.list</field>
         <field name="model">stock.move.line</field>
         <field name="arch" type="xml">
-            <list create="0" edit="0" delete="0">
+            <list create="0" edit="0" delete="0" default_order="id desc">
+                <header>
+                    <button name="action_open_wave" string="Add to Wave" type="object" groups="stock.group_stock_picking_batch" help="Puts these goods on one pick round, whichever transfers they are of. What else those transfers move stays behind."/>
+                </header>
                 <field name="date"/>
                 <field name="picking_id"/>
                 <field name="reference"/>

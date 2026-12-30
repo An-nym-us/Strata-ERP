@@ -60,6 +60,7 @@ const stubs = {
   '../jobs/BarJobs.vue': componentStub,
   '../chatter/BarNotices.vue': componentStub,
   './BarDrop.vue': componentStub,
+  './AboutBox.vue': componentStub,
   './CompanyPicker.vue': componentStub,
   './MenuEntry.vue': componentStub,
   './MenuList.vue': componentStub,
@@ -71,6 +72,7 @@ const stubs = {
   '../people/TwoFactorFirst.vue': componentStub,
   '../debug/BugMenu.vue': componentStub,
   '../debug/DebugPanel.vue': componentStub,
+  '../debug/ViewEditor.vue': componentStub,
 }
 
 const App = await loadComponent(appFile, { vue: vueStub, 'vue-router': routeStub, ...stubs })
@@ -197,4 +199,18 @@ test('going to the databases screen later asks nothing, and going on again does 
   } finally {
     stop()
   }
+})
+
+test('About Strata says the version the server answers with, and why when it does not answer', async (context) => {
+  const About = await loadComponent(new URL('../src/app/AboutBox.vue', import.meta.url), { vue: vueStub })
+  const opened = async (answer) => {
+    context.mock.method(api, 'info', answer)
+    const shown = About.setup({}, { expose: () => {} })
+    await mounted.pop()()
+    return shown
+  }
+  const well = await opened(() => Promise.resolve({ version: '0.9.0', interface: 18 }))
+  assert.deepEqual([well.info.value.version, well.problem.value], ['0.9.0', ''])
+  const badly = await opened(() => Promise.reject(new Error('no answer')))
+  assert.deepEqual([badly.info.value, badly.problem.value], [null, 'no answer'])
 })

@@ -2,7 +2,10 @@
 // name, or the second of a name, by its number, which is another part's as soon as an app puts something before it. So a version remembers every thing that
 // stood on its screen and whom Studio kept it from. Where an app's change leaves something of that wrong, the changes that go by a
 // number alone are left out, and each thing is kept where it stands now. What is new is kept too while something kept is missing,
-// as it may be that. Nothing is looked for: what was open stays open, and all else is hidden.
+// as it may be that; but not where only a group or a tab is missing that had a name, and each thing that was in it is there. What an
+// app puts into a kept part later is remembered as well, and stays kept wherever it goes then. Nothing
+// is looked for: what was open stays open, and all else is hidden. Of a printed document a part may also be printed only when its
+// record is so: such a condition goes along with its part.
 // review: while nothing is missing, what is new is open: an app may show again in it what is kept (a field read through another, a
 // total in a heading), as it may on a screen that nobody arranged. Keeping a part from somebody is no right on what is in it.
 #pragma once
@@ -10,6 +13,7 @@
 #include "Documents.h"
 
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -18,22 +22,38 @@ namespace Studio
 	// The XML of a screen with these changes and with the roles each part asks for (Base::WholeView). Throws where one has no place.
 	using FLook = std::function<std::string(const FDocument& Changes)>;
 
+	// The changes, where what keeps a column of lines to roles, and has one of these names, says which lines it is of ("lines", Changes.h):
+	// an arrangement from before gives its number among all fields of its name.
+	FDocument WithLines(const FLook& Look, const FDocument& Changes, const std::set<std::string>& Names);
+
 	// Whether any of these changes keeps something from people that it names by its number.
 	bool AnyKeptByNumber(const FDocument& Changes);
 
 	// What is to be remembered of a screen with these changes: {"open": {key of what nobody is kept from: how often it is there}, "kept": {key: for each
 	// time it is there, the lists of roles it is kept to}, "gone": {key: lists}, what `Before` (the same of the version these take
 	// the place of, null for none) kept and is not there now, and what was taken off by its number, "worded": {a change of words by
-	// a number: [the key of what it is on, the lists that is kept to]}}. Null where nothing is kept.
+	// a number: [the key of what it is on, the lists that is kept to, and of a frame how many of its kind stand in it round the first
+	// thing that has a key]}}, the last of which older versions do not say. Null where nothing is kept.
+	// WithThingsKept adds "since": {key: lists}, what an app put into a kept part after that.
 	FDocument ThingsOn(const FLook& Look, const FDocument& Changes, const FDocument& Before);
 
 	struct FSafeChanges
 	{
 		FDocument Changes = FDocument::array();
-		std::vector<std::string> Unsure; // what is kept because it is new, in words
-		bool bWordsLost = false;         // some are left out, as their part has another number now
+		std::vector<std::string> Unsure;          // what is kept because it is new, in words
+		FDocument WordsLost = FDocument::array(); // those left out, as their part has another number now
+		FDocument Things;                         // what is to be remembered from now on
 	};
 
-	// These changes, all of which have a place, so that they keep all that is remembered in `Things`. `bAll`: none was left out before.
-	FSafeChanges WithThingsKept(const FLook& Look, const FDocument& Changes, const FDocument& Things, bool bAll);
+	// What a version of a view of this kind (LayerOf in Changes.h) is to become now.
+	struct FStanding
+	{
+		std::string Kind;
+		FDocument Changes = FDocument::array(); // all of which have a place
+		FDocument Things;                       // what is remembered of it (ThingsOn)
+		bool bAll = false;                      // none was left out before
+	};
+
+	// The changes so that they keep all that is remembered.
+	FSafeChanges WithThingsKept(const FLook& Look, const FStanding& Standing);
 } // namespace Studio

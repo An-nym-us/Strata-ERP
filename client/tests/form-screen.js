@@ -54,7 +54,7 @@ const FormView = await loadComponent(componentFile, {
   './overflow.js': moduleOf('export const IN_BAR = 2; export const mainFirst = (nodes) => nodes; export function formOverflow(held) { return [held] }'),
   '../chatter/sign-in.js': moduleOf("export function pageIn() { return '' } export function leaveFor() {}"),
   '../documents/printing.js': moduleOf('export function print() {} export function printing() { return { title: "Print", items: [] } }'),
-  '../shared/actions.js': moduleOf('export function boundTo() { return [] } export function followAction() {} export function linkedAction() {} export function openAction() {} export function runServerAction() {}'),
+  '../shared/actions.js': moduleOf('export function boundTo() { return [] } export async function followAction(next, how) { if (!next) { await how.reload() } } export function linkedAction() {} export function openAction() {} export function runServerAction() {}'),
 })
 
 FormView.render = templateOf(componentFile)

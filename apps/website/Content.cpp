@@ -1,12 +1,16 @@
 // Checking what the website holds (Content.h). Every level is looked at before the one below it, and nothing is copied: a text
 // nested a million deep is refused at its second level.
 #include "Content.h"
+#include "BroughtKinds.h"
 #include "Drawings.h"
+#include "FormRules.h"
 #include "Icons.h"
 #include "Languages.h"
 #include "Strata/Sdk.h"
 #include "Theme.h"
 #include "studio/Documents.h"
+#include "studio/Grid.h"
+#include "studio/Members.h"
 #include "website/Pieces.h"
 
 #include <algorithm>
@@ -15,7 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <memory>
+#include <limits>
 #include <set>
 #include <string>
 #include <string_view>
@@ -32,43 +36,56 @@ namespace
 	using enum Website::EMember;
 	using Website::FMember;
 
-	constexpr size_t LongestLabel = 1000;                                  // bytes of a label or the words for a picture
-	constexpr size_t LongestLong = 5000;                                   // bytes of plain text of several lines
+	constexpr size_t LongestOwn = 450;                                     // bytes of a small word the website gives itself: 150 letters of any language (OwnWords.vue)
+	constexpr int64_t MostFilledIn = 3;                                    // places in one of them that are filled in
 	constexpr size_t LongestLink = 2000;                                   // bytes
 	constexpr size_t LongestPath = 200;                                    // characters
-	constexpr size_t LongestId = 40;                                       // characters
+	constexpr size_t LongestUnknown = 20000;                               // bytes of a piece whose app is not there
 	constexpr size_t MostListedOnPage = 5000;                              // lines and cells of all lists of a page: each is drawn with far more letters than it is written with
 	constexpr size_t MostSections = 60, MostItems = 200, MostEntries = 30; // items: of one section; entries: of a menu
 
-	// What every item holds, whatever its kind, beside its id, its type and where it stands. `phone`: its place on a phone.
-	constexpr auto ItemMembers = std::to_array<FMember>({{.Key = "hide_on", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::HiddenOn}, {.Key = "phone", .Kind = Number, .Least = 1, .Most = Website::MostOnPhone}});
-	constexpr auto PlaceKeys = std::to_array<std::string_view>({"id", "type", "col", "span", "row", "rows"});
+	// What every item holds, whatever its kind, beside its id, its type and where it stands. `phone`: its place on a phone;
+	// `appear` and the two after it: how it comes into view; then where it stands in its place, and the box behind it, whose keys
+	// all begin with "box". The first `ItemShown` say to whom and where it is shown, so one more of those goes before `appear` and
+	// is counted: an assistant may set the others (PageChanges.h).
+	constexpr size_t ItemShown = 2;
+	constexpr auto ItemMembers = std::to_array<FMember>({{.Key = "hide_on", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::HiddenOn}, {.Key = "phone", .Kind = Number, .Least = 1, .Most = Website::MostOnPhone}, {.Key = "appear", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Appearances}, {.Key = "appear_by", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Strengths}, {.Key = "appear_after", .Kind = Number, .Least = 0, .Most = Website::LongestDelay}, {.Key = "stands", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::ItemStands}, {.Key = "box", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::BoxGrounds}, {.Key = "box_line", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::BoxLines}, {.Key = "box_corner", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::BoxCorners}, {.Key = "box_shadow", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::BoxShadows}, {.Key = "box_room", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::BoxRooms}});
 
-	constexpr auto SectionMembers = std::to_array<FMember>({{.Key = "name", .Kind = Label}, {.Key = "room", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Rooms}, {.Key = "edge", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Edges}, {.Key = "appear", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Appearances}, {.Key = "hide_on", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::HiddenOn}, {.Key = "ink", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Inks}, {.Key = "still", .Kind = Flag}, {.Key = "pattern", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Patterns}, {.Key = "fades", .Kind = Flag}, {.Key = "window", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Windows}, {.Key = "wait", .Kind = Number, .Least = 0, .Most = Website::LongestWait}, {.Key = "yes", .Kind = Label}, {.Key = "no", .Kind = Label}});
+	// `still` and `fades` are what `drift` and `mix` were at first: a page that says them is taken and drawn as ever. The first
+	// `SectionShown` say to whom and when it is shown, and are counted as above.
+	constexpr size_t SectionShown = 5;
+	constexpr auto SectionMembers = std::to_array<FMember>({{.Key = "hide_on", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::HiddenOn}, {.Key = "window", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Windows}, {.Key = "wait", .Kind = Number, .Least = 0, .Most = Website::LongestWait}, {.Key = "yes", .Kind = Label}, {.Key = "no", .Kind = Label}, {.Key = "name", .Kind = Label}, {.Key = "room", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Rooms}, {.Key = "edge", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Edges}, {.Key = "appear", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Appearances}, {.Key = "ink", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Inks}, {.Key = "still", .Kind = Flag}, {.Key = "pattern", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Patterns}, {.Key = "fades", .Kind = Flag}, {.Key = "mix", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Tints}, {.Key = "mix_way", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::TintWays}, {.Key = "mix_by", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Strengths}, {.Key = "figure", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::SectionFigures}, {.Key = "figure_in", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::FigureColours}, {.Key = "figure_at", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::FigurePlaces}, {.Key = "drift", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Drifts}, {.Key = "appear_by", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Strengths}, {.Key = "in_turn", .Kind = Flag}, {.Key = "height", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Heights}, {.Key = "stands", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Stands}, {.Key = "width", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Widths}, {.Key = "room_above", .Kind = Number, .Least = 0, .Most = Website::MostRoomStep}, {.Key = "room_below", .Kind = Number, .Least = 0, .Most = Website::MostRoomStep}, {.Key = "apart", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Gaps}, {.Key = "shade", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Shades}, {.Key = "shade_in", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Tints}, {.Key = "focus", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::SectionFocuses}});
 	constexpr auto SectionKeys = std::to_array<std::string_view>({"id", "background", "items"});
 
-	constexpr auto HeaderMembers = std::to_array<FMember>({{.Key = "arrangement", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Headers}, {.Key = "sticky", .Kind = Flag}, {.Key = "name", .Kind = Label}, {.Key = "art", .Kind = Picture}, {.Key = "label", .Kind = Label}, {.Key = "to", .Kind = Link}});
+	// What a line of a form that begins a step can say; the other lines are questions, as Pieces.cpp has them.
+	constexpr auto StepMembers = std::to_array<FMember>({{.Key = "kind", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::QuestionKinds}, {.Key = "title", .Kind = Label}, {.Key = "hint", .Kind = Label}});
+
+	constexpr auto HeaderMembers = std::to_array<FMember>({{.Key = "arrangement", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Headers}, {.Key = "sticky", .Kind = Flag}, {.Key = "name", .Kind = Label}, {.Key = "art", .Kind = Picture}, {.Key = "label", .Kind = Label}, {.Key = "to", .Kind = Link}, {.Key = "tab", .Kind = Picture}, {.Key = "fit", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::Fits}, {.Key = "logo_size", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::LogoSizes}, {.Key = "logo_alone", .Kind = Flag}}); // tab: the picture a browser shows beside the page's name
 	constexpr auto NoticeMembers = std::to_array<FMember>({{.Key = "title", .Kind = Label}, {.Key = "to", .Kind = Link}});
-	constexpr auto EntryLine = std::to_array<FMember>({{.Key = "title", .Kind = Label}, {.Key = "to", .Kind = Link}, {.Key = "text", .Kind = Label}, {.Key = "art", .Kind = Picture}});
+	constexpr auto EntryLine = std::to_array<FMember>({{.Key = "title", .Kind = Label}, {.Key = "to", .Kind = Link}, {.Key = "text", .Kind = Label}, {.Key = "art", .Kind = Picture}, {.Key = "id", .Kind = Code}}); // id: for the editor alone, nothing is drawn from it
 	constexpr auto EntryMembers = std::to_array<FMember>({{.Key = "title", .Kind = Label}, {.Key = "to", .Kind = Link}, {.Key = "wide", .Kind = Flag}, {.Key = "list", .Kind = Lines, .Least = 0, .Most = MostEntries}});
 	constexpr auto EntryKeys = std::to_array<std::string_view>({"id"});
 	// Beside what a page or the website must have; `Languages`: the first is the one the pages are written in.
 	constexpr auto PageMembers = std::to_array<FMember>({{.Key = "texts", .Kind = Texts}});
 	constexpr auto LanguageLine = std::to_array<FMember>({{.Key = "code", .Kind = Code}, {.Key = "name", .Kind = Label}});
-	constexpr auto SiteMembers = std::to_array<FMember>({{.Key = "texts", .Kind = Texts}, {.Key = "languages", .Kind = Lines, .Least = 0, .Most = Website::MostLanguages}});
+	constexpr auto SiteMembers = std::to_array<FMember>({{.Key = "texts", .Kind = Texts}, {.Key = "own_words", .Kind = Texts}, {.Key = "languages", .Kind = Lines, .Least = 0, .Most = Website::MostLanguages}, {.Key = "first_visit", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::FirstVisits}});
 	constexpr auto SiteKeys = std::to_array<std::string_view>({"theme", "header", "notice", "menu", "footer", "copyright"});
 	constexpr auto ThemeKeys = std::to_array<std::string_view>({"look", "main", "second", "spark", "ground", "ink", "heading", "text", "corner", "room"});
 
-	// A word somebody sent, to be said back to them; not a whole book of it.
-	constexpr std::string_view Shown(std::string_view Word) noexcept
-	{
-		return Word.size() <= LongestId ? Word : std::string_view("...");
-	}
-
-	// Goes through a page, or what all pages share, once, knowing where it is and which ids it met.
-	class FContentCheck
+	// Goes through a page, or what all pages share, with the walk that is shared with everything Studio arranges.
+	class FContentCheck : public Studio::TMemberCheck<FContentCheck>
 	{
 	public:
+		explicit FContentCheck(const Website::FBroughtKinds& Kinds)
+			: Brought(Kinds)
+		{
+		}
+		FContentCheck(const FContentCheck&) = delete;
+		FContentCheck& operator=(const FContentCheck&) = delete;
+		FContentCheck(FContentCheck&&) = delete;
+		FContentCheck& operator=(FContentCheck&&) = delete;
+		~FContentCheck() = default;
+
 		void CheckPage(const FDocument& Content)
 		{
 			Place = LOCTEXT("ThePage", "The page").ToString();
@@ -82,8 +99,10 @@ namespace
 		{
 			Place = LOCTEXT("TheSite", "The website").ToString();
 			CheckObject(Site, Place, SiteKeys, SiteMembers, LanguageLine);
+			CountLists(Site, SiteMembers, LanguageLine);
 			CheckLanguages(Site);
-			if (TextAt(Site, "copyright").size() > LongestLabel)
+			CheckOwnWords(Site);
+			if (TextAt(Site, "copyright").size() > LongestLine)
 			{
 				RefuseLong("copyright");
 			}
@@ -95,17 +114,100 @@ namespace
 			for (size_t Nth = 0; Nth < Entries.size(); ++Nth)
 			{
 				CheckObject(Entries[Nth], FLocText::Format(LOCTEXT("Entry", "Menu entry {0}"), Nth + 1), EntryKeys, EntryMembers, EntryLine);
+				CountLists(Entries[Nth], EntryMembers, EntryLine);
 				TakeId(Entries[Nth]);
 			}
 			CheckSections(Site, "footer", LOCTEXT("TheFooter", "The footer").ToString());
 			CheckTranslated(Site);
 		}
 
+		// The pictures people added that were met on the way.
+		Website::FNamedPictures TakeNamed()
+		{
+			return std::move(Named);
+		}
+
+		void CheckPiece(const FDocument& Item)
+		{
+			Place = LOCTEXT("ThePiece", "The piece").ToString();
+			CheckItem(Item);
+		}
+
+		// The kinds of members only a website has (TMemberCheck).
+		bool FitsOwn(std::string_view Text, Website::EMember Kind) const
+		{
+			return (Kind == Link && Website::IsSafeLink(Text)) || (Kind == Picture && TakePicture(Text)) || (Kind == Icon && Website::IsIcon(Text)) || (Kind == Moment && Website::IsMoment(Text));
+		}
+		void CheckOwn(const FDocument& Object, const FMember& Member)
+		{
+			if (Member.Kind == Words)
+			{
+				CheckRuns(Object, Member);
+			}
+			else if (Member.Kind == Reference)
+			{
+				CheckRecords(Object, Member);
+			}
+			else
+			{
+				CheckTexts(Website::MemberOf(Object, Member.Key), Member.Key);
+			}
+		}
+
 	private:
-		std::string Place{}; // what is being looked at, as a person counts: "Section 2, item 3"
-		std::set<std::string, std::less<>> Ids{};
-		int ContentsMet = 0;  // lists of the headings
-		size_t ListedMet = 0; // lines and cells of lists
+		const Website::FBroughtKinds& Brought;
+		mutable Website::FNamedPictures Named{};
+		int ContentsMet = 0;   // lists of the headings
+		size_t BroughtMet = 0; // pieces of other apps
+		size_t ListedMet = 0;  // lines and cells of lists
+
+		// Whether this names a picture; one somebody added is remembered with the place it stands at.
+		bool TakePicture(std::string_view Name) const
+		{
+			if (const std::string_view Key = Website::StoredPictureKey(Name); !Key.empty())
+			{
+				Named.emplace(Key, Place);
+			}
+			return Website::IsPicture(Name);
+		}
+
+		// Counts lines or cells of a list, and refuses them where all lists of the page have too many together.
+		void CountListed(size_t More)
+		{
+			ListedMet += More;
+			if (ListedMet > MostListedOnPage)
+			{
+				throw FValidationError(FLocText::Format(LOCTEXT("TooManyLines", "{0}: the lists, tables and questions of one page have more than {1} lines and cells together."), Place, MostListedOnPage));
+			}
+		}
+
+		// The same for every list of an object, whose lines have the members `Line`. Each was looked at by itself before.
+		void CountLists(const FDocument& Object, TListView<const FMember> Members, TListView<const FMember> Line)
+		{
+			const std::string Name = Place;
+			for (const FMember& Member : Members)
+			{
+				if (Member.Kind != Lines && Member.Kind != Cells)
+				{
+					continue;
+				}
+				const FDocument& List = Website::MemberOf(Object, Member.Key);
+				CountListed(List.size());
+				for (size_t Nth = 0; Member.Kind == Lines && Nth < List.size(); ++Nth)
+				{
+					Place = PlaceOfLine(Name, Nth);
+					CountCells(List[Nth], Line);
+				}
+				Place = Name;
+			}
+		}
+		void CountCells(const FDocument& Object, TListView<const FMember> Line)
+		{
+			for (const FMember& Member : Line)
+			{
+				CountListed(Member.Kind == Cells ? Website::MemberOf(Object, Member.Key).size() : 0);
+			}
+		}
 
 		void CheckLanguages(const FDocument& Site) const
 		{
@@ -146,7 +248,7 @@ namespace
 					{
 						RefuseKind(Key);
 					}
-					if (To.get<std::string>().size() > LongestLong)
+					if (To.get<std::string>().size() > LongestOfLong)
 					{
 						RefuseLong(Key);
 					}
@@ -162,6 +264,23 @@ namespace
 				if (Website::LengthIn(Document, Language) > Studio::LongestContent)
 				{
 					throw FValidationError(FLocText::Format(LOCTEXT("LongTranslation", "In \"{0}\" there are too many words."), Language));
+				}
+			}
+		}
+
+		// A small word of the website stands wherever a page needs it, "Yes" in every ticked cell of a table, and the name of a
+		// question in each of its places: so it stays short, and has few of these.
+		static void CheckOwnWords(const FDocument& Site)
+		{
+			for (const FDocument& Found : Website::MemberOf(Site, "own_words"))
+			{
+				for (const auto& [English, Said] : Found.items())
+				{
+					const std::string_view Text = Website::TextIn(Said);
+					if (Text.size() > LongestOwn || std::ranges::count(Text, '{') > MostFilledIn)
+					{
+						throw FValidationError(FLocText::Format(LOCTEXT("LongOwnWord", "What the website says for \"{0}\" is too long."), Shown(English)));
+					}
 				}
 			}
 		}
@@ -207,7 +326,7 @@ namespace
 			CheckObject(Section, Name, SectionKeys, SectionMembers, {});
 			TakeId(Section);
 			const std::string_view Background = TextAt(Section, "background");
-			const bool bPicture = Background.starts_with(Website::ArtBackground) && Website::IsPicture(Background.substr(Website::ArtBackground.size()));
+			const bool bPicture = Background.starts_with(Website::ArtBackground) && TakePicture(Background.substr(Website::ArtBackground.size()));
 			if (!bPicture && !Website::IsAmong(Website::Backgrounds, Background))
 			{
 				RefuseValue("background", Background);
@@ -223,159 +342,153 @@ namespace
 		void CheckItem(const FDocument& Item)
 		{
 			const std::string_view Type = Website::TextIn(Website::MemberOf(Item, "type"));
+			if (Website::IsBroughtType(Type))
+			{
+				CheckBrought(Item, Type);
+				return;
+			}
 			const Website::FPieceKind* const Kind = Website::FindPiece(Type);
 			if (Kind == nullptr)
 			{
 				RefuseValue("type", Type);
 			}
-			RequireKeys(Item, PlaceKeys, ItemMembers, Kind->Members);
+			RequireKeys(Item, Studio::PlaceKeys, ItemMembers, Kind->Members);
 			TakeId(Item);
-			const int64_t Column = NumberAt(Item, "col", 1, Website::Columns);
-			const int64_t Span = NumberAt(Item, "span", 1, Website::Columns);
-			NumberAt(Item, "row", 1, Website::LastRow);
-			NumberAt(Item, "rows", 1, Website::MostRows);
-			if (Column + Span > Website::Columns + 1)
-			{
-				throw FValidationError(FLocText::Format(LOCTEXT("TooWide", "{0}: it reaches past the last of the twelve columns."), Place));
-			}
+			CheckPlace(Item);
 			CheckMembers(Item, ItemMembers, {});
 			CheckMembers(Item, Kind->Members, Kind->Line);
+			CountLists(Item, Kind->Members, Kind->Line);
 			if (Type == "contents" && ContentsMet++ == Website::MostContents)
 			{
-				throw FValidationError(FLocText::Format(LOCTEXT("TooMany", "{0}: there are more than {1} of \"{2}\"."), Place, Website::MostContents, Type));
+				RefuseMany(Website::MostContents, Type);
+			}
+			if (Type == "form")
+			{
+				CheckForm(Item);
 			}
 		}
 
-		// An object of these members, which may be missing, and of keys that may not.
-		void CheckObject(const FDocument& Object, const std::string& Name, Website::FChoices Needed, TListView<const FMember> Members, TListView<const FMember> Line)
+		// A piece that another app brings.
+		void CheckBrought(const FDocument& Item, std::string_view Type)
 		{
-			Place = Name;
-			RequireKeys(Object, Needed, Members);
-			CheckMembers(Object, Members, Line);
-		}
-
-		void CheckMembers(const FDocument& Object, TListView<const FMember> Members, TListView<const FMember> Line)
-		{
-			for (const FMember& Member : Members)
+			if (++BroughtMet > Website::MostBrought)
 			{
-				if (Object.contains(Member.Key))
+				throw FValidationError(FLocText::Format(LOCTEXT("ManyBrought", "{0}: a page has {1} pieces that other apps bring at the most, since each of them takes time to draw."), Place, Website::MostBrought));
+			}
+			RequireSaid(Item, Studio::PlaceKeys);
+			TakeId(Item);
+			CheckPlace(Item);
+			CheckMembers(Item, ItemMembers, {});
+			const Website::FBroughtKind* const Kind = Brought.Find(Type);
+			TListView<const FMember> Has;
+			if (Kind != nullptr)
+			{
+				Has = Kind->Members();
+				RequireKeys(Item, Studio::PlaceKeys, ItemMembers, Kind->Allowed);
+				CheckMembers(Item, Has, {});
+				CountLists(Item, Has, {});
+			}
+			for (const auto& [Key, Value] : Item.items())
+			{
+				if (!Website::IsMemberOfAll(Key) && std::ranges::find(Has, Key, &FMember::Key) == Has.end())
 				{
-					CheckMember(Object, Member, Line);
+					CheckPlain(Key, Value);
 				}
 			}
+			if (Kind == nullptr && Item.dump(-1, ' ', false, FDocument::error_handler_t::replace).size() > LongestUnknown)
+			{
+				RefuseLong(Type);
+			}
 		}
 
-		void CheckMember(const FDocument& Object, const FMember& Member, TListView<const FMember> Line)
+		// What nobody here knows the meaning of, as its app is gone or asks for it no more: a text, a number, a flag, or a list of
+		// those. It is kept and never drawn.
+		void CheckPlain(const std::string& Key, const FDocument& Value) const
 		{
-			const FDocument& Value = Website::MemberOf(Object, Member.Key);
-			if (Member.Kind == Words)
+			const auto Check = [&](const FDocument& One)
 			{
-				CheckRuns(Object, Member);
+				if (!Website::IsPlainId(Key) || !(One.is_string() || One.is_number() || One.is_boolean()) || Strata::HasPart(Website::TextIn(One), '\0'))
+				{
+					RefuseKind(Shown(Key));
+				}
+				if (Website::TextIn(One).size() > LongestOfLong)
+				{
+					RefuseLong(Key);
+				}
+			};
+			if (Value.is_array())
+			{
+				std::ranges::for_each(Value, Check);
+				return;
 			}
-			else if (Member.Kind == Flag)
+			Check(Value);
+		}
+
+		// The number of a record, 0 where none is chosen, or a list of `Most` of them. Whether there is one is for the app to look
+		// at when it is drawn: it may be gone by then, or be none of what everybody sees.
+		void CheckRecords(const FDocument& Object, const FMember& Member) const
+		{
+			constexpr int64_t Largest = std::numeric_limits<int64_t>::max();
+			if (Member.Most == 0)
 			{
-				if (!Value.is_boolean())
+				NumberAt(Object, Member.Key, 0, Largest);
+				return;
+			}
+			for (const FDocument& One : ListAt(Object, Member.Key, NumberAs<size_t>(Member.Most)))
+			{
+				if (Website::NumberWithin(One, 1, Largest, 0) == 0)
 				{
 					RefuseKind(Member.Key);
 				}
 			}
-			else if (Member.Kind == Number)
-			{
-				NumberAt(Object, Member.Key, Member.Least, Member.Most);
-			}
-			else if (Member.Kind == Cells)
-			{
-				CheckCells(ListAt(Object, Member.Key, NumberAs<size_t>(Member.Most)), Member.Key);
-			}
-			else if (Member.Kind == Texts)
-			{
-				CheckTexts(Value, Member.Key);
-			}
-			else if (Member.Kind == Lines)
-			{
-				CheckLines(ListAt(Object, Member.Key, NumberAs<size_t>(Member.Most)), Line);
-			}
-			else // every other kind is a text
-			{
-				CheckText(TextAt(Object, Member.Key), Member);
-			}
 		}
 
-		// A member that is a text, by what the text has to be.
-		void CheckText(std::string_view Text, const FMember& Member) const
+		// What holds of a form as a whole: so many steps, which ask nothing, and a name of its own for each question others wait for.
+		void CheckForm(const FDocument& Form)
 		{
-			if (Text.size() > (Member.Kind == Long ? LongestLong : LongestLink))
-			{
-				RefuseLong(Member.Key);
-			}
-			if (Member.Kind == Label && Text.size() > LongestLabel)
-			{
-				RefuseLong(Member.Key);
-			}
-			const bool bFits = Member.Kind == Choice ? Website::IsAmong(Member.Choices, Text)
-			                                         : Text.empty() || Member.Kind == Label || Member.Kind == Long || (Member.Kind == Link && Website::IsSafeLink(Text)) || (Member.Kind == Picture && Website::IsPicture(Text)) || (Member.Kind == Icon && Website::IsIcon(Text)) || (Member.Kind == Code && Website::IsPlainId(Text)) || (Member.Kind == Moment && Website::IsMoment(Text));
-			if (!bFits)
-			{
-				RefuseValue(Member.Key, Text);
-			}
-		}
-
-		void CountListed(size_t More)
-		{
-			ListedMet += More;
-			if (ListedMet > MostListedOnPage)
-			{
-				throw FValidationError(FLocText::Format(LOCTEXT("TooManyLines", "{0}: the lists, tables and questions of one page have more than {1} lines and cells together."), Place, MostListedOnPage));
-			}
-		}
-
-		void CheckCells(const FDocument& Labels, std::string_view Key)
-		{
-			CountListed(Labels.size());
-			for (const FDocument& Text : Labels)
-			{
-				if (!Text.is_string() || Strata::HasPart(Website::TextIn(Text), '\0'))
-				{
-					RefuseKind(Key);
-				}
-				if (Website::TextIn(Text).size() > LongestLabel)
-				{
-					RefuseLong(Key);
-				}
-			}
-		}
-
-		void CheckLines(const FDocument& List, TListView<const FMember> Line)
-		{
-			CountListed(List.size());
 			const std::string Name = Place;
-			for (size_t Nth = 0; Nth < List.size(); ++Nth)
+			const FDocument& Lines = Website::LinesOfForm(Form);
+			std::set<std::string, std::less<>> Keys;
+			for (size_t Nth = 0; Nth < Lines.size(); ++Nth)
 			{
-				CheckObject(List[Nth], FLocText::Format(LOCTEXT("Line", "{0}, line {1}"), Name, Nth + 1), {}, Line, {});
+				Place = PlaceOfLine(Name, Nth);
+				if (Website::IsStep(Lines[Nth]))
+				{
+					RequireKeys(Lines[Nth], {}, StepMembers);
+				}
+				const std::string_view Key = Website::TextIn(Website::MemberOf(Lines[Nth], "key"));
+				if (!Key.empty() && !Keys.emplace(Key).second)
+				{
+					RefuseValue("key", Key);
+				}
 			}
 			Place = Name;
+			if (std::cmp_greater(std::ranges::count_if(Lines, Website::IsStep), Website::MostSteps))
+			{
+				RefuseMany(Website::MostSteps, "step");
+			}
 		}
 
-		// A text in pieces, each of which can be bold, slanted, marked or a link. `Most` of the member: bytes of all, 0 for any.
-		void CheckRuns(const FDocument& Item, const FMember& Member) const
+		// A text in pieces, each with looks of its own or a link (MembersOfRuns). `Most` of the member: bytes of all, 0 for any; its
+		// `Choices`: the beginnings of lines it takes, none for a text that has no lists. One of any length has as many runs as the page
+		// has room for: pages with more than MostRuns are there, and have to stay open to be changed.
+		void CheckRuns(const FDocument& Item, const FMember& Member)
 		{
 			size_t Length = 0;
 			static constexpr auto Needed = std::to_array<std::string_view>({"t"});
-			static constexpr auto Allowed = std::to_array<FMember>({{.Key = "b", .Kind = Flag}, {.Key = "i", .Kind = Flag}, {.Key = "m", .Kind = Flag}, {.Key = "to", .Kind = Link}});
-			for (const FDocument& Run : ListAt(Item, "text", Studio::LongestContent))
+			const size_t Most = Member.Most > 0 ? size_t{Website::MostRuns} : Studio::LongestContent;
+			for (const FDocument& Run : ListAt(Item, Member.Key, Most))
 			{
-				RequireKeys(Run, Needed, Allowed);
+				RequireKeys(Run, Needed, Website::MembersOfRuns());
 				Length += TextAt(Run, "t").size();
-				for (const std::string_view Key : {Allowed.at(0).Key, Allowed.at(1).Key, Allowed.at(2).Key})
+				CheckMembers(Run, Website::MembersOfRuns(), {});
+				if (Run.contains("to") && TextAt(Run, "to").empty()) // a run without a link says none, and not an empty one
 				{
-					if (Run.contains(Key) && !Website::MemberOf(Run, Key).is_boolean())
-					{
-						RefuseKind(Key);
-					}
+					RefuseValue("to", "");
 				}
-				if (Run.contains("to") && !Website::IsSafeLink(TextAt(Run, "to")))
+				if (Run.contains("begins") && !Website::IsAmong(Member.Choices, TextAt(Run, "begins")))
 				{
-					RefuseValue("to", TextAt(Run, "to"));
+					RefuseValue("begins", TextAt(Run, "begins"));
 				}
 			}
 			if (Member.Most > 0 && std::cmp_greater(Length, Member.Most))
@@ -383,120 +496,8 @@ namespace
 				RefuseLong(Member.Key);
 			}
 		}
-
-		// Refuses what is no object, misses one of the keys it needs, or has one that is in none of the lists.
-		void RequireKeys(const FDocument& Object, Website::FChoices Needed, TListView<const FMember> Allowed, TListView<const FMember> AllowedToo = {}) const
-		{
-			if (!Object.is_object())
-			{
-				throw FValidationError(FLocText::Format(LOCTEXT("NoObject", "{0} cannot be read."), Place));
-			}
-			for (const std::string_view Key : Needed)
-			{
-				if (!Object.contains(Key))
-				{
-					throw FValidationError(FLocText::Format(LOCTEXT("Missing", "{0}: \"{1}\" is missing."), Place, Key));
-				}
-			}
-			for (const auto& [Key, Value] : Object.items())
-			{
-				if (!Website::IsAmong(Needed, Key) && std::ranges::find(Allowed, Key, &FMember::Key) == Allowed.end() && std::ranges::find(AllowedToo, Key, &FMember::Key) == AllowedToo.end())
-				{
-					throw FValidationError(FLocText::Format(LOCTEXT("Unknown", "{0}: \"{1}\" is not known here."), Place, Shown(Key)));
-				}
-			}
-		}
-
-		void TakeId(const FDocument& Object)
-		{
-			const std::string_view Id = TextAt(Object, "id");
-			if (!Website::IsPlainId(Id))
-			{
-				RefuseValue("id", Id);
-			}
-			if (!Ids.emplace(Id).second)
-			{
-				throw FValidationError(FLocText::Format(LOCTEXT("Twice", "{0}: the id \"{1}\" is on this page already."), Place, Id));
-			}
-		}
-
-		// A text of any length; PostgreSQL keeps no zero byte in one.
-		[[nodiscard]] std::string_view TextAt(const FDocument& Object, std::string_view Key) const
-		{
-			const FDocument& Member = Website::MemberOf(Object, Key);
-			const std::string_view Text = Website::TextIn(Member);
-			if (!Member.is_string() || Strata::HasPart(Text, '\0'))
-			{
-				RefuseKind(Key);
-			}
-			return Text;
-		}
-
-		[[nodiscard]] const FDocument& ListAt(const FDocument& Object, std::string_view Key, size_t Most) const
-		{
-			const FDocument& Member = Website::MemberOf(Object, Key);
-			if (!Member.is_array())
-			{
-				RefuseKind(Key);
-			}
-			if (Member.size() > Most)
-			{
-				throw FValidationError(FLocText::Format(LOCTEXT("TooMany", "{0}: there are more than {1} of \"{2}\"."), Place, Most, Key));
-			}
-			return Member;
-		}
-
-		// A whole number from `Least` to `Most`.
-		int64_t NumberAt(const FDocument& Object, std::string_view Key, int64_t Least, int64_t Most) const
-		{
-			const int64_t Number = Website::NumberWithin(Website::MemberOf(Object, Key), Least, Most, Least - 1);
-			if (Number < Least)
-			{
-				throw FValidationError(FLocText::Format(LOCTEXT("Number", "{0}: \"{1}\" is a whole number from {2} to {3}."), Place, Key, Least, Most));
-			}
-			return Number;
-		}
-
-		[[noreturn]] void RefuseLong(std::string_view Key) const
-		{
-			throw FValidationError(FLocText::Format(LOCTEXT("TooLong", "{0}: \"{1}\" is too long."), Place, Key));
-		}
-		[[noreturn]] void RefuseValue(std::string_view Key, std::string_view Value) const
-		{
-			throw FValidationError(FLocText::Format(LOCTEXT("Value", "{0}: \"{1}\" cannot be \"{2}\"."), Place, Key, Shown(Value)));
-		}
-		[[noreturn]] void RefuseKind(std::string_view Key) const
-		{
-			throw FValidationError(FLocText::Format(LOCTEXT("Kind", "{0}: \"{1}\" cannot be read."), Place, Key));
-		}
 	};
 } // namespace
-
-const FDocument& Website::MemberOf(const FDocument& Document, std::string_view Key)
-{
-	// Given for a member that is not there. It owns no memory, so nothing of it is left to end when the library goes.
-	alignas(FDocument) static constinit std::array<std::byte, sizeof(FDocument)> Room{};
-	static const FDocument& Nothing = *std::construct_at([]
-	{
-		void* const Place = Room.data();
-		return static_cast<FDocument*>(Place);
-	}());
-	const auto Found = Document.find(Key);
-	return Found == Document.end() ? Nothing : *Found;
-}
-
-std::string_view Website::TextIn(const FDocument& Document) noexcept
-{
-	const auto* const Text = Document.get_ptr<const std::string*>();
-	return (Text != nullptr) ? std::string_view(*Text) : std::string_view();
-}
-
-int64_t Website::NumberWithin(const FDocument& Document, int64_t Least, int64_t Most, int64_t Otherwise)
-{
-	// One past what a signed number holds is read as another: the document says of itself which it is.
-	const int64_t Number = Document.is_number_integer() && !(Document.is_number_unsigned() && std::cmp_greater(Document.get<uint64_t>(), Most)) ? Document.get<int64_t>() : Otherwise;
-	return Number >= Least && Number <= Most ? Number : Otherwise;
-}
 
 bool Website::IsMoment(std::string_view Text)
 {
@@ -513,12 +514,6 @@ bool Website::IsMoment(std::string_view Text)
 	const bool bShape = std::ranges::equal(Text, Pattern, [](char Letter, char Like) noexcept
 	{ return Like == '0' ? Ascii::IsDigit(Letter) : Letter == Like; });
 	return bShape && Part(11, 2) < 24 && Part(14, 2) < 60 && (std::chrono::year(Part(0, 4)) / Part(5, 2) / Part(8, 2)).ok();
-}
-
-bool Website::IsPlainId(std::string_view Text)
-{
-	return !Text.empty() && Text.size() <= LongestId && std::ranges::all_of(Text, [](char Letter) noexcept
-	{ return Ascii::IsLetterOrDigit(Letter) || Letter == '_' || Letter == '-'; });
 }
 
 // review: what passes against how browsers read a link, and that no link, picture or language address goes round this
@@ -592,14 +587,40 @@ bool Website::IsPagePath(std::string_view Path)
 	return bLetters && bParts && Path.substr(0, Path.find('/')) != "assets";
 }
 
-void Website::RequireContent(const FDocument& Content)
+Website::FCommonMembers Website::MembersOfSections()
 {
-	FContentCheck().CheckPage(Content);
+	const TListView<const FMember> All = SectionMembers;
+	return {.Shown = All.first(SectionShown), .Looks = All.subspan(SectionShown)};
 }
 
-void Website::RequireSite(const FDocument& Site)
+Website::FCommonMembers Website::MembersOfPieces()
 {
-	FContentCheck().CheckSite(Site);
+	const TListView<const FMember> All = ItemMembers;
+	return {.Shown = All.first(ItemShown), .Looks = All.subspan(ItemShown)};
+}
+
+bool Website::IsMemberOfAll(std::string_view Key)
+{
+	return IsAmong(Studio::PlaceKeys, Key) || std::ranges::find(ItemMembers, Key, &FMember::Key) != ItemMembers.end();
+}
+
+Website::FNamedPictures Website::RequireContent(const FDocument& Content, const FBroughtKinds& Kinds)
+{
+	FContentCheck Check(Kinds);
+	Check.CheckPage(Content);
+	return Check.TakeNamed();
+}
+
+Website::FNamedPictures Website::RequireSite(const FDocument& Site, const FBroughtKinds& Kinds)
+{
+	FContentCheck Check(Kinds);
+	Check.CheckSite(Site);
+	return Check.TakeNamed();
+}
+
+void Website::RequirePiece(const FDocument& Item, const FBroughtKinds& Kinds)
+{
+	FContentCheck(Kinds).CheckPiece(Item);
 }
 
 #undef LOCTEXT_NAMESPACE

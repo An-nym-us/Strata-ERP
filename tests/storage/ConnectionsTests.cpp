@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -202,6 +203,10 @@ namespace
 		{
 			Refuse();
 		}
+		void LockRows(const std::string& /*Table*/, const std::vector<st_id>& /*Ids*/, bool /*bShared*/) override
+		{
+			Refuse();
+		}
 		std::vector<std::vector<FVal>> Read(const std::string& /*Table*/, const std::vector<st_id>& /*Ids*/, const std::vector<std::string>& /*ColumnList*/, FLongTexts* /*LongTexts*/) override
 		{
 			Refuse();
@@ -299,6 +304,29 @@ namespace
 		{
 			Refuse();
 			return {};
+		}
+		std::map<std::string, std::map<std::string, Core::EColumnSort>> ColumnSorts() override
+		{
+			Refuse();
+			return {};
+		}
+		void ChangeColumn(const Core::FColumnChange& /*Change*/, const std::function<void()>& /*Check*/) override
+		{
+			Refuse();
+		}
+		std::vector<Core::FFieldNote> LoadFieldNotes() override
+		{
+			Refuse();
+			return {};
+		}
+		void KeepFieldNotes(const std::vector<Core::FFieldNote>& /*Notes*/) override
+		{
+			Refuse();
+		}
+		int64_t CountLinks(const std::string& /*RelationTable*/) override
+		{
+			Refuse();
+			return 0;
 		}
 		std::map<std::string, std::string> LoadAppBuilds() override
 		{

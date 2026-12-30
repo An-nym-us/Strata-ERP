@@ -3,6 +3,7 @@
 // Strata talk to a computer of their choice.
 #pragma once
 #include "MailPermission.h"
+#include "MailWords.h"
 #include <base/models/ir_apart.h>
 
 #include <cstdint>
@@ -16,12 +17,13 @@ namespace Mail
 {
 
 	// What the fields of a server are called: those of outgoing mail have Odoo's names, those of incoming mail too.
-	// `ProviderHost`: the field of a provider that names its own server of this kind.
+	// `ProviderHost`: the field of a provider that names its own server of this kind. `UsualPorts`: said to whoever chose another.
 	struct FServerFields
 	{
-		const char *Host, *Port, *Encryption, *User, *Password, *Sealed, *Certificate, *ProviderHost;
+		const char *Host, *Port, *Encryption, *User, *Password, *Sealed, *Certificate, *ProviderHost, *UsualPorts;
+		bool bAlwaysLogin; // nobody gets in without a login
 	};
-	inline constexpr FServerFields OutgoingFields{.Host = "smtp_host", .Port = "smtp_port", .Encryption = "smtp_encryption", .User = "smtp_user", .Password = "smtp_pass", .Sealed = "smtp_sealed", .Certificate = "smtp_certificate", .ProviderHost = "smtp_host"};
+	inline constexpr FServerFields OutgoingFields{.Host = "smtp_host", .Port = "smtp_port", .Encryption = "smtp_encryption", .User = "smtp_user", .Password = "smtp_pass", .Sealed = "smtp_sealed", .Certificate = "smtp_certificate", .ProviderHost = "smtp_host", .UsualPorts = "TLS 465, STARTTLS 587", .bAlwaysLogin = false};
 
 	// How a server is reached: its address, its port, how the connection is encrypted and the certificate it is known by.
 	// The address is told apart by its length: no two servers have one text.
@@ -83,6 +85,16 @@ namespace Mail
 			}
 		}
 	}
+	// Whoever empties a login takes its password back with it: it is for no other, and what stayed behind would be read again
+	// once somebody typed that login anew.
+	inline void ForgetPasswords(const Strata::FRecordset& Servers, const FServerFields& Fields, const Strata::FVals& Written)
+	{
+		if (Written.Has(Fields.User) && Trimmed(Written.Get(Fields.User).AsStr()).empty())
+		{
+			Strata::Base::Write(Servers.Sudo(), Servers.Env().Vals({{Fields.Sealed, Strata::FValue()}}));
+		}
+	}
+
 	// A password is kept when there is one that still opens: one kept for another address, port, encryption or
 	// certificate than the server has now is none, and the form asks for it again.
 	inline void SayWhetherKept(const Strata::FRecordset& Servers, const FServerFields& Fields)
@@ -143,13 +155,6 @@ namespace Mail
 		}
 	};
 
-	// What a person is told of trouble with a server. That no connection could be made is said in their language; what a
-	// mail server answered stands as it came.
-	inline std::string ToldOf(const Wire::FWireError& Problem)
-	{
-		return std::string_view(Problem.what()) == Strata::Network::NoConnection ? LOCTEXT("NoConnection", "Could not connect to the server. Why is in the server's log, for whoever runs it.").ToString() : std::string(Problem.what());
-	}
-
 	// With what somebody gets in at a server: a sealed password, or the permission a provider gave.
 	struct FEntrance
 	{
@@ -174,19 +179,19 @@ namespace Mail
 
 		// Throws an FWireError when the password kept does not open.
 		FRoute(const Strata::FRecordset& Server, const FEntrance& Entrance, const FServerFields& Fields = OutgoingFields)
-			: Permission(Entrance.Permission), ProviderHost(Fields.ProviderHost), bProvider(!Server.Related("provider_id").IsEmpty()), bSilent(Server.Env().Setting("database_silent").AsBool())
+			: Permission(Entrance.Permission), ProviderHost(Fields.ProviderHost), bAlwaysLogin(Fields.bAlwaysLogin), bProvider(!Server.Related("provider_id").IsEmpty()), bSilent(Server.Env().Setting("database_silent").AsBool())
 		{
 			const std::string Safety(Server.Get(Fields.Encryption).AsStr());
-			Address.Host = Server.Get(Fields.Host).AsStr();
+			Address.Host = Trimmed(Server.Get(Fields.Host).AsStr());
 			Address.Port = Strata::NumberAs<int>(Server.Get(Fields.Port).AsInt());
 			Address.Safety = SafetyOf(Safety);
 			Address.Certificate = Server.Get(Fields.Certificate).AsStr();
 			Address.Rule = RuleOfTheSettings(Server.Env());                                     // the settings file's, never a record's
 			Address.Patience = Wire::PatienceOf(Server.Env().Setting("mail_patience").AsInt()); // the administrator's choice (FMailSettings)
 			Reached = ReachedAs(Server, Fields);
-			Login.User = Entrance.User;
-			if (!Entrance.Sealed.empty() && !bProvider)
-			{
+			Login.User = Trimmed(Entrance.User);
+			if (!Login.User.empty() && !Entrance.Sealed.empty() && !bProvider)
+			{ // without a login there is nothing it could be for
 				Login.Password = OpenPassword(Server, Fields, Entrance.User, Entrance.Sealed);
 			}
 		}
@@ -209,6 +214,14 @@ namespace Mail
 			{ // asked here, where every connection to a mail server begins
 				throw Wire::FWireError(Wire::ETrouble::Later, LOCTEXT("SilentCopy", "This database is a silent copy: it sends and fetches no mail until an administrator ends that in the Settings.").ToString());
 			}
+			if (!bProvider && bAlwaysLogin && Out.User.empty())
+			{
+				throw Wire::FWireError(Wire::ETrouble::Login, LOCTEXT("NoLogin", "A mailbox opens with a login only: type it, and its password.").ToString());
+			}
+			if (!bProvider && !Out.User.empty() && Out.Password.empty())
+			{ // without the login's name: whoever reads the record a letter is about is told why it did not go
+				throw Wire::FWireError(Wire::ETrouble::Login, LOCTEXT("NoPassword", "No password is kept for this login: type it.").ToString());
+			}
 			if (bProvider && Permission.IsEmpty())
 			{
 				throw Wire::FWireError(Wire::ETrouble::Login, LOCTEXT("NobodySignedIn", "Nobody has signed in with the provider yet.").ToString());
@@ -222,12 +235,11 @@ namespace Mail
 		}
 
 		// Connects and logs in, and gives what went wrong, if anything did.
-		template <typename ConnectionType = Wire::FSmtp>
 		[[nodiscard]] std::optional<Wire::FWireError> Trouble() const
 		{
 			try
 			{
-				const ConnectionType Connection(Address, Enter());
+				const Wire::FSmtp Connection(Address, Enter());
 				return std::nullopt;
 			}
 			catch (const Wire::FWireError& Problem)
@@ -241,32 +253,34 @@ namespace Mail
 		Strata::FRecordset Permission;
 		const char* ProviderHost;
 		std::string Reached{};
-		bool bProvider, bSilent;
+		bool bAlwaysLogin, bProvider, bSilent;
 	};
 
-	[[noreturn]] inline void SayItDoesNotWork(const Wire::FWireError& Problem)
+	[[noreturn]] inline void SayItDoesNotWork(const Wire::FWireError& Problem, std::string_view Advice = {})
 	{
-		throw Strata::FError(Strata::FLocText::Format(LOCTEXT("ServerTrouble", "It does not work yet. {0}"), std::string_view(ToldOf(Problem))));
+		throw Strata::FError(Strata::FLocText::Format(LOCTEXT("ServerTrouble", "It does not work yet. {0}"), std::string_view(ToldOf(Problem))) + (Advice.empty() ? "" : "\n") + std::string(Advice));
 	}
 
-	// Tries a server of the settings, for whoever set it up: says in their words why it does not work, with what the server
-	// answered. `Fields`: of which kind of server.
+	// Does something with a server of the settings, for whoever set it up: says in their words why it does not work, with
+	// what the server answered and what to look at. `Fields`: of which kind of server.
+	template <typename WorkType>
+	void TryWith(const Strata::FRecordset& Server, const FServerFields& Fields, const WorkType& Work)
+	{
+		try
+		{
+			Work(FRoute(Server, Fields)); // throws as well when the password kept does not open
+		}
+		catch (const Wire::FWireError& Problem)
+		{
+			SayItDoesNotWork(Problem, AdviceFor(Problem.what(), Fields.UsualPorts));
+		}
+	}
+	// Connects and logs in, and does nothing more.
 	template <typename ConnectionType = Wire::FSmtp>
 	void TryServer(const Strata::FRecordset& Server, const FServerFields& Fields = OutgoingFields)
 	{
-		std::optional<Wire::FWireError> Problem;
-		try
-		{
-			Problem = FRoute(Server, Fields).Trouble<ConnectionType>();
-		}
-		catch (const Wire::FWireError& Unopened) // the password kept
-		{
-			Problem = Unopened;
-		}
-		if (Problem)
-		{
-			SayItDoesNotWork(*Problem);
-		}
+		TryWith(Server, Fields, [](const FRoute& Route)
+		{ const ConnectionType Connection(Route.Address, Route.Enter()); });
 	}
 
 	// Sends the person to the provider's page, to sign in for this server.
@@ -311,10 +325,14 @@ struct FIrMailServer : Strata::TModel<FIrMailServer>
 	Strata::FMany2one PermissionId = Many2one("permission_id", "mail.permission").Copy(false).Secret().OnDelete(Strata::SetNull);
 	Strata::FChar SignedIn = Char("signed_in").String("Signed in as").Compute("_compute_signed_in").Depends({"permission_id"});
 	Strata::FText SmtpCertificate = Text("smtp_certificate").String("Certificate").Help("Only for a server that signs its own certificate: that certificate, as a text that begins with BEGIN CERTIFICATE.");
-	Strata::FChar FromFilter = Char("from_filter").String("Sends for").Help("The addresses or the domains this server sends for, with commas between them. Empty: for all.");
+	Strata::FChar FromFilter = Char("from_filter").String("Sends for").Help("The addresses or the domains this server sends for, such as example.com, with commas between them. Empty: for all.");
 	Strata::FBoolean ForPeople = Boolean("for_people").String("People may connect their own mailbox").Default(false).Help("Whoever has a mailbox at this server may connect it in their preferences. What they write to customers then goes out from their own address.");
-	Strata::FInteger Sequence = Integer("sequence").String("Priority").Default(10).Help("The first server that sends for an address is taken.");
-	Strata::FBoolean Active = Boolean("active").Default(true);
+	Strata::FInteger Sequence = Integer("sequence").String("Priority").Default(10).Help("Of several servers that send for an address the one with the lowest number is taken.");
+	Strata::FBoolean Active = Boolean("active").Default(true).Help("Off: nothing goes out through it.");
+	// How it goes, for whoever looks after it: read from the letters that went through it (MailState.cpp).
+	Strata::FDatetime LastSent = Datetime("last_sent").String("Last sent").Compute("_compute_how_it_goes").Depends({"tested_on"}).Help("When the last letter went out through this server.");
+	Strata::FText LastError = Text("last_error").String("What went wrong").Compute("_compute_how_it_goes").Depends({"tested_on"}).Help("Why the newest letter did not go out through this server. Empty: it did, or a test letter has since.");
+	Strata::FDatetime TestedOn = Datetime("tested_on").String("Last test letter").Copy(false).Readonly().Help("When a test letter last went out through this server.");
 
 	Strata::FConstraint PortInRange = Check("check_port", Strata::FDomain{{.Field = "smtp_port", .OperatorCode = ST_GT, .Value = 0}, {.Field = "smtp_port", .OperatorCode = ST_LT, .Value = 65536}}, "A port is a number from 1 to 65535.");
 
@@ -354,14 +372,37 @@ struct FIrMailServer : Strata::TModel<FIrMailServer>
 		}
 	}
 
+	STRATA_CONSTRAINS("_check_reach", CheckReach, "smtp_host", "from_filter")
+	void CheckReach_Implementation()
+	{
+		for (const FIrMailServer& Server : *this)
+		{
+			Mail::RequireServerName(Server.SmtpHost.Get());
+			Mail::RequireAddressesOrDomains(Server.FromFilter.Get());
+		}
+	}
+	STRATA_METHOD("write", OnWrite)
+	bool OnWrite_Implementation(Strata::FSuper Super, Strata::FVals Vals)
+	{
+		const bool bDone = Super(Vals);
+		Mail::ForgetPasswords(*this, Mail::OutgoingFields, Vals);
+		return bDone;
+	}
+
 	// Connects and logs in, and sends nothing. Throws what is wrong.
 	STRATA_METHOD("test_smtp_connection", TestConnection)
 	std::string TestConnection_Implementation()
 	{
 		CheckAccess(Strata::EPerm::Write);
 		Mail::TryServer(Sudo());
-		return LOCTEXT("ServerWorks", "It works: the server lets Strata in.").ToString();
+		return LOCTEXT("ServerWorks", "It works: the server lets Strata in. A test letter shows whether it takes letters as well.").ToString();
 	}
+	// Sends a letter to whoever presses the button, from the company's sender address and through this server, at once. It goes
+	// to their own address and to no other, so that nobody writes to strangers with it. Says where it went, or throws why not.
+	STRATA_METHOD("send_test_letter", SendTestLetter)
+	std::string SendTestLetter_Implementation();
+	STRATA_METHOD("_compute_how_it_goes", ComputeHowItGoes)
+	void ComputeHowItGoes_Implementation();
 
 	STRATA_METHOD("_compute_signed_in", ComputeSignedIn)
 	void ComputeSignedIn_Implementation()
@@ -409,18 +450,11 @@ struct FIrMailServer : Strata::TModel<FIrMailServer>
 	}
 	[[nodiscard]] bool IsListed(std::string_view Address, bool bWholeOnly) const
 	{
-		std::string_view Rest = Sudo().Get("from_filter").AsStr();
+		const std::vector<std::string> List = Mail::ListedIn(Sudo().Get("from_filter").AsStr());
 		const std::string SmallAddress = Strata::Ascii::Lower(Address);
 		const std::string SmallDomain = Strata::Ascii::Lower(Mail::DomainOf(Address));
-		bool bAny = !bWholeOnly && Mail::Trimmed(Rest).empty();
-		while (!Rest.empty())
-		{
-			const size_t Comma = std::min(Rest.find(','), Rest.size());
-			const std::string SmallOne = Strata::Ascii::Lower(Mail::Trimmed(Rest.substr(0, Comma)));
-			bAny = bAny || SmallOne == SmallAddress || (!bWholeOnly && SmallOne == SmallDomain);
-			Rest.remove_prefix(std::min(Comma + 1, Rest.size()));
-		}
-		return bAny;
+		return (List.empty() && !bWholeOnly) || std::ranges::any_of(List, [&](const std::string& One)
+		{ return One == SmallAddress || (!bWholeOnly && One == SmallDomain); });
 	}
 };
 
@@ -487,7 +521,7 @@ struct FMailMailbox : Strata::TModel<FMailMailbox>
 		const FIrMailServer& Sending = Strata::Cast<FIrMailServer>(Where);
 		if (!Sending.MayWriteAs(From, Name))
 		{
-			throw Strata::FError(LOCTEXT("NotTheirs", "This server sends from an address only for its own login, or when an administrator names the address under Sends for."));
+			throw Strata::FError(LOCTEXT("NotTheirs", "At this server you write from the address you log in with. To write from another one, ask an administrator to name it under Sends for on the mail server."));
 		}
 		const std::string_view Sealed = Mail::SealPassword(Where, Mail::OutgoingFields, Name, Password);
 		Mail::FCountedTry Counted(Where, Name); // refused here when there were too many

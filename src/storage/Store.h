@@ -39,6 +39,63 @@ namespace Strata::Core
 		std::string Table, From, To;
 		bool bOnlyOldLeft = false;
 	};
+	// What sort of value a column holds, whatever the storage calls its type: columns of one sort hold the same values.
+	enum class EColumnSort : uint8_t
+	{
+		Flag,
+		Whole,
+		Decimal,
+		Text,
+		Day,
+		Moment,
+		Bytes,
+		Json,
+		Other // of a type Strata makes no column of: what it holds cannot be told
+	};
+	// The sort of column a field of this type (ST_F_...) has.
+	constexpr EColumnSort SortOfField(uint32_t Ftype) noexcept
+	{
+		switch (Ftype)
+		{
+			case ST_F_BOOL:
+				return EColumnSort::Flag;
+			case ST_F_INT:
+			case ST_F_MANY2ONE:
+				return EColumnSort::Whole;
+			case ST_F_FLOAT:
+			case ST_F_MONETARY:
+				return EColumnSort::Decimal;
+			case ST_F_DATE:
+				return EColumnSort::Day;
+			case ST_F_DATETIME:
+				return EColumnSort::Moment;
+			case ST_F_BINARY:
+				return EColumnSort::Bytes;
+			case ST_F_JSON:
+				return EColumnSort::Json;
+			default:
+				return EColumnSort::Text;
+		}
+	}
+	// A column that is to hold values of another sort (IStore::ChangeColumn), as a field of `Type` and `Digits` has them.
+	// `bEmptied`: what it holds is not carried over.
+	struct FColumnChange
+	{
+		std::string Table, Column;
+		uint32_t Type = 0;
+		int Digits = -1;
+		bool bEmptied = false;
+	};
+	// What is known of a place that keeps the values of a field: a column, or the table of the links of a list (`Column` is
+	// then ""). It outlives the field: `bGone` says that the version of the app that is set up has it no more.
+	struct FFieldNote
+	{
+		std::string Table, Column;
+		std::string App, Model, Field, Label;
+		std::string Kind, Detail; // the type the field had, and what narrows it (mounting/FieldNotes.h)
+		bool bGone = false;
+		auto operator<=>(const FFieldNote&) const = default;
+	};
 	struct FStoreLink;
 	// One search condition: either a comparison on a column of the searched table
 	// ("id" included), or a condition on the records it is linked to.
@@ -161,6 +218,24 @@ namespace Strata::Core
 		// while they come and before more is taken. What it throws ends the reading, and the transaction goes on.
 		std::function<void(size_t)> Held{};
 	};
+	// The one record a search only asks about, whether it is there; 0 when it asks for anything else.
+	inline st_id OnlyOneAsked(const std::vector<FStoreTerm>& Terms, const FStorePage& Page) noexcept
+	{
+		st_id One = 0;
+		for (const FStoreTerm& Term : Terms)
+		{
+			if (Term.Group == FStoreTerm::All && Term.Parts.empty())
+			{
+				continue; // always so
+			}
+			if (One != 0 || Term.Group != FStoreTerm::Leaf || Term.Link != nullptr || Term.Column != "id" || Term.OperatorCode != ST_IN || Term.Ids.size() != 1)
+			{
+				return 0;
+			}
+			One = Term.Ids.front();
+		}
+		return Page.From != 0 || Page.Offset != 0 || Page.bTakeFree ? 0 : One;
+	}
 	// What a line of values takes in memory.
 	inline size_t BytesOf(const std::vector<FVal>& Line) noexcept
 	{
@@ -205,6 +280,7 @@ namespace Strata::Core
 		std::vector<FStoreTerm> Among = {};
 		bool bEmptyIsValue = false; // two rows both without a value in one of `Columns` count as alike there
 		bool bIndexOnly = false;
+		std::vector<std::string> Falling{}; // those of `Columns` an index keeps from the highest down, as "priority desc" sorts them
 	};
 	using FRow = std::vector<std::pair<std::string, FVal>>;
 	// The column every table has without being given it, read like any other: a number that is another one after each change
@@ -267,6 +343,12 @@ namespace Strata::Core
 	{
 		return "the relation table '" + RelationTable.Table + "' is already there with the columns (" + Have + "), not (" + RelationTable.HolderColumn + ", " + RelationTable.LinkedColumn +
 		       "): give the many2many a table of its own with Relation()";
+	}
+	// Why a store refuses a table for the records of a model: it holds the links of a list (many2many), of an earlier version or
+	// of another app, and would no longer be read as either.
+	inline std::string TableOfLinks(const std::string& Table)
+	{
+		return "the table '" + Table + "' holds the links of a many2many: give the model a table of its own with Table()";
 	}
 	using FIdPairs = std::vector<std::pair<st_id, st_id>>;
 
@@ -345,6 +427,19 @@ namespace Strata::Core
 		// so that a build that knows only that one finds the values. The counters beside the columns copied from go on beside
 		// the new ones; asked for again later, it moves those that a server of the other build made meanwhile.
 		virtual void NoteMovesDone(const std::vector<FMovedColumn>& Moved) = 0;
+		// The sort of each column there is, by table and column. In memory, those of which some row has a value.
+		virtual std::map<std::string, std::map<std::string, EColumnSort>> ColumnSorts() = 0;
+		// Has a column hold values of another sort, as a part of the transaction that is open. What stands on the column (its
+		// indexes, rules and links) goes, for EnsureTables to make anew. `Check` runs once nobody else can write to the table
+		// any more, and refuses by throwing.
+		// speed: PostgreSQL writes the whole table and its indexes anew, and keeps everybody from reading it until the transaction ends
+		virtual void ChangeColumn(const FColumnChange& Change, const std::function<void()>& Check) = 0;
+		// What was noted of the places that keep the fields' values, in the order of table and column; and all of it anew, with
+		// the transaction that is open.
+		virtual std::vector<FFieldNote> LoadFieldNotes() = 0;
+		virtual void KeepFieldNotes(const std::vector<FFieldNote>& Notes) = 0;
+		// How many links a relation table holds.
+		virtual int64_t CountLinks(const std::string& RelationTable) = 0;
 		// Every name that the builds of an app have for the column they call `Column`, that one among them: a renamed field's
 		// former names, and in an earlier build its later ones. Just `Column` for one that was never renamed.
 		virtual std::vector<std::string> NamesOfColumn(const std::string& Table, const std::string& Column) = 0;
@@ -431,6 +526,12 @@ namespace Strata::Core
 		// Ending with `bKeep` off drops the ones still held.
 		virtual void BeginBatch() = 0;
 		virtual void EndBatch(bool bKeep) = 0;
+		// Whether no row of `Table` can link to any of these rows of `Linked` in this column, as those are still held back here and
+		// so is whatever names them. False when that is not known: storage has to be asked.
+		virtual bool IsLinkedByNobody(const std::string& /*Table*/, const std::string& /*Column*/, const std::string& /*Linked*/, const std::vector<st_id>& /*Ids*/) noexcept(false)
+		{
+			return false;
+		}
 		// Makes looking records up by `Column` fast, or (the last) by any part of the text in it. Stores that scan anyway ignore it.
 		virtual void EnsureIndex(const std::string& Table, const std::string& Column, bool bAnyPart) = 0;
 		// The rules of a table, all of them: a rule that is missing is added. Breaking
@@ -457,6 +558,9 @@ namespace Strata::Core
 		virtual FIdPairs Children(const std::string& Table, const std::string& Column, const std::vector<st_id>& Parents) = 0;
 		// Keeps a row to this transaction until it ends: another that locks it too waits (in PostgreSQL, also one that changes it).
 		virtual void LockRow(const std::string& Table, st_id Id) = 0;
+		// Keeps those of the rows that are there, in the order of their ids, as LockRow does. `bShared`: others may keep them
+		// the same way at the same time, and only who changes one waits (in memory they wait for each other).
+		virtual void LockRows(const std::string& Table, const std::vector<st_id>& Ids, bool bShared) = 0;
 		// Keeps a name to this transaction until it ends, on every server of the database: another that keeps the same name
 		// waits. For what has no row yet to lock, such as "one open transfer for this group".
 		virtual void LockKey(const std::string& Key) = 0;

@@ -1,10 +1,14 @@
 // Putting a view together with the views that inherit from it (InheritedViews.h), within the bounds one view has.
 #include "Strata/Sdk.h"
 #include "Strata/Base.h"
+#include "basics/Values.h"
+#include "records/Environment.h"
 #include "views/ElementSearch.h"
 #include "views/InheritedViews.h"
 #include "views/ViewChanger.h"
 #include "views/ViewChecks.h"
+#include "views/ViewForUser.h"
+#include "views/ViewMarks.h"
 #include "views/WholeXml.h"
 #include "views/XmlShape.h"
 
@@ -15,14 +19,20 @@
 #include <iterator>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace Strata::Core
 {
-	const char* FMissingPart::what() const noexcept
+	const char* FViewProblem::what() const noexcept
 	{
 		return FError::what();
+	}
+
+	const char* FMissingPart::what() const noexcept
+	{
+		return FViewProblem::what();
 	}
 
 	namespace
@@ -43,9 +53,9 @@ namespace Strata::Core
 			}
 		}
 
-		void Parse(const FRecordset& View, pugi::xml_document& Document)
+		// Reads the text a view is written in. With `Whose` its elements are marked so (ViewMarks.h).
+		void Parse(const FRecordset& View, const std::string& Xml, const std::string& Whose, pugi::xml_document& Document)
 		{
-			const std::string Xml(View.Get("arch_db").AsStr());
 			// fuzzed: ViewInherit
 			const pugi::xml_parse_result Parsed = ReadXml(Document, Xml); // without memory a layer that hides something would be left out as one that is no XML
 			if (!Parsed)
@@ -57,6 +67,10 @@ namespace Strata::Core
 				ViewFail(View, "it has no XML");
 			}
 			CheckShape(View, Document, "its elements are");
+			if (!Whose.empty())
+			{
+				MarkElements(Document, Xml, Whose);
+			}
 		}
 
 		// The changes a view that changes another holds: the elements in its <data>, or written side by side without one.
@@ -83,8 +97,8 @@ namespace Strata::Core
 		class FCombining
 		{
 		public:
-			FCombining(const Strata::FEnv& InEnv, pugi::xml_document& InDocument) noexcept
-				: Env(InEnv), Document(InDocument), Changer(InDocument)
+			FCombining(const Strata::FEnv& InEnv, pugi::xml_document& InDocument, const FCombineAsked& InAsked)
+				: Env(InEnv), Document(InDocument), Asked(InAsked), Changer(InDocument), Standing(InEnv["ir.ui.view"]), Own(InEnv["ir.ui.view"])
 			{
 			}
 			FCombining(const FCombining&) = delete;
@@ -97,38 +111,94 @@ namespace Strata::Core
 			// writes is anchored on what a layer made or took away.
 			std::vector<FLeftOutChange> CombineAll(const FRecordset& Primary)
 			{
+				Shown = Primary.Id();
 				Combine(Primary, 0);
-				const bool bCheck = !Layers.empty() && PassesChecks(); // a view wrong without them is no layer's fault
-				for (const FRecordset& Layer : Layers)
+				return ApplyLayers();
+			}
+
+			// The whole of a screen made from a model's fields.
+			std::vector<FLeftOutChange> CombineMade(const FViewKind& InKind, const std::string& Arch, const FRecordset& InOwn)
+			{
+				Kind = InKind;
+				Parse(Standing, Arch, Asked.bMarks ? "0" : "", Document);
+				if (Asked.bOwnChanges)
 				{
-					ApplyLayer(Layer, bCheck);
+					Own = InOwn;
 				}
-				return std::move(LeftOut);
+				return ApplyLayers();
 			}
 
 		private:
 			const Strata::FEnv& Env;
 			pugi::xml_document& Document;
+			const FCombineAsked& Asked;
 			FViewChanger Changer;
-			FRecordset Standing{}; // the view that stands on its own the changes now made are of
+			FRecordset Standing; // the view that stands on its own the changes now made are of
+			FViewKind Kind{};    // what it is of
+			st_id Shown = 0;     // the view asked for
+			FRecordset Own;      // what was changed of that one on the screen itself; it comes after all else
 			std::vector<FRecordset> Layers{};
 			std::vector<FLeftOutChange> LeftOut{};
 			std::string Spent{}; // that the work for the view is spent, and on what; empty until it is
+
+			// The changes that may be left out: a view wrong without them is no layer's fault.
+			std::vector<FLeftOutChange> ApplyLayers()
+			{
+				const bool bOwn = (Asked.Tried != nullptr) || !Own.IsEmpty();
+				const bool bCheck = (!Layers.empty() || bOwn) && PassesChecks();
+				for (const FRecordset& Layer : Layers)
+				{
+					ApplyLayer(Layer, TextOf(Layer), MarkOf(Layer), bCheck);
+				}
+				if (bOwn)
+				{
+					if (Asked.Asker != nullptr)
+					{
+						Changer.HideFrom([this](const pugi::xml_node& Node)
+						{ return IsKeptFrom(Asked.Asker, ModelShown(), Node); });
+					}
+					ApplyLayer(Own, (Asked.Tried != nullptr) ? *Asked.Tried : TextOf(Own), Asked.bMarks ? OwnMark : "", bCheck);
+				}
+				return std::move(LeftOut);
+			}
+
+			static std::string TextOf(const FRecordset& View)
+			{
+				return std::string(View.Get("arch_db").AsStr());
+			}
+
+			// What the elements a view writes are marked with; empty: with nothing.
+			std::string MarkOf(const FRecordset& View) const
+			{
+				return Asked.bMarks ? std::to_string(View.Id()) : std::string();
+			}
+
+			// The model of the view; null when there is none.
+			const FModelClass* ModelShown() const
+			{
+				return HostEnv(Standing)->ModelRegistry->Get(FindPermanentName(Kind.Model));
+			}
+
+			void StandOn(const FRecordset& Primary)
+			{
+				Standing = Primary;
+				Kind = KindOf(Primary);
+			}
 
 			void Combine(const FRecordset& Primary, int Depth)
 			{
 				const FRecordset Parent = Primary.Related("inherit_id");
 				if (Parent.IsEmpty())
 				{
-					Parse(Primary, Document);
+					Parse(Primary, TextOf(Primary), MarkOf(Primary), Document);
 					RequireOneTop(Primary);
-					Standing = Primary;
+					StandOn(Primary);
 				}
 				else
 				{ // a view of its own made out of another: that one in full, then this one's changes
 					RefuseCircle(Primary, Depth);
 					Combine(RootOf(Parent), Depth + 1);
-					Standing = Primary;
+					StandOn(Primary);
 					ApplySpecs(Primary);
 				}
 				ApplyViewsThatChange(Primary, Depth, false);
@@ -154,7 +224,7 @@ namespace Strata::Core
 			// Makes changes to the view, or none of them when one fails as `ProblemType` says: the view is then as it was, and
 			// why comes back. Work that is spent (FWorkSpent) is no fault of one change, and is thrown on.
 			template <typename ProblemType, typename ChangesType>
-			std::optional<std::string> Try(const ChangesType& Changes)
+			std::optional<FLeftOutChange> Try(const ChangesType& Changes)
 			{
 				// First: a copy nothing is left for is not made.
 				// untested: finding a change's place is counted too, so without this only how soon the work is spent differs
@@ -175,8 +245,26 @@ namespace Strata::Core
 				catch (const ProblemType& Problem)
 				{
 					Document = std::move(Before);
-					return std::string(Problem.what());
+					return WhyOf(Problem);
 				}
+			}
+
+			// What is wrong with a change, said without its view and place: those are for the caller to fill in.
+			static FLeftOutChange WhyOf(const FError& Problem)
+			{
+				const auto* const OfView = dynamic_cast<const FViewProblem*>(&Problem);
+				const std::string Said = Problem.what();
+				return {.View = {}, .Index = 0, .At = {}, .Why = Said, .PlainWhy = OfView != nullptr ? OfView->Why : Said, .OwnLine = OfView != nullptr ? OwnLineIn(OfView->Marks) : 0};
+			}
+
+			// Notes a change that is left out. Its line is that of the element that is wrong, or its own.
+			void LeaveOut(FLeftOutChange Why, const FRecordset& View, int64_t Index, const pugi::xml_node& Change)
+			{
+				Why.View = View;
+				Why.Index = Index;
+				Why.At = !Change.empty() ? DescribeElement(Change) : std::string();
+				Why.OwnLine = Why.OwnLine != 0 ? Why.OwnLine : OwnLineIn(MarksOf(Change));
+				LeftOut.push_back(std::move(Why));
 			}
 
 			// Whether the view, as far as it is put together, names only what is there.
@@ -184,7 +272,7 @@ namespace Strata::Core
 			{
 				try
 				{
-					CheckWhole(Standing, Standing, Document.document_element());
+					CheckWhole(Standing, Kind, Document.document_element());
 					return true;
 				}
 				catch (const FError&)
@@ -207,7 +295,7 @@ namespace Strata::Core
 						CheckNothingMissing();
 					}
 				};
-				std::optional<std::string> Why = Try<FMissingPart>([&]
+				std::optional<FLeftOutChange> Why = Try<FMissingPart>([&]
 				{ Apply(true); });
 				if (Why && !PassesChecks())
 				{ // what the view lacked before is not this change's to answer for
@@ -216,7 +304,7 @@ namespace Strata::Core
 				}
 				if (Why)
 				{
-					LeftOut.push_back({.View = View, .Index = Index, .At = DescribeElement(Change), .Why = std::move(*Why)});
+					LeaveOut(std::move(*Why), View, Index, Change);
 				}
 			}
 
@@ -233,7 +321,7 @@ namespace Strata::Core
 			{
 				try
 				{
-					CheckWhole(Standing, Standing, Document.document_element());
+					CheckWhole(Standing, Kind, Document.document_element());
 					return std::nullopt;
 				}
 				catch (const FMissingPart& Missing)
@@ -246,23 +334,42 @@ namespace Strata::Core
 				}
 			}
 
+			// Some changes of a layer, or none of them where one does not fit.
+			std::optional<FLeftOutChange> TryOfLayer(const FRecordset& Layer, const std::vector<pugi::xml_node>& Some, bool bCheck)
+			{
+				return Try<FError>([&]
+				{
+					pugi::xml_document Copy;
+					for (const pugi::xml_node& Change : Some)
+					{
+						Changer.ApplySpec(AppendWholeCopy(Copy, Change), EChangedBy::Layer);
+					}
+					CheckShape(Layer, Document, "with its changes, the elements of the view it changes are");
+					RequireOneTop(Layer);
+					if (bCheck)
+					{
+						CheckWhole(Layer, Kind, Document.document_element(), Asked.Asker);
+					}
+				});
+			}
+
 			// The changes of a layer: all of them where they fit, else each that does. None is ever a reason to show no view.
 			// Once the work for the view is spent, what is left of the layers is left out, each layer said once.
-			void ApplyLayer(const FRecordset& Layer, bool bCheck)
+			void ApplyLayer(const FRecordset& Layer, const std::string& Text, const std::string& Whose, bool bCheck)
 			{
 				if (!Spent.empty())
 				{
-					LeftOut.push_back({.View = Layer, .Index = -1, .At = {}, .Why = Spent});
+					LeaveOut(WhyOf(FError(Spent)), Layer, -1, {});
 					return;
 				}
 				pugi::xml_document Specs;
 				try
 				{
-					Parse(Layer, Specs);
+					Parse(Layer, Text, Whose, Specs);
 				}
 				catch (const FError& Problem)
 				{
-					LeftOut.push_back({.View = Layer, .Index = -1, .At = {}, .Why = Problem.what()});
+					LeaveOut(WhyOf(Problem), Layer, -1, {});
 					return;
 				}
 				const std::vector<pugi::xml_node> Changes = ChangesIn(Specs);
@@ -271,37 +378,22 @@ namespace Strata::Core
 					return; // untested: as above
 				}
 				const auto Fits = [&](const std::vector<pugi::xml_node>& Some)
-				{
-					return Try<FError>([&]
-					{
-						pugi::xml_document Copy;
-						for (const pugi::xml_node& Change : Some)
-						{
-							Changer.ApplySpec(AppendWholeCopy(Copy, Change), EChangedBy::Layer);
-						}
-						CheckShape(Layer, Document, "with its changes, the elements of the view it changes are");
-						RequireOneTop(Layer);
-						if (bCheck)
-						{
-							CheckWhole(Layer, Standing, Document.document_element());
-						}
-					});
-				};
+				{ return TryOfLayer(Layer, Some, bCheck); };
 				size_t At = 0;
 				try
 				{
 					for (const bool bEach = Fits(Changes).has_value(); bEach && At < Changes.size(); ++At)
 					{
-						if (std::optional<std::string> Why = Fits({Changes.at(At)}))
+						if (std::optional<FLeftOutChange> Why = Fits({Changes.at(At)}))
 						{
-							LeftOut.push_back({.View = Layer, .Index = NumberAs<int64_t>(At), .At = DescribeElement(Changes.at(At)), .Why = std::move(*Why)});
+							LeaveOut(std::move(*Why), Layer, NumberAs<int64_t>(At), Changes.at(At));
 						}
 					}
 				}
 				catch (const FWorkSpent& Problem)
 				{
 					Spent = Problem.what();
-					LeftOut.push_back({.View = Layer, .Index = NumberAs<int64_t>(At), .At = DescribeElement(Changes.at(At)), .Why = "this change and those after it: " + Spent});
+					LeaveOut(WhyOf(FError("this change and those after it: " + Spent)), Layer, NumberAs<int64_t>(At), Changes.at(At));
 				}
 			}
 
@@ -309,7 +401,7 @@ namespace Strata::Core
 			void ApplySpecs(const FRecordset& View)
 			{
 				pugi::xml_document Specs;
-				Parse(View, Specs);
+				Parse(View, TextOf(View), MarkOf(View), Specs);
 				try
 				{
 					const std::vector<pugi::xml_node> Changes = ChangesIn(Specs);
@@ -332,6 +424,17 @@ namespace Strata::Core
 				CheckShape(View, Document, "with its changes, the elements of the view it changes are");
 			}
 
+			// What was changed on the screen itself comes last, or not at all where it is not asked for or another text is tried.
+			bool HoldBack(const FRecordset& Child, const FRecordset& View)
+			{
+				const bool bOwn = IsOwnChanges(Child);
+				if (bOwn && Asked.bOwnChanges && View.Id() == Shown && (Asked.Tried == nullptr))
+				{
+					Own = Child;
+				}
+				return bOwn && (!Asked.bOwnChanges || View.Id() == Shown);
+			}
+
 			// The views that change `View`, lowest priority number first, each followed by those that change it. A layer, and
 			// what changes one, waits until all others are done.
 			void ApplyViewsThatChange(const FRecordset& View, int Depth, bool bOfLayer)
@@ -341,7 +444,7 @@ namespace Strata::Core
 				for (uint32_t Index = 0; Index < Children.Num(); ++Index)
 				{
 					const FRecordset Child = Children[Index];
-					if (IsExtension(Child) && !Child.Get("arch_db").IsNull() && !Child.Get("arch_db").AsStr().empty())
+					if (IsExtension(Child) && !TextOf(Child).empty() && !HoldBack(Child, View))
 					{
 						const bool bLayer = bOfLayer || Child.Get("layer").AsBool();
 						bLayer ? Layers.push_back(Child) : ApplySpecs(Child);
@@ -353,14 +456,29 @@ namespace Strata::Core
 
 	} // namespace
 
-	void ViewFail(const FRecordset& View, const std::string& Why)
+	FViewProblem::FViewProblem(const FRecordset& View, std::string InWhy, std::string InMarks)
+		: FError(View.IsEmpty() ? InWhy : "view '" + std::string(View.Get("name").AsStr()) + "': " + InWhy) /* changes that are only tried are no view yet */, Why(std::move(InWhy)), Marks(std::move(InMarks))
 	{
-		throw FError("view '" + std::string(View.Get("name").AsStr()) + "': " + Why);
 	}
 
-	void ViewLacks(const FRecordset& View, const std::string& What)
+	void ViewFail(const FRecordset& View, const std::string& Why, const std::string& Marks)
 	{
-		throw FMissingPart("view '" + std::string(View.Get("name").AsStr()) + "': " + What);
+		throw FViewProblem(View, Why, Marks);
+	}
+
+	void ViewLacks(const FRecordset& View, const std::string& What, const std::string& Marks)
+	{
+		throw FMissingPart(View, What, Marks);
+	}
+
+	bool IsOwnChanges(const FRecordset& View)
+	{
+		return View.Get("key").AsStr() == OwnChangesKey;
+	}
+
+	FViewKind KindOf(const FRecordset& Root)
+	{
+		return {.Model = std::string(Root.Get("model").AsStr()), .Type = std::string(Root.Get("type").AsStr())};
 	}
 
 	bool IsExtension(const FRecordset& View)
@@ -383,9 +501,14 @@ namespace Strata::Core
 		return View;
 	}
 
-	std::vector<FLeftOutChange> CombineView(const Strata::FEnv& Env, const FRecordset& Primary, pugi::xml_document& Document)
+	std::vector<FLeftOutChange> CombineView(const Strata::FEnv& Env, const FRecordset& Primary, pugi::xml_document& Document, const FCombineAsked& Asked)
 	{
-		return FCombining(Env, Document).CombineAll(Primary);
+		return FCombining(Env, Document, Asked).CombineAll(Primary);
+	}
+
+	std::vector<FLeftOutChange> CombineMadeView(const Strata::FEnv& Env, const FViewKind& Kind, const std::string& Arch, const FRecordset& Own, pugi::xml_document& Document, const FCombineAsked& Asked)
+	{
+		return FCombining(Env, Document, Asked).CombineMade(Kind, Arch, Own);
 	}
 
 	namespace

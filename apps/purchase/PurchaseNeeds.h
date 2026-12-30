@@ -1,16 +1,12 @@
 // Buying what is needed: the rule by which a warehouse is supplied by its vendors, the draft orders that needs are put on,
-// and the least and the most a warehouse should have of a product. What the steps do is in PurchaseNeeds.cpp and
-// PurchaseReplenish.cpp.
+// and what buying adds to Inventory's replenishment rules (<stock/StockReplenish.h>). What the steps do is in
+// PurchaseNeeds.cpp and PurchaseReplenish.cpp.
 #pragma once
 
 #include "PurchaseStock.h"
 
-#define LOCTEXT_NAMESPACE "Purchase"
-
 namespace Purchase
 {
-	inline constexpr Strata::TMethod<bool()> Replenish{"action_replenish"};
-
 	// So much of a product that somebody needs, to be bought.
 	struct FNeed
 	{
@@ -21,15 +17,22 @@ namespace Purchase
 		Strata::FRecordset Company;
 		std::string Document;       // what asks for it, in words
 		Strata::FRecordset Waiting; // the moves that take the goods on once they are here
+		Strata::FRecordset Price;   // the vendor's price a replenishment rule names; none: the first that fits
+		Strata::FRecordset Place;   // where in the warehouse's stock it is kept in the end; none: anywhere
 	};
 	// Puts a need on the draft order for the product's vendor that is there, or on a new one. When nobody sells the product, moves
 	// that wait for it take it from stock, and a need that nothing waits for is refused in clear words.
 	// access: made as the system, whatever step raised the need; the order is a draft that only a buyer can confirm
-	void BuyFor(const FNeed& Need);
+	void BuyFor(const FNeed& Asked);
 	// The vendor's price a need of so much is bought by; empty when nobody sells the product.
 	Strata::FRecordset PriceFor(const Strata::FRecordset& Product, double Quantity, const Strata::FRecordset& Company);
+	// The vendor's price that `Named` (a replenishment rule, a Replenish window) says to buy at, while it is one of its
+	// product and the vendor is in use; or none.
+	Strata::FRecordset PriceNamedBy(const Strata::FRecordset& Named);
 	// Orders so much more on a line of a draft. A price its vendor charges follows the quantity, one typed by hand stays.
 	void AddToLine(const Strata::FRecordset& Line, double More);
+	// Hands a line of one request to another: the only way it leaves its order. The caller asked for both and keeps them.
+	void GiveLineTo(const Strata::FRecordset& Line, const Strata::FRecordset& Order);
 	// Adds a line to a draft for a need, filled in as any line is, at the prices of today where the order's own day is past.
 	Strata::FRecordset AddNeededLine(const Strata::FRecordset& Order, Strata::FVals Values);
 	// The moves that wait for what the lines bring are supplied by the receipts that now bring it, or by stock again once
@@ -39,10 +42,6 @@ namespace Purchase
 	// So much, in the product's own unit, that a line was to bring is not needed any more, for what `Document` names: taken off a
 	// draft, which says so in its notes, and told to the buyer of an order that went to its vendor already, as in Odoo.
 	void NeedLess(const Strata::FRecordset& Line, double Quantity, const std::string& Document);
-	// Orders at once what runs low because these confirmed moves take goods out of a warehouse, by the rules left to themselves,
-	// as Odoo's _trigger_scheduler; what cannot be ordered is told on its rule and holds up nothing.
-	// access: as the system, like every day's look at the rules; what is bought is a draft that only a buyer can confirm
-	void ReplenishAfter(const Strata::FRecordset& Moves);
 } // namespace Purchase
 
 // class StockRule(models.Model):
@@ -99,50 +98,61 @@ struct FNeedMove : Strata::TModel<FNeedMove>
 };
 
 // class StockWarehouseOrderpoint(models.Model):
-//     _name = 'stock.warehouse.orderpoint'
+//     _inherit = 'stock.warehouse.orderpoint'
 //
-// The least and the most a warehouse should have of a product.
-struct FReplenishRule : Strata::TModel<FReplenishRule>
+// Whom a replenishment rule buys from: what is missing is rounded to the vendor's unit and expected after their days.
+struct FBoughtByRule : Strata::TModel<FBoughtByRule>
 {
-	STRATA_MODEL_CLASS(FReplenishRule)
-	static constexpr auto _name = "stock.warehouse.orderpoint";
-	static constexpr auto _description = "Minimum Inventory Rule";
-	static constexpr auto _inherit = "mail.thread, mail.activity.mixin";
-	static constexpr auto _order = "warehouse_id, product_id, id";
+	STRATA_MODEL_CLASS(FBoughtByRule)
+	static constexpr auto _inherit = "stock.warehouse.orderpoint";
 
-	Strata::FChar Name = Char("name").String("Name").Readonly().Copy(false).Required().Default("New");
-	Strata::FBoolean Active = Boolean("active").String("Active").Default(true);
-	Strata::FMany2one ProductId = Many2one("product_id", "product.product").String("Product").Domain("[('type', '=', 'consu'), ('is_storable', '=', True)]").Required().Index().OnDelete(Strata::Cascade).CheckCompany();
-	Strata::FMany2one ProductUom = Many2one("product_uom", "uom.uom").String("Unit").Related("product_id.uom_id");
-	Strata::FMany2one WarehouseId = Many2one("warehouse_id", "stock.warehouse").String("Warehouse").Required().DefaultFrom("_default_warehouse").OnDelete(Strata::Cascade);
-	Strata::FMany2one CompanyId = Many2one("company_id", "res.company").String("Company").Related("warehouse_id.company_id").Store().Index();
-	Strata::FSelection Trigger = Selection("trigger", {{"auto", "Auto"}, {"manual", "Manual"}}).String("Trigger").Default("auto").Required().Help("Auto: looked at whenever goods are asked for, and every day. Manual: only when somebody presses Order.");
-	Strata::FFloat ProductMinQty = Float("product_min_qty").String("Min Quantity").Digits(Stock::QuantityDigits).Default(0.0).Required().Help("When less than this is forecasted, more is ordered.");
-	Strata::FFloat ProductMaxQty = Float("product_max_qty").String("Max Quantity").Digits(Stock::QuantityDigits).Default(0.0).Required().Help("As much is ordered as brings the forecast up to this.");
-	Strata::FFloat QtyForecast = Float("qty_forecast").String("Forecast").Digits(Stock::QuantityDigits).Compute("_compute_quantities").Depends({"product_id", "warehouse_id", "product_min_qty", "product_max_qty"}).DependsOnModels({"stock.quant", "stock.move", "purchase.order", "purchase.order.line", "product.supplierinfo"}).Help("On hand, with what is to come in, what is asked for on draft orders, and less what is to go out.");
-	Strata::FFloat QtyToOrder = Float("qty_to_order").String("To Order").Digits(Stock::QuantityDigits).Compute("_compute_quantities").Depends({"product_id", "warehouse_id", "product_min_qty", "product_max_qty"}).DependsOnModels({"stock.quant", "stock.move", "purchase.order", "purchase.order.line", "product.supplierinfo"});
-	Strata::FMany2one VendorId = Many2one("vendor_id", "res.partner").String("Vendor").Compute("_compute_quantities").Depends({"product_id", "warehouse_id", "product_min_qty", "product_max_qty"}).DependsOnModels({"stock.quant", "stock.move", "purchase.order", "purchase.order.line", "product.supplierinfo"}).Help("Who it would be bought from.");
+	Strata::FFloat QtyForecast = Float("qty_forecast").Depends({"product_id", "warehouse_id", "location_id", "product_min_qty", "product_max_qty", "supplier_id", "route_id", "replenishment_uom_id"}).DependsOnModels({"stock.quant", "stock.move", "purchase.order", "purchase.order.line", "product.supplierinfo", "res.partner"});
+	Strata::FFloat QtyToOrder = Float("qty_to_order").Depends({"trigger", "qty_to_order_manual", "product_id", "warehouse_id", "location_id", "product_min_qty", "product_max_qty", "supplier_id", "route_id", "replenishment_uom_id"}).DependsOnModels({"stock.quant", "stock.move", "purchase.order", "purchase.order.line", "product.supplierinfo", "res.partner"});
+	Strata::FDate DeadlineDate = Date("deadline_date").Depends({"product_id", "warehouse_id", "location_id", "product_min_qty", "supplier_id", "route_id", "replenishment_uom_id"}).DependsOnModels({"stock.quant", "stock.move", "product.supplierinfo", "res.partner"});
+	Strata::FMany2one VendorId = Many2one("vendor_id", "res.partner").String("Vendor").Compute("_compute_vendor").Depends({"product_id", "warehouse_id", "qty_to_order", "supplier_id", "route_id"}).DependsOnModels({"product.supplierinfo", "res.partner"}).Help("Who it would be bought from.");
+	Strata::FMany2one SupplierId = Many2one("supplier_id", "product.supplierinfo").String("Vendor Price").CheckCompany().Domain("[('product_id', '=', product_id)]").OnDelete(Strata::SetNull).Groups("purchase.group_purchase_user").Help("Whom it is bought from, and at which price. Empty: the first of the product's vendors that fits.");
 
-	Strata::FConstraint OnePerProduct = UniqueKey("product_warehouse_uniq", {"product_id", "warehouse_id"}, "A warehouse has one replenishment rule for each product.");
-	Strata::FConstraint LeastNotNegative = Check("product_min_qty_not_negative", Strata::FDomain{{.Field = "product_min_qty", .OperatorCode = ST_GE, .Value = 0.0}}, "The least quantity cannot be less than nothing.");
-
-	Strata::FRecordRule CompanyRule = Rule("stock_warehouse_orderpoint_company_rule", LOCTEXT("RuleOrderpointCompany", "Replenishment rules of the companies the user works in"), Strata::FDomain{{.Field = "company_id", .OperatorCode = ST_IN, .Value = Strata::UserCompanies}}).Global();
-
-	STRATA_METHOD("_default_warehouse", DefaultWarehouse)
-	Strata::FValue DefaultWarehouse_Implementation();
-	STRATA_METHOD("_compute_quantities", ComputeQuantities)
-	void ComputeQuantities_Implementation();
-	STRATA_CONSTRAINS("_check_limits", CheckLimits, "product_min_qty", "product_max_qty")
-	void CheckLimits_Implementation();
-	STRATA_CONSTRAINS("_check_product", CheckProduct, "product_id")
-	void CheckProduct_Implementation();
-	STRATA_METHOD("create", OnCreate)
-	Strata::FRecordset OnCreate_Implementation(Strata::FSuper Super, Strata::FVals Vals);
-	// Asks the rules of the warehouse for what is missing: bought, or brought from another warehouse.
-	STRATA_METHOD("action_replenish", ActionReplenish)
-	bool ActionReplenish_Implementation();
-	STRATA_METHOD("_cron_replenish", CronReplenish)
-	void CronReplenish_Implementation();
+	STRATA_METHOD("_compute_vendor", ComputeVendor)
+	void ComputeVendor_Implementation();
+	STRATA_CONSTRAINS("_check_supplier", CheckSupplier, "supplier_id", "product_id")
+	void CheckSupplier_Implementation();
+	STRATA_METHOD("_days_to_arrive", DaysToArrive)
+	double DaysToArrive_Implementation(double Quantity);
+	STRATA_METHOD("_sold_in_unit", SoldInUnit)
+	Strata::FRecordset SoldInUnit_Implementation(double Quantity);
 };
 
-#undef LOCTEXT_NAMESPACE
+// class ProductReplenish(models.TransientModel):
+//     _inherit = 'product.replenish'
+struct FBoughtByHand : Strata::TModel<FBoughtByHand>
+{
+	STRATA_MODEL_CLASS(FBoughtByHand)
+	static constexpr auto _inherit = "product.replenish";
+
+	Strata::FMany2one SupplierId = Many2one("supplier_id", "product.supplierinfo").String("Vendor Price").Domain("[('product_id', '=', product_id)]").OnDelete(Strata::Cascade).CheckCompany().Groups("purchase.group_purchase_user").Help("Whom to buy from. Empty: whom the warehouse's replenishment rule names, else the first of the product's vendors that fits.");
+
+	STRATA_ONCHANGE("_onchange_vendor", OnchangeVendor, "supplier_id")
+	void OnchangeVendor_Implementation();
+	// The vendor's price comes along with the need (PriceSaidFor in PurchaseNeeds.cpp).
+	STRATA_METHOD("launch_replenishment", LaunchAtPrice)
+	Strata::FVals LaunchAtPrice_Implementation(Strata::FSuper Super);
+	STRATA_METHOD("_open_what_was_made", OpenOrder)
+	Strata::FVals OpenOrder_Implementation(Strata::FSuper Super, Strata::FValue Since);
+	STRATA_METHOD("_days_until_there", DaysUntilThere)
+	double DaysUntilThere_Implementation();
+};
+
+// class ProductProduct(models.Model):
+//     _inherit = 'product.product'
+//
+// What requests for quotation ask for of a product, and how long its first vendor takes.
+struct FBoughtProduct : Strata::TModel<FBoughtProduct>
+{
+	STRATA_MODEL_CLASS(FBoughtProduct)
+	static constexpr auto _inherit = "product.product";
+
+	STRATA_METHOD("_asked_for_at", AskedForAt)
+	double AskedForAt_Implementation(Strata::FSuper Super, Strata::FRecordset Place);
+	STRATA_METHOD("_days_to_warehouse", DaysToWarehouse)
+	double DaysToWarehouse_Implementation(Strata::FRecordset Warehouse);
+};

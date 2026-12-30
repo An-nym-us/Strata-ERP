@@ -11,6 +11,8 @@ tests/fuzz/corpus/
 local/
 # The settings of a server on this computer: they hold its database password.
 strata.conf
+# but for the ones written at each release, which hold none (tools/versions.mjs)
+!tests/versions/*/strata.conf
 monitor/monitor.conf
 # its keys and password files, named in monitor.conf.example
 monitor/*.key
@@ -24,5 +26,6 @@ monitor/*password*
 /INDEX-symbols.md
 /INDEX-tests.md
 /REFERENCE.md
+/include/Strata/REFERENCE.md
 /research/
 /*-RESEARCH.md

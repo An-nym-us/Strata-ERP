@@ -10,8 +10,8 @@
 //   docs       the README and the roadmap agree with the code, their links lead somewhere,
 //              and the sections that must never be lost are there
 //   comments   every source file opens by saying what it is for (that sentence is its index entry)
-//   apps       every app's manifest names files that exist, and no method name is declared with two signatures,
-//              which would keep the app from being mounted
+//   apps       every app's manifest names files that exist, every model class is registered, and no method name is
+//              declared with two signatures, which would keep the app from being mounted
 //   access     the host reads storage only where a comment says which access check covers it;
 //              lists the models no access row names (administrators only)
 //   repeats    no block of code is written twice
@@ -21,7 +21,7 @@
 //              those listed in tools/lists/long-functions.txt, which were when the rule came: none is added to
 //              that list and none on it grows (`--shorter` takes off what was split since)
 //   memory     no C++ of the host, the SDK or the apps holds memory by hand (new, delete, malloc, free) but in the
-//              files tools/lists/own-memory.txt names, each with its reason
+//              files tools/lists/own-memory.txt names, each with its reason; and none goes over a view of a list that is gone
 //   bytes      no whole structure is sent, saved or compared as bytes: a structure's unused bytes hold whatever was there before.
 //              A place that is right says why (`// bytes: <why>`); TextOver() takes only what has none (SdkMemory.h)
 //   warnings   no warning of a compiler or an analyzer is switched off, turned down or shown without stopping the build, in our
@@ -42,12 +42,14 @@
 //              changed to a clearer one; those there were when the rule came are in tools/lists/short-names.txt
 //   parts      no part of the framework uses one that is built on it (tools/parts.mjs)
 //   unused     every function, type and key of the host, the SDK and the apps, every export and style class of
-//              the client is used by something (tools/unused.mjs)
+//              the client is used by something, and a file that names a namespace for its texts has one (tools/unused.mjs)
 //   open       OPEN.md, the one list of what is not done, is in step with ROADMAP.md; a new problem says its state
 //   fixed      a problem ROADMAP.md calls Fixed names no test or fuzz target the tree lacks; one whose fix is on a branch
 //              or in a commit that is not in this line is named beside the check, and is open in OPEN.md (tools/fixed.mjs)
 //   plan       PLAN.md has one thing under way, a stage for every heading of OPEN.md, and a name for every item of its work
 //   interface  Abi.h was only added to since the interfaces in tests/released, so apps in use run as they are
+//   versions   nothing docs/STABILITY.md promises was taken away without its word in CHANGES.md, or before its time, and
+//              docs/VERSIONS.md, what each version changed, is in step (tools/versions.mjs)
 //   frozen     in an app lane (branch app/<name>) nothing but its apps and their tests changed: the engine is read-only
 //              while apps are made, and the engine agent changes it (tools/frozen.mjs)
 //   pinned     the code in third_party is the release each library was taken in as, file by file, and the web client's
@@ -91,19 +93,22 @@ import { interfaceProblems } from './interface.mjs'
 import { clangFormat, cppSymbols, crypticNames, filesLike, fuzzInput, hasNotes, isCpp, isScript, projectFiles, purposeOf, read, readNote, root, toolsetBin } from './lib.mjs'
 import { partProblems } from './parts.mjs'
 import { pinnedProblems } from './pinned.mjs'
-import { STORE_READ_METHODS, declaredMethods, handWrittenMemory, heapSorts, methodSignatureProblems, programEndings, shownListProblems, silencedWarningProblems, storeMethodProblems, storeReadMethods, uncountedReads, unlistedTestProblems, unmarkedReads, wholeStructuresAsBytes } from './rules.mjs'
+import { STORE_READ_METHODS, declaredMethods, handWrittenMemory, heapSorts, methodSignatureProblems, programEndings, shownListProblems, silencedWarningProblems, storeMethodProblems, storeReadMethods, uncountedReads, unlistedTestProblems, unmarkedReads, unregisteredModels, viewsOfListsGone, wholeStructuresAsBytes } from './rules.mjs'
 import { SHOWN_LIST } from './shown.mjs'
-import { unusedCpp, unusedInClient } from './unused.mjs'
+import { unusedCpp, unusedInClient, unusedNamespaces } from './unused.mjs'
+import { versionProblems } from './versions.mjs'
 
 const all = process.argv.includes('--all')
 const files = projectFiles()
 const results = []
+// The first lines of a list, and how many it leaves out: a cut nobody is told of reads like the whole list.
+const firstOf = (lines, most) => (lines.length > most ? [...lines.slice(0, most), `and ${lines.length - most} more`] : lines)
 const report = (name, problems, note = '') => {
   results.push({ name, ok: problems.length === 0, problems, note })
   if (all) {
     // The long run says each part as it ends: if a later part stops the script, what came before is not lost.
     console.log(`${problems.length ? 'FAIL' : 'ok  '}  ${name}`)
-    for (const problem of problems.slice(0, 25)) {
+    for (const problem of firstOf(problems, 30)) {
       console.log(`        ${problem}`)
     }
   }
@@ -134,6 +139,9 @@ report('fixed', fixedProblems(), fixedNote())
 
 // ---- interface --------------------------------------------------------------------------
 report('interface', interfaceProblems())
+
+// ---- versions ---------------------------------------------------------------------------
+report('versions', versionProblems())
 
 // ---- frozen -----------------------------------------------------------------------------
 report('frozen', frozenProblems())
@@ -219,6 +227,7 @@ report('pinned', pinnedProblems())
         problems.push(`${manifest} lists ${data}, which does not exist`)
       }
     }
+    problems.push(...unregisteredModels(files.filter((file) => file.startsWith(`${folder}/`) && isCpp(file)).map((file) => ({ file, text: read(file) }))))
     for (const listed of files.filter((file) => file.startsWith(`${folder}/`) && /\/(data|views)\/[^/]+\.(xml|csv)$/u.test(file))) {
       if (!(app.data || []).includes(listed.slice(folder.length + 1))) {
         problems.push(`${listed} is not listed in ${manifest}, so it is never loaded`)
@@ -431,7 +440,7 @@ const npm = (args) => spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm'
 if (existsSync(join(root, 'client', 'node_modules'))) {
   const run = npm(['test'])
   const passed = /pass (\d+)/u.exec(run.stdout || '')
-  report('client', run.status === 0 ? [] : (run.stdout + run.stderr).split('\n').filter((line) => /not ok|✖|Error/u.test(line)).slice(0, 10), passed ? `${passed[1]} tests` : '')
+  report('client', run.status === 0 ? [] : firstOf((run.stdout + run.stderr).split('\n').filter((line) => /not ok|✖|Error/u.test(line)), 10), passed ? `${passed[1]} tests` : '')
 } else {
   // With --all the client is built and its screens walked: without its packages neither can be, and that is a failure,
   // not a skip (the walk then only said that the server stopped).
@@ -449,7 +458,7 @@ if (existsSync(join(root, 'client', 'node_modules'))) {
   } else {
     const run = spawnSync(process.execPath, ['--import', './client/tests/client-loader.mjs', '--test', ...tests], { cwd: root, encoding: 'utf8' })
     const passed = /pass (\d+)/u.exec(run.stdout || '')
-    report('editors', run.status === 0 ? [] : (run.stdout + run.stderr).split('\n').filter((line) => /not ok|✖|Error/u.test(line)).slice(0, 10), passed ? `${passed[1]} tests` : '')
+    report('editors', run.status === 0 ? [] : firstOf((run.stdout + run.stderr).split('\n').filter((line) => /not ok|✖|Error/u.test(line)), 10), passed ? `${passed[1]} tests` : '')
   }
 }
 
@@ -458,7 +467,7 @@ if (existsSync(join(root, 'client', 'node_modules'))) {
 {
   const run = spawnSync(process.execPath, ['--test', join(root, 'tools', 'tests', '*.test.mjs')], { cwd: root, encoding: 'utf8' })
   const passed = /pass (\d+)/u.exec(run.stdout || '')
-  report('tools', run.status === 0 ? [] : (run.stdout + run.stderr).split('\n').filter((line) => /not ok|✖|Error|^\s+[+-] /u.test(line)).slice(0, 30), passed ? `${passed[1]} tests` : '')
+  report('tools', run.status === 0 ? [] : firstOf((run.stdout + run.stderr).split('\n').filter((line) => /not ok|✖|Error|^\s+[+-] /u.test(line)), 28), passed ? `${passed[1]} tests` : '')
 }
 
 // ---- build (with --all) -----------------------------------------------------------------
@@ -472,7 +481,7 @@ function testScript(args, problems, notes) {
   notes.push(...said.flatMap((line) => lack.exec(line)?.[0] ?? (/checks, \d+ failed|skipped|\d+ findings/u.test(line) ? line : [])))
   const lines = said.filter((line) => !lack.test(line))
   if (run.status !== 0) {
-    problems.push(...lines.filter((line) => /FAIL|error|failed|no result|went through|Sanitizer|runtime error|^#\d|^SUMMARY/u.test(line) && !/, 0 failed/u.test(line)).slice(0, 25), `tools/test.ps1 ${args.join(' ')} did not pass`)
+    problems.push(...firstOf(lines.filter((line) => /FAIL|error|failed|no result|went through|Sanitizer|runtime error|^#\d|^SUMMARY/u.test(line) && !/, 0 failed/u.test(line)), 25), `tools/test.ps1 ${args.join(' ')} did not pass`)
   }
 }
 
@@ -482,7 +491,7 @@ if (all) {
   if (existsSync(join(root, 'client', 'node_modules'))) {
     const built = npm(['run', 'build'])
     if (built.status !== 0) {
-      problems.push('the web client does not build', ...(built.stdout + built.stderr).split('\n').filter((line) => /error/iu.test(line)).slice(0, 5))
+      problems.push('the web client does not build', ...firstOf((built.stdout + built.stderr).split('\n').filter((line) => /error/iu.test(line)), 5))
     }
   }
   if (process.platform === 'win32') {
@@ -657,7 +666,7 @@ if (all) {
   if (process.platform === 'win32') {
     const run = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'tools', 'fuzz.ps1'), '-Seconds', '30'], { cwd: root, encoding: 'utf8' })
     const lines = (run.stdout || '').split('\n').map((line) => line.trim()).filter(Boolean)
-    report('fuzz', run.status === 0 ? [] : [...lines.filter((line) => /FIND|error|saved:|log:/u.test(line)).slice(0, 20), 'tools/fuzz.ps1 found something'], lines.filter((line) => /^fuzz: /u.test(line)).join('; '))
+    report('fuzz', run.status === 0 ? [] : [...firstOf(lines.filter((line) => /FIND|error|saved:|log:/u.test(line)), 20), 'tools/fuzz.ps1 found something'], lines.filter((line) => /^fuzz: /u.test(line)).join('; '))
   } else {
     report('fuzz', [], 'skipped: the fuzz programs are built with cl so far')
   }
@@ -767,7 +776,7 @@ function shorten(listFile, head, known, now) {
   const allowed = new Set(read('tools/lists/own-memory.txt').split('\n').filter((line) => line && !line.startsWith('#')).map((line) => line.split(' ')[0]))
   const problems = []
   for (const file of files.filter((one) => /^(src|apps|include)\/.*\.(cpp|h)$/u.test(one) && !allowed.has(one))) {
-    problems.push(...handWrittenMemory(file, read(file)))
+    problems.push(...handWrittenMemory(file, read(file)), ...viewsOfListsGone(file, read(file)))
   }
   for (const file of allowed) {
     if (!files.includes(file)) {
@@ -910,13 +919,13 @@ report('parts', partProblems())
 
 // ---- unused -----------------------------------------------------------------------------
 // Code nobody uses goes, instead of being kept for later (the owner, 2026-12-12: no bloat).
-report('unused', [...unusedCpp(), ...unusedInClient()])
+report('unused', [...unusedCpp(), ...unusedInClient(), ...unusedNamespaces()])
 
 // ---- say it -----------------------------------------------------------------------------
 console.log('')
 for (const result of results) {
   console.log(`${result.ok ? 'ok  ' : 'FAIL'}  ${result.name.padEnd(8)} ${result.note}`)
-  for (const problem of result.problems.slice(0, 25)) {
+  for (const problem of firstOf(result.problems, 30)) {
     console.log(`        ${problem}`)
   }
   if (result.problems.length > 25) {

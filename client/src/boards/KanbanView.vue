@@ -3,7 +3,7 @@
 // group: cards are dragged between them and into a new order, columns fold, move, and are made and
 // renamed by whoever may. A column loads more cards as one scrolls it, and a board one comes back
 // to is as it was left. Not grouped, the cards fill the screen.
-import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef } from 'vue'
+import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch } from 'vue'
 
 import { api } from '../server/api.js'
 import { useDebugScreen } from '../debug/debug-screen.js'
@@ -11,6 +11,7 @@ import { changesInPlace } from '../shared/change-in-place.js'
 import { and, inGroup, or } from '../shared/domain.js'
 import { device } from '../shared/device.js'
 import { dragFrom } from '../shared/drag.js'
+import { catalogOf } from './catalog.js'
 import { PAGE, barOf, boardParts, columnsOf, keepBoard, keptBoard, placeAt, takeProgress } from './kanban.js'
 import { followAction } from '../shared/actions.js'
 import { formatNumber } from '../server/moments.js'
@@ -569,7 +570,13 @@ export default {
     }
 
     const everyCard = () => [...new Set(data.columns.flatMap((column) => column.records.map((record) => record.id)))]
-    const openCard = (record) => (parts.opens ? search.openFrom(record.id, parts.opens) : search.open(record.id, everyCard()))
+    // Opened from an order, a press on a product puts one more of it there.
+    const catalog = parts.catalogOf && action.active ? catalogOf(parts.catalogOf, action.active) : null
+    if (catalog) {
+      watch(everyCard, (ids) => catalog.show(ids))
+    }
+    const openRecord = (record) => (parts.opens ? search.openFrom(record.id, parts.opens) : search.open(record.id, everyCard()))
+    const openCard = (record) => (catalog ? catalog.add(record.id, 1) : openRecord(record))
     const press = async (record, attrs) => {
       data.menu = null
       if (attrs.type === 'open' || attrs.type === 'edit') {
@@ -587,7 +594,7 @@ export default {
         await refresh()
       }
     }
-    provide('board', { fields, may, names: action.names, change, press })
+    provide('board', { fields, may, names: action.names, change, press, catalog })
     const NEAR = 400 // how far from a column's end its next cards are asked for, in pixels
     const scrolled = (event, column) => {
       const { scrollHeight, scrollTop, clientHeight } = event.target

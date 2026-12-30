@@ -37,27 +37,70 @@ namespace Strata::Core
 			return bDeclares || std::ranges::find(Field.Apps, App) != Field.Apps.end();
 		}
 
+		// The records with a value in this column (ST_NE), or with none (ST_EQ).
+		FStoreTerm WithValue(const FField& Field, uint32_t OperatorCode)
+		{
+			FStoreTerm Term;
+			Term.Column = Field.Column;
+			Term.OperatorCode = OperatorCode;
+			return Term;
+		}
+
 		// Whether no record of a model has a value in this column.
 		bool IsEmptyInAll(FEnv& Env, const FModelClass& Model, const FField& Field)
 		{
-			FStoreTerm Valued;
-			Valued.Column = Field.Column;
-			Valued.OperatorCode = ST_NE;
-			return Env.Store().Count(Model.Table, {Valued}, 1) == 0; // access: none, whether any record has a value
+			return Env.Store().Count(Model.Table, {WithValue(Field, ST_NE)}, 1) == 0; // access: none, whether any record has a value
+		}
+
+		FRow DefaultsOf(FEnv& Env, const FModelClass& Model, const std::vector<const FField*>& Fields)
+		{
+			const FVals Defaults = Base::DefaultGet(Strata::FEnv(Env.Raw())[Model.NameText]);
+			FRow Values;
+			for (const FField* const Each : Fields)
+			{
+				const FField& Field = RequirePointed(Each);
+				Values.emplace_back(Field.Column, Checked(&Model, Field, Defaults.Get(NameToText(Field.Name)).Raw));
+			}
+			return Values;
+		}
+
+		// Gives these fields their defaults in the records that meet the conditions. They are only worked out once there is such a
+		// record: of a new model there is none, and what works them out may look for records its app has not brought yet.
+		void SetDefaults(FEnv& Env, const FModelClass& Model, const std::vector<const FField*>& Fields, const std::vector<FStoreTerm>& Among)
+		{
+			if (Fields.empty()) // untested (never so): no values are written to every record
+			{
+				return;
+			}
+			FRow Values;
+			// access: none, a new column is filled for every record
+			Env.Store().ForEachBatch(Model.Table, Among, [&](const std::vector<st_id>& Ids)
+			{
+				if (Values.empty()) // untested (always so): the same defaults, worked out again for every batch
+				{
+					Values = DefaultsOf(Env, Model, Fields);
+				}
+				Env.Store().Update(Model.Table, Ids, Values);
+			});
 		}
 	} // namespace
 
-	void FillDefaults(FEnv& Env, const std::string& App, const FRegistry* Before, std::set<const FField*>& Filled)
+	bool FFilling::IsBack(const FModelClass& Model, const FField& Field) const
+	{
+		return Kept.contains({Model.Table, Field.Column});
+	}
+
+	void FillDefaults(FEnv& Env, const std::string& App, const FRegistry* Before, FFilling& Filling)
 	{
 		for (const auto& Model : Env.ModelRegistry->AllModels())
 		{
-			const FModelClass* Old = (Before != nullptr) ? Before->Get(Model->Name) : nullptr;
-			if (Model->bAbstract || ((Before != nullptr) && (Old == nullptr))) // untested (without "(Before && !Old)"): a new model has no records yet
+			if (Model->bAbstract)
 			{
 				continue;
 			}
+			const FModelClass* Old = (Before != nullptr) ? Before->Get(Model->Name) : nullptr;
 			const auto WasThere = [Old](const FField& Field)
-			{ return std::ranges::any_of(Field.Formerly, [Old](const std::string& Former)
+			{ return Old->Find(Field.Name) >= 0 || std::ranges::any_of(Field.Formerly, [Old](const std::string& Former)
 			  { return Old->Find(MakePermanentName(Former)) >= 0; }); };
 			const bool bDeclares = Declares(App, *Model);
 			std::vector<const FField*> New;
@@ -68,29 +111,27 @@ namespace Strata::Core
 					continue;
 				}
 				const bool bHasDefault = (Field.DefaultMethodId != 0U) || !Model->Defaults.at(Field.Slot).IsNull();
-				if (bHasDefault && !Field.bInherited && !IsMany(Field.Type) && ((Old != nullptr) ? Old->Find(Field.Name) < 0 && !WasThere(Field) : IsEmptyInAll(Env, *Model, Field)) && Filled.insert(&Field).second)
+				if (!bHasDefault || Field.bInherited) // a list of records never has one
+				{
+					continue;
+				}
+				if (Filling.IsBack(*Model, Field))
+				{
+					if (Field.Required())
+					{ // records saved while it was gone have no value, and could not be saved again without one
+						SetDefaults(Env, *Model, {&Field}, {WithValue(Field, ST_EQ)});
+					}
+				}
+				else if ((Old != nullptr ? !WasThere(Field) : IsEmptyInAll(Env, *Model, Field)) && Filling.Filled.insert(&Field).second)
 				{
 					New.push_back(&Field);
 				}
 			}
-			if (New.empty()) // untested (never so): no values are written to every record
-			{
-				continue;
-			}
-			const FVals Defaults = Base::DefaultGet(Strata::FEnv(Env.Raw())[Model->NameText]);
-			FRow Values;
-			for (const FField* const Each : New)
-			{
-				const FField& Field = RequirePointed(Each);
-				Values.emplace_back(Field.Column, Checked(Model.get(), Field, Defaults.Get(NameToText(Field.Name)).Raw));
-			}
-			// access: none, a new column is filled for every record
-			Env.Store().ForEachBatch(Model->Table, {}, [&](const std::vector<st_id>& Ids)
-			{ Env.Store().Update(Model->Table, Ids, Values); });
+			SetDefaults(Env, *Model, New, {});
 		}
 	}
 
-	void FillComputed(FEnv& Env, const std::string& App, const FRegistry* Before, std::set<const FField*>& Filled)
+	void FillComputed(FEnv& Env, const std::string& App, const FRegistry* Before, FFilling& Filling)
 	{
 		FFilledFields::FByModel Large; // of tables of more records than are held in memory at once
 		for (const auto& Model : Env.ModelRegistry->AllModels())
@@ -106,8 +147,9 @@ namespace Strata::Core
 					continue;
 				}
 				const FField* const Was = (Old != nullptr) ? Old->FieldNamed(Field.Name) : nullptr;
-				const bool bFill = (Before != nullptr) && ((Was == nullptr) || Was->ComputeName != Field.ComputeName || Was->Depends != Field.Depends);
-				if ((bFill || (!IsMany(Field.Type) && IsEmptyInAll(Env, *Model, Field))) && Filled.insert(&Field).second)
+				const bool bGiven = Field.bOverwritable && Filling.IsBack(*Model, Field); // people may have given the values it kept themselves
+				const bool bFill = (Before != nullptr) && !bGiven && ((Was == nullptr) || Was->ComputeName != Field.ComputeName || Was->Depends != Field.Depends);
+				if ((bFill || IsEmptyInAll(Env, *Model, Field)) && Filling.Filled.insert(&Field).second)
 				{
 					New.push_back(Slot);
 				}

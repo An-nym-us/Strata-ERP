@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The window that asks for a combination, one choice after the other. -->
+<odoo>
+    <record id="view_product_choice_form" model="ir.ui.view">
+        <field name="name">product.choice.form</field>
+        <field name="model">product.choice</field>
+        <field name="arch" type="xml">
+            <form string="Choose a Combination">
+                <sheet>
+                    <group>
+                        <field name="family_id" readonly="1"/>
+                        <field name="chosen_ids" widget="many2many_tags" readonly="1" invisible="not chosen_ids"/>
+                        <field name="value_id" domain="[('id', 'in', possible_ids)]"/>
+                        <field name="words" readonly="1" invisible="not words"/>
+                    </group>
+                    <field name="possible_ids" widget="many2many_tags" invisible="1"/>
+                </sheet>
+                <footer>
+                    <button name="action_next" string="Next" type="object" class="btn-primary"/>
+                    <button string="Cancel" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

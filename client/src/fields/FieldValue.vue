@@ -9,7 +9,7 @@ import { dueOf } from '../chatter/chatter.js'
 import { addressOf, look } from '../files/files.js'
 import { formatNumber } from '../server/moments.js'
 import { formatValue, hoursText, precisionOf } from '../shared/format.js'
-import { markOf } from '../shared/states.js'
+import { markOf, pillTone } from '../shared/states.js'
 import { nameOf, tintOf } from '../shared/store.js'
 import { t } from '../shared/texts.js'
 import { remaining } from '../shared/words.js'
@@ -58,7 +58,7 @@ export default {
     // A star pressed again goes one down, as in Odoo.
     const star = (at) => canChange.value && set(level.value === at + 1 ? props.field.selection[at].value : levels.value[at].value)
     const toggle = () => (open.value = canChange.value && !open.value)
-    return { formatNumber, addressOf, look, files, widget, canChange, open, ids, label, people, levels, level, days, due, choiceOf, text, set, star, toggle, markOf, tintOf, FACES, TINTS, t }
+    return { formatNumber, addressOf, look, files, widget, canChange, open, ids, label, people, levels, level, days, due, choiceOf, text, set, star, toggle, markOf, pillTone, tintOf, FACES, TINTS, t }
   },
 }
 </script>
@@ -89,5 +89,6 @@ export default {
   <span v-else-if="widget === 'kanban_color_picker' || widget === 'color_picker'" class="swatches" @click.stop>
     <button v-for="at in TINTS" :key="at" class="swatch" :class="[`tint-${at - 1}`, {on: (value || 0) % TINTS === at - 1}]" type="button" :disabled="!canChange" :aria-label="t('Colour {0}', at - 1)" @click.stop="set(at - 1)" />
   </span>
+  <span v-else-if="widget === 'badge' && text" class="pill" :class="pillTone(attrs, value, record)">{{ text }}</span>
   <template v-else>{{ text }}</template>
 </template>

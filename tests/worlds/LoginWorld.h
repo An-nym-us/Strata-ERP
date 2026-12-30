@@ -24,6 +24,20 @@ inline void AsSystem(const std::function<void(Strata::FEnv&)>& Body)
 	Strata::FEnv Env(Handle.get());
 	Body(Env);
 }
+// The notices for the operator of this kind, as "<times>: <notice>".
+inline FStrings NoticesOf(const char* Kind)
+{
+	FStrings Out;
+	AsSystem([&](Strata::FEnv& Env)
+	{
+		for (const Strata::FRecordset&& Notice : Strata::Base::Search(Env["ir.notice"], Strata::FDomain{{.Field = "kind", .OperatorCode = ST_EQ, .Value = Kind}}.OrderBy("id")))
+		{
+			Out.push_back(std::to_string(Notice.Get("times").AsInt()) + ": " + std::string(Notice.Get("name").AsStr()));
+		}
+	});
+	return Out;
+}
+
 // Puts a value into a table past every check, as another program, or a database brought from
 // elsewhere, could have.
 inline void PutRaw(const char* Table, st_id Id, const char* Column, const Strata::FValue& Value)

@@ -73,7 +73,7 @@ export default {
     }
     onMounted(() => start(route.params.tag))
     watch(() => route.params.tag, start)
-    onBeforeRouteLeave(leaveWithChanges)
+    onBeforeRouteLeave(() => leaveWithChanges(true))
     onBeforeUnmount(stop)
     return { place, problem, loading, t }
   },

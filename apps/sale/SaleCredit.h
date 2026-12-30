@@ -12,7 +12,7 @@ namespace Sale
 	bool IsSwitchedOn(const Strata::FRecordset& Company, std::string_view Setting);
 	// What a customer may owe a company: their own limit, or the one of whoever has none. 0: any amount.
 	double CreditLimitOf(const Strata::FRecordset& Customer, const Strata::FRecordset& Company);
-	// What a customer, with everybody of their company, confirmed and was not invoiced for.
+	// What a customer, with everybody of their company, confirmed and was not invoiced for, in the company's currency.
 	double NotInvoiced(const Strata::FRecordset& Customer, const Strata::FRecordset& Company);
 } // namespace Sale
 

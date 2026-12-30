@@ -247,6 +247,49 @@ namespace
 			CHECK(!Behind());
 		});
 
+		Run("strata views: the screens changed in the browser are listed and taken back from the console, and nothing else is", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("databases are PostgreSQL's");
+				return;
+			}
+			const FServedWorld World;
+			const auto Views = [&](const FStrings& More)
+			{
+				FStrings Words = WordsFor("views", World.Name, World.Own.Path);
+				Words.insert(Words.end(), More.begin(), More.end());
+				const Core::FProgramResult Result = Core::RunToEnd(StrataProgram(), Words, {}, "", []
+				{ return true; });
+				std::string Said;
+				for (const std::string& Line : Result.Lines)
+				{
+					Said += Line;
+					Said += '\n';
+				}
+				return std::pair(Result.Code, Said);
+			};
+			World.SetPassword();
+			CHECK(Has(Views({}).second, "no screen was changed"));
+			const auto [NoWord, Usage] = Views({"--take-back"});
+			CHECK(NoWord != 0 && Has(Usage, "strata views [<apps-folder>]"));
+			{
+				FStarted Server(World.Words());
+				const FJsonDoc Change{{"model", "res.partner"}, {"view_type", "form"}, {"version", 0}, {"arch", R"(<xpath expr="/form" position="inside"><p>Hello</p></xpath>)"}};
+				const Server::FReply Saved = World.Ask("POST", "/api/debug/view/save", Change, World.LogIn(Server));
+				CHECK_EQ(Saved.Status == 200 ? "" : Saved.Body, "");
+			}
+			const auto [Listed, Lines] = Views({});
+			CHECK(Listed == 0 && Has(Lines, "  res.partner  form  1 change, last by "));
+			const auto [Wrong, Why] = Views({"--take-back", "1"}); // a view of base's, which is nobody's change
+			CHECK(Wrong != 0 && Has(Why, "no screen is changed under the number 1"));
+			CHECK(Has(Views({}).second, "1 change"));
+			const std::string Before = Lines.substr(0, Lines.find("  res.partner")); // the last word of it is the number
+			const auto [Gone, Said] = Views({"--take-back", Before.substr(Before.rfind('\n') + 1)});
+			CHECK(Gone == 0 && Has(Said, "1 screen is as the apps ship it again"));
+			CHECK(Has(Views({}).second, "no screen was changed"));
+		});
+
 		Run("serve: a new database is prepared for the administrator it is told, and not at all for one without a login (579)", []
 		{
 			if (!OnPostgres())

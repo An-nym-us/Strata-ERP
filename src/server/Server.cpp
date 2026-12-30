@@ -22,6 +22,7 @@
 #include "records/Connections.h"
 #include "records/Files.h"
 #include "server/Certificate.h"
+#include "server/DeprecatedUse.h"
 #include "server/FormBody.h"
 #include "server/Gate.h"
 #include "server/HttpEdge.h"
@@ -235,11 +236,14 @@ namespace Strata::Server
 		// Outside what is done again after a clash with somebody else's work: every try is a part of the same request's time.
 		const Core::FWorkMeasure Measure{std::chrono::seconds(Core::GWholeRequestSeconds.load())};
 		LimitDemoWriting();
-		return AnswerOrProblem(Method + " " + Path, [&]
+		FDeprecatedUse Uses;
+		FReply Out = AnswerOrProblem(Method + " " + Path, [&]
 		{
 			Core::FWorkMeasure::AnswerIs(0); // a try before this one is gone, with its answer
 			return Answer(Method, Path, Body, In, bCounted);
 		});
+		Uses.Say(Out, Path);
+		return Out;
 	}
 
 	// How long after the start a certificate is first asked for: the server answers the certificate authority by then.

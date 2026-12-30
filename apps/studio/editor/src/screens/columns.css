@@ -1,0 +1,23 @@
+/* The columns of the lines on a form (LineColumns.vue) and the settings of a whole screen (ScreenSettings.vue). */
+
+.st-of-lines { display: flex; flex-direction: column; gap: 12px; }
+.st-of-lines > .st-button, .st-of-lines .st-part-body > .st-button { align-self: flex-start; }
+.st-of-lines:focus { outline: 0; }
+.st-of-lines:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 3px; }
+.st-column-rows { display: flex; flex-direction: column; gap: 5px; }
+.st-column { display: flex; align-items: center; min-height: 34px; background: var(--ground); border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.st-column:hover, .st-column:focus-within { border-color: var(--accent); }
+.st-column > button { background: none; border: 0; cursor: pointer; }
+.st-column > .st-grip { cursor: grab; }
+.st-column-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 5px 8px; text-align: start; }
+.st-column-name span { min-width: 0; overflow-wrap: anywhere; }
+.st-column-name small { display: block; font-size: 12px; color: var(--ink-soft); }
+.st-column-name .st-icon { color: var(--accent); }
+.st-column-eye { position: relative; flex: none; display: grid; place-items: center; width: 34px; align-self: stretch; color: var(--ink-soft); }
+.st-column-eye:hover:not(:disabled) { color: var(--accent); }
+.st-column-eye:disabled { opacity: .35; cursor: default; }
+.st-column :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius); }
+/* Nobody sees it: its name is pale, and there is a line through the eye. */
+.st-column.off .st-column-name > * { opacity: .55; }
+.st-column.off .st-column-eye::after { content: ''; position: absolute; width: 20px; height: 2px; background: currentColor; rotate: -45deg; }
+.st-column-rows > .st-line-landing { margin-block: -3.5px; }

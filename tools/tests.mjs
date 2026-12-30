@@ -2,6 +2,8 @@
 //
 //   node tools/tests.mjs <strata_tests program>               every test
 //   node tools/tests.mjs <program> --match "companies|access"  only tests whose name holds one of these words
+//   node tools/tests.mjs <program> --part 2/4                  the second of four parts of them: four computers share a run
+//   node tools/tests.mjs <program> --progress                  says after every hundred tests how many are done
 //   node tools/tests.mjs <program> --accept                    write tests/snapshots as the product is now, and the texts of a new release (tests/released)
 //   anything after "--" goes to the test program itself (-- --apps <folder>)
 //
@@ -333,6 +335,16 @@ export async function inParallel(jobs, atOnce) {
   return results
 }
 
+// The part of `list` that `part` ('2/4', the second of four) names: every fourth of them from the second on, so that tests which
+// stand together, and take equally long, are shared out. All parts together are the whole list, each of it once.
+export function partOf(part, list) {
+  const [, at, of] = /^([1-9]\d*)\/([1-9]\d*)$/u.exec(part || '') || []
+  if (!at || Number(at) > Number(of)) {
+    throw new Error(`"${part || ''}" is no part: the second of four is 2/4`)
+  }
+  return list.filter((_, index) => index % Number(of) === Number(at) - 1)
+}
+
 // Once before a run of tests on PostgreSQL, the program clears what runs that are over left there (a crashed test, a check
 // that was stopped: 403), writes PostgreSQL's own tables of tables anew when they have grown (325), and says what the server
 // lacks for this many tests at once.
@@ -370,19 +382,25 @@ async function main() {
   const accept = own.includes('--accept')
   const env = { ...process.env, STRATA_ACCEPT: accept ? '1' : '' } // only said here: no setting left behind accepts anything
   if (!program) {
-    console.log('usage: node tools/tests.mjs <strata_tests program> [--match <words>] [--accept] [--slow] [-- <arguments for it>]')
+    console.log('usage: node tools/tests.mjs <strata_tests program> [--match <words>] [--part <n>/<of>] [--accept] [--slow] [--progress] [-- <arguments for it>]')
     return 2
   }
   tidyCatalog(program, env)
   const names = listTests(program, passed)
   const matched = own.includes('--match') ? chosenBy(own[own.indexOf('--match') + 1], names) : names
-  const wanted = new Set(accept ? names.filter((name) => /^(snapshot|released): /u.test(name)) : matched)
-  const chosen = names.map((name, at) => ({ name, at })).filter((test) => wanted.has(test.name))
+  const wanted = new Set(accept ? names.filter((name) => /^(snapshot|promise|released): /u.test(name)) : matched)
+  const all = names.map((name, at) => ({ name, at })).filter((test) => wanted.has(test.name))
+  const chosen = own.includes('--part') ? partOf(own[own.indexOf('--part') + 1], all) : all
+  let done = 0
   const results = await inParallel(
     chosen.map((test) => async () => {
       const result = await runTest(program, test.at, passed, env)
       if (result.crashed || testFailed(result)) {
         console.log(whatFailed(result, test.name)) // as it happens: a long run is not waited out to mend the first
+      }
+      done += 1
+      if (own.includes('--progress') && done % 100 === 0) {
+        console.log(`  ${done} of ${chosen.length} tests are done`)
       }
       return result
     }),

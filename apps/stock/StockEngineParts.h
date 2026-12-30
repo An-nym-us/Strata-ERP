@@ -4,8 +4,11 @@
 
 #include "StockMoves.h"
 
+#include <cstddef>
+#include <functional>
 #include <initializer_list>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -17,6 +20,8 @@ namespace StockEngine
 	inline constexpr double QuantityStep = 0.0001;
 
 	bool IsAboutZero(double Amount) noexcept;
+	// Whether the values give one of these fields.
+	bool GivesAny(const Strata::FVals& Vals, Strata::TListView<const std::string_view> Fields);
 	std::string StateOf(const Strata::FRecordset& One);
 	bool IsFinished(const Strata::FRecordset& One);
 	// Those of the records neither done nor cancelled.
@@ -56,6 +61,33 @@ namespace StockEngine
 	// Refuses unless the environment's user may read every one of the records, in words that name none of them: a refusal
 	// shows no record the user may not see.
 	void RequireSeen(const Strata::FRecordset& Records);
+	// While it lives, a record its user was asked for is not asked for again at each part of the step, but once more at the end,
+	// after every wait: the step then calls AskAgain inside its transaction, which refuses, and so undoes it, if a record is out
+	// of their sight by then. One inside another of the same person leaves both to that one.
+	class FAskingOnce
+	{
+	public:
+		explicit FAskingOnce(const Strata::FEnv& UserEnv);
+		~FAskingOnce();
+		FAskingOnce(const FAskingOnce&) = delete;
+		FAskingOnce& operator=(const FAskingOnce&) = delete;
+		FAskingOnce(FAskingOnce&&) = delete;
+		FAskingOnce& operator=(FAskingOnce&&) = delete;
+		void AskAgain(const Strata::FEnv& UserEnv);
+
+		// The one that remembers for the person these records are read as; none for the system, which is asked nothing.
+		static FAskingOnce* Of(const Strata::FRecordset& Records);
+		// Whether the records, given to the system, are there: asked once in a step.
+		static bool AreThere(const Strata::FRecordset& Records);
+		// Those of the records not asked for yet.
+		[[nodiscard]] Strata::FRecordset NotAsked(const Strata::FRecordset& Records) const;
+		void Note(const Strata::FRecordset& Records);
+
+	private:
+		st_id User;
+		FAskingOnce* Before;
+		std::map<std::string, std::set<st_id>, std::less<>> Seen{}, There{}; // by model
+	};
 	// Quants are taken and changed under the system's rights, so the user is asked first whether they may see the records,
 	// their transfers and where they start and end: another company's places are not theirs to
 	// move (RequireSeen).
@@ -70,6 +102,7 @@ namespace StockEngine
 	// The records the values link to in these fields (field, model), asked of the user before anything is kept or
 	// written: one that is not there and one they may not read are refused alike; a move given, with its places.
 	void RequireGivenSeen(const Strata::FEnv& UserEnv, const Strata::FVals& Vals, Strata::TListView<const std::pair<std::string_view, std::string_view>> Links);
+	void RequireGivenSeen(const Strata::FEnv& UserEnv, const std::vector<Strata::FVals>& Rows, Strata::TListView<const std::pair<std::string_view, std::string_view>> Links);
 	// For a new record: a link the context starts it with (`default_...`, how a list's own form opens) is put among its values,
 	// so that whatever looks at what was given sees it too; then all are asked of the user (RequireGivenSeen).
 	void TakeStartingLinks(const Strata::FRecordset& Model, Strata::FVals& Vals, Strata::TListView<const std::pair<std::string_view, std::string_view>> Links);
@@ -117,9 +150,12 @@ namespace StockEngine
 	// Gives the quants changed. Those there are kept first (TakeQuantsInIdOrder).
 	Strata::FRecordset ApplyToQuants(const Strata::FEnv& Env, const FQuantChanges& Changes);
 	// Keeps the quants there are of these keys to this work, in id order, before any of them is changed (the order at the
-	// top of StockEngine.cpp).
-	void TakeQuantsInIdOrder(const Strata::FEnv& Env, const FQuantChanges& Changes);
+	// top of StockEngine.cpp). Gives them by key.
+	std::map<FQuantKey, Strata::FRecordset> TakeQuantsInIdOrder(const Strata::FEnv& Env, const FQuantChanges& Changes);
 
+	// A new transfer of the same operation, places, contact, document and day as this one, without moves; nobody's yet, as
+	// Odoo's: whoever takes it. `Values`: what else it is made with (StockDone.cpp).
+	Strata::FRecordset AnotherLike(const Strata::FRecordset& Transfer, Strata::FVals Values);
 	// Transfers first, then the moves, each in id order (the order at the top of StockEngine.cpp).
 	void LockTransfersThenMoves(const Strata::FRecordset& Moves);
 	// The moves, and those a reservation of them reads (Odoo's _get_available_move_lines): the others after the moves
@@ -146,8 +182,6 @@ namespace StockEngine
 	// Odoo's _break_mto_link: the move no longer waits for the one before (`Before`), takes from stock as any move does, and
 	// its state and its transfer's follow.
 	void BreakChainLink(const Strata::FRecordset& After, st_id Before);
-	// Whether the place is the other or under it.
-	bool IsUnder(const Strata::FRecordset& Place, const Strata::FRecordset& Other);
 	bool HasOpenOrigins(const Strata::FRecordset& Move);
 	double HeldForMove(const Strata::FRecordset& Move);
 	// Whether a move is made to order and nothing brings its goods yet, as while what it needs is only asked for: it waits, and
@@ -157,6 +191,8 @@ namespace StockEngine
 	void FollowLines(const Strata::FRecordset& Moves);
 	// A transfer's state from its moves (StateFromMoves).
 	void FollowMoves(const Strata::FRecordset& Transfers);
+	// Makes one move of those of each transfer that are alike, once they are confirmed (StockJoin.cpp).
+	void JoinAlike(const Strata::FRecordset& Transfers);
 	void FollowChangedLines(const Strata::FRecordset& Moves);
 	// How much of what the transfer asks for would go if it were validated now, as the reader sees it: "none", "partial"
 	// (a part would be left for a backorder) or "full" (StockDone.cpp).
@@ -205,15 +241,55 @@ namespace StockEngine
 		bool bAnyAge = false;    // also stock to be gone by then: it goes back to a vendor or is written off
 	};
 	FStockAsked AskedBy(const Strata::FRecordset& Move);
-	// The quants of it, whatever they hold, in the places the environment's user sees.
-	Strata::FDomain MayTake(const Strata::FEnv& Env, const FStockAsked& Asked);
+	// The places under the one a move starts at that it may take from, of those the environment's user sees.
+	Strata::FRecordset PlacesToTakeFrom(const Strata::FEnv& Env, st_id Source);
+	// The quants of it, whatever they hold, in these places (PlacesToTakeFrom); or those of several products asked for alike.
+	Strata::FDomain MayTake(const Strata::FRecordset& Places, const FStockAsked& Asked);
+	Strata::FDomain MayTake(const Strata::FRecordset& Places, const FStockAsked& Asked, const std::vector<st_id>& Products);
+	// Makes the lines of moves the step keeps already, all with their move, and holds back what each says, in one go.
+	Strata::FRecordset MakeHeldLines(const Strata::FEnv& Env, const std::vector<Strata::FVals>& Rows);
+	// Makes transfers, none with a number yet, in one go: what the create of each asks and looks for is asked and looked for once.
+	Strata::FRecordset MakeTransfers(const Strata::FEnv& Env, const std::vector<Strata::FVals>& Rows);
+	// What one step reserves for many moves. The lines wait until a move of a product comes that one of them is of, since what
+	// they take is only then written on the quants; so most of a step's lines are made at once.
+	class FReservation
+	{
+	public:
+		explicit FReservation(const Strata::FEnv& InEnv);
+		void Add(const std::vector<Strata::FVals>& Lines);
+		void MakeLines();
+		// Before a move of the product reserves: makes the lines that wait if one is of it, or if they are many.
+		void MakeLinesOf(st_id Product);
+		const Strata::FRecordset& PlacesUnder(st_id Source);
+		// Before these moves reserve, each what it wants: looks for what all of them may take in a few questions, and keeps for
+		// each the first it will draw on, when that has enough and nobody else keeps it.
+		void LookAhead(const std::vector<std::pair<Strata::FRecordset, double>>& Wanting);
+		// What was found for the move, in the order of the database; none when it was not looked for.
+		[[nodiscard]] const std::vector<Strata::FRecordset>* FoundFor(st_id Move) const;
+		[[nodiscard]] bool IsKept(st_id Quant) const
+		{
+			return Kept.contains(Quant);
+		}
+
+		static constexpr size_t MostWaiting = 1000;
+
+	private:
+		Strata::FEnv Env;
+		std::vector<Strata::FVals> Waiting{};
+		std::set<st_id> Products{};                               // of the lines that wait
+		std::map<st_id, Strata::FRecordset> Places{};             // by where a move starts
+		std::map<st_id, std::vector<Strata::FRecordset>> Ahead{}; // by move
+		std::set<st_id> Kept{};                                   // quants
+	};
 	// Holds back up to `Wanted` (in the product's unit) of the stock under the move's source: gives what it held
 	// (StockReserve.cpp).
-	double TakeFromStock(const Strata::FRecordset& Move, double Wanted);
+	double TakeFromStock(FReservation& Reservation, const Strata::FRecordset& Move, double Wanted);
 	// Makes the lines of what comes from where no stock is kept, and of a product that is not counted: it is all there
 	// (StockReserve.cpp).
-	void TakeFromOutside(const Strata::FRecordset& Move, double Wanted);
-	void TakeUncounted(const Strata::FRecordset& Move, double Wanted);
+	void TakeFromOutside(FReservation& Reservation, const Strata::FRecordset& Move, double Wanted);
+	void TakeUncounted(FReservation& Reservation, const Strata::FRecordset& Move, double Wanted);
+	// Each of the moves, kept already, holds back what it misses, one after the other in their order (StockReserve.cpp).
+	void ReserveEach(const Strata::FRecordset& Moves);
 	// While it lives, a move does not follow each line made or changed: the step that makes many has it follow once, at
 	// its end (FollowChangedLines).
 	class FFollowingLater
@@ -227,8 +303,49 @@ namespace StockEngine
 		FFollowingLater& operator=(FFollowingLater&&) = delete;
 		static bool IsOn() noexcept;
 	};
+	// While it lives, the state and quantities written to these records, moves or lines, are the engine's own reckoning: the step
+	// has asked the user's right and keeps the records already, and nothing else follows from them, so the write asks nothing again.
+	class FWritingOwnFigures
+	{
+	public:
+		explicit FWritingOwnFigures(const Strata::FRecordset& Records) noexcept;
+		~FWritingOwnFigures();
+		FWritingOwnFigures(const FWritingOwnFigures&) = delete;
+		FWritingOwnFigures& operator=(const FWritingOwnFigures&) = delete;
+		FWritingOwnFigures(FWritingOwnFigures&&) = delete;
+		FWritingOwnFigures& operator=(FWritingOwnFigures&&) = delete;
+		// Whether this is that write, and not another one that follows from it or says more.
+		static bool IsOf(const Strata::FRecordset& Records, const Strata::FVals& Vals);
+
+	private:
+		Strata::FRecordset Written;
+		const FWritingOwnFigures* Before; // the write this one is in, if any
+	};
+	// While it lives, lines made for these moves are only written down: MakeHeldLines checks and holds them back together.
+	class FHoldingTogether
+	{
+	public:
+		explicit FHoldingTogether(const Strata::FRecordset& InMoves) noexcept;
+		~FHoldingTogether();
+		FHoldingTogether(const FHoldingTogether&) = delete;
+		FHoldingTogether& operator=(const FHoldingTogether&) = delete;
+		FHoldingTogether(FHoldingTogether&&) = delete;
+		FHoldingTogether& operator=(FHoldingTogether&&) = delete;
+		// The one a line with these values is made in, if any.
+		static FHoldingTogether* Of(const Strata::FVals& Vals);
+		void Add(const Strata::FRecordset& Line);
+		[[nodiscard]] const std::vector<st_id>& Lines() const noexcept
+		{
+			return Made;
+		}
+
+	private:
+		Strata::FRecordset Moves;
+		FHoldingTogether* Before;
+		std::vector<st_id> Made{};
+	};
 	// Holds back up to `Wanted` of what the moves before this one brought and its siblings did not take (StockReserve.cpp).
-	double TakeFromOrigins(const Strata::FRecordset& Move, double Wanted);
+	double TakeFromOrigins(FReservation& Reservation, const Strata::FRecordset& Move, double Wanted);
 	// Lets go of what an open line holds, up to `Over`: the whole line, or part of it. Gives how much.
 	double LetGoOfPart(const Strata::FRecordset& Line, double Over);
 	// Lets go of what open lines not picked hold on quants that hold back more than they have, in Odoo's order, and has their

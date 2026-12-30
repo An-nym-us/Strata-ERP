@@ -85,21 +85,23 @@ test('the bug menu shows view entries to everyone, technical ones only to people
   assert.deepEqual(bugEntries({ model: '', isAdmin: true }).map((entry) => entry.key), ['leave'])
 
   const admin = bugEntries({ model: 'res.partner', viewType: 'form', actionId: 6, record: { id: 1 }, isAdmin: true })
-  assert.deepEqual(admin.map((entry) => entry.key), ['fields', 'record', 'view', 'combined', 'inherited', 'search', 'action', 'access', 'rules', 'leave'])
+  assert.deepEqual(admin.map((entry) => entry.key), ['fields', 'record', 'view', 'edit', 'combined', 'inherited', 'search', 'action', 'access', 'rules', 'changes', 'leave'])
   assert.deepEqual(
     admin.filter((entry) => entry.part === 'Technical').map((entry) => entry.label),
-    ['View: form', 'Finished view', 'Which app changed what', 'Search view', 'Action', 'Access rights', 'Record rules'],
+    ['View: form', 'Change this view', 'Finished view', 'Which app changed what', 'Search view', 'Action', 'Access rights', 'Record rules', 'See the screens as the apps have them'],
   )
   assert.equal(admin.at(-1).key, 'leave')
   assert.deepEqual(groupEntries(admin).map((group) => [group.part, group.entries.map((entry) => entry.key)]), [
     ['View', ['fields', 'record']],
-    ['Technical', ['view', 'combined', 'inherited', 'search', 'action', 'access', 'rules']],
+    ['Technical', ['view', 'edit', 'combined', 'inherited', 'search', 'action', 'access', 'rules', 'changes']],
     ['', ['leave']],
   ])
   // A list has no single record; without an action there is no Action entry; another view names its type.
   const listAdmin = bugEntries({ model: 'res.partner', viewType: 'list', actionId: 0, isAdmin: true })
   assert.equal(listAdmin.some((entry) => entry.key === 'record'), false)
   assert.equal(listAdmin.some((entry) => entry.key === 'action'), false)
+  assert.equal(listAdmin.some((entry) => entry.key === 'editsearch'), true) // a form has no search
+  assert.equal(bugEntries({ model: 'res.partner', viewType: 'list', isAdmin: true, changes: false }).find((entry) => entry.key === 'changes').label, 'See the screens as changed here')
   assert.equal(bugEntries({ model: 'res.partner', viewType: 'kanban', isAdmin: true }).find((entry) => entry.key === 'view').label, 'View: kanban')
   assert.deepEqual(bugEntries(), [{ key: 'leave', label: 'Leave debug mode', part: '' }])
 })
@@ -529,13 +531,13 @@ test('the top bar draws the bug button only on, its menu leaves last, and Settin
   const app = read('../src/app/App.vue')
   assert.match(app, /import BugMenu from '\.\.\/debug\/BugMenu\.vue'/u)
   assert.match(app, /import DebugPanel from '\.\.\/debug\/DebugPanel\.vue'/u)
-  assert.match(app, /import \{ debugMode, leaveDebugMode \} from '\.\.\/debug\/debug-mode\.js'/u)
+  assert.match(app, /import \{ debugMode, leaveDebugMode, screenChanges \} from '\.\.\/debug\/debug-mode\.js'/u)
   assert.match(app, /import \{ bugScreen, recordOnScreen \} from '\.\.\/debug\/debug-screen\.js'/u)
   assert.match(app, /<bug-menu v-if="debugMode\.on" :entries="bugMenuEntries" @pick="pickBugEntry"><\/bug-menu>/u)
   assert.match(app, /<debug-panel v-if="debugEntry" :entry="debugEntry" :screen="debugEntry\.screen" :admin="debugEntry\.admin" @close="closeDebugPanel"><\/debug-panel>/u)
   assert.match(app, /<router-view v-else :key="state\.epoch"><\/router-view>/u)
   assert.match(app, /if \(!debugMode\.on\) \{\s*return \[\]\s*\}/u)
-  assert.match(app, /if \(key === 'leave'\) \{\s*leaveDebugMode\(\)\s*return\s*\}/u)
+  assert.match(app, /const RUNS = \{ leave: leaveDebugMode, edit: editScreen, editsearch: editSearch, changes: \(\) => showChanges\(!screenChanges\.on\) \}/u)
 
   const settings = read('../src/settings/SettingsView.vue')
   assert.match(settings, /import \{ debugAddress, debugMode \} from '\.\.\/debug\/debug-mode\.js'/u)

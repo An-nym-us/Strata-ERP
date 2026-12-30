@@ -191,6 +191,34 @@ namespace
 			});
 		});
 
+		Run("stock batch: a day typed on it is every open transfer's, the earliest of theirs is its own, and a finished one keeps its day", []
+		{
+			const FBatchWorld World;
+			const st_id One = World.Ready({{World.Product, 1}});
+			const st_id Two = World.Ready({{World.Product, 1}});
+			const st_id Batch = FBatchWorld::Batch({One, Two});
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Round = Env["stock.picking.batch"].Browse({Batch});
+				const auto DayOf = [](const FRecordset& Record)
+				{ return Record.Get("scheduled_date").AsDatetime().ToString(); };
+				const FRecordset First = Env["stock.picking"].Browse({One});
+				const FRecordset Second = Env["stock.picking"].Browse({Two});
+				const FDatetimeValue Typed = FDatetimeValue::Of(2030, 5, 6, 7, 8, 9);
+				Base::Write(Round, Env.Vals({{"scheduled_date", FValue(Typed)}}));
+				CHECK_EQ((FStrings{DayOf(Round), DayOf(First), DayOf(Second)}), FStrings(3, Typed.ToString()));
+				const FDatetimeValue Earlier = FDatetimeValue::Of(2030, 1, 2, 3, 4, 5);
+				Base::Write(Second, Env.Vals({{"scheduled_date", FValue(Earlier)}}));
+				CHECK_EQ(DayOf(Round), Earlier.ToString());
+				Base::Write(Round, Env.Vals({{"scheduled_date", FValue()}}));
+				CHECK_EQ((FStrings{DayOf(Round), DayOf(First)}), (FStrings{Earlier.ToString(), Typed.ToString()}));
+				Round.Call(CallOff);
+				CHECK(!RefusalOf([&]
+				{ Base::Write(Round, Env.Vals({{"scheduled_date", FValue(Typed)}})); })
+				           .empty());
+			});
+		});
+
 		Run("stock batch: two under way become one, and what was picked for either stays picked", []
 		{
 			const FBatchWorld World;
@@ -343,12 +371,74 @@ namespace
 				CHECK(HeldFor(Env, Second) == std::make_pair(3.0, 0.0));
 				CHECK_EQ(Row.Get("quantity_picked").AsFloat(), 3.0);
 				CHECK(RefusalOf([&]
-				{ Pick(Env, Slots[0], 3); })
-				          .starts_with("Only 2 are asked for"));
+				{ Pick(Env, Row, 6); })
+				          .starts_with("Only 5 are asked for")); // for which of the two?
+				Pick(Env, Slots[0], 4);
+				CHECK(HeldFor(Env, First) == std::make_pair(4.0, 0.0));
+				CHECK(HeldFor(Env, Second) == std::make_pair(3.0, 0.0));
+				CHECK_EQ(Row.Get("quantity").AsFloat(), 7.0);
+				CHECK(FEngineWorld::OnShelf(Env, World.Near, World.Product) == std::make_pair(10.0, 7.0));
 			});
 		});
 
-		Run("stock batch: no more is picked than asked for, nor less than nothing, nor by whom may not", []
+		Run("stock batch: more than asked for can be picked, and what the shelf does not have does not go out; saying less later holds no more than was asked", []
+		{
+			const FBatchWorld World;
+			const st_id Only = World.Ready({{World.Product, 2}});
+			const st_id Batch = FBatchWorld::Batch({Only});
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Row = RowOf(Env, Batch, World.Product);
+				const auto Held = [&]
+				{ return FEngineWorld::OnShelf(Env, World.Near, World.Product).second; };
+				Pick(Env, Row, 5);
+				CHECK(HeldFor(Env, Only) == std::make_pair(5.0, 0.0));
+				CHECK_EQ(TextIn(Row, "pick_state"), "picked");
+				CHECK_EQ(Held(), 5.0);
+				Pick(Env, Row, 11); // ten are there
+				CHECK_EQ(Held(), 10.0);
+				CHECK(RefusalOf([&]
+				{ Env.Atomic([&]
+				  { Env["stock.picking"].Browse({Only}).Call(Stock::ValidateTransfer); }); })
+				          .starts_with("There is not enough stock of Lamp"));
+				Pick(Env, Row, 4);
+				CHECK(HeldFor(Env, Only) == std::make_pair(4.0, 0.0));
+				CHECK_EQ(Held(), 4.0);
+				Pick(Env, Row, 1);
+				CHECK(HeldFor(Env, Only) == std::make_pair(1.0, 1.0));
+				CHECK_EQ(Held(), 2.0);
+				Pick(Env, Row, 3);
+				Row.Call(PickNone);
+				CHECK(HeldFor(Env, Only) == std::make_pair(0.0, 2.0));
+				CHECK_EQ(Held(), 2.0);
+			});
+		});
+
+		Run("stock batch: goods taken from another shelf make a stop there, and the first one goes", []
+		{
+			const FBatchWorld World;
+			World.Receive(4, World.Product, World.Far);
+			const st_id Only = World.Ready({{World.Product, 2}});
+			const st_id Batch = FBatchWorld::Batch({Only});
+			AsSystem([&](FEnv& Env) { // whichever of the two shelves it was held on
+				const FRecordset Row = RowOf(Env, Batch, World.Product);
+				const st_id From = Row.Related("location_id").Id();
+				const st_id To = (From == World.Near) ? World.Far : World.Near;
+				const FVals Opened = Row.Call(TMethod<FVals()>{"action_stop_lines"});
+				CHECK_EQ(Opened.Get("res_ids").Count(), 1U);
+				const FRecordset Line = Env["stock.move.line"].Browse({Opened.Get("res_ids").IdAt(0)});
+				Base::Write(Line, Env.Vals({{"location_id", FValue::Ref(To)}}));
+				CHECK_EQ(FEngineWorld::OnShelf(Env, From, World.Product).second, 0.0);
+				CHECK_EQ(FEngineWorld::OnShelf(Env, To, World.Product).second, 2.0);
+				const FRecordset Now = RowOf(Env, Batch, World.Product); // the one stop there is
+				CHECK_EQ(Now.Related("location_id").Id(), To);
+				Pick(Env, Now, 2);
+				CHECK(HeldFor(Env, Only) == std::make_pair(2.0, 0.0));
+			});
+			CHECK(On(World.AsNobody, "stock.picking.batch.line", "call/action_stop_lines", FJsonDoc{{"ids", {1}}}).Status >= 400);
+		});
+
+		Run("stock batch: nothing finer than the unit is counted in is picked, nor less than nothing, nor by whom may not", []
 		{
 			const FBatchWorld World;
 			const st_id Only = World.Ready({{World.Product, 2}});
@@ -358,8 +448,8 @@ namespace
 			{
 				Row = RowOf(Env, Batch, World.Product).Id();
 				CHECK(RefusalOf([&]
-				{ Pick(Env, RowsOf(Env, Batch), 2.5); })
-				          .starts_with("Only 2 are asked for"));
+				{ Pick(Env, RowsOf(Env, Batch), 2.005); })
+				          .starts_with("This quantity is finer"));
 				CHECK(RefusalOf([&]
 				{ Pick(Env, RowsOf(Env, Batch), -1); })
 				          .starts_with("The quantity picked is nothing or more"));
@@ -754,12 +844,16 @@ namespace
 			const st_id Batch = FBatchWorld::Batch({First, Second});
 			const std::string Told = AtOnce([First](FEnv& Env)
 			{ Env["stock.picking"].Browse({First}).Call(CancelTransfer); }, [Batch, Item = World.Product](FEnv& Env)
-			{ Pick(Env, RowOf(Env, Batch, Item), 5); });
-			CHECK(!Told.empty());
+			{
+				const FRecordset Row = RowOf(Env, Batch, Item);
+				Pick(Env, Row, Row.Get("quantity").AsFloat()); // all that the picker sees
+			});
+			// In memory they see what is not saved yet: the line that has followed.
+			CHECK_EQ(Told.empty(), !OnPostgres());
 			AsSystem([&](FEnv& Env)
 			{
 				CHECK_EQ(RowOf(Env, Batch, World.Product).Get("quantity").AsFloat(), 3.0);
-				CHECK(HeldFor(Env, Second) == std::make_pair(0.0, 3.0));
+				CHECK(HeldFor(Env, Second) == (Told.empty() ? std::make_pair(3.0, 0.0) : std::make_pair(0.0, 3.0)));
 				CHECK(FEngineWorld::OnShelf(Env, World.Near, World.Product) == std::make_pair(10.0, 3.0));
 			});
 		});

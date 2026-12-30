@@ -298,6 +298,15 @@ namespace
 			CHECK_EQ(WarehouseOf(Later), Far);
 			AsSystem([&](FEnv& Env)
 			{
+				const auto Place = [&](st_id Id)
+				{ return Env["stock.location"].Browse(Id == 0 ? std::vector<st_id>{} : std::vector<st_id>{Id}); };
+				CHECK(Stock::IsWithin(Place(Bin), Place(Row)) && Stock::IsWithin(Place(Bin), Place(World.Shelf)) && Stock::IsWithin(Place(Row), Place(Row)));
+				CHECK(!Stock::IsWithin(Place(Row), Place(Bin)) && !Stock::IsWithin(Place(Bin), Place(FarStock)));
+				CHECK(!Stock::IsWithin(Place(Aside), Place(Row))); // archived
+				CHECK(!Stock::IsWithin(Place(0), Place(Row)) && !Stock::IsWithin(Place(Row), Place(0)));
+			});
+			AsSystem([&](FEnv& Env)
+			{
 				const FRecordset Elsewhere = Base::Create(Env["stock.location"], Env.Vals({{"name", "FAR 2"}, {"usage", "view"}, {"company_id", FValue::Ref(World.Company)}}));
 				Base::Write(Env["stock.warehouse"].Browse({Far}), Env.Vals({{"view_location_id", FValue::Ref(Elsewhere.Id())}}));
 				Env.Commit();

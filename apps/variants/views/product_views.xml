@@ -1,0 +1,273 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Choices page of a product: its values, its pictures and the products made of it; the ways to and from each of them;
+     and on such a product, what follows the one with the choices cannot be typed over. -->
+<odoo>
+    <record id="view_product_family_value_list" model="ir.ui.view">
+        <field name="name">product.family.value.list</field>
+        <field name="model">product.family.value</field>
+        <field name="arch" type="xml">
+            <list create="0">
+                <field name="family_id"/>
+                <field name="name"/>
+                <field name="price_extra"/>
+                <field name="excluded_words"/>
+                <field name="active"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_product_family_value_form" model="ir.ui.view">
+        <field name="name">product.family.value.form</field>
+        <field name="model">product.family.value</field>
+        <field name="arch" type="xml">
+            <form string="Value a Product Comes In" create="0">
+                <sheet>
+                    <group>
+                        <group name="value">
+                            <field name="family_id" readonly="1"/>
+                            <field name="value_id" readonly="1"/>
+                            <field name="attribute_id" invisible="1"/>
+                            <field name="excluded_value_ids" widget="many2many_tags" domain="[('family_line_ids.family_id', '=', family_id), ('attribute_id', '!=', attribute_id)]"/>
+                        </group>
+                        <group name="offer">
+                            <field name="price_extra"/>
+                            <field name="sequence"/>
+                            <field name="active"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_family_values_hidden" model="ir.actions.act_window">
+        <field name="name">Not Offered</field>
+        <field name="res_model">product.family.value</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('family_id', '=', active_id), ('active', '=', False)]</field>
+        <field name="help" type="html"><p>Every value of this product is offered.</p></field>
+    </record>
+    <record id="action_family_products" model="ir.actions.act_window">
+        <field name="name">Products of These Choices</field>
+        <field name="res_model">product.product</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('family_id', '=', active_id)]</field>
+        <field name="context">{'active_test': False}</field>
+        <field name="help" type="html"><p>No combination has a product yet.</p><p>An Inventory administrator makes one with Choose a Combination, on the Choices page of the product.</p></field>
+    </record>
+
+    <record id="view_product_form_choices" model="ir.ui.view">
+        <field name="name">product.product.form.choices</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="stock.view_product_product_form"/>
+        <field name="arch" type="xml">
+            <data>
+                <xpath expr="//div[@name='button_box']" position="inside">
+                    <button class="oe_stat_button" name="%(action_family_products)d" type="action" invisible="not is_family">
+                        <field name="combination_count" widget="statinfo" string="Products Made"/>
+                    </button>
+                    <button class="oe_stat_button" name="%(action_family_values_hidden)d" type="action" invisible="not hidden_value_count">
+                        <field name="hidden_value_count" widget="statinfo" string="Not Offered"/>
+                    </button>
+                    <button class="oe_stat_button" name="action_open_family" string="All Choices" type="object" invisible="not family_id" help="The product this one is a combination of."/>
+                </xpath>
+                <xpath expr="//field[@name='default_code']" position="before">
+                    <field name="is_family" invisible="1"/>
+                    <field name="combination_words" readonly="1" invisible="not family_id"/>
+                    <field name="family_id" readonly="1" invisible="not family_id"/>
+                </xpath>
+                <xpath expr="//notebook" position="inside">
+                    <page string="Choices" name="choices" invisible="family_id">
+                        <p class="muted" invisible="is_family" groups="stock.group_stock_manager">Add the values this product can be chosen in, such as Color: Red and Size: M. A combination then becomes a product of its own, with its own stock, when you press Choose a Combination. New values are added under Configuration, Product Choices.</p>
+                        <button name="action_choose_combination" string="Choose a Combination" type="object" class="btn-primary" invisible="not is_family" groups="stock.group_stock_manager" help="Asks for one choice after the other and opens the product of it."/>
+                        <field name="family_value_ids">
+                            <list editable="bottom">
+                                <field name="value_id"/>
+                                <field name="price_extra"/>
+                                <field name="excluded_words" readonly="1"/>
+                                <field name="sequence"/>
+                                <field name="active"/>
+                            </list>
+                        </field>
+                        <p class="muted" invisible="not is_family" groups="stock.group_stock_manager">Open a line to say which other values it does not go with.</p>
+                        <group string="Pictures" name="choice_pictures">
+                            <field name="picture_ids" nolabel="1">
+                                <list editable="bottom">
+                                    <field name="picture"/>
+                                    <field name="value_id" domain="[('family_line_ids.family_id', '=', parent.id)]" placeholder="Always shown"/>
+                                    <field name="alt"/>
+                                    <field name="sequence"/>
+                                </list>
+                            </field>
+                        </group>
+                        <group string="Products Made" name="choice_products" invisible="not combination_count">
+                            <field name="combination_ids" nolabel="1" readonly="1">
+                                <list>
+                                    <field name="combination_words"/>
+                                    <field name="default_code"/>
+                                    <field name="list_price"/>
+                                    <field name="qty_available" groups="stock.group_stock_user"/>
+                                </list>
+                            </field>
+                        </group>
+                    </page>
+                </xpath>
+                <xpath expr="//field[@name='name']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='type']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='categ_id']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='uom_id']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='route_ids']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='list_price']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='sale_ok']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='purchase_ok']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='company_id']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='description']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='description_sale']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='description_purchase']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+            </data>
+        </field>
+    </record>
+    <record id="view_product_form_choices_stock" model="ir.ui.view">
+        <field name="name">product.product.form.choices.stock</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="stock.view_product_form_stock"/>
+        <field name="arch" type="xml">
+            <data>
+                <xpath expr="//button[field[@name='qty_available']]" position="attributes">
+                    <attribute name="invisible">type != 'consu' or not id or is_family</attribute>
+                </xpath>
+                <xpath expr="//button[field[@name='virtual_available']]" position="attributes">
+                    <attribute name="invisible">type != 'consu' or not id or is_family</attribute>
+                </xpath>
+                <xpath expr="//group[@name='stock_part']" position="attributes">
+                    <attribute name="invisible">type != 'consu' or not id or is_family</attribute>
+                </xpath>
+            </data>
+        </field>
+    </record>
+    <record id="view_product_form_choices_counts" model="ir.ui.view">
+        <field name="name">product.product.form.choices.counts</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="stock.view_product_form_counts"/>
+        <field name="arch" type="xml">
+            <xpath expr="//button[@string='Counts']" position="attributes">
+                <attribute name="invisible">type != 'consu' or not id or is_family</attribute>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_product_form_choices_lots" model="ir.ui.view">
+        <field name="name">product.product.form.choices.lots</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="stock.view_product_form_lots"/>
+        <field name="arch" type="xml">
+            <data>
+                <xpath expr="//field[@name='is_storable']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='store_by']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='serial_prefix_format']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='use_expiration_date']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='expiration_time']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='use_time']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='removal_time']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='alert_time']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='responsible_id']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+            </data>
+        </field>
+    </record>
+    <record id="view_product_form_choices_screen" model="ir.ui.view">
+        <field name="name">product.product.form.choices.screen</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="stock.view_product_form_screen"/>
+        <field name="arch" type="xml">
+            <data>
+                <xpath expr="//field[@name='product_tag_ids']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='sale_delay']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='description_pickingin']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='description_pickingout']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+                <xpath expr="//field[@name='description_picking']" position="attributes">
+                    <attribute name="readonly">family_id</attribute>
+                </xpath>
+            </data>
+        </field>
+    </record>
+
+    <record id="view_product_list_choices" model="ir.ui.view">
+        <field name="name">product.product.list.choices</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="stock.view_product_product_list"/>
+        <field name="arch" type="xml">
+            <field name="name" position="after">
+                <field name="combination_words"/>
+            </field>
+        </field>
+    </record>
+    <record id="view_product_kanban_choices" model="ir.ui.view">
+        <field name="name">product.product.kanban.choices</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="stock.view_product_product_kanban"/>
+        <field name="arch" type="xml">
+            <field name="name" position="after">
+                <field name="combination_words" invisible="not combination_words"/>
+            </field>
+        </field>
+    </record>
+    <record id="view_product_search_choices" model="ir.ui.view">
+        <field name="name">product.product.search.choices</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="stock.view_product_product_search"/>
+        <field name="arch" type="xml">
+            <field name="name" position="after">
+                <field name="combination_words"/>
+                <filter name="with_choices" string="With Choices" domain="[('is_family', '=', True)]"/>
+                <filter name="hide_combinations" string="Hide Combinations" domain="[('family_id', '=', False)]"/>
+            </field>
+        </field>
+    </record>
+</odoo>

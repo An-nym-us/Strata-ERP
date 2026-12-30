@@ -5,6 +5,7 @@
 #include "Strata/Base.h"
 #include "Strata/Host.h"
 #include "Strata/Server.h"
+#include "StudioWorld.h"
 #include "base/models/ir_model.h"
 #include "worlds/EveryWorld.h"
 #include "worlds/LoginWorld.h"
@@ -13,20 +14,17 @@
 #include <studio/Editor.h>
 
 #include <algorithm>
-#include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <initializer_list>
 #include <map>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 
 using namespace Strata;
+using namespace StudioTests;
 
 namespace
 {
@@ -38,399 +36,6 @@ namespace
 	constexpr TMethod<std::string_view(int64_t, std::string_view)> TryLook{"look"};
 	constexpr TMethod<std::string_view(int64_t, std::string_view)> FitToScreen{"fitting"};
 	constexpr TMethod<std::string_view()> ListRoles{"roles"};
-
-	// ---- changes, as the editor writes them ----
-
-	FJsonDoc ElementAt(const char* Tag, const std::string& Name = "", int Nth = 1)
-	{
-		FJsonDoc Place{{"tag", Tag}, {"nth", Nth}};
-		if (!Name.empty())
-		{
-			Place["name"] = Name;
-		}
-		return Place;
-	}
-	FJsonDoc FieldAt(const std::string& Name)
-	{
-		return ElementAt("field", Name);
-	}
-	FJsonDoc MoveTo(const FJsonDoc& What, const char* Where, const FJsonDoc& Target)
-	{
-		return FJsonDoc{{"do", "move"}, {"what", What}, {"where", Where}, {"at", Target}};
-	}
-	FJsonDoc AddTo(const std::string& Tag, const std::string& Name, const char* Where, const FJsonDoc& Target)
-	{
-		return FJsonDoc{{"do", "add"}, {"new", {{"tag", Tag}, {"name", Name}}}, {"where", Where}, {"at", Target}};
-	}
-	FJsonDoc Without(const std::string& Field)
-	{
-		return FJsonDoc{{"do", "remove"}, {"what", FieldAt(Field)}};
-	}
-	// A new filter of a search, with rules or by what it groups.
-	FJsonDoc NewFilter(const std::string& Name, const FJsonDoc& Rules)
-	{
-		FJsonDoc Out = AddTo("filter", Name, "inside", ElementAt("search"));
-		Out["new"][Rules.is_string() ? "group_by" : "conditions"] = Rules;
-		return Out;
-	}
-	FJsonDoc SetAttribute(const FJsonDoc& What, const char* Attribute, const std::string& Value)
-	{
-		return FJsonDoc{{"do", "set"}, {"what", What}, {"attribute", Attribute}, {"value", Value}};
-	}
-	FJsonDoc KeepTo(const FJsonDoc& What, const FStrings& Roles)
-	{
-		return FJsonDoc{{"do", "roles"}, {"what", What}, {"roles", Roles}};
-	}
-	FJsonDoc PhoneFirst()
-	{
-		return FJsonDoc::array({MoveTo(FieldAt("phone"), "before", FieldAt("email"))});
-	}
-	FJsonDoc EmailCalled(const std::string& Label)
-	{
-		return FJsonDoc::array({SetAttribute(FieldAt("email"), "string", Label)});
-	}
-
-	// The XML of a view that calls what stands at this place of another view otherwise.
-	std::string CallingIt(const std::string& Place, const std::string& Label)
-	{
-		return "<xpath expr=\"" + Place + R"(" position="attributes"><attribute name="string">)" + Label + "</attribute></xpath>";
-	}
-
-	// ---- screens, as a client gets them ----
-
-	// A screen's XML, asked where its elements are. A list inside a field is another model's, and is not looked into.
-	class FReadScreen
-	{
-	public:
-		explicit FReadScreen(const std::string& Arch)
-		{
-			CHECK(Document.load_buffer(Arch.data(), Arch.size()));
-		}
-		FReadScreen(const FReadScreen&) = delete;
-		FReadScreen& operator=(const FReadScreen&) = delete;
-		FReadScreen(FReadScreen&&) = delete;
-		FReadScreen& operator=(FReadScreen&&) = delete;
-		~FReadScreen() = default;
-		[[nodiscard]] pugi::xml_node Element(const std::string& Name, const std::string& Tag = "field") const
-		{
-			return Document.select_node(("//" + Tag + "[@name='" + Name + "' and not(ancestor::field)]").c_str()).node();
-		}
-		[[nodiscard]] bool Shows(const std::string& Name) const
-		{
-			return !Element(Name).empty();
-		}
-		// What holds an element and what stands before it there: "contact/email", "contact/-" for the first in its group.
-		[[nodiscard]] std::string PlaceOf(const std::string& Name, const std::string& Tag = "field") const
-		{
-			const pugi::xml_node Node = Element(Name, Tag);
-			return (Node != nullptr) ? CalledIn(Node.parent()) + "/" + CalledIn(Node.previous_sibling()) : std::string("nowhere");
-		}
-		std::string AttributeOf(const std::string& Name, const char* Attribute, const std::string& Tag = "field") const
-		{
-			return Element(Name, Tag).attribute(Attribute).value();
-		}
-		// An attribute of the screen's outermost element.
-		std::string Drawn(const char* Attribute) const
-		{
-			return Document.document_element().attribute(Attribute).value();
-		}
-		[[nodiscard]] size_t FieldCount() const
-		{
-			return Document.select_nodes("//field[not(ancestor::field)]").size();
-		}
-		size_t CountOf(const char* Tag) const
-		{
-			return Document.select_nodes((std::string("//") + Tag).c_str()).size();
-		}
-
-	private:
-		pugi::xml_document Document{};
-
-		// An element by its name, or by its kind when it has none.
-		static std::string CalledIn(const pugi::xml_node& Node)
-		{
-			const std::string Name = Node.attribute("name").value();
-			if (!Node)
-			{
-				return "-";
-			}
-			return Name.empty() ? Node.name() : Name;
-		}
-	};
-
-	// ---- the world ----
-
-	// A company that sells, whose contact form is arranged: `Admin` and `Ada` look after the settings, `Seller` (sal) sells.
-	struct FStudioWorld : FLoginWorld
-	{
-		st_id Form = 0, OrderForm = 0, FormOfSale = 0; // a contact's form, an order's, and the view with which sale changes the first
-		std::string AdminName{};
-		Server::FHeaders Admin{}, Ada{}, Seller{};
-
-		FStudioWorld() noexcept(false)
-			: FLoginWorld(true, {"sale", "studio"})
-		{
-			AsSystem([&](FEnv& Env)
-			{
-				Form = Env.Ref("contacts.view_partner_form").Id();
-				OrderForm = Env.Ref("sale.view_order_form").Id();
-				FormOfSale = Env.Ref("sale.view_partner_form_sale").Id();
-				AdminName = std::string(Env.Ref("base.user_admin").Get("name").AsStr());
-				Base::Create(Env["res.users"], Env.Vals({{"name", "Ada"},
-				                                         {"login", "ada"},
-				                                         {"password", "ada's own password"},
-				                                         {"group_ids", FValue::Ids({Env.Ref("base.group_system").Id()})},
-				                                         {"company_id", FValue::Ref(Company)},
-				                                         {"company_ids", FValue::Ids({Company})}}));
-				Env.Commit();
-			});
-			Admin = LogIn("admin", AdminPw);
-			Ada = LogIn("ada", "ada's own password");
-			Seller = LogIn("sal", SalPw);
-			CHECK(!Admin.empty() && !Ada.empty() && !Seller.empty());
-		}
-		FStudioWorld(const FStudioWorld&) = delete;
-		FStudioWorld& operator=(const FStudioWorld&) = delete;
-		FStudioWorld(FStudioWorld&&) = delete;
-		FStudioWorld& operator=(FStudioWorld&&) = delete;
-		~FStudioWorld() = default;
-
-		static FRemote Ask(const Server::FHeaders& Who, const std::string& Method, const FJsonDoc& Arguments)
-		{
-			return On(Who, "studio.screen", "call/" + Method, FJsonDoc{{"args", Arguments}});
-		}
-		// `View` 0: the contact form, here and below.
-		// The mark of the draft this person has; the state of the screen, which a first draft is begun with, for none.
-		[[nodiscard]] FJsonDoc MarkOf(const Server::FHeaders& Who, st_id View = 0) const
-		{
-			const FRemote Work = Ask(Who, "work_on", FJsonDoc::array({(View != 0) ? View : Form}));
-			const FJsonDoc Read = Work.Status == 200 ? FJsonDoc::parse(Work.Body["result"].get<std::string>()) : FJsonDoc{{"draft", nullptr}, {"state", ""}};
-			return Read.at("draft").is_null() ? Read.at("state") : Read.at("draft").at("mark");
-		}
-		// Whether the draft they have now is thrown away.
-		FJsonDoc Drop(const Server::FHeaders& Who) const
-		{
-			return Ask(Who, "drop_draft", FJsonDoc::array({Form, MarkOf(Who)})).Body.at("result");
-		}
-		FRemote Keep(const Server::FHeaders& Who, const std::string& Content, int64_t Based = 0, st_id View = 0) const
-		{
-			return Ask(Who, "keep_draft", FJsonDoc::array({(View != 0) ? View : Form, Content, Based, MarkOf(Who, View)}));
-		}
-
-		[[nodiscard]] FRemote PublishDraft(const Server::FHeaders& Who, int64_t Based, const std::string& Note = "", st_id View = 0) const
-		{
-			return Ask(Who, "publish", FJsonDoc::array({(View != 0) ? View : Form, Note, Based}));
-		}
-		// Keeps a draft of these changes and publishes it, which must go well: the number it got.
-		[[nodiscard]] int64_t Publish(const Server::FHeaders& Who, const FJsonDoc& Changes, int64_t Based, const std::string& Note = "", st_id View = 0) const
-		{
-			CHECK_EQ(Keep(Who, Changes.dump(), Based, View).Error(), std::string());
-			const FRemote Made = PublishDraft(Who, Based, Note, View);
-			CHECK_EQ(Made.Error(), std::string());
-			return Made.Status == 200 ? Made.Body["result"].get<int64_t>() : 0;
-		}
-		// What there is to work on, for this person.
-		[[nodiscard]] FJsonDoc WorkOf(const Server::FHeaders& Who, st_id View = 0) const
-		{
-			const FRemote Got = Ask(Who, "work_on", FJsonDoc::array({(View != 0) ? View : Form}));
-			CHECK_EQ(Got.Error(), std::string());
-			return Got.Status == 200 ? FJsonDoc::parse(Got.Body["result"].get<std::string>()) : FJsonDoc::object();
-		}
-		// The number of a view by the name its app gave it.
-		static st_id ViewCalled(const char* Name)
-		{
-			st_id Out = 0;
-			AsSystem([&](FEnv& Env)
-			{ Out = Env.Ref(Name).Id(); });
-			return Out;
-		}
-		// Makes a view of an app's: one that changes the screen `From`, is made out of it ("primary"), or stands by itself (0).
-		static st_id MakeView(const FEnv& Env, st_id From, const std::string& Arch, const char* Type = "form", int64_t Priority = 99, const char* Mode = "extension", const char* Model = "res.partner")
-		{
-			return Base::Create(Env["ir.ui.view"], Env.Vals({{"name", "an app's"}, {"model", Model}, {"type", Type}, {"mode", (From != 0) ? Mode : "primary"}, {"priority", Priority}, {"inherit_id", (From != 0) ? FValue::Ref(From) : FValue()}, {"arch_db", Arch}})).Id();
-		}
-		// The same of a contact, saved: the first of its kind that people get, or a change of `From`.
-		static st_id AddOf(const char* Type, st_id From, const std::string& Arch)
-		{
-			st_id Made = 0;
-			AsSystem([&](FEnv& Env)
-			{
-				Made = MakeView(Env, From, Arch, Type, 1);
-				Env.Commit();
-			});
-			return Made;
-		}
-		// Adds a form of an app's to the views: one that changes the form `From`, or, "primary", is made out of it.
-		static st_id AddView(st_id From, const std::string& Arch, const char* Mode = "extension", const char* Model = "res.partner", int64_t Priority = 99)
-		{
-			st_id Made = 0;
-			AsSystem([&](FEnv& Env)
-			{
-				Made = MakeView(Env, From, Arch, "form", Priority, Mode, Model);
-				Env.Commit();
-			});
-			return Made;
-		}
-		static void TakeAway(const char* Model, st_id Id)
-		{
-			AsSystem([&](FEnv& Env)
-			{
-				Base::Unlink(Env[Model].Browse({Id}));
-				Env.Commit();
-			});
-		}
-		[[nodiscard]] FRemote LookAt(const std::string& Content) const
-		{
-			return Ask(Admin, "look", FJsonDoc::array({Form, Content}));
-		}
-		// Those of these changes `Who` goes on with, which must go well.
-		[[nodiscard]] FJsonDoc FittingOf(const Server::FHeaders& Who, const FJsonDoc& Changes) const
-		{
-			const FRemote Got = Ask(Who, "fitting", FJsonDoc::array({Form, Changes.dump()}));
-			CHECK_EQ(Got.Error(), std::string());
-			return Got.Status == 200 ? FJsonDoc::parse(Got.Body["result"].get<std::string>()) : FJsonDoc();
-		}
-		// Those of a few fields of the contact form this person does not see.
-		static std::string HiddenFrom(const Server::FHeaders& Who)
-		{
-			const FReadScreen Screen(ScreenOf(Who));
-			std::string Out;
-			for (const char* Field : {"kind", "email", "phone", "vat", "lang", "tag_ids"})
-			{
-				Out += Screen.Shows(Field) ? std::string() : std::string(Field) + " ";
-			}
-			return Out;
-		}
-		// The contact form as it would be with these changes, which must go well.
-		std::string Look(const FJsonDoc& Changes) const
-		{
-			const FRemote Got = LookAt(Changes.dump());
-			CHECK_EQ(Got.Error(), std::string());
-			return Got.Status == 200 ? Got.Body["result"].get<std::string>() : std::string("<form/>");
-		}
-		// The screen this person gets when they open a record of the model.
-		static std::string ScreenOf(const Server::FHeaders& Who, const char* Model = "res.partner", const char* Type = "form")
-		{
-			const FRemote Got = On(Who, Model, "get_views", FJsonDoc{{"views", FJsonDoc::array({FJsonDoc::array({false, Type})})}});
-			CHECK_EQ(Got.Error(), std::string());
-			return Got.Status == 200 ? Got.Body["views"][Type]["arch"].get<std::string>() : std::string("<form/>");
-		}
-		// Every method the editor calls about a thing, with arguments it takes.
-		static std::vector<std::pair<std::string, FJsonDoc>> CallsAbout(st_id View)
-		{
-			return {{"work_on", FJsonDoc::array({View})},
-			        {"look", FJsonDoc::array({View, "[]"})},
-			        {"fitting", FJsonDoc::array({View, "[]"})},
-			        {"keep_draft", FJsonDoc::array({View, "[]", 0, ""})},
-			        {"publish", FJsonDoc::array({View, "", 0})},
-			        {"drop_draft", FJsonDoc::array({View, ""})},
-			        {"content_of", FJsonDoc::array({View, 1})}};
-		}
-		// How many views of Studio's own there are, and how many drafts and versions.
-		static int64_t LayerCount()
-		{
-			int64_t Out = 0;
-			AsSystem([&](FEnv& Env)
-			{ Out = Base::SearchCount(Env["ir.ui.view"], FDomain{{.Field = "key", .OperatorCode = ST_EQ, .Value = "studio.layer"}}.WithArchived()); });
-			return Out;
-		}
-		// The one view of Studio's own there is: its number, its XML and when it was last written.
-		struct FLayer
-		{
-			st_id Id = 0;
-			std::string Arch{};
-			int64_t Written = 0;
-		};
-		static FLayer OnlyLayer()
-		{
-			FLayer Out;
-			AsSystem([&](FEnv& Env)
-			{
-				const FRecordset Layer = Base::Search(Env["ir.ui.view"], FDomain{{.Field = "key", .OperatorCode = ST_EQ, .Value = "studio.layer"}});
-				Out = {.Id = Layer.Id(), .Arch = std::string(Layer.Get("arch_db").AsStr()), .Written = Layer.Get("write_date").AsDatetime().Micros};
-			});
-			return Out;
-		}
-		static int64_t VersionCount()
-		{
-			int64_t Out = 0;
-			AsSystem([&](FEnv& Env)
-			{ Out = Base::SearchCount(Env["studio.screen"], FDomain()); });
-			return Out;
-		}
-		// The views as the apps ship them, all that is kept of them.
-		static std::map<std::string, std::string> ShippedViews()
-		{
-			std::map<std::string, std::string> Out;
-			AsSystem([&](FEnv& Env)
-			{
-				for (const FRecordset&& View : Base::Search(Env["ir.ui.view"], FDomain().WithArchived()))
-				{
-					if (View.Get("key").IsNull() || View.Get("key").AsStr() != "studio.layer")
-					{
-						Out[std::to_string(View.Id())] = std::string(View.Get("arch_db").AsStr()) + " " + std::to_string(View.Get("priority").AsInt()) + " " +
-						                                 std::to_string(View.Get("write_date").AsDatetime().Micros);
-					}
-				}
-			});
-			return Out;
-		}
-	};
-
-	// What `Second` is told, or why it was refused, who asks while the work `First` does is not committed yet, and has to wait
-	// until it is.
-	std::string AnswerBehind(st_id One, st_id Other, const std::function<void(const FRecordset&)>& First, const std::function<std::string(const FRecordset&)>& Second)
-	{
-		const Host::FEnvPtr MineHandle = Host::NewEnvAs(One);
-		const Host::FEnvPtr TheirsHandle = Host::NewEnvAs(Other);
-		const FEnv Mine(MineHandle.get());
-		const FEnv Theirs(TheirsHandle.get());
-		First(Mine["studio.screen"]);
-		std::string Told;
-		std::atomic<bool> bAnswered = false;
-		std::thread Asking([&]
-		{
-			try
-			{
-				Told = Second(Theirs["studio.screen"]);
-				Theirs.Commit();
-			}
-			catch (const FError& Problem)
-			{
-				Told = Problem.what();
-			}
-			bAnswered = true;
-		});
-		std::this_thread::sleep_for(std::chrono::milliseconds(200)); // whether it waits by now or comes later, the answer is the same
-		const bool bWaited = !bAnswered;
-		Mine.Commit();
-		Asking.join();
-		CHECK(bWaited);
-		return Told;
-	}
-	// A role an app exports as "own.night".
-	FStrings NightRole()
-	{
-		return {"own.night"};
-	}
-	st_id MakeNight()
-	{
-		st_id Out = 0;
-		AsSystem([&](FEnv& Env)
-		{
-			Out = Base::Create(Env["res.groups"], Env.Vals({{"name", "Night shift"}})).Id();
-			Base::Create(Env["ir.model.data"], Env.Vals({{"module", "own"}, {"name", "night"}, {"model", "res.groups"}, {"res_id", Out}}));
-			Env.Commit();
-		});
-		return Out;
-	}
-	st_id UserCalled(const char* Login)
-	{
-		st_id Out = 0;
-		AsSystem([&](FEnv& Env)
-		{ Out = Base::Search(Env["res.users"], FDomain{{.Field = "login", .OperatorCode = ST_EQ, .Value = Login}}).Id(); });
-		return Out;
-	}
 
 	void DraftTests()
 	{
@@ -637,11 +242,27 @@ namespace
 		{
 			const FStudioWorld World;
 			const auto Seen = [&](const Server::FHeaders& Who)
-			{ return On(Who, "studio.screen", "search", {{"fields", {"content"}}}).Body.at("records").size(); };
+			{ return On(Who, "studio.screen", "search", {{"fields", {"state"}}}).Body.at("records").size(); };
 			CHECK_EQ(World.Keep(World.Admin, PhoneFirst().dump()).Error(), std::string());
 			CHECK(Seen(World.Admin) == 1U && Seen(World.Ada) == 0U);
 			CHECK_EQ(World.PublishDraft(World.Admin, 0).Status, 200);
 			CHECK_EQ(Seen(World.Ada), 1U);
+		});
+
+		Run("studio: what a version holds is told by Studio's methods alone, which ask more than who may read the row", []
+		{
+			const FStudioWorld World;
+			CHECK_EQ(World.Publish(World.Admin, PhoneFirst(), 0), 1);
+			const FJsonDoc Ids = On(World.Admin, "studio.screen", "search").Body.at("ids");
+			const std::string Fields = On(World.Admin, "studio.screen", "fields_get").Body.at("fields").dump();
+			CHECK(Has(Fields, "\"published_on\""));
+			for (const char* const Field : {"content", "things", "stands_now"})
+			{
+				CHECK(!Has(Fields, "\"" + std::string(Field) + "\""));
+				CHECK(On(World.Admin, "studio.screen", "read", {{"ids", Ids}, {"fields", {Field}}}).Status != 200);
+				CHECK(On(World.Admin, "studio.screen", "search", {{"fields", {Field}}}).Status != 200);
+			}
+			CHECK_EQ(World.WorkOf(World.Admin)["content"], PhoneFirst());
 		});
 
 		Run("studio: of two who publish at the same moment, one waits for the other and is then told", []
@@ -649,9 +270,9 @@ namespace
 			const FStudioWorld World;
 			CHECK_EQ(World.Keep(World.Admin, PhoneFirst().dump()).Error(), std::string());
 			CHECK_EQ(World.Keep(World.Ada, EmailCalled("Write to").dump()).Error(), std::string());
-			const std::string Told = AnswerBehind(Administrator(), UserCalled("ada"), [&](const FRecordset& Screens)
-			{ CHECK_EQ(PublishWork(Screens, World.Form, "", 0), 1); }, [&](const FRecordset& Screens)
-			{ return std::to_string(PublishWork(Screens, World.Form, "", 0)); });
+			const std::string Told = AnswerBehind(Administrator(), UserCalled("ada"), [&](const FEnv& Mine)
+			{ CHECK_EQ(PublishWork(Mine["studio.screen"], World.Form, "", 0), 1); }, [&](const FEnv& Theirs)
+			{ return std::to_string(PublishWork(Theirs["studio.screen"], World.Form, "", 0)); });
 			CHECK(Has(Told, "newer version"));
 			CHECK_EQ(World.LayerCount(), 1);
 		});
@@ -664,16 +285,16 @@ namespace
 			const std::string Second = EmailCalled("Write to").dump();
 			const std::string Third = EmailCalled("Mail").dump();
 			const std::string None = World.MarkOf(World.Ada).get<std::string>();
-			const std::string Kept = AnswerBehind(Ada, Ada, [&](const FRecordset& Screens)
-			{ CHECK(!KeepWork(Screens, World.Form, First, 0, None).empty()); }, [&](const FRecordset& Screens)
-			{ return std::string(KeepWork(Screens, World.Form, Second, 0, None)); });
+			const std::string Kept = AnswerBehind(Ada, Ada, [&](const FEnv& Mine)
+			{ CHECK(!KeepWork(Mine["studio.screen"], World.Form, First, 0, None).empty()); }, [&](const FEnv& Theirs)
+			{ return std::string(KeepWork(Theirs["studio.screen"], World.Form, Second, 0, None)); });
 			CHECK_EQ(Kept, std::string()); // told that the draft is another one by now
 			CHECK_EQ(World.VersionCount(), 1);
 			CHECK_EQ(World.WorkOf(World.Ada)["draft"]["content"], PhoneFirst());
 			const std::string Mark = World.MarkOf(World.Ada).get<std::string>();
-			const std::string Dropped = AnswerBehind(Ada, Ada, [&](const FRecordset& Screens)
-			{ CHECK(!KeepWork(Screens, World.Form, Third, 0, Mark).empty()); }, [&](const FRecordset& Screens)
-			{ return std::string(DropWork(Screens, World.Form, Mark) ? "dropped" : "another one by now"); });
+			const std::string Dropped = AnswerBehind(Ada, Ada, [&](const FEnv& Mine)
+			{ CHECK(!KeepWork(Mine["studio.screen"], World.Form, Third, 0, Mark).empty()); }, [&](const FEnv& Theirs)
+			{ return std::string(DropWork(Theirs["studio.screen"], World.Form, Mark) ? "dropped" : "another one by now"); });
 			CHECK_EQ(Dropped, std::string("another one by now"));
 			CHECK_EQ(World.WorkOf(World.Ada)["draft"]["content"], EmailCalled("Mail"));
 		});
@@ -690,14 +311,7 @@ namespace
 		{
 			const FStudioWorld World;
 			CHECK_EQ(World.Keep(World.Ada, PhoneFirst().dump()).Error(), std::string());
-			AsSystem([&](FEnv& Env)
-			{
-				const FRecordset Careful = Base::Create(Env["res.groups"], Env.Vals({{"name", "No views"}}));
-				Base::Create(Env["ir.model.access"], Env.Vals({{"name", "No views"}, {"model_id", FValue::Ref(Env.Ref("base.model_ir_ui_view").Id())}, {"group_id", FValue::Ref(Careful.Id())}, {"mode", "forbid"}, {"perm_write", true}}));
-				const st_id Role = Careful.Id();
-				Base::Write(Base::Search(Env["res.users"], FDomain{{.Field = "login", .OperatorCode = ST_EQ, .Value = "ada"}}), Env.Vals({{"group_ids", FValue::Ids(&Role, 1, ST_IDS_ADD)}}));
-				Env.Commit();
-			});
+			ForbidViews("ada");
 			CHECK_EQ(World.Keep(World.Ada, "[]").Status, 403);
 			CHECK_EQ(World.PublishDraft(World.Ada, 0).Status, 403);
 			CHECK_EQ(World.LayerCount(), 0);
@@ -929,8 +543,8 @@ namespace
 			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({SetAttribute(Root, "type", "line"), SetAttribute(Root, "order", "desc"), SetAttribute(Root, "stacked", "0"), Without("partner_id"), Without("state"), AddTo("field", "date_order", "inside", Root), SetAttribute(FieldAt("date_order"), "interval", "week")}), 0, "", Chart), 1);
 			const FReadScreen Line(FStudioWorld::ScreenOf(World.Seller, "sale.order", "graph"));
 			CHECK_EQ(Line.Drawn("type") + " " + Line.Drawn("order") + " " + Line.Drawn("stacked"), "line desc 0");
-			CHECK(!Line.Shows("partner_id") && !Line.Shows("state") && Line.Shows("total_amount"));
-			CHECK_EQ(Line.PlaceOf("date_order") + " " + Line.AttributeOf("date_order", "interval"), "graph/total_amount week");
+			CHECK(!Line.Shows("partner_id") && !Line.Shows("state") && Line.Shows("total_in_company"));
+			CHECK_EQ(Line.PlaceOf("date_order") + " " + Line.AttributeOf("date_order", "interval"), "graph/total_in_company week");
 			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({SetAttribute(FieldAt("state"), "type", "row")}), 0, "", Table), 1);
 			CHECK_EQ(FReadScreen(World.ScreenOf(World.Seller, "sale.order", "pivot")).AttributeOf("state", "type"), "row");
 			// An empty value takes the attribute away.
@@ -966,7 +580,7 @@ namespace
 		{
 			const FStudioWorld World;
 			const st_id Search = FStudioWorld::ViewCalled("sale.view_order_search");
-			const FJsonDoc Rules = FJsonDoc::parse(R"(["&", "|", ["name", "ilike", "O'Neil \\ \"Sons\""], ["total_amount", ">=", 12.5], "!", ["partner_id", "any", [["email", "!=", false], ["id", "in", [1, 2]], ["kind", "not in", ["company"]]]], ["partner_id", "not any", [["email", "=", "x"]]]])");
+			const FJsonDoc Rules = FJsonDoc::parse(R"(["&", "&", ["name", "=ilike", "S%"], "|", ["name", "ilike", "O'Neil \\ \"Sons\""], ["total_amount", ">=", 12.5], "!", ["partner_id", "any", [["email", "!=", false], ["id", "in", [1, 2]], ["kind", "not in", ["company"]]]], ["partner_id", "not any", [["email", "=", "x"]]]])");
 			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({NewFilter("studio_rules", Rules), SetAttribute(ElementAt("filter", "studio_rules"), "string", "Ours"), NewFilter("studio_month", "date_order:month"), FJsonDoc{{"do", "remove"}, {"what", ElementAt("filter", "draft")}}, Without("partner_id")}), 0, "", Search), 1);
 			const FReadScreen Read(FStudioWorld::ScreenOf(World.Seller, "sale.order", "search"));
 			CHECK_EQ(FJsonDoc::parse(Read.AttributeOf("studio_rules", "domain-json", "filter")).dump(), Rules.dump());
@@ -1125,6 +739,10 @@ namespace
 		{
 			for (const char* Value : {"1", "", "bar"}) // nor is one taken away, or given a word others may have
 			{
+				if (std::string_view(Attribute) == "widget" && std::string_view(Value).empty())
+				{
+					continue; // a look can be taken away
+				}
 				Out.push_back(FJsonDoc::array({SetAttribute(FieldAt("email"), Attribute, Value)}).dump());
 			}
 		}
@@ -1300,6 +918,7 @@ namespace
 			{
 				CHECK_EQ(World.Ask(World.Admin, Internal, FJsonDoc::array()).Status, 403);
 			}
+			CHECK_EQ(On(World.Admin, "studio.need", "call/_needed_by", FJsonDoc{{"args", FJsonDoc::array({"{}"})}}).Status, 403);
 		});
 
 		Run("studio: its own side is shown to who looks after the settings alone", []
@@ -1308,7 +927,7 @@ namespace
 			const Server::FReply Shown = Server::Handle("GET", "/api/studio/sides", "", World.Admin);
 			CHECK_EQ(Shown.Status, 200);
 			CHECK(Has(Shown.Header("Content-Type"), "application/json"));
-			CHECK_EQ(JsonOf(Shown), FJsonDoc::array({FJsonDoc{{"key", "screens"}, {"label", "Screens"}, {"icon", "form"}}}));
+			CHECK_EQ(JsonOf(Shown), FJsonDoc::array({FJsonDoc{{"key", "screens"}, {"label", "Screens"}, {"icon", "form"}}, FJsonDoc{{"key", "apps"}, {"label", "Apps"}, {"icon", "menu"}}, FJsonDoc{{"key", "dashboards"}, {"label", "Dashboards"}, {"icon", "bars"}}}));
 			const FRemote Others = AskAs(World.Seller, "GET", "/api/studio/sides");
 			CHECK(Others.Status == 200 && Others.Body == FJsonDoc::array());
 			CHECK_EQ(AskAs({}, "GET", "/api/studio/sides").Status, 401);
@@ -1375,7 +994,7 @@ namespace
 			CHECK_EQ(World.Publish(World.Admin, PhoneFirst(), 0), 1);
 			const FJsonDoc Ids = On(World.Admin, "studio.screen", "search", FJsonDoc::object()).Body.at("ids");
 			CHECK_EQ(Ids.size(), 1U);
-			const FJsonDoc New{{"values", {{"view_id", World.Form}, {"state", "published"}, {"number", 9}, {"content", FJsonDoc::array()}}}};
+			const FJsonDoc New{{"values", {{"view_id", World.Form}, {"state", "published"}, {"number", 9}}}};
 			const FJsonDoc Changed{{"ids", Ids}, {"values", {{"note", "forged"}}}};
 			const auto RefusedTo = [&](const Server::FHeaders& Who)
 			{
@@ -1907,19 +1526,6 @@ namespace
 		return {"base.group_system"};
 	}
 
-	// What Studio told whoever looks after the settings, one after the other; empty for nothing.
-	std::string Notices()
-	{
-		std::string Out;
-		AsSystem([&](FEnv& Env)
-		{
-			for (const FRecordset&& Notice : Base::Search(Env["ir.notice"], {{.Field = "kind", .OperatorCode = ST_EQ, .Value = "studio"}}))
-			{
-				Out += std::string(Notice.Get("name").AsStr()) + "\n";
-			}
-		});
-		return Out;
-	}
 	// The names a sentence about what is hidden to be safe ends with: "phone, City".
 	std::string NamedIn(const std::string& Told)
 	{
@@ -2021,8 +1627,30 @@ namespace
 		std::string Unsure;  // what the administrator is told is hidden to be safe
 	};
 
+	// A card with this between a group everybody sees and another.
+	std::string NamedCard(const std::string& Between)
+	{
+		return R"(<group name="top"><field name="name"/><field name="kind"/></group>)" + Between + R"(<group string="Open"><field name="vat"/></group><field name="lang"/>)";
+	}
+	// Puts something in place of its kept group, and more into the group before.
+	std::string InsteadOfReach(const std::string& There, const std::string& AtTheTop)
+	{
+		return Together(AtPlace("//group[@name='reach']", "replace", There), AtPlace(AtTop, "inside", AtTheTop));
+	}
+
 	void KeptThingTests()
 	{
+		Run("studio: a part that was added and one that is kept to a role both last while an app puts something before them", []
+		{
+			const FCardWorld World;
+			World.Arrange(FJsonDoc::array({AddTo("field", "zip", "after", FieldAt("lang")), PrivateKept()}));
+			CHECK_EQ(World.Both(), OpenOfCard() + " zip / " + AllOfCard() + " zip");
+			const st_id Theirs = FCardWorld::AddView(World.Screen, AtPlace(AtTop, "before", NewGroup));
+			CHECK_EQ(World.Both(), "[New] city " + OpenOfCard() + " zip / [New] city " + AllOfCard() + " zip");
+			FCardWorld::TakeAway("ir.ui.view", Theirs);
+			CHECK_EQ(World.Both(), OpenOfCard() + " zip / " + AllOfCard() + " zip");
+		});
+
 		Run("studio: a part without a name stays hidden whatever an app puts before, around, into and in place of it", []
 		{
 			const FCardWorld World;
@@ -2054,6 +1682,80 @@ namespace
 				CHECK_EQ(Said + World.Both(), Said + OpenOfCard() + " / " + AllOfCard());
 				CHECK_EQ(Said + World.OnlyLayer().Arch, Said + Layer);
 				CHECK_EQ(Said + Notices(), Said);
+			}
+		});
+
+		Run("studio: where only a group with a name is gone, what was in it stays hidden wherever it is now, and nothing else is", []
+		{
+			const FCardWorld World(NamedCard(R"(<group name="reach"><field name="email"/><field name="phone"/></group>)"));
+			World.Arrange(FJsonDoc::array({KeepTo(ElementAt("group", "reach"), SystemRole())}));
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email phone [Open] vat lang");
+			const auto Anew = [](const std::string& Sheet)
+			{ return AtPlace("//sheet", "replace", "<sheet>" + Sheet + "</sheet>"); };
+			const std::vector<FCase> Cases{
+				{.Name = "laid out anew", .Arch = Anew(R"(<group name="who" string="Who"><field name="name"/><field name="city" string="Town"/><button name="action_new_order" type="object" string="Call"/></group><notebook><page name="rest" string="Rest"><field name="kind"/><group><field name="phone"/><field name="email"/></group><field name="vat"/><field name="lang"/><field name="street"/></page></notebook>)"), .Sellers = "[Who] name city [Call] [Rest] kind vat lang street", .Ours = "[Who] name city [Call] [Rest] kind phone email vat lang street", .Unsure = ""},
+				{.Name = "its fields among others", .Arch = InsteadOfReach("", R"(<field name="email"/><field name="city"/><field name="phone"/>)"), .Sellers = "name kind city [Open] vat lang", .Ours = "name kind email city phone [Open] vat lang", .Unsure = ""},
+				{.Name = "a field of it twice", .Arch = InsteadOfReach(R"(<group string="More"><field name="phone"/><field name="vat"/></group>)", R"(<field name="email"/><field name="phone"/><field name="zip"/>)"), .Sellers = "name kind zip [More] vat [Open] vat lang", .Ours = "name kind email phone zip [More] phone vat [Open] vat lang", .Unsure = ""},
+				{.Name = "a field of it called otherwise", .Arch = InsteadOfReach("", R"(<field name="street"/><field name="phone"/>)"), .Sellers = "name kind [Open] vat lang", .Ours = "name kind street phone [Open] vat lang", .Unsure = "street"},
+				{.Name = "a field of it in a list", .Arch = InsteadOfReach(R"(<field name="child_ids"><list><field name="email"/></list></field>)", R"(<field name="phone"/><field name="zip"/>)"), .Sellers = "name kind [Open] vat lang", .Ours = "name kind phone zip child_ids [Open] vat lang", .Unsure = "zip, child_ids, email"},
+				{.Name = "another group in place of it", .Arch = InsteadOfReach(R"(<group name="contact" string="Contact"><field name="email"/><field name="phone"/><field name="city"/></group><field name="zip"/>)", ""), .Sellers = "name kind zip [Open] vat lang", .Ours = "name kind [Contact] email phone city zip [Open] vat lang", .Unsure = "Contact, city"},
+				{.Name = "a heading that may be its title", .Arch = InsteadOfReach(R"(<separator string="Contact"/><group string="Empty"/>)", R"(<field name="email"/><field name="phone"/><field name="zip"/>)"), .Sellers = "name kind zip [Open] vat lang", .Ours = "name kind email phone zip [Contact] [Empty] [Open] vat lang", .Unsure = "Contact, Empty"},
+			};
+			for (const FCase& Case : Cases)
+			{
+				const std::string Said = std::string(Case.Name) + ": ";
+				const st_id Theirs = FCardWorld::AddView(World.Screen, Case.Arch);
+				CHECK_EQ(Said + World.Both(), Said + Case.Sellers + " / " + Case.Ours);
+				const std::string Told = World.WorkOf(World.Ada, World.Screen)["unsure"].get<std::string>();
+				CHECK_EQ(Said + (Has(Told, "To be safe") ? NamedIn(Told) : std::string()), Said + Case.Unsure);
+				CHECK_EQ(Said + LostIn(Told), Said + "Reach");
+				FCardWorld::TakeAway("ir.ui.view", Theirs);
+				CHECK_EQ(Said + World.Both(), Said + "name kind [Open] vat lang / name kind email phone [Open] vat lang");
+			}
+		});
+
+		Run("studio: where only a group with a name is gone from a search, a new filter is there for everybody", []
+		{
+			const FStudioWorld World;
+			const st_id Search = FStudioWorld::AddOf("search", 0, R"(<search><group name="reach"><filter name="mail" string="Mail" domain="[('email', '!=', False)]"/></group><filter name="calls" string="Calls" domain="[('phone', '!=', False)]"/></search>)");
+			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({KeepTo(ElementAt("group", "reach"), SystemRole())}), 0, "", Search), 1);
+			FStudioWorld::AddOf("search", Search, R"(<xpath expr="//group" position="replace"><filter name="mail" string="Mail" domain="[('email', '!=', False)]"/><filter name="taxed" string="Taxed" domain="[('vat', '!=', False)]"/></xpath>)");
+			const std::string Arch = FStudioWorld::ScreenOf(World.Seller, "res.partner", "search");
+			CHECK(!Has(Arch, "\"Mail\"") && Has(Arch, "\"Taxed\"") && Has(Arch, "\"Calls\""));
+		});
+
+		Run("studio: what is new stays hidden while a button, words or anything else of a kept group that is gone is not there", []
+		{
+			struct FLeft
+			{
+				const char* Name;
+				std::string Before, After; // what was in the kept part, and what an app puts there instead of all of it
+				bool bKnown;               // whether that is sure to be all of it
+			};
+			const std::string Mail = R"(<field name="email"/>)", Button = R"(<button name="action_new_order" type="object" string="Call"/>)", Words = R"(<separator string="Margin"/>)";
+			const auto Within = [](const char* Tag, const std::string& What)
+			{ return "<" + std::string(Tag) + R"( name="reach">)" + What + "</" + Tag + ">"; };
+			const std::vector<FLeft> Cases{
+				{.Name = "all there", .Before = Within("group", Mail + Button + Words), .After = Mail + Button + Words, .bKnown = true},
+				{.Name = "a button called otherwise", .Before = Within("group", Mail + Button), .After = Mail + R"(<button name="action_new_order" type="object" string="Phone"/>)", .bKnown = false},
+				{.Name = "no button", .Before = Within("group", Mail + Button), .After = Mail, .bKnown = false},
+				{.Name = "other words", .Before = Within("group", Mail + Words), .After = Mail + R"(<separator string="Profit"/>)", .bKnown = false},
+				{.Name = "no words", .Before = Within("group", Mail + Words), .After = Mail, .bKnown = false},
+				{.Name = "no field", .Before = Within("group", Mail), .After = "", .bKnown = false},
+				{.Name = "a group with nothing in it", .Before = Within("group", ""), .After = R"(<separator string="Its title once"/>)", .bKnown = true},
+				{.Name = "a set of tabs", .Before = Within("notebook", R"(<page name="one">)" + Mail + "</page>"), .After = Mail, .bKnown = true},
+				{.Name = "a tab without a name", .Before = Within("notebook", R"(<page string="One">)" + Mail + "</page>"), .After = Mail, .bKnown = false},
+				{.Name = "an app's own HTML, which can say something itself", .Before = Within("div", Mail), .After = Mail, .bKnown = false},
+			};
+			for (const FLeft& Case : Cases)
+			{
+				const FCardWorld World(NamedCard(Case.Before));
+				World.Arrange(FJsonDoc::array({KeepTo(ElementAt(Has(Case.Before, "<div") ? "div" : Has(Case.Before, "<notebook") ? "notebook"
+				                                                                                                                 : "group",
+				                                                "reach"),
+				                                      SystemRole())}));
+				FCardWorld::AddView(World.Screen, AtPlace("//*[@name='reach']", "replace", Case.After + R"(<field name="zip"/>)"));
+				CHECK_EQ(std::string(Case.Name) + ": " + World.Shown(World.Seller), std::string(Case.Name) + ": name kind " + (Case.bKnown ? "zip " : "") + "[Open] vat lang");
 			}
 		});
 
@@ -2192,8 +1894,8 @@ namespace
 			CHECK_EQ(World.Both(), "name vat lang / name [Our margin] vat lang");
 			const st_id Theirs = FCardWorld::AddView(World.Screen, AtPlace("//separator[1]", "before", R"(<separator string="Hello"/>)"));
 			CHECK_EQ(World.Both(), "[Hello] name vat lang / [Hello] name [Bank] vat lang");
-			CHECK_EQ(Notices(), std::string());
-			CHECK(Has(World.WorkOf(World.Ada, World.Screen)["unsure"].get<std::string>(), "has no place on it any more"));
+			CHECK_EQ(LostIn(Notices()), "Our margin");
+			CHECK_EQ(LostIn(World.WorkOf(World.Ada, World.Screen)["unsure"].get<std::string>()), "Our margin");
 			FCardWorld::TakeAway("ir.ui.view", Theirs);
 			CHECK_EQ(World.Both(), "name vat lang / name [Our margin] vat lang");
 		});
@@ -2313,6 +2015,29 @@ namespace
 		});
 	}
 
+	// Marks what Studio told as seen to.
+	void SeeToNotices()
+	{
+		AsSystem([](FEnv& Env)
+		{
+			Base::Write(Base::Search(Env["ir.notice"], {{.Field = "kind", .OperatorCode = ST_EQ, .Value = "studio"}}), Env.Vals({{"done", true}}));
+			Env.Commit();
+		});
+	}
+
+	// How many notices there are, and how many of them somebody has seen to: "1, 0". By what they are about: without Studio its
+	// kind of notice is no choice any more that could be asked for.
+	std::string NoticeCount()
+	{
+		std::string Out;
+		AsSystem([&](FEnv& Env)
+		{
+			const FDomain Ours{{.Field = "key", .OperatorCode = ST_LIKE, .Value = "ir.ui.view,"}};
+			Out = std::to_string(Base::SearchCount(Env["ir.notice"], Ours)) + ", " + std::to_string(Base::SearchCount(Env["ir.notice"], Ours && FDomain{{.Field = "done", .OperatorCode = ST_EQ, .Value = true}}));
+		});
+		return Out;
+	}
+
 	void ChangedScreenDraftTests()
 	{
 		Run("studio: a draft is not kept over a screen an app has changed since it was opened, and what was kept before is read anew", []
@@ -2346,17 +2071,17 @@ namespace
 			const st_id Ada = UserCalled("ada");
 			const std::string Kept = FJsonDoc::array({PrivateKept()}).dump();
 			const std::string Old = World.MarkOf(World.Ada, World.Screen).get<std::string>();
-			const auto Changes = [&](const FRecordset& Screens)
-			{ return FCardWorld::MakeView(Screens.Env().Sudo(), World.Screen, AtPlace(AtTop, "before", NewGroup)); };
-			CHECK_EQ(AnswerBehind(Administrator(), Ada, Changes, [&](const FRecordset& Screens)
-			{ return std::string(KeepWork(Screens, World.Screen, Kept, 0, Old)); }),
+			const auto Changes = [&](const FEnv& Env)
+			{ return FCardWorld::MakeView(Env.Sudo(), World.Screen, AtPlace(AtTop, "before", NewGroup)); };
+			CHECK_EQ(AnswerBehind(Administrator(), Ada, Changes, [&](const FEnv& Theirs)
+			{ return std::string(KeepWork(Theirs["studio.screen"], World.Screen, Kept, 0, Old)); }),
 			         std::string());
 			CHECK_EQ(World.VersionCount(), 0);
 			const std::string Mark = World.MarkOf(World.Ada, World.Screen).get<std::string>();
 			const std::string Moved = FJsonDoc::array({KeepTo(ElementAt("group", "", 3), SystemRole())}).dump();
-			const std::string Told = AnswerBehind(Ada, Administrator(), [&](const FRecordset& Screens)
-			{ CHECK(!KeepWork(Screens, World.Screen, Moved, 0, Mark).empty()); }, [&](const FRecordset& Screens)
-			{ return std::string(Changes(Screens) ? "made" : ""); });
+			const std::string Told = AnswerBehind(Ada, Administrator(), [&](const FEnv& Mine)
+			{ CHECK(!KeepWork(Mine["studio.screen"], World.Screen, Moved, 0, Mark).empty()); }, [&](const FEnv& Theirs)
+			{ return std::string(Changes(Theirs) != 0 ? "made" : ""); });
 			CHECK_EQ(Told, "made");
 			CHECK_EQ(World.WorkOf(World.Ada, World.Screen)["draft"]["content"], FJsonDoc::array({KeepTo(ElementAt("group", "", 4), SystemRole())}));
 		});
@@ -2389,39 +2114,23 @@ namespace
 
 		Run("studio: whoever looks after the settings is told once, and no more once somebody published, or the screen or Studio is gone", []
 		{
-			// How many notices there are, and how many of them somebody has seen to: "1, 0". By what they are about: without Studio its
-			// kind of notice is no choice any more that could be asked for.
-			const auto Count = []
-			{
-				std::string Out;
-				AsSystem([&](FEnv& Env)
-				{
-					const FDomain Ours{{.Field = "key", .OperatorCode = ST_LIKE, .Value = "ir.ui.view,"}};
-					Out = std::to_string(Base::SearchCount(Env["ir.notice"], Ours)) + ", " + std::to_string(Base::SearchCount(Env["ir.notice"], Ours && FDomain{{.Field = "done", .OperatorCode = ST_EQ, .Value = true}}));
-				});
-				return Out;
-			};
 			const std::string Mail = AtPlace(Private, "replace", R"(<group string="Mail"><field name="email"/></group>)");
 			for (const bool bScreenGoes : {false, true})
 			{
 				const FCardWorld World;
 				World.Arrange(FJsonDoc::array({PrivateKept()}));
 				const st_id Theirs = FCardWorld::AddView(World.Screen, Mail);
-				CHECK_EQ(Count(), "1, 0");
-				AsSystem([](FEnv& Env)
-				{
-					Base::Write(Base::Search(Env["ir.notice"], {{.Field = "kind", .OperatorCode = ST_EQ, .Value = "studio"}}), Env.Vals({{"done", true}}));
-					Env.Commit();
-				});
+				CHECK_EQ(NoticeCount(), "1, 0");
+				SeeToNotices();
 				const st_id Tongue = FCardWorld::AddView(World.Screen, CallingIt(Lang, "Tongue"));
-				CHECK_EQ(Count(), "1, 1"); // the same again
+				CHECK_EQ(NoticeCount(), "1, 1"); // the same again
 				FCardWorld::Rewrite(Theirs, AtPlace(Private, "replace", NewGroup));
-				CHECK_EQ(Count() + ": " + NamedIn(Notices()), "1, 0: New, city");
+				CHECK_EQ(NoticeCount() + ": " + NamedIn(Notices()), "1, 0: New, city");
 				World.Arrange(World.WorkOf(World.Ada, World.Screen)["content"], 1);
-				CHECK_EQ(Count(), "0, 0");
+				CHECK_EQ(NoticeCount(), "0, 0");
 				CHECK_EQ(World.Shown(World.Seller), OpenOfCard());
 				FCardWorld::Rewrite(Theirs, Mail);
-				CHECK_EQ(Count(), "1, 0");
+				CHECK_EQ(NoticeCount(), "1, 0");
 				std::string Why;
 				if (bScreenGoes)
 				{
@@ -2436,8 +2145,113 @@ namespace
 					CHECK(Host::Uninstall("studio", Why));
 				}
 				CHECK_EQ(Why, std::string());
-				CHECK_EQ(Count(), "0, 0");
+				CHECK_EQ(NoticeCount(), "0, 0");
 			}
+		});
+	}
+
+	void LostPlaceTests()
+	{
+		// What an app adds to the card, which goes with it.
+		constexpr const char* Theirs = R"(<group name="fine_print"><field name="zip"/><field name="country_id"/></group>)";
+
+		Run("studio: whoever looks after the settings is told once what of a screen has no place any more, until it has one again or somebody publishes", []
+		{
+			const FCardWorld World;
+			const std::string Adding = AtPlace(Lang, "after", Theirs);
+			const st_id First = FCardWorld::AddView(World.Screen, Adding);
+			World.Arrange(FJsonDoc::array({SetAttribute(FieldAt("zip"), "string", "Zip code"), SetAttribute(FieldAt("zip"), "string", "Post code"), MoveTo(FieldAt("phone"), "after", FieldAt("country_id")), SetAttribute(ElementAt("group", "fine_print"), "string", "Fine print"), SetAttribute(FieldAt("country_id"), "readonly", "1"), SetAttribute(FieldAt("lang"), "string", "Speaks")}));
+			CHECK_EQ(NoticeCount(), "0, 0");
+			FCardWorld::Rewrite(First, "active", false);
+			CHECK_EQ(LostIn(Notices()), "Post code, Phone, Fine print, Country");
+			CHECK_EQ(Notices().substr(0, Notices().find(':')), "Contact (form)");
+			CHECK_EQ(LostIn(World.WorkOf(World.Ada, World.Screen)["unsure"].get<std::string>()), "Post code, Phone, Fine print, Country");
+			SeeToNotices();
+			FCardWorld::AddView(World.Screen, CallingIt("//field[@name='vat']", "Tax"));
+			CHECK_EQ(NoticeCount(), "1, 1"); // the same again
+			FCardWorld::Rewrite(First, "active", true);
+			CHECK_EQ(NoticeCount(), "0, 0");
+			FCardWorld::Rewrite(First, AtPlace(Lang, "after", R"(<field name="zip"/>)"));
+			CHECK_EQ(NoticeCount() + ": " + LostIn(Notices()), "1, 0: Phone, Fine print, Country");
+			World.Arrange(World.WorkOf(World.Ada, World.Screen)["content"], 1);
+			CHECK_EQ(NoticeCount(), "0, 0");
+			FCardWorld::Rewrite(First, Adding);
+			CHECK_EQ(NoticeCount(), "0, 0");
+		});
+
+		Run("studio: of a draft alone nobody is told that some of it has no place any more but whoever opens it", []
+		{
+			const FCardWorld World;
+			const st_id Added = FCardWorld::AddView(World.Screen, AtPlace(Lang, "after", Theirs));
+			CHECK_EQ(World.Keep(World.Admin, FJsonDoc::array({SetAttribute(FieldAt("zip"), "string", "Post code")}).dump(), 0, World.Screen).Error(), std::string());
+			FCardWorld::TakeAway("ir.ui.view", Added);
+			CHECK_EQ(NoticeCount(), "0, 0");
+			CHECK_EQ(LostIn(World.WorkOf(World.Admin, World.Screen)["unsure"].get<std::string>()), "Post code");
+		});
+
+		Run("studio: of every kind of screen it is said which one it is and what of it has no place any more", []
+		{
+			struct FLostCase
+			{
+				const char* Kind;
+				std::string Arch, Adding; // the screen, and what an app that goes adds to it
+				FJsonDoc Changes;
+				std::string Told;
+			};
+			const auto At = [](const char* Path, const std::string& Element)
+			{ return AtPlace(Path, "after", Element); };
+			const std::string Zip = At("//field[@name='name']", R"(<field name="zip"/>)");
+			const FJsonDoc SetZip = SetAttribute(FieldAt("zip"), "string", "Post code");
+			const FJsonDoc OwnFilter = AddTo("filter", "studio_own", "after", ElementAt("filter", "taxed"));
+			FJsonDoc OwnRules = OwnFilter;
+			OwnRules["new"]["conditions"] = FJsonDoc::array({FJsonDoc::array({"email", "!=", ""})});
+			const std::vector<FLostCase> Cases{
+				{.Kind = "form", .Arch = R"(<form string="Card &amp; more"><group><field name="name"/></group></form>)", .Adding = At("//group", R"(<notebook name="tabs"><page name="more_of_it"><button name="action_new_order" type="object" string="Call"/></page></notebook><field name="child_ids"><list><field name="email"/></list></field>)"), .Changes = FJsonDoc::array({AddTo("page", "studio_tab", "inside", ElementAt("notebook", "tabs")), SetAttribute(ElementAt("page", "more_of_it"), "invisible", "1"), AddTo("group", "studio_group", "inside", ElementAt("page", "more_of_it")), AddTo("separator", "studio_words", "inside", ElementAt("page", "more_of_it")), AddTo("notebook", "studio_more", "inside", ElementAt("page", "more_of_it")), SetAttribute(ElementAt("list"), "invisible", "1"), MoveTo(ElementAt("button", "action_new_order"), "after", FieldAt("name"))}), .Told = "Card & more (form): a tab, More of it, a group, a heading, a part of the screen, a setting, a button"},
+				{.Kind = "list", .Arch = R"(<list><field name="name"/></list>)", .Adding = Zip, .Changes = FJsonDoc::array({SetZip, MoveTo(FieldAt("zip"), "before", FieldAt("name"))}), .Told = "Contact (list): Post code"},
+				{.Kind = "kanban", .Arch = R"(<kanban><card><field name="name"/></card></kanban>)", .Adding = Zip, .Changes = FJsonDoc::array({SetAttribute(FieldAt("zip"), "invisible", "1")}), .Told = "Contact (board): Zip"},
+				{.Kind = "graph", .Arch = R"(<graph><field name="lang"/></graph>)", .Adding = At("//field[@name='lang']", R"(<field name="country_id"/>)"), .Changes = FJsonDoc::array({Without("country_id")}), .Told = "Contact (chart): Country"},
+				{.Kind = "pivot", .Arch = R"(<pivot><field name="lang" type="row"/></pivot>)", .Adding = At("//field[@name='lang']", R"(<field name="country_id" type="col"/>)"), .Changes = FJsonDoc::array({SetAttribute(FieldAt("country_id"), "type", "row")}), .Told = "Contact (pivot table): Country"},
+				{.Kind = "calendar", .Arch = R"(<calendar date_start="create_date"><field name="name"/></calendar>)", .Adding = Zip, .Changes = FJsonDoc::array({SetZip}), .Told = "Contact (calendar): Post code"},
+				{.Kind = "gantt", .Arch = R"(<gantt date_start="create_date" date_stop="create_date"><field name="name"/></gantt>)", .Adding = Zip, .Changes = FJsonDoc::array({SetZip}), .Told = "Contact (timeline): Post code"},
+				{.Kind = "search", .Arch = R"(<search><filter name="mail" string="Mail" domain="[('email', '!=', False)]"/></search>)", .Adding = At("//filter", R"(<filter name="taxed" string="Taxed" domain="[('vat', '!=', False)]"/>)"), .Changes = FJsonDoc::array({OwnRules}), .Told = "Contact (search): a filter"},
+			};
+			const FStudioWorld World;
+			for (const FLostCase& Case : Cases)
+			{
+				const st_id Screen = FStudioWorld::AddOf(Case.Kind, 0, Case.Arch);
+				const st_id Added = FStudioWorld::AddOf(Case.Kind, Screen, Case.Adding);
+				CHECK_EQ(World.Publish(World.Admin, Case.Changes, 0, "", Screen), 1);
+				FStudioWorld::TakeAway("ir.ui.view", Added);
+				CHECK_EQ(Notices().substr(0, Notices().find(':') + 2) + LostIn(Notices()), Case.Told);
+				FStudioWorld::TakeAway("ir.ui.view", Screen);
+				CHECK_EQ(Case.Told + Notices(), Case.Told);
+			}
+		});
+
+		Run("studio: of much that has no place any more ten things are named, each shortly, and what is kept to be safe is said before", []
+		{
+			std::string Fields;
+			FJsonDoc Changes = FJsonDoc::array({SetAttribute(FieldAt("city"), "string", std::string(59, 'x') + "\xC3\xA9" + "y")});
+			std::string Said = std::string(59, 'x');
+			const std::vector<std::string> Names{"zip", "street", "street2", "country_id", "parent_id", "active", "type", "revenue", "tag_ids", "state_id"};
+			for (const std::string& Name : Names)
+			{
+				Fields += "<field name=\"" + Name + "\"/>";
+				Changes.push_back(SetAttribute(FieldAt(Name), "string", "The " + Name));
+				Said += Name == Names.back() ? "" : ", The " + Name;
+			}
+			const FCardWorld World;
+			const st_id Theirs = FCardWorld::AddView(World.Screen, AtPlace(Lang, "after", R"(<field name="city"/>)" + Fields));
+			World.Arrange(Changes);
+			FCardWorld::Rewrite(Theirs, AtPlace(Lang, "after", R"(<field name="state_id"/>)"));
+			CHECK_EQ(LostIn(Notices()), Said);
+			FCardWorld::TakeAway("ir.ui.view", Theirs);
+			CHECK_EQ(LostIn(Notices()), Said + ", ...");
+			const st_id Zip = FCardWorld::AddView(World.Screen, AtPlace(Lang, "after", R"(<field name="zip"/>)"));
+			World.Arrange(FJsonDoc::array({PrivateKept(), SetAttribute(FieldAt("zip"), "string", "Post code")}), 1);
+			FCardWorld::TakeAway("ir.ui.view", Zip);
+			FCardWorld::AddView(World.Screen, AtPlace(Private, "replace", NewGroup));
+			CHECK_EQ(NamedIn(Notices()) + " / " + LostIn(Notices()), "New, city / Post code");
 		});
 	}
 
@@ -2468,6 +2282,40 @@ namespace
 			{
 				CHECK(Again.contains(View) && Again.at(View) == Text);
 			}
+		});
+
+		Run("studio: it is not uninstalled while other views inherit from what was made in it, and says which", []
+		{
+			const FStudioWorld World;
+			CHECK_EQ(World.Publish(World.Admin, EmailCalled("Write to"), 0), 1);
+			const st_id Layer = FStudioWorld::OnlyLayer().Id;
+			const st_id First = FStudioWorld::AddLayer(Layer, CallingIt("//field[@name='vat']", "Tax"), "on Studio's");
+			const st_id Second = FStudioWorld::AddLayer(First, CallingIt("//field[@name='lang']", "Tongue"), "on that one");
+			const auto Refused = []
+			{
+				std::string Why;
+				CHECK(!Host::Uninstall("studio", Why));
+				return Why;
+			};
+			CHECK(Has(Refused(), "'on Studio's' (" + std::to_string(First) + "), 'on that one' (" + std::to_string(Second) + ")"));
+			CHECK_EQ(World.OnlyLayer().Id, Layer);
+			CHECK_EQ(FReadScreen(World.ScreenOf(World.Seller)).AttributeOf("email", "string"), "Write to");
+			FStudioWorld::TakeAway("ir.ui.view", Second);
+			FStudioWorld::TakeAway("ir.ui.view", First);
+			const FRemote Made = FStudioWorld::Ask(World.Admin, "make_printed_document", FJsonDoc::array({"res.partner", "Card"}));
+			CHECK_EQ(Made.Error(), std::string());
+			const st_id Document = Made.Body["result"].get<st_id>();
+			st_id OnDocument = 0;
+			AsSystem([&](FEnv& Env) // one that is switched off counts too: the database asks for no more than the link
+			{
+				OnDocument = Base::Create(Env["ir.ui.view"], Env.Vals({{"name", "on the card"}, {"model", "res.partner"}, {"type", "document"}, {"mode", "extension"}, {"active", false}, {"inherit_id", FValue::Ref(Document)}, {"arch_db", "<data/>"}})).Id();
+				Env.Commit();
+			});
+			CHECK(Has(Refused(), ": 'on the card' (" + std::to_string(OnDocument) + ")."));
+			FStudioWorld::TakeAway("ir.ui.view", OnDocument);
+			std::string Why;
+			CHECK(Host::Uninstall("studio", Why));
+			CHECK_EQ(Why, std::string());
 		});
 
 		Run("studio: an app whose screen was arranged can be uninstalled", []
@@ -2672,6 +2520,7 @@ namespace
 		LostAppTests();
 		KeptThingTests();
 		ChangedScreenDraftTests();
+		LostPlaceTests();
 		UninstallTests();
 	}
 } // namespace

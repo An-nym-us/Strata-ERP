@@ -323,9 +323,9 @@ namespace
 				return std::set<std::string>{"(no such menu)"};
 			};
 			CHECK(Names(MenusOf(Sal)) == (std::set<std::string>{"Contacts", "Sales"}));
-			CHECK(Under(MenusOf(Sal), "Contacts") == (std::set<std::string>{"Contacts"})); // Configuration is the administrators'
-			CHECK(Under(MenusOf(Sal), "Sales") == (std::set<std::string>{"Orders", "Customers"}));
-			CHECK(Names(MenusOf(Eva)) == (std::set<std::string>{"Contacts", "Settings"})); // reads contacts, manages users, sells nothing
+			CHECK(Under(MenusOf(Sal), "Contacts") == (std::set<std::string>{"Contacts"}));        // Configuration is the administrators'
+			CHECK(Under(MenusOf(Sal), "Sales") == (std::set<std::string>{"Orders", "Products"})); // Reporting is the sales administrators'
+			CHECK(Names(MenusOf(Eva)) == (std::set<std::string>{"Contacts", "Settings"}));        // reads contacts, manages users, sells nothing
 			CHECK(Under(MenusOf(Eva), "Settings") == (std::set<std::string>{"Users", "Roles", "Companies"}));
 			CHECK(MenusOf(Nia).is_array() && MenusOf(Nia).empty());
 			CHECK(Under(MenusOf(Admin), "Contacts") == (std::set<std::string>{"Contacts", "Configuration"}));
@@ -456,6 +456,24 @@ namespace
 				CHECK(Has(Hers3, "filter_domain=\"[('name', '=', None)]\""));    // without quotes it is a word, and no more told than in any condition
 				CHECK(Has(Hers3, "name=\"j\"") && Has(Hers3, "'revenue', 'x'")); // a value searched for that is a hidden field's name is only a value (F48)
 				CHECK(Has(Hers3, "name=\"d\"") && Has(Hers3, "name=\"e\"") && Has(Hers3, "name=\"f\"") && Has(Hers3, "name=\"i\""));
+			}
+			{ // A quote with a backslash before it does not end a text, as the browser reads it: names behind such a text go too (1067).
+				st_id Form = 0;
+				AsSystem([&](FEnv& Env)
+				{
+					Form = Base::Create(Env["ir.ui.view"], Env.Vals({{"name", "quotes"}, {"model", "res.partner"}, {"type", "form"}, {"priority", 99}, {"arch_db", R"x(<form readonly="'It\'s' == name and revenue" invisible="name == 'a\\' or revenue"><field name="name" domain='[("name", "=", "5\""), ("revenue", "=", 5)]' required="name != 'It\'s revenue'"/><field name="phone" context="{'default_name': 'It\'s', 'group_by': 'r\evenue'}"/><field name="email" context="{'revenue" readonly="name == ' or revenue\"/></form>)x"}})).Id();
+					Env.Commit();
+				});
+				const auto Arch = [&](const Server::FHeaders& Who)
+				{ return On(Who, "res.partner", "get_views", ParseJsonWithIds(R"({"views": [[#, "form"]]})", {Form})).Body.at("views").at("form").at("arch").get<std::string>(); };
+				const std::string HersQuoted = Arch(Eva);
+				CHECK(Has(HersQuoted, R"(readonly="'It\'s' == name and None")") && Has(HersQuoted, R"(invisible="name == 'a\\' or None")"));
+				CHECK(Has(HersQuoted, R"((&quot;name&quot;, &quot;=&quot;, &quot;5\&quot;&quot;), (&quot;&quot;, &quot;=&quot;, 5)])") || Has(HersQuoted, R"x([("name", "=", "5\""), ("", "=", 5)])x"));
+				CHECK(Has(HersQuoted, R"(required="name != 'It\'s revenue'")")); // inside the text it is a value
+				CHECK(Has(HersQuoted, R"(context="{'default_name': 'It\'s', 'group_by': ''}")") ); // nor does it help to write it in another way
+				CHECK(Has(HersQuoted, R"(context="{''")") && Has(HersQuoted, R"(readonly="name == ''")")); // or not to close it
+				const std::string HisQuoted = Arch(Sal);
+				CHECK(Has(HisQuoted, R"(== name and revenue")") && Has(HisQuoted, R"('group_by': 'r\evenue'}")"));
 			}
 			{ // Inside a button too, where a form shows how many there are (649).
 				st_id Smart = 0;

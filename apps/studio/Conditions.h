@@ -10,10 +10,25 @@ namespace Studio
 	// The conditions as a view holds them. Anything but whole, plain conditions is refused.
 	std::string ConditionsText(const FDocument& Conditions);
 
+	// The same conditions as a search of the server's own, which passes on their values as values. Refused as above; which fields
+	// there are, and what may be asked of each, the search says itself.
+	Strata::FDomain ConditionsDomain(const FDocument& Conditions);
+
+	// A text, a number, yes or no as the server's own code passes it on. It views the text of the document.
+	Strata::FValue PlainValue(const FDocument& Value);
+
+	// The conditions a part of a printed document has, as its view holds them: [('state', '=', 'sale')], none for an empty list.
+	// Another reader reads them, so they are fewer: a field, one of = != < > <= >= and a value, five at the most, all of which hold.
+	std::string PrintRulesText(const FDocument& Rules);
+
 	// The fields they are about; one of linked records by the whole way there, as "partner_id.country_id". More than 200
 	// conditions in all, or a way of more than 200 letters, is refused.
 	std::vector<std::string> FieldsIn(const FDocument& Conditions);
 
 	// Names of fields, elements and roles are of these letters: nothing in one can end the quotes it is written in.
-	bool IsPlainName(std::string_view Name);
+	inline bool IsPlainName(std::string_view Name)
+	{
+		return !Name.empty() && std::ranges::all_of(Name, [](char Letter) noexcept
+		{ return (Letter >= 'a' && Letter <= 'z') || (Letter >= 'A' && Letter <= 'Z') || (Letter >= '0' && Letter <= '9') || Letter == '_' || Letter == '.' || Letter == '-'; });
+	}
 } // namespace Studio

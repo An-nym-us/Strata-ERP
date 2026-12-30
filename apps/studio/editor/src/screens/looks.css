@@ -1,0 +1,15 @@
+/* How a field is shown, to choose from (FieldLook.vue), and the colours of the bar over the columns of a board (BoardBar.vue). */
+.st-look-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.st-look-cards button { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 7px 4px 6px; font-size: 12.5px; line-height: 1.25; background: var(--ground); border: 1px solid var(--line-soft); border-radius: var(--radius); cursor: pointer; }
+.st-look-cards button:is(:hover, :focus-visible) { border-color: var(--accent); background: var(--hover); }
+.st-look-cards .on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-soft-ink); font-weight: 600; }
+.st-look-cards span { max-width: 100%; overflow-wrap: anywhere; }
+.st-look-picture { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.st-look-picture .bright { stroke: var(--accent); stroke-width: 2.2; }
+.st-look-picture .full { stroke: var(--accent); fill: var(--accent); }
+.st-look-picture .pale { stroke: none; fill: currentColor; opacity: .22; }
+/* What stands in a row begins where one begins to read. */
+[dir='rtl'] .st-look-picture.is-row { scale: -1 1; }
+.st-toned { padding-block: 2px; }
+.st-tone { flex: none; width: 12px; height: 12px; border-radius: 3px; background: var(--tone, var(--line-strong)); }
+.st-tone.danger { --tone: #e5484d; } /* as the client's board paints it (boards.css) */

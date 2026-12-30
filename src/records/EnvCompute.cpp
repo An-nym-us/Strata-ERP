@@ -10,6 +10,7 @@
 #include "basics/WorkMeasure.h"
 #include "models/Field.h"
 #include "records/OutdatedValues.h"
+#include "records/ReachedRecords.h"
 #include "records/RunningMethods.h"
 #include "records/WaitingValues.h"
 #include "storage/Store.h"
@@ -27,6 +28,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -97,6 +99,7 @@ namespace Strata::Core
 			if (!RequirePointed(Env).bDraft)
 			{
 				RequirePointed(Env).StoreToChange(Model, Ids).UpdateRows(Model->Table, Together.Columns, Ids, Rows);
+				NoteKept(RequirePointed(Env), Model, Ids);
 				return;
 			}
 			for (size_t Row = 0; Row < Count; ++Row)
@@ -140,61 +143,67 @@ namespace Strata::Core
 	}
 
 	// Fields of some records of `Model` change: marks every computed value that depends on them as out of date.
-	void MarkDependentsOutOfDate(FEnv* Env, FModelClass* Model, const std::vector<uint32_t>& Slots, const std::vector<st_id>& Ids, EWhen When)
+	namespace
 	{
-		if (When != EWhen::Before && When != EWhen::WorkedOut && !Ids.empty())
+		// What the change of these fields has to be told to, each once.
+		std::vector<const FField::FTrigger*> TriggersOf(const FModelClass& Model, const std::vector<uint32_t>& Slots, EWhen When)
 		{
-			Invalidate(Env, Model->AddedUpBy);
+			std::vector<const FField::FTrigger*> List;
+			const auto Add = [&](const FField::FTrigger& Trigger)
+			{
+				const bool bLater = When == EWhen::Before && !Trigger.bBoth;
+				if (!bLater && std::ranges::none_of(List, [&](const FField::FTrigger* Candidate)
+				{ return Candidate->Target == Trigger.Target && Candidate->Slot == Trigger.Slot && Candidate->Path == Trigger.Path; }))
+				{
+					List.push_back(&Trigger);
+				}
+			};
+			for (const uint32_t Slot : Slots)
+			{
+				std::ranges::for_each(Model.Fields.at(Slot).Triggers, Add);
+			}
+			if (When == EWhen::Gone)
+			{
+				std::ranges::for_each(Model.GoneTriggers, Add);
+			}
+			return List;
 		}
-		if (!Model->bReacts || Ids.empty())
+	} // namespace
+
+	void MarkDependentsOutOfDate(FEnv* Env, const FModelClass* InModel, const std::vector<uint32_t>& Slots, const std::vector<st_id>& Ids, EWhen When)
+	{
+		const FModelClass& Model = RequirePointed(InModel);
+		if (When != EWhen::Before && !Ids.empty())
+		{
+			Invalidate(Env, Model.AddedUpBy);
+		}
+		if (!Model.bReacts || Ids.empty())
 		{
 			return;
 		}
-		std::vector<const FField::FTrigger*> List;
-		auto Add = [&](const FField::FTrigger& Trigger)
-		{
-			if (When == EWhen::Before && !Trigger.bBoth)
-			{
-				return;
-			}
-			for (const FField::FTrigger* Candidate : List)
-			{
-				if (Candidate->Target == Trigger.Target && Candidate->Slot == Trigger.Slot && Candidate->Path == Trigger.Path)
-				{
-					return;
-				}
-			}
-			List.push_back(&Trigger);
-		};
-		for (const uint32_t Slot : Slots)
-		{
-			for (const FField::FTrigger& Trigger : Model->Fields.at(Slot).Triggers)
-			{
-				Add(Trigger);
-			}
-		}
-		if (When == EWhen::Gone)
-		{
-			for (const FField::FTrigger& Trigger : Model->GoneTriggers)
-			{
-				Add(Trigger);
-			}
-		}
-		for (const FField::FTrigger* Trigger : List)
+		Env->InputsRead.Drop(Model.Abi.index, Slots, Ids);
+		std::map<std::pair<const FModelClass*, std::string_view>, std::vector<st_id>> Reached; // several fields of a model are often worked out along one path
+		for (const FField::FTrigger* Trigger : TriggersOf(Model, Slots, When))
 		{
 			if (Trigger->Path.empty())
 			{
 				MarkOutOfDate(Env, Trigger->Target, Trigger->Slot, Ids);
 				continue;
 			}
+			if (!IsFelt(RequirePointed(Env), Trigger->Target, Trigger->Slot))
+			{
+				continue;
+			}
 			if (FEnv& Its = RequirePointed(Env); Its.Filling != nullptr && Its.Filling->PutOff(*Its.ModelRegistry, {Trigger->Target->Abi.index, Trigger->Slot}))
 			{
 				continue;
 			}
-			WriteComputed(Env); // the search below must see what was worked out so far
-			const st_value Value = Detail::IdsValue(Ids.data(), NumberAs<uint32_t>(Ids.size()));
-			// access: none, the framework finds every record whose stored value depends on the change, also ones the user cannot see
-			MarkOutOfDate(Env, Trigger->Target, Trigger->Slot, RequirePointed(Env).Store().Search(Trigger->Target->Table, {SearchTerm(Trigger->Target, Trigger->Path, ST_IN, Value)}, CountedPage(Env)));
+			const auto [Found, bNew] = Reached.try_emplace({Trigger->Target, Trigger->Path});
+			if (bNew)
+			{
+				Found->second = RecordsReaching(Env, Trigger->Target, Trigger->Path, Ids, When != EWhen::Gone && !RequirePointed(Env).bDraft);
+			}
+			MarkOutOfDate(Env, Trigger->Target, Trigger->Slot, Found->second);
 		}
 	}
 
@@ -221,12 +230,13 @@ namespace Strata::Core
 				const auto FoundEntry = Cache->RowOf.find(Id);
 				if (FoundEntry != Cache->RowOf.end())
 				{
-					uint8_t& State = Cache->States.at(Slot).at(FoundEntry->second);
-					if (State == 3)
+					const bool bBeingWorkedOut = Cache->States.at(Slot).at(FoundEntry->second) == 3;
+					Cache->ForgetCell(FoundEntry->second, Slot);
+					if (bBeingWorkedOut)
 					{
-						continue; // it is being worked out right now
+						Cache->States.at(Slot).at(FoundEntry->second) = 3; // the method that is at it right now sets it
+						continue;
 					}
-					State = 0;
 				}
 			}
 			News.push_back(Id);
@@ -305,6 +315,11 @@ namespace Strata::Core
 
 	namespace
 	{
+		// Whether a record's value is another one than it was: one worked out again may be the same. Read as the framework.
+		bool IsOther(FEnv* Env, FCache& Cache, uint32_t Slot, st_id Id, const FVal& Before)
+		{
+			return Compare(FVal::From(ReadCell(Env, &Cache, Cache.Row(Id), Slot)), Before) != 0;
+		}
 
 		// The records of these changes on which one of the fields `Watch` names is no longer what it was, and which the method
 		// at `Place` was not told of already, before another one refused (317).
@@ -322,7 +337,7 @@ namespace Strata::Core
 				}
 				for (const auto& [Id, Before] : Found->second)
 				{
-					if (!Env->Changes.WasTold(Cache.ModelClass->Abi.index, Place, Id) && Compare(FVal::From(ReadCell(Env, &Cache, Cache.Row(Id), Slot)), Before) != 0)
+					if (!Env->Changes.WasTold(Cache.ModelClass->Abi.index, Place, Id) && IsOther(Env, Cache, Slot, Id, Before))
 					{
 						Ids.insert(Id);
 					}
@@ -342,10 +357,20 @@ namespace Strata::Core
 	namespace
 	{
 		// Whether all that changed of what `Watch` follows was filled in by an upgrade.
-		bool IsOnlyFilledAnew(const FEnv& Env, uint32_t Model, const FModelClass::FCheck& Watch, const FFollowedChanges::FBefore& Changes)
+		bool IsOnlyFilledAnew(FEnv& Env, FCache& Cache, const FModelClass::FCheck& Watch, const FFollowedChanges::FBefore& Changes)
 		{
+			if (Env.FilledAnew.empty())
+			{
+				return false;
+			}
+			const FAsSystem Framework(&Env);
+			const uint32_t Model = Cache.ModelClass->Abi.index;
 			return std::ranges::all_of(Watch.Slots, [&](uint32_t Slot)
-			{ return !Changes.contains({Model, Slot}) || Env.FilledAnew.contains({Model, Slot}); });
+			{
+				const auto Found = Changes.find({Model, Slot});
+				return Found == Changes.end() || Env.FilledAnew.contains({Model, Slot}) || std::ranges::none_of(Found->second, [&](const auto& One)
+				{ return IsOther(&Env, Cache, Slot, One.first, One.second); });
+			});
 		}
 
 		// Tells the methods that follow these changes, then of what the methods changed in turn.
@@ -388,7 +413,7 @@ namespace Strata::Core
 					try
 					{
 						const Strata::FEnv Work(Env.Raw());
-						const bool bQuiet = Work.Context("tracking_disable").AsBool() || IsOnlyFilledAnew(Env, Model->Abi.index, Watch, Changes);
+						const bool bQuiet = Work.Context("tracking_disable").AsBool() || IsOnlyFilledAnew(Env, RequirePointed(Cache), Watch, Changes);
 						const FContextScope Told = Work.WithContext({{"tracking_disable", bQuiet}});
 						RunMethod(&Env, Model, Watch.Method, Env.Rows(Cache, Rows));
 					}
@@ -448,6 +473,7 @@ namespace Strata::Core
 				throw FError("field '" + Model->NameText + "." + NameToText(Field.Name) + "' expects a list of records");
 			}
 			SetList(Cache, Row, Field.Slot, Raw.type == ST_IDS ? DistinctIds(Raw) : std::vector<st_id>());
+			RequirePointed(Cache).HandToWhoAsked(Row, Field.Slot, Method.AsideBefore);
 			Method.Assigned[Field.Slot].push_back(Id);
 			return;
 		}
@@ -457,6 +483,7 @@ namespace Strata::Core
 			RequireValue(Env, Model, Field, Value);
 		}
 		RequirePointed(Cache).Set(Row, Field.Slot, Value);
+		RequirePointed(Cache).HandToWhoAsked(Row, Field.Slot, Method.AsideBefore);
 		if (Field.Stored())
 		{
 			Env->Computed.Add(Model->Abi.index, Field.Slot, Id, std::move(Value));
@@ -605,6 +632,14 @@ namespace Strata::Core
 		}
 	} // namespace
 
+	void NoteNewLinks(FEnv* Env, const FModelClass* Model, uint32_t Slot, const std::vector<st_id>& Ids)
+	{
+		if (Model->bLinksRead && Model->Fields.at(Slot).LinkedModel != nullptr && !RequirePointed(Env).bDraft) // untested (without "!RequirePointed(Env).bDraft"): a form's records are never saved, so nothing is asked of what was noted
+		{
+			Env->InputsRead.NoteLinksChanged(Model->Abi.index, Ids);
+		}
+	}
+
 	namespace
 	{
 		// The fields the method of `Field` sets beside it, held for their reader: those worked out for another are forgotten,
@@ -646,6 +681,7 @@ namespace Strata::Core
 	{
 		const FField& Field = ModelClass->Fields.at(Slot);
 		FCache* Cache = RequirePointed(Env).Cache(ModelClass);
+		KeepWithInputs(Env, ModelClass, Field, Ids);
 		const std::vector<uint32_t> Rows = BeginRows(Cache, Slot, Ids);
 		if (Rows.empty())
 		{
@@ -661,7 +697,7 @@ namespace Strata::Core
 		}
 		ForgetSiblingsOfAnotherReader(Env, ModelClass, Cache, Field); // as whom the method runs, the system's or the caller's
 		NoteRecomputed(Env, ModelClass, Field, Ids);
-		RequirePointed(Env).Running.Begin(ModelClass, Field.Compute, Slot);
+		RequirePointed(Env).Running.Begin(ModelClass, Field.Compute, Slot, RequirePointed(Cache).HowManyAside());
 		std::string Failed;
 		uint32_t Kind = ST_ERROR_REFUSAL; // what the method failed with: a refusal, an access refusal, or a bug
 		try
@@ -684,10 +720,17 @@ namespace Strata::Core
 			Detail::Throw(Kind, Failed);
 		}
 		WriteComputed(Env);
+		NoteInputs(Env, ModelClass, Field, Ids);
 		for (const auto& [Column, Changed] : Assigned)
 		{
 			Invalidate(Env, ModelClass->Fields.at(Column).Watchers); // a link that was worked out: the lists it puts records in
-			MarkDependentsOutOfDate(Env, ModelClass, {Column}, Changed, ModelClass->Fields.at(Column).Stored() ? EWhen::After : EWhen::WorkedOut);
+			// A value that is not stored changes nothing by being worked out: what depends on it was put out of date with it. Done
+			// again here, whoever reads one would look for all the records that depend on it, and keep them from everybody else.
+			if (ModelClass->Fields.at(Column).Stored())
+			{
+				NoteNewLinks(Env, ModelClass, Column, Changed);
+				MarkDependentsOutOfDate(Env, ModelClass, {Column}, Changed, EWhen::After);
+			}
 		}
 	}
 

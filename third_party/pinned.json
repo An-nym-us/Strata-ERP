@@ -208,6 +208,56 @@
         "third_party/pugixml/pugixml.cpp": "67c3892efba51d4e4eb6ce5609286fd2703aede6ba49a6d2130068cad09e0744",
         "third_party/pugixml/pugixml.hpp": "2555f950fd080e02ff16f36698ddf8d4a46d3a484b9337b4cbfc6300043be734"
       }
+    },
+    {
+      "name": "zxing-cpp",
+      "version": "3.2.2",
+      "from": "https://github.com/zxing-cpp/zxing-cpp",
+      "licence": "Apache-2.0",
+      "folder": "third_party/zxing",
+      "strataOwn": [
+        "third_party/zxing/Version.h"
+      ],
+      "versionSaid": [
+        {
+          "file": "third_party/zxing/Version.h",
+          "text": "#define ZXING_VERSION_STR \"3.2.2\""
+        }
+      ],
+      "files": {
+        "third_party/zxing/Barcode.h": "e7c7e735362bf39e6c4769f039504f0fc1e9b0c5512e13c93f7babcf3b1d6097",
+        "third_party/zxing/BarcodeFormat.h": "ab68889a20cc844b423fe1a492eb78ed1386f5585cd275fe865e8e438abd41ad",
+        "third_party/zxing/BitMatrix.cpp": "5b0c7e54cbc573b7ddc190057cc81284460f54525df45b8981222ecce43e3f77",
+        "third_party/zxing/BitMatrix.h": "293fc25a8264aaa0fd158378e6c7cd075aaca23077163d7b980f3be83065f020",
+        "third_party/zxing/CharacterSet.h": "bae98d565f072aed5ea3683e01473f400f056f2ec904d5dbff921008a5c04985",
+        "third_party/zxing/ContentType.h": "3810d441db8cafe44454a6f710553fbb43078c7a861aae3845b0f1154ca4653d",
+        "third_party/zxing/Error.h": "946dd7acb4d71b632e9577337c2cdb1f656fe063640097ab743beff891bd064d",
+        "third_party/zxing/GTIN.h": "f5508d046247ced2a4fce30ffd00eb699ca1792ce3b59132c5e3b7ebd2b322ef",
+        "third_party/zxing/ImageView.h": "6a5e10629c8e083cc1f58ccdfc6ad7232164c0b24a411a1b1993f91119634711",
+        "third_party/zxing/LICENSE": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+        "third_party/zxing/Matrix.h": "d658173a40273a0cbc5734e3aeacc3ad26676c69587fda5aa695268884bc1fe2",
+        "third_party/zxing/Pattern.h": "8fc2a90688ebe4b6cd9bca5812475759c6f96bb2af0041326c684b242546d668",
+        "third_party/zxing/Point.h": "c0147459d888e526b9aa25d44acd3bc17d90d27b17a1de7b80986830276cab07",
+        "third_party/zxing/Quadrilateral.h": "1e2b31f1e56c1c97eb2fc765db9045147f908527739dd668f32aa914e7830a77",
+        "third_party/zxing/Range.h": "736b2b85c608ce76e8c11ade6cbc543d0feeceb50be98789f292ad1a7430a409",
+        "third_party/zxing/ReaderOptions.h": "52246ff6ef7fbe2a8b8c58cede127916c90a72346eafe9aa7f06575ace33b2f9",
+        "third_party/zxing/Utf.cpp": "8a16134468673880ba2e65dd4a41f4fbd7dcd936ac8bb48704aafa413f188668",
+        "third_party/zxing/Utf.h": "4f35bafa5c4e513698a4779ad31e0ff543621a2c18c8ae7b3e8281c078906098",
+        "third_party/zxing/Version.h": "7e33632dd31f9c339f9f99c47e484bd07783059f416b9e5a9d3455bf58e23c23",
+        "third_party/zxing/ZXAlgorithms.h": "529074142bceaa69488f2604c9b422c4cb0b397ebc59ec2be77dc45173766085",
+        "third_party/zxing/ZXTestSupport.h": "94490d6d447733bc05a07ec58e75cc5624dccf85845d528ba83caf98455178ba",
+        "third_party/zxing/oned/ODCode128Patterns.h": "8101edea9b3d8ebdf2655416d842d0a07d568d7df9036d35c08e8fcbac511f68",
+        "third_party/zxing/oned/ODCode128Writer.cpp": "3e26b670b4e436da0b0507f9f31bd235c672c53814218a7a7cdc64c696164e3a",
+        "third_party/zxing/oned/ODCode128Writer.h": "988d3cda78f2b9b4a66e51126abaf662f93d71fd2581649a12f124e35d07ed59",
+        "third_party/zxing/oned/ODEAN13Writer.cpp": "fe319c1329c4a1247fe6094e5a2eab3ba3760791c2949c0e725d1a09fa6d48a7",
+        "third_party/zxing/oned/ODEAN13Writer.h": "7b5b2e9112f931afe0572fe8340fb703118dd4ff12a72c22ec4596c5d886ce26",
+        "third_party/zxing/oned/ODEAN8Writer.cpp": "4d7f694babbc5ee1676e936f0d8f2124a2dc41c2988c754fa09c758c2b673cf7",
+        "third_party/zxing/oned/ODEAN8Writer.h": "0b60d8b42912c48a8f477799e989fd8db3d8dbc80ee09e80d0923c7a7666166c",
+        "third_party/zxing/oned/ODUPCEANCommon.cpp": "3901af82edf80299a793baf294d9611aed0a73624ec4c73953445876780d07fe",
+        "third_party/zxing/oned/ODUPCEANCommon.h": "2179c559843e0ee422eee6fdbdb1c4e59b51081057a1e8b0068e5c9aef878928",
+        "third_party/zxing/oned/ODWriterHelper.cpp": "97ff59d4ed65ec2a4b1f8afb5a98068501a92767ee67a20e8b3cd34933ff9e23",
+        "third_party/zxing/oned/ODWriterHelper.h": "4258e3df9f73d5985f610297bcc6ada815ceec165042ab850d7593123f771738"
+      }
     }
   ]
 }

@@ -64,7 +64,9 @@ namespace
 		Run("email texts: those of a kind of record are offered on it, and filled in from it", []
 		{
 			const FTextWorld World;
-			CHECK_EQ(World.Receivers(World.AsSal, World.Own)["texts"], FJsonDoc::array({{{"id", World.Thanks}, {"name", "Thanks"}}}));
+			const FJsonDoc Texts = FTextWorld::Receivers(World.AsSal, World.Own)["texts"];
+			CHECK_EQ(Texts.size(), 3U); // with the two Sales brings
+			CHECK_EQ(Texts.at(2), FJsonDoc({{"id", World.Thanks}, {"name", "Thanks"}}));
 			CHECK_EQ(World.Filled(World.AsSal, World.Own), "Order O-own|Dear Bob,\nsal \xE2\x80\xA6 {{");
 			CHECK(Has(World.Filled(World.AsSal, World.Own, {}, World.Thanks + 1), "not there any more"));                    // one of another kind of record
 			CHECK(Has(World.Filled(World.AsSal, World.Own, {}, World.Thanks + 2), "not there any more"));                    // one put away

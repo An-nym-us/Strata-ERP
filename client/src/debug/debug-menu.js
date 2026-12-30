@@ -29,8 +29,9 @@ export function nextMenuItem(current, step, count) {
 
 // The entries the bug menu shows on one screen: what any signed-in person sees (its fields, and on
 // a form the record it holds), what only people in Settings see of the server's debug answer, and
-// last leaving debug mode. `record`: the saved record a form holds, or null. Nothing on when off.
-export function bugEntries({ on = true, model = '', viewType = '', actionId = 0, record = null, isAdmin = false } = {}) {
+// last leaving debug mode. `record`: the saved record a form holds, or null; `changes`: whether the screens are drawn with
+// what was changed of them here. Nothing on when off.
+export function bugEntries({ on = true, model = '', viewType = '', actionId = 0, record = null, isAdmin = false, changes = true } = {}) {
   if (!on) {
     return []
   }
@@ -42,14 +43,19 @@ export function bugEntries({ on = true, model = '', viewType = '', actionId = 0,
     }
     if (isAdmin) {
       entries.push({ key: 'view', label: `View: ${viewType}`, part: 'Technical' })
+      entries.push({ key: 'edit', label: 'Change this view', part: 'Technical' })
       entries.push({ key: 'combined', label: 'Finished view', part: 'Technical' })
       entries.push({ key: 'inherited', label: 'Which app changed what', part: 'Technical' })
       entries.push({ key: 'search', label: 'Search view', part: 'Technical' })
+      if (viewType !== 'form') {
+        entries.push({ key: 'editsearch', label: 'Change the search', part: 'Technical' })
+      }
       if (actionId) {
         entries.push({ key: 'action', label: 'Action', part: 'Technical' })
       }
       entries.push({ key: 'access', label: 'Access rights', part: 'Technical' })
       entries.push({ key: 'rules', label: 'Record rules', part: 'Technical' })
+      entries.push({ key: 'changes', label: changes ? 'See the screens as the apps have them' : 'See the screens as changed here', part: 'Technical' })
     }
   }
   entries.push({ key: 'leave', label: 'Leave debug mode', part: '' })

@@ -85,16 +85,29 @@ export function takeUp(event, what) {
 
 // What the glass over a page does with a press. A mouse or a pen picks what is there and drags it in one go. A finger picks with a tap,
 // since a wipe scrolls, and drags what was picked before by its frame (.loose), where the browser does not scroll (studio.css).
-// `pick(event)`: picks what is there and gives it; `drag(event, what)`: takes it up; `picked()`: what is picked now.
-export function glassPresses({ pick, drag, picked }) {
+// `pick(event)`: picks what is there and gives it; `drag(event, what)`: takes it up; `picked()`: what is picked now. Two may be left
+// out, both together: `known()`: what is picked now as a text, '' while nothing is; `again(event)`: a click on what was picked before
+// it, which was not the end of a drag.
+export function glassPresses({ pick, drag, picked, known = () => '', again }) {
   let pressedBy = '' // 'mouse', 'pen' or 'touch'; '' once something else was pressed
-  const forget = () => (pressedBy = '')
+  let isAgain = false // what was pressed last was picked already
+  const forget = () => {
+    pressedBy = ''
+    isAgain = false
+  }
+  const choose = (event) => {
+    const before = known()
+    const what = pick(event)
+    isAgain = Boolean(before) && known() === before
+    return what
+  }
   return {
     press(event) {
+      forget()
       pressedBy = event.pointerType
       addEventListener('pointerdown', forget, { capture: true, once: true })
       if (pressedBy !== 'touch') {
-        drag(event, pick(event))
+        drag(event, choose(event))
       } else if (event.target.closest('.loose')) {
         drag(event, picked())
       }
@@ -102,7 +115,11 @@ export function glassPresses({ pick, drag, picked }) {
     tap(event) {
       if (pressedBy === 'touch') {
         forget()
-        pick(event)
+        choose(event)
+      }
+      if (isAgain) {
+        isAgain = false
+        again(event)
       }
     },
     // For touchmove, which a pen tells as well: the browser would scroll with it instead of letting it drag.

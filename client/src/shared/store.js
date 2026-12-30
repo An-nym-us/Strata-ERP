@@ -1,12 +1,14 @@
 // What the screens share: the menu, the language, what was already asked of
 // the server, and the message bar.
-import { reactive } from 'vue'
+import { markRaw, reactive } from 'vue'
 
-import { api, session } from '../server/api.js'
+import { api, OVERTAKEN, session } from '../server/api.js'
 import { forgetActivityKinds } from '../chatter/chatter.js'
 import { forgetFields } from './exchange.js'
-import { leaveWithChanges } from '../forms/leaving.js'
+import { leaveWithChanges, unsavedOnScreen } from '../forms/leaving.js'
+import { screenChanges } from '../debug/debug-mode.js'
 import { setFormats } from '../server/moments.js'
+import { t } from './texts.js'
 import { written } from '../views/pyexpr.js'
 import { parseXml } from '../views/xml.js'
 
@@ -30,6 +32,7 @@ export const state = reactive({
   inbox: false, // whether an app installed has messages and activities: the bar's bell and clock show then
   slide: 'same', // the way the next screen comes in: 'forward', 'back' or 'same' (motion.js)
   saved: false, // a record was saved a moment ago: the form shows its tick
+  trial: null, // a screen's XML being tried by who changes it: { model, type, id, arch }, drawn in place of the one it has
   epoch: 0, // goes up when what the screens show may all have changed (other companies, a saved view): they are drawn anew
 })
 
@@ -41,6 +44,9 @@ let messageTimer = null
 // a record just made is drawn anew under its own address.
 let savedTimer = null
 export function flashSaved() {
+  if (state.message && state.message.kind === 'error') {
+    state.message = null // what was wrong before is no longer
+  }
   state.saved = true
   clearTimeout(savedTimer)
   savedTimer = setTimeout(() => (state.saved = false), 1600)
@@ -109,12 +115,14 @@ export function showWarning(warning) {
 // else could be done about it, { label, run }; the message is then a warning.
 export const offerUndo = (text, undo, also = null, stays = 0) => notify(text, also ? 'warning' : 'ok', undo, also, stays)
 
-// Runs something that asks the server; a refusal shows in the message bar.
+// Runs something that asks the server; a refusal shows in the message bar, but not where nobody waits for the answer any more.
 export async function attempt(work) {
   try {
     return await work()
   } catch (problem) {
-    notify(problem.message || String(problem))
+    if (problem.code !== OVERTAKEN) {
+      notify(problem.message || String(problem))
+    }
     return undefined
   }
 }
@@ -124,11 +132,100 @@ export function answer(what) {
   return run ? attempt(run) : undefined
 }
 
+// ---- views that change while screens are open ---------------------------------------------
+
+const onScreen = new Set() // the keys of `screens` asked for since the person came to the screen they are on
+export const startScreen = () => onScreen.clear() // called where the address becomes another's (main.js)
+
+// The views kept by `key` (loadViews): { out, said }, `said` being the answer as it came, to tell whether another says the same.
+function askViews(key) {
+  onScreen.add(key)
+  if (!screens.has(key)) {
+    const [model, views, changed] = JSON.parse(key)
+    const asked = api.model(model, 'get_views', changed ? { views } : { views, context: { without_own_changes: true } }).then((got) => {
+      const said = got.may || {}
+      const out = { model, description: got.description || model, fields: {}, ids: {}, may: { create: said.create === true, write: said.write === true, unlink: said.unlink === true }, documents: got.documents || [], actions: got.actions || [], printers: got.printers || [], guardsAccess: got.guards_access === true, transient: got.transient === true }
+      for (const field of got.fields) {
+        out.fields[field.name] = field
+      }
+      for (const [type, view] of Object.entries(got.views)) {
+        out[type] = parseXml(view.arch)
+        out.ids[type] = view.id
+      }
+      return { out, said: JSON.stringify(got) }
+    })
+    screens.set(key, asked)
+    asked.catch(() => screens.delete(key))
+  }
+  return screens.get(key)
+}
+
+// What a view is drawn from while its XML is tried: `trial` in place of the view it has.
+function onTrial(out) {
+  const { trial } = state
+  return trial && trial.model === out.model && out[trial.type] && (out.ids[trial.type] || 0) === trial.id ? { ...out, [trial.type]: trial.tree } : out
+}
+
+// A model's views, read into trees, its fields by name, and what the user may do
+// with its records (`may`: create, write, unlink) as the server said it. What the
+// server did not say is not offered: the screens show no button for it.
+// `views` is what get_views takes: [[view id or false, 'list'], ...].
+export const loadViews = (model, views) => askViews(JSON.stringify([model, views, screenChanges.on])).then((got) => onTrial(got.out))
+
+// Draws the screens with this XML for one of their views, or, for null, as they are. Text that no tree can be made of is refused.
+export function tryView(trial) {
+  if (!trial && !state.trial) {
+    return
+  }
+  state.trial = trial && markRaw({ ...trial, tree: parseXml(trial.arch) })
+  state.epoch += 1
+}
+
+// A screen's XML was changed: every view is read again.
+export function viewsChanged() {
+  screens.clear()
+  state.trial = null
+  state.epoch += 1
+}
+
+// Whether the person is in the middle of something that drawing the screen anew would take from them.
+function inTheMiddle() {
+  const { activeElement: at } = document
+  const types = Boolean(at && at.matches && at.matches('input, textarea, select, [contenteditable]') && !at.closest('.view-editor'))
+  return types || unsavedOnScreen() || Boolean(state.window || state.question || document.querySelector('.dialog-ground'))
+}
+
+// What the server says of the views kept by `key`; nothing where it refuses.
+const saidOf = (key) => askViews(key).then(({ said }) => said, () => '')
+
+// What live.js tells of when somebody changed a screen's XML: `mark` is what the server knows the screens by. What is on the
+// screen is asked for again, and drawn anew where the answer is another; the other screens are asked for when they are opened.
+export const viewNews = {
+  mark: '',
+  waiting: false,
+  async changed() {
+    const keys = [...onScreen]
+    const before = await Promise.all(keys.map(saidOf))
+    screens.clear()
+    const now = await Promise.all(keys.map(saidOf))
+    Object.assign(this, { waiting: this.waiting || now.join('\n') !== before.join('\n') })
+  },
+  // Once the person is done with what they do.
+  settle() {
+    if (this.waiting && !inTheMiddle()) {
+      this.waiting = false
+      state.epoch += 1
+      notify(t('This screen was changed.'), 'ok')
+    }
+  },
+}
+
 // Everything asked of the server so far belonged to whoever was logged in then.
 // review: what outlives a logout: what other modules keep, the tab's own storage, and answers that come in after it
 function forget() {
   actions.clear()
   screens.clear()
+  state.trial = null
   forgetFields()
   forgetActivityKinds()
   state.names = {}
@@ -158,6 +255,7 @@ async function readMenus() {
 
 export async function start() {
   const info = await api.info()
+  viewNews.mark = info.screens || ''
   state.languages = info.languages || []
   state.inbox = info.inbox === true
   if (session.lang && !state.languages.includes(session.lang)) {
@@ -290,31 +388,6 @@ export function loadAction(id) {
     actions.get(id).catch(() => actions.delete(id))
   }
   return actions.get(id)
-}
-
-// A model's views, read into trees, its fields by name, and what the user may do
-// with its records (`may`: create, write, unlink) as the server said it. What the
-// server did not say is not offered: the screens show no button for it.
-// `views` is what get_views takes: [[view id or false, 'list'], ...].
-export function loadViews(model, views) {
-  const key = `${model}|${JSON.stringify(views)}`
-  if (!screens.has(key)) {
-    const asked = api.model(model, 'get_views', { views }).then((got) => {
-      const said = got.may || {}
-      const out = { model, description: got.description || model, fields: {}, ids: {}, may: { create: said.create === true, write: said.write === true, unlink: said.unlink === true }, documents: got.documents || [], actions: got.actions || [], printers: got.printers || [], guardsAccess: got.guards_access === true, transient: got.transient === true }
-      for (const field of got.fields) {
-        out.fields[field.name] = field
-      }
-      for (const [type, view] of Object.entries(got.views)) {
-        out[type] = parseXml(view.arch)
-        out.ids[type] = view.id
-      }
-      return out
-    })
-    screens.set(key, asked)
-    asked.catch(() => screens.delete(key))
-  }
-  return screens.get(key)
 }
 
 // The kinds of view this client draws for an action, besides the form each opens a record in.

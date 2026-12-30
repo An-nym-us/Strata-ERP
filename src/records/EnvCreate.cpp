@@ -362,6 +362,11 @@ namespace Strata::Core
 			void KeepValues()
 			{
 				RowIndex = Cache->AddRow(Id);
+				Cache->Stamps.at(RowIndex) = FCache::StampKept; // nobody else has it before the commit
+				if (Model->bLinksRead && !Env->bDraft)
+				{
+					Env->InputsRead.NoteLinksChanged(Model->Abi.index, {Id}, true);
+				}
 				if (!Model->AfterChanges.empty()) // untested: noted for nobody, it only takes room
 				{
 					Env->Changes.NoteMade(Model->Abi.index, Id);

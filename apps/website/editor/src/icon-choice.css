@@ -1,0 +1,17 @@
+/* Choosing a sign (IconChoice.vue): the button in the panel, a small one before the box of a line, and the window with all signs. */
+.ws-sign { display: block; flex: none; width: 24px; height: 24px; }
+.ws-sign-button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 5px 12px; font: inherit; text-align: start; color: inherit; background: var(--ground); border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }
+.ws-sign-button:is(:hover, :focus-visible) { border-color: var(--accent); }
+.ws-sign-button b { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.ws-sign-button span { color: var(--ink-soft); font-size: 12.5px; }
+.ws-sign-button.small { flex: none; justify-content: center; width: 32px; min-height: 32px; padding: 0; }
+.ws-sign-button.small .ws-sign { width: 20px; height: 20px; }
+.ws-sign-button.small.empty { color: var(--ink-soft); }
+.ws-signs { display: flex; flex-direction: column; gap: 12px; white-space: normal; }
+.ws-signs > * { margin: 0; }
+.ws-signs .st-find { position: sticky; top: 0; z-index: 1; flex: none; min-height: 40px; }
+.ws-sign-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; }
+.ws-sign-tiles button { display: grid; place-items: center; min-width: 44px; height: 44px; padding: 0; color: inherit; background: var(--ground); border: 1px solid var(--line-soft); border-radius: var(--radius); cursor: pointer; }
+.ws-sign-tiles button:is(:hover, :focus-visible) { color: var(--accent); border-color: var(--accent); }
+.ws-sign-tiles button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ws-sign-tiles .on { color: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }

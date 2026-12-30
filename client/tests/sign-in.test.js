@@ -41,7 +41,7 @@ test('an address says something only in the tab that left for a provider, once; 
   const tab = tabAt('?state=s&error=x&error_description=Call+this+number')
   await leaveFor(answerWith(''), tab)
   assert.deepEqual(tab.went, [PAGE])
-  assert.deepEqual(takeBroughtBack(tab), { state: 's', code: '', refused: true })
+  assert.deepEqual(takeBroughtBack(tab), { state: 's', code: '', refused: true, from: '/home' })
   assert.equal(takeBroughtBack(tab), null, 'it counts once')
   // Coming back without an answer ends it as well, and leaves the address as it is.
   const back = tabAt('')
@@ -50,6 +50,15 @@ test('an address says something only in the tab that left for a provider, once; 
   assert.deepEqual(back.shown, [])
   back.location.search = '?state=s&code=c'
   assert.equal(takeBroughtBack(back), null)
+})
+
+test('who comes back is taken where they left from, and to the front page when that is no place in Strata', async () => {
+  await Promise.all([['#/a/26/28?m=1', '/a/26/28?m=1'], ['', '/'], ['#elsewhere', '/']].map(async ([left, from]) => {
+    const tab = tabAt('?state=s&code=c')
+    tab.location.hash = left
+    await leaveFor(answerWith(''), tab)
+    assert.equal(takeBroughtBack(tab).from, from)
+  }))
 })
 
 test('an answer sends the person to an encrypted page, and nowhere else', () => {

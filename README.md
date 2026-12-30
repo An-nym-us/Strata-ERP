@@ -74,6 +74,7 @@ Open "Write an app" below to start.
 
 - [Installers](installer/README.md) and [the monitor](monitor/README.md) (alpha testing), which watches several servers at once
 - [Trying it out](docs/TRYING.md): the newer features, click by click
+- [What stays as it is](docs/STABILITY.md) from version to version, for whoever builds on Strata
 - [Changes](CHANGES.md) and [Timeline](TIMELINE.md): what is new and what comes next
 
 ## Security
@@ -104,8 +105,8 @@ starts with [CLAUDE.md](CLAUDE.md).
 For trying what phase two added on the demo, see [docs/TRYING.md](docs/TRYING.md).
 
 `third_party/` holds what was not written here: cpp-httplib 0.70.0 and nlohmann/json 3.12.0 (the server only), pugixml 1.15 (views and
-data files), miniz 3.0.2 (the zip in a workbook, the packing in a PDF or PNG), libHaru 2.4.6 (PDF files) and the fonts Noto Sans and
-Noto Serif, which are built into the server.
+data files), miniz 3.0.2 (the zip in a workbook, the packing in a PDF or PNG), libHaru 2.4.6 (PDF files), three writers
+of ZXing-C++ 3.2.2 (barcodes) and the fonts Noto Sans and Noto Serif, which are built into the server.
 
 Click a subject to open it.
 
@@ -393,6 +394,8 @@ With `dbfilter`, an address that opens no database shows the database manager (`
 | --- | --- | --- |
 | `GET /api`, `/api/apps`, `/api/models` | | the server, its apps (administrators only), the models that are the user's |
 | `POST /api/apps/<app>/what_goes` | `{}` | `{"records": [{"model", "description", "count"}]}`: what uninstalling it would delete (administrators only) |
+| `POST /api/apps/<app>/kept` | `{}` | `{"kept": [{"model", "field", "description", "count"}]}`: what earlier versions of it left; `field` is `""` for a whole model (administrators only) |
+| `POST /api/apps/<app>/delete_kept` | `{"model": "...", "field": "...", "confirm": "<field, or model>"}` | `{"apps": [...]}`: deletes it for good (administrators only) |
 | `POST /api/apps/look`, `/api/apps/<app>/install`, `upgrade`, `uninstall`, `run_anyway` | `{}`; for `uninstall`, `{"confirm": "<app>"}` | `{"apps": [...]}`, every app with its state, the version that waits and why one is refused (administrators only) |
 | `GET /api/models/<model>` | | fields (type, label, choices, ...) and methods (arguments, result) |
 | `POST /api/models/<model>/search` | `{"domain": [["name", "like", "A%"]], "order": "name desc", "offset": 0, "limit": 100, "fields": ["name"]}` | `{"ids": [...], "more": false, "records": [...]}` |
@@ -752,6 +755,17 @@ opening. It may only take away from people: it cannot change `groups`; its `and_
 for the same roles. It moves elements and no text, and none out of a `<field>` or `<label>`, nor does it change which field one is for: for whom that is, the field says and
 not the view. All changes to a view have one bound on their work; once layers have spent it, the rest of them is left out.
 
+**A screen's XML is changed on the screen itself** by whoever holds the Settings role: debug mode, the bug menu, "Change this view" or "Change the search", on every kind
+of view. What is written are changes as an app's own view with `inherit_id` holds them (`<xpath>`, or the element with a `position`), kept as one view more for the screen: the
+apps' own XML is never written to, their updates go on arriving, and "Take all back" deletes that view. The editor stands beside the screen, which is drawn with the changes for who
+writes them alone until they are saved; then everybody's open screens follow ("Live screens"). Its pages show the whole screen with which app wrote each part,
+what differs from what the apps ship, and who changed what before (`ir.ui.view.change`), each text to put back. A change is a layer as above, applied after all others.
+
+- The server decides: `POST /api/debug/view`, `/view/try` and `/view/save` are for `base.group_system` alone. That debug mode is on is the client's own word and counts for nothing.
+- What is wrong is told at its line, and nothing of it is kept. No script, handler, style or address is taken. A field whoever writes may not see is told of as one that does not exist.
+- The way back from a screen that such a change spoiled: `?changes=0` in the address (as `?debug=1`) shows this tab the screens as the apps ship them, for that role; `strata views -c strata.conf`
+  lists the changed screens and `--take-back <number>` or `--take-back all` takes their changes back.
+
 Inside the `<field>` of a link only a view of the linked model (`list`, `form`, `kanban`, ...) is drawn; anything else there is not sent to a client.
 
 `and_groups="sale.group_sale_manager;base.group_system"` on a part of a view holds more lists of roles, parted by `;`. Whoever is shown the part passes `groups` and each of
@@ -796,6 +810,9 @@ A link whose records have a `color` says `"colored": true`.
   - name and place one: `<button type="linked" name="project.task.project_id" string="Tasks" icon="tasks"/>`, the other model and its link. Those a view names come first, in its order; `groups` and
     `invisible` hold as on any button. `icon`: calendar, chart, clock, cube, file, link, list, money, moves, pencil, people, plus, return, tasks, ticket, trash, truck; without one, the picture of the app that lists the records.
   - open them with an action made for one record: `action="%(app.action)d"`. Its `domain` has to find what is counted. Without one the action for all of the model's records opens, narrowed to these.
+  - print: `<button type="print" name="%(app.document)d" string="Print"/>`, the record itself or, with `records="line_ids"`, the records it lists there. In a window it closes the window.
+  - send the record's document by email: `<button type="email" name="%(app.text)d" document="%(app.document)d" string="Send by Email"/>` in a form with a `<chatter/>`. The customer, the ready-made text
+    (`mail.template`) and the PDF are put into the chatter for the writer to read and send. Once such a letter goes out the model's `_document_sent` is called, and `_document_taken_back` when it is taken back.
   - hide one: `invisible="1"`. Replace one: any other button or list of that model's records in the form takes its place. `<form smart_buttons="0">` has only those it names.
   - Where the form's model is a tree (`parent_id`), the records of those below count too: a company's orders are also those of its people. An action of its own then asks with `child_of`.
   - A count goes to 1,000 and is "1,000+" beyond. All of a form's come with one request (`linked_counts`), and follow what others save.
@@ -974,6 +991,7 @@ what changed is asked again, with that person's rights.
 - Saving waits for none of it. With 5,000 open screens and ten saves a second a change showed after 1.8 s (half) to 3.9 s (95 of 100); measure with
   `node tools/journeys/crowd.mjs <build folder> --db "postgres:..."`.
 - The switch is "Live Screens" in the settings. What a window asks by itself is sent with `Asked-By-Itself: 1` and does not keep a login alive.
+- A screen whose XML was changed in the browser is drawn anew, once nothing typed in it would be lost by that.
 - Not heard: what another program, or another Strata server, writes into the database; a linked record that only a condition looks at, for totals.
 
 </details>
@@ -1097,8 +1115,16 @@ The server makes the PDF itself. An app describes a document as a view whose out
 | `<group>` | facts side by side; with `class="totals"` sums at the right end, the last one the sum of all |
 | `<field>` with a `<list>` in it | a table, its headings repeated on every page |
 | `<field>`, `<p>` | a text under its label (`nolabel="1"`: without), and words for everybody |
+| `widget="barcode"` | a text as bars with itself below: on a field of its own, in a column, and in `<title>`, where it stands beside the title |
 
-Any of them takes a `domain`, and `groups` as on a screen (a column too): it is on the paper only when whoever prints holds the role. What is empty is left out. `address` names the link to whom it goes to, `lang` whose language it is in. Every model with such a view
+A barcode is an EAN when the text is one (8 or 13 digits, the last checking the others) and a Code 128 otherwise. A text no scanner could give back (over 80 letters,
+or one with letters beyond a plain American keyboard's) and one too long for its room are printed as words alone.
+
+`<document labels="4x12">` prints **labels** instead: four beside and twelve below each other on the company's paper, without its head and foot, each record on as many as the
+whole number named by `copies="quantity"` says (without: one). `paper="57x32"` gives the size in millimetres, for a roll. A label holds what its layout does but tables, in the middle, from the top down as
+far as there is room; `class="large"` makes a text stand out, as a price does. At most 5,000 labels go into a file.
+
+A column with `hide_empty="1"` is left out where no row has anything in it, a number other than 0 if it is one of numbers. A field may be one of a linked record: `product_id.barcode`. Any of them takes a `domain`, and `groups` as on a screen (a column too): it is on the paper only when whoever prints holds the role. What is empty is left out. `address` names the link to whom it goes to, `lang` whose language it is in. Every model with such a view
 has Print in its gear menu and on its form, and the document goes along with an email at one click. It shows only what whoever prints it may see.
 
 A company's look is on its form, under Documents: one of four looks, two colours, the letters, the paper (any size from 5 cm to 1.20 m), a tagline, a
@@ -1358,27 +1384,9 @@ App.PublicRoute("/site/contact", FPublicRoute().TakesForms(uint64_t(2) << 20).At
 
 ### What stays as it is
 
-From the release of interface 18 on an app's library is built once. These promises are for whoever builds it, and the checks keep them:
-
-| What | Promise | Kept by |
-| --- | --- | --- |
-| The interface (`Abi.h`) | It is only added to. A library built for interface 18 or later runs with every later Strata, not built again | `node tools/interface.mjs` compares it with every interface that was released |
-| The base app's models | A method or field stays, with its name and type; new ones come beside it | the tests "released: what apps ... build on is still there" |
-| What an app was doing | It does the same with a newer Strata | the tests "released: an app ... runs", with a library built from the headers of its day |
-| Compilers | Plain C lies between the two: each may be built with its own compiler and version | `node tools/check.mjs --cross` |
-| Another app it builds on | A later version of the same major one is taken as it is; a new major version is refused until the app is built for it | "App dependencies", above |
-
-What may still ask for a new build:
-
-- **An interface before 18.** A library built for one is refused when it is mounted, with the words that it has to be rebuilt.
-- **The end of an interface.** The oldest one taken, now 18, goes up only with a new major release of Strata, said a year ahead.
-- **A protection the server has and the library has not.** The administrator can let such an app run as it is
-  (`strata apps check --run-anyway`).
-- **Anything new.** A library uses only what was there when it was built.
-
-What is not promised: the source of the headers (an app that is built again may have to change a line), the host's own code
-(`Host.h`, `Server.h`, `src/`), and the wording of messages. [CHANGES.md](CHANGES.md) says what each interface added.
-The headers of [include/Strata](include/Strata) are everything an app may use.
+From interface 18 on an app's library is built once, and a request, a setting or a database of today is still good after an update:
+[what stays as it is](docs/STABILITY.md) says what is promised, what is not and how something goes, and
+[what each version changed](docs/VERSIONS.md) lists the rest. A library built for an interface before 18 has to be rebuilt.
 
 ```mermaid
 flowchart LR
@@ -1391,7 +1399,7 @@ flowchart LR
 
 A new interface: add to the end of `st_host_api`, raise `STRATA_ABI_VERSION`, give the table of the one before its end in
 `src/mounting/AppVersions.cpp` (it does not compile without), let the story of `tests/fixtures/Kept.cpp` use what is new, and write the line in
-CHANGES.md. At the release `node tools/interface.mjs --release` keeps the headers and that app of that day in `tests/released/`.
+CHANGES.md. At the release `node tools/interface.mjs --release` keeps the headers and the two apps of that day in `tests/released/`.
 
 ### Use it from a host program
 
@@ -1663,7 +1671,7 @@ The build packs everything in an app's folder into its library, so an app is one
 
 ```
 apps/sale/
-  app.json             name, version, depends, and "data": ["data/sale_data.xml"]
+  app.json             name, version, depends, and "data": ["data/sale_data.xml"], "files": ["static/img/paper.png"]
   Sale.h  Sale.cpp     models
   data/sale_data.xml   records to load, in Odoo's format
   i18n/<app>.pot       the app's texts, gathered by `strata gather`; a language is a <language>.po beside it (English only for now)
@@ -1692,8 +1700,12 @@ The XML is Odoo's. Loading a file again finds each record through its id and upd
 | `<field name="x">text</field>` | the value, read as the field's type |
 | `ref="app.id"` | another record, by its id (`id` alone: this app's) |
 | `eval="..."` | `True`, `False`, `None`, numbers, texts, `ref('id')`, lists, and the commands `(0, 0, {...})`, `(4, id)`, `(6, 0, [ids])`, `Command.link(...)` |
+| `search="[('name', '=', 'X')]"` | the record that meets these conditions, of the model the field leads to or of `model="m"`; every one that does, in a field that lists records. `use="field"` gives that field of what is found instead. None found: the field is empty. Several, where one is wanted: refused. The conditions are plain values, as in `eval` |
+| `file="app/static/x.png"` | what a file of this app holds: with `type="base64"` its bytes, for a binary field; with `type="html"` or `type="text"` its text; with `type="xml"` its root element, `%(id)d` in it read as in a view. The app names the file under `"files"` in `app.json`; it lies under `static/`, takes 1 MB at most and is packed into the library, the only place it is read from |
+| `type="base64"` | a binary field's bytes, written in the data file itself |
 | `<function model="m" name="method"/>` | calls a method of the model |
 | `<delete id="app.id"/>` | removes a record an older version made |
+| `<record id="x" formerly="other.x" ...>` | the record another app's file gave until now, or this one's under another id (also on a `<menuitem>`): it moves here as it is, with what leads to it and what a sequence counted. The app it comes from has to build on this one, so that it is loaded after it |
 | `data/res.partner.tag.csv` | a CSV file named after its model: a column per field, `id` for the record's id, `field/id` for links |
 
 In code, `Env().Ref("base.USD")` is the record with that id. A mistake in a file stops the install with the app, the file and the reason, and nothing of the
@@ -1747,6 +1759,33 @@ messages about its changes, which stay hidden from whoever may not see the field
 filter, a view changed by hand, an action or an email text that names the old one is to be changed by a step of the upgrade
 (`Migrate`), or by hand. A database in which both columns hold values and no note says which is in use (an earlier build ran on it
 before Strata kept these notes) is not opened: the refusal names the two columns, and which one to empty is for a person to decide.
+
+**Nothing that was saved is lost when a field changes or goes.** The database notes each field that keeps values, and what kind it is
+(`strata_field_note`). An upgrade compares:
+
+- *Another type.* Before anything is touched the values are looked at. A whole number becomes a number with decimals (up to 2 to the power
+  of 53, beyond which not every one could be held) or a text; `Char`, `Text`, `Html` and `Selection` are kept alike and change into one another; a value worked out by the app is worked
+  out again. Any other change is made only where no record has a value. When one value does not fit, the upgrade is refused: it names the
+  field, how many records and the id of one of them, never a value, and the app goes on at the version it was. Then give the new field
+  another name and move the values in a step (`Migrate`), or correct them first. A number with decimals never becomes a whole one,
+  even if no record has decimals: a server that still runs the build before could write some, and they would be rounded. So a build
+  taken back to a type of before is refused as well once there are values.
+- *Fewer values.* A `Char` that takes fewer letters, a choice that is gone, fewer decimals, a link to another model, a text shown as HTML
+  from now on (which may hold no `<` or `&`): the upgrade is refused while a record holds a value the field no longer takes. This is
+  asked after the steps of the upgrade, which may have changed them: a step finds the records of a choice that is gone as those that have one
+  (`state != False`) and none of those there are (`state != "draft"`, ...). It waits while an app is switched off.
+- *No field any more.* The column, the table of links or the model's table stays as it is, and stops nobody from saving or deleting. The Apps screen
+  shows "Kept data" on the app: what is left and of how many records. Whoever holds Settings deletes it there, by typing its name; there is no way back
+  but a backup. Uninstalling the app deletes it too. A version that has the field again finds what it held: only records saved
+  meanwhile get the default, where the field is required. A table or a column that any app uses now is never deleted so, whatever it was noted
+  as before; nor is one of an app that is switched off, which has to be switched on first.
+- *A table that was a list of links and is to hold the records of a model,* or the other way round: refused. The new one needs a name of its own (`Table`, `Relation`).
+
+Changing the type of a column writes its table anew, in the one transaction of the upgrade: from that moment until the upgrade is done nobody else
+reads or writes that table, and the log says so with the number of records. With five million records (1.1 GB with four indexes) PostgreSQL took
+one to one and a half minutes for each such column on a busy desktop computer; twice the records take about twice as long. A table of which nobody can
+be kept waiting so long is better served by a new field that a job fills bit by bit.
+Changing what a field takes, or taking it away, writes no table anew.
 
 Several servers of one database take turns as they open it, and as they install, upgrade or remove an app: a lock of a transaction,
 which holds through PgBouncer in transaction mode. A server that waits tries again every fifth of a second, each time in a short
@@ -1956,6 +1995,10 @@ the day the owner agreed to each and what it says:
 | [SdkChecks.h](include/Strata/sdk/SdkChecks.h), [SdkDates.h](include/Strata/sdk/SdkDates.h), [SdkNumbers.h](include/Strata/sdk/SdkNumbers.h), [ServerConnection.h](src/wire/ServerConnection.h) | clang-tidy | `readability-redundant-parentheses` |
 | [MemoryTables.cpp](src/storage/MemoryTables.cpp) | clang-tidy | `readability-suspicious-call-argument` |
 | `third_party/pugixml` and `miniz` | cl's analyzer | `6054`, `6326`, `6386`, `26051`, `26400`, `26402`, `26408`, `26429`, `26430`, `26432`, `26438`, `26440`, `26446`, `26447`, `26448`, `26451`, `26455`, `26457`, `26460`, `26461`, `26462`, `26467`, `26471`, `26472`, `26474`, `26476`, `26481`, `26482`, `26485`, `26490`, `26491`, `26492`, `26493`, `26494`, `26495`, `26496`, `26497`, `26814`, `26818`, `26819`, `26831`, `28182` |
+| `third_party/zxing` | cl | `4242`, `4365`, `4625`, `4626`, `4668`, `4800`, `5219`, `5246` |
+| the same | clang | `old-style-cast`, `unsafe-buffer-usage`, `unsafe-buffer-usage-in-libc-call`, `sign-conversion`, `missing-braces`, `double-promotion`, `shadow-uncaptured-local`, `float-conversion`, `comma`, `shorten-64-to-32`, `documentation-unknown-command`, `extra-semi-stmt`, `implicit-int-float-conversion`, `nrvo`, `implicit-int-conversion` |
+| the same | gcc | `missing-braces`, `old-style-cast`, `sign-conversion`, `effc++`, `strict-overflow`, `shadow`, `conversion`, `unused-const-variable`, `double-promotion`, `arith-conversion`, `noexcept`, `nrvo` |
+| the same | cl's analyzer | `6239`, `6323`, `26429`, `26440`, `26446`, `26451`, `26472`, `26473`, `26481`, `26482`, `26490`, `26493`, `26494`, `26496`, `26497`, `26814`, `28020` |
 | [Probe.cpp](tests/fixtures/Probe.cpp), which misuses memory on purpose | cl's analyzer | memory is given back by hand: `26409` |
 
 Why each stands there is said beside its name in the list. One check has an option: `cppcoreguidelines-pro-bounds-avoid-unchecked-container-access` passes over the types
@@ -2029,7 +2072,7 @@ build Strata and its apps with `-DSTRATA_SPECTRE=ON`. Without it, run a server o
 ### The code Strata is built on
 
 Strata keeps in `third_party/` the libraries it compiles itself: cpp-httplib (HTTP), nlohmann/json (JSON), pugixml (XML), miniz
-(compression), libHaru (PDF) and the Noto fonts. `third_party/pinned.json` holds each one's version, where it comes from and the SHA-256
+(compression), libHaru (PDF), ZXing-C++ (barcodes) and the Noto fonts. `third_party/pinned.json` holds each one's version, where it comes from and the SHA-256
 of every file; `tools/check.mjs` ("pinned") fails when a file differs, is added or is gone. The JSON library leaves its checks out of a
 finished program; `include/Strata/Json.h`, which is what `#include <json.hpp>` finds, leaves them in: a name or a place that is not there
 refuses the request. The web client's packages are exact versions,

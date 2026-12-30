@@ -1,0 +1,4 @@
+/* Adding many pictures to a wall or to slides (AddPictures.vue), and the list while some are held over it (LineList.vue). */
+.ws-add-pictures { display: flex; flex-direction: column; gap: 4px; }
+.ws-add-pictures > p { margin: 0; }
+.ws-lines.over { border-radius: var(--radius); outline: 2px dashed var(--accent); outline-offset: 4px; }

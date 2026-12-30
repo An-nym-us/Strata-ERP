@@ -544,7 +544,8 @@ namespace
 
 	// The check of what a method reads does not look at who asks: a name left out stays unseen when nobody reads the field where
 	// there is something to read, as two of Inventory's packages did (744). So every one is read, on records that are linked to
-	// each other.
+	// each other, and then once more with every switch of the settings on: behind one of them a contact's price list read its
+	// country unnamed, which only the walk through every screen noticed.
 	void DependsTests()
 	{
 		Run("every model: what is worked out reads only what it says it depends on, for the system and for people, on records that hold something (744)", []
@@ -559,14 +560,20 @@ namespace
 				}
 				Hold(Read > 100, Who, "only " + std::to_string(Read) + " values were read: the test would notice little");
 			};
-			Ask(Host::NewEnv(), "the system");
-			for (const char* Login : {"admin", "duo"})
+			const auto AskEverybody = [&](const std::string& When)
 			{
-				st_id Id = 0;
-				AsSystem([&](FEnv& Env)
-				{ Id = Base::Search(Env["res.users"], FDomain{{.Field = "login", .OperatorCode = ST_EQ, .Value = Login}}).Id(); });
-				Ask(Host::NewEnvAs(Id), Login);
-			}
+				Ask(Host::NewEnv(), "the system" + When);
+				for (const char* Login : {"admin", "duo"})
+				{
+					st_id Id = 0;
+					AsSystem([&](FEnv& Env)
+					{ Id = Base::Search(Env["res.users"], FDomain{{.Field = "login", .OperatorCode = ST_EQ, .Value = Login}}).Id(); });
+					Ask(Host::NewEnvAs(Id), Login + When);
+				}
+			};
+			AskEverybody("");
+			SwitchEverythingOn();
+			AskEverybody(", with every switch on");
 		});
 	}
 

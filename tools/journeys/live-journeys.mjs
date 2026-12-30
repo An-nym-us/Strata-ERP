@@ -98,7 +98,7 @@ async function followEveryView(world) {
 const move = (page, x, y) => page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
 
 // Somebody else who works with contacts: the page is the administrator's (`boss`).
-const colleague = (people) => people.find((one) => /^Sales . (User|Administrator)/u.test(one.name)) || people[1]
+export const colleague = (people) => people.find((one) => /^Sales . (User|Administrator)/u.test(one.name)) || people[1]
 
 // Notes whether the button for others' changes was there for even a moment.
 const WATCH_OFFERS = `window.offered = ''; new MutationObserver(() => { const there = document.querySelector('.btn.news, .newer'); if (there) window.offered = there.textContent }).observe(document.body, { childList: true, subtree: true })`

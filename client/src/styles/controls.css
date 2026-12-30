@@ -272,8 +272,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* "10,000+": there are more; a press counts them all. */
-.count-more {
+/* "10,000+": there are more; a press counts them all. And "1-80", which a press makes a box to type others in (ListPlaces.vue). */
+:is(.count-more, .places) {
   padding: 0;
   border: 0;
   border-bottom: 1px dashed currentColor;
@@ -281,6 +281,49 @@
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+
+.places:hover {
+  color: var(--ink);
+}
+
+.places.chosen {
+  padding: 2px 7px;
+  border-bottom: 0;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-soft-ink);
+}
+
+.places-box {
+  width: calc(var(--letters) * 1ch + 18px);
+  max-width: 26ch;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  text-align: center;
+  outline: none;
+}
+
+.places-all {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  cursor: pointer;
+}
+
+.places-all:hover {
+  background: var(--hover);
+  color: var(--ink);
 }
 
 .filters {

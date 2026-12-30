@@ -7,6 +7,7 @@
 #include "models/Registry.h"
 #include "mounting/AppOrder.h"
 #include "mounting/AppsTurn.h"
+#include "mounting/FieldNotes.h"
 #include "mounting/Runtime.h"
 #include "storage/Store.h"
 
@@ -195,12 +196,43 @@ namespace Strata::Core
 		Connections.NoteTablesGone(); // untested: they may have looked at the table as it was, and plan for it once more
 	}
 
+	// review: another server that still runs the build before, between this commit and its taking the change up: what it reads and
+	// writes. And whether a step or hook of an app reaches a changed table on a second connection, which would wait for this one
+	void FDatabase::ChangeColumns(IStore& Store)
+	{
+		const std::vector<FColumnChange> Now = std::exchange(Changing, {});
+		if (Now.empty()) // untested (never so): the tables would only be gone over once more
+		{
+			return;
+		}
+		MakeColumnChanges(Store, *ModelRegistry, Now);
+		std::vector<FMovedColumn> Renamed; // none: that was done before
+		EnsureTables(Store, *ModelRegistry, Renamed, {});
+		Connections.NoteTablesGone(); // this connection as well, should it all be taken back
+	}
+
+	void FDatabase::RequireValuesFit(IStore& Store) const
+	{
+		Core::RequireValuesFit(Store, *ModelRegistry, Moved, Off);
+	}
+
+	void FDatabase::RenewFieldNotes(IStore& Store) const
+	{
+		Core::RenewFieldNotes(Store, *ModelRegistry, Moved, Off);
+	}
+
 	std::shared_ptr<FRegistry> FDatabase::MakeClasses(const std::set<std::string>& Want)
 	{
 		IStore& Store = Connections.LiveSchema(); // it may have waited for days since the last change of apps
 		FinishMoves(false);                       // of a change of apps that failed
 		const std::shared_ptr<FRegistry> Next = MakeRegistry(Want);
-		EnsureTables(Store, *Next, Moved);
+		Changing = WorkOutColumnChanges(Store, *Next); // before anything is touched: it refuses what would lose a value
+		std::set<std::string> Later;
+		for (const FColumnChange& Change : Changing)
+		{
+			Later.insert(Change.Table);
+		}
+		EnsureTables(Store, *Next, Moved, Later);
 		MarkOffRecords(Store, *Next, Off);
 		Next->ConnectApps();
 		return Next;

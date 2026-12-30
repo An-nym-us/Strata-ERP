@@ -228,9 +228,10 @@ namespace
 			CHECK(Has(Before.at("the fields of res.partner"), "email"));
 			World.SwitchParts({{"group_stock_multi_locations", true}});
 			const std::map<std::string, std::string> After = ToldOf(World.AsNobody);
-			// Every internal user may read the first three, on or off, and whoever sells or buys the last two. Their screens show the
-			// fields only while it is on: the engine has everybody hold the role a setting stands for.
-			const std::set<std::string> Shown{"the screens of stock.location", "the screens of stock.route", "the screens of stock.warehouse", "the screens of product.product", "the screens of product.category"};
+			// Every internal user may read the first three, on or off, whoever sells or buys the next two, and whoever sells an order,
+			// whose lines may name a route. Their screens show the fields only while it is on: the engine has everybody hold the
+			// role a setting stands for.
+			const std::set<std::string> Shown{"the screens of sale.order", "the screens of stock.location", "the screens of stock.route", "the screens of stock.warehouse", "the screens of product.product", "the screens of product.category"};
 			for (const auto& [What, Told] : After)
 			{
 				if (Told != Before.at(What) && !Shown.contains(What))

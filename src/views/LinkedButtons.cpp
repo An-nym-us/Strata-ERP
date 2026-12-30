@@ -7,6 +7,7 @@
 #include "models/ModelClass.h"
 #include "models/Registry.h"
 #include "records/Environment.h"
+#include "views/ViewForUser.h"
 
 #include <Strata/BaseModels.h>
 #include <pugixml.hpp>
@@ -23,14 +24,14 @@
 
 namespace Strata::Core
 {
+	std::string TextOf(const FRecordset& Record, std::string_view Field)
+	{
+		const FValue Value = Record.Get(Field);
+		return Value.IsNull() ? std::string() : std::string(Value.AsStr());
+	}
+
 	namespace
 	{
-		std::string TextOf(const FRecordset& Record, std::string_view Field)
-		{
-			const FValue Value = Record.Get(Field);
-			return Value.IsNull() ? std::string() : std::string(Value.AsStr());
-		}
-
 		// Calls `See` for every element of a form that is about its own records: not what stands inside a field, which is
 		// about the records the field lists.
 		template <typename FSee>
@@ -196,13 +197,17 @@ namespace Strata::Core
 				}
 			});
 			std::vector<std::pair<pugi::xml_node, FLinkFrom>> Out;
-			for (const pugi::xml_node& Button : Found)
+			for (pugi::xml_node Button : Found)
 			{
 				const std::string_view Hidden = Button.attribute("invisible").value();
 				const FLinkFrom Link = LinkNamed(*RequirePointed(Model).ModelRegistry, Model, Button.attribute("name").value());
 				const bool bTakenAway = !Reader->bAsSystem && (Hidden == "1" || Hidden == "True");
 				if (Link.Owner != nullptr && !bTakenAway && IsLinkShown(Reader, Link))
 				{
+					if (IsHiddenWindow(Reader, Button.attribute("action").value()))
+					{ // it opens the usual window then
+						Button.remove_attribute("action");
+					}
 					Out.emplace_back(Button, Link);
 				}
 				else

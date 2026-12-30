@@ -487,8 +487,10 @@ namespace
 			{ return FInWorld::Call(World.AsAdmin, "fetchmail.server", {World.MailboxServer}, "test_connection"); };
 			SetRuleOfTheSettings({});
 			const std::string Refused = Wrong(TryOut().Body);
-			CHECK_EQ(Refused, "It does not work yet. Could not connect to the server. Why is in the server's log, for whoever runs it.");
-			CHECK_EQ(Wrong(TryIn().Body), Refused);
+			// What there is to look at is all there may be, whatever it was: which of it was wrong stands in the log alone.
+			CHECK(Refused.starts_with("It does not work yet. Could not connect to the server. Why is in the server's log, for whoever runs it.\n") && Has(Refused, "TLS 465") && Has(Refused, "mail_inside_addresses"));
+			const std::string RefusedIn = Wrong(TryIn().Body);
+			CHECK(RefusedIn.starts_with(Refused.substr(0, Refused.find('\n') + 1)) && Has(RefusedIn, "TLS 993") && Has(RefusedIn, "mail_inside_addresses"));
 			World.SendToBob();
 			FInWorld::Deliver();
 			FInWorld::Fetch();
@@ -502,7 +504,7 @@ namespace
 			const std::string OfficeAt = "127.0.0.1:" + std::to_string(World.Office.Port());
 			SetRuleOfTheSettings(RuleNaming({OfficeAt.c_str()}));
 			CHECK_EQ(TryOut().Status, 200);
-			CHECK_EQ(Wrong(TryIn().Body), Refused); // another port of the same address is another place
+			CHECK_EQ(Wrong(TryIn().Body), RefusedIn); // another port of the same address is another place
 		});
 	}
 

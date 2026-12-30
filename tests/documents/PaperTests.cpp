@@ -9,9 +9,12 @@
 #include "worlds/SmallMemory.h"
 
 #include <basics/WorkMeasure.h>
+#include <documents/Barcode.h>
 #include <documents/Document.h>
+#include <documents/Labels.h>
 
 #include <miniz.h>
+#include <pugixml.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -26,6 +29,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace Strata::Documents;
@@ -1052,6 +1056,225 @@ namespace
 		});
 	}
 
+	// ---- barcodes and labels ----
+
+	// The bars as a printer lays them: 1 is black, and each is as wide as the narrowest.
+	std::string Modules(std::string_view Text)
+	{
+		const std::optional<FBarcode> Barcode = BarcodeOf(Text);
+		std::string Out(Barcode ? Barcode->Width : 0, '0');
+		for (const FBar& Bar : Barcode ? Barcode->Bars : std::vector<FBar>())
+		{
+			Out.replace(Bar.FromLeft, Bar.Width, Bar.Width, '1');
+		}
+		return Out;
+	}
+
+	FPart CodePart(const std::string& Text, const std::string& Heading = {})
+	{
+		return {.Kind = FPart::EKind::Barcode, .Heading = Heading, .Text = Text, .Facts = {}, .Columns = {}, .Rows = {}};
+	}
+
+	// The black boxes among the notes: the bars.
+	size_t BarsIn(const std::string& Notes)
+	{
+		size_t Out = 0;
+		std::istringstream Lines(Notes);
+		for (std::string Line; std::getline(Lines, Line);)
+		{
+			Out += Strata::HasPart(Line, " fill ") && Strata::HasPart(Line, "#000000") ? 1U : 0U;
+		}
+		return Out;
+	}
+
+	void BarcodeTests()
+	{
+		Run("barcodes: each text has the bars the standard gives it", []
+		{
+			// Worked out by hand from the three codes of the digits and the order the first digit asks for.
+			CHECK_EQ(Modules("5901234123457"), std::string("10100010110100111011001100100110111101001110101010110011011011001000010101110010011101000100101"));
+			CHECK_EQ(Modules("96385074").size(), size_t{67}); // an EAN-8
+			// Code 128: the start of set B, two letters, the sign that checks them (104 + 33 + 2 * 34 = 205, which leaves 102 when divided by 103) and the stop.
+			CHECK_EQ(Modules("AB"), std::string("11010010000") + "10100011000" + "10001011000" + "11110101110" + "1100011101011");
+			CHECK_EQ(Modules("1234").size(), size_t{57}); // two digits to a sign
+			CHECK_EQ(Modules("WH/OUT/00001").size(), size_t{13 + (11 * 13)});
+		});
+		Run("barcodes: a number whose last digit does not check it, or of another length, is no EAN", []
+		{
+			for (const char* Number : {"5901234123458", "96385075", "123456789012", "12345678901234", "963850741"})
+			{
+				const size_t Width = Modules(Number).size();
+				CHECK(Width % 11 == 2 && Width != 95 && Width != 67); // signs of 11 and the stop of 13
+			}
+			CHECK(Modules("5901234123457") != Modules("590123412345A") && Modules("9638507A").size() % 11 == 2);
+		});
+		Run("barcodes: what no scanner could give back is none", []
+		{
+			for (const std::string& Text : {std::string(), std::string(81, 'x'), std::string("\xC3\xA9"), std::string("\xC3\xB1"), std::string("a\nb"), std::string("a\tb"), std::string("\x7F"), std::string("\x1F"), std::string(1, '\0')})
+			{
+				CHECK(!BarcodeOf(Text));
+			}
+			CHECK(BarcodeOf(std::string(80, 'x')) && BarcodeOf(" ") && BarcodeOf("~"));
+		});
+		Run("barcodes: a bar is as wide as the room lets it, and never so narrow that printers blur it", []
+		{
+			const FBarcode Barcode = MustBeThere(BarcodeOf("5901234123457")); // 95 and 20 of white
+			CHECK(IsSame(BarWithin(Barcode, 1000), 1) && IsSame(BarWithin(Barcode, 115), 1) && IsSame(BarWithin(Barcode, 92), 0.8));
+			CHECK(IsSame(BarWithin(Barcode, 57.5), 0.5) && IsSame(BarWithin(Barcode, 57.4), 0));
+			CHECK(IsSame(WidthOfBars(Barcode), 115));
+			FNotedPaper Paper(400, 400);
+			Paper.AddPage();
+			CHECK(IsSame(DrawBarcode(Paper, "5901234123457", {.FromLeft = 100, .Width = 215, .Place = 0}, 20, 30), 115));
+			CHECK(Paper.Notes.starts_with("page 1 fill 100.0 20.0 115.0 30.0 #ffffff \npage 1 fill 110.0 20.0 1.0 30.0 #000000 \npage 1 fill 112.0 20.0 1.0 30.0"));
+			CHECK_EQ(BarsIn(Paper.Notes), size_t{30});
+			for (const auto& [Place, First] : {std::pair(0.5, "fill 150.0 "), std::pair(1.0, "fill 200.0 ")})
+			{
+				Paper.Notes.clear();
+				DrawBarcode(Paper, "5901234123457", {.FromLeft = 100, .Width = 215, .Place = Place}, 20, 30);
+				CHECK(Strata::HasPart(Paper.Notes, First));
+			}
+			Paper.Notes.clear();
+			CHECK(IsSame(DrawBarcode(Paper, "5901234123457", {.FromLeft = 100, .Width = 57, .Place = 0}, 20, 30), 0) && IsSame(DrawBarcode(Paper, "\xC3\xA9", {.FromLeft = 0, .Width = 400, .Place = 0}, 0, 9), 0) && Paper.Notes.empty());
+		});
+	}
+
+	void BarcodeLookTests()
+	{
+		Run("print: a barcode stands beside the title, or below it where it is too long for that", []
+		{
+			const std::string Beside = Drawn({.Title = "Slip", .Barcode = "5901234123457", .Addressee = {}, .Parts = {}}, Sender(), {});
+			CHECK(BarsIn(Beside) == 30 && Strata::HasPart(Beside, "fill 253.0 ") && !Strata::HasPart(Beside, "\"5901234123457\""));
+			const std::string Long(50, 'x'); // 605 bars wide with their white: too narrow a one each beside the title
+			const std::string Below = Drawn({.Title = "Slip", .Barcode = Long, .Addressee = {}, .Parts = {}}, Sender(), {});
+			CHECK(BarsIn(Below) > 30 && Below.find("\"Slip\"") < Below.find("fill 32.0 ") && Below.find("fill 32.0 ") < Below.find("\"" + Long));
+			// What is no barcode is not drawn: the title says it.
+			CHECK_EQ(Drawn({.Title = "Slip", .Barcode = "\xC3\xA9", .Addressee = {}, .Parts = {}}, Sender(), {}), Drawn({.Title = "Slip", .Addressee = {}, .Parts = {}}, Sender(), {}));
+		});
+		Run("print: a barcode of its own has its heading above and its text below, and the text alone where there is no room for bars", []
+		{
+			const std::string Notes = Drawn({.Title = "T", .Addressee = {}, .Parts = {CodePart("LOT-7", "Lot")}}, Sender(), {});
+			CHECK(BarsIn(Notes) > 0 && Notes.find("\"Lot\"") < Notes.find("fill 32.0 ") && Notes.find("fill 32.0 ") < Notes.find("\"LOT-7\""));
+			const std::string Words = Drawn({.Title = "T", .Addressee = {}, .Parts = {CodePart(std::string(80, 'y'))}}, Sender(), {});
+			CHECK(BarsIn(Words) == 0 && Strata::HasPart(Words, "yyyy"));
+			// Never cut by the end of a page: the bars and their text go to the next one together.
+			FDocument Many{.Title = "T", .Addressee = {}, .Parts = {}};
+			for (int Nth = 0; Nth < 9; ++Nth)
+			{
+				Many.Parts.push_back(CodePart("LOT-" + std::to_string(Nth)));
+			}
+			const std::string Pages = Drawn(Many, Sender(), {});
+			for (int Nth = 0; Nth < 9; ++Nth)
+			{
+				const size_t Text = Pages.find("\"LOT-" + std::to_string(Nth) + "\"");
+				const size_t Line = Pages.rfind('\n', Text) + 1;
+				CHECK(Pages.substr(Pages.rfind(" fill ", Text) - 6, 6) == Pages.substr(Line, 6));
+			}
+			CHECK(Strata::HasPart(Pages, "page 2 fill"));
+		});
+		Run("print: a column of barcodes has room for them, each above its text", []
+		{
+			const FPart Table{.Kind = FPart::EKind::Table, .Heading = {}, .Text = {}, .Facts = {}, .Columns = {{.Label = "What", .bRight = false}, {.Label = "Code", .bRight = false, .bBarcode = true}}, .Rows = {{"lamp", "5901234123457"}, {"desk", ""}, {"chair", "\xC3\xA9t"}}};
+			const std::string Notes = Drawn({.Title = "T", .Addressee = {}, .Parts = {Table}}, Sender(), {});
+			CHECK_EQ(BarsIn(Notes), size_t{30});
+			CHECK(Notes.find("#ffffff") < Notes.find("\"5901234123457\"") && Strata::HasPart(Notes, "\"\xC3\xA9t\""));
+			FPart Plain = Table;
+			Plain.Columns.at(1).bBarcode = false;
+			CHECK_EQ(BarsIn(Drawn({.Title = "T", .Addressee = {}, .Parts = {Plain}}, Sender(), {})), size_t{0});
+			// On paper too narrow for the bars the text stands alone.
+			const std::string Narrow = Drawn({.Title = "T", .Addressee = {}, .Parts = {Table}}, Sender(), {}, 100, 420);
+			CHECK(BarsIn(Narrow) == 0 && Strata::HasPart(Narrow, "\"590"));
+		});
+		Run("print: a crowded table breaks no word that fits, and leaves its bars wide enough for a scanner", []
+		{
+			const auto Cells = [](const std::string& Where)
+			{
+				return FPart{.Kind = FPart::EKind::Table, .Heading = {}, .Text = {}, .Facts = {}, .Columns = {{.Label = "Product", .bRight = false}, {.Label = "From", .bRight = false}, {.Label = "To", .bRight = false}, {.Label = "Quantity", .bRight = true}, {.Label = "Unit", .bRight = false}, {.Label = "Barcode", .bRight = false, .bBarcode = true}}, .Rows = {{"Desk lamp with a rather long name, brass, and more words than one line has room for", Where, "WH001/Stock", "5.00", "Units", "5901234123457"}}};
+			};
+			const std::string Notes = Drawn({.Title = "T", .Addressee = {}, .Parts = {Cells("Partners/Vendors")}}, Sender(), {}, 595, 842);
+			for (const char* Whole : {"\"Partners/Vendors\"", "\"WH001/Stock\"", "\"Units\"", "\"5901234123457\""})
+			{
+				CHECK(Strata::HasPart(Notes, Whole));
+			}
+			CHECK_EQ(BarsIn(Notes), size_t{30});
+			// One word wider than a third of the page gets no more than that, and is broken.
+			const std::string Endless(200, 'x');
+			const std::string Broken = Drawn({.Title = "T", .Addressee = {}, .Parts = {Cells(Endless)}}, Sender(), {}, 595, 842);
+			CHECK(!Strata::HasPart(Broken, Endless) && BarsIn(Broken) == 30 && Strata::HasPart(Broken, "\"WH001/Stock\"") && Strata::HasPart(Broken, "\"Units\""));
+		});
+	}
+
+	std::optional<FLabelSheet> SheetSaid(const std::string& Attributes)
+	{
+		pugi::xml_document Document;
+		CHECK(Document.load_string(("<document " + Attributes + "/>").c_str()).status == pugi::status_ok);
+		return LabelSheetOf(Document.document_element());
+	}
+
+	void LabelTests()
+	{
+		Run("labels: a layout says how many stand on a page, and how large the paper is", []
+		{
+			CHECK(!SheetSaid("string=\"T\"") && !SheetSaid("paper=\"57x32\""));
+			const FLabelSheet Sheet = MustBeThere(SheetSaid("labels=\"4x12\""));
+			CHECK(Sheet.Across == 4 && Sheet.Down == 12 && !Sheet.Paper);
+			const FLabelSheet Roll = MustBeThere(SheetSaid(R"(labels="1x1" paper="57x32")"));
+			CHECK(Roll.Paper && IsSame(Roll.Paper->first, 57) && IsSame(Roll.Paper->second, 32));
+			CHECK(SheetSaid("labels=\"10x40\"") && SheetSaid("labels=\"1x1\" paper=\"10x1200\""));
+			for (const char* Wrong : {"", "4", "x4", "4x", "0x4", "4x0", "11x1", "1x41", "4x4x", "4 x4", "-1x4", "4x99999999999"})
+			{
+				CHECK_ERROR("is not how many labels stand", (void)SheetSaid(std::string("labels=\"") + Wrong + "\""));
+			}
+			for (const char* Wrong : {"", "9x32", "57x9", "1201x32", "57x1201", "57"})
+			{
+				CHECK_ERROR("is no width and height", (void)SheetSaid(std::string("labels=\"1x1\" paper=\"") + Wrong + "\""));
+			}
+		});
+		Run("labels: each record stands on as many as it asks for, side by side, and a full page is followed by another", []
+		{
+			const auto Label = [](const char* Title, uint32_t Copies)
+			{
+				return FDocument{.Title = Title, .Addressee = {}, .Parts = {}, .Copies = Copies};
+			};
+			FNotedPaper Paper(400, 420);
+			DrawLabels(Paper, {Label("one", 3), Label("none", 0), Label("two", 2)}, {.Across = 2, .Down = 2});
+			CHECK(Paper.Count == 2 && CountOf(Paper.Notes, "\"one\"") == 3 && !Strata::HasPart(Paper.Notes, "none"));
+			CHECK(CountOf(Paper.Notes, "page 1 write") == 4 && CountOf(Paper.Notes, "page 2 write") == 1);
+			// A letter is half as wide as high: "one" of 11 is 16.5 wide, in the middle of 191.5 that begin at 8.5.
+			CHECK(Paper.Notes.starts_with("page 1 write 96.0 54.2 11.0") && Strata::HasPart(Paper.Notes, "page 1 write 287.5 54.2") && Strata::HasPart(Paper.Notes, "page 1 write 96.0 224.6"));
+			FNotedPaper Full(400, 420);
+			DrawLabels(Full, {Label("one", 4)}, {.Across = 2, .Down = 2});
+			CHECK_EQ(Full.Count, size_t{1});
+			// A roll has no margins.
+			FNotedPaper Roll(160, 90);
+			DrawLabels(Roll, {Label("one", 2)}, {.Across = 1, .Down = 1, .Paper = std::pair(57.0, 32.0)});
+			CHECK(Roll.Count == 2 && Roll.Notes.starts_with("page 1 write 74.2 11.1"));
+		});
+		Run("labels: what a label has no room for is left out, and nothing runs into the next one", []
+		{
+			FDocument Label{.Title = std::string(200, 'w'), .Addressee = {}, .Parts = {CodePart("5901234123457"), {.Kind = FPart::EKind::Words, .Heading = {}, .Text = "12.50", .Facts = {}, .Columns = {}, .Rows = {}, .bLarge = true}, {.Kind = FPart::EKind::Facts, .Heading = {}, .Text = {}, .Facts = {{.Label = "Lot", .Value = "7"}}, .Columns = {}, .Rows = {}}}, .Copies = 1};
+			for (const double Height : {25.0, 40.0, 60.0, 90.0, 180.0, 700.0})
+			{
+				FNotedPaper Paper(160, Height);
+				DrawLabels(Paper, {Label}, {.Across = 1, .Down = 1, .Paper = std::pair(57.0, 32.0)});
+				std::istringstream Lines(Paper.Notes);
+				for (std::string Page, Nth, What, Rest; Lines >> Page >> Nth >> What && std::getline(Lines, Rest);)
+				{
+					double X = 0;
+					double Y = 0;
+					double Wide = 0;
+					double Deep = 0;
+					std::istringstream(Rest) >> X >> Y >> Wide >> Deep;
+					CHECK(X >= 5 && (What == "write" ? Y : Y + Deep) <= Height - 2);
+				}
+				CHECK(Paper.Count == 1 && (Height < 90 || (BarsIn(Paper.Notes) == 30 && Strata::HasPart(Paper.Notes, "bold \"12.50\""))));
+				CHECK(Height < 180 || Strata::HasPart(Paper.Notes, "\"Lot: 7\""));
+			}
+			Label.Parts = {{.Kind = FPart::EKind::Table, .Heading = {}, .Text = {}, .Facts = {}, .Columns = {{.Label = "What", .bRight = false}}, .Rows = {{"x"}}}};
+			FNotedPaper Paper(160, 90);
+			CHECK_ERROR("a label has no room for a table", DrawLabels(Paper, {Label}, {}));
+		});
+	}
+
 	void DocumentsPaperTestsEach()
 	{
 		LineTests();
@@ -1059,6 +1282,9 @@ namespace
 		PictureTests();
 		JpegTests();
 		FileTests();
+		BarcodeTests();
+		BarcodeLookTests();
+		LabelTests();
 	}
 } // namespace
 

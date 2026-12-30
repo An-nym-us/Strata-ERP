@@ -18,6 +18,7 @@
 namespace
 {
 	constexpr std::string_view White = "#ffffff", Black = "#1c1405"; // of words on a colour: a warm black
+	constexpr int LeastSeen = 15;                                    // parts of a hundred of another colour that one still sees
 
 	int NumberIn(std::string_view Digits, int Base) noexcept
 	{
@@ -63,8 +64,7 @@ namespace
 
 	std::string_view WordsOn(std::string_view Colour)
 	{
-		const double Ground = BrightnessOf(Colour) + 0.05;
-		return (BrightnessOf(White) + 0.05) / Ground >= Ground / (BrightnessOf(Black) + 0.05) ? White : Black;
+		return Website::ContrastOf(White, Colour) >= Website::ContrastOf(Black, Colour) ? White : Black;
 	}
 
 	// What a theme has under this name; the patterns are ours, and ask for nothing else.
@@ -97,6 +97,56 @@ namespace
 bool Website::IsFont(std::string_view Key)
 {
 	return std::ranges::find(Fonts, Key, &FLetters::Key) != Fonts.end();
+}
+
+double Website::ContrastOf(std::string_view One, std::string_view Other)
+{
+	const double First = BrightnessOf(One) + 0.05, Second = BrightnessOf(Other) + 0.05;
+	return std::max(First, Second) / std::min(First, Second);
+}
+
+// review: that words can be read on a gradient and on a shape rests on this. Both ends may do while the middle does not: dark
+// words on green that runs into pink.
+std::string Website::ReadableMix(std::string_view From, std::string_view To, std::string_view Words)
+{
+	constexpr int Step = 5, Between = 10; // parts of a hundred
+	const auto IsReadable = [&](std::string_view End)
+	{
+		for (int Percent = 0; Percent <= 100; Percent += Between)
+		{
+			if (ContrastOf(Mixed(End, Percent, From), Words) < Readable)
+			{
+				return false;
+			}
+		}
+		return true;
+	};
+	for (int Percent = 100; Percent >= LeastSeen; Percent -= Step)
+	{
+		if (std::string End = Mixed(To, Percent, From); IsReadable(End))
+		{
+			return End;
+		}
+	}
+	return "";
+}
+
+std::string Website::ReadableWords(std::string_view Colour, std::string_view Words, std::string_view Ground)
+{
+	constexpr int Step = 5; // parts of a hundred
+	for (int Percent = 100; Percent > 0; Percent -= Step)
+	{
+		if (std::string Near = Mixed(Colour, Percent, Words); ContrastOf(Near, Ground) >= Readable)
+		{
+			return Near;
+		}
+	}
+	return std::string(Words);
+}
+
+std::string Website::ShadeAwayFrom(std::string_view From, std::string_view Words)
+{
+	return Mixed(BrightnessOf(Words) > BrightnessOf(From) ? "#000000" : White, LeastSeen, From);
 }
 
 bool Website::IsDark(const FTheme& Theme)

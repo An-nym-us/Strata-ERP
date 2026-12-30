@@ -2,24 +2,22 @@
 // the order on a phone, the marks for the editor, and the stylesheets, drawings and signs a page asks for.
 #include "WebsiteWorld.h"
 #include "Harness.h"
+#include "Strata/Base.h"
 #include "Strata/Sdk.h"
 #include "Strata/Server.h"
 #include "worlds/FixedText.h"
 #include "worlds/LoginWorld.h"
 
+#include <Strata/TextPatterns.h>
+
 #include <cstddef>
 #include <cstdint>
-#include <string_view>
-
-#include <Strata/TextPatterns.h>
-#include <algorithm>
-#include <array>
-#include <cmath>
 #include <format>
 #include <functional>
 #include <iterator>
 #include <map>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -31,17 +29,6 @@ namespace
 {
 	constexpr FFixedText FirstColours = "1f5c4a-8fb996-f2b441-fbf7ee-1b2a26"; // those a website begins with
 	constexpr FFixedText Art = "/site/assets/art/1f5c4a-8fb996-f2b441-fbf7ee-1b2a26/";
-
-	// The looks an editor chooses from (editor/src/looks.js), as their addresses say them.
-	constexpr std::array<const char*, 10> Looks{{"1f5c4a-8fb996-f2b441-fbf7ee-1b2a26-georgia-segoe-14-48", "cf3a29-2b4c7e-ffd23f-ffffff-1a1d29-arialblack-arial-2-48", "14507a-6fb7c9-ff9b54-f3f8fa-10293a-trebuchet-segoe-22-48", "6b2d5c-c98bb9-f0c808-fdf6fa-2b1526-palatino-segoe-18-48", "5ee0b5-4657b8-ff6b9a-12151f-eef1fa-bahnschrift-segoe-10-48", "2c2c2c-a8a29a-d9573b-f6f4ef-1c1b19-times-georgia-0-48", "a8321e-7a9e4a-f5b13d-fff9f0-33190f-cambria-verdana-26-48", "0f766e-99d5c9-f97362-f1fbf8-0f2f2b-segoe-segoe-30-48", "e07a1f-4b5563-ffc857-f4f4f2-1f2328-franklin-arial-4-48", "3056d3-9bc4ff-ffb020-f7faff-141c3a-century-segoe-16-48"}};
-
-	// What a visitor gets of the page, or what is in `<main>` or `<header>` of it.
-	std::string InTag(const std::string& Html, const std::string& Tag)
-	{
-		const size_t From = Html.find("<" + Tag);
-		const size_t To = Html.find("</" + Tag + ">", From);
-		return From == std::string::npos || To == std::string::npos ? std::string() : Html.substr(From, To - From);
-	}
 
 	// Everything in a document that is no list and no object, one after the other. The kinds and ids of parts are left out.
 	void ForEachValue(FJsonDoc& Document, const std::function<void(FJsonDoc&)>& Do)
@@ -59,33 +46,6 @@ namespace
 		}
 	}
 
-	// `Text`, or what was drawn instead: so a check that fails shows both.
-	std::string Drawn(const std::string& Html, const std::string& Text)
-	{
-		return Has(Html, Text) ? Text : Html;
-	}
-
-	// The page as a visitor gets it when this stands in the database, past every check.
-	std::string Shown(const FWebsiteWorld& World, const std::string& Content)
-	{
-		PutRaw("website_page", World.Home, "content", FValue(std::string_view(Content)));
-		const Server::FReply Page = Visit("/site");
-		CHECK_EQ(Page.Status, 200);
-		return Page.Body;
-	}
-
-	// How bright a colour is to the eye, from 0 to 1 (WCAG 2, "relative luminance").
-	double Brightness(const std::string& Colour)
-	{
-		double Sum = 0;
-		for (const auto& [At, Weight] : {std::pair{size_t{1}, 0.2126}, std::pair{size_t{3}, 0.7152}, std::pair{size_t{5}, 0.0722}})
-		{
-			const double Part = std::stoi(Colour.substr(At, 2), nullptr, 16) / 255.0;
-			Sum += Weight * (Part <= 0.03928 ? Part / 12.92 : std::pow((Part + 0.055) / 1.055, 2.4));
-		}
-		return Sum;
-	}
-
 	void PieceTests()
 	{
 		Run("website: a piece of every kind is drawn with all it says", []
@@ -95,13 +55,17 @@ namespace
 			const std::string Page = InTag(Visit("/site").Body, "main");
 			const auto Framed = [](const std::string& Name, const std::string& Alt, const std::string& Class = "")
 			{ return "<span class=\"frame" + Class + "\"><img src=\"" + Art + Name + ".svg\" alt=\"" + Alt + R"(" loading="lazy"></span>)"; };
+			const std::string InNewTab = R"(<span class="unseen"> (opens in a new tab)</span>)";
 			const std::vector<std::string> Expected = {
 				R"(<h2 class="align-middle">Our workshop</h2>)",
-				R"(<p class="align-right">Plain, <strong>bold</strong> and <a href="https://example.com/"><strong><em>both</em></strong></a></p>)",
-				R"(<a class="button spark align-middle" href="/site/more">Go</a>)",
+				R"(<div class="said align-right"><p>Plain, <strong>bold</strong> and <a href="https://example.com/" target="_blank" rel="noopener"><strong><em>both</em></strong>)" + InNewTab + "</a></p>",
+				R"(<ul><li><span class="words-large in-main"><u><s>.</s></u></span></li></ul></div>)",
+				R"(<div class="buttons align-middle"><a class="button spark button-large button-wide with-icon" href="/site/more" target="_blank" rel="noopener">Go<svg )",
+				"</svg>" + InNewTab + R"(</a><a class="button line button-large button-wide with-icon" href="/site/about" target="_blank" rel="noopener">More about it<svg )",
+				"</svg>" + InNewTab + "</a></div>",
 				R"(<figure class="picture"><span class="frame shape-arch hover-tilt" data-large><img src=")" + Art + R"(bike.svg" alt="A bicycle" loading="lazy"></span><figcaption>Built here</figcaption></figure>)",
 				R"(<article class="card fill-soft">)" + Framed("cargo", "", " card-art") + R"(<span class="sign"><svg )",
-				R"(</svg></span><h3><a class="whole-card" href="/site/cargo">Cargo</a></h3><p>Carries a sofa.</p></article>)",
+				R"(</svg></span><h3><a class="whole-card" href="/site/cargo" target="_blank" rel="noopener">Cargo)" + InNewTab + "</a></h3><p>Carries a sofa.</p></article>",
 				R"(<ul class="ticks"><li><svg )",
 				R"(</svg><span>Light</span></li><li><svg )",
 				R"(<div class="number align-middle"><b>over <span data-count>1200</span>+</b><span>bikes mended</span></div>)",
@@ -124,11 +88,16 @@ namespace
 				R"(<b>Mill Lane 1, Fernhill</b><small>Shows the map at Google in a new tab. Google then knows of your visit.</small></a></div>)",
 				R"(<p class="countdown" data-until="2027-02-28 18:00" data-units="days|hours|minutes|seconds" data-over="It has begun."><b>2027-02-28 18:00</b></p>)",
 				R"(<hr class="line-wave">)",
-				R"(<ul class="social align-right"><li><a href="https://example.com/@bikes" rel="me">Mastodon</a></li></ul>)",
-				R"(<ul class="social align-left" data-copied="Copied"><li><button type="button" data-share="email">E-mail</button></li></ul>)",
+				R"(<ul class="social align-right social-both"><li><a href="https://example.com/@bikes" target="_blank" rel="me noopener"><svg )",
+				"</svg><span>Mastodon</span>" + InNewTab + R"(</a></li><li><a href="/site/corner" target="_blank" rel="me noopener"><svg )",
+				"</svg><span>Our corner</span>" + InNewTab + "</a></li></ul>",
+				R"(<ul class="social align-left social-signs" data-copied="Copied"><li><button type="button" data-share="email"><svg )",
+				R"(</svg><span class="unseen">E-mail</span></button></li></ul>)",
 				R"(<p class="align-middle"><span class="badge fill-spark">New</span></p>)",
 				R"(<p class="running"><span>Open on Sundays in May</span><span aria-hidden="true">Open on Sundays in May</span></p>)",
 				R"(<nav class="contents"><h3>On this page</h3><ol><li><a href="#s1">Our workshop</a></li></ol></nav>)",
+				R"(<a class="sign-alone sign-big sign-soft sign-rounded in-spark align-middle" href="/site/more" target="_blank" rel="noopener"><svg )",
+				R"(</svg><span class="unseen">Our best</span>)" + InNewTab + "</a>",
 			};
 			size_t At = 0;
 			for (const std::string& Piece : Expected)
@@ -145,7 +114,7 @@ namespace
 			const FWebsiteWorld World;
 			const auto Plain = [&](const FJsonDoc& Piece)
 			{
-				World.Drawn(PageOf(FJsonDoc::array({Piece})));
+				std::ignore = World.Drawn(PageOf(FJsonDoc::array({Piece})));
 				const std::string Html = Shown(World, PageOf(FJsonDoc::array({Piece})).dump());
 				const std::string Before = R"(<div class="item col-1 span-12 row-1 rows-1">)";
 				const size_t From = Html.find(Before) + Before.size();
@@ -236,14 +205,14 @@ namespace
 			Shared["menu"][0]["list"] = ParseJson(R"([{"title": "a", "text": "b", "art": "bike"}])");
 			Overwrite(Shared, [&](const FJsonDoc& One)
 			{ return Draw(World.Writer, World.Home, PageOf(FJsonDoc::array()), One).Error(); });
-			CHECK_EQ(Written, 83); // of the pieces 70 and one name of a section, of what all pages share 12
+			CHECK_EQ(Written, 88); // of the pieces 77 and one name of a section, of what all pages share 10
 			World.Release(World.Home, PageOf(Pieces), 0);
 			World.Share(Shared, 0);
 			CHECK_EQ(On(World.Writer, "website.page", "write", {{"ids", {World.Home}}, {"values", {{"name", "</title>" + Nasty}}}}).Status, 200);
 			const std::string Page = Visit("/site").Body;
 			CHECK(!Has(Page, "<script>") && !Has(Page, "\x01") && !Has(Page, "alert(1)<") && !Has(Page, "&\""));
 			CHECK(Has(Page, "<title>&lt;/title&gt;" + Harmless + "</title>"));
-			for (const std::string Place : {"<h2 class=\"align-middle\">", "alt=\"", "<figcaption>", "<dt>", "<dd>", "<th scope=\"col\">", "<td>", "<summary>", "<small>", "data-over=\"", "<p class=\"copyright\">", "<legend>", "<option>", R"(type="checkbox" value=")", "type=\"checkbox\"><span>", "type=\"submit\">", R"(data-kind="line"><label for="p28-2">)"})
+			for (const std::string Place : {"<h2 class=\"align-middle\">", "alt=\"", "<figcaption>", "<dt>", "<dd>", "<th scope=\"col\">", "<td>", "<summary>", "<small>", "data-over=\"", "<p class=\"copyright\">", "<legend>", "<fieldset class=\"stage\"><legend>", "<option>", R"(type="checkbox" value=")", "type=\"checkbox\"><span>", "type=\"submit\">", R"(target="_blank" rel="noopener">)", R"(</svg><span class="unseen">)", "</svg><span>", R"(data-kind="line"><label for="p28-2">)"})
 			{
 				CHECK_EQ(Has(Page, Place + Harmless) ? Place : Place + " is not followed by it", Place);
 			}
@@ -281,7 +250,7 @@ namespace
 				PutRaw("website", World.Site, "content", FValue(std::string_view(Other.dump())));
 				const std::string Page = Shown(World, PageOf(Pieces).dump());
 				CHECK(!Has(Page, "<i x") && !Has(Page, "href=\"javascript:") && !Has(Page, "src=\"javascript:"));
-				CHECK(Has(Page, "/site/assets/theme/" + std::string(Looks.front()) + ".css") && Has(Page, "<header class=\"head head-side\">") && Page.ends_with("</footer></body></html>\n"));
+				CHECK(Has(Page, "/site/assets/theme/" + std::string(Looks.front()) + ".css?") && Has(Page, "<header class=\"head head-side\">") && Page.ends_with("</footer></body></html>\n"));
 			}
 			for (const char* const Odd : {"null", "[]", "5", "{}"})
 			{
@@ -318,6 +287,34 @@ namespace
 			const std::string NoPicture = Sections(R"({"background": "art:none"})", "{}");
 			CHECK(Has(NoPicture, R"(<section id="s1" class="section bg-ground room-normal">)") && !Has(NoPicture, "backdrop"));
 			CHECK(!Has(World.Drawn(PageOf(FJsonDoc::array(), {{"appear", "rise"}})), "appear-rise")); // what is being arranged stands still
+		});
+
+		Run("website: a picture behind a section is shaded from the first to the last column its words stand on, and nowhere else", []
+		{
+			const FWebsiteWorld World;
+			const auto ShadeOf = [&](const char* Pieces, const char* Ground = "art:hills")
+			{
+				const std::string Html = InTag(World.Drawn(PageOf(ParseJson(Pieces), {{"background", Ground}})), "main");
+				const size_t From = Html.find(" shaded");
+				return From == std::string::npos ? std::string() : Html.substr(From, Html.find('"', From) - From);
+			};
+			CHECK_EQ(ShadeOf(R"([{"type": "title", "col": 2, "span": 5}, {"type": "words", "col": 4, "span": 6}])"), std::string(" shaded words-from-2 words-to-9"));
+			CHECK_EQ(ShadeOf(R"([{"type": "words", "col": 1, "span": 12}])"), std::string(" shaded words-from-1 words-to-12"));
+			CHECK_EQ(ShadeOf(R"([{"type": "words", "col": 1, "span": 12}])", "main"), std::string());
+			CHECK_EQ(ShadeOf("[]"), std::string());
+			// What has a ground of its own needs none, until it says something beside it.
+			CHECK_EQ(ShadeOf(R"([{"type": "card"}, {"type": "price"}, {"type": "slides"}, {"type": "compare"}, {"type": "film"}, {"type": "map"}, {"type": "line"}, {"type": "button"}, {"type": "badge", "fill": "main"}, {"type": "picture", "art": "bike"}, {"type": "wall", "list": [{"art": "bike", "title": ""}]}])"), std::string());
+			for (const char* const Bare : {R"([{"type": "button", "style": "line", "col": 3, "span": 2}])", R"([{"type": "badge", "fill": "plain", "col": 3, "span": 2}])", R"([{"type": "picture", "art": "bike", "below": "Ours", "col": 3, "span": 2}])", R"([{"type": "wall", "list": [{"art": "bike", "title": "Ours"}], "col": 3, "span": 2}])"})
+			{
+				CHECK_EQ(ShadeOf(Bare), std::string(" shaded words-from-3 words-to-4"));
+			}
+			const std::string Styles = Visit("/site/assets/site.css").Body;
+			for (const char* const Rule : {".words-from-12{--words-from:12}", ".words-to-12{--words-to:12}", "@media(max-width:760px){.head nav.line,.head>div>:is(.button,.languages){display:none}", "\n.folded nav.line,.folded>div>:is(.button,.languages){display:none}"})
+			{
+				CHECK_EQ(Drawn(Styles, Rule), std::string(Rule));
+			}
+			// A visitor who is lost can read that they are.
+			CHECK(Has(Visit("/site/none").Body, "ink-light shaded words-from-1 words-to-9\"><img"));
 		});
 
 		Run("website: a section can have a pattern, fade, or open as a window that the script makes and nothing follows", []
@@ -421,6 +418,29 @@ namespace
 			CHECK_EQ(Order({}), std::string());
 		});
 
+		Run("website: cards and numbers beside others of their kind are marked, and one that stands alone is not", []
+		{
+			const FWebsiteWorld World;
+			World.Release(World.Home, GoodContent(), 0);
+			// Which of the pieces on the page, in the order they are read, stand in a row of their kind.
+			const auto InRow = [&](const char* Items)
+			{
+				const std::string Page = InTag(Shown(World, std::format(R"({{"sections": [{{"items": {}}}]}})", Items)), "main");
+				const std::regex OneItem(R"re(<div class="item col-\d+ span-\d+ row-\d+ rows-\d+( in-row)?[ "])re");
+				std::string Out;
+				for (std::sregex_iterator At(Page.begin(), Page.end(), OneItem), End; At != End; ++At)
+				{
+					Out += At->length(1) > 0 ? "r" : "-";
+				}
+				return Out;
+			};
+			CHECK_EQ(InRow(R"([{"type": "card", "col": 1, "span": 4, "row": 1}, {"type": "card", "col": 5, "span": 4, "row": 1}, {"type": "card", "col": 9, "span": 4, "row": 1}])"), std::string("rrr"));
+			CHECK_EQ(InRow(R"([{"type": "number", "col": 1, "span": 3, "row": 1}, {"type": "number", "col": 4, "span": 3, "row": 1}, {"type": "number", "col": 1, "span": 3, "row": 2}])"), std::string("rr-"));
+			CHECK_EQ(InRow(R"([{"type": "card", "col": 1, "span": 6, "row": 1}, {"type": "picture", "col": 7, "span": 6, "row": 1}])"), std::string("--"));
+			CHECK_EQ(InRow(R"([{"type": "card", "col": 1, "span": 6, "row": 1}, {"type": "number", "col": 7, "span": 6, "row": 1}])"), std::string("--"));
+			CHECK_EQ(InRow(R"([{"type": "words", "col": 1, "span": 6, "row": 1}, {"type": "words", "col": 7, "span": 6, "row": 1}])"), std::string("--"));
+		});
+
 		Run("website: items stand in the order of their rows, then of their columns, and as they were written", []
 		{
 			const FWebsiteWorld World;
@@ -432,11 +452,11 @@ namespace
 				CHECK(At != std::string::npos && At > Last);
 				Last = At;
 			}
-			CHECK(Has(Html, R"(<section id="s1" class="section bg-art room-large ink-light" data-section="s1"><img class="backdrop" src=")" + Art + R"(hills.svg" alt=""><div class="grid">)"));
+			CHECK(Has(Html, R"(<section id="s1" class="section bg-art room-large ink-light shaded words-from-1 words-to-12" data-section="s1"><img class="backdrop" src=")" + Art + R"(hills.svg" alt=""><div class="grid">)"));
 			CHECK(Has(Html, R"(<div class="item col-1 span-12 row-2 rows-1" data-item="i1"><h1 class="align-left" data-words="text">Good morning</h1></div>)"));
 			CHECK(Has(Html, R"(<div class="item col-1 span-6 row-3 rows-2 not-on-phone" data-item="i2"><p class="align-middle" data-words="text"><a href="/site/more"><strong>one<br>two</strong></a></p></div>)"));
 			CHECK(Has(Html, R"(<a class="button line align-left" href="#s1" data-label="label">Go on</a>)"));
-			CHECK(Has(Html, R"(rows-4" data-item="i4"><figure class="picture"><span class="frame shape-round"><img src=")" + Art + R"(bike.svg" alt="A bicycle" loading="lazy"></span></figure>)"));
+			CHECK(Has(Html, R"(rows-4" data-item="i4"><figure class="picture"><span class="round-room"><span class="frame shape-round" data-picture="art"><img src=")" + Art + R"(bike.svg" alt="A bicycle" loading="lazy"></span></span></figure>)"));
 			CHECK(Has(Html, R"(<article class="card fill-main"><h3 data-label="title">Cargo</h3><p data-words="text"></p></article>)"));
 		});
 	}
@@ -460,6 +480,10 @@ namespace
 			const std::string Expected = R"(<header class="head head-middle sticky"><div><a class="brand" href="/site"><span>Mill Bikes</span></a><nav class="line" aria-label="Menu">)" + Menu + "</nav>" + Button + R"(<details class="sheet"><summary><span class="unseen">Menu</span></summary><nav aria-label="Menu">)" + Menu + Button + "</nav></details></div>";
 			CHECK_EQ(InTag(Visit("/site").Body, "header"), Expected);
 			CHECK(!Has(Visit("/site/none").Body, "aria-current"));
+			// A line's id is for the editor alone: nothing is drawn from it.
+			FJsonDoc Named = Shared;
+			Named["menu"][3]["list"][0]["id"] = "line-1";
+			CHECK_EQ(World.Drawn(GoodContent(), Named), World.Drawn(GoodContent(), Shared));
 			// Which entry is the page one is on goes by where the page stands.
 			CHECK_EQ(On(World.Writer, "website.page", "write", {{"ids", {World.Home}}, {"values", {{"path", "about"}}}}).Status, 200);
 			CHECK(Has(Visit("/site/about").Body, R"(<a href="/site/about" aria-current="page">About</a>)") && !Has(Visit("/site/about").Body, R"(<a href="/site" aria-current)"));
@@ -476,9 +500,14 @@ namespace
 			FJsonDoc Shared = World.Shared();
 			World.Release(World.Home, GoodContent(), 0);
 			int Based = 0;
-			for (const auto& [Own, Named] : {std::pair{"cargo", "cargo"}, std::pair{"", "hills"}})
+			// The one chosen for it, the one beside the website's name, and what is shown then; without a choice as with an empty one.
+			for (const auto& [Chosen, Own, Named] : {std::tuple{"-", "cargo", "cargo"}, std::tuple{"-", "", "hills"}, std::tuple{"", "cargo", "cargo"}, std::tuple{"", "", "hills"}, std::tuple{"kids", "cargo", "kids"}, std::tuple{"kids", "", "kids"}})
 			{
 				Shared["header"]["art"] = Own;
+				if (std::string_view(Chosen) != "-")
+				{
+					Shared["header"]["tab"] = Chosen;
+				}
 				World.Share(Shared, Based++);
 				const std::string Address = std::string(Art) + Named + ".svg";
 				const std::string Link = R"(<link rel="icon" href=")" + Address + R"(">)";
@@ -504,7 +533,7 @@ namespace
 			CHECK(Has(Page, "<footer>\n<section id=\"foot\" class=\"section bg-dark room-small\">") && Has(Page, R"(<p class="copyright">Fernhill Cycles 2026</p></footer></body>)"));
 			CHECK(Has(Visit("/site/none").Body, "Closed on Friday") && Has(Visit("/site/none").Body, "Fernhill Cycles 2026"));
 			Shared["notice"]["to"] = "/site/rides";
-			CHECK(Has(World.Drawn(GoodContent(), Shared), R"(data-part="notice"><p><a href="/site/rides">Closed on Friday</a></p></div>)"));
+			CHECK(Has(World.Drawn(GoodContent(), Shared), R"(data-part="notice"><p><a href="/site/rides"><typed-words data-label="title">Closed on Friday</typed-words></a></p></div>)"));
 		});
 
 		Run("website: the editor is drawn the page everybody will see, with the marks of its parts and no script", []
@@ -515,7 +544,7 @@ namespace
 			Shared["notice"]["title"] = "Closed on Friday";
 			const std::string Html = World.Drawn(Content, Shared);
 			CHECK(Html.starts_with("<!doctype html>") && Has(Html, "data-section=\"s1\"") && Has(Html, "data-section=\"foot\"") && !Has(Html, "<script") && Has(Html, "<body class=\"arranged\">"));
-			for (const char* const Mark : {R"(data-part="notice")", R"(data-part="header")", R"(data-part="footer")", R"(data-entry="menu-bikes")", R"(data-item="p1")", R"(data-item="p26")", R"(data-item="foot-name")"})
+			for (const char* const Mark : {R"(data-part="notice")", R"(data-part="header")", R"(data-part="footer")", R"(data-entry="menu-offer")", R"(data-item="p1")", R"(data-item="p26")", R"(data-item="foot-name")"})
 			{
 				CHECK_EQ(Drawn(Html, Mark), std::string(Mark));
 			}
@@ -524,9 +553,10 @@ namespace
 			CHECK(!Has(World.Drawn(Content), "Closed on Friday")); // what was not sent is as published
 			World.Release(World.Home, Content, 0);
 			World.Share(Shared, 0);
-			// But for a form, which sends nothing there.
-			const std::string Page = std::regex_replace(std::regex_replace(Visit("/site").Body, std::regex("<noscript>.*?</noscript>"), ""), std::regex("type=\"submit\""), "type=\"button\"");
-			const std::string Unmarked = std::regex_replace(Html.substr(Html.find("<body")), std::regex(R"( data-(section|item|entry|part|words|label)="[^"]*"| class="arranged"| open(?=>))"), "");
+			// But for a form, which sends nothing there, and says in words what the script does with a question that waits; and nobody is told
+			// of a new tab, or that would stand among the words that are typed.
+			const std::string Page = std::regex_replace(std::regex_replace(Visit("/site").Body, std::regex(R"re(<noscript>.*?</noscript>|<span class="unseen"> \(opens in a new tab\)</span>)re"), ""), std::regex("type=\"submit\""), "type=\"button\"");
+			const std::string Unmarked = std::regex_replace(Html.substr(Html.find("<body")), std::regex(R"( data-(section|item|entry|part|words|label|long|number|line|picture)="[^"]*"|</?typed-words[^>]*>| class="arranged"| open(?=>)|<small class="only-after">.*?</small>)"), "");
 			CHECK_EQ(Unmarked, Page.substr(Page.find("<body")));
 		});
 
@@ -576,13 +606,14 @@ namespace
 			// What an editor chose for all pages is what they ask for.
 			FJsonDoc Shared = World.Shared();
 			Shared["theme"].update(ParseJson(R"({"heading": "times", "text": "verdana", "corner": 0, "room": 96})"));
-			CHECK(Has(World.Drawn(GoodContent(), Shared), "/site/assets/theme/" + FirstColours + "-times-verdana-0-96.css"));
+			CHECK(Has(World.Drawn(GoodContent(), Shared), "/site/assets/theme/" + FirstColours + "-times-verdana-0-96.css?"));
 			// The address of the one for all changes with what is in it, and that of a page is the one of its theme.
 			const std::string Page = Visit("/site/none").Body;
 			const std::regex Style(R"re(href="/site/assets/site\.css\?[0-9a-f]{8}">)re");
 			const std::regex Script(R"re(src="/site/assets/site\.js\?[0-9a-f]{8}" defer>)re");
+			const std::regex OfTheme("href=\"/site/assets/theme/" + std::string(Looks.front()) + R"re(\.css\?[0-9a-f]{8}">)re");
 			CHECK(std::regex_search(Page, Style) && std::regex_search(Page, Script));
-			CHECK(Has(Page, "href=\"/site/assets/theme/" + std::string(Looks.front()) + ".css?") && Has(Page, "<html lang=\"en"));
+			CHECK(std::regex_search(Page, OfTheme) && Has(Page, "<html lang=\"en"));
 		});
 
 		Run("website: words can be read on every ground of every look there is to choose", []
@@ -601,10 +632,7 @@ namespace
 				}
 				for (const auto& [Ground, Words] : {std::pair{"ground", "ink"}, std::pair{"soft", "ink"}, std::pair{"card", "ink"}, std::pair{"card-soft", "ink"}, std::pair{"main", "on-main"}, std::pair{"spark", "on-spark"}, std::pair{"dark", "on-dark"}, std::pair{"behind-art", "on-art"}})
 				{
-					const double One = Brightness(Colours.at(Ground));
-					const double Other = Brightness(Colours.at(Words));
-					const double Contrast = (std::max(One, Other) + 0.05) / (std::min(One, Other) + 0.05);
-					CHECK_EQ(std::string(Look) + " " + Ground + (Contrast >= 4.5 ? "" : " is too close to its words"), std::string(Look) + " " + Ground);
+					CHECK_EQ(std::string(Look) + " " + Ground + (Contrast(Colours.at(Ground), Colours.at(Words)) >= 4.5 ? "" : " is too close to its words"), std::string(Look) + " " + Ground);
 				}
 			}
 		});
@@ -614,7 +642,7 @@ namespace
 			const FWebsiteWorld World;
 			CHECK_EQ(AskAs({}, "GET", "/api/website/kit").Status, 401);
 			const FJsonDoc Kit = AskAs(World.Writer, "GET", "/api/website/kit").Body;
-			CHECK_EQ(Kit["pictures"], ParseJson(R"(["hills", "bike", "cargo", "kids", "workshop", "street", "parts", "streets"])"));
+			CHECK_EQ(Kit["pictures"], ParseJson(R"(["hills", "bike", "cargo", "kids", "workshop", "street", "parts", "streets", "fields", "counter", "table", "bench", "desk", "garden", "gathering"])"));
 			CHECK(Kit["icons"].size() >= 30 && Kit["icons"][0] == "tick" && Kit["fonts"].size() == 12 && Kit["fonts"][1] == ParseJson(R"(["georgia", "Georgia, serif"])"));
 			for (const FJsonDoc& Icon : Kit["icons"])
 			{
@@ -633,9 +661,17 @@ namespace
 					CHECK(!Has(Drawing.Body, "[") && !Has(Drawing.Body, "var(") && !Has(Drawing.Body, "fill=\"\"") && !Has(Drawing.Body, "stroke=\"\""));
 				}
 			}
+			for (const FJsonDoc& Name : Kit["pictures"])
+			{ // in a look of one colour alone there is no other in it
+				std::string Drawing = Visit("/site/assets/art/102030-102030-102030-102030-102030/" + Name.get<std::string>() + ".svg").Body;
+				CHECK(Has(Drawing, "#102030"));
+				Drawing = std::regex_replace(Drawing, std::regex("\"#102030\"|\"none\"|href=\"#[a-z]+\"|url\\(#[a-z]+\\)"), "");
+				CHECK_EQ(Name.get<std::string>() + (Has(Drawing, "#") || Has(Drawing, "rgb(") ? " has a colour of its own" : ""), Name.get<std::string>());
+			}
 			CHECK(Has(Visit(Art + "bike.svg").Body, "#1f5c4a") && !Has(Visit("/site/assets/art/3056d3-9bc4ff-ffb020-f7faff-141c3a/bike.svg").Body, "#1f5c4a"));
 			const Server::FReply Script = Visit("/site/assets/site.js");
 			CHECK(Script.Status == 200 && Has(Script.Header("Content-Type"), "text/javascript") && Has(Script.Body, "'use strict'"));
+			CHECK(!Has(Script.Body, "document.cookie"));      // the ready page on privacy says so
 			CHECK(Has(Script.Body, "a[href]:not([target])")); // a film in a window opens a tab of its own and leaves the window open
 		});
 

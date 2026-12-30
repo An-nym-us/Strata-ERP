@@ -193,7 +193,7 @@ namespace
 				FromView.Call(Stock::ConfirmMoves);
 				CHECK_EQ(FromView.Related("move_line_ids").Related("location_id").Id(), World.Shelf);
 				Base::Write(FromView.Related("move_line_ids"), Env.Vals({{"location_dest_id", FValue::Ref(View)}})); // only the screens hide views
-				CHECK_ERROR("You cannot take products from or deliver products to a location of type \"view\" (Physical Locations / HUB)", FromView.Call(Stock::FinishMoves, false));
+				CHECK_ERROR("You cannot take products from or deliver products to a location of type \"view\" (HUB)", FromView.Call(Stock::FinishMoves, false));
 				// Odoo's putaway sends what goes into a view to the first place under it that keeps stock, by name.
 				const FRecordset IntoView = Env["stock.move"].Browse({World.MakeMove(Env, World.Shelf, View, 0, 1)});
 				IntoView.Call(Stock::ConfirmMoves);

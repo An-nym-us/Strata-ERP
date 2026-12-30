@@ -392,6 +392,7 @@ namespace Strata::Core
 				for (const auto& [Slot, Value] : Own)
 				{
 					ParentListChanged(Env, Model->Fields.at(Slot), Value);
+					NoteNewLinks(Env, Model, Slot, Ids);
 				}
 				MarkDependentsOutOfDate(Env, Model, Slots, Ids, EWhen::After);
 			}
@@ -448,7 +449,7 @@ namespace Strata::Core
 				}
 				bool bOutdated = false;
 				{
-					const FCarriedValue Carried(Env->Carried, Model, Field.Slot);
+					const FCarriedValue Carried(Env->Carried, Model, Field.Slot, Cache->TimesAside(Field.Slot));
 					RunMethod(Env, Model, Field.InverseId, Records);
 					bOutdated = Carried.IsOutdated();
 				}

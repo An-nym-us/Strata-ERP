@@ -11,6 +11,7 @@
 #include "mail/Mail.h"
 #include "mail/MailOut.h"
 #include "mail/MailServer.h"
+#include "mail/MailWords.h"
 #include "mail/wire/Connection.h"
 #include "mail/wire/Imap.h"
 #include "mail/wire/Mime.h"
@@ -656,7 +657,7 @@ namespace
 		}
 		catch (const Wire::FWireError& Wrong)
 		{
-			Problem = Wrong.what(); // what was read before that is saved already, and no letter is half placed
+			Problem = Mail::ToldOf(Wrong); // what was read before that is saved already, and no letter is half placed
 		}
 		catch (const std::exception& Wrong)
 		{                   // a password that opens no more, a letter of which nothing at all could be kept, or anything else: what was begun for it is taken back, and the next mailbox is read all the same

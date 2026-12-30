@@ -7,7 +7,9 @@
 #include "models/Registry.h"
 #include "mounting/Apps.h"
 #include "mounting/AppsTurn.h"
+#include "mounting/DataThatGoes.h"
 #include "mounting/FirstInstall.h"
+#include "mounting/KeptData.h"
 #include "mounting/LeftOutOfViews.h"
 #include "mounting/MountedApps.h"
 #include "mounting/Runtime.h"
@@ -73,43 +75,15 @@ namespace Strata::Core
 			return Found;
 		}
 
-		// Deletes every record that meets the conditions, a part of them at a time, however many there are.
-		void UnlinkAll(const FRecordset& Model, const FDomain& Conditions)
+		// The names of the models that are in the one set of classes and not in the other.
+		std::vector<std::string> NamesOnlyIn(const FRegistry& With, const FRegistry& Without)
 		{
-			Model.ForEachBatch(Conditions, 1000, [](const FRecordset& Some)
-			{ Base::Unlink(Some); });
-		}
-
-		// Some models are about another model, which they name: its own row in ir.model, screens and jobs people
-		// made for it, external ids and the entries of people's inboxes, which name a record of it too. What is
-		// about a model that goes is deleted: it would be of no use, or, when the app is installed again and the
-		// numbers of its records start again, be about other records.
-		void DeleteWhatIsAbout(const Strata::FEnv& AppEnv, const FRegistry& Staying, const std::vector<const FModelClass*>& Gone)
-		{
-			for (const auto& Model : Staying.AllModels())
+			std::vector<std::string> Names;
+			for (const FModelClass* const Model : ModelsOnlyIn(With, Without))
 			{
-				if (Model->NameText == "res.users.agent.deed") // what an AI agent did there stays written down
-				{
-					continue;
-				}
-				if (Model->bAbstract) // untested (never so): no model that only others build on names another one
-				{
-					continue; // untested: as above
-				}
-				for (const char* NamesModel : {"model", "res_model"})
-				{
-					const FField* const Field = Model->FieldNamed(FindPermanentName(NamesModel));
-					// untested (without "Field->Type != ST_F_CHAR"): no model here has another kind of field under these names
-					if ((Field == nullptr) || Field->Type != ST_F_CHAR)
-					{
-						continue;
-					}
-					for (const FModelClass* Left : Gone)
-					{
-						UnlinkAll(AppEnv[Model->NameText], FDomain{{.Field = NamesModel, .OperatorCode = ST_EQ, .Value = Left->NameText}}.WithArchived());
-					}
-				}
+				Names.push_back(Model->NameText);
 			}
+			return Names;
 		}
 
 		// The fields for files which the app that goes added to models that stay, with those models.
@@ -135,58 +109,6 @@ namespace Strata::Core
 			}
 			return Found;
 		}
-		// The files in this field, also those a server of another build of the app wrote its own name of it into.
-		FDomain FilesIn(IStore& Store, const FModelClass* Model, const FField* Field)
-		{
-			FDomain Found{{.Field = "res_model", .OperatorCode = ST_EQ, .Value = Model->NameText}};
-			const std::vector<std::string> Names = Store.NamesOfColumn(Model->Table, Field->Column);
-			for (size_t More = 1; More < Names.size(); ++More)
-			{
-				Found.Operator(ST_OR);
-			}
-			for (const std::string& Name : Names)
-			{
-				Found.Where("res_field", ST_EQ, FValue(Name));
-			}
-			return Found.WithArchived();
-		}
-
-		// References of models that stay to records of the models that go are emptied: the numbers of those records start
-		// again when the app is installed again, and would be other ones. Nothing is told of it, as of a column that goes.
-		void EmptyReferences(FEnv& Env, const FRegistry& Staying, const std::vector<const FModelClass*>& Gone)
-		{
-			for (const auto& Model : Staying.AllModels())
-			{
-				for (const FField& Field : Model->Fields)
-				{
-					if (Model->bAbstract || Field.Type != ST_F_REFERENCE || !Field.Stored() || Field.bInherited)
-					{
-						continue;
-					}
-					for (const FModelClass* Left : Gone)
-					{
-						FStoreTerm Names;
-						Names.Column = Field.Column;
-						Names.OperatorCode = ST_LIKE;
-						// untested: "sale.order,5": without it more are read, and left alone below
-						Names.Value = FVal::OfStr(Left->NameText + ",");
-						// access: none, the app is uninstalled by the system, for everybody
-						Env.Store().ForEachBatch(Model->Table, {Names}, [&](std::vector<st_id> Ids)
-						{
-							const std::vector<std::vector<FVal>> Held = Env.Store().Read(Model->Table, Ids, {Field.Column}); // access: as above
-							size_t Place = 0;
-							std::erase_if(Ids, [&](st_id)
-							{
-								FReferred To;
-								return !FReferred::Parse(Held.at(Place++).at(0).StringValue, To) || To.Model != Left->NameText; // "other.sale.order,5"
-							});
-							Env.StoreToChange().Update(Model->Table, Ids, {{Field.Column, FVal{}}});
-						});
-					}
-				}
-			}
-		}
-
 	} // namespace
 
 	// review: parts are told apart by name: whether shared tables, link tables, optional parts and renamed columns ever count as one app's
@@ -216,17 +138,19 @@ namespace Strata::Core
 		return Parts;
 	}
 
-	void DeleteAppData(FEnv& Env, const FRegistry& With)
+	void DeleteAppData(FEnv& Env, const FRegistry& With, const std::string& App)
 	{
 		const Strata::FEnv AppEnv(&Env.Abi);
-		const std::vector<const FModelClass*> Gone = ModelsOnlyIn(With, *Env.ModelRegistry);
+		const std::vector<std::string> Gone = NamesOnlyIn(With, *Env.ModelRegistry);
 		DeleteWhatIsAbout(AppEnv, *Env.ModelRegistry, Gone);
 		for (const auto& [Model, Field] : FileFieldsThatGo(With, *Env.ModelRegistry))
 		{ // without the field nobody would ever see them again, nor would they go before their record does
-			UnlinkAll(AppEnv["ir.attachment"], FilesIn(Env.Store(), Model, Field));
+			UnlinkAll(AppEnv["ir.attachment"], FilesIn(Env.Store(), Model->NameText, Model->Table, Field->Column));
 		}
 		EmptyReferences(Env, *Env.ModelRegistry, Gone);
-		Env.Store().DeleteStored(PartsOnlyIn(With, *Env.ModelRegistry));
+		FStoredParts Parts = PartsOnlyIn(With, *Env.ModelRegistry);
+		const std::vector<FFieldNote> Kept = KeptThatGo(Env.Store().LoadFieldNotes(), App, Parts.Tables); // access: none, what the app's versions left goes with it
+		static_cast<void>(DeletePlaces(Env, std::move(Parts), Kept));                                     // one that is in use otherwise stays, and so does its user
 	}
 
 } // namespace Strata::Core
@@ -299,7 +223,7 @@ namespace Strata::Host
 			for (const auto& [Model, Field] : FileFieldsThatGo(With, Without))
 			{
 				// access: as above
-				const int64_t Count = IsMany(Field->Type) ? Base::SearchCount(Strata::FEnv(&Env.Abi)["ir.attachment"], FilesIn(Env.Store(), Model, Field)) : 0;
+				const int64_t Count = IsMany(Field->Type) ? Base::SearchCount(Strata::FEnv(&Env.Abi)["ir.attachment"], FilesIn(Env.Store(), Model->NameText, Model->Table, Field->Column)) : 0;
 				if (Count > 0)
 				{
 					Deleted.push_back(FieldThatGoes(*Model, *Field, Count));
@@ -358,6 +282,11 @@ namespace Strata::Host
 			}
 			AddFieldsThatGo(Env, *Database.ModelRegistry, *Without, Deleted);
 			AddWhatIsAbout(Env, *Without, ModelsOnlyIn(*Database.ModelRegistry, *Without), Deleted);
+			// access: none, as above
+			for (const FKeptData& Left : CountKept(Env, KeptThatGo(Env.Store().LoadFieldNotes(), App, PartsOnlyIn(*Database.ModelRegistry, *Without).Tables)))
+			{
+				Deleted.push_back({.Model = Left.Model + (Left.Field.empty() ? "" : "." + Left.Field), .Description = Left.Description, .Count = Left.Count});
+			}
 			return true;
 		}
 		catch (const std::exception& Exception)
@@ -394,10 +323,12 @@ namespace Strata::Host
 					Core::FEnv Without(&Database);
 					WorkInTransactionOf(WithApp, Without, [&]
 					{
-						DeleteAppData(Without, *Full);
+						Database.ChangeColumns(Without.Store()); // where the app had given a field another type
+						DeleteAppData(Without, *Full, App);
 						DropAppRecords(Without, *Runtime.Apps.Find(App)); // what its data files put in models that stay
 						KeepPublicUserAsShipped(Without);                 // what its hook gave the public user, as after any hook
 						NoteLeftOutOfViews(Without);                      // changes of screens that wrote of what it had
+						Database.RenewFieldNotes(Without.Store());
 					});
 					Turn.RequireHeld();
 					WithApp.Commit();

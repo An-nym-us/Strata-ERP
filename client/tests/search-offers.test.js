@@ -47,6 +47,11 @@ test('a model without a search view is searched, filtered and grouped by what it
   assert.deepEqual(offersOf({ fields: without, list, search: null }).filters, [])
 })
 
+test('a view that names a link first is searched by that link\'s name, and by the record\'s own name where the view names no text', () => {
+  assert.deepEqual(offersOf({ fields, list, search: search('<field name="who"/>') }).textFields, ['who', 'name'])
+  assert.deepEqual(offersOf({ fields, list, search: search('<field name="who"/><field name="email"/>') }).textFields, ['who', 'email'])
+})
+
 test('what the search view says comes first, and what it says itself is not said again', () => {
   const view = search(`<field name="email"/><field name="who" string="Buyer" operator="child_of"/><filter name="gone" string="Put away" domain="[('active', '=', False)]" domain-json='[["active","=",false]]'/>
     <filter name="when" date="at" string="Moment" start_month="-1" end_month="1"/><filter name="bad" date="state"/>

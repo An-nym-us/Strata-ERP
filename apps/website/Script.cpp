@@ -1,20 +1,104 @@
 // The website's own small script (Script.h). A page says all it has to say without it; it adds what moves: slides that step,
-// pictures that open large, two pictures compared, a film or a map once somebody asks for it, a countdown, numbers that
-// count up, words that are typed out, sections that open as a window, and a notice that can be closed. It sends nothing but
-// the forms that are filled in, and keeps one thing: which notice and which windows were closed.
+// two pictures compared, a film or a map once somebody asks for it, a countdown, numbers that count up, words that are typed
+// out, sections and pieces that come into view when they are first seen, sections that open as a window, and a notice that can
+// be closed; ScriptPictures.h has what it does for pictures that open large, ScriptForms.h for forms, and ScriptParts.h for
+// what other apps bring. Before all of that it leads who comes for the first time to the language of their browser: chosen here and not by the
+// server, so that an address answers everybody the same. It sends nothing but forms, once they are filled in, and the lists
+// other apps have it keep, to have them drawn. It keeps which notice and which windows were closed, which language somebody
+// reads, and those lists with a number for what was sent of them. The ready page on privacy tells visitors just this
+// (editor/src/legal-pages.js): what a page keeps, sends or opens elsewhere is changed there too.
 #include "Script.h"
+#include "ScriptForms.h"
+#include "ScriptParts.h"
+#include "ScriptPictures.h"
+#include "Strata/Sdk.h"
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <string_view>
 
-std::string_view Website::Script() noexcept
+namespace
 {
-	static constexpr std::string_view Text = R"js((() => {
+	constexpr std::string_view EveryPage = R"js((() => {
 'use strict'
 const all = (what, within = document) => [...within.querySelectorAll(what)]
 const make = (tag, more = {}) => Object.assign(document.createElement(tag), more)
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+// What a visitor closed, and which language they read, kept in their browser. Where that is not allowed the notice is there
+// again the next time.
+const kept = (name) => {
+  try {
+    return localStorage.getItem(name)
+  } catch {
+    return null
+  }
+}
+const keep = (name, said) => {
+  try {
+    localStorage.setItem(name, said)
+  } catch {
+    // see above
+  }
+}
+
+// Who comes from elsewhere to a page as it was written is led to its translation, if their language is one: the one they
+// chose at the top before, else those of their browser, in its order. Nobody is led away from an address that names a
+// language, within the website, by going back, or from the editor, whose link tells where it comes from (side.js,
+// `visitLink`); and what searches the web for others reads each page where it stands.
+const tongues = all('.languages a')
+for (const link of tongues) link.addEventListener('click', () => keep('language', link.lang))
+const translationFor = (wishes) => {
+  const ready = tongues.filter((link) => 'ready' in link.dataset)
+  const family = (tag) => tag.split('-')[0].replace(/^(no|nn)$/, 'nb') // Norwegian goes by three names
+  const nearest = (wish) => {
+    const ways = [(tag) => tag === wish, (tag) => tag === family(wish), (tag) => family(tag) === family(wish)]
+    return ways.map((fits) => ready.find((link) => fits(link.lang.toLowerCase()))).find(Boolean)
+  }
+  return wishes.map((wish) => nearest(wish.toLowerCase())).find(Boolean)
+}
+const comesFromElsewhere = () => !document.referrer.startsWith(`${location.origin}/`) && performance.getEntriesByType('navigation')[0]?.type === 'navigate' && !/bot|crawl|spider|slurp|preview|inspection|lighthouse/i.test(navigator.userAgent)
+if (document.querySelector('[data-first-visit]') && comesFromElsewhere()) {
+  const chosen = kept('language')
+  const found = translationFor(chosen ? [chosen] : navigator.languages)
+  if (found && !found.matches('[aria-current]')) {
+    keep('language', found.lang)
+    location.replace(found.href + location.search + location.hash)
+    return
+  }
+}
+
 // What each window says, read before anything below counts, types or hides words in it.
 const saidIn = new Map(all('[data-window]').map((section) => [section, section.textContent]))
+
+// What comes into view does so once, when it is first seen, and the stylesheet hides it until then. What shows already stays:
+// all of it, to who wants nothing to move, and where this script came later than the stylesheet waits for it. Pieces that come
+// one after the other wait only for those of their section that came into sight together with them: one that is scrolled to
+// later would else stand there as an empty place. In tenths of a second, as the stylesheet counts, and two seconds at the most.
+const comers = all('.section, .item').filter((one) => / appear-/.test(one.className)).map((one) => (one.matches('.section') ? one.querySelector('.grid') : one))
+if (comers.length && 'IntersectionObserver' in window) {
+  const arrivals = new IntersectionObserver((entries) => {
+    const together = new Map() // how many came before, by their section
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue
+      arrivals.unobserve(target)
+      const section = target.closest('.section')
+      const nth = together.get(section) || 0
+      together.set(section, nth + 1)
+      if (target.matches('.in-turn')) target.style.setProperty('--after', Math.min(2 * nth, 20))
+      target.classList.add('seen')
+    }
+  })
+  for (const one of comers) {
+    if (getComputedStyle(one).opacity === '0') {
+      arrivals.observe(one)
+    } else {
+      one.classList.add('seen')
+      one.style.animation = 'none'
+    }
+  }
+  document.documentElement.classList.add('runs')
+}
 
 // Slides: buttons to step, dots that say where one is, and a step of its own every six seconds where that was asked for,
 // until somebody touches them.
@@ -44,28 +128,6 @@ for (const slides of all('.slides')) {
     const timer = setInterval(() => document.hidden || show(at() + 1), 6000)
     for (const touch of ['pointerdown', 'keydown', 'wheel', 'focusin']) slides.addEventListener(touch, () => clearInterval(timer), { once: true, passive: true })
   }
-}
-
-// A picture that opens large, over the page.
-for (const frame of all('[data-large]')) {
-  const picture = frame.querySelector('img')
-  const open = () => {
-    const box = make('dialog', { className: 'large' })
-    box.append(make('img', { src: picture.src, alt: picture.alt }))
-    box.addEventListener('click', () => box.close())
-    box.addEventListener('close', () => box.remove())
-    document.body.append(box)
-    box.showModal()
-  }
-  frame.tabIndex = 0
-  frame.setAttribute('role', 'button')
-  frame.addEventListener('click', open)
-  frame.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault()
-      open()
-    }
-  })
 }
 
 // Two pictures over each other, and how much of the upper one shows.
@@ -120,63 +182,6 @@ if (!still && 'IntersectionObserver' in window) {
   all('[data-count]').forEach((number) => seen.observe(number))
 }
 
-// A form: its answers are sent as they stand, and what the server says of them is shown in its place, or below them.
-const answerTo = (question) => {
-  const boxes = all('input, select, textarea', question)
-  if (question.dataset.kind === 'many') return boxes.filter((box) => box.checked).map((box) => box.value)
-  return question.dataset.kind === 'yes' ? (boxes[0].checked ? 'yes' : '') : boxes[0].value
-}
-for (const form of all('.form')) {
-  const problem = form.querySelector('.problem')
-  const button = form.querySelector('button')
-  const refuse = (said) => {
-    problem.textContent = said || form.dataset.failed
-    problem.hidden = false
-    button.disabled = false
-  }
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault()
-    button.disabled = true
-    problem.hidden = true
-    const sent = { path: form.dataset.path, form: form.dataset.form, answers: all('.question', form).map(answerTo), website: form.elements.website.value }
-    try {
-      const got = await fetch('/site/assets/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sent) })
-      const said = await got.json()
-      const onward = got.ok && said.onward && new URL(said.onward, location.href)
-      const isHere = onward && onward.hash && onward.origin + onward.pathname + onward.search === location.origin + location.pathname + location.search
-      if (!got.ok) {
-        refuse(said.error && said.error.message)
-      } else if (onward && !isHere) {
-        location.assign(onward)
-      } else {
-        const thanks = make('p', { className: 'thanks', textContent: said.thanks, tabIndex: -1 })
-        thanks.setAttribute('role', 'status')
-        form.replaceWith(thanks)
-        thanks.focus()
-        if (isHere && !called(onward.hash.slice(1))) location.assign(onward)
-      }
-    } catch {
-      refuse()
-    }
-  })
-}
-
-// What a visitor closed, kept in their browser. Where that is not allowed it is there again the next time.
-const kept = (name) => {
-  try {
-    return localStorage.getItem(name)
-  } catch {
-    return null
-  }
-}
-const keep = (name, said) => {
-  try {
-    localStorage.setItem(name, said)
-  } catch {
-    // see above
-  }
-}
-
 // Words that are typed out. Their place is kept, and who has them read out hears them at once.
 for (const words of still ? [] : all('[data-typed]')) {
   const nodes = []
@@ -202,6 +207,8 @@ const ways = {
 }
 for (const button of all('[data-share]')) {
   const words = button.textContent
+  const place = button.querySelector('span') || button // one with a sign has its words beside it, seen or only read out
+  const { className } = place
   button.addEventListener('click', async () => {
     const way = ways[button.dataset.share]
     if (way) {
@@ -210,8 +217,9 @@ for (const button of all('[data-share]')) {
     }
     try {
       await navigator.clipboard.writeText(location.href)
-      button.textContent = button.closest('ul').dataset.copied
-      setTimeout(() => (button.textContent = words), 2000)
+      place.textContent = button.closest('ul').dataset.copied
+      place.className = ''
+      setTimeout(() => Object.assign(place, { textContent: words, className }), 2000)
     } catch {
       prompt(words, location.href) // a browser that lets no page write there
     }
@@ -298,6 +306,29 @@ if (notice) {
   }
 }
 
+// The menu stands in a line where it fits, and else behind the button a phone has: where the header is higher than it would be if
+// every word had room. A long name may take two lines, which makes it no higher, and one in the middle as many as it likes, on a row
+// of its own. How much room words take is known here alone: it depends on their language and on the letters the reader's computer
+// has. The editor does the same (editor/src/header-room.js).
+const header = document.querySelector('.head')
+if (header && 'ResizeObserver' in window) {
+  const bar = header.querySelector('div')
+  const above = header.matches('.head-middle') && header.querySelector('.brand')
+  const high = () => bar.getBoundingClientRect().height - (above ? above.getBoundingClientRect().height : 0)
+  let looked = 0 // the width it was looked at in: its height changes with what is found
+  new ResizeObserver(() => {
+    if (header.clientWidth === looked) return
+    looked = header.clientWidth
+    header.classList.remove('folded')
+    const now = high()
+    const sticksOut = bar.scrollWidth > bar.clientWidth
+    header.classList.add('measured')
+    const least = high()
+    header.classList.remove('measured')
+    if (sticksOut || now > least + 1) header.classList.add('folded')
+  }).observe(header)
+}
+
 // What the menu opened closes with a click beside it, with Escape, and when a link in it was followed.
 const opened = () => all('.head details[open]')
 addEventListener('click', (event) => {
@@ -308,7 +339,26 @@ addEventListener('click', (event) => {
 addEventListener('keydown', (event) => {
   if (event.key === 'Escape') opened().forEach((one) => (one.open = false))
 })
-})()
 )js";
-	return Text;
+	constexpr std::string_view Ending = "})()\n";
+	constexpr size_t WholeLength = EveryPage.size() + Website::PictureScript.size() + Website::FormScript.size() + Website::PartScript.size() + Ending.size();
+
+	// All of it as one text, joined while the program is built.
+	consteval std::array<char, WholeLength> Joined()
+	{
+		std::array<char, WholeLength> Out{};
+		size_t Written = 0;
+		for (const std::string_view Part : std::to_array<std::string_view>({EveryPage, Website::PictureScript, Website::FormScript, Website::PartScript, Ending}))
+		{
+			std::ranges::copy(Part, Strata::TListView<char>(Out).subspan(Written).first(Part.size()).begin());
+			Written += Part.size();
+		}
+		return Out;
+	}
+	constexpr std::array<char, WholeLength> Whole = Joined();
+} // namespace
+
+std::string_view Website::Script() noexcept
+{
+	return {Whole.data(), Whole.size()};
 }

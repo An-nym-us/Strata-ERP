@@ -118,7 +118,7 @@ export function followAction(next, how = {}) {
     return CLIENT_ACTIONS.get(next.tag)(next, reload)
   }
   if (next.type === 'ir.actions.client' && ownScreen(next.tag)) {
-    return openOwnScreen(next.tag, next.params)
+    return openOwnScreen(next.tag, next.params, (how.query || {}).m)
   }
   reload()
   return notify(t('This screen is not part of Strata: {0}', String(next.tag || next.type || '')))
@@ -137,8 +137,9 @@ export async function runServerAction(model, action, ids, how) {
   }
 }
 
-// Follows a menu entry that does not open records: runs it, goes to its address, or shows its screen.
-export function followMenu(action, how) {
+// Follows an entry of the app `root`'s menu that does not open records: runs it, goes to its address, or shows its screen.
+export function followMenu(action, root) {
+  const how = { query: { m: root } }
   if (action.model === 'ir.actions.server') {
     return runServerAction(action.res_model, action.id, [], how)
   }

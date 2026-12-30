@@ -1,69 +1,84 @@
 <script>
-// Choosing a page of the website, or making a new one.
-import { onMounted, reactive, ref } from 'vue'
-import { PanelPick, PanelText, StudioIcon, api, attempt, submitForm, t, useSide } from 'studio-kit'
+// All pages of the website in one window: finding and opening one, what else is done with it (PageRow.vue), making a new one
+// (NewPage.vue), and the menu that leads to them (MenuLines.vue).
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { StudioIcon, attempt, finds, t, useSide } from 'studio-kit'
 
-import { TEMPLATES } from './ready.js'
+import DeletePage from './DeletePage.vue'
+import FirstWebsite from './FirstWebsite.vue'
+import MenuLines from './MenuLines.vue'
+import NewPage from './NewPage.vue'
+import OldAddresses from './OldAddresses.vue'
+import PageRow from './PageRow.vue'
+import './pages.css'
+
+const MANY = 6 // pages from which on there is a box to search them
+const NOTHING = { id: 0, what: '', isNew: false }
 
 export default {
   name: 'PagePicker',
-  components: { PanelPick, PanelText, StudioIcon },
+  components: { DeletePage, FirstWebsite, MenuLines, NewPage, OldAddresses, PageRow, StudioIcon },
   emits: ['chosen'],
 
-  setup(_props, { emit, expose }) {
+  setup(_props, { expose }) {
     expose({})
     const site = useSide()
-    const name = ref('')
-    const template = ref(0)
-    // The first part of addresses that belong to other languages, of those that are published and those that are drafted.
-    const languages = ref([])
-    const readLanguages = async () => {
-      const [website] = (await api.model('website', 'search', { domain: [], fields: ['content'], order: 'id', limit: 1 })).records
-      const published = (website && website.content.languages) || []
-      return [published, site.draft.ready ? site.languages() : []].flatMap((known) => known.slice(1)).map(({ code }) => code)
-    }
+    const list = ref(null)
+    const asked = ref('')
+    const shown = ref(NOTHING) // what is open under one of the pages: { id, what: 'acts' or 'name', isNew: a copy just made }
+    const leaving = ref(null) // the page somebody is asked about before it is deleted
+    const isFresh = ref(false) // nobody has touched the website yet
     onMounted(() =>
       attempt(async () => {
         await site.readPages()
-        languages.value = await readLanguages()
+        await site.readLanguages()
+        await site.readTemplates()
+        isFresh.value = await site.isFresh()
       }),
     )
-    // "Our bikes" is found at /site/our-bikes, a second page of that name at /site/our-bikes-2; /site/assets is the website's own. Of a name without any letter an
-    // address can hold the server makes one.
-    const pathOf = (words) => {
-      const path = words
-        .normalize('NFD')
-        .toLowerCase()
-        .replace(/[\u0300-\u036f]/gu, '')
-        .replace(/[^a-z0-9]+/gu, '-')
-        .replace(/^-|-$/gu, '')
-      const isTaken = (one) => ['assets', ...languages.value].includes(one) || site.pages.some((page) => page.path === one)
-      const numbered = (number) => (number > 1 ? `${path}-${number}` : path)
-      let number = 1
-      while (isTaken(numbered(number))) {
-        number += 1
-      }
-      return path ? { path: numbered(number) } : {}
+    // The front page first, then by name.
+    const pages = computed(() => [...site.pages].sort((one, other) => Boolean(one.path) - Boolean(other.path) || one.name.localeCompare(other.name)))
+    const isLong = computed(() => pages.value.length >= MANY)
+    const found = computed(() => pages.value.filter((page) => !isLong.value || finds(asked.value, page.name, page.path, page.path ? '' : t('front page'))))
+    const show = ({ id }, what) => {
+      shown.value = { id, what, isNew: false }
     }
-    // What a new page begins with is its draft: nobody sees it before it is published. Asked for twice at once it is made once.
-    const making = reactive({ busy: false, problem: '' })
-    const makePage = async () => {
-      const { id } = await api.model('website.page', 'create', { values: { name: name.value.trim(), ...pathOf(name.value) } })
-      await api.call('website.page.version', [], 'keep_draft', [id, JSON.stringify(TEMPLATES[template.value].make()), 0, ''])
-      emit('chosen', String(id))
+    // A copy is shown with its name open to be typed, whatever was searched for.
+    const nameCopy = (id) => {
+      asked.value = ''
+      shown.value = { id, what: 'name', isNew: true }
     }
-    const make = () => submitForm(making, () => attempt(makePage))
-    const BEGINNINGS = TEMPLATES.map(({ label }, at) => [at, label])
-    return { site, name, template, making, make, BEGINNINGS, t }
+    // The button that asked is gone with its page, so the keys go on from the list.
+    const forget = async () => {
+      leaving.value = null
+      shown.value = NOTHING
+      await nextTick()
+      list.value?.focus()
+    }
+    return { site, list, asked, shown, leaving, isFresh, pages, isLong, found, show, nameCopy, forget, t }
   },
 }
 </script>
 
 <template>
-  <div class="st-picker"><section>
-                           <button v-for="page in site.pages" :key="page.id" type="button" class="st-choice" @click="$emit('chosen', String(page.id))"><StudioIcon name="site" /><span>{{ page.name }}<small class="st-hint">{{ [page.path ? '' : t('front page'), page.is_published ? '' : t('nobody sees it yet')].filter(Boolean).join(' · ') }}</small></span></button>
-                         </section>
-    <form class="ws-new" @submit.prevent="make"><PanelText v-model="name" :label="t('Or make a new page')" :placeholder="t('What it is called')" />
-      <PanelPick listed :label="t('It begins with')" :choices="BEGINNINGS" :model-value="template" @update:model-value="template = Number($event)" />
-      <button type="submit" class="btn primary" :disabled="making.busy || !name.trim()">{{ t('Make it') }}</button></form></div>
+  <div class="st-picker ws-picker">
+    <FirstWebsite v-if="isFresh" fresh @chosen="$emit('chosen', $event)" />
+    <div class="ws-picker-parts">
+      <div class="ws-picker-part">
+        <label v-if="isLong" class="st-find"><StudioIcon name="search" /><input type="search" :value="asked" :placeholder="t('Find a page')" :aria-label="t('Find a page')" @input="asked = $event.target.value"></label>
+        <ul ref="list" class="ws-rows" tabindex="-1" :aria-label="t('Pages')">
+          <PageRow v-for="page in found" :key="page.id" :page="page" :shows="shown.id === page.id ? shown.what : ''" :is-new="shown.id === page.id && shown.isNew" @chosen="$emit('chosen', String(page.id))" @show="(what) => show(page, what)" @copied="nameCopy" @remove="leaving = page" />
+        </ul>
+        <p v-if="pages.length && !found.length" class="st-hint" role="status">{{ t('No page is called that.') }}</p>
+        <NewPage @chosen="$emit('chosen', $event)" />
+      </div>
+      <div class="ws-picker-part">
+        <MenuLines v-if="site.address" />
+        <template v-else><h3>{{ t('Menu') }}</h3><p class="st-hint">{{ t('Open a page to arrange the menu.') }}</p></template>
+        <OldAddresses />
+      </div>
+    </div>
+    <FirstWebsite v-if="!isFresh" @chosen="$emit('chosen', $event)" />
+    <DeletePage v-if="leaving" :page="leaving" @close="leaving = null" @gone="forget" />
+  </div>
 </template>

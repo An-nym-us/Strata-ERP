@@ -1,7 +1,10 @@
 // The website in several languages: translated words and links, addresses behind a language, and what may be kept of them.
+#include "StudioWorld.h"
 #include "WebsiteWorld.h"
 #include "Harness.h"
+#include "Strata/Base.h"
 #include "Strata/Model.h"
+#include "Strata/Server.h"
 #include "worlds/LoginWorld.h"
 
 #include <base/models/ir_config_parameter.h>
@@ -9,6 +12,9 @@
 #include <cstddef>
 #include <functional>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 using namespace Strata;
 using namespace WebsiteTests;
@@ -58,7 +64,7 @@ namespace
 	}
 	FRemote SendSize(const char* Path, const char* Size)
 	{
-		return AskAs({}, "POST", "/site/assets/send", {{"path", Path}, {"form", "f1"}, {"answers", {Size}}, {"website", ""}});
+		return AskAs({}, "POST", "/site/assets/send", {{"path", Path}, {"form", "f1"}, {"edition", EditionAt(Path)}, {"answers", {Size}}, {"website", ""}});
 	}
 
 	void TranslationTests()
@@ -76,12 +82,35 @@ namespace
 			CHECK(Has(French, "<a class=\"brand\" href=\"/site/fr\">") && Has(French, "href=\"/site/fr/rides?from=menu\">Balades</a>") && Has(French, "href=\"/site/fr/contact\">Écrivez-nous</a>") && Has(French, "href=\"/site/fr\" aria-current=\"page\">Front</a>"));
 			CHECK(Has(French, "href=\"https://example.com/site/rides\"") && Has(French, "href=\"/site/assets/site.css\">File") && Has(French, "href=\"/sites\">Other"));
 			CHECK(Has(French, "<p class=\"copyright\">Depuis 1987</p>"));
-			CHECK(Has(Arabic, "<html lang=\"ar\" dir=\"rtl\"><head>") && Has(Arabic, ">Good <strong>morning</strong></h2>")); // not translated yet
+			CHECK(Has(Arabic, "<html lang=\"ar\" dir=\"rtl\"><head>") && Has(Arabic, "><bdi dir=\"ltr\">Good <strong>morning</strong></bdi></h2>")); // not translated yet
 			CHECK(Has(French, "<details class=\"more languages\"><summary>Français</summary><ul><li><a href=\"/site\" lang=\"en\">English</a></li><li><a href=\"/site/fr\" lang=\"fr\" aria-current=\"true\">Français</a></li><li><a href=\"/site/ar\" lang=\"ar\">"));
 			CHECK_EQ(Visit("/site/en").Status, 404); // the first one stands behind no language
 			CHECK_EQ(Visit("/site/nl").Status, 404);
 			const Server::FReply Missing = Visit("/site/fr/none");
 			CHECK(Missing.Status == 404 && Has(Missing.Body, "Balades") && Has(Missing.Body, "<a href=\"/site/ar\" lang=\"ar\">"));
+		});
+
+		Run("website languages: words nobody translated keep their own direction on a page read from the right, and all others that of the page", []
+		{
+			const FLanguageWorld World;
+			FJsonDoc Page = PageOf(ParseJson(R"([
+			{"type": "words", "text": [{"t": "What we do."}]}, {"type": "words", "text": [{"t": "Kept."}]}, {"type": "words", "text": [{"t": "Fernhill \u0647\u0646\u0627."}]}, {"type": "words", "text": [{"t": "1200+"}]},
+			{"type": "words", "text": [{"t": "\u00c9."}]}, {"type": "words", "text": [{"t": "\u65e5\u672c."}]}, {"type": "words", "text": [{"t": "\u0939."}]},
+			{"type": "number", "value": 12, "before": "", "after": " km", "title": "By bike."}, {"type": "questions", "list": [{"title": "How long?", "text": "Two days.\nOften one."}]},
+			{"type": "pairs", "heading": "Open.", "list": [{"title": "Monday.", "value": "9 to 18."}]}, {"type": "button", "label": "Go on."},
+			{"type": "form", "name": "Bike", "list": [{"title": "Size?", "kind": "many", "choices": "Small."}]}])"));
+			Page["texts"] = ParseJson(R"({"ar": {"Kept.": "\u0645\u062d\u0641\u0648\u0638."}})");
+			World.Release(World.Home, Page, 0);
+			const std::string Arabic = InTag(Visit("/site/ar").Body, "main");
+			const auto Left = [](const std::string& Words)
+			{ return "<bdi dir=\"ltr\">" + Words + "</bdi>"; };
+			for (const std::string& Expected : {">" + Left("What we do.") + "</p>", std::string(">\u0645\u062d\u0641\u0648\u0638.</p>"), std::string(">Fernhill \u0647\u0646\u0627.</p>"), std::string(">1200+</p>"), ">" + Left("\u00c9.") + "</p>", ">" + Left("\u65e5\u672c.") + "</p>", ">" + Left("\u0939.") + "</p>",
+			                                    "<b>" + Left("<span data-count>12</span> km") + "</b><span>" + Left("By bike.") + "</span>", "<summary>" + Left("How long?") + "</summary><p>" + Left("Two days.<br>Often one.") + "</p>",
+			                                    "<h3>" + Left("Open.") + "</h3><dl><div><dt>" + Left("Monday.") + "</dt><dd>" + Left("9 to 18.") + "</dd>", ">" + Left("Go on.") + "</a>", "<legend>" + Left("Size?") + "</legend>", "value=\"Small.\"><span>" + Left("Small.") + "</span>"})
+			{
+				CHECK_EQ(Drawn(Arabic, Expected), Expected);
+			}
+			CHECK(!Has(Visit("/site").Body, "<bdi") && !Has(Visit("/site/fr").Body, "<bdi"));
 		});
 
 		Run("website languages: a form is answered in the language it was shown in", []
@@ -97,6 +126,31 @@ namespace
 			CHECK(Kept.size() == 2 && Kept[0]["name"] == "Bike" && Kept[0]["answers"] == "Taille\nGrand" && Kept[0]["path"] == "/site/fr" && Kept[1]["path"] == "/site");
 		});
 
+		Run("website languages: a question that waits for a choice waits for its words in each language", []
+		{
+			const FLanguageWorld World;
+			FJsonDoc Page = PageOf(ParseJson(R"([{"type": "form", "id": "f1", "list": [
+			{"title": "Size", "kind": "one", "choices": "Small\nLarge", "key": "size"},
+			{"title": "Colour", "needed": true, "if_key": "size", "if_what": "Large"}]}])"));
+			Page["texts"] = ParseJson(R"({"fr": {"Small\nLarge": "Petit\nGrand"}, "ar": {"Small\nLarge": "Large"}})");
+			World.Release(World.Home, Page, 0);
+			const auto Answered = [](const char* Path, const char* Size)
+			{ return AskAs({}, "POST", "/site/assets/send", {{"path", Path}, {"form", "f1"}, {"edition", EditionAt(Path)}, {"answers", {Size, ""}}, {"website", ""}}); };
+			CHECK(Has(Visit("/site/fr").Body, R"(data-if="0" data-how="is" data-what="1" data-needed>)") && Has(Visit("/site/fr").Body, "est « Grand »."));
+			const std::string Edition = EditionAt("fr");
+			CHECK_EQ(Answered("fr", "Petit").Status, 200);
+			CHECK_EQ(Answered("fr", "Grand").Error(), std::string("Il manque encore une réponse à « Colour »."));
+			CHECK_EQ(Answered("", "Small").Status, 200);
+			CHECK_EQ(Answered("", "Large").Error(), std::string("\"Colour\" is still open."));
+			// Fewer choices than in the first language: which of them is meant nobody can say, so it is asked.
+			CHECK(!Has(Visit("/site/ar").Body, "data-if="));
+			CHECK_EQ(Answered("ar", "Large").Error(), std::string("لم تتم الإجابة عن «Colour» بعد."));
+			// A form that waits for another choice is another form, in each language.
+			Page["sections"][0]["items"][0]["list"][1]["if_what"] = "Small";
+			World.Release(World.Home, Page, 1);
+			CHECK(EditionAt("fr") != Edition && Has(Visit("/site/fr").Body, "est « Petit »."));
+		});
+
 		Run("website languages: one language alone changes nothing, and none is offered", []
 		{
 			const FWebsiteWorld World;
@@ -107,6 +161,53 @@ namespace
 			World.Share(Shared, 0);
 			CHECK(!Has(Visit("/site").Body, "class=\"more languages\"") && Has(Visit("/site").Body, "<html lang=\"pt-BR\">"));
 			CHECK_EQ(Visit("/site/pt_BR").Status, 404);
+		});
+	}
+
+	void FirstVisitTests()
+	{
+		Run("website languages: a page as it was written says where a first visit may be led, and answers everybody the same", []
+		{
+			const FLanguageWorld World;
+			World.Release(World.Home, Translated(), 0);
+			const std::string First = Visit("/site").Body;
+			const std::string Led = "data-first-visit";
+			const std::string Ready = " data-ready>";
+			CHECK(Has(First, R"(<details class="more languages" data-first-visit><summary>English</summary><ul><li><a href="/site" lang="en" aria-current="true" data-ready>English</a></li><li><a href="/site/fr" lang="fr" data-ready>Français</a></li><li><a href="/site/ar" lang="ar">العربية</a></li></ul></details>)"));
+			CHECK_EQ(Visit("/site", {{"Accept-Language", "fr"}}).Body, First);
+			for (const char* const Path : {"/site/fr", "/site/ar", "/site/none"})
+			{
+				const std::string Page = Visit(Path).Body;
+				CHECK(Has(Page, "class=\"more languages\"") && !Has(Page, Led) && !Has(Page, Ready));
+			}
+			const std::string Arranged = World.Drawn(Translated(), World.Common);
+			CHECK(Has(Arranged, "class=\"more languages\"") && !Has(Arranged, Led) && !Has(Arranged, Ready));
+		});
+
+		Run("website languages: a page is translated once something that stands on it is, and not by what is left of older words", []
+		{
+			const FLanguageWorld World;
+			const char* const Ready = "lang=\"fr\" data-ready>";
+			FJsonDoc Page = GoodContent();
+			Page["texts"] = ParseJson(R"({"fr": {"Good evening": "Bonsoir", "Go on": "Go on", "Cargo": ""}})"); // gone, the same, and nothing
+			World.Release(World.Home, Page, 0);
+			CHECK(Has(Visit("/site").Body, "data-first-visit") && !Has(Visit("/site").Body, Ready));
+			Page["texts"]["fr"]["Good morning"] = "Bonjour";
+			World.Release(World.Home, Page, 1);
+			CHECK(Has(Visit("/site").Body, Ready));
+		});
+
+		Run("website languages: the website can leave a first visit where it is", []
+		{
+			const FLanguageWorld World;
+			World.Release(World.Home, Translated(), 0);
+			FJsonDoc Common = World.Common;
+			Common["first_visit"] = "written";
+			World.Share(Common, 1);
+			CHECK(Has(Visit("/site").Body, "class=\"more languages\"") && !Has(Visit("/site").Body, "data-first-visit") && !Has(Visit("/site").Body, " data-ready>"));
+			Common["first_visit"] = "browser";
+			World.Share(Common, 2);
+			CHECK(Has(Visit("/site").Body, "data-first-visit") && Has(Visit("/site").Body, "lang=\"fr\" data-ready>"));
 		});
 	}
 
@@ -124,7 +225,7 @@ namespace
 				Cast<FIrConfigParameter>(Env["ir.config_parameter"]).SetParam("web.base.url", "https://example.com");
 				Env.Commit();
 			});
-			CHECK(Has(Visit("/site/fr/tours").Body, R"(<link rel="canonical" href="https://example.com/site/fr/tours"><link rel="alternate" hreflang="en" href="https://example.com/site/tours"><link rel="alternate" hreflang="fr" href="https://example.com/site/fr/tours"><link rel="alternate" hreflang="ar" href="https://example.com/site/ar/tours">)"));
+			CHECK(Has(Visit("/site/fr/tours").Body, R"(<link rel="canonical" href="https://example.com/site/fr/tours"><link rel="alternate" hreflang="en" href="https://example.com/site/tours"><link rel="alternate" hreflang="fr" href="https://example.com/site/fr/tours"><link rel="alternate" hreflang="ar" href="https://example.com/site/ar/tours"><link rel="alternate" hreflang="x-default" href="https://example.com/site/tours">)"));
 			CHECK(Has(Visit("/site/sitemap.xml").Body, "<url><loc>https://example.com/site/tours</loc></url>\n<url><loc>https://example.com/site/fr/tours</loc></url>\n<url><loc>https://example.com/site/ar/tours</loc></url>\n</urlset>"));
 		});
 
@@ -223,23 +324,171 @@ namespace
 			CHECK(French["words"]["page"] == ParseJson(R"(["Home", "Good ", "morning", "Check", "+", "Small\nLarge", "Size"])"));
 			// The answers of a window are words of the page as well.
 			const FJsonDoc Asking = PageOf(FJsonDoc::array(), {{"window", "age"}, {"yes", "I am"}, {"no", "I am not"}});
-			const FJsonDoc Asked = DrawIn(Asking, "fr")["words"]["page"];
+			const FJsonDoc Asked = DrawIn(Asking, "fr").at("words").at("page");
 			CHECK(Has(Asked.dump(), "\"I am\"") && Has(Asked.dump(), "\"I am not\""));
 			// A text is told once, one of blanks never, and what it was translated to is none, whatever the text is.
 			FJsonDoc Twice = PageOf(ParseJson(R"([{"type": "title", "text": [{"t": "title"}, {"t": " \n"}, {"t": "title"}]}])"));
 			Twice["texts"] = ParseJson(R"({"fr": {"title": "Titre"}})");
-			const FJsonDoc Told = DrawIn(Twice, "fr")["words"]["page"];
+			const FJsonDoc Told = DrawIn(Twice, "fr").at("words").at("page");
 			CHECK_EQ(Told, ParseJson(R"(["Home", "title"])"));
 			const std::string Shared = French["words"]["shared"].dump();
 			CHECK(Has(Shared, "\"Rides\"") && Has(Shared, "\"Write to us\"") && !Has(Shared, "Français") && !Has(Shared, "Balades") && !Has(Shared, "georgia") && !Has(Shared, "segoe"));
 		});
 	}
 
+	// The questions that name a field of the page `Home`, about this one.
+	std::vector<std::pair<const char*, FJsonDoc>> QuestionsAbout(const char* Field, st_id Home)
+	{
+		const FJsonDoc Holding = FJsonDoc::array({FJsonDoc::array({Field, "ilike", "phrase"})});
+		return {{"read", {{"ids", {Home}}, {"fields", {Field}}}},
+		        {"search", {{"fields", {Field}}}},
+		        {"search_read", {{"fields", {"name", Field}}}},
+		        {"search", {{"domain", Holding}}},
+		        {"count", {{"domain", Holding}}},
+		        {"search", {{"order", Field}}},
+		        {"read_group", {{"groupby", {Field}}, {"aggregates", {"__count"}}}},
+		        {"export", {{"fields", {Field}}, {"format", "csv"}}}};
+	}
+
+	void EditorsWordsTests()
+	{
+		Run("website languages: a translated sentence that was taken away stays with the editors, and nobody else is told that there is more", []
+		{
+			const FLanguageWorld World;
+			AsSystem([&](FEnv& Env) // who may export, to be asked about the field and not about the role
+			{
+				const st_id Exporting = Env.Ref("base.group_allow_export").Id();
+				Base::Write(Env["res.users"].Browse({World.Nia}), Env.Vals({{"group_ids", FValue::Ids(&Exporting, 1, ST_IDS_ADD)}}));
+				Env.Commit();
+			});
+			FJsonDoc Page = Translated();
+			Page["sections"][0]["name"] = "For the boss";
+			Page["texts"]["fr"]["We close in May"] = "Une vieille phrase";
+			World.Release(World.Home, Page, 0);
+			const std::string French = Visit("/site/fr").Body; // drawn from it all the same
+			CHECK(Has(French, ">Bon <strong>matin</strong></h2>") && !Has(French, "vieille") && !Has(French, "the boss"));
+			const auto Told = [&](const char* Field)
+			{
+				FStrings Out;
+				for (const auto& [Action, Question] : QuestionsAbout(Field, World.Home))
+				{
+					const FRemote Answer = On(World.Reader, "website.page", Action, Question);
+					CHECK(Has(Answer.Error(), std::string("model 'website.page' has no field '") + Field + "'"));
+					Out.push_back(std::string(Action) + " " + std::to_string(Answer.Status) + " " + CodeOf(Answer));
+				}
+				return Out;
+			};
+			CHECK_EQ(Told("content"), Told("contents")); // the second is no field of a page
+			const FJsonDoc Whole{{"ids", {World.Home}}};
+			const FRemote Read = On(World.Reader, "website.page", "read", Whole);
+			CHECK_EQ(Read.Status, 200);
+			CHECK(Has(Read.Body.dump(), "\"Home\"") && !Has(Read.Body.dump(), "vieille") && !Has(Read.Body.dump(), "the boss"));
+			const auto Named = [](const Server::FHeaders& Who)
+			{ return Has(On(Who, "website.page", "fields_get").Body.at("fields").dump(), R"("name":"content")"); };
+			CHECK(Named(World.Second) && !Named(World.Reader));
+			for (const char* const Model : {"website", "website.version", "website.page.version", "website.section", "website.template"})
+			{
+				CHECK_EQ(On(World.Reader, Model, "search").Status, 404);
+			}
+			CHECK(Has(On(World.Second, "website.page", "read", {{"ids", {World.Home}}, {"fields", {"content"}}}).Body.dump(), "Une vieille phrase"));
+			CHECK_EQ(WorkOn(World.Second, World.Home).at("content"), Page);
+		});
+	}
+
+	// Publishes the writer's draft of what all pages share, in the work of `Env`.
+	int64_t PublishShared(const FEnv& Env, st_id Site, int64_t Based)
+	{
+		constexpr TMethod<int64_t(int64_t, std::string_view, int64_t)> Publish{"publish"};
+		return Env["website.version"].Call(Publish, Site, "", Based);
+	}
+
+	// A website with a published page, and a draft of what all pages share, in which they can be read in one other language too.
+	struct FMomentWorld : FWebsiteWorld
+	{
+		st_id Rides = 0;
+
+		FMomentWorld() noexcept(false)
+		{
+			Rides = On(Writer, "website.page", "create", {{"values", {{"name", "Rides"}}}}).Body.at("id").get<st_id>();
+			Release(Rides, GoodContent(), 0);
+		}
+		FMomentWorld(const FMomentWorld&) = delete;
+		FMomentWorld& operator=(const FMomentWorld&) = delete;
+		FMomentWorld(FMomentWorld&&) = delete;
+		FMomentWorld& operator=(FMomentWorld&&) = delete;
+		~FMomentWorld() = default;
+		void DraftWith(const char* Language, int Based) const
+		{
+			FJsonDoc Common = Shared();
+			Common["languages"] = ParseJson(R"([{"code": "en", "name": "English"}])");
+			Common["languages"].push_back({{"code", Language}, {"name", "Another"}});
+			CHECK_EQ(KeepShared(Writer, Site, Common, Based).Error(), std::string());
+		}
+		[[nodiscard]] std::string PathOf(st_id Page) const
+		{
+			return On(Writer, "website.page", "read", {{"ids", {Page}}, {"fields", {"path"}}}).Body.at("records")[0]["path"].get<std::string>();
+		}
+	};
+
+	void MomentTests()
+	{
+		Run("website languages: a language published while a page takes an address behind it waits, and is refused", []
+		{
+			const FMomentWorld World;
+			World.DraftWith("nl", 0);
+			const std::string Told = StudioTests::AnswerBehind(World.Eva, World.Sal, [&](const FEnv& Mine)
+			{ Base::Write(Mine["website.page"].Browse({World.Rides}), Mine.Vals({{"path", "nl/rides"}})); }, [&](const FEnv& Theirs)
+			{ return std::to_string(PublishShared(Theirs, World.Site, 0)); });
+			CHECK_EQ(Told, std::string("The page \"Rides\" stands where the pages in \"nl\" would. Give it another address first."));
+			CHECK_EQ(Visit("/site/nl/rides").Status, 200);
+		});
+
+		Run("website languages: a page that takes an address while a language is published waits, and gets none behind it", []
+		{
+			const FMomentWorld World;
+			int Based = 0;
+			const auto Behind = [&](const char* Language, const std::function<void(const FEnv&)>& Work)
+			{
+				World.DraftWith(Language, Based);
+				return StudioTests::AnswerBehind(World.Sal, World.Eva, [&](const FEnv& Mine)
+				{
+					++Based;
+					CHECK_EQ(PublishShared(Mine, World.Site, Based - 1), Based);
+				}, [&](const FEnv& Theirs)
+				{
+					Work(Theirs);
+					return std::string();
+				});
+			};
+			CHECK_EQ(Behind("nl", [](const FEnv& Env)
+			{ Base::Create(Env["website.page"], Env.Vals({{"name", "Offers"}, {"path", "nl"}})); }),
+			         std::string("Addresses that begin with \"nl\" are those of the pages in that language."));
+			CHECK_EQ(Behind("de", [&](const FEnv& Env)
+			{ Base::Write(Env["website.page"].Browse({World.Rides}), Env.Vals({{"path", "de/rides"}})); }),
+			         std::string("Addresses that begin with \"de\" are those of the pages in that language."));
+			// An address made from a name goes by the language too.
+			st_id Offers = 0;
+			CHECK_EQ(Behind("es", [&](const FEnv& Env)
+			{ Offers = Base::Create(Env["website.page"], Env.Vals({{"name", "Es"}})).Id(); }),
+			         std::string());
+			CHECK_EQ(World.PathOf(Offers), std::string("es-2"));
+			CHECK_EQ(On(World.Writer, "website.page", "write", {{"ids", {World.Home}}, {"values", {{"name", "It"}}}}).Status, 200);
+			CHECK_EQ(Behind("it", [&](const FEnv& Env)
+			{ Env["website.page"].Browse({World.Rides}).Call(TMethod<bool()>{"make_front_page"}); }),
+			         std::string());
+			CHECK_EQ(World.PathOf(World.Home), std::string("it-2"));
+			CHECK_EQ(World.PathOf(World.Rides), std::string());
+		});
+	}
+
 	void AppsWebsiteLanguageTestsEach()
 	{
 		TranslationTests();
+		EditorsWordsTests();
+		FirstVisitTests();
 		AddressTests();
 		KeepingTests();
+		MomentTests();
 	}
 } // namespace
 

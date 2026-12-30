@@ -1,5 +1,7 @@
-// The drawings of the website (Drawings.h), written as patterns whose [colours] a theme fills in (Website::Painted).
+// The drawings of the website (Drawings.h), written as patterns whose [colours] a theme fills in (Website::Painted). Those for the
+// kinds of website somebody can begin with are in DrawingsOfTrades.cpp.
 #include "Drawings.h"
+#include "DrawingParts.h"
 #include "Strata/Sdk.h"
 #include "website/Theme.h"
 
@@ -13,12 +15,15 @@
 #include <utility>
 #include <vector>
 
+std::string Website::Framed(int Width, int Height, const std::string& Body)
+{
+	return std::format(R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="{0}" height="{1}" viewBox="0 0 {0} {1}" preserveAspectRatio="xMidYMid slice">{2}</svg>)svg", Width, Height, Body);
+}
+
 namespace
 {
-	std::string Framed(int Width, int Height, const std::string& Body)
-	{
-		return std::format(R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="{0}" height="{1}" viewBox="0 0 {0} {1}" preserveAspectRatio="xMidYMid slice">{2}</svg>)svg", Width, Height, Body);
-	}
+	using Website::FNamedDrawing;
+	using Website::Framed;
 
 	// One bicycle, seen from its side, 200 by 120, put in its place and drawn in two colours of the theme. One to a drawing.
 	std::string Bicycle(std::string_view Place, std::string_view Frame, std::string_view Line)
@@ -107,37 +112,41 @@ namespace
 		return Framed(400, 300, R"svg(<rect width="400" height="300" fill="[second 22 ground]"/><path d="M-10 210Q120 150 210 190T420 120" stroke="[second 75 ground]" stroke-width="26" fill="none"/><g stroke="[ground]" stroke-width="9" fill="none"><path d="M60 -10L120 310M200 -10L230 310M330 -10L300 310M-10 70L410 40M-10 260L410 250M-10 130L410 110"/></g>)svg");
 	}
 
-	struct FDrawing
-	{
-		std::string_view Name;
-		std::string (*Pattern)();
-	};
+	constexpr auto Drawings = std::to_array<FNamedDrawing>({{.Name = "hills", .Pattern = Hills}, {.Name = "bike", .Pattern = Bike}, {.Name = "cargo", .Pattern = Cargo}, {.Name = "kids", .Pattern = Kids}, {.Name = "workshop", .Pattern = Workshop}, {.Name = "street", .Pattern = Street}, {.Name = "parts", .Pattern = Parts}, {.Name = "streets", .Pattern = Streets}});
 
-	constexpr auto Drawings = std::to_array<FDrawing>({{.Name = "hills", .Pattern = Hills}, {.Name = "bike", .Pattern = Bike}, {.Name = "cargo", .Pattern = Cargo}, {.Name = "kids", .Pattern = Kids}, {.Name = "workshop", .Pattern = Workshop}, {.Name = "street", .Pattern = Street}, {.Name = "parts", .Pattern = Parts}, {.Name = "streets", .Pattern = Streets}});
-
-	const FDrawing* FindDrawing(std::string_view Name)
+	// All there are, the oldest first.
+	std::vector<FNamedDrawing> AllDrawings()
 	{
-		const auto Found = std::ranges::find(Drawings, Name, &FDrawing::Name);
-		return Found == Drawings.end() ? nullptr : &*Found;
+		std::vector<FNamedDrawing> All(Drawings.begin(), Drawings.end());
+		std::ranges::copy(Website::TradeDrawings(), std::back_inserter(All));
+		return All;
+	}
+
+	// What gives the drawing of this name, or nothing.
+	std::string (*FindPattern(std::string_view Name))()
+	{
+		const std::vector<FNamedDrawing> All = AllDrawings();
+		const auto Found = std::ranges::find(All, Name, &FNamedDrawing::Name);
+		return Found == All.end() ? nullptr : Found->Pattern;
 	}
 } // namespace
 
 std::vector<std::string_view> Website::DrawingNames()
 {
 	std::vector<std::string_view> Names;
-	std::ranges::transform(Drawings, std::back_inserter(Names), &FDrawing::Name);
+	std::ranges::transform(AllDrawings(), std::back_inserter(Names), &FNamedDrawing::Name);
 	return Names;
 }
 
 bool Website::IsDrawing(std::string_view Name)
 {
-	return FindDrawing(Name) != nullptr;
+	return FindPattern(Name) != nullptr;
 }
 
 std::string Website::DrawArt(std::string_view Name, const FTheme& Theme)
 {
-	const FDrawing* const Found = FindDrawing(Name);
-	return (Found != nullptr) ? Painted(Found->Pattern(), Theme) : std::string();
+	std::string (*const Pattern)() = FindPattern(Name);
+	return Pattern != nullptr ? Painted(Pattern(), Theme) : std::string();
 }
 
 std::string_view Website::StoredPictureKey(std::string_view Name)

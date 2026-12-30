@@ -514,7 +514,8 @@ namespace Strata
 			return OverFields(ST_C_UNIQUE_KEY, Name, Fields, nullptr, Message);
 		}
 		// An index over these fields, in this order, of the records meeting `Among` (all when it is empty): records found by
-		// those fields together, or only among a few, are found faster. It refuses nothing.
+		// those fields together, or only among a few, are found faster. It refuses nothing. A field may say " desc" behind its
+		// name: an index in just the order of a list, such as {"priority desc", "date", "id desc"}, gives its first page at once.
 		FModelBuilder& Index(std::string_view Name, std::initializer_list<std::string_view> Fields, const FDomain& Among = FDomain())
 		{
 			const st_domain Raw = Among.Raw();
@@ -795,7 +796,7 @@ namespace Strata
 	{                                                                                                                   \
 		struct F##Ident##Made                                                                                           \
 		{                                                                                                               \
-			static void Define(::Strata::FApp& App);                                                                    \
+			static void Define(::Strata::FApp& App) noexcept(false); /* an app may have nothing to say */               \
 		};                                                                                                              \
 		const st_app_info* STRATA_CALL Ident() noexcept                                                                 \
 		{                                                                                                               \
@@ -804,7 +805,7 @@ namespace Strata
 			return &Info;                                                                                               \
 		}                                                                                                               \
 	}                                                                                                                   \
-	void F##Ident##Made::Define([[maybe_unused]] ::Strata::FApp& App)
+	void F##Ident##Made::Define([[maybe_unused]] ::Strata::FApp& App) noexcept(false)
 
 namespace Strata::Detail
 {
@@ -877,7 +878,7 @@ namespace Strata::Detail
 	{                                                                                    \
 		struct FAppMade                                                                  \
 		{                                                                                \
-			static void Define(::Strata::FApp& App);                                     \
+			static void Define(::Strata::FApp& App) noexcept(false); /* may be empty */  \
 			static void DefineAll(::Strata::FApp& App);                                  \
 		};                                                                               \
 	}                                                                                    \
@@ -895,4 +896,4 @@ namespace Strata::Detail
 			&::Strata::Detail::TDefineTramp<&FAppMade::DefineAll>::FunctionPointer);     \
 		return &Info;                                                                    \
 	}                                                                                    \
-	void FAppMade::Define([[maybe_unused]] ::Strata::FApp& App)
+	void FAppMade::Define([[maybe_unused]] ::Strata::FApp& App) noexcept(false)

@@ -13,6 +13,7 @@
 #include "Strata/Base.h"
 #include "Strata/Model.h"
 #include "stock/StockEngineParts.h"
+#include "stock/StockMoves.h"
 
 #include <algorithm>
 #include <array>
@@ -22,6 +23,7 @@
 #include <initializer_list>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -74,8 +76,8 @@ namespace StockEngine
 			void Keep(const FRecordset& Moves, const FRecordset& RestsOf, const FChainPlan& Plan, const FRecordset& Reach);
 			// Puts each move without a transfer into its group's.
 			void Join(const FRecordset& Moves);
-			// The transfer of a planned move, as the system.
-			FRecordset For(const FPlannedMove& Planned);
+			// The transfer of each planned move, as the system.
+			std::vector<FRecordset> For(const std::vector<FPlannedMove>& Planned);
 
 		private:
 			struct FGroup
@@ -98,6 +100,11 @@ namespace StockEngine
 			FVals ValuesOf(const FPlannedMove& Planned);
 			std::string Ask(const FVals& Values, const FEnv& Env);
 			void KeepNames(bool bWithoutDocument);
+			void FindOpen(const FEnv& Env, const std::vector<std::string>& Names);
+			// Whether the group has no transfer that still takes its moves.
+			static bool IsWithoutTransfer(const FGroup& Group);
+			// Makes the transfers of those of the groups that have none, in one go: groups of the user's, or chains, which are the system's.
+			void MakeMissing(const FEnv& Env, const std::vector<std::string>& Names);
 			FRecordset TransferOf(const std::string& Name);
 		};
 
@@ -178,6 +185,8 @@ namespace StockEngine
 		// the chains of their moves are named after the transfers found for them.
 		void FTransferGroups::KeepNames(bool bWithoutDocument)
 		{
+			std::vector<std::string> OfUser;
+			std::vector<std::string> OfSystem; // the chains
 			for (auto& [Name, Group] : Groups)
 			{
 				if (Group.bKept || (bWithoutDocument && !Group.Values.Get("origin_model").IsNull()))
@@ -186,13 +195,40 @@ namespace StockEngine
 				}
 				UserEnv.LockKey(Name);
 				Group.bKept = true;
-				FDomain Open{{.Field = "state", .OperatorCode = ST_NE, .Value = "done"}, {.Field = "state", .OperatorCode = ST_NE, .Value = "cancel"}};
-				for (const std::string_view Field : SameTransfer)
+				(Group.Env.IsSudo() ? OfSystem : OfUser).push_back(Name);
+			}
+			FindOpen(UserEnv, OfUser);
+			FindOpen(UserEnv.Sudo(), OfSystem);
+		}
+		// The open transfer of each of these groups that takes moves, the first in the order of transfers: asked of many groups at a time.
+		void FTransferGroups::FindOpen(const FEnv& Env, const std::vector<std::string>& Names)
+		{
+			constexpr size_t MostAtOnce = 100;
+			for (size_t From = 0; From < Names.size(); From += MostAtOnce)
+			{
+				FDomain Any = FDomain::Any({});
+				for (size_t Index = From; Index < std::min(Names.size(), From + MostAtOnce); ++Index)
 				{
-					Open = Open && FDomain{{.Field = Field, .OperatorCode = ST_EQ, .Value = Group.Values.Get(Field)}};
+					FDomain One;
+					for (const std::string_view Field : SameTransfer)
+					{
+						One = One && FDomain{{.Field = Field, .OperatorCode = ST_EQ, .Value = Groups.at(Names.at(Index)).Values.Get(Field)}};
+					}
+					Any = Any || One;
 				}
-				Open = Open && Stock::MayTakeMoves(); // none on a pick round under way
-				Group.Transfer = Base::Search(Group.Env[TransferModel], Open.Limit(1));
+				const FDomain Open = FDomain{{.Field = "state", .OperatorCode = ST_NE, .Value = "done"}, {.Field = "state", .OperatorCode = ST_NE, .Value = "cancel"}} && Any;
+				for (const FRecordset&& Transfer : Base::Search(Env[TransferModel], Stock::MayTakeMoves(UserEnv, Open)))
+				{
+					FVals Same = Env.Vals({});
+					for (const std::string_view Field : SameTransfer)
+					{
+						Same.Set(Field, Transfer.Get(Field));
+					}
+					if (const auto Found = Groups.find(GroupNameOf(Same)); Found != Groups.end() && Found->second.Transfer.IsEmpty())
+					{
+						Found->second.Transfer = Found->second.Env[TransferModel].Browse({Transfer.Id()});
+					}
+				}
 			}
 		}
 		void FTransferGroups::Keep(const FRecordset& Moves, const FRecordset& RestsOf, const FChainPlan& Plan, const FRecordset& Reach)
@@ -229,14 +265,54 @@ namespace StockEngine
 				KeepNames(false);
 				Group.Transfer.LockForChange();
 			}
-			if (Group.Transfer.IsEmpty() || IsFinished(Group.Transfer) || Stock::IsBeingPicked(Group.Transfer))
+			if (IsWithoutTransfer(Group))
 			{
 				Group.Transfer = Base::Create(Group.Env[TransferModel], Group.Values);
 			}
 			return Group.Transfer;
 		}
+		bool FTransferGroups::IsWithoutTransfer(const FGroup& Group)
+		{
+			return Group.Transfer.IsEmpty() || IsFinished(Group.Transfer) || !Stock::TakesNewMoves(Group.Transfer);
+		}
+		void FTransferGroups::MakeMissing(const FEnv& Env, const std::vector<std::string>& Names)
+		{
+			std::vector<std::string> Missing;
+			std::vector<FVals> Rows;
+			for (const std::string& Name : Names)
+			{
+				const FGroup& Group = Groups.at(Name);
+				if (!Group.bKept || Group.Env.IsSudo() != Env.IsSudo() || !IsWithoutTransfer(Group))
+				{
+					continue; // TransferOf sees to it alone
+				}
+				FVals Row = Env.Vals({}); // values of its own: the number is this transfer's, not the group's
+				for (const std::string_view Field : {"origin_model", "origin_id", "picking_type_id", "location_id", "location_dest_id", "partner_id", "company_id", "origin", "scheduled_date", "priority", "date_deadline", "user_id"})
+				{
+					if (Group.Values.Has(Field))
+					{
+						Row.Set(Field, Group.Values.Get(Field));
+					}
+				}
+				Rows.push_back(Row);
+				Missing.push_back(Name);
+			}
+			if (Rows.size() < 2)
+			{
+				return; // untested: TransferOf makes one as well
+			}
+			const std::vector<st_id> Made = MakeTransfers(Env, Rows).Ids();
+			for (size_t Index = 0; Index < Missing.size(); ++Index)
+			{
+				Groups.at(Missing.at(Index)).Transfer = Env[TransferModel].Browse({Made.at(Index)});
+			}
+		}
+		// Moves that join one transfer are written together, so that what a move's write asks and keeps is asked and kept once.
 		void FTransferGroups::Join(const FRecordset& Moves)
 		{
+			std::vector<std::pair<st_id, std::string>> GroupOf; // by move, in the order of moves
+			std::vector<std::string> Names;                     // each group once, as its first move comes
+			std::set<std::string> Met;
 			for (const FRecordset&& Move : Moves.Sorted([](const FRecordset& One)
 			{ return One.Id(); }))
 			{
@@ -245,13 +321,46 @@ namespace StockEngine
 				{
 					continue;
 				}
-				const FRecordset Transfer = TransferOf(Ask(ValuesOf(Move), UserEnv));
-				Base::Write(Move, UserEnv.Vals({{"picking_id", FValue::Ref(Transfer.Id())}, {"priority", PriorityIn(Transfer, Move)}}));
+				GroupOf.emplace_back(Move.Id(), Ask(ValuesOf(Move), UserEnv));
+				if (Met.insert(GroupOf.back().second).second)
+				{
+					Names.push_back(GroupOf.back().second);
+				}
+			}
+			MakeMissing(UserEnv, Names);
+			std::map<std::pair<st_id, std::string>, std::vector<st_id>> Joining; // by transfer and how urgent they are in it
+			for (const auto& [Id, Name] : GroupOf)
+			{
+				const FRecordset Move = Moves.Browse({Id});
+				const FRecordset Transfer = TransferOf(Name);
+				Joining[{Transfer.Id(), std::string(PriorityIn(Transfer, Move).AsStr())}].push_back(Move.Id());
+			}
+			for (const auto& [Where, Ids] : Joining)
+			{
+				Base::Write(Moves.Browse(Ids), UserEnv.Vals({{"picking_id", FValue::Ref(Where.first)}, {"priority", FValue(std::string_view(Where.second))}}));
 			}
 		}
-		FRecordset FTransferGroups::For(const FPlannedMove& Planned)
+		std::vector<FRecordset> FTransferGroups::For(const std::vector<FPlannedMove>& Planned)
 		{
-			return TransferOf(Ask(ValuesOf(Planned), UserEnv.Sudo()));
+			std::vector<std::string> GroupOf; // by planned move
+			std::vector<std::string> Names;   // each group once
+			std::set<std::string> Met;
+			for (const FPlannedMove& One : Planned)
+			{
+				GroupOf.push_back(Ask(ValuesOf(One), UserEnv.Sudo()));
+				if (Met.insert(GroupOf.back()).second)
+				{
+					Names.push_back(GroupOf.back());
+				}
+			}
+			MakeMissing(UserEnv.Sudo(), Names);
+			std::vector<FRecordset> Transfers;
+			Transfers.reserve(GroupOf.size());
+			for (const std::string& Name : GroupOf)
+			{
+				Transfers.push_back(TransferOf(Name));
+			}
+			return Transfers;
 		}
 	} // namespace
 
@@ -342,18 +451,24 @@ namespace StockEngine
 			std::vector<st_id> MadeOf(Plan.Moves.size());
 			for (int Level = 0, Left = NumberAs<int>(Plan.Moves.size()); Left > 0; ++Level)
 			{
-				std::vector<FVals> Rows;
+				std::vector<FPlannedMove> OfLevel;
 				std::vector<size_t> Places;
 				for (size_t Index = 0; Index < Plan.Moves.size(); ++Index)
 				{
-					const FPlannedMove& Planned = Plan.Moves.at(Index);
-					if (Planned.Level != Level)
+					if (Plan.Moves.at(Index).Level == Level)
 					{
-						continue;
+						OfLevel.push_back(Plan.Moves.at(Index));
+						Places.push_back(Index);
+						--Left;
 					}
-					--Left;
+				}
+				const std::vector<FRecordset> Transfers = Groups.For(OfLevel);
+				std::vector<FVals> Rows;
+				for (size_t Nth = 0; Nth < OfLevel.size(); ++Nth)
+				{
+					const FPlannedMove& Planned = OfLevel.at(Nth);
+					const FRecordset& Transfer = Transfers.at(Nth);
 					const FRecordset Draft = System["stock.move"].Browse({Planned.Draft});
-					const FRecordset Transfer = Groups.For(Planned);
 					st_id Beside = Planned.Draft;
 					if (Planned.Beside >= 0)
 					{
@@ -365,7 +480,6 @@ namespace StockEngine
 					}
 					const FVals Values = ValuesOf(Planned, Draft, Transfer, Beside);
 					Rows.push_back(Planned.bAfter ? Cast<FStepsMove>(Draft).NextStepValues(Values) : Values);
-					Places.push_back(Index);
 				}
 				const FRecordset Made = System["stock.move"].CreateMany(Rows);
 				for (size_t Index = 0; Index < Places.size(); ++Index)
@@ -486,7 +600,12 @@ namespace StockEngine
 				const FRecordset Origins = After.Related("move_orig_ids");
 				const FRecordset Together = Unfinished(FollowingAfter(Origins));
 				Settled = Settled | Together;
-				AskForDifference(Together, ToTakeOn(Origins, Together) - AskedInAll(Together), Touched, Emptied);
+				for (const auto& [Rule, Quantity] : ToTakeOn(Origins, Together)) // the steps of each rule take on their own goods
+				{
+					const FRecordset Steps = Together.Filtered([&](const FRecordset& Step)
+					{ return IdIn(Step, "rule_id") == Rule; });
+					AskForDifference(Steps, Quantity - AskedInAll(Steps), Touched, Emptied);
+				}
 			}
 			return {Touched, Emptied};
 		}
@@ -634,23 +753,25 @@ namespace StockEngine
 
 	namespace
 	{
-		// Of what lies untaken, what this move brought, `Most` of it at the most, in the product's unit: taken off `Untaken`.
-		double LeftOf(const FRecordset& Brought, double Most, std::map<FQuantKey, double>& Untaken)
+		// Of what lies untaken, what this move brought, by where it lies, in the product's unit: taken off `Untaken`.
+		std::map<FQuantKey, double> LeftOf(const FRecordset& Brought, std::map<FQuantKey, double>& Untaken)
 		{
-			double Left = 0;
+			std::map<FQuantKey, double> Left;
 			for (const FRecordset&& Line : Brought.Related("move_line_ids"))
 			{
-				double& Lies = Untaken[KeyOfLine(Line, true)];
-				const double Take = std::min({Lies, Line.Get("quantity_product_uom").AsFloat(), Most - Left});
+				const FQuantKey Key = KeyOfLine(Line, true);
+				double& Lies = Untaken[Key];
+				const double Take = std::clamp(Lies, 0.0, Line.Get("quantity_product_uom").AsFloat());
 				Lies -= Take;
-				Left += Take;
+				Left[Key] += Take;
 			}
 			return Left;
 		}
 		// Goods brought for moves now cancelled, to a place where goods wait for their order: first those that still wait for
 		// the same goods take them; what is left is proposed back to stock, a draft for each order and place, by the
-		// warehouse's internal transfers. Nothing is proposed for a place of no warehouse.
-		void ProposeBackToStock(const FRecordset& Brought)
+		// warehouse's internal transfers. Nothing is proposed for a place of no warehouse. `bReady`: confirmed and holding the
+		// goods, no draft, as Odoo has it when an order asks for less.
+		void ProposeBackToStock(const FRecordset& Brought, bool bReady = false)
 		{
 			Cast<FStockMove>(Unfinished(Brought.Mapped("move_dest_ids")).Filtered([](const FRecordset& Move)
 			{ return !IsDraft(Move); }))
@@ -659,7 +780,11 @@ namespace StockEngine
 			std::map<std::tuple<st_id, std::string, int64_t>, std::vector<FProposedReturn>> Goods; // by place and document
 			for (const FRecordset&& Move : Brought)
 			{
-				const double Left = LeftOf(Move, HeldForMove(Move), Untaken);
+				double Left = 0;
+				for (const auto& [Key, Quantity] : LeftOf(Move, Untaken))
+				{
+					Left += Quantity;
+				}
 				if (Left >= QuantityStep / 2)
 				{
 					Goods[{IdIn(Move, "location_dest_id"), std::string(Move.Get("origin_model").AsStr()), Move.Get("origin_id").AsInt()}].push_back({.Brought = Move, .Returned = Move, .Quantity = Left});
@@ -671,7 +796,12 @@ namespace StockEngine
 				const FRecordset Warehouse = Brought.Env()["stock.location"].Browse({From}).Related("warehouse_id");
 				if (!Warehouse.IsEmpty())
 				{
-					ProposeReturn(Warehouse.Related("int_type_id"), From, IdIn(Warehouse, "lot_stock_id"), Lines, Brought.Env().Vals({}));
+					const FRecordset Back = ProposeReturn(Warehouse.Related("int_type_id"), From, IdIn(Warehouse, "lot_stock_id"), Lines, Brought.Env().Vals({})).Related("move_ids");
+					if (bReady)
+					{
+						Cast<FStockMove>(Back).ActionConfirm();
+						Cast<FStockMove>(Back).ActionAssign();
+					}
 				}
 			}
 		}
@@ -714,7 +844,7 @@ namespace StockEngine
 		{
 			const FRecordset Brought = Move.Related("location_dest_id");
 			return Unfinished(OnwardFrom(Move)).Filtered([&](const FRecordset& After)
-			{ const FRecordset From = After.Related("location_id"); return IsUnder(From, Brought) || IsUnder(Brought, From); });
+			{ const FRecordset From = After.Related("location_id"); return Stock::IsWithin(From, Brought) || Stock::IsWithin(Brought, From); });
 		}
 		// Whether what the move brought is for the next step to take on, and no move is there to do it. What a return brings
 		// arrives as any goods do, and is not sent back where it came from (FChainPlanner::Push). What a correction gives
@@ -732,15 +862,12 @@ namespace StockEngine
 		// that takes them on now: it is linked in between.
 		void PutBetween(const FRecordset& Made)
 		{
-			for (const FRecordset&& Step : Made)
+			for (const FRecordset&& Before : Made.Mapped("move_orig_ids"))
 			{
-				for (const FRecordset&& Before : Step.Related("move_orig_ids"))
+				const FRecordset Steps = Made & Before.Related("move_dest_ids"); // several, where rules of several shelves took them on
+				for (const FRecordset&& After : Unfinished(OnwardFrom(Before)) - Steps - TakingFrom(Before))
 				{
-					const FRecordset Further = Unfinished(OnwardFrom(Before)) - Step - TakingFrom(Before);
-					for (const FRecordset&& After : Further)
-					{
-						Base::Write(After, After.Env().Vals({{"move_orig_ids", FValue::Ids((After.Related("move_orig_ids") - Before) | Step)}}));
-					}
+					Base::Write(After, After.Env().Vals({{"move_orig_ids", FValue::Ids((After.Related("move_orig_ids") - Before) | Steps)}}));
 				}
 			}
 		}
@@ -772,7 +899,7 @@ namespace StockEngine
 			{
 				Untaken = ThereFor(Waiting, NoneOf(Waiting));
 			}
-			return LeftOf(Move, HeldForMove(Move), *Untaken);
+			return LeftOf(Move, *Untaken);
 		});
 		if (Plan.Moves.empty())
 		{
@@ -801,7 +928,7 @@ namespace StockEngine
 		const FRecordset Brought = BringingFor(Moves.Sudo()).Filtered(&IsDone);
 		if (!Brought.IsEmpty())
 		{
-			ProposeBackToStock(Brought);
+			ProposeBackToStock(Brought, true);
 		}
 	}
 

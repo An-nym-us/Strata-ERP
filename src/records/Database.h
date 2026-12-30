@@ -67,6 +67,14 @@ namespace Strata::Core
 			NoteMovesDone(Store, Moved);
 		}
 
+		// In the transaction that makes the change of apps lasting, before anything else of it: the columns whose fields have
+		// another type now hold it (FieldNotes.h), and their tables are made what the classes say.
+		void ChangeColumns(IStore& Store);
+		// In that transaction, once the apps' own steps have run: refuses it when a field no longer takes what some record
+		// holds; and notes the fields there are now.
+		void RequireValuesFit(IStore& Store) const;
+		void RenewFieldNotes(IStore& Store) const;
+
 		// What the notes of open screens are sealed with (ServerLive.cpp): a secret of the database itself, so that every server
 		// of it opens them, whichever key file that server has (606). Asked of the database once.
 		const std::string& KeyOfLiveNotes(IStore& Store)
@@ -103,7 +111,8 @@ namespace Strata::Core
 		std::once_flag AskedForLiveNotes{};
 		std::string LiveNotes{};
 		std::atomic<int> OpenEnvironments{0};
-		std::vector<FMovedColumn> Moved{}; // copied, and waiting for FinishMoves()
+		std::vector<FMovedColumn> Moved{};     // copied, and waiting for FinishMoves()
+		std::vector<FColumnChange> Changing{}; // worked out, and waiting for ChangeColumns()
 	};
 
 	// Writes the addresses of the host's functions about records where an app finds them.

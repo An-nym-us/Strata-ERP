@@ -9,6 +9,36 @@ msgctxt "app.website,summary"
 msgid "Pages for everybody to read, built from sections on a grid, in a look of your own"
 msgstr ""
 
+#: Brought.cpp
+msgctxt "Website,PieceTooMany"
+msgid "Only {0} pieces of other apps are shown on a page. Visitors see nothing here."
+msgstr ""
+
+#: Brought.cpp
+msgctxt "Website,PieceEmpty"
+msgid "This piece has nothing to show yet. Visitors see nothing here."
+msgstr ""
+
+#: Brought.cpp
+msgctxt "Website,PieceFailed"
+msgid "This piece could not be drawn. Visitors see nothing here."
+msgstr ""
+
+#: Brought.cpp
+msgctxt "Website,PieceOfNone"
+msgid "This piece came with the app {0}, which is not installed. Visitors see nothing here."
+msgstr ""
+
+#: Brought.cpp
+msgctxt "Website,PieceOfOld"
+msgid "This piece came with the app {0}, which does not bring it any more. Visitors see nothing here."
+msgstr ""
+
+#: BroughtSent.cpp
+msgctxt "Website,OddSent"
+msgid "What was sent cannot be read. Load the page again, please."
+msgstr ""
+
 #: Content.cpp
 msgctxt "Website,ThePage"
 msgid "The page"
@@ -45,8 +75,23 @@ msgid "The footer"
 msgstr ""
 
 #: Content.cpp
+msgctxt "Website,ThePiece"
+msgid "The piece"
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,TooManyLines"
+msgid "{0}: the lists, tables and questions of one page have more than {1} lines and cells together."
+msgstr ""
+
+#: Content.cpp
 msgctxt "Website,LongTranslation"
 msgid "In \"{0}\" there are too many words."
+msgstr ""
+
+#: Content.cpp
+msgctxt "Website,LongOwnWord"
+msgid "What the website says for \"{0}\" is too long."
 msgstr ""
 
 #: Content.cpp
@@ -65,63 +110,8 @@ msgid "{0}, item {1}"
 msgstr ""
 
 #: Content.cpp
-msgctxt "Website,TooWide"
-msgid "{0}: it reaches past the last of the twelve columns."
-msgstr ""
-
-#: Content.cpp
-msgctxt "Website,TooMany"
-msgid "{0}: there are more than {1} of \"{2}\"."
-msgstr ""
-
-#: Content.cpp
-msgctxt "Website,TooManyLines"
-msgid "{0}: the lists, tables and questions of one page have more than {1} lines and cells together."
-msgstr ""
-
-#: Content.cpp
-msgctxt "Website,Line"
-msgid "{0}, line {1}"
-msgstr ""
-
-#: Content.cpp
-msgctxt "Website,NoObject"
-msgid "{0} cannot be read."
-msgstr ""
-
-#: Content.cpp
-msgctxt "Website,Missing"
-msgid "{0}: \"{1}\" is missing."
-msgstr ""
-
-#: Content.cpp
-msgctxt "Website,Unknown"
-msgid "{0}: \"{1}\" is not known here."
-msgstr ""
-
-#: Content.cpp
-msgctxt "Website,Twice"
-msgid "{0}: the id \"{1}\" is on this page already."
-msgstr ""
-
-#: Content.cpp
-msgctxt "Website,Number"
-msgid "{0}: \"{1}\" is a whole number from {2} to {3}."
-msgstr ""
-
-#: Content.cpp
-msgctxt "Website,TooLong"
-msgid "{0}: \"{1}\" is too long."
-msgstr ""
-
-#: Content.cpp
-msgctxt "Website,Value"
-msgid "{0}: \"{1}\" cannot be \"{2}\"."
-msgstr ""
-
-#: Content.cpp
-msgctxt "Website,Kind"
-msgid "{0}: \"{1}\" cannot be read."
+msgctxt "Website,ManyBrought"
+msgid "{0}: a page has {1} pieces that other apps bring at the most, since each of them takes time to draw."
 msgstr ""
 
 #: EditorSide.cpp
@@ -129,94 +119,19 @@ msgctxt "Website,Website"
 msgid "Website"
 msgstr ""
 
-#: FirstPage.cpp
-msgctxt "Website,NoPage"
-msgid "There is no page here"
+#: FormRules.cpp
+msgctxt "Website,Form"
+msgid "Form"
 msgstr ""
 
-#: FirstPage.cpp
-msgctxt "Website,NoPageWords"
-msgid "It may have moved, or the address was not written as it should be."
+#: FormRules.cpp
+msgctxt "Website,OnlySteps"
+msgid "\"{0}\" has steps, but asks nothing. Add a question to it."
 msgstr ""
 
-#: FirstPage.cpp
-msgctxt "Website,ToFrontPage"
-msgid "To the front page"
-msgstr ""
-
-#: Messages.cpp
-msgctxt "Website,Unreadable"
-msgid "\"{0}\" cannot be read."
-msgstr ""
-
-#: Messages.cpp
-msgctxt "Website,AnswerTooLong"
-msgid "What you wrote for \"{0}\" is too long."
-msgstr ""
-
-#: Messages.cpp
-msgctxt "Website,NoEmail"
-msgid "\"{0}\" has to be an e-mail address, like name@example.com."
-msgstr ""
-
-#: Messages.cpp
-msgctxt "Website,NoPhone"
-msgid "\"{0}\" has to be a phone number."
-msgstr ""
-
-#: Messages.cpp
-msgctxt "Website,NoNumber"
-msgid "\"{0}\" has to be a number."
-msgstr ""
-
-#: Messages.cpp
-msgctxt "Website,NoDate"
-msgid "\"{0}\" has to be a day."
-msgstr ""
-
-#: Messages.cpp
-msgctxt "Website,NoChoice"
-msgid "For \"{0}\", choose from what is offered."
-msgstr ""
-
-#: Messages.cpp
-msgctxt "Website,Yes"
-msgid "Yes"
-msgstr ""
-
-#: Messages.cpp
-msgctxt "Website,OtherForm"
-msgid "The form was changed in the meantime. Load the page again, please."
-msgstr ""
-
-#: Messages.cpp
-msgctxt "Website,Needed"
-msgid "\"{0}\" is still open."
-msgstr ""
-
-#: Messages.cpp
-msgctxt "Website,TooLongTogether"
-msgid "Your answers are too long together. Make them shorter, please."
-msgstr ""
-
-#: Messages.cpp
-msgctxt "Website,NoForm"
-msgid "This form is not here any more. Load the page again, please."
-msgstr ""
-
-#: Messages.cpp
-msgctxt "Website,Thanks"
-msgid "Thank you. We have your message."
-msgstr ""
-
-#: Messages.cpp
-msgctxt "Website,NothingSaid"
-msgid "Nothing is filled in yet."
-msgstr ""
-
-#: Messages.cpp
-msgctxt "Website,TooMuch"
-msgid "Many messages are arriving just now. Try again in a while, please."
+#: FormRules.cpp
+msgctxt "Website,LostRule"
+msgid "\"{0}\": the question \"{1}\" waits for an answer that nobody can give. Say again when it is asked."
 msgstr ""
 
 #: Messages.cpp
@@ -225,13 +140,13 @@ msgid "Message"
 msgstr ""
 
 #: Messages.cpp
-msgctxt "Website,NobodyToMake"
-msgid "This message says neither a name nor an e-mail address."
+msgctxt "Website,StaysAsSent"
+msgid "What a visitor wrote stays as it was sent."
 msgstr ""
 
-#: Page.cpp
-msgctxt "Website,OnlyEditors"
-msgid "Only an editor of the website arranges its pages."
+#: Messages.cpp
+msgctxt "Website,NobodyToMake"
+msgid "This message says neither a name nor an e-mail address."
 msgstr ""
 
 #: Page.cpp
@@ -242,6 +157,16 @@ msgstr ""
 #: Page.cpp
 msgctxt "Website,ShownAlready"
 msgid "Visitors see this page already. Take it down first, then say when it goes public."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,PastMoment"
+msgid "This time is past. Choose a later one."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,SharedLinks"
+msgid "Shared links"
 msgstr ""
 
 #: Page.cpp
@@ -257,11 +182,6 @@ msgstr ""
 #: Page.cpp
 msgctxt "Website,PathOfLanguage"
 msgid "Addresses that begin with \"{0}\" are those of the pages in that language."
-msgstr ""
-
-#: Page.cpp
-msgctxt "Website,LongName"
-msgid "A page's name is a few words."
 msgstr ""
 
 #: Page.cpp
@@ -299,6 +219,16 @@ msgctxt "Website,NoSuchWebsite"
 msgid "This website is not there."
 msgstr ""
 
+#: Page.cpp
+msgctxt "Website,OnlyEditors"
+msgid "Only an editor of the website arranges its pages."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,LongName"
+msgid "A page's name is a few words."
+msgstr ""
+
 #: Page.h
 msgctxt "Website,RulePublished"
 msgid "Published pages"
@@ -312,6 +242,51 @@ msgstr ""
 #: Page.h
 msgctxt "Website,RuleOwnDrafts"
 msgid "What is published, and one's own drafts"
+msgstr ""
+
+#: PageDrawing.cpp
+msgctxt "Website,LongPageIn"
+msgid "In \"{0}\" this page gets too long to be shown. Take something away from it, or make two pages of it."
+msgstr ""
+
+#: PageDrawing.cpp
+msgctxt "Website,LongShared"
+msgid "The header, the menu or the footer gets too long to be shown. Take something away from it."
+msgstr ""
+
+#: PageDrawing.cpp
+msgctxt "Website,LongWithShared"
+msgid "With this the page \"{0}\" gets too long to be shown. Take something away from the menu, the footer or the website's own words."
+msgstr ""
+
+#: PageTold.cpp
+msgctxt "Website,PickedGone"
+msgid "What you picked is not on the page any more."
+msgstr ""
+
+#: PageTold.cpp
+msgctxt "Website,LongToTell"
+msgid "This is too long to be sent at once. Pick one section, or a shorter one."
+msgstr ""
+
+#: Pasted.cpp
+msgctxt "Website,NothingPasted"
+msgid "What was pasted is not on the page."
+msgstr ""
+
+#: Pasted.cpp
+msgctxt "Website,PastedNeedsApp"
+msgid "This needs something of the app \"{0}\" that is not here."
+msgstr ""
+
+#: Pasted.cpp
+msgctxt "Website,PastedPicture"
+msgid "This shows a picture that is not among those of this website. Take it out where you copied this, and copy it again."
+msgstr ""
+
+#: Pasted.cpp
+msgctxt "Website,PastedTooMuch"
+msgid "There is no room for more on this page."
 msgstr ""
 
 #: Picture.cpp
@@ -340,6 +315,11 @@ msgid "the kept section \"{0}\""
 msgstr ""
 
 #: Picture.cpp
+msgctxt "Website,InTemplate"
+msgid "the template \"{0}\""
+msgstr ""
+
+#: Picture.cpp
 msgctxt "Website,InSharedDraft"
 msgid "a draft of the header or footer by {0}"
 msgstr ""
@@ -364,19 +344,94 @@ msgctxt "Website,LargePicture"
 msgid "A picture on the website has 5 MB at the most: a page with larger ones is slow to open."
 msgstr ""
 
-#: RenderFrame.cpp
-msgctxt "Website,Close"
-msgid "Close"
+#: Picture.cpp
+msgctxt "Website,NoOriginal"
+msgid "A part is cut out of a whole picture of the website, and not out of another part."
 msgstr ""
 
-#: RenderFrame.cpp
-msgctxt "Website,OldEnough"
-msgid "I am old enough"
+#: Picture.cpp
+msgctxt "Website,OddCut"
+msgid "This part of the picture cannot be read. Cut it out again."
 msgstr ""
 
-#: RenderFrame.cpp
-msgctxt "Website,Leave"
-msgid "Leave"
+#: Picture.cpp
+msgctxt "Website,PictureGone"
+msgid "{0}: this picture is not there any more. Choose another one."
+msgstr ""
+
+#: Removal.cpp
+msgctxt "Website,LedFromMenu"
+msgid "\"{0}\" in the menu"
+msgstr ""
+
+#: Removal.cpp
+msgctxt "Website,LedFromButton"
+msgid "The button \"{0}\" beside the menu"
+msgstr ""
+
+#: Removal.cpp
+msgctxt "Website,LedFromNotice"
+msgid "The notice above every page"
+msgstr ""
+
+#: Removal.cpp
+msgctxt "Website,LedFromFooter"
+msgid "The footer of every page"
+msgstr ""
+
+#: Removal.cpp
+msgctxt "Website,LedFromPage"
+msgid "The page \"{0}\""
+msgstr ""
+
+#: Removal.cpp
+msgctxt "Website,LedFromMore"
+msgid "And {0} more"
+msgstr ""
+
+#: Removal.cpp
+msgctxt "Website,LedFromFront"
+msgid "The address of the website itself, and the name at the top of every page: this is the front page. Until another page is made the front page, visitors find none there."
+msgstr ""
+
+#: Removal.cpp
+msgctxt "Website,DraftChanged"
+msgid "What all pages share was changed just now. Try again."
+msgstr ""
+
+#: Removal.cpp
+msgctxt "Website,MenuNote"
+msgid "Taken out of the menu, as the page was deleted: {0}"
+msgstr ""
+
+#: Removal.cpp
+msgctxt "Website,DeletePage"
+msgid "Delete \"{0}\"?"
+msgstr ""
+
+#: Removal.cpp
+msgctxt "Website,DeletePages"
+msgid "Delete {0} pages?"
+msgstr ""
+
+#: Removal.cpp
+msgctxt "Website,PagesGone"
+msgid "Nothing was deleted: somebody else had done it already."
+msgstr ""
+
+#: Removal.cpp
+msgctxt "Website,PagesDeleted"
+msgid "Deleted: {0}"
+msgstr ""
+
+#: Removal.h
+msgctxt "Website,RuleOwnRemovals"
+msgid "What the user was asked before deleting pages"
+msgstr ""
+
+#: Render.cpp
+msgctxt "Website,LongPage"
+msgid "This page gets too long to be shown. Take something away from it, or make two pages of it."
 msgstr ""
 
 #: RenderFrame.cpp
@@ -399,94 +454,14 @@ msgctxt "Website,OpensFirst"
 msgid "Has to be agreed to before the page is seen"
 msgstr ""
 
-#: RenderFrame.cpp
-msgctxt "Website,Menu"
-msgid "Menu"
+#: Website.cpp
+msgctxt "Website,NotShownNow"
+msgid "This page cannot be shown at the moment."
 msgstr ""
 
-#: RenderPieces.cpp
-msgctxt "Website,No"
-msgid "No"
-msgstr ""
-
-#: RenderPieces.cpp
-msgctxt "Website,Back"
-msgid "Back"
-msgstr ""
-
-#: RenderPieces.cpp
-msgctxt "Website,On"
-msgid "On"
-msgstr ""
-
-#: RenderPieces.cpp
-msgctxt "Website,Compare"
-msgid "How much of each picture shows"
-msgstr ""
-
-#: RenderPieces.cpp
-msgctxt "Website,PlayedBy"
-msgid "Plays at {0} in a new tab. {0} then knows of your visit."
-msgstr ""
-
-#: RenderPieces.cpp
-msgctxt "Website,MapBy"
-msgid "Shows the map at Google in a new tab. Google then knows of your visit."
-msgstr ""
-
-#: RenderPieces.cpp
-msgctxt "Website,Days"
-msgid "days"
-msgstr ""
-
-#: RenderPieces.cpp
-msgctxt "Website,Hours"
-msgid "hours"
-msgstr ""
-
-#: RenderPieces.cpp
-msgctxt "Website,Minutes"
-msgid "minutes"
-msgstr ""
-
-#: RenderPieces.cpp
-msgctxt "Website,Seconds"
-msgid "seconds"
-msgstr ""
-
-#: RenderPieces.cpp
-msgctxt "Website,CopyLink"
-msgid "Copy the link"
-msgstr ""
-
-#: RenderPieces.cpp
-msgctxt "Website,ByEmail"
-msgid "E-mail"
-msgstr ""
-
-#: RenderPieces.cpp
-msgctxt "Website,Copied"
-msgid "Copied"
-msgstr ""
-
-#: RenderPieces.cpp
-msgctxt "Website,Choose"
-msgid "Choose"
-msgstr ""
-
-#: RenderPieces.cpp
-msgctxt "Website,NotSent"
-msgid "This could not be sent. Try again in a while, please."
-msgstr ""
-
-#: RenderPieces.cpp
-msgctxt "Website,NeedsScript"
-msgid "This form is sent with JavaScript, which is switched off in your browser."
-msgstr ""
-
-#: RenderPieces.cpp
-msgctxt "Website,Send"
-msgid "Send"
+#: Website.cpp
+msgctxt "Website,NoPart"
+msgid "There is no such piece."
 msgstr ""
 
 #: Website.cpp
@@ -501,7 +476,12 @@ msgstr ""
 
 #: Website.cpp
 msgctxt "Website,OnlyPost"
-msgid "What to draw is sent with POST."
+msgid "This is sent with POST."
+msgstr ""
+
+#: model website.part
+msgctxt "website.part,model"
+msgid "What an app brings to the website"
 msgstr ""
 
 #: model website.page
@@ -576,7 +556,7 @@ msgstr ""
 
 #: model website.page
 msgctxt "website.page,help.is_unlisted"
-msgid "Whoever has its address still opens it."
+msgid "Whoever has its address still opens it. Nobody but the website's editors finds it in a list."
 msgstr ""
 
 #: model website
@@ -624,6 +604,21 @@ msgctxt "website.picture,help.key"
 msgid "What a page calls the picture by, and its address."
 msgstr ""
 
+#: model website.picture
+msgctxt "website.picture,field.original_id"
+msgid "Cut out of"
+msgstr ""
+
+#: model website.picture
+msgctxt "website.picture,field.cut"
+msgid "Cut"
+msgstr ""
+
+#: model website.picture
+msgctxt "website.picture,help.cut"
+msgid "Which part of the original this is, and how that was turned for it."
+msgstr ""
+
 #: model website.forward
 msgctxt "website.forward,model"
 msgid "Old address of a page"
@@ -667,6 +662,26 @@ msgstr ""
 #: model website.section
 msgctxt "website.section,help.content"
 msgid "The section, as it stands among those of a page."
+msgstr ""
+
+#: model website.template
+msgctxt "website.template,model"
+msgid "Page template of the website"
+msgstr ""
+
+#: model website.template
+msgctxt "website.template,field.name"
+msgid "Name"
+msgstr ""
+
+#: model website.template
+msgctxt "website.template,field.content"
+msgid "Content"
+msgstr ""
+
+#: model website.template
+msgctxt "website.template,help.content"
+msgid "What a new page begins with."
 msgstr ""
 
 #: model website.message
@@ -729,6 +744,41 @@ msgctxt "website.message,field.partner_id"
 msgid "Contact"
 msgstr ""
 
+#: model website.removal
+msgctxt "website.removal,model"
+msgid "Deleting pages of the website"
+msgstr ""
+
+#: model website.removal
+msgctxt "website.removal,field.page_ids"
+msgid "Pages"
+msgstr ""
+
+#: model website.removal
+msgctxt "website.removal,field.led_from"
+msgid "What leads there"
+msgstr ""
+
+#: model website.removal
+msgctxt "website.removal,help.led_from"
+msgid "Each in a line of its own."
+msgstr ""
+
+#: model website.removal
+msgctxt "website.removal,field.is_in_menu"
+msgid "In the menu"
+msgstr ""
+
+#: model website.removal
+msgctxt "website.removal,field.leaves_menu"
+msgid "Take it out of the menu too"
+msgstr ""
+
+#: model website.removal
+msgctxt "website.removal,help.leaves_menu"
+msgid "The menu changes for everybody at once. The history of the website tells it."
+msgstr ""
+
 #: model website.page.version
 msgctxt "website.page.version,model"
 msgid "Version of a website page"
@@ -749,14 +799,29 @@ msgctxt "website.version,field.website_id"
 msgid "Website"
 msgstr ""
 
+#: model ir.client.screen
+msgctxt "ir.client.screen,website.screen_edit_website"
+msgid "Edit website"
+msgstr ""
+
 #: model website.page
 msgctxt "website.page,view.Pages"
 msgid "Pages"
 msgstr ""
 
 #: model website.page
+msgctxt "website.page,view.Delete"
+msgid "Delete"
+msgstr ""
+
+#: model website.page
 msgctxt "website.page,view.Page"
 msgid "Page"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,view.Edit this page"
+msgid "Edit this page"
 msgstr ""
 
 #: model website.page
@@ -777,6 +842,41 @@ msgstr ""
 #: model website.page
 msgctxt "website.page,view.e.g. about-us"
 msgid "e.g. about-us"
+msgstr ""
+
+#: model website.removal
+msgctxt "website.removal,view.Delete the pages?"
+msgid "Delete the pages?"
+msgstr ""
+
+#: model website.removal
+msgctxt "website.removal,view.What is deleted goes with all of its history. This cannot be undone."
+msgid "What is deleted goes with all of its history. This cannot be undone."
+msgstr ""
+
+#: model website.removal
+msgctxt "website.removal,view.Nothing on the website leads there."
+msgid "Nothing on the website leads there."
+msgstr ""
+
+#: model website.removal
+msgctxt "website.removal,view.This leads there now"
+msgid "This leads there now"
+msgstr ""
+
+#: model website.removal
+msgctxt "website.removal,view.Visitors who click it will find no page."
+msgid "Visitors who click it will find no page."
+msgstr ""
+
+#: model website.removal
+msgctxt "website.removal,view.Delete"
+msgid "Delete"
+msgstr ""
+
+#: model website.removal
+msgctxt "website.removal,view.Keep"
+msgid "Keep"
 msgstr ""
 
 #: model website.page
@@ -832,6 +932,11 @@ msgstr ""
 #: model ir.actions.act_window
 msgctxt "ir.actions.act_window,website.website_message_action"
 msgid "Messages"
+msgstr ""
+
+#: model ir.ui.menu
+msgctxt "ir.ui.menu,website.menu_website_edit"
+msgid "Edit website"
 msgstr ""
 
 #: model ir.ui.menu

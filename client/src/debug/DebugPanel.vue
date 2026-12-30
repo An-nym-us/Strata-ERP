@@ -1,8 +1,8 @@
 <script>
 // The sheet a bug-menu entry opens: the fields the screen already has, the facts of the record a
 // form holds, or the server's debug answer drawn as tables and view trees. Only debug-api.js asks
-// the server; a refusal shows "Not available" and nothing else. Views are read here, not changed:
-// that waits for Studio (the owner, 2026-12-19; the editor is on the branch shelf/xml-editor).
+// the server; a refusal shows "Not available" and nothing else. Views are read here; they are
+// changed beside the screen (ViewEditor.vue).
 import { computed, ref, watch } from 'vue'
 
 import { debugRecord, debugScreen } from './debug-api.js'

@@ -52,6 +52,6 @@ namespace Strata::Core
 	// After an app left: its data records in the models that stay go with it, and its record
 	// rules, with the switches its code gave. In `Env`'s transaction, which the caller commits.
 	void DropAppRecords(FEnv& Env, const FAppDef& App);
-	// Deletes what an app that left keeps in the database: `Env` works with the classes that stay, `With` has the app's too.
-	void DeleteAppData(FEnv& Env, const FRegistry& With);
+	// Deletes what an app that left keeps in the database, what its earlier versions left there too: `Env` works with the classes that stay, `With` has the app's too.
+	void DeleteAppData(FEnv& Env, const FRegistry& With, const std::string& App);
 } // namespace Strata::Core

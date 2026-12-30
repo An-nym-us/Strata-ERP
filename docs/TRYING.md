@@ -102,7 +102,7 @@ A few names used throughout:
 **Steps:**
 
 1. As Settings: **Settings → General Settings**, choose **Email**, set **Sender address**, and under **Mail Servers** click **New**. Fill **Name**, **Server**, **Encryption**, **Port**, **Login**, **Password**. Tick **People may connect their own mailbox** if people should use it for their own mail. Save, then click **Try it**.
-2. **Try it** should say "It works: the server lets Strata in." It only checks the login; nothing is sent.
+2. **Try it** should say "It works: the server lets Strata in." It only checks the login; nothing is sent. **Send a test letter** sends one to your own email address (set it on your user first) through this server. The same button stands under **How email stands** at the top of the **Email** settings, which shows at a glance whether sending and fetching work, when they last did, what went wrong, and how many letters wait, failed or are to sort.
 3. As any Internal User: click your name at the top right **→ Preferences**.
 4. Under **Messages**, find **Own mailbox** and click **Connect my mailbox**.
 5. Choose the **Server** if you are offered several. Enter **Email address**, **Login** and **Password of the mailbox**, then click **Connect**. Some providers want an app password made in your account there; it is kept sealed and never shown. If the server is set to sign in with Google or Microsoft, the button reads **Sign in with {provider}** instead; you sign in on the provider's page.
@@ -117,8 +117,8 @@ A few names used throughout:
 **Why it may not work:**
 
 - "No mail server is open for own mailboxes..." means no Mail Server has **People may connect their own mailbox** ticked.
-- "It does not work yet. {server's message}" is the provider's refusal: wrong server, port, encryption, login or password, or the provider wants an app password or has sending turned off. "A password is not sent over a connection that is not encrypted. Choose TLS or STARTTLS for this server." means exactly that.
-- Sending later says "Email is not set up yet..." when the company has no sender address or no Mail Server that sends for it.
+- "It does not work yet. {server's message}" is the provider's refusal: wrong server, port, encryption, login or password, or the provider wants an app password or has sending turned off. The line below it says what to look at. "Could not connect to the server" is always said in the same words, whatever the cause: that stands in the server's log. A server inside your own network must be named by whoever runs Strata, in the settings file under `mail_inside_addresses`. "A password is not sent over a connection that is not encrypted. Choose TLS or STARTTLS for this server." means exactly that.
+- A comment box says "Email is not set up yet..." when the company has no sender address or no Mail Server that sends for it. An administrator reads which of them is missing, with a link **Set it up**.
 - Connecting a personal mailbox is for sending only. Incoming mail is the next section.
 
 ## Mail coming in to a record or the catch-all

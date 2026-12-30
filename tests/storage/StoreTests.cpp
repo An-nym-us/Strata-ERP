@@ -850,10 +850,266 @@ namespace
 				World.Store->UpdateRows(FStoreWorld::Left, {"name"}, {Dropped}, {{FVal::OfStr("not there")}});
 				CHECK_EQ(World.Rows(World.Left), FStrings{"kept"});
 				CHECK(World.Store->RelRead(Pairs, {Kept}).empty());
-				CHECK_ERROR("ending a savepoint", World.Store->Release("nowhere"));
+				World.Store->Release("nowhere"); // the database is told with the next statement
+				CHECK_ERROR("setting a savepoint", World.Rows(World.Left));
 				World.Store->Rollback();
 				World.Store->Begin();
 			}
+			World.Store->Commit();
+		});
+
+		Run("storage: rows that wait are read and found where they wait, beside those that are stored, and are stored after all", [&]
+		{
+			const FStoreWorld World;
+			const FStorePage ById;
+			const auto IsOne = [](st_id Id)
+			{ return std::vector<FStoreTerm>{{.Column = "id", .OperatorCode = ST_IN, .Ids = {Id}}}; };
+			World.Store->Begin();
+			const st_id Stored = World.Store->Insert(FStoreWorld::Left, FStoreWorld::Row("stored"), {});
+			World.Store->Commit();
+			World.Store->Begin();
+			World.Store->BeginBatch();
+			const st_id Other = World.Add(FStoreWorld::Right, "other");
+			const st_id Waits = World.Add(FStoreWorld::Left, "waits", Other);
+			const st_id Nobody = Waits + 1000;
+			std::vector<std::vector<FVal>> Read = World.Store->Read(FStoreWorld::Left, {Waits, Nobody, Stored, Waits}, {"other_id", "name"});
+			CHECK_EQ(Read.size(), 4U);
+			CHECK(Read.at(1).empty()); // not there
+			CHECK_EQ(Read.at(0).at(0).IntValue, Other);
+			CHECK_EQ(Read.at(0).at(1).StringValue, "waits");
+			CHECK_EQ(Read.at(2).at(1).StringValue, "stored");
+			CHECK_EQ(Read.at(3).at(1).StringValue, "waits");
+			CHECK(World.Store->Read(FStoreWorld::Right, {Waits + Stored + Other}, {"name"}).at(0).empty());
+			World.Store->UpdateRows(FStoreWorld::Left, {"name"}, {Waits}, {{FVal::OfStr("changed")}});
+			CHECK_EQ(World.Store->Read(FStoreWorld::Left, {Waits}, {"name"}).at(0).at(0).StringValue, "changed");
+			CHECK(!World.Store->Read(FStoreWorld::Left, {Waits}, {}).at(0).empty());
+			CHECK_EQ(World.Store->Search(FStoreWorld::Left, IsOne(Waits), ById), std::vector<st_id>{Waits});
+			CHECK_EQ(World.Store->Search(FStoreWorld::Left, IsOne(Stored), ById), std::vector<st_id>{Stored});
+			CHECK(World.Store->Search(FStoreWorld::Left, IsOne(Nobody), ById).empty());
+			// Conditions on more than the id are asked of the rows as they are.
+			std::vector<FStoreTerm> Named = IsOne(Waits);
+			Named.push_back({.Column = "name", .OperatorCode = ST_EQ, .Value = FVal::OfStr("waits")});
+			CHECK(World.Store->Search(FStoreWorld::Left, Named, ById).empty());
+			Named.back().Value = FVal::OfStr("changed");
+			CHECK_EQ(World.Store->Search(FStoreWorld::Left, Named, ById), std::vector<st_id>{Waits});
+			World.Store->EndBatch(true);
+			World.Store->Commit();
+			World.Store->Begin();
+			CHECK_EQ(World.Rows(World.Left), (FStrings{"stored", "changed>" + std::to_string(Other)}));
+			// A text longer than asked for is only told of, one that waits too.
+			World.Store->BeginBatch();
+			const st_id Long = World.Add(FStoreWorld::Left, "a long name");
+			IStore::FLongTexts Longest{.Columns = {{"name", ST_F_CHAR}}, .Longest = 7};
+			Read = World.Store->Read(FStoreWorld::Left, {Stored, Long}, {"name"}, &Longest);
+			CHECK_EQ(Read.at(0).at(0).StringValue, "stored");
+			CHECK(Read.at(1).empty());
+			CHECK_EQ(Longest.Left.size(), 1U);
+			CHECK_EQ(Longest.Left.at(0).first, 1U);
+			CHECK_EQ(Longest.Left.at(0).second, 11U);
+			World.Store->EndBatch(false);
+			World.Store->Rollback();
+		});
+
+		Run("storage: only a search for one id and nothing else is a question whether that record is there", []
+		{
+			FStoreTerm Seven;
+			Seven.Column = "id";
+			Seven.OperatorCode = ST_IN;
+			Seven.Ids = {7};
+			FStoreTerm Always; // of all of no parts
+			Always.Group = FStoreTerm::All;
+			CHECK_EQ(OnlyOneAsked({Seven}, {}), 7);
+			CHECK_EQ(OnlyOneAsked({Always, Seven, Always}, {}), 7);
+			CHECK_EQ(OnlyOneAsked({}, {}), 0);
+			CHECK_EQ(OnlyOneAsked({Always}, {}), 0);
+			CHECK_EQ(OnlyOneAsked({Seven, FStoreTerm{}}, {}), 0);
+			CHECK_EQ(OnlyOneAsked({Seven, Seven}, {}), 0);
+			FStoreTerm Other = Seven;
+			Other.Ids = {7, 8};
+			CHECK_EQ(OnlyOneAsked({Other}, {}), 0);
+			Other = Seven;
+			Other.OperatorCode = ST_NOT_IN;
+			CHECK_EQ(OnlyOneAsked({Other}, {}), 0);
+			Other = Seven;
+			Other.Column = "other_id";
+			CHECK_EQ(OnlyOneAsked({Other}, {}), 0);
+			FStorePage Page;
+			Page.Offset = 1;
+			CHECK_EQ(OnlyOneAsked({Seven}, Page), 0);
+			Page.Offset = 0;
+			Page.bTakeFree = true;
+			CHECK_EQ(OnlyOneAsked({Seven}, Page), 0);
+			Page.bTakeFree = false;
+			Page.From = 3;
+			CHECK_EQ(OnlyOneAsked({Seven}, Page), 0);
+		});
+
+		Run("storage: which of some records meet a condition is answered alike while they wait and once they are stored", [&]
+		{
+			const FStoreWorld World;
+			World.Store->Begin();
+			const st_id First = World.Store->Insert(FStoreWorld::Right, FStoreWorld::Row("first"), {});
+			const st_id Second = World.Store->Insert(FStoreWorld::Right, FStoreWorld::Row("second"), {});
+			World.Store->Commit();
+			const auto Is = [](const char* Column, uint32_t Operator, const FVal& Value)
+			{ return FStoreTerm{.Column = Column, .OperatorCode = Operator, .Value = Value}; };
+			const auto Among = [](const char* Column, uint32_t Operator, std::vector<st_id> Ids)
+			{ return FStoreTerm{.Column = Column, .OperatorCode = Operator, .Ids = std::move(Ids)}; };
+			const auto Together = [](FStoreTerm::EGroup How, std::vector<FStoreTerm> Parts) noexcept
+			{
+				FStoreTerm Out;
+				Out.Group = How;
+				Out.Parts = std::move(Parts);
+				return Out;
+			};
+			const auto Make = [&](const char* Name, st_id Other, const FVal& Size)
+			{ return World.Store->Insert(FStoreWorld::Left, {{"name", FVal::OfStr(Name)}, {"other_id", FStoreWorld::Link(Other)}, {"size", Size}}, World.Sure); };
+			const std::vector<FStoreTerm> Leaves{Is("other_id", ST_EQ, FVal()), Is("other_id", ST_NE, FVal()), Is("other_id", ST_EQ, FStoreWorld::Link(First)), Is("other_id", ST_NE, FStoreWorld::Link(First)), Among("other_id", ST_IN, {Second, First}), Among("other_id", ST_IN, {}), Among("other_id", ST_NOT_IN, {First}), Among("other_id", ST_NOT_IN, {}), Is("size", ST_EQ, FVal::OfInt(3)), Is("size", ST_NE, FVal::OfInt(3)), Is("size", ST_GT, FVal::OfInt(1)), Is("name", ST_EQ, FVal::OfStr("b")), Is("name", ST_NE, FVal::OfStr("b")), Together(FStoreTerm::All, {}), Together(FStoreTerm::Any, {})};
+			std::vector<std::vector<FStoreTerm>> Asked;
+			for (const FStoreTerm& Leaf : Leaves)
+			{
+				Asked.push_back({Leaf});
+				Asked.push_back({Together(FStoreTerm::Not, {Leaf})});
+				for (const FStoreTerm& Other : Leaves)
+				{
+					Asked.push_back({Leaf, Together(FStoreTerm::Any, {Other, Leaves.front()})});
+					Asked.push_back({Together(FStoreTerm::Not, {Leaf, Other})});
+					Asked.push_back({Together(FStoreTerm::Not, {Together(FStoreTerm::Any, {Leaf, Other})})});
+				}
+			}
+			for (const std::vector<FStoreTerm>& Terms : Asked)
+			{ // the rows wait anew for each question, as those the database has to judge send them
+				World.Store->Begin();
+				const st_id Stored = Make("stored", First, FVal::OfInt(3));
+				CHECK_EQ(World.Rows(FStoreWorld::Left).size(), size_t{1});
+				World.Store->BeginBatch();
+				const std::vector<st_id> Waiting{Make("a", First, FVal::OfInt(1)), Make("b", First, FVal()), Make("c", 0, FVal::OfInt(3)), Make("d", 0, FVal())};
+				World.Store->Update(FStoreWorld::Left, {Waiting.at(1)}, {{"other_id", FStoreWorld::Link(Second)}});
+				std::vector<FStoreTerm> OfThese = Terms;
+				OfThese.push_back(Among("id", ST_IN, {Waiting.at(2), Stored, Waiting.at(0), Waiting.at(3), Waiting.at(1), Waiting.back() + 1000}));
+				OfThese.push_back(Among("id", ST_NOT_IN, {Waiting.front()}));
+				const std::vector<st_id> Before = World.Store->Search(FStoreWorld::Left, OfThese, {});
+				World.Store->EndBatch(true);
+				CHECK_EQ(World.Rows(FStoreWorld::Left).size(), size_t{5}); // all of them are stored by now
+				CHECK_EQ(Before, World.Store->Search(FStoreWorld::Left, OfThese, {}));
+				if (&Terms == &Asked.front())
+				{
+					CHECK_EQ(Before, (std::vector<st_id>{Waiting.at(2), Waiting.at(3)}));
+				}
+				World.Store->Rollback();
+			}
+		});
+
+		Run("storage: a search finds the rows and links that wait whenever they are what it asks for", [&]
+		{
+			FStoreWorld World;
+			const FRelSpec Pairs{.Table = "left_right_rel", .HolderColumn = "left_id", .LinkedColumn = "right_id"};
+			World.Store->EnsureRelation(Pairs);
+			const auto Is = [](const char* Column, const FVal& Value)
+			{ return FStoreTerm{.Column = Column, .OperatorCode = ST_EQ, .Value = Value}; };
+			const auto Found = [&](const std::vector<FStoreTerm>& Terms)
+			{ return World.Store->Search(FStoreWorld::Left, Terms, {}); };
+			World.Store->Begin();
+			const st_id Old = World.Store->Insert(FStoreWorld::Right, FStoreWorld::Row("old"), {});
+			const st_id Holder = World.Store->Insert(FStoreWorld::Left, FStoreWorld::Row("holder"), {});
+			World.Store->Commit();
+			// Each time one row waits anew, as a search that has to find it sends what waits.
+			for (const int Which : {0, 1, 2, 3, 4, 5, 6})
+			{
+				World.Store->Begin();
+				World.Store->BeginBatch();
+				const st_id Waits = World.Add(FStoreWorld::Left, "waits", Old);
+				const std::vector<st_id> One{Waits};
+				const std::vector<st_id> Nothing{};
+				if (Which == 0)
+				{
+					CHECK_EQ(Found({Is("name", FVal::OfStr("holder"))}), std::vector<st_id>{Holder});
+					CHECK_EQ(Found({Is("name", FVal::OfStr("waits")), Is("other_id", FStoreWorld::Link(Old))}), One);
+				}
+				else if (Which == 1)
+				{
+					CHECK_EQ(Found({Is("name", FVal::OfStr("waits")), Is("other_id", FVal::OfInt(Old + 1))}), Nothing);
+					CHECK_EQ(Found({Is("other_id", FVal::OfInt(Old))}), One);
+				}
+				else if (Which == 2)
+				{
+					CHECK_EQ(Found({Is("size", FVal())}), (std::vector<st_id>{Holder, Waits})); // one without a value
+				}
+				else if (Which == 3)
+				{
+					CHECK_EQ(Found({{.Column = "name", .OperatorCode = ST_NE, .Value = FVal::OfStr("holder")}}), One);
+				}
+				else if (Which == 4)
+				{
+					FStoreTerm Either;
+					Either.Group = FStoreTerm::Any;
+					Either.Parts = {Is("name", FVal::OfStr("nobody")), Is("name", FVal::OfStr("waits"))};
+					CHECK_EQ(Found({Either}), One);
+				}
+				else if (Which == 5)
+				{
+					FStoreTerm Linked;
+					Linked.Link = std::make_shared<FStoreLink>();
+					Linked.Link->Column = "other_id";
+					Linked.Link->Table = FStoreWorld::Right;
+					Linked.Link->Terms = {Is("name", FVal::OfStr("old"))};
+					CHECK_EQ(Found({Linked}), One);
+				}
+				else
+				{
+					World.Store->Rollback();
+					World.Store->Begin();
+					World.Store->BeginBatch();
+					World.Store->RelAdd(Pairs, Holder, {Old}); // a link waits, and no row
+					FStoreTerm Linked;
+					Linked.Link = std::make_shared<FStoreLink>();
+					Linked.Link->Kind = FStoreLink::Related;
+					Linked.Link->Table = FStoreWorld::Right;
+					Linked.Link->RelationTable = Pairs.Table;
+					Linked.Link->RelationColumnMine = Pairs.HolderColumn;
+					Linked.Link->RelationColumnOther = Pairs.LinkedColumn;
+					CHECK_EQ(Found({Linked}), std::vector<st_id>{Holder});
+				}
+				World.Store->Rollback();
+			}
+		});
+
+		Run("storage: a savepoint holds what it should whether or not anything was asked of storage before it, in it or after it", [&]
+		{
+			const FStoreWorld World;
+			World.Store->Begin();
+			World.Add(FStoreWorld::Left, "before");
+			World.Store->Savepoint("outer");
+			World.Store->Savepoint("inner");
+			World.Store->RollbackTo("inner"); // nothing happened in either
+			World.Add(FStoreWorld::Left, "in the inner one");
+			World.Store->RollbackTo("inner");
+			World.Store->Release("inner");
+			World.Add(FStoreWorld::Left, "in the outer one");
+			World.Store->Savepoint("second");
+			World.Store->Release("second");
+			World.Store->Savepoint("third");
+			World.Add(FStoreWorld::Left, "in the third");
+			World.Store->Release("third");
+			World.Store->Savepoint("fourth");
+			World.Store->RollbackTo("fourth");
+			World.Store->Release("fourth");
+			CHECK_EQ(World.Rows(World.Left), (FStrings{"before", "in the outer one", "in the third"}));
+			World.Store->Savepoint("fifth");
+			World.Add(FStoreWorld::Left, "in the fifth");
+			World.Store->Release("fifth");
+			World.Store->RollbackTo("outer"); // what ended in it goes with it
+			CHECK_EQ(World.Rows(World.Left), FStrings{"before"});
+			World.Add(FStoreWorld::Left, "after all");
+			World.Store->Release("outer");
+			World.Store->Savepoint("last"); // still set when the transaction ends
+			World.Store->Commit();
+			World.Store->Begin();
+			CHECK_EQ(World.Rows(World.Left), (FStrings{"before", "after all"}));
+			World.Store->Savepoint("one more"); // the end of a transaction forgets it
+			World.Store->Rollback();
+			World.Store->Begin();
+			CHECK_EQ(World.Rows(World.Left), (FStrings{"before", "after all"}));
 			World.Store->Commit();
 		});
 
@@ -2333,6 +2589,14 @@ namespace
 			if (OnPostgres())
 			{
 				CHECK_EQ(Says(), (FStrings{" USING btree (lot)", " USING btree (product, lot) WHERE (state <> 'cancel'::text)", " USING btree (id)"}));
+			}
+			// Kept from the highest down in one of its columns: made anew, for it says something else.
+			FStoreConstraint Falling = Index({StateIsNot("cancel")});
+			Falling.Falling = {"product"};
+			Store->EnsureConstraints("idx_move", {Falling});
+			if (OnPostgres())
+			{
+				CHECK_EQ(Says(), (FStrings{" USING btree (lot)", " USING btree (product DESC, lot) WHERE (state <> 'cancel'::text)", " USING btree (id)"}));
 			}
 			Store->EnsureConstraints("idx_move", {});
 			if (OnPostgres())

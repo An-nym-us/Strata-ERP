@@ -29,14 +29,15 @@ export function newsOf(before, now) {
   return { fresh, changed, moved: rows(before).map((record) => record.id).join() !== rows(now).map((record) => record.id).join() }
 }
 
-// Gives { ask, begin, follow, show, state, stop }. `follow(reload, options)` says how the screen follows what others save:
+// Gives { ask, begin, overtake, follow, show, state, stop }. `follow(reload, options)` says how the screen follows what others save:
 // `reload(true)` reads it again where it stands, nothing said, and `options` are:
 //   busy()      the person is in the middle of something a reload would disturb (typing in a row, dragging a card)
 //   atOnce      shown also while the screen is in use: nothing in it is pressed by its place
 //   records()   the records the screen holds: those that changed do so in place while the rest waits
 //   news(them)  instead of reading again: the new answers, [{ model, action, body, answer, before, mine }] (a form asks first)
 //   open()      the record the screen is about, { model, id }, or null: who else has it open is in `others`
-// `begin()` is called where reading starts: what was asked before is no longer on the screen.
+// `begin()` is called where reading starts: what was asked before is no longer on the screen. `overtake()`: nor is any answer
+// that is still on its way waited for (another search was typed), so that few are under way at once.
 // `state`: { waiting, others, lit }: how many new records of others wait to be shown (null for nothing, 0 for other changes of
 // theirs), who else is there, and the ids that light up. What the person changed themselves (the server says so: `mine`) is
 // never offered to them: it shows at once, or once they are done with what they are in the middle of.
@@ -50,6 +51,11 @@ export function useLive() {
     screen.later = false
     state.waiting = null
   }
+  let underWay = new AbortController()
+  const overtake = () => {
+    underWay.abort()
+    underWay = new AbortController()
+  }
   // Asks as api.model does, for what stays on the screen.
   const ask = async (model, action, body, quiet) => {
     if (screen.reload === neverSaid) {
@@ -62,7 +68,7 @@ export function useLive() {
       questions.set(key, known)
       return copy(known.answer)
     }
-    const { live, ...answer } = await api.model(model, action, { ...body, live: true }, quiet || screen.following > 0)
+    const { live, ...answer } = await api.model(model, action, { ...body, live: true }, quiet || screen.following > 0, underWay.signal)
     if (live) {
       questions.set(key, { model, action, body: api.bodyOf(action, body), basis: live, answer: copy(answer) })
     }
@@ -130,7 +136,7 @@ export function useLive() {
   // review: a screen says how it is read again at the end of its setup (follow), once everything it uses is there, and no longer
   // where it begins: a new screen that forgets it, or asks before it, is told so at its first question
   const follow = (reload, options = {}) => Object.assign(screen, { reload, options })
-  return { ask, begin, follow, show: () => show(), state, stop: () => screens.delete(screen) }
+  return { ask, begin, overtake, follow, show: () => show(), state, stop: () => screens.delete(screen) }
 }
 
 // Sends the questions of all that is on screen, `from` one of them on where there are more than fit. Gives how long to wait
@@ -139,6 +145,7 @@ let from = 0
 const goOn = (count) => {
   from = count > MOST ? from + MOST : 0
 }
+let views = null // what the screens are drawn by (keepFollowing)
 export async function lookOnce() {
   const all = [...screens].filter((screen) => !(screen.options.skip && screen.options.skip())).flatMap((screen) => [...screen.questions].map(([key, question]) => ({ screen, key, question, questions: screen.questions })))
   const about = [...screens].find((screen) => screen.options.open && screen.options.open())
@@ -147,7 +154,7 @@ export async function lookOnce() {
   }
   from = from < all.length ? from : 0
   const sent = all.slice(from, from + MOST)
-  const got = await api.live({ ...(about ? { open: about.options.open() } : {}), questions: sent.map(({ question: { model, action, body, basis } }) => ({ model, action, body, basis })) })
+  const got = await api.live({ ...(views && views.mark ? { screens: views.mark } : {}), ...(about ? { open: about.options.open() } : {}), questions: sent.map(({ question: { model, action, body, basis } }) => ({ model, action, body, basis })) })
   if (got.off) {
     return null
   }
@@ -157,6 +164,11 @@ export async function lookOnce() {
   goOn(all.length)
   if (about && JSON.stringify(about.state.others) !== JSON.stringify(got.others)) {
     about.state.others = got.others
+  }
+  if (views && got.screens) {
+    views.mark = got.screens
+    await (got.screens_new && views.changed())
+    views.settle()
   }
   const news = new Map()
   sent.forEach(({ screen, key, question, questions }, at) => {
@@ -179,8 +191,10 @@ export async function lookOnce() {
   return got.wait
 }
 
-// Begins following, for whoever is logged in; `stop` ends it.
-export function keepFollowing() {
+// Begins following, for whoever is logged in; `stop` ends it. `drawnBy`: what the screens are drawn by, their views, which change
+// more seldom: { mark, changed(), settle() }, `mark` going with every look and `changed` called when the server has another.
+export function keepFollowing(drawnBy = null) {
+  views = drawnBy
   let timer = null
   let running = 0
   const touch = () => (touched = Date.now())

@@ -60,9 +60,17 @@ function errorOf(status, data) {
   return new ApiError(error.message || `The server answered ${status}`, status, error.code || '', error.name || '', error.details || null)
 }
 
+// What was asked last counts: an answer nobody waits for any more is no trouble to tell anybody of (`attempt` in store.js).
+export const OVERTAKEN = 'overtaken'
+function refuseOvertaken(signal) {
+  if (signal && signal.aborted) {
+    throw new ApiError('Something else was asked meanwhile.', 0, OVERTAKEN)
+  }
+}
+
 // `quiet`: asked for by nobody in particular (once a minute), so the bar shows no line for it. `byItself`: and the window asked
-// it, not the person, so their login does not last longer for it.
-async function send(method, path, body, quiet = false, byItself = false) {
+// it, not the person, so their login does not last longer for it. `signal` (AbortSignal): the answer is not waited for once it says so.
+async function send(method, path, body, quiet = false, byItself = false, signal = undefined) {
   let response
   let data = null
   session.pending += quiet ? 0 : 1
@@ -72,13 +80,16 @@ async function send(method, path, body, quiet = false, byItself = false) {
         method,
         headers: headersOf(body, byItself),
         body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
+        signal,
       })
     } catch {
+      refuseOvertaken(signal)
       throw new ApiError('The server cannot be reached. Is "strata serve" running?', 0)
     }
     try {
       data = await response.json()
     } catch {
+      refuseOvertaken(signal)
       // an answer without JSON: the status says what happened
     }
   } finally {
@@ -94,11 +105,11 @@ async function send(method, path, body, quiet = false, byItself = false) {
 function spoken(body = {}) {
   return session.lang ? { ...body, context: { ...(body.context || {}), lang: session.lang } } : body
 }
-// With the time zone as well, for what counts by days: they begin when they do where the person is.
+// With the time zone as well, for what counts by days or writes a moment out: both go by the clock where the person is.
 const there = (body) => ({ ...body, context: { ...(body.context || {}), tz: zoneName() } })
 
 // The body a question to a model is sent with.
-const bodyOf = (action, body) => spoken(['read_group', 'export', 'import'].includes(action) ? there(body) : body)
+const bodyOf = (action, body) => spoken(['read_group', 'export', 'import', 'print'].includes(action) ? there(body) : body)
 
 export const api = {
   whoami: () => send('GET', '/session'),
@@ -162,7 +173,7 @@ export const api = {
   action: (id) => (session.lang ? send('POST', `/actions/${id}`, spoken()) : send('GET', `/actions/${id}`)),
   // search, count, read, create, write, unlink, default_get, name_search,
   // onchange, read_group, get_views, export, import, and `call/<method>`.
-  model: (model, action, body, quiet) => send('POST', `/models/${encodeURIComponent(model)}/${action}`, bodyOf(action, body), quiet, quiet),
+  model: (model, action, body, quiet, signal) => send('POST', `/models/${encodeURIComponent(model)}/${action}`, bodyOf(action, body), quiet, quiet, signal),
   // What a model is: its fields for this person, and `name_field`, the one its records are called by, where they may see it.
   describe: (model) => send('GET', `/models/${encodeURIComponent(model)}`, undefined, true),
   bodyOf,
@@ -177,6 +188,10 @@ export const api = {
     }
     return answers.map((one) => one.result)
   },
+  // A screen's XML and what was changed of it, for who may change views (debug/view-editing.js). `screen`: { model, view_type, view_id }.
+  screenXml: (screen) => send('POST', '/debug/view', spoken(screen)),
+  tryScreenXml: (screen, arch) => send('POST', '/debug/view/try', spoken({ ...screen, arch }), true),
+  saveScreenXml: (screen, arch, version) => send('POST', '/debug/view/save', spoken({ ...screen, arch, version })),
   // What is different now on the screens that are open (live.js).
   live: (body) => send('POST', '/live', body, true),
   // The apps of the server, for administrators; what changes them ('look', 'sale/install') answers the new list.

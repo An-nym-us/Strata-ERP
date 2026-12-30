@@ -30,6 +30,11 @@ msgid "Goods were received for the line of {0}: it stays, with its product. Set 
 msgstr ""
 
 #: PurchaseLine.cpp
+msgctxt "Purchase,ReceivedOfGoods"
+msgid "What was received is typed for services alone: goods are counted by their receipts."
+msgstr ""
+
+#: PurchaseLine.cpp
 msgctxt "Purchase,QuantityChanged"
 msgid "Quantity: {0} -> {1}"
 msgstr ""
@@ -57,6 +62,31 @@ msgstr ""
 #: PurchaseLine.cpp
 msgctxt "Purchase,PlacedLineStays"
 msgid "A line of a confirmed order is not deleted: set its quantity to 0 instead."
+msgstr ""
+
+#: PurchaseMerge.cpp
+msgctxt "Purchase,MergedInto"
+msgid "Merged into {0}."
+msgstr ""
+
+#: PurchaseMerge.cpp
+msgctxt "Purchase,MergedWith"
+msgid "Merged with {0}."
+msgstr ""
+
+#: PurchaseMerge.cpp
+msgctxt "Purchase,MergeTwo"
+msgid "Choose at least two requests for quotation to merge. Confirmed and cancelled orders stay as they are."
+msgstr ""
+
+#: PurchaseMerge.cpp
+msgctxt "Purchase,MergeAfterGoods"
+msgid "Goods were received for {0}: it is not merged."
+msgstr ""
+
+#: PurchaseMerge.cpp
+msgctxt "Purchase,MergeAlike"
+msgid "These requests differ in their vendor, currency, company or place of delivery: only those that share all four are merged."
 msgstr ""
 
 #: PurchaseNeeds.cpp
@@ -89,11 +119,6 @@ msgctxt "Purchase,AskedForLess"
 msgid "Less is needed, and was taken off this request"
 msgstr ""
 
-#: PurchaseNeeds.h
-msgctxt "Purchase,RuleOrderpointCompany"
-msgid "Replenishment rules of the companies the user works in"
-msgstr ""
-
 #: PurchaseOrder.cpp
 msgctxt "Purchase,NotAReceipt"
 msgid "An order is delivered to an operation type that receives goods."
@@ -115,6 +140,11 @@ msgid "Goods were received for this order: it stays, cancelled."
 msgstr ""
 
 #: PurchaseOrder.cpp
+msgctxt "Purchase,OnlyManagerApproves"
+msgid "{0} is worth so much that a Purchase administrator has to approve it."
+msgstr ""
+
+#: PurchaseOrder.cpp
 msgctxt "Purchase,LockedNotCancelled"
 msgid "{0} is locked: a Purchase administrator unlocks it before it is cancelled."
 msgstr ""
@@ -132,6 +162,11 @@ msgstr ""
 #: PurchaseOrder.cpp
 msgctxt "Purchase,OnlyManagerUnlocks"
 msgid "Only a Purchase administrator unlocks an order."
+msgstr ""
+
+#: PurchaseOrder.cpp
+msgctxt "Purchase,OnlyPlacedAcknowledged"
+msgid "{0} is not confirmed: a vendor acknowledges only a confirmed order."
 msgstr ""
 
 #: PurchasePrices.cpp
@@ -156,7 +191,7 @@ msgstr ""
 
 #: PurchaseReceipts.cpp
 msgctxt "Purchase,LessThanReceived"
-msgid "You cannot order less of {0} than was received already. Return the goods first."
+msgid "{0} was received already: it cannot be ordered back. Return the goods first."
 msgstr ""
 
 #: PurchaseReceipts.cpp
@@ -164,19 +199,14 @@ msgctxt "Purchase,OrderCancelled"
 msgid "Purchase order {0}, which this belongs to, was cancelled."
 msgstr ""
 
-#: PurchaseReplenish.cpp
-msgctxt "Purchase,NotReplenished"
-msgid "This cannot be replenished"
+#: PurchaseReminders.h
+msgctxt "Purchase,RuleVendorReminder"
+msgid "Reminders of vendors in the companies the user works in"
 msgstr ""
 
 #: PurchaseReplenish.cpp
-msgctxt "Purchase,MostBelowLeast"
-msgid "The most to have in stock cannot be less than the least."
-msgstr ""
-
-#: PurchaseReplenish.cpp
-msgctxt "Purchase,NotKept"
-msgid "{0} is not tracked in stock, so nobody knows when it runs low."
+msgctxt "Purchase,PriceOfOther"
+msgid "The vendor's price is for another product."
 msgstr ""
 
 #: PurchaseStock.h
@@ -225,8 +255,113 @@ msgid "Whose the requests are that are made by themselves for this vendor. Empty
 msgstr ""
 
 #: model res.partner
+msgctxt "res.partner,field.group_rfq"
+msgid "Group Requests"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,help.group_rfq"
+msgid "Which needs share one request made by itself. On Order: all but what an order waits for, which goes with that order. Daily: what is expected on one day. Weekly: in one week, or on one day of the week. Always: every need."
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,selection.group_rfq.default"
+msgid "On Order"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,selection.group_rfq.day"
+msgid "Daily"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,selection.group_rfq.week"
+msgid "Weekly"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,selection.group_rfq.all"
+msgid "Always"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,field.group_on"
+msgid "Week Day"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,selection.group_on.default"
+msgid "Expected Date"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,selection.group_on.1"
+msgid "Monday"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,selection.group_on.2"
+msgid "Tuesday"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,selection.group_on.3"
+msgid "Wednesday"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,selection.group_on.4"
+msgid "Thursday"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,selection.group_on.5"
+msgid "Friday"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,selection.group_on.6"
+msgid "Saturday"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,selection.group_on.7"
+msgid "Sunday"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,field.receipt_reminder_email"
+msgid "Receipt Reminder"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,help.receipt_reminder_email"
+msgid "New orders to this vendor remind them by email before the goods are expected."
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,field.reminder_date_before_receipt"
+msgid "Days Before Receipt"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,help.reminder_date_before_receipt"
+msgid "How many days before the expected arrival they are reminded."
+msgstr ""
+
+#: model res.partner
 msgctxt "res.partner,field.purchase_order_count"
 msgid "Purchase Order Count"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,field.on_time_rate"
+msgid "On-time Rate"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,help.on_time_rate"
+msgid "Of the goods of the last 365 days' orders that began to arrive, how many of a hundred came by the promised day. Less than 0: nothing came yet."
 msgstr ""
 
 #: model res.config.settings
@@ -247,6 +382,46 @@ msgstr ""
 #: model res.config.settings
 msgctxt "res.config.settings,selection.po_lock.lock"
 msgid "Are locked"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,field.po_order_approval"
+msgid "Purchase Order Approval"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,help.po_order_approval"
+msgid "An order worth as much as the amount below is placed only once a Purchase administrator approved it."
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,field.days_to_purchase"
+msgid "Days to Purchase"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,help.days_to_purchase"
+msgid "The days it takes to confirm a request. What replenishment asks for is expected so much later than the vendor's own delivery time says."
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,field.group_send_reminder"
+msgid "Receipt Reminder"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,help.group_send_reminder"
+msgid "Writes to a vendor some days before their goods are expected and asks whether they come on time. Which vendors, and how many days before, is said on each of them."
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,field.po_double_validation_amount"
+msgid "Minimum Amount"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,help.po_double_validation_amount"
+msgid "In the company's currency."
 msgstr ""
 
 #: model stock.warehouse
@@ -314,14 +489,104 @@ msgctxt "stock.picking,field.purchase_id"
 msgid "Purchase Order"
 msgstr ""
 
-#: model purchase.order.line
-msgctxt "purchase.order.line,model"
-msgid "Purchase Order Line"
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.qty_forecast"
+msgid "Forecast"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.qty_forecast"
+msgid "On hand, with what is to come in, what is asked for on draft orders, and less what is to go out."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.qty_to_order"
+msgid "To Order"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.qty_to_order"
+msgid "Up to the most there should be, once there is less than the least. Of a manual rule another number may be typed: the next Order asks for that."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.deadline_date"
+msgid "Deadline"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.deadline_date"
+msgid "The last day to order, for the goods to be there before less than the least is left."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.vendor_id"
+msgid "Vendor"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.vendor_id"
+msgid "Who it would be bought from."
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,field.supplier_id"
+msgid "Vendor Price"
+msgstr ""
+
+#: model stock.warehouse.orderpoint
+msgctxt "stock.warehouse.orderpoint,help.supplier_id"
+msgid "Whom it is bought from, and at which price. Empty: the first of the product's vendors that fits."
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,field.supplier_id"
+msgid "Vendor Price"
+msgstr ""
+
+#: model product.replenish
+msgctxt "product.replenish,help.supplier_id"
+msgid "Whom to buy from. Empty: whom the warehouse's replenishment rule names, else the first of the product's vendors that fits."
+msgstr ""
+
+#: model purchase.vendor.reminder
+msgctxt "purchase.vendor.reminder,model"
+msgid "Reminder of a vendor in a company"
+msgstr ""
+
+#: model purchase.vendor.reminder
+msgctxt "purchase.vendor.reminder,rule.vendor_company_uniq"
+msgid "A vendor has one reminder in each company."
+msgstr ""
+
+#: model purchase.vendor.reminder
+msgctxt "purchase.vendor.reminder,rule.days_before_not_negative"
+msgid "A vendor is reminded before the goods are expected, not after."
+msgstr ""
+
+#: model purchase.vendor.reminder
+msgctxt "purchase.vendor.reminder,field.partner_id"
+msgid "Vendor"
+msgstr ""
+
+#: model purchase.vendor.reminder
+msgctxt "purchase.vendor.reminder,field.company_id"
+msgid "Company"
+msgstr ""
+
+#: model purchase.vendor.reminder
+msgctxt "purchase.vendor.reminder,field.reminds"
+msgid "Receipt Reminder"
+msgstr ""
+
+#: model purchase.vendor.reminder
+msgctxt "purchase.vendor.reminder,field.days_before"
+msgid "Days Before Receipt"
 msgstr ""
 
 #: model purchase.order.line
-msgctxt "purchase.order.line,rule.product_qty_not_negative"
-msgid "You cannot order less than nothing."
+msgctxt "purchase.order.line,model"
+msgid "Purchase Order Line"
 msgstr ""
 
 #: model purchase.order.line
@@ -415,6 +680,26 @@ msgid "When the vendor is to have delivered it."
 msgstr ""
 
 #: model purchase.order.line
+msgctxt "purchase.order.line,field.date_promised"
+msgid "Promised Date"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,help.date_promised"
+msgid "When the vendor said they deliver, from the moment the order is confirmed. How often they are on time is judged by it, also once another day is expected."
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.location_final_id"
+msgid "Final Location"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,help.location_final_id"
+msgid "The place in the warehouse's stock that the goods were asked for."
+msgstr ""
+
+#: model purchase.order.line
 msgctxt "purchase.order.line,field.move_ids"
 msgid "Stock Moves"
 msgstr ""
@@ -431,7 +716,22 @@ msgstr ""
 
 #: model purchase.order.line
 msgctxt "purchase.order.line,help.qty_received"
-msgid "What the vendor delivered, less what went back to them, in the line's unit."
+msgid "What the vendor delivered, less what went back to them, in the line's unit. Of a service, what somebody typed."
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,field.qty_received_method"
+msgid "How Received Is Known"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,selection.qty_received_method.manual"
+msgid "Typed"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,selection.qty_received_method.stock_moves"
+msgid "Stock Moves"
 msgstr ""
 
 #: model purchase.order.line
@@ -447,6 +747,11 @@ msgstr ""
 #: model purchase.order.line
 msgctxt "purchase.order.line,selection.state.sent"
 msgid "RFQ Sent"
+msgstr ""
+
+#: model purchase.order.line
+msgctxt "purchase.order.line,selection.state.to approve"
+msgid "To Approve"
 msgstr ""
 
 #: model purchase.order.line
@@ -482,6 +787,11 @@ msgstr ""
 #: model purchase.order
 msgctxt "purchase.order,model"
 msgid "Purchase Order"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,rule.reminder_date_before_receipt_not_negative"
+msgid "A vendor is reminded before the goods are expected, not after."
 msgstr ""
 
 #: model purchase.order
@@ -585,6 +895,11 @@ msgid "RFQ Sent"
 msgstr ""
 
 #: model purchase.order
+msgctxt "purchase.order,selection.state.to approve"
+msgid "To Approve"
+msgstr ""
+
+#: model purchase.order
 msgctxt "purchase.order,selection.state.purchase"
 msgid "Purchase Order"
 msgstr ""
@@ -652,6 +967,41 @@ msgstr ""
 #: model purchase.order
 msgctxt "purchase.order,field.incoming_picking_count"
 msgid "Incoming Shipment count"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.receipt_reminder_email"
+msgid "Receipt Reminder"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,help.receipt_reminder_email"
+msgid "The vendor gets an email before the goods are expected, unless they confirmed the day already."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.reminder_date_before_receipt"
+msgid "Days Before Receipt"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,help.reminder_date_before_receipt"
+msgid "How many days before the expected arrival the vendor is reminded."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.acknowledged"
+msgid "Acknowledged"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,help.acknowledged"
+msgid "The vendor confirmed the order, so nobody reminds them of it."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,field.reminded_on"
+msgid "Reminded On"
 msgstr ""
 
 #: model product.supplierinfo
@@ -784,116 +1134,6 @@ msgctxt "product.supplierinfo,help.company_id"
 msgid "Empty: shared by every company."
 msgstr ""
 
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,model"
-msgid "Minimum Inventory Rule"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,rule.product_warehouse_uniq"
-msgid "A warehouse has one replenishment rule for each product."
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,rule.product_min_qty_not_negative"
-msgid "The least quantity cannot be less than nothing."
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,field.name"
-msgid "Name"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,field.active"
-msgid "Active"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,field.product_id"
-msgid "Product"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,field.product_uom"
-msgid "Unit"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,field.warehouse_id"
-msgid "Warehouse"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,field.company_id"
-msgid "Company"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,field.trigger"
-msgid "Trigger"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,help.trigger"
-msgid "Auto: looked at whenever goods are asked for, and every day. Manual: only when somebody presses Order."
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,selection.trigger.auto"
-msgid "Auto"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,selection.trigger.manual"
-msgid "Manual"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,field.product_min_qty"
-msgid "Min Quantity"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,help.product_min_qty"
-msgid "When less than this is forecasted, more is ordered."
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,field.product_max_qty"
-msgid "Max Quantity"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,help.product_max_qty"
-msgid "As much is ordered as brings the forecast up to this."
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,field.qty_forecast"
-msgid "Forecast"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,help.qty_forecast"
-msgid "On hand, with what is to come in, what is asked for on draft orders, and less what is to go out."
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,field.qty_to_order"
-msgid "To Order"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,field.vendor_id"
-msgid "Vendor"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,help.vendor_id"
-msgid "Who it would be bought from."
-msgstr ""
-
 #: model purchase.order.message
 msgctxt "purchase.order.message,model"
 msgid "Message"
@@ -914,24 +1154,69 @@ msgctxt "purchase.order.activity,field.res_id"
 msgid "Purchase Order"
 msgstr ""
 
-#: model stock.warehouse.orderpoint.message
-msgctxt "stock.warehouse.orderpoint.message,model"
-msgid "Message"
+#: model purchase.order
+msgctxt "purchase.order,view.Purchase Order"
+msgid "Purchase Order"
 msgstr ""
 
-#: model stock.warehouse.orderpoint.message
-msgctxt "stock.warehouse.orderpoint.message,field.res_id"
-msgid "Minimum Inventory Rule"
+#: model purchase.order
+msgctxt "purchase.order,view.Request for Quotation"
+msgid "Request for Quotation"
 msgstr ""
 
-#: model stock.warehouse.orderpoint.activity
-msgctxt "stock.warehouse.orderpoint.activity,model"
-msgid "Activity"
+#: model purchase.order
+msgctxt "purchase.order,view.Cancelled Order"
+msgid "Cancelled Order"
 msgstr ""
 
-#: model stock.warehouse.orderpoint.activity
-msgctxt "stock.warehouse.orderpoint.activity,field.res_id"
-msgid "Minimum Inventory Rule"
+#: model purchase.order
+msgctxt "purchase.order,view.Your Reference"
+msgid "Your Reference"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Date"
+msgid "Date"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Expected Arrival"
+msgid "Expected Arrival"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Description"
+msgid "Description"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Needed by"
+msgid "Needed by"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Expected"
+msgid "Expected"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Total"
+msgid "Total"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.From This Vendor"
+msgid "From This Vendor"
+msgstr ""
+
+#: model product.product
+msgctxt "product.product,view.Category"
+msgid "Category"
+msgstr ""
+
+#: model ir.actions.act_window
+msgctxt "ir.actions.act_window,purchase.action_purchase_catalog"
+msgid "Catalog"
 msgstr ""
 
 #: model purchase.order
@@ -942,6 +1227,11 @@ msgstr ""
 #: model purchase.order
 msgctxt "purchase.order,view.Requests for Quotation"
 msgid "Requests for Quotation"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.To Approve"
+msgid "To Approve"
 msgstr ""
 
 #: model purchase.order
@@ -957,6 +1247,11 @@ msgstr ""
 #: model purchase.order
 msgctxt "purchase.order,view.To Receive"
 msgid "To Receive"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Not Acknowledged"
+msgid "Not Acknowledged"
 msgstr ""
 
 #: model purchase.order
@@ -1005,18 +1300,63 @@ msgid "Confirm the selected requests? Those confirmed already stay as they are."
 msgstr ""
 
 #: model purchase.order
+msgctxt "purchase.order,view.Merge"
+msgid "Merge"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Make one request of those that go to the same vendor? The one with the earliest deadline stays, the others are cancelled."
+msgid "Make one request of those that go to the same vendor? The one with the earliest deadline stays, the others are cancelled."
+msgstr ""
+
+#: model purchase.order
 msgctxt "purchase.order,view.Expected Arrivals"
 msgid "Expected Arrivals"
 msgstr ""
 
 #: model purchase.order
-msgctxt "purchase.order,view.Purchase Order"
-msgid "Purchase Order"
+msgctxt "purchase.order,view.The order is placed with the vendor."
+msgid "The order is placed with the vendor."
 msgstr ""
 
 #: model purchase.order
-msgctxt "purchase.order,view.The order is placed with the vendor."
-msgid "The order is placed with the vendor."
+msgctxt "purchase.order,view.Approve Order"
+msgid "Approve Order"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Send by Email"
+msgid "Send by Email"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Gets an email to the vendor ready, with the request as a PDF, for you to read and send."
+msgid "Gets an email to the vendor ready, with the request as a PDF, for you to read and send."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Gets an email to the vendor ready, with the order as a PDF, for you to read and send."
+msgid "Gets an email to the vendor ready, with the order as a PDF, for you to read and send."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Send Reminder"
+msgid "Send Reminder"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Gets the reminder to the vendor ready, for you to read and send now."
+msgid "Gets the reminder to the vendor ready, for you to read and send now."
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Acknowledge"
+msgid "Acknowledge"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.The vendor confirmed that they deliver. They are not reminded any more."
+msgid "The vendor confirmed that they deliver. They are not reminded any more."
 msgstr ""
 
 #: model purchase.order
@@ -1070,6 +1410,16 @@ msgid "Products"
 msgstr ""
 
 #: model purchase.order
+msgctxt "purchase.order,view.Catalog"
+msgid "Catalog"
+msgstr ""
+
+#: model purchase.order
+msgctxt "purchase.order,view.Choose products from their pictures"
+msgid "Choose products from their pictures"
+msgstr ""
+
+#: model purchase.order
 msgctxt "purchase.order,view.Other Information"
 msgid "Other Information"
 msgstr ""
@@ -1112,6 +1462,16 @@ msgstr ""
 #: model res.partner
 msgctxt "res.partner,view.Purchases"
 msgid "Purchases"
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,view.Of the goods of the last 365 days' orders that began to arrive, how many of a hundred came by the promised day."
+msgid "Of the goods of the last 365 days' orders that began to arrive, how many of a hundred came by the promised day."
+msgstr ""
+
+#: model res.partner
+msgctxt "res.partner,view.% On Time"
+msgid "% On Time"
 msgstr ""
 
 #: model res.partner
@@ -1205,101 +1565,11 @@ msgid "Vendor Pricelists"
 msgstr ""
 
 #: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,view.Auto"
-msgid "Auto"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,view.Manual"
-msgid "Manual"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,view.Archived"
-msgid "Archived"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,view.Warehouse"
-msgid "Warehouse"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,view.Product"
-msgid "Product"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,view.Order"
-msgid "Order"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
-msgctxt "stock.warehouse.orderpoint,view.Replenishment Rule"
-msgid "Replenishment Rule"
-msgstr ""
-
-#: model stock.warehouse.orderpoint
 msgctxt "stock.warehouse.orderpoint,view.Ask for as many as there may be at most: what is missing is put on a draft order for the vendor, or brought from the warehouse that supplies this one."
 msgid "Ask for as many as there may be at most: what is missing is put on a draft order for the vendor, or brought from the warehouse that supplies this one."
-msgstr ""
-
-#: model ir.actions.act_window
-msgctxt "ir.actions.act_window,purchase.action_orderpoints"
-msgid "Replenishment"
 msgstr ""
 
 #: model ir.ui.menu
 msgctxt "ir.ui.menu,purchase.menu_purchase_replenish"
 msgid "Replenishment"
-msgstr ""
-
-#: model ir.ui.menu
-msgctxt "ir.ui.menu,purchase.menu_stock_replenish"
-msgid "Replenishment"
-msgstr ""
-
-#: model purchase.order
-msgctxt "purchase.order,view.Request for Quotation"
-msgid "Request for Quotation"
-msgstr ""
-
-#: model purchase.order
-msgctxt "purchase.order,view.Cancelled Order"
-msgid "Cancelled Order"
-msgstr ""
-
-#: model purchase.order
-msgctxt "purchase.order,view.Your Reference"
-msgid "Your Reference"
-msgstr ""
-
-#: model purchase.order
-msgctxt "purchase.order,view.Date"
-msgid "Date"
-msgstr ""
-
-#: model purchase.order
-msgctxt "purchase.order,view.Expected Arrival"
-msgid "Expected Arrival"
-msgstr ""
-
-#: model purchase.order
-msgctxt "purchase.order,view.Description"
-msgid "Description"
-msgstr ""
-
-#: model purchase.order
-msgctxt "purchase.order,view.Needed by"
-msgid "Needed by"
-msgstr ""
-
-#: model purchase.order
-msgctxt "purchase.order,view.Expected"
-msgid "Expected"
-msgstr ""
-
-#: model purchase.order
-msgctxt "purchase.order,view.Total"
-msgid "Total"
 msgstr ""

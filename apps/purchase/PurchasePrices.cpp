@@ -8,8 +8,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
+#include <vector>
+
+#include <stock/Stock.h>
 
 using namespace Strata;
 
@@ -42,7 +48,7 @@ namespace
 FRecordset Purchase::PricesOf(const FPriceAsked& Asked)
 {
 	const FEnv Env = Asked.Product.Env();
-	FDomain Wanted = FDomain{{.Field = "product_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Asked.Product.Id())}} &&
+	FDomain Wanted = FDomain{{.Field = "product_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Asked.Product.Call(Stock::PricedAs))}} &&
 	                 (FDomain{{.Field = "company_id", .OperatorCode = ST_EQ, .Value = FValue()}} || FDomain{{.Field = "company_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Asked.Company.Id())}});
 	if (!Asked.bAnyDay)
 	{
@@ -58,7 +64,7 @@ FRecordset Purchase::PricesOf(const FPriceAsked& Asked)
 	}
 	const FRecordset Unit = Asked.Product.Related("uom_id");
 	// By the vendor's place in the list, then the price for the most, then the cheapest.
-	return Base::Search(Env["product.supplierinfo"], Wanted).Sorted([&](const FRecordset& Price)
+	return Base::Search(Env["product.supplierinfo"], Wanted).Call(PricesForOrder, Asked.Order).Sorted([&](const FRecordset& Price)
 	{
 		const double Least = InUnit(Price.Get("min_qty").AsFloat(), Price.Related("uom_id"), Unit);
 		return std::tuple(Price.Get("sequence").AsInt(), -Least, CostAt(Price, Asked), Price.Id());
@@ -90,14 +96,13 @@ double Purchase::PriceInUnit(const FRecordset& Price, const FRecordset& Unit, co
 
 std::string Purchase::DescriptionFor(const FRecordset& Product, const FRecordset& Price)
 {
-	const auto TheirsOrOurs = [&](std::string_view Theirs, std::string_view Ours)
-	{
-		const std::string Said = Price.IsEmpty() ? std::string() : std::string(Price.Get(Theirs).AsStr());
-		return Said.empty() ? std::string(Product.Get(Ours).AsStr()) : Said;
-	};
-	const std::string Code = TheirsOrOurs("product_code", "default_code");
+	const auto Theirs = [&](std::string_view Field)
+	{ return Price.IsEmpty() ? std::string() : std::string(Price.Get(Field).AsStr()); };
+	const std::string TheirCode = Theirs("product_code");
+	const std::string Code = TheirCode.empty() ? std::string(Product.Get("default_code").AsStr()) : TheirCode;
+	const std::string TheirName = Theirs("product_name");
 	const std::string More(Product.Get("description_purchase").AsStr());
-	return (Code.empty() ? "" : "[" + Code + "] ") + TheirsOrOurs("product_name", "name") + (More.empty() ? "" : "\n" + More);
+	return (Code.empty() ? "" : "[" + Code + "] ") + std::string(Product.Call(Stock::NameOnPapers, std::string_view(TheirName))) + (More.empty() ? "" : "\n" + More);
 }
 
 void Purchase::RequireSameKind(const FRecordset& Product, const FRecordset& Unit)
@@ -115,27 +120,69 @@ void Purchase::RememberVendor(const FRecordset& Order)
 	const FRecordset Above = Buys.Related("parent_id");
 	const FRecordset Vendor = Above.IsEmpty() ? Buys : Above;
 	const FEnv Env = Order.Env();
-	for (const FRecordset&& Line : Order.Related("order_line"))
+	const FRecordset Lines = Order.Related("order_line");
+	const FRecordset Prices = Env["product.supplierinfo"];
+	std::map<st_id, FRecordset> PricedAs; // by product: those whose prices are its own as well
+	FRecordset Priced = Lines.Mapped("product_id");
+	for (const FRecordset&& Product : Lines.Mapped("product_id"))
+	{
+		Priced = Priced | PricedAs.emplace(Product.Id(), Product.Call(Stock::PricedAs)).first->second;
+	}
+	const FRecordset All = Base::Search(Prices, FDomain{{.Field = "product_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Priced)}});
+	std::set<st_id> Seen; // products: of two lines of one the first says what is remembered
+	std::vector<FVals> New;
+	for (const FRecordset&& Line : Lines)
 	{
 		const FRecordset Product = Line.Related("product_id");
-		const FRecordset Known = Base::Search(Env["product.supplierinfo"], FDomain{{.Field = "product_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Product.Id())}});
+		const FRecordset Known = All.Filtered([&Shared = PricedAs.at(Product.Id())](const FRecordset& Price)
+		{ return Shared.Contains(Price.Get("product_id").AsInt()); });
 		const FRecordset Vendors = Known.Mapped("partner_id");
-		if (Known.Num() > MostVendors || Vendors.Contains(Vendor.Id()) || Vendors.Contains(Buys.Id()))
+		if (!Seen.insert(Product.Id()).second || Known.Num() > MostVendors || Vendors.Contains(Vendor.Id()) || Vendors.Contains(Buys.Id()))
 		{
 			continue;
 		}
 		const FRecordset Last = Known.Sorted("sequence", true);
-		Base::Create(Known, Env.Vals({{"partner_id", FValue::Ref(Vendor.Id())},
-		                              {"product_id", FValue::Ref(Product.Id())},
-		                              {"sequence", FValue(Last.IsEmpty() ? int64_t{1} : Last[0].Get("sequence").AsInt() + 1)},
-		                              {"min_qty", FValue(1.0)},
-		                              {"uom_id", Line.Get("uom_id")},
-		                              {"price", Line.Get("price_unit")},
-		                              {"discount", Line.Get("discount")},
-		                              {"currency_id", Order.Get("currency_id")},
-		                              {"delay", FValue(int64_t{0})},
-		                              {"company_id", Order.Get("company_id")}}));
+		New.push_back(Env.Vals({{"partner_id", FValue::Ref(Vendor.Id())},
+		                        {"product_id", FValue::Ref(Product.Id())},
+		                        {"sequence", FValue(Last.IsEmpty() ? int64_t{1} : Last[0].Get("sequence").AsInt() + 1)},
+		                        {"min_qty", FValue(1.0)},
+		                        {"uom_id", Line.Get("uom_id")},
+		                        {"price", Line.Get("price_unit")},
+		                        {"discount", Line.Get("discount")},
+		                        {"currency_id", Order.Get("currency_id")},
+		                        {"delay", FValue(int64_t{0})},
+		                        {"company_id", Order.Get("company_id")}}));
 	}
+	if (!New.empty())
+	{
+		Prices.CreateMany(New);
+	}
+}
+
+// Every price holds for every order, until another app says otherwise.
+FRecordset FProductSupplierInfo::PricesForOrder_Implementation(int64_t /*Order*/) noexcept(false)
+{
+	const FRecordset& Mine = *this;
+	return Mine;
+}
+
+FVals FProductSupplierInfo::OrderValues_Implementation(FVals Values) noexcept(false)
+{
+	return Values;
+}
+
+double FPurchaseProduct::VendorPrice_Implementation(FVals Asked)
+{
+	EnsureOne();
+	const FRecordset& Mine = *this;
+	const auto Named = [&](std::string_view Key, std::string_view Model)
+	{
+		const FValue Id = Asked.Get(Key);
+		return Env()[Model].Browse(Id.IsNull() ? std::vector<st_id>{} : std::vector<st_id>{Id.AsInt()});
+	};
+	const Purchase::FPriceAsked Wanted{.Product = Mine, .Unit = Named("unit", "uom.uom"), .Quantity = Asked.Get("quantity").AsFloat(), .Vendor = Named("vendor", "res.partner"), .Company = Named("company", "res.company"), .Day = Asked.Get("day").AsDate()};
+	const FRecordset Price = Purchase::PriceReached(Wanted);
+	return Price.IsEmpty() ? 0.0 : Purchase::PriceInUnit(Price, Wanted.Unit, Named("currency", "res.currency"), Wanted) * (1 - (Price.Get("discount").AsFloat() / 100));
 }
 
 void FProductSupplierInfo::CheckUnit_Implementation()

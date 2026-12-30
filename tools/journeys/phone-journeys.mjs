@@ -83,7 +83,8 @@ const MISFITS = `(() => {
     if (one.offsetWidth && (box.getBoundingClientRect().right > card.right || box.getBoundingClientRect().left < one.getBoundingClientRect().left - 1)) wrong.push('the amount "' + one.textContent.trim() + '" is cut')
   }
   for (const one of controls) {
-    const named = one.tagName + '.' + one.className + ' "' + (one.getAttribute('aria-label') || one.textContent).trim().slice(0, 30) + '"'
+    const field = one.closest('.f-value, .f-wide')?.previousElementSibling?.textContent.trim() // the label in front of a box without words of its own
+    const named = one.tagName + '.' + one.className + ' "' + (one.getAttribute('aria-label') || one.textContent.trim() || field || '').trim().slice(0, 30) + '"'
     if (!enough(one) && !enough(one.closest('label, td.check'))) {
       wrong.push(named + ' is ' + sizeOf(one).map(Math.round).join(' by '))
     }
@@ -94,7 +95,7 @@ const MISFITS = `(() => {
     }
     const other = top && inSight(one, x, y) && !top.closest('.bar, .low-bar, .agenda-day, .time-event') && top.closest(CONTROL) // what is at the same time lies over each other
     if (other && other !== one && !other.contains(one) && !one.contains(other)) {
-      wrong.push('a finger on the middle of ' + named + ' presses ' + other.tagName + '.' + other.className)
+      wrong.push('a finger on the middle of ' + named + ', ' + Math.round(box.width) + ' wide, presses ' + other.tagName + '.' + other.className)
     }
   }
   return [...new Set(wrong)]
@@ -305,8 +306,28 @@ export async function lookOver(page, until, needs) {
   wrong.slice(0, 6).forEach((one) => page.wrong(one))
 }
 
+// A narrow link has room for one of its two buttons: the arrow that opens it, and while it is typed in the cross that empties it.
+async function emptyLink({ page, until, boss, ask }) {
+  const [country] = (await ask(boss, '/models/res.country/search', { domain: [], fields: ['name'], limit: 1 })).records
+  const { id } = await ask(boss, '/models/res.partner/create', { values: { name: 'Linked on a tablet', country_id: country.id } })
+  page.at('a link emptied on a tablet')
+  await page.go(`/a/res.partner/${id}`)
+  const box = `[...document.querySelectorAll('.form-body .rel')].find((one) => one.querySelector('input').value === ${valueInCode(country.name)})`
+  await until('the country to be shown', () => page.run(`!!${box}`))
+  await standStill(page, until)
+  await page.run(`window.walkedLink = ${box}`)
+  const shown = () => page.run(`['.rel-open', '.rel-clear'].filter((one) => walkedLink.querySelector(one)?.checkVisibility()).join(' ')`)
+  if ((await shown()) !== '.rel-open') {
+    page.wrong(`beside a link nobody types in stands "${await shown()}", not its arrow alone`)
+  }
+  await tapOn(page, `walkedLink.querySelector('input')`)
+  await until('the cross alone', async () => (await shown()) === '.rel-clear')
+  await tapOn(page, `walkedLink.querySelector('.rel-clear')`)
+  await until('the link to be empty', () => page.run(`walkedLink.querySelector('input').value === '' && !walkedLink.querySelector('.rel-clear')`))
+}
+
 // A tablet has the computer's arrangement, with controls for a finger.
-async function walkTablet({ page, until, screens }) {
+async function walkTablet({ page, until, screens, boss, ask }) {
   await onPhone(page, 768, async () => {
     await page.go('/')
     await page.reload()
@@ -315,6 +336,7 @@ async function walkTablet({ page, until, screens }) {
       await page.go(address)
       await lookOver(page, until, '.home-app, .page .cp')
     })
+    await emptyLink({ page, until, boss, ask })
   })
 }
 
@@ -348,7 +370,7 @@ export async function walkPhone({ page, menus, boss, ask, until, wait }) {
     await backOverForm({ page, until, wait, firsts, order: records.order, boss, ask })
     await backAfterMaking({ page, until, firsts })
   })
-  await walkTablet({ page, until, screens })
+  await walkTablet({ page, until, screens, boss, ask })
   await wait(50)
   await page.go('/')
   await page.reload()

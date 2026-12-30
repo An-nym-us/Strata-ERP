@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -21,10 +22,16 @@ namespace Strata::Core
 		void Add(uint32_t Model, uint32_t Slot, st_id Id, FVal Value)
 		{
 			Waiting.push_back(FWaiting{.Model = Model, .Slot = Slot, .Id = Id, .Value = std::move(Value)});
+			Models.insert(Model);
 		}
 		[[nodiscard]] bool IsEmpty() const noexcept
 		{
 			return Waiting.empty();
+		}
+		// Whether a value of one of the model's records waits.
+		[[nodiscard]] bool IsOf(uint32_t Model) const
+		{
+			return Models.contains(Model);
 		}
 		// There are enough for a batch: more of them only take memory.
 		[[nodiscard]] bool IsFull() const noexcept
@@ -39,13 +46,14 @@ namespace Strata::Core
 			{
 				Taken[{One.Model, One.Slot}][One.Id] = std::move(One.Value);
 			}
-			Waiting.clear();
+			Forget();
 			return Taken;
 		}
 		// What they came from was taken back.
 		void Forget() noexcept
 		{
 			Waiting.clear();
+			Models.clear();
 		}
 
 	private:
@@ -56,6 +64,7 @@ namespace Strata::Core
 			FVal Value;
 		};
 		std::vector<FWaiting> Waiting{}; // the newest last
+		std::set<uint32_t> Models{};     // whose records they are
 	};
 
 } // namespace Strata::Core

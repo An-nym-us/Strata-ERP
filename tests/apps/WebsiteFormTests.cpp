@@ -1,11 +1,11 @@
 // Forms on the website: what a stranger may send, that nothing else gets in, and what an editor makes of it.
 #include "WebsiteWorld.h"
+#include "basics/Values.h"
 #include "Harness.h"
+#include "records/Environment.h"
 #include "Strata/Base.h"
 #include "Strata/Host.h"
 #include "Strata/Server.h"
-#include "basics/Values.h"
-#include "records/Environment.h"
 #include "worlds/LoginWorld.h"
 
 #include <array>
@@ -15,7 +15,9 @@
 #include <cstdint>
 #include <format>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -64,9 +66,14 @@ namespace
 	{
 		FJsonDoc Body{{"path", ""}, {"form", "f1"}, {"answers", Answers}, {"website", ""}};
 		Body.update(More);
+		if (!Body.contains("edition"))
+		{
+			const std::string Path = Body["path"].is_string() ? Body["path"].get<std::string>() : std::string();
+			Body["edition"] = EditionAt(HasPart(Path, '\0') ? std::string() : Path);
+		}
 		const std::string Route = [] { // where the website's own script sends it
 			const std::string Script = Visit("/site/assets/site.js").Body;
-			const std::string Sends = "await fetch('";
+			const std::string Sends = "await post('";
 			const size_t At = Script.find(Sends) + Sends.size();
 			return Script.substr(At, Script.find('\'', At) - At);
 		}();
@@ -327,7 +334,7 @@ namespace
 			const Server::FReply Page = Visit("/site");
 			CHECK(Has(Page.Header("Content-Security-Policy"), "; connect-src 'self'"));
 			for (const char* const Part : {
-					 R"(<form class="form" data-form="f1" data-path="" data-failed="This could not be sent. Try again in a while, please.">)",
+					 R"( data-path="" data-failed="This could not be sent. Try again in a while, please."><div class="question" data-kind="line">)",
 					 R"(<div class="question" data-kind="line"><label for="f1-1">Bike<i aria-hidden="true"> *</i></label><input id="f1-1" type="text" required></div>)",
 					 R"(<div class="question" data-kind="long"><label for="f1-2">Story</label><textarea id="f1-2" rows="5"></textarea><small>Take your time</small></div>)",
 					 R"(<input id="f1-3" type="text" autocomplete="name">)",
@@ -345,14 +352,242 @@ namespace
 			{
 				CHECK(Has(Page.Body, Part));
 			}
+			CHECK(Has(Page.Body, R"(<form class="form" data-form="f1" data-edition=")" + EditionAt("") + "\"") && !Has(EditionAt(""), "\""));
+			CHECK(!Has(Page.Body, "\"stage\"") && !Has(Page.Body, "data-if") && !Has(Page.Body, "data-next") && !Has(Page.Body, "only-after"));
 			CHECK(Has(World.Drawn(PageOf(FJsonDoc::array({EveryQuestion()}))), R"(<button class="button full" type="button" data-label="label">Send it</button>)"));
 			World.Release(World.Home, GoodContent(), 1);
 			CHECK(!Has(Visit("/site").Header("Content-Security-Policy"), "connect-src"));
 		});
 	}
 
+	void StepTests()
+	{
+		Run("website forms: steps stand below each other for who has no script, each with its name, and ask no answer themselves", []
+		{
+			const FFormWorld World(ParseJson(R"({"id": "f1", "type": "form", "list": [
+			{"title": "Bike"}, {"title": "You", "kind": "step", "hint": "So that we can call"}, {"title": "Name", "kind": "name"}, {"kind": "step"}, {"title": "Day", "kind": "date"}]})"));
+			const std::string Page = Visit("/site").Body;
+			for (const char* const Part : {
+					 R"( data-next="Next" data-back="Back" data-steps="Step {0} of {1}"><fieldset class="stage"><legend class="unseen">Step 1</legend><div class="question" data-kind="line"><label for="f1-1">Bike</label>)",
+					 R"(</div></fieldset><fieldset class="stage"><legend>You</legend><p>So that we can call</p><div class="question" data-kind="name"><label for="f1-2">)",
+					 R"(</div></fieldset><fieldset class="stage"><legend class="unseen">Step 3</legend><div class="question" data-kind="date"><label for="f1-3">)",
+					 R"(<input id="f1-3" type="date"></div></fieldset><label class="unseen")",
+				 })
+			{
+				CHECK(Has(Page, Part));
+			}
+			CHECK_EQ(Send(FJsonDoc::array({"Old", "", "Mia", "", ""})).Error(), std::string("The form was changed in the meantime. Load the page again, please."));
+			CHECK_EQ(Send(FJsonDoc::array({"Old", "Mia", "2027-02-28"})).Error(), std::string());
+			CHECK_EQ(World.Messages(World.Writer)[0]["answers"].get<std::string>(), std::string("Bike\nOld\n\nName\nMia\n\nDay\n2027-02-28"));
+			const FRemote Refused = Send(FJsonDoc::array({"Old", "Mia", "soon"}));
+			CHECK(Refused.Status == 422 && Refused.Body["error"]["question"] == 2 && Refused.Error() == "\"Day\" has to be a day.");
+		});
+
+		Run("website forms: a form that begins with a step has no other before it", []
+		{
+			const FFormWorld World(ParseJson(R"({"id": "f1", "type": "form", "list": [{"title": "You", "kind": "step"}, {"title": "Name"}]})"));
+			CHECK(Has(Visit("/site").Body, R"("><fieldset class="stage"><legend>You</legend><div class="question")"));
+		});
+
+		Run("website forms: answers to a form that asks something else by now are not taken for its own", []
+		{
+			const auto Edition = [](const FJsonDoc& Lines)
+			{
+				const FFormWorld World(FJsonDoc{{"id", "f1"}, {"type", "form"}, {"list", Lines}});
+				return EditionAt("");
+			};
+			const FJsonDoc Lines = ParseJson(R"([{"title": "Size", "kind": "one", "choices": "S\nL", "key": "a"}, {"title": "Colour", "if_key": "a", "if_how": "is", "if_what": "L"}])");
+			const std::string First = Edition(Lines);
+			CHECK_EQ(First.size(), size_t{8});
+			const std::tuple<size_t, const char*, const char*> Changes[] = {{0U, "title", "Width"}, {0U, "kind", "many"}, {0U, "choices", "S\nL\nXL"}, {1U, "if_how", "not"}, {1U, "if_what", "S"}};
+			for (const auto& [Nth, Key, Value] : Changes)
+			{
+				FJsonDoc Other = Lines;
+				Other[Nth][Key] = Value;
+				CHECK(Edition(Other) != First);
+			}
+			CHECK(Edition(FJsonDoc::array({Lines[0], {{"title", "Colour"}}})) != First);
+			CHECK(Edition(ParseJson(R"([{"title": "B"}, {"title": "A"}])")) != Edition(ParseJson(R"([{"title": "A"}, {"title": "B"}])")));
+			// What a visitor answers is the same: another hint, a step more, an answer that is needed now.
+			FJsonDoc Same = Lines;
+			Same[0]["hint"] = "In cm";
+			Same[0]["needed"] = true;
+			Same.insert(Same.begin(), FJsonDoc{{"title", "First"}, {"kind", "step"}});
+			CHECK_EQ(Edition(Same), First);
+		});
+
+		Run("website forms: an answer without the mark of the form, or with an older one, is not taken", []
+		{
+			const FFormWorld World(ParseJson(R"({"id": "f1", "type": "form", "list": [{"title": "From"}, {"title": "To"}]})"));
+			const FJsonDoc Answers = FJsonDoc::array({"Here", "There"});
+			const std::string Older = EditionAt("");
+			const std::string Changed = "The form was changed in the meantime. Load the page again, please.";
+			World.Release(World.Home, PageOf(FJsonDoc::array({ParseJson(R"({"id": "f1", "type": "form", "list": [{"title": "To"}, {"title": "From"}]})")})), 1);
+			CHECK_EQ(Send(Answers, {{"edition", Older}}).Error(), Changed);
+			CHECK_EQ(Send(Answers, {{"edition", nullptr}}).Error(), Changed);
+			CHECK_EQ(Send(Answers, {{"edition", ""}}).Error(), Changed);
+			CHECK_EQ(World.Messages(World.Writer).size(), size_t{0});
+			CHECK_EQ(Send(Answers).Status, 200);
+		});
+	}
+
+	// What becomes of these answers: the message, or why there is none.
+	std::string Taken(const FFormWorld& World, const FJsonDoc& Answers)
+	{
+		const FRemote Sent = Send(Answers);
+		const FJsonDoc Newest = On(World.Writer, "website.message", "search", {{"fields", {"answers"}}, {"order", "id desc"}}).Body.at("records");
+		return Sent.Status == 200 ? Newest[0]["answers"].get<std::string>() : Sent.Error();
+	}
+
+	void RuleTests()
+	{
+		Run("website forms: a question that waits for an answer is needed once that is given, and not kept before", []
+		{
+			const FFormWorld World(ParseJson(R"({"id": "f1", "type": "form", "list": [
+			{"title": "Size", "kind": "one", "choices": "Small\nLarge", "key": "size"},
+			{"title": "Step", "kind": "step"},
+			{"title": "Mail", "kind": "email", "needed": true, "if_key": "size", "if_how": "is", "if_what": "Large"}]})"));
+			CHECK_EQ(Taken(World, FJsonDoc::array({"Small", ""})), std::string("Size\nSmall"));
+			// Whatever is sent for what was not asked, even what no answer could be, is not looked at.
+			for (const FJsonDoc& Odd : {FJsonDoc("mia@example.com"), FJsonDoc("none"), FJsonDoc(7), FJsonDoc(nullptr), FJsonDoc::array({"a"}), FJsonDoc(std::string(20000, 'x'))})
+			{
+				CHECK_EQ(Taken(World, FJsonDoc::array({"Small", Odd})), std::string("Size\nSmall"));
+			}
+			CHECK(World.Messages(World.Writer)[0]["email"] == "");
+			const FRemote Open = Send(FJsonDoc::array({"Large", " "}));
+			CHECK(Open.Status == 422 && Open.Error() == "\"Mail\" is still open." && Open.Body["error"]["question"] == 1);
+			CHECK_EQ(Taken(World, FJsonDoc::array({"Large", "mia@example.com"})), std::string("Size\nLarge\n\nMail\nmia@example.com"));
+			CHECK_EQ(Taken(World, FJsonDoc::array({"", "mia@example.com"})), std::string("Nothing is filled in yet."));
+		});
+
+		Run("website forms: a question waits for a choice, for another one, for any answer or for none", []
+		{
+			const FFormWorld World(ParseJson(R"({"id": "f1", "type": "form", "list": [
+			{"title": "Extras", "kind": "many", "choices": "Bell\nBell and lock\nLock", "key": "x"},
+			{"title": "Is", "if_key": "x", "if_how": "is", "if_what": "Bell"},
+			{"title": "Not", "if_key": "x", "if_how": "not", "if_what": "Bell"},
+			{"title": "Any", "if_key": "x", "if_how": "any"},
+			{"title": "None", "if_key": "x", "if_how": "none"},
+			{"title": "Plain", "if_key": "x", "if_what": "Lock"}]})"));
+			const auto Asked = [&](const FJsonDoc& Extras)
+			{
+				std::string Out;
+				const std::string Said = "\n" + Taken(World, FJsonDoc::array({Extras, "1", "1", "1", "1", "1"})) + "\n";
+				for (const char* const Title : {"Is", "Not", "Any", "None", "Plain"})
+				{
+					Out += Has(Said, "\n" + std::string(Title) + "\n1\n") ? std::string(Title) + " " : "";
+				}
+				return Out;
+			};
+			CHECK_EQ(Asked(FJsonDoc::array()), std::string("Not None "));
+			CHECK_EQ(Asked(FJsonDoc::array({"Bell"})), std::string("Is Any "));
+			CHECK_EQ(Asked(FJsonDoc::array({"Bell and lock"})), std::string("Not Any "));
+			CHECK_EQ(Asked(FJsonDoc::array({"Bell and lock", "Bell", "Lock"})), std::string("Is Any Plain "));
+		});
+
+		Run("website forms: a question waits for a tick, or for there being none", []
+		{
+			const FFormWorld World(ParseJson(R"({"id": "f1", "type": "form", "list": [
+			{"title": "Tick", "kind": "yes", "key": "t"},
+			{"title": "Is", "if_key": "t", "if_how": "is", "if_what": "yes"},
+			{"title": "Not", "if_key": "t", "if_how": "not", "if_what": "yes"}]})"));
+			CHECK_EQ(Taken(World, FJsonDoc::array({"yes", "1", "1"})), std::string("Tick\nYes\n\nIs\n1"));
+			CHECK_EQ(Taken(World, FJsonDoc::array({"", "1", "1"})), std::string("Not\n1"));
+		});
+
+		Run("website forms: who was not asked a question answered nothing to the ones that wait for it", []
+		{
+			const FFormWorld World(ParseJson(R"({"id": "f1", "type": "form", "list": [
+			{"title": "A", "kind": "one", "choices": "1\n2", "key": "a"},
+			{"title": "B", "kind": "one", "choices": "1\n2", "key": "b", "if_key": "a", "if_what": "1"},
+			{"title": "Is", "if_key": "b", "if_what": "1"},
+			{"title": "Not", "if_key": "b", "if_how": "not", "if_what": "1"},
+			{"title": "None", "if_key": "b", "if_how": "none"}]})"));
+			CHECK_EQ(Taken(World, FJsonDoc::array({"1", "1", "x", "x", "x"})), std::string("A\n1\n\nB\n1\n\nIs\nx"));
+			CHECK_EQ(Taken(World, FJsonDoc::array({"1", "2", "x", "x", "x"})), std::string("A\n1\n\nB\n2\n\nNot\nx"));
+			CHECK_EQ(Taken(World, FJsonDoc::array({"2", "1", "x", "x", "x"})), std::string("A\n2\n\nNone\nx"));
+		});
+
+		Run("website forms: the page tells the script by numbers when a question is asked, and people in words", []
+		{
+			const FJsonDoc Form = ParseJson(R"({"id": "f1", "type": "form", "list": [
+			{"title": "First", "kind": "step"},
+			{"title": "Size <cm>", "kind": "one", "choices": "Small\nLarge", "key": "secretkey"},
+			{"title": "Tick", "kind": "yes", "key": "tickkey"},
+			{"title": "Is", "needed": true, "if_key": "secretkey", "if_what": "Large"},
+			{"title": "Not", "kind": "yes", "needed": true, "if_key": "secretkey", "if_how": "not", "if_what": "Small"},
+			{"title": "Any", "kind": "many", "choices": "a", "needed": true, "if_key": "secretkey", "if_how": "any"},
+			{"title": "None", "if_key": "secretkey", "if_how": "none"},
+			{"title": "Ticked", "if_key": "tickkey", "if_what": "yes"},
+			{"title": "Unticked", "if_key": "tickkey", "if_how": "none"}]})");
+			const FFormWorld World(Form);
+			const std::string Page = Visit("/site").Body;
+			const std::string Editor = World.Drawn(PageOf(FJsonDoc::array({Form})));
+			for (const char* const Part : {
+					 R"(<div class="question" data-kind="line" data-if="0" data-how="is" data-what="1" data-needed><label for="f1-3">Is<i aria-hidden="true"> *</i></label><input id="f1-3" type="text"><noscript><small class="only-after">Only if your answer to &quot;Size &lt;cm&gt;&quot; is &quot;Large&quot;.</small></noscript></div>)",
+					 R"(data-kind="yes" data-if="0" data-how="not" data-what="0" data-needed><label class="tick"><input type="checkbox"><span>)",
+					 R"(is not &quot;Small&quot;.</small>)",
+					 R"(<fieldset class="question" data-kind="many" data-if="0" data-how="any"><legend>)",
+					 R"(<small class="only-after">Only if you answered &quot;Size &lt;cm&gt;&quot;.</small>)",
+					 R"( data-if="0" data-how="none"><label)",
+					 R"(Only if you did not answer &quot;Size &lt;cm&gt;&quot;.)",
+					 R"( data-if="1" data-how="is"><label)",
+					 R"(Only if you ticked &quot;Tick&quot;.)",
+					 R"( data-if="1" data-how="none"><label)",
+					 R"(Only if you did not tick &quot;Tick&quot;.)",
+				 })
+			{
+				CHECK(Has(Page, Part));
+			}
+			// What is long is named by its first hundred letters.
+			std::string Hundred;
+			for (int Nth = 0; Nth < 100; ++Nth)
+			{
+				Hundred += "é";
+			}
+			const auto Named = [&](const std::string& Title, const std::string& Choice)
+			{
+				FJsonDoc Long = Form;
+				Long["list"][1]["title"] = Title;
+				Long["list"][1]["choices"] = "Small\n" + Choice;
+				Long["list"][3]["if_what"] = Choice;
+				return World.Drawn(PageOf(FJsonDoc::array({Long})));
+			};
+			CHECK(Has(Named(Hundred, Hundred), "answer to &quot;" + Hundred + "&quot; is &quot;" + Hundred + "&quot;."));
+			CHECK(Has(Named(Hundred + "é", Hundred + "é"), "answer to &quot;" + Hundred + "…&quot; is &quot;" + Hundred + "…&quot;."));
+			CHECK(!Has(Page, "secretkey") && !Has(Page, "tickkey") && !Has(Editor, "secretkey"));
+			CHECK(Has(Editor, R"(<input id="f1-3" type="text"><small class="only-after">Only if your)") && !Has(Editor, "<noscript>"));
+		});
+
+		Run("website forms: a rule that cannot be followed asks its question, whatever came past every check", []
+		{
+			const FFormWorld World(ParseJson(R"({"id": "f1", "type": "form", "list": [{"title": "Later"}]})"));
+			for (const char* const Lines : {
+					 R"([{"title": "Asked", "if_key": "k", "if_how": "any"}, {"title": "K", "key": "k"}])",                               // only a later one has it
+					 R"([{"title": "Asked", "key": "k", "if_key": "k", "if_how": "any"}, {"title": "K"}])",                               // itself
+					 R"([{"title": "K", "kind": "one", "choices": "a", "key": "k"}, {"title": "Asked", "if_key": "k", "if_what": "b"}])", // no such choice
+					 R"([{"title": "K", "key": "k"}, {"title": "Asked", "if_key": "k", "if_what": ""}])",                                 // nothing to choose from
+					 R"([{"title": "K", "kind": "yes", "key": "k"}, {"title": "Asked", "if_key": "k", "if_what": "no"}])",
+					 R"([{"title": "K", "kind": "step", "key": "k"}, {"title": "K"}, {"title": "Asked", "if_key": "k", "if_how": "any"}])", // a step is no question
+				 })
+			{
+				PutRaw("website_page", World.Home, "content", FValue(std::string_view(PageOf(FJsonDoc::array({{{"id", "f1"}, {"type", "form"}, {"list", ParseJson(Lines)}}})).dump())));
+				CHECK(!Has(Visit("/site").Body, "data-if"));
+				CHECK(Has(Taken(World, FJsonDoc::array({"", "x"})) + Taken(World, FJsonDoc::array({"x", ""})), "Asked\nx"));
+			}
+		});
+	}
+
 	void InboxTests()
 	{
+		Run("website forms: a form on a page hidden from search engines is taken as any other", []
+		{
+			const FFormWorld World;
+			CHECK_EQ(On(World.Writer, "website.page", "write", {{"ids", {World.Home}}, {"values", {{"is_unlisted", true}}}}).Error(), std::string());
+			CHECK_EQ(Send(GoodAnswers()).Status, 200);
+			CHECK_EQ(World.Messages(World.Writer).size(), 1U);
+		});
+
 		Run("website forms: editors alone read the messages, and nobody writes one from inside", []
 		{
 			const FFormWorld World;
@@ -364,6 +599,13 @@ namespace
 			}
 			CHECK(On(World.Writer, "website.message", "create", {{"values", {{"name", "x"}, {"answers", "y"}}}}).Status != 200);
 			CHECK_EQ(On(World.Writer, "website.message", "write", {{"ids", {Id}}, {"values", {{"is_done", true}}}}).Status, 200);
+			const FJsonDoc Before = FFormWorld::Messages(World.Writer);
+			for (const char* Said : {"name", "person", "email", "phone", "answers", "path"})
+			{
+				CHECK_EQ(On(World.Writer, "website.message", "write", {{"ids", {Id}}, {"values", {{Said, "Other words"}}}}).Error(), std::string("What a visitor wrote stays as it was sent."));
+			}
+			CHECK_EQ(On(World.Writer, "website.message", "write", {{"ids", {Id}}, {"values", {{"email", Before[0]["email"]}}}}).Error(), std::string()); // nothing is changed by it
+			CHECK(World.Messages(World.Writer) == Before);
 			CHECK_EQ(On(World.Writer, "website.message", "unlink", {{"ids", {Id}}}).Status, 200);
 		});
 
@@ -385,7 +627,7 @@ namespace
 				const FRecordset Other = Base::Search(Env["res.partner"], FDomain{{.Field = "email", .OperatorCode = ST_EQ, .Value = "someone@example.com"}});
 				CHECK(Mia.Num() == 1 && Mia.Get("name").AsStr() == "Mia" && Mia.Get("phone").AsStr() == "+32 (0)2 555-01.00/1");
 				CHECK(Other.Num() == 1 && Other.Get("name").AsStr() == "someone@example.com");
-				CHECK_EQ(Base::SearchCount(Env["website.message"], {{"partner_id", ST_EQ, FValue::Ref(Mia.Id())}}), 2);
+				CHECK_EQ(Base::SearchCount(Env["website.message"], {{.Field = "partner_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Mia.Id())}}), 2);
 			});
 		});
 
@@ -432,6 +674,8 @@ namespace
 	{
 		SendingTests();
 		DrawingTests();
+		StepTests();
+		RuleTests();
 		InboxTests();
 	}
 } // namespace

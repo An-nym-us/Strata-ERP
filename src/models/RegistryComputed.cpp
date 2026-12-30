@@ -387,11 +387,49 @@ namespace Strata::Core
 			}
 		}
 
+		// A path the field is worked out from, and that links along it are read for that.
+		void TakeInput(FField& Field, const FField::FTargets& Path)
+		{
+			for (const auto& [Through, At] : Path)
+			{
+				Through->bLinksRead = Through->bLinksRead || Through->Fields.at(At).LinkedModel != nullptr; // untested (always so): links nothing is worked out through are then noted for nothing
+			}
+			Field.Inputs.push_back(Path);
+		}
+
+		// The fields one method sets are worked out together: from the paths of each of them.
+		void ShareInputs(FModelClass& Model)
+		{
+			std::map<uint32_t, std::set<FField::FTargets>> OfMethod;
+			for (const uint32_t Slot : Model.ComputedSlots)
+			{
+				const FField& Field = Model.Fields.at(Slot);
+				if (Field.Compute != 0) // a related field and a total have no method: each is worked out by itself
+				{
+					OfMethod[Field.Compute].insert(Field.Inputs.begin(), Field.Inputs.end());
+				}
+			}
+			for (const uint32_t Slot : Model.ComputedSlots)
+			{
+				FField& Field = Model.Fields.at(Slot);
+				if (Field.Compute != 0)
+				{
+					const std::set<FField::FTargets>& All = OfMethod.at(Field.Compute);
+					Field.Inputs.assign(All.begin(), All.end());
+				}
+				Field.bReadsOthers = std::ranges::any_of(Field.Inputs, [](const FField::FTargets& Path)
+				{
+					const FField& First = Path.front().first->Fields.at(Path.front().second);
+					return Path.size() > 1 || IsMany(First.Type) || (First.Computed() && !First.Stored()); // what is not stored may itself come from others
+				});
+			}
+		}
+
 		// Follows what a computed field says it depends on: `Reads` gets the fields its method may read, `Uses` the computed ones.
 		void FollowDepends(const FRegistry& Registry, const FFieldAt& Computed, std::set<FFieldAt>& Reads, std::map<FFieldAt, std::vector<FFieldAt>>& Uses)
 		{
 			FModelClass& Model = *Computed.first;
-			const FField& Field = Model.Fields.at(Computed.second);
+			FField& Field = Model.Fields.at(Computed.second);
 			for (const std::string& Path : Field.Depends)
 			{
 				const std::vector<FFieldAt> Steps = StepsOf(Registry, Computed.first, Path, WhereOf(Model, Field), Reads);
@@ -404,6 +442,7 @@ namespace Strata::Core
 					CheckTotal(Model, Field, Steps);
 				}
 				NotePath(Computed, Steps);
+				TakeInput(Field, Steps);
 				std::ranges::copy_if(Steps, std::back_inserter(Uses[Computed]), [](const FFieldAt& Step)
 				{ return Step.first->Fields.at(Step.second).Computed(); });
 			}
@@ -441,6 +480,7 @@ namespace Strata::Core
 				FollowDepends(Registry, {&Model, Slot}, MayRead[Field.Compute], Uses);
 			}
 			MarkUndeclared(&Model, MayRead);
+			ShareInputs(Model);
 		}
 		RefuseCircles(Uses);
 		NoteAddedUp(Registry, Uses);

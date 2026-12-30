@@ -167,7 +167,7 @@
 .view-tree-row:hover { background: var(--hover); }
 /* Rainbow guides: each level of the tree its own colour, the same as its tags, six in turn, so a deep tree reads level by level. */
 .view-tree-row::before { content: ''; position: absolute; top: 0; bottom: 0; left: 8px; width: calc(var(--depth, 0) * 18px); pointer-events: none; opacity: 0.55; background-image: repeating-linear-gradient(to right, var(--series-1) 0 1px, transparent 1px 18px, var(--series-2) 18px 19px, transparent 19px 36px, var(--series-3) 36px 37px, transparent 37px 54px, var(--series-4) 54px 55px, transparent 55px 72px, var(--series-5) 72px 73px, transparent 73px 90px, var(--series-6) 90px 91px, transparent 91px 108px); }
-.view-tree-row.view-tree-found { background: var(--accent-soft); }
+.view-tree-row.view-tree-found, .view-tree-row.view-tree-picked { background: var(--accent-soft); }
 .view-tree-row.view-tree-current { box-shadow: inset 2px 0 0 var(--accent); }
 .view-tree-fold, .view-tree-fold-space { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; }
 .view-tree-fold { margin: 1px 0 0; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--ink-soft); font: inherit; line-height: 1; cursor: pointer; }

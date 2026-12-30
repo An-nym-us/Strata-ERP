@@ -12,7 +12,7 @@ import { inTurn } from '../../client/src/shared/in-turn.js'
 const own = mkdtempSync(join(tmpdir(), 'strata-runner-test-'))
 Object.assign(process.env, { TEMP: own, TMP: own, TMPDIR: own })
 process.env.STRATA_TEST_JOBS = '1'
-const { byLine, giveBack, outcomeOf, runOnce, saidOfFailure, saidOfSkips, sanitizerSaid, testFailed } = await import('../tests.mjs')
+const { byLine, giveBack, outcomeOf, partOf, runOnce, saidOfFailure, saidOfSkips, sanitizerSaid, testFailed } = await import('../tests.mjs')
 
 // Every test here stands on its own: what several need is made before the first.
 const notAProgram = join(own, 'not-a-program.exe')
@@ -115,4 +115,13 @@ test('a test has 900 seconds of processor time, or as many as STRATA_TEST_SECOND
   }).stdout.trim()
   assert.equal(limitWith(''), '900000')
   assert.equal(limitWith('2700'), '2700000')
+})
+
+test('the parts of a run hold every test once between them, shared out one by one; what names no part is refused', () => {
+  const list = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+  assert.deepEqual([1, 2, 3].map((part) => partOf(`${part}/3`, list)), [['a', 'd', 'g'], ['b', 'e'], ['c', 'f']])
+  assert.deepEqual(partOf('1/1', list), list)
+  for (const wrong of [undefined, '', '2', '0/3', '4/3', '1/0', '1/3x', '-1/3', '1.5/3']) {
+    assert.throws(() => partOf(wrong, list), /is no part/u)
+  }
 })

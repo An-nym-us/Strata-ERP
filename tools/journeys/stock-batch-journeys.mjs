@@ -1,7 +1,39 @@
 // Batch picking in a real browser (tools/journeys/journeys.mjs): two transfers go in one batch, the picker starts it,
 // takes one stop with one press on its card and part of the other, and the round is validated: it asks once about the rest.
+// And a wave: one of two products of a transfer goes on a round of its own, chosen in the list of goods to pick.
 import { actionsOf } from './journeys.mjs'
 import { pressing } from './stock-package-journeys.mjs'
+
+// Goods picked by hand from the list of what is held, put on a wave.
+async function makeWave({ page, boss, ask, until, press }, { way, transferOf, make, call }) {
+  page.at('the goods to pick')
+  if (!way) {
+    page.wrong('the menu Goods to Pick is not there after Batch Transfers was turned on')
+    return
+  }
+  const [waved, kept] = [await make('product.product', { name: 'Waved lamp' }), await make('product.product', { name: 'Waved stand' })]
+  await call('stock.picking', 'button_validate', [await transferOf('incoming', [[waved, 5], [kept, 5]])])
+  const transfer = await transferOf('outgoing', [[waved, 2], [kept, 1]])
+  const row = `[...document.querySelectorAll('tbody tr')].find((one) => one.textContent.includes('Waved lamp'))`
+  await page.go(`/a/${way.id}?v=list&q=Waved`)
+  await until('the waved goods in the list', () => page.run(`!!${row}`))
+  await page.look('.page .cp')
+  await page.run(`${row}.querySelector('td.check input').click()`)
+  await press('Add to Wave', '.cp .btn')
+  await until('the window with what goes', () => page.run(`document.querySelector('.dialog')?.textContent.includes('Waved lamp')`))
+  await page.look('.dialog')
+  if (await page.run(`document.querySelector('.dialog').textContent.includes('Waved stand')`)) {
+    page.wrong('the window names goods that were not chosen')
+  }
+  await press('Add to Wave', '.dialog .btn')
+  await until('the wave to be open', () => page.run(`!document.querySelector('.dialog') && !!document.querySelector('.form-body') && document.body.innerText.includes('Is a Wave')`))
+  await page.look('.form-body')
+  const lines = (await ask(boss, '/models/stock.move.line/search_read', { domain: [['product_id', 'in', [waved, kept]], ['state', '=', 'assigned']], fields: ['product_id', 'picking_id'] })).records
+  const at = (product) => lines.find((one) => one.product_id.id === product)?.picking_id.id
+  if (at(kept) !== transfer || !at(waved) || at(waved) === transfer) {
+    page.wrong('the chosen goods did not leave their transfer alone')
+  }
+}
 
 export async function pickBatch({ page, boss, ask, until }) {
   page.at('the batches of Inventory')
@@ -60,4 +92,5 @@ export async function pickBatch({ page, boss, ask, until }) {
   }
   // Another stays open, with its transfers: the walk of every screen finds a batch and deliveries that have lines.
   await call('stock.picking', 'action_put_in_batch', [await transferOf('outgoing', [[goods[1], 2]]), await transferOf('outgoing', [[goods[1], 1]])])
+  await makeWave({ page, boss, ask, until, press }, { way: ways.find((one) => one.way === 'Inventory / Operations / Goods to Pick'), transferOf, make, call })
 }

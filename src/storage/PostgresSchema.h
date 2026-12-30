@@ -6,6 +6,8 @@
 #include "storage/PostgresStatements.h"
 #include "storage/RenamedColumns.h"
 
+#include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -31,6 +33,8 @@ namespace Strata::Core
 		void DeleteStored(const FStoredParts& Parts);
 		void NoteMovesDone(const std::vector<FMovedColumn>& Moved);
 		std::vector<std::string> NamesOfColumn(const std::string& Table, const std::string& Column);
+		std::map<std::string, std::map<std::string, EColumnSort>> ColumnSorts();
+		void ChangeColumn(const FColumnChange& Change, const std::function<void()>& Check);
 		void EnsureReference(const std::string& Table, const std::string& Column, const std::string& Target, uint32_t Ondelete);
 		void DropReference(const std::string& Table, const std::string& Column);
 		void EnsureIndex(const std::string& Table, const std::string& Column, bool bAnyPart);
@@ -47,6 +51,9 @@ namespace Strata::Core
 		void CopyRenamed(const std::vector<FMovedColumn>& Moved);
 		void CarryOver(const FMovedColumn& One);
 		void StopCarrying(const std::string& Table, const std::string& From);
+		// The names a question about one column of a table finds: "$1" is the table, "$2" the column.
+		std::vector<std::string> NamesOn(const FColumnChange& Change, FSqlView Question);
+		void DropWhatStandsOn(const FColumnChange& Change);
 		std::string AnyPartSchema();
 		bool IsWatched(const std::string& Table, const std::set<std::string>& Columns);
 		std::vector<std::string> CountersNamed(const std::vector<std::string>& Starts);

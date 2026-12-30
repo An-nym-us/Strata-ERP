@@ -2,7 +2,12 @@
 import { markRaw } from 'vue'
 
 import { ask } from './kit/ask.js'
+import { side as apps } from './apps/side.js'
+import { side as dashboards } from './dashboards/side.js'
+import { side as automations } from './flows/side.js'
 import { side as screens } from './screens/side.js'
+
+const OWN = { screens, apps, dashboards, automations } // by their keys (Side.h); one the server does not name is not shown
 
 // Everything of another app's comes from this server, as its address says.
 // review: whether "of this origin" is enough to be run as a program here, as files people upload come from it too
@@ -20,7 +25,7 @@ export async function startSide(one) {
     if (one.style && here(one.style)) {
       document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: one.style }))
     }
-    const make = one.module && here(one.module) ? (await import(/* @vite-ignore */ one.module)).side : screens
+    const make = one.module && here(one.module) ? (await import(/* @vite-ignore */ one.module)).side : OWN[one.key]
     giveOwn(one, make())
   }
 }

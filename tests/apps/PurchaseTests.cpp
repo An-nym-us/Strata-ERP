@@ -66,14 +66,13 @@ namespace
 			});
 		});
 
-		Run("purchase: a line is refused in a unit of another kind, below zero, and for what is not bought", []
+		Run("purchase: a line is refused in a unit of another kind and for what is not bought", []
 		{
 			const FPurchaseWorld World;
 			AsSystem([&](FEnv& Env)
 			{
 				const st_id Kilo = Env.Ref("stock.uom_kg").Id();
 				CHECK_ERROR("Lamp is not measured in kg", World.Request(Env, {{.Product = World.Product, .Quantity = 1, .Price = 1, .Unit = Kilo}}));
-				CHECK_ERROR("less than nothing", World.Request(Env, {{.Product = World.Product, .Quantity = -1}}));
 				const FRecordset Order = World.Request(Env, {{.Product = World.Product, .Quantity = 0}, {.Product = World.Product, .Quantity = 2, .Price = 5, .Unit = World.Dozens}});
 				const FRecordset Line = LinesOf(Order)[1];
 				CHECK_EQ(Line.Related("uom_id").Id(), World.Dozens);
@@ -205,6 +204,60 @@ namespace
 				Away.Call(Purchase::ConfirmOrder);
 				CHECK_EQ(StateOf(Away), "purchase");
 			});
+		});
+
+		// Odoo's test_01_check_double_validation, with the amount itself beside it
+		Run("purchase: an order worth as much as the company says waits for a Purchase administrator, in the company's own money", []
+		{
+			const FPurchaseWorld World;
+			const auto Settle = [&](const FJsonDoc& Values)
+			{ CHECK_EQ(On(World.AsAdmin, "res.config.settings", "call/set_values", FJsonDoc{{"args", FJsonDoc::array({Values})}}).Status, 200); };
+			const auto StateNow = [&](st_id Order)
+			{
+				std::string State;
+				AsSystem([&](const FEnv& Env)
+				{ State = StateOf(OrderIn(Env, Order)); });
+				return State;
+			};
+			const auto Asked = [&](double Price)
+			{ return World.KeptRequest({{.Product = World.Product, .Quantity = 2, .Price = Price}}); };
+			const auto Confirmed = [&](st_id Order)
+			{
+				CHECK_EQ(Press(World.AsBuyer, "button_confirm", Order).Status, 200);
+				return StateNow(Order);
+			};
+			CHECK_EQ(Confirmed(Asked(5000)), "purchase"); // nothing is asked until the company says so
+			Settle({{"po_order_approval", true}, {"po_double_validation_amount", 100.0}});
+			CHECK_EQ(Confirmed(Asked(49.99)), "purchase");
+			const st_id Large = Asked(50);
+			CHECK_EQ(Confirmed(Large), "to approve");
+			CHECK_EQ(Confirmed(Large), "to approve");
+			CHECK_EQ(Press(World.AsBuyer, "button_approve", Large).Status, 403);
+			CHECK_EQ(StateNow(Large), "to approve");
+			AsSystem([&](const FEnv& Env)
+			{ CHECK(OrderIn(Env, Large).Related("picking_ids").IsEmpty()); });
+			CHECK_EQ(Press(World.AsAdmin, "button_approve", Large).Status, 200);
+			CHECK_EQ(StateNow(Large), "purchase");
+			AsSystem([&](const FEnv& Env)
+			{
+				CHECK_EQ(OrderIn(Env, Large).Related("picking_ids").Num(), 1U);
+				CHECK(!OrderIn(Env, Large).Get("date_approve").IsNull());
+			});
+			const st_id Own = Asked(50);
+			CHECK_EQ(Press(World.AsAdmin, "button_confirm", Own).Status, 200);
+			CHECK_EQ(StateNow(Own), "purchase"); // who may approve need not ask themself
+			// 90 in a currency of which one is worth two of the company's: 180 of its own
+			const st_id Foreign = Asked(45);
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Coins = Base::Create(Env["res.currency"], Env.Vals({{"name", "ZZD"}, {"symbol", "Z"}}));
+				Base::Create(Env["res.currency.rate"], Env.Vals({{"currency_id", FValue::Ref(Coins.Id())}, {"rate", 0.5}, {"name", FValue(FDateValue::Of(2026, 1, 1))}, {"company_id", FValue::Ref(World.Company)}}));
+				Base::Write(OrderIn(Env, Foreign), Env.Vals({{"currency_id", FValue::Ref(Coins.Id())}}));
+				Env.Commit();
+			});
+			CHECK_EQ(Confirmed(Foreign), "to approve");
+			CHECK_EQ(Press(World.AsBuyer, "button_cancel", Foreign).Status, 200);
+			CHECK_EQ(StateNow(Foreign), "cancel");
 		});
 
 		Run("purchase: an order is delivered to an operation that receives, of its own company", []
@@ -376,12 +429,12 @@ namespace
 			CHECK_EQ(Press(World.AsBuyer, "action_mark_sent", Order).Status, 200);
 			IsPrintedAs("Request for Quotation", 4, 0);
 			CHECK_EQ(Press(World.AsBuyer, "button_confirm", Order).Status, 200);
-			IsPrintedAs("Purchase Order", 7, 1);
+			IsPrintedAs("Purchase Order", 6, 1); // its Discount is left out while no line has one
 			CHECK_EQ(Press(World.AsBuyer, "button_lock", Order).Status, 200);
-			IsPrintedAs("Purchase Order", 7, 1);
+			IsPrintedAs("Purchase Order", 6, 1);
 			CHECK_EQ(Press(World.AsAdmin, "button_unlock", Order).Status, 200);
 			CHECK_EQ(Press(World.AsBuyer, "button_cancel", Order).Status, 200);
-			IsPrintedAs("Cancelled Order", 7, 1);
+			IsPrintedAs("Cancelled Order", 6, 1);
 			CHECK_EQ(On(World.AsClerk, "purchase.order", "print", FJsonDoc{{"ids", {Order}}, {"document", Document}}).Status, 404);
 		});
 	}

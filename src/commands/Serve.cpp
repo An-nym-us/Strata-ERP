@@ -16,6 +16,7 @@
 #include "basics/Crypto.h"
 #include "basics/OutsideText.h"
 #include "basics/Text.h"
+#include "basics/Version.h"
 #include "crashes/CrashCatcher.h"
 #include "databases/DatabaseServers.h"
 #include "jobs/Jobs.h"
@@ -428,12 +429,12 @@ namespace Strata::Commands
 		std::vector<Crashes::FCrashReport> Out;
 		if (Options.Files.empty())
 		{
-			Crashes::CatchCrashesIntoLog(STRATA_RELEASE);
+			Crashes::CatchCrashesIntoLog(std::string("strata@") + Core::StrataVersion);
 			return Out;
 		}
 		const std::filesystem::path Folder = Core::PathFrom(Options.Files);
 		Out = Crashes::TakeEndedCrashes(Folder);
-		Crashes::CatchCrashesInto(Folder, STRATA_RELEASE);
+		Crashes::CatchCrashesInto(Folder, std::string("strata@") + Core::StrataVersion);
 		for (const Crashes::FCrashReport& Ended : Out)
 		{
 			std::cerr << "strata: a server that kept its files here ended before with " << Core::PlainText(Ended.Type, Core::EReader::Log) << ": the report is report-" << Ended.Id << ".json in " << Core::Utf8Of(Folder / "crashes") << "\n";

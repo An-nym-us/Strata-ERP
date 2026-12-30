@@ -76,6 +76,8 @@ namespace Strata::Core
 		std::vector<st_name> Related{};     // a related field: the path it reads
 		std::vector<st_name> SumOf{};       // a total: the list of children, then the number added up (none: they are counted)
 		std::vector<std::string> Depends{}; // the paths the value is worked out from, as declared
+		std::vector<FTargets> Inputs{};     // the same field by field, with those of every field its method sets beside it
+		bool bReadsOthers = false;          // some of them are another record's, a list of records, or a value that is not stored
 		std::string InverseName{};          // the method that takes a value given for a computed field
 		std::vector<st_name> ContextKeys{}; // a computed field that is not stored: context values it is worked out from
 		std::vector<st_name> AddsUp{};      // the same: the models whose records it adds up (DependsOnModels)

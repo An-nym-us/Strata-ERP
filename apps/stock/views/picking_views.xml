@@ -152,6 +152,7 @@
                     <button name="action_validate" string="Validate" type="object" class="btn-primary" invisible="state in ('draft', 'done', 'cancel') or must_ask_approval or approval_state == 'to_approve'" help="The stock is where it goes from now on. When less is ready than was asked for, or goods are past their expiration date, you are asked first."/>
                     <button name="action_assign" string="Check Availability" type="object" invisible="state not in ('confirmed', 'waiting', 'assigned') or availability == 'full'" help="Hold back the stock that is free now for this transfer."/>
                     <button name="do_unreserve" string="Unreserve" type="object" invisible="state not in ('confirmed', 'waiting', 'assigned') or availability == 'none'" help="Let go of the stock held back for this transfer. What is picked stays."/>
+                    <button name="action_split_transfer" string="Split" type="object" invisible="state not in ('confirmed', 'waiting', 'assigned') or availability != 'partial'" help="What is ready stays on this transfer. The rest goes to a new one, and waits there."/>
                     <button name="action_cancel" string="Cancel" type="object" invisible="state in ('done', 'cancel')" confirm="Cancel this transfer? The stock held back for it is let go of."/>
                     <field name="state" widget="statusbar"/>
                     <field name="has_expired_lots" groups="stock.group_production_lot" invisible="1"/>

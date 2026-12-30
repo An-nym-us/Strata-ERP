@@ -1,10 +1,19 @@
-// What the tests of the website share: its editors and a reader, asking as each of them, and pages to begin from, one of which
-// holds a piece of every kind.
+// What the tests of the website share: its editors and a reader, asking as each of them, pages to begin from, one of which
+// holds a piece of every kind, the looks there are, and how well a colour is read on another.
 #pragma once
 
+#include "Harness.h"
+#include "Strata/Base.h"
+#include "Strata/Server.h"
 #include "worlds/LoginWorld.h"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace WebsiteTests
 {
@@ -12,6 +21,16 @@ namespace WebsiteTests
 	inline Strata::Server::FReply Visit(const std::string& Path, const Strata::Server::FHeaders& Who = {})
 	{
 		return Strata::Server::Handle("GET", Path, "", Who);
+	}
+
+	// The mark of the first form on the page at `Path` ("" for the front page), as its script sends it along with the answers.
+	// `Query`: what stands behind the "?" of the address.
+	inline std::string EditionAt(const std::string& Path, const std::string& Query = "")
+	{
+		const std::string Page = Visit("/site/" + Path, {{Strata::Server::QueryString, Query}}).Body;
+		const std::string Mark = "data-edition=\"";
+		const size_t At = Page.find(Mark);
+		return At == std::string::npos ? std::string() : Page.substr(At + Mark.size(), 8);
 	}
 
 	// A method of the versions of a page, or of what all pages share, called as a browser does.
@@ -57,14 +76,52 @@ namespace WebsiteTests
 		return AskAs(Who, "POST", "/api/website/draw", {{"page", Page}, {"content", Content}, {"site", Shared}});
 	}
 
+	// The looks an editor chooses from (editor/src/looks.js), as their addresses say them.
+	inline constexpr std::array<const char*, 10> Looks{{"1f5c4a-8fb996-f2b441-fbf7ee-1b2a26-georgia-segoe-14-48", "cf3a29-2b4c7e-ffd23f-ffffff-1a1d29-arialblack-arial-2-48", "14507a-6fb7c9-ff9b54-f3f8fa-10293a-trebuchet-segoe-22-48", "6b2d5c-c98bb9-f0c808-fdf6fa-2b1526-palatino-segoe-18-48", "5ee0b5-4657b8-ff6b9a-12151f-eef1fa-bahnschrift-segoe-10-48", "2c2c2c-a8a29a-d9573b-f6f4ef-1c1b19-times-georgia-0-48", "a8321e-7a9e4a-f5b13d-fff9f0-33190f-cambria-verdana-26-48", "0f766e-99d5c9-f97362-f1fbf8-0f2f2b-segoe-segoe-30-48", "e07a1f-4b5563-ffc857-f4f4f2-1f2328-franklin-arial-4-48", "3056d3-9bc4ff-ffb020-f7faff-141c3a-century-segoe-16-48"}};
+
+	// What a visitor gets of the page, or what is in `<main>` or `<header>` of it.
+	inline std::string InTag(const std::string& Html, const std::string& Tag)
+	{
+		const size_t From = Html.find("<" + Tag);
+		const size_t To = Html.find("</" + Tag + ">", From);
+		return From == std::string::npos || To == std::string::npos ? std::string() : Html.substr(From, To - From);
+	}
+
+	// `Text`, or what was drawn instead: so a check that fails shows both.
+	inline std::string Drawn(const std::string& Html, const std::string& Text)
+	{
+		return Has(Html, Text) ? Text : Html;
+	}
+
+	// How bright a colour is to the eye, from 0 to 1 (WCAG 2, "relative luminance").
+	inline double Brightness(const std::string& Colour)
+	{
+		double Sum = 0;
+		for (const auto& [At, Weight] : {std::pair{size_t{1}, 0.2126}, std::pair{size_t{3}, 0.7152}, std::pair{size_t{5}, 0.0722}})
+		{
+			const double Part = std::stoi(Colour.substr(At, 2), nullptr, 16) / 255.0;
+			Sum += Weight * (Part <= 0.03928 ? Part / 12.92 : std::pow((Part + 0.055) / 1.055, 2.4));
+		}
+		return Sum;
+	}
+
+	// How well one colour is read on another (WCAG 2): words need 4.5.
+	inline double Contrast(const std::string& One, const std::string& Other)
+	{
+		const double First = Brightness(One) + 0.05;
+		const double Second = Brightness(Other) + 0.05;
+		return std::max(First, Second) / std::min(First, Second);
+	}
+
 	// Two users with the editor's role on top of their own, and one who is a user and no more.
 	struct FWebsiteWorld : FLoginWorld
 	{
 		st_id Home = 0, Site = 0; // the first page, and what all pages share
 		Strata::Server::FHeaders Writer{}, Second{}, Reader{};
 
-		FWebsiteWorld() noexcept(false)
-			: FLoginWorld(true, {"sale", "thide", "website"})
+		// `More`: apps beside the website, which bring something to it.
+		explicit FWebsiteWorld(const FStrings& More = {}) noexcept(false)
+			: FLoginWorld(true, WithMore({"sale", "thide", "website"}, More))
 		{
 			AsSystem([&](Strata::FEnv& Env)
 			{
@@ -85,6 +142,11 @@ namespace WebsiteTests
 		FWebsiteWorld(FWebsiteWorld&&) = delete;
 		FWebsiteWorld& operator=(FWebsiteWorld&&) = delete;
 		~FWebsiteWorld() = default;
+		static FStrings WithMore(FStrings Apps, const FStrings& More)
+		{
+			Apps.insert(Apps.end(), More.begin(), More.end());
+			return Apps;
+		}
 
 		// Publishes this content for the page as the writer, on top of version `Based`.
 		void Release(st_id Page, const FJsonDoc& Content, int Based) const
@@ -104,13 +166,22 @@ namespace WebsiteTests
 			return FJsonDoc::parse(AskShared(Writer, "work_on", FJsonDoc::array({Site})).Body.at("result").get<std::string>()).at("content");
 		}
 		// The page as the editor is drawn it.
-		std::string Drawn(const FJsonDoc& Content, const FJsonDoc& With = nullptr) const
+		[[nodiscard]] std::string Drawn(const FJsonDoc& Content, const FJsonDoc& With = nullptr) const
 		{
 			const FRemote Answer = Draw(Writer, Home, Content, With);
 			CHECK_EQ(Answer.Error(), std::string());
 			return Answer.Status == 200 ? Answer.Body["html"].get<std::string>() : std::string();
 		}
 	};
+
+	// The page as a visitor gets it when this stands in the database, past every check.
+	inline std::string Shown(const FWebsiteWorld& World, const std::string& Content)
+	{
+		PutRaw("website_page", World.Home, "content", Strata::FValue(std::string_view(Content)));
+		const Strata::Server::FReply Page = Visit("/site");
+		CHECK_EQ(Page.Status, 200);
+		return Page.Body;
+	}
 
 	// A page with a few items, which the tests change at one place.
 	inline FJsonDoc GoodContent()
@@ -157,11 +228,12 @@ namespace WebsiteTests
 	{
 		return ParseJson(R"([
 			{"type": "title", "text": [{"t": "Our workshop"}], "size": "mid", "align": "middle"},
-			{"type": "words", "text": [{"t": "Plain, "}, {"t": "bold", "b": true}, {"t": " and "}, {"t": "both", "b": true, "i": true, "to": "https://example.com/"}], "align": "right"},
-			{"type": "button", "label": "Go", "to": "/site/more", "style": "spark", "align": "middle"},
-			{"type": "picture", "art": "bike", "alt": "A bicycle", "shape": "arch", "hover": "tilt", "to": "", "below": "Built here", "large": true},
-			{"type": "card", "title": "Cargo", "text": [{"t": "Carries a sofa."}], "art": "cargo", "icon": "heart", "mark": "1", "to": "/site/cargo", "fill": "soft"},
-			{"type": "ticks", "list": [{"title": "Light"}, {"title": "Quiet"}], "icon": "star"},
+			{"type": "words", "text": [{"t": "Plain, "}, {"t": "bold", "b": true}, {"t": " and "}, {"t": "both", "b": true, "i": true, "to": "https://example.com/", "new_tab": true}, {"t": ".", "u": true, "s": true, "size": "large", "colour": "main", "begins": "dot"}], "align": "right"},
+			{"type": "button", "label": "Go", "to": "/site/more", "style": "spark", "align": "middle", "size": "large", "wide": true, "icon": "star", "icon_after": true, "new_tab": true,
+				"list": [{"label": "More about it", "to": "/site/about", "style": "line", "icon": "heart", "icon_after": true, "new_tab": true}]},
+			{"type": "picture", "art": "bike", "alt": "A bicycle", "shape": "arch", "hover": "tilt", "to": "", "below": "Built here", "large": true, "fit": "whole", "phone_shape": "wide", "new_tab": true},
+			{"type": "card", "title": "Cargo", "text": [{"t": "Carries a sofa."}], "art": "cargo", "icon": "heart", "mark": "1", "to": "/site/cargo", "fill": "soft", "new_tab": true},
+			{"type": "ticks", "list": [{"title": "Light", "icon": "heart"}, {"title": "Quiet"}], "icon": "star"},
 			{"type": "number", "value": 1200, "before": "over ", "after": "+", "title": "bikes mended", "align": "middle"},
 			{"type": "bars", "list": [{"title": "Repairs", "share": 70}]},
 			{"type": "quote", "text": [{"t": "Rides like new."}], "who": "A rider", "art": "kids"},
@@ -171,22 +243,24 @@ namespace WebsiteTests
 			{"type": "questions", "list": [{"title": "How long?", "text": "Two days.\nOften one."}]},
 			{"type": "years", "list": [{"title": "1987", "text": "The first frame."}]},
 			{"type": "tabs", "list": [{"title": "Rent", "text": "By the day."}, {"title": "Buy", "text": "For good."}]},
-			{"type": "slides", "list": [{"art": "hills", "alt": "Hills", "title": "Out there", "to": "/site/rides"}], "moves": true},
-			{"type": "wall", "list": [{"art": "parts", "alt": "Parts", "title": "Spares", "to": ""}], "large": true},
+			{"type": "slides", "list": [{"art": "hills", "alt": "Hills", "title": "Out there", "to": "/site/rides"}], "moves": true, "fit": "whole"},
+			{"type": "wall", "list": [{"art": "parts", "alt": "Parts", "title": "Spares", "to": ""}], "large": true, "fit": "whole", "arrangement": "row", "beside": 3, "gap": "small", "shape": "plain"},
 			{"type": "compare", "art": "bike", "art2": "cargo", "alt": "Before and after"},
 			{"type": "film", "from": "youtube", "film": "abc_DEF-123", "title": "How a frame is made", "art": "workshop"},
 			{"type": "map", "place": "Mill Lane 1, Fernhill", "art": ""},
 			{"type": "countdown", "until": "2027-02-28 18:00", "over": "It has begun."},
 			{"type": "line", "style": "wave"},
-			{"type": "social", "list": [{"site": "Mastodon", "to": "https://example.com/@bikes"}], "align": "right"},
-			{"type": "share", "list": [{"way": "email"}]},
+			{"type": "social", "list": [{"site": "Mastodon", "to": "https://example.com/@bikes"}, {"site": "Other", "to": "/site/corner", "title": "Our corner"}], "align": "right", "looks": "both", "new_tab": true},
+			{"type": "share", "list": [{"way": "email"}], "looks": "signs"},
 			{"type": "badge", "title": "New", "fill": "spark", "align": "middle"},
 			{"type": "running", "title": "Open on Sundays in May"},
 			{"type": "contents", "heading": "On this page"},
 			{"type": "form", "name": "Repairs", "label": "Send it", "thanks": "Soon.", "to": "", "list": [
 				{"title": "Bike", "kind": "line", "hint": "Its make"}, {"title": "Story", "kind": "long"}, {"title": "Name", "kind": "name"}, {"title": "Mail", "kind": "email"},
-				{"title": "Phone", "kind": "phone"}, {"title": "Gears", "kind": "number"}, {"title": "Day", "kind": "date"}, {"title": "Size", "kind": "one", "choices": "Small"},
-				{"title": "Extras", "kind": "many", "choices": "Bell", "hint": "Any"}, {"title": "Agreed", "kind": "yes", "hint": "Please"}]}])");
+				{"title": "Phone", "kind": "phone"}, {"title": "Gears", "kind": "number"}, {"title": "Day", "kind": "date"}, {"title": "Size", "kind": "one", "choices": "Small", "key": "size"},
+				{"title": "Extras", "kind": "many", "choices": "Bell", "hint": "Any"}, {"title": "Agreed", "kind": "yes", "hint": "Please"},
+				{"title": "At last", "kind": "step", "hint": "Nearly there"}, {"title": "Colour", "kind": "line", "if_key": "size", "if_how": "any", "if_what": "Small"}]},
+			{"type": "icon", "icon": "star", "size": "big", "colour": "spark", "ground": "soft", "shape": "rounded", "align": "middle", "to": "/site/more", "new_tab": true, "alt": "Our best"}])");
 	}
 	// The piece of that kind.
 	inline FJsonDoc PieceOf(const char* Type)

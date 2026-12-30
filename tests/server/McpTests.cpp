@@ -25,7 +25,7 @@ namespace
 	constinit TOfTest<std::function<void(st_id)>> GBeforeWrite; // what the test does just before a reading that was read is changed
 } // namespace
 
-// A reading whose kept value is worked out from one that is worked out on every read.
+// A reading with a value worked out on every read, by a method that works out one to keep along with it.
 struct FMcpReading : TModel<FMcpReading>
 {
 	STRATA_MODEL_CLASS(FMcpReading)
@@ -34,7 +34,7 @@ struct FMcpReading : TModel<FMcpReading>
 	FInteger Base = Integer("base");
 	FText Note = Text("note");
 	FInteger Twice = Integer("twice").Compute("_compute_twice").Depends({"base"});
-	FInteger Kept = Integer("kept").Compute("_compute_kept").Depends({"twice"}).Store();
+	FInteger Kept = Integer("kept").Compute("_compute_twice").Depends({"base"}).Store();
 
 	STRATA_METHOD("write", OnWrite)
 	bool OnWrite_Implementation(FSuper Super, FVals Vals)
@@ -54,15 +54,7 @@ struct FMcpReading : TModel<FMcpReading>
 		for (const FRecordset& One : *this)
 		{
 			One.Set("twice", One.Get("base").AsInt() * 2);
-		}
-	}
-
-	STRATA_METHOD("_compute_kept", ComputeKept)
-	void ComputeKept_Implementation()
-	{
-		for (const FRecordset& One : *this)
-		{
-			One.Set("kept", One.Get("twice").AsInt() * 10);
+			One.Set("kept", One.Get("base").AsInt() * 20);
 		}
 	}
 };
@@ -116,7 +108,7 @@ namespace
 				Env.Commit();
 			});
 			CHECK_EQ(StoredKept(Id), int64_t{20});
-			PutRaw("tmcp_reading", Id, "base", FValue(int64_t{2})); // the kept value 20 is now out of date
+			PutRaw("tmcp_reading", Id, "base", FValue(int64_t{2})); // behind the back of what looks after values, so 20 stays until somebody works it out
 			const FJsonDoc Got = Use(Agent, "read_records", {{"model", "tmcp.reading"}, {"ids", {Id}}, {"fields", {"twice", "kept"}}});
 			CHECK_EQ(Got["records"][0]["twice"], FJsonDoc(4));
 			CHECK_EQ(Got["records"][0]["kept"], FJsonDoc(40));

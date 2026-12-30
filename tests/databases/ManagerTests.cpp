@@ -390,7 +390,7 @@ namespace
 		// Another of these is another server. `WaitOut`: in place of waiting before a guess is looked at.
 		std::unique_ptr<Databases::FDatabaseManager> Manager(const std::function<void(std::chrono::milliseconds)>& WaitOut = {}) const
 		{
-			Databases::FWorkSetup Setup{.Options = Options, .Program = {}, .Words = {}};
+			Databases::FWorkSetup Setup{.Options = Options, .Program = {}, .Words = {}, .Share = 0}; // a test's few bytes come in on a nearly full disk too
 			if (WaitOut)
 			{
 				Setup.WaitOut = WaitOut;
@@ -3181,6 +3181,7 @@ namespace
 			Databases::FWorkSetup Setup;
 			Owner.Into(Setup.Options);
 			Setup.Options.DataFolder = Core::Utf8Of(Own.Path);
+			Setup.Share = 0;
 			Setup.Options.DatabaseFilter = Owner.Before + "%d"; // else no name is one an address opens, and each is refused before it is begun
 			Setup.RemovalPatience = std::chrono::minutes(10);
 			Setup.Options.RestorePassword = "it's a \\ good one: \u00E9";

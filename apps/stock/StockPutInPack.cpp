@@ -10,6 +10,7 @@
 #include "Strata/Model.h"
 #include "stock/StockEngineParts.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <functional>
@@ -26,7 +27,7 @@ using namespace StockEngine;
 
 namespace
 {
-	constexpr auto PackingLinks = std::to_array<std::pair<std::string_view, std::string_view>>({{"picking_id", "stock.picking"}, {"result_package_id", "stock.package"}, {"package_type_id", "stock.package.type"}, {"line_ids", "stock.put.in.pack.line"}});
+	constexpr auto PackingLinks = std::to_array<std::pair<std::string_view, std::string_view>>({{"picking_id", "stock.picking"}, {"result_package_id", "stock.package"}, {"package_type_id", "stock.package.type"}, {"location_dest_id", "stock.location"}, {"line_ids", "stock.put.in.pack.line"}});
 	constexpr auto PackingLineLinks = std::to_array<std::pair<std::string_view, std::string_view>>({{"wizard_id", "stock.put.in.pack"}, {"move_line_id", "stock.move.line"}});
 
 	// Refuses a transfer that is over, and one nobody is asked to pack.
@@ -187,6 +188,7 @@ namespace
 	struct FChosenPart
 	{
 		FRecordset Line;
+		FRecordset Into; // the package, once it is known
 		double Quantity = 0, All = 0;
 
 		[[nodiscard]] bool IsWhole() const noexcept
@@ -225,7 +227,7 @@ namespace
 			{
 				throw FError(FLocText::Format(LOCTEXT("PackedTooMuch", "{0}: {1} {2} can still be packed, not {3}."), NamedWithLot(Item.Env(), Line.Sudo()), Left, std::string(Line.Related("uom_id").Get("name").AsStr()), Asked));
 			}
-			Parts.push_back({.Line = Line, .Quantity = Asked, .All = Left});
+			Parts.push_back({.Line = Line, .Into = Item.Env()["stock.package"], .Quantity = Asked, .All = Left});
 			RequireCountable(Parts.back());
 		}
 		if (Parts.empty())
@@ -235,12 +237,38 @@ namespace
 		return Parts;
 	}
 
-	// Puts the part into the package. The rest stays on the line, and what goes in becomes a line of its own.
-	void PutPartInto(const FChosenPart& Part, const FRecordset& Package)
+	// Packages one press makes at the most.
+	constexpr double MostPackages = 500;
+
+	// One item in parts of so much each, as Odoo's package size: the last takes what remains.
+	std::vector<FChosenPart> InPartsOf(double Size, const std::vector<FChosenPart>& Chosen)
+	{
+		const FChosenPart& All = Chosen.front();
+		if (Chosen.size() > 1)
+		{
+			throw FError(LOCTEXT("SizeOfOneItem", "Packages of one size are filled with one item at a time: let one line go in, and say zero on the others."));
+		}
+		if (All.Quantity > Size * MostPackages)
+		{
+			throw FError(FLocText::Format(LOCTEXT("TooManyPackages", "That would be more than {0} packages at once: take a larger size, or let less go in."), MostPackages));
+		}
+		std::vector<FChosenPart> Parts;
+		double Packed = 0;
+		while (All.Quantity - Packed > QuantityStep / 2)
+		{
+			Parts.push_back({.Line = All.Line, .Into = All.Into, .Quantity = RoundTo(std::min(Size, All.Quantity - Packed), QuantityStep), .All = RoundTo(All.All - Packed, QuantityStep)});
+			RequireCountable(Parts.back());
+			Packed = RoundTo(Packed + Parts.back().Quantity, QuantityStep);
+		}
+		return Parts;
+	}
+
+	// Puts the part into its package. The rest stays on the line, and what goes in becomes a line of its own.
+	void PutPartInto(const FChosenPart& Part)
 	{
 		const FRecordset& Line = Part.Line;
 		const FEnv Env = Line.Env();
-		const FValue Into = FValue::Ref(Package.Id());
+		const FValue Into = FValue::Ref(Part.Into.Id());
 		if (Part.IsWhole())
 		{
 			Base::Write(Line, Env.Vals({{"result_package_id", Into}}));
@@ -253,10 +281,10 @@ namespace
 		Base::Copy(Line, Values);
 	}
 
-	// Puts them all into the package. The stock of those that go in in part is kept first, all of it in id order, whatever the
+	// Puts them all into their packages. The stock of those that go in in part is kept first, all of it in id order, whatever the
 	// order of the items. The moves follow once, when their lines say as much as before again: short in between, one would
 	// take its transfer along, and a batch would hear of a change that is none.
-	void PutPartsInto(const std::vector<FChosenPart>& Parts, const FRecordset& Package)
+	void PutPartsInto(const std::vector<FChosenPart>& Parts)
 	{
 		FRecordset Split = Parts.front().Line.Browse(std::vector<st_id>{});
 		for (const FChosenPart& Part : Parts)
@@ -268,7 +296,7 @@ namespace
 			const FFollowingLater Later;
 			for (const FChosenPart& Part : Parts)
 			{
-				PutPartInto(Part, Package);
+				PutPartInto(Part);
 			}
 		}
 		FollowChangedLines(AllLinked(Split, "move_id"));
@@ -297,17 +325,37 @@ namespace
 		return Package;
 	}
 
-	// Refuses when the parts, and what goes into the same package or into one around or inside it, do not all go to one place.
-	void RequireSamePlace(const FRecordset& Transfer, const std::vector<FChosenPart>& Parts, const FRecordset& Package)
+	// The transfer's open lines that go into this package, or into one around or inside it.
+	FRecordset LinesInto(const FRecordset& Transfer, const FRecordset& Package)
 	{
 		const FRecordset Together = TreesOf(Package);
-		FRecordset Lines = Unfinished(AllLinked(Transfer, "move_line_ids")).Filtered([&](const FRecordset& Line)
+		return Unfinished(AllLinked(Transfer, "move_line_ids")).Filtered([&](const FRecordset& Line)
 		{ return Together.Contains(IdIn(Line.Sudo(), "result_package_id")); });
-		for (const FChosenPart& Part : Parts)
+	}
+	// Refuses when these lines do not all go to one place and the window names none of theirs to bring them all to.
+	void RequireOnePlaceFor(const FRecordset& Wizard, const FRecordset& Lines)
+	{
+		const FRecordset Places = AllLinked(Lines, "location_dest_id");
+		const st_id Named = IdIn(Wizard, "location_dest_id");
+		if (Named != 0 && !Places.Contains(Named))
 		{
-			Lines = Lines | Part.Line;
+			throw FError(LOCTEXT("PackedElsewhere", "The package goes to one of the places its goods were meant for: choose one of those."));
 		}
-		RequireOneDestination(Lines);
+		if (Named == 0 && Places.Num() > 1)
+		{
+			throw FError(LOCTEXT("SayWherePackageGoes", "What goes in was meant for several places. Say in \"Goes To\" where the whole package goes."));
+		}
+	}
+	// As Odoo: all that goes into the package is brought to the place the window names.
+	void BringToOnePlace(const FRecordset& Wizard, const FRecordset& Lines)
+	{
+		const st_id Named = IdIn(Wizard, "location_dest_id");
+		const FRecordset Others = Lines.Filtered([&](const FRecordset& Line)
+		{ return Named != 0 && IdIn(Line, "location_dest_id") != Named; });
+		if (!Others.IsEmpty())
+		{
+			Base::Write(Others, Others.Env().Vals({{"location_dest_id", FValue::Ref(Named)}}));
+		}
 	}
 
 	// Packs what a window says. Gives what was done, in words.
@@ -337,13 +385,26 @@ namespace
 			{
 				throw FError(LOCTEXT("PackedOfOthers", "Only what this transfer moves is packed here."));
 			}
-			const std::vector<FChosenPart> Parts = PartsWithinWhatIsLeft(Items);
-			const FRecordset Package = PackageFor(Wizard, Transfer);
-			RequireSamePlace(Transfer, Parts, Package);
-			PutPartsInto(Parts, Package);
-			RequireLightEnough(Package, true);
+			std::vector<FChosenPart> Parts = PartsWithinWhatIsLeft(Items);
+			const double Size = AllLinked(Wizard, "result_package_id").IsEmpty() ? RoundTo(Wizard.Get("package_capacity").AsFloat(), QuantityStep) : 0; // a package that is there takes all of it
+			Parts = IsAboutZero(Size) ? Parts : InPartsOf(Size, Parts);
+			FRecordset Packages = Wizard.Env()["stock.package"];
+			for (FChosenPart& Part : Parts)
+			{
+				Part.Into = Packages.IsEmpty() || !IsAboutZero(Size) ? PackageFor(Wizard, Transfer) : Packages;
+				Packages = Packages | Part.Into;
+			}
+			FRecordset Together = LinesInto(Transfer, Packages);
+			for (const FChosenPart& Part : Parts)
+			{
+				Together = Together | Part.Line;
+			}
+			RequireOnePlaceFor(Wizard, Together);
+			PutPartsInto(Parts);
+			BringToOnePlace(Wizard, LinesInto(Transfer, Packages));
+			RequireLightEnough(Packages, true);
 			Base::Write(Wizard, Wizard.Env().Vals({{"packed", true}}));
-			Answer = PutInto(Package);
+			Answer = Packages.Num() == 1 ? PutInto(Packages) : FLocText::Format(LOCTEXT("PackedInSeveral", "Packed into {0} packages, {1} to {2}."), std::to_string(Packages.Num()), std::string(Packages[0].Get("name").AsStr()), std::string(Packages[Packages.Num() - 1].Get("name").AsStr()));
 		});
 		return Answer;
 	}
@@ -374,6 +435,29 @@ void FStockPutInPack::ComputePackageChoices_Implementation()
 	{
 		const FRecordset Transfer = Wizard.Related("picking_id").Seen();
 		Wizard.Set("package_choice_ids", FValue::Ids(Env()["stock.package"].Browse(PackagesOn(Transfer).Ids()).Seen()));
+	}
+}
+
+void FStockPutInPack::ComputePlaceChoices_Implementation()
+{
+	for (const FStockPutInPack& Wizard : *this)
+	{
+		FRecordset Lines = Env()["stock.move.line"];
+		for (const FRecordset&& Item : Wizard.Related("line_ids"))
+		{
+			if (!IsAboutZero(Item.Get("quantity").AsFloat()))
+			{
+				Lines = Lines | Item.Related("move_line_id").Seen();
+			}
+		}
+		const FRecordset Package = Wizard.Related("result_package_id").Seen();
+		if (!Package.IsEmpty())
+		{
+			Lines = Lines | LinesInto(Wizard.Related("picking_id").Seen(), Package);
+		}
+		const FRecordset Places = Lines.Mapped("location_dest_id").Seen();
+		Wizard.Set("place_choice_ids", FValue::Ids(Places));
+		Wizard.Set("has_several_places", Places.Num() > 1);
 	}
 }
 
@@ -418,13 +502,14 @@ FVals FStockPutInPack::ActionLookFor_Implementation()
 	}
 	const FRecordset Left = LeftToPack(GoodsToPack(Transfer));
 	FVals Start = Env().Vals({{"last_packed", Get("last_packed")}});
-	for (const std::string_view Link : {"result_package_id", "package_type_id"}) // chosen already, and asked for again when it packs
+	for (const std::string_view Link : {"result_package_id", "package_type_id", "location_dest_id"}) // chosen already, and asked for again when it packs
 	{
 		if (const st_id Chosen = IdIn(*this, Link); Chosen != 0)
 		{
 			Start.Set(Link, FValue::Ref(Chosen));
 		}
 	}
+	Start.Set("package_capacity", Get("package_capacity"));
 	return ShowWindow(Transfer, FoundFirst(Left, LinesCalled(Left, Name), SaidToGoIn(*this)), Start);
 }
 

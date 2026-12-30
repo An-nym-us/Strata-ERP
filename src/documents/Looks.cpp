@@ -1,5 +1,6 @@
 // Draws a document (Document.h) in one of the looks a company chooses from. The looks differ in what is coloured, framed
 // and filled; where things stand is the same in all of them, so that a folded letter fits its envelope in each.
+#include "documents/Barcode.h"
 #include "documents/Document.h"
 #include "documents/Pages.h"
 #include "documents/Paper.h"
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -48,6 +50,10 @@ namespace Strata::Documents
 					{
 						DrawTotals(Part);
 					}
+					else if (Part.Kind == FPart::EKind::Barcode)
+					{
+						DrawCode(Part);
+					}
 					else
 					{
 						DrawWords(Part);
@@ -79,8 +85,44 @@ namespace Strata::Documents
 				}
 				Pages.GoTo(End + 20);
 				const FTextStyle Style = Look.InPrimary(Look.Shape.TitleSize);
-				Pages.MakeRoom(Pages.DeepOf(Document.Title, Look.Inside, Style));
-				Pages.GoTo(Pages.WriteLines({Document.Title}, Look.Side, Pages.Down(), Look.Inside, Style) + 10);
+				const std::optional<FBarcode> Barcode = BarcodeOf(Document.Barcode);
+				const double Beside = Look.Inside * 0.45;
+				const bool bBeside = Barcode && BarWithin(*Barcode, Beside) > 0; // too long a one stands below the title
+				const double Room = bBeside ? Look.Inside - Beside - 10 : Look.Inside;
+				Pages.MakeRoom(std::max(Pages.DeepOf(Document.Title, Room, Style), bBeside ? CodeDeep() : 0));
+				const double Top = Pages.Down();
+				End = Pages.WriteLines({Document.Title}, Look.Side, Top, Room, Style);
+				if (bBeside)
+				{
+					DrawBarcode(Paper, Document.Barcode, {.FromLeft = Look.Right - Beside, .Width = Beside, .Place = 1}, Top, BarsHigh);
+					End = std::max(End, Top + BarsHigh);
+				}
+				Pages.GoTo(End + 10);
+				if (Barcode && !bBeside)
+				{
+					DrawCode({.Kind = FPart::EKind::Barcode, .Heading = {}, .Text = Document.Barcode, .Facts = {}, .Columns = {}, .Rows = {}});
+				}
+			}
+
+			static constexpr double BarsHigh = 30; // 1 cm
+			[[nodiscard]] double CodeDeep() const noexcept
+			{
+				return BarsHigh + Step(Look.Small) + 4;
+			}
+
+			// The bars, and what they say below them; that alone where no scanner could read the bars.
+			void DrawCode(const FPart& Part)
+			{
+				const bool bHeading = !Part.Heading.empty();
+				Pages.MakeRoom(CodeDeep() + (bHeading ? Step(Look.Bold) + 2 : 0));
+				if (bHeading)
+				{
+					Pages.WriteAt(Part.Heading, Look.Side, Pages.Down(), Look.InPrimary(Look.Bold.Size));
+					Pages.MoveDown(Step(Look.Bold) + 2);
+				}
+				const double Wide = DrawBarcode(Paper, Part.Text, {.FromLeft = Look.Side, .Width = Look.Inside, .Place = 0}, Pages.Down(), BarsHigh);
+				Pages.MoveDown(Wide > 0 ? BarsHigh + 2 : 0);
+				Pages.GoTo(Pages.WriteLines({Part.Text}, Look.Side, Pages.Down(), Look.Inside, Look.Small) + 10);
 			}
 
 			// Short ones side by side; one with a lot to say stands below them as a text, which can go on over the pages.

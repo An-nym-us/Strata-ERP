@@ -1,4 +1,4 @@
-// Debug mode's two questions: a screen's views, action, rights and rules for Settings, and a record's kept data.
+// Debug mode's questions: a screen's views, action, rights and rules for Settings, and a record's kept data.
 #include "server/ServerDebug.h"
 #include "Strata/Base.h"
 #include "Strata/Server.h"
@@ -9,10 +9,12 @@
 #include "server/ServerMenus.h"
 #include "server/ServerReply.h"
 #include "server/ServerRequest.h"
+#include "server/ServerViewEditor.h"
 
 #include <cstdint>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -22,23 +24,11 @@ namespace Strata::Server
 	namespace
 	{
 
-		std::string TextIn(const FRecordset& Record, const char* Field)
-		{
-			return std::string(Record.Get(Field).AsStr());
-		}
-
 		// A record's external id, "module.name", or none.
 		FJson ExternalIdOf(const Strata::FEnv& System, const std::string& Model, st_id Id)
 		{
 			const FRecordset Row = Base::Search(System["ir.model.data"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = Model}, {.Field = "res_id", .OperatorCode = ST_EQ, .Value = Id}}.Limit(1));
 			return Row.IsEmpty() ? FJson(nullptr) : FJson(TextIn(Row, "module") + "." + TextIn(Row, "name"));
-		}
-
-		// The app a view comes from: the module of its external id, or none for one made on the screen.
-		std::string AppOf(const Strata::FEnv& System, st_id View)
-		{
-			const FJson Named = ExternalIdOf(System, "ir.ui.view", View);
-			return Named.is_string() ? Named.get<std::string>().substr(0, Named.get<std::string>().find('.')) : std::string();
 		}
 
 		// A view as written and as finished, and every view that changes it, those that change them too, in turn.
@@ -101,28 +91,6 @@ namespace Strata::Server
 			Out["rules"] = std::move(Rules);
 		}
 
-		// The text under `Key`, or none where there is no text.
-		const std::string* TextUnder(const FJson& In, const char* Key)
-		{
-			const auto Found = In.find(Key);
-			return Found != In.end() && Found->is_string() ? Found->get_ptr<const std::string*>() : nullptr;
-		}
-
-		// A number under `Key` that names a record, if it is there.
-		st_id IdUnder(const FJson& In, const char* Key, bool bRequired)
-		{
-			const auto Found = In.find(Key);
-			if (Found == In.end() && !bRequired)
-			{
-				return 0;
-			}
-			if (Found == In.end() || !Found->is_number_integer() || Found->get<int64_t>() <= 0)
-			{
-				RefuseRequest(400, std::string("\"") + Key + "\" is the id of a record, a whole number above 0");
-			}
-			return Found->get<st_id>();
-		}
-
 		FJson ScreenJson(const FRequest& ClientRequest, const FJson& In)
 		{
 			RefuseUnknownKeys(In, {"model", "view_type", "view_id", "action_id"}, "debug/screen");
@@ -181,20 +149,60 @@ namespace Strata::Server
 
 	} // namespace
 
+	std::string TextIn(const FRecordset& Record, const char* Field)
+	{
+		return Record.IsEmpty() ? std::string() : std::string(Record.Get(Field).AsStr());
+	}
+
+	std::string AppOf(const Strata::FEnv& System, st_id View)
+	{
+		const FJson Named = ExternalIdOf(System, "ir.ui.view", View);
+		return Named.is_string() ? Named.get<std::string>().substr(0, Named.get<std::string>().find('.')) : std::string();
+	}
+
+	const std::string* TextUnder(const FJson& In, const char* Key)
+	{
+		const auto Found = In.find(Key);
+		return Found != In.end() && Found->is_string() ? Found->get_ptr<const std::string*>() : nullptr;
+	}
+
+	st_id IdUnder(const FJson& In, const char* Key, bool bRequired)
+	{
+		const auto Found = In.find(Key);
+		if (Found == In.end() && !bRequired)
+		{
+			return 0;
+		}
+		if (Found == In.end() || !Found->is_number_integer() || Found->get<int64_t>() <= 0)
+		{
+			RefuseRequest(400, std::string("\"") + Key + "\" is the id of a record, a whole number above 0");
+		}
+		return Found->get<st_id>();
+	}
+
 	FReply AnswerDebug(const Core::Auth::FWho& Who, bool bPost, const std::vector<std::string>& Parts, const std::string& Body)
 	{
-		// A view's XML is not changed from debug mode until Studio's plan says how views are edited (the owner, 2026-12-19).
-		const std::string Asked = Parts.size() == 3 ? Parts.at(2) : "";
-		if (Asked != "screen" && Asked != "record")
+		static constexpr auto Known = FixedSet<std::string_view>({"screen", "record", "view", "view/try", "view/save"});
+		std::string Asked = Parts.size() == 3 ? Parts.at(2) : "";
+		if (Parts.size() == 4 && Parts.at(2) == "view")
 		{
-			RefuseRequest(404, "debug mode asks /api/debug/screen and /api/debug/record");
+			Asked = "view/" + Parts.at(3);
+		}
+		if (!Known.contains(Asked))
+		{
+			RefuseRequest(404, "debug mode asks /api/debug/screen, /api/debug/record and /api/debug/view");
 		}
 		if (!bPost)
 		{
 			RefuseRequest(405, "use POST for debug/" + Asked);
 		}
 		const FJson In = ParseBody(Body);
+		const FSpoken Language(In);
 		FRequest ClientRequest(Who);
+		if (Parts.at(2) == "view")
+		{
+			return Reply(AnswerViewEditor(ClientRequest, Parts.size() == 4 ? Parts.at(3) : "", In));
+		}
 		return Reply(Asked == "screen" ? ScreenJson(ClientRequest, In) : RecordJson(ClientRequest, In));
 	}
 

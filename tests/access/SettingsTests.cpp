@@ -2,6 +2,7 @@
 #include "worlds/LoginWorld.h"
 #include "Harness.h"
 #include "Strata/Base.h"
+#include "Strata/Host.h"
 #include "Strata/Server.h"
 
 #include <algorithm>
@@ -324,6 +325,11 @@ namespace
 			CHECK_EQ(Choose(Admin, {South}).Status, 200);
 			Theirs({World.Company});
 			CHECK_EQ(Working(Admin), "[" + Main + "]");
+			{ // Asked by code: a request is refused before that. Whoever does not see the contact is not told its name.
+				const Host::FEnvPtr Handle = Host::NewEnvAs(AdminId);
+				const FEnv Env(Handle.get());
+				CHECK_ERROR("links to a record that does not exist", Base::Write(Env["res.company"].Browse({World.Company}), Env.Vals({{"t_partner_id", FValue::Ref(SouthOnly)}})));
+			}
 
 			AsSystem([&](FEnv& Env) { // the world is left as it was found
 				Base::Unlink(Env["sale.order"].Browse({SouthOrder, MainOrder, OpenOrder}).Exists());

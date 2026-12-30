@@ -45,6 +45,10 @@ namespace Strata::Core
 
 	// Search operators as Odoo writes them, each name once; the spellings after the first of an operator are also read.
 	inline constexpr auto OpNames = std::to_array<std::pair<const char*, st_op>>({{"=", ST_EQ}, {"!=", ST_NE}, {"<", ST_LT}, {"<=", ST_LE}, {">", ST_GT}, {">=", ST_GE}, {"like", ST_LIKE}, {"ilike", ST_ILIKE}, {"in", ST_IN}, {"not in", ST_NOT_IN}, {"not like", ST_NOT_LIKE}, {"not ilike", ST_NOT_ILIKE}, {"=like", ST_EQ_LIKE}, {"=ilike", ST_EQ_ILIKE}, {"child_of", ST_CHILD_OF}, {"parent_of", ST_PARENT_OF}, {"any", ST_ANY}, {"not any", ST_NOT_ANY}, {"<>", ST_NE}, {"==", ST_EQ}});
+	// The operator with this name or spelling; none when there is none.
+	std::optional<st_op> OperatorNamed(std::string_view Text) noexcept;
+	// What the refusal of any other name says to do.
+	inline constexpr const char* OperatorsToUse = "use =, !=, <, <=, >, >=, like, not like, ilike, not ilike, =like, =ilike, in, not in, child_of, parent_of, any or not any";
 
 	// Where each condition of a domain ends: for the one that starts at an index, the index after its last term. An "and" and
 	// an "or" apply to the next two conditions, "not", "any" and "not any" to the next one. Past `Count`: it is incomplete.
@@ -205,7 +209,7 @@ namespace Strata::Core
 			std::string Name; // "data/sequences.xml"; for texts, the language
 			std::string_view Bytes;
 		};
-		std::vector<FFile> Data{}, Texts{}, Pictures{};
+		std::vector<FFile> Data{}, Texts{}, Pictures{}; // Pictures: what lies in static/, for menus and for file="..." in a data file
 		struct FMigration
 		{
 			std::string Version;

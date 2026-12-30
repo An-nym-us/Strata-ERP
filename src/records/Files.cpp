@@ -105,9 +105,14 @@ namespace Strata::Core
 			FSettling(FSettling&&) = delete;
 			FSettling& operator=(FSettling&&) = delete;
 			~FSettling() = default;
-			void Run()
+			// `bNew`: the records were made just now, and no file is theirs yet.
+			void Run(bool bNew)
 			{
 				ReadNamed();
+				if (bNew && Named.empty())
+				{
+					return;
+				}
 				std::vector<st_id> Gone;
 				for (const FRecordset&& One : Base::Search(Files, NotOfAnotherField()))
 				{
@@ -408,7 +413,7 @@ namespace Strata::Core
 		{
 			if ((Slots == nullptr) || std::ranges::find(*Slots, Slot) != Slots->end()) // untested (always so): a field that was not written names the files it named before
 			{
-				FSettling(Env, Model, Model->Fields.at(Slot), Ids).Run();
+				FSettling(Env, Model, Model->Fields.at(Slot), Ids).Run(Slots == nullptr);
 			}
 		}
 	}

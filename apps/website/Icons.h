@@ -12,4 +12,6 @@ namespace Website
 
 	// The sign as SVG to stand in a page, empty where there is none of that name. It says nothing to who cannot see it.
 	std::string DrawIcon(std::string_view Name);
+	// One line on that field as SVG: drawn along, or filled. `Classes`: those the stylesheet knows it by.
+	std::string DrawSignLine(std::string_view Line, bool bFilled = false, std::string_view Classes = "icon");
 } // namespace Website

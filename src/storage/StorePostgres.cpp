@@ -128,6 +128,7 @@ namespace Strata::Core
 					throw FError("the changes were not saved: an earlier database error had already ended this transaction");
 				}
 				NewIds.Forget();
+				Connection.ForgetSavepoints();
 				Connection.RunStatement("COMMIT", "saving the changes");
 				Held.EndTransaction(); // a batch begun in it does not go on in the next one, which may be somebody else's
 			}
@@ -135,21 +136,24 @@ namespace Strata::Core
 			{
 				Held.EndTransaction();
 				NewIds.Forget();
+				Connection.ForgetSavepoints();
 				Connection.TryStatement("ROLLBACK");
 			}
 			void Savepoint(const std::string& Name) override
 			{
-				Statements.RunStatement("SAVEPOINT " + Connection.QuotedName(Name), "setting a savepoint");
+				Held.Send(); // what is held was made before it
+				Connection.Savepoint(Name);
 			}
 			void RollbackTo(const std::string& Name) override
 			{
 				Held.Forget(); // setting the savepoint sent what was held before it: the rest goes with it
-				Connection.RunStatement("ROLLBACK TO SAVEPOINT " + Connection.QuotedName(Name), "going back to a savepoint");
+				Connection.RollbackTo(Name);
 			}
 			void Release(const std::string& Name) override
 			{
 				// What is held goes out first: if the database refuses any of it, that is said to the step that made it.
-				Statements.RunStatement("RELEASE SAVEPOINT " + Connection.QuotedName(Name), "ending a savepoint");
+				Held.Send();
+				Connection.Release(Name);
 			}
 			bool Alive() override
 			{
@@ -171,6 +175,10 @@ namespace Strata::Core
 			{
 				Held.EndBatch(bKeep);
 			}
+			bool IsLinkedByNobody(const std::string& Table, const std::string& Column, const std::string& Linked, const std::vector<st_id>& Ids) override
+			{
+				return Held.IsLinkedByNobody(Table, Column, Linked, Ids);
+			}
 
 			// ---- the tables ----
 
@@ -190,6 +198,19 @@ namespace Strata::Core
 			void DeleteStored(const FStoredParts& Parts) override
 			{
 				Schema.DeleteStored(Parts);
+			}
+			std::map<std::string, std::map<std::string, EColumnSort>> ColumnSorts() override
+			{
+				return Schema.ColumnSorts();
+			}
+			void ChangeColumn(const FColumnChange& Change, const std::function<void()>& Check) override
+			{
+				Schema.ChangeColumn(Change, Check);
+			}
+			int64_t CountLinks(const std::string& RelationTable) override
+			{
+				const FQueryResult Result = Statements.RunPrepared("SELECT count(*) FROM " + Connection.QuotedName(RelationTable), FParams{}, "counting links");
+				return WholeNumber(PQgetvalue(Result.get(), 0, 0)).value_or(0);
 			}
 			void EnsureReference(const std::string& Table, const std::string& Column, const std::string& Target, uint32_t Ondelete) override
 			{
@@ -330,7 +351,7 @@ namespace Strata::Core
 			{
 				FParams Params;
 				Params.Add(FVal::OfStr(Name));
-				const FQueryResult Taken = Statements.RunPrepared(FSql("SELECT nextval(c.oid::regclass) ") + FSql(CounterOf), Params, "taking from a counter");
+				const FQueryResult Taken = Statements.RunPreparedBesideHeld(FSql("SELECT nextval(c.oid::regclass) ") + FSql(CounterOf), Params, "taking from a counter");
 				return (PQntuples(Taken.get()) != 0) ? WholeNumber(PQgetvalue(Taken.get(), 0, 0)) : std::nullopt;
 			}
 			// The same counter as another build of the app names it, after the column that holds the values (RenamedColumns.h).
@@ -445,6 +466,14 @@ namespace Strata::Core
 				Params.Add(FVal::OfInt(Id));
 				// Rows that only refer to this one can still be added by others ("no key").
 				Statements.RunPrepared("SELECT id FROM " + Connection.QuotedName(Table) + " WHERE id = $1::bigint FOR NO KEY UPDATE", Params, "locking a record");
+			}
+
+			void LockRows(const std::string& Table, const std::vector<st_id>& Ids, bool bShared) override
+			{
+				FParams Params;
+				Params.AddIds(Ids);
+				const FSql Those = "SELECT id FROM " + Connection.QuotedName(Table) + " WHERE id = ANY($1::bigint[]) ORDER BY id";
+				Statements.RunPrepared(Those + (bShared ? FSql(" FOR SHARE") : FSql(" FOR NO KEY UPDATE")), Params, "locking records");
 			}
 
 			void LockKey(const std::string& Key) override
@@ -664,9 +693,72 @@ namespace Strata::Core
 				}
 			}
 
+			// Rows that are held back are read where they wait, the others from the database, and nothing has to go out for it.
+			std::vector<std::vector<FVal>> Read(const std::string& Table, const std::vector<st_id>& Ids, const std::vector<std::string>& ColumnList, FLongTexts* LongTexts) override
+			{
+				if (Held.HasRows())
+				{
+					if (std::optional<std::vector<std::vector<FVal>>> Found = ReadWithHeld(Table, Ids, ColumnList, LongTexts))
+					{
+						return std::move(*Found);
+					}
+					Held.Send();
+				}
+				return ReadStored(Table, Ids, ColumnList, LongTexts);
+			}
+
+			// None when a row that waits does not carry all that is asked for: how the database stamped it, say.
+			std::optional<std::vector<std::vector<FVal>>> ReadWithHeld(const std::string& Table, const std::vector<st_id>& Ids, const std::vector<std::string>& ColumnList, FLongTexts* LongTexts)
+			{
+				std::vector<std::vector<FVal>> Out(Ids.size());
+				std::vector<st_id> Stored;
+				std::vector<size_t> Places; // of those in `Ids`
+				for (size_t Index = 0; Index < Ids.size(); ++Index)
+				{
+					if (!Held.Has(Table, Ids.at(Index)))
+					{
+						Stored.push_back(Ids.at(Index));
+						Places.push_back(Index);
+						continue;
+					}
+					std::optional<std::vector<FVal>> Values = Held.ValuesOf(Table, Ids.at(Index), ColumnList);
+					if (!Values || (LongTexts != nullptr && HasLongTexts(*Values, LongTexts->Longest)))
+					{
+						return std::nullopt;
+					}
+					if (ColumnList.empty())
+					{
+						Values->emplace_back(); // that it is there
+					}
+					Out.at(Index) = std::move(*Values);
+				}
+				std::vector<std::vector<FVal>> Rows = ReadStored(Table, Stored, ColumnList, LongTexts);
+				for (size_t Index = 0; Index < Rows.size(); ++Index)
+				{
+					Out.at(Places.at(Index)) = std::move(Rows.at(Index));
+				}
+				if (LongTexts != nullptr)
+				{
+					for (auto& Left : LongTexts->Left)
+					{
+						Left.first = Places.at(Left.first);
+					}
+				}
+				return Out;
+			}
+			static bool HasLongTexts(const std::vector<FVal>& Values, uint64_t Longest) noexcept
+			{
+				size_t Bytes = 0;
+				for (const FVal& Value : Values)
+				{
+					Bytes += Value.StringValue.size();
+				}
+				return Bytes > Longest;
+			}
+
 			// speed: a read of many records adds up the lengths of their texts, which costs PostgreSQL a few hundredths of a
 			// millisecond for a page of a list.
-			std::vector<std::vector<FVal>> Read(const std::string& Table, const std::vector<st_id>& Ids, const std::vector<std::string>& ColumnList, FLongTexts* LongTexts) override
+			std::vector<std::vector<FVal>> ReadStored(const std::string& Table, const std::vector<st_id>& Ids, const std::vector<std::string>& ColumnList, FLongTexts* LongTexts)
 			{
 				std::vector<std::vector<FVal>> Out(Ids.size());
 				if (Ids.empty())
@@ -687,7 +779,7 @@ namespace Strata::Core
 					Params.Add(FVal::OfInt(NumberAs<int64_t>(LongTexts->Longest)));
 				}
 				const std::vector<std::pair<st_id, size_t>> Where = PlacesOf(Ids);
-				Statements.RunInPieces(Sql + " FROM " + Connection.QuotedName(Table) + " WHERE id = ANY($1::bigint[])", Params, "reading records", [&](const PGresult* Piece)
+				Statements.RunBesideHeld(Sql + " FROM " + Connection.QuotedName(Table) + " WHERE id = ANY($1::bigint[])", Params, "reading records", [&](const PGresult* Piece)
 				{ TakeRecords(Piece, Where, ColumnList.size(), LongTexts, Out); }, OfTexts);
 				if (LongTexts != nullptr)
 				{
@@ -696,13 +788,61 @@ namespace Strata::Core
 				return Out;
 			}
 
+			static bool FollowsLinks(const std::vector<FStoreTerm>& Terms)
+			{
+				return std::ranges::any_of(Terms, [](const FStoreTerm& Term)
+				{ return Term.Link != nullptr || FollowsLinks(Term.Parts); });
+			}
+			// Whether a search looks at nothing but the rows of its table, and none of those held back can be among what it finds:
+			// what is held then changes nothing for it.
+			[[nodiscard]] bool IsBesideHeld(const std::string& Table, const std::vector<FStoreTerm>& Terms, const FStorePage& Page) const
+			{
+				return !FollowsLinks(Terms) && std::ranges::all_of(Page.Order, [](const FStoreOrder& Order)
+				{ return Order.Through.empty(); }) &&
+				       !Held.MayMeet(Table, Terms);
+			}
+			// Which of some records, all named, meet the conditions, where some of them wait: those are judged as they wait, and
+			// need not go out for it; the others are asked of the database. None when that is not what is searched.
+			std::optional<std::vector<st_id>> AskedWithHeld(const std::string& Table, const std::vector<FStoreTerm>& Terms, const FStorePage& Page)
+			{
+				const auto Asked = std::ranges::find_if(Terms, [](const FStoreTerm& Term) noexcept
+				{ return Term.Group == FStoreTerm::Leaf && Term.Link == nullptr && Term.Column == "id" && Term.OperatorCode == ST_IN; });
+				const bool bPlain = Page.Order.empty() && Page.Limit == 0 && Page.Offset == 0 && Page.From == 0 && !Page.bBefore && !Page.bTakeFree;
+				if (!Held.HasRows() || !bPlain || Asked == Terms.end() || std::ranges::none_of(Asked->Ids, [&](st_id Id)
+				{ return Held.Has(Table, Id); }))
+				{
+					return std::nullopt;
+				}
+				std::optional<FHeldRows::FJudged> Judged = Held.Judge(Table, Terms, Asked->Ids);
+				if (!Judged)
+				{
+					return std::nullopt;
+				}
+				std::vector<st_id> Out = std::move(Judged->Met);
+				if (!Judged->NotHeld.empty())
+				{
+					std::vector<FStoreTerm> OfOthers = Terms;
+					OfOthers.at(NumberAs<size_t>(Asked - Terms.begin())).Ids = std::move(Judged->NotHeld);
+					const std::vector<st_id> Others = Search(Table, OfOthers, Page);
+					Out.insert(Out.end(), Others.begin(), Others.end());
+					std::ranges::stable_sort(Out); // by id, as a search in no other order gives them
+				}
+				return Out;
+			}
 			std::vector<st_id> Search(const std::string& Table, const std::vector<FStoreTerm>& Terms, const FStorePage& Page) override
 			{
-				std::vector<st_id> Out;
+				if (const st_id One = Held.HasRows() ? OnlyOneAsked(Terms, Page) : 0; One != 0)
+				{ // whether one record is there: what waits need not go out for it
+					const bool bThere = Held.Has(Table, One) || !ReadStored(Table, {One}, {}, nullptr).front().empty();
+					return bThere ? std::vector<st_id>{One} : std::vector<st_id>();
+				}
+				if (std::optional<std::vector<st_id>> Known = AskedWithHeld(Table, Terms, Page))
+				{
+					return std::move(*Known);
+				}
 				if (Page.From != 0)
 				{
-					Out = SearchFrom(Table, Terms, Page);
-					return Out;
+					return SearchFrom(Table, Terms, Page);
 				}
 				if (Page.bBefore && (Page.Offset != 0U))
 				{
@@ -710,6 +850,11 @@ namespace Strata::Core
 				}
 				FParams Params;
 				const FSql Sql = FSearchText(Connection, Table, Terms, Params).Records(Page, {}); // the last page: every key turned
+				if (!IsBesideHeld(Table, Terms, Page))
+				{
+					Held.Send();
+				}
+				std::vector<st_id> Out;
 				TakeFound(Sql, Params, "searching", Page, Out);
 				if (Page.bBefore)
 				{
@@ -944,6 +1089,37 @@ namespace Strata::Core
 				                       "noting the build of an app");
 			}
 
+			std::vector<FFieldNote> LoadFieldNotes() override
+			{
+				const FQueryResult Result = Statements.RunPrepared("SELECT table_name, column_name, app, model, field, label, kind, detail, gone FROM strata_field_note", FParams{},
+				                                                   "reading what is known of the fields");
+				std::vector<FFieldNote> Notes;
+				for (const int Row : RowNumbers(Result.get()))
+				{
+					const auto Text = [&](int Column)
+					{ return std::string(PQgetvalue(Result.get(), Row, Column)); };
+					Notes.push_back({.Table = Text(0), .Column = Text(1), .App = Text(2), .Model = Text(3), .Field = Text(4), .Label = Text(5), .Kind = Text(6), .Detail = Text(7), .bGone = Text(8) == "t"});
+				}
+				std::ranges::stable_sort(Notes); // by the letters themselves, whatever the database's language orders by
+				return Notes;
+			}
+
+			void KeepFieldNotes(const std::vector<FFieldNote>& Notes) override
+			{
+				Statements.RunStatement("DELETE FROM strata_field_note", "noting the fields");
+				FParams Params;
+				for (std::string FFieldNote::* const Part : {&FFieldNote::Table, &FFieldNote::Column, &FFieldNote::App, &FFieldNote::Model, &FFieldNote::Field, &FFieldNote::Label, &FFieldNote::Kind, &FFieldNote::Detail})
+				{
+					Params.AddList(Notes.size(), [&](size_t Index)
+					{ return FVal::OfStr(Notes.at(Index).*Part); });
+				}
+				Params.AddList(Notes.size(), [&](size_t Index)
+				{ return FVal::OfStr(std::string(Notes.at(Index).bGone ? "t" : "f")); });
+				Statements.RunPrepared("INSERT INTO strata_field_note (table_name, column_name, app, model, field, label, kind, detail, gone) "
+				                       "SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::boolean[])",
+				                       Params, "noting the fields");
+			}
+
 			std::vector<std::string> LoadApps() override
 			{
 				FQueryResult const Result = Statements.RunPrepared("SELECT name FROM strata_app ORDER BY name", FParams{}, "reading the installed apps");
@@ -982,10 +1158,10 @@ namespace Strata::Core
 			}
 
 			// Adds the ids a search finds. Where the page asks what they take (FStorePage::Held) they are read a piece at a time, and
-			// it is asked before room is made for more.
+			// it is asked before room is made for more. What is held back has been sent, where it could be among them.
 			void TakeFound(FSqlView Sql, const FParams& Params, const char* Doing, const FStorePage& Page, std::vector<st_id>& Out)
 			{
-				Statements.RunInPieces(Sql, Params, Doing, [&](const PGresult* Piece)
+				Statements.RunBesideHeld(Sql, Params, Doing, [&](const PGresult* Piece)
 				{
 					const size_t Needed = Out.size() + NumberAs<size_t>(PQntuples(Piece));
 					if (Page.Held && Needed > Out.capacity())

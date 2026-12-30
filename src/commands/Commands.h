@@ -8,6 +8,7 @@
 #include "server/ServerSettings.h"
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,8 @@ namespace Strata::Commands
 	int AllowApps(const FArguments& Args);
 	// strata passwd: a new password for a user, set from the console by whoever runs the server.
 	int ChangePassword(const FArguments& Args);
+	// strata views: the screens whose XML was changed in the browser, and takes their changes back.
+	int TakeBackViews(const FArguments& Args);
 	// strata master-password: the password of the database manager, written into the settings file.
 	int SetMasterPassword(const FArguments& Args);
 	int Serve(const FArguments& Args);
@@ -81,6 +84,9 @@ namespace Strata::Commands
 	// The settings of a command that works on a database: from its words, the environment and the settings file. `Left` keeps
 	// the words that are no setting.
 	Server::FServerSettings ReadSettings(const FArguments& Args, std::vector<std::string>& Left);
+	// Mounts the apps, opens the database the settings name, does `Work` in it and closes it. Gives what the command ends with: 0
+	// when the work gave true and all of it went well.
+	int OnDatabase(Server::FServerSettings& Settings, const std::function<bool()>& Work);
 	// The apps folder typed before anything else counts before the one in the settings.
 	void TakeAppsFolder(std::vector<std::string>& Left, Server::FServerSettings& Settings);
 	// Gives the server the certificate its connections are encrypted with: the one given on the Settings screen (of the one

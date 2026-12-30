@@ -78,7 +78,7 @@ namespace
 				CHECK_EQ(NumberOf(MoveOf(Env, Chain.at(1)), "quantity"), 6.0);
 				DoSome(Env, Chain.at(1), 4);
 				CHECK_EQ(StatesOf(Env, Chain), "done done partially_available");
-				DoSome(Env, Chain.at(2), 4); // the whole package: it is not opened at the door
+				DoSome(Env, Chain.at(2), 4);
 				CHECK_EQ(StatesOf(Env, Chain), "done done done");
 				CheckStockHolds(Env);
 				// The rest of every step is open, and goes the same way.

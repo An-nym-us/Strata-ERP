@@ -35,6 +35,29 @@ async function findNotShown({ page, boss, ask, until, operations, type }) {
   await press('Close', '.dialog button.btn')
 }
 
+// Seven pieces put in packages of three: two full ones, and one with what is left.
+async function packBySize({ page, boss, ask, until, operations, type }) {
+  page.at('packing in packages of one size')
+  const product = (await ask(boss, '/models/product.product/create', { values: { name: 'Sized product' } })).id
+  const transfer = (await ask(boss, '/models/stock.picking/create', { values: { picking_type_id: type } })).id
+  await ask(boss, '/models/stock.move/create', { values: { picking_id: transfer, product_id: product, product_uom_qty: 7 } })
+  await ask(boss, '/models/stock.picking/call/action_confirm', { ids: [transfer] })
+  await page.go(`/a/${operations}/${transfer}`)
+  await page.look('.form-body')
+  const press = pressing(page, until)
+  await press('Packing', '.form-page .tab')
+  await press('Put in Pack')
+  const box = `[...document.querySelectorAll('.dialog .f-label')].find((one) => one.textContent.trim() === 'Package Size')?.nextElementSibling?.querySelector('input')`
+  await until('the box for the size', () => page.run(`!!${box}`))
+  await page.run(`${box}.classList.add('walked-size')`)
+  await page.type('.dialog input.walked-size', '3')
+  await page.look('.dialog .inner')
+  await press('Pack, and Go On', '.dialog button')
+  const sizes = async () => (await ask(boss, '/models/stock.move.line/search_read', { domain: [['picking_id', '=', transfer], ['result_package_id', '!=', false]], fields: ['quantity'] })).records.map((one) => one.quantity).toSorted((one, other) => one - other).join(' ')
+  await until('three packages: of three, three and one', async () => (await sizes()) === '1 3 3')
+  await press('Close', '.dialog button.btn')
+}
+
 export async function packGoods({ page, boss, ask, until }) {
   page.at('the packages of Inventory')
   await ask(boss, '/models/res.config.settings/call/set_values', { args: [{ group_tracking_lot: true, group_stock_production_lot: true }] })
@@ -91,6 +114,7 @@ export async function packGoods({ page, boss, ask, until }) {
   await until('the receipt to be done', async () => (await first('stock.picking', [['id', '=', transfer]], ['state'])).state === 'done')
 
   await findNotShown({ page, boss, ask, until, operations: receipts.id, type })
+  await packBySize({ page, boss, ask, until, operations: receipts.id, type })
 
   page.at('the form of a package')
   await page.go(`/a/${packages.id}/${box.id}`)

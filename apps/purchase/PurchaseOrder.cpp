@@ -9,10 +9,14 @@
 #include "Strata/Model.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <map>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace Strata;
 
@@ -52,27 +56,6 @@ namespace
 		});
 	}
 
-	// The receipts of a company's first warehouse; none when it has no warehouse.
-	FValue ReceiptTypeOf(const FRecordset& Company)
-	{
-		// access: the operation type alone, which the user may read; which warehouse is the first is nothing they choose
-		const FRecordset Warehouse = Base::Search(Company.Env().Sudo()["stock.warehouse"], FDomain{{.Field = "company_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Company.Id())}}.Limit(1));
-		return Warehouse.IsEmpty() ? FValue() : Warehouse.Get("in_type_id");
-	}
-
-	// Orders given to another company with no word about where they are delivered, which is not that company's: they go to its
-	// first warehouse, as in the form. The others keep the place they have.
-	FRecordset LeavingDock(const FRecordset& Orders, const FVals& Vals)
-	{
-		const FValue Company = Vals.Get("company_id");
-		if (Company.IsNull() || Vals.Has("picking_type_id"))
-		{
-			return Orders.Browse({});
-		}
-		return Orders.Filtered([&](const FRecordset& Order)
-		{ return Order.Sudo().Related("picking_type_id").Related("company_id").Id() != Company.AsInt(); }); // access: whose it is alone
-	}
-
 	// A day given to the order is every line's; the open receipts of a placed one follow.
 	void ExpectAllOn(const FRecordset& Lines, const FVals& Vals)
 	{
@@ -89,20 +72,65 @@ namespace
 		const FContextScope OfCompany = Env.WithCompany(Order.Related("company_id"));
 		return Env.Setting("po_lock").AsStr() == "lock";
 	}
+	// Whether the user may place this order: any, where its company asks for no approval or for a smaller amount than its
+	// approval begins at, else a Purchase administrator.
+	// review: as in Odoo, lines raised after an order was placed ask for no approval again.
+	bool MayApprove(const FRecordset& Order)
+	{
+		const FEnv Env = Order.Env();
+		if (Order.IsSudo() || Env.HasGroup("purchase.group_purchase_manager"))
+		{
+			return true;
+		}
+		const FRecordset Company = Order.Related("company_id");
+		const FContextScope OfCompany = Env.WithCompany(Company);
+		if (!Env.Setting("po_order_approval").AsBool())
+		{
+			return true;
+		}
+		const double Least = Cast<FResCurrency>(Company.Related("currency_id")).Convert(Env.Setting("po_double_validation_amount").AsFloat(), Order.Related("currency_id"), Company, Order.Get("date_order"), false);
+		return Order.Get("amount_untaxed").AsFloat() < Least;
+	}
+	// The orders are the vendors' now: their goods are expected, all in one go.
+	void Place(const FRecordset& Orders)
+	{
+		const FEnv Env = Orders.Env();
+		const FRecordset Lines = Orders.Mapped("order_line");
+		std::map<std::optional<int64_t>, std::vector<st_id>> Promised; // by day: those of one day are written together
+		for (const FRecordset&& Line : Lines)
+		{
+			const FValue Day = Line.Get("date_planned");
+			Promised[Day.IsNull() ? std::nullopt : std::optional(Day.AsDatetime().Micros)].push_back(Line.Id());
+		}
+		for (const auto& [Day, Ids] : Promised) // first: the lines of a locked order stay as they are
+		{
+			Base::Write(Lines.Browse(Ids), Env.Vals({{"date_promised", Day ? FValue(FDatetimeValue{*Day}) : FValue()}}));
+		}
+		const FRecordset Locked = Orders.Filtered(LocksConfirmed);
+		Base::Write(Locked, Env.Vals({{"state", "locked"}, {"date_approve", FValue(Now())}}));
+		Base::Write(Orders - Locked, Env.Vals({{"state", "purchase"}, {"date_approve", FValue(Now())}}));
+		Purchase::ExpectGoods(Lines, true);
+	}
 } // namespace
 
 bool Purchase::IsRequest(const FRecordset& Order)
 {
-	return !InState(Order, {"draft", "sent"}).IsEmpty();
+	return !InState(Order, {"draft", "sent", "to approve"}).IsEmpty();
 }
 bool Purchase::IsPlaced(const FRecordset& Order)
 {
 	return !InState(Order, {"purchase", "locked"}).IsEmpty();
 }
 
+bool Purchase::IsOfGoods(const FRecordset& Line)
+{
+	const FRecordset Product = Line.Related("product_id"); // a line somebody is about to type has none yet
+	return !Product.IsEmpty() && Product.Get("type").AsStr() == "consu";
+}
+
 FValue FPurchaseOrder::DefaultReceiptType_Implementation()
 {
-	return ReceiptTypeOf(Env().Company());
+	return Purchase::ReceiptTypeOf(Env().Company());
 }
 
 void FPurchaseOrder::ComputeAmount_Implementation()
@@ -141,7 +169,7 @@ void FPurchaseOrder::OnchangeCompany_Implementation()
 		if (!Company.IsEmpty())
 		{
 			Order.CurrencyId = Company.Related("currency_id");
-			Order.Set("picking_type_id", ReceiptTypeOf(Company));
+			Order.Set("picking_type_id", Purchase::ReceiptTypeOf(Company));
 		}
 	}
 }
@@ -162,7 +190,7 @@ FRecordset FPurchaseOrder::OnCreate_Implementation(FSuper Super, FVals Vals)
 		}
 		if (!Vals.Has("picking_type_id") && Env().Context("default_picking_type_id").IsNull())
 		{
-			Vals.Set("picking_type_id", ReceiptTypeOf(Company));
+			Vals.Set("picking_type_id", Purchase::ReceiptTypeOf(Company));
 		}
 	}
 	FRecordset Made;
@@ -191,12 +219,12 @@ bool FPurchaseOrder::OnWrite_Implementation(FSuper Super, FVals Vals)
 		}
 	}
 	bool bDone = false;
-	if (const FRecordset Leaving = LeavingDock(*this, Vals); !Leaving.IsEmpty())
+	if (const FRecordset Leaving = Purchase::LeavingDock(*this, Vals); !Leaving.IsEmpty())
 	{
 		Env().Atomic([&]
 		{
 			Base::Write(*this - Leaving, Vals);
-			Vals.Set("picking_type_id", ReceiptTypeOf(Env()["res.company"].Browse({Vals.Get("company_id").AsInt()})));
+			Vals.Set("picking_type_id", Purchase::ReceiptTypeOf(Env()["res.company"].Browse({Vals.Get("company_id").AsInt()})));
 			bDone = Base::Write(Leaving, Vals);
 		});
 		return bDone;
@@ -225,7 +253,7 @@ bool FPurchaseOrder::OnUnlink_Implementation(FSuper Super)
 	Env().Atomic([&]
 	{
 		Sudo().LockForChange();
-		RefuseIn(*this, {"draft", "sent", "purchase", "locked"}, LOCTEXT("CancelFirst", "{0} is not cancelled: cancel it before you delete it."));
+		RefuseIn(*this, {"draft", "sent", "to approve", "purchase", "locked"}, LOCTEXT("CancelFirst", "{0} is not cancelled: cancel it before you delete it."));
 		if (!Purchase::DoneMovesOf(Sudo().Mapped("order_line")).IsEmpty())
 		{
 			throw FError(LOCTEXT("GoodsCame", "Goods were received for this order: it stays, cancelled."));
@@ -242,17 +270,52 @@ bool FPurchaseOrder::ActionMarkSent_Implementation()
 	return true; // untested (return false): the screens read the record again whatever a button answers
 }
 
+// The message with the request tells of it already: no second one says that the state changed, as in Odoo.
+bool FPurchaseOrder::DocumentSent_Implementation(FSuper Super)
+{
+	const FRecordset Draft = InState(*this, {"draft"});
+	const FContextScope Quiet = Env().WithContext({{"tracking_disable", true}});
+	Base::Write(Draft, Env().Vals({{"state", "sent"}}));
+	return Super() || !Draft.IsEmpty();
+}
+
+void FPurchaseOrder::DocumentTakenBack_Implementation(FSuper Super)
+{
+	const FContextScope Quiet = Env().WithContext({{"tracking_disable", true}});
+	Base::Write(InState(*this, {"sent"}), Env().Vals({{"state", "draft"}}));
+	Super();
+}
+
 // One confirmed already, or cancelled, stays as it is, as in Odoo: of two who confirm at the same time, the second finds nothing left to do.
 bool FPurchaseOrder::ButtonConfirm_Implementation()
 {
 	OnKeptOrders(*this, [&]
 	{
-		for (const FRecordset&& Order : InState(*this, {"draft", "sent"}))
+		const FRecordset Asked = InState(*this, {"draft", "sent"});
+		for (const FRecordset&& Order : Asked)
 		{
 			Purchase::RememberVendor(Order);
-			Base::Write(Order, Env().Vals({{"state", LocksConfirmed(Order) ? "locked" : "purchase"}, {"date_approve", FValue(Now())}}));
-			Purchase::ExpectGoods(Order.Related("order_line"));
 		}
+		const FRecordset Allowed = Asked.Filtered(MayApprove);
+		Base::Write(Asked - Allowed, Env().Vals({{"state", "to approve"}}));
+		Place(Allowed);
+	});
+	return true; // untested (return false): the screens read the record again whatever a button answers
+}
+
+bool FPurchaseOrder::ButtonApprove_Implementation()
+{
+	OnKeptOrders(*this, [&]
+	{
+		const FRecordset Waiting = InState(*this, {"to approve"});
+		for (const FRecordset&& Order : Waiting)
+		{
+			if (!MayApprove(Order))
+			{
+				throw FAccessError(FLocText::Format(LOCTEXT("OnlyManagerApproves", "{0} is worth so much that a Purchase administrator has to approve it."), std::string(Order.Get("name").AsStr())));
+			}
+		}
+		Place(Waiting);
 	});
 	return true; // untested (return false): the screens read the record again whatever a button answers
 }
@@ -262,7 +325,7 @@ bool FPurchaseOrder::ButtonCancel_Implementation()
 	OnKeptOrders(*this, [&]
 	{
 		RefuseIn(*this, {"locked"}, LOCTEXT("LockedNotCancelled", "{0} is locked: a Purchase administrator unlocks it before it is cancelled."));
-		const FRecordset Orders = InState(*this, {"draft", "sent", "purchase"});
+		const FRecordset Orders = InState(*this, {"draft", "sent", "to approve", "purchase"});
 		Base::Write(Orders, Env().Vals({{"state", "cancel"}}));
 		Purchase::CancelReceipts(Orders);
 	});
@@ -274,7 +337,7 @@ bool FPurchaseOrder::ButtonDraft_Implementation()
 	OnKeptOrders(*this, [&]
 	{
 		RefuseIn(*this, {"purchase", "locked"}, LOCTEXT("CancelBeforeDraft", "{0} is placed with the vendor: cancel it before you make it a request again."));
-		Base::Write(InState(*this, {"cancel"}), Env().Vals({{"state", "draft"}, {"date_approve", FValue()}}));
+		Base::Write(InState(*this, {"cancel"}), Env().Vals({{"state", "draft"}, {"date_approve", FValue()}, {"acknowledged", false}, {"reminded_on", FValue()}}));
 	});
 	return true; // untested (return false): the screens read the record again whatever a button answers
 }
@@ -283,7 +346,7 @@ bool FPurchaseOrder::ButtonLock_Implementation()
 {
 	OnKeptOrders(*this, [&]
 	{
-		RefuseIn(*this, {"draft", "sent", "cancel"}, LOCTEXT("OnlyPlacedLocked", "{0} is not confirmed: only a confirmed order is locked."));
+		RefuseIn(*this, {"draft", "sent", "to approve", "cancel"}, LOCTEXT("OnlyPlacedLocked", "{0} is not confirmed: only a confirmed order is locked."));
 		Base::Write(InState(*this, {"purchase"}), Env().Vals({{"state", "locked"}}));
 	});
 	return true; // untested (return false): the screens read the record again whatever a button answers
@@ -297,6 +360,16 @@ bool FPurchaseOrder::ButtonUnlock_Implementation()
 	}
 	OnKeptOrders(*this, [&]
 	{ Base::Write(InState(*this, {"locked"}), Env().Vals({{"state", "purchase"}})); });
+	return true; // untested (return false): the screens read the record again whatever a button answers
+}
+
+bool FPurchaseOrder::ActionAcknowledge_Implementation()
+{
+	OnKeptOrders(*this, [&]
+	{
+		RefuseIn(*this, {"draft", "sent", "to approve", "cancel"}, LOCTEXT("OnlyPlacedAcknowledged", "{0} is not confirmed: a vendor acknowledges only a confirmed order."));
+		Base::Write(*this, Env().Vals({{"acknowledged", true}}));
+	});
 	return true; // untested (return false): the screens read the record again whatever a button answers
 }
 

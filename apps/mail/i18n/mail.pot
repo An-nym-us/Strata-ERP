@@ -260,6 +260,11 @@ msgid "It may have arrived, nobody knows: the server stopped while it was being 
 msgstr ""
 
 #: MailOut.cpp
+msgctxt "Mail,BeingSent"
+msgid "It is being sent. If this still stands here two hours later, the server stopped meanwhile and nobody knows whether it arrived."
+msgstr ""
+
+#: MailOut.cpp
 msgctxt "Mail,OfTheOriginal"
 msgid "It waited when this database was copied or backed up, and the database it comes from may have sent it since. Try it again only if it has to go out from here."
 msgstr ""
@@ -350,6 +355,21 @@ msgid "Hello {0},\n\nlinks to choose a password for the login {1} go to another 
 msgstr ""
 
 #: MailOut.h
+msgctxt "Mail,NoSenderToWriteFrom"
+msgid "No sender address is set: letters to customers need one."
+msgstr ""
+
+#: MailOut.h
+msgctxt "Mail,SenderIsNone"
+msgid "The sender address \"{0}\" is not an email address. Write it whole and alone, such as office@example.com."
+msgstr ""
+
+#: MailOut.h
+msgctxt "Mail,NoServerForSender"
+msgid "No mail server sends for {0}. Set one up, or write the address or its domain under Sends for on the one there is."
+msgstr ""
+
+#: MailOut.h
 msgctxt "Mail,LinkNotKept"
 msgid "The link in it is not kept, so it is not sent again. Send the person a new link to choose a password instead."
 msgstr ""
@@ -397,6 +417,11 @@ msgstr ""
 #: MailPermission.cpp
 msgctxt "Mail,NotRegistered"
 msgid "Strata is not registered with {0} yet. Whoever looks after the settings does that under Settings, Mail Providers."
+msgstr ""
+
+#: MailPermission.cpp
+msgctxt "Mail,NoAddressOfOurs"
+msgid "Strata does not know its own address yet, which the provider sends you back to. It learns it when an administrator logs in over https at the address everybody uses."
 msgstr ""
 
 #: MailPermission.cpp
@@ -480,13 +505,18 @@ msgid "Too many tries that did not work. Try again in {0} minutes: the wait grow
 msgstr ""
 
 #: MailServer.h
-msgctxt "Mail,NoConnection"
-msgid "Could not connect to the server. Why is in the server's log, for whoever runs it."
+msgctxt "Mail,SilentCopy"
+msgid "This database is a silent copy: it sends and fetches no mail until an administrator ends that in the Settings."
 msgstr ""
 
 #: MailServer.h
-msgctxt "Mail,SilentCopy"
-msgid "This database is a silent copy: it sends and fetches no mail until an administrator ends that in the Settings."
+msgctxt "Mail,NoLogin"
+msgid "A mailbox opens with a login only: type it, and its password."
+msgstr ""
+
+#: MailServer.h
+msgctxt "Mail,NoPassword"
+msgid "No password is kept for this login: type it."
 msgstr ""
 
 #: MailServer.h
@@ -506,7 +536,7 @@ msgstr ""
 
 #: MailServer.h
 msgctxt "Mail,ServerWorks"
-msgid "It works: the server lets Strata in."
+msgid "It works: the server lets Strata in. A test letter shows whether it takes letters as well."
 msgstr ""
 
 #: MailServer.h
@@ -526,7 +556,7 @@ msgstr ""
 
 #: MailServer.h
 msgctxt "Mail,NotTheirs"
-msgid "This server sends from an address only for its own login, or when an administrator names the address under Sends for."
+msgid "At this server you write from the address you log in with. To write from another one, ask an administrator to name it under Sends for on the mail server."
 msgstr ""
 
 #: MailServer.h
@@ -559,9 +589,194 @@ msgctxt "Mail,RuleAttempts"
 msgid "Tries are counted, nobody reads them"
 msgstr ""
 
+#: MailState.cpp
+msgctxt "Mail,TestSubject"
+msgid "A test letter from {0}"
+msgstr ""
+
+#: MailState.cpp
+msgctxt "Mail,TestText"
+msgid "This letter shows that Strata's emails arrive. Nothing has to be done about it."
+msgstr ""
+
+#: MailState.cpp
+msgctxt "Mail,NoOwnAddress"
+msgid "A test letter goes to your own email address, and you have none here. Add it to your user first."
+msgstr ""
+
+#: MailState.cpp
+msgctxt "Mail,TestNeedsSender"
+msgid "A test letter comes from the sender address of {0}, and none is set. Write it under Settings, Email, and save."
+msgstr ""
+
+#: MailState.cpp
+msgctxt "Mail,TestNotSentFor"
+msgid "This server does not send for {0}, the sender address of {1}. Add the address or its domain under Sends for."
+msgstr ""
+
+#: MailState.cpp
+msgctxt "Mail,TestSent"
+msgid "{0} took the test letter to {1}. Look whether it arrives, among the spam as well."
+msgstr ""
+
+#: MailState.cpp
+msgctxt "Mail,PatienceBounds"
+msgid "The wait for mail servers is from 1 to {0} seconds."
+msgstr ""
+
 #: MailTemplate.h
 msgctxt "Mail,NoField"
 msgid "The text names a field there is not: {0}. Choose fields from the list."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,NoConnection"
+msgid "Could not connect to the server. Why is in the server's log, for whoever runs it."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireClosed"
+msgid "{0} closed the connection."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireSilent"
+msgid "{0} stopped answering."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireSlow"
+msgid "{0} takes too long to answer."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireNoMailServer"
+msgid "What answers there is no mail server."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireNoMailbox"
+msgid "What answers there is no mailbox."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireNotLetIn"
+msgid "The mail server did not let Strata in ({0})."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireMailboxShut"
+msgid "The mailbox did not let Strata in."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireBroke"
+msgid "The connection to {0} broke."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireSpokeBefore"
+msgid "{0} spoke before the connection was encrypted: somebody may be between it and this server."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireNoEnd"
+msgid "{0} sent a line without an end."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireNoCertificate"
+msgid "What was given as the server's certificate is none."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireNotNow"
+msgid "The mail server does not take letters now: {0}"
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireServerSaid"
+msgid "The mail server said: {0}"
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireMailboxSaid"
+msgid "The mailbox said: {0}"
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireNotEncrypted"
+msgid "A password is not sent over a connection that is not encrypted. Choose TLS or STARTTLS for this server."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireNoPasswords"
+msgid "The mail server takes no login with a password."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireNoPermissions"
+msgid "The mail server takes no login with a provider's permission."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WirePlainLogin"
+msgid "This mail server takes plain letters only in a name or a password."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireMailboxNoPassword"
+msgid "This mailbox takes no password. Sign in with the provider instead."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireMailboxEncrypt"
+msgid "This mailbox takes no password while the connection is not encrypted. Choose TLS or STARTTLS for this server."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WireMailboxNotNow"
+msgid "The mailbox cannot be opened now."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,WirePlainAddresses"
+msgid "The mail server takes no addresses with letters like those in {0}."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,AdviceConnection"
+msgid "Look at these, one after the other:\n1. The server's name and port, as the provider's help pages give them.\n2. The encryption that belongs to the port: {0}.\n3. A server in your own network has to be named under mail_inside_addresses in the settings file, by whoever runs Strata.\n4. A server that signs its own certificate needs that certificate here."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,AdvicePort"
+msgid "Often the encryption is not the one that belongs to the port: {0}."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,AdviceLogin"
+msgid "Look at the login, which is the whole address for most providers, and type the password again. Many providers ask for an app password, made in the account there."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,NoServerName"
+msgid "\"{0}\" is not the name of a server. Write the name alone, such as mail.example.com: no https:// before it and no port behind it."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,NotAnAddress"
+msgid "\"{0}\" is not an email address. Write it whole and alone, such as office@example.com."
+msgstr ""
+
+#: MailWords.cpp
+msgctxt "Mail,NoAddressNorDomain"
+msgid "\"{0}\" is neither an address nor a domain. Write office@example.com, or example.com for everybody there."
+msgstr ""
+
+#: MailWrite.h
+msgctxt "Mail,AskForEmail"
+msgid "Email is not set up yet, so customers get no letters from here. Whoever looks after the settings can set it up."
 msgstr ""
 
 #: MailWrite.h
@@ -812,6 +1027,16 @@ msgstr ""
 #: model mail.message
 msgctxt "mail.message,help.emails"
 msgid "To whom the message went by email, of those the reader may see, and what became of it."
+msgstr ""
+
+#: model mail.message
+msgctxt "mail.message,field.record_went_on"
+msgid "The record went on with it"
+msgstr ""
+
+#: model mail.message
+msgctxt "mail.message,help.record_went_on"
+msgid "A document of the record went with it, and the record changed for that: taken back, it changes back as well."
 msgstr ""
 
 #: model mail.activity.type
@@ -1321,7 +1546,7 @@ msgstr ""
 
 #: model ir.mail_server
 msgctxt "ir.mail_server,help.from_filter"
-msgid "The addresses or the domains this server sends for, with commas between them. Empty: for all."
+msgid "The addresses or the domains this server sends for, such as example.com, with commas between them. Empty: for all."
 msgstr ""
 
 #: model ir.mail_server
@@ -1341,12 +1566,47 @@ msgstr ""
 
 #: model ir.mail_server
 msgctxt "ir.mail_server,help.sequence"
-msgid "The first server that sends for an address is taken."
+msgid "Of several servers that send for an address the one with the lowest number is taken."
 msgstr ""
 
 #: model ir.mail_server
 msgctxt "ir.mail_server,field.active"
 msgid "Active"
+msgstr ""
+
+#: model ir.mail_server
+msgctxt "ir.mail_server,help.active"
+msgid "Off: nothing goes out through it."
+msgstr ""
+
+#: model ir.mail_server
+msgctxt "ir.mail_server,field.last_sent"
+msgid "Last sent"
+msgstr ""
+
+#: model ir.mail_server
+msgctxt "ir.mail_server,help.last_sent"
+msgid "When the last letter went out through this server."
+msgstr ""
+
+#: model ir.mail_server
+msgctxt "ir.mail_server,field.last_error"
+msgid "What went wrong"
+msgstr ""
+
+#: model ir.mail_server
+msgctxt "ir.mail_server,help.last_error"
+msgid "Why the newest letter did not go out through this server. Empty: it did, or a test letter has since."
+msgstr ""
+
+#: model ir.mail_server
+msgctxt "ir.mail_server,field.tested_on"
+msgid "Last test letter"
+msgstr ""
+
+#: model ir.mail_server
+msgctxt "ir.mail_server,help.tested_on"
+msgid "When a test letter last went out through this server."
 msgstr ""
 
 #: model mail.mailbox
@@ -1537,6 +1797,16 @@ msgstr ""
 #: model mail.mail
 msgctxt "mail.mail,field.mailbox_id"
 msgid "Own mailbox"
+msgstr ""
+
+#: model mail.mail
+msgctxt "mail.mail,field.server_id"
+msgid "Through"
+msgstr ""
+
+#: model mail.mail
+msgctxt "mail.mail,help.server_id"
+msgid "The mail server it went out through, or was to go out through when it was last tried."
 msgstr ""
 
 #: model mail.mail
@@ -1837,6 +2107,11 @@ msgstr ""
 #: model fetchmail.server
 msgctxt "fetchmail.server,field.active"
 msgid "Active"
+msgstr ""
+
+#: model fetchmail.server
+msgctxt "fetchmail.server,help.active"
+msgid "Off: nothing is fetched from it."
 msgstr ""
 
 #: model fetchmail.server
@@ -2225,6 +2500,16 @@ msgid "To whom the message went by email, of those the reader may see, and what 
 msgstr ""
 
 #: model ir.notice.message
+msgctxt "ir.notice.message,field.record_went_on"
+msgid "The record went on with it"
+msgstr ""
+
+#: model ir.notice.message
+msgctxt "ir.notice.message,help.record_went_on"
+msgid "A document of the record went with it, and the record changed for that: taken back, it changes back as well."
+msgstr ""
+
+#: model ir.notice.message
 msgctxt "ir.notice.message,field.res_id"
 msgid "Notice to the operator"
 msgstr ""
@@ -2245,6 +2530,21 @@ msgid "Try it"
 msgstr ""
 
 #: model ir.mail_server
+msgctxt "ir.mail_server,view.Connects and logs in. Nothing is sent."
+msgid "Connects and logs in. Nothing is sent."
+msgstr ""
+
+#: model ir.mail_server
+msgctxt "ir.mail_server,view.Send a test letter"
+msgid "Send a test letter"
+msgstr ""
+
+#: model ir.mail_server
+msgctxt "ir.mail_server,view.Sends a letter to your own email address through this server."
+msgid "Sends a letter to your own email address through this server."
+msgstr ""
+
+#: model ir.mail_server
 msgctxt "ir.mail_server,view.Server"
 msgid "Server"
 msgstr ""
@@ -2260,6 +2560,11 @@ msgid "smtp.example.com"
 msgstr ""
 
 #: model ir.mail_server
+msgctxt "ir.mail_server,view.Your provider's help pages name them, often under \"SMTP\". Most take TLS on port 465 or STARTTLS on port 587."
+msgid "Your provider's help pages name them, often under \"SMTP\". Most take TLS on port 465 or STARTTLS on port 587."
+msgstr ""
+
+#: model ir.mail_server
 msgctxt "ir.mail_server,view.Login"
 msgid "Login"
 msgstr ""
@@ -2267,6 +2572,16 @@ msgstr ""
 #: model ir.mail_server
 msgctxt "ir.mail_server,view.mail@example.com"
 msgid "mail@example.com"
+msgstr ""
+
+#: model ir.mail_server
+msgctxt "ir.mail_server,view.Many providers ask for an app password here, made in the account there. Both stay empty for a server that takes letters without a login."
+msgid "Many providers ask for an app password here, made in the account there. Both stay empty for a server that takes letters without a login."
+msgstr ""
+
+#: model ir.mail_server
+msgctxt "ir.mail_server,view.Save, then press Sign in: you allow it on the provider's own page, and Strata never sees the password."
+msgid "Save, then press Sign in: you allow it on the provider's own page, and Strata never sees the password."
 msgstr ""
 
 #: model ir.mail_server
@@ -2280,8 +2595,23 @@ msgid "example.com"
 msgstr ""
 
 #: model ir.mail_server
+msgctxt "ir.mail_server,view.With several servers a letter goes through the first one, the lowest priority number first, that sends for its sender's address."
+msgid "With several servers a letter goes through the first one, the lowest priority number first, that sends for its sender's address."
+msgstr ""
+
+#: model ir.mail_server
+msgctxt "ir.mail_server,view.How it goes"
+msgid "How it goes"
+msgstr ""
+
+#: model ir.mail_server
 msgctxt "ir.mail_server,view.Own certificate"
 msgid "Own certificate"
+msgstr ""
+
+#: model ir.mail_server
+msgctxt "ir.mail_server,view.Only for a server that signs its own certificate, as one in your own network may. Leave it empty for a provider's."
+msgid "Only for a server that signs its own certificate, as one in your own network may. Leave it empty for a provider's."
 msgstr ""
 
 #: model mail.mail
@@ -2312,6 +2642,11 @@ msgstr ""
 #: model mail.provider
 msgctxt "mail.provider,view.Strata there"
 msgid "Strata there"
+msgstr ""
+
+#: model mail.provider
+msgctxt "mail.provider,view.The redirect address is missing: Strata does not know its own address yet. It learns it when an administrator logs in over https at the address everybody uses."
+msgid "The redirect address is missing: Strata does not know its own address yet. It learns it when an administrator logs in over https at the address everybody uses."
 msgstr ""
 
 #: model mail.provider
@@ -2375,6 +2710,11 @@ msgid "Try it"
 msgstr ""
 
 #: model fetchmail.server
+msgctxt "fetchmail.server,view.Connects and logs in. Nothing is fetched."
+msgid "Connects and logs in. Nothing is fetched."
+msgstr ""
+
+#: model fetchmail.server
 msgctxt "fetchmail.server,view.Server"
 msgid "Server"
 msgstr ""
@@ -2395,8 +2735,23 @@ msgid "imap.example.com"
 msgstr ""
 
 #: model fetchmail.server
+msgctxt "fetchmail.server,view.Your provider's help pages name them, often under \"IMAP\". Most take TLS on port 993."
+msgid "Your provider's help pages name them, often under \"IMAP\". Most take TLS on port 993."
+msgstr ""
+
+#: model fetchmail.server
 msgctxt "fetchmail.server,view.Login"
 msgid "Login"
+msgstr ""
+
+#: model fetchmail.server
+msgctxt "fetchmail.server,view.Many providers ask for an app password here, made in the account there."
+msgid "Many providers ask for an app password here, made in the account there."
+msgstr ""
+
+#: model fetchmail.server
+msgctxt "fetchmail.server,view.Save, then press Sign in: you allow it on the provider's own page, and Strata never sees the password."
+msgid "Save, then press Sign in: you allow it on the provider's own page, and Strata never sees the password."
 msgstr ""
 
 #: model fetchmail.server
@@ -2409,6 +2764,11 @@ msgctxt "fetchmail.server,view.Own certificate"
 msgid "Own certificate"
 msgstr ""
 
+#: model fetchmail.server
+msgctxt "fetchmail.server,view.Only for a server that signs its own certificate, as one in your own network may. Leave it empty for a provider's."
+msgid "Only for a server that signs its own certificate, as one in your own network may. Leave it empty for a provider's."
+msgstr ""
+
 #: model mail.alias
 msgctxt "mail.alias,view.Email Address"
 msgid "Email Address"
@@ -2417,6 +2777,11 @@ msgstr ""
 #: model mail.alias
 msgctxt "mail.alias,view.support@example.com"
 msgid "support@example.com"
+msgstr ""
+
+#: model mail.alias
+msgctxt "mail.alias,view.Each letter to this address makes a new record of that kind. Your email provider has to deliver the address into a mailbox that stands under Incoming Mailboxes."
+msgid "Each letter to this address makes a new record of that kind. Your email provider has to deliver the address into a mailbox that stands under Incoming Mailboxes."
 msgstr ""
 
 #: model mail.received
@@ -2457,6 +2822,11 @@ msgstr ""
 #: model mail.received
 msgctxt "mail.received,view.Where it belongs"
 msgid "Where it belongs"
+msgstr ""
+
+#: model mail.received
+msgctxt "mail.received,view.Choose the record it belongs on, or what to make of it, then press the button that appears above."
+msgid "Choose the record it belongs on, or what to make of it, then press the button that appears above."
 msgstr ""
 
 #: model mail.received
@@ -2525,6 +2895,11 @@ msgid "Email"
 msgstr ""
 
 #: model res.config.settings
+msgctxt "res.config.settings,view.How email stands"
+msgid "How email stands"
+msgstr ""
+
+#: model res.config.settings
 msgctxt "res.config.settings,view.mail@example.com"
 msgid "mail@example.com"
 msgstr ""
@@ -2540,8 +2915,18 @@ msgid "Email screens"
 msgstr ""
 
 #: model res.config.settings
+msgctxt "res.config.settings,view.What letters go out through, and whether it works."
+msgid "What letters go out through, and whether it works."
+msgstr ""
+
+#: model res.config.settings
 msgctxt "res.config.settings,view.Mail Servers"
 msgid "Mail Servers"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,view.Every letter that went out, waits, or could not be sent."
+msgid "Every letter that went out, waits, or could not be sent."
 msgstr ""
 
 #: model res.config.settings
@@ -2550,8 +2935,18 @@ msgid "Emails"
 msgstr ""
 
 #: model res.config.settings
+msgctxt "res.config.settings,view.Where answers from customers are fetched from, so that they come onto their records."
+msgid "Where answers from customers are fetched from, so that they come onto their records."
+msgstr ""
+
+#: model res.config.settings
 msgctxt "res.config.settings,view.Incoming Mailboxes"
 msgid "Incoming Mailboxes"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,view.Texts written once and used again in letters."
+msgid "Texts written once and used again in letters."
 msgstr ""
 
 #: model res.config.settings
@@ -2560,8 +2955,18 @@ msgid "Email Texts"
 msgstr ""
 
 #: model res.config.settings
+msgctxt "res.config.settings,view.Addresses whose letters make new records, such as support@example.com."
+msgid "Addresses whose letters make new records, such as support@example.com."
+msgstr ""
+
+#: model res.config.settings
 msgctxt "res.config.settings,view.Email Addresses"
 msgid "Email Addresses"
+msgstr ""
+
+#: model res.config.settings
+msgctxt "res.config.settings,view.Google, Microsoft and others, for signing in there instead of giving a password here."
+msgid "Google, Microsoft and others, for signing in there instead of giving a password here."
 msgstr ""
 
 #: model res.config.settings

@@ -1,82 +1,79 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The least and the most a warehouse should have of a product, with what is missing of it; and whether a warehouse buys. -->
+<!-- What buying adds to Inventory's replenishment screens: the vendor, their price, and Purchase's people beside Inventory's. -->
 <odoo>
-    <record id="view_orderpoint_search" model="ir.ui.view">
-        <field name="name">stock.warehouse.orderpoint.search</field>
+    <record id="view_orderpoint_list_purchase" model="ir.ui.view">
+        <field name="name">stock.warehouse.orderpoint.list.purchase</field>
         <field name="model">stock.warehouse.orderpoint</field>
+        <field name="inherit_id" ref="stock.view_orderpoint_list"/>
         <field name="arch" type="xml">
-            <search>
-                <field name="product_id"/>
-                <field name="warehouse_id"/>
-                <field name="name"/>
-                <filter name="trigger_auto" string="Auto" domain="[('trigger', '=', 'auto')]"/>
-                <filter name="trigger_manual" string="Manual" domain="[('trigger', '=', 'manual')]"/>
-                <separator/>
-                <filter name="archived" string="Archived" domain="[('active', '=', False)]"/>
-                <filter name="by_warehouse" string="Warehouse" context="{'group_by': 'warehouse_id'}"/>
-                <filter name="by_product" string="Product" context="{'group_by': 'product_id'}"/>
-            </search>
+            <data>
+                <xpath expr="//button[@name='action_replenish']" position="attributes">
+                    <attribute name="groups" add="purchase.group_purchase_user"/>
+                </xpath>
+                <xpath expr="//button[@name='action_replenish_auto']" position="attributes">
+                    <attribute name="groups" add="purchase.group_purchase_user"/>
+                </xpath>
+                <xpath expr="//button[@name='open_snooze']" position="attributes">
+                    <attribute name="groups" add="purchase.group_purchase_user"/>
+                </xpath>
+                <xpath expr="//field[@name='deadline_date']" position="before">
+                    <field name="vendor_id"/>
+                </xpath>
+            </data>
         </field>
     </record>
-    <record id="view_orderpoint_list" model="ir.ui.view">
-        <field name="name">stock.warehouse.orderpoint.list</field>
+    <record id="view_orderpoint_form_purchase" model="ir.ui.view">
+        <field name="name">stock.warehouse.orderpoint.form.purchase</field>
         <field name="model">stock.warehouse.orderpoint</field>
+        <field name="inherit_id" ref="stock.view_orderpoint_form"/>
         <field name="arch" type="xml">
-            <list>
-                <header>
-                    <button name="action_replenish" string="Order" type="object"/>
-                </header>
-                <field name="product_id"/>
-                <field name="warehouse_id"/>
-                <field name="qty_forecast" decoration-danger="qty_to_order &gt; 0"/>
-                <field name="product_min_qty"/>
-                <field name="product_max_qty"/>
-                <field name="qty_to_order"/>
-                <field name="product_uom" groups="stock.group_uom"/>
-                <field name="vendor_id"/>
-                <field name="trigger"/>
-                <field name="company_id" groups="base.group_multi_company"/>
-            </list>
+            <data>
+                <xpath expr="//button[@name='action_replenish']" position="attributes">
+                    <attribute name="help">Ask for as many as there may be at most: what is missing is put on a draft order for the vendor, or brought from the warehouse that supplies this one.</attribute>
+                    <attribute name="groups" add="purchase.group_purchase_user"/>
+                </xpath>
+                <xpath expr="//button[@name='action_replenish_auto']" position="attributes">
+                    <attribute name="groups" add="purchase.group_purchase_user"/>
+                </xpath>
+                <xpath expr="//button[@name='action_replenishment_info']" position="attributes">
+                    <attribute name="groups" add="purchase.group_purchase_user"/>
+                </xpath>
+                <xpath expr="//button[@name='open_snooze']" position="attributes">
+                    <attribute name="groups" add="purchase.group_purchase_user"/>
+                </xpath>
+                <xpath expr="//field[@name='route_id']" position="before">
+                    <field name="vendor_id"/>
+                </xpath>
+                <xpath expr="//field[@name='route_id']" position="after">
+                    <field name="supplier_id" groups="purchase.group_purchase_user"/>
+                </xpath>
+            </data>
         </field>
     </record>
-    <record id="view_orderpoint_form" model="ir.ui.view">
-        <field name="name">stock.warehouse.orderpoint.form</field>
-        <field name="model">stock.warehouse.orderpoint</field>
+    <record id="view_product_replenish_purchase" model="ir.ui.view">
+        <field name="name">product.replenish.form.purchase</field>
+        <field name="model">product.replenish</field>
+        <field name="inherit_id" ref="stock.view_product_replenish"/>
         <field name="arch" type="xml">
-            <form string="Replenishment Rule">
-                <header>
-                    <button name="action_replenish" string="Order" type="object" class="btn-primary" invisible="not id" help="Ask for as many as there may be at most: what is missing is put on a draft order for the vendor, or brought from the warehouse that supplies this one."/>
-                </header>
-                <sheet>
-                    <h1><field name="name" readonly="1" invisible="name == 'New'"/></h1>
-                    <group>
-                        <group name="what">
-                            <field name="product_id"/>
-                            <field name="warehouse_id"/>
-                            <field name="company_id" groups="base.group_multi_company"/>
-                            <field name="trigger"/>
-                            <field name="active" widget="boolean_toggle"/>
-                        </group>
-                        <group name="limits">
-                            <field name="product_min_qty"/>
-                            <field name="product_max_qty"/>
-                            <field name="product_uom" groups="stock.group_uom"/>
-                            <field name="qty_forecast"/>
-                            <field name="qty_to_order"/>
-                            <field name="vendor_id"/>
-                        </group>
-                    </group>
-                </sheet>
-                <chatter/>
-            </form>
+            <xpath expr="//field[@name='date_planned']" position="before">
+                <field name="supplier_id" groups="purchase.group_purchase_user"/>
+            </xpath>
         </field>
     </record>
-    <record id="action_orderpoints" model="ir.actions.act_window">
-        <field name="name">Replenishment</field>
-        <field name="res_model">stock.warehouse.orderpoint</field>
-        <field name="view_mode">list,form</field>
-        <field name="search_view_id" ref="view_orderpoint_search"/>
-        <field name="help" type="html"><p>No replenishment rule yet.</p><p>Say how much of a product a warehouse should have at least and at most: what is missing is put on a draft order for its vendor.</p></field>
+    <record id="view_product_form_replenish_purchase" model="ir.ui.view">
+        <field name="name">product.product.form.replenish.purchase</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="stock.view_product_form_replenish"/>
+        <field name="arch" type="xml">
+            <data>
+                <xpath expr="//button[@string='Replenish']" position="attributes">
+                    <attribute name="groups" add="purchase.group_purchase_user"/>
+                </xpath>
+                <xpath expr="//button[@name='stock.warehouse.orderpoint.product_id']" position="attributes">
+                    <attribute name="groups" add="purchase.group_purchase_user"/>
+                </xpath>
+            </data>
+        </field>
     </record>
 
     <record id="view_warehouse_form_purchase" model="ir.ui.view">
@@ -90,6 +87,9 @@
         </field>
     </record>
 
-    <menuitem id="menu_purchase_replenish" name="Replenishment" parent="menu_purchase_orders" action="action_orderpoints" sequence="40"/>
-    <menuitem id="menu_stock_replenish" name="Replenishment" parent="stock.menu_stock_operations" action="action_orderpoints" sequence="85" groups="stock.group_stock_manager"/>
+    <!-- Purchase's people open what is to be ordered as Inventory's managers do. -->
+    <record id="stock.action_server_open_orderpoints" model="ir.actions.server">
+        <field name="group_ids" eval="[Command.link(ref('group_purchase_user'))]"/>
+    </record>
+    <menuitem id="menu_purchase_replenish" name="Replenishment" parent="menu_purchase_orders" action="stock.action_server_open_orderpoints" sequence="40"/>
 </odoo>

@@ -2,6 +2,7 @@
 import { createApp } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
+import { applyDebugAddress } from '@client/debug/debug-mode.js'
 import { focus } from '@client/shared/focus.js'
 import { handOverParts } from '@client/shared/own-parts.js'
 import { t } from '@client/shared/texts.js'
@@ -9,8 +10,17 @@ import '@client/style.css'
 import Frame from './Frame.vue'
 import ChatterPlace from './screens/ChatterPlace.vue'
 import { EditableCardNode, EditableNode } from './screens/EditableNode.js'
+import './dashboards/dashboard.css'
+import './flows/flows.css'
+import './kit/lines.css'
+import './screens/screens.css'
+import './screens/when.css'
+import './screens/canvas.css'
+import './screens/columns.css'
+import './screens/looks.css'
 import './studio.css'
 
+applyDebugAddress() // the tab remembers it, so it comes along from the ERP
 const app = createApp(Frame)
 app.config.globalProperties.t = t
 app.directive('focus', focus)

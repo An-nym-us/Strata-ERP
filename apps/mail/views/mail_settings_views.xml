@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Email on the Settings screen: the app's three settings and a link to each of its six screens. -->
+<!-- Email on the Settings screen: how it stands, the app's three settings and a link to each of its six screens. -->
 <odoo>
     <record id="res_config_settings_view_form" model="ir.ui.view">
         <field name="name">res.config.settings.form.mail</field>
@@ -8,6 +8,11 @@
         <field name="arch" type="xml">
             <xpath expr="//form" position="inside">
                 <app name="mail" string="Email">
+                    <block title="How email stands" name="mail_state_setting_container">
+                        <setting id="mail_state">
+                            <widget name="email_state"/>
+                        </setting>
+                    </block>
                     <block title="Email" name="mail_setting_container">
                         <setting id="mail_from">
                             <field name="mail_from" placeholder="mail@example.com"/>
@@ -20,22 +25,22 @@
                         </setting>
                     </block>
                     <block title="Email screens" name="mail_screens_setting_container">
-                        <setting id="mail_servers_link">
+                        <setting id="mail_servers_link" help="What letters go out through, and whether it works.">
                             <button name="%(action_mail_server)d" string="Mail Servers" type="action"/>
                         </setting>
-                        <setting id="mail_mail_link">
+                        <setting id="mail_mail_link" help="Every letter that went out, waits, or could not be sent.">
                             <button name="%(action_mail_mail)d" string="Emails" type="action"/>
                         </setting>
-                        <setting id="fetchmail_server_link">
+                        <setting id="fetchmail_server_link" help="Where answers from customers are fetched from, so that they come onto their records.">
                             <button name="%(action_fetchmail_server)d" string="Incoming Mailboxes" type="action"/>
                         </setting>
-                        <setting id="mail_template_link">
+                        <setting id="mail_template_link" help="Texts written once and used again in letters.">
                             <button name="%(action_mail_template)d" string="Email Texts" type="action"/>
                         </setting>
-                        <setting id="mail_alias_link">
+                        <setting id="mail_alias_link" help="Addresses whose letters make new records, such as support@example.com.">
                             <button name="%(action_mail_alias)d" string="Email Addresses" type="action"/>
                         </setting>
-                        <setting id="mail_provider_link">
+                        <setting id="mail_provider_link" help="Google, Microsoft and others, for signing in there instead of giving a password here.">
                             <button name="%(action_mail_provider)d" string="Mail Providers" type="action"/>
                         </setting>
                     </block>

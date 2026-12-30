@@ -33,16 +33,16 @@ namespace
 	{
 		const char* Setting;
 		const char* Words; // what names it: fields, methods, menus and headings
-		// What is only its own: the views of these models, and the lists opened from their forms alone. Nothing leads there
+		// What is only its own: the views of these models, the lists opened from their forms alone, and what a button only the part shows prints. Nothing leads there
 		// while the part is off (LeadsTo), so what they say is not looked at then.
 		const char* Models;
 		const char* OwnView;
 		const char* OwnAction;
 	};
 	constexpr std::array<FSwitch, 3> Switches{{
-		{.Setting = "group_stock_production_lot", .Words = R"(\b(lot_id|lot_ids|lot_name|restrict_lot_ids|use_create_lots|use_existing_lots|action_number_lines|removal_date|expiration_date|tracking|[Ll]ots?|[Ss]erials?|Expired)\b)", .Models = R"(stock\.lot)", .OwnView = "stock.move.line.lot.history", .OwnAction = "stock.action_lot_history"},
-		{.Setting = "group_tracking_lot", .Words = R"(\b(package_id|package_ids|result_package_id|package_type_ids?|action_put_in_pack|[Pp]ackages?|Put in Pack)\b)", .Models = R"(stock\.package(\.type)?)", .OwnView = "stock.move.line.package.history", .OwnAction = "stock.action_package_history"},
-		{.Setting = "group_stock_picking_batch", .Words = R"(\b(batch_id|batch_slot|auto_batch|batch_max_[a-z]+|batch_group_by_[a-z_]+|says_how_to_batch|action_put_in_batch|action_make_batches|[Bb]atch|[Bb]atches|[Bb]atching|Pick Round)\b)", .Models = R"(stock\.picking\.batch(\.line(\.slot)?)?)", .OwnView = "", .OwnAction = ""},
+		{.Setting = "group_stock_production_lot", .Words = R"(\b(lot_id|lot_ids|lot_name|restrict_lot_ids|use_create_lots|use_existing_lots|action_number_lines|removal_date|expiration_date|tracking|[Ll]ots?|[Ss]erials?|Expired)\b)", .Models = R"(stock\.lot)", .OwnView = R"(stock\.move\.line\.lot\.history|product\.label\.lot)", .OwnAction = "stock.action_lot_history"},
+		{.Setting = "group_tracking_lot", .Words = R"(\b(package_id|package_ids|result_package_id|package_type_ids?|action_put_in_pack|[Pp]ackages?|Put in Pack)\b)", .Models = R"(stock\.package(\.type)?)", .OwnView = R"(stock\.move\.line\.package\.history)", .OwnAction = "stock.action_package_history"},
+		{.Setting = "group_stock_picking_batch", .Words = R"(\b(batch_id|batch_slot|auto_batch|batch_max_[a-z]+|batch_group_by_[a-z_]+|says_how_to_batch|action_put_in_batch|action_make_batches|action_open_wave|is_wave|[Ww]ave|[Ww]aves|[Bb]atch|[Bb]atches|[Bb]atching|Pick Round)\b)", .Models = R"(stock\.picking\.batch(\.line(\.slot)?)?|stock\.add\.to\.wave)", .OwnView = "", .OwnAction = ""},
 	}};
 	using FOnOff = std::array<bool, 3>;
 
@@ -117,7 +117,7 @@ namespace
 			bool bOfPartOff = IsOfPartOff(On3, Model);
 			for (size_t Index = 0; Index < Switches.size(); ++Index)
 			{
-				bOfPartOff = bOfPartOff || (!On3.at(Index) && Name == Switches.at(Index).OwnView);
+				bOfPartOff = bOfPartOff || (!On3.at(Index) && std::regex_match(Name, std::regex(Switches.at(Index).OwnView)));
 			}
 			FRemote Fields = IsInventorys(Model) && !bOfPartOff ? On(Who, Model, "fields_get") : FRemote();
 			if (Fields.Status != 200)
