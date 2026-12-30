@@ -325,7 +325,7 @@ namespace
 		const std::string& Tag = Things.at(Outer).Tag;
 		for (size_t At = Thing; At > Outer; At = Things.at(At).Holder)
 		{
-			Out += Things.at(At).Tag == Tag ? 1 : 0;
+			Out += Things.at(At).Tag == Tag ? 1U : 0U;
 		}
 		return Out;
 	}
@@ -504,17 +504,17 @@ namespace
 		// then, all of it together where that is not sure. What is new is kept to `OfNew`, and to what it was kept to since it came.
 		[[nodiscard]] FLists ListsFor(const std::string& Key, size_t Turn, size_t Times, const FLists& OfNew) const
 		{
+			FLists Out = OfNew;
 			const auto Had = Kept.find(Key);
 			if (Had != Kept.end() && Had->second.size() == Times)
 			{
-				return Had->second.at(Turn);
+				Out = Had->second.at(Turn);
 			}
-			if (!IsNew(Key, Times))
+			else if (!IsNew(Key, Times))
 			{
-				return ListsOf(Key);
+				Out = ListsOf(Key);
 			}
-			FLists Out = OfNew;
-			if (const auto Came = Since.find(Key); Came != Since.end())
+			else if (const auto Came = Since.find(Key); Came != Since.end())
 			{
 				Out.insert(Came->second.begin(), Came->second.end());
 			}
@@ -528,12 +528,11 @@ namespace
 			FMissing Out;
 			const auto Miss = [&Out](const std::string& Key, FLists Asked)
 			{ (IsOfNamedFrame(Key) ? Out.Frames : Out.Any).merge(Asked); };
-			for (const auto& [Key, Times] : Kept)
+			for (const auto& One : Kept)
 			{
-				const auto Found = Now.find(Key);
-				if (Found == Now.end() || Found->second.size() < Times.size())
+				if (!IsThere(One, Now))
 				{
-					Miss(Key, AllOf(Times));
+					Miss(One.first, AllOf(One.second));
 				}
 			}
 			for (const auto& [Key, Asked] : Since)
@@ -546,6 +545,25 @@ namespace
 			Out.Any.erase(std::string(Nobody));
 			Out.Frames.erase(std::string(Nobody));
 			return Out;
+		}
+		// Has what came into a kept part and went again count for nothing any more, unless something that was kept went too: it may
+		// come back with that. Only for when all is saved: until then it may be on its way to another place.
+		void ForgetWhatWent(const FTimes& Now)
+		{
+			if (std::ranges::all_of(Kept, [&](const auto& One)
+			{ return IsThere(One, Now); }))
+			{
+				std::erase_if(Since, [&](const auto& One)
+				{ return !Now.contains(One.first); });
+			}
+		}
+
+	private:
+		// Whether something that was kept is on a screen as often as it was.
+		static bool IsThere(const FTimes::value_type& Was, const FTimes& Now)
+		{
+			const auto Found = Now.find(Was.first);
+			return Found != Now.end() && Found->second.size() >= Was.second.size();
 		}
 	};
 
@@ -705,7 +723,8 @@ namespace
 
 	// What came into a kept part since a version was kept, with the lists it is kept to there: `Things` is the screen with all that
 	// is kept. Not what also stands in the open, and not what is there that is `Guessed` alone (FAsking).
-	// review: it stays kept until somebody publishes, also where an app only had it in a kept part while its views were loaded
+	// review: it stays kept until somebody publishes or it goes (ForgetWhatWent), also where an app only had it in a kept part while its
+	// views were loaded
 	std::map<std::string, FLists> CameSince(const FThings& Things, const FRemembered& Known, const std::map<std::string, FLists>& Guessed)
 	{
 		std::map<std::string, FLists> Out = Known.Since;
@@ -768,7 +787,7 @@ namespace
 			size_t Inner = Was.Within.value_or(0); // of its kind, to be passed over
 			while ((Part->Tag != Tag || Inner > 0) && Part != &Now.front())
 			{
-				Inner -= Part->Tag == Tag ? 1 : 0;
+				Inner -= Part->Tag == Tag ? 1U : 0U;
 				Part = &Now.at(Part->Holder);
 			}
 			if (Part->Tag == Tag && Inner == 0)
@@ -901,13 +920,17 @@ Studio::FDocument Studio::ThingsOn(const FLook& Look, const FDocument& Changes, 
 Studio::FSafeChanges Studio::WithThingsKept(const FLook& Look, const FStanding& Standing)
 {
 	const FDocument& Changes = Standing.Changes;
-	const FRemembered Known(Standing.Things);
+	FRemembered Known(Standing.Things);
 	FSafeChanges Out{.Changes = Changes, .Unsure = {}, .WordsLost = FDocument::array(), .Things = Standing.Things};
 	if (Known.Lists.empty() && Known.Worded.empty())
 	{
 		return Out;
 	}
 	FThings Now = ThingsWith(Look, Changes);
+	if (Standing.bSettled)
+	{
+		Known.ForgetWhatWent(TimesOf(Now, Known.Lists));
+	}
 	std::map<std::string, FLists> Guessed;
 	if (!IsAsItWas(Now, Known, Standing.bAll))
 	{
@@ -925,7 +948,8 @@ Studio::FSafeChanges Studio::WithThingsKept(const FLook& Look, const FStanding& 
 		Now = ThingsWith(Look, Out.Changes);
 	}
 	const std::map<std::string, FLists> Since = CameSince(Now, Known, Guessed);
-	if (Since != Known.Since)
+	Out.Things.erase("since");
+	if (!Since.empty())
 	{
 		Out.Things["since"] = Since;
 	}

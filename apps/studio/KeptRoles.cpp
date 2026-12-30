@@ -18,6 +18,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -376,13 +377,14 @@ Studio::FDocument Studio::WithRolesThere(const FRecordset& View, const FLook& Lo
 {
 	FDocument Changes = Asked;
 	const std::vector<FDocument> New = KeptAnew(View, Look, Changes);
+	FDocument Out = FDocument::array();
 	if (New.empty())
 	{
-		return Changes;
+		Out = std::move(Changes);
+		return Out;
 	}
 	const FDocument Published = KeptIn(PublishedOn(View, 1), Look, New);
 	const FPlacing Placing(Changes);
-	FDocument Out = FDocument::array();
 	const auto KeepAsPublished = [&](const FDocument& Change)
 	{
 		for (const FDocument& Kept : AsPublished(Change, Published))

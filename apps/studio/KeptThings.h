@@ -3,9 +3,9 @@
 // stood on its screen and whom Studio kept it from. Where an app's change leaves something of that wrong, the changes that go by a
 // number alone are left out, and each thing is kept where it stands now. What is new is kept too while something kept is missing,
 // as it may be that; but not where only a group or a tab is missing that had a name, and each thing that was in it is there. What an
-// app puts into a kept part later is remembered as well, and stays kept wherever it goes then. Nothing
-// is looked for: what was open stays open, and all else is hidden. Of a printed document a part may also be printed only when its
-// record is so: such a condition goes along with its part.
+// app puts into a kept part later is remembered as well, and stays kept wherever it goes then, until it is gone from the screen while
+// all that was kept is there. Nothing is looked for: what was open stays open, and all else is hidden. Of a printed document a part
+// may also be printed only when its record is so: such a condition goes along with its part.
 // review: while nothing is missing, what is new is open: an app may show again in it what is kept (a field read through another, a
 // total in a heading), as it may on a screen that nobody arranged. Keeping a part from somebody is no right on what is in it.
 #pragma once
@@ -52,6 +52,7 @@ namespace Studio
 		FDocument Changes = FDocument::array(); // all of which have a place
 		FDocument Things;                       // what is remembered of it (ThingsOn)
 		bool bAll = false;                      // none was left out before
+		bool bSettled = false;                  // nobody is in the middle of changing it: what came "since" and went again is forgotten
 	};
 
 	// The changes so that they keep all that is remembered.

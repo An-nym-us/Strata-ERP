@@ -41,24 +41,34 @@ namespace
 
 	// What was typed to find a product, with what stands in brackets behind it brought to the front: "Red, S City bike" for "City bike
 	// (Red, S)", as orders name a combination. The last bracket may still be missing. Only the first of many words are looked at, and
-	// the choice tells more than the end of a long name.
+	// the choice tells more than the end of a long name. The brackets are left out: with one missing, nobody can say which belong together.
 	std::string WithChoiceFirst(std::string_view Asked)
 	{
 		const std::string_view Text = Asked.substr(0, Asked.find_last_not_of(' ') + 1);
-		const bool bClosed = Text.ends_with(')');
+		const int Least = Text.ends_with(')') ? 1 : 0;
+		std::string Out(Text);
 		int Open = 0; // brackets that end behind this place, less those that begin there
 		for (size_t At = Text.size(); At > 0; --At)
 		{
 			const char Letter = Text.at(At - 1);
 			Open += Letter == ')' ? 1 : 0;
 			Open -= Letter == '(' ? 1 : 0;
-			if (Letter == '(' && Open < (bClosed ? 1 : 0))
+			if (Letter == '(' && Open < Least)
 			{
-				const std::string_view Choice = Text.substr(At, Text.size() - At - (bClosed ? 1 : 0));
-				return std::string(Choice).append(" ").append(Text.substr(0, At - 1));
+				Out = std::string(Text.substr(At)).append(" ").append(Text.substr(0, At - 1));
+				break;
 			}
 		}
-		return std::string(Text);
+		std::ranges::replace(Out, '(', ' ');
+		std::ranges::replace(Out, ')', ' ');
+		return Out;
+	}
+
+	// "RB-S" of "[RB-S] City bike (Red, S)", as orders put a product's code before its name; empty where there is none.
+	std::string_view CodeBeforeName(std::string_view Asked)
+	{
+		const size_t End = Asked.find("] ");
+		return Asked.starts_with('[') && End != std::string_view::npos ? Asked.substr(1, End - 1) : std::string_view();
 	}
 
 	// What is said behind the name of a combination, " (Red, M)"; nothing of a product that is none.
@@ -227,24 +237,30 @@ void FVariantProduct::CheckMayBeOrdered_Implementation(FSuper Super)
 }
 
 // What Inventory finds by the name comes first. While there is room, the combinations follow whose name and choice hold every
-// word that was typed, in whatever order, also of a name as orders write it, with the choice in brackets. Who asks for nothing
-// but what is sold fills in an order, and finds no product with choices, as no order takes one.
+// word that was typed, in whatever order, also of a name as orders write it, with the choice in brackets and the product's code
+// before it. Who asks for nothing but what is sold fills in an order, and finds no product with choices, as no order takes one.
 FRecordset FVariantProduct::SearchWithChoice_Implementation(FSuper Super, std::string_view Asked, FDomain Conditions, int64_t Limit)
 {
 	if (Conditions.Fixed("sale_ok").AsBool())
 	{
 		Conditions = Conditions && FDomain{{.Field = "is_family", .OperatorCode = ST_EQ, .Value = false}};
 	}
-	const FRecordset Named = Super(Asked, Conditions, Limit);
-	const int64_t Room = Limit - static_cast<int64_t>(Named.Num());
-	std::istringstream Words{WithChoiceFirst(Shortened(Asked))};
+	FRecordset Out = Super(Asked, Conditions, Limit);
+	const int64_t Room = Limit - static_cast<int64_t>(Out.Num());
+	const std::string_view Looked = Shortened(Asked);
+	const std::string_view Code = CodeBeforeName(Looked);
+	std::istringstream Words{WithChoiceFirst(Code.empty() ? Looked : Looked.substr(Code.size() + 2))};
 	std::string Word;
 	if (Asked.size() > LongestAsked || (Limit > 0 && Room <= 0) || !(Words >> Word))
 	{
-		return Named;
+		return Out;
 	}
-	FDomain Which{{.Field = "family_id", .OperatorCode = ST_NE, .Value = FValue()}, {.Field = "id", .OperatorCode = ST_NOT_IN, .Value = FValue::Ids(Named)}};
-	for (size_t Looked = 0; Looked < MostWords && Words; Words >> Word, ++Looked)
+	FDomain Which{{.Field = "family_id", .OperatorCode = ST_NE, .Value = FValue()}, {.Field = "id", .OperatorCode = ST_NOT_IN, .Value = FValue::Ids(Out)}};
+	if (!Code.empty()) // a name may begin with such brackets itself
+	{
+		Which = Which && (FDomain{{.Field = "default_code", .OperatorCode = ST_ILIKE, .Value = Code}} || FDomain{{.Field = "name", .OperatorCode = ST_ILIKE, .Value = Looked.substr(0, Code.size() + 2)}});
+	}
+	for (size_t Nth = 0; Nth < MostWords && Words; Words >> Word, ++Nth)
 	{
 		Which = Which && (FDomain{{.Field = "name", .OperatorCode = ST_ILIKE, .Value = Word}} || FDomain{{.Field = "combination_words", .OperatorCode = ST_ILIKE, .Value = Word}});
 	}
@@ -252,7 +268,8 @@ FRecordset FVariantProduct::SearchWithChoice_Implementation(FSuper Super, std::s
 	// speed: two more questions for a text that few names hold; of combinations alone
 	const FRecordset Made = Base::Search(Browse({}).Sudo(), Which.WithArchived());
 	FDomain Found = Conditions && FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(Made)}};
-	return Named | Base::Search(Browse({}), Limit > 0 ? Found.Limit(static_cast<uint32_t>(Room)) : Found);
+	Out = Out | Base::Search(Browse({}), Limit > 0 ? Found.Limit(static_cast<uint32_t>(Room)) : Found);
+	return Out;
 }
 
 #undef LOCTEXT_NAMESPACE

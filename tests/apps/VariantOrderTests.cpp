@@ -122,7 +122,7 @@ namespace
 		Run("variants: a combination is found by the whole name orders give it, wherever brackets stand in the name and in the values", []
 		{
 			const FTradeWorld World;
-			st_id Bolt = 0, LongRed = 0, LongDark = 0;
+			st_id Bolt = 0, Screw = 0, Tagged = 0, LongRed = 0, LongDark = 0;
 			AsSystem([&](FEnv& Env)
 			{
 				const st_id Dark = FTradeWorld::MakeValue(Env, World.Color, "Blue (very dark)");
@@ -134,6 +134,9 @@ namespace
 					return Env["product.product"].Browse({Made});
 				};
 				Bolt = Combine(Make("Bolt (old)"), {World.Red}).Id();
+				Screw = Combine(Make("Screw"), {Dark}).Id();
+				Tagged = Combine(Make("[Used] washer"), {World.Red}).Id();
+				Base::Write(Env["product.product"].Browse({World.RedSmall}), Env.Vals({{"default_code", "RB S"}}));
 				const FRecordset Long = Make("A nail that is good for walls and for wood"); // more words than are looked at
 				LongRed = Combine(Long, {World.Red}).Id();
 				LongDark = Combine(Long, {Dark}).Id();
@@ -141,7 +144,7 @@ namespace
 			});
 			for (const Server::FHeaders& Who : {World.AsSeller, World.AsBuyer})
 			{
-				for (const char* const Text : {"City bike (Red, S)", "city bike (red, s) ", "City bike (Re", "City bike (Red, "})
+				for (const char* const Text : {"City bike (Red, S)", "city bike (red, s) ", "City bike (Re", "City bike (Red, ", "City bike (Red, S", "[RB S] City bike (Red, S)", "[rb s] city bike (red, s", "[RB S] bike"})
 				{
 					CHECK_EQ(Text + Typed(Who, Text), Text + ListOf({World.RedSmall}));
 				}
@@ -150,9 +153,15 @@ namespace
 				CHECK_EQ(Typed(Who, "Far bike (Red)"), "[]"); // of the other company
 				CHECK_EQ(Typed(Who, "Bolt (old) (Red)"), ListOf({Bolt}));
 				CHECK_EQ(Typed(Who, "Bolt (old) red"), ListOf({Bolt}));
+				CHECK_EQ(Typed(Who, "Screw (Blue (very dark))"), ListOf({Screw}));
+				CHECK_EQ(Typed(Who, "Screw (Blue (very dark)"), ListOf({Screw}));
+				CHECK_EQ(Typed(Who, "[Used] washer (Red)"), ListOf({Tagged}));
+				CHECK_EQ(Typed(Who, "[RB M] City bike (Red, S)"), "[]"); // the code of none
+				CHECK_EQ(Typed(Who, "[RB S City bike (Red, S)"), "[]");
 				CHECK_EQ(Typed(Who, "A nail that is good for walls and for wood (Red)"), ListOf({LongRed}));
 				CHECK_EQ(Typed(Who, "A nail that is good for walls and for wood (Blue (very dark))"), ListOf({LongDark}));
 				CHECK_EQ(Typed(Who, "()"), "[]");
+				CHECK_EQ(Typed(Who, "(()"), "[]");
 				CHECK_EQ(Typed(Who, "(", {{"name", "ilike", "City"}}), "[]");
 			}
 		});

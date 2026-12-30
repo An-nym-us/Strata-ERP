@@ -19,15 +19,16 @@ namespace
 
 FRecordset FProductAttribute::OnCopy_Implementation(FSuper Super, FVals Vals)
 {
+	FRecordset Made = Browse({});
 	if (Num() == 1)
 	{
 		if (!Vals.Has("name"))
 		{
 			Vals.Set("name", FLocText::Format(LOCTEXT("CopyOf", "{0} (copy)"), Get("name").AsStr()));
 		}
-		return Super(Vals);
+		Made = Super(Vals);
+		return Made;
 	}
-	FRecordset Made = Browse({});
 	for (const FRecordset& Attribute : *this)
 	{
 		Made = Made | Base::Copy(Attribute, Vals); // each by itself, for a name of its own
