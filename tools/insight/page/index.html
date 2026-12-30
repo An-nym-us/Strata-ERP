@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Strata Insight</title>
+    <link rel="stylesheet" href="/page.css">
+    <script type="module" src="/page.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>Strata Insight</h1>
+      <div class="player" role="group" aria-label="Walk through the steps">
+        <button id="back" type="button" title="The step before (Up)">◀</button>
+        <button id="play" type="button" title="Walk through by itself (Space)">Play</button>
+        <button id="next" type="button" title="The next step (Down)">▶</button>
+        <label>Speed <input id="speed" type="range" min="0" max="4" value="2"></label>
+        <output id="place"></output>
+      </div>
+      <div class="layers" role="group" aria-label="Whose functions are shown">
+        <label class="client"><input type="checkbox" value="client" checked> Client</label>
+        <label class="app"><input type="checkbox" value="app" checked> Apps</label>
+        <label class="engine"><input type="checkbox" value="engine"> Engine</label>
+      </div>
+      <label title="Show each press as it happens"><input id="follow" type="checkbox" checked> Follow presses</label>
+      <label title="Show what a button would do while the pointer is on it"><input id="hovers" type="checkbox" checked> Follow the pointer</label>
+      <span id="link" role="status"></span>
+    </header>
+    <main>
+      <section class="actions" aria-label="What was done">
+        <h2>Actions <button id="clear" type="button">Clear</button></h2>
+        <ol id="actions"></ol>
+        <label class="own"><input id="background" type="checkbox"> Small ones, and what ran by itself</label>
+      </section>
+      <section class="steps" aria-label="Functions in the order they ran">
+        <div id="title"></div>
+        <canvas id="strip" aria-hidden="true" hidden></canvas>
+        <input id="search" type="search" placeholder="Find a function or a file" aria-label="Find a function or a file">
+        <p id="empty">The functions a press runs through appear here in their order, and the code of each beside them.</p>
+        <div id="steps" tabindex="0"><ol id="rows"></ol></div>
+      </section>
+      <section class="code" aria-label="The code">
+        <div id="where"></div>
+        <pre id="code" tabindex="0"></pre>
+      </section>
+    </main>
+  </body>
+</html>
