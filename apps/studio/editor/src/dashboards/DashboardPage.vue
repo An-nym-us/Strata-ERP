@@ -1,7 +1,7 @@
 <script>
 // A dashboard as those it is for see it: its name, what they can choose for all of it, and the tiles the server says are there for this
 // person. What is chosen stands in the address and nowhere else: so the browser's Back takes it back, and a sent address opens it.
-import { onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, shallowRef } from 'vue'
 
 import { state } from '@client/shared/store.js'
 import { t } from '@client/shared/texts.js'
@@ -9,9 +9,7 @@ import { ask } from '../kit/ask.js'
 import DashboardFilters from './DashboardFilters.vue'
 import DashboardGrid from './DashboardGrid.vue'
 import { chosenFrom, completed, queryOf } from './chosen.js'
-import { todayFace } from './periods.js'
-
-const LOOK_AGAIN = 30000 // milliseconds until the clock is looked at again: "today" is another day after midnight
+import { useToday } from './today.js'
 
 export default {
   name: 'DashboardPage',
@@ -21,7 +19,7 @@ export default {
   setup(props, { expose }) {
     expose({})
     const page = reactive({ said: null, problem: '' })
-    const today = ref(todayFace())
+    const today = useToday()
     const filters = shallowRef([])
     const chosen = shallowRef({})
     const [ownPath] = location.hash.split('?')
@@ -36,7 +34,8 @@ export default {
       const query = queryOf(queryNow(), next, filters.value)
       location.hash = ownPath + (query && `?${query}`)
     }
-    const choose = ({ id, value }) => setAddress({ ...chosen.value, [id]: value })
+    // Beside what the address says now: `chosen` follows it a moment later, and would take back what was chosen just before.
+    const choose = ({ id, value }) => setAddress({ ...chosenFrom(queryNow(), filters.value), [id]: value })
     const clear = () => setAddress(chosenFrom('', filters.value))
     const read = async () => {
       page.problem = ''
@@ -50,16 +49,11 @@ export default {
       }
     }
     const go = (address) => (location.hash = address)
-    let clock = 0
     onMounted(() => {
-      clock = setInterval(() => (today.value = todayFace()), LOOK_AGAIN)
       window.addEventListener('hashchange', readAddress)
       return read()
     })
-    onBeforeUnmount(() => {
-      clearInterval(clock)
-      window.removeEventListener('hashchange', readAddress)
-    })
+    onBeforeUnmount(() => window.removeEventListener('hashchange', readAddress))
     return { page, today, filters, chosen, choose, clear, read, go, state, t }
   },
 }

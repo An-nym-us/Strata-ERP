@@ -213,7 +213,7 @@ std::string Website::DrawFramed(const FFramed& Picture, const FDrawing& On)
 	{
 		return "";
 	}
-	const std::string_view Tab = Picture.bNewTab && OpensPage(Picture.Link) ? InNewTab : std::string_view(); // untested: no picture says it yet
+	const std::string_view Tab = Picture.bNewTab && OpensPage(Picture.Link) ? InNewTab : std::string_view();
 	const std::string Mark = EditMark(On, "data-picture", Picture.Mark);
 	return std::format(R"(<{0} class="frame{1}{2}"{3}{4}{5}{6}><img src="{7}" alt="{8}" loading="lazy"></{0}>)", Link.empty() ? "span" : "a", Picture.Class.empty() ? "" : " ", Picture.Class, Link, Tab, Picture.bLarge && Link.empty() ? " data-large" : "", Mark, Address, Escaped(Picture.Alt));
 }
@@ -257,7 +257,7 @@ namespace
 				return Address;
 			}
 		}
-		return Website::PictureAddress("hills", Theme);
+		return Website::PictureAddress("fields", Theme);
 	}
 } // namespace
 

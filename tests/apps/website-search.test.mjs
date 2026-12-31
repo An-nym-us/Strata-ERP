@@ -11,8 +11,8 @@ const { PIECES } = await import(editorFile('blocks.js').href)
 const { READY_GROUPS } = await import(editorFile('ready.js').href)
 const { kindsWith } = await import(editorFile('parts.js').href)
 const { PLACES } = await import(editorFile('panel-places.js').href)
-const { drawingWords, finderOf, firstWord, pieceWords, sectionWords } = await import(editorFile('search-words.js').href)
-const DRAWINGS = [...source('../../apps/website/Drawings.cpp').matchAll(/\{\.Name = "(\w+)", \.Pattern/gu)].map(([, name]) => name)
+const { distanceOf, drawingWords, finderOf, firstWord, pieceWords, sectionWords } = await import(editorFile('search-words.js').href)
+const DRAWINGS = ['Drawings.cpp', 'DrawingsOfTrades.cpp'].flatMap((name) => [...source(`../../apps/website/${name}`).matchAll(/\{\.Name = "(\w+)", \.Pattern/gu)].map(([, drawing]) => drawing))
 
 // Vue for a list that nothing scrolls into sight.
 const unseen = moduleOf(`export * from '${vue}'\nexport const onMounted = () => {}`)
@@ -67,6 +67,14 @@ test('what is typed fits by whole words, and by words but for their last letter 
   assert.ok(finderOf(' ', [camera])(undefined, 'anything') && finderOf('', [])('anything'))
   assert.ok(!finderOf('photo bucket', [camera, clean])(...camera))
   assert.deepEqual([firstWord({ bike: 'Bicycle, bike' }, 'bike'), firstWord({}, 'bike')], ['Bicycle', 'bike'])
+})
+
+test('how far something is from what was typed: its name before its other words, whole ones before those that begin so, each word counted', () => {
+  const far = (asked, name, said) => distanceOf(asked, name, said)
+  const signs = [['Car', 'Car, garage'], ['Parking', 'Parking, car park'], ['Carrot', 'Carrot, vegan'], ['Warning', 'Warning, careful'], ['Scarf', 'Scarf, wool']]
+  assert.deepEqual(signs.map(([name, said]) => far('CÁR', name, said)), [0, 1, 2, 3, 4])
+  assert.deepEqual(signs.map(([name, said]) => far('cars', name, said)), [0, 1, 2, 3, 4], 'one letter too many')
+  assert.deepEqual([far('car  park', 'Parking', 'Parking, car park'), far('', 'Car', 'Car'), far('hat', 'Chef’s hat', 'Chef’s hat, cook')], [2, 0, 0])
 })
 
 // ---- the box over the pieces ----
@@ -217,8 +225,10 @@ test('our drawings are found by what is on them, and are called by it', async ()
   const one = await choosing([picture(1, 'Our house')])
   assert.deepEqual(one.made.drawings.value, DRAWINGS)
   await one.look('landscape')
-  assert.deepEqual([one.made.drawings.value, one.made.shown.value], [['hills'], []])
-  assert.ok(one.find(({ tag, given }) => tag === 'img' && given.alt === 'Hills'))
+  assert.deepEqual([one.made.drawings.value, one.made.shown.value], [['hills', 'fields'], []])
+  assert.ok(['Hills', 'Fields'].every((name) => one.find(({ tag, given }) => tag === 'img' && given.alt === name)))
+  await one.look('restaurant')
+  assert.deepEqual(one.made.drawings.value, ['table'])
   await one.look('house')
   assert.deepEqual([one.made.drawings.value, one.made.shown.value.map(({ id }) => id)], [['street'], [1]])
   await one.look('zebra')
@@ -234,7 +244,8 @@ test('pictures are searched from eight of any kind on, and ours are none where o
     return found
   }
   const own = Array.from({ length: 8 }, (_, nth) => picture(nth + 1, `Picture ${nth + 1}`))
-  assert.deepEqual([await isSearched([]), await isSearched([], {}, DRAWINGS.slice(1)), await isSearched([own[0]], {}, DRAWINGS.slice(1))], [true, false, true])
+  const [eight, seven] = [DRAWINGS.slice(0, 8), DRAWINGS.slice(0, 7)]
+  assert.deepEqual([await isSearched([], {}, eight), await isSearched([], {}, seven), await isSearched([own[0]], {}, seven)], [true, false, true])
   assert.deepEqual([await isSearched(own.slice(1), { onlyAdded: true }), await isSearched(own, { onlyAdded: true })], [false, true])
   const only = await choosing([], { onlyAdded: true })
   assert.deepEqual(only.made.drawings.value, [])

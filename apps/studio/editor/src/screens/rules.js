@@ -27,6 +27,9 @@ function valuesWords(values, field) {
   return values.map((value) => (field.type === 'many2one' ? nameOf(field.model, value) : choice(value))).join(t(' or '))
 }
 
+// `any`: one of them is enough.
+const joined = (words, any) => words.join(any ? t(' or ') : t(' and '))
+
 // What can be done with rules where a field is asked in these ways: `waysOf(field)` gives them, [{ op, value, label(), fixed }];
 // `takes(value)` says whether one that was typed can be kept.
 export function rulesBy(waysOf, takes = () => true) {
@@ -55,9 +58,8 @@ export function rulesBy(waysOf, takes = () => true) {
     }
     return 'fixed' in way ? `${name} ${way.label()}` : `${name} ${way.label()} ${Array.isArray(value) ? valuesWords(value, field) : formatValue(value, field)}`
   }
-  // `any`: one of them is enough.
-  const rulesWords = (rules, fields, any = false) => rules.map((rule) => ruleWords(rule, fields)).join(any ? t(' or ') : t(' and '))
-  return { waysOf, wayAt, ruleFrom, rulesWords }
+  const rulesWords = (rules, fields, any = false) => joined(rules.map((rule) => ruleWords(rule, fields)), any)
+  return { waysOf, wayAt, ruleFrom, ruleWords, rulesWords }
 }
 
 // The rows of a window in which rules are put together (RuleRows.vue): one for each of `rules`, about these `offered` fields. What
@@ -170,19 +172,19 @@ function comparisonFrom(signs) {
 export function rulesWritten(text) {
   const signs = signsOf(text) || []
   const parts = [[]]
-  const joined = new Set()
+  const joinedBy = new Set()
   let depth = 0
   for (const one of signs) {
     depth += isSign(one, '(') ? 1 : isSign(one, ')') ? -1 : 0
     if (!depth && (isWord(one, 'and') || isWord(one, 'or'))) {
-      joined.add(one.word)
+      joinedBy.add(one.word)
       parts.push([])
     } else {
       parts.at(-1).push(one)
     }
   }
-  const rules = joined.size < 2 && parts.length <= MOST_PARTS && signs.length ? parts.map(comparisonFrom) : [null]
-  return rules.every(Boolean) ? { rules, any: joined.has('or') } : null
+  const rules = joinedBy.size < 2 && parts.length <= MOST_PARTS && signs.length ? parts.map(comparisonFrom) : [null]
+  return rules.every(Boolean) ? { rules, any: joinedBy.has('or') } : null
 }
 
 // An app's rule as one that could be made here, so that it is said in the same words.
@@ -194,14 +196,29 @@ function asMade([name, op, value], field) {
   const isChoice = ['selection', 'many2one'].includes(field?.type) && ['=', '!='].includes(op) && value !== false
   return isChoice ? [name, op === '=' ? 'in' : 'not in', [value]] : [name, op, value]
 }
+// Whether a rule only asks if there is anything.
+const asksForAny = ([, op, value]) => value === false && ['=', '!='].includes(op)
+// An app's rule in words. A number always has something in it, so there it is asked whether that is 0; and a record has its `id` once
+// it is saved.
+function wordsWritten(rule, known) {
+  const [name, op] = rule
+  const field = known[name]
+  if (asksForAny(rule) && name === 'id') {
+    return op === '=' ? t('it is not saved yet') : t('it is saved')
+  }
+  if (asksForAny(rule) && ALWAYS_FULL.includes(field.type)) {
+    return op === '=' ? t('{0} is 0', field.label) : t('{0} is not 0', field.label)
+  }
+  return screenRules.ruleWords(asMade(rule, field), known)
+}
 // What an app's condition says, { when: 'Status is Done' }, or where it cannot be said, what it hangs on: { from: 'Status, Type' }.
 // `parents`: for a column, the fields of the record the lines are in.
 export function appWords(text, fields, parents = {}) {
   const inParent = Object.fromEntries(Object.values(parents).map((field) => [`parent.${field.name}`, field]))
   const known = { ...fields, ...inParent }
   const read = rulesWritten(text)
-  if (read && read.rules.every(([name]) => known[name])) {
-    return { when: screenRules.rulesWords(read.rules.map((rule) => asMade(rule, known[rule[0]])), known, read.any), from: '' }
+  if (read && read.rules.every((rule) => known[rule[0]] || (rule[0] === 'id' && asksForAny(rule)))) {
+    return { when: joined(read.rules.map((rule) => wordsWritten(rule, known)), read.any), from: '' }
   }
   const { own, parent } = namesAsked(text)
   const called = [...own.map((name) => (name === 'context' ? t('from where the screen was opened') : fields[name]?.label || name)), ...parent.map((name) => parents[name]?.label || name)]

@@ -33,8 +33,8 @@ namespace
 	// An element that is open while a page is read: whose it is, and which marks its words belong to.
 	struct FOpenElement
 	{
-		std::string Tag, Owner;
-		std::vector<size_t> Marks;
+		std::string Tag{}, Owner{};
+		std::vector<size_t> Marks{};
 	};
 
 	// The value of an attribute of a start tag, "" where it has none.
@@ -119,8 +119,8 @@ namespace
 			}
 		}
 
-		std::vector<FOpenElement> Open;
-		std::vector<FFoundMark> Found;
+		std::vector<FOpenElement> Open{};
+		std::vector<FFoundMark> Found{};
 	};
 
 	// The marks of one owner in the order of the page, one in each line: "li line list.0", "span label list.0.title=Light".
@@ -406,7 +406,17 @@ namespace
 			CHECK(Before > Website::LongestPage - 900000 && Before < Website::LongestPage);
 			const size_t Room = Website::LongestPage - Before + 1;
 			CHECK_EQ(Visited(Room).Body.size(), Website::LongestPage);
-			CHECK_EQ(Visited(Room + 1).Status, 503);
+			CHECK_EQ(Visited(Room + 1).Status, 200); // it can have been published before there was a limit
+			const size_t Shown = Website::LongestShown - Before + 1;
+			CHECK_EQ(Visited(Shown).Body.size(), Website::LongestShown);
+			CHECK_EQ(Visited(Shown + 1).Status, 503);
+			const auto Published = [&](size_t Letters, int Based)
+			{
+				CHECK_EQ(Keep(World.Writer, World.Home, Lettered(Letters), Based).Error(), std::string());
+				return Publish(World.Writer, World.Home, "", Based).Error();
+			};
+			CHECK_EQ(Published(Room, 1), std::string());
+			CHECK_EQ(Published(Room + 1, 2), std::string("This page gets too long to be shown. Take something away from it, or make two pages of it."));
 			// The longest of them is still a page in the editor, marks and all.
 			const std::string Arranged = World.Drawn(Lettered(Room));
 			CHECK(Arranged.size() > Website::LongestPage && Has(Arranged, "data-label=\"list.39.cells.7\""));

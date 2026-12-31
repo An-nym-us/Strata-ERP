@@ -9,7 +9,7 @@ import { and, or, single, textSearch } from '../src/shared/domain.js'
 import { formatValue, sameValue, toServer } from '../src/shared/format.js'
 import { broughtBy, levelOf, roleLines, withLevel, withRole } from '../src/people/roles.js'
 import { evaluate, holds } from '../src/views/pyexpr.js'
-import { domainOf, fieldNames, listColumns, offered, readNames, searchParts } from '../src/views/views.js'
+import { domainOf, fieldNames, firstOrder, linkOptions, listColumns, offered, placeholderField, readNames, searchParts } from '../src/views/views.js'
 import { findAll, parseXml } from '../src/views/xml.js'
 
 test('a view is read into a tree', () => {
@@ -141,6 +141,8 @@ test('what a list and a search panel take from their views', () => {
       ['total', 'Total', 'Sum'],
     ],
   )
+  const measured = listColumns(parseXml('<list><field name="name" width="120px"/><field name="total" width="80" avg="Mean"/><field name="secret"/></list>'), fields)
+  assert.deepEqual(measured.map((column) => [column.width, column.avg]), [[120, undefined], [80, 'Mean'], [0, undefined]])
   const lines = parseXml(`<list><field name="name"/><field name="total" column_invisible="parent.state != 'done'"/></list>`)
   assert.deepEqual(listColumns(lines, fields, { parent: { state: 'done' } }).map((column) => column.name), ['name', 'total'])
   assert.deepEqual(listColumns(lines, fields, { parent: { state: 'draft' } }).map((column) => column.name), ['name'])
@@ -290,13 +292,36 @@ test('roles: a role that comes with a held one says which brings it, and a held 
   assert.deepEqual([...broughtBy(ring, [1]).keys()], [2])
 })
 
-test('a view offers no more than the user may do, and can leave out making, changing and deleting', () => {
+test('a view offers no more than the user may do, and can leave out making, copying, changing and deleting', () => {
   const all = { create: true, write: true, unlink: true }
-  assert.deepEqual(offered(parseXml('<list/>'), all), all)
-  assert.deepEqual(offered(parseXml('<list create="0" delete="false"/>'), all), { create: false, write: true, unlink: false })
-  assert.deepEqual(offered(parseXml('<form edit="False"/>'), all), { create: true, write: false, unlink: true })
-  assert.deepEqual(offered(parseXml('<form create="1" delete="1"/>'), { create: false, write: true, unlink: false }), { create: false, write: true, unlink: false })
-  assert.deepEqual(offered(null, all), all)
+  const everything = { ...all, duplicate: true }
+  assert.deepEqual(offered(parseXml('<list/>'), all), everything)
+  assert.deepEqual(offered(parseXml('<list create="0" delete="false"/>'), all), { create: false, duplicate: false, write: true, unlink: false })
+  assert.deepEqual(offered(parseXml('<form edit="False"/>'), all), { ...everything, write: false })
+  assert.deepEqual(offered(parseXml('<form duplicate="0"/>'), all), { ...everything, duplicate: false })
+  assert.deepEqual(offered(parseXml('<list duplicate="1"/>'), all), everything)
+  assert.deepEqual(offered(parseXml('<form create="1" duplicate="1" delete="1"/>'), { create: false, write: true, unlink: false }), { create: false, duplicate: false, write: true, unlink: false })
+  assert.deepEqual(offered(null, all), everything)
+})
+
+test('what a view says of a link: whether it opens, and how many letters are typed before it is searched', () => {
+  const link = (options) => linkOptions({ options })
+  assert.deepEqual(link(undefined), { opens: true, letters: 0 })
+  assert.deepEqual(link("{'no_open': True, 'search_threshold': 3}"), { opens: false, letters: 3 })
+  assert.deepEqual(link("{'no_open': False, 'no_create': True}"), { opens: true, letters: 0 })
+  assert.deepEqual(link('{'), { opens: true, letters: 0 }) // a view that was kept before it was checked
+})
+
+test('the order a list has at first is written as its headings write theirs', () => {
+  const order = (said) => firstOrder(parseXml(`<list ${said}/>`))
+  assert.deepEqual(['', 'default_order="name"', 'default_order="date DESC,  name asc , id"'].map(order), ['', 'name', 'date desc, name, id'])
+  assert.equal(firstOrder(null), '')
+})
+
+test('the field whose text stands in grey in another is read with the record', () => {
+  const form = parseXml(`<form><field name="ref" options="{'placeholder_field': 'code'}"/><field name="note" options="{'no_open': True}"/></form>`)
+  assert.deepEqual(fieldNames(form), ['ref', 'note', 'code'])
+  assert.deepEqual(form.children.map((node) => placeholderField(node.attrs)), ['code', ''])
 })
 
 test('a document field is the same when it says the same', () => {

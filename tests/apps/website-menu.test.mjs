@@ -331,6 +331,9 @@ test('a row says why it leads nobody', async () => {
   site.kit.addresses = ['tickets']
   await nextTick()
   assert.deepEqual(troubles().slice(6), ['', '', ''])
+  site.page = PAGES.find(({ path }) => path === 'about')
+  await nextTick()
+  assert.equal(troubles()[2], '', 'the page that is open is published with it')
 })
 
 // ---- the lists of pieces ----
@@ -432,6 +435,22 @@ test('a sign that leads somewhere says where, or it is told', () => {
   const said = (more) => saidOf({ sections: [{ id: 's', items: [{ id: 't', type: 'title', size: 'big' }, { id: 'i', type: 'icon', icon: 'star', to: '/site', ...more }] }] })
   const told = ['The icon leads somewhere, but nothing says where. Say what it means.']
   assert.deepEqual([said({}), said({ alt: ' ' }), said({ alt: 'Our shop' }), said({ to: '' }), said({ icon: '' }), said({ type: 'badge' })], [told, told, [], [], [], []])
+})
+
+test('social links that have no address yet are named, and those that have one are not', () => {
+  const said = (...list) => lookAt({ sections: [{ id: 's', items: [{ id: 't', type: 'title', size: 'big' }, { id: 'n', type: 'social', list }] }] })
+  const at = { icon: 'link', section: 's', item: 'n' }
+  assert.deepEqual(said({ site: 'Instagram', to: '' }, { site: 'Facebook', to: 'https://example.com/us' }, { site: 'YouTube' }), [['The social lead nowhere yet. Say the address of: Instagram, YouTube', at]])
+  assert.deepEqual(said({ site: 'Other', to: ' ' }, { site: 'Other', title: 'Our forum' }), [['The social lead nowhere yet. Say the address of: Somewhere else, Our forum', at]])
+  assert.deepEqual([said({ site: 'Facebook', to: 'https://example.com/us' }), said()], [[], []])
+})
+
+test('what leads to the page that is open is no trouble, as that is published with it, but what leads to another hidden one is', () => {
+  const sections = [{ id: 's', items: [{ id: 't', type: 'title', size: 'big' }, { id: 'b', type: 'button', to: '/site/about' }] }]
+  const above = { menu: [{ id: 'm', title: 'About', to: '/site/about' }] }
+  const { id } = PAGES.find(({ path }) => path === 'about')
+  assert.deepEqual(saidOf({ sections, above, open: id }), [])
+  assert.deepEqual(saidOf({ sections, above, open: id + 100 }), ['"About" in the menu leads to "About us", which nobody sees yet.', 'The button leads to "About us", which nobody sees yet.'])
 })
 
 test('what is still to be filled in is told once for the page, with the first three, and once for what every page shares', () => {

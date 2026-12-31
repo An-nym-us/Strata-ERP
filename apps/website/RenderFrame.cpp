@@ -59,8 +59,46 @@ namespace Website
 			return 0;
 		}
 
+		void SortByPlace(Strata::TListView<FPlaced> Items)
+		{
+			std::ranges::stable_sort(Items, [](const FPlaced& One, const FPlaced& Other)
+			{ return std::tie(One.Row, One.Column) < std::tie(Other.Row, Other.Column); });
+		}
+
+		// How many of the items, sorted by their place, stand in columns from the first on: rows of as many pieces, each row of one
+		// kind and each piece below one of the row before, as signs, the headings below them and the words below those do. Where the
+		// kind of the first row comes again, the next such columns begin. 0 where there is only one row or one column.
+		size_t CountInColumns(Strata::TListView<const FPlaced> Items)
+		{
+			const auto KindAt = [&](size_t At)
+			{ return TextAt(*Items[At].Item, "type"); };
+			// How many begin as high as the one at `From`, itself among them; 0 where they are of several kinds.
+			const auto CountBeside = [&](size_t From)
+			{
+				size_t Behind = From;
+				bool bAlike = true;
+				for (; Behind < Items.size() && Items[Behind].Row == Items[From].Row; ++Behind)
+				{
+					bAlike = bAlike && KindAt(Behind) == KindAt(From);
+				}
+				return bAlike ? Behind - From : 0;
+			};
+			const size_t Across = CountBeside(0);
+			const auto IsBelow = [&](size_t At)
+			{
+				const FPlaced& Above = Items[At - Across];
+				return Items[At].Column < Above.ColumnBehind && Above.Column < Items[At].ColumnBehind;
+			};
+			size_t Count = Across;
+			while (Across > 1 && Count < Items.size() && KindAt(Count) != KindAt(0) && CountBeside(Count) == Across && std::ranges::all_of(std::views::iota(Count, Count + Across), IsBelow))
+			{
+				Count += Across;
+			}
+			return Count > Across ? Count : 0;
+		}
+
 		// The order a reader takes: from the top, and what stands beside something higher column by column. A heading and the
-		// words below it are read before the picture or the form at their side.
+		// words below it are read before the picture or the form at their side, and before the next heading in their row.
 		void PutInReadingOrder(Strata::TListView<FPlaced> Items)
 		{
 			std::vector<Strata::TListView<FPlaced>> Unsorted{Items}; // parts that already stand in their place among the others
@@ -68,7 +106,10 @@ namespace Website
 			{
 				const Strata::TListView<FPlaced> Part = Unsorted.back();
 				Unsorted.pop_back();
-				size_t First = PartItems(Part, &FPlaced::Row, &FPlaced::RowBehind);
+				SortByPlace(Part);
+				const size_t InColumns = CountInColumns(Part);
+				size_t First = InColumns < Part.size() ? InColumns : PartItems(Part, &FPlaced::Column, &FPlaced::ColumnBehind);
+				First = First > 0 ? First : PartItems(Part, &FPlaced::Row, &FPlaced::RowBehind);
 				First = First > 0 ? First : PartItems(Part, &FPlaced::Column, &FPlaced::ColumnBehind);
 				if (First > 0)
 				{
@@ -76,8 +117,7 @@ namespace Website
 					Unsorted.push_back(Part.subspan(First));
 					continue;
 				}
-				std::ranges::stable_sort(Part, [](const FPlaced& One, const FPlaced& Other)
-				{ return std::tie(One.Row, One.Column) < std::tie(Other.Row, Other.Column); });
+				SortByPlace(Part);
 			}
 		}
 

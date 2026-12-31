@@ -334,8 +334,8 @@ namespace Strata::Core
 				}
 			}
 
-			// Some changes of a layer, or none of them where one does not fit.
-			std::optional<FLeftOutChange> TryOfLayer(const FRecordset& Layer, const std::vector<pugi::xml_node>& Some, bool bCheck)
+			// Some changes of a layer, or none of them where one does not fit. `Whose`: as CheckWhole has it.
+			std::optional<FLeftOutChange> TryOfLayer(const FRecordset& Layer, const std::vector<pugi::xml_node>& Some, bool bCheck, std::string_view Whose)
 			{
 				return Try<FError>([&]
 				{
@@ -348,7 +348,7 @@ namespace Strata::Core
 					RequireOneTop(Layer);
 					if (bCheck)
 					{
-						CheckWhole(Layer, Kind, Document.document_element(), Asked.Asker);
+						CheckWhole(Layer, Kind, Document.document_element(), Asked.Asker, Whose);
 					}
 				});
 			}
@@ -377,8 +377,9 @@ namespace Strata::Core
 				{
 					return; // untested: as above
 				}
+				const std::string_view Answers = Asked.Tried != nullptr && Whose == OwnMark ? OwnMark : ""; // what is kept already is shown as it is
 				const auto Fits = [&](const std::vector<pugi::xml_node>& Some)
-				{ return TryOfLayer(Layer, Some, bCheck); };
+				{ return TryOfLayer(Layer, Some, bCheck, Answers); };
 				size_t At = 0;
 				try
 				{

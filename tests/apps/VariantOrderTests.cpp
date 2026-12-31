@@ -122,18 +122,28 @@ namespace
 		Run("variants: a combination is found by the whole name orders give it, wherever brackets stand in the name and in the values", []
 		{
 			const FTradeWorld World;
-			st_id Bolt = 0, LongRed = 0, LongDark = 0;
+			st_id Bolt = 0, Screw = 0, BlueScrew = 0, OurNut = 0, Tagged = 0, LongRed = 0, LongDark = 0;
 			AsSystem([&](FEnv& Env)
 			{
 				const st_id Dark = FTradeWorld::MakeValue(Env, World.Color, "Blue (very dark)");
-				const auto Make = [&](const char* Name)
+				const auto Make = [&](const char* Name, st_id Company = 0)
 				{
-					const st_id Made = Base::Create(Env["product.product"], Env.Vals({{"name", Name}, {"company_id", FValue::Ref(World.Company)}})).Id();
+					const st_id Made = Base::Create(Env["product.product"], Env.Vals({{"name", Name}, {"company_id", FValue::Ref(Company != 0 ? Company : World.Company)}})).Id();
 					FTradeWorld::Offer(Env, Made, World.Red);
 					FTradeWorld::Offer(Env, Made, Dark);
 					return Env["product.product"].Browse({Made});
 				};
 				Bolt = Combine(Make("Bolt (old)"), {World.Red}).Id();
+				const FRecordset Screws = Make("Screw");
+				FTradeWorld::Offer(Env, Screws.Id(), World.Blue);
+				Screw = Combine(Screws, {Dark}).Id();
+				BlueScrew = Combine(Screws, {World.Blue}).Id();
+				Base::Write(Env["product.product"].Browse({Screw}), Env.Vals({{"default_code", "SC 10"}}));
+				Base::Write(Env["product.product"].Browse({BlueScrew}), Env.Vals({{"default_code", "SC 1"}}));
+				Combine(Make("Wing nut", World.South), {World.Red});
+				OurNut = Combine(Make("Wing nut of brass"), {World.Red}).Id();
+				Tagged = Combine(Make("[Used] washer"), {World.Red}).Id();
+				Base::Write(Env["product.product"].Browse({World.RedSmall}), Env.Vals({{"default_code", "RB S"}}));
 				const FRecordset Long = Make("A nail that is good for walls and for wood"); // more words than are looked at
 				LongRed = Combine(Long, {World.Red}).Id();
 				LongDark = Combine(Long, {Dark}).Id();
@@ -141,7 +151,7 @@ namespace
 			});
 			for (const Server::FHeaders& Who : {World.AsSeller, World.AsBuyer})
 			{
-				for (const char* const Text : {"City bike (Red, S)", "city bike (red, s) ", "City bike (Re", "City bike (Red, "})
+				for (const char* const Text : {"City bike (Red, S)", "city bike (red, s) ", "City bike (Re", "City bike (Red, ", "City bike (Red, S", "[RB S] City bike (Red, S)", "[rb s] city bike (red, s", "[RB S] bike"})
 				{
 					CHECK_EQ(Text + Typed(Who, Text), Text + ListOf({World.RedSmall}));
 				}
@@ -150,9 +160,23 @@ namespace
 				CHECK_EQ(Typed(Who, "Far bike (Red)"), "[]"); // of the other company
 				CHECK_EQ(Typed(Who, "Bolt (old) (Red)"), ListOf({Bolt}));
 				CHECK_EQ(Typed(Who, "Bolt (old) red"), ListOf({Bolt}));
-				CHECK_EQ(Typed(Who, "A nail that is good for walls and for wood (Red)"), ListOf({LongRed}));
-				CHECK_EQ(Typed(Who, "A nail that is good for walls and for wood (Blue (very dark))"), ListOf({LongDark}));
+				CHECK_EQ(Typed(Who, "Screw (Blue (very dark))"), ListOf({Screw}));
+				CHECK_EQ(Typed(Who, "Screw (Blue (very dark)"), ListOf({Screw}));
+				CHECK_EQ(Typed(Who, "screw (blue"), ListOf({Screw, BlueScrew}));
+				CHECK_EQ(Typed(Who, "screw (blue)"), ListOf({BlueScrew})); // a whole name, though the other one has these words too
+				CHECK_EQ(Typed(Who, "[SC 1] Screw (Blue)"), ListOf({BlueScrew}));
+				CHECK_EQ(Typed(Who, "Wing nut (Red)"), ListOf({OurNut})); // nothing tells that the other company has one of just that name
+				CHECK_EQ(Typed(Who, "[Used] washer (Red)"), ListOf({Tagged}));
+				CHECK_EQ(Typed(Who, "red [Used] washer"), ListOf({Tagged})); // brackets further on are no code
+				CHECK_EQ(Typed(Who, "[RB M] City bike (Red, S)"), "[]");     // the code of none
+				CHECK_EQ(Typed(Who, "[RB S City bike (Red, S)"), "[]");
+				for (const char* const End : {"", ")"}) // as long as the last bracket is missing the choice has to be among the words looked at
+				{
+					CHECK_EQ(Typed(Who, (std::string("A nail that is good for walls and for wood (Red") + End).c_str()), ListOf({LongRed}));
+					CHECK_EQ(Typed(Who, (std::string("A nail that is good for walls and for wood (Blue (very dark)") + End).c_str()), ListOf({LongDark}));
+				}
 				CHECK_EQ(Typed(Who, "()"), "[]");
+				CHECK_EQ(Typed(Who, "(()"), "[]");
 				CHECK_EQ(Typed(Who, "(", {{"name", "ilike", "City"}}), "[]");
 			}
 		});

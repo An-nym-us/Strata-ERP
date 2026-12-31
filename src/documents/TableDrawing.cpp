@@ -1,6 +1,7 @@
 // Drawing the table of a document (TableDrawing.h): its headings on every page it reaches, and lines that may go on over pages.
 #include "documents/TableDrawing.h"
 #include "documents/Barcode.h"
+#include "documents/BlockDrawing.h"
 #include "documents/Document.h"
 #include "documents/Pages.h"
 #include "documents/Paper.h"
@@ -18,6 +19,38 @@ namespace Strata::Documents
 	namespace
 	{
 
+		// How wide columns are of which some say so, in hundredths (0: it does not): the others share what is left as their `Wanted`
+		// widths are to each other. Together they are as wide as the table, whatever was said, and none is too narrow for a letter.
+		std::vector<double> WidthsFrom(const std::vector<double>& Shares, const std::vector<double>& Wanted, double Inside)
+		{
+			constexpr double LeastOfOne = 5; // hundredths a column gets that the others leave nothing
+			double Said = 0;
+			double Others = 0;
+			double Least = 0;
+			for (size_t Column = 0; Column < Shares.size(); ++Column)
+			{
+				const bool bSaid = Shares.at(Column) > 0;
+				Said += Shares.at(Column);
+				Others += bSaid ? 0 : Wanted.at(Column);
+				Least += bSaid ? 0 : LeastOfOne;
+			}
+			const double Rest = Least > 0 ? std::max(100 - Said, Least) : 0;
+			const double Narrowest = std::min(20.0, Inside / static_cast<double>(2 * Shares.size()));
+			std::vector<double> Out;
+			double Together = 0;
+			for (size_t Column = 0; Column < Shares.size(); ++Column)
+			{
+				const double Part = Shares.at(Column) > 0 ? Shares.at(Column) : Rest * Wanted.at(Column) / Others;
+				Out.push_back(std::max(Inside * Part / (Said + Rest), Narrowest));
+				Together += Out.back();
+			}
+			for (double& Width : Out)
+			{
+				Width *= Inside / Together;
+			}
+			return Out;
+		}
+
 		class FTableDrawing
 		{
 		public:
@@ -33,12 +66,26 @@ namespace Strata::Documents
 
 			void DrawAll()
 			{
-				Pages.MakeRoom((Step(Look.Plain) * 2) + 30); // the headings never stand alone at the foot of a page
+				Pages.MakeRoom(HeadOfTable(Look)); // the headings never stand alone at the foot of a page
+				if (!Part.Bands.empty() && Part.Bands.front().Before == 0)
+				{
+					Pages.MakeRoom(std::min(HeadDeep() + DeepOfBand(Part.Bands.front()) + RoomOfRow(LinesOfRow(0)), Pages.Bottom() - Pages.Top()));
+				}
 				DrawHead();
+				size_t Band = 0;
+				const auto DrawBands = [&](size_t Before)
+				{
+					for (; Band < Part.Bands.size() && Part.Bands.at(Band).Before == Before; ++Band)
+					{
+						DrawBand(Part.Bands.at(Band));
+					}
+				};
 				for (size_t Row = 0; Row < Part.Rows.size(); ++Row)
 				{
+					DrawBands(Row);
 					DrawRow(Row);
 				}
+				DrawBands(Part.Rows.size());
 				Pages.MoveDown(12);
 			}
 
@@ -78,8 +125,33 @@ namespace Strata::Documents
 				return std::min(Least, Look.Inside / 3);
 			}
 
-			// How wide each column is: numbers as wide as their widest, the words share the rest.
+			// How wide each column is: as the layout says, or as what stands in it wants.
 			[[nodiscard]] std::vector<double> WidthsOf() const
+			{
+				const std::vector<double> Wanted = WidthsWanted();
+				std::vector<double> Shares;
+				for (const FColumn& Head : Part.Columns)
+				{
+					Shares.push_back(Head.Share);
+				}
+				const bool bSaid = std::ranges::any_of(Shares, [](double Share) noexcept
+				{ return Share > 0; });
+				return bSaid ? WidthsFrom(Shares, Wanted, Look.Inside) : Wanted;
+			}
+
+			// How wide the sums of a column are at the most.
+			[[nodiscard]] double WidestSum(size_t Column) const
+			{
+				double Widest = 0;
+				for (const FBand& Band : Part.Bands)
+				{
+					Widest = std::max(Widest, Band.Cells.empty() ? 0 : WidthIn(Band.Cells.at(Column), Look.Bold));
+				}
+				return Widest;
+			}
+
+			// Numbers as wide as their widest, the words share the rest.
+			[[nodiscard]] std::vector<double> WidthsWanted() const
 			{
 				std::vector<double> Out;
 				std::vector<double> Least; // of the columns of words
@@ -89,7 +161,7 @@ namespace Strata::Documents
 				for (size_t Column = 0; Column < Part.Columns.size(); ++Column)
 				{
 					const FColumn& Head = Part.Columns.at(Column);
-					double Widest = WidthIn(Head.Label, Look.Heading());
+					double Widest = std::max(WidthIn(Head.Label, Look.Heading()), WidestSum(Column));
 					double Narrowest = Head.bRight ? 0 : Widest;
 					for (const std::vector<std::string>& Row : Part.Rows)
 					{
@@ -142,40 +214,125 @@ namespace Strata::Documents
 				}
 			}
 
-			// One line of the table. What does not fit on the page goes on over the next ones, under the same headings.
-			void DrawRow(size_t Row)
+			void NextPage()
 			{
-				std::vector<std::vector<std::string>> Cells;
-				size_t Lines = 1;
-				for (size_t Column = 0; Column < Widths.size(); ++Column)
-				{
-					const std::string& Said = Part.Rows.at(Row).at(Column);
-					Cells.push_back(Paper.LinesOf(Said, Look.Plain, Widths.at(Column) - 12));
-					if (HasBars(Row, Column))
-					{
-						Cells.back().insert(Cells.back().begin(), LinesOfBars, std::string());
-					}
-					Lines = std::max(Lines, Cells.back().size());
-				}
-				const double One = Step(Look.Plain);
-				size_t Done = 0;
-				const auto NextPage = [&]
-				{
-					Pages.StartPage();
-					DrawHead();
-				};
-				const bool bFirst = Pages.Down() <= Pages.Top() + HeadDeep();                                               // under the headings of a new page: there is no better place for it
-				if (!bFirst && Pages.Down() + (static_cast<double>(std::min<size_t>(Lines, 8)) * One) + 8 > Pages.Bottom()) // untested (> as >=): to the point, either way
+				Pages.StartPage();
+				DrawHead();
+			}
+
+			// The name of a group, which the first line of it follows on the same page, or a line of sums.
+			void DrawBand(const FBand& Band)
+			{
+				const bool bSums = !Band.Cells.empty();
+				const FTextStyle Style = StyleOfBand(Band);
+				const double Deep = DeepOfBand(Band);
+				const double Needed = Deep + (bSums ? 0 : RoomOfRow(LinesOfRow(Band.Before)));
+				const bool bFirst = Pages.Down() <= Pages.Top() + HeadDeep();
+				if (!bFirst && Pages.Down() + Needed > Pages.Bottom()) // untested (> as >=): to the point, either way
 				{
 					NextPage();
 				}
-				while (Done < Lines)
+				const double Top = Pages.Down();
+				if (!bSums)
 				{
-					const size_t Fits = std::max<size_t>(1, static_cast<size_t>(std::max(0.0, (Pages.Bottom() - Pages.Down() - 8) / One)));
-					const size_t Until = std::min(Lines, Done + Fits);
-					DrawCells(Cells, Row, Done, Until);
+					WriteBand(LinesOfName(Band), Look.Side + 7, Top + 4, Style, false);
+				}
+				double FromLeft = Look.Side;
+				for (size_t Column = 0; Column < Band.Cells.size(); ++Column)
+				{
+					const bool bRight = Part.Columns.at(Column).bRight;
+					const double Wide = Widths.at(Column);
+					WriteBand(LinesOfSum(Band, Column), bRight ? FromLeft + Wide - 7 : FromLeft + 7, Top + 4, Style, bRight);
+					FromLeft += Wide;
+				}
+				Paper.DrawLine(Look.Side, Top + Deep, Look.Right, Top + Deep, 0.8, Look.Primary);
+				Pages.MoveDown(Deep);
+			}
+
+			[[nodiscard]] FTextStyle StyleOfBand(const FBand& Band) const noexcept
+			{
+				return Band.Cells.empty() ? Look.InPrimary(Look.Bold.Size) : Look.Bold;
+			}
+
+			// Of the name of a group, and of a sum with its words, no more than two lines are written.
+			static constexpr size_t MostLines = 2;
+			[[nodiscard]] std::vector<std::string> LinesOfName(const FBand& Band) const
+			{
+				return Paper.LinesOf(Band.Heading, StyleOfBand(Band), Look.Inside - 14, MostLines);
+			}
+			// A number that takes more is left out: the beginning of one is another number.
+			[[nodiscard]] std::vector<std::string> LinesOfSum(const FBand& Band, size_t Column) const
+			{
+				std::vector<std::string> Lines = Paper.LinesOf(Band.Cells.at(Column), StyleOfBand(Band), Widths.at(Column) - 12, MostLines + 1);
+				if (Lines.size() > MostLines)
+				{
+					Lines.resize(Part.Columns.at(Column).bRight ? 0 : MostLines);
+				}
+				return Lines;
+			}
+			[[nodiscard]] double DeepOfBand(const FBand& Band) const
+			{
+				size_t Lines = Band.Cells.empty() ? LinesOfName(Band).size() : 1;
+				for (size_t Column = 0; Column < Band.Cells.size(); ++Column)
+				{
+					Lines = std::max(Lines, LinesOfSum(Band, Column).size());
+				}
+				return (static_cast<double>(Lines) * Step(Look.Bold)) + 8;
+			}
+
+			void WriteBand(const std::vector<std::string>& Lines, double FromLeft, double Top, const FTextStyle& Style, bool bToRight)
+			{
+				for (const std::string& Line : Lines)
+				{
+					Pages.WriteAt(Line, FromLeft, Top, Style, bToRight);
+					Top += Step(Style);
+				}
+			}
+
+			// The lines of each cell of a row, and how many the deepest has.
+			struct FRowLines
+			{
+				std::vector<std::vector<std::string>> Cells{};
+				size_t Most = 1;
+			};
+			[[nodiscard]] FRowLines LinesOfRow(size_t Row) const
+			{
+				FRowLines Out;
+				for (size_t Column = 0; Column < Widths.size(); ++Column)
+				{
+					const std::string& Said = Part.Rows.at(Row).at(Column);
+					std::vector<std::string>& Lines = Out.Cells.emplace_back(Paper.LinesOf(Said, Look.Plain, Widths.at(Column) - 12));
+					if (HasBars(Row, Column))
+					{
+						Lines.insert(Lines.begin(), LinesOfBars, std::string());
+					}
+					Out.Most = std::max(Out.Most, Lines.size());
+				}
+				return Out;
+			}
+			// The room a row begins in: all of a short one.
+			[[nodiscard]] double RoomOfRow(const FRowLines& Lines) const noexcept
+			{
+				return (static_cast<double>(std::min<size_t>(Lines.Most, 8)) * Step(Look.Plain)) + 8;
+			}
+
+			// One line of the table. What does not fit on the page goes on over the next ones, under the same headings.
+			void DrawRow(size_t Row)
+			{
+				const FRowLines Lines = LinesOfRow(Row);
+				size_t Done = 0;
+				const bool bFirst = Pages.Down() <= Pages.Top() + HeadDeep();    // under the headings of a new page: there is no better place for it
+				if (!bFirst && Pages.Down() + RoomOfRow(Lines) > Pages.Bottom()) // untested (> as >=): to the point, either way
+				{
+					NextPage();
+				}
+				while (Done < Lines.Most)
+				{
+					const size_t Fits = std::max<size_t>(1, static_cast<size_t>(std::max(0.0, (Pages.Bottom() - Pages.Down() - 8) / Step(Look.Plain))));
+					const size_t Until = std::min(Lines.Most, Done + Fits);
+					DrawCells(Lines.Cells, Row, Done, Until);
 					Done = Until;
-					if (Done < Lines)
+					if (Done < Lines.Most)
 					{
 						NextPage();
 					}
@@ -230,7 +387,80 @@ namespace Strata::Documents
 			}
 		};
 
+		// What is behind the cells of a row of the layout's own table, as deep as it goes on a page, and the line below it.
+		struct FRowPlace
+		{
+			double Top = 0, Deep = 0;
+		};
+		void DrawCellGrounds(IPaper& Paper, const FLookOnPaper& Look, const std::vector<FCell>& Row, const std::vector<double>& Widths, const FRowPlace& Place)
+		{
+			double FromLeft = Look.Side;
+			for (size_t At = 0; At < Row.size(); ++At)
+			{
+				const FCell& Cell = Row.at(At);
+				const std::optional<FColor> Ground = Cell.bHeading && Look.Shape.bFilled && !Cell.Words.Ground ? std::optional(Look.Primary) : Cell.Words.Ground;
+				if (Ground)
+				{
+					Paper.FillBox(FromLeft, Place.Top, Widths.at(At), Place.Deep, *Ground);
+				}
+				FromLeft += Widths.at(At);
+			}
+			Paper.DrawLine(Look.Side, Place.Top + Place.Deep, Look.Right, Place.Top + Place.Deep, 0.4, Look.Secondary.Lighter(0.7F));
+		}
+
+		// How the words of a cell look: a heading on a ground of its own as can be read there, not on the company's colour.
+		FTextStyle StyleOfCell(const FLookOnPaper& Look, const FCell& Cell) noexcept
+		{
+			FTextStyle Style = Cell.bHeading ? Look.Heading() : Look.Plain;
+			if (Cell.bHeading && Cell.Words.Ground)
+			{
+				Style.Color = Cell.Words.Ground->IsDark() ? White : Look.Primary;
+			}
+			Style.Size = Cell.Words.Size > 0 ? Cell.Words.Size : Style.Size;
+			Style.Color = Cell.Words.Color.value_or(Style.Color);
+			return Style;
+		}
+
+		std::vector<double> WidthsOfGrid(const FLookOnPaper& Look, const FGrid& Grid)
+		{
+			return WidthsFrom(Grid.Shares, std::vector<double>(Grid.Shares.size(), 1), Look.Inside);
+		}
+
+		// The cells of a row of the layout's own table in strips, with white around their words.
+		std::vector<FStripColumn> ColumnsOfCells(IPaper& Paper, const FPages& Pages, const std::vector<FCell>& Row, const std::vector<double>& Widths)
+		{
+			constexpr double Beside = 6, Above = 4;
+			const FLookOnPaper& Look = Pages.LookOf();
+			std::vector<FStripColumn> Out;
+			double FromLeft = Look.Side;
+			for (size_t At = 0; At < Row.size(); ++At)
+			{
+				const FCell& Cell = Row.at(At);
+				FStripColumn& Column = Out.emplace_back(FStripColumn{.FromLeft = FromLeft + Beside, .Width = std::max(Widths.at(At) - (2 * Beside), 1.0), .Strips = {}});
+				FStrip& First = Column.Strips.emplace_back();
+				First.Deep = Above;
+				First.bStays = true;
+				AddSentence(Paper, Cell.Words, StyleOfCell(Look, Cell), {.FromLeft = 0, .Width = Column.Width}, Column.Strips);
+				FStrip& Last = Column.Strips.emplace_back();
+				Last.bGap = !Cell.Words.Runs.empty();
+				Last.Deep = Last.bGap ? Above : Above + Step(Look.Plain); // an empty cell is as deep as a line
+				KeepTogether(Column.Strips, Pages.Bottom() - Pages.Top(), 0);
+				FromLeft += Widths.at(At);
+			}
+			return Out;
+		}
+
 	} // namespace
+
+	double HeadOfTable(const FLookOnPaper& Look) noexcept
+	{
+		return (Step(Look.Plain) * 2) + 30;
+	}
+
+	double HeadOfGrid(IPaper& Paper, const FPages& Pages, const FGrid& Grid)
+	{
+		return HeadOfColumns(ColumnsOfCells(Paper, Pages, Grid.Rows.front(), WidthsOfGrid(Pages.LookOf(), Grid)));
+	}
 
 	void DrawTable(IPaper& Paper, FPages& Pages, const FPart& Part)
 	{
@@ -238,6 +468,19 @@ namespace Strata::Documents
 		{
 			FTableDrawing(Paper, Pages, Part).DrawAll();
 		}
+	}
+
+	void DrawGrid(IPaper& Paper, FPages& Pages, const FGrid& Grid)
+	{
+		const FLookOnPaper& Look = Pages.LookOf();
+		const double Together = (8 * Step(Look.Plain)) + 8; // eight lines, as in a table of records
+		const std::vector<double> Widths = WidthsOfGrid(Look, Grid);
+		for (const std::vector<FCell>& Row : Grid.Rows)
+		{
+			DrawStrips(Paper, Pages, ColumnsOfCells(Paper, Pages, Row, Widths), Together, [&](double Top, double Deep)
+			{ DrawCellGrounds(Paper, Look, Row, Widths, {.Top = Top, .Deep = Deep}); });
+		}
+		Pages.MoveDown(12);
 	}
 
 } // namespace Strata::Documents

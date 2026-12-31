@@ -1,5 +1,5 @@
 // Deleting pages (FWebsitePage::AskRemoval): a window says first what on the website leads to them, since visitors would find
-// nothing there any more, and takes them out of the menu as well where that is wanted.
+// nothing there any more, and takes them out of the menu as well where that is wanted. Taking one down does that too.
 #pragma once
 
 #include <Strata/BaseModels.h>
@@ -8,6 +8,13 @@
 #include <string>
 
 #define LOCTEXT_NAMESPACE "Website"
+
+namespace Website
+{
+	// Takes the entries that lead to these pages out of the menu everybody sees, as publishing it does, so that the history
+	// tells it: `Note`, with their names in the place of {0}. And out of the caller's own draft, which stays a draft.
+	void TakeOutOfMenu(const Strata::FRecordset& Pages, const Strata::FLocText& Note);
+} // namespace Website
 
 // The question, as it was when it was asked. The server makes it; whoever asked reads it and answers.
 struct FWebsiteRemoval : Strata::TModel<FWebsiteRemoval>

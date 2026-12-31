@@ -121,7 +121,15 @@ export default {
     const set = (home, attribute, value) => (changes) => withAttribute(changes, home, attribute, value, shippedOf(screen, home, attribute))
     const optional = computed(() => valueOf(screen, screen.picked, 'optional'))
     const mayBeSwitched = computed(() => !isLocked.value && !isHidden(screen, screen.picked) && !isLast(screen.picked))
-    const setOptional = (value) => screen.change(set(screen.picked, 'optional', value))
+    // Whoever needs the column is asked about at once: people may leave it switched off.
+    const setOptional = (value) => {
+      const next = set(screen.picked, 'optional', value)
+      if (value) {
+        screen.takeAway(next, 'when')
+      } else {
+        screen.change(next)
+      }
+    }
     const isTyped = computed(() => Boolean(valueOf(screen, table.value.list, 'editable')))
     const can = (deed) => canBeDone(screen, table.value.list, deed)
     const setTyped = (on) => {
@@ -149,8 +157,8 @@ export default {
 <template>
   <div v-if="table" ref="head" class="st-of-lines" tabindex="-1">
     <template v-if="screen.picked.lines">
-      <PanelPick v-if="mayBeSwitched" :label="t('People may switch the column on and off')" :model-value="optional" :choices="OPTIONAL" @update:model-value="setOptional" />
       <button type="button" class="st-button" @click="pick(table.home)"><StudioIcon name="bars" />{{ t('The whole table') }}</button>
+      <PanelPick v-if="mayBeSwitched" :label="t('People may switch the column on and off')" :model-value="optional" :choices="OPTIONAL" @update:model-value="setOptional" />
     </template>
     <PanelPart v-else-if="!table.list" :title="t('Columns')">
       <p class="st-hint">{{ t('This table looks like the list of its records does anywhere else. Its columns are arranged there.') }}</p>

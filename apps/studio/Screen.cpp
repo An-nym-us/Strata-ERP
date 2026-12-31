@@ -332,14 +332,14 @@ namespace
 	};
 
 	// What a version of a screen comes to on the screen as it is now: those of its changes that have a place, with all that was kept
-	// from people kept from them. `View`: under Sudo. `MostTries`: as FittedChanges'.
-	FStands StandingOn(const FRecordset& View, const FRecordset& Version, size_t MostTries = std::numeric_limits<size_t>::max())
+	// from people kept from them. `View`: under Sudo. `MostTries`: as FittedChanges'. `bSettled`: as FStanding's.
+	FStands StandingOn(const FRecordset& View, const FRecordset& Version, size_t MostTries = std::numeric_limits<size_t>::max(), bool bSettled = false)
 	{
 		const Studio::FDocument Changes = Studio::Parsed(Version.Get("content").AsStr());
 		FFittedChanges Fitted = FittedChanges(View, Changes, MostTries);
 		const std::string Kind = Studio::TextIn(View, "type");
 		const bool bAll = Fitted.Changes == Changes;
-		Studio::FSafeChanges Safe = Studio::WithThingsKept(LookOf(View), {.Kind = Kind, .Changes = std::move(Fitted.Changes), .Things = ThingsOf(Version), .bAll = bAll});
+		Studio::FSafeChanges Safe = Studio::WithThingsKept(LookOf(View), {.Kind = Kind, .Changes = std::move(Fitted.Changes), .Things = ThingsOf(Version), .bAll = bAll, .bSettled = bSettled});
 		Fitted.Lost.insert(Fitted.Lost.end(), Safe.WordsLost.begin(), Safe.WordsLost.end());
 		return {.Now = {{"content", Safe.Changes}, {"unsure", ToLookAt(Changes, Safe.Unsure, std::move(Fitted.Lost))}}, .Things = std::move(Safe.Things)};
 	}
@@ -394,9 +394,17 @@ namespace
 		}
 	}
 
-	void FitVersion(const FRecordset& View, const FRecordset& Version)
+	// Whether an app put something into a kept part after this version was kept, which is forgotten when it goes (KeptThings.h).
+	bool HasMoreSince(const Studio::FDocument& Things)
 	{
-		const FStands Stands = StandingOn(View, Version);
+		return Things.contains("since");
+	}
+
+	// Brings what is known of a version, and the layer of one that is published, up to the screen as it is now. `bSettled`: by the
+	// scheduled action, once all is saved.
+	void FitVersion(const FRecordset& View, const FRecordset& Version, bool bSettled = false)
+	{
+		const FStands Stands = StandingOn(View, Version, std::numeric_limits<size_t>::max(), bSettled);
 		const Studio::FDocument& Now = Stands.Now;
 		const std::string Unsure = Now["unsure"].get<std::string>();
 		const std::string Text = Now.dump();
@@ -410,20 +418,27 @@ namespace
 			const std::string Things = Stands.Things.dump();
 			Base::Write(Version, View.Env().Vals({{"things", Things}}));
 		}
-		if (Version.Get("state").AsStr() == "published")
+		const bool bPublished = Version.Get("state").AsStr() == "published";
+		if (bPublished)
 		{
 			FitLayer(View, Now["content"]);
-			if (!Unsure.empty() || !NoticesOf(View).IsEmpty())
-			{
-				TellAfterwards(View.Env());
-			}
 		}
+		if (!bSettled && (HasMoreSince(Stands.Things) || (bPublished && (!Unsure.empty() || !NoticesOf(View).IsEmpty()))))
+		{
+			TellAfterwards(View.Env());
+		}
+	}
+
+	// The drafts of a screen and what is published of it.
+	FRecordset VersionsInUse(const FRecordset& View)
+	{
+		return Base::Search(View.Env()["studio.screen"], {{.Field = "view_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(View.Id())}, {.Field = "state", .OperatorCode = ST_NE, .Value = "past"}});
 	}
 
 	// Reads each of these screens' drafts and what is published anew, in the transaction of the app's change, and writes the layer
 	// where it is not what that comes to: less when an app went or changed, and all of it again when that app is back. What was
-	// remembered when a version was kept stays, so that it can be asked again; what came into a kept part since is added. A screen that is itself at fault keeps all until it
-	// is not.
+	// remembered when a version was kept stays, so that it can be asked again; what came into a kept part since is added. A screen that
+	// is itself at fault keeps all until it is not.
 	void FitLayers(const FRecordset& Screens)
 	{
 		if (Screens.IsEmpty()) // untested (always so): it only spares reading what is arranged
@@ -434,7 +449,7 @@ namespace
 		{
 			if ((View - Screens).IsEmpty() && !View.Exists().IsEmpty() && Fits(View, Studio::FDocument::array()))
 			{
-				for (const FRecordset&& Version : Base::Search(View.Env()["studio.screen"], {{.Field = "view_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(View.Id())}, {.Field = "state", .OperatorCode = ST_NE, .Value = "past"}}))
+				for (const FRecordset&& Version : VersionsInUse(View))
 				{
 					FitVersion(View, Version);
 				}
@@ -569,11 +584,21 @@ void FStudioScreen::TellOfScreens_Implementation()
 {
 	for (const FRecordset& View : AllArranged(Env()))
 	{
-		const FRecordset Version = Base::Search(Browse({}), {{.Field = "view_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(View.Id())}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "published"}});
-		if (!Version.IsEmpty() && Fits(View, Studio::FDocument::array()))
+		if (!Fits(View, Studio::FDocument::array()))
 		{
-			const bool bAny = !Studio::Standing(Version)["unsure"].get<std::string>().empty();
-			TellOfScreen(View, bAny ? StandingOn(View, Version).Now["unsure"].get<std::string>() : std::string());
+			continue;
+		}
+		for (const FRecordset&& Version : VersionsInUse(View))
+		{
+			if (HasMoreSince(ThingsOf(Version))) // no other: a draft with a change that had no place when it was kept stays whole
+			{
+				FitVersion(View, Version, true);
+			}
+			if (Version.Get("state").AsStr() == "published")
+			{
+				const bool bAny = !Studio::Standing(Version)["unsure"].get<std::string>().empty();
+				TellOfScreen(View, bAny ? StandingOn(View, Version).Now["unsure"].get<std::string>() : std::string());
+			}
 		}
 	}
 }

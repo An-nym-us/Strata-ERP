@@ -3,7 +3,7 @@
 // itself: node --import ./client/tests/client-loader.mjs --test tests/apps/studio-canvas.test.mjs
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
-import { createRenderer, h } from 'vue'
+import { createRenderer, h, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 import { inTurn } from '../../client/src/shared/in-turn.js'
@@ -134,7 +134,7 @@ Object.assign(globalThis, {
   location: { hash: '#/screens/47' },
   innerWidth: 1000,
   innerHeight: 1000,
-  getComputedStyle: () => ({ direction: globalThis.readFrom }),
+  getComputedStyle: ({ nodeType }) => ({ direction: nodeType && globalThis.readFrom }), // of nothing it throws, as in a browser
   requestAnimationFrame: (work) => setImmediate(work),
   cancelAnimationFrame: clearImmediate,
   matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
@@ -208,6 +208,12 @@ async function rest() {
   sayDrawn?.()
   await passTurns(10)
 }
+// What the window hears of the pointer, wherever that is.
+const sayToWindow = (told, event) => (heard.get(told) || []).forEach((one) => one(event))
+async function tell(told, event) {
+  sayToWindow(told, event)
+  await rest()
+}
 // The page of Studio with this side open and `draw()` on it.
 const frameOf = (screen, draw) =>
   createApp({
@@ -220,10 +226,10 @@ const frameOf = (screen, draw) =>
     },
   })
 // Opens a screen the app ships as `xml`, drawn with the client's own parts and the glass over it. `kind`: what it is; `changes`: what
-// somebody arranged on it; `later`: the views that come after Studio's.
-async function openCanvas(xml, { kind = 'form', changes = [], order = ORDER, later = () => [], needs = () => [] } = {}) {
+// somebody arranged on it; `later`: the views that come after Studio's; `beside(screen)`: what is drawn at the same time as the canvas.
+async function openCanvas(xml, { kind = 'form', changes = [], order = ORDER, later = () => [], needs = () => [], beside = () => null } = {}) {
   const shipped = parseXml(xml)
-  const orders = [order, { ...ORDER, id: 8, name: 'S00008', state: 'done' }]
+  const orders = order ? [order, { ...ORDER, id: 8, name: 'S00008', state: 'done' }] : []
   const number = { form: 47, search: 48, kanban: 49 }[kind] // the client keeps what an action says
   api.action = async () => ({ id: number, name: 'Orders', res_model: 'order', view_mode: ['list', kind].filter((one) => one !== 'form'), views: [], search_view_id: 3, domain: [], context: {} })
   api.model = async (model, action, body) => {
@@ -260,7 +266,8 @@ async function openCanvas(xml, { kind = 'form', changes = [], order = ORDER, lat
   const screen = side()
   await screen.open(kind === 'form' ? `${number}` : `${number}.${kind}`)
   const said = []
-  const app = frameOf(screen, () => h(ScreenCanvas))
+  const isThere = ref(true)
+  const app = frameOf(screen, () => (isThere.value ? [h(ScreenCanvas), beside(screen)] : null))
   app.config.warnHandler = (words) => said.push(words)
   useParts(app)
   app.use(createRouter({ history: createMemoryHistory(), routes: [{ path: '/:any(.*)*', component: { render: () => null } }] }))
@@ -273,6 +280,7 @@ async function openCanvas(xml, { kind = 'form', changes = [], order = ORDER, lat
   const click = async (x, y, more) => {
     const event = eventAt(x, y, more)
     glass().props.onPointerdown(event)
+    sayToWindow('pointerup', { ...event, type: 'pointerup' })
     glass().props.onClick(event)
     await rest()
   }
@@ -299,6 +307,13 @@ async function openCanvas(xml, { kind = 'form', changes = [], order = ORDER, lat
     words: () => page.querySelector('.st-screen').children[0].words.replace(/\s+/gu, ' '),
     picked: () => screen.picked && screen.nameNow(screen.picked),
     changed: () => screen.homes.map(({ do: does, what, attribute, value }) => [does, what.name, attribute, value].filter((one) => one !== undefined).join(' ')),
+    // To another side of Studio and back: the screen is as it was, and drawn anew.
+    goAndReturn: async () => {
+      isThere.value = false
+      await rest()
+      isThere.value = true
+      await rest()
+    },
     close: () => {
       app.unmount()
       assert.deepEqual(said, [])
@@ -335,6 +350,7 @@ test('with a record the condition holds for nothing is pale, and the form shows 
   page.querySelector('.st-shown').querySelector('button').props.onClick()
   await rest()
   assert.match(globalThis.document.body.words, /nothing in the record is changed/u)
+  assert.equal(globalThis.document.activeElement, globalThis.document.body.querySelector('input'), 'one can type at once which record')
   canvas.close()
 })
 
@@ -424,6 +440,91 @@ test('what is picked from the list in the panel is on a tab that opens', async (
   canvas.close()
 })
 
+// Takes something new from the panel to this place on the screen; gives where the line stood that showed the place.
+async function letGo(canvas, element, x, y) {
+  const { takeUp } = await editorPart('kit/dragging.js')
+  takeUp(canvas.eventAt(900, 900), canvas.screen.dragNew(element, element.name))
+  await tell('pointermove', canvas.eventAt(x, y))
+  const line = page.querySelector('.st-landing')?.props.style
+  await tell('pointerup', canvas.eventAt(x, y, { type: 'pointerup' }))
+  return line && Number.parseFloat(line.top) + page.querySelector('.st-screen').getBoundingClientRect().top
+}
+// What was put on the screen: which, how, and beside or in what.
+const putThere = (canvas) => canvas.screen.draft.content.filter((one) => one.do === 'add').map(({ new: { tag }, where, at }) => [tag, where, at.name])
+const [STATUS, GROUP] = [{ tag: 'field', name: 'state' }, { tag: 'group', name: 'studio_group' }]
+const openPage = () => page.querySelectorAll('.tab-page').at(-1).getBoundingClientRect()
+const FILLED = '<form><group name="g"><field name="name"/></group><notebook><page name="one" string="First"/><page name="two" string="Second"><field name="email"/><field name="reason"/></page></notebook></form>'
+
+test('what is let go on the empty page of a tab stands in that tab, whatever it is', async () => {
+  await inTurn([STATUS, GROUP], async (element) => {
+    const canvas = await openCanvas(FILLED)
+    const { top, bottom } = openPage()
+    const line = await letGo(canvas, element, 300, (top + bottom) / 2)
+    assert.deepEqual(putThere(canvas), [[element.tag, 'inside', 'one']])
+    assert.ok(line > top && line < bottom, 'the place is shown where one looks')
+    assert.equal(page.querySelector('.tab.on').words, 'First')
+    canvas.close()
+  })
+})
+
+test('on a page with things it stands before, between or after them', async () => {
+  const places = [[0.05, 'before', 'email'], [0.55, 'before', 'reason'], [0.95, 'after', 'reason']] // how far down the page
+  await inTurn([STATUS, GROUP].flatMap((element) => places.map((place) => [element, ...place])), async ([element, down, where, beside]) => {
+    const canvas = await openCanvas(FILLED)
+    await canvas.clickOn('Second')
+    const { top, bottom } = openPage()
+    await letGo(canvas, element, 300, top + (down * (bottom - top)))
+    assert.deepEqual(putThere(canvas), [[element.tag, where, beside]])
+    canvas.close()
+  })
+})
+
+test('of tabs on the page of a tab the inner one takes what is let go on it, and a click on the page picks what it picked before', async () => {
+  const canvas = await openCanvas('<form><notebook><page name="outer" string="Outer"><notebook name="book"><page name="inner" string="Inner"/><page name="last" string="Last"/></notebook></page></notebook></form>')
+  const { top } = openPage()
+  await canvas.click(300, top + 5)
+  assert.deepEqual([canvas.screen.picked.tag, canvas.screen.picked.name], ['notebook', 'book'])
+  await letGo(canvas, STATUS, 300, top + 5)
+  assert.deepEqual(putThere(canvas), [['field', 'inside', 'inner']])
+  canvas.close()
+})
+
+test('what a later view made a tab of is no place for anything, and has one lock', async () => {
+  const later = (arch) => [{ app: 'sale', name: 'sale.view', roles: {}, arch: arch.replace('<notebook>', '<notebook><page name="theirs" string="Theirs"></page>') }]
+  const canvas = await openCanvas(FILLED, { later })
+  assert.equal(page.querySelector('.tab.on').words, 'Theirs')
+  const { top } = openPage()
+  await letGo(canvas, STATUS, 300, top + 5)
+  assert.deepEqual([putThere(canvas), page.querySelectorAll('.st-locked').length], [[], 1])
+  canvas.close()
+})
+
+test('a click in the panel puts a field or a group on the tab that is picked, and another tab after it', async () => {
+  const wanted = [[STATUS, ['field', 'inside', 'one']], [GROUP, ['group', 'inside', 'one']], [{ tag: 'page', name: 'studio_tab' }, ['page', 'after', 'one']]]
+  await inTurn(wanted, async ([element, put]) => {
+    const canvas = await openCanvas(FILLED)
+    await canvas.clickOn('First')
+    canvas.screen.add(element)
+    await rest()
+    assert.deepEqual(putThere(canvas), [put])
+    canvas.close()
+  })
+})
+
+test('a new tab is open at once, so that the next click fills it', async () => {
+  await inTurn([FILLED, '<form><sheet><group name="g"><field name="name"/></group></sheet></form>'], async (xml) => {
+    const canvas = await openCanvas(xml)
+    canvas.screen.add({ tag: 'page', name: 'studio_tab' })
+    await rest()
+    assert.deepEqual([canvas.picked(), page.querySelector('.tab.on').words, canvas.input()], ['New tab', 'New tab', null])
+    canvas.screen.add(STATUS)
+    await rest()
+    assert.deepEqual(putThere(canvas).at(-1), ['field', 'inside', 'studio_tab'])
+    assert.match(page.querySelector('.tab-page').words, /Quotation/u)
+    canvas.close()
+  })
+})
+
 // ---- the columns of the lines ----
 
 const lines = (columns, more = '') => `<form><field name="name"/><field name="line_ids"><list ${more}>${columns}</list></field></form>`
@@ -479,10 +580,6 @@ test('a column is taken by its name in the bar and put beside another one of its
   const isSeen = () => canvas.bar().props.style.find?.((one) => one.visibility)?.visibility ?? canvas.bar().props.style.visibility
   name.props.onPointerdown(canvas.eventAt(400, 10))
   assert.equal(isSeen(), 'visible')
-  const tell = async (told, event) => {
-    heard.get(told).forEach((one) => one(event))
-    await rest()
-  }
   await tell('pointermove', canvas.eventAt(x - 20, y))
   assert.equal(isSeen(), 'hidden', 'the bar is out of the way')
   await tell('pointerup', canvas.eventAt(x - 20, y, { type: 'pointerup' }))
@@ -795,6 +892,124 @@ test('what stands beside each other goes to the left and to the right', async ()
   await rest()
   assert.deepEqual(page.querySelectorAll('th').map((one) => one.words.trim()), ['Amount', 'Text', 'Price'])
   canvas.close()
+})
+
+test('on a screen that is read from the right a step goes where its words and its arrow say', async () => {
+  const { stepsOfPicked } = await editorPart('screens/pointing.js')
+  await inTurn([['ltr', 'after', 'on'], ['rtl', 'before', 'on']], async ([readFrom, where, icon]) => {
+    globalThis.readFrom = readFrom
+    const canvas = await openCanvas(lines(THREE))
+    await canvas.clickOn('Amount')
+    const { left } = page.querySelectorAll('th')[1].getBoundingClientRect()
+    const step = stepsOfPicked(canvas.screen).find((one) => one.label === 'To the right')
+    assert.deepEqual([step.key, step.icon, step.off], [where, icon, false], readFrom)
+    canvas.bar().children.findLast((one) => one.tag === 'button').props.onClick({ currentTarget: canvas.bar() })
+    await rest()
+    canvas.menu().find((one) => one.words.trim() === 'To the right').props.onClick()
+    await rest()
+    const now = page.querySelectorAll('th').find((one) => one.words.trim() === 'Amount').getBoundingClientRect()
+    assert.equal(now.left, left + COLUMN, readFrom)
+    canvas.close()
+  })
+})
+
+test('a step goes past what is not drawn, so that each press shows something and is one step to undo', async () => {
+  const canvas = await openCanvas('<form><group name="g"><field name="name"/><field name="email" invisible="1"/><field name="state" invisible="name"/><field name="reason"/></group></form>')
+  const { stepsOfPicked } = await editorPart('screens/pointing.js')
+  await canvas.clickOn('Reason')
+  const [up, down] = stepsOfPicked(canvas.screen)
+  assert.deepEqual([up.off, down.off], [false, true])
+  up.run()
+  await rest()
+  assert.match(canvas.words(), /Reason.*Number/u)
+  assert.deepEqual([canvas.changed(), canvas.screen.draft.done.length], [['move reason'], 1])
+  assert.deepEqual(stepsOfPicked(canvas.screen).map((one) => one.off), [true, false])
+  canvas.screen.draft.undo()
+  await rest()
+  assert.match(canvas.words(), /Number.*Reason/u)
+  canvas.close()
+  assert.equal(canvas.screen.onCanvas, null)
+})
+
+test('on a board a field that is empty on the card that is measured is a neighbour, with no card too, and one that is hidden is not', async () => {
+  const { besidePicked } = await editorPart('screens/pointing.js')
+  const xml = '<kanban><card><field name="name"/><field name="email"/><field name="state" invisible="1"/><field name="reason"/></card></kanban>'
+  await inTurn([{ ...ORDER, email: '' }, null], async (order) => {
+    const canvas = await openCanvas(xml, { kind: 'kanban', order })
+    canvas.screen.pick(canvas.screen.arch.children.find((one) => one.tag === 'card').children.at(-1))
+    await rest()
+    const stepUp = () => besidePicked(canvas.screen).before?.attrs.name
+    assert.equal(stepUp(), 'email')
+    canvas.screen.pick(canvas.screen.arch.children.find((one) => one.tag === 'card').children[1])
+    await rest()
+    assert.deepEqual([stepUp(), besidePicked(canvas.screen).after.attrs.name], ['name', 'reason'])
+    canvas.close()
+  })
+})
+
+test('what is not drawn itself, nor anything beside it, can still take a step', async () => {
+  const { stepsOfPicked } = await editorPart('screens/pointing.js')
+  const canvas = await openCanvas('<form><field name="reason"/><group name="g" invisible="1"><field name="name"/><field name="email"/></group></form>')
+  canvas.screen.pick(canvas.screen.arch.children[1].children[1])
+  await rest()
+  assert.deepEqual(stepsOfPicked(canvas.screen).map((one) => one.off), [false, true])
+  canvas.close()
+})
+
+test('on a search a step stays in the list the thing stands in', async () => {
+  const { besidePicked } = await editorPart('screens/pointing.js')
+  const canvas = await openCanvas('<search><field name="name"/><filter name="mine" string="Mine" domain="[]"/><filter name="late" string="Late" domain="[]"/><filter name="by_state" string="Status" context="{\'group_by\': \'state\'}"/></search>', { kind: 'search' })
+  const [field, mine, late, group] = canvas.screen.arch.children
+  const around = [field, mine, late, group].map((node) => {
+    canvas.screen.pick(node)
+    const { before, after } = besidePicked(canvas.screen)
+    return [before, after].map((one) => one && one.attrs.name)
+  })
+  assert.deepEqual(around, [[null, null], [null, 'late'], ['mine', null], [null, null]])
+  canvas.close()
+})
+
+test('who comes back from another side finds the tab of what is picked open, and its steps in the panel', async () => {
+  const { stepsOfPicked } = await editorPart('screens/pointing.js')
+  const steps = []
+  const canvas = await openCanvas(FILLED, { beside: (screen) => h(() => {
+    steps.push(screen.picked ? stepsOfPicked(screen).map((one) => one.off) : [])
+    return null
+  }) })
+  const [, second] = canvas.screen.arch.children.at(-1).children
+  await inTurn([second, second.children[1]], async (node) => {
+    canvas.screen.pick(node)
+    await rest()
+    await canvas.goAndReturn()
+    assert.deepEqual([page.querySelector('.tab.on').words, steps.at(-1)], ['Second', [false, true]])
+  })
+  canvas.close()
+})
+
+// What the bar takes of the page: its place and how large it is.
+const barBox = (canvas) => {
+  const bar = canvas.bar()
+  const { left, top } = Object.assign({}, ...[bar.props.style].flat())
+  return { left: Number.parseFloat(left), top: Number.parseFloat(top), right: Number.parseFloat(left) + bar.offsetWidth, bottom: Number.parseFloat(top) + bar.offsetHeight }
+}
+test('the bar takes no press that is meant for a neighbour of what is picked, whichever way one reads', async () => {
+  await inTurn(['ltr', 'rtl'], async (readFrom) => {
+    globalThis.readFrom = readFrom
+    const canvas = await openCanvas(PLAIN)
+    await inTurn(['Number', 'E-mail', 'Reason'], async (picked) => {
+      await canvas.clickOn(picked)
+      const bar = barBox(canvas)
+      const from = page.querySelector('.st-screen').getBoundingClientRect().top
+      const labels = page.querySelectorAll('.f-label')
+      const values = page.querySelectorAll('.f-value')
+      labels.forEach((label, nth) => {
+        const [{ top }, { bottom }] = [label, values[nth]].map((one) => one.getBoundingClientRect())
+        const isFree = bar.bottom <= top - from || bar.top >= bottom - from
+        assert.ok(isFree || label.words.trim() === picked, `${readFrom}: the bar of ${picked} lies on ${label.words}`)
+      })
+    })
+    canvas.close()
+  })
 })
 
 test('a step goes to what is really beside a thing, and only where its place is Studio\'s to say', async () => {

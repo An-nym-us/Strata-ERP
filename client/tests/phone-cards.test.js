@@ -24,6 +24,7 @@ const names = (card) => ({
   facts: card.facts.map((one) => one.column.name),
 })
 const RecordCard = await partOf('../src/lists/RecordCard.vue')
+const CardTotals = await partOf('../src/lists/CardTotals.vue')
 
 const FieldValue = { props: ['field', 'attrs', 'value', 'record'], render() {
   return h('i', String(this.value && this.value.name ? this.value.name : this.value))
@@ -34,6 +35,7 @@ function draw(component, props) {
   app.config.globalProperties.t = (text, ...values) => text.replace(/\{(\d+)\}/gu, (whole, at) => values[at])
   app.component('FieldValue', FieldValue)
   app.component('RecordCard', RecordCard)
+  app.component('CardTotals', CardTotals)
   const wrong = watchDrawing(app)
   const place = {}
   app.mount(place)
@@ -146,7 +148,7 @@ test('a list of cards draws groups with their count and sum, lines on their way,
   ]
   device.touch = true
   const text = draw(ListCards, { ...props, rows }).text()
-  assert.match(text, /^› Ada 200 5 First total 5 This record is no longer here\. the first [\d,]+ of 200 total 7$/u)
+  assert.match(text, /^› Ada 200 Total 5 First total 5 This record is no longer here\. the first [\d,]+ of 200 total Total 7$/u)
   assert.equal(draw(ListCards, { ...props, rows: [], sums: {} }).text(), '')
   device.touch = false
   assert.match(draw(ListCards, { ...props, rows }).text(), / ✓ First /u, 'without touch no finger can hold a card: it has a tick')

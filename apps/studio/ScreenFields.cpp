@@ -5,7 +5,6 @@
 #include <pugixml.hpp>
 
 #include <algorithm>
-#include <cstring>
 
 using namespace Strata;
 
@@ -119,20 +118,20 @@ namespace
 	// What an element takes over from all that is round it.
 	struct FSurroundings
 	{
-		Studio::FFieldsOwner Of;
-		std::string Lines; // the field whose lines these are, by its path; empty outside them
+		Studio::FFieldsOwner Of{};
+		std::string Lines{}; // the field whose lines these are, by its path; empty outside them
 		bool bShown = true;
 		bool bFilled = true;
 		bool bSaved = true; // what holds the lines can be saved
-		Studio::FRoleLists Roles;
-		std::set<std::string> OnlyWhen;
+		Studio::FRoleLists Roles{};
+		std::set<std::string> OnlyWhen{};
 	};
 
 	class FFieldReading
 	{
 	public:
-		Studio::FScreenFields Found;
-		std::map<std::string, Studio::FFieldsOwner> Made; // Studio::NewPlacesOf
+		Studio::FScreenFields Found{};
+		std::map<std::string, Studio::FFieldsOwner> Made{}; // Studio::NewPlacesOf
 
 		// `Top`: the outermost element of a form, a list or another kind of screen. As the client has it, "create" and "edit" say
 		// what can be done there; lines can be added only where they can be changed as well.
@@ -255,7 +254,7 @@ namespace
 		};
 		for (const pugi::xml_node& Top : Document.children())
 		{
-			if (std::strcmp(Top.name(), "data") == 0)
+			if (std::string_view(Top.name()) == "data")
 			{
 				std::ranges::for_each(Top.children(), Add);
 			}
@@ -272,7 +271,7 @@ namespace
 	{
 		for (const pugi::xml_node& Child : Node.children())
 		{
-			if (std::strcmp(Child.name(), "field") == 0)
+			if (std::string_view(Child.name()) == "field")
 			{
 				Out.emplace_back(Child.attribute("name").value());
 			}
@@ -377,7 +376,7 @@ std::vector<std::string> Studio::FieldsInChange(const std::string& Arch, int64_t
 		{
 			const size_t Before = Out.size();
 			AddFieldsIn(Change, Out);
-			if (Out.size() == Before && std::strcmp(Change.name(), "field") == 0)
+			if (Out.size() == Before && std::string_view(Change.name()) == "field")
 			{
 				Out.emplace_back(Change.attribute("name").value());
 			}

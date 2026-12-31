@@ -173,17 +173,17 @@ Website::FTaken Website::TakeBrought(const FEnv& Env, const FDocument& Sent)
 	{
 		RefuseSent();
 	}
-	if (!TextAt(Sent, "website").empty()) // a field no person sees: a robot filled it in, and is not told
+	const bool bRobot = !TextAt(Sent, "website").empty(); // a field no person sees: a robot filled it in, and is not told
+	FTaken Out{.Status = bRobot ? 200 : 500, .What = Own.TextOf(bRobot ? EOwnWord::Thanks : EOwnWord::NotSent), .Onward = {}};
+	if (!bRobot)
 	{
-		return {.Status = 200, .What = Own.TextOf(EOwnWord::Thanks), .Onward = {}};
+		Tried(Env, "giving an app what a visitor sent", [&]
+		{
+			const auto Scope = Env.WithContext({{"lang", FValue(std::string_view(Read))}});
+			const std::string Answer = Cast<FWebsitePart>(Env["website.part"]).Take(What, Written({{"fields", Fields}, {"kept", Kept}, {"once", Once}, {"instead", Instead}, {"path", Place.Path}, {"language", Read}}));
+			Out = Answer.empty() ? FTaken{.Status = 404, .What = Own.TextOf(EOwnWord::NoForm), .Onward = {}} : TakenFrom(Studio::Received(Answer), Place, Own);
+		});
 	}
-	FTaken Out{.Status = 500, .What = Own.TextOf(EOwnWord::NotSent), .Onward = {}};
-	Tried(Env, "giving an app what a visitor sent", [&]
-	{
-		const auto Scope = Env.WithContext({{"lang", FValue(std::string_view(Read))}});
-		const std::string Answer = Cast<FWebsitePart>(Env["website.part"]).Take(What, Written({{"fields", Fields}, {"kept", Kept}, {"once", Once}, {"instead", Instead}, {"path", Place.Path}, {"language", Read}}));
-		Out = Answer.empty() ? FTaken{.Status = 404, .What = Own.TextOf(EOwnWord::NoForm), .Onward = {}} : TakenFrom(Studio::Received(Answer), Place, Own);
-	});
 	return Out;
 }
 

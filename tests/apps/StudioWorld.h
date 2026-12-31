@@ -156,9 +156,18 @@ namespace StudioTests
 
 	// ---- two at the same moment ----
 
+	// Runs what is due, as the server does once the change of an app is saved: only then Studio tells of the screens.
+	inline void RunWhatIsDue()
+	{
+		std::string Problems;
+		Strata::Host::RunDueJobs(Problems);
+		CHECK_EQ(Problems, std::string());
+	}
+
 	// What Studio told whoever looks after the settings, one after the other; empty for nothing.
 	inline std::string Notices()
 	{
+		RunWhatIsDue();
 		std::string Out;
 		AsSystem([&](Strata::FEnv& Env)
 		{
@@ -322,6 +331,17 @@ namespace StudioTests
 		FStudioWorld(FStudioWorld&&) = delete;
 		FStudioWorld& operator=(FStudioWorld&&) = delete;
 		~FStudioWorld() = default;
+
+		// Somebody who works here, may read contacts and does not sell: made, and logged in.
+		[[nodiscard]] Strata::Server::FHeaders Colleague() const
+		{
+			AsSystem([&](Strata::FEnv& Env)
+			{
+				Strata::Base::Create(Env["res.users"], Env.Vals({{"name", "Cas"}, {"login", "cas"}, {"password", "cas's own password"}, {"group_ids", Strata::FValue::Ids({Env.Ref("base.group_user").Id()})}, {"company_id", Strata::FValue::Ref(Company)}, {"company_ids", Strata::FValue::Ids({Company})}}));
+				Env.Commit();
+			});
+			return LogIn("cas", "cas's own password");
+		}
 
 		static FRemote Ask(const Strata::Server::FHeaders& Who, const std::string& Method, const FJsonDoc& Arguments)
 		{

@@ -1,8 +1,9 @@
 <script>
-import { computed, inject, onBeforeMount, provide, reactive, ref } from 'vue'
+import { computed, inject, nextTick, onBeforeMount, onMounted, provide, reactive, ref, watch } from 'vue'
 
-import { reactions } from '../forms/editing.js'
-import { cellLook } from '../lists/cut-text.js'
+import { isUnfilled, reactions } from '../forms/editing.js'
+import { goToEmptyCell } from '../forms/lines.js'
+import { cellLook, widthOf } from '../lists/cut-text.js'
 import { showWarning } from '../shared/store.js'
 import { isCellEmpty } from '../views/views.js'
 import { t } from '../shared/texts.js'
@@ -87,22 +88,39 @@ export default {
       emit('remove')
     }
     const names = computed(() => ({ ...props.line.values, parent: parent.values })) // what the condition of a cell may name
-    return { isCellEmpty, cellLook, names, opens, open, press, typing, tap, remove, t }
+    // The column of the cell that held up saving, until something is typed in it.
+    const lacking = computed(() => {
+      const cell = parent.lacking
+      return cell && cell.key === props.line.key && isUnfilled(props.line.values[cell.column], props.fields[cell.column]) ? cell.column : ''
+    })
+    // The person is brought to it once for each save it held up, also when its page of the form is only drawn for that.
+    const goThere = async () => {
+      const cell = parent.lacking
+      if (lacking.value && !cell.reached) {
+        cell.reached = true
+        typing.value = Boolean(props.card)
+        await nextTick()
+        goToEmptyCell()
+      }
+    }
+    watch(() => parent.lacking, goThere, { flush: 'post' })
+    onMounted(goThere)
+    return { isCellEmpty, cellLook, widthOf, names, lacking, opens, open, press, typing, tap, remove, t }
   },
 }
 </script>
 
 <template>
-  <RecordCard v-if="card" :card="card" :record="names" :picking="picking" :picked="picked" @click="tap" @keyup.enter.self="tap">
+  <RecordCard v-if="card" :class="{lacks: lacking}" :card="card" :record="names" :picking="picking" :picked="picked" @click="tap" @keyup.enter.self="tap">
     <button v-if="picking" class="list-card-pick" type="button" :aria-label="t('Select')" @click.stop="$emit('pick')" />
     <DialogBox v-if="typing" :title="line.id ? t('Line') : t('New line')" @close="typing = false">
-      <LineFields :columns="columns.filter((column) => !isCellEmpty(column, names))" :values="line.values" />
+      <LineFields :columns="columns.filter((column) => !isCellEmpty(column, names))" :values="line.values" :lacking="lacking" />
       <template #foot><button v-if="removable && editable" class="btn danger quiet" type="button" @click="remove">{{ t('Remove') }}</button><button v-if="opens" class="btn" type="button" @click="open">{{ t('Open') }}</button><button class="btn primary" type="button" @click="typing = false">{{ t('Done') }}</button></template>
     </DialogBox>
   </RecordCard>
   <tr v-else :class="{'record-row': opens && !editable}" @click="press">
     <slot />
-    <td v-for="column in columns" :key="column.name" :class="cellLook(column.field)"><FieldWidget v-if="!isCellEmpty(column, names)" :node="column.node" /></td>
+    <td v-for="column in columns" :key="column.name" :class="[cellLook(column.field), {lacking: lacking === column.name}]" :style="widthOf(column)"><FieldWidget v-if="!isCellEmpty(column, names)" :node="column.node" /></td>
     <td v-if="editable" class="line-x"><button v-if="opens" class="inline rel-open" type="button" :title="t('Open')" :aria-label="t('Open')" @click="open">→</button><button v-if="removable" class="tag-x" type="button" :aria-label="t('Remove line')" @click="$emit('remove')">×</button></td>
   </tr>
 </template>

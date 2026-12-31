@@ -104,7 +104,7 @@ mark{padding:0 .1em;background:var(--marked,linear-gradient(transparent 58%,colo
 .bg-art.ink-dark{color:#15120c}
 .arranged footer{min-height:40px}
 .arranged main:not(:has(section)){min-height:360px}
-.edge{position:absolute;left:0;bottom:-1px;width:100%;height:clamp(24px,5vw,72px);pointer-events:none}
+.edge{position:absolute;left:0;bottom:-2px;width:100%;height:clamp(24px,5vw,72px);pointer-events:none}
 .to-ground{color:var(--ground)}
 .to-soft{color:var(--soft)}
 .to-main{color:var(--main)}
@@ -164,7 +164,7 @@ mark{padding:0 .1em;background:var(--marked,linear-gradient(transparent 58%,colo
 )css";
 
 	// One column, in the order the page is written; small pictures and numbers stand in twos. A picture behind a section is seen below its
-	// words, not under them.
+	// words, not under them; in one that is as high as the screen it fills the whole of it (PlaceStyles).
 	// Between a phone and a desk the cards are narrow: their drawings keep their shape instead of growing with the rows.
 	constexpr std::string_view OnPhone = R"css(@media(max-width:940px){.card-art{flex:none;min-height:0;aspect-ratio:4/3}}
 @media(max-width:760px){.head>div{min-height:60px;padding:6px 16px}.sheet nav{padding-inline:16px}}

@@ -150,6 +150,30 @@ test('a sign is found by what people call it, and one that nobody calls so says 
   row.unmount()
 })
 
+test('what is called so stands first, then what begins so, and what only has the letters inside comes last', async () => {
+  const row = signRow()
+  await row.press()
+  await row.look('car')
+  const names = row.names().slice(1)
+  assert.deepEqual([names[0], names.includes('Warning'), row.stops()], ['Car', true, ['Car']], '"careful" begins with it as well')
+  assert.ok(names.indexOf('Parking') < names.indexOf('Carrot') && names.indexOf('Carrot') < names.indexOf('Warning'), names.join())
+  await row.look('light')
+  assert.equal(row.names()[1], 'Light bulb', 'before the lightning')
+  await row.look('ring')
+  assert.ok(row.names().length > 1, 'letters inside a word are found too')
+  row.unmount()
+})
+
+test('signs are found by the words people use for them', async () => {
+  const row = signRow()
+  await row.press()
+  await inTurn([['van', 'Truck'], ['lorry', 'Truck'], ['spanner', 'Wrench'], ['lamp', 'Light bulb'], ['faucet', 'Tap'], ['cog', 'Gear'], ['hairdresser', 'Scissors'], ['trolley', 'Basket'], ['taxi', 'Car'], ['cell phone', 'Mobile phone'], ['sweets', 'Cake']], async ([asked, name]) => {
+    await row.look(asked)
+    assert.equal(row.names()[1], name, asked)
+  })
+  row.unmount()
+})
+
 test('the sign that is chosen is shown whatever is looked for, so that it can be taken away', async () => {
   const row = signRow({ modelValue: 'heart' })
   await row.press()
@@ -205,6 +229,11 @@ test('Enter in the box takes the first that was found, and nothing where nobody 
   enter()
   await settle()
   assert.deepEqual([row.given, row.tiles().length], [['cup'], 0])
+  await row.press()
+  await row.look('car')
+  enter()
+  await settle()
+  assert.deepEqual(row.given, ['cup', 'car'], 'the best, not the first in the table')
   row.unmount()
 })
 

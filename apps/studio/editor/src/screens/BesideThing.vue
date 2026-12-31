@@ -10,26 +10,19 @@ import ThingBar from '../kit/ThingBar.vue'
 import ThingMenu from '../kit/ThingMenu.vue'
 import { useSide } from '../kit/own-side.js'
 import RenameHere from './RenameHere.vue'
-import { isAbout, moved } from './changes.js'
+import { isAbout } from './changes.js'
 import { pictureFor } from './fields.js'
 import { mayBeCalled, mayBeHidden, rename } from './naming.js'
-import { besidePicked, hideHere } from './pointing.js'
+import { hideHere, stepsOfPicked } from './pointing.js'
 
 // Whether a thing of this kind has a label, or can be hidden, at all. What an app decides after Studio counts for nothing here: it is
 // said once somebody tries.
 const isOfUse = (mayBe, { kind }, node) => mayBe({ kind, homeOf: () => null, decidedAt: () => new Map() }, node)
 
-// One place on or back among those beside it.
+// One place on or back among those beside it, where there is one.
 function stepsOf(screen) {
-  const { before, after, isFlat } = besidePicked(screen)
-  const step = (where, node) => () => {
-    const [home, other] = [screen.picked, screen.homeOf(node)]
-    screen.change((changes) => moved(changes, home, where, other))
-  }
-  return before || after ? [
-    { key: 'before', icon: isFlat ? 'back' : 'up', label: isFlat ? t('To the left') : t('Up'), off: !before, apart: true, run: step('before', before) },
-    { key: 'after', icon: isFlat ? 'on' : 'down', label: isFlat ? t('To the right') : t('Down'), off: !after, run: step('after', after) },
-  ] : []
+  const [back, on] = stepsOfPicked(screen)
+  return back.off && on.off ? [] : [{ ...back, apart: true }, on]
 }
 
 // All about it stands in the panel, which opens where it is folded away.
@@ -120,7 +113,7 @@ export default {
 </script>
 
 <template>
-  <ThingBar v-if="shown" :icon="shown.icon" :name="shown.name" :acts="acts.bar" :box="shown.box" :page="sight" :from-right="sight.fromRight" :style="{visibility: pointing.isDragged ? 'hidden' : 'visible'}" @take="pointing.take($event)" @more="openUnder($event.currentTarget)" @click.stop />
+  <ThingBar v-if="shown" :icon="shown.icon" :name="shown.name" :acts="acts.bar" :box="shown.box" :page="sight" :others="pointing.others" :from-right="sight.fromRight" :style="{visibility: pointing.isDragged ? 'hidden' : 'visible'}" @take="pointing.take($event)" @more="openUnder($event.currentTarget)" @click.stop />
   <RenameHere v-if="screen.typing && typedAt" :box="typedAt" :page="sight" />
   <ThingMenu v-if="pointing.menu && acts.menu.length" :entries="acts.menu" :at="pointing.menu" @close="pointing.showMenu(null)" />
 </template>

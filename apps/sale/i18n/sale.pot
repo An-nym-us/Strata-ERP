@@ -1161,7 +1161,7 @@ msgstr ""
 
 #: model sale.order
 msgctxt "sale.order,field.line_ids"
-msgid "Line Ids"
+msgid "Order lines"
 msgstr ""
 
 #: model sale.order

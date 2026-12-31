@@ -241,7 +241,7 @@ std::vector<std::string> Studio::SettableFields(const FRecordset& Records)
 {
 	const st_model& Model = *Records.Raw().cache->model;
 	std::vector<std::string> Out;
-	for (const st_field_slot& Slot : std::span(Model.ftab, size_t(Model.fmask) + 1))
+	for (const st_field_slot& Slot : Detail::ListOf(Model.ftab, size_t{Model.fmask} + 1))
 	{
 		if (const std::string Name = Slot.name ? Detail::NameStr(Slot.name) : std::string(); !Name.empty() && IsOpenField(Records, Slot, Name))
 		{

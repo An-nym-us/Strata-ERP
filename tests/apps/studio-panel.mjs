@@ -66,7 +66,7 @@ export function beginPanel() {
   globalThis.document = { documentElement: { dataset: {} }, body: {}, activeElement: null, createElement: () => ({}), querySelector: () => null }
 }
 
-const KINDS = { form: 47, list: 48, kanban: 49, search: 50, calendar: 51, gantt: 52 } // the client keeps what an action says
+const KINDS = { form: 47, list: 48, kanban: 49, search: 50, calendar: 51, gantt: 52, graph: 53, pivot: 54 } // the client keeps what an action says
 // Opens a screen of orders the app ships as `xml`. `later`: the views that come after Studio's, given the screen with its changes;
 // `needs`: who needs what changes take away, given them; `refuses`: whether the server does not take these changes.
 export async function openPanel(xml, { kind = 'form', later = () => [], needs = () => [], refuses = () => false } = {}) {

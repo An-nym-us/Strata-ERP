@@ -27,8 +27,7 @@ struct FTLineTried : TModel<FTLineTried>
 	FRecordset TryBeside_Implementation(FSuper Super, FVals Vals)
 	{
 		const FRecordset Made = Super(Vals);
-		CHECK_ERROR("not this one", Env().Atomic([]
-		{ throw FError("not this one"); }));
+		CHECK_ERROR("not this one", Env().Atomic(Throwing(FError("not this one"))));
 		return Made;
 	}
 };

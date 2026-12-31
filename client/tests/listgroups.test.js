@@ -24,7 +24,7 @@ function groupsOf(table = rows, by = ['stage', 'who']) {
   }
   const search = { fields, groupings: { value: by.map((field) => ({ field, by: '' })) }, view: { order: 'id' } }
   const data = { parts: [] }
-  return { asked, data, search, groups: useListGroups({ search, ask, data, model: 'x', names: ['who'], summed: [{ name: 'hours' }] }) }
+  return { asked, data, search, groups: useListGroups({ search, ask, data, model: 'x', names: ['who'], summed: [{ name: 'hours', field: fields.hours, sum: 'Total' }], orderNow: () => search.view.order }) }
 }
 const shown = (data) => data.parts.map((part) => (part.rest ? '...' : `${'  '.repeat(part.group.depth)}${part.group.label} ${part.group.count} ${part.group.sums.hours}${part.stretch ? ` [${part.stretch.records?.length ?? part.stretch.total}]` : ''}`))
 
@@ -36,8 +36,9 @@ test('grouped list: a group opens on the groups in it, the innermost on its reco
   await groups.open(data.parts[0]) // open already
   assert.deepEqual(shown(data), ['New 3 7', '  ada 2 5', '  bob 1 2', 'Done 2 24'])
   assert.equal(asked.length, 2)
+  assert.deepEqual(asked[0].aggregates, ['__count', 'hours:sum'])
   await groups.open(data.parts[1])
-  assert.equal(asked.at(-1).action, 'search')
+  assert.deepEqual([asked.at(-1).action, asked.at(-1).order], ['search', 'id'])
   assert.deepEqual(asked.at(-1).domain.filter(Array.isArray), [['stage', '=', 'a'], ['who', '=', 'ada']])
   assert.equal(data.parts[1].stretch.total, 2)
   await groups.open(data.parts[3])

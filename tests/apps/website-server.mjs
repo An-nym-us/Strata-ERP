@@ -74,8 +74,9 @@ export const answers = {
     Object.assign(world.pages.find((page) => page.id === id), values)
     return {}
   },
-  'take_down': ({ ids: [id] }) => {
+  'take_down': ({ ids: [id], context }) => {
     Object.assign(world.pages.find((page) => page.id === id), { is_published: false, publish_at: null })
+    world.shared = context?.leaves_menu ? { published: 2, menu: [] } : world.shared
     return {}
   },
   // The page that was in front stands at an address of its own then.

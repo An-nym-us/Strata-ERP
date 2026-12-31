@@ -107,6 +107,7 @@ namespace Strata::Core
 		pugi::xml_document Whole;
 		Whole.reset(Found.Document);
 		RequireWholeCopy(Whole, Found.Document);
+		ForgetAttributeMarks(Whole.document_element());
 		RemoveHiddenFields(Asker, Whole.document_element(), Model);
 		const std::set<st_id> Marked = ViewsMarked(Whole.document_element());
 		Out.Views.assign(Marked.begin(), Marked.end());

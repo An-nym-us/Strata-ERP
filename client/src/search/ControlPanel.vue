@@ -12,7 +12,7 @@ import { theSearch } from './search.js'
 import { device } from '../shared/device.js'
 import { formatNumber } from '../server/moments.js'
 import { t } from '../shared/texts.js'
-import { listColumns, offered } from '../views/views.js'
+import { firstOrder, listColumns, offered } from '../views/views.js'
 import ExportDialog from '../exchange/ExportDialog.vue'
 import GearMenu from './GearMenu.vue'
 import ImportDialog from '../exchange/ImportDialog.vue'
@@ -44,7 +44,7 @@ export default {
     const what = ref(null) // what is exported: the records picked, or all that the search finds
     const start = list ? listColumns(list, search.fields).map((column) => column.name) : []
     const exportThem = (ids) => {
-      what.value = ids ? { ids } : { domain: search.domain(), order: search.view.order || undefined }
+      what.value = ids ? { ids } : { domain: search.domain(), order: search.view.order || (search.kind === 'list' && firstOrder(list)) || undefined }
       dialog.value = 'export'
     }
     const exportShown = async () => {

@@ -37,7 +37,8 @@ const SEARCH = `<search>
 </search>`
 
 // The search of a screen at `query`, and every time it asked for its records. `router.push` changes the address as the browser does.
-function screenAt(query = {}, { context = {}, saved = null, domain = [], kind = 'list', busy = () => false } = {}) {
+// `list`: what its list says of itself.
+function screenAt(query = {}, { context = {}, saved = null, domain = [], kind = 'list', list = '', busy = () => false } = {}) {
   const loads = []
   const route = reactive({ name: 'action', params: { action: '5', trail: [] }, query, fullPath: '/a/5?0' })
   const went = []
@@ -52,7 +53,7 @@ function screenAt(query = {}, { context = {}, saved = null, domain = [], kind = 
   // The window's address is the router's, always.
   Object.defineProperty(globalThis.window.location, 'hash', { configurable: true, get: () => `#${route.fullPath}` })
   state.searches['sale.order'] = saved
-  const screens = { fields, search: parseXml(SEARCH), list: parseXml('<list><field name="name"/><field name="day"/></list>') }
+  const screens = { fields, search: parseXml(SEARCH), list: parseXml(`<list ${list}><field name="name"/><field name="day"/></list>`) }
   const action = { id: 5, res_model: 'sale.order', kinds: ['list', 'graph'], domain, context, names: {} }
   let search = null
   const app = createApp({
@@ -156,6 +157,65 @@ test('search: one kept to start with stands in place of what the action starts w
   const counted = screenAt({ d: '[["partner_id","=",7]]', dn: 'Orders', f: '-' }, { context: { search_default_mine: 1 }, saved: [KEPT] })
   assert.deepEqual([counted.search.domain(), counted.search.view.filters], [[['partner_id', '=', 7]], []])
   counted.leave()
+})
+
+test('search: a list groups at first as its view says, and stays without it once that is taken off, also when it is opened again', () => {
+  const list = 'default_group_by="partner_id, day:week, gone"'
+  const by = (screen) => screen.search.groupings.value.map((one) => [one.field, one.by])
+  const first = screenAt({}, { list })
+  assert.deepEqual(by(first), [['partner_id', ''], ['day', 'week']])
+  first.search.toggleFilter('mine')
+  assert.deepEqual([by(first).length, first.route.query.g], [2, undefined], 'the address says nothing of what the list does by itself')
+  first.search.facets.value.find((one) => one.kind === 'group').drop()
+  assert.deepEqual([by(first), first.route.query], [[], { f: 'mine', g: '-' }])
+  first.leave()
+  const { query } = first.route
+  const again = screenAt(query, { list })
+  assert.deepEqual([by(again), wordsOn(again.search).map(([kind]) => kind)], [[], ['filter']])
+  again.search.toggleGroup('field:partner_id')
+  assert.deepEqual(by(again), [['partner_id', '']])
+  again.leave()
+  // The other views of the action know nothing of it, neither that it is there nor that it was taken off.
+  for (const said of [{}, query]) {
+    const chart = screenAt(said, { list, kind: 'graph' })
+    assert.deepEqual([by(chart), chart.search.view.group], [[], ''])
+    chart.leave()
+  }
+  const turned = screenAt({}, { list })
+  turned.search.switchTo('graph')
+  assert.deepEqual(turned.route.query, { v: 'graph' })
+  turned.leave()
+})
+
+test('search: a grouping the person chose is told to the other views, also where the list does the same by itself', () => {
+  const list = 'default_group_by="partner_id"'
+  const came = screenAt({ g: 'by_customer' }, { list }) // from a board that was grouped so, by the search's own entry for that field
+  came.search.switchTo('graph')
+  assert.deepEqual(came.route.query, { v: 'graph', g: 'by_customer' })
+  came.leave()
+  const chose = screenAt({ g: '-' }, { list })
+  chose.search.toggleGroup('by_customer')
+  assert.equal(chose.route.query.g, 'by_customer')
+  chose.leave()
+})
+
+test('search: a grouping the action starts with, or a search kept to start with, stands in place of the list\'s own', () => {
+  const list = 'default_group_by="partner_id"'
+  const by = (options, query = {}) => {
+    const { search, leave } = screenAt(query, { list, ...options })
+    leave()
+    return search.groupings.value.map((one) => one.field)
+  }
+  assert.deepEqual(by({ context: { search_default_by_day: 1 } }), ['day'])
+  assert.deepEqual(by({ context: { search_default_mine: 1 } }), ['partner_id'])
+  assert.deepEqual(by({ context: { search_default_mine: 1 } }, { f: '-' }), ['partner_id'])
+  assert.deepEqual(by({ context: { search_default_mine: 1 } }, { g: '-' }), [])
+  assert.deepEqual(by({ saved: [{ ...KEPT, groups: [] }] }), [], 'a kept search stands whole, and it has none')
+  assert.deepEqual(by({ saved: [KEPT] }, { d: '[["id","in",[1,2]]]', dn: 'Found' }), ['partner_id'])
+  const { search, leave } = screenAt({}, { list, saved: [KEPT] })
+  search.useSaved(KEPT) // pressed again it is gone, and the list is as it is by itself
+  assert.deepEqual(search.groupings.value.map((one) => one.field), ['partner_id'])
+  leave()
 })
 
 test('search: a time is set beside the one before it, and a bar of either opens its own records', () => {

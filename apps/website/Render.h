@@ -40,9 +40,9 @@ namespace Website
 	// The pieces of other apps on a page, drawn before the rest of it (DrawBrought in Brought.h).
 	struct FBroughtDrawn
 	{
-		std::map<const Studio::FDocument*, std::string> Html; // by where they stand in the page and in what all pages share
-		std::string Look;                                     // tells their stylesheet from an older one, empty where there is none
-		bool bAsks = false;                                   // whether one of them sends or fetches something later on
+		std::map<const Studio::FDocument*, std::string> Html{}; // by where they stand in the page and in what all pages share
+		std::string Look{};                                     // tells their stylesheet from an older one, empty where there is none
+		bool bAsks = false;                                     // whether one of them sends or fetches something later on
 	};
 	struct FPageFrame
 	{
@@ -64,7 +64,7 @@ namespace Website
 
 	struct FDrawnPage
 	{
-		std::string Html;
+		std::string Html{};
 		bool bAsks = false; // whether something on it sends or fetches something later on, which the browser has to be told it may
 	};
 	// `Site`: what every page shares, its theme, header, menu and footer. Refuses one that gets longer than its frame says.

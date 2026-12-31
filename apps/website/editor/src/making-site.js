@@ -1,14 +1,28 @@
 // Makes the website that first-site.js puts together: page after page, and then what all of them share. All of it are drafts, so that
 // nobody sees it before it is published. What was made is remembered, so that trying again goes on where it stopped.
-import { api, inTurn, t } from 'studio-kit'
+import { api, inTurn, same, t } from 'studio-kit'
 
 import { chosenPages, pagesFrom, sharedFrom } from './first-site.js'
 import { readWebsite } from './site-pages.js'
 
 const workOn = async (model, id) => JSON.parse(await api.call(model, [], 'work_on', [id]))
-// Keeps `content` as somebody's draft and gives the mark of it. None comes back where they went on in another window meanwhile.
-async function keep(model, id, content, based, mark) {
-  const kept = await api.call(model, [], 'keep_draft', [id, JSON.stringify(content), based, mark])
+// Keeps `content` as somebody's draft and gives the mark of it, none where the draft that is there has another one than `mark`.
+const keep = (model, id, content, based, mark) => api.call(model, [], 'keep_draft', [id, JSON.stringify(content), based, mark])
+// The same for a page, { id, mark, sent }: `sent` is what was sent for it before and never answered. The server may have kept that
+// all the same, under a mark nobody here was told: a draft that holds it is no other window's, and is gone on with.
+async function keepPage({ id, mark, sent }, content) {
+  const model = 'website.page.version'
+  const before = [...sent]
+  sent.push(content)
+  const kept = await keep(model, id, content, 0, mark)
+  if (kept || !before.length) {
+    return kept
+  }
+  const { draft } = await workOn(model, id)
+  return before.some((one) => same(one, draft?.content)) ? keep(model, id, content, 0, draft.mark) : ''
+}
+// Gives the mark something was kept with; where there is none, they went on in another window meanwhile.
+function markOf(kept) {
   if (!kept) {
     throw new Error(t('You went on with the website in another window. Close it and try again.'))
   }
@@ -31,7 +45,7 @@ export async function readShared() {
 // `told(name)`: what is being made now. Gives make(answers, isFresh), which gives the number of the page to open; `isFresh`: nobody
 // had touched the website when the questions began. Where somebody has since, it fails with `isNoLongerFresh` before anything is made.
 export function makerOf(site, told) {
-  const made = new Map() // by the key of a page: { id, path, mark, said: the answers its draft was made of }
+  const made = new Map() // by the key of a page: { id, path, mark, sent: see keepPage, said: the answers its draft was made of }
 
   async function lookAgain(isFresh) {
     await site.readPages()
@@ -57,10 +71,10 @@ export function makerOf(site, told) {
   async function begin(name, path, front) {
     if (front) {
       const { state = '' } = await workOn('website.page.version', front.id)
-      return { id: front.id, path, mark: state, said: '' }
+      return { id: front.id, path, mark: state, sent: [], said: '' }
     }
     const { id } = await api.model('website.page', 'create', { values: { name, path } })
-    return { id, path, mark: '', said: '' }
+    return { id, path, mark: '', sent: [], said: '' }
   }
   // Answers may have changed since a page was made: its draft is kept anew then.
   async function makePage({ key, name, content }, path, said, front) {
@@ -69,8 +83,8 @@ export function makerOf(site, told) {
     }
     const page = made.get(key)
     if (page.said !== said) {
-      const mark = await keep('website.page.version', page.id, content, 0, page.mark)
-      made.set(key, { ...page, mark, said })
+      const mark = markOf(await keepPage(page, content))
+      made.set(key, { ...page, mark, sent: [], said })
     }
   }
 
@@ -86,7 +100,7 @@ export function makerOf(site, told) {
     })
     told(t('what every page shares'))
     const { id, based, mark, content: former } = await readShared()
-    await keep('website.version', id, sharedFrom(answers, paths, former), based, mark)
+    markOf(await keep('website.version', id, sharedFrom(answers, paths, former), based, mark))
     return made.get(pages[0].key).id
   }
 }

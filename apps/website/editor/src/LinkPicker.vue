@@ -1,15 +1,67 @@
 <script>
 // Where something leads, chosen by name: a page, one that is made for it here, one that an app has, a part of this page, another
 // website, an e-mail or a telephone. Nobody has to write an address of this website.
-import { computed, nextTick, ref, watch, watchEffect } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchEffect } from 'vue'
 import { StudioIcon, attempt, focus, notify, oneAtATime, t, useSide } from 'studio-kit'
 
 import { TYPED, linkOf } from './links.js'
 import { leadsToApp } from './parts.js'
 import { plain } from './runs.js'
+import { isMac } from './word-box.js'
 
 const NEW = 'new' // the choice of a page that is not there yet
 const typedKind = (to) => (/^https?:/u.test(to) ? 'web' : to.startsWith('mailto:') ? 'mail' : to.startsWith('tel:') ? 'call' : '')
+
+// Whether a key opens the list instead of going on in it.
+const opens = ({ key, altKey }) => altKey || [' ', 'F4', ...(isMac() ? ['ArrowUp', 'ArrowDown'] : [])].includes(key)
+
+// Going through the closed list with the keys, which names one place after the other. `passed` is the one it stands at: it is chosen by
+// Enter or Tab, or by leaving the list, and until then the link stays what it was and the keys stay in the list. What is chosen
+// with the mouse or in the open list is chosen at once.
+function useWalk(list, choose, chosen) {
+  const passed = ref(null)
+  let isWalking = false // what is heard next comes from a key that goes on in the list
+  const take = () => {
+    const { value } = passed
+    passed.value = null
+    if (value !== null && value !== chosen.value) {
+      choose(value)
+    }
+  }
+  // Who clicks on something else is not asked for the name of a page.
+  const leave = () => (passed.value === NEW ? (passed.value = null) : take())
+  // A press on another piece picks that one before this list loses the focus: the link is still of this one when the press is heard first,
+  // and nothing is taken any more once the list goes.
+  const pressOutside = ({ target }) => target !== list.value && leave()
+  onMounted(() => addEventListener('pointerdown', pressOutside, true))
+  onBeforeUnmount(() => {
+    removeEventListener('pointerdown', pressOutside, true)
+    passed.value = null
+  })
+  return {
+    passed,
+    leave,
+    take,
+    press(event) {
+      const isTaken = event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey)
+      isWalking = !isTaken && !opens(event)
+      if (isTaken && passed.value !== null) {
+        if (event.key === 'Enter' || passed.value === NEW) {
+          event.preventDefault() // the box for the name is where the keys go on
+          event.stopPropagation()
+        }
+        take()
+      }
+    },
+    point: () => (isWalking = false),
+    hear(value) {
+      passed.value = isWalking ? value : null
+      if (!isWalking) {
+        choose(value)
+      }
+    },
+  }
+}
 
 export default {
   name: 'LinkPicker',
@@ -24,7 +76,7 @@ export default {
     const kind = ref('')
     const text = ref('')
     const field = ref(null)
-    const list = ref(null)
+    const list = shallowRef(null)
     const isNaming = ref(false) // a new page is asked for; the link stays what it was until that is made
     const newName = ref('')
     const readLink = (to) => {
@@ -57,8 +109,6 @@ export default {
       (to) => (kind.value ? to !== made.value : typedKind(to)) && readLink(to),
       { immediate: true },
     )
-    // Undo, or a click on something else, leads somewhere by itself: nobody is asked for a page any more.
-    watch(() => props.modelValue, () => (isNaming.value = false))
     watchEffect(() => field.value && field.value.setCustomValidity(made.value ? '' : t('Not finished yet.')), { flush: 'post' })
     const choose = (value) => {
       isNaming.value = value === NEW
@@ -72,6 +122,12 @@ export default {
         emit('update:modelValue', value)
       }
     }
+    const walk = useWalk(list, choose, chosen)
+    // Undo, or a click on something else, leads somewhere by itself: nobody is asked for a page any more.
+    watch(() => props.modelValue, () => {
+      isNaming.value = false
+      walk.passed.value = null
+    })
     const type = (said) => {
       text.value = said
       if (made.value) {
@@ -100,13 +156,14 @@ export default {
     }), busy)
     // Whether the link is chosen now, for who ends the choosing: a page that has its name already is made first.
     const settle = async () => {
+      walk.take()
       if (isNaming.value) {
         await makePage()
       }
       return !isNaming.value
     }
     expose({ settle })
-    return { TYPED, NEW, isNaming, newName, busy, list, giveUp, makePage, kind, text, field, pages, parts, chosen, partOf, ofApp, ofApps, isLost, made, choose, type, t }
+    return { TYPED, NEW, isNaming, newName, busy, list, walk, passed: walk.passed, giveUp, makePage, kind, text, field, pages, parts, chosen, partOf, ofApp, ofApps, isLost, made, choose, type, t }
   },
 }
 </script>
@@ -114,7 +171,7 @@ export default {
 <template>
   <div class="ws-link">
     <label class="st-row"><span v-if="label" class="st-label">{{ label }}</span>
-      <select ref="list" :value="chosen" :aria-label="label || t('Leads to')" @change="choose($event.target.value)">
+      <select ref="list" :value="passed ?? chosen" :aria-label="label || t('Leads to')" @pointerdown="walk.point" @keydown="walk.press" @change="walk.hear($event.target.value)" @blur="walk.leave">
         <option v-if="none" value="">{{ none }}</option>
         <option v-if="partOf" :value="chosen">{{ partOf }}</option>
         <option v-if="isLost" :value="chosen">{{ t('A place that is not there any more') }}</option>

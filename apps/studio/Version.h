@@ -74,7 +74,7 @@ struct FStudioVersion : Strata::TModel<FStudioVersion>
 	std::string TellAssistant_Implementation(int64_t Thing, std::string_view Arrangement, std::string_view Part);
 	// That arrangement with the changes an answer names, looked at as if a person had made them; empty where it changes nothing.
 	// `Wish`: what the caller asked for, in their own words. Refuses an answer that is not of the closed list of such things, and
-	// as here every one where there is no list; FMissingError where what it is about is not there (any more).
+	// as here every one but an empty one where there is no list; FMissingError where what it is about is not there (any more).
 	STRATA_METHOD("_with_answer", WithAnswer)
 	std::string WithAnswer_Implementation(int64_t Thing, std::string_view Arrangement, std::string_view Answer, std::string_view Wish);
 

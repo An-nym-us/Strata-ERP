@@ -10,7 +10,6 @@ Object.defineProperty(globalThis, 'navigator', { value: { platform: 'Win32' }, c
 const { placeAt, plain, readAll, readRuns, show, spotIn } = await import(editorFile('runs.js'))
 const { COLOURS, SIZES, cutAt, dressed, joined, linedUp, linkAround, looksIn, replaced, undressed, withoutEmpty, withoutLists, wordAround } = await import(editorFile('wording.js'))
 const { KEYS, keySaid } = await import(editorFile('word-box.js'))
-const { contrast } = await import(editorFile('looks.js'))
 const { nextTick } = await import(vue)
 
 let page = null
@@ -673,7 +672,91 @@ test('words have the sizes, colours and lists in their box that they have on the
   }
 })
 
-test('marked words can be read while they are typed, whatever ground they stand on', () => {
-  const [, ground, letters] = /\.ws-words [^{]*\bmark\b[^{]*\{[^}]*background: (#\w{6}); color: (#\w{6});/u.exec(source(editorFile('typing.css')))
-  assert.ok(contrast(letters, ground) >= 4.5, `${letters} on ${ground}`)
+test('marked words look in their box as they do on the page, and no second rule says otherwise', () => {
+  const bare = (rule) => rule.replace(/\s+/gu, '').replace(/;\}/gu, '}').replaceAll('0.', '.')
+  const rulesOf = (style) => bare(style).match(/[^{}]*mark\{[^}]*\}/gu) || []
+  const [ofPage] = rulesOf(/\nmark\{[^}]*\}/u.exec(source('../../apps/website/Stylesheet.cpp'))[0])
+  const [inColour] = rulesOf(/\n:is\(\.in-main[^{]*mark\{[^}]*\}/u.exec(source('../../apps/website/StylesheetWords.h'))[0])
+  assert.deepEqual([...rulesOf(editorStyle), ...rulesOf(source(editorFile('typing.css')))], [`.ws-words${ofPage}`, `.ws-words${inColour}`])
+})
+
+test('the box is told what the page marks words with on this ground, and nothing where it says nothing', async () => {
+  const onPage = { '--spark': ' #ffd23f', '--ink': '#1c1405', '--marked': '#eee', '--on-marked': '' }
+  const { typing, box } = await barOver([run('one', { m: true })])
+  typing.element = { nodeName: 'P', ownerDocument: { defaultView: { getComputedStyle: () => ({ color: 'black', getPropertyValue: (name) => onPage[name] ?? '' }) } } }
+  await nextTick()
+  assert.deepEqual(Object.keys(onPage).map((name) => box.style[name]), ['#ffd23f', '#1c1405', '#eee', ''])
+})
+
+// Chooses letters, and the browser says so, as it does before anything can be pressed.
+async function chooseSeen(choose, ...letters) {
+  choose(...letters)
+  page.listeners.selectionchange()
+  await nextTick()
+}
+// A browser that marks letters without changing them: `marked()` gives which of the box are marked now.
+function withHighlights(box) {
+  const kept = [globalThis.CSS, globalThis.Highlight]
+  const highlights = new Map()
+  globalThis.CSS = { highlights }
+  globalThis.Highlight = function Highlight(range) {
+    this.range = range
+  }
+  globalThis.document.createRange = () => {
+    const range = {}
+    return Object.assign(range, { setStart: (...place) => (range.start = place), setEnd: (...place) => (range.end = place) })
+  }
+  return {
+    marked: () => [...highlights].map(([name, { range: { start, end } }]) => [name, spotIn(box, ...start), spotIn(box, ...end)]),
+    end: () => ([globalThis.CSS, globalThis.Highlight] = kept),
+  }
+}
+
+test('the letters a window is about are still seen as chosen while the cursor is in it, and the words stay as they are', async () => {
+  const { box, made, press, choose, now } = await barOver([run('one two'), dot('three')])
+  const { marked, end } = withHighlights(box)
+  try {
+    await chooseSeen(choose, 4, 7)
+    press('Link')
+    await settle()
+    page.selection.range = null // the cursor is in the box for the name of a new page
+    assert.deepEqual([marked(), now()], [[['ws-chosen', 4, 7]], [run('one two'), dot('three')]])
+    made.close()
+    await settle()
+    assert.deepEqual(marked(), [])
+    await chooseSeen(choose, 5)
+    press('Link')
+    await settle()
+    assert.deepEqual(marked(), [['ws-chosen', 4, 7]], 'the word the link is for')
+    made.lead({ to: '/site/x', isNew: false })
+    await settle()
+    assert.deepEqual(marked(), [])
+    await chooseSeen(choose, 0, 3)
+    press('Size')
+    await settle()
+    assert.deepEqual(marked(), [['ws-chosen', 0, 3]])
+  } finally {
+    end()
+  }
+  assert.match(editorStyle, /\.ws-words::highlight\(ws-chosen\) \{ background-color: /u)
+})
+
+test('no letters stay marked once the bar is gone, and a browser without such marks opens the window all the same', async () => {
+  const { box, made, press, choose, unmount } = await barOver([run('one two')])
+  await chooseSeen(choose, 0, 3)
+  press('Link')
+  await settle()
+  assert.equal(made.open.value, 'link')
+  made.close()
+  await settle()
+  const { marked, end } = withHighlights(box)
+  try {
+    press('Link')
+    await settle()
+    assert.equal(marked().length, 1)
+    unmount()
+    assert.deepEqual(marked(), [])
+  } finally {
+    end()
+  }
 })

@@ -1480,12 +1480,7 @@ namespace
 		Run("studio: what is kept to the roles of an app stays hidden when that app is uninstalled, also from whoever arranges the screen then", []
 		{
 			const FStudioWorld World;
-			AsSystem([&](FEnv& Env) // somebody who still works here when the roles of sale are gone
-			{
-				Base::Create(Env["res.users"], Env.Vals({{"name", "Cas"}, {"login", "cas"}, {"password", "cas's own password"}, {"group_ids", FValue::Ids({Env.Ref("base.group_user").Id()})}, {"company_id", FValue::Ref(World.Company)}, {"company_ids", FValue::Ids({World.Company})}}));
-				Env.Commit();
-			});
-			const Server::FHeaders Cas = LogIn("cas", "cas's own password");
+			const Server::FHeaders Cas = World.Colleague(); // still works here when the roles of sale are gone
 			const auto Own = [](const char* Name)
 			{ return ElementAt("group", Name); };
 			const FJsonDoc Both = KeepTo(FieldAt("vat"), {"sale.group_sale_manager", "base.group_system"});
@@ -1611,7 +1606,7 @@ namespace
 	}
 
 	constexpr const char *AtTop = "//group[@name='top']", *Private = "//group[@string='Private']", *Lang = "//field[@name='lang']";
-	constexpr const char* NewGroup = R"(<group string="New"><field name="city"/></group>)";
+	constexpr const char *NewGroup = R"(<group string="New"><field name="city"/></group>)", *CityField = R"(<field name="city"/>)", *ZipField = R"(<field name="zip"/>)";
 	FJsonDoc PrivateKept()
 	{
 		return KeepTo(ElementAt("group", "", 2), SystemRole());
@@ -1631,6 +1626,15 @@ namespace
 	std::string NamedCard(const std::string& Between)
 	{
 		return R"(<group name="top"><field name="name"/><field name="kind"/></group>)" + Between + R"(<group string="Open"><field name="vat"/></group><field name="lang"/>)";
+	}
+	// One whose group with a name is kept, and what keeps it.
+	std::string ReachCard()
+	{
+		return NamedCard(R"(<group name="reach"><field name="email"/><field name="phone"/></group>)");
+	}
+	FJsonDoc ReachKept()
+	{
+		return FJsonDoc::array({KeepTo(ElementAt("group", "reach"), SystemRole())});
 	}
 	// Puts something in place of its kept group, and more into the group before.
 	std::string InsteadOfReach(const std::string& There, const std::string& AtTheTop)
@@ -1685,10 +1689,25 @@ namespace
 			}
 		});
 
+		Run("studio: what an app put into a kept part stays hidden where it goes then, until somebody publishes without that", []
+		{
+			const FCardWorld World;
+			World.Arrange(FJsonDoc::array({PrivateKept()}));
+			const st_id Theirs = FCardWorld::AddView(World.Screen, AtPlace("//field[@name='email']", "after", R"(<field name="city"/>)"));
+			CHECK_EQ(World.Both(), OpenOfCard() + " / name kind [Private] email city phone [Open] vat lang");
+			CHECK_EQ(Notices(), std::string());
+			FCardWorld::Rewrite(Theirs, AtPlace(Lang, "after", R"(<field name="city"/>)"));
+			CHECK_EQ(World.Both(), OpenOfCard() + " / " + AllOfCard() + " city");
+			CHECK_EQ(NamedIn(Notices()), "city");
+			World.Arrange(FJsonDoc::array({PrivateKept()}), 1);
+			CHECK_EQ(World.Both(), OpenOfCard() + " city / " + AllOfCard() + " city");
+			CHECK_EQ(Notices(), std::string());
+		});
+
 		Run("studio: where only a group with a name is gone, what was in it stays hidden wherever it is now, and nothing else is", []
 		{
-			const FCardWorld World(NamedCard(R"(<group name="reach"><field name="email"/><field name="phone"/></group>)"));
-			World.Arrange(FJsonDoc::array({KeepTo(ElementAt("group", "reach"), SystemRole())}));
+			const FCardWorld World(ReachCard());
+			World.Arrange(ReachKept());
 			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email phone [Open] vat lang");
 			const auto Anew = [](const std::string& Sheet)
 			{ return AtPlace("//sheet", "replace", "<sheet>" + Sheet + "</sheet>"); };
@@ -1711,6 +1730,21 @@ namespace
 				CHECK_EQ(Said + LostIn(Told), Said + "Reach");
 				FCardWorld::TakeAway("ir.ui.view", Theirs);
 				CHECK_EQ(Said + World.Both(), Said + "name kind [Open] vat lang / name kind email phone [Open] vat lang");
+				CHECK_EQ(Said + Notices(), Said); // and what came with it is forgotten once that is saved
+			}
+		});
+
+		Run("studio: what was hidden only to be safe is there for everybody once what was missing is back", []
+		{
+			// The field may be the other one that was kept, by itself or in a frame without words.
+			for (const std::string Zip : {R"(<field name="zip"/>)", R"(<group><field name="zip"/></group>)"})
+			{
+				const FCardWorld World(ReachCard());
+				World.Arrange(ReachKept());
+				const st_id Theirs = FCardWorld::AddView(World.Screen, InsteadOfReach("", R"(<field name="phone"/>)" + Zip));
+				CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind phone zip [Open] vat lang");
+				FCardWorld::Rewrite(Theirs, AtPlace(Lang, "after", R"(<field name="zip"/>)"));
+				CHECK_EQ(World.Both(), "name kind [Open] vat lang zip / name kind email phone [Open] vat lang zip");
 			}
 		});
 
@@ -1718,7 +1752,7 @@ namespace
 		{
 			const FStudioWorld World;
 			const st_id Search = FStudioWorld::AddOf("search", 0, R"(<search><group name="reach"><filter name="mail" string="Mail" domain="[('email', '!=', False)]"/></group><filter name="calls" string="Calls" domain="[('phone', '!=', False)]"/></search>)");
-			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({KeepTo(ElementAt("group", "reach"), SystemRole())}), 0, "", Search), 1);
+			CHECK_EQ(World.Publish(World.Admin, ReachKept(), 0, "", Search), 1);
 			FStudioWorld::AddOf("search", Search, R"(<xpath expr="//group" position="replace"><filter name="mail" string="Mail" domain="[('email', '!=', False)]"/><filter name="taxed" string="Taxed" domain="[('vat', '!=', False)]"/></xpath>)");
 			const std::string Arch = FStudioWorld::ScreenOf(World.Seller, "res.partner", "search");
 			CHECK(!Has(Arch, "\"Mail\"") && Has(Arch, "\"Taxed\"") && Has(Arch, "\"Calls\""));
@@ -1887,6 +1921,19 @@ namespace
 			CHECK_EQ(World.Both(), "[New] city " + OpenOfCard() + " / [New] city name kind [Private] phone [Open] vat lang email");
 		});
 
+		Run("studio: what an app moves from a part kept to one role into one kept to another is for who has both, and that is told", []
+		{
+			const FCardWorld World;
+			MakeNight();
+			World.Arrange(FJsonDoc::array({PrivateKept(), KeepTo(ElementAt("group", "", 3), NightRole())}));
+			const st_id Theirs = FCardWorld::AddView(World.Screen, AtPlace("//field[@name='vat']", "after", CityField));
+			CHECK_EQ(World.Both(), "name kind lang / name kind [Private] email phone lang");
+			CHECK_EQ(Notices(), std::string());
+			FCardWorld::Rewrite(Theirs, Together(AtPlace(AtTop, "before", ZipField), AtPlace("//field[@name='email']", "after", CityField)));
+			CHECK_EQ(World.Both(), "zip name kind lang / zip name kind [Private] email phone lang");
+			CHECK_EQ(NamedIn(Notices()), "city");
+		});
+
 		Run("studio: what is hidden from everybody by its number stays so, and words typed for one part never show on another", []
 		{
 			const FCardWorld World(R"(<separator string="Terms"/><field name="name"/><separator string="Bank"/><field name="vat"/><field name="lang"/>)");
@@ -1948,12 +1995,7 @@ namespace
 			const FStudioWorld World;
 			FStudioWorld::AddView(World.Form, R"(<xpath expr="//sheet" position="inside"><notebook><page name="private" string="Private"><separator string="Ours"/></page></notebook></xpath>)");
 			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({KeepTo(ElementAt("notebook", "", 2), SystemRole())}), 0), 1); // the first is sale's
-			AsSystem([&](FEnv& Env)                                                                                            // somebody who still works here when the roles of sale are gone
-			{
-				Base::Create(Env["res.users"], Env.Vals({{"name", "Cas"}, {"login", "cas"}, {"password", "cas's own password"}, {"group_ids", FValue::Ids({Env.Ref("base.group_user").Id()})}, {"company_id", FValue::Ref(World.Company)}, {"company_ids", FValue::Ids({World.Company})}}));
-				Env.Commit();
-			});
-			const Server::FHeaders Cas = LogIn("cas", "cas's own password");
+			const Server::FHeaders Cas = World.Colleague();                                                                    // still works here when the roles of sale are gone
 			const auto Seen = [&]
 			{ return std::string(FReadScreen(FStudioWorld::ScreenOf(Cas)).Element("private", "page").empty() ? "hidden" : "shown") + ", " + (FReadScreen(FStudioWorld::ScreenOf(World.Ada)).Element("private", "page").empty() ? "hidden" : "shown"); };
 			std::string Why;
@@ -2027,7 +2069,7 @@ namespace
 
 	// How many notices there are, and how many of them somebody has seen to: "1, 0". By what they are about: without Studio its
 	// kind of notice is no choice any more that could be asked for.
-	std::string NoticeCount()
+	std::string NoticesThere()
 	{
 		std::string Out;
 		AsSystem([&](FEnv& Env)
@@ -2036,6 +2078,535 @@ namespace
 			Out = std::to_string(Base::SearchCount(Env["ir.notice"], Ours)) + ", " + std::to_string(Base::SearchCount(Env["ir.notice"], Ours && FDomain{{.Field = "done", .OperatorCode = ST_EQ, .Value = true}}));
 		});
 		return Out;
+	}
+
+	// The same once what is due has run.
+	std::string NoticeCount()
+	{
+		RunWhatIsDue();
+		return NoticesThere();
+	}
+
+	// How often the action that tells is there, and how often it was asked to run: "1, 0".
+	std::string TellingActions()
+	{
+		std::string Out;
+		AsSystem([&](FEnv& Env)
+		{
+			const FRecordset Actions = Base::Search(Env["ir.cron"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = "studio.screen"}});
+			Out = std::to_string(Actions.Num()) + ", " + std::to_string(Base::SearchCount(Env["ir.cron.trigger"], FDomain{{.Field = "cron_id.model", .OperatorCode = ST_EQ, .Value = "studio.screen"}}));
+		});
+		return Out;
+	}
+
+	// The form of a card with these fields in its kept group, or without that group where there are none, and these in the first one.
+	std::string FormWithin(const std::string& Reach, const std::string& AtTheTop = "", const std::string& AtTheEnd = "")
+	{
+		const std::string Kept = Reach.empty() ? std::string() : R"(<group name="reach">)" + Reach + "</group>";
+		return R"(<form><sheet><group name="top"><field name="name"/><field name="kind"/>)" + AtTheTop + "</group>" + Kept + R"(<group string="Open"><field name="vat"/></group><field name="lang"/>)" + AtTheEnd + "</sheet></form>";
+	}
+	constexpr const char *Mailed = R"(<field name="email"/><field name="phone"/>)", *MailedInCity = R"(<field name="email"/><field name="city"/><field name="phone"/>)";
+
+	// A card whose group of how to reach somebody is kept to a role, which an app writes anew with each update.
+	struct FUpdatedCard : FCardWorld
+	{
+		FUpdatedCard() noexcept(false)
+			: FCardWorld(ReachCard())
+		{
+			Arrange(ReachKept());
+			CHECK_EQ(Both(), "name kind [Open] vat lang / name kind email phone [Open] vat lang");
+		}
+		FUpdatedCard(const FUpdatedCard&) = delete;
+		FUpdatedCard& operator=(const FUpdatedCard&) = delete;
+		FUpdatedCard(FUpdatedCard&&) = delete;
+		FUpdatedCard& operator=(FUpdatedCard&&) = delete;
+		~FUpdatedCard() = default;
+
+		// `bSettled`: the scheduled action runs after it, before anything else is done.
+		void Update(const std::string& Arch, bool bSettled = false) const
+		{
+			Rewrite(Screen, Arch);
+			if (bSettled)
+			{
+				RunWhatIsDue();
+			}
+		}
+	};
+
+	void CameSinceTests()
+	{
+		Run("studio: a field an update puts into a kept group stays kept when the next one lays the fields of the group loose", []
+		{
+			for (const bool bSettled : {false, true})
+			{
+				const FUpdatedCard World;
+				World.Update(FormWithin(MailedInCity), bSettled);
+				CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city phone [Open] vat lang");
+				World.Update(FormWithin("", MailedInCity), bSettled);
+				CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city phone [Open] vat lang");
+				// Nobody has said so of it.
+				CHECK_EQ(NamedIn(World.WorkOf(World.Ada, World.Screen)["unsure"].get<std::string>()), "city");
+				World.Update(FormWithin("", MailedInCity, ZipField), bSettled); // while each thing of the group is there, what is new is open
+				CHECK_EQ(World.Both(), "name kind [Open] vat lang zip / name kind email city phone [Open] vat lang zip");
+				World.Update(FormWithin(MailedInCity), bSettled);
+				CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city phone [Open] vat lang");
+				World.Update(FormWithin(Mailed, CityField), bSettled); // out of the group, which stays
+				CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind city email phone [Open] vat lang");
+			}
+		});
+
+		Run("studio: a field an update puts into a kept group stays kept too where the group goes with all of it and comes back loose", []
+		{
+			const FUpdatedCard World;
+			World.Update(FormWithin(MailedInCity));
+			World.Update(FormWithin(""), true);
+			World.Update(FormWithin("", MailedInCity), true);
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city phone [Open] vat lang");
+			// The same where somebody published the screen while all of it was away.
+			World.Update(FormWithin(""), true);
+			World.Arrange(FJsonDoc::array({SetAttribute(FieldAt("lang"), "string", "Speaks")}), 1);
+			World.Update(FormWithin("", MailedInCity), true);
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city phone [Open] vat lang");
+		});
+
+		Run("studio: a field an update puts into a kept group stays kept too where the screen was published while the group was away", []
+		{
+			const FUpdatedCard World;
+			World.Update(FormWithin(""), true);
+			World.Arrange(FJsonDoc::array({SetAttribute(FieldAt("lang"), "string", "Speaks")}), 1); // it knows the group only as gone
+			World.Update(FormWithin(MailedInCity), true);
+			World.Update(FormWithin(""), true);
+			World.Update(FormWithin("", MailedInCity), true);
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city phone [Open] vat lang");
+			World.Update(FormWithin(MailedInCity), true);
+			World.Update(FormWithin(Mailed), true); // it goes while all that was away is there
+			World.Update(FormWithin(Mailed, "", ZipField), true);
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang zip / name kind email phone [Open] vat lang zip");
+		});
+
+		Run("studio: what came into a kept group and went again hides nothing new either where something kept before is gone for good", []
+		{
+			const FUpdatedCard World;
+			const std::string OnlyMail = R"(<field name="email"/>)";
+			World.Update(FormWithin(OnlyMail), true);
+			World.Arrange(ReachKept(), 1); // the phone is known only as gone
+			World.Update(FormWithin(OnlyMail + CityField), true);
+			World.Update(FormWithin(OnlyMail), true);
+			World.Update(FormWithin(OnlyMail, "", ZipField), true);
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang zip / name kind email [Open] vat lang zip");
+			CHECK(!Has(World.WorkOf(World.Ada, World.Screen)["unsure"].get<std::string>(), "To be safe"));
+		});
+
+		Run("studio: what is new round something that came into a kept group stays kept with it, and is told each time until somebody publishes", []
+		{
+			const FUpdatedCard World;
+			const std::string Heading = R"(<separator string="Reach"/>)";
+			const auto Told = [&]
+			{ return World.WorkOf(World.Ada, World.Screen)["unsure"].get<std::string>(); };
+			World.Update(FormWithin(MailedInCity + Heading), true);
+			World.Update(FormWithin("", MailedInCity + Heading), true);
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city phone [Reach] [Open] vat lang");
+			CHECK_EQ(NamedIn(Told()), "city, Reach");
+			World.Update(FormWithin("", Mailed + Heading + R"(<group string="Contact"><field name="city"/><field name="zip"/></group>)"), true);
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email phone [Reach] [Contact] city zip [Open] vat lang");
+			CHECK_EQ(NamedIn(Told()), "Reach, Contact, city, zip");
+			World.Update(FormWithin(MailedInCity + Heading, ZipField), true); // it came into a part that was kept, so it is no guess
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind zip email city phone [Reach] [Open] vat lang");
+			CHECK_EQ(NamedIn(Told()), "zip");
+		});
+
+		Run("studio: what an update puts into a group that came into a kept one before stays kept, also where that group and then the field go out of it", []
+		{
+			const FUpdatedCard World;
+			const auto Extra = [](const std::string& Fields)
+			{ return R"(<group string="Extra">)" + Fields + "</group>"; };
+			World.Update(FormWithin(Mailed + Extra(CityField)), true);
+			World.Update(FormWithin(Mailed, "", Extra(std::string(CityField) + ZipField)), true);
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email phone [Open] vat lang [Extra] city zip");
+			World.Update(FormWithin(Mailed, "", Extra(CityField) + ZipField), true);
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email phone [Open] vat lang [Extra] city zip");
+		});
+
+		Run("studio: a field an update puts into a kept group and into the open is open, wherever it goes", []
+		{
+			const FUpdatedCard World;
+			World.Update(FormWithin(MailedInCity, "", CityField));
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang city / name kind email city phone [Open] vat lang city");
+			World.Update(FormWithin("", MailedInCity));
+			CHECK_EQ(World.Both(), "name kind city [Open] vat lang / name kind email city phone [Open] vat lang");
+		});
+
+		Run("studio: a field that was hidden only as it might be what was missing is open once that is back", []
+		{
+			const FUpdatedCard World;
+			World.Update(FormWithin("", R"(<field name="email"/><field name="city"/>)"), true); // the phone is missing
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city [Open] vat lang");
+			World.Update(FormWithin(Mailed, CityField), true);
+			CHECK_EQ(World.Both(), "name kind city [Open] vat lang / name kind city email phone [Open] vat lang");
+		});
+
+		Run("studio: a heading that was hidden only as it might be the title of a kept group is open once that is back", []
+		{
+			const FUpdatedCard World;
+			const std::string Heading = R"(<separator string="Reach"/>)";
+			World.Update(FormWithin("", Mailed + Heading), true); // only the group is missing
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email phone [Reach] [Open] vat lang");
+			World.Update(FormWithin(Mailed, Heading), true);
+			CHECK_EQ(World.Both(), "name kind [Reach] [Open] vat lang / name kind [Reach] email phone [Open] vat lang");
+		});
+
+		Run("studio: what came into a kept group is kept as whoever publishes next says", []
+		{
+			const FUpdatedCard World;
+			World.Update(FormWithin(MailedInCity));
+			World.Arrange(FJsonDoc::array(), 1);
+			World.Update(FormWithin("", MailedInCity), true);
+			CHECK_EQ(World.Both(), "name kind email city phone [Open] vat lang / name kind email city phone [Open] vat lang");
+			World.Update(FormWithin(MailedInCity), true);
+			World.Arrange(ReachKept(), 2);
+			World.Update(FormWithin("", MailedInCity), true);
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city phone [Open] vat lang");
+		});
+
+		Run("studio: what came into a kept group and went again hides nothing new once that is saved, and until then it does", []
+		{
+			const FUpdatedCard World;
+			World.Update(FormWithin(MailedInCity), true);
+			CHECK_EQ(TellingActions(), "1, 0"); // it does not ask for itself again
+			World.Update(FormWithin(Mailed));
+			World.Update(FormWithin(Mailed, "", ZipField));
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email phone [Open] vat lang zip");
+			RunWhatIsDue();
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang zip / name kind email phone [Open] vat lang zip");
+			World.Update(FormWithin(Mailed));
+			CHECK_EQ(TellingActions(), "1, 0");                // nothing to tell, and nothing to forget
+			World.Update(FormWithin(Mailed, CityField), true); // it is new again, and open
+			CHECK_EQ(World.Both(), "name kind city [Open] vat lang / name kind city email phone [Open] vat lang");
+		});
+
+		Run("studio: what came into a kept group of a draft and went again hides nothing new in the draft either", []
+		{
+			const FCardWorld World(ReachCard());
+			const FJsonDoc Kept = ReachKept();
+			const auto Content = [&]
+			{ return World.WorkOf(World.Admin, World.Screen)["draft"]["content"]; };
+			CHECK_EQ(World.Keep(World.Admin, Kept.dump(), 0, World.Screen).Error(), std::string());
+			RunWhatIsDue();
+			FCardWorld::Rewrite(World.Screen, FormWithin(MailedInCity));
+			FCardWorld::Rewrite(World.Screen, FormWithin(Mailed));
+			RunWhatIsDue();
+			FCardWorld::Rewrite(World.Screen, FormWithin(Mailed, "", ZipField));
+			CHECK_EQ(Content(), Kept);
+			FCardWorld::Rewrite(World.Screen, FormWithin(MailedInCity));
+			FCardWorld::Rewrite(World.Screen, FormWithin("", MailedInCity));
+			CHECK_EQ(Content().size(), size_t{3}); // each field of the group by itself
+			CHECK_EQ(NoticeCount(), "0, 0");
+			CHECK_EQ(World.LayerCount(), 0); // and nobody's screen shows it
+		});
+
+		Run("studio: on a printed document too a field an update puts into a kept group stays kept when the next one lays it loose", []
+		{
+			const FStudioWorld World;
+			const auto Slip = [](const std::string& Reach, const std::string& Outside)
+			{ return R"(<document string="Slip">)" + (Reach.empty() ? std::string() : R"(<group name="reach">)" + Reach + "</group>") + R"(<group name="open"><field name="name"/>)" + Outside + "</group></document>"; };
+			const st_id View = FStudioWorld::AddOf("document", 0, Slip(Mailed, ""));
+			CHECK_EQ(World.Publish(World.Admin, ReachKept(), 0, "", View), 1);
+			FCardWorld::Rewrite(View, Slip(MailedInCity, ""));
+			FCardWorld::Rewrite(View, Slip("", MailedInCity));
+			CHECK_EQ(World.WorkOf(World.Admin, View)["content"], FJsonDoc::array({KeepTo(FieldAt("email"), SystemRole()), KeepTo(FieldAt("city"), SystemRole()), KeepTo(FieldAt("phone"), SystemRole())}));
+		});
+	}
+
+	// Puts these elements in place of all there is on a card.
+	std::string LaidAnew(const std::string& Sheet)
+	{
+		return AtPlace("//sheet", "replace", "<sheet>" + Sheet + "</sheet>");
+	}
+	std::string InGroup(const std::string& Fields)
+	{
+		return "<group>" + Fields + "</group>";
+	}
+	constexpr const char *NameField = R"(<field name="name"/>)", *LangField = R"(<field name="lang"/>)", *VatField = R"(<field name="vat"/>)", *MailField = R"(<field name="email"/>)", *PhoneField = R"(<field name="phone"/>)";
+
+	// What nobody is to be sent who does not see it: of these names each one that `Seen` does not say.
+	void CheckNotSent(const FCardWorld& World, const std::string& Said, const std::string& Seen)
+	{
+		const std::string Arch = FCardWorld::ScreenOf(World.Seller);
+		for (const std::string Name : {"email", "phone", "city", "zip", "Reach"})
+		{
+			CHECK_EQ(Said + Name + (!Has(Seen, Name) && Has(Arch, "\"" + Name + "\"") ? " is sent" : ""), Said + Name);
+		}
+	}
+
+	// Each of these updates by itself, on a card that is arranged already, and that all is as before once it is taken away.
+	void CheckEachCase(const FCardWorld& World, const std::vector<FCase>& Cases)
+	{
+		const std::string Before = World.Both();
+		const std::string Layer = FCardWorld::OnlyLayer().Arch;
+		for (const FCase& Case : Cases)
+		{
+			const std::string Said = std::string(Case.Name) + ": ";
+			const st_id Theirs = FCardWorld::AddView(World.Screen, Case.Arch);
+			CHECK_EQ(Said + World.Both(), Said + Case.Sellers + " / " + Case.Ours);
+			CheckNotSent(World, Said, Case.Sellers);
+			CHECK_EQ(Said + NamedIn(World.WorkOf(World.Ada, World.Screen)["unsure"].get<std::string>()), Said + Case.Unsure);
+			CHECK_EQ(Said + NamedIn(Notices()), Said + Case.Unsure);
+			CHECK_EQ(Said + World.Both(), Said + Case.Sellers + " / " + Case.Ours); // also once that was told
+			FCardWorld::TakeAway("ir.ui.view", Theirs);
+			CHECK_EQ(Said + Notices(), Said);
+			CHECK_EQ(Said + World.Both(), Said + Before);
+			CHECK_EQ(Said + FCardWorld::OnlyLayer().Arch, Said + Layer);
+		}
+	}
+
+	// A card whose second group has neither a name nor words, and is kept to a role.
+	struct FFrameCard : FCardWorld
+	{
+		FFrameCard() noexcept(false)
+			: FCardWorld(InGroup(NameField) + InGroup(Mailed) + LangField + VatField)
+		{
+			Arrange(FJsonDoc::array({PrivateKept()}));
+			CHECK_EQ(Both(), "name lang vat / name email phone lang vat");
+		}
+		FFrameCard(const FFrameCard&) = delete;
+		FFrameCard& operator=(const FFrameCard&) = delete;
+		FFrameCard(FFrameCard&&) = delete;
+		FFrameCard& operator=(FFrameCard&&) = delete;
+		~FFrameCard() = default;
+	};
+
+	void KeptFrameTests()
+	{
+		Run("studio: what is new in a kept group without name or words stays hidden, also beside what everybody saw before, and that stays seen", []
+		{
+			const FFrameCard World;
+			const std::string Seen = "name lang vat", Name = InGroup(NameField), Mail = Mailed, Zip = ZipField;
+			const auto Titled = [](const std::string& Fields)
+			{ return R"(<group string="More">)" + Fields + "</group>"; };
+			const std::vector<FCase> Cases{
+				{.Name = "both", .Arch = LaidAnew(Name + InGroup(Mail + Zip + LangField) + VatField), .Sellers = Seen, .Ours = "name email phone zip lang vat", .Unsure = "zip"},
+				{.Name = "both, the known one first", .Arch = LaidAnew(Name + InGroup(LangField + Mail + Zip) + VatField), .Sellers = Seen, .Ours = "name lang email phone zip vat", .Unsure = "zip"},
+				{.Name = "the new one alone", .Arch = LaidAnew(Name + InGroup(Mail + Zip) + LangField + VatField), .Sellers = Seen, .Ours = "name email phone zip lang vat", .Unsure = ""},
+				{.Name = "the known one alone", .Arch = LaidAnew(Name + InGroup(Mail + LangField) + VatField), .Sellers = Seen, .Ours = "name email phone lang vat", .Unsure = ""},
+				{.Name = "a group before it", .Arch = LaidAnew(NewGroup + Name + InGroup(Mail + Zip + LangField) + VatField), .Sellers = "[New] city " + Seen, .Ours = "[New] city name email phone zip lang vat", .Unsure = "zip"},
+				{.Name = "in a group inside it", .Arch = LaidAnew(Name + InGroup(Mail + InGroup(Zip) + LangField) + VatField), .Sellers = Seen, .Ours = "name email phone zip lang vat", .Unsure = "zip"},
+				{.Name = "in a group with words inside it", .Arch = LaidAnew(Name + InGroup(Mail + Titled(Zip) + LangField) + VatField), .Sellers = Seen, .Ours = "name email phone [More] zip lang vat", .Unsure = "More, zip"},
+				{.Name = "both in a group with words inside it", .Arch = LaidAnew(Name + InGroup(Mail + Titled(Zip + LangField)) + VatField), .Sellers = "name [More] lang vat", .Ours = "name email phone [More] zip lang vat", .Unsure = "zip"},
+				{.Name = "a heading", .Arch = LaidAnew(Name + InGroup(R"(<separator string="Reach"/>)" + Mail + LangField) + VatField), .Sellers = Seen, .Ours = "name [Reach] email phone lang vat", .Unsure = "Reach"},
+				{.Name = "it got words", .Arch = LaidAnew(Name + Titled(Mail + Zip + LangField) + VatField), .Sellers = "name [More] lang vat", .Ours = "name [More] email phone zip lang vat", .Unsure = "zip"},
+				{.Name = "it got words, and nothing that everybody saw", .Arch = LaidAnew(Name + Titled(Mail + Zip) + LangField + VatField), .Sellers = Seen, .Ours = "name [More] email phone zip lang vat", .Unsure = ""},
+				{.Name = "a group round what it held", .Arch = LaidAnew(Name + InGroup(InGroup(Mail) + Zip + LangField) + VatField), .Sellers = Seen, .Ours = "name email phone zip lang vat", .Unsure = "zip"},
+				{.Name = "a group round it", .Arch = LaidAnew(InGroup(Name + InGroup(Mail + Zip + LangField)) + VatField), .Sellers = Seen, .Ours = "name email phone zip lang vat", .Unsure = "zip"},
+				{.Name = "what it held is in the group before it", .Arch = LaidAnew(InGroup(NameField + Mail) + InGroup(Zip + LangField) + VatField), .Sellers = Seen, .Ours = "name email phone zip lang vat", .Unsure = "zip"},
+				// Nobody can tell which of the two is the one that was kept.
+				{.Name = "what it held is in two groups", .Arch = LaidAnew(InGroup(std::string(NameField) + MailField + Zip) + InGroup(PhoneField + std::string(CityField)) + LangField + VatField), .Sellers = Seen, .Ours = "name email zip phone city lang vat", .Unsure = "zip, city"},
+				{.Name = "a new group beside it", .Arch = LaidAnew(Name + InGroup(Zip) + InGroup(Mail) + LangField + VatField), .Sellers = "name zip lang vat", .Ours = "name zip email phone lang vat", .Unsure = ""},
+				{.Name = "a new group with words that has its number", .Arch = LaidAnew(Name + Titled(Zip) + InGroup(Mail + LangField) + VatField), .Sellers = "name [More] zip lang vat", .Ours = "name [More] zip email phone lang vat", .Unsure = ""},
+				{.Name = "a new one in the group that has its number", .Arch = LaidAnew(NewGroup + InGroup(NameField + Zip) + InGroup(Mail + LangField) + VatField), .Sellers = "[New] city name zip lang vat", .Ours = "[New] city name zip email phone lang vat", .Unsure = ""},
+				{.Name = "a group round it and the one with the new one", .Arch = LaidAnew(InGroup(InGroup(NameField + Zip) + InGroup(Mail)) + LangField + VatField), .Sellers = "name zip lang vat", .Ours = "name zip email phone lang vat", .Unsure = ""},
+				{.Name = "it got words, and what it held is in the group before it", .Arch = LaidAnew(InGroup(NameField + Mail) + Titled(Zip + LangField) + VatField), .Sellers = "name [More] lang vat", .Ours = "name email phone [More] zip lang vat", .Unsure = "zip"},
+				{.Name = "a tab in its place", .Arch = LaidAnew(Name + R"(<notebook><page string="More">)" + Mail + Zip + LangField + "</page></notebook>" + VatField), .Sellers = "name [More] lang vat", .Ours = "name [More] email phone zip lang vat", .Unsure = "zip"},
+				{.Name = "a part of another kind in its place", .Arch = LaidAnew(Name + "<div>" + Mail + Zip + LangField + "</div>" + VatField), .Sellers = Seen, .Ours = "name email phone zip lang vat", .Unsure = "zip"},
+				{.Name = "what it held is in the group before it, one field in a group of its own", .Arch = LaidAnew(InGroup(NameField + InGroup(MailField) + PhoneField + Zip) + LangField + VatField), .Sellers = Seen, .Ours = "name email phone zip lang vat", .Unsure = "zip"},
+			};
+			CheckEachCase(World, Cases);
+		});
+
+		Run("studio: of two kept groups without name or words each hides what is new in it, from those it is kept from", []
+		{
+			const FCardWorld World(InGroup(NameField) + InGroup(MailField) + InGroup(PhoneField) + LangField + VatField);
+			const std::string Both = LaidAnew(NewGroup + InGroup(NameField) + InGroup(std::string(MailField) + ZipField + LangField) + InGroup(std::string(PhoneField) + R"(<field name="street"/>)" + VatField));
+			const FJsonDoc First = PrivateKept();
+			World.Arrange(FJsonDoc::array({First, KeepTo(ElementAt("group", "", 3), SystemRole())}));
+			const std::vector<FCase> Cases{
+				{.Name = "to the same role", .Arch = Both, .Sellers = "[New] city name lang vat", .Ours = "[New] city name email zip lang phone street vat", .Unsure = "zip, street"},
+				{.Name = "what one held is in the other", .Arch = LaidAnew(InGroup(NameField) + InGroup(ZipField) + InGroup(std::string(PhoneField) + MailField) + LangField + VatField), .Sellers = "name lang vat", .Ours = "name zip phone email lang vat", .Unsure = "zip"},
+			};
+			CheckEachCase(World, Cases);
+			MakeNight();
+			World.Arrange(FJsonDoc::array({First, KeepTo(ElementAt("group", "", 3), NightRole())}), 1);
+			CheckEachCase(World, {{.Name = "to two", .Arch = Both, .Sellers = "[New] city name lang vat", .Ours = "[New] city name email zip lang vat", .Unsure = "zip, street"}});
+		});
+
+		Run("studio: what came into a kept group without name or words beside what everybody saw stays hidden where it goes then, until somebody publishes", []
+		{
+			const FFrameCard World;
+			const std::string Whole = InGroup(NameField) + InGroup(Mailed);
+			const std::string Rest = std::string(LangField) + VatField;
+			const st_id Theirs = FCardWorld::AddView(World.Screen, LaidAnew(InGroup(NameField) + InGroup(std::string(Mailed) + ZipField + LangField) + VatField));
+			CHECK_EQ(NamedIn(Notices()), "zip");
+			FCardWorld::Rewrite(Theirs, LaidAnew(Whole + Rest + ZipField));
+			CHECK_EQ(World.Both(), "name lang vat / name email phone lang vat zip");
+			CHECK_EQ(NamedIn(Notices()), "zip");
+			World.Arrange(FJsonDoc::array({PrivateKept()}), 1);
+			CHECK_EQ(World.Both(), "name lang vat zip / name email phone lang vat zip");
+			CHECK_EQ(Notices(), std::string());
+			// Once it went again it is forgotten, and what is new later is there for everybody.
+			FCardWorld::Rewrite(Theirs, LaidAnew(InGroup(NameField) + InGroup(std::string(Mailed) + CityField + LangField) + VatField));
+			CHECK_EQ(World.Shown(World.Seller), "name lang vat");
+			FCardWorld::Rewrite(Theirs, LaidAnew(Whole + Rest));
+			CHECK_EQ(Notices(), std::string());
+			FCardWorld::Rewrite(Theirs, LaidAnew(Whole + Rest + CityField));
+			CHECK_EQ(World.Both(), "name lang vat city / name email phone lang vat city");
+		});
+
+		Run("studio: what is new in a group that takes the place of a kept one with a name stays hidden, also beside what everybody saw before", []
+		{
+			const FCardWorld World(ReachCard());
+			World.Arrange(ReachKept());
+			const auto With = [](const std::string& Group, const std::string& Fields)
+			{ return LaidAnew(R"(<group name="top"><field name="name"/><field name="kind"/></group><group)" + Group + ">" + Mailed + Fields + R"(</group><group string="Open"><field name="vat"/></group>)"); };
+			const std::string Added = std::string(CityField) + LangField;
+			for (const auto& [Name, Group, Words] : {std::tuple{"called otherwise", R"( name="contact" string="Contact")", "[Contact] "}, {"without a name", "", ""}})
+			{
+				const st_id Theirs = FCardWorld::AddView(World.Screen, With(Group, Added));
+				CHECK_EQ(Name + World.Both(), Name + ("name kind " + std::string(Words)) + "lang [Open] vat / name kind " + Words + "email phone city lang [Open] vat");
+				CheckNotSent(World, Name, "");
+				CHECK_EQ(Name + NamedIn(Notices()), Name + std::string("city"));
+				FCardWorld::TakeAway("ir.ui.view", Theirs);
+				CHECK_EQ(Name + Notices(), std::string(Name));
+				CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email phone [Open] vat lang");
+			}
+		});
+
+		Run("studio: on a printed document too what is new in a kept group without name or words stays hidden beside what everybody saw before", []
+		{
+			const FStudioWorld World;
+			const auto Slip = [](const std::string& Kept, const std::string& Outside)
+			{ return R"(<document string="Slip">)" + InGroup(NameField) + InGroup(Kept) + Outside + "</document>"; };
+			const auto Each = [](const std::vector<const char*>& Fields)
+			{
+				FJsonDoc Out = FJsonDoc::array();
+				for (const char* const Field : Fields)
+				{
+					Out.push_back(KeepTo(FieldAt(Field), SystemRole()));
+				}
+				return Out;
+			};
+			const st_id View = FStudioWorld::AddOf("document", 0, Slip(Mailed, LangField));
+			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({PrivateKept()}), 0, "", View), 1);
+			const auto After = [&](const std::string& Arch)
+			{
+				FCardWorld::Rewrite(View, Arch);
+				const FJsonDoc Work = World.WorkOf(World.Admin, View);
+				CHECK_EQ(NamedIn(Notices()), NamedIn(Work["unsure"].get<std::string>()));
+				return Work;
+			};
+			const FJsonDoc Both = After(Slip(std::string(Mailed) + CityField + LangField, ""));
+			CHECK_EQ(Both["content"], Each({"email", "phone", "city"}));
+			CHECK_EQ(NamedIn(Both["unsure"].get<std::string>()), "city");
+			CHECK_EQ(After(Slip(Mailed, LangField))["content"], FJsonDoc::array({PrivateKept()}));
+			CHECK_EQ(After(Slip(std::string(Mailed) + ZipField, LangField))["content"], FJsonDoc::array({PrivateKept()}));
+			CHECK_EQ(After(Slip(Mailed, LangField))["content"], FJsonDoc::array({PrivateKept()}));
+			CHECK_EQ(After(Slip(std::string(Mailed) + LangField, ""))["content"], Each({"email", "phone"}));
+		});
+
+		Run("studio: on a card of a board too what is new in a kept part without words stays hidden beside what everybody saw before", []
+		{
+			const FStudioWorld World;
+			const auto Board = [](const std::string& Kept, const std::string& Outside)
+			{ return "<kanban><card><div>" + Kept + "</div>" + NameField + Outside + "</card></kanban>"; };
+			const st_id View = FStudioWorld::AddOf("kanban", 0, Board(Mailed, LangField));
+			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({KeepTo(ElementAt("div"), SystemRole())}), 0, "", View), 1);
+			FCardWorld::Rewrite(View, Board(std::string(Mailed) + ZipField + LangField, ""));
+			const std::string Arch = World.ScreenOf(World.Seller, "res.partner", "kanban");
+			CHECK(Has(Arch, "\"name\"") && Has(Arch, "\"lang\"") && !Has(Arch, "\"email\"") && !Has(Arch, "\"zip\""));
+			CHECK_EQ(NamedIn(Notices()), "zip");
+		});
+	}
+
+	void KeptFramePlaceTests()
+	{
+		Run("studio: what is new in a kept group without name or words stays hidden also where each field in it is kept by its own name", []
+		{
+			const FCardWorld World(InGroup(NameField) + InGroup(Mailed) + LangField + VatField);
+			World.Arrange(FJsonDoc::array({KeepTo(FieldAt("email"), SystemRole()), KeepTo(FieldAt("phone"), SystemRole()), PrivateKept()}));
+			CheckEachCase(World, {{.Name = "a group before it", .Arch = LaidAnew(InGroup(NameField) + NewGroup + InGroup(std::string(Mailed) + ZipField) + LangField + VatField), .Sellers = "name [New] city lang vat", .Ours = "name [New] city email phone zip lang vat", .Unsure = "zip"}});
+		});
+
+		Run("studio: where a kept group with a name goes and leaves its fields in the group round it, what is new beside them is open, but not in a tab that has them", []
+		{
+			const std::string Open = R"(<group name="open"><field name="name"/>)";
+			const FCardWorld World(InGroup(R"(<group name="reach">)" + std::string(Mailed) + "</group>" + Open + "</group>") + LangField + VatField);
+			World.Arrange(ReachKept());
+			const st_id Theirs = FCardWorld::AddView(World.Screen, LaidAnew(InGroup(Mailed + Open + ZipField + "</group>") + LangField + VatField));
+			CHECK_EQ(World.Both(), "name zip lang vat / email phone name zip lang vat");
+			FCardWorld::TakeAway("ir.ui.view", Theirs);
+			CheckEachCase(World, {{.Name = "a tab", .Arch = LaidAnew(InGroup(Open + "</group>") + R"(<notebook><page name="contact" string="More">)" + Mailed + ZipField + LangField + "</page></notebook>" + VatField), .Sellers = "name [More] lang vat", .Ours = "name [More] email phone zip lang vat", .Unsure = "zip"}});
+		});
+
+		Run("studio: what came into a kept group while something else is missing is kept as that group was, and to nothing more once that is back", []
+		{
+			const FCardWorld World(InGroup(NameField) + InGroup(Mailed) + LangField + VatField);
+			MakeNight();
+			World.Arrange(FJsonDoc::array({PrivateKept(), KeepTo(FieldAt("vat"), NightRole())}));
+			const std::string Whole = InGroup(NameField) + InGroup(Mailed + InGroup(ZipField)) + LangField;
+			const st_id Theirs = FCardWorld::AddView(World.Screen, LaidAnew(Whole));
+			CHECK_EQ(World.Both(), "name lang / name email phone lang");
+			FCardWorld::Rewrite(Theirs, LaidAnew(Whole + VatField));
+			CHECK_EQ(World.Both(), "name lang / name email phone zip lang");
+		});
+
+		Run("studio: what came into a kept group that got words while a field of it is missing stays hidden once that is back", []
+		{
+			const FFrameCard World;
+			const st_id Theirs = FCardWorld::AddView(World.Screen, LaidAnew(InGroup(NameField) + R"(<group string="More">)" + MailField + ZipField + LangField + "</group>" + VatField));
+			FCardWorld::Rewrite(Theirs, LaidAnew(InGroup(NameField) + InGroup(Mailed) + ZipField + LangField + VatField));
+			CHECK_EQ(World.Both(), "name lang vat / name email phone zip lang vat");
+			CHECK_EQ(NamedIn(Notices()), "zip");
+		});
+
+		Run("studio: a field an earlier version kept to another role is kept as the group too where it comes back into one", []
+		{
+			const FCardWorld World(InGroup(NameField) + InGroup(std::string(Mailed) + ZipField) + LangField);
+			MakeNight();
+			World.Arrange(FJsonDoc::array({KeepTo(ElementAt("group", "", 2), NightRole())}));
+			const st_id Theirs = FCardWorld::AddView(World.Screen, LaidAnew(InGroup(NameField) + InGroup(Mailed) + LangField));
+			World.Arrange(FJsonDoc::array({PrivateKept()}), 1);
+			FCardWorld::TakeAway("ir.ui.view", Theirs);
+			CHECK_EQ(World.WorkOf(World.Ada, World.Screen)["content"], FJsonDoc::array({PrivateKept(), KeepTo(FieldAt("zip"), NightRole())}));
+			CHECK_EQ(NamedIn(Notices()), "zip");
+		});
+
+		Run("studio: a field an earlier version kept to another role is kept to that alone where it comes back beside a kept heading", []
+		{
+			const std::string Heading = R"(<separator string="Reach"/>)";
+			const FCardWorld World(InGroup(NameField) + InGroup(Heading + ZipField) + LangField);
+			MakeNight();
+			const FJsonDoc Before = KeepTo(FieldAt("zip"), NightRole());
+			const FJsonDoc Kept = KeepTo(ElementAt("separator", "", 1), SystemRole());
+			World.Arrange(FJsonDoc::array({Before}));
+			const st_id Theirs = FCardWorld::AddView(World.Screen, LaidAnew(InGroup(NameField) + InGroup(Heading) + LangField));
+			World.Arrange(FJsonDoc::array({Kept}), 1);
+			FCardWorld::TakeAway("ir.ui.view", Theirs);
+			CHECK_EQ(World.WorkOf(World.Ada, World.Screen)["content"], FJsonDoc::array({Kept, Before}));
+		});
+
+		Run("studio: on a printed document what was taken off before a kept group is not told as new in it", []
+		{
+			const FStudioWorld World;
+			const auto Slip = [](const std::string& Kept, const std::string& Outside)
+			{ return R"(<document string="Slip">)" + InGroup(CityField) + InGroup(Kept) + Outside + "</document>"; };
+			const st_id View = FStudioWorld::AddOf("document", 0, Slip(Mailed, LangField));
+			const FJsonDoc Taken{{"do", "remove"}, {"what", ElementAt("group", "", 1)}};
+			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({PrivateKept(), Taken}), 0, "", View), 1);
+			FCardWorld::Rewrite(View, Slip(std::string(Mailed) + LangField, ""));
+			CHECK_EQ(World.WorkOf(World.Admin, View)["content"], FJsonDoc::array({KeepTo(FieldAt("email"), SystemRole()), KeepTo(FieldAt("phone"), SystemRole()), Taken}));
+			CHECK_EQ(NamedIn(Notices()), "");
+		});
+
+		Run("studio: what is new in a group that is hidden from everybody is hidden too, and not in the next one where that group is gone", []
+		{
+			const FCardWorld World(InGroup(NameField) + InGroup(Mailed) + InGroup(VatField) + LangField);
+			World.Arrange(FJsonDoc::array({SetAttribute(ElementAt("group", "", 2), "invisible", "1")}));
+			const st_id Theirs = FCardWorld::AddView(World.Screen, LaidAnew(InGroup(NameField) + InGroup(std::string(Mailed) + ZipField + LangField) + InGroup(VatField)));
+			CHECK_EQ(World.Both(), "name lang vat / name lang vat");
+			CHECK_EQ(NamedIn(Notices()), "zip");
+			FCardWorld::TakeAway("ir.ui.view", Theirs);
+			RunWhatIsDue(); // which forgets what went again
+			FCardWorld::AddView(World.Screen, LaidAnew(InGroup(NameField) + InGroup(std::string(VatField) + ZipField) + LangField));
+			CHECK_EQ(World.Both(), "name vat zip lang / name vat zip lang");
+		});
 	}
 
 	void ChangedScreenDraftTests()
@@ -2105,6 +2676,8 @@ namespace
 			const FCardWorld World;
 			const FJsonDoc Lost = SetAttribute(FieldAt("nowhere"), "string", "x");
 			CHECK_EQ(World.Keep(World.Admin, FJsonDoc::array({Lost, KeepTo(FieldAt("vat"), SystemRole())}).dump(), 0, World.Screen).Error(), std::string());
+			RunWhatIsDue();
+			CHECK_EQ(World.WorkOf(World.Admin, World.Screen)["draft"]["content"].size(), size_t{2}); // the scheduled action leaves it whole
 			for (const FJsonDoc& One : {PrivateKept(), SetAttribute(ElementAt("group", "", 2), "invisible", "1"), FJsonDoc{{"do", "remove"}, {"what", ElementAt("filter", "", 2)}}})
 			{
 				const FRemote Refused = World.Keep(World.Admin, FJsonDoc::array({Lost, One}).dump(), 0, World.Screen);
@@ -2185,6 +2758,7 @@ namespace
 			const st_id Added = FCardWorld::AddView(World.Screen, AtPlace(Lang, "after", Theirs));
 			CHECK_EQ(World.Keep(World.Admin, FJsonDoc::array({SetAttribute(FieldAt("zip"), "string", "Post code")}).dump(), 0, World.Screen).Error(), std::string());
 			FCardWorld::TakeAway("ir.ui.view", Added);
+			CHECK_EQ(TellingActions(), "1, 0");
 			CHECK_EQ(NoticeCount(), "0, 0");
 			CHECK_EQ(LostIn(World.WorkOf(World.Admin, World.Screen)["unsure"].get<std::string>()), "Post code");
 		});
@@ -2241,17 +2815,136 @@ namespace
 				Said += Name == Names.back() ? "" : ", The " + Name;
 			}
 			const FCardWorld World;
-			const st_id Theirs = FCardWorld::AddView(World.Screen, AtPlace(Lang, "after", R"(<field name="city"/>)" + Fields));
+			const st_id Added = FCardWorld::AddView(World.Screen, AtPlace(Lang, "after", R"(<field name="city"/>)" + Fields));
 			World.Arrange(Changes);
-			FCardWorld::Rewrite(Theirs, AtPlace(Lang, "after", R"(<field name="state_id"/>)"));
+			FCardWorld::Rewrite(Added, AtPlace(Lang, "after", R"(<field name="state_id"/>)"));
 			CHECK_EQ(LostIn(Notices()), Said);
-			FCardWorld::TakeAway("ir.ui.view", Theirs);
+			FCardWorld::TakeAway("ir.ui.view", Added);
 			CHECK_EQ(LostIn(Notices()), Said + ", ...");
 			const st_id Zip = FCardWorld::AddView(World.Screen, AtPlace(Lang, "after", R"(<field name="zip"/>)"));
 			World.Arrange(FJsonDoc::array({PrivateKept(), SetAttribute(FieldAt("zip"), "string", "Post code")}), 1);
 			FCardWorld::TakeAway("ir.ui.view", Zip);
 			FCardWorld::AddView(World.Screen, AtPlace(Private, "replace", NewGroup));
 			CHECK_EQ(NamedIn(Notices()) + " / " + LostIn(Notices()), "New, city / Post code");
+		});
+	}
+
+	// A card on which two views of apps are arranged, and an address to which letters about notices go.
+	struct FToldWorld : FCardWorld
+	{
+		st_id OfZip = 0, OfCity = 0;
+
+		FToldWorld() noexcept(false)
+		{
+			OfZip = AddView(Screen, AtPlace(Lang, "after", ZipField));
+			OfCity = AddView(Screen, AtPlace(Lang, "after", CityField));
+			Arrange(FJsonDoc::array({SetAttribute(FieldAt("zip"), "string", "Post code"), SetAttribute(FieldAt("city"), "string", "Town")}));
+			AsSystem([](FEnv& Env)
+			{
+				Env.SetSetting("notice_address", "it@house.example");
+				Env.SetSetting("mail_from", "erp@house.example");
+				// Without a server that sends for that address no letter is written. Nobody listens there: the letters stay.
+				Base::Create(Env["ir.mail_server"], Env.Vals({{"name", "Ours"}, {"smtp_host", "127.0.0.1"}, {"smtp_port", 1}}));
+				Env.Commit();
+			});
+			CHECK_EQ(NoticeCount(), "0, 0"); // from here on the scheduled action runs only when it is asked to
+		}
+		FToldWorld(const FToldWorld&) = delete;
+		FToldWorld& operator=(const FToldWorld&) = delete;
+		FToldWorld(FToldWorld&&) = delete;
+		FToldWorld& operator=(FToldWorld&&) = delete;
+		~FToldWorld() = default;
+
+		// Writes both views in one transaction, one after the other, by somebody who works in this language.
+		void WriteBoth(const std::string& First, const std::string& Second, const char* Language = "") const
+		{
+			AsSystem([&](FEnv& Env)
+			{
+				const FContextScope Scope = Env.WithContext({{"lang", Language}});
+				Base::Write(Env["ir.ui.view"].Browse({OfZip}), Env.Vals({{"arch_db", First}}));
+				Base::Write(Env["ir.ui.view"].Browse({OfCity}), Env.Vals({{"arch_db", Second}}));
+				Env.Commit();
+			});
+		}
+		// How many letters to that address there are, and how many notices there are and are seen to: "1 of 1, 0". A letter goes with
+		// its notice.
+		static std::string Told()
+		{
+			const std::string Count = NoticeCount();
+			int64_t Letters = 0;
+			AsSystem([&](FEnv& Env)
+			{ Letters = Base::SearchCount(Env["mail.mail"], FDomain{{.Field = "email_to", .OperatorCode = ST_EQ, .Value = "it@house.example"}}); });
+			return std::to_string(Letters) + " of " + Count;
+		}
+	};
+
+	void TellingTests()
+	{
+		Run("studio: of what goes from one view to another in one update nobody is told, of what two views lose once", []
+		{
+			const FToldWorld World;
+			const std::string Nothing = "<data/>";
+			World.WriteBoth(Nothing, AtPlace(Lang, "after", std::string(CityField) + ZipField)); // for a moment the zip has no place
+			CHECK_EQ(World.Told(), "0 of 0, 0");
+			CHECK_EQ(World.Shown(World.Seller), AllOfCard() + " city zip");
+			World.WriteBoth(Nothing, Nothing);
+			CHECK_EQ(NoticesThere() + "; " + TellingActions(), "0, 0; 1, 1"); // not before it is saved
+			CHECK_EQ(World.Told(), "1 of 1, 0");
+			CHECK_EQ(LostIn(Notices()), "Post code, Town");
+			SeeToNotices();
+			FCardWorld::AddView(World.Screen, CallingIt("//field[@name='vat']", "Tax"));
+			CHECK_EQ(World.Told(), "1 of 1, 1");
+			World.WriteBoth(AtPlace(Lang, "after", ZipField), AtPlace(Lang, "after", CityField));
+			CHECK_EQ(World.Told(), "0 of 0, 0");
+		});
+
+		Run("studio: of a screen that is itself at fault nobody is told anything until it is mended", []
+		{
+			const FToldWorld World;
+			const std::string City = AtPlace(Lang, "after", CityField);
+			World.WriteBoth("<data/>", City);
+			PutRaw("ir_ui_view", World.OfCity, "arch_db", CallingIt("//field[@name='nowhere']", "x"));
+			CHECK_EQ(World.Told(), "0 of 0, 0");
+			PutRaw("ir_ui_view", World.OfCity, "arch_db", City);
+			FCardWorld::AddView(World.Screen, CallingIt("//field[@name='vat']", "Tax"));
+			CHECK_EQ(World.Told(), "1 of 1, 0");
+			CHECK_EQ(LostIn(Notices()), "Post code");
+		});
+
+		Run("studio: what has no place any more is told once, in the same words, in whatever language the next change is made", []
+		{
+			AddFrench("Studio,CalledForm", "{0} (form)", "{0} (formulaire)");
+			AddFrench("Studio,SomeLost", "This screen has changed since it was arranged in Studio, for example because an app was updated or removed. What was arranged there of this has no place on it any more: {0}. If that was meant to be, there is nothing to do. It comes back by itself with what it was about, unless somebody publishes the screen before. If something is missing now, arrange it in Studio again and publish the screen.", "Perdu : {0}.");
+			const FToldWorld World;
+			const std::string Nothing = "<data/>";
+			World.WriteBoth(Nothing, Nothing, "fr");
+			CHECK_EQ(World.Told(), "1 of 1, 0");
+			const std::string Said = Notices();
+			CHECK_EQ(Said.substr(0, Said.find(':')), "Contact (form)");
+			CHECK_EQ(LostIn(Said), "Post code, Town");
+			CHECK(Has(World.WorkOf(World.Ada, World.Screen)["unsure"].get<std::string>(), "Perdu")); // as whoever wrote the view reads it
+			SeeToNotices();
+			for (const char* Language : {"", "fr", "en_US"})
+			{
+				World.WriteBoth(Nothing, "<data><!-- " + std::string(Language) + " --></data>", Language);
+				CHECK_EQ(World.Told(), "1 of 1, 1");
+				CHECK_EQ(Notices(), Said);
+			}
+		});
+
+		Run("studio: uninstalled, it leaves neither a notice nor the action that tells, also where that was asked to run", []
+		{
+			const FToldWorld World;
+			CHECK_EQ(TellingActions(), "1, 0");
+			World.WriteBoth("<data/>", AtPlace(Lang, "after", CityField));
+			CHECK_EQ(World.Told(), "1 of 1, 0");
+			World.WriteBoth("<data/>", "<data/>");
+			CHECK_EQ(TellingActions(), "1, 1");
+			std::string Why;
+			CHECK(Host::Uninstall("studio", Why));
+			CHECK_EQ(Why, std::string());
+			CHECK_EQ(TellingActions(), "0, 0");
+			CHECK_EQ(World.Told(), "0 of 0, 0");
 		});
 	}
 
@@ -2519,8 +3212,12 @@ namespace
 		LostGroupTests();
 		LostAppTests();
 		KeptThingTests();
+		CameSinceTests();
+		KeptFrameTests();
+		KeptFramePlaceTests();
 		ChangedScreenDraftTests();
 		LostPlaceTests();
+		TellingTests();
 		UninstallTests();
 	}
 } // namespace

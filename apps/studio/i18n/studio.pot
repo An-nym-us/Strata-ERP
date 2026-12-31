@@ -160,6 +160,11 @@ msgid "At most {0} dashboards can be made. Delete one first."
 msgstr ""
 
 #: Dashboard.cpp
+msgctxt "Studio,CopyUnnamed"
+msgid "Give the copy a name."
+msgstr ""
+
+#: Dashboard.cpp
 msgctxt "Studio,OtherDashboard"
 msgid "The dashboard is called something else. Nothing was deleted."
 msgstr ""
@@ -190,6 +195,41 @@ msgid "A dashboard has a name of at most {0} characters, on one line."
 msgstr ""
 
 #: DashboardContent.cpp
+msgctxt "Studio,Filter"
+msgid "Filter {0}"
+msgstr ""
+
+#: DashboardContent.cpp
+msgctxt "Studio,FilterStart"
+msgid "{0}: it cannot begin with that."
+msgstr ""
+
+#: DashboardContent.cpp
+msgctxt "Studio,FollowsNothing"
+msgid "{0}: it follows something that is not on this dashboard."
+msgstr ""
+
+#: DashboardContent.cpp
+msgctxt "Studio,NoGoal"
+msgid "{0}: a goal is a number above 0, with at most {1} digits and {2} decimals."
+msgstr ""
+
+#: DashboardContent.cpp
+msgctxt "Studio,NoTimeBefore"
+msgid "{0}: choose a time that has one before it, to compare with."
+msgstr ""
+
+#: DashboardContent.cpp
+msgctxt "Studio,TileShowsNothing"
+msgid "{0}: what it is to show is not there."
+msgstr ""
+
+#: DashboardContent.cpp
+msgctxt "Studio,FollowsByNothing"
+msgid "{0}: a field it is to follow by is not there."
+msgstr ""
+
+#: DashboardContent.cpp
 msgctxt "Studio,Tile"
 msgid "Tile {0}"
 msgstr ""
@@ -202,11 +242,6 @@ msgstr ""
 #: DashboardContent.cpp
 msgctxt "Studio,NoPlace"
 msgid "The app this dashboard is to stand in is not there."
-msgstr ""
-
-#: DashboardContent.cpp
-msgctxt "Studio,TileShowsNothing"
-msgid "{0}: what it is to show is not there."
 msgstr ""
 
 #: Documents.h

@@ -171,8 +171,8 @@ html, body, #studio { height: 100%; }
 .st-glass > .loose { pointer-events: auto; touch-action: none; }
 .st-over { outline: 1px dashed var(--accent); outline-offset: 2px; }
 .st-picked { scroll-margin: 14px; outline: 2px solid var(--accent); outline-offset: 2px; background: color-mix(in srgb, var(--accent) 7%, transparent); }
-.st-changed::before { content: ''; position: absolute; left: -7px; top: 2px; bottom: 2px; width: 3px; border-radius: 2px; background: var(--studio); }
-.st-changed .st-icon { position: absolute; right: -4px; top: 50%; translate: 100% -50%; color: var(--studio); }
+.st-changed::before { content: ''; position: absolute; inset-inline-start: -7px; top: 2px; bottom: 2px; width: 3px; border-radius: 2px; background: var(--studio); }
+.st-changed .st-icon { position: absolute; inset-inline-start: calc(100% + 4px); top: 50%; translate: 0 -50%; color: var(--studio); }
 .st-locked { outline: 1px dashed var(--ink-soft); outline-offset: 1px; }
 .st-locked > span { position: absolute; right: 0; top: 0; translate: 0 -60%; display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; font-size: 11px; border-radius: 9px; background: var(--paper); border: 1px solid var(--line); color: var(--ink-soft); white-space: nowrap; }
 .st-locked.showing { outline-color: var(--studio); animation: st-look 1s ease-in-out 2; }

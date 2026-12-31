@@ -10,6 +10,7 @@
 #include "PageDrawing.h"
 #include "PageTold.h"
 #include "Picture.h"
+#include "Removal.h"
 #include "Strata/Model.h"
 #include "studio/Documents.h"
 #include "website/Content.h"
@@ -135,7 +136,7 @@ namespace
 	std::string HeldBefore(const FRecordset& Versions, std::string_view Link, int64_t Thing, std::string Published)
 	{
 		// untested (always so): only two requests in the same instant need it
-		Versions.Env().LockKey("arranging " + std::string(Versions.Model()) + " " + std::to_string(Thing));
+		Versions.Env().LockKey("arranging " + Versions.Model() + " " + std::to_string(Thing));
 		// access: the caller's own draft alone, after RequireEditor
 		for (const FRecordset&& Draft : Base::Search(Versions.Env().Sudo()[Versions.Model()], FDomain{{.Field = Link, .OperatorCode = ST_EQ, .Value = FValue::Ref(Thing)}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "draft"}, {.Field = "author_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Versions.Env().Uid())}}))
 		{
@@ -273,6 +274,10 @@ void FWebsitePage::PublishDue_Implementation()
 bool FWebsitePage::TakeDown_Implementation()
 {
 	Website::RequireEditorRole(Env());
+	if (Env().Context("leaves_menu").AsBool())
+	{
+		Website::TakeOutOfMenu(*this, LOCTEXT("MenuNoteDown", "Taken out of the menu, as the page was taken down: {0}"));
+	}
 	return Write({{"is_published", false}, {"publish_at", FValue()}});
 }
 

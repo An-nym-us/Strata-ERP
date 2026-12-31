@@ -2,6 +2,7 @@
 // once something is published that can be seen, the window stays with a link to it. Run by itself:
 // node --import ./client/tests/client-loader.mjs --test tests/apps/studio-publish.test.mjs
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { beforeEach, test } from 'node:test'
 import { nextTick } from 'vue'
 
@@ -108,6 +109,9 @@ test('what can be seen now stays in the window with a link to it, which has the 
   const see = window.find('a', 'See it')
   assert.equal(globalThis.focused, see)
   assert.deepEqual(Object.fromEntries(Object.keys(link).map((name) => [name, see.given[name]])), link)
+  assert.equal(see.given.class, 'btn primary st-link-as-button')
+  const [, look] = /\.btn\.st-link-as-button \{([^}]*)\}/u.exec(readFileSync(new URL('../../apps/studio/editor/src/kit/lines.css', import.meta.url), 'utf8'))
+  assert.deepEqual(['display: inline-flex;', 'align-items: center;', 'text-decoration: none;'].filter((said) => !look.includes(said)), [], 'it looks like the button beside it')
   assert.equal(window.find('button', 'Publish'), undefined)
   await window.press('Go on')
   assert.deepEqual([window.events, window.wrong()], [['close'], []])

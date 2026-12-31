@@ -117,6 +117,43 @@ test('a box that links to another kind of record forgets the matches of the kind
   }
 })
 
+test('with fewer letters than the view asks for nothing is searched, and the box says how many it wants', async () => {
+  const timers = heldTimers()
+  const answers = []
+  const putBack = rememberValues(api, 'model')
+  api.model = (model, action, body) => new Promise((resolve) => {
+    answers.push({ resolve, name: body.name })
+  })
+  try {
+    const { state, show, ask } = useMatches(() => 'res.partner', () => [], () => [], () => 3)
+    const type = (typed) => {
+      state.typed = typed
+      ask()
+      timers.run(150)
+    }
+    show()
+    timers.run(150)
+    assert.deepEqual([answers.length, state.wants], [0, 3])
+    type(' ab ') // spaces around are no letters
+    assert.deepEqual([answers.length, state.wants], [0, 3])
+    type('abc')
+    assert.deepEqual([answers.map((one) => one.name), state.wants], [['abc'], 0])
+    type('ab') // before the server answered: what it finds is not shown any more
+    answers[0].resolve({ result: [[1, 'Abc']] })
+    await flush()
+    assert.deepEqual([state.found, state.wants, answers.length], [[], 3, 1])
+    type('äöü')
+    answers[1].resolve({ result: [[2, 'Äöü']] })
+    await flush()
+    assert.deepEqual(state.found, [[2, 'Äöü']])
+    type('')
+    assert.deepEqual([state.found, state.wants], [[], 3])
+  } finally {
+    putBack()
+    timers.restore()
+  }
+})
+
 test('focusing the box again calls off a hide that has not run yet', async () => {
   const timers = heldTimers()
   const putBack = rememberValues(api, 'model')

@@ -81,7 +81,7 @@ export default {
   <DialogBox v-if="done" :title="t('Published')" @close="$emit('close')">
     <p>{{ done.said }}</p>
     <template #foot>
-      <a v-focus class="btn primary" v-bind="done.link">{{ t('See it') }}</a>
+      <a v-focus class="btn primary st-link-as-button" v-bind="done.link">{{ t('See it') }}</a>
       <button type="button" class="btn" @click="$emit('close')">{{ t('Go on') }}</button>
     </template>
   </DialogBox>

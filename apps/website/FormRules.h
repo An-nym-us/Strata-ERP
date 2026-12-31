@@ -27,11 +27,11 @@ namespace Website
 	// What a question waits for: an answer to an earlier one.
 	struct FRule
 	{
-		size_t Line = 0;      // where the earlier one stands among the lines of the form
-		size_t Question = 0;  // the same without the steps, as answers are counted
-		std::string_view How; // one of AskedWhen
-		size_t Choice = 0;    // "is" and "not": which of its choices
-		std::string Words;    // that choice as it is answered; none where the earlier one is a tick, or any answer will do
+		size_t Line = 0;        // where the earlier one stands among the lines of the form
+		size_t Question = 0;    // the same without the steps, as answers are counted
+		std::string_view How{}; // one of AskedWhen
+		size_t Choice = 0;      // "is" and "not": which of its choices
+		std::string Words{};    // that choice as it is answered; none where the earlier one is a tick, or any answer will do
 	};
 	// The rule of a line. None where the question is always asked, and none where the rule cannot be followed (the earlier
 	// question or its choice is gone): a question too many does no harm, one that never comes does.

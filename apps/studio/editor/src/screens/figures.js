@@ -93,7 +93,7 @@ export function chosen(kind, state, name, value, fields) {
 // Whether the whole screen is drawn from its fields, so that there is nothing on it to take up.
 export const isDrawn = (kind) => Boolean(FIGURES[kind] && FIGURES[kind].lists.length)
 // The changes that are none of these choices.
-export const besides = (kind, changes) => changes.filter((one) => !(one.do === 'set' && one.what.tag === kind))
+const besides = (kind, changes) => changes.filter((one) => !(one.do === 'set' && one.what.tag === kind))
 // Those that stay whatever is chosen here: what can be done on the whole screen, and what is arranged on a board by hand.
 export const staying = (kind, changes) => [...(isDrawn(kind) ? [] : besides(kind, changes)), ...changes.filter((one) => one.what?.tag === kind && isSetting(one))]
 

@@ -6,6 +6,7 @@ import { and, or } from '../shared/domain.js'
 import { faceOf, faceOfValue, formatDate, pad, shownTime, valueOfFace } from '../server/moments.js'
 import { t } from '../shared/texts.js'
 import { weekOf } from '../shared/words.js'
+import { written } from '../views/pyexpr.js'
 import { findAll } from '../views/xml.js'
 
 export const MINUTE = 60000
@@ -139,8 +140,12 @@ export function divisions(scale, window, first = 1) {
   }
 }
 
-// What a drag at a scale moves by: never finer than one can aim.
-export const SNAPS = { year: DAY, quarter: DAY, month: DAY, week: HOUR, day: 15 * MINUTE, hour: MINUTE }
+// What a drag at a scale moves by: never finer than one can aim; or the step the view names for it, by Odoo's words
+// (precision="{'day': 'hour:half', 'week': 'day'}").
+const SNAPS = { year: DAY, quarter: DAY, month: DAY, week: HOUR, day: 15 * MINUTE, hour: MINUTE }
+const STEPS = { hour: HOUR, 'hour:full': HOUR, 'hour:half': 30 * MINUTE, 'hour:quarter': 15 * MINUTE, day: DAY, 'day:full': DAY, 'day:half': 12 * HOUR }
+const stepsOf = (precision) => Object.fromEntries(Object.entries(written(precision, {}, null) || {}).map(([scale, step]) => [scale, STEPS[step]]))
+export const snapAt = ({ steps = {} }, scale) => steps[scale] || SNAPS[scale]
 export const snapped = (length, snap) => Math.round(length / snap) * snap
 
 // ---- the records --------------------------------------------------------------------------
@@ -170,6 +175,7 @@ export function timeParts(arch, fields) {
     most: Number(attrs.event_limit) || 0,
     hideTime: on(attrs.hide_time, false),
     quick: on(attrs.quick_create, true),
+    steps: stepsOf(attrs.precision), // what a drag moves by at the scales the view names
     fields: shown,
   }
   const dated = parts.start ? fields[parts.start].type : ''

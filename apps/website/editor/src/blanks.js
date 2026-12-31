@@ -30,6 +30,7 @@ export const BLANKS = [
   t('Name'),
   t('Name and address'),
   // on the pages every kind of website has
+  t('Say in a sentence what you do and for whom'),
   t('Price'),
   t('When'),
   t('When and how it began'),

@@ -35,20 +35,31 @@ export default {
         }
       },
     )
-    const choose = (value) => emit('choose', { id: open.value, value })
-    return { open, opened, news, isChanged, sayOf, isMoved, move, choose, t }
+    // A window that is closed chooses nothing any more: what it held can still say so as it goes.
+    const choose = (value) => {
+      if (open.value) {
+        emit('choose', { id: open.value, value })
+      }
+    }
+    const row = ref(null)
+    // Its button goes as it is pressed: the keys go on at the first filter.
+    const clear = () => {
+      row.value.querySelector('.ds-choose').focus()
+      emit('clear')
+    }
+    return { open, opened, news, isChanged, sayOf, isMoved, move, choose, row, clear, t }
   },
 }
 </script>
 
 <template>
-  <div class="ds-filters" role="group" :aria-label="t('What is shown')">
+  <div ref="row" class="ds-filters" role="group" :aria-label="t('What is shown')">
     <div v-for="filter in filters" :key="filter.id" class="ds-filter">
       <button v-if="isMoved(filter)" type="button" class="ds-step" :aria-label="t('The time before')" :title="t('The time before')" @click="move(filter, -1)"><span aria-hidden="true">‹</span></button>
       <button type="button" class="ds-choose" :class="{on: chosen[filter.id].length}" aria-haspopup="dialog" @click="open = filter.id"><span>{{ filter.name }}:</span> <b>{{ sayOf(filter) }}</b><i aria-hidden="true" /></button>
       <button v-if="isMoved(filter)" type="button" class="ds-step" :aria-label="t('The time after')" :title="t('The time after')" @click="move(filter, 1)"><span aria-hidden="true">›</span></button>
     </div>
-    <button v-if="isChanged" type="button" class="ds-clear" @click="$emit('clear')">{{ t('Take all off') }}</button>
+    <button v-if="isChanged" type="button" class="ds-clear" @click="clear">{{ t('Take all off') }}</button>
     <p class="sr" aria-live="polite">{{ news }}</p>
     <FilterWindow v-if="opened" :key="open" :filter="opened" :value="chosen[open]" @choose="choose" @close="open = ''" />
   </div>

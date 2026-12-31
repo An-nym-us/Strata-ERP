@@ -249,7 +249,7 @@ struct FSaleOrder : Strata::TModel<FSaleOrder>
 	Strata::FSelection State = Selection("state", {{"draft", "Quotation"}, {"sent", "Quotation Sent"}, {"sale", "Sales Order"}, {"cancel", "Cancelled"}}).String("Status").Default("draft").Copy(false).Tracking();
 	// Changed by its two buttons alone. What it protects: Sale::RefuseLocked.
 	Strata::FBoolean Locked = Boolean("locked").String("Locked").Default(false).Readonly().Copy(false).Tracking().Help("Nothing of a locked order changes until a Sales administrator unlocks it.");
-	Strata::TOne2many<FSaleOrderLine> LineIds = One2many("line_ids", "sale.order.line", "order_id");
+	Strata::TOne2many<FSaleOrderLine> LineIds = One2many("line_ids", "sale.order.line", "order_id").String("Order lines");
 	// Kept up to date whenever a line is added, removed, moved or repriced; stored, so it can be searched.
 	Strata::FFloat TotalAmount = Float("total_amount").Compute("sale_compute_total").Depends({"line_ids.price_subtotal"}).Store().Tracking();
 	// By the customer's list, until somebody chooses another one: then the lines are priced anew when the order is saved.

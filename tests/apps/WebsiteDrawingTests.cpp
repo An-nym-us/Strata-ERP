@@ -63,7 +63,7 @@ namespace
 				R"(<div class="buttons align-middle"><a class="button spark button-large button-wide with-icon" href="/site/more" target="_blank" rel="noopener">Go<svg )",
 				"</svg>" + InNewTab + R"(</a><a class="button line button-large button-wide with-icon" href="/site/about" target="_blank" rel="noopener">More about it<svg )",
 				"</svg>" + InNewTab + "</a></div>",
-				R"(<figure class="picture"><span class="frame shape-arch hover-tilt" data-large><img src=")" + Art + R"(bike.svg" alt="A bicycle" loading="lazy"></span><figcaption>Built here</figcaption></figure>)",
+				R"(<figure class="picture" data-close="Close"><span class="frame shape-plain whole hover-tilt phone-wide" data-large><img src=")" + Art + R"(bike.svg" alt="A bicycle" loading="lazy"></span><figcaption>Built here</figcaption></figure>)",
 				R"(<article class="card fill-soft">)" + Framed("cargo", "", " card-art") + R"(<span class="sign"><svg )",
 				R"(</svg></span><h3><a class="whole-card" href="/site/cargo" target="_blank" rel="noopener">Cargo)" + InNewTab + "</a></h3><p>Carries a sofa.</p></article>",
 				R"(<ul class="ticks"><li><svg )",
@@ -79,8 +79,8 @@ namespace
 				R"(<div class="questions"><details><summary>How long?</summary><p>Two days.<br>Often one.</p></details></div>)",
 				R"(<ol class="years"><li><b>1987</b><p>The first frame.</p></li></ol>)",
 				R"(<div class="tabs"><input type="radio" name="tabs-1" id="tabs-1-1" checked><label for="tabs-1-1">Rent</label><input type="radio" name="tabs-1" id="tabs-1-2"><label for="tabs-1-2">Buy</label><p>By the day.</p><p>For good.</p></div>)",
-				R"(<div class="slides" data-moves data-back="Back" data-on="On"><ul><li><a class="frame" href="/site/rides"><img src=")" + Art + R"(hills.svg" alt="Hills" loading="lazy"></a><h2>Out there</h2></li></ul></div>)",
-				R"(<div class="wall"><figure><span class="frame shape-rounded hover-closer" data-large><img src=")" + Art + R"(parts.svg" alt="Parts" loading="lazy"></span><figcaption>Spares</figcaption></figure></div>)",
+				R"(<div class="slides" data-moves data-back="Back" data-on="On"><ul><li><a class="frame whole" href="/site/rides"><img src=")" + Art + R"(hills.svg" alt="Hills" loading="lazy"></a><h2>Out there</h2></li></ul></div>)",
+				R"(<div class="wall wall-row beside-3 gap-small" tabindex="0" data-close="Close" data-back="Back" data-on="On"><figure><span class="frame shape-plain hover-closer whole" data-large><img src=")" + Art + R"(parts.svg" alt="Parts" loading="lazy"></span><figcaption>Spares</figcaption></figure></div>)",
 				R"(<div class="compare" data-label-of="How much of each picture shows">)" + Framed("bike", "Before and after") + Framed("cargo", "") + "</div>",
 				R"(<div class="film">)" + Framed("workshop", "") + R"(<a href="https://www.youtube.com/watch?v=abc_DEF-123" target="_blank" rel="noopener">)",
 				R"(<b>How a frame is made</b><small>Plays at YouTube in a new tab. YouTube then knows of your visit.</small></a></div>)",
@@ -282,7 +282,7 @@ namespace
 			CHECK(Has(Sections("{}", R"({"edge": "hills"})"), "class=\"edge to-dark\""));
 			CHECK(Has(Sections(R"({"appear": "rise", "hide_on": "phone", "room": "small"})", "{}"), R"(class="section bg-ground room-small not-on-phone appear-rise")"));
 			CHECK(Has(Sections(R"({"hide_on": "desktop"})", "{}"), R"(class="section bg-ground room-normal only-on-phone")"));
-			CHECK(Has(Sections(R"({"background": "art:file:0123456789abcdef0123456789abcdef", "ink": "dark", "still": true})", "{}"), R"(class="section bg-art room-normal ink-dark still"><img class="backdrop" src="/site/assets/picture/0123456789abcdef0123456789abcdef" alt="">)"));
+			CHECK(Has(Sections(R"({"background": "art:file:0123456789abcdef0123456789abcdef", "ink": "dark", "still": true})", "{}"), R"(class="section bg-art room-normal ink-dark still"><div class="sight"><img class="backdrop" src="/site/assets/picture/0123456789abcdef0123456789abcdef" alt=""></div>)"));
 			CHECK(Has(Sections(R"({"background": "art:hills"})", "{}"), "room-normal ink-light\"><img class=\"backdrop\" src=\"" + Art + "hills.svg\" alt=\"\">"));
 			const std::string NoPicture = Sections(R"({"background": "art:none"})", "{}");
 			CHECK(Has(NoPicture, R"(<section id="s1" class="section bg-ground room-normal">)") && !Has(NoPicture, "backdrop"));
@@ -378,8 +378,8 @@ namespace
 				Section["items"] = Items;
 				Content["sections"] = std::vector<FJsonDoc>{Section};
 				const std::string Page = InTag(Shown(World, Content.dump()), "main");
-				const std::regex OneItem(R"re(<div class="item [^"]*?( half-on-phone)?"><(h2|p|a|figure|div)\b)re");
-				static constexpr auto Letters = FixedMap<std::string_view, std::string_view>({{"h2", "t"}, {"p", "w"}, {"a", "b"}, {"figure", "p"}, {"div", "n"}});
+				const std::regex OneItem(R"re(<div class="item [^"]*?( half-on-phone)?"><(h2|p|a|figure|div|span)\b)re");
+				static constexpr auto Letters = FixedMap<std::string_view, std::string_view>({{"h2", "t"}, {"p", "w"}, {"a", "b"}, {"figure", "p"}, {"div", "n"}, {"span", "s"}});
 				std::string Out;
 				for (std::sregex_iterator At(Page.begin(), Page.end(), OneItem), End; At != End; ++At)
 				{
@@ -416,6 +416,36 @@ namespace
 			CHECK_EQ(Order({Item("words", 1, 1, 6), Item("title", 1, 1, 6)}), std::string("wt"));                                                            // in one place: as they were written
 			CHECK_EQ(Order({Item("title", 1, 1, 12), Item("picture", 7, 2, 6, High), Item("title", 1, 2, 5), Item("words", 1, 3, 5)}), std::string("ttwp")); // below a line of its own
 			CHECK_EQ(Order({}), std::string());
+			// What stands in one column below each other stays together: a sign, its heading and its words.
+			const FJsonDoc Star{{"icon", "star"}};
+			const auto Beside = [&](const char* Type, int Row, const FJsonDoc& More = FJsonDoc::object())
+			{ return std::vector<FJsonDoc>{Item(Type, 9, Row, 4, More), Item(Type, 1, Row, 4, More), Item(Type, 5, Row, 4, More)}; };
+			const auto Together = [](const std::vector<std::vector<FJsonDoc>>& Rows)
+			{
+				std::vector<FJsonDoc> Out;
+				for (const std::vector<FJsonDoc>& Row : Rows)
+				{
+					Out.insert(Out.end(), Row.begin(), Row.end());
+				}
+				return Out;
+			};
+			CHECK_EQ(Order(Together({Beside("words", 3), Beside("icon", 1, Star), Beside("title", 2)})), std::string("stwstwstw"));
+			CHECK_EQ(Order(Together({Beside("title", 1), Beside("words", 2), Beside("words", 3), Beside("button", 4)})), std::string("twwbtwwbtwwb"));
+			CHECK_EQ(Order(Together({Beside("words", 1), Beside("title", 2), Beside("title", 3)})), std::string("wttwttwtt"));
+			// The lower three come after the upper ones, and what is above or below all of them stays there. No picture shares a line then.
+			CHECK_EQ(Order(Together({Beside("title", 1), Beside("words", 2), Beside("title", 3), Beside("words", 4), Beside("button", 5)})), std::string("twtwtwtwbtwbtwb"));
+			CHECK_EQ(Order({Item("title", 1, 1, 6), Item("title", 7, 1, 6), Item("words", 1, 2, 6), Item("words", 7, 2, 6), Item("title", 1, 3, 6), Item("button", 7, 3, 6)}), std::string("twtwtb"));
+			CHECK_EQ(Order(Together({{Item("title", 1, 1, 12)}, Beside("picture", 2), Beside("words", 3), {Item("button", 5, 4, 4)}})), std::string("tpwpwpwb"));
+			// A sign in the middle of its column.
+			CHECK_EQ(Order({Item("icon", 2, 1, 2, Star), Item("icon", 8, 1, 2, Star), Item("title", 1, 2, 6), Item("title", 7, 2, 6)}), std::string("stst"));
+			// Pieces that are not in such columns keep their order: those of one kind, rows of several kinds, of another number or shifted, and one column alone.
+			CHECK_EQ(Order(Together({Beside("title", 1), Beside("title", 2), Beside("words", 3)})), std::string("ttttwtwtw"));
+			CHECK_EQ(Order({Item("title", 1, 1, 6), Item("title", 7, 1, 6), Item("words", 1, 2, 4), Item("words", 5, 2, 4), Item("words", 9, 2, 4)}), std::string("ttwww"));
+			CHECK_EQ(Order({Item("title", 1, 1, 6), Item("title", 7, 1, 6), Item("words", 1, 2, 6), Item("button", 7, 2, 3)}), std::string("ttwb"));
+			CHECK_EQ(Order({Item("title", 1, 1, 6), Item("title", 7, 1, 6), Item("words", 1, 2, 12), Item("button", 1, 3, 3)}), std::string("ttwb"));
+			CHECK_EQ(Order({Item("title", 1, 1, 3), Item("title", 4, 1, 3), Item("title", 7, 1, 3), Item("words", 4, 2, 3), Item("words", 7, 2, 3), Item("words", 10, 2, 3)}), std::string("tttwww"));
+			CHECK_EQ(Order({Item("title", 5, 1, 4), Item("title", 9, 1, 4), Item("words", 1, 2, 4), Item("words", 5, 2, 4)}), std::string("ttww"));
+			CHECK_EQ(Order({Item("title", 7, 1, 6), Item("words", 7, 2, 6, {{"rows", 3}}), Item("picture", 1, 3, 5, {{"rows", 3}}), Item("button", 7, 5, 3)}), std::string("tpwb"));
 		});
 
 		Run("website: cards and numbers beside others of their kind are marked, and one that stands alone is not", []
@@ -501,7 +531,7 @@ namespace
 			World.Release(World.Home, GoodContent(), 0);
 			int Based = 0;
 			// The one chosen for it, the one beside the website's name, and what is shown then; without a choice as with an empty one.
-			for (const auto& [Chosen, Own, Named] : {std::tuple{"-", "cargo", "cargo"}, std::tuple{"-", "", "hills"}, std::tuple{"", "cargo", "cargo"}, std::tuple{"", "", "hills"}, std::tuple{"kids", "cargo", "kids"}, std::tuple{"kids", "", "kids"}})
+			for (const auto& [Chosen, Own, Named] : {std::tuple{"-", "cargo", "cargo"}, std::tuple{"-", "", "fields"}, std::tuple{"", "cargo", "cargo"}, std::tuple{"", "", "fields"}, std::tuple{"kids", "cargo", "kids"}, std::tuple{"kids", "", "kids"}})
 			{
 				Shared["header"]["art"] = Own;
 				if (std::string_view(Chosen) != "-")

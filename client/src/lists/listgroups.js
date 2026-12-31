@@ -2,6 +2,7 @@
 // (longlist.js): a group, what is open in it, the next group. Only what is opened is asked for, and of very many groups the
 // first ones, with a line at their end that asks for more: a list grouped by a name that a million records differ in opens as fast as any.
 import { CHUNK, newStretch } from './longlist.js'
+import { askedTotal } from './totals.js'
 import { and, inGroup } from '../shared/domain.js'
 import { inTurn } from '../shared/in-turn.js'
 import { t } from '../shared/texts.js'
@@ -10,8 +11,9 @@ import { textOfGrouping } from '../search/conditions.js'
 
 export const GROUPS = 200 // asked for at a time, of one level
 
-// `search`, `ask`: the view's (search.js, live.js); `names`: the fields read of a record; `summed`: the columns added up.
-export function useListGroups({ search, ask, data, model, names, summed }) {
+// `search`, `ask`: the view's (search.js, live.js); `names`: the fields read of a record; `summed`: the columns with a total;
+// `orderNow()`: the order the records stand in.
+export function useListGroups({ search, ask, data, model, names, summed, orderNow }) {
   const { fields, groupings } = search
   const keyOf = (path) => JSON.stringify(path)
 
@@ -20,7 +22,7 @@ export function useListGroups({ search, ask, data, model, names, summed }) {
   async function read(domain, path = [], offset = 0, limit = GROUPS, levels = groupings.value) {
     const depth = path.length
     const by = levels[depth]
-    const got = await ask(model, 'read_group', { domain, groupby: [textOfGrouping(by)], aggregates: ['__count', ...summed.map((column) => `${column.name}:sum`)], offset, limit: limit + 1 })
+    const got = await ask(model, 'read_group', { domain, groupby: [textOfGrouping(by)], aggregates: ['__count', ...summed.map(askedTotal)], offset, limit: limit + 1 })
     const parts = got.groups.slice(0, limit).map((row) => {
       const value = Array.isArray(row[0]) ? row[0][0] : row[0]
       return {
@@ -64,7 +66,7 @@ export function useListGroups({ search, ask, data, model, names, summed }) {
       }
       return
     }
-    const order = search.view.order || undefined
+    const order = orderNow()
     const found = await ask(model, 'search', { domain, fields: names, limit: CHUNK, order })
     if (!part.open) {
       Object.assign(part, { stretch: newStretch({ domain, order, total: Math.max(count, found.records.length), records: found.records }), open: true })

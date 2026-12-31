@@ -38,12 +38,6 @@ const choiceOf = (panel, label) => {
   const box = allIn(panel.page).find((node) => node.tag === 'select' && node.given['aria-label'] === label)
   return box && { value: box.given.value, isOff: Boolean(box.given.disabled), offered: allIn(box).filter((node) => node.tag === 'option').map((node) => textOf(node).trim()), choose: (value) => panel.does(() => box.given.onChange({ target: { value } })) }
 }
-// A part of the panel on a page that knows it is one, as a box to type in asks.
-async function drawPart(part, screen) {
-  const panel = await drawPanel(part, screen)
-  panel.page.getRootNode = () => panel.page
-  return panel
-}
 // The part of the panel for the looks of the field at this place.
 async function lookPanel(xml, place, more) {
   beginPanel() // another kind of screen may have been open
@@ -238,7 +232,7 @@ const BARE = '<form><sheet><group><field name="name"/></group></sheet></form>'
 
 test('a form without steps is given some, from a choice or a link', async () => {
   const screen = await openPanel(BARE)
-  const panel = await drawPart(AddToScreen, screen)
+  const panel = await drawPanel(AddToScreen, screen)
   const within = () => allIn(panel.page).filter((node) => node.tag === 'details').slice(0, 1).flatMap((part) => allIn(part).filter((node) => node.tag === 'button')).map((node) => textOf(node).trim())
   assert.deepEqual(within(), ['Heading', 'Group', 'Tab', 'Button', 'Steps at the top'])
   await panel.press('Steps at the top')
@@ -256,7 +250,7 @@ test('a form without steps is given some, from a choice or a link', async () => 
 test('steps are offered on forms alone, where a field can say them and there are none', async () => {
   const offers = async (xml, kind) => {
     beginPanel()
-    const panel = await drawPart(AddToScreen, await openPanel(xml, { kind }))
+    const panel = await drawPanel(AddToScreen, await openPanel(xml, { kind }))
     const isThere = panel.found('button', 'Steps at the top').length === 1
     panel.close()
     return isThere
@@ -268,7 +262,7 @@ test('steps are offered on forms alone, where a field can say them and there are
 })
 
 test('the steps are found by what people call them', async () => {
-  const panel = await drawPart(AddToScreen, await openPanel(BARE))
+  const panel = await drawPanel(AddToScreen, await openPanel(BARE))
   const type = (words) => panel.does(() => allIn(panel.page).find((node) => node.tag === 'input').given['onUpdate:modelValue'](words))
   await type('progress')
   assert.equal(panel.found('button', 'Steps at the top').length, 1)

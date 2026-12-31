@@ -45,23 +45,24 @@ namespace
 	public:
 		explicit FGoing(const FRecordset& Pages)
 		{
+			const FEnv Env = Pages.Env();
 			std::vector<std::string> Paths;
-			for (const FRecordset& Page : Pages)
+			for (const FRecordset&& Page : Pages)
 			{
 				Paths.emplace_back(Page.Get("path").AsStr());
 			}
-			for (const FRecordset&& Old : Base::Search(Pages.Env()["website.forward"], FDomain{{.Field = "page_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Pages)}}))
+			for (const FRecordset&& Old : Base::Search(Env["website.forward"], FDomain{{.Field = "page_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Pages)}}))
 			{
 				Paths.emplace_back(Old.Get("path").AsStr());
 			}
-			const FDocument Site = Website::PublishedSite(Pages.Env());
+			const FDocument Site = Website::PublishedSite(Env);
 			std::vector<Website::FLanguage> Languages = Website::LanguagesOf(Site);
 			Languages.emplace_back(); // addresses of the first one say none
-			Website::FKindsAsked Kinds(Pages.Env());
+			Website::FKindsAsked Kinds(Env);
 			for (const std::string& Path : Paths)
 			{
 				// speed: asks every app once for each address
-				if (Website::PageBrought(Pages.Env(), Website::AskedOf(Pages.Env(), Site, {.Language = {}, .Path = Path}, {}), Kinds))
+				if (Website::PageBrought(Env, Website::AskedOf(Env, Site, {.Language = {}, .Path = Path}, {}), Kinds))
 				{
 					continue;
 				}
@@ -87,7 +88,7 @@ namespace
 		}
 
 	private:
-		std::set<std::string, std::less<>> Addresses;
+		std::set<std::string, std::less<>> Addresses{};
 	};
 
 	// The menu without the entries that lead to pages that go, and what those are called. An entry that opens to others leads
@@ -95,7 +96,7 @@ namespace
 	struct FMenuLeft
 	{
 		FDocument Menu = FDocument::array();
-		std::vector<std::string> Gone;
+		std::vector<std::string> Gone{};
 	};
 	FMenuLeft MenuWithout(const FDocument& Menu, const FGoing& Going)
 	{
@@ -150,7 +151,7 @@ namespace
 	// What leads to pages that go, in words for people, each once.
 	struct FPlaces
 	{
-		std::vector<std::string> Said;
+		std::vector<std::string> Said{};
 		bool bInMenu = false;
 
 		void Add(std::string Place)
@@ -236,58 +237,55 @@ namespace
 		return Out;
 	}
 
-	// Takes the entries that lead to these pages out of the menu everybody sees, as publishing it does, so that the history
-	// tells it; and out of the caller's own draft, which stays a draft.
-	void TakeOutOfMenu(const FRecordset& Pages, std::string_view Names)
-	{
-		const FEnv Env = Pages.Env();
-		const FGoing Going(Pages);
-		const FRecordset Versions = Env["website.version"];
-		const int64_t Site = Base::Search(Env["website"], FDomain().OrderBy("id").Limit(1)).Id();
-		Env.LockKey(Versions.Call(TurnName, Site)); // before the draft is read, as keeping it does
-		const FDocument Work = Studio::Parsed(Versions.Call(WorkOn, Site));
-		const int64_t Before = Work.at("published").get<int64_t>();
-		const FDocument& Content = Work.at("content");
-		const FDocument& Draft = Work.at("draft");
-		std::string Mark(TextIn(Draft.is_null() ? Work.at("state") : Draft.at("mark")));
-		const auto Keep = [&](const FDocument& Kept, int64_t Based)
-		{
-			// untested (always so): nobody else changes the draft while the lock is held; were it so, it must not be lost
-			if (Versions.Call(KeepDraft, Site, Kept.dump(), Based, Mark).empty())
-			{
-				throw FError(LOCTEXT("DraftChanged", "What all pages share was changed just now. Try again."));
-			}
-		};
-		int64_t Now = Before;
-		if (const FDocument Left = WithoutEntries(Content, Going); Left != Content)
-		{
-			Keep(Left, Before);
-			const std::string Note = FLocText::Format(LOCTEXT("MenuNote", "Taken out of the menu, as the page was deleted: {0}"), Studio::FirstCharacters(Names, LongestInNote));
-			Now = Versions.Call(Publish, Site, Note, Before);
-			Mark = TextIn(Work.at("state")); // what was the draft is published
-		}
-		if (Draft.is_null())
-		{
-			return;
-		}
-		if (const FDocument Left = WithoutEntries(Draft.at("content"), Going); Now != Before || Left != Draft.at("content"))
-		{
-			const int64_t Based = Draft.at("based_on").get<int64_t>();
-			Keep(Left, Based == Before ? Now : Based);
-		}
-	}
-
 	// "Rides, Our people"
 	std::string NamesOf(const FRecordset& Pages)
 	{
 		std::string Out;
-		for (const FRecordset& Page : Pages)
+		for (const FRecordset&& Page : Pages)
 		{
 			Out.append(Out.empty() ? "" : ", ").append(Page.Get("name").AsStr());
 		}
 		return Out;
 	}
 } // namespace
+
+void Website::TakeOutOfMenu(const FRecordset& Pages, const FLocText& Note)
+{
+	const FEnv Env = Pages.Env();
+	const FGoing Going(Pages);
+	const FRecordset Versions = Env["website.version"];
+	const int64_t Site = Base::Search(Env["website"], FDomain().OrderBy("id").Limit(1)).Id();
+	Env.LockKey(Versions.Call(TurnName, Site)); // before the draft is read, as keeping it does
+	const FDocument Work = Studio::Parsed(Versions.Call(WorkOn, Site));
+	const int64_t Before = Work.at("published").get<int64_t>();
+	const FDocument& Content = Work.at("content");
+	const FDocument& Draft = Work.at("draft");
+	std::string Mark(TextIn(Draft.is_null() ? Work.at("state") : Draft.at("mark")));
+	const auto Keep = [&](const FDocument& Kept, int64_t Based)
+	{
+		// untested (always so): nobody else changes the draft while the lock is held; were it so, it must not be lost
+		if (Versions.Call(KeepDraft, Site, Kept.dump(), Based, Mark).empty())
+		{
+			throw FError(LOCTEXT("DraftChanged", "What all pages share was changed just now. Try again."));
+		}
+	};
+	int64_t Now = Before;
+	if (const FDocument Left = WithoutEntries(Content, Going); Left != Content)
+	{
+		Keep(Left, Before);
+		Now = Versions.Call(Publish, Site, FLocText::Format(Note, Studio::FirstCharacters(NamesOf(Pages), LongestInNote)), Before);
+		Mark = TextIn(Work.at("state")); // what was the draft is published
+	}
+	if (Draft.is_null())
+	{
+		return;
+	}
+	if (const FDocument Left = WithoutEntries(Draft.at("content"), Going); Now != Before || Left != Draft.at("content"))
+	{
+		const int64_t Based = Draft.at("based_on").get<int64_t>();
+		Keep(Left, Based == Before ? Now : Based);
+	}
+}
 
 FVals FWebsitePage::AskRemoval_Implementation()
 {
@@ -312,7 +310,7 @@ std::string FWebsiteRemoval::DeletePages_Implementation()
 	const std::string Names = NamesOf(Pages);
 	if (Get("leaves_menu").AsBool())
 	{
-		TakeOutOfMenu(Pages, Names);
+		Website::TakeOutOfMenu(Pages, LOCTEXT("MenuNote", "Taken out of the menu, as the page was deleted: {0}"));
 	}
 	Base::Unlink(Pages);
 	return FLocText::Format(LOCTEXT("PagesDeleted", "Deleted: {0}"), Names);

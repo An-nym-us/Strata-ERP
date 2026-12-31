@@ -1,0 +1,15 @@
+<document string="Thing">
+    <field name="line_ids">
+        <list domain="[('qty', '&gt;', 0)]" default_order="qty desc, name" default_group_by="name">
+            <field name="name" width="60"/>
+            <field name="qty" sum="Total" digits="2"/>
+            <field name="thing_id.price" widget="monetary" sum="Total" hide_empty="1"/>
+        </list>
+    </field>
+    <table>
+        <col width="30"/><col/>
+        <tr><th>What</th><th align="right">How much</th></tr>
+        <tr><td><b>All</b></td><td ground="#eeeeee"><field name="ratio" widget="percentage" digits="1" empty="-"/></td></tr>
+    </table>
+    <group><field name="moment" widget="time"/><field name="count" digits="3"/></group>
+</document>

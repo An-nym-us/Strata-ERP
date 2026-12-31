@@ -22,7 +22,7 @@ const MOST_BYTES = 400000 // of one text with all its looks and links: a page ma
 const LOOKS = { formatBold: 'b', formatItalic: 'i', formatUnderline: 'u', formatStrikeThrough: 's' }
 const LISTS = { insertUnorderedList: 'dot', insertOrderedList: 'number' }
 // The keys, with Ctrl or, on a Mac, with Cmd: what the event says of the key, its code where Shift makes another letter of it.
-const isMac = () => /Mac|iPhone|iPad/u.test(globalThis.navigator?.platform || '')
+export const isMac = () => /Mac|iPhone|iPad/u.test(globalThis.navigator?.platform || '')
 export const KEYS = {
   b: { code: 'KeyB', key: 'B' }, i: { code: 'KeyI', key: 'I' }, u: { code: 'KeyU', key: 'U' },
   s: { code: 'KeyX', key: 'X', shift: true }, m: { code: 'KeyH', key: 'H', shift: true },
@@ -39,6 +39,23 @@ const isPressed = (event, { code, shift = false }) => event.shiftKey === shift &
 const inOneRow = (text) => (text.includes('\n') ? text.split('\n').map((row) => row.trim()).filter(Boolean).join(' ') : text)
 // Whether one text of a page can be as long as these words are when they are sent.
 const isWithin = (runs) => runs.length <= MOST_RUNS && new TextEncoder().encode(JSON.stringify(runs)).length <= MOST_BYTES
+
+// Shows the letters between two places of the box as chosen while the cursor is in a window of the bar, where a browser shows nothing of
+// them any more; `around` null ends it. The words themselves stay as they are, so that nothing of it can be read from the box; a browser
+// that has no such marks goes without. How they look is in word-tools.css.
+export function showChosen(box, around) {
+  const { Highlight, CSS: { highlights } = {} } = globalThis
+  if (!Highlight || !highlights) {
+    return
+  }
+  highlights.delete('ws-chosen')
+  if (box && around) {
+    const range = document.createRange()
+    range.setStart(...placeAt(box, around[0]))
+    range.setEnd(...placeAt(box, around[1]))
+    highlights.set('ws-chosen', new Highlight(range))
+  }
+}
 
 // `given()`: { box, typing } as WordTools.vue has them; `changed` is told when the words are others now, `ask` that a link is wanted, and
 // `leave` that the keys shall go to the bar.

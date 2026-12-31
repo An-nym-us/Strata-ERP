@@ -6,10 +6,12 @@
 #include "basics/Values.h"
 #include "models/Field.h"
 #include "records/Environment.h"
+#include "views/AttributeChecks.h"
 #include "views/DefaultViews.h"
 #include "views/InheritedViews.h"
 #include "views/LinkedButtons.h"
 #include "views/OwnText.h"
+#include "views/ViewChecking.h"
 #include "views/ViewForUser.h"
 #include "views/ViewMarks.h"
 
@@ -28,60 +30,6 @@ namespace Strata::Core
 {
 	namespace
 	{
-		// The view being checked, and for whom. What is wrong with it is told with the marks of the element that is (ViewMarks.h).
-		class FChecking
-		{
-		public:
-			FChecking(const FRecordset& InView, FEnv* InAsker) noexcept
-				: View(&InView), Asker(InAsker)
-			{
-			}
-
-			[[noreturn]] void Fail(const pugi::xml_node& Node, const std::string& Why) const
-			{
-				ViewFail(*View, Why, MarksOf(Node));
-			}
-			// The same where it names what is not there (FMissingPart).
-			[[noreturn]] void Lacks(const pugi::xml_node& Node, const std::string& What) const
-			{
-				ViewLacks(*View, What, MarksOf(Node));
-			}
-
-			// The field, or the link of another model, that an element names; none where there is none. For the changes being edited
-			// one that is kept from whoever makes them is none either: every check asks here, so it is refused in the same words.
-			const FField* FieldNamed(const FModelClass& Model, std::string_view Name, const pugi::xml_node& Node) const
-			{
-				const FField* const Field = Model.FieldNamed(FindPermanentName(Name)); // looked up, not added: a name nobody has is no field
-				return Field != nullptr && IsAsked(Node) && !FieldShown(Asker, &Model, *Field) ? nullptr : Field;
-			}
-			// The field a <field> shows. In a document it may be one of a linked record, along links to one record: "product_id.barcode".
-			const FField* FieldShownBy(const FModelClass& Model, std::string_view Name, const pugi::xml_node& Node) const
-			{
-				const size_t DotAt = Name.find('.');
-				if (DotAt == std::string_view::npos || std::string_view(Node.root().first_child().name()) != "document")
-				{
-					return FieldNamed(Model, Name, Node);
-				}
-				const FField* const Link = FieldNamed(Model, Name.substr(0, DotAt), Node);
-				return Link != nullptr && Link->Type == ST_F_MANY2ONE ? FieldShownBy(*Link->LinkedModel, Name.substr(DotAt + 1), Node) : nullptr;
-			}
-			bool HasLink(const FModelClass& Model, std::string_view Name, const pugi::xml_node& Node) const
-			{
-				const FLinkFrom Link = LinkNamed(*Model.ModelRegistry, &Model, Name);
-				return Link.Owner != nullptr && (!IsAsked(Node) || IsLinkShown(Asker, Link));
-			}
-
-		private:
-			const FRecordset* View;
-			FEnv* Asker;
-
-			// Whether an element is of the changes somebody is making just now.
-			bool IsAsked(const pugi::xml_node& Node) const
-			{
-				return Asker != nullptr && OwnLineIn(MarksOf(Node)) != 0;
-			}
-		};
-
 		// The first "t-" attribute or <t> of a template in what it walks through.
 		struct FTemplateTag : pugi::xml_tree_walker
 		{
@@ -344,11 +292,13 @@ namespace Strata::Core
 					Of.Lacks(Child, "model '" + Model.NameText + "' has no field '" + Name + "'");
 				}
 				CheckWidget(Of, Child, *Field);
+				CheckFieldAttributes(Of, Child, Model, *Field);
 				const FModelClass* const Other = Field->LinkedModel;
 				for (const pugi::xml_node& Inner : Child.children())
 				{
 					if ((Other != nullptr) && Inner.type() == pugi::node_element && IsSubview(Inner.name()))
 					{
+						CheckScreenAttributes(Of, Inner, *Other);
 						CheckFields(Of, Inner, *Other);
 					}
 				}
@@ -378,9 +328,7 @@ namespace Strata::Core
 				{
 					Of.Fail(Child, "records cannot be grouped by '" + Name + "': it is not stored");
 				}
-				static constexpr auto Known = FixedSet<std::string_view>({"hour", "day", "week", "month", "quarter", "year"});
-				const bool bDate = Field.Type == ST_F_DATETIME || (Field.Type == ST_F_DATE && Part != "hour");
-				if (!Part.empty() && (!bDate || !Known.contains(Part)))
+				if (!Part.empty() && !IsPartOf(Field, Part))
 				{
 					Of.Fail(Child, "field '" + Name + "' has interval=\"" + std::string(Part) + "\": a date is grouped by day, week, month, quarter or year, a moment by hour as well");
 				}
@@ -517,6 +465,7 @@ namespace Strata::Core
 		void CheckAgainstModel(const FChecking& Of, const pugi::xml_node& Top, const FModelClass& Model)
 		{
 			const std::string_view Tag = Top.name();
+			CheckScreenAttributes(Of, Top, Model);
 			CheckFields(Of, Top, Model);
 			if (Tag == "form")
 			{
@@ -560,11 +509,17 @@ namespace Strata::Core
 		const FRecordset Root = RootOf(View);
 		CombineView(View.Env(), Root, Document);
 		CheckWhole(View, KindOf(Root), Document.document_element());
+		if (SaysHowScreensBehave(View.Get("arch_db").AsStr()))
+		{ // with marks, which count towards how long a view may be: not for every view
+			pugi::xml_document Marked;
+			CombineView(View.Env(), Root, Marked, {.bMarks = true});
+			CheckWhole(View, KindOf(Root), Marked.document_element(), nullptr, IsOwnChanges(View) ? OwnMark : std::to_string(View.Id()));
+		}
 	}
 
-	void CheckWhole(const FRecordset& View, const FViewKind& Kind, const pugi::xml_node& Top, FEnv* Asker)
+	void CheckWhole(const FRecordset& View, const FViewKind& Kind, const pugi::xml_node& Top, FEnv* Asker, std::string_view Whose)
 	{
-		const FChecking Of(View, Asker);
+		const FChecking Of(View, Asker, Whose);
 		const std::string_view Tag = Top.name();
 		if (!Kind.Type.empty() && Tag != Kind.Type && !(Kind.Type == "list" && Tag == "tree"))
 		{

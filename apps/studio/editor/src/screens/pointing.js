@@ -6,6 +6,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowR
 import { notify } from '@client/shared/store.js'
 import { t } from '@client/shared/texts.js'
 import { glassPresses, takeUp } from '../kit/dragging.js'
+import { isHidden } from './at-times.js'
 import { asBefore, moved, rolesAt } from './changes.js'
 import { hide, isOpen, rename } from './naming.js'
 import { holdsIn, isInside, isRow, keyOf, movable, parentsOf, placeOf, searchList } from './places.js'
@@ -28,32 +29,37 @@ function useBoxes(screen, paper, drawings) {
   // Shallow, so that an element taken from here is the one in the view and not a wrapped copy of it.
   const foreign = shallowRef([]) // { app, left, top, right, bottom }
   const boxes = shallowRef([]) // { node, drawn: as it is drawn, depth, left, top, right, bottom }, those inside after those they are in
+  const holders = shallowRef([]) // the same, and the open page of each tab beside its button: where something can be let go
   function measure() {
     if (!paper.value) {
       return
     }
     const origin = paper.value.getBoundingClientRect()
     const parents = parentsOf(screen.arch)
-    const [found, others] = [[], []]
-    drawings((drawn, box) => {
+    const [found, rooms, others] = [[], [], []]
+    drawings((drawn, box, isRoom = false) => {
       const node = screen.later.own.get(drawn) || null
       const place = box && { left: box.left - origin.left, top: box.top - origin.top, right: box.right - origin.left, bottom: box.bottom - origin.top }
       if (place && node) {
-        found.push({ node, drawn, depth: depthOf(parents, node), ...place })
-      } else if (place && screen.later.foreign.has(drawn)) {
+        const list = isRoom ? rooms : found
+        list.push({ node, drawn, depth: depthOf(parents, node), ...place })
+      } else if (place && !isRoom && screen.later.foreign.has(drawn)) {
         others.push({ app: screen.later.foreign.get(drawn), ...place })
       }
     })
+    const inOrder = (list) => list.filter(({ node }) => placeOf(screen.arch, node)).sort((one, other) => one.depth - other.depth)
     foreign.value = others
-    boxes.value = found.filter(({ node }) => placeOf(screen.arch, node)).sort((one, other) => one.depth - other.depth)
+    boxes.value = inOrder(found)
+    holders.value = inOrder([...found, ...rooms])
   }
   const at = (event) => {
     const origin = paper.value.getBoundingClientRect()
     return { x: event.clientX - origin.left, y: event.clientY - origin.top }
   }
-  const under = (event, wanted = () => true) => boxes.value.filter((box) => inside(box, at(event)) && wanted(box.node)).pop() || null
+  const under = (event) => boxes.value.findLast((box) => inside(box, at(event))) || null
+  const holderUnder = (event, mayHold) => holders.value.findLast((box) => inside(box, at(event)) && mayHold(box.node)) || null
   const boxOf = (node) => boxes.value.find((box) => box.node === node) || null
-  return { boxes, foreign, measure, at, under, boxOf }
+  return { boxes, foreign, measure, at, under, holderUnder, boxOf }
 }
 
 // Where the line stands that shows the place: at the top of what is empty, else at the edge of the thing it comes before or after,
@@ -70,8 +76,11 @@ function lineAt(holder, target, { isBefore, isFlat, isAtLeft }) {
   return { left: target.left, right: target.right, top: edge - 2, bottom: edge + 1 }
 }
 
+// A search has three lists beside each other: what is taken from one goes back into it. Whether two things in a holder are in one list.
+const isOneList = (holder, one, other) => holder.tag !== 'search' || searchList(one) === searchList(other)
+
 // Dragging: `aim` finds the nearest place for what is dragged, which stands in `landing` until it is let go.
-function useLanding(screen, paper, { boxes, at, under, boxOf }, over) {
+function useLanding(screen, paper, { boxes, at, holderUnder, boxOf }, over) {
   const landing = shallowRef(null) // { line: {left, top, width, height}, where, at }
   const isDragged = ref(false)
   // Nothing is dragged any more.
@@ -88,8 +97,7 @@ function useLanding(screen, paper, { boxes, at, under, boxOf }, over) {
     if (node.tag === 'page') {
       return boxOf(parents.get(node) || boxes.value.map((box) => box.node).find((one) => mayHold(one, node)))
     }
-    const pageOpen = under(event, (one) => one.tag === 'page')
-    return under(event, (one) => mayHold(one, node) && !isInside(parents, one, node)) || (pageOpen && parents.get(pageOpen.node) && mayHold(pageOpen.node, node) ? pageOpen : null)
+    return holderUnder(event, (one) => mayHold(one, node) && !isInside(parents, one, node))
   }
   // A new button may be let go anywhere on the form: it goes behind the buttons there are, before what else is in their bar, or brings a
   // bar along (placing.js).
@@ -115,9 +123,7 @@ function useLanding(screen, paper, { boxes, at, under, boxOf }, over) {
     const isFlat = isRow(screen.arch, holder.node, node)
     const isMirrored = isFlat && isFromRight()
     const spot = at(event)
-    // A search has three lists beside each other: what is taken from one goes back into it.
-    const isBeside = (child) => holder.node.tag !== 'search' || searchList(child) === searchList(node)
-    const row = holder.node.children.filter((child) => child !== node && boxOf(child) && isBeside(child)).map(boxOf)
+    const row = holder.node.children.filter((child) => child !== node && boxOf(child) && isOneList(holder.node, child, node)).map(boxOf)
     const isPast = (box) => (isMirrored ? spot.x > (box.left + box.right) / 2 : spot.x < (box.left + box.right) / 2)
     const next = row.find((box) => (isFlat ? isPast(box) && spot.y < box.bottom : spot.y < (box.top + box.bottom) / 2))
     const target = next || row.at(-1)
@@ -155,20 +161,44 @@ function useMarks(screen, { boxes, foreign }, isPale) {
   // What is drawn though it is not shown for this record.
   const pale = computed(() => boxes.value.filter((box) => isPale(box.drawn)))
   const pickedBox = computed(() => shown.value.get(keyOf(screen.picked)) || null)
-  return { marks, few, locks, pale, pickedBox }
+  // What else a press can pick: all but the picked thing and what that stands in. The list in a table is picked as the table.
+  const others = computed(() => {
+    const [parents, picked] = [parentsOf(screen.arch), pickedBox.value]
+    return picked ? boxes.value.filter(({ node }) => node.tag !== 'list' && !isInside(parents, picked.node, node)) : []
+  })
+  return { marks, few, locks, pale, pickedBox, others }
 }
 
-// What stands right before and right after what is picked, where it can go past it: { before, after, isFlat: side by side }.
+const NO_CANVAS = { isDrawn: () => true, isFromRight: () => false } // everything counts, and is read from the left
+
+// What stands right before and right after what is picked, where it can go past it: { before, after, isFlat: side by side }. What is not
+// drawn is passed over: a step past it alone would show nothing.
 export function besidePicked(screen) {
   const [parents, node] = [parentsOf(screen.arch), screen.pickedNode()]
   const holder = parents.get(node)
   if (!holder || !isOpen(screen, screen.picked, 'place') || !movable(parents, node, holdsIn(screen.arch))) {
     return { before: null, after: null, isFlat: false }
   }
-  const row = holder.children.filter((child) => child.tag && (child.tag === 'field' || !screen.picked.lines))
+  const { isDrawn } = screen.onCanvas || NO_CANVAS
+  const row = holder.children.filter((child) => child === node || (child.tag && (child.tag === 'field' || !screen.picked.lines) && isOneList(holder, child, node) && isDrawn(child)))
   const at = row.indexOf(node)
   const [before, after] = [row[at - 1], row[at + 1]].map((one) => (one && placeOf(screen.arch, one) ? one : null))
   return { before, after, isFlat: isRow(screen.arch, holder, node) }
+}
+
+// The steps past those, back and on: [{ key: 'before' or 'after', icon, label, off, run }]. They say where the thing goes: on a screen
+// that is read from the right, what comes before it stands at its right.
+export function stepsOfPicked(screen) {
+  const { before, after, isFlat } = besidePicked(screen)
+  const { isFromRight } = screen.onCanvas || NO_CANVAS
+  const [toLeft, toRight] = [{ icon: 'back', label: t('To the left') }, { icon: 'on', label: t('To the right') }]
+  const sideways = () => (isFromRight() ? [toRight, toLeft] : [toLeft, toRight])
+  const [back, on] = isFlat ? sideways() : [{ icon: 'up', label: t('Up') }, { icon: 'down', label: t('Down') }]
+  const step = (where, node) => () => {
+    const [home, other] = [screen.picked, screen.homeOf(node)]
+    screen.change((changes) => moved(changes, home, where, other))
+  }
+  return [{ key: 'before', ...back, off: !before, run: step('before', before) }, { key: 'after', ...on, off: !after, run: step('after', after) }]
 }
 
 const SAID_FOR = 8 // seconds in which what was hidden can be brought back with one press
@@ -198,16 +228,22 @@ export function hideHere(screen) {
 
 // What is drawn is the screen as people see it in the end, with what comes after Studio's changes. What is pointed at, picked and
 // dragged are the elements Studio's changes left, which those drawn are translated to (after.js).
-// `paper`: a ref of the element under the glass. `drawings(add)`: calls add(element of the view, box) for everything that is drawn;
-// `pointed(event)`: before it is looked what is under the pointer, whether something is drawn elsewhere by that; `isPale(element)`:
-// whether one is drawn though it is not shown for this record.
+// `paper`: a ref of the element under the glass. `drawings(add)`: calls add(element of the view, box) for everything that is drawn, and
+// add(tab, box, true) for the open page of a tab; `pointed(event)`: before it is looked what is under the pointer, whether something is
+// drawn elsewhere by that; `isPale(element)`: whether one is drawn though it is not shown for this record.
 export function usePointing(screen, { paper, drawings, pointed = () => false, isPale = () => false }) {
   const isOnPaper = screen.kind === 'document'
   const places = useBoxes(screen, paper, drawings)
   const { foreign, measure, at, under, boxOf } = places
   const over = shallowRef(null)
   const { landing, isDragged, isFromRight, land, carried } = useLanding(screen, paper, places, over)
-  const { marks, few, locks, pale, pickedBox } = useMarks(screen, places, isPale)
+  const { marks, few, locks, pale, pickedBox, others } = useMarks(screen, places, isPale)
+  // Whether a neighbour counts for a step. Of a board one card is measured, on which an empty field has no box though other cards show it:
+  // there it is whether it is hidden. And where what is picked has no box itself, no step shows anything, and everything counts.
+  const isDrawn = (node) => {
+    const home = screen.kind === 'kanban' && screen.homeOf(node)
+    return home ? !isHidden(screen, home) : !pickedBox.value || Boolean(boxOf(node))
+  }
 
   // ---- pointing and picking ----
 
@@ -283,10 +319,11 @@ export function usePointing(screen, { paper, drawings, pointed = () => false, is
     pressed(event)
   }
 
-  // How large the screen is, between which two heights of it one sees it now, and whether it is read from the right.
+  // How large the screen is, what of it one sees now, and whether it is read from the right.
   function inSight() {
     const [own, canvas] = [paper.value, paper.value.closest('.st-canvas')].map((one) => one.getBoundingClientRect())
-    return { width: own.right - own.left, height: own.bottom - own.top, top: Math.max(0, canvas.top - own.top), bottom: Math.min(own.bottom, canvas.bottom) - own.top, fromRight: isFromRight() }
+    const seen = { left: Math.max(0, canvas.left - own.left), right: Math.min(own.right, canvas.right) - own.left, top: Math.max(0, canvas.top - own.top), bottom: Math.min(own.bottom, canvas.bottom) - own.top }
+    return { width: own.right - own.left, height: own.bottom - own.top, ...seen, fromRight: isFromRight() }
   }
 
   let watching = null
@@ -294,10 +331,11 @@ export function usePointing(screen, { paper, drawings, pointed = () => false, is
     watching = new ResizeObserver(measure)
     watching.observe(paper.value)
     measure()
+    screen.onCanvas = { isDrawn, isFromRight } // not before: which way it is read is asked of what is drawn
   })
   onBeforeUnmount(() => {
     watching.disconnect()
-    screen.dragNew = null
+    Object.assign(screen, { dragNew: null, onCanvas: null })
   })
   watch(
     () => screen.version,
@@ -309,5 +347,5 @@ export function usePointing(screen, { paper, drawings, pointed = () => false, is
   const leave = () => {
     over.value = null
   }
-  return reactive({ over, landing, isDragged, marks, few, locks, pale, pickedBox, canDrag, menu, frame, point, press, tap, hold, take, callMenu, showMenu, measure, inSight, leave })
+  return reactive({ over, landing, isDragged, marks, few, locks, pale, pickedBox, others, canDrag, menu, frame, point, press, tap, hold, take, callMenu, showMenu, measure, inSight, leave })
 }

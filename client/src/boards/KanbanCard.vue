@@ -1,7 +1,7 @@
 <script>
 // One card of a board: the view's "card" template over a record, its colour along the edge, and
 // its ⋮ menu with what the view's "menu" template offers and, where cards may move, Move to….
-import { inject, ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 
 import CatalogCount from './CatalogCount.vue'
 import KanbanNode from './KanbanNode.vue'
@@ -29,13 +29,14 @@ export default {
         }
       },
     )
-    return { CardNode, catalog, staggerOf, moving, t }
+    const presses = computed(() => Boolean(catalog) || props.parts.canOpen) // whether a press on the card itself does something
+    return { CardNode, catalog, presses, staggerOf, moving, t }
   },
 }
 </script>
 
 <template>
-  <article class="card" :class="parts.color ? `tint-${(record[parts.color] || 0) % 12}` : null" :data-id="record.id" :style="{'--i': staggerOf(at % 40)}" tabindex="0" @click="$emit('open')" @keyup.enter.self="$emit('open')">
+  <article class="card" :class="[parts.color ? `tint-${(record[parts.color] || 0) % 12}` : null, {still: !presses}]" :data-id="record.id" :style="{'--i': staggerOf(at % 40)}" :tabindex="presses ? 0 : null" @click="presses && $emit('open')" @keyup.enter.self="presses && $emit('open')">
     <component :is="CardNode" :node="parts.card" :record="record" />
     <CatalogCount v-if="catalog" :catalog="catalog" :product="record.id" :called="record.name || ''" />
     <button v-if="hasMenu" class="card-more" type="button" :title="t('More')" :aria-label="t('More')" @click.stop="$emit('menu')">⋮</button>

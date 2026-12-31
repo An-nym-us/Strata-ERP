@@ -3,9 +3,10 @@
 // stood on its screen and whom Studio kept it from. Where an app's change leaves something of that wrong, the changes that go by a
 // number alone are left out, and each thing is kept where it stands now. What is new is kept too while something kept is missing,
 // as it may be that; but not where only a group or a tab is missing that had a name, and each thing that was in it is there. What an
-// app puts into a kept part later is remembered as well, and stays kept wherever it goes then. Nothing
-// is looked for: what was open stays open, and all else is hidden. Of a printed document a part may also be printed only when its
-// record is so: such a condition goes along with its part.
+// app puts into a kept part later is remembered as well, and stays kept wherever it goes then, until it is gone from the screen while
+// all that was kept is there. A part that says nothing is found by what was in it, and what is new beside that is kept like it, also
+// where something open came there too; in doubt it is kept in each place that may be the part. Nothing is looked for: what was open stays open, and all else is hidden. Of a printed document a part
+// may also be printed only when its record is so: such a condition goes along with its part.
 // review: while nothing is missing, what is new is open: an app may show again in it what is kept (a field read through another, a
 // total in a heading), as it may on a screen that nobody arranged. Keeping a part from somebody is no right on what is in it.
 #pragma once
@@ -33,8 +34,10 @@ namespace Studio
 	// time it is there, the lists of roles it is kept to}, "gone": {key: lists}, what `Before` (the same of the version these take
 	// the place of, null for none) kept and is not there now, and what was taken off by its number, "worded": {a change of words by
 	// a number: [the key of what it is on, the lists that is kept to, and of a frame how many of its kind stand in it round the first
-	// thing that has a key]}}, the last of which older versions do not say. Null where nothing is kept.
-	// WithThingsKept adds "since": {key: lists}, what an app put into a kept part after that.
+	// thing that has a key]}, the last of which older versions do not say, "parts": [{"key", "tag", "nth", "lists", "holds": {key of a
+	// thing in it: [how many of the part's kind stand between the two, how many round the part]}}], each part that is kept itself and
+	// says nothing, or only its name, and those of its kind that are not kept, which older versions do not say either}. Null where nothing is kept.
+	// WithThingsKept adds "since": {key: lists}, what an app put into a kept part after that; once it went again it may be "gone" too.
 	FDocument ThingsOn(const FLook& Look, const FDocument& Changes, const FDocument& Before);
 
 	struct FSafeChanges
@@ -52,6 +55,7 @@ namespace Studio
 		FDocument Changes = FDocument::array(); // all of which have a place
 		FDocument Things;                       // what is remembered of it (ThingsOn)
 		bool bAll = false;                      // none was left out before
+		bool bSettled = false;                  // nobody is in the middle of changing it: what came "since" and went again is forgotten
 	};
 
 	// The changes so that they keep all that is remembered.

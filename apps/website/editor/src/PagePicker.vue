@@ -26,7 +26,7 @@ export default {
     const list = ref(null)
     const asked = ref('')
     const shown = ref(NOTHING) // what is open under one of the pages: { id, what: 'acts' or 'name', isNew: a copy just made }
-    const leaving = ref(null) // the page somebody is asked about before it is deleted
+    const leaving = ref(null) // { page, downOnly }: the one somebody is asked about before it is deleted or taken down
     const isFresh = ref(false) // nobody has touched the website yet
     onMounted(() =>
       attempt(async () => {
@@ -48,7 +48,7 @@ export default {
       asked.value = ''
       shown.value = { id, what: 'name', isNew: true }
     }
-    // The button that asked is gone with its page, so the keys go on from the list.
+    // The button that asked is not there any more, so the keys go on from the list.
     const forget = async () => {
       leaving.value = null
       shown.value = NOTHING
@@ -67,7 +67,7 @@ export default {
       <div class="ws-picker-part">
         <label v-if="isLong" class="st-find"><StudioIcon name="search" /><input type="search" :value="asked" :placeholder="t('Find a page')" :aria-label="t('Find a page')" @input="asked = $event.target.value"></label>
         <ul ref="list" class="ws-rows" tabindex="-1" :aria-label="t('Pages')">
-          <PageRow v-for="page in found" :key="page.id" :page="page" :shows="shown.id === page.id ? shown.what : ''" :is-new="shown.id === page.id && shown.isNew" @chosen="$emit('chosen', String(page.id))" @show="(what) => show(page, what)" @copied="nameCopy" @remove="leaving = page" />
+          <PageRow v-for="page in found" :key="page.id" :page="page" :shows="shown.id === page.id ? shown.what : ''" :is-new="shown.id === page.id && shown.isNew" @chosen="$emit('chosen', String(page.id))" @show="(what) => show(page, what)" @copied="nameCopy" @down="leaving = {page, downOnly: true}" @remove="leaving = {page, downOnly: false}" />
         </ul>
         <p v-if="pages.length && !found.length" class="st-hint" role="status">{{ t('No page is called that.') }}</p>
         <NewPage @chosen="$emit('chosen', $event)" />
@@ -79,6 +79,6 @@ export default {
       </div>
     </div>
     <FirstWebsite v-if="!isFresh" @chosen="$emit('chosen', $event)" />
-    <DeletePage v-if="leaving" :page="leaving" @close="leaving = null" @gone="forget" />
+    <DeletePage v-if="leaving" v-bind="leaving" @close="leaving = null" @gone="forget" />
   </div>
 </template>

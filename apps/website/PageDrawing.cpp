@@ -84,7 +84,7 @@ namespace
 		{
 			Sizes.emplace_back(Page.Get("content").AsStr().size(), Page.Id());
 		}
-		std::ranges::stable_sort(Sizes, std::greater());
+		std::ranges::stable_sort(Sizes, std::greater<>());
 		Sizes.resize(std::min(Sizes.size(), Most)); // untested: it only keeps the work small
 		std::vector<st_id> Out;
 		std::ranges::transform(Sizes, std::back_inserter(Out), &std::pair<size_t, st_id>::second);

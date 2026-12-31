@@ -3,12 +3,13 @@
 import { written } from '../views/pyexpr.js'
 import { toneOf } from '../shared/states.js'
 import { formatGroup } from '../shared/words.js'
-import { fieldNames } from '../views/views.js'
+import { fieldNames, isOff } from '../views/views.js'
 
 export const PAGE = 40 // cards a column starts with, and how many more come as one scrolls
 
 // What the view says: { card, menu: their elements, fields: the names it needs, groupBy, color,
-// progress: { field, tones, sum } | null, opens: the action a card opens or '', quick }.
+// progress: { field, tones, sum } | null, opens: the action a card opens or '', canOpen: whether a press on one
+// opens anything (can_open="0": only its own buttons do something), quick }.
 export function boardParts(arch, fields) {
   const part = (name) => arch.children.find((node) => node.tag === name) || null
   const card = part('card') || { tag: 'card', attrs: {}, children: [{ tag: 'field', attrs: { name: 'name' }, children: [] }] }
@@ -24,7 +25,6 @@ export function boardParts(arch, fields) {
   if (color) {
     names.add(color)
   }
-  const off = (value) => ['0', 'false', 'False'].includes(value)
   return {
     card,
     menu: part('menu'),
@@ -34,9 +34,10 @@ export function boardParts(arch, fields) {
     progress,
     catalogOf: arch.attrs.catalog_of || '',
     opens: arch.attrs.type === 'action' ? arch.attrs.action || '' : '',
-    quick: !off(arch.attrs.quick_create),
-    newColumns: !off(arch.attrs.group_create),
-    draggable: !off(arch.attrs.records_draggable),
+    canOpen: !isOff(arch.attrs.can_open),
+    quick: !isOff(arch.attrs.quick_create),
+    newColumns: !isOff(arch.attrs.group_create),
+    draggable: !isOff(arch.attrs.records_draggable),
   }
 }
 

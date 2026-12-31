@@ -514,7 +514,7 @@ async function panelOfScreen() {
   const [, template] = /<template>([\s\S]*)<\/template>/u.exec(source('screens/ScreenEdit.vue'))
   const render = compile(template.replace('v-model="find"', '')) // which asks for a real input
   const drawn = await partOf(new URL('../../apps/studio/editor/src/screens/ScreenEdit.vue', import.meta.url).href, { ...Object.fromEntries(parts.map((name) => [`../kit/${name}.vue`, moduleOf('export default {}')])), './ButtonWork.vue': moduleOf('export default {}'), '../kit/own-side.js': openSide, vue, '@client/shared/texts.js': texts, '@client/charts/measures.js': real('charts/measures.js') })
-  const panel = { ...drawn, render, components: Object.fromEntries(['ButtonWork', 'FieldLook', 'FilterRules', 'LineColumns', 'OnlyWhen'].map((name) => [name, () => ''])) }
+  const panel = { ...drawn, render, components: Object.fromEntries(['ButtonWork', 'FieldLook', 'FilterRules', 'LineColumns', 'OnlyWhen', 'ScreenSettings'].map((name) => [name, () => ''])) }
   return (screen) => {
     globalThis.side = screen
     const app = createApp(panel)
@@ -540,6 +540,11 @@ test('the panel moves what stands side by side to the left and right, and all el
     return ['To the left', 'To the right', 'Up', 'Down'].filter((way) => words.includes(way)).join()
   })
   assert.deepEqual(ways, ['To the left,To the right', 'To the left,To the right', 'Up,Down'])
+  screen.pick(header.children[1])
+  const isLeftFirst = () => says(screen).indexOf('To the left') < says(screen).indexOf('To the right')
+  assert.equal(isLeftFirst(), true)
+  screen.onCanvas = { isDrawn: () => true, isFromRight: () => true }
+  assert.equal(isLeftFirst(), false, 'the step back leads to the right there')
 })
 
 test('the panel says that nobody sees what is kept to roles that are all gone', async () => {
@@ -1676,7 +1681,7 @@ const partStubs = () => boardStubs({
   ...Object.fromEntries(PARTS.map((name) => [`../${name}.vue`, PLAIN_PART])),
   '../screens/FilterRules.vue': moduleOf("export default { inheritAttrs: false, props: { model: String }, render() { return 'The rules of ' + this.model } }"),
   '../kit/PickList.vue': moduleOf("export default { props: { things: Array }, emits: ['pick'], render() { return 'Choose: ' + this.things.map((one) => one.label).join(', ') } }"),
-  ...Object.fromEntries(['./TakeDashboard.vue', './NumberTile.vue', './RecordsTile.vue', './OnlyWhen.vue', './FieldLook.vue', './LineColumns.vue'].map((name) => [name, moduleOf('export default { render: () => null }')])),
+  ...Object.fromEntries(['./TakeDashboard.vue', './NumberTile.vue', './RecordsTile.vue', './OnlyWhen.vue', './FieldLook.vue', './LineColumns.vue', './ScreenSettings.vue'].map((name) => [name, moduleOf('export default { render: () => null }')])),
 })
 async function partOfBoard(name) {
   await loadScreens()
@@ -2522,10 +2527,11 @@ async function boardCanvas(columns) {
     ...partStubs(),
     '@client/shared/store.js': moduleOf(`export * from '${store}'\nexport const state = {}`),
     '../kit/dragging.js': moduleOf(`export { glassPresses } from '${new URL('../kit/dragging.js', DASHBOARDS)}'\nexport const takeUp = (...given) => globalThis.takenUp(...given)`),
+    './today.js': moduleOf('export const useToday = () => ({ value: 0 })'),
     vue: moduleOf(`export * from '${vue}'\nexport const onMounted = () => {}\nexport const onBeforeUnmount = () => {}`),
   }
   const canvas = setUp(await partOf(new URL('DashboardCanvas.vue', DASHBOARDS).href, own), board)
-  canvas.paper.value = { getBoundingClientRect: () => ({ left: 0, top: 0, right: 1200, bottom: 600 }), closest: () => null }
+  canvas.paper.value = { getBoundingClientRect: () => ({ left: 0, top: 0, right: 1200, bottom: 600 }), closest: () => null, querySelector: () => null }
   Object.assign(canvas.seen, { on: { id: 'grid', grid: { left: 0, top: 0, right: 1200, bottom: 600 }, tracks: [30, 30], gap: 0, usual: 30, columns }, tiles: [{ id: 'a', box: { left: 0, top: 0, right: 400, bottom: 60 } }] })
   return { board, canvas, taken }
 }
@@ -2670,7 +2676,7 @@ async function drawTile(tile, answer, slow = 0) {
       clock += slow
       return answer()
     }
-    return { state: { lit: new Set() }, follow, begin: () => (live.begun += 1), ask }
+    return { state: { lit: new Set() }, follow, begin: () => (live.begun += 1), overtake() {}, ask }
   }
   const own = (name) => import.meta.resolve(name)
   const component = await loadComponent(new URL('DashboardTile.vue', DASHBOARDS), {
@@ -3555,6 +3561,8 @@ test('what an app wrote is read where it is one row of comparisons, and else sai
   assert.deepEqual(when("parent.state == 'sale'", fields).when, 'Status is Order')
   assert.deepEqual(when("(state == 'sale' and name) or context.get('x') or parent.amount or state", fields), { when: '', from: 'Status, Number, from where the screen was opened, Total' })
   assert.deepEqual(when('gone == 1'), { when: '', from: 'gone' })
+  assert.deepEqual(['amount', 'not amount', 'amount == 0', 'parent.amount'].map((text) => when(text, fields).when), ['Total is not 0', 'Total is 0', 'Total is equal to 0.00', 'Total is not 0'], 'a number always has something in it')
+  assert.deepEqual(['not id', 'id or amount', 'id == 5'].map((text) => when(text)), [{ when: 'it is not saved yet', from: '' }, { when: 'it is saved or Total is not 0', from: '' }, { when: '', from: 'id' }])
 })
 
 test('the rows of rules take choices and records, and empty what fits another question no more', async () => {

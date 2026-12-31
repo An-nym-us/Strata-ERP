@@ -113,13 +113,11 @@ namespace
 		Run("storage: a column is changed only when the check made in its transaction says nothing against it", []
 		{
 			const FChangeWorld World;
-			CHECK_ERROR("not this one", World.Change(FChangeWorld::To(ST_F_CHAR), []
-			{ throw FError("not this one"); }));
+			CHECK_ERROR("not this one", World.Change(FChangeWorld::To(ST_F_CHAR), Throwing(FError("not this one"))));
 			World.Store->Rollback();
 			CHECK(World.Sort() == EColumnSort::Whole);
 			// Without a transaction around it, it has one of its own, which is over with it.
-			CHECK_ERROR("nor this one", World.Store->ChangeColumn(FChangeWorld::To(ST_F_CHAR), []
-			{ throw FError("nor this one"); }));
+			CHECK_ERROR("nor this one", World.Store->ChangeColumn(FChangeWorld::To(ST_F_CHAR), Throwing(FError("nor this one"))));
 			CHECK(LocksHeld(World.Where, ChangedTable).empty());
 			World.Store->ChangeColumn(FChangeWorld::To(ST_F_CHAR), []() noexcept {});
 			CHECK(MakeStore(World.Where)->ColumnSorts().at(ChangedTable).at(ChangedColumn) == EColumnSort::Text);

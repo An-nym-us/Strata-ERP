@@ -245,6 +245,17 @@ test('a goal is taken as its maker types it, and only where it is one', async ()
   }
 })
 
+test('what is wrong with the goal of one tile is not said of the next one', async () => {
+  const board = await opened([numberAt(), numberAt({ id: 'n2', col: 5 })])
+  board.pick('n1')
+  const panel = await panelOf(board)
+  panel.typeGoal('x')
+  assert.deepEqual([panel.isNoGoal.value, panel.goal.value], [true, 'x'])
+  board.pick('n2')
+  await settlePromises(20)
+  assert.deepEqual([panel.isNoGoal.value, panel.goal.value], [false, ''])
+})
+
 test('the panel says by which fields a tile can follow, and keeps one that is gone or further away in sight', async () => {
   const filters = [{ id: 'fwhen', kind: 'date' }, { id: 'fgone', kind: 'text' }]
   const board = await opened([numberAt({ follows: [{ filter: 'fgone', field: 'away' }] })])
@@ -299,6 +310,16 @@ test('what readers can choose is added with the tiles that follow, and taken off
   board.takeFilterOff(board.filters[0].id)
   assert.deepEqual(['filters' in board.draft.content, board.items.some((tile) => 'follows' in tile)], [false, false])
   assert.deepEqual(contentOf(board).items[1], plain.items[1], 'nothing is left of it')
+})
+
+test('what was done while the fields of a new filter were looked for is not taken back by it', async () => {
+  const board = await opened([numberAt()])
+  const adding = board.addFilter('date', null)
+  board.sayAbout({ name: 'Other' })
+  await adding
+  assert.deepEqual([contentOf(board).name, board.filters.length], ['Other', 0])
+  await board.addFilter('date', null)
+  assert.deepEqual([contentOf(board).name, board.filters.length], ['Other', 1])
 })
 
 test('five things can be chosen and no more, and a new tile follows them by itself', async () => {
@@ -406,9 +427,33 @@ test('every choice of the panel is told of when it changes', () => {
   }
 })
 
+const STYLES = readFileSync(new URL('../../apps/studio/editor/src/dashboards/dashboard.css', import.meta.url), 'utf8')
+// What the styles say of a selector, as { property: value }; `within`: of the block that begins so, where it is not said for all.
+function styleOf(selector, within = '') {
+  const [, block] = within ? STYLES.split(within) : ['', STYLES]
+  const [rules] = within ? block.split('\n}') : [block]
+  const line = rules.split('\n').find((one) => one.trim().startsWith(`${selector} {`))
+  assert.ok(line, selector)
+  return Object.fromEntries(/\{([^}]*)\}/u.exec(line)[1].split(';').filter((one) => one.trim()).map((one) => one.split(':').map((part) => part.trim())))
+}
+
 test('no word of a short list is cut that has room in a column, and no number at all', () => {
-  const css = readFileSync(new URL('../../apps/studio/editor/src/dashboards/dashboard.css', import.meta.url), 'utf8')
-  const lines = css.split('\n').filter((line) => line.trim().startsWith('.ds-records'))
+  const lines = STYLES.split('\n').filter((line) => line.trim().startsWith('.ds-records'))
   assert.ok(lines.every((line) => !line.includes('anywhere')))
   assert.ok(lines.some((line) => /^\.ds-records td\.number \{ white-space: nowrap; \}$/u.test(line)))
+})
+
+test('on a narrow page the name of a filter makes room for what is chosen, and what a tile does not follow is said in full', () => {
+  const [name, value] = [styleOf('.ds-choose span'), styleOf('.ds-choose b')]
+  assert.deepEqual(styleOf('.ds-choose :is(span, b)'), { overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' })
+  const shrinks = ({ flex }) => Number(flex.split(' ')[1])
+  assert.ok(shrinks(name) >= 1000 * shrinks(value), 'the name is cut first')
+  assert.ok(parseFloat(name['min-width']) > 0 && parseFloat(value['min-width']) > 0, 'and something is left of both')
+  const aside = styleOf('.ds-aside', '@container ds-board (max-width: 700px) {')
+  assert.deepEqual([aside['white-space'], aside['overflow-wrap']], ['normal', 'anywhere'])
+})
+
+test('a change for the worse is red, also under a number, where all else is grey', () => {
+  const colourOf = (selector) => styleOf(selector).color
+  assert.deepEqual([colourOf('.ds-number > span'), colourOf('.ds-number > .change-less')], ['var(--ink-soft)', 'var(--danger)'])
 })

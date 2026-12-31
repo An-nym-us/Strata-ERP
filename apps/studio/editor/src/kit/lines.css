@@ -5,5 +5,7 @@
 @media (pointer: coarse) { .st-grip { width: 36px; height: 36px; } }
 /* It takes no room, so that nothing moves away under the pointer. */
 .st-line-landing { height: 2px; margin-block: -1px; margin-inline: 0; border-radius: 1px; background: var(--accent); pointer-events: none; }
+/* A link beside buttons that looks like one of them (PublishDialog.vue): no line under its words, and they stand in its middle. */
+.btn.st-link-as-button { display: inline-flex; align-items: center; text-decoration: none; }
 /* What only readers hear. */
 .st-only-read { position: absolute; inset-inline-start: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

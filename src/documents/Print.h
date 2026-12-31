@@ -9,11 +9,13 @@
 //       <field name="note"/>   <p>Thank you for your order.</p>
 //   </document>
 //
-// What is empty is left out, and so is an element whose domain the record does not meet. There is no code in it.
+// What is empty is left out, and so is an element whose domain the record does not meet. There is no code in it. The whole
+// format, with words of every look, notes, columns, pictures and tables of one's own, is in docs/DOCUMENTS.md.
 #pragma once
 
 #include "Strata/Sdk.h"
 #include "documents/Document.h"
+#include "documents/StoredPictures.h"
 
 namespace Strata::Documents
 {
@@ -37,5 +39,7 @@ namespace Strata::Documents
 
 	// One record's words before they are drawn, read in the language of whoever gets it.
 	FDocument Fill(const FRecordset& Record, const std::string& Layout);
+	// The same of one of several in a file, which share the pictures they show.
+	FDocument Fill(const FRecordset& Record, const std::string& Layout, FPictureShelf& Shelf);
 
 } // namespace Strata::Documents

@@ -1,11 +1,13 @@
 // Reading how a sheet of labels is divided, and drawing what stands on each (Labels.h).
 #include "documents/Labels.h"
 #include "Strata/Sdk.h"
-#include "basics/Text.h"
 #include "documents/Barcode.h"
+#include "documents/BlockDrawing.h"
 #include "documents/Document.h"
+#include "documents/LayoutValues.h"
 #include "documents/Pages.h"
 #include "documents/Paper.h"
+#include "documents/SquareCode.h"
 
 #include <pugixml.hpp>
 
@@ -25,31 +27,17 @@ namespace Strata::Documents
 	namespace
 	{
 
-		constexpr double PointsPerMillimetre = 72 / 25.4;
 		constexpr uint32_t MostAcross = 10, MostDown = 40;
 		constexpr uint32_t LeastPaper = 10, MostPaper = 1200; // millimetres
 		// What office printers leave white of a sheet, and sheets of stickers with it.
 		constexpr double SheetTop = 14 * PointsPerMillimetre, SheetSide = 3 * PointsPerMillimetre;
-
-		// "4x12": two whole numbers from `Least` to their most.
-		std::optional<std::pair<uint32_t, uint32_t>> PairIn(std::string_view Said, uint32_t Least, uint32_t MostFirst, uint32_t MostSecond) noexcept
-		{
-			const size_t Between = std::min(Said.find('x'), Said.size());
-			const int64_t First = Core::WholeNumber(Said.substr(0, Between)).value_or(0);
-			const int64_t Second = Core::WholeNumber(Said.substr(std::min(Between + 1, Said.size()))).value_or(0);
-			if (std::cmp_less(std::min(First, Second), Least) || std::cmp_greater(First, MostFirst) || std::cmp_greater(Second, MostSecond))
-			{
-				return std::nullopt;
-			}
-			return std::pair(NumberCutTo<uint32_t>(First), NumberCutTo<uint32_t>(Second)); // nothing is cut: both were just seen to fit
-		}
 
 		// One label: everything in the middle, from the top down, as far as there is room.
 		class FLabelDrawing
 		{
 		public:
 			FLabelDrawing(IPaper& InPaper, double InFromLeft, double InTop, double InWidth, double InHeight) noexcept
-				: Paper(InPaper), FromLeft(InFromLeft + Beside), Width(InWidth - (2 * Beside)), Height(InHeight), Down(InTop + 3), Bottom(InTop + InHeight - 2)
+				: Paper(InPaper), FromLeft(InFromLeft + Beside), Width(std::max(InWidth - (2 * Beside), 0.0)), Height(InHeight), Down(InTop + 3), Bottom(InTop + InHeight - 2)
 			{
 			}
 
@@ -62,9 +50,17 @@ namespace Strata::Documents
 					{
 						DrawCode(Part.Text);
 					}
-					else if (Part.Kind == FPart::EKind::Table)
+					else if (Part.Kind == FPart::EKind::Table || Part.Kind == FPart::EKind::Grid)
 					{
 						throw FError("a label has no room for a table: its layout holds one");
+					}
+					else if (Part.Kind == FPart::EKind::Blocks)
+					{
+						for (const FBlocks& Column : Part.Beside)
+						{
+							std::ranges::for_each(Column, [this](const FBlock& Block)
+							{ DrawBlock(Block); });
+						}
 					}
 					else
 					{
@@ -111,6 +107,35 @@ namespace Strata::Documents
 					Down += Tall + 1;
 				}
 				Write(Text, {.Size = Letters(), .bBold = false, .Color = Ink}, 1);
+			}
+
+			// A picture or a square code as large as it is to be and there is room for, or the words of anything else, all of one look.
+			void DrawBlock(const FBlock& Block)
+			{
+				const double Room = std::max(Bottom - Down, 0.0);
+				if (Block.Picture)
+				{
+					const FPlaced Placed = PlacedIn(Block, Width, Room);
+					if (Placed.Width * Placed.Height <= 0) // no room is left for it
+					{
+						return;
+					}
+					Paper.get().DrawPicture(*Block.Picture, FromLeft + ((Width - Placed.Width) / 2), Down, Placed.Width, Placed.Height);
+					Down += Placed.Height + 1;
+					return;
+				}
+				std::string Text;
+				for (const FRun& Run : Block.Words.Runs)
+				{
+					Text += Run.Text;
+				}
+				const double Side = Block.Kind == FBlock::EKind::Square ? std::min({Block.Width, Width, Room}) : 0;
+				if (DrawSquareCode(Paper, Text, FromLeft + ((Width - Side) / 2), Down, Side))
+				{
+					Down += Side;
+					return;
+				}
+				Write(Block.Mark + Text, {.Size = Letters(), .bBold = Block.Heading > 0, .Color = Ink}, Height < 130 ? 1 : 4);
 			}
 		};
 

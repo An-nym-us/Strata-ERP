@@ -18,6 +18,7 @@ import { clipboardOnPage } from './clipboard-on-page.js'
 import { pageDifferences, sharedDifferences } from './differences.js'
 import { pairDrafts } from './drafts.js'
 import { lookingOver } from './looking-over.js'
+import { LOOKS } from './looks.js'
 import { MOST_ENTRIES } from './menu-lines.js'
 import { kindOf, kindsWith } from './parts.js'
 import { pictureDrops } from './picture-drops.js'
@@ -243,7 +244,8 @@ export function side() {
 
     // ---- what is picked ----
 
-    theme: () => draft.shared.content.theme,
+    // The look of the website, or the first one there is while no page was opened yet, as during the questions to a first website.
+    theme: () => draft.shared.content?.theme || LOOKS[0].theme,
     inFooter: (id) => draft.shared.content.footer.some((section) => section.id === id),
     // The sections beside this one: those of the page, or those of the footer.
     sectionsBeside: (id) => (site.inFooter(id) ? draft.shared.content.footer : draft.page.content.sections),

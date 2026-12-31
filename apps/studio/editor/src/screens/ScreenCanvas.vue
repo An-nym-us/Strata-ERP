@@ -132,6 +132,17 @@ export default {
       hasCard.value = Boolean(card)
       return card
     }
+    // A tab is drawn by its notebook: its own box is the button. What is let go on the open page stands in the tab as well.
+    function addTabs(add, notebook, element) {
+      const pages = notebook.children.filter((child) => child.tag === 'page' && isTabThere(child))
+      const buttons = [...element.querySelectorAll(':scope > .tabs > .tab')].slice(0, pages.length)
+      buttons.forEach((button, at) => {
+        add(pages[at], button.getBoundingClientRect())
+        if (button.matches('.on')) {
+          add(pages[at], around([...element.querySelectorAll(':scope > .tab-page')]), true)
+        }
+      })
+    }
     function drawings(add) {
       if (screen.kind === 'list') {
         addColumns(add, seen(), [paper.value])
@@ -141,9 +152,7 @@ export default {
         const elements = onCard ? all.filter((element) => onCard.contains(element)) : all
         add(node, node.tag === 'card' ? onCard && elements.length && onCard.getBoundingClientRect() : around(elements))
         if (node.tag === 'notebook' && elements.length) {
-          // A tab is drawn by its notebook: its own box is the button.
-          const pages = node.children.filter((child) => child.tag === 'page' && isTabThere(child))
-          elements[0].querySelectorAll(':scope > .tabs > .tab').forEach((button, at) => pages[at] && add(pages[at], button.getBoundingClientRect()))
+          addTabs(add, node, elements[0])
         }
         const lines = screen.kind === 'form' && node.tag === 'field' && node.children.find((child) => child.tag === 'list')
         if (lines) {
@@ -168,6 +177,7 @@ export default {
         pointing.measure()
       },
     )
+    watch(() => screen.version, openTabs, { immediate: true }) // what is new is picked before it is drawn, and so is what still was from before
 
     // A list, a board or the lines on a form get their records after they are drawn: measured again when something in them came or went.
     let isWaiting = false

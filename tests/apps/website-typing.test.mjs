@@ -826,6 +826,12 @@ test('the room between the header and the footer is measured with the page', asy
   contentDocument.querySelector('main').getBoundingClientRect = () => middle
   canvas.page.measure()
   assert.deepEqual(seen.middle, middle)
+  // A frame whose page is not there yet, and a canvas that goes away: its size is heard of all the same.
+  contentDocument.querySelector = () => null
+  canvas.page.measure()
+  canvas.frame.value = null
+  canvas.page.measure()
+  assert.deepEqual(seen.middle, middle)
 })
 
 test('of two looks that come one after the other the newest stays, whichever arrives first', async () => {

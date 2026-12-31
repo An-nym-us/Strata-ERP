@@ -30,7 +30,7 @@ namespace Variants
 	struct FOption
 	{
 		st_id Id = 0;
-		std::string Name, Color, SecondColor;
+		std::string Name{}, Color{}, SecondColor{};
 		double Extra = 0;
 		bool bOffered = true;
 		FReach GoesWith{}; // worked out by FChoosing
@@ -50,22 +50,22 @@ namespace Variants
 	// What a search for a whole combination came to: one, that there is none, or nothing before its steps ran out.
 	struct FFound
 	{
-		std::optional<FPicked> Whole;
+		std::optional<FPicked> Whole{};
 		bool bGaveUp = false;
 	};
 	// What is said of a value: whether it can be had at all, whether it can be now, and why not.
 	struct FJudged
 	{
 		bool bThere = false, bPossible = false;
-		std::string Why;
-		FFound Now; // a whole combination with it and what is chosen above
+		std::string Why{};
+		FFound Now{}; // a whole combination with it and what is chosen above
 	};
 	// What can be chosen now. Something is chosen of every attribute, unless nothing at all can be had.
 	struct FChoices
 	{
-		std::vector<std::vector<FJudged>> Judged; // of each attribute, each value
-		std::vector<FPlace> Chosen;
-		std::vector<std::string> Changes; // sentences on what was asked for and is not possible
+		std::vector<std::vector<FJudged>> Judged{}; // of each attribute, each value
+		std::vector<FPlace> Chosen{};
+		std::vector<std::string> Changes{}; // sentences on what was asked for and is not possible
 	};
 
 	class FChoosing
@@ -117,7 +117,7 @@ namespace Variants
 
 		std::vector<FQuestion> Asked;
 		FReach Offered{};
-		std::set<FPicked> Barred;
-		std::optional<std::vector<FPicked>> Only;
+		std::set<FPicked> Barred{};
+		std::optional<std::vector<FPicked>> Only{};
 	};
 } // namespace Variants

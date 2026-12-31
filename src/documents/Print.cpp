@@ -3,8 +3,10 @@
 #include "Strata/Base.h"
 #include "documents/Document.h"
 #include "documents/Labels.h"
+#include "documents/LayoutValues.h"
 #include "documents/Paper.h"
 #include "documents/Print.h"
+#include "documents/StoredPictures.h"
 
 #include "Strata/BaseModels.h"
 #include "basics/WorkMeasure.h"
@@ -32,7 +34,6 @@ namespace Strata::Documents
 	{
 
 		constexpr uint32_t MostAtOnce = 200; // records in one file
-		constexpr double PointsPerMillimetre = 72 / 25.4;
 
 		// A name a file can have on every system.
 		std::string FileNameOf(std::string Name)
@@ -44,11 +45,12 @@ namespace Strata::Documents
 			return Name + ".pdf";
 		}
 
-		// The language of whoever gets the document, where the layout says whose it is and that is known.
+		// The language of whoever gets the document, where the layout says whose it is and that is known to whoever prints: read as
+		// them, or the language of the paper would tell what a hidden field holds.
 		FValue LanguageOf(const FRecordset& Record, const pugi::xml_node& Root)
 		{
 			const std::string Path = Root.attribute("lang").value();
-			const std::string_view Said = Path.empty() ? std::string_view() : Base::Worded(Record.Sudo(), Path);
+			const std::string_view Said = Path.empty() ? std::string_view() : Base::Worded(Record, Path);
 			return Said.empty() ? Record.Env().Context("lang") : FValue(Said);
 		}
 
@@ -71,6 +73,7 @@ namespace Strata::Documents
 			const auto [Width, Height] = Sheet.Paper ? *Sheet.Paper : PaperOf(Company);
 			uint64_t Labels = 0;
 			std::map<std::string, std::string, std::less<>> Layouts; // by language
+			FPictureShelf Shelf;                                     // kept until the end: a picture is put in the file once
 			std::vector<FDocument> Documents;
 			for (const FRecordset&& Record : Records)
 			{
@@ -81,7 +84,7 @@ namespace Strata::Documents
 				{
 					Layouts.emplace(Spoken, LayoutFor(Records, Layout));
 				}
-				Documents.push_back(Fill(Record, Layouts.at(Spoken)));
+				Documents.push_back(Fill(Record, Layouts.at(Spoken), Shelf));
 				Labels += Documents.back().Copies;
 			}
 			if (Labels == 0 || Labels > MostLabels)
@@ -127,6 +130,7 @@ namespace Strata::Documents
 		RequireNoMore(Records, Records.IsEmpty() ? MostAtOnce : MostLabels); // how many of its layout is asked below
 		Records.CheckAccess(EPerm::Read);                                    // untested: the layout is read next, through GetView on these records, which asks the same and says the same
 		std::map<st_id, FSender> Senders;                                    // kept until the end: a logo is put in the file once
+		FPictureShelf Shelf;                                                 // and so is any other picture
 		const FRecordset First = CompanyOf(Records[0]);                      // the paper the file starts with; each record sets its own below
 		const auto [Width, Height] = PaperOf(First);
 		FPdfPaper Paper(Width * PointsPerMillimetre, Height * PointsPerMillimetre, LookOf(First).Letters);
@@ -147,12 +151,12 @@ namespace Strata::Documents
 		{
 			const FRecordset Company = CompanyOf(Record);
 			const FLook Look = LookOf(Company);
-			const auto [RecordWidth, RecordHeight] = PaperOf(Company);
-			Paper.Width = RecordWidth * PointsPerMillimetre;
-			Paper.Height = RecordHeight * PointsPerMillimetre;
 			Paper.SetLetters(Look.Letters);
 			const FContextScope Scope = Record.Env().WithContext({{"lang", LanguageOf(Record, Asked.document_element())}});
-			const FDocument Document = Fill(Record, LayoutFor(Records, Layout));
+			const FDocument Document = Fill(Record, LayoutFor(Records, Layout), Shelf);
+			const auto [RecordWidth, RecordHeight] = SizeOfSheet(Document.Sheet, PaperOf(Company));
+			Paper.Width = RecordWidth * PointsPerMillimetre;
+			Paper.Height = RecordHeight * PointsPerMillimetre;
 			if (!Senders.contains(Company.Id())) // untested (always so): the same company read again is the same, only slower
 			{
 				Senders.emplace(Company.Id(), SenderOf(Company));

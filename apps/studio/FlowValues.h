@@ -19,7 +19,7 @@ namespace Studio
 	inline bool IsOpenToFlows(std::string_view Model)
 	{
 		static constexpr std::array<std::string_view, 9> Closed{{"ir.", "res.users", "res.groups", "res.config", "res.company", "mail.", "fetchmail.", "studio.", "website.page"}};
-		return Model != "website" && std::ranges::none_of(Closed, [&](std::string_view Start)
+		return Model != "website" && std::ranges::none_of(Closed, [&](std::string_view Start) noexcept
 		{ return Model.starts_with(Start); });
 	}
 

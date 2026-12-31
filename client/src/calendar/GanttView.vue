@@ -17,7 +17,7 @@ import { rowChange } from './changes.js'
 import { useLinks } from './gantt-links.js'
 import { isDone } from './plan.js'
 import { usePlan } from './plan-reader.js'
-import { DAY, HOUR, SCALES, SNAPS, dayOf, divisions, faceFrom, firstTimesOf, firstWeekday, ganttRows, namedEvery, scrolledTo, spanText } from './timeline.js'
+import { DAY, HOUR, SCALES, dayOf, divisions, faceFrom, firstTimesOf, firstWeekday, ganttRows, namedEvery, scrolledTo, snapAt, spanText } from './timeline.js'
 import { useTimes } from './times.js'
 import { formatGroup } from '../shared/words.js'
 import { givenForLife } from '../shared/for-life.js'
@@ -234,7 +234,7 @@ export default {
       if (!may.create) {
         return
       }
-      const snap = days ? DAY : SNAPS[scale.value]
+      const snap = days ? DAY : snapAt(parts, scale.value)
       const from = Math.floor(faceAt(press.clientX) / snap) * snap
       let to = { start: from, stop: from + snap, whole: days }
       const rest = () => (marked.value = null)

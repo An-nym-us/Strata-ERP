@@ -36,7 +36,7 @@ namespace
 		FTrying& operator=(FTrying&&) = delete;
 		~FTrying() = default;
 
-		FDocument Path = FDocument::object(), Said = FDocument::array(), Trouble;
+		FDocument Path = FDocument::object(), Said = FDocument::array(), Trouble{};
 
 		// Whether the record is one of those these conditions are about; without any, every record is.
 		bool Meets(const FDocument& Rules) const

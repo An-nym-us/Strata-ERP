@@ -19,7 +19,7 @@ namespace Website
 	// A language of the website: how addresses and browsers call it ("fr", "pt_BR"), and what it calls itself.
 	struct FLanguage
 	{
-		std::string Code, Name;
+		std::string Code{}, Name{};
 	};
 	// The languages of the website, the one its pages are written in first; none where there is that one alone.
 	std::vector<FLanguage> LanguagesOf(const Studio::FDocument& Site);

@@ -216,10 +216,46 @@ namespace
 		});
 	}
 
+	void TakenDownTests()
+	{
+		Run("website removal: a page that is only taken down leaves the menu where that is wanted, for visitors and in one's own draft, and is still there", []
+		{
+			const FWebsiteWorld World;
+			const st_id Rides = MakePage(World, "Rides", "rides");
+			World.Release(Rides, GoodContent(), 0);
+			const FJsonDoc Shared = WithMenu(World, R"([{"id": "m1", "title": "Rides", "to": "/site/rides"}, {"id": "m2", "title": "Home", "to": "/site"}])");
+			World.Share(Shared, 0);
+			FJsonDoc Drafted = Shared;
+			Drafted["copyright"] = "Only drafted";
+			CHECK_EQ(KeepShared(World.Writer, World.Site, Drafted, 1).Status, 200);
+			const auto TakeDown = [&](const Server::FHeaders& Who, const FJsonDoc& Context)
+			{ return On(Who, "website.page", "call/take_down", {{"ids", {Rides}}, {"args", FJsonDoc::array()}, {"context", Context}}).Status; };
+			const auto WorkNow = [&]
+			{ return FJsonDoc::parse(AskShared(World.Writer, "work_on", FJsonDoc::array({World.Site})).Text("result")); };
+
+			CHECK_EQ(TakeDown(World.Reader, {{"leaves_menu", true}}), 403);
+			CHECK_EQ(Visit("/site/rides").Status, 200);
+			CHECK_EQ(TakeDown(World.Writer, FJsonDoc::object()), 200);
+			CHECK_EQ(Visit("/site/rides").Status, 404);
+			CHECK_EQ(WorkNow().at("published").get<int>(), 1); // nobody asked for the menu
+			CHECK_EQ(WorkNow().at("content").at("menu").size(), size_t{2});
+
+			CHECK_EQ(TakeDown(World.Writer, {{"leaves_menu", true}}), 200);
+			const FJsonDoc Work = WorkNow();
+			const FJsonDoc Left = ParseJson(R"([{"id": "m2", "title": "Home", "to": "/site"}])");
+			CHECK_EQ(Work.at("content").at("menu"), Left);
+			CHECK_EQ(Work.at("draft").at("content").at("menu"), Left);
+			CHECK_EQ(Work.at("draft").at("content").at("copyright"), FJsonDoc("Only drafted"));
+			CHECK_EQ(Work.at("history").at(0).at("note"), FJsonDoc("Taken out of the menu, as the page was taken down: Rides"));
+			CHECK_EQ(On(World.Writer, "website.page", "count", {{"domain", FJsonDoc::array()}}).Body.at("count").get<int>(), 2);
+		});
+	}
+
 	void AppsWebsiteRemovalTestsEach()
 	{
 		AskedTests();
 		DeletedTests();
+		TakenDownTests();
 	}
 } // namespace
 

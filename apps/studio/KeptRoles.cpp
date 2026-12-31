@@ -376,11 +376,8 @@ Studio::FDocument Studio::WithRolesThere(const FRecordset& View, const FLook& Lo
 {
 	FDocument Changes = Asked;
 	const std::vector<FDocument> New = KeptAnew(View, Look, Changes);
-	if (New.empty())
-	{
-		return Changes;
-	}
-	const FDocument Published = KeptIn(PublishedOn(View, 1), Look, New);
+	// untested (always so): without any all changes stay as they are, and it only spares reading what was published
+	const FDocument Published = New.empty() ? FDocument::array() : KeptIn(PublishedOn(View, 1), Look, New);
 	const FPlacing Placing(Changes);
 	FDocument Out = FDocument::array();
 	const auto KeepAsPublished = [&](const FDocument& Change)

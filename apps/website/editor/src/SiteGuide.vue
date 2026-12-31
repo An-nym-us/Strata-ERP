@@ -1,7 +1,7 @@
 <script>
 // The questions to a first website, in four steps: what it is for, what it is called, how it looks, which pages it has. Beside them
 // it grows as a picture (SitePicture.vue). What is made of the answers is said in first-site.js; making-site.js makes it, as drafts.
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { DialogBox, PanelSwitch, PanelText, StudioIcon, ask, attempt, focus, session, submitForm, sure, t, useSide } from 'studio-kit'
 
 import CompanyLogo from './CompanyLogo.vue'
@@ -13,6 +13,7 @@ import { mailLink, phoneLink } from './links.js'
 import { LOOKS, pictureAddress } from './looks.js'
 import { makerOf, readShared } from './making-site.js'
 import { MOST_ENTRIES } from './menu-lines.js'
+import { isUnknown } from './pictures.js'
 import { TRADES, tradeOf } from './trades.js'
 
 const LAST = 3
@@ -49,6 +50,13 @@ export default {
         emit('close')
       }
     }
+
+    // A logo that is deleted is chosen no longer: the server takes no page that has it.
+    watch(() => site.own, (own, before) => {
+      if (isUnknown(own, answers.logo) && !isUnknown(before, answers.logo)) {
+        answers.logo = ''
+      }
+    })
 
     // What every page shares as it is: a website that is there already only gets ways to the new pages.
     const former = ref(null)

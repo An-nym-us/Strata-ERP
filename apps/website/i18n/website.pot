@@ -195,6 +195,11 @@ msgid "A shared link shows one of the pictures you added."
 msgstr ""
 
 #: Page.cpp
+msgctxt "Website,MenuNoteDown"
+msgid "Taken out of the menu, as the page was taken down: {0}"
+msgstr ""
+
+#: Page.cpp
 msgctxt "Website,PublishFirst"
 msgid "Publish this page first. Visitors would find nothing at the front."
 msgstr ""
@@ -400,11 +405,6 @@ msgid "What all pages share was changed just now. Try again."
 msgstr ""
 
 #: Removal.cpp
-msgctxt "Website,MenuNote"
-msgid "Taken out of the menu, as the page was deleted: {0}"
-msgstr ""
-
-#: Removal.cpp
 msgctxt "Website,DeletePage"
 msgid "Delete \"{0}\"?"
 msgstr ""
@@ -417,6 +417,11 @@ msgstr ""
 #: Removal.cpp
 msgctxt "Website,PagesGone"
 msgid "Nothing was deleted: somebody else had done it already."
+msgstr ""
+
+#: Removal.cpp
+msgctxt "Website,MenuNote"
+msgid "Taken out of the menu, as the page was deleted: {0}"
 msgstr ""
 
 #: Removal.cpp

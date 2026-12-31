@@ -34,6 +34,12 @@ function stateOfSaved(saved, parts, fields) {
   return { filters: [], group: keysOfKept(saved.groups, parts.groups, fields), said: '', custom: JSON.stringify([{ domain: saved.domain, words: saved.name, star: saved.id }]), order: saved.order }
 }
 
+// The groupings a list's view asks for by default (default_group_by="stage_id, date:month"), as an address holds them.
+function ownGroupOf(list, parts, fields) {
+  const said = ((list && list.attrs.default_group_by) || '').split(',').map((one) => one.trim())
+  return keysOfKept(said.filter((one) => Object.hasOwn(fields, one.split(':')[0])), parts.groups, fields)
+}
+
 // What an action starts with, from its context ({'search_default_mine': 1}, as in Odoo): filters, the options of a filter by a
 // date, groupings in the order their numbers say, and words for a field ({'search_default_partner_id': 7}). A search the person
 // chose to start with stands in place of all of it.
@@ -87,15 +93,23 @@ export function useSearch(props) {
   const { fields } = screens
   const parts = offersOf(screens, action.names)
   const start = startOf(action, parts, fields)
+  // The grouping a list has before anybody chooses one (default_group_by="stage_id"), as the search keeps groupings. The address says
+  // nothing of it, and NOTHING where the person took it off; the other views of the action know nothing of it. A board and a
+  // Gantt chart read their own (kanban.js, timeline.js).
+  const ownGroup = props.kind === 'list' ? ownGroupOf(screens.list, parts, fields) : ''
+  const groupFrom = (said) => (said === NOTHING ? '' : said || ownGroup)
+  // `isOwnGroup` of what is shown: nobody chose the grouping. The same one chosen is told, for the views that do not know it.
+  const groupTold = ({ group, isOwnGroup }) => (group === ownGroup && (isOwnGroup || !group) ? '' : group || NOTHING)
   // Whether a search says nothing of its own, so that what the action starts with stands. One that was opened from a number
   // of a chart, or by a method that found some records, is about those: no search kept to start with is laid over it.
   const isBare = (said) => !said.filters.length && !said.text && !said.said && !said.group && !said.custom
   const read = (query) => {
     const said = listState(query)
     if (!isBare(said)) {
-      return { ...said, filters: said.filters.filter((name) => name !== NOTHING) }
+      return { ...said, group: groupFrom(said.group), isOwnGroup: !said.group, filters: said.filters.filter((name) => name !== NOTHING) }
     }
-    return said.within && start.custom ? said : { ...said, ...start, filters: [...start.filters], order: said.order || start.order }
+    // A search kept to start with stands whole, its groupings too, also where it has none.
+    return said.within && start.custom ? { ...said, group: ownGroup, isOwnGroup: true } : { ...said, ...start, group: start.custom ? start.group : start.group || ownGroup, isOwnGroup: !start.custom && !start.group, filters: [...start.filters], order: said.order || start.order }
   }
   const view = reactive(read(route.query))
   // Something else is looked for: what is still on its way for the search before is not waited for.
@@ -108,7 +122,10 @@ export function useSearch(props) {
   const typed = reactive({ text: '', panel: false })
   const typing = useTyping({ parts, view, load: loadAnew, isBusy: () => isBusy() })
   watch(() => typed.text, (text) => NARROWED.includes(props.kind) && typing.listen(text))
-  const written = (shown = typing.told()) => listQuery(route.query, isBare(shown) && !isEmpty(start) ? { ...shown, filters: [NOTHING] } : shown)
+  const written = (shown = typing.told()) => {
+    const told = { ...shown, group: groupTold(shown) }
+    return listQuery(route.query, isBare(told) && !isEmpty(start) ? { ...told, filters: [NOTHING] } : told)
+  }
   // Puts it in the address as a step of its own, so that back leads through each search, filter
   // and page ('replace' when the address held something that is not there).
   // Not once the person has gone on to a record or another action: a view that is still there a moment longer, or a
@@ -190,7 +207,7 @@ export function useSearch(props) {
   const dropSaved = (id) => {
     const saved = (state.searches[action.res_model] || []).find((one) => one.id === id)
     if (saved && view.group === stateOfSaved(saved, parts, fields).group) {
-      view.group = ''
+      Object.assign(view, { group: ownGroup, isOwnGroup: true })
     }
     if (saved && view.order === saved.order) {
       view.order = ''
@@ -201,7 +218,7 @@ export function useSearch(props) {
     if (isUsed(saved)) {
       dropSaved(saved.id)
     } else {
-      Object.assign(view, { text: '', compare: '', ...stateOfSaved(saved, parts, fields) })
+      Object.assign(view, { text: '', compare: '', isOwnGroup: false, ...stateOfSaved(saved, parts, fields) })
     }
     changed()
   }
@@ -239,7 +256,7 @@ export function useSearch(props) {
   const groupings = computed(() => groupingsFrom(view.group, parts.groups, fields))
   const grouping = computed(() => groupings.value[0] || null) // the first, which is what a board's columns and a Gantt chart's rows are
   const groupBy = (name) => {
-    view.group = name
+    Object.assign(view, { group: name, isOwnGroup: false })
     changed()
   }
   // One more grouping, or one fewer; `name` with the part of a date it is by.

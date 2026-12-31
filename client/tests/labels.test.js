@@ -12,6 +12,11 @@ const fields = {
   note: { name: 'note', label: 'Note' },
 }
 
+test('the help the view gives a field stands on its label in place of the field\'s own', () => {
+  const arch = parseXml('<form><label for="name"/><field name="name" help="As on the sign"/><label for="note"/><field name="note" help="For the driver"/><label for="code"/><field name="code"/></form>')
+  assert.deepEqual(['name', 'note', 'code'].map((name) => labelOf({ tag: 'label', attrs: { for: name } }, fields, arch).help), ['As on the sign', 'For the driver', null])
+})
+
 test('a label for a field shows its words, required mark and help; one without for shows only its string', () => {
   const label = (attrs) => labelOf({ tag: 'label', attrs }, fields)
   assert.deepEqual(label({ for: 'name' }), { text: 'Name', required: true, help: 'What it is called' })

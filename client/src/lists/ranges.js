@@ -42,8 +42,8 @@ export const lengthWanted = (stretch) => (stretch.ids || !stretch.more ? lengthO
 export const rangeIn = (view, isGrouped) => computed(() => (isGrouped() ? null : cutToScroll(readRange(view.range))))
 
 // `view`: what the screen shows, `range` the one of it (rangeIn); `ask`: the view's (live.js); `show(stretch, start, found)`: puts the records on the screen, `found`
-// being those from the place `start` on.
-export function useRange({ view, range, ask, model, names, show }) {
+// being those from the place `start` on; `orderNow()`: the order they stand in.
+export function useRange({ view, range, ask, model, names, show, orderNow }) {
   const known = new Map() // the record the range begins with where it is far down: found by its place once, and by itself after that
   let isTyped = false // the range was just typed, and not turned to
 
@@ -108,7 +108,7 @@ export function useRange({ view, range, ask, model, names, show }) {
   // review: it asks again while places and count disagree, which they do only as long as others add and delete at that very place
   // Shows the range; `isWanted()`: whether nothing else was asked meanwhile. False when there is nothing to show it of.
   async function load(domain, isWanted) {
-    const order = view.order || undefined
+    const order = orderNow()
     const { from, size } = range.value
     const { start, first, records, more } = await read(domain, order)
     if (!isWanted()) {

@@ -8,6 +8,7 @@ import { inTurn } from '@client/shared/in-turn.js'
 import { state } from '@client/shared/store.js'
 
 const { default: LineColumns } = await editorPart('screens/LineColumns.vue')
+const { default: ScreenEdit } = await editorPart('screens/ScreenEdit.vue')
 const { default: ScreenSettings } = await editorPart('screens/ScreenSettings.vue')
 beforeEach(beginPanel)
 
@@ -191,7 +192,7 @@ test('the panel is empty once the new column that is picked is undone', async ()
   const { screen, panel } = await lines({ columns: '<field name="product"/>' })
   await panel.press('Amount')
   await panel.press('Amount')
-  assert.match(panel.words(), /The whole table$/u)
+  assert.match(panel.words(), /^The whole table People may switch/u, 'the way back comes first')
   await panel.does(() => screen.draft.undo())
   assert.equal(panel.words(), '')
   panel.close()
@@ -307,6 +308,29 @@ test('new, changing and delete are taken off a screen and given back', async () 
   without.panel.close()
 })
 
+test('for each kind of screen the panel has the tabs that have something for it, and no other', async () => {
+  const [drawn, arranged] = [['edit'], ['add', 'edit', 'whole']]
+  const kinds = {
+    form: ['<form><field name="name"/></form>', arranged, PROTECTS_NOTHING],
+    list: ['<list><field name="name"/></list>', arranged, PROTECTS_NOTHING],
+    kanban: ['<kanban><card><field name="name"/></card></kanban>', arranged, PROTECTS_NOTHING],
+    search: ['<search><field name="name"/></search>', ['add', 'edit'], null],
+    calendar: ['<calendar date_start="due"><field name="name"/></calendar>', drawn, PROTECTS_NOTHING],
+    gantt: ['<gantt date_start="due" date_stop="due"><field name="name"/></gantt>', drawn, PROTECTS_NOTHING],
+    graph: ['<graph><field name="state"/></graph>', drawn, /One bar for each/u],
+    pivot: ['<pivot><field name="state" type="row"/></pivot>', drawn, /A row for each/u],
+  }
+  await inTurn(Object.entries(kinds), async ([kind, [xml, keys, words]]) => {
+    const screen = await openPanel(xml, { kind })
+    assert.deepEqual(screen.tabs.map((tab) => tab.key), keys, kind)
+    if (words) {
+      const panel = await drawPanel(screen.tabs.at(-1).component, screen)
+      assert.match(panel.words(), words, kind)
+      panel.close()
+    }
+  })
+})
+
 test('people type in the rows of a list where somebody says so, and new ones come where he says', async () => {
   const { screen, panel } = await settings('<list><field name="name"/></list>', { kind: 'list' })
   const what = { tag: 'list', nth: 1 }
@@ -344,6 +368,50 @@ test('whoever needs that a row opens its record is asked for once, when typing b
   table.screen.question.reply('go')
   await table.panel.rest()
   table.panel.close()
+})
+
+test('whoever needs a column is asked for at once when people may switch it off', async () => {
+  const needs = (changes) => (changes.some((one) => one.attribute === 'optional') ? [{ why: 'required', field: 'product', label: '', app: 'sale', roles: [], stops: false }] : [])
+  const { screen, panel } = await lines({ columns: '<field name="product"/><field name="amount"/>', place: column('product'), needs })
+  const choose = (words) => panel.within('People may switch').press(words)
+  await choose('Off at first')
+  assert.equal(screen.question.title, 'Show "Product" only at times?')
+  screen.question.reply('keep')
+  await panel.rest()
+  assert.deepEqual(contentOf(screen), [])
+  await choose('Off at first')
+  screen.question.reply('go')
+  await panel.rest()
+  assert.deepEqual(contentOf(screen), [set(column('product'), 'optional', 'hide')])
+  await choose('No')
+  assert.deepEqual([contentOf(screen), screen.question], [[], null], 'nothing is taken from anybody')
+  panel.close()
+})
+
+// The whole panel for what is picked at this place.
+async function editing(place, more) {
+  const screen = await openPanel(`<form><field name="name"/><field name="line_ids"><list>${COLUMNS}</list></field></form>`, more)
+  screen.pick(screen.nodeOf(place))
+  return drawPanel(ScreenEdit, screen)
+}
+
+test('the way back to the whole table stands above what else is asked of a column', async () => {
+  const panel = await editing(column('product'))
+  const words = panel.words()
+  assert.ok(words.includes('The whole table') && words.indexOf('The whole table') < words.indexOf('Label'), words)
+  panel.close()
+})
+
+test('whoever picks the whole form is offered what can be done on it, and of a later view it is said once', async () => {
+  const form = { tag: 'form', nth: 1 }
+  const [whole, field] = [await editing(form), await editing({ tag: 'field', name: 'name', nth: 1 })]
+  assert.deepEqual([PROTECTS_NOTHING.test(whole.words()), field.words().includes('What can be done here')], [true, false])
+  whole.close()
+  field.close()
+  const later = () => [{ app: 'sale', name: 'sale.view', roles: {}, arch: `<form create="0"><field name="name"/><field name="line_ids"><list>${COLUMNS}</list></field></form>` }]
+  const decided = await editing(form, { later })
+  assert.deepEqual([decided.words().split('decides this after Studio').length, decided.words().includes('What can be done here')], [2, false])
+  decided.close()
 })
 
 test('where a later view decides how the whole screen is, that is said and nothing offered', async () => {

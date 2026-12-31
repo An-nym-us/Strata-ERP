@@ -36,9 +36,9 @@ namespace
 		const char* Changes;
 		const char* Layer;
 	};
-	const std::vector<FStored>& StoredBefore()
+	std::vector<FStored> StoredBefore()
 	{
-		static const std::vector<FStored> Out{
+		const std::vector<FStored> Out{
 			{.View = "contacts.view_partner_form",
 		     .Changes = R"([
 				{"do": "move", "what": {"tag": "field", "name": "phone", "nth": 1}, "where": "before", "at": {"tag": "field", "name": "email", "nth": 1}},
@@ -190,8 +190,11 @@ namespace
 		return Out;
 	}
 
-	const std::string OrderLines = "//field[@name='line_ids']/list";
-	const std::string OrderColumn = OrderLines + "/field[@name='";
+	constexpr const char* OrderLines = "//field[@name='line_ids']/list";
+	std::string OrderColumn(const char* Name)
+	{
+		return std::string(OrderLines) + "/field[@name='" + Name + "']";
+	}
 	const char* const NoChange = "This is no change Studio can make.";
 
 	// A second table an app puts on an order, with a column that is called as one of the first.
@@ -214,8 +217,8 @@ namespace
 			CHECK(Has(Layer, "(//field[@name='line_ids']/list/field[@name='name'])[1]") && Has(Layer, "(//field[@name='line_ids']/list)[1]"));
 			const auto Said = [](const std::string& Arch)
 			{
-				return AtPath(Arch, OrderColumn + "name']", "string") + " " + AtPath(Arch, "//h1/field[@name='name']", "string") + " " + AtPath(Arch, OrderColumn + "customer_lead']", "invisible") + " " + AtPath(Arch, OrderLines, "editable") + AtPath(Arch, OrderLines, "delete") + " " +
-				       AtPath(Arch, OrderColumn + "price']", "readonly");
+				return AtPath(Arch, OrderColumn("name"), "string") + " " + AtPath(Arch, "//h1/field[@name='name']", "string") + " " + AtPath(Arch, OrderColumn("customer_lead"), "invisible") + " " + AtPath(Arch, OrderLines, "editable") + AtPath(Arch, OrderLines, "delete") + " " +
+				       AtPath(Arch, OrderColumn("price"), "readonly");
 			};
 			const auto Now = [&]
 			{ return FStudioWorld::ScreenOf(World.Admin, "sale.order"); };
@@ -226,7 +229,7 @@ namespace
 			CHECK_EQ(AtPath(Now(), "//field[@name='picking_ids']/list/field[@name='name']", "string") + AtPath(Now(), "//field[@name='picking_ids']/list", "delete"), "");
 			FStudioWorld::TakeAway("ir.ui.view", Before);
 			// The app takes one of the columns away, and then the whole table: only what was said of those goes.
-			const st_id Column = FStudioWorld::AddView(World.OrderForm, "<xpath expr=\"" + OrderColumn + R"(customer_lead']" position="replace"/>)", "extension", "sale.order");
+			const st_id Column = FStudioWorld::AddView(World.OrderForm, "<xpath expr=\"" + OrderColumn("customer_lead") + R"(" position="replace"/>)", "extension", "sale.order");
 			CHECK_EQ(Said(Now()), "What Number nowhere top0 ((not product_updatable))");
 			const st_id Table = FStudioWorld::AddView(World.OrderForm, R"(<xpath expr="//field[@name='line_ids']" position="replace"/>)", "extension", "sale.order", 100);
 			CHECK_EQ(Said(Now()), "nowhere Number nowhere nowherenowhere nowhere");
@@ -317,7 +320,7 @@ namespace
 			const auto Seen = [&]
 			{
 				const std::string Arch = FStudioWorld::ScreenOf(World.Seller, "sale.order");
-				return std::to_string(FReadScreen(Arch).Shows("name")) + " " + ColumnsOf(Arch, "line_ids").substr(0, 25);
+				return std::string(FReadScreen(Arch).Shows("name") ? "1 " : "0 ") + ColumnsOf(Arch, "line_ids").substr(0, 25);
 			};
 			CHECK_EQ(Seen(), "0 name order_id product_id ");
 			FStudioWorld::TakeAway("ir.ui.view", Theirs);
@@ -397,9 +400,9 @@ namespace
 
 	// Rules about an order, each with what is written of it. studio-editor.test.mjs reads this list too, and has the client work out every
 	// one: a pair stands on a line of its own.
-	const FPairs& RulesWritten()
+	FPairs RulesWritten()
 	{
-		static const FPairs Out{
+		return FPairs{
 			{R"(["state", "in", ["draft"]])", R"(((state == 'draft')))"},
 			{R"(["state", "in", ["draft", "sent"]])", R"(((state == 'draft')or(state == 'sent')))"},
 			{R"(["state", "not in", ["draft", "sent"]])", R"(((state != 'draft')and(state != 'sent')))"},
@@ -431,14 +434,13 @@ namespace
 			{R"(["note", "!=", false])", R"((note))"},
 			{R"(["line_ids", "=", false])", R"((not line_ids))"},
 		};
-		return Out;
 	}
 
 	// What an app says hides a thing, and what stands there with ours beside it: shown only when the order is cancelled. Read by
 	// studio-editor.test.mjs as well.
-	const FPairs& BesideTheirs()
+	FPairs BesideTheirs()
 	{
-		static const FPairs Out{
+		return FPairs{
 			{R"a(a or b)a", R"a(a or b or not(((state == 'cancel'))))a"},
 			{R"a(a and b)a", R"a(a and b or not(((state == 'cancel'))))a"},
 			{R"a(a or a)a", R"a(a or a or not(((state == 'cancel'))))a"},
@@ -446,7 +448,6 @@ namespace
 			{R"a(not(((state == 'cancel'))))a", R"a(not(((state == 'cancel'))))a"},
 			{R"a(a or not(((state == 'cancel'))))a", R"a(a or not(((state == 'cancel'))))a"},
 		};
-		return Out;
 	}
 	constexpr const char* WhenCancelled = R"([["state", "in", ["cancel"]]])";
 
@@ -769,7 +770,7 @@ namespace
 				for (const std::string& Value : One.Taken)
 				{
 					const std::string Arch = Drawn(World, One.View, FJsonDoc::array({SetAttribute(One.What, One.Attribute, Value)}));
-					CHECK_EQ(Name + "=" + Value + " " + std::to_string(Has(Arch, " " + Name + "=\"" + Value + "\"")), Name + "=" + Value + " " + (Value.empty() ? "0" : "1"));
+					CHECK_EQ(Name + "=" + Value + " " + (Has(Arch, " " + Name + "=\"" + Value + "\"") ? "1" : "0"), Name + "=" + Value + " " + (Value.empty() ? "0" : "1"));
 				}
 				for (const std::string& Value : One.Refused)
 				{

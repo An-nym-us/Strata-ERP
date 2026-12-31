@@ -42,35 +42,24 @@ function shownFields(arch, values) {
   return shown
 }
 
-// The fields that must have a value and have none: those the model says are required and those the
-// view marks required (`required="..."`), while they show and can be typed in. `arch`: its tree, or
-// nothing to hold to the model's own required fields alone.
-export function missingFields(values, fields, names, arch) {
+// Whether a field that has to be filled in is not: a yes or no always says something.
+export const isUnfilled = (value, field) => field.type !== 'boolean' && (value === null || value === undefined || value === '' || (isMany(field) && !value.length))
+
+// Which of `names` a person can fill in with these values (`open`), and which of those have to be (`required`): those the model
+// says and those the view marks (`required="..."`), of a list of records only the latter. `arch`: the view's tree, or nothing to
+// hold to the model's own required fields alone.
+export function requiredFields(values, fields, names, arch) {
   const shown = arch ? shownFields(arch, values) : null
-  return names.filter((name) => {
-    const field = fields[name]
-    if (field.readonly || field.type === 'boolean' || isMany(field)) {
-      return false
-    }
-    let {required} = field
-    if (shown) {
-      const occurrences = shown.get(name)
-      if (!occurrences) {
-        return false
-      }
-      const editable = occurrences.filter((attrs) => !holds(attrs.readonly, values))
-      if (!editable.length) {
-        return false
-      }
-      required ||= editable.some((attrs) => holds(attrs.required, values))
-    }
-    if (!required) {
-      return false
-    }
-    const value = values[name]
-    return value === null || value === undefined || value === ''
-  })
+  const placesOf = (name) => (shown.get(name) || []).filter((attrs) => !holds(attrs.readonly, values))
+  const open = names.filter((name) => !fields[name].readonly && (!shown || placesOf(name).length))
+  const isRequired = (name) => (fields[name].required && !isMany(fields[name])) || Boolean(shown && placesOf(name).some((attrs) => holds(attrs.required, values)))
+  return { open, required: open.filter(isRequired) }
 }
+
+// The fields that must have a value and have none, while they show and can be typed in. The lines of a one2many are kept by
+// themselves, and looked at by themselves (missingInLines, lines.js).
+export const missingFields = (values, fields, names, arch) =>
+  requiredFields(values, fields, names.filter((name) => fields[name].type !== 'one2many'), arch).required.filter((name) => isUnfilled(values[name], fields[name]))
 
 // What an action gives its new records: {'default_kind': 'company'} in its context, as in Odoo.
 export const defaultsOf = (action) => Object.fromEntries(Object.entries((action && action.context) || {}).filter(([key]) => key.startsWith('default_')))

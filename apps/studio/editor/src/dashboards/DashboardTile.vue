@@ -1,7 +1,7 @@
 <script>
 // One tile of a dashboard, whatever its kind: it asks for what it shows once it is scrolled to, follows what others save as long as
 // its questions are quick ones, and says so when it cannot be read. Another tile does not notice.
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, markRaw, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 
 import { useLive } from '@client/server/live.js'
 import { shownTime, wallOf } from '@client/server/moments.js'
@@ -24,18 +24,22 @@ export default {
   setup(props, { expose }) {
     expose({})
     const place = ref(null)
-    const now = reactive({ said: null, failed: false, asOf: '', lit: false }) // asOf: when it was read, of one that is not followed
+    // asOf: when it was read, of one that is not followed; by: what was asked for `said`, { fields, today, picked, narrowed }, which may be
+    // another choice than the one there is while that is on its way
+    const now = reactive({ said: null, by: null, failed: false, asOf: '', lit: false })
     let isInSight = false
-    let fields = {}
-    let turn = 0 // only the latest reading counts
+    let latest = null // only the latest reading counts: { slowest: milliseconds its slowest question took }
     let putOut = 0
-    let slowest = 0
     const live = useLive()
-    const ask = (action, body) =>
+    // Asks for a reading. One that was overtaken while its question waited for its turn does not ask any more: it would be followed as well.
+    const askFor = (reading) => (action, body) =>
       fewAtOnce(async () => {
+        if (reading !== latest) {
+          throw new Error('overtaken')
+        }
         const began = performance.now()
         const answer = await live.ask(props.tile.model, action, body, true)
-        slowest = Math.max(slowest, performance.now() - began)
+        reading.slowest = Math.max(reading.slowest, performance.now() - began)
         return answer
       })
     function light() {
@@ -47,19 +51,18 @@ export default {
     }
     // `isNews`: somebody changed what is shown.
     async function read(isNews = false) {
-      turn += 1
-      const mine = turn
-      slowest = 0
+      const mine = { slowest: 0 }
+      latest = mine
       live.begin()
       try {
-        const known = await knownFields(props.tile.model, followedFields(props.tile))
-        const said = await readTile(ask, props.tile, known, props.today, props.picked)
-        if (mine !== turn) {
+        const fields = await knownFields(props.tile.model, followedFields(props.tile))
+        const { tile, today, picked, narrowed } = props
+        const said = await readTile(askFor(mine), tile, fields, today, picked)
+        if (mine !== latest) {
           return
         }
-        fields = known
-        Object.assign(now, { said, failed: false, asOf: '' })
-        if (slowest > SLOW) {
+        Object.assign(now, { said, by: markRaw({ fields, today, picked, narrowed }), failed: false, asOf: '' })
+        if (mine.slowest > SLOW) {
           live.begin() // forgets the questions, so that nobody asks them again
           const { hour, minute } = wallOf(Date.now())
           now.asOf = shownTime(hour, minute)
@@ -68,7 +71,7 @@ export default {
           light()
         }
       } catch {
-        if (mine === turn) {
+        if (mine === latest) {
           now.failed = true
         }
       }
@@ -90,17 +93,23 @@ export default {
       }
       watching = new window.IntersectionObserver((places) => {
         isInSight = places.at(-1).isIntersecting
-        if (isInSight && !turn) {
+        if (isInSight && !latest) {
           read()
         }
       })
       watching.observe(place.value)
     })
     // Compared by what they say: each change of a draft makes every tile of it anew, and only one that asks something else is to ask, as
-    // is only one that follows what a reader chooses.
-    watch([() => askedBy(props.tile), () => props.today, () => askedFor(props.picked)], () => turn && read())
+    // is only one that follows what a reader chooses. Nobody waits for the answers to what was asked before.
+    watch([() => askedBy(props.tile), () => props.today, () => askedFor(props.picked)], () => {
+      if (latest) {
+        live.overtake()
+        read()
+      }
+    })
     onBeforeUnmount(() => {
-      turn += 1
+      latest = null
+      live.overtake()
       clearTimeout(putOut)
       if (watching) {
         watching.disconnect()
@@ -108,14 +117,16 @@ export default {
     })
 
     // The records behind the tile, or behind a part of it: in the menu, where this person has an entry for them.
-    // Asked as the tile asks, so that they are the ones it counted.
-    const trailOf = (words) => [words || props.tile.title || t('Dashboard'), ...(props.picked || []).map((one) => one.words)].join(', ')
-    const addressFor = ({ within = [], words = '', record = '' } = {}) => (props.go && now.said ? addressOf(props.menus, props.tile, record ? [] : and(questionOf(props.tile, fields, props.today, props.picked).domain, within), trailOf(words), record) : '')
+    // Asked as the tile asked, so that they are the ones it counted.
+    const trailOf = (words) => [words || props.tile.title || t('Dashboard'), ...(now.by.picked || []).map((one) => one.words)].join(', ')
+    const addressFor = ({ within = [], words = '', record = '' } = {}) => (props.go && now.said ? addressOf(props.menus, props.tile, record ? [] : and(questionOf(props.tile, now.by.fields, now.by.today, now.by.picked).domain, within), trailOf(words), record) : '')
     const canOpen = computed(() => Boolean(addressFor()))
     const open = (what) => canOpen.value && props.go(addressFor(what))
     const notFollowing = computed(() => (props.aside?.length ? t('Does not follow {0}', props.aside.map((name) => `"${name}"`).join(', ')) : ''))
+    // Whether a part is looked at: chosen now, or by the number that is still there. Not where that was the same question under another start.
+    const isPart = computed(() => Boolean(props.narrowed || (now.by?.narrowed && askedFor(now.by.picked) !== askedFor(props.picked))))
     live.follow(read, { atOnce: true, skip: () => !isInSight })
-    return { place, now, live: live.state, again, canOpen, open, notFollowing, WHY_LOST, t }
+    return { place, now, live: live.state, again, canOpen, open, notFollowing, isPart, WHY_LOST, t }
   },
 }
 </script>
@@ -127,7 +138,7 @@ export default {
     <div v-else-if="isLost" class="ds-nothing"><b>{{ t('This tile cannot be shown to you') }}</b><span>{{ WHY_LOST }}</span></div>
     <div v-else-if="now.failed" class="ds-nothing" role="alert"><span>{{ t('Could not be read.') }}</span><button v-if="go" type="button" class="btn" @click="again">{{ t('Try again') }}</button></div>
     <div v-else-if="!now.said" class="ds-asked" aria-hidden="true" />
-    <NumberTile v-else-if="tile.type === 'number'" :tile="tile" :said="now.said" :narrowed="narrowed" :can-open="canOpen" @open="open" />
+    <NumberTile v-else-if="tile.type === 'number'" :tile="tile" :said="now.said" :narrowed="isPart" :can-open="canOpen" @open="open" />
     <ChartTile v-else-if="tile.type === 'chart'" :tile="tile" :said="now.said" :can-open="canOpen" @open="open" />
     <RecordsTile v-else :tile="tile" :said="now.said" :lit="live.lit" :can-open="canOpen" @open="open" />
   </section>
