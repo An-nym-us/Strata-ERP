@@ -590,7 +590,7 @@ void FStudioScreen::TellOfScreens_Implementation()
 		}
 		for (const FRecordset&& Version : VersionsInUse(View))
 		{
-			if (HasMoreSince(ThingsOf(Version)))
+			if (HasMoreSince(ThingsOf(Version))) // no other: a draft with a change that had no place when it was kept stays whole
 			{
 				FitVersion(View, Version, true);
 			}

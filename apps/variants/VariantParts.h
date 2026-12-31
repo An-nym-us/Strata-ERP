@@ -42,7 +42,7 @@ namespace Variants
 		static bool Tell(const std::vector<st_id>& More);
 
 	private:
-		std::vector<st_id> Products{};
+		std::vector<st_id> Products;
 		FGatheringChanged* Outer;
 	};
 

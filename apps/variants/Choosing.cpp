@@ -166,12 +166,11 @@ namespace Variants
 			{
 				continue;
 			}
-			if (Left <= 0)
+			Left -= 1;
+			if (Left < 0)
 			{
-				Left = -1;
 				return false;
 			}
-			Left -= 1;
 			Picked[Question] = static_cast<uint8_t>(Option);
 			const std::optional<FReach> Next = OpenAfter(Open, {Question, Option});
 			if (Next && Reaches(Question + 1, *Next, Picked, Left))
@@ -188,7 +187,7 @@ namespace Variants
 		if (Only)
 		{
 			const auto Found = std::ranges::find_if(*Only, [&](const FPicked& One)
-			{ return std::ranges::all_of(Chosen, [&](const FPlace& Place) noexcept
+			{ return std::ranges::all_of(Chosen, [&](const FPlace& Place)
 			  { return One[Place.Question] == Place.Option; }); });
 			return {Found == Only->end() ? std::nullopt : std::optional<FPicked>(*Found), false};
 		}
@@ -212,7 +211,7 @@ namespace Variants
 	// The value chosen above that this one does not go with, if it is one alone that forbids it.
 	std::optional<FPlace> FChoosing::BlockerOf(const FPlace& Place, const std::vector<FPlace>& Chosen) const
 	{
-		const auto Found = std::ranges::find_if(Chosen, [&](const FPlace& Above) noexcept
+		const auto Found = std::ranges::find_if(Chosen, [&](const FPlace& Above)
 		{ return (At(Above).GoesWith[Place.Question] & BitOf(Place.Option)) == 0; });
 		return Found == Chosen.end() ? std::nullopt : std::optional<FPlace>(*Found);
 	}
@@ -283,7 +282,7 @@ namespace Variants
 			const auto First = std::ranges::find_if(Judged, &FJudged::bPossible);
 			if (First == Judged.end())
 			{
-				return Out; // empty, as this is the first attribute: below it, the combination known has a value
+				return {}; // of the first attribute already: below it, the combination known has a value
 			}
 			const bool bKept = Meant && Judged[Meant->Option].bPossible;
 			const FPlace Taken = bKept ? *Meant : FPlace{Question, static_cast<size_t>(First - Judged.begin())};
@@ -334,7 +333,7 @@ namespace Variants
 			{
 				throw FUserError(LOCTEXT("NoSuchValue", "This product does not have one of the values chosen."));
 			}
-			if (std::ranges::any_of(Chosen, [&](const FPlace& One) noexcept
+			if (std::ranges::any_of(Chosen, [&](const FPlace& One)
 			{ return One.Question == Place->Question; }))
 			{
 				throw FUserError(FLocText::Format(LOCTEXT("TwoValues", "Choose one value of \"{0}\", not two."), Asked[Place->Question].Name));
@@ -351,7 +350,7 @@ namespace Variants
 		}
 		for (size_t Question = 0; Question < Asked.size(); ++Question)
 		{
-			if (std::ranges::none_of(Chosen, [&](const FPlace& One) noexcept
+			if (std::ranges::none_of(Chosen, [&](const FPlace& One)
 			{ return One.Question == Question; }))
 			{
 				throw FUserError(FLocText::Format(LOCTEXT("ValueMissing", "Choose a value of \"{0}\" too."), Asked[Question].Name));

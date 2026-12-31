@@ -325,7 +325,7 @@ namespace
 		const std::string& Tag = Things.at(Outer).Tag;
 		for (size_t At = Thing; At > Outer; At = Things.at(At).Holder)
 		{
-			Out += Things.at(At).Tag == Tag ? 1U : 0U;
+			Out += Things.at(At).Tag == Tag ? 1 : 0;
 		}
 		return Out;
 	}
@@ -504,17 +504,17 @@ namespace
 		// then, all of it together where that is not sure. What is new is kept to `OfNew`, and to what it was kept to since it came.
 		[[nodiscard]] FLists ListsFor(const std::string& Key, size_t Turn, size_t Times, const FLists& OfNew) const
 		{
-			FLists Out = OfNew;
 			const auto Had = Kept.find(Key);
 			if (Had != Kept.end() && Had->second.size() == Times)
 			{
-				Out = Had->second.at(Turn);
+				return Had->second.at(Turn);
 			}
-			else if (!IsNew(Key, Times))
+			if (!IsNew(Key, Times))
 			{
-				Out = ListsOf(Key);
+				return ListsOf(Key);
 			}
-			else if (const auto Came = Since.find(Key); Came != Since.end())
+			FLists Out = OfNew;
+			if (const auto Came = Since.find(Key); Came != Since.end())
 			{
 				Out.insert(Came->second.begin(), Came->second.end());
 			}
@@ -599,7 +599,8 @@ namespace
 				FLists& Lacks = Lacking.at(At);
 				Lacks = Without(Wanted.at(At), Thing.Lists);
 				All.insert(Lacks.begin(), Lacks.end());
-				if (!Lacks.empty() && (bNew || !Known.IsSureOf(Key, Times)))
+				// Of what is new it is sure what it was kept to since it came: all it would be kept to if nothing were missing.
+				if (bNew ? !Without(Lacks, Known.ListsFor(Key, Turn, Times, {})).empty() : !Lacks.empty() && !Known.IsSureOf(Key, Times))
 				{
 					Doubtful.insert(At);
 				}
@@ -669,8 +670,9 @@ namespace
 		void Ask(size_t At, const std::string& List) // as deep as the engine lets a view be
 		{
 			const FThing& Thing = Things.at(At);
-			// One without words, or a new one that may stand for the one that is gone.
-			const bool bAllOfIt = (Thing.Key.empty() || (New.at(At) && OfFrames.contains(List))) && IsAllFor(At, List);
+			// One without words, or a new one that may stand for the one that is gone: what is new in it came into a kept part. A thing that
+			// holds nothing is no frame, and is only guessed to be what is missing.
+			const bool bAllOfIt = (Thing.Key.empty() || (New.at(At) && Thing.End > At + 1 && OfFrames.contains(List))) && IsAllFor(At, List);
 			if (Studio::CanBeKept(Thing.Tag) && (Lacking.at(At).contains(List) || bAllOfIt))
 			{
 				Asked.push_back(Keeping(PlaceOf(Thing), List, bOnPaper));
@@ -787,7 +789,7 @@ namespace
 			size_t Inner = Was.Within.value_or(0); // of its kind, to be passed over
 			while ((Part->Tag != Tag || Inner > 0) && Part != &Now.front())
 			{
-				Inner -= Part->Tag == Tag ? 1U : 0U;
+				Inner -= Part->Tag == Tag ? 1 : 0;
 				Part = &Now.at(Part->Holder);
 			}
 			if (Part->Tag == Tag && Inner == 0)

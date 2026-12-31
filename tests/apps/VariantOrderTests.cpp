@@ -122,7 +122,7 @@ namespace
 		Run("variants: a combination is found by the whole name orders give it, wherever brackets stand in the name and in the values", []
 		{
 			const FTradeWorld World;
-			st_id Bolt = 0, Screw = 0, Tagged = 0, LongRed = 0, LongDark = 0;
+			st_id Bolt = 0, Screw = 0, BlueScrew = 0, Tagged = 0, LongRed = 0, LongDark = 0;
 			AsSystem([&](FEnv& Env)
 			{
 				const st_id Dark = FTradeWorld::MakeValue(Env, World.Color, "Blue (very dark)");
@@ -134,7 +134,12 @@ namespace
 					return Env["product.product"].Browse({Made});
 				};
 				Bolt = Combine(Make("Bolt (old)"), {World.Red}).Id();
-				Screw = Combine(Make("Screw"), {Dark}).Id();
+				const FRecordset Screws = Make("Screw");
+				FTradeWorld::Offer(Env, Screws.Id(), World.Blue);
+				Screw = Combine(Screws, {Dark}).Id();
+				BlueScrew = Combine(Screws, {World.Blue}).Id();
+				Base::Write(Env["product.product"].Browse({Screw}), Env.Vals({{"default_code", "SC 10"}}));
+				Base::Write(Env["product.product"].Browse({BlueScrew}), Env.Vals({{"default_code", "SC 1"}}));
 				Tagged = Combine(Make("[Used] washer"), {World.Red}).Id();
 				Base::Write(Env["product.product"].Browse({World.RedSmall}), Env.Vals({{"default_code", "RB S"}}));
 				const FRecordset Long = Make("A nail that is good for walls and for wood"); // more words than are looked at
@@ -155,11 +160,18 @@ namespace
 				CHECK_EQ(Typed(Who, "Bolt (old) red"), ListOf({Bolt}));
 				CHECK_EQ(Typed(Who, "Screw (Blue (very dark))"), ListOf({Screw}));
 				CHECK_EQ(Typed(Who, "Screw (Blue (very dark)"), ListOf({Screw}));
+				CHECK_EQ(Typed(Who, "screw (blue"), ListOf({Screw, BlueScrew}));
+				CHECK_EQ(Typed(Who, "screw (blue)"), ListOf({BlueScrew})); // a whole name, though the other one has these words too
+				CHECK_EQ(Typed(Who, "[SC 1] Screw (Blue)"), ListOf({BlueScrew}));
 				CHECK_EQ(Typed(Who, "[Used] washer (Red)"), ListOf({Tagged}));
+				CHECK_EQ(Typed(Who, "red [Used] washer"), ListOf({Tagged})); // brackets further on are no code
 				CHECK_EQ(Typed(Who, "[RB M] City bike (Red, S)"), "[]"); // the code of none
 				CHECK_EQ(Typed(Who, "[RB S City bike (Red, S)"), "[]");
-				CHECK_EQ(Typed(Who, "A nail that is good for walls and for wood (Red)"), ListOf({LongRed}));
-				CHECK_EQ(Typed(Who, "A nail that is good for walls and for wood (Blue (very dark))"), ListOf({LongDark}));
+				for (const char* const End : {"", ")"}) // as long as the last bracket is missing the choice has to be among the words looked at
+				{
+					CHECK_EQ(Typed(Who, (std::string("A nail that is good for walls and for wood (Red") + End).c_str()), ListOf({LongRed}));
+					CHECK_EQ(Typed(Who, (std::string("A nail that is good for walls and for wood (Blue (very dark)") + End).c_str()), ListOf({LongDark}));
+				}
 				CHECK_EQ(Typed(Who, "()"), "[]");
 				CHECK_EQ(Typed(Who, "(()"), "[]");
 				CHECK_EQ(Typed(Who, "(", {{"name", "ilike", "City"}}), "[]");

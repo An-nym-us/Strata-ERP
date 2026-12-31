@@ -1526,12 +1526,17 @@ namespace
 		return {"base.group_system"};
 	}
 
-	// What Studio told whoever looks after the settings, once the scheduled action ran that tells it after each change is saved.
-	std::string ToldNow()
+	// Runs the scheduled actions that are due, Studio's among them, which looks at the screens once a change of them is saved.
+	void RunWhatIsDue()
 	{
 		std::string Problems;
 		Host::RunDueJobs(Problems);
 		CHECK_EQ(Problems, std::string());
+	}
+	// What Studio told whoever looks after the settings, once that has run.
+	std::string ToldNow()
+	{
+		RunWhatIsDue();
 		return Notices();
 	}
 
@@ -2039,12 +2044,24 @@ namespace
 	// kind of notice is no choice any more that could be asked for.
 	std::string NoticeCount()
 	{
-		ToldNow();
+		RunWhatIsDue();
 		std::string Out;
 		AsSystem([&](FEnv& Env)
 		{
 			const FDomain Ours{{.Field = "key", .OperatorCode = ST_LIKE, .Value = "ir.ui.view,"}};
 			Out = std::to_string(Base::SearchCount(Env["ir.notice"], Ours)) + ", " + std::to_string(Base::SearchCount(Env["ir.notice"], Ours && FDomain{{.Field = "done", .OperatorCode = ST_EQ, .Value = true}}));
+		});
+		return Out;
+	}
+
+	// How often the action that tells is there, and how often it was asked to run: "1, 0".
+	std::string TellingActions()
+	{
+		std::string Out;
+		AsSystem([&](FEnv& Env)
+		{
+			const FRecordset Actions = Base::Search(Env["ir.cron"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = "studio.screen"}});
+			Out = std::to_string(Actions.Num()) + ", " + std::to_string(Base::SearchCount(Env["ir.cron.trigger"], FDomain{{.Field = "cron_id.model", .OperatorCode = ST_EQ, .Value = "studio.screen"}}));
 		});
 		return Out;
 	}
@@ -2055,7 +2072,7 @@ namespace
 		const std::string Kept = Reach.empty() ? std::string() : R"(<group name="reach">)" + Reach + "</group>";
 		return R"(<form><sheet><group name="top"><field name="name"/><field name="kind"/>)" + AtTheTop + "</group>" + Kept + R"(<group string="Open"><field name="vat"/></group><field name="lang"/>)" + AtTheEnd + "</sheet></form>";
 	}
-	constexpr const char *Mailed = R"(<field name="email"/><field name="phone"/>)", *MailedInCity = R"(<field name="email"/><field name="city"/><field name="phone"/>)", *City = R"(<field name="city"/>)", *Zip = R"(<field name="zip"/>)";
+	constexpr const char *Mailed = R"(<field name="email"/><field name="phone"/>)", *MailedInCity = R"(<field name="email"/><field name="city"/><field name="phone"/>)", *CityField = R"(<field name="city"/>)", *ZipField = R"(<field name="zip"/>)";
 	FJsonDoc ReachKept()
 	{
 		return KeepTo(ElementAt("group", "reach"), SystemRole());
@@ -2082,7 +2099,7 @@ namespace
 			Rewrite(Screen, Arch);
 			if (bSettled)
 			{
-				ToldNow();
+				RunWhatIsDue();
 			}
 		}
 	};
@@ -2098,10 +2115,13 @@ namespace
 				CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city phone [Open] vat lang");
 				World.Update(FormWithin("", MailedInCity), bSettled);
 				CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city phone [Open] vat lang");
-				World.Update(FormWithin("", MailedInCity, Zip), bSettled); // while each thing of the group is there, what is new is open
+				CHECK(!Has(World.WorkOf(World.Ada, World.Screen)["unsure"].get<std::string>(), "To be safe")); // it is known, not guessed
+				World.Update(FormWithin("", MailedInCity, ZipField), bSettled); // while each thing of the group is there, what is new is open
 				CHECK_EQ(World.Both(), "name kind [Open] vat lang zip / name kind email city phone [Open] vat lang zip");
 				World.Update(FormWithin(MailedInCity), bSettled);
 				CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city phone [Open] vat lang");
+				World.Update(FormWithin(Mailed, CityField), bSettled); // out of the group, which stays
+				CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind city email phone [Open] vat lang");
 			}
 		});
 
@@ -2122,7 +2142,7 @@ namespace
 		Run("studio: a field an update puts into a kept group and into the open is open, wherever it goes", []
 		{
 			const FUpdatedCard World;
-			World.Update(FormWithin(MailedInCity, "", City));
+			World.Update(FormWithin(MailedInCity, "", CityField));
 			CHECK_EQ(World.Both(), "name kind [Open] vat lang city / name kind email city phone [Open] vat lang city");
 			World.Update(FormWithin("", MailedInCity));
 			CHECK_EQ(World.Both(), "name kind city [Open] vat lang / name kind email city phone [Open] vat lang");
@@ -2133,8 +2153,18 @@ namespace
 			const FUpdatedCard World;
 			World.Update(FormWithin("", R"(<field name="email"/><field name="city"/>)"), true); // the phone is missing
 			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city [Open] vat lang");
-			World.Update(FormWithin(Mailed, City), true);
+			World.Update(FormWithin(Mailed, CityField), true);
 			CHECK_EQ(World.Both(), "name kind city [Open] vat lang / name kind city email phone [Open] vat lang");
+		});
+
+		Run("studio: a heading that was hidden only as it might be the title of a kept group is open once that is back", []
+		{
+			const FUpdatedCard World;
+			const std::string Heading = R"(<separator string="Reach"/>)";
+			World.Update(FormWithin("", Mailed + Heading), true); // only the group is missing
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email phone [Reach] [Open] vat lang");
+			World.Update(FormWithin(Mailed, Heading), true);
+			CHECK_EQ(World.Both(), "name kind [Reach] [Open] vat lang / name kind [Reach] email phone [Open] vat lang");
 		});
 
 		Run("studio: what came into a kept group is kept as whoever publishes next says", []
@@ -2154,12 +2184,15 @@ namespace
 		{
 			const FUpdatedCard World;
 			World.Update(FormWithin(MailedInCity), true);
+			CHECK_EQ(TellingActions(), "1, 0"); // it does not ask for itself again
 			World.Update(FormWithin(Mailed));
-			World.Update(FormWithin(Mailed, "", Zip));
+			World.Update(FormWithin(Mailed, "", ZipField));
 			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email phone [Open] vat lang zip");
-			ToldNow();
+			RunWhatIsDue();
 			CHECK_EQ(World.Both(), "name kind [Open] vat lang zip / name kind email phone [Open] vat lang zip");
-			World.Update(FormWithin(Mailed, City), true); // it is new again, and open
+			World.Update(FormWithin(Mailed));
+			CHECK_EQ(TellingActions(), "1, 0"); // nothing to tell, and nothing to forget
+			World.Update(FormWithin(Mailed, CityField), true); // it is new again, and open
 			CHECK_EQ(World.Both(), "name kind city [Open] vat lang / name kind city email phone [Open] vat lang");
 		});
 
@@ -2170,16 +2203,17 @@ namespace
 			const auto Content = [&]
 			{ return World.WorkOf(World.Admin, World.Screen)["draft"]["content"]; };
 			CHECK_EQ(World.Keep(World.Admin, Kept.dump(), 0, World.Screen).Error(), std::string());
-			ToldNow();
+			RunWhatIsDue();
 			FCardWorld::Rewrite(World.Screen, FormWithin(MailedInCity));
 			FCardWorld::Rewrite(World.Screen, FormWithin(Mailed));
-			ToldNow();
-			FCardWorld::Rewrite(World.Screen, FormWithin(Mailed, "", Zip));
+			RunWhatIsDue();
+			FCardWorld::Rewrite(World.Screen, FormWithin(Mailed, "", ZipField));
 			CHECK_EQ(Content(), Kept);
 			FCardWorld::Rewrite(World.Screen, FormWithin(MailedInCity));
 			FCardWorld::Rewrite(World.Screen, FormWithin("", MailedInCity));
 			CHECK_EQ(Content().size(), size_t{3}); // each field of the group by itself
 			CHECK_EQ(NoticeCount(), "0, 0");
+			CHECK_EQ(World.LayerCount(), 0); // and nobody's screen shows it
 		});
 
 		Run("studio: on a printed document too a field an update puts into a kept group stays kept when the next one lays it loose", []
@@ -2262,6 +2296,8 @@ namespace
 			const FCardWorld World;
 			const FJsonDoc Lost = SetAttribute(FieldAt("nowhere"), "string", "x");
 			CHECK_EQ(World.Keep(World.Admin, FJsonDoc::array({Lost, KeepTo(FieldAt("vat"), SystemRole())}).dump(), 0, World.Screen).Error(), std::string());
+			RunWhatIsDue();
+			CHECK_EQ(World.WorkOf(World.Admin, World.Screen)["draft"]["content"].size(), size_t{2}); // the scheduled action leaves it whole
 			for (const FJsonDoc& One : {PrivateKept(), SetAttribute(ElementAt("group", "", 2), "invisible", "1"), FJsonDoc{{"do", "remove"}, {"what", ElementAt("filter", "", 2)}}})
 			{
 				const FRemote Refused = World.Keep(World.Admin, FJsonDoc::array({Lost, One}).dump(), 0, World.Screen);
@@ -2342,6 +2378,7 @@ namespace
 			const st_id Added = FCardWorld::AddView(World.Screen, AtPlace(Lang, "after", Theirs));
 			CHECK_EQ(World.Keep(World.Admin, FJsonDoc::array({SetAttribute(FieldAt("zip"), "string", "Post code")}).dump(), 0, World.Screen).Error(), std::string());
 			FCardWorld::TakeAway("ir.ui.view", Added);
+			CHECK_EQ(TellingActions(), "1, 0");
 			CHECK_EQ(NoticeCount(), "0, 0");
 			CHECK_EQ(LostIn(World.WorkOf(World.Admin, World.Screen)["unsure"].get<std::string>()), "Post code");
 		});
@@ -2419,13 +2456,15 @@ namespace
 
 		FToldWorld() noexcept(false)
 		{
-			OfZip = AddView(Screen, AtPlace(Lang, "after", Zip));
-			OfCity = AddView(Screen, AtPlace(Lang, "after", City));
+			OfZip = AddView(Screen, AtPlace(Lang, "after", ZipField));
+			OfCity = AddView(Screen, AtPlace(Lang, "after", CityField));
 			Arrange(FJsonDoc::array({SetAttribute(FieldAt("zip"), "string", "Post code"), SetAttribute(FieldAt("city"), "string", "Town")}));
 			AsSystem([](FEnv& Env)
 			{
 				Env.SetSetting("notice_address", "it@house.example");
 				Env.SetSetting("mail_from", "erp@house.example");
+				// Without a server that sends for that address no letter is written. Nobody listens there: the letters stay.
+				Base::Create(Env["ir.mail_server"], Env.Vals({{"name", "Ours"}, {"smtp_host", "127.0.0.1"}, {"smtp_port", 1}}));
 				Env.Commit();
 			});
 			CHECK_EQ(NoticeCount(), "0, 0"); // from here on the scheduled action runs only when it is asked to
@@ -2447,7 +2486,8 @@ namespace
 				Env.Commit();
 			});
 		}
-		// How many letters went to that address, and how many notices there are and are seen to: "1 of 1, 0".
+		// How many letters to that address there are, and how many notices there are and are seen to: "1 of 1, 0". A letter goes with
+		// its notice.
 		static std::string Told()
 		{
 			const std::string Count = NoticeCount();
@@ -2458,25 +2498,13 @@ namespace
 		}
 	};
 
-	// How often the action that tells is there, and how often it was asked to run: "1, 0".
-	std::string TellingActions()
-	{
-		std::string Out;
-		AsSystem([&](FEnv& Env)
-		{
-			const FRecordset Actions = Base::Search(Env["ir.cron"], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = "studio.screen"}});
-			Out = std::to_string(Actions.Num()) + ", " + std::to_string(Base::SearchCount(Env["ir.cron.trigger"], FDomain{{.Field = "cron_id.model", .OperatorCode = ST_EQ, .Value = "studio.screen"}}));
-		});
-		return Out;
-	}
-
 	void TellingTests()
 	{
 		Run("studio: of what goes from one view to another in one update nobody is told, of what two views lose once", []
 		{
 			const FToldWorld World;
 			const std::string Nothing = "<data/>";
-			World.WriteBoth(Nothing, AtPlace(Lang, "after", std::string(City) + Zip)); // for a moment the zip has no place
+			World.WriteBoth(Nothing, AtPlace(Lang, "after", std::string(CityField) + ZipField)); // for a moment the zip has no place
 			CHECK_EQ(World.Told(), "0 of 0, 0");
 			CHECK_EQ(World.Shown(World.Seller), AllOfCard() + " city zip");
 			World.WriteBoth(Nothing, Nothing);
@@ -2486,19 +2514,35 @@ namespace
 			SeeToNotices();
 			FCardWorld::AddView(World.Screen, CallingIt("//field[@name='vat']", "Tax"));
 			CHECK_EQ(World.Told(), "1 of 1, 1");
-			World.WriteBoth(AtPlace(Lang, "after", Zip), AtPlace(Lang, "after", City));
-			CHECK_EQ(World.Told(), "1 of 0, 0");
+			World.WriteBoth(AtPlace(Lang, "after", ZipField), AtPlace(Lang, "after", CityField));
+			CHECK_EQ(World.Told(), "0 of 0, 0");
+		});
+
+		Run("studio: of a screen that is itself at fault nobody is told anything until it is mended", []
+		{
+			const FToldWorld World;
+			const std::string City = AtPlace(Lang, "after", CityField);
+			World.WriteBoth("<data/>", City);
+			PutRaw("ir_ui_view", World.OfCity, "arch_db", CallingIt("//field[@name='nowhere']", "x"));
+			CHECK_EQ(World.Told(), "0 of 0, 0");
+			PutRaw("ir_ui_view", World.OfCity, "arch_db", City);
+			FCardWorld::AddView(World.Screen, CallingIt("//field[@name='vat']", "Tax"));
+			CHECK_EQ(World.Told(), "1 of 1, 0");
+			CHECK_EQ(LostIn(Notices()), "Post code");
 		});
 
 		Run("studio: what has no place any more is told once, in the same words, in whatever language the next change is made", []
 		{
 			AddFrench("Studio,CalledForm", "{0} (form)", "{0} (formulaire)");
+			AddFrench("Studio,SomeLost", "This screen has changed since it was arranged in Studio, for example because an app was updated or removed. What was arranged there of this has no place on it any more: {0}. If that was meant to be, there is nothing to do. It comes back by itself with what it was about, unless somebody publishes the screen before. If something is missing now, arrange it in Studio again and publish the screen.", "Perdu : {0}.");
 			const FToldWorld World;
 			const std::string Nothing = "<data/>";
 			World.WriteBoth(Nothing, Nothing, "fr");
 			CHECK_EQ(World.Told(), "1 of 1, 0");
 			const std::string Said = Notices();
 			CHECK_EQ(Said.substr(0, Said.find(':')), "Contact (form)");
+			CHECK_EQ(LostIn(Said), "Post code, Town");
+			CHECK(Has(World.WorkOf(World.Ada, World.Screen)["unsure"].get<std::string>(), "Perdu")); // as whoever wrote the view reads it
 			SeeToNotices();
 			for (const char* Language : {"", "fr", "en_US"})
 			{
@@ -2512,7 +2556,7 @@ namespace
 		{
 			const FToldWorld World;
 			CHECK_EQ(TellingActions(), "1, 0");
-			World.WriteBoth("<data/>", AtPlace(Lang, "after", City));
+			World.WriteBoth("<data/>", AtPlace(Lang, "after", CityField));
 			CHECK_EQ(World.Told(), "1 of 1, 0");
 			World.WriteBoth("<data/>", "<data/>");
 			CHECK_EQ(TellingActions(), "1, 1");
@@ -2520,7 +2564,7 @@ namespace
 			CHECK(Host::Uninstall("studio", Why));
 			CHECK_EQ(Why, std::string());
 			CHECK_EQ(TellingActions(), "0, 0");
-			CHECK_EQ(World.Told(), "1 of 0, 0");
+			CHECK_EQ(World.Told(), "0 of 0, 0");
 		});
 	}
 
