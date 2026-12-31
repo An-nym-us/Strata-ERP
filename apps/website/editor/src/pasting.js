@@ -52,7 +52,17 @@ function rowsRead() {
         row.runs.push({ ...looks, t: said })
       }
     },
-    begin: (begins) => (row.begins = begins),
+    // A row within a line of a list stays that, whatever sign it has.
+    begin: (begins) => (row.begins &&= begins),
+    // How deep in its lists a line stands: one below a line that is counted is a row within that.
+    beginLine: (kind, level) => {
+      end(kind)
+      const above = rows.findLast(({ begins }) => begins !== '')
+      row.level = level
+      if (above?.begins === 'number' && level > above.level) {
+        row.begins = ''
+      }
+    },
     all: () => {
       end('words')
       while (rows.length && !hasLetters(rows[0])) {
@@ -68,15 +78,17 @@ function rowsRead() {
 const trimmed = (runs) => runs.map((run, nth) => (nth === runs.length - 1 ? { ...run, t: run.t.trimEnd() } : run))
 const runsOfRows = (rows) => withoutEmpty(joined(rows.flatMap(({ begins, runs }) => [begins ? { t: '', begins } : { t: '\n' }, ...trimmed(runs)])))
 
-// What an element means for the row the words stand in: how it is entered and how it is left. `around`: { looks, isKept, isInItem, isInCell }.
+// What an element means for the row the words stand in: how it is entered and how it is left. `around`: { looks, isKept, isInItem, isInCell,
+// isInNumbers, level }, the last: within how many lists. Our lists have none within them: the lines of one below a line that is counted are
+// rows of that, as a line of their own would end the list, and its numbers would begin again.
 function rowOf(element, tag, around, rows) {
-  const next = () => (around.isInItem ? '' : 'words')
+  const next = () => (around.isInItem || around.isInNumbers ? '' : 'words')
   const style = styleSaid(element)
   if (/mso-list:(?!ignore|none|skip)/u.test(style)) { // a line of a list, as Word says it
-    return { enter: () => rows.end('dot'), leave: () => rows.end('words') }
+    return { enter: () => rows.beginLine('dot', Number(/mso-list:\w*?level(\d)/u.exec(style)?.[1] || 1)), leave: () => rows.end('words') }
   }
   if (tag === 'LI') {
-    return { enter: () => rows.end(kindOfList(element)), leave: () => rows.end(next()) }
+    return { enter: () => rows.beginLine(kindOfList(element), around.level), leave: () => rows.end(next()) }
   }
   if (around.isInCell && !['TR', 'TABLE'].includes(tag) && (BLOCKS.has(tag) || HEADINGS.has(tag))) {
     return { enter: () => rows.write(' ', {}), leave: () => rows.write(' ', {}) }
@@ -99,7 +111,9 @@ function within(element, tag, around) {
   const { whiteSpace } = element.style || {}
   const isKept = whiteSpace ? /pre|break-spaces/u.test(whiteSpace) : tag === 'PRE' || around.isKept
   const isOneOfSeveral = CELLS.has(tag) && Boolean(element.previousElementSibling || element.nextElementSibling)
-  return { looks, isKept, isInItem: around.isInItem || tag === 'LI', isInCell: around.isInCell || isOneOfSeveral }
+  const isInNumbers = around.isInNumbers || tag === 'OL'
+  const level = around.level + (['OL', 'UL'].includes(tag) ? 1 : 0)
+  return { looks, isKept, isInItem: around.isInItem || tag === 'LI', isInCell: around.isInCell || isOneOfSeveral, isInNumbers, level }
 }
 
 // The words of somebody else's page as runs: texts, looks we have, and links that isLink lets through. It goes through the nodes with a
@@ -107,7 +121,7 @@ function within(element, tag, around) {
 // review: that nothing but texts, our own looks and tested links leaves this function, whatever the page says
 export function runsFromPage(body) {
   const rows = rowsRead()
-  const waiting = [{ node: body, around: { looks: {}, isKept: false, isInItem: false, isInCell: false } }]
+  const waiting = [{ node: body, around: { looks: {}, level: 0 } }]
   let seen = 0
   while (waiting.length) {
     const { node, around, leave } = waiting.pop()

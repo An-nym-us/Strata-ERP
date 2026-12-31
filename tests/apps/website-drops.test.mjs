@@ -383,6 +383,17 @@ test('one picture at a time: the first of several, and never what is no picture'
   assert.deepEqual([sent.length, globalThis.said.at(-1)], [1, 'Choose a picture: a PNG, JPEG, WebP or GIF file'])
 })
 
+test('several that are let go on a wall all come into it', async () => {
+  const { site, tell } = await held({ sections: [{ id: 's', items: [picture('a'), { ...slides(), type: 'wall' }] }] })
+  tell('drop', [600, 150], { files: [fileOf('one.gif'), fileOf('two.gif')] })
+  await settle()
+  await sent[0].arrive()
+  await settle()
+  await sent[1].arrive()
+  const [, wall, ...others] = onPage(site)[0].items
+  assert.deepEqual([wall.list.filter(({ art }) => art === 'file:new').length, wall.list.length >= 4, others, globalThis.said], [2, true, [], []])
+})
+
 test('several that are let go beside every picture become a wall there', async () => {
   const { site, tell } = await held()
   tell('drop', [900, 220], { files: [fileOf('one.gif'), fileOf('two.gif')] })

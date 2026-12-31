@@ -10,7 +10,9 @@ namespace Website
 	// Sections (PlaceClasses in RenderFrame.cpp, ShadeClasses in RenderGround.cpp). How high the screen is has a name: the frame of the editor
 	// is as high as its page, so a section that went by the frame would grow for ever. A section that is not shown on a phone stays hidden
 	// although it is a high one: those rules come first by `:where`. The steps of the room are those of section-room.js in the editor. A
-	// shade in a colour is stronger than one in black or white: that lets words be read on most colours of a look.
+	// shade in a colour is stronger than one in black or white: that lets words be read on most colours of a look. On a phone the words of a
+	// high section can stand anywhere in it: its shade lies behind them and runs out above and below, and is cut off a pixel above the section,
+	// as a section that is cut off itself at a fraction of a pixel shows a line there.
 	inline constexpr std::string_view PlaceStyles = R"css(.arranged{--screen:800px}
 .high-half{--high:.5}
 .high-most{--high:.75}
@@ -75,11 +77,11 @@ main>.high-whole:first-child,.sticky~main .high-whole{min-height:calc(var(--scre
 .shade-much:not(.words-from-1){--shade-begins:color-mix(in srgb,var(--shade) 50%,transparent)}
 .shade-much:not(.words-to-12){--shade-ends:color-mix(in srgb,var(--shade) 50%,transparent)}
 .shade-full::after{background:var(--shade)}
-.view-middle>.backdrop{object-position:50% 50%}
-.view-top>.backdrop{object-position:50% 0}
-.view-bottom>.backdrop{object-position:50% 100%}
-.view-left>.backdrop{object-position:0 50%}
-.view-right>.backdrop{object-position:100% 50%}
+.view-middle .backdrop{object-position:50% 50%}
+.view-top .backdrop{object-position:50% 0}
+.view-bottom .backdrop{object-position:50% 100%}
+.view-left .backdrop{object-position:0 50%}
+.view-right .backdrop{object-position:100% 50%}
 @media(max-width:640px){
 .arranged{--screen:700px}
 .only-on-phone[class*=" high-"]{display:flex}
@@ -96,6 +98,11 @@ main>.high-whole:first-child,.sticky~main .high-whole{min-height:calc(var(--scre
 [class*=" below-"]{padding-bottom:calc(var(--usual-room)*var(--below)*.6)}
 .with-edge[class*=" below-"]{padding-bottom:calc(var(--usual-room)*var(--below)*.6 + 32px)}
 .bg-art[class*=" below-"]{padding-bottom:62vw}
+[class*=" high-"] .backdrop{height:100%;mask-image:none}
+.shaded[class*=" high-"]:not(.shade-full){clip-path:inset(-1px 0 -9px)}
+.shaded[class*=" high-"]:not(.shade-full)::after{content:none}
+.shaded[class*=" high-"]:not(.shade-full)>.grid{position:relative}
+.shaded[class*=" high-"]:not(.shade-full)>.grid::before{content:'';position:absolute;inset:-72px -16px;z-index:-1;background:linear-gradient(transparent,var(--shade) 64px calc(100% - 64px),transparent);pointer-events:none}
 }
 )css";
 

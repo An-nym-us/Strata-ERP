@@ -51,13 +51,29 @@ test('rows of a table are lines with a space between their cells, and a table th
   assert.deepEqual(read('<table><tr><td><p>One</p><p>Two</p></td></tr></table>'), [run('One\n\nTwo')])
 })
 
-test('lists in lists are flat, headings are bold lines, and between paragraphs there is one empty row', () => {
-  assert.deepEqual(read('<h2>Our <i>shop</i></h2><p>a</p>\n\n<p>b</p><div>c</div><ol><li>d<ul><li>e</li></ul></li><li>f<br>g</li></ol>h'), [run('Our ', { b: true }), run('shop', { b: true, i: true }), run('\n\na\n\nb\n\nc'), number('d'), dot('e'), number('f\ng'), words('h')])
+test('lists in lists are flat, or rows of a line that is counted, headings are bold lines, and between paragraphs there is one empty row', () => {
+  assert.deepEqual(read('<h2>Our <i>shop</i></h2><p>a</p>\n\n<p>b</p><div>c</div><ol><li>d<ul><li>e</li></ul></li><li>f<br>g</li></ol>h'), [run('Our ', { b: true }), run('shop', { b: true, i: true }), run('\n\na\n\nb\n\nc'), number('d\ne'), number('f\ng'), words('h')])
+  assert.deepEqual(read('<ul><li>a<ul><li>b</li></ul></li><li>c<ol><li>d</li><li>e</li></ol></li><li>f</li></ul>'), [dot('a'), dot('b'), dot('c'), number('d'), number('e'), dot('f')])
   assert.deepEqual(read('<p>a</p><p><br></p><p>b</p><p></p><p> </p><p>c</p>'), [run('a\n\nb\n\nc')])
   assert.deepEqual(read('<div>a</div><div>b</div><br>c<br><br>'), [run('a\nb\n\nc')])
   assert.deepEqual(read('<ul><li><p>a</p><p>b</p></li><li></li></ul><p> </p>'), [dot('a\nb')])
   assert.deepEqual(read('<p>x</p><br><ol><li><div>a</div></li></ol><br><p>b</p>'), [run('x'), number('a'), words('b')])
   assert.deepEqual(read('<h3 style="font-weight: 400">thin</h3>'), [run('thin')])
+})
+
+test('the numbers of a list go on behind a list within it, wherever other programs put that one', () => {
+  const [inLine, betweenLines] = ['<ol><li>a<ul><li>b</li><li><p>c</p></li></ul></li><li>d</li></ol>e', '<ol>\n<li>a</li>\n<ul>\n<li>b</li>\n<li>c</li>\n</ul>\n<li>d</li>\n</ol>\n<p>e</p>']
+  for (const html of [inLine, betweenLines]) {
+    assert.deepEqual(read(html), [number('a\nb\nc'), number('d'), words('e')], html)
+  }
+  assert.deepEqual(read('<ol><li>a<ol><li>b<ul><li>c</li></ul></li></ol></li><li>d</li></ol>'), [number('a\nb\nc'), number('d')])
+  assert.deepEqual(read('<ol><li>a</li></ol><ul><li>b</li></ul>'), [number('a'), dot('b')], 'a list behind it is one of its own')
+  // Only the inner lines were copied: they stand below none.
+  assert.deepEqual([read('<ol><ol><li>b</li><li>c</li></ol></ol>'), read('<ol><ul><li>b</li><li>c</li></ul></ol>')], [[number('b'), number('c')], [dot('b'), dot('c')]])
+  const line = (level, sign, said) => `<p style="mso-list:l0 level${level} lfo1"><span style="mso-list:Ignore">${sign}</span>${said}</p>`
+  const word = (...lines) => read(lines.map((one) => line(...one)).join('\n'))
+  assert.deepEqual(word([1, '1.', 'a'], [2, 'o', 'b'], [2, 'o', 'c'], [3, 'i.', 'd'], [1, '2.', 'e']), [number('a\nb\nc\nd'), number('e')])
+  assert.deepEqual(word([1, 'o', 'a'], [2, '1.', 'b'], [2, '2.', 'c'], [1, 'o', 'd']), [dot('a'), number('b'), number('c'), dot('d')])
 })
 
 test('white space is what a browser would show of it', () => {

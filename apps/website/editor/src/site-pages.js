@@ -24,9 +24,6 @@ export const readOld = async (domain = []) => (await api.model('website.forward'
 // An address as it is written down, by what stands behind the website's own; the front page has none.
 export const written = (path) => (path ? `/site/${path}` : '/site')
 
-// Whether somebody who wants a page taken down stays with it.
-export const sureToTakeDown = () => sure(t('Take the page down? Visitors will not find it any more. Your work and its history stay.'), t('Take it down'))
-
 const workOn = async (model, id) => JSON.parse(await api.call(model, [], 'work_on', [id]))
 const notKept = () => new Error(t('Your last changes could not be kept. Try again in a moment.'))
 
@@ -100,9 +97,21 @@ export function pagesOf(site) {
     await api.model('website.page', 'write', { ids: [page.id], values: { name, ...(path ? { path } : {}) } })
     await readAgain(page)
   }
-  async function takeDown(page) {
-    await api.call('website.page', [page.id], 'take_down', [])
-    await readAgain(page)
+  // What every page shares, once the server changed one's own draft of it by itself.
+  const readSharedAnew = async () => site.draft.ready && site.draft.readShared()
+  // `leavesMenu`: what leads there goes out of the menu too, as when the page is deleted (deletePage).
+  async function takeDown(page, leavesMenu = false) {
+    if (leavesMenu) {
+      await keepWork()
+    }
+    await api.model('website.page', 'call/take_down', { ids: [page.id], args: [], ...(leavesMenu ? { context: { leaves_menu: true } } : {}) })
+    // It is down, whatever can be read of the rest.
+    await attempt(async () => {
+      if (leavesMenu) {
+        await readSharedAnew()
+      }
+      await readAgain(page)
+    })
   }
   // The one that was in front has another address then: it may be the page that is open.
   async function putInFront(page) {
@@ -183,9 +192,7 @@ export function pagesOf(site) {
     // It is gone, whatever can be read of the rest.
     site.pages = site.pages.filter(({ id }) => id !== page.id)
     await attempt(async () => {
-      if (site.draft.ready) {
-        await site.draft.readShared()
-      }
+      await readSharedAnew()
       await site.readPages()
     })
   }

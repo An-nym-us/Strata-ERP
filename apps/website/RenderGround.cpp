@@ -124,10 +124,12 @@ namespace Website
 		FGround Out{.Classes = PatternClass(Section) + TintClasses(Section, bPicture), .Html = {}};
 		if (bPicture)
 		{
-			Out.Classes += std::format(" ink-{}{}", ChoiceAt(Section, "ink", Inks), DriftClass(Section)) + ShadeClasses(Section);
+			const std::string Drift = DriftClass(Section);
+			Out.Classes += std::format(" ink-{}{}", ChoiceAt(Section, "ink", Inks), Drift) + ShadeClasses(Section);
 			const std::string_view Focus = ChoiceAt(Section, "focus", SectionFocuses);
 			Out.Classes += Focus.empty() ? std::string() : std::format(" view-{}", Focus);
-			Out.Html = std::format(R"(<img class="backdrop" src="{}" alt="">)", PictureAddress(TextAt(Section, "background").substr(ArtBackground.size()), On.Theme));
+			const std::string Picture = std::format(R"(<img class="backdrop" src="{}" alt="">)", PictureAddress(TextAt(Section, "background").substr(ArtBackground.size()), On.Theme));
+			Out.Html = Drift.empty() ? Picture : std::format(R"(<div class="sight">{}</div>)", Picture); // one that reaches out of its section is cut off (DriftStyles)
 		}
 		else if (const std::string_view Figure = ChoiceAt(Section, "figure", SectionFigures); !Figure.empty())
 		{

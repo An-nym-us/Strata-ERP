@@ -4,18 +4,19 @@
 import { computed, ref } from 'vue'
 import { PanelPart, PanelSwitch, PanelText, StudioIcon, api, attempt, fromBox, notify, sure, t, toBox, toServerText, useSide } from 'studio-kit'
 
+import DeletePage from './DeletePage.vue'
 import MenuSays from './MenuSays.vue'
 import PictureChoice from './PictureChoice.vue'
 import TranslatePage from './TranslatePage.vue'
 import { newestAnswer } from './answers.js'
-import { readOld, sureToTakeDown, written } from './site-pages.js'
+import { readOld, written } from './site-pages.js'
 
 // Forgets what was typed in the boxes of these keys, where it still says what it said when it was sent (`typed`).
 const forget = (boxes, typed, keys) => keys.filter((key) => boxes[key] === typed[key]).forEach((key) => delete boxes[key])
 
 export default {
   name: 'PageSettings',
-  components: { MenuSays, PanelPart, PanelSwitch, PanelText, PictureChoice, StudioIcon, TranslatePage },
+  components: { DeletePage, MenuSays, PanelPart, PanelSwitch, PanelText, PictureChoice, StudioIcon, TranslatePage },
 
   setup(_props, { expose }) {
     expose({})
@@ -62,14 +63,11 @@ export default {
     }
     const found = computed(() => site.found())
     const putInFront = () => change((id) => api.call('website.page', [id], 'make_front_page', []), ['path'], t('This is the front page now.'))
-    const takeDown = async () => {
-      const { page, typed: boxes } = site
-      if (await sureToTakeDown()) {
-        await attempt(async () => {
-          await site.takeDown(page)
-          delete boxes.publish_at
-        })
-      }
+    const leaving = ref(null) // { page, typed }: the one somebody is asked about before it is taken down, and what stands in its boxes
+    const takeDown = () => (leaving.value = { page: site.page, typed: site.typed })
+    const isDown = () => {
+      delete leaving.value.typed.publish_at
+      leaving.value = null
     }
     const template = box('template', () => site.page.name)
     const keepTemplate = () => {
@@ -100,7 +98,7 @@ export default {
       const { id } = site.page
       return attempt(async () => (await site.forgetOld(old)) && readAbout(id))
     }
-    return { site, language, found, name, calledBefore, keepName, written, path, moment, about, description, olds, template, keep, keepTemplate, putInFront, takeDown, isPast, isNewMoment, keepMoment, forgetMoment, unlist, forgetOld, t }
+    return { site, language, found, name, calledBefore, keepName, written, path, moment, about, description, olds, template, keep, keepTemplate, putInFront, leaving, takeDown, isDown, isPast, isNewMoment, keepMoment, forgetMoment, unlist, forgetOld, t }
   },
 }
 </script>
@@ -150,5 +148,6 @@ export default {
       <div v-if="olds.length" class="st-row"><span class="st-label">{{ t('Old addresses that lead here') }}</span>
         <p v-for="old in olds" :key="old.id" class="ws-old"><bdi dir="ltr">{{ written(old.path) }}</bdi><button type="button" class="quiet st-button" :title="t('Forget it')" :aria-label="t('Forget the address {0}', written(old.path))" @click="forgetOld(old)"><StudioIcon name="x" :size="14" /></button></p></div>
     </PanelPart>
+    <DeletePage v-if="leaving" down-only :page="leaving.page" @close="leaving = null" @gone="isDown" />
   </template>
 </template>

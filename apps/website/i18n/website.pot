@@ -195,6 +195,11 @@ msgid "A shared link shows one of the pictures you added."
 msgstr ""
 
 #: Page.cpp
+msgctxt "Website,MenuNoteDown"
+msgid "Taken out of the menu, as the page was taken down: {0}"
+msgstr ""
+
+#: Page.cpp
 msgctxt "Website,PublishFirst"
 msgid "Publish this page first. Visitors would find nothing at the front."
 msgstr ""

@@ -23,7 +23,7 @@ export default {
     const list = ref(null)
     const opened = ref('') // the key of the row that was just added: it stands open
     const menu = computed(() => site.draft.shared.content.menu)
-    const around = computed(() => placesToGo({ sections: site.draft.page.content.sections, footer: site.draft.shared.content.footer, pages: site.pages, addresses: site.kit.addresses }))
+    const around = computed(() => placesToGo({ sections: site.draft.page.content.sections, footer: site.draft.shared.content.footer, pages: site.pages, open: site.page?.id, addresses: site.kit.addresses }))
     // Why a row leads nobody, in words; '' where it does, or where it only opens to more.
     const troubleOf = ({ under, entry }) => {
       if (entry.list?.length) {

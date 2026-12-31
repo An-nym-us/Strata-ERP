@@ -31,7 +31,7 @@ const MIDDLE = { align: 'middle' }
 const GROUPS = [
   ['openers', t('Openers'), [
     ['big-picture', t('Big picture'), 'art:fields', () => [title(1, 3, 7, 3, t('Say what you do, large'), { size: 'big' }), text(1, 6, 6, 1, t('One sentence for the people you do it for.')), button(1, 7, 3, t('Go on')), button(4, 7, 3, t('Write to us'), 'line')], { room: 'large' }],
-    ['words-beside-a-picture', t('Words beside a picture'), 'ground', () => [title(1, 2, 6, 3, t('Say what you do for people'), { size: 'big' }), text(1, 5, 5, 1, t('Say in a sentence what you do and for whom.')), button(1, 6, 3, t('Write to us')), picture(7, 1, 6, 8, 'counter')]],
+    ['words-beside-a-picture', t('Words beside a picture'), 'ground', () => [title(1, 2, 6, 3, t('Say what you do for people'), { size: 'big' }), text(1, 5, 5, 1, blank(t('Say in a sentence what you do and for whom'))), button(1, 6, 3, t('Write to us')), picture(7, 1, 6, 8, 'counter')]],
     ['in-the-middle', t('In the middle'), 'main', () => [title(3, 1, 8, 2, t('One clear sentence'), { size: 'big', ...MIDDLE }), text(4, 3, 6, 1, t('And one more that explains it.'), MIDDLE), button(5, 4, 4, t('Go on'), 'spark', MIDDLE)], { mix: 'second', mix_way: 'middle', figure: 'blobs' }],
     ['small-strip', t('Small strip'), 'soft', () => [title(1, 1, 8, 1, t('A page title')), text(1, 2, 8, 1, t('Where the reader is, in one line.'))], { room: 'small' }],
     ['slides', t('Slides'), 'ground', () => [lines('slides', 1, 1, 12, 9, ['art', 'title'], [['fields', t('Your first picture')], ['table', t('Your second')], ['bench', t('And one more')]])], { room: 'small' }],

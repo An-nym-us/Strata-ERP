@@ -71,12 +71,12 @@ namespace Website
 )css";
 
 	// A picture that moves slower than the page is higher than its section by what it moves. In the editor, on a phone and for
-	// who wants nothing to move it stands as any other.
-	inline constexpr std::string_view DriftStyles = R"css(.still{clip-path:inset(0)}
+	// who wants nothing to move it stands as any other. What is cut off is the picture and not its section: where that ends at a
+	// fraction of a pixel, its dark ground would be seen as a thin line through a lower edge that is cut off there too.
+	inline constexpr std::string_view DriftStyles = R"css(.sight{position:absolute;inset:0;z-index:-2;clip-path:inset(0)}
 .still .backdrop{position:fixed}
 .arranged .still .backdrop{position:absolute}
 @media(min-width:641px) and (prefers-reduced-motion:no-preference){@supports(animation-timeline:view()){
-:is(.drift-little,.drift-much){clip-path:inset(0)}
 body:not(.arranged) :is(.drift-little,.drift-much) .backdrop{animation:drift both linear;animation-timeline:view()}
 body:not(.arranged) .drift-little .backdrop{top:-12%;height:124%;--way:9.6%}
 body:not(.arranged) .drift-much .backdrop{top:-30%;height:160%;--way:18.7%}}}

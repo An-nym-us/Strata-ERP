@@ -122,8 +122,8 @@ export const signWords = () => ({
   stopwatch: t('Stopwatch, fast, time'),
   castle: t('Castle, sight, history'),
   // Trade and tools
-  wrench: t('Wrench, repair, tool, service'),
-  gear: t('Gear, settings, technology'),
+  wrench: t('Wrench, spanner, repair, tool, service'),
+  gear: t('Gear, cog, settings, technology'),
   brush: t('Brush, paint, design, colour, color'),
   flash: t('Lightning, power, energy, fast'),
   flame: t('Flame, fire, hot, heating'),
@@ -140,18 +140,18 @@ export const signWords = () => ({
   ladder: t('Ladder, roof, climb'),
   helmet: t('Helmet, building site, safety'),
   drill: t('Drill, machine'),
-  scissors: t('Scissors, hair, cut, tailor'),
+  scissors: t('Scissors, hair, hairdresser, barber, cut, tailor'),
   needle: t('Needle and thread, sewing, tailor'),
-  tap: t('Tap, water, plumber, bath'),
+  tap: t('Tap, faucet, water, plumber, bath'),
   plug: t('Plug, electricity, socket'),
-  bulb: t('Light bulb, idea, light'),
+  bulb: t('Light bulb, lamp, idea, light'),
   battery: t('Battery, charge, energy'),
   toolbox: t('Toolbox, repair, service'),
   // Shop and money
-  basket: t('Basket, shopping, cart, shop'),
+  basket: t('Basket, shopping, cart, trolley, shop'),
   box: t('Box, parcel, package, product'),
-  truck: t('Truck, delivery, transport, shipping'),
-  coin: t('Coin, money, price'),
+  truck: t('Truck, van, lorry, delivery, transport, shipping'),
+  coin: t('Coin, money, cash, price'),
   tag: t('Tag, price, offer, label'),
   gift: t('Gift, present, voucher'),
   chart: t('Chart, growth, statistics'),
@@ -163,7 +163,7 @@ export const signWords = () => ({
   bag: t('Shopping bag, shop, buy'),
   bank: t('Bank, finance, court'),
   safe: t('Safe, savings, secure'),
-  document: t('Document, file, contract, download'),
+  document: t('Document, paper, file, contract, download'),
   folder: t('Folder, files'),
   clipboard: t('Clipboard, checklist, form'),
   stamp: t('Stamp, official, approved'),
@@ -176,7 +176,7 @@ export const signWords = () => ({
   carrot: t('Carrot, vegetables, vegan'),
   fish: t('Fish, sea'),
   egg: t('Egg, breakfast'),
-  cake: t('Cake, birthday, pastry'),
+  cake: t('Cake, birthday, pastry, sweets'),
   pizza: t('Pizza, fast food'),
   glass: t('Wine glass, wine, bar'),
   bottle: t('Bottle, drink'),
@@ -184,7 +184,7 @@ export const signWords = () => ({
   icecream: t('Ice cream, dessert'),
   chefhat: t('Chef’s hat, cook, catering'),
   // On the way
-  car: t('Car, garage, drive'),
+  car: t('Car, taxi, garage, drive'),
   bus: t('Bus, transport'),
   train: t('Train, railway, station'),
   plane: t('Aeroplane, airplane, flight, travel'),
@@ -196,7 +196,7 @@ export const signWords = () => ({
   tent: t('Tent, camping, outdoor'),
   mountain: t('Mountain, hiking, alps'),
   anchor: t('Anchor, harbour, sailing'),
-  fuel: t('Fuel pump, petrol'),
+  fuel: t('Fuel pump, petrol, gas station'),
   parking: t('Parking, car park'),
   wheel: t('Wheel, tyre, tire'),
   // Nature and weather
@@ -210,14 +210,14 @@ export const signWords = () => ({
   snow: t('Snowflake, winter, cold, cooling'),
   moon: t('Moon, night'),
   waves: t('Waves, sea, swimming'),
-  paw: t('Paw, dog, cat, pet, vet'),
+  paw: t('Paw, dog, cat, pet, animal, vet'),
   bird: t('Bird, freedom'),
   // Health, sport, free time
   camera: t('Camera, photo, picture'),
   music: t('Music, sound, event'),
   book: t('Book, read, learn, guide'),
   stethoscope: t('Stethoscope, doctor, practice'),
-  pill: t('Pill, medicine, pharmacy'),
+  pill: t('Pill, tablet, medicine, pharmacy, chemist'),
   tooth: t('Tooth, dentist'),
   firstaid: t('First aid, hospital, medical'),
   heartbeat: t('Heartbeat, health, pulse'),
@@ -232,7 +232,7 @@ export const signWords = () => ({
   palette: t('Palette, art, painting'),
   // Computers
   computer: t('Computer, laptop, screen'),
-  mobile: t('Mobile phone, smartphone, app'),
+  mobile: t('Mobile phone, smartphone, cell phone, app'),
   wifi: t('Wireless, wifi, internet'),
   printer: t('Printer, print, copy'),
   download: t('Download, save'),
@@ -260,16 +260,29 @@ export const drawingWords = () => ({
 // What a sign or a drawing is called. One without a line of words has its raw name, so a new one is never lost.
 export const firstWord = (words, name) => (words[name] ? words[name].split(',')[0].trim() : name)
 
+const typedWords = (asked) => plainly(asked).split(/[\s,]+/u).filter(Boolean)
+
 // How things are found by what was typed: a function that tells of the texts of one whether it fits. `known`: the texts of each there
 // is. One fits that has every word as it was typed. Only where none does, a last letter may be another, as finds() lets it: then
 // "cameras" finds the camera, and "leaf" does not find what is good for learning.
 export function finderOf(asked, known) {
-  const words = plainly(asked).split(/[\s,]+/u)
+  const words = typedWords(asked)
   const hasAll = (...texts) => {
     const said = texts.filter(Boolean).map(plainly)
     return words.every((word) => said.some((text) => text.includes(word)))
   }
   return known.some((texts) => hasAll(...texts)) ? hasAll : (...texts) => finds(asked, ...texts)
+}
+
+// How far something is from what was typed; the nearest, 0, comes first. For each word: it is one of its name, one of all it is found
+// by (`said`), it begins one of its name, or one of all, or it only stands inside one: "car" is the car before the car park, the carrot
+// and the warning to be careful. A word that stands nowhere counts without its last letter, as finds() found it: "cars".
+export function distanceOf(asked, name, said) {
+  const [own, all] = [name, said].map((text) => plainly(text).split(/[^\p{L}\p{N}]+/u))
+  const begins = (words, typed) => words.some((word) => word.startsWith(typed))
+  const found = (typed) => (plainly(said).includes(typed) ? typed : typed.slice(0, -1))
+  const steps = [(typed) => own.includes(typed), (typed) => all.includes(typed), (typed) => begins(own, typed), (typed) => begins(all, typed), () => true]
+  return typedWords(asked).map(found).reduce((sum, typed) => sum + steps.findIndex((fits) => fits(typed)), 0)
 }
 
 // The signs as they are shown together, [name of the group, names of its signs]. Each stands in one of them.

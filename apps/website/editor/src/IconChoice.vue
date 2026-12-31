@@ -6,7 +6,7 @@ import { computed, ref } from 'vue'
 import { DialogBox, focus, t, useSide } from 'studio-kit'
 
 import SignDrawing from './SignDrawing.vue'
-import { finderOf, firstWord, signGroups, signWords } from './search-words.js'
+import { distanceOf, finderOf, firstWord, signGroups, signWords } from './search-words.js'
 
 // The names of the signs that stand anywhere in what a draft says.
 const signsIn = (content) => [...JSON.stringify(content || {}).matchAll(/"icon":"(\w+)"/gu)].map(([, name]) => name)
@@ -40,7 +40,8 @@ export default {
     const wanted = ref('')
     const last = ref('') // the tile that had the focus last
     const tiles = ref(null)
-    // What is on the website already comes first, but for a search, which would show it twice.
+    // What is on the website already comes first, but for a search, which would show it twice. A search has the nearest first, and with
+    // it its group; with nothing typed all are as near, and stand as they are written down.
     const groups = computed(() => {
       const { icons } = site.kit
       const { page, shared } = site.draft
@@ -50,7 +51,10 @@ export default {
       const fits = finderOf(wanted.value, icons.map((name) => [wordsOf(name)]))
       const inGroups = new Set(known.flatMap(([, names]) => names))
       const all = [[t('Used on this website'), wanted.value.trim() ? [] : [...used]], ...known, [t('More signs'), icons.filter((name) => !inGroups.has(name))]]
-      return all.map(([label, names]) => ({ label, names: names.filter((name) => icons.includes(name) && fits(wordsOf(name))) })).filter(({ names }) => names.length)
+      const far = Object.fromEntries(icons.map((name) => [name, distanceOf(wanted.value, nameOf(name), wordsOf(name))]))
+      const nearest = (one, other) => far[one] - far[other]
+      const found = all.map(([label, names]) => ({ label, names: names.filter((name) => icons.includes(name) && fits(wordsOf(name))).sort(nearest) }))
+      return found.filter(({ names }) => names.length).sort((one, other) => nearest(one.names[0], other.names[0]))
     })
     // The one that is chosen stands beside "None" whatever is looked for.
     const first = computed(() => ['', ...(props.modelValue ? [props.modelValue] : [])])

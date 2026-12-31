@@ -40,8 +40,13 @@ function linksAbove({ menu = [], header = {}, notice = {} }) {
 }
 
 // Where links can lead: { pages, ids, addresses }, the pages there are, the ids of the sections on the one that is open, and the
-// addresses of the pages other apps have.
-export const placesToGo = ({ sections, footer, pages, addresses = [] }) => ({ pages, ids: new Set([...sections, ...footer].map(({ id }) => id)), addresses })
+// addresses of the pages other apps have. `open`: the number of the page that is open, which counts as shown: what leads to it from
+// there, or from above every page, is published together with it.
+export const placesToGo = ({ sections, footer, pages, open = 0, addresses = [] }) => ({
+  pages: pages.map((page) => (page.id === open ? { ...page, is_published: true } : page)),
+  ids: new Set([...sections, ...footer].map(({ id }) => id)),
+  addresses,
+})
 // Why a link of the website leads nowhere, or nothing. Links to other websites are not looked at.
 export function troubleWith(link, { pages, ids, addresses }) {
   if (link.startsWith('#')) {
@@ -63,6 +68,9 @@ const picturesIn = (item, { fields }) => {
   const asks = (list) => list.some((field) => field.key === 'alt')
   return [...(asks(fields) ? [item] : []), ...(lines && asks(lines.line) ? item.list || [] : [])].filter((one) => one.art)
 }
+
+// What the lines of a piece with social links are called that have no address yet.
+const unsaidPlaces = ({ list = [] }) => list.filter(({ to }) => !hasWords(to)).map(({ site, title }) => (site === 'Other' ? title || t('Somewhere else') : site))
 
 const LONG_STEP = 8 // questions: more of them at once are many for somebody who only begins
 
@@ -122,6 +130,10 @@ function foundInPiece(item, { name, kind, texts, around }) {
   }
   if (item.type === 'icon' && item.icon && item.to && !hasWords(item.alt)) {
     found.push({ icon: 'link', said: t('{0} leads somewhere, but nothing says where. Say what it means.', name) })
+  }
+  const unsaid = item.type === 'social' ? unsaidPlaces(item) : []
+  if (unsaid.length) {
+    found.push({ icon: 'link', said: t('{0} lead nowhere yet. Say the address of: {1}', name, unsaid.join(', ')) })
   }
   const troubles = new Set(linksIn(item).map((link) => troubleWith(link, around)))
   return [...found, ...[...troubles].filter(Boolean).map((trouble) => ({ icon: 'link', said: t('{0} leads to {1}.', name, trouble) }))]
@@ -185,8 +197,8 @@ function foundBlanks({ sections, footer, above }) {
 }
 
 // `above`: { menu, header, notice, copyright }, what every page shares beside its footer. `texts`: { page, shared }, the words of both in other languages; `kinds`: of pieces, with those of other apps; `addresses`: of
-// the pages those apps have; `covers`: one of them stands at the address of this page.
-export function checkPage({ sections, footer, above = {}, pages, texts = {}, nameOf, kinds = PIECES, addresses = [], covers = false }) {
+// the pages those apps have; `open`: the number of this page; `covers`: one of them stands at its address.
+export function checkPage({ sections, footer, above = {}, pages, open = 0, texts = {}, nameOf, kinds = PIECES, addresses = [], covers = false }) {
   const found = []
   const isFirst = (item) => item.type === 'title' && item.size === 'big'
   const bigOnes = sections.flatMap((section) => section.items.filter(isFirst))
@@ -201,7 +213,7 @@ export function checkPage({ sections, footer, above = {}, pages, texts = {}, nam
     found.push({ icon: 'on', said: t('{0} things on this page come into view with a movement. A few are pleasant; more make people wait for the words.', moving) })
   }
   found.push(...foundBlanks({ sections, footer, above }))
-  const around = placesToGo({ sections, footer, pages, addresses })
+  const around = placesToGo({ sections, footer, pages, open, addresses })
   found.push(...foundAbove(above, around))
   for (const section of [...sections, ...footer]) {
     const name = section.name || t('A section')

@@ -79,7 +79,7 @@ namespace
 	constexpr FFixedText Shape = R"( viewBox="0 0 600 600" preserveAspectRatio="xMaxYMid slice" fill="currentColor" aria-hidden="true">)";
 	constexpr const char* OldPage = R"({"sections": [{"id": "s1", "background": "main", "fades": true, "items": []}, {"id": "s2", "background": "art:hills", "still": true, "items": []}]})";
 	constexpr const char* OldMain = R"(<section id="s1" class="section bg-main room-normal fades"><div class="grid"></div></section>)";
-	constexpr const char* OldArt = R"(<section id="s2" class="section bg-art room-normal ink-light still"><img class="backdrop" src=")";
+	constexpr const char* OldArt = R"(<section id="s2" class="section bg-art room-normal ink-light still"><div class="sight"><img class="backdrop" src=")";
 
 	void OldPageTests()
 	{
@@ -139,10 +139,10 @@ namespace
 			CHECK_EQ(SectionShown(World, R"({"fades": false, "still": false})"), std::string(R"(<section id="s1" class="section bg-ground room-normal">)"));
 			CHECK_EQ(SectionShown(World, R"({"fades": true, "mix": ""})"), std::string(R"(<section id="s1" class="section bg-ground room-normal fades">)"));
 			CHECK_EQ(SectionShown(World, R"({"fades": true, "mix": "spark"})"), std::string(R"(<section id="s1" class="section bg-ground room-normal mix-spark way-down mixed-usual">)"));
-			CHECK(Has(SectionShown(World, R"({"background": "art:hills", "still": true, "drift": "much"})"), R"(ink-light drift-much"><img )"));
-			CHECK(Has(SectionShown(World, R"({"background": "art:hills", "drift": "still"})"), R"(ink-light still"><img )")); // the same as it was
+			CHECK(Has(SectionShown(World, R"({"background": "art:hills", "still": true, "drift": "much"})"), R"(ink-light drift-much"><div class="sight"><img )"));
+			CHECK(Has(SectionShown(World, R"({"background": "art:hills", "drift": "still"})"), R"(ink-light still"><div class="sight"><img )")); // the same as it was
 			const std::string Styles = Visit("/site/assets/site.css").Body;
-			for (const char* const Rule : {".fades.bg-ground{background:linear-gradient(var(--ground),var(--soft))}", ".fades.bg-soft{background:linear-gradient(var(--soft),var(--ground))}", ".fades.bg-main{background:linear-gradient(var(--main),color-mix(in oklab,var(--main) 72%,var(--second)))}", ".fades.bg-spark{background:linear-gradient(var(--spark),color-mix(in oklab,var(--spark) 72%,var(--ground)))}", ".fades.bg-dark{background:linear-gradient(var(--dark),color-mix(in oklab,var(--dark) 78%,var(--main)))}", ".still{clip-path:inset(0)}", ".still .backdrop{position:fixed}", ".arranged .still .backdrop{position:absolute}"})
+			for (const char* const Rule : {".fades.bg-ground{background:linear-gradient(var(--ground),var(--soft))}", ".fades.bg-soft{background:linear-gradient(var(--soft),var(--ground))}", ".fades.bg-main{background:linear-gradient(var(--main),color-mix(in oklab,var(--main) 72%,var(--second)))}", ".fades.bg-spark{background:linear-gradient(var(--spark),color-mix(in oklab,var(--spark) 72%,var(--ground)))}", ".fades.bg-dark{background:linear-gradient(var(--dark),color-mix(in oklab,var(--dark) 78%,var(--main)))}", ".sight{position:absolute;inset:0;z-index:-2;clip-path:inset(0)}", ".still .backdrop{position:fixed}", ".arranged .still .backdrop{position:absolute}"})
 			{
 				CHECK_EQ(Drawn(Styles, Rule), std::string(Rule));
 			}
@@ -230,7 +230,10 @@ namespace
 			for (const auto& [Drift, Class] : {std::pair{"", ""}, std::pair{"little", " drift-little"}, std::pair{"much", " drift-much"}, std::pair{"still", " still"}, std::pair{"fast", ""}})
 			{
 				const std::string Html = SectionShown(World, std::format(R"({{"background": "art:hills", "ink": "dark", "drift": "{}"}})", Drift));
-				CHECK(Html.starts_with(std::format(R"(<section id="s1" class="section bg-art room-normal ink-dark{}"><img class="backdrop")", Class)));
+				// One that reaches out of its section is cut off by itself: a section that were would show a line below its lower edge.
+				const bool bReachesOut = !std::string_view(Class).empty();
+				CHECK(Html.starts_with(std::format(R"(<section id="s1" class="section bg-art room-normal ink-dark{}">{}<img class="backdrop")", Class, bReachesOut ? R"(<div class="sight">)" : "")));
+				CHECK(Html.ends_with(bReachesOut ? R"(alt=""></div>)" : R"(alt="">)"));
 				CHECK_EQ(SectionShown(World, std::format(R"({{"drift": "{}"}})", Drift)), std::string(R"(<section id="s1" class="section bg-ground room-normal">)"));
 			}
 		});

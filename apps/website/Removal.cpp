@@ -237,47 +237,6 @@ namespace
 		return Out;
 	}
 
-	// Takes the entries that lead to these pages out of the menu everybody sees, as publishing it does, so that the history
-	// tells it; and out of the caller's own draft, which stays a draft.
-	void TakeOutOfMenu(const FRecordset& Pages, std::string_view Names)
-	{
-		const FEnv Env = Pages.Env();
-		const FGoing Going(Pages);
-		const FRecordset Versions = Env["website.version"];
-		const int64_t Site = Base::Search(Env["website"], FDomain().OrderBy("id").Limit(1)).Id();
-		Env.LockKey(Versions.Call(TurnName, Site)); // before the draft is read, as keeping it does
-		const FDocument Work = Studio::Parsed(Versions.Call(WorkOn, Site));
-		const int64_t Before = Work.at("published").get<int64_t>();
-		const FDocument& Content = Work.at("content");
-		const FDocument& Draft = Work.at("draft");
-		std::string Mark(TextIn(Draft.is_null() ? Work.at("state") : Draft.at("mark")));
-		const auto Keep = [&](const FDocument& Kept, int64_t Based)
-		{
-			// untested (always so): nobody else changes the draft while the lock is held; were it so, it must not be lost
-			if (Versions.Call(KeepDraft, Site, Kept.dump(), Based, Mark).empty())
-			{
-				throw FError(LOCTEXT("DraftChanged", "What all pages share was changed just now. Try again."));
-			}
-		};
-		int64_t Now = Before;
-		if (const FDocument Left = WithoutEntries(Content, Going); Left != Content)
-		{
-			Keep(Left, Before);
-			const std::string Note = FLocText::Format(LOCTEXT("MenuNote", "Taken out of the menu, as the page was deleted: {0}"), Studio::FirstCharacters(Names, LongestInNote));
-			Now = Versions.Call(Publish, Site, Note, Before);
-			Mark = TextIn(Work.at("state")); // what was the draft is published
-		}
-		if (Draft.is_null())
-		{
-			return;
-		}
-		if (const FDocument Left = WithoutEntries(Draft.at("content"), Going); Now != Before || Left != Draft.at("content"))
-		{
-			const int64_t Based = Draft.at("based_on").get<int64_t>();
-			Keep(Left, Based == Before ? Now : Based);
-		}
-	}
-
 	// "Rides, Our people"
 	std::string NamesOf(const FRecordset& Pages)
 	{
@@ -289,6 +248,44 @@ namespace
 		return Out;
 	}
 } // namespace
+
+void Website::TakeOutOfMenu(const FRecordset& Pages, const FLocText& Note)
+{
+	const FEnv Env = Pages.Env();
+	const FGoing Going(Pages);
+	const FRecordset Versions = Env["website.version"];
+	const int64_t Site = Base::Search(Env["website"], FDomain().OrderBy("id").Limit(1)).Id();
+	Env.LockKey(Versions.Call(TurnName, Site)); // before the draft is read, as keeping it does
+	const FDocument Work = Studio::Parsed(Versions.Call(WorkOn, Site));
+	const int64_t Before = Work.at("published").get<int64_t>();
+	const FDocument& Content = Work.at("content");
+	const FDocument& Draft = Work.at("draft");
+	std::string Mark(TextIn(Draft.is_null() ? Work.at("state") : Draft.at("mark")));
+	const auto Keep = [&](const FDocument& Kept, int64_t Based)
+	{
+		// untested (always so): nobody else changes the draft while the lock is held; were it so, it must not be lost
+		if (Versions.Call(KeepDraft, Site, Kept.dump(), Based, Mark).empty())
+		{
+			throw FError(LOCTEXT("DraftChanged", "What all pages share was changed just now. Try again."));
+		}
+	};
+	int64_t Now = Before;
+	if (const FDocument Left = WithoutEntries(Content, Going); Left != Content)
+	{
+		Keep(Left, Before);
+		Now = Versions.Call(Publish, Site, FLocText::Format(Note, Studio::FirstCharacters(NamesOf(Pages), LongestInNote)), Before);
+		Mark = TextIn(Work.at("state")); // what was the draft is published
+	}
+	if (Draft.is_null())
+	{
+		return;
+	}
+	if (const FDocument Left = WithoutEntries(Draft.at("content"), Going); Now != Before || Left != Draft.at("content"))
+	{
+		const int64_t Based = Draft.at("based_on").get<int64_t>();
+		Keep(Left, Based == Before ? Now : Based);
+	}
+}
 
 FVals FWebsitePage::AskRemoval_Implementation()
 {
@@ -313,7 +310,7 @@ std::string FWebsiteRemoval::DeletePages_Implementation()
 	const std::string Names = NamesOf(Pages);
 	if (Get("leaves_menu").AsBool())
 	{
-		TakeOutOfMenu(Pages, Names);
+		Website::TakeOutOfMenu(Pages, LOCTEXT("MenuNote", "Taken out of the menu, as the page was deleted: {0}"));
 	}
 	Base::Unlink(Pages);
 	return FLocText::Format(LOCTEXT("PagesDeleted", "Deleted: {0}"), Names);

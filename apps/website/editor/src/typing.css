@@ -12,4 +12,3 @@
 .ws-line-tools:not(:first-child) { margin-inline-start: 3px; padding-inline-start: 5px; border-inline-start: 1px solid var(--line); }
 @media (pointer: coarse) { .ws-tools button { width: 44px; height: 44px; } }
 .ws-page .st-glass > .ws-typing { user-select: text; }
-.ws-words mark { padding: 0 0.1em; background: #ffd23f; color: #1c1405; } /* read on whatever ground they stand */

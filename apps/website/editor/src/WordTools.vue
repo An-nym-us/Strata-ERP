@@ -2,15 +2,16 @@
 // The bar over words that are being typed on the page (WordsOnPage.vue): their size, their looks, a colour, a link, lists, and done. What
 // a press does to the words is in word-box.js. Size, colour and link open a window under the buttons (WordLook.vue, WordLink.vue). What
 // stands beside those (LineTools.vue) is given in the slot.
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { StudioIcon, t } from 'studio-kit'
 
 import WordLink from './WordLink.vue'
 import WordLook from './WordLook.vue'
-import { KEYS, keySaid, useWordBox } from './word-box.js'
+import { KEYS, keySaid, showChosen, useWordBox } from './word-box.js'
 import { COLOURS } from './wording.js'
 
 const LEAST_ABOVE = 50 // pixels: with less room above the words the bar stands below them
+const MARKED = ['--spark', '--ink', '--marked', '--on-marked'] // what the page draws marked words with (Stylesheet.cpp); empty where it says nothing
 
 // The buttons: what they do, their icon, what they are called. `opens` a window; `lists` are not in a heading.
 const BUTTONS = [
@@ -128,14 +129,17 @@ export default {
       fit.value = { ...fit.value, ...(over > 0 ? { marginLeft: `${-over}px` } : {}) }
       isUp.value = Boolean(open.value) && props.typing.box.top >= LEAST_ABOVE && top - page.top > tools.value.lastElementChild.offsetHeight
     }
-    // The page's styles do not reach the box: it is told the colours words have on this ground, and that it stands for a large heading.
+    // The page's styles do not reach the box: it is told the colours words have on this ground, those of marked ones with them, and that
+    // it stands for a large heading.
     function dressBox() {
       const { element } = props.typing
       if (!props.box || !element) {
         return
       }
       const shown = element.ownerDocument.defaultView.getComputedStyle(element)
-      const values = COLOURS.map((colour) => [`--in-${colour}`, shown.getPropertyValue(`--in-${colour}`).trim()])
+      const valueOf = (name) => [name, shown.getPropertyValue(name).trim()]
+      const values = COLOURS.map((colour) => valueOf(`--in-${colour}`))
+      MARKED.map(valueOf).forEach(([name, value]) => props.box.style.setProperty(name, value))
       tools.value.style.setProperty('--in-rest', shown.color)
       isKept.value = values.some(([, value]) => value.toLowerCase() === 'currentcolor')
       for (const [name, value] of values) {
@@ -149,6 +153,9 @@ export default {
     watch(() => [props.box, props.typing.element], dressBox, { flush: 'post' })
     // A window is about the letters that were chosen when it opened.
     watch([wordsTyped, () => chosen.value.from, () => chosen.value.to], () => (open.value = ''))
+    // For a link these are the letters that will lead somewhere, which may be more than were chosen.
+    watch([open, link], ([what]) => showChosen(props.box, what === 'link' ? link.value.around : what ? [chosen.value.from, chosen.value.to] : null), { flush: 'post' })
+    onBeforeUnmount(() => showChosen(null))
     onMounted(keepWithin)
     return { tools, fit, open, link, isUp, isKept, looks, buttons, isOn, press, choose, lead, close, oneStop, steer, LEAST_ABOVE, t }
   },

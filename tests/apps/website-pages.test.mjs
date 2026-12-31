@@ -32,7 +32,12 @@ const NewPage = await partNamed('NewPage.vue')
 const LinkPicker = await partNamed('LinkPicker.vue')
 const PageSettings = await partNamed('PageSettings.vue')
 const WordLink = await partNamed('WordLink.vue')
-beforeEach(beginServer)
+const outside = new Set() // what hears a press anywhere on the page before that is told
+beforeEach(() => {
+  beginServer()
+  outside.clear()
+  Object.assign(globalThis, { addEventListener: (_name, work) => outside.add(work), removeEventListener: (_name, work) => outside.delete(work) })
+})
 
 const inside = (node) => (node.children || []).flatMap((one) => [one, ...inside(one)])
 // What a person sees of something that is drawn, and does with it. `find(fits)` gives the first element that fits.
@@ -89,6 +94,11 @@ const loseListAfter = (name) => {
     }
   }
 }
+// The window over a page that is deleted or taken down: what is drawn in it, its switch for the menu, and its button that takes down. The
+// row behind it has one of the same name.
+const inWindow = ({ find }) => inside(find((given) => given.class === 'ws-delete').parent)
+const menuSwitch = (screen) => inWindow(screen).find(({ given }) => given?.type === 'checkbox')
+const downNow = (screen) => screen.fire(inWindow(screen).find((node) => node.tag === 'button' && textOf(node).trim() === 'Take it down'), 'onClick')
 const NAME = 'What the page is called'
 
 // ---- the list ----
@@ -165,12 +175,11 @@ test('a page is made the front page and taken down from the list, also while the
   assert.deepEqual([rowsOf(picker), picker.site.page.path], [['Page 2 front page · Everybody sees it', 'Page 1 Everybody sees it'], 'home'])
   await picker.press('More about Page 1')
   await picker.press('Take it down')
-  state.question.reply(false)
-  await settle()
-  assert.equal(picker.site.page.is_published, true)
+  assert.match(picker.says(), /Take "Page 1" down\? Visitors will not find it any more\. Your work and its history stay\./u)
+  await picker.press('Cancel')
+  assert.deepEqual([picker.site.page.is_published, asked('take_down')], [true, 0])
   await picker.press('Take it down')
-  state.question.reply(true)
-  await settle()
+  await downNow(picker)
   assert.deepEqual([picker.site.page.is_published, picker.site.subtitle, rowsOf(picker)[1]], [false, 'Nobody sees it yet', 'Page 1 Nobody sees it yet'])
 })
 
@@ -316,7 +325,6 @@ test('with no page open one is deleted too, and with the search box gone all oth
 })
 
 test('the menu is left alone where its switch is off, and there is none where the menu does not lead there', async () => {
-  const menuSwitch = ({ find }) => inside(find((given) => given.class === 'ws-delete')).find(({ given }) => given?.type === 'checkbox')
   const picker = await pickerOver(1)
   await askToDelete(picker, 'Page 2')
   assert.equal(Boolean(menuSwitch(picker)), false)
@@ -355,6 +363,58 @@ test('taking a page down instead deletes nothing, and is only offered where visi
   assert.deepEqual([world.pages[1].is_published, world.pages.length, picker.has('Keep it')], [false, 2, false])
   await askToDelete(picker, 'Page 2')
   assert.equal(picker.has('Take it down instead'), false)
+})
+
+test('before a page is taken down it is said what leads there, and the menu loses it unless its switch is off', async () => {
+  const menu = [{ id: 'a', title: 'Two', to: '/site/p2' }]
+  await inTurn([true, false], async (leaves) => {
+    Object.assign(world, { pages: [pageOf(1), pageOf(2)], ledFrom: '"Two" in the menu\nThe page "Page 1"', shared: { published: 1, menu }, given: {} })
+    const picker = await pickerOver(1)
+    await picker.press('More about Page 2')
+    await picker.press('Take it down')
+    assert.match(picker.says(), /What leads there: "Two" in the menu .*The page "Page 1" .*These links then lead nowhere/u)
+    assert.deepEqual([picker.has('Delete it'), picker.has('Keep it')], [false, false], 'nothing is deleted here')
+    if (!leaves) {
+      await picker.fire(menuSwitch(picker), 'onChange', { target: { checked: false } })
+    }
+    await downNow(picker)
+    const [{ ids, context }] = world.given.take_down
+    assert.deepEqual([ids, Boolean(context?.leaves_menu), world.pages[1].is_published], [[2], leaves, false])
+    assert.deepEqual([picker.site.draft.shared.content.menu.length, picker.site.page.id], [leaves ? 0 : 1, 1], 'the menu on the canvas is the one there is now')
+    assert.match(state.message.text, /Visitors do not find "Page 2" any more\. The page is still here\./u)
+    assert.deepEqual([rowsOf(picker)[1], picker.wrong()], ['Page 2 Nobody sees it yet', []])
+  })
+})
+
+test('where nobody can say what leads there a page can still be taken down, and the menu stays', async () => {
+  const picker = await pickerOver(1)
+  world.lost = 'ask_removal'
+  await picker.press('More about Page 2')
+  await picker.press('Take it down')
+  assert.match(picker.says(), /What leads there could not be looked up/u)
+  await downNow(picker)
+  assert.deepEqual([world.pages[1].is_published, world.given.take_down[0].context?.leaves_menu], [false, undefined])
+})
+
+test('"Take it down instead" asks for the menu as deleting does', async () => {
+  world.ledFrom = '"Two" in the menu'
+  const picker = await pickerOver(1)
+  await askToDelete(picker, 'Page 2')
+  await picker.press('Take it down instead')
+  assert.deepEqual([world.given.take_down[0].context.leaves_menu, world.pages.length], [true, 2])
+})
+
+test('the panel of a page takes it down by the same window', async () => {
+  answers['website.page/read'] = () => ({ records: [{ picture: '', is_unlisted: false }] })
+  world.ledFrom = '"One" in the menu'
+  const panel = await drawnWith(PageSettings, 1)
+  await panel.press('Take it down')
+  assert.match(panel.says(), /"One" in the menu/u)
+  await panel.press('Cancel')
+  assert.deepEqual([panel.site.page.is_published, panel.has('Cancel')], [true, false])
+  await panel.press('Take it down')
+  await downNow(panel)
+  assert.deepEqual([panel.site.page.is_published, world.given.take_down[0].context.leaves_menu, panel.has('Cancel'), panel.wrong()], [false, true, false, []])
 })
 
 test('of the front page it is said first what visitors find then', async () => {
@@ -570,6 +630,93 @@ test('the link stays what it was when no page is made for it', async () => {
   assert.deepEqual([said.to, isAsking()], ['/site/tours', false])
 })
 
+// Goes through the closed list with a key, as a browser does it: the key is heard first, then what the list says now.
+async function walkTo(part, value, key = 'ArrowDown') {
+  const list = part.find((_given, { tag }) => tag === 'select')
+  await part.fire(list, 'onKeydown', { key })
+  await part.fire(list, 'onChange', { target: { value } })
+}
+const LIST = (_given, { tag }) => tag === 'select'
+
+test('the arrows go through the whole list, past a new page, and nothing is a link or asked for before one is taken', async () => {
+  const part = await linkOver('/site/p1')
+  const { said, isAsking, find, fire, wrong } = part
+  await inTurn(['/site/p2', 'new', 'web'], async (place) => {
+    await walkTo(part, place)
+    assert.deepEqual([find(LIST).given.value, said.to, isAsking(), Boolean(find((given) => given.type === 'text'))], [place, '/site/p1', false, false])
+  })
+  await walkTo(part, '/site/p2', 'ArrowUp')
+  assert.equal((await fire(find(LIST), 'onKeydown', { key: 'Enter' })).stopped, true, 'a form around it is not sent')
+  assert.equal(said.to, '/site/p2')
+  await walkTo(part, '/site/p1', 'b')
+  await fire(find(LIST), 'onBlur')
+  assert.deepEqual([said.to, wrong()], ['/site/p1', []], 'who leaves the list means where it stands')
+})
+
+test('a new page that the keys came to is asked for with Enter and Tab, and not by leaving the list', async () => {
+  await inTurn(['Enter', 'Tab'], async (key) => {
+    const part = await linkOver('/site/p1')
+    const { said, isAsking, find, fire } = part
+    await walkTo(part, 'new')
+    await fire(find(LIST), 'onBlur')
+    assert.deepEqual([isAsking(), find(LIST).given.value], [false, '/site/p1'])
+    await walkTo(part, 'new')
+    await fire(find(LIST), 'onKeydown', { key })
+    assert.deepEqual([isAsking(), said.to], [true, '/site/p1'], key)
+  })
+})
+
+test('a press on another piece takes the place for this one before that is picked, and the list takes nothing once it goes', async () => {
+  const { said, find, fire, close, isAsking } = await linkOver('/site/p1')
+  const part = { find, fire }
+  const pressOn = (target) => [...outside].forEach((work) => work({ target }))
+  await walkTo(part, '/site/p2')
+  pressOn(find(LIST))
+  assert.equal(said.to, '/site/p1', 'a press on the list itself opens it')
+  pressOn({})
+  assert.equal(said.to, '/site/p2')
+  await settle()
+  await walkTo(part, 'new')
+  pressOn({})
+  await settle()
+  assert.deepEqual([isAsking(), find(LIST).given.value], [false, '/site/p2'])
+  await walkTo(part, '/site/p1')
+  const list = find(LIST)
+  close()
+  await fire(list, 'onBlur') // as some browsers tell it when what has the focus goes
+  assert.deepEqual([said.to, outside.size], ['/site/p2', 0])
+})
+
+test('on a Mac the arrows open the list, and what is chosen there is meant at once', async () => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'navigator', { value: { platform: 'MacIntel' }, configurable: true })
+  try {
+    const part = await linkOver('/site/p1')
+    await walkTo(part, '/site/p2')
+    assert.equal(part.said.to, '/site/p2')
+    await walkTo(part, 'new', 'ArrowUp')
+    assert.equal(part.isAsking(), true)
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', before)
+  }
+})
+
+test('what is chosen in the open list is meant at once', async () => {
+  const { said, isAsking, choose, find, fire } = await linkOver('/site/p1')
+  await inTurn([{ key: ' ' }, { key: 'ArrowDown', altKey: true }, { key: 'F4' }], async (opening) => {
+    await fire(find(LIST), 'onKeydown', { key: 'ArrowDown' })
+    await fire(find(LIST), 'onKeydown', opening)
+    await choose('new')
+    assert.equal(isAsking(), true, opening.key)
+    await choose('/site/p2')
+    assert.equal(said.to, '/site/p2')
+  })
+  await fire(find(LIST), 'onKeydown', { key: 'ArrowDown' })
+  await fire(find(LIST), 'onPointerdown')
+  await choose('/site/p1')
+  assert.equal(said.to, '/site/p1')
+})
+
 // The window of the bar over words, with the link it is about.
 async function windowFor(to) {
   const done = []
@@ -586,6 +733,13 @@ test('Done makes the page whose name was typed, and the words lead there', async
   await type(NEW_NAME, 'Tours')
   await finish()
   assert.deepEqual([done, asked('website.page/create'), wrong()], [[{ to: '/site/tours', isNew: false }], 1, []])
+})
+
+test('Done takes the place the keys came to', async () => {
+  const part = await windowFor('/site/p2')
+  await walkTo(part, '/site/p1')
+  await part.finish()
+  assert.deepEqual(part.done, [{ to: '/site/p1', isNew: false }])
 })
 
 test('Done keeps the window open while there is no page: without a name, and when it could not be made', async () => {
@@ -614,6 +768,24 @@ test('a new page takes the place of an address that was typed', async () => {
   link.newName.value = 'Tours'
   await link.makePage()
   assert.deepEqual([said.modelValue, link.kind.value, link.chosen.value], ['/site/tours', '', '/site/tours'])
+})
+
+test('an address that was typed stays when the keys go through the list and come back to it', async () => {
+  globalThis.side = side()
+  await globalThis.side.open('1')
+  const said = reactive({ modelValue: 'https://example.com' })
+  const { walk, kind, text } = (await load('LinkPicker.vue')).setup(said, { emit: (_name, to) => (said.modelValue = to), expose: () => {} })
+  const go = (value) => {
+    walk.press({ key: 'ArrowDown' })
+    walk.hear(value)
+  }
+  go('mail')
+  go('web')
+  walk.leave()
+  assert.deepEqual([said.modelValue, kind.value, text.value], ['https://example.com', 'web', 'example.com'])
+  go('mail')
+  walk.leave()
+  assert.deepEqual([kind.value, text.value], ['mail', ''])
 })
 
 test('something else that is chosen while the page is being made is where the link leads', async () => {

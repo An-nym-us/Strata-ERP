@@ -1,5 +1,6 @@
 /* The bar over words that are typed on the page (WordTools.vue) and its windows, and how the words look in their box, which the
-   stylesheet of the page does not reach: the same sizes, colours and lists as StylesheetWords.h has. */
+   stylesheet of the page does not reach: the same sizes, colours and lists as StylesheetWords.h has, and marked words as in
+   Stylesheet.cpp, with the page's own colours, which the bar hands over. */
 .ws-tools { flex-direction: column; }
 .ws-tools .ws-tool-row { display: flex; flex-wrap: wrap; gap: 2px; }
 @media not (pointer: coarse) { .ws-tools .ws-tool-row button { width: 30px; } }
@@ -28,6 +29,9 @@
 :is(.ws-words, .ws-word-look) .in-main { color: var(--in-main); }
 :is(.ws-words, .ws-word-look) .in-second { color: var(--in-second); }
 :is(.ws-words, .ws-word-look) .in-spark { color: var(--in-spark); }
+.ws-words mark { padding: 0 .1em; background: var(--marked, linear-gradient(transparent 58%, color-mix(in srgb, var(--spark) 78%, transparent) 58% 94%, transparent 94%)); color: var(--on-marked, inherit); }
+.ws-words :is(.in-main, .in-second, .in-spark) mark { color: var(--on-marked, var(--ink)); }
+.ws-words::highlight(ws-chosen) { background-color: Highlight; color: HighlightText; } /* while a window of the bar has the cursor */
 .ws-words a { color: inherit; }
 .ws-words :is(p, ul, ol) { margin: 0; }
 .ws-words > * + :is(p, ul, ol) { margin-top: .6em; }

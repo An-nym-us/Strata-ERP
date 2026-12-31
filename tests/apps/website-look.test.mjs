@@ -39,6 +39,26 @@ test('words over a picture can be read whether it is white or black', () => {
   has('.slides h2{position:absolute;left:0;right:0;bottom:0;padding:70px 32px 46px;background:linear-gradient(transparent,rgb(0 0 0/.62) 62px)')
 })
 
+test('on a phone the picture fills a high section, and its shade lies behind the words wherever they stand, not above them', () => {
+  const onPhone = STYLES.slice(STYLES.indexOf('.arranged{--screen:700px}'))
+  const high = '.shaded[class*=" high-"]:not(.shade-full)'
+  for (const rule of ['[class*=" high-"] .backdrop{height:100%;mask-image:none}', `${high}::after{content:none}`, `${high}>.grid{position:relative}`]) {
+    assert.ok(onPhone.includes(rule), rule)
+  }
+  // It reaches out of the words by more than it needs to grow to its whole strength, and no further to the sides than the section.
+  const [, out, aside, full, end] = /:not\(\.shade-full\)>\.grid::before\{content:'';position:absolute;inset:-(\d+)px -(\d+)px;z-index:-1;background:linear-gradient\(transparent,var\(--shade\) (\d+)px calc\(100% - (\d+)px\),transparent\)/u.exec(onPhone).map(Number)
+  assert.deepEqual([full < out, end < out, aside], [true, true, 16])
+  has('.section{padding:calc(var(--room)*.6) 16px}')
+  // What reaches out above is not seen on the section before; the first and the last row of pixels stay whole.
+  assert.ok(onPhone.includes(`${high}{clip-path:inset(-1px 0 -9px)}`))
+})
+
+test('no line is seen below the lower edge of a section with a picture: only the picture is cut off, never the section at its end', () => {
+  has('.sight{position:absolute;inset:0;z-index:-2;clip-path:inset(0)}', '.edge{position:absolute;left:0;bottom:-2px;')
+  const cut = [...STYLES.matchAll(/([^{}\n]+)\{[^{}]*clip-path:inset\(0\)/gu)].map(([, where]) => where)
+  assert.deepEqual(cut, ['.sight'])
+})
+
 test('marked words have the colour of words on the bright one wherever words are pale', () => {
   has('mark{padding:0 .1em;background:var(--marked,linear-gradient(', 'color:var(--on-marked,inherit)}')
   has(':is(.bg-main,.bg-dark,.bg-art:not(.ink-dark),.fill-main,.price.best){--marked:var(--spark);--on-marked:var(--on-spark)}')

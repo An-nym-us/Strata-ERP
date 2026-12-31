@@ -7,7 +7,7 @@ import { api, attempt, oneAtATime, session, t, useSide } from 'studio-kit'
 
 import SendingLines from './SendingLines.vue'
 import { WHOLE } from './cutting.js'
-import { addingPictures, cutOut, loadPicture } from './pictures.js'
+import { addingPictures, cutOut, isUnknown, loadPicture } from './pictures.js'
 
 export default {
   name: 'CompanyLogo',
@@ -34,7 +34,7 @@ export default {
     const take = oneAtATime(
       () =>
         attempt(async () => {
-          if (known.taken) {
+          if (known.taken && !isUnknown(site.own, known.taken)) { // a copy that was deleted is made anew
             emit('update:modelValue', known.taken)
           } else if (!adding.jobs.length) {
             const picture = await loadPicture(`/api/files/${known.logo.id}/content`, t('Logo'))

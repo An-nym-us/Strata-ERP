@@ -10,6 +10,7 @@
 #include "PageDrawing.h"
 #include "PageTold.h"
 #include "Picture.h"
+#include "Removal.h"
 #include "Strata/Model.h"
 #include "studio/Documents.h"
 #include "website/Content.h"
@@ -273,6 +274,10 @@ void FWebsitePage::PublishDue_Implementation()
 bool FWebsitePage::TakeDown_Implementation()
 {
 	Website::RequireEditorRole(Env());
+	if (Env().Context("leaves_menu").AsBool())
+	{
+		Website::TakeOutOfMenu(*this, LOCTEXT("MenuNoteDown", "Taken out of the menu, as the page was taken down: {0}"));
+	}
 	return Write({{"is_published", false}, {"publish_at", FValue()}});
 }
 

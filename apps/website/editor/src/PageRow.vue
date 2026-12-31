@@ -1,11 +1,12 @@
 <script>
 // One page in the window with the pages (PagePicker.vue): its name, who sees it, and what can be done with it. All of that counts
-// at once and is no step of undo. What can be done opens as a list under the page, so that nothing is cut off in the window.
+// at once and is no step of undo. What can be done opens as a list under the page, so that nothing is cut off in the window. That it is
+// to be taken down or deleted is only said (`down`, `remove`): it is asked about first (DeletePage.vue).
 import { computed, nextTick, ref, watch } from 'vue'
 import { StudioIcon, attempt, focus, notify, oneAtATime, t, useSide } from 'studio-kit'
 
 import MenuSays from './MenuSays.vue'
-import { subtitleOf, sureToTakeDown } from './site-pages.js'
+import { subtitleOf } from './site-pages.js'
 
 const LONGEST = 200 // letters of a name
 
@@ -15,7 +16,7 @@ export default {
   components: { MenuSays, StudioIcon },
   // `shows`: 'acts' while what can be done with it is open, 'name' while it is renamed. `isNew`: a copy that was just made.
   props: { page: Object, shows: { type: String, default: '' }, isNew: Boolean },
-  emits: ['chosen', 'show', 'copied', 'remove'],
+  emits: ['chosen', 'show', 'copied', 'down', 'remove'],
 
   setup(props, { emit, expose }) {
     expose({})
@@ -47,12 +48,6 @@ export default {
       notify(t('This is the front page now.'), 'ok')
       await close()
     })
-    const takeDown = once(async () => {
-      if (await sureToTakeDown()) {
-        await site.takeDown(props.page)
-        await close()
-      }
-    })
     const press = (event) => {
       const does = { F2: () => emit('show', 'name'), Delete: () => emit('remove') }[event.key]
       if (does) {
@@ -67,7 +62,7 @@ export default {
         close()
       }
     }
-    return { site, button, typed, former, busy, told, close, keepName, copy, putInFront, takeDown, press, giveUp, LONGEST, t }
+    return { site, button, typed, former, busy, told, close, keepName, copy, putInFront, press, giveUp, LONGEST, t }
   },
 }
 </script>
@@ -89,7 +84,7 @@ export default {
       <button type="button" :disabled="busy" @click="copy"><StudioIcon name="copy" />{{ t('Copy') }}</button>
       <a v-if="page.is_published" v-bind="site.visitLink(page)"><StudioIcon name="eye" />{{ t('Visit it') }}</a>
       <button v-if="page.path" type="button" :disabled="busy || !page.is_published" @click="putInFront"><StudioIcon name="star" />{{ t('Make it the front page') }}<small v-if="!page.is_published">{{ t('Publish it first.') }}</small></button>
-      <button v-if="page.is_published || page.publish_at" type="button" :disabled="busy" @click="takeDown"><StudioIcon name="down" />{{ t('Take it down') }}</button>
+      <button v-if="page.is_published || page.publish_at" type="button" :disabled="busy" @click="$emit('down')"><StudioIcon name="down" />{{ t('Take it down') }}</button>
       <button type="button" class="ws-hard" @click="$emit('remove')"><StudioIcon name="trash" />{{ t('Delete') }}</button>
     </div>
     <MenuSays :page="page" :former="former" />

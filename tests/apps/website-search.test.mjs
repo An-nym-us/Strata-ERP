@@ -11,7 +11,7 @@ const { PIECES } = await import(editorFile('blocks.js').href)
 const { READY_GROUPS } = await import(editorFile('ready.js').href)
 const { kindsWith } = await import(editorFile('parts.js').href)
 const { PLACES } = await import(editorFile('panel-places.js').href)
-const { drawingWords, finderOf, firstWord, pieceWords, sectionWords } = await import(editorFile('search-words.js').href)
+const { distanceOf, drawingWords, finderOf, firstWord, pieceWords, sectionWords } = await import(editorFile('search-words.js').href)
 const DRAWINGS = ['Drawings.cpp', 'DrawingsOfTrades.cpp'].flatMap((name) => [...source(`../../apps/website/${name}`).matchAll(/\{\.Name = "(\w+)", \.Pattern/gu)].map(([, drawing]) => drawing))
 
 // Vue for a list that nothing scrolls into sight.
@@ -67,6 +67,14 @@ test('what is typed fits by whole words, and by words but for their last letter 
   assert.ok(finderOf(' ', [camera])(undefined, 'anything') && finderOf('', [])('anything'))
   assert.ok(!finderOf('photo bucket', [camera, clean])(...camera))
   assert.deepEqual([firstWord({ bike: 'Bicycle, bike' }, 'bike'), firstWord({}, 'bike')], ['Bicycle', 'bike'])
+})
+
+test('how far something is from what was typed: its name before its other words, whole ones before those that begin so, each word counted', () => {
+  const far = (asked, name, said) => distanceOf(asked, name, said)
+  const signs = [['Car', 'Car, garage'], ['Parking', 'Parking, car park'], ['Carrot', 'Carrot, vegan'], ['Warning', 'Warning, careful'], ['Scarf', 'Scarf, wool']]
+  assert.deepEqual(signs.map(([name, said]) => far('CÁR', name, said)), [0, 1, 2, 3, 4])
+  assert.deepEqual(signs.map(([name, said]) => far('cars', name, said)), [0, 1, 2, 3, 4], 'one letter too many')
+  assert.deepEqual([far('car  park', 'Parking', 'Parking, car park'), far('', 'Car', 'Car'), far('hat', 'Chef’s hat', 'Chef’s hat, cook')], [2, 0, 0])
 })
 
 // ---- the box over the pieces ----

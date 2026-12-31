@@ -317,6 +317,64 @@ test('it fails at the third page and is tried again: nothing is made twice, and 
   assert.deepEqual([world.pages.length, pageDrafts().length, pageDrafts().slice(4).map(([, , , mark]) => mark)], [4, 8, ['mark', 'mark', 'mark', 'mark']])
 })
 
+// The server holds drafts as it does: it keeps one only for who says its mark, and gives it a new one. `lost`: how many answers never come.
+function holdDrafts(lost) {
+  let marks = 0
+  const { keep_draft: before } = server
+  server.keep_draft = ({ args: [thing, json, based, mark] }, path) => {
+    const content = JSON.parse(json)
+    if (!path.includes('page.version')) {
+      return before({ args: [thing, json, based, mark] })
+    }
+    const held = world.works[thing]?.draft
+    if ((held?.mark || '') !== mark) {
+      return { result: '' }
+    }
+    marks += 1
+    world.works[thing] = { draft: { based_on: 0, content, mark: `mark ${marks}` } }
+    world.drafts.push([thing, content, based, mark])
+    return { result: `mark ${marks}` }
+  }
+  let left = lost
+  world.held = (name) => {
+    if (name === 'keep_draft' && left > 0) {
+      left -= 1
+      throw new Error('no connection')
+    }
+  }
+  return { end: () => (server.keep_draft = before) }
+}
+
+test('a page whose draft was kept but never answered is gone on with, however often, also with other answers', async () => {
+  await inTurn([1, 2], async (lost) => {
+    Object.assign(world, { pages: [], works: {}, drafts: [], shared: { published: 0, menu: [] } })
+    const drafts = holdDrafts(lost)
+    try {
+      const { make } = makerFor()
+      await inTurn(Array.from({ length: lost }), (_none, at) => assert.rejects(make(answered({ pages: ['home', 'own'], line: `Line ${at}.` }), true), /cannot be reached/u))
+      await make(answered({ pages: ['home', 'own'], line: 'The last line.' }), true)
+      assert.deepEqual([madePages().length, sharedDrafts().length], [2, 1])
+      assert.match(JSON.stringify(world.works[1].draft.content), /The last line\./u)
+    } finally {
+      drafts.end()
+    }
+  })
+})
+
+test('what somebody wrote in another window after an answer was lost is not written over', async () => {
+  const drafts = holdDrafts(1)
+  try {
+    const { make } = makerFor()
+    await assert.rejects(make(answered({ pages: ['home'] }), true), /cannot be reached/u)
+    const theirs = { based_on: 0, content: { sections: [{ id: 'theirs', items: [] }] }, mark: 'theirs' }
+    world.works[1] = { draft: theirs }
+    await assert.rejects(make(answered({ pages: ['home'] }), true), /in another window/u)
+    assert.deepEqual([world.works[1].draft, sharedDrafts().length], [theirs, 0])
+  } finally {
+    drafts.end()
+  }
+})
+
 test('somebody who touched the website meanwhile keeps it: nothing is made', async () => {
   world.pages = [pageWith(1, { path: '' }), pageWith(2)]
   const { make } = makerFor()
@@ -411,6 +469,9 @@ const goTo = async (one, step) => {
   await inTurn(Array.from({ length: step - 1 }), () => one.press('Next'))
 }
 const drawnSites = () => world.given['website/draw'] || []
+const later = (time) => new Promise((done) => {
+  setTimeout(done, time)
+})
 
 test('the card opens the questions, the quiet line does at the end, and what was made is told to the window with the pages', async () => {
   const card = await drawnPart('FirstWebsite.vue', { fresh: true })
@@ -568,6 +629,10 @@ const logoPart = (modelValue = '') => {
   return drawnPart('CompanyLogo.vue', { modelValue, 'onUpdate:modelValue': (name) => chosen.push(name) }).then((one) => Object.assign(one, { chosen }))
 }
 
+// A picture people added, as the server knows it, and its tile pressed in the questions.
+const addedPicture = (id, key) => ({ id, key, name: key, original_id: null, picture: { id, name: `${key}.png`, kind: 'image/png' } })
+const takeAdded = (guide, key) => guide.fire(guide.find((given, { tag }) => tag === 'button' && given.title === key), 'onClick')
+
 test('the logo of the company is offered where there is one, nothing else is asked of its record, and it is sent once', async () => {
   const one = await logoPart()
   assert.deepEqual(world.given['res.company/search'].map(({ domain, fields, limit }) => [domain, fields, limit]), [[[['id', '=', 2]], ['logo'], 1]])
@@ -577,10 +642,59 @@ test('the logo of the company is offered where there is one, nothing else is ask
   assert.deepEqual([globalThis.loaded, globalThis.sending.length], [['/api/files/40/content'], 1])
   await one.press('Your company’s logo')
   assert.equal(globalThis.sending.length, 1, 'it is on its way already')
-  globalThis.sending[0].arrive()
+  const arrive = (at) => {
+    one.site.own = [addedPicture(90 + at, `logo${at}`)] // the copy is one of the website's pictures now
+    globalThis.sending[at - 1].arrive()
+  }
+  arrive(1)
   await one.press('Your company’s logo')
   assert.deepEqual([one.chosen, globalThis.sending.length, one.wrong()], [['file:logo1', 'file:logo1'], 1, []])
+  one.site.own = []
+  await one.press('Your company’s logo')
+  assert.deepEqual([one.chosen.length, globalThis.sending.length], [2, 2], 'a copy that was deleted is made anew')
+  arrive(2)
+  assert.equal(one.chosen.at(-1), 'file:logo2')
   one.close()
+})
+
+test('a logo that is deleted while the questions are asked is chosen no longer, and the website is made without it', async () => {
+  world.pictures = [addedPicture(91, 'mine'), addedPicture(92, 'bird')]
+  const guide = await drawnPart('SiteGuide.vue', { fresh: true })
+  await goTo(guide, 2)
+  await takeAdded(guide, 'mine')
+  await later(450)
+  assert.equal(drawnSites().at(-1).site.header.art, 'file:mine')
+  guide.site.own = guide.site.own.filter(({ id }) => id !== 92)
+  await later(450)
+  assert.equal(drawnSites().at(-1).site.header.art, 'file:mine', 'another one that is deleted changes nothing')
+  guide.site.own = []
+  await inTurn(['Next', 'Make my website'], guide.press)
+  assert.deepEqual([valuesOf(sharedDrafts()[0][1].header, 'art').filter(Boolean), guide.heard.length], [[], 1])
+  guide.close()
+})
+
+test('a logo is cut or turned while no page is open and nothing of the website is read yet', async () => {
+  world.pictures = [addedPicture(91, 'mine')]
+  const guide = await drawnPart('SiteGuide.vue', { fresh: true })
+  assert.equal(Boolean(guide.site.draft.shared.content), false)
+  await goTo(guide, 2)
+  await takeAdded(guide, 'mine')
+  const { Image: before, matchMedia } = globalThis
+  const opened = []
+  Object.assign(globalThis, { matchMedia: () => ({ matches: false }), Image: function Image() {
+    this.decode = async () => {
+      opened.push(this.src)
+      throw new Error('there is no picture in a test')
+    }
+  } })
+  try {
+    await guide.press('Cut or turn')
+    assert.deepEqual([...new Set(opened)], ['/site/assets/picture/mine'])
+    assert.match(state.message.text, /"mine" could not be opened/u)
+  } finally {
+    Object.assign(globalThis, { Image: before, matchMedia })
+    guide.close()
+  }
 })
 
 test('without a logo, without a company or without the right to read it there is no tile; one that cannot be opened is said', async () => {
@@ -615,9 +729,6 @@ test('no part of the questions reads anything else of the company', () => {
 
 // ---- the picture beside them ----
 
-const later = (time) => new Promise((done) => {
-  setTimeout(done, time)
-})
 const frames = (one) => inside(one.find((given) => given.class === 'ws-site-whole')).filter(({ tag }) => tag === 'iframe')
 
 test('the picture shows the page as the server draws it, where nothing of it runs or is reached', async () => {

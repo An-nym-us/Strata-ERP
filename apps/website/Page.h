@@ -52,7 +52,8 @@ struct FWebsitePage : Strata::TModel<FWebsitePage>
 	// Shows the pages whose moment has come. Run by "Website: show pages at their time".
 	STRATA_METHOD("_cron_publish", PublishDue)
 	void PublishDue_Implementation();
-	// Not published any more, nor waiting to be. What it holds and its history stay.
+	// Not published any more, nor waiting to be. What it holds and its history stay. With `leaves_menu` in the context nothing in the
+	// menu leads there any more either (Removal.h).
 	STRATA_METHOD("take_down", TakeDown)
 	bool TakeDown_Implementation();
 
