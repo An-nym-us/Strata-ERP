@@ -159,11 +159,11 @@ bool Website::IsPicture(std::string_view Name)
 	return IsDrawing(Name) || !StoredPictureKey(Name).empty();
 }
 
-std::string Website::PictureAddress(std::string_view Name, const FTheme& Theme)
+std::string Website::PictureAddress(std::string_view Name, const FTheme& Theme, const FPrivatePictures& Private)
 {
 	if (const std::string_view Key = StoredPictureKey(Name); !Key.empty())
 	{
-		return std::string("/site/assets/picture/").append(Key);
+		return std::string(Private.Keys.contains(Key) ? std::string_view(Private.Address) : "/site/assets/picture/").append(Key);
 	}
 	return IsDrawing(Name) ? std::format("/site/assets/art/{}/{}.svg", ColoursInAddress(Theme), Name) : std::string();
 }

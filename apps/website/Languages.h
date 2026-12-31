@@ -50,8 +50,12 @@ namespace Website
 	bool LeadsToPage(std::string_view Link) noexcept;
 	// Every link of a page, or of what all pages share.
 	std::set<std::string, std::less<>> LinksOf(const Studio::FDocument& Document);
+	// Which page a link leads to that leads to one (LeadsToPage), by its address behind "/site/" in the first language.
+	std::string PathBehind(const Studio::FDocument& Site, std::string_view Link);
 	// The same page in this language, any other link as it is.
 	std::string LinkInLanguage(std::string_view Link, std::string_view Language);
+	// Puts what this function makes of a link in the place of each.
+	void ChangeLinks(Studio::FDocument& Document, const std::function<std::string(std::string_view)>& Change);
 
 	// What these words are in a language, by the texts of a document; the words themselves where nobody translated them.
 	std::string_view TranslatedText(const Studio::FDocument& Document, std::string_view Language, std::string_view Words);

@@ -9,6 +9,16 @@ msgctxt "app.website,summary"
 msgid "Pages for everybody to read, built from sections on a grid, in a look of your own"
 msgstr ""
 
+#: Answers.cpp
+msgctxt "Website,OnlyRead"
+msgid "A page is only read here."
+msgstr ""
+
+#: Answers.cpp
+msgctxt "Website,NotShownNow"
+msgid "This page cannot be shown at the moment."
+msgstr ""
+
 #: Brought.cpp
 msgctxt "Website,PieceTooMany"
 msgid "Only {0} pieces of other apps are shown on a page. Visitors see nothing here."
@@ -140,6 +150,11 @@ msgid "Message"
 msgstr ""
 
 #: Messages.cpp
+msgctxt "Website,SaidByServer"
+msgid "The server alone says which page a message came from."
+msgstr ""
+
+#: Messages.cpp
 msgctxt "Website,StaysAsSent"
 msgid "What a visitor wrote stays as it was sent."
 msgstr ""
@@ -149,9 +164,34 @@ msgctxt "Website,NobodyToMake"
 msgid "This message says neither a name nor an e-mail address."
 msgstr ""
 
+#: OpeningRoutes.cpp
+msgctxt "Website,NothingToOpen"
+msgid "There is no page here that you can open."
+msgstr ""
+
+#: OpeningRoutes.cpp
+msgctxt "Website,NoPictureToSee"
+msgid "There is no picture here that you can see."
+msgstr ""
+
 #: Page.cpp
 msgctxt "Website,OnlyPublishing"
 msgid "What a page holds is changed in Studio and published there."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,OnlyRoleKeepers"
+msgid "Only who manages access rights keeps a page to roles, or opens it again."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,NoRole"
+msgid "Choose at least one role."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,NoAssistant"
+msgid "The assistant does not work on private pages."
 msgstr ""
 
 #: Page.cpp
@@ -185,6 +225,21 @@ msgid "Addresses that begin with \"{0}\" are those of the pages in that language
 msgstr ""
 
 #: Page.cpp
+msgctxt "Website,PrivateFront"
+msgid "The front page is for everybody. Make another page the front page first."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,ManyRoles"
+msgid "Choose {0} roles at the most."
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,OddRole"
+msgid "This role cannot be used here."
+msgstr ""
+
+#: Page.cpp
 msgctxt "Website,LongDescription"
 msgid "A description is a sentence or two."
 msgstr ""
@@ -197,6 +252,11 @@ msgstr ""
 #: Page.cpp
 msgctxt "Website,MenuNoteDown"
 msgid "Taken out of the menu, as the page was taken down: {0}"
+msgstr ""
+
+#: Page.cpp
+msgctxt "Website,PrivateToFront"
+msgid "The front page is for everybody. Show this page to everybody first."
 msgstr ""
 
 #: Page.cpp
@@ -237,6 +297,11 @@ msgstr ""
 #: Page.h
 msgctxt "Website,RulePublished"
 msgid "Published pages"
+msgstr ""
+
+#: Page.h
+msgctxt "Website,RulePeople"
+msgid "Published pages for people who log in"
 msgstr ""
 
 #: Page.h
@@ -460,18 +525,8 @@ msgid "Has to be agreed to before the page is seen"
 msgstr ""
 
 #: Website.cpp
-msgctxt "Website,NotShownNow"
-msgid "This page cannot be shown at the moment."
-msgstr ""
-
-#: Website.cpp
 msgctxt "Website,NoPart"
 msgid "There is no such piece."
-msgstr ""
-
-#: Website.cpp
-msgctxt "Website,OnlyRead"
-msgid "A page is only read here."
 msgstr ""
 
 #: Website.cpp
@@ -564,6 +619,36 @@ msgctxt "website.page,help.is_unlisted"
 msgid "Whoever has its address still opens it. Nobody but the website's editors finds it in a list."
 msgstr ""
 
+#: model website.page
+msgctxt "website.page,field.opens"
+msgid "This page is for"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,selection.opens.everybody"
+msgid "Everybody"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,selection.opens.people"
+msgid "People who log in"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,selection.opens.roles"
+msgid "People with certain roles"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,field.role_ids"
+msgid "Roles"
+msgstr ""
+
+#: model website.page
+msgctxt "website.page,help.role_ids"
+msgid "Whoever has one of these roles opens the page, and the website's editors do. With none left it is for the editors alone."
+msgstr ""
+
 #: model website
 msgctxt "website,model"
 msgid "Website"
@@ -622,6 +707,16 @@ msgstr ""
 #: model website.picture
 msgctxt "website.picture,help.cut"
 msgid "Which part of the original this is, and how that was turned for it."
+msgstr ""
+
+#: model website.picture
+msgctxt "website.picture,field.is_private"
+msgid "For some people alone"
+msgstr ""
+
+#: model website.picture
+msgctxt "website.picture,help.is_private"
+msgid "It is, or was, on a page that is not for everybody, and on none that is."
 msgstr ""
 
 #: model website.forward
@@ -747,6 +842,21 @@ msgstr ""
 #: model website.message
 msgctxt "website.message,field.partner_id"
 msgid "Contact"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,field.page_id"
+msgid "Sent From"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,field.is_private"
+msgid "From a private page"
+msgstr ""
+
+#: model website.message
+msgctxt "website.message,help.is_private"
+msgid "The page it was sent from is, or was, for some people alone."
 msgstr ""
 
 #: model website.removal

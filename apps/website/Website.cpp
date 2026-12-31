@@ -1,10 +1,11 @@
 // The website app as a library Strata mounts: its models, and its addresses. /site is for everybody and is answered as the
 // public user, whoever asks, and so is the server's own address once the website is chosen as its front page (Settings);
-// /api/website/draw shows an editor a page as it would be, and /api/website/pasted looks at one with something pasted in it.
+// /api/website/draw shows an editor a page as it would be, and /api/website/pasted looks at one with something pasted in it. Pages
+// that are for some people alone are given to them under /api/website/page (OpeningRoutes.h).
 #include "Addresses.h"
+#include "Answers.h"
 #include "Brought.h"
 #include "Drawings.h"
-#include "Drawn.h"
 #include "EditorSide.h"
 #include "Figures.h"
 #include "IconTable.h"
@@ -12,6 +13,7 @@
 #include "KeptSection.h"
 #include "Languages.h"
 #include "Messages.h"
+#include "OpeningRoutes.h"
 #include "OwnWords.h"
 #include "Page.h"
 #include "PageDrawing.h"
@@ -34,8 +36,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <format>
+#include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -47,56 +50,20 @@ using namespace Strata;
 
 namespace
 {
-	// A page loads what this server has, and runs the website's own script and no other. What is no page loads and runs nothing.
-	constexpr std::string_view Closed = "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'self'";
-	constexpr std::string_view PagePolicy = "default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; script-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'";
-	constexpr std::string_view Sending = "; connect-src 'self'"; // a page that sends or fetches something later on does it here
+	using Website::AnswerJson;
+	using Website::AnswerPage;
+	using Website::AnswerTaking;
+	using Website::AnswerWith;
+	using Website::Closed;
+	using Website::FAnswer;
+	using Website::Refuse;
+
 	constexpr std::string_view ForGood = "public, max-age=31536000, immutable";
-
-	void AnswerWith(FRouteReply& Reply, int Status, std::string_view ContentType, std::string_view Policy, std::string_view Kept, std::string Body)
-	{
-		Reply.Status = Status;
-		Reply.ContentType = ContentType;
-		Reply.Body = std::move(Body);
-		Reply.Headers = {{"Content-Security-Policy", std::string(Policy)}, {"X-Frame-Options", "SAMEORIGIN"}, {"Referrer-Policy", "strict-origin-when-cross-origin"}, {"Cache-Control", std::string(Kept)}};
-	}
-
-	struct FAnswer
-	{
-		Website::FDrawnPage Page;
-		bool bPrivate = false; // whether nobody may keep it, as it is one visitor's own
-	};
-	void AnswerPage(FRouteReply& Reply, int Status, FAnswer Answer)
-	{
-		AnswerWith(Reply, Status, "text/html; charset=utf-8", std::string(PagePolicy).append(Answer.Page.bAsks ? Sending : ""), Answer.bPrivate ? "no-store" : "no-cache", std::move(Answer.Page.Html));
-	}
-
-	// Instead of a page that is longer than one may be: what apps show on it can have grown since it was published.
-	void AnswerTooLong(FRouteReply& Reply)
-	{
-		const std::string Said = Studio::Escaped(LOCTEXT("NotShownNow", "This page cannot be shown at the moment.").ToString());
-		AnswerWith(Reply, 503, "text/html; charset=utf-8", Closed, "no-cache", std::format(R"(<!doctype html>
-<html><head><meta charset="utf-8"><title>{0}</title></head><body><h1>{0}</h1></body></html>
-)",
-		                                                                                   Said));
-	}
 
 	void LeadOn(FRouteReply& Reply, int Status, std::string Onward)
 	{
 		AnswerWith(Reply, Status, "text/plain; charset=utf-8", Closed, "no-cache", "");
 		Reply.Headers.emplace_back("Location", std::move(Onward));
-	}
-
-	// A reply is JSON where nobody says otherwise.
-	void AnswerJson(FRouteReply& Reply, int Status, const Studio::FDocument& Document)
-	{
-		Reply.Status = Status;
-		Reply.Body = Website::Written(Document);
-	}
-
-	void Refuse(FRouteReply& Reply, int Status, const std::string& Message)
-	{
-		AnswerJson(Reply, Status, {{"error", {{"message", Message}}}});
 	}
 
 	// What stands between these two in a name, which have no letter in common; empty for a name that is made otherwise.
@@ -207,41 +174,11 @@ namespace
 		return true;
 	}
 
-	// What a visitor's browser sent. What cannot be read is their mistake; any other failure while it is taken is one of ours.
-	Studio::FDocument ReadSent(const std::string& Body)
-	{
-		try
-		{
-			return Studio::Received(Body);
-		}
-		catch (const FError& Problem)
-		{
-			throw FValidationError(Problem.what());
-		}
-	}
-
-	// Takes what a visitor filled in. Who sends it may be anybody, so a refusal says no more than what is wrong with it.
+	// Takes what a visitor filled in. Who sends it may be anybody.
 	void AnswerSend(const FEnv& Env, const FRouteRequest& Request, FRouteReply& Reply)
 	{
-		try
-		{
-			const Studio::FDocument Sent = ReadSent(Request.Body);
-			const Website::FTaken Taken = Sent.is_object() && Sent.contains("to") ? Website::TakeBrought(Env, Sent) : Website::TakeMessage(Env, Sent);
-			if (Taken.Status != 200)
-			{
-				Refuse(Reply, Taken.Status, Taken.What);
-				return;
-			}
-			AnswerJson(Reply, 200, {{"thanks", Taken.What}, {"onward", Taken.Onward}});
-		}
-		catch (const Website::FAnswerRefused& Problem) // the page then shows which question it was
-		{
-			AnswerJson(Reply, 422, {{"error", {{"message", Problem.what()}, {"question", Problem.Question}}}});
-		}
-		catch (const FValidationError& Problem)
-		{
-			Refuse(Reply, 422, Problem.what());
-		}
+		AnswerTaking(Request, Reply, [&](const Studio::FDocument& Sent)
+		{ return Sent.is_object() && Sent.contains("to") ? Website::TakeBrought(Env, Sent) : Website::TakeMessage(Env, Sent, Website::ESender::Visitor); });
 	}
 
 	// A piece drawn from the list a visitor's browser keeps.
@@ -249,7 +186,7 @@ namespace
 	{
 		try
 		{
-			const std::optional<std::string> Html = Website::DrawFromKept(Env, ReadSent(Request.Body));
+			const std::optional<std::string> Html = Website::DrawFromKept(Env, Website::ReadSent(Request.Body));
 			if (!Html)
 			{
 				Refuse(Reply, 404, LOCTEXT("NoPart", "There is no such piece.").ToString());
@@ -291,19 +228,12 @@ namespace
 
 	void AnswerSite(const FEnv& Env, const FRouteRequest& Request, FRouteReply& Reply)
 	{
-		constexpr std::string_view Site = "/site";
 		constexpr std::string_view Assets = "assets/";
-		if (Request.Method != "GET" && Request.Method != "HEAD")
+		if (!Website::IsOnlyRead(Request, Reply))
 		{
-			Refuse(Reply, 405, LOCTEXT("OnlyRead", "A page is only read here.").ToString());
 			return;
 		}
-		const std::string_view Asked = Request.Path;
-		const size_t Mark = std::min(Asked.find('?'), Asked.size());
-		const std::string_view Query = Asked.substr(std::min(Mark + 1, Asked.size()));
-		std::string_view Path = Asked.substr(0, Mark);
-		Path.remove_prefix(Path == "/" ? 0U : Site.size()); // the server's own address, where the website is its front page
-		Path.remove_prefix(Path.starts_with('/') ? 1U : 0U);
+		auto [Path, Query] = Website::AddressBehind(Request.Path, "/site");
 		if (Path.starts_with(Assets) && AnswerAsset(Env, Path.substr(Assets.size()), Query, Reply))
 		{
 			return;
@@ -320,7 +250,7 @@ namespace
 		}
 		catch (const Website::FPageTooLong&)
 		{
-			AnswerTooLong(Reply);
+			Website::AnswerTooLong(Reply);
 		}
 	}
 
@@ -350,9 +280,11 @@ namespace
 	// it can still be opened, and something be taken away from it.
 	std::string DrawForEditor(const FEnv& Env, const Website::FAsked& Where, const Website::FArranged& Written, const std::string& Name)
 	{
+		std::set<std::string, std::less<>> Pictures = Website::PicturesOn(*Written.Content);
+		Pictures.merge(Website::PicturesOn(*Written.Site));
 		try
 		{
-			return Website::DrawIn(Env, Where, Written, {.Title = Name, .bForEditor = true}).Html;
+			return Website::DrawIn(Env, Where, Written, {.Title = Name, .bForEditor = true, .PrivatePictures = {.Address = std::string(Website::OpenedPictureRoute).append("/0/"), .Keys = Website::PrivateKeysAmong(Env, Pictures)}}).Html;
 		}
 		catch (const Website::FPageTooLong& Problem)
 		{
@@ -513,6 +445,15 @@ STRATA_APP()
 	{
 		AnswerSentWork(Request, Reply, [&]
 		{ AnswerDraw(Env, Request, Reply); });
+	});
+	App.Route(Website::OpenedPageRoute, ST_ROUTE_USER, [](FEnv Env, const FRouteRequest& Request, FRouteReply& Reply)
+	{ Website::AnswerOpenedPage(Env, Request, Reply); });
+	App.Route(Website::OpenedPictureRoute, ST_ROUTE_USER, [](FEnv Env, const FRouteRequest& Request, FRouteReply& Reply)
+	{ Website::AnswerOpenedPicture(Env, Request, Reply); });
+	App.Route("/api/website/send", ST_ROUTE_USER, [](FEnv Env, const FRouteRequest& Request, FRouteReply& Reply)
+	{
+		AnswerSentWork(Request, Reply, [&]
+		{ Website::AnswerSentByPerson(Env, Request, Reply); });
 	});
 	App.Route("/api/website/pasted", ST_ROUTE_USER, [](FEnv Env, const FRouteRequest& Request, FRouteReply& Reply)
 	{

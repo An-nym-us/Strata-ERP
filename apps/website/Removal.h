@@ -4,13 +4,26 @@
 
 #include <Strata/BaseModels.h>
 #include <Strata/Model.h>
+#include <studio/Documents.h>
 
+#include <functional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #define LOCTEXT_NAMESPACE "Website"
 
 namespace Website
 {
+	// The menu without the entries whose link `Leaves` says yes to, and what those are called. An entry that opens to others leads
+	// nowhere itself, and goes once none of them is left.
+	struct FMenuLeft
+	{
+		Studio::FDocument Menu = Studio::FDocument::array();
+		std::vector<std::string> Gone{};
+	};
+	FMenuLeft MenuWithout(const Studio::FDocument& Menu, const std::function<bool(std::string_view)>& Leaves);
+
 	// Takes the entries that lead to these pages out of the menu everybody sees, as publishing it does, so that the history
 	// tells it: `Note`, with their names in the place of {0}. And out of the caller's own draft, which stays a draft.
 	void TakeOutOfMenu(const Strata::FRecordset& Pages, const Strata::FLocText& Note);

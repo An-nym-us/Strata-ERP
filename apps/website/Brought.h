@@ -27,6 +27,7 @@ namespace Website
 		std::string Language;                    // the one in the address, none for the first
 		std::string Read;                        // the one it is read in, "fr"
 		bool bForEditor = false;                 // whether somebody arranges it
+		bool bForPeople = false;                 // whether somebody who logged in reads it: apps are asked as for an editor, whose rights are no visitor's either, and nothing is marked
 		const Studio::FDocument* Kept = nullptr; // the list a browser keeps, where that asks
 	};
 
@@ -89,9 +90,9 @@ namespace Website
 		const Studio::FDocument* Written = nullptr;
 		const Studio::FDocument* Read = nullptr;
 	};
-	// Draws them, each by what its app says of it. `Site`: what every page shares, in the language it is read in. FPageTooLong
-	// where they alone are longer than a page may be.
-	FBroughtDrawn DrawBrought(const Strata::FEnv& Env, const std::vector<FBroughtItem>& Items, const Studio::FDocument& Site, const FBroughtKinds& Kinds, const FAsked& Asked);
+	// Draws them, each by what its app says of it. `Site`: what every page shares, in the language it is read in. `Private`: the
+	// pictures of the page that not everybody is given. FPageTooLong where they alone are longer than a page may be.
+	FBroughtDrawn DrawBrought(const Strata::FEnv& Env, const std::vector<FBroughtItem>& Items, const Studio::FDocument& Site, const FBroughtKinds& Kinds, const FAsked& Asked, const FPrivatePictures& Private);
 
 	// A page of an app, as Part.h describes it, or where to go on to from its address.
 	struct FBroughtPage

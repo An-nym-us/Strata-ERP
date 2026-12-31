@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Content.h"
+#include "Drawings.h"
 #include "Languages.h"
 #include "OwnWords.h"
 #include "Render.h"
@@ -34,6 +35,7 @@ namespace Website
 		const FOwnWords* Own;                             // the website's own words, in the language of the page
 		Strata::TListView<const FHeadingSign> Signs;      // of other apps, for the header
 		const FBroughtDrawn* Brought;                     // the pieces of other apps, or null
+		const FPrivatePictures* PrivatePictures;          // on the page, which are not at the address of all others
 		mutable int Counted = 0;                          // gives names to what needs one of its own on the page
 		mutable bool bAsks = false;                       // whether something on the page sends or fetches something later on
 		size_t Longest = LongestShown;                    // bytes the page may have
@@ -71,6 +73,12 @@ namespace Website
 		[[nodiscard]] std::string Words(std::string_view Text) const
 		{
 			return InOwnDirection(Studio::Escaped(Text), Text);
+		}
+
+		// Where a browser finds a picture that stands on the page, by its name.
+		[[nodiscard]] std::string AddressOfPicture(std::string_view Name) const
+		{
+			return PictureAddress(Name, Theme, *PrivatePictures);
 		}
 
 		// One of the website's own words as HTML writes it.

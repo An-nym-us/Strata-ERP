@@ -26,6 +26,10 @@ struct FWebsiteMessage : Strata::TModel<FWebsiteMessage>
 	Strata::FChar Path = Char("path").String("Page").Help("The address of the page it was sent from.");
 	Strata::FBoolean IsDone = Boolean("is_done").String("Done").Default(false).Index();
 	Strata::FMany2one PartnerId = Many2one("partner_id", "res.partner").String("Contact").OnDelete(Strata::SetNull);
+	// The page of the website it was sent from, none for a page of an app. For the server alone, which marks the messages of a page
+	// that becomes private by it.
+	Strata::FMany2one PageId = Many2one("page_id", "website.page").String("Sent From").OnDelete(Strata::SetNull).Readonly().Secret().Index();
+	Strata::FBoolean IsPrivate = Boolean("is_private").String("From a private page").Default(false).Readonly().Index().Help("The page it was sent from is, or was, for some people alone.");
 
 	// Every message a stranger sends has those of the last minutes and of the day counted first.
 	Strata::FConstraint BySent = Index("sent", {"create_date"});
@@ -62,6 +66,15 @@ namespace Website
 	// Takes {"path", "query", "form", "edition", "answers": [...], "website"} as sent from the page at `path`, `query` being what
 	// stood behind the "?", which an app's page may go by; an answer for each question, in their order: a text, or a list of texts
 	// where several can be chosen. What was sent for a question that is not asked after these answers (FormRules.h) is not looked
-	// at. "edition": the FormEdition the page was drawn with; "website" is asked of robots alone.
-	FTaken TakeMessage(const Strata::FEnv& Env, const Studio::FDocument& Sent);
+	// at. "edition": the FormEdition the page was drawn with; "website" is asked of robots alone. `Sender`: a visitor sends from
+	// what everybody finds at that address; a person who logged in from the page of the website they may open there.
+	enum class ESender
+	{
+		Visitor,
+		Person
+	};
+	FTaken TakeMessage(const Strata::FEnv& Env, const Studio::FDocument& Sent, ESender Sender);
+
+	// Marks every message sent from those of these pages that are for some people alone. The mark stays, whatever becomes of the page.
+	void KeepMessagesPrivate(const Strata::FRecordset& Pages);
 } // namespace Website

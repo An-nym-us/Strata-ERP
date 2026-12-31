@@ -7,6 +7,8 @@
 #include "Strata/Server.h"
 #include "worlds/LoginWorld.h"
 
+#include <base/models/ir_config_parameter.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -21,6 +23,16 @@ namespace WebsiteTests
 	inline Strata::Server::FReply Visit(const std::string& Path, const Strata::Server::FHeaders& Who = {})
 	{
 		return Strata::Server::Handle("GET", Path, "", Who);
+	}
+
+	// The website's own address, as people type it; none for "".
+	inline void SetOwnAddress(const char* Address)
+	{
+		AsSystem([&](Strata::FEnv& Env)
+		{
+			Strata::Cast<Strata::FIrConfigParameter>(Env["ir.config_parameter"]).SetParam("web.base.url", Address);
+			Env.Commit();
+		});
 	}
 
 	// The mark of the first form on the page at `Path` ("" for the front page), as its script sends it along with the answers.

@@ -4,6 +4,8 @@
 
 #include "Theme.h"
 
+#include <functional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,6 +31,15 @@ namespace Website
 	// Whether a text names a picture: a drawing, or one somebody added.
 	bool IsPicture(std::string_view Name);
 
-	// Where a browser finds the picture, a drawing in the colours of this theme; empty for what is none.
-	std::string PictureAddress(std::string_view Name, const FTheme& Theme);
+	// The pictures of a page that are given only to those who may open it (OpeningRoutes.h): their keys, and the address they stand
+	// at, which goes on with the key.
+	struct FPrivatePictures
+	{
+		std::string Address{};
+		std::set<std::string, std::less<>> Keys{};
+	};
+
+	// Where a browser finds the picture, a drawing in the colours of this theme; empty for what is none. `Private`: the pictures of
+	// the page that not everybody is given.
+	std::string PictureAddress(std::string_view Name, const FTheme& Theme, const FPrivatePictures& Private);
 } // namespace Website

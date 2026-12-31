@@ -2,6 +2,8 @@
 // nothing it is given: every text is escaped, and what it does not know it leaves out.
 #pragma once
 
+#include "Drawings.h"
+
 #include <studio/Documents.h>
 
 #include <cstddef>
@@ -58,6 +60,8 @@ namespace Website
 		bool bMissing = false;                     // whether it only says that there is no page
 		size_t Longest = LongestShown;             // bytes it may have
 		bool bForEditor = false;                   // whether sections, items and words are marked for the editor to find them
+		bool bForPeople = false;                   // whether it is given to whoever may open it, and says nothing for search engines and shared links
+		FPrivatePictures PrivatePictures = {};     // on it, which are not at the address of all others
 		std::vector<FHeadingSign> Signs = {};      // of other apps, beside the menu
 		const FBroughtDrawn* Brought = nullptr;
 	};

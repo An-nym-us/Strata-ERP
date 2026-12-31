@@ -36,7 +36,9 @@ namespace Website
 	void ForwardTo(const Strata::FRecordset& Page, std::string_view Path);
 	// A page stands at `Path` now, so it leads nowhere else.
 	void ForgetForward(const Strata::FEnv& Env, std::string_view Path);
-	// Where to go on from an old address, in the same language; empty when it is none, or its page is not published.
+	// The page that stood at this address once, read as the system; none where none did.
+	Strata::FRecordset PageMovedFrom(const Strata::FEnv& Env, std::string_view Path);
+	// Where to go on from an old address, in the same language; empty when it is none, or its page is not one everybody may read.
 	std::string ForwardedFrom(const Strata::FEnv& Env, const FPlace& Place);
 
 	// The list of published pages search engines read, without the hidden ones; empty while the own address is not known.

@@ -132,7 +132,7 @@ namespace
 
 	FDocument WhereOf(const FDocument& Item, const Website::FAsked& Asked)
 	{
-		FDocument Out{{"path", Asked.Path}, {"query", Asked.Query}, {"language", Asked.Read}, {"editor", Asked.bForEditor}, {"columns", Website::NumberAt(Item, "span", Website::Columns)}};
+		FDocument Out{{"path", Asked.Path}, {"query", Asked.Query}, {"language", Asked.Read}, {"editor", Asked.bForEditor || Asked.bForPeople}, {"columns", Website::NumberAt(Item, "span", Website::Columns)}};
 		if (Asked.Kept != nullptr)
 		{
 			Out["kept"] = *Asked.Kept;
@@ -395,11 +395,11 @@ std::vector<const FDocument*> Website::BroughtIn(const FDocument& Sections)
 	return Out;
 }
 
-Website::FBroughtDrawn Website::DrawBrought(const FEnv& Env, const std::vector<FBroughtItem>& Items, const FDocument& Site, const FBroughtKinds& Kinds, const FAsked& Asked)
+Website::FBroughtDrawn Website::DrawBrought(const FEnv& Env, const std::vector<FBroughtItem>& Items, const FDocument& Site, const FBroughtKinds& Kinds, const FAsked& Asked, const FPrivatePictures& Private)
 {
 	const FOwnWords Own(Site, Asked.Read);
 	const std::string Path = PathOf({.Language = Asked.Language, .Path = Asked.Path});
-	const FDrawing On{.Theme = ThemeFrom(MemberOf(Site, "theme")), .bForEditor = Asked.bForEditor, .Page = nullptr, .Path = Path, .Languages = {}, .Front = {}, .Own = &Own, .Signs = {}, .Brought = nullptr};
+	const FDrawing On{.Theme = ThemeFrom(MemberOf(Site, "theme")), .bForEditor = Asked.bForEditor, .Page = nullptr, .Path = Path, .Languages = {}, .Front = {}, .Own = &Own, .Signs = {}, .Brought = nullptr, .PrivatePictures = &Private};
 	FBroughtDrawn Out;
 	std::set<std::string, std::less<>> Ids;
 	bool bSeen = false;

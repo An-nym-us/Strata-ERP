@@ -7,8 +7,6 @@
 #include "Strata/Server.h"
 #include "worlds/LoginWorld.h"
 
-#include <base/models/ir_config_parameter.h>
-
 #include <cstddef>
 #include <functional>
 #include <string>
@@ -220,11 +218,7 @@ namespace
 			World.Release(Rides, GoodContent(), 0);
 			CHECK_EQ(On(World.Writer, "website.page", "write", {{"ids", {Rides}}, {"values", {{"path", "tours"}}}}).Status, 200);
 			CHECK_EQ(Visit("/site/fr/rides").Header("Location"), std::string("/site/fr/tours"));
-			AsSystem([&](FEnv& Env)
-			{
-				Cast<FIrConfigParameter>(Env["ir.config_parameter"]).SetParam("web.base.url", "https://example.com");
-				Env.Commit();
-			});
+			SetOwnAddress("https://example.com");
 			CHECK(Has(Visit("/site/fr/tours").Body, R"(<link rel="canonical" href="https://example.com/site/fr/tours"><link rel="alternate" hreflang="en" href="https://example.com/site/tours"><link rel="alternate" hreflang="fr" href="https://example.com/site/fr/tours"><link rel="alternate" hreflang="ar" href="https://example.com/site/ar/tours"><link rel="alternate" hreflang="x-default" href="https://example.com/site/tours">)"));
 			CHECK(Has(Visit("/site/sitemap.xml").Body, "<url><loc>https://example.com/site/tours</loc></url>\n<url><loc>https://example.com/site/fr/tours</loc></url>\n<url><loc>https://example.com/site/ar/tours</loc></url>\n</urlset>"));
 		});

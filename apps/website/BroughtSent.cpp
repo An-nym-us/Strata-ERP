@@ -148,7 +148,7 @@ std::optional<std::string> Website::DrawFromKept(const FEnv& Env, const FDocumen
 	}
 	const FDocument Item{{"id", "kept"}, {"type", Type}, {"col", 1}, {"span", Columns}, {"row", 1}, {"rows", 1}};
 	const FAsked Asked{.Path = {}, .Query = {}, .Language = Language, .Read = LanguageRead(Site, Language, Env.Lang()), .Kept = &Kept};
-	return DrawBrought(Env, {{.Written = &Item, .Read = &Item}}, InLanguage(Site, Language), Kinds, Asked).Html[&Item];
+	return DrawBrought(Env, {{.Written = &Item, .Read = &Item}}, InLanguage(Site, Language), Kinds, Asked, {}).Html[&Item];
 }
 
 Website::FTaken Website::TakeBrought(const FEnv& Env, const FDocument& Sent)

@@ -8,7 +8,6 @@
 #include "worlds/LoginWorld.h"
 
 #include <base/models/ir_attachment.h>
-#include <base/models/ir_config_parameter.h>
 
 #include <cstdint>
 #include <string>
@@ -41,14 +40,6 @@ namespace
 		[[nodiscard]] FJsonDoc Read(st_id Page) const
 		{
 			return On(Writer, "website.page", "read", {{"ids", {Page}}, {"fields", {"path", "is_published", "publish_at"}}}).Body.at("records").at(0);
-		}
-		static void SetOwnAddress(const char* Address)
-		{
-			AsSystem([&](FEnv& Env)
-			{
-				Cast<FIrConfigParameter>(Env["ir.config_parameter"]).SetParam("web.base.url", Address);
-				Env.Commit();
-			});
 		}
 		// Runs what looks every minute for pages whose moment has come.
 		static void ShowDue()
@@ -244,20 +235,20 @@ namespace
 			CHECK(Has(Plain, "<meta name=\"description\" content=\"Rides &amp; &lt;repairs&gt;\">"));
 			CHECK(Has(Plain, "<meta property=\"og:title\" content=\"Home\"><meta property=\"og:description\" content=\"Rides &amp; &lt;repairs&gt;\">"));
 			CHECK(!Has(Plain, "og:url") && !Has(Plain, "og:image") && !Has(Plain, "canonical") && !Has(Plain, "robots"));
-			FAddressWorld::SetOwnAddress("https://example.com//");
+			SetOwnAddress("https://example.com//");
 			CHECK(Has(Visit("/site").Body, "<meta property=\"og:url\" content=\"https://example.com/site\"><meta property=\"og:image\" content=\"https://example.com/site/assets/picture/" + Key + "\"><link rel=\"canonical\" href=\"https://example.com/site\">"));
 			// An address as long as none is, or that is none of the web's, is as if there were none.
 			const std::string Longest = "https://" + std::string(288, 'a') + ".org"; // 300 letters
-			FAddressWorld::SetOwnAddress(Longest.c_str());
+			SetOwnAddress(Longest.c_str());
 			CHECK(Has(Visit("/site").Body, "<link rel=\"canonical\" href=\"" + Longest + "/site\">"));
 			CHECK_EQ(Visit("/site/sitemap.xml").Status, 200);
 			for (const std::string& None : {Longest + "x", std::string("example.com"), std::string("/site"), std::string("mailto:a@example.com"), std::string("https://example.com/a b")})
 			{
-				FAddressWorld::SetOwnAddress(None.c_str());
+				SetOwnAddress(None.c_str());
 				CHECK(!Has(Visit("/site").Body, "canonical"));
 				CHECK_EQ(Visit("/site/sitemap.xml").Status, 404);
 			}
-			FAddressWorld::SetOwnAddress("https://example.com");
+			SetOwnAddress("https://example.com");
 			const std::string Missing = Visit("/site/nothing").Body;
 			CHECK(!Has(Missing, "og:title") && !Has(Missing, "canonical"));
 			CHECK(!Has(World.Drawn(GoodContent()), "og:title"));
@@ -303,10 +294,10 @@ namespace
 			CHECK(Has(Listed(World.Reader), "Rides") && !Has(Listed(World.Reader), "Secret"));
 			CHECK(On(World.Reader, "website.page", "read", {{"ids", {Secret}}, {"fields", {"name"}}}).Status != 200);
 			CHECK(Has(Listed(World.Writer), "Secret"));
-			FAddressWorld::SetOwnAddress("");
+			SetOwnAddress("");
 			CHECK_EQ(Visit("/site/sitemap.xml").Status, 404);
 			CHECK_EQ(Visit("/robots.txt").Body, std::string("User-agent: *\nAllow: /site\nDisallow: /\n"));
-			FAddressWorld::SetOwnAddress("https://example.com");
+			SetOwnAddress("https://example.com");
 			const Server::FReply Map = Visit("/site/sitemap.xml");
 			CHECK_EQ(Map.Header("Content-Type"), std::string("application/xml; charset=utf-8"));
 			CHECK_EQ(Map.Body, std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n<url><loc>https://example.com/site</loc></url>\n<url><loc>https://example.com/site/rides</loc></url>\n</urlset>\n"));

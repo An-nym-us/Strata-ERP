@@ -1,12 +1,12 @@
 // Pictures people add to the website: who adds one, what is a picture, its address that nobody can guess, the parts that are
 // cut out of one, and keeping those that are shown somewhere. And how pictures are shown: whole or filling their place, in another
 // shape on a phone, in every way a wall is arranged, and as the sign beside the name of the website.
+#include "WebsitePictureWorld.h"
 #include "WebsiteWorld.h"
 #include "Harness.h"
 #include "Strata/Base.h"
 #include "Strata/Host.h"
 #include "Strata/Server.h"
-#include "worlds/FixedText.h"
 #include "worlds/LoginWorld.h"
 
 #include <base/models/ir_attachment.h>
@@ -28,59 +28,6 @@ using namespace WebsiteTests;
 
 namespace
 {
-	constexpr FFixedText Png = "\x89PNG\r\n\x1a\n and what else is in it";
-
-	struct FPictureWorld : FWebsiteWorld
-	{
-		FPictureWorld() = default;
-		FPictureWorld(const FPictureWorld&) = delete;
-		FPictureWorld& operator=(const FPictureWorld&) = delete;
-		FPictureWorld(FPictureWorld&&) = delete;
-		FPictureWorld& operator=(FPictureWorld&&) = delete;
-		~FPictureWorld() = default;
-
-		const FKeptFiles Kept{};
-
-		// A file somebody sent, as the picture of that name; `More`: what else is said of it.
-		static FRemote Add(const Server::FHeaders& Who, const char* Name, const std::string& Bytes, const FJsonDoc& More = FJsonDoc::object())
-		{
-			const FRemote Begun = AskAs(Who, "POST", "/api/files", {{"name", "a file"}, {"size", Bytes.size()}});
-			CHECK_EQ(Begun.Status, 200);
-			const std::string File = Begun.Body["id"].dump();
-			CHECK_EQ(Server::Handle("POST", "/api/files/" + File + "/0", Bytes, Who).Status, 200);
-			FJsonDoc Values{{"name", Name}, {"picture", Begun.Body["id"]}, {"key", "my own"}};
-			Values.update(More);
-			return On(Who, "website.picture", "create", {{"values", Values}});
-		}
-		[[nodiscard]] FJsonDoc Find(const FRemote& Made) const
-		{
-			CHECK_EQ(Made.Error(), std::string());
-			return On(Writer, "website.picture", "read", {{"ids", {Made.Body["id"]}}, {"fields", {"name", "key", "picture", "original_id", "cut"}}}).Body.at("records").at(0);
-		}
-		[[nodiscard]] FRemote Delete(const FJsonDoc& Picture) const
-		{
-			return On(Writer, "website.picture", "unlink", {{"ids", {Picture["id"]}}});
-		}
-	};
-	// A part of a picture, as the editor says how it was cut.
-	FJsonDoc GoodCut()
-	{
-		return {{"x", 100}, {"y", 0}, {"w", 900}, {"h", 1000}, {"turn", 3}, {"tilt", -15}, {"mirrored", true}};
-	}
-	FJsonDoc PartOf(const FJsonDoc& Original, const FJsonDoc& Cut = GoodCut())
-	{
-		return {{"original_id", Original["id"]}, {"cut", Cut}};
-	}
-
-	std::string AddressOf(const FJsonDoc& Picture)
-	{
-		return "/site/assets/picture/" + Picture["key"].get<std::string>();
-	}
-	std::string PictureNamed(const FJsonDoc& Picture)
-	{
-		return "file:" + Picture["key"].get<std::string>();
-	}
-
 	void AddingTests()
 	{
 		Run("website pictures: an editor adds one, and whoever knows its address is given it as it was sent", []

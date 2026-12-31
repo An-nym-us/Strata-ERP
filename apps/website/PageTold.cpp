@@ -5,7 +5,9 @@
 #include "Drawings.h"
 #include "Icons.h"
 #include "Languages.h"
+#include "Opening.h"
 #include "Page.h"
+#include "Picture.h"
 #include "Strata/Base.h"
 #include "Strata/Sdk.h"
 #include "studio/Documents.h"
@@ -176,16 +178,6 @@ Write in the language of the page and as its texts are written, unless the wish 
 
 	// ---- pages and pictures ----
 
-	// Which page a link leads to, by its address behind "/site/" in the first language.
-	std::string PathBehind(const FDocument& Site, std::string_view Link)
-	{
-		constexpr std::string_view Front = "/site";
-		std::string_view Path = Link.substr(0, Link.find_first_of("?#")).substr(Front.size());
-		Path.remove_prefix(Path.starts_with('/') ? 1U : 0U);
-		Path.remove_suffix(Path.ends_with('/') ? 1U : 0U);
-		return Website::PlaceOf(Site, Path).Path;
-	}
-
 	std::string ShortName(const FRecordset& Record)
 	{
 		return std::string(Studio::FirstCharacters(Record.Get("name").AsStr(), LongestName));
@@ -219,11 +211,11 @@ Write in the language of the page and as its texts are written, unless the wish 
 	};
 
 	// The published pages that are told of, [{"name", "to"}]: those the page and the menu lead to, then by address. One that is
-	// hidden from search engines is on no list, whoever asks for it.
+	// hidden from search engines, or for some people alone, is on no list, whoever asks for it.
 	FDocument PagesToTell(const FEnv& Env, const FDocument& Site, const FDocument& Own)
 	{
 		const FRecordset Pages = Env["website.page"];
-		const FDomain Published{{.Field = "is_published", .OperatorCode = ST_EQ, .Value = true}, {.Field = "is_unlisted", .OperatorCode = ST_EQ, .Value = false}};
+		const FDomain Published = Website::PagesForEverybody() && FDomain{{.Field = "is_unlisted", .OperatorCode = ST_EQ, .Value = false}};
 		FShortList Out;
 		std::set<std::string, std::less<>> Paths;
 		const auto Tell = [&](const FRecordset& Found)
@@ -244,7 +236,7 @@ Write in the language of the page and as its texts are written, unless the wish 
 			{
 				if (Website::LeadsToPage(Link))
 				{
-					LedTo.insert(PathBehind(Site, Link));
+					LedTo.insert(Website::PathBehind(Site, Link));
 				}
 			}
 		}
@@ -257,32 +249,8 @@ Write in the language of the page and as its texts are written, unless the wish 
 		return Out.Take();
 	}
 
-	// The names of the added pictures that stand somewhere on a page, whatever says them.
-	void FindPictures(const FDocument& Document, std::set<std::string, std::less<>>& Found)
-	{
-		if (Document.is_structured())
-		{
-			for (const FDocument& One : Document)
-			{
-				FindPictures(One, Found);
-			}
-			return;
-		}
-		std::string_view Name = TextIn(Document);
-		Name.remove_prefix(Name.starts_with(Website::ArtBackground) ? Website::ArtBackground.size() : 0U);
-		if (!Website::StoredPictureKey(Name).empty())
-		{
-			Found.emplace(Name);
-		}
-	}
-	std::set<std::string, std::less<>> PicturesOn(const FDocument& Own)
-	{
-		std::set<std::string, std::less<>> Out;
-		FindPictures(Own, Out);
-		return Out;
-	}
-
-	// The added pictures that are told of, [{"art", "name"}]: as many of those on the page, then as many of the newest.
+	// The added pictures that are told of, [{"art", "name"}]: as many of those on the page, then as many of the newest that are not
+	// on a page for some people alone.
 	FDocument PicturesToTell(const FEnv& Env, const FDocument& Own)
 	{
 		const FRecordset Pictures = Env["website.picture"];
@@ -299,12 +267,12 @@ Write in the language of the page and as its texts are written, unless the wish 
 				}
 			}
 		};
-		const std::set<std::string, std::less<>> OnPage = PicturesOn(Own);
+		const std::set<std::string, std::less<>> OnPage = Website::PicturesOn(Own);
 		for (const std::string& Art : OnPage | std::views::take(Website::MostPicturesTold)) // speed: a search for each
 		{
 			Tell(Base::Search(Pictures, FDomain{{.Field = "key", .OperatorCode = ST_EQ, .Value = Website::StoredPictureKey(Art)}}.Limit(1)));
 		}
-		Tell(Base::Search(Pictures, FDomain().OrderBy("id desc").Limit(Website::MostPicturesTold)));
+		Tell(Base::Search(Pictures, FDomain{{.Field = "is_private", .OperatorCode = ST_EQ, .Value = false}}.OrderBy("id desc").Limit(Website::MostPicturesTold)));
 		return Out.Take();
 	}
 
