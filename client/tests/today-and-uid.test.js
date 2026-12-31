@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { computed, h, reactive } from 'vue'
-import { createApp, partOf } from './drawing.js'
+import { createApp, opened, partOf } from './drawing.js'
 import { waitUntil } from './waiting.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
@@ -21,6 +21,7 @@ const { parseXml } = await import('../src/views/xml.js')
 const FieldWidget = await partOf('../src/fields/FieldWidget.vue')
 const Many2oneField = await partOf('../src/fields/Many2oneField.vue')
 const StageBar = await partOf('../src/fields/StageBar.vue')
+const RecordPopover = await partOf('../src/calendar/RecordPopover.vue')
 
 const EVENING = Date.UTC(2026, 11, 12, 3, 30) // half past nine on the 11th in Chicago
 
@@ -73,6 +74,19 @@ const SIGNS = {
   '>=': [[false, true, true], '<='],
   '>': [[false, false, true], '<'],
 }
+
+test('the card beside a bar asks a field called uid before who is signed in', () => {
+  const fields = { note: { name: 'note', label: 'Note', type: 'char' }, uid: { name: 'uid', label: 'Its user', type: 'integer' } }
+  const said = (condition, record) => {
+    const node = parseXml(`<field name="note" invisible="${condition}"/>`)
+    const times = { data: { open: { event: { id: 1, record } } }, parts: { fields: [node] }, fields, search: { action: { names: { context: {}, uid: 5 } } } }
+    const { got, close } = opened(RecordPopover, { times })
+    const names = got.lines.value.map((line) => line.name)
+    close()
+    return names
+  }
+  assert.deepEqual([said('uid == 9', { note: 'x', uid: 9 }), said('uid == 5', { note: 'x', uid: 9 }), said('uid == 5', { note: 'x' })], [[], ['note'], []])
+})
 
 // Holds every sign, both ways round, to what it says of `values`: one before `word`, the one it names, and one after it.
 function holdsTo(word, values) {

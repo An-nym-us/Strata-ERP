@@ -259,20 +259,70 @@ namespace Strata::Core
 			}
 		}
 
-		void CheckWidth(const FChecking& Of, const pugi::xml_node& Node)
+		// The pixels an attribute says, written 120 or 120px; 0 where it says nothing or no whole number.
+		int64_t PixelsOf(const pugi::xml_node& Node, const char* Attribute) noexcept
 		{
-			std::string_view Said = Node.attribute("width").value();
-			if (Said.empty())
-			{
-				return;
-			}
+			std::string_view Said = Node.attribute(Attribute).value();
 			if (Said.ends_with("px"))
 			{
 				Said.remove_suffix(2);
 			}
-			if (WholeNumber(Said).value_or(0) <= 0)
+			return WholeNumber(Said).value_or(0);
+		}
+
+		void CheckWidth(const FChecking& Of, const pugi::xml_node& Node)
+		{
+			if (*Node.attribute("width").value() != 0 && PixelsOf(Node, "width") <= 0)
 			{
 				Of.Fail(Node, Quoted(Node, "width") + " is no width: write a whole number of pixels, like 120 or 120px");
+			}
+		}
+
+		// The least or the greatest width a column is kept to.
+		void CheckWidthLimit(const FChecking& Of, const pugi::xml_node& Node, const char* Attribute)
+		{
+			const int64_t Pixels = PixelsOf(Node, Attribute);
+			if (*Node.attribute(Attribute).value() != 0 && (Pixels < 40 || Pixels > 800))
+			{
+				Of.Fail(Node, Quoted(Node, Attribute) + " is no width to keep a column to: write whole pixels from 40 to 800, like 120 or 120px");
+			}
+		}
+
+		// That the first of two widths of a column, where it says both, is not more than the second.
+		void CheckWidthOrder(const FChecking& Of, const pugi::xml_node& Node, const char* Less, const char* More)
+		{
+			const int64_t Least = PixelsOf(Node, Less);
+			const int64_t Most = PixelsOf(Node, More);
+			if (Least > 0 && Most > 0 && Least > Most)
+			{
+				Of.Fail(Node, Quoted(Node, Less) + " is more than " + Quoted(Node, More));
+			}
+		}
+
+		// How wide a column is, and the least and the greatest it is kept to. Whoever wrote one of the three answers for that one, and
+		// for how the three stand to each other.
+		void CheckWidths(const FChecking& Of, const pugi::xml_node& Node)
+		{
+			const bool bWidth = Of.Wrote(Node, "width");
+			const bool bLeast = Of.Wrote(Node, "min_width");
+			const bool bMost = Of.Wrote(Node, "max_width");
+			if (bWidth)
+			{
+				CheckWidth(Of, Node);
+			}
+			if (bLeast)
+			{
+				CheckWidthLimit(Of, Node, "min_width");
+			}
+			if (bMost)
+			{
+				CheckWidthLimit(Of, Node, "max_width");
+			}
+			if (bWidth || bLeast || bMost)
+			{
+				CheckWidthOrder(Of, Node, "min_width", "max_width");
+				CheckWidthOrder(Of, Node, "min_width", "width");
+				CheckWidthOrder(Of, Node, "width", "max_width");
 			}
 		}
 
@@ -364,6 +414,7 @@ namespace Strata::Core
 
 	bool SaysHowScreensBehave(std::string_view Arch)
 	{
+		// "width" stands for min_width and max_width too, which have it in them.
 		static constexpr auto Names = std::to_array<std::string_view>({"default_order", "default_group_by", "duplicate", "can_open", "precision", "options", "sum", "avg", "width", "web_ribbon", "bg_color"});
 		return std::ranges::any_of(Names, [Arch](std::string_view Name)
 		{ return HasPart(Arch, Name); });
@@ -404,9 +455,9 @@ namespace Strata::Core
 		{
 			CheckColumnTotal(Of, Node, Model, Field);
 		}
-		if (IsList(Node.parent()) && Of.Wrote(Node, "width"))
+		if (IsList(Node.parent()))
 		{
-			CheckWidth(Of, Node);
+			CheckWidths(Of, Node);
 		}
 	}
 

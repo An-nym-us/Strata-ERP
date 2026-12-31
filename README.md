@@ -812,7 +812,7 @@ A link whose records have a `color` says `"colored": true`.
   what is late and what that pushes back, and saves the new dates only when somebody says so. Give a large table a `done_field` that is stored or has a `Search` method: `progress` is known only
   once a record is read, so finished ones are read too, and more than 1,000 are too many to work it out. `whole_field` is the link to what a record is part of (a project), whose end it draws.
   `first_date_start` and `first_date_stop` are two read-only fields, kept by the app's own code (`.Aside()`, so that filling them is no change of the record), with the dates planned first: a thin bar under the one of now.
-- **`<kanban>`**: a card is written in `<card>` and its menu in `<menu>` (no QWeb: no layout holds code), with `default_group_by`, `highlight_color`, `quick_create`, `<progressbar>`.
+- **`<kanban>`**: a card is written in `<card>` and its menu in `<menu>` (no QWeb: no layout holds code), with `default_group_by`, `highlight_color`, `quick_create`, `<progressbar>`. Grouped by a link to records with a yes or no `fold`, the columns of those that say yes start folded; one a person opens or folds stays as they left it.
   `GroupExpand("<method>")` on a many2one gives the groups to show although they are empty (`read_group` with `"expand": true`; with a `"limit"` the answer
   says `"more": true` where there are more groups, and none of the empty ones).
   Two widgets draw a number there, and in lists and forms: `widget="percentpie"` a share of 0 to 100 as a ring, `widget="dashboard_graph"` a few small bars out of an `FJson` field that holds
@@ -834,6 +834,9 @@ A link whose records have a `color` says `"colored": true`.
   - A count goes to 1,000 and is "1,000+" beyond. All of a form's come with one request (`linked_counts`), and follow what others save.
 - **`<field name="sequence" widget="handle"/>` in a list is a grip**, as in Odoo: rows are dragged by it, or moved with the arrow keys, and the number follows. The lines of a form are
   saved with their record; a list of its own keeps the order at once, and has grips only while it is sorted by that number. The number itself is never shown.
+- **How wide a column is**: `width="120"` on a `<field>` of a list, or of the lines within a form, in whole pixels (`120px` is the same). `min_width` and `max_width`, whole pixels from 40 to 800, keep the column between
+  the two however wide the window is: `<field name="name" width="200" min_width="120" max_width="320"/>`. What does not fit into a greatest width is cut off and said whole beside its cell, a number too; one with a
+  `width` alone takes the room it needs. A view is refused whose least width is over its greatest, or whose `width` is outside the two.
 - **A button shows the fields inside it**, never typed in: `<button type="action" name="%(app.action)d"><field name="qty_available" widget="statinfo"/></button>` in the button box is a smart button with a number the
   model works out itself. A field the user may not see is not there and not asked for; give the button the `groups` of the field, so that no empty button stays.
 - **A method answers with what to open next**: one declared to give `FVals` returns `Env().Vals({{"type", "ir.actions.act_window"}, {"res_model", "sale.order"}, {"view_mode", "form"},

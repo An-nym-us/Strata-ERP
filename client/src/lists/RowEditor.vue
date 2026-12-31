@@ -57,7 +57,7 @@ export default {
 <template>
   <tr ref="root" class="row-editing" :class="{busy: now.busy}" @keydown.enter="enter" @keydown.tab.exact="tab" @keydown.esc="discard">
     <td class="check" aria-hidden="true">✎</td>
-    <td v-for="column in columns" :key="column.name" :class="cellLook(column.field)" :style="widthOf(column)">
+    <td v-for="column in columns" :key="column.name" :class="cellLook(column.field, column.node.attrs)" :style="widthOf(column)">
       <template v-if="!isCellEmpty(column, now.values)">
         <div v-if="drawnOnly(column)" class="one-line"><FieldValue :field="column.field" :attrs="column.node.attrs" :value="now.values[column.name]" :record="now.values" /></div>
         <FieldWidget v-else :node="column.node" />

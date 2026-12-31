@@ -12,7 +12,7 @@ import { and, inGroup, or } from '../shared/domain.js'
 import { device } from '../shared/device.js'
 import { dragFrom } from '../shared/drag.js'
 import { catalogOf } from './catalog.js'
-import { PAGE, barOf, boardParts, columnsOf, keepBoard, keptBoard, placeAt, takeProgress } from './kanban.js'
+import { PAGE, barOf, boardParts, columnsOf, keepBoard, keptBoard, placeAt, takeProgress, withFolds } from './kanban.js'
 import { followAction } from '../shared/actions.js'
 import { formatNumber } from '../server/moments.js'
 import { amountText, isMany } from '../shared/format.js'
@@ -164,9 +164,22 @@ export default {
       }
     }
 
-    // What stands over a column: the sum its view asks for, with its sign where all of it is in one currency, or how many cards.
+    // What stands over a column: the sum its view asks for, with its sign where all of it is in one currency, or how many cards;
+    // over a folded one always how many.
     const money = currencyTotals(parts.progress && parts.progress.sum ? [parts.progress.sum] : [], fields)
-    const headText = (column) => (value) => (column.currency && currencyOf(column.currency) ? amountText(value, currencyOf(column.currency)) : formatNumber(value))
+    const hasSum = (column) => Boolean(parts.progress && parts.progress.sum) && !column.folded
+    const headText = (column) => (value) => (hasSum(column) && column.currency && currencyOf(column.currency) ? amountText(value, currencyOf(column.currency)) : formatNumber(value))
+    // Which columns of a grouping the person folded or opened: kept beside the board itself, as it holds for every search.
+    const foldPlace = (by) => `folds/${action.id}/${action.active}/${textOf(by)}`
+    const foldsOf = (by) => keptBoard(foldPlace(by)) || new Map()
+    async function fold(column) {
+      column.folded = !column.folded
+      keepBoard(foldPlace(column.group), new Map([...foldsOf(column.group), [column.key, column.folded]]))
+      data.menu = null
+      if (!column.folded && column.records.length < Math.min(column.count, PAGE)) {
+        await fill(column, PAGE)
+      }
+    }
     const place = () => `${action.id}/${action.active}/${JSON.stringify([search.view, chosen.value && chosen.value.name])}`
     let shownAt = ''
     const asked = questions()
@@ -175,7 +188,7 @@ export default {
       if (by) {
         const sum = parts.progress && parts.progress.sum
         const got = await ask(model, 'read_group', { domain: search.domain(), groupby: [textOf(by)], aggregates: ['__count', ...(sum ? [`${sum}:sum`, ...money.aggregates] : [])], expand: true, limit: data.wide })
-        return { columns: columnsOf(got, by.field, by.by, kept, (cells, count) => money.idsIn(cells, count)[sum] || 0).map((column) => ({ ...column, group: markRaw(by) })), cut: Boolean(got.more) }
+        return { columns: columnsOf(got, by.field, by.by, withFolds(kept, foldsOf(by)), (cells, count) => money.idsIn(cells, count)[sum] || 0).map((column) => ({ ...column, group: markRaw(by) })), cut: Boolean(got.more) }
       }
       const { count } = await ask(model, 'count', { domain: search.domain() })
       const before = kept && kept.columns['']
@@ -190,8 +203,8 @@ export default {
       Object.assign(data, { columns, cut, count })
       shownAt = place()
     }
-    // Reads the board. `kept`: how it was (boardNow), so that it comes back with the same folds and
-    // cards. The columns on screen stay until the new ones are complete, so that cards slide and
+    // Reads the board. `kept`: how it was (boardNow), so that it comes back with the same cards; its
+    // folds it has by itself. The columns on screen stay until the new ones are complete, so that cards slide and
     // nothing blinks; the first time they show at once and fill.
     async function load(kept = null) {
       const isWanted = asked.begin()
@@ -209,6 +222,8 @@ export default {
           return
         }
         show(columns, by, rights, { cut, count })
+        const folds = foldsOf(by) // one may have been folded or opened while these were read
+        await Promise.all(columns.filter((column) => folds.has(column.key) && folds.get(column.key) !== column.folded).map(fold))
         if (!data.ready) {
           data.ready = true
           await filled()
@@ -225,7 +240,7 @@ export default {
     }
     const listsOnScreen = () => [...(root.value ? root.value.querySelectorAll('.column-cards') : [])]
     const boardNow = () => ({
-      columns: Object.fromEntries(data.columns.map((column) => [column.key, { folded: column.folded, only: column.only, shown: Math.max(column.records.length, PAGE) }])),
+      columns: Object.fromEntries(data.columns.map((column) => [column.key, { only: column.only, shown: Math.max(column.records.length, PAGE) }])),
       wide: data.wide,
       left: root.value ? root.value.scrollLeft : 0,
       tops: Object.fromEntries(listsOnScreen().map((element) => [element.dataset.key, element.scrollTop])),
@@ -469,13 +484,6 @@ export default {
 
     // ---- the columns themselves, when each is a record ---------------------------------------
 
-    async function fold(column) {
-      column.folded = !column.folded
-      data.menu = null
-      if (!column.folded && column.records.length < Math.min(column.count, PAGE)) {
-        await fill(column, PAGE)
-      }
-    }
     // The bar's parts: one pressed shows only the cards it stands for; pressed again, all of them.
     async function only(column, value) {
       column.only = column.only === value ? '' : value
@@ -621,7 +629,7 @@ export default {
     const bar = (column) => barOf(column, parts.progress, fields[parts.progress.field].selection)
     return {
       t,
-      root, data, live, parts, fields, may, group, linked, movable, stages, staggerOf, currencyOf, headText, formatNumber, more, showMore, pick, pickColumn, startNew, quickMake, fold, only, change,
+      root, data, live, parts, fields, may, group, linked, movable, stages, staggerOf, currencyOf, hasSum, headText, formatNumber, more, showMore, pick, pickColumn, startNew, quickMake, fold, only, change,
       canSlide, columnInSight, slide, noteColumn, stoodStill, forgetPressed,
       startNaming, rename, widen, startAdding, addColumn, dropColumn, movesFor, moveTo, openCard, remove, toggleMenu, hasMenu, bar, scrolled,
     }
@@ -662,7 +670,7 @@ export default {
               <button v-if="linked && column.value && stages.write" class="k-link" type="button" @click="startNaming(column)">{{ t('Rename') }}</button>
               <button v-if="linked && column.value && stages.unlink" class="danger k-link" type="button" @click="dropColumn(column)">{{ t('Delete') }}</button>
             </MenuDrop>
-            <span class="column-count"><CountUp :value="parts.progress && parts.progress.sum ? column.sum : column.count" :show="headText(column)" :digits="(currencyOf(column.currency) || {digits: 0}).digits" /></span>
+            <span class="column-count"><CountUp :key="column.folded ? 'cards' : 'head'" :value="hasSum(column) ? column.sum : column.count" :show="headText(column)" :digits="(currencyOf(column.currency) || {digits: 0}).digits" /></span>
             <span v-if="!column.folded && parts.progress" class="column-bar">
               <button v-for="part in bar(column)" :key="part.value" class="bar-part" :class="[part.tone, {on: part.value && column.only === part.value}]" type="button" :style="{flexGrow: part.share}" :title="`${part.label || t('Other')}: ${formatNumber(part.count)}`" :aria-label="`${part.label || t('Other')}: ${formatNumber(part.count)}`" :disabled="!part.value" @click.stop="only(column, part.value)" />
             </span>

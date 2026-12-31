@@ -118,6 +118,12 @@ test('a new line starts with what the model gives and what the field\'s context 
   assert.equal(form.touched, 1)
 })
 
+test('the context of a new line asks a field called uid before who is signed in', async () => {
+  const { screen, did } = await lines({ attrs: `context="{'default_unit': uid}"`, values: { uid: 9 } })
+  await screen.add()
+  assert.deepEqual(did('default_get'), [{ context: { default_unit: 9 } }])
+})
+
 test('how many lines are left out is said again when somebody comes back to the tab they are in', async () => {
   const saved = Array.from({ length: 203 }, (_one, at) => ({ id: at + 1 }))
   const { form, screen, field, said } = await lines({ saved })

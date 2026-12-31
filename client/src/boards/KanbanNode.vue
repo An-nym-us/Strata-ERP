@@ -21,7 +21,7 @@ export default {
     const board = inject('board')
     const InsideNode = partFor('KanbanNode', 'kanban-node') // what draws the elements in this one
     const attrs = computed(() => props.node.attrs || {})
-    const values = computed(() => ({ ...props.record, context: board.names.context, uid: board.names.uid }))
+    const values = computed(() => ({ ...props.record, context: board.names.context }))
     const hidden = computed(() => Boolean(props.node.tag) && holds(attrs.value.invisible, values.value))
     const field = computed(() => (props.node.tag === 'field' ? board.fields[attrs.value.name] : null))
     const isEmpty = (name) => {

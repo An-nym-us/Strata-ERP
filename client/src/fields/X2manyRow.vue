@@ -122,7 +122,7 @@ export default {
   </RecordCard>
   <tr v-else :class="{'record-row': opens && !editable}" @click="press">
     <slot />
-    <td v-for="column in columns" :key="column.name" :class="[cellLook(column.field), {lacking: lacking === column.name}]" :style="widthOf(column)"><FieldWidget v-if="!isCellEmpty(column, names)" :node="column.node" /></td>
+    <td v-for="column in columns" :key="column.name" :class="[cellLook(column.field, column.node.attrs), {lacking: lacking === column.name}]" :style="widthOf(column)"><FieldWidget v-if="!isCellEmpty(column, names)" :node="column.node" /></td>
     <td v-if="editable" class="line-x"><button v-if="opens" class="inline rel-open" type="button" :title="t('Open')" :aria-label="t('Open')" @click="open">→</button><button v-if="removable" class="tag-x" type="button" :aria-label="t('Remove line')" @click="$emit('remove')">×</button></td>
   </tr>
 </template>
