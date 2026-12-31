@@ -30,7 +30,8 @@ function drawn(part, given) {
     props.value = value
     return nextTick()
   }
-  return { props, holds, only, text: () => textOf(root).trim(), close: () => {
+  const hasLink = () => only('a') !== undefined // to compare: a node itself would be printed with its whole page
+  return { props, holds, only, hasLink, text: () => textOf(root).trim(), close: () => {
     assert.deepEqual(said(), [])
     app.unmount()
   } }
@@ -55,10 +56,10 @@ test('a letter and a call open in no tab', () => {
 test('what opens nothing is read as plain text, and a field that is not in the record as none', async () => {
   const [running] = RUNNING_ADDRESSES
   const page = drawn(ValueLink, { kind: 'url', value: running })
-  assert.deepEqual([page.only('a'), page.text()], [undefined, running])
+  assert.deepEqual([page.hasLink(), page.text()], [false, running])
   await inTurn([null, undefined, ''], async (value) => {
     await page.holds(value)
-    assert.deepEqual([page.only('a'), page.text()], [undefined, ''])
+    assert.deepEqual([page.hasLink(), page.text()], [false, ''])
   })
   await page.holds('example.com')
   assert.equal(page.only('a').given.href, 'https://example.com/')
@@ -106,13 +107,13 @@ test('each kind has the keys of a phone that fit it, and a link named by what it
 
 test('the link comes once the text can be opened and goes when it cannot, and an empty box has none', async () => {
   const page = drawn(LinkField, { kind: 'email', modelValue: null })
-  assert.deepEqual([page.only('input').given.value, page.only('input').given.maxlength, page.only('a')], ['', null, undefined])
+  assert.deepEqual([page.only('input').given.value, page.only('input').given.maxlength, page.hasLink()], ['', null, false])
   page.props.modelValue = 'ada@example.com'
   await nextTick()
   assert.equal(page.only('a').given.href, 'mailto:ada@example.com')
   page.props.modelValue = 'ada@example.com,'
   await nextTick()
-  assert.deepEqual([page.only('a'), page.text()], [undefined, ''])
+  assert.deepEqual([page.hasLink(), page.text()], [false, ''])
   page.props.modelValue = undefined
   await nextTick()
   assert.equal(page.only('input').given.value, '')

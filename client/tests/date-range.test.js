@@ -39,6 +39,7 @@ function drawn(values, { fields = { start, stop }, own = 'start', options = "'en
     boxes: () => all('input').map((box) => box.given),
     names: () => all('input').map((box) => box.given['aria-label']),
     button: () => all('button')[0],
+    offers: () => all('button').map(textOf),
     arrows: () => nodesIn(root).filter((one) => one.given?.class === 'date-arrow').map((one) => [textOf(one), one.given['aria-hidden']]),
     alerts: () => nodesIn(root).filter((one) => one.given?.role === 'alert').map(textOf),
     text: () => textOf(root).replace(/\s+/gu, ' ').trim(),
@@ -68,15 +69,15 @@ test('both ends stand on one line, the start first, and each is written to its o
 
 test('the other end is offered while it is empty, and its box stays once it is there', async () => {
   const one = drawn({ start: '2026-12-01', stop: null })
-  assert.deepEqual([one.names(), textOf(one.button()), one.arrows()], [['From'], 'Add an end', []])
+  assert.deepEqual([one.names(), one.offers(), one.arrows()], [['From'], ['Add an end'], []])
   await one.button().given.onClick()
-  assert.deepEqual([one.names(), one.button()], [['From', 'Until'], undefined])
+  assert.deepEqual([one.names(), one.offers()], [['From', 'Until'], []])
   one.close()
   const other = drawn({ start: null, stop: '2026-12-05' }, { own: 'stop', options: "'start_date_field': 'start'" })
-  assert.equal(textOf(other.button()), 'Add a start')
+  assert.deepEqual(other.offers(), ['Add a start'])
   other.form.values.start = '2026-12-01'
   await nextTick()
-  assert.deepEqual([other.names(), other.button()], [['From', 'Until'], undefined])
+  assert.deepEqual([other.names(), other.offers()], [['From', 'Until'], []])
   other.form.values.start = null
   await nextTick()
   assert.deepEqual(other.names(), ['From', 'Until'], 'an emptied box is not taken away')
@@ -86,7 +87,7 @@ test('the other end is offered while it is empty, and its box stays once it is t
 test('a view that always wants both shows both, empty ones too', () => {
   const options = "'end_date_field': 'stop', 'always_range': True"
   const one = drawn({ start: null, stop: null }, { options })
-  assert.deepEqual([one.names(), one.arrows(), one.button()], [['From', 'Until'], HIDDEN_ARROW, undefined])
+  assert.deepEqual([one.names(), one.arrows(), one.offers()], [['From', 'Until'], HIDDEN_ARROW, []])
   one.close()
 })
 
@@ -96,7 +97,7 @@ test('an end the person may not change is only read, and is not offered while it
   assert.deepEqual([one.names(), one.text()], [['From'], '→ Until 12/05/2026'])
   one.close()
   const other = drawn({ start: '2026-12-01', stop: null }, { fields })
-  assert.deepEqual([other.names(), other.button(), other.arrows()], [['From'], undefined, []])
+  assert.deepEqual([other.names(), other.offers(), other.arrows()], [['From'], [], []])
   other.close()
 })
 
@@ -107,7 +108,7 @@ test('it stands alone where the other field is hidden from the person, is of ano
     [{ start, stop }, "'always_range': True"],
   ]) {
     const one = drawn({ start: '2026-12-01', stop: '2026-11-01' }, { fields, options })
-    assert.deepEqual([one.names(), one.arrows(), one.button()], [['From'], [], undefined])
+    assert.deepEqual([one.names(), one.arrows(), one.offers()], [['From'], [], []])
     one.boxes()[0].onChange({ target: { value: '' } })
     assert.deepEqual(one.did, [['start', null], 'start'])
     one.close()

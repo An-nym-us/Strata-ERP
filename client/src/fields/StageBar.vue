@@ -11,7 +11,7 @@ import { device } from '../shared/device.js'
 import { oneAtATime } from '../shared/one-at-a-time.js'
 import { t } from '../shared/texts.js'
 import { written } from '../views/pyexpr.js'
-import { domainOf } from '../views/views.js'
+import { domainOf, optionsOf } from '../views/views.js'
 import MenuDrop from '../shared/MenuDrop.vue'
 
 // The most steps a link's bar asks for: a bar of more is no bar to read, and asking every record of a large model
@@ -66,7 +66,7 @@ export default {
       return known || !here.value ? unfolded : [...unfolded, { value: here.value, label }]
     })
     const folded = computed(() => steps.value.filter((step) => step.fold && step.value !== here.value))
-    const clickable = computed(() => !props.readonly && Boolean(Number(written(props.attrs.options, {}, {}).clickable || 0)))
+    const clickable = computed(() => !props.readonly && Boolean(Number(optionsOf(props.attrs).clickable || 0)))
     const toggleMore = () => {
       if (clickable.value) {
         showMenu(!open.value)

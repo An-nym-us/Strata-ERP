@@ -795,6 +795,29 @@ namespace
 			}
 		});
 
+		Run("python: true and false in small letters count in the options of a view, and nowhere else", []
+		{
+			for (const auto& [Written, Number] : {std::pair{"true", 1}, std::pair{"True", 1}, std::pair{"false", 0}, std::pair{"False", 0}})
+			{
+				const Core::FPythonValue Read = Core::ReadViewOptions(Written);
+				CHECK(Read.Kind == Core::FPythonValue::Bool);
+				CHECK_EQ(Read.Number, Number);
+			}
+			CHECK_EQ(Core::ReadViewOptions("{'size': [0, 90], 'deep': [false, true]}").Items.at(3).Items.at(1).Number, 1);
+			for (const char* Unknown : {"truely", "falsehood", "true_", "TRUE", "null", "none"})
+			{
+				CHECK_ERROR(("options=\"" + std::string(Unknown) + "\": '" + Unknown + "' is not known").c_str(), Core::ReadViewOptions(Unknown));
+			}
+			CHECK_ERROR("there is more after the value", Core::ReadViewOptions("true()"));
+			std::string Json;
+			for (const std::string Small : {"true", "false"})
+			{
+				CHECK_ERROR(("eval=\"" + Small + "\": '" + Small + "' is not known").c_str(), Core::ReadPython(Small));
+				CHECK(!Core::PythonToJson("[('remote', '=', " + Small + ")]", Json) && !Core::PythonToJson("{'active_test': " + Small + "}", Json));
+			}
+			CHECK(Core::PythonToJson("[True, False]", Json) && Json == "[true,false]");
+		});
+
 		Run("a data file: a list of commands takes no other call and no text for one", [&]
 		{
 			Begin({"tdata"});

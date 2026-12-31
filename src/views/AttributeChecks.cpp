@@ -47,6 +47,7 @@ namespace Strata::Core
 		}
 
 		// What an attribute says that is written as names and their values, {'no_open': True}: name, value, name, value.
+		// Only in `options` do `true` and `false` count as well.
 		std::vector<FPythonValue> ReadPairs(const FChecking& Of, const pugi::xml_node& Node, const char* Attribute)
 		{
 			const std::string_view Said = Node.attribute(Attribute).value();
@@ -57,7 +58,7 @@ namespace Strata::Core
 			FPythonValue Read;
 			try
 			{
-				Read = ReadPython(Said, {}, Attribute);
+				Read = std::string_view(Attribute) == "options" ? ReadViewOptions(Said) : ReadPython(Said, {}, Attribute);
 			}
 			catch (const FError& Problem)
 			{
@@ -111,6 +112,12 @@ namespace Strata::Core
 			return Value.Kind == FPythonValue::Str && std::ranges::find(Precisions, Value.Text) != Precisions.end();
 		}
 
+		// How far out a calendar zooms: as far as years, or Odoo's default, decades, which asks for no more than years do.
+		bool IsCoarsestPrecision(const FPythonValue& Value)
+		{
+			return IsPrecision(Value) || (Value.Kind == FPythonValue::Str && Value.Text == "decades");
+		}
+
 		// For an option that names a field: a reader who may not see that field would still get its name.
 		bool IsNeverTaken(const FPythonValue& /*Value*/) noexcept
 		{
@@ -137,6 +144,7 @@ namespace Strata::Core
 		constexpr FOptionRule SwitchRule{.Fits = IsSwitch, .Wanted = "is True or False"};
 		constexpr FOptionRule DayRule{.Fits = IsDayOrToday, .Wanted = "is 'today' or a day like 2026-12-31"};
 		constexpr FOptionRule PrecisionRule{.Fits = IsPrecision, .Wanted = "is 'days', 'months' or 'years'"};
+		constexpr FOptionRule CoarsestPrecisionRule{.Fits = IsCoarsestPrecision, .Wanted = "is 'days', 'months', 'years' or 'decades'"};
 		constexpr FOptionRule OtherDayRule{.Fits = IsNeverTaken, .Wanted = "cannot be used yet: show the other day in a <field> of its own"};
 
 		// The options the screens know. Any other is its widget's own.
@@ -156,7 +164,7 @@ namespace Strata::Core
 			{"min_date", DayRule},
 			{"max_date", DayRule},
 			{"min_precision", PrecisionRule},
-			{"max_precision", PrecisionRule},
+			{"max_precision", CoarsestPrecisionRule},
 			{"start_date_field", OtherDayRule},
 			{"end_date_field", OtherDayRule},
 			{"placeholder_field", {.Fits = IsNeverTaken, .Wanted = "cannot be used yet: write placeholder=\"...\""}},
@@ -199,6 +207,7 @@ namespace Strata::Core
 			{
 				Of.Fail(Node, "'min_date'" + Where + "is after 'max_date'");
 			}
+			// Decades, and no word at all, stand past the last of them: nothing is coarser.
 			const auto Finest = std::ranges::find(Precisions, OptionNamed(Pairs, "min_precision").Text);
 			const auto Coarsest = std::ranges::find(Precisions, OptionNamed(Pairs, "max_precision").Text);
 			if (Finest != Precisions.end() && Finest > Coarsest)

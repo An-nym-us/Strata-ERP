@@ -135,7 +135,9 @@ test('choices in sight are drawn by the look, and by the usual box in a line and
   const selection = [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }]
   const link = { model: 'other', domain: "[('kind', '=', kind)]" }
   assert.deepEqual(firstOf(inForm('selection', { widget: 'radio' }, { value: 'a', field: { selection } }), 'choices', 'model-value', 'horizontal'), ['RadioChoice', selection, 'a', false])
-  assert.deepEqual(firstOf(inForm('selection', { widget: 'radio', options: "{'horizontal': true}" }, { field: { selection } }), 'horizontal'), ['RadioChoice', true])
+  for (const [written, isBeside] of [['true', true], ['True', true], ['false', false], ['False', false]]) {
+    assert.deepEqual(firstOf(inForm('selection', { widget: 'radio', options: `{'horizontal': ${written}}` }, { field: { selection } }), 'horizontal'), ['RadioChoice', isBeside])
+  }
   assert.deepEqual(firstOf(inForm('selection', { widget: 'selection_badge', required: '1' }, { value: 'b', field: { selection } }), 'choices', 'model-value', 'required'), ['ChoiceButtons', selection, 'b', true])
   for (const look of ['radio', 'selection_badge']) {
     const one = inForm('many2one', { widget: look }, { field: link, values: { kind: 'x' } })

@@ -1,6 +1,6 @@
 <script>
 // A choice drawn as buttons beside each other, of which one is pressed: <field name="..." widget="selection_badge"/>.
-import { computed } from 'vue'
+import { computed, useTemplateRef } from 'vue'
 
 export default {
   name: 'ChoiceButtons',
@@ -8,7 +8,7 @@ export default {
   emits: ['update:modelValue'],
 
   setup(props, { emit, expose }) {
-    expose({})
+    expose({ box: useTemplateRef('box') }) // the element the choices are in
     // The one button the Tab key comes to: the pressed one, or the first while none is.
     const tabStop = computed(() => Math.max(0, props.choices.findIndex((choice) => choice.value === props.modelValue)))
     // A press on the pressed one empties the field, where it may be empty.
@@ -44,7 +44,7 @@ export default {
 </script>
 
 <template>
-  <div class="choice-buttons" role="radiogroup" :aria-label="label" @keydown="walk">
-    <button v-for="(choice, at) in choices" :key="choice.value" class="chip" :class="{on: choice.value === modelValue}" type="button" role="radio" :aria-checked="choice.value === modelValue" :tabindex="at === tabStop ? 0 : -1" :disabled="disabled" @click="press(choice.value)">{{ choice.label }}</button>
+  <div ref="box" class="choice-buttons" role="radiogroup" :aria-label="label" @keydown="walk">
+    <button v-for="(choice, at) in choices" :key="choice.value" class="chip" :class="{on: choice.value === modelValue}" type="button" role="radio" :value="choice.value" :aria-checked="choice.value === modelValue" :tabindex="at === tabStop ? 0 : -1" :disabled="disabled" @click="press(choice.value)">{{ choice.label }}</button>
   </div>
 </template>

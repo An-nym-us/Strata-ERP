@@ -837,6 +837,9 @@ A link whose records have a `color` says `"colored": true`.
   a word); a `<field>` is looked for by itself, by `operator`, or by `filter_domain="['|', ('name', 'ilike', self), ('ref', '=', self)]"`. In an action's `context`, `search_default_<name>` starts
   with a filter, a grouping (by the order of their numbers) or a field's value. What a search view does not say comes by itself: the list's columns are searched and grouped by, its dates filtered by.
 - `precision="minute"` (second, minute, hour, day) or `options="{'show_seconds': False}"` says how exact a time is shown; `widget="float_time"` shows and takes hours as 7:30.
+- **Days and moments** take more `options`: `min_date` and `max_date` (`'today'` or `'2026-12-31'`) say which days can be chosen, `min_precision` (`'days'`, `'months'`, `'years'`) how exactly one is,
+  `rounding` the minutes a time is chosen by, and `warn_future` marks a day still to come. `max_precision` is taken as Odoo writes it and changes nothing here: `'decades'`, its default there, asks for no more than `'years'` does.
+  In `options` `true` and `false` count as well as `True` and `False`; a `domain` and a `context` take only the second.
 
 **Numbers above a view**: a board or a list can begin with a strip of them. Each counts records of an action, and a press opens those:
 

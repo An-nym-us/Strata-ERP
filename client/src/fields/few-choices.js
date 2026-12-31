@@ -25,6 +25,25 @@ export function useFewChoices(model, within) {
   return state
 }
 
+const controlsIn = (box) => [...(box?.querySelectorAll('input, button') || [])]
+
+// While the choices `found` are read again they are off the page, and the keyboard's focus with them. It comes back to the choice
+// with the same value once that is drawn, unless something else has it by then. box() gives the element they are drawn in.
+export function useKeptFocus(found, box) {
+  let kept = null
+  // At once, while they are still on the page. Read again before they came back, nothing is drawn and the first value stays.
+  watch(() => found.ready, () => (kept = controlsIn(box()).find((one) => one === one.ownerDocument.activeElement)?.value ?? kept), { flush: 'sync' })
+  watch(() => found.ready, (ready) => {
+    if (ready) {
+      const same = controlsIn(box()).find((one) => one.value === kept)
+      kept = null
+      if (same && [undefined, null, same.ownerDocument.body].includes(same.ownerDocument.activeElement)) {
+        same.focus({ preventScroll: true })
+      }
+    }
+  }, { flush: 'post' })
+}
+
 // The records held() at any time since the choices `found` were read: one taken away by mistake is still there to be put back.
 export function useHeld(found, held) {
   const seen = ref([])

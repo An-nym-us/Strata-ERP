@@ -34,11 +34,12 @@ function drawn(type, options, value = null, more = {}) {
   app.mount(root)
   const boxes = () => nodesIn(root).filter((node) => node.tag === 'input' || node.tag === 'select').map((node) => node.given)
   const told = (role) => nodesIn(root).find((node) => node.given?.role === role)
+  const isTold = (role) => told(role) !== undefined // to compare: a node itself would be printed with its whole page
   const close = () => {
     assert.deepEqual(problems(), [])
     app.unmount()
   }
-  return { record, given, boxes, told, close, root }
+  return { record, given, boxes, told, isTold, close, root }
 }
 const typedIn = (text) => ({ target: { value: text } })
 // What these attributes of a box are, null for one it does not have.
@@ -49,7 +50,7 @@ test('without options it is the box it always was, and says nothing under it', a
   const one = drawn('date', undefined, '2026-12-31')
   const [box] = one.boxes()
   assert.deepEqual(attributesOf(box, ['type', 'value', 'aria-label', 'min', 'max', 'step', ...TOLD]), ['date', '2026-12-31', 'Due', null, null, null, null, null])
-  assert.deepEqual([one.told('alert'), one.told('status')], [undefined, undefined])
+  assert.deepEqual([one.isTold('alert'), one.isTold('status')], [false, false])
   box.onChange(typedIn(''))
   await nextTick()
   assert.deepEqual([one.given, one.boxes()[0].value], [[null], ''])
@@ -63,7 +64,7 @@ test('without options it is the box it always was, and says nothing under it', a
 
 test('a day outside its limits stays in the box and is told under it, by name for who cannot see it', async () => {
   const one = drawn('date', "{'min_date': '2026-12-05', 'max_date': '2026-12-20'}")
-  assert.deepEqual([one.boxes()[0].min, one.boxes()[0].max, one.told('alert')], ['2026-12-05', '2026-12-20', undefined])
+  assert.deepEqual([one.boxes()[0].min, one.boxes()[0].max, one.isTold('alert')], ['2026-12-05', '2026-12-20', false])
   one.boxes()[0].onChange(typedIn('2026-12-21'))
   await nextTick()
   const [box] = one.boxes()
@@ -72,7 +73,7 @@ test('a day outside its limits stays in the box and is told under it, by name fo
   assert.equal(box['aria-describedby'], one.told('alert').given.id)
   box.onChange(typedIn('2026-12-20'))
   await nextTick()
-  assert.deepEqual([one.told('alert'), ...attributesOf(one.boxes()[0], TOLD)], [undefined, null, null])
+  assert.deepEqual([one.isTold('alert'), ...attributesOf(one.boxes()[0], TOLD)], [false, null, null])
   one.close()
 })
 
@@ -80,7 +81,7 @@ test('a half typed year is not told to be long ago before the box is left', asyn
   const one = drawn('datetime', "{'min_date': '2026-12-05'}")
   one.boxes()[0].onChange(typedIn('0002-01-01T10:00'))
   await nextTick()
-  assert.deepEqual([one.boxes()[0].value, one.told('alert')], ['0002-01-01T10:00', undefined])
+  assert.deepEqual([one.boxes()[0].value, one.isTold('alert')], ['0002-01-01T10:00', false])
   one.boxes()[0].onBlur()
   await nextTick()
   assert.match(textOf(one.told('alert')), /may not be before/u)
@@ -94,7 +95,7 @@ test('a day still to come is told in words, and is no mistake', async () => {
   one.record.due = '2999-01-01'
   await nextTick()
   assert.match(textOf(one.told('status')), /This is still to come\./u)
-  assert.deepEqual([one.told('alert'), ...attributesOf(one.boxes()[0], TOLD)], [undefined, null, one.told('status').given.id])
+  assert.deepEqual([one.isTold('alert'), ...attributesOf(one.boxes()[0], TOLD)], [false, null, one.told('status').given.id])
   one.close()
 })
 

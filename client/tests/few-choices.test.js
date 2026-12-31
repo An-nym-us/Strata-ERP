@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 import { h, nextTick, ref } from 'vue'
 import { inTurn } from '../src/shared/in-turn.js'
-import { createApp, textOf, watchDrawing } from './drawing.js'
+import { createApp, nodeOf, textOf, watchDrawing } from './drawing.js'
 import { rememberValues, settlePromises } from './waiting.js'
 
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
@@ -161,6 +161,49 @@ test('the record held is always a choice, the last one, and does not count to th
   assert.equal(labels().length, 8)
   app.unmount()
 }))
+
+test('read again, the choices give the focus back to the one that had it, if it is still there and nothing else has it', () => withServer((asked) => inTurn(['radio', 'selection_badge'], async (look) => {
+  const within = ref([['id', '>', 0]])
+  const { app, root, problems } = drawnLink({ look, within: () => within.value }, ref({ id: 1, name: 'Ada' }))
+  const controls = () => [...nodesOf(root, 'input'), ...nodesOf(root, 'button')]
+  const { ownerDocument: page } = nodeOf({})
+  // In words: a test that compares the nodes themselves prints the whole page where they differ, until the memory is full.
+  const focused = () => (page.activeElement === page.body ? 'the page' : page.activeElement?.value)
+  const ask = async (least) => {
+    within.value = [['id', '>', least]]
+    await flush()
+  }
+  const answer = async (records) => {
+    asked.at(-1).answer(records)
+    await flush()
+  }
+  await answer(people(3))
+  assert.notEqual(focused(), '1', 'nothing had it: it is given to none')
+  controls()[1].focus()
+  await ask(1)
+  assert.deepEqual([controls().length, focused()], [0, 'the page'])
+  await ask(2) // once more, before they came back
+  await answer([[5, 'Eve'], ...people(3)])
+  assert.deepEqual([focused(), page.activeElement === controls()[2], page.hasScrolled], ['2', true, false], 'and the page stays where it was scrolled to')
+  await ask(3)
+  await answer([[1, 'Ada'], [3, 'Cy']])
+  assert.equal(focused(), 'the page', 'the one that had it is gone')
+  await ask(4)
+  await answer(people(3))
+  assert.equal(focused(), 'the page', 'and is not waited for')
+  controls()[1].focus()
+  await ask(5)
+  const elsewhere = nodeOf({ tag: 'input', value: 'elsewhere' })
+  elsewhere.focus()
+  await answer(people(3))
+  assert.equal(focused(), 'elsewhere')
+  await ask(6)
+  page.activeElement = page.body
+  await answer(people(3))
+  assert.equal(focused(), 'the page', 'what had it was no choice')
+  assert.deepEqual(problems(), [])
+  app.unmount()
+})))
 
 test('of too many records the usual box is drawn, and where there are none that is said', () => withServer(async (asked) => {
   const many = drawnLink({}, ref({ id: 1, name: 'Person 1' }))

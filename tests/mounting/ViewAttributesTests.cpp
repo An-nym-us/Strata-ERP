@@ -334,14 +334,34 @@ namespace
 			const FSaying Views;
 			for (const std::string Name : {"horizontal", "editable", "warn_future", "show_time", "show_date", "show_seconds", "numeric", "always_range"})
 			{
-				Views.TakesOptions("moment", {"'" + Name + "': True", "'" + Name + "': False", "'" + Name + "': 1", "'" + Name + "': 0"});
-				Views.RefusesOption("moment", Name, {"'yes'", "2", "-1", "None", "[True]"}, "is True or False");
+				Views.TakesOptions("moment", {"'" + Name + "': True", "'" + Name + "': False", "'" + Name + "': true", "'" + Name + "': false", "'" + Name + "': 1", "'" + Name + "': 0"});
+				Views.RefusesOption("moment", Name, {"'yes'", "'true'", "2", "-1", "None", "[True]"}, "is True or False");
 			}
 			Views.TakesOptions("moment", {"'show_date': True, 'show_time': False", "'show_date': 0, 'show_time': 1", "'show_date': False, 'show_time': False, 'show_time': True"});
-			for (const char* Both : {"{'show_date': False, 'show_time': 0}", "{'show_time': False, 'show_seconds': True, 'show_date': False}"})
+			for (const char* Both : {"{'show_date': False, 'show_time': 0}", "{'show_date': false, 'show_time': false}", "{'show_time': False, 'show_seconds': True, 'show_date': False}"})
 			{
 				Views.Refuses({{("<list><field name=\"moment\" options=\"" + std::string(Both) + "\"/></list>").c_str(), "'show_date' and 'show_time' in the options of 'moment' are both off, and nothing would be shown"}});
 			}
+		});
+
+		Run("view attributes: true and false in small letters are kept in options as written, and stay unknown in a domain, a context and the steps of a timeline", []
+		{
+			Begin({"tsaid"});
+			const std::string Drawn = R"(<field name="kind" widget="radio" options="{'horizontal': true, 'editable': false, 'numeric': True}"/>)";
+			CHECK(Has(Tried(Keep("<form>" + Drawn + "</form>"), "", "form").Arch, Drawn));
+			const std::string Unknown = ". It can hold True, False, None, numbers, quoted texts, ref('id'), lists, and Command.create, update, delete, unlink, link, clear or set";
+			const FSaying Views;
+			for (const std::string Word : {"truely", "null", "TRUE"})
+			{
+				const std::string Options = "options=\"{'horizontal': " + Word + "}\"";
+				Views.Refuses({{("<form><field name=\"kind\" " + Options + "/></form>").c_str(), (Options + ": '" + Word + "' is not known" + Unknown).c_str()}});
+			}
+			Views.Refuses({{R"(<gantt date_start="moment" date_stop="moment" precision="{'day': true}"/>)", ("precision=\"{'day': true}\": 'true' is not known" + Unknown).c_str()}});
+			// What is no plain value is kept as text and not given as JSON: small letters are none there, big ones are.
+			const std::string Asking = R"(<search><filter name="small" domain="[('flag', '=', true)]" context="{'active_test': false}"/><filter name="big" domain="[('flag', '=', True)]" context="{'active_test': False}"/></search>)";
+			const std::string Shown = Tried(Keep(Asking), "", "search").Arch;
+			CHECK(Has(Shown, R"(<filter name="small" domain="[('flag', '=', true)]" context="{'active_test': false}"/>)"));
+			CHECK(Has(Shown, R"(domain-json="[[&quot;flag&quot;,&quot;=&quot;,true]]")") && Has(Shown, R"(context-json="{&quot;active_test&quot;:false}")"));
 		});
 
 		Run("view attributes: the days that can be chosen are today or real days, the first not after the last", []
@@ -360,11 +380,9 @@ namespace
 		{
 			Begin({"tsaid"});
 			const FSaying Views;
-			Views.TakesOptions("day", {"'min_precision': 'years'", "'max_precision': 'days'", "'min_precision': 'months', 'max_precision': 'months'", "'min_precision': 'days', 'max_precision': 'years'"});
-			for (const char* Name : {"min_precision", "max_precision"})
-			{
-				Views.RefusesOption("day", Name, {"'day'", "'decades'", "''", "1", "days()"}, "is 'days', 'months' or 'years'");
-			}
+			Views.TakesOptions("day", {"'min_precision': 'years'", "'max_precision': 'days'", "'min_precision': 'months', 'max_precision': 'months'", "'min_precision': 'days', 'max_precision': 'years'", "'max_precision': 'decades'", "'min_precision': 'years', 'max_precision': 'decades'"});
+			Views.RefusesOption("day", "min_precision", {"'day'", "'decades'", "''", "1", "days()"}, "is 'days', 'months' or 'years'");
+			Views.RefusesOption("day", "max_precision", {"'day'", "'decade'", "''", "1", "decades()"}, "is 'days', 'months', 'years' or 'decades'");
 			Views.RefusesOption("day", "min_precision", {"'months', 'max_precision': 'days'", "'years', 'max_precision': 'months'"}, "is coarser than 'max_precision'");
 		});
 

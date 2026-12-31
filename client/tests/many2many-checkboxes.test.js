@@ -61,6 +61,19 @@ test('a tick comes after the ones held, which keep their order, and one taken aw
   assert.deepEqual(await tick(0), [3, 2, 1])
 }))
 
+test('a tick that has the boxes read again leaves the focus on the one ticked', () => {
+  const team = ref(1)
+  return drawn(tags, [], async ({ root, domains, tick }) => {
+    const [, old] = nodesOf(root, 'input')
+    old.focus()
+    await tick(1)
+    team.value = 2 // the field's own conditions hang on what is ticked
+    await settlePromises(20)
+    const [, now] = nodesOf(root, 'input')
+    assert.deepEqual([domains.length, now === old, now === now.ownerDocument.activeElement], [2, false, true])
+  }, { within: () => [['team_id', '=', team.value]] })
+})
+
 test('with nothing held no box is ticked, also where the record has no value for the field', () => inTurn([[], null, undefined], (nothing) => drawn(tags, nothing, async ({ boxes, tick }) => {
   assert.deepEqual(boxes().map(([, ticked]) => ticked), [false, false, false])
   assert.deepEqual(await tick(2), [3])

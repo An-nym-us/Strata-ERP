@@ -1,11 +1,11 @@
 <script>
 // A link to another record chosen from all there are, as marks (widget="radio") or as buttons (widget="selection_badge"). Where
 // they are too many to be all in sight it draws what is put inside it: the usual box.
-import { computed } from 'vue'
+import { computed, useTemplateRef } from 'vue'
 
 import { nameOf, rememberName } from '../shared/store.js'
 import { t } from '../shared/texts.js'
-import { useFewChoices, useHeld, withHeld } from './few-choices.js'
+import { useFewChoices, useHeld, useKeptFocus, withHeld } from './few-choices.js'
 import ChoiceButtons from './ChoiceButtons.vue'
 import RadioChoice from './RadioChoice.vue'
 
@@ -19,6 +19,8 @@ export default {
   setup(props, { emit, expose }) {
     expose({})
     const found = useFewChoices(() => props.field.model, () => props.within())
+    const drawn = useTemplateRef('drawn')
+    useKeptFocus(found, () => drawn.value?.box)
     const here = computed(() => (props.modelValue && typeof props.modelValue === 'object' ? props.modelValue.id : props.modelValue))
     const seen = useHeld(found, () => (here.value ? [here.value] : []))
     const nameFor = (id) => (id === here.value && props.modelValue.name) || nameOf(props.field.model, id)
@@ -44,6 +46,6 @@ export default {
   <slot v-if="found.tooMany" />
   <span v-else-if="!found.ready" class="choices-wait" role="status" aria-busy="true" :aria-label="label" />
   <span v-else-if="!choices.length" class="f-read muted">{{ t('No records match.') }}</span>
-  <ChoiceButtons v-else-if="look === 'selection_badge'" :choices="choices" :model-value="here" :label="label" :required="required" @update:model-value="choose" />
-  <RadioChoice v-else :choices="choices" :model-value="here" :label="label" :horizontal="horizontal" @update:model-value="choose" />
+  <ChoiceButtons v-else-if="look === 'selection_badge'" ref="drawn" :choices="choices" :model-value="here" :label="label" :required="required" @update:model-value="choose" />
+  <RadioChoice v-else ref="drawn" :choices="choices" :model-value="here" :label="label" :horizontal="horizontal" @update:model-value="choose" />
 </template>
