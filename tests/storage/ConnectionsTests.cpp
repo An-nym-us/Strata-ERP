@@ -337,6 +337,28 @@ namespace
 		{
 			Refuse();
 		}
+		void JoinServers(const std::string& /*Mark*/) override
+		{
+			Refuse();
+		}
+		bool BeatAsServer(const std::string& /*Mark*/) override
+		{
+			Refuse();
+			return {};
+		}
+		bool HoldFirstPlace(const std::string& /*Mark*/) override
+		{
+			Refuse();
+			return {};
+		}
+		void RemoveSilentServers(int64_t /*Milliseconds*/) override
+		{
+			Refuse();
+		}
+		void LeaveServers(const std::string& /*Mark*/) override
+		{
+			Refuse();
+		}
 
 	private:
 		// Whatever is asked of a store that is only opened and closed.

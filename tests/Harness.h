@@ -490,6 +490,8 @@ void DropConnections(const std::string& Storage);
 int HowManyWaitForALock(const std::string& Storage = Program().Opened);
 // Whether at least one of them does.
 bool SomeoneWaitsForALock(const std::string& Storage = Program().Opened);
+// How many connections to storage written the way FreshSchema writes it stand still in a transaction; 0 for any other storage.
+std::optional<int64_t> HowManyStandStill(const std::string& Storage = Program().Opened);
 // How many names (IStore::LockKey) the connections to storage written the way FreshSchema writes it keep now, as PostgreSQL
 // says; 0 for any other storage.
 std::optional<int64_t> NamesKept(const std::string& Storage = Program().Opened);

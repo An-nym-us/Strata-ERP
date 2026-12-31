@@ -11,6 +11,7 @@
 #include "basics/WithoutThrowing.h"
 #include "basics/WorkMeasure.h"
 #include "jobs/Jobs.h"
+#include "jobs/RunningJobs.h"
 #include "login/Auth.h"
 #include "login/PasswordLinks.h"
 #include "mounting/AppsTurn.h"
@@ -138,6 +139,14 @@ namespace Strata::Server
 		{
 			static std::atomic<FJobThreads::FWork> Work = nullptr;
 			return Work;
+		}
+
+		// Does the work in a transaction of the system's own, and commits it (FSwarm::FInTransaction).
+		void InSystemTransaction(const std::function<void(Core::IStore&)>& Work)
+		{
+			const Core::Jobs::FSystemEnv System;
+			Work(Core::Owner(System.Env.Raw())->Store());
+			System.Env.Commit();
 		}
 
 		// The lines of an import that were not saved, under what the columns are called in the file: what a person needs to
@@ -268,6 +277,8 @@ namespace Strata::Server
 			Core::WithoutThrowing("ending a thread of the jobs", [&Thread]
 			{ Thread.join(); });
 		}
+		Core::WithoutThrowing("leaving the servers of the database", [this]
+		{ Swarm.Leave(InSystemTransaction); });
 		Core::WithoutThrowing("leaving the jobs to whoever comes next", []
 		{
 			Core::Jobs::Interrupt(false);
@@ -317,14 +328,18 @@ namespace Strata::Server
 			const FClock::time_point Moment = FClock::now();
 			TryJobInside([](std::string&)
 			{ Core::Auth::SendForgotLinks(); });
+			// Here, and by no other thread: a server that cannot plan, as it changes its apps, was left behind or hangs, is not to say
+			// that it lives, and loses its place to the next one.
+			TryJobInside([this](std::string&)
+			{ Swarm.Beat(InSystemTransaction); });
 			bool bAsked = false;
 			TryJobInside([&bAsked](std::string&)
 			{ bAsked = Core::Jobs::HasDueTrigger(); });
 			if (bAsked || Moment - Planned >= std::chrono::seconds(EverySeconds)) // untested (>= as >): a moment later does not matter
 			{
 				Planned = Moment;
-				TryJobInside([](std::string& Problems)
-				{ Core::Jobs::PlanDueActions(Problems); });
+				TryJobInside([this](std::string& Problems)
+				{ Core::Jobs::PlanDueActions(Problems, &Swarm); });
 				Core::JobBell::Ring();
 			}
 			// Another server of the database changed its apps: at once when it said so, within a while when it could not (318).

@@ -24,6 +24,7 @@
 #include "storage/RolledUp.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
@@ -80,6 +81,12 @@ namespace Strata::Core
 			std::reference_wrapper<const FStorePage> Page;
 			size_t Bytes = 0, Told = 0;
 		};
+
+		std::atomic<int>& ServersIdleAtMost() noexcept
+		{
+			static std::atomic<int> Milliseconds{10000};
+			return Milliseconds;
+		}
 
 		class FPostgresStore final : public IStore
 		{
@@ -1089,6 +1096,42 @@ namespace Strata::Core
 				                       "noting the build of an app");
 			}
 
+			// ---- the servers of the database (src/swarm) ----
+
+			// The lock keeps every change of the list out, and what it waited for is seen by the statement after it: the number is
+			// higher than any there is. No sequence: one can fall behind the rows once a database was put in another's place.
+			void JoinServers(const std::string& Mark) override
+			{
+				LimitIdling();
+				Statements.RunStatement("LOCK TABLE strata_server IN SHARE ROW EXCLUSIVE MODE", "joining the servers");
+				Statements.RunPrepared("INSERT INTO strata_server (number, mark, last_beat) SELECT COALESCE(max(number), 0) + 1, $1::text, clock_timestamp() FROM strata_server", ServerParams(Mark), "joining the servers");
+			}
+			bool BeatAsServer(const std::string& Mark) override
+			{
+				LimitIdling();
+				return HasChanged(Statements.RunPrepared("UPDATE strata_server SET last_beat = clock_timestamp() WHERE mark = $1", ServerParams(Mark), "saying that the server lives"));
+			}
+			// review: that no two transactions are ever both told yes. Whoever was told yes holds its row, so nobody can take that out
+			// before its transaction ends, and until then every other server sees a row before its own; none is ever added before one
+			// that is there (JoinServers)
+			bool HoldFirstPlace(const std::string& Mark) override
+			{
+				LimitIdling();
+				return HasChanged(Statements.RunPrepared("UPDATE strata_server SET last_beat = clock_timestamp() WHERE mark = $1 AND number = (SELECT min(number) FROM strata_server)", ServerParams(Mark), "holding the first place"));
+			}
+			void RemoveSilentServers(int64_t Milliseconds) override
+			{
+				LimitIdling();
+				FParams Params;
+				Params.Add(FVal::OfInt(Milliseconds));
+				Statements.RunPrepared("DELETE FROM strata_server WHERE number IN (SELECT number FROM strata_server WHERE abs(extract(epoch FROM clock_timestamp() - last_beat)) * 1000 > $1::bigint FOR UPDATE SKIP LOCKED)", Params, "taking out silent servers");
+			}
+			void LeaveServers(const std::string& Mark) override
+			{
+				LimitIdling();
+				Statements.RunPrepared("DELETE FROM strata_server WHERE mark = $1", ServerParams(Mark), "leaving the servers");
+			}
+
 			std::vector<FFieldNote> LoadFieldNotes() override
 			{
 				const FQueryResult Result = Statements.RunPrepared("SELECT table_name, column_name, app, model, field, label, kind, detail, gone FROM strata_field_note", FParams{},
@@ -1149,6 +1192,22 @@ namespace Strata::Core
 			}
 
 		private:
+			// Before anything of the list of servers is held: PostgreSQL throws out whoever freezes while it holds it.
+			void LimitIdling()
+			{
+				Limit("SELECT set_config('idle_in_transaction_session_timeout', $1, true)", ServersIdleAtMost());
+			}
+			static FParams ServerParams(const std::string& Mark)
+			{
+				FParams Params;
+				Params.Add(FVal::OfStr(Mark));
+				return Params;
+			}
+			static bool HasChanged(const FQueryResult& Result) noexcept
+			{
+				return std::string_view(PQcmdTuples(Result.get())) != "0";
+			}
+
 			FIdPairs PairsOf(FSqlView Sql, const FParams& Params, const char* Doing)
 			{
 				FIdPairs Out;
@@ -1262,6 +1321,11 @@ namespace Strata::Core
 		};
 
 	} // namespace
+
+	void EndServersIdleAfter(int Milliseconds) noexcept
+	{
+		ServersIdleAtMost() = Milliseconds;
+	}
 
 	std::unique_ptr<IStore> MakePostgresStore(const std::string& Conninfo, const std::string& Schema)
 	{

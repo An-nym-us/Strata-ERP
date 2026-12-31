@@ -22,6 +22,9 @@
 #include "server/ServerJobs.h"
 #include "server/ServerReply.h"
 #include "server/ServerRequest.h"
+#include "storage/Store.h"
+#include "swarm/Swarm.h"
+#include "worlds/ServersWorld.h"
 #include <access/AgentLimits.h>
 #include <base/models/ir_cron.h>
 #include <base/models/ir_job.h>
@@ -56,6 +59,8 @@ namespace
 	bool GTellingFails = false;                                  // whether that app fails when it is told of a failure
 	std::atomic<int> GJobAttempts{0};                            // how often a job's method was called
 	constinit TOfTest<std::function<void(st_id)>> GBeforeWrite;  // what the test does just before a note that was read is changed
+	// What the test does once a job was made and is not saved yet.
+	constinit TOfTest<std::function<void(const FEnv&)>> GWhenPlanned;
 } // namespace
 
 // Beneath the mail app, which tells the administrators of a job that failed: this is still asked. Apps are set up in the
@@ -65,6 +70,16 @@ struct FJobTold : TModel<FJobTold>
 	STRATA_MODEL_CLASS(FJobTold)
 	static constexpr auto _inherit = "ir.job";
 
+	STRATA_METHOD("create", OnCreate)
+	FRecordset OnCreate_Implementation(FSuper Super, FVals Vals)
+	{
+		FRecordset Made = Super(Vals);
+		if (*GWhenPlanned)
+		{
+			(*GWhenPlanned)(Env());
+		}
+		return Made;
+	}
 	STRATA_METHOD("_tell_failed", TellFailed)
 	void TellFailed_Implementation(FSuper Super)
 	{
@@ -2514,6 +2529,154 @@ namespace
 		});
 	}
 
+	// Does the work in a transaction of its own, as a server does that beats, joins or leaves (FSwarm::FInTransaction).
+	void InOwnTransaction(const std::function<void(Core::IStore&)>& Work)
+	{
+		AsSystem([&](FEnv& Env)
+		{
+			Work(Core::Owner(Env.Raw())->Store());
+			Env.Commit();
+		});
+	}
+	// The servers that work with the test's database, by their marks.
+	FStrings ServersNow()
+	{
+		FStrings Out;
+		AsSystem([&](FEnv& Env)
+		{ Out = ServersListed(Program().Opened, Core::Owner(Env.Raw())->Store()); });
+		return Out;
+	}
+	// Plans what is due as a server with this place does; gives how many jobs there are then.
+	int64_t PlanAs(const Core::FSwarm* Swarm)
+	{
+		std::string Problems;
+		Core::Jobs::PlanDueActions(Problems, Swarm);
+		CHECK_EQ(Problems, "");
+		return JobsIn();
+	}
+
+	void SeveralServersTests()
+	{
+		Run("jobs: of several servers the one that came first plans what is due, and the next once it left; a script plans by itself", []
+		{
+			const FJobWorld World;
+			Core::FSwarm First(AnHour);
+			Core::FSwarm Second(AnHour);
+			ActionDue(MakeAction());
+			CHECK_EQ(PlanAs(&First), int64_t{0}); // it has not joined
+			First.Beat(InOwnTransaction);
+			Second.Beat(InOwnTransaction);
+			CHECK_EQ(PlanAs(&Second), int64_t{0});
+			CHECK_EQ(PlanAs(&First), int64_t{1});
+			ActionDue(MakeAction());
+			ActionDue(MakeAction());
+			CHECK_EQ(PlanAs(&Second), int64_t{1});
+			First.Leave(InOwnTransaction);
+			CHECK_EQ(PlanAs(&First), int64_t{1});
+			CHECK_EQ(PlanAs(&Second), int64_t{3});
+			ActionDue(MakeAction());
+			CHECK_EQ(PlanAs(nullptr), int64_t{4});
+		});
+		Run("jobs: a server that freezes while it plans loses what it had begun, and the next one plans that very action", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("only there a transaction that stands still is ended");
+				return;
+			}
+			const FJobWorld World;
+			const st_id Action = MakeAction();
+			ActionDue(Action);
+			Core::FSwarm First(AnHour);
+			Core::FSwarm Second(AnHour);
+			First.Beat(InOwnTransaction);
+			Second.Beat(InOwnTransaction);
+			Core::EndServersIdleAfter(500);
+			Host::FEnvPtr Frozen;
+			// A computer may be so busy that it is ended before it has done anything: then once more.
+			CHECK(Becomes([&]
+			{
+				try
+				{
+					Frozen = Host::NewEnv();
+					Core::IStore& Store = Core::Owner(Frozen.get())->Store();
+					const bool bFirst = First.HoldFirstPlace(Store);
+					Store.Update("ir_cron", {Action}, {{"nextcall", Core::FVal::From(FValue(Now().AddSeconds(3600)).Raw)}});
+					return bFirst;
+				}
+				catch (const FError&)
+				{
+					return false;
+				}
+			}));
+			Core::EndServersIdleAfter(0);
+			const bool bEnded = Becomes([]
+			{ return HowManyStandStill() == 0; });
+			if (!bEnded)
+			{
+				throw std::runtime_error("the server that stands still was not ended");
+			}
+			CHECK_EQ(PlanAs(&Second), int64_t{0}); // it still counts as one that lives
+			AsSystem([&](FEnv& Env)
+			{ SetLastBeat(Program().Opened, Core::Owner(Env.Raw())->Store(), ServersNow().at(0), TwoHours); });
+			InOwnTransaction([](Core::IStore& Store)
+			{ Store.RemoveSilentServers(AnHour.count()); });
+			CHECK_EQ(PlanAs(&Second), int64_t{1});
+			AsSystem([&](FEnv& Env)
+			{ CHECK_EQ(Base::SearchCount(Env["ir.job"], FDomain{{.Field = "cron_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Action)}}), int64_t{1}); });
+			CHECK_ERROR("", FEnv(Frozen.get()).Commit());
+			CHECK_EQ(JobsIn(), int64_t{1});
+		});
+		Run("jobs: a server holds the first place in the very transaction that plans, until the job is saved", []
+		{
+			const FJobWorld World;
+			Core::EndServersIdleAfter(0);
+			Core::FSwarm First(AnHour);
+			Core::FSwarm Second(AnHour);
+			First.Beat(InOwnTransaction);
+			Second.Beat(InOwnTransaction);
+			const FStrings Both = ServersNow();
+			ActionDue(MakeAction());
+			// Meanwhile whoever holds nothing is taken out.
+			*GWhenPlanned = [](const FEnv& Env)
+			{
+				InTransactionOf(*Core::Owner(Env.Raw())->Store().Connect(), [](Core::IStore& Beside)
+				{ Beside.RemoveSilentServers(0); });
+			};
+			CHECK_EQ(PlanAs(&First), int64_t{1});
+			CHECK_EQ(ServersNow(), FStrings{Both.at(0)});
+		});
+		Run("jobs: a server's threads plan only once it is the first of the servers, and leave none behind when they end", []
+		{
+			const FJobWorld World;
+			const st_id Action = MakeAction();
+			std::atomic<int> Rounds = 0;
+			Server::FJobThreads::SetHourlyWorkAfter(0);
+			Core::FSwarm Other(AnHour);
+			Other.Beat(InOwnTransaction);
+			std::optional<FServersKept> Kept; // else the threads would take it out as silent on a very busy computer
+			AsSystem([&](FEnv& Env)
+			{ Kept.emplace(Program().Opened, Core::Owner(Env.Raw())->Store()); });
+			{
+				const Server::FJobThreads Threads(0, 0, [&Rounds]() noexcept
+				{ ++Rounds; });
+				CHECK(Becomes([]
+				{ return ServersNow().size() == 2; }));
+				ActionDue(Action);
+				CHECK(Becomes([&, Wanted = Rounds + 3]() noexcept
+				{ return Rounds >= Wanted; }));
+				CHECK_EQ(JobsIn(), int64_t{0});
+				Kept.reset();
+				Other.Leave(InOwnTransaction);
+				CHECK(Becomes([]
+				{ return JobsIn() == 1; }));
+				CHECK_EQ(ServersNow().size(), size_t{1});
+			}
+			CHECK(ServersNow().empty());
+			Server::FJobThreads::SetHourlyWorkAfter(3600);
+		});
+	}
+
 	void ServerJobTestsEach()
 	{
 		RunningTests();
@@ -2526,6 +2689,7 @@ namespace
 		KeptRowTests();
 		ShareTests();
 		ReachTests();
+		SeveralServersTests();
 	}
 } // namespace
 

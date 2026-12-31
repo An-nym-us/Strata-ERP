@@ -2,6 +2,7 @@
 // carried out as one (a big import).
 #pragma once
 #include "server/ServerRequest.h"
+#include "swarm/Swarm.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -50,6 +51,7 @@ namespace Strata::Server
 		std::mutex Mutex{};
 		std::condition_variable Stopped{};
 		bool bStop = false;
+		Core::FSwarm Swarm{}; // the planning thread's alone, until the threads have ended
 		std::vector<std::thread> Threads{};
 	};
 

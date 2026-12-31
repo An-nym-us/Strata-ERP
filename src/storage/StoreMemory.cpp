@@ -223,6 +223,35 @@ namespace Strata::Core
 				PutBuild(App, Build);
 			}
 
+			// The list of servers is a table as any other here, in the order of its ids: a row is kept until the transaction ends, taken
+			// back with it, and seen by the others once it is saved. Whoever joins waits for nobody, so the order holds only for one
+			// transaction after another, which is all that tests in memory need. Nor does anything end one that stands still.
+			void JoinServers(const std::string& Mark) override
+			{
+				Insert(ServerTable, {{"mark", FVal::OfStr(Mark)}, {"last_beat", FVal::OfInt(ClockMicros())}}, FInsertHint{});
+			}
+			bool BeatAsServer(const std::string& Mark) override
+			{
+				Update(ServerTable, ServersMarked(Mark), {{"last_beat", FVal::OfInt(ClockMicros())}});
+				return !ServersMarked(Mark).empty(); // asked after the wait for whoever was taking it out
+			}
+			bool HoldFirstPlace(const std::string& Mark) override
+			{
+				const std::vector<st_id> Mine = ServersMarked(Mark);
+				return !Mine.empty() && Search(ServerTable, {}, FStorePage{.Limit = 1}) == Mine && BeatAsServer(Mark);
+			}
+			void RemoveSilentServers(int64_t Milliseconds) override
+			{
+				const int64_t Now = ClockMicros();
+				const FStoreTerm Silent{.Column = "last_beat", .OperatorCode = ST_LT, .Value = FVal::OfInt(Now - (Milliseconds * 1000))};
+				const FStoreTerm Ahead{.Column = "last_beat", .OperatorCode = ST_GT, .Value = FVal::OfInt(Now + (Milliseconds * 1000))};
+				Remove(ServerTable, Search(ServerTable, {FStoreTerm{.Group = FStoreTerm::Any, .Parts = {Silent, Ahead}}}, FStorePage{.bTakeFree = true}));
+			}
+			void LeaveServers(const std::string& Mark) override
+			{
+				Remove(ServerTable, ServersMarked(Mark));
+			}
+
 			std::vector<FFieldNote> LoadFieldNotes() override
 			{
 				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
@@ -860,6 +889,12 @@ namespace Strata::Core
 			}
 
 		private:
+			static constexpr const char* ServerTable = "strata_server";
+			std::vector<st_id> ServersMarked(const std::string& Mark)
+			{
+				return Search(ServerTable, {FStoreTerm{.Column = "mark", .OperatorCode = ST_EQ, .Value = FVal::OfStr(Mark)}}, FStorePage{});
+			}
+
 			static constexpr std::string_view KeyRow = "a key: "; // a name kept is a row of no table: no table's name has a space in it
 			// The notes of a table's renamed columns, given back if the transaction is taken back (under the store's lock).
 			void RememberNotes(const std::string& Table)

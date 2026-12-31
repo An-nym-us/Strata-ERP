@@ -673,7 +673,24 @@ namespace Strata::Core
 		// nobody changes it from the screens. Kept with the transaction that is open.
 		virtual std::map<std::string, std::string> LoadAppBuilds() = 0;
 		virtual void KeepAppBuild(const std::string& App, const std::string& Build) = 0; // "" takes it away
+		// The servers that work with this database, in the order they came (src/swarm), each known by its mark. Of each of these
+		// the change lasts with the transaction that is open. PostgreSQL ends one that stands still in it for ten seconds and
+		// takes its work back, so that no server that freezes keeps the others waiting.
+		// The server comes last. Whoever plans now is waited for.
+		virtual void JoinServers(const std::string& Mark) = 0;
+		// The server lives. False when it is not among them any more.
+		virtual bool BeatAsServer(const std::string& Mark) = 0;
+		// Whether the server is the first of them; it then stays that until this transaction ends, and nobody else is meanwhile.
+		// To be asked before anything else in the transaction.
+		virtual bool HoldFirstPlace(const std::string& Mark) = 0;
+		// Takes out those whose last beat, by the database's clock, is longer ago than this, or further ahead. One that a
+		// transaction holds stays, and nobody waits for it.
+		virtual void RemoveSilentServers(int64_t Milliseconds) = 0;
+		// The server stops.
+		virtual void LeaveServers(const std::string& Mark) = 0;
 	};
+	// For tests: how long PostgreSQL lets a server stand still in a transaction on the list of servers, in place of ten seconds.
+	void EndServersIdleAfter(int Milliseconds) noexcept;
 	// Name "": a store of its own. A name: the store kept under it for the life of the process.
 	std::unique_ptr<IStore> MakeMemoryStore(const std::string& Name = "");
 	// For tests, which wait for one transaction to wait for another, as PostgreSQL's pg_stat_activity tells of its own: how

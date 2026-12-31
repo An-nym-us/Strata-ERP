@@ -123,6 +123,8 @@ namespace Strata::Core
 			RunStatement("CREATE TABLE IF NOT EXISTS strata_moved_column (table_name text, from_column text, to_column text, PRIMARY KEY (table_name, from_column, to_column))", "preparing the database");
 			// The build each app was set up with (IStore::LoadAppBuilds): no model reaches it.
 			RunStatement("CREATE TABLE IF NOT EXISTS strata_app_build (name text PRIMARY KEY, build text NOT NULL)", "preparing the database");
+			// The servers that work with the database, in the order they came (IStore::JoinServers): no model reaches it.
+			RunStatement("CREATE TABLE IF NOT EXISTS strata_server (number bigint PRIMARY KEY, mark text NOT NULL UNIQUE, last_beat timestamptz NOT NULL)", "preparing the database");
 			// The places that keep the fields' values (IStore::LoadFieldNotes): no model reaches it.
 			RunStatement("CREATE TABLE IF NOT EXISTS strata_field_note (table_name text, column_name text, app text NOT NULL, model text NOT NULL, field text NOT NULL, label text NOT NULL, "
 			             "kind text NOT NULL, detail text NOT NULL, gone boolean NOT NULL, PRIMARY KEY (table_name, column_name))",
@@ -161,10 +163,12 @@ namespace Strata::Core
 		RunStatement("PREPARE strata_noted AS SELECT transaction FROM strata_change ORDER BY transaction", "preparing the connection");
 	}
 
-	// What was noted is asked in the same message, so it takes no journey of its own.
+	// What was noted is asked in the same message, so it takes no journey of its own. Every statement sees what was committed
+	// before it, whatever the database is set to: one that waited for a lock goes by what the one waited for left, and with
+	// what stood when the transaction began, two servers could each take themselves for the first (IStore::HoldFirstPlace).
 	void FPostgresConnection::Begin()
 	{
-		const FQueryResult Result = TryStatement("BEGIN; EXECUTE strata_noted");
+		const FQueryResult Result = TryStatement("BEGIN ISOLATION LEVEL READ COMMITTED; EXECUTE strata_noted");
 		Check(Result.get(), "starting a transaction");
 		Noted.clear();
 		for (int Row = 0; Row < PQntuples(Result.get()); ++Row)

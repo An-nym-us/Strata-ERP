@@ -6,7 +6,7 @@ import { posix } from 'node:path'
 import { isCpp, projectFiles, read } from './lib.mjs'
 
 // From what knows nothing of the others to what knows them all. The base app (apps/base) is built into the host as the part "base".
-export const PARTS = ['basics', 'wire', 'crashes', 'live', 'storage', 'models', 'records', 'access', 'login', 'views', 'settings', 'base', 'jobs', 'exchange', 'documents', 'mounting', 'server', 'databases', 'commands']
+export const PARTS = ['basics', 'wire', 'crashes', 'live', 'storage', 'swarm', 'models', 'records', 'access', 'login', 'views', 'settings', 'base', 'jobs', 'exchange', 'documents', 'mounting', 'server', 'databases', 'commands']
 
 // The includes that point the other way all the same, each with its reason. This list may only get shorter.
 const KNOWN = {

@@ -1776,10 +1776,10 @@ namespace
 		return ServerKey == Written.substr(0, NumberAs<size_t>(Letters));
 	}
 
-	// A backup again, its contents made as small as a zip makes them, as whoever sends one may.
-	void PackAgain(const FileSystem::path& From, const FileSystem::path& To)
+	// The manifest and the records of a backup, each under its name.
+	std::vector<std::pair<std::string, std::string>> PartsOf(const FileSystem::path& Backup)
 	{
-		const std::string Bytes = TextOf(From);
+		const std::string Bytes = TextOf(Backup);
 		mz_zip_archive Zip{};
 		CHECK(mz_zip_reader_init_mem(&Zip, Bytes.data(), Bytes.size(), 0) == MZ_TRUE);
 		std::vector<std::pair<std::string, std::string>> Files;
@@ -1792,7 +1792,12 @@ namespace
 			mz_free(Data);
 		}
 		mz_zip_reader_end(&Zip);
-		WriteZip(To, Files);
+		return Files;
+	}
+	// A backup again, its contents made as small as a zip makes them, as whoever sends one may.
+	void PackAgain(const FileSystem::path& From, const FileSystem::path& To)
+	{
+		WriteZip(To, PartsOf(From));
 	}
 
 	// The one value a question of the database is answered with.
@@ -3168,6 +3173,35 @@ namespace
 			{ Ended = World.Ask("localhost", "GET", "/api/databases")["work"]; return !Ended["going"].get<bool>(); }));
 			CHECK_EQ(Ended["problem"], "it did not go well: the server's log says why");
 			CHECK(World.AllOfUser().empty());
+		});
+		Run("database manager: a backup holds neither the servers that work with the database nor which transactions changed something, but all else", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("backups are PostgreSQL's");
+				return;
+			}
+			const FOwnUser Owner;
+			const FOwnFolder Own("no_servers");
+			Databases::FWorkSetup Setup;
+			Owner.Into(Setup.Options);
+			Setup.Options.DataFolder = Core::Utf8Of(Own.Path);
+			const std::string Source = Owner.Before + "source";
+			Databases::FDatabaseServers Servers({.Program = StrataProgram(), .Words = [](const std::string&)
+			{ return FStrings{"serves nothing"}; }},
+			                                    []() noexcept
+			{ return FStrings(); });
+			Databases::FManagerState State(Setup.Options);
+			Databases::FDatabasesTurn Turn(State, "backup", Source, std::chrono::hours(1));
+			Core::MakeDatabase(Owner.AsUser(), Source);
+			Core::FPostgresConnection(Owner.AsUser() + " dbname=" + Source, "", true).RunStatement("INSERT INTO strata_server VALUES (1, 'one', clock_timestamp()); INSERT INTO strata_app VALUES ('base')", "making what is backed up");
+			std::string Records;
+			Databases::FDatabaseWork(Setup, Servers, Turn).Backup(Source, false, [&](const FileSystem::path& Made)
+			{ Records = PartsOf(Made).at(1).second; });
+			// pg_dump writes at the front of a table's rows, in words, how they are to be brought back.
+			CHECK(Has(Records, "COPY public.strata_app ") && Has(Records, "CREATE TABLE public.strata_server "));
+			CHECK(!Has(Records, "COPY public.strata_server ") && !Has(Records, "COPY public.strata_change "));
+			Core::RemoveDatabase(Owner.AsUser(), Source, std::nullopt, std::chrono::minutes(10));
 		});
 		Run("database manager: a made-up backup with a function in it, or with far more in it than its size, is refused whole and nothing of it is left (513)", []
 		{

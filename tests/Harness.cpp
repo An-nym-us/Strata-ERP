@@ -1057,6 +1057,11 @@ bool SomeoneWaitsForALock(const std::string& Storage)
 	return HowManyWaitForALock(Storage) > 0;
 }
 
+std::optional<int64_t> HowManyStandStill(const std::string& Storage)
+{
+	return AskOfConnections(Storage, "SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND state LIKE 'idle in transaction%'");
+}
+
 std::optional<int64_t> NamesKept(const std::string& Storage)
 {
 	return AskOfConnections(Storage, "SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE a.application_name = $1 AND l.locktype = 'advisory' AND l.granted");

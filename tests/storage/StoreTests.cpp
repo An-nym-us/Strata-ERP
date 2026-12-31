@@ -12,6 +12,7 @@
 #include "storage/PostgresSql.h"
 #include "storage/Store.h"
 #include "worlds/HeardLog.h"
+#include "worlds/ServersWorld.h"
 #include "worlds/SmallMemory.h"
 
 #include <algorithm>
@@ -2831,12 +2832,284 @@ namespace
 		});
 	}
 
+	// The storage of several servers of one database, and what each asks of their list (src/swarm).
+	struct FServersStored
+	{
+		const std::string Where;
+		const std::unique_ptr<IStore> One = MakeStore(Where);
+		const std::unique_ptr<IStore> Two = One->Connect();
+
+		explicit FServersStored(std::string InWhere = Storage("servers"))
+			: Where(std::move(InWhere))
+		{
+			EndServersIdleAfter(0); // however busy the computer is, none is ended for it
+		}
+		[[nodiscard]] FStrings Listed() const
+		{
+			return ServersListed(Where, *One);
+		}
+		static void Join(IStore& Store, const std::string& Mark)
+		{
+			InTransactionOf(Store, [&](IStore& Own)
+			{ Own.JoinServers(Mark); });
+		}
+		static void Leave(IStore& Store, const std::string& Mark)
+		{
+			InTransactionOf(Store, [&](IStore& Own)
+			{ Own.LeaveServers(Mark); });
+		}
+		static bool Beat(IStore& Store, const std::string& Mark)
+		{
+			bool bThere = false;
+			InTransactionOf(Store, [&](IStore& Own)
+			{ bThere = Own.BeatAsServer(Mark); });
+			return bThere;
+		}
+		static bool Hold(IStore& Store, const std::string& Mark)
+		{
+			bool bFirst = false;
+			InTransactionOf(Store, [&](IStore& Own)
+			{ bFirst = Own.HoldFirstPlace(Mark); });
+			return bFirst;
+		}
+		// Takes out whoever is silent for an hour.
+		static void RemoveSilent(IStore& Store)
+		{
+			InTransactionOf(Store, [](IStore& Own)
+			{ Own.RemoveSilentServers(AnHour.count()); });
+		}
+	};
+
+	void ServerListTests()
+	{
+		using FServers = FServersStored;
+		Run("storage: of the servers of a database the first that came holds the first place, and the next once it left", []
+		{
+			const FServers World;
+			IStore& One = *World.One;
+			IStore& Two = *World.Two;
+			CHECK(!FServers::Hold(One, "one") && !FServers::Beat(One, "one")); // nobody is there
+			FServers::Join(One, "one");
+			FServers::Join(Two, "two");
+			CHECK(!FServers::Hold(Two, "two") && FServers::Hold(One, "one") && FServers::Beat(Two, "two") && !FServers::Hold(Two, "two"));
+			One.Begin();
+			One.JoinServers("three");
+			CHECK(One.BeatAsServer("three"));
+			One.LeaveServers("one");
+			One.Rollback();
+			CHECK_EQ(World.Listed(), (FStrings{"one", "two"}));
+			FServers::Leave(One, "one");
+			CHECK(!FServers::Hold(One, "one") && !FServers::Beat(One, "one") && FServers::Hold(Two, "two"));
+			FServers::Join(One, "one");
+			CHECK_EQ(World.Listed(), (FStrings{"two", "one"}));
+			FServers::Leave(One, "one");
+			FServers::Leave(Two, "two");
+			CHECK(World.Listed().empty());
+			FServers::Join(Two, "two");
+			CHECK(FServers::Hold(Two, "two"));
+		});
+		Run("storage: a server that is silent, or whose last beat is far ahead, is taken out, the next is first then, and it comes back last", []
+		{
+			const FServers World;
+			IStore& One = *World.One;
+			for (const char* const Mark : {"silent", "ahead", "late", "soon", "beats", "holds"})
+			{
+				FServers::Join(One, Mark);
+			}
+			const auto Set = [&](const char* Mark, int SecondsAgo)
+			{ SetLastBeat(World.Where, One, Mark, SecondsAgo); };
+			Set("silent", TwoHours);
+			Set("ahead", -TwoHours);
+			Set("late", 600);
+			Set("soon", -600);
+			Set("beats", TwoHours);
+			CHECK(FServers::Beat(One, "beats"));
+			FServers::RemoveSilent(*World.Two);
+			CHECK_EQ(World.Listed(), (FStrings{"late", "soon", "beats", "holds"}));
+			CHECK(!FServers::Hold(One, "silent") && !FServers::Beat(One, "silent") && FServers::Hold(One, "late"));
+			FServers::Join(One, "silent anew");
+			CHECK_EQ(World.Listed(), (FStrings{"late", "soon", "beats", "holds", "silent anew"}));
+			// Who holds the first place lives, too.
+			Set("late", TwoHours);
+			CHECK(FServers::Hold(One, "late"));
+			FServers::RemoveSilent(*World.Two);
+			CHECK_EQ(World.Listed().size(), size_t{5});
+		});
+		Run("storage: a server held by an open transaction is not taken out though it is silent, nobody else is first, and it goes on afterwards", []
+		{
+			for (const bool bSaves : {true, false})
+			{
+				const FServers World;
+				IStore& One = *World.One;
+				IStore& Two = *World.Two;
+				FServers::Join(One, "one");
+				FServers::Join(Two, "two");
+				SetLastBeat(World.Where, One, "one", TwoHours);
+				One.Begin();
+				CHECK(One.HoldFirstPlace("one"));
+				FServers::RemoveSilent(Two);
+				CHECK(!FServers::Hold(Two, "two"));
+				if (bSaves)
+				{
+					One.Commit();
+					FServers::RemoveSilent(Two); // its beat was saved with it
+				}
+				else
+				{
+					One.Rollback();
+				}
+				CHECK_EQ(World.Listed(), (FStrings{"one", "two"}));
+				CHECK(!FServers::Hold(Two, "two") && FServers::Hold(One, "one"));
+				if (!bSaves)
+				{
+					SetLastBeat(World.Where, One, "one", TwoHours);
+					FServers::RemoveSilent(Two); // free again, and silent
+					CHECK(FServers::Hold(Two, "two"));
+				}
+			}
+		});
+	}
+
+	// What only PostgreSQL does: in memory whoever joins waits for nobody, no transaction is ended for standing still, and none
+	// goes by what stood when it began.
+	void ServerListOnPostgresTests()
+	{
+		using FServers = FServersStored;
+		Run("storage: whoever joins the servers waits for the one that holds the first place", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("only there it waits");
+				return;
+			}
+			const FServers World;
+			FServers::Join(*World.One, "one");
+			World.One->Begin();
+			CHECK(World.One->HoldFirstPlace("one"));
+			std::jthread Joining([&]
+			{ FServers::Join(*World.Two, "two"); });
+			CHECK(Becomes([&]
+			{ return SomeoneWaitsForALock(World.Where); }));
+			CHECK_EQ(World.Listed(), FStrings{"one"});
+			World.One->Commit();
+			Joining.join();
+			CHECK_EQ(World.Listed(), (FStrings{"one", "two"}));
+		});
+		Run("storage: two servers are never both first, also in a database whose transactions go by what stood when they began", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("only there a transaction can");
+				return;
+			}
+			const FServers World(Storage("servers") + " options='-c default_transaction_isolation=repeatable\\\\ read'");
+			const std::unique_ptr<IStore> Third = World.One->Connect();
+			const std::unique_ptr<IStore> Last = World.One->Connect();
+			FServers::Join(*World.One, "one");
+			Last->Begin(); // when there is only the first
+			FServers::Join(*World.Two, "two");
+			FServers::Join(*Third, "three");
+			FServers::Leave(*World.One, "one");
+			FServers::Leave(*World.Two, "two");
+			Third->Begin(); // when there is only the third
+			Last->JoinServers("last");
+			Last->Commit();
+			CHECK_EQ(World.Listed(), (FStrings{"three", "last"}));
+			CHECK(Third->HoldFirstPlace("three"));
+			CHECK(!FServers::Hold(*Last, "last"));
+			Third->Commit();
+		});
+		Run("storage: when a server beat, and who is silent, goes by the moment it is said, not by when the transaction began", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("only there a transaction has a time of its own");
+				return;
+			}
+			const FServers World;
+			IStore& One = *World.One;
+			FAskedBeside Beside(World.Where);
+			const auto CheckBeatsAfterBeginning = [&](const std::function<void(IStore&)>& Work)
+			{
+				One.Begin();
+				const int64_t Then = One.ClockMicros(); // later than the transaction's own time
+				Work(One);
+				One.Commit();
+				CHECK(Beside.LastBeat("one") >= Then);
+			};
+			CheckBeatsAfterBeginning([](IStore& Own)
+			{ Own.JoinServers("one"); });
+			CheckBeatsAfterBeginning([](IStore& Own)
+			{ CHECK(Own.BeatAsServer("one")); });
+			CheckBeatsAfterBeginning([](IStore& Own)
+			{ CHECK(Own.HoldFirstPlace("one")); });
+			World.Two->Begin();
+			SetLastBeat(World.Where, One, "one", 0);
+			std::this_thread::sleep_for(std::chrono::milliseconds(300));
+			World.Two->RemoveSilentServers(200);
+			World.Two->Commit();
+			CHECK(World.Listed().empty());
+		});
+		Run("storage: PostgreSQL ends a transaction on the list of servers that stands still, whichever it is, and takes back what it did", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("only there it is ended");
+				return;
+			}
+			const FServers World;
+			FServers::Join(*World.One, "one");
+			FServers::Join(*World.One, "two");
+			SetLastBeat(World.Where, *World.One, "two", TwoHours);
+			EndServersIdleAfter(500);
+			std::vector<std::function<void(IStore&)>> Each;
+			Each.emplace_back([](IStore& Own)
+			{ Own.JoinServers("three"); });
+			Each.emplace_back([](IStore& Own)
+			{ (void)Own.BeatAsServer("two"); });
+			Each.emplace_back([](IStore& Own)
+			{ (void)Own.HoldFirstPlace("one"); });
+			Each.emplace_back([](IStore& Own)
+			{ Own.RemoveSilentServers(AnHour.count()); });
+			Each.emplace_back([](IStore& Own)
+			{ Own.LeaveServers("one"); });
+			for (const std::function<void(IStore&)>& Work : Each)
+			{
+				std::unique_ptr<IStore> Frozen;
+				// A computer may be so busy that it is ended before it has done anything: then once more.
+				CHECK(Becomes([&]
+				{
+					try
+					{
+						Frozen = World.One->Connect();
+						Frozen->Begin();
+						Work(*Frozen);
+						return true;
+					}
+					catch (const FError&)
+					{
+						return false;
+					}
+				}));
+				CHECK(Becomes([&]
+				{ return HowManyStandStill(World.Where) == 0; }));
+				CHECK_ERROR("", Frozen->Commit());
+				CHECK_EQ(World.Listed(), (FStrings{"one", "two"}));
+			}
+			EndServersIdleAfter(0);
+			FServers::RemoveSilent(*World.One);
+			CHECK_EQ(World.Listed(), FStrings{"one"}); // no beat of the second was saved either
+		});
+	}
+
 	void StorageStoreTestsEach()
 	{
 		WaitingRowAndColumnTests();
 		TransactionAndSearchTests();
 		SideBySideTests();
 		RuleAndRefusalTests();
+		ServerListTests();
+		ServerListOnPostgresTests();
 	}
 } // namespace
 
