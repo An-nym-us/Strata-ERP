@@ -11,7 +11,7 @@
 // left behind, and cannot hide a fault by leaving something itself. One that crashes or hangs takes
 // nothing down with it. Prints what failed and "<n> checks, <m> failed", and fails when anything did.
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { cpus, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -59,10 +59,31 @@ export function retryTimeouts(ms, hung = false) {
   }
 }
 
-// The names of the program's tests, in their order: a test's place is the number `--only` takes. The program is started
-// by its whole path, as it runs in its own folder: a path relative to here would be read from there.
+// The path to start a test program by: the whole one, as it runs in its own folder and a path relative to here would be read
+// from there. Windows starts no file that is no program. On Linux the C library gives one the system does not know to the
+// shell, which runs its lines as commands: only a program (ELF), or a script that says what runs it (#!), is started there. A
+// file that is missing is left to the start itself, which says so.
+function programToStart(program) {
+  const path = resolve(program)
+  if (process.platform === 'linux' && existsSync(path)) {
+    accessSync(path, constants.X_OK)
+    const begin = Buffer.alloc(4)
+    const file = openSync(path)
+    try {
+      readSync(file, begin)
+    } finally {
+      closeSync(file)
+    }
+    if (!['\u007fELF', '#!'].some((mark) => begin.toString('latin1').startsWith(mark))) {
+      throw new Error(`${path} is no program`)
+    }
+  }
+  return path
+}
+
+// The names of the program's tests, in their order: a test's place is the number `--only` takes.
 export function listTests(program, args = []) {
-  const run = spawnSync(resolve(program), ['--list', ...args], { cwd: dirname(program), encoding: 'utf8' })
+  const run = spawnSync(programToStart(program),['--list', ...args], { cwd: dirname(program), encoding: 'utf8' })
   const lines = (run.stdout || '').split(/\r?\n/u).filter(Boolean)
   if (run.status !== 0 || lines.length === 0) {
     throw new Error(`${program} does not say its tests: ${run.error?.message || run.stderr || `exit ${run.status}`}`)
@@ -186,7 +207,7 @@ export function byLine(keep) {
 // back when it was called at its end. One that could not be started ends with a code of its own, and says why in `out`.
 function runToEnd(program, words, env, watch) {
   return new Promise((done) => {
-    const child = spawn(resolve(program), words, { cwd: dirname(program), env })
+    const child = spawn(programToStart(program), words, { cwd: dirname(program), env })
     const watching = watch(child)
     let out = ''
     const keep = (piece) => (out = keptOut(out + piece))
@@ -350,7 +371,7 @@ export function partOf(part, list) {
 // lacks for this many tests at once.
 export function tidyCatalog(program, env = process.env) {
   if (env.STRATA_TEST_POSTGRES) {
-    spawnSync(resolve(program), ['--tidy', String(width())], { cwd: dirname(program), env, stdio: ['ignore', 'inherit', 'inherit'], timeout: 600_000 })
+    spawnSync(programToStart(program), ['--tidy', String(width())], { cwd: dirname(program), env, stdio: ['ignore', 'inherit', 'inherit'], timeout: 600_000 })
   }
 }
 

@@ -14,7 +14,6 @@
 #include <set>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -264,16 +263,6 @@ namespace
 		double Weight = 0;
 		std::map<st_id, std::vector<st_id>> Joining{}; // lines, by their transfer
 
-		explicit FOpenWave(st_id InId, std::string InGroup = {})
-			: Id(InId), Group(std::move(InGroup))
-		{
-		}
-		FOpenWave(const FOpenWave&) = default;
-		FOpenWave& operator=(const FOpenWave&) = delete;
-		FOpenWave(FOpenWave&&) noexcept(false) = default; // as FBatching
-		FOpenWave& operator=(FOpenWave&&) = delete;
-		~FOpenWave() = default;
-
 		void Take(const FRecordset& Line)
 		{
 			Moves.insert(IdIn(Line, "move_id"));
@@ -298,7 +287,7 @@ namespace
 		{
 			return std::nullopt;
 		}
-		FOpenWave Open(Wave.Id());
+		FOpenWave Open{.Id = Wave.Id()};
 		const FRecordset Type = Wave.Related("picking_type_id");
 		for (const FRecordset&& Line : WithGoods(Unfinished(TransfersOf(Wave)).Mapped("move_line_ids")))
 		{
@@ -340,7 +329,7 @@ namespace
 				{
 					continue;
 				}
-				if (!FOpenWave(0).HasRoomFor(Line, Type))
+				if (!FOpenWave{}.HasRoomFor(Line, Type)) // untested (never so): no test of waves has a line beyond the limits even alone
 				{
 					Out.TooLarge.push_back(Transfer.Id());
 					continue;
@@ -350,7 +339,7 @@ namespace
 				if (Found == Open.end())
 				{
 					const FRecordset Made = Base::Create(Env["stock.picking.batch"], Env.Vals({{"picking_type_id", FValue::Ref(Type.Id())}, {"is_wave", true}, {"note", Env.Hold(std::string_view(Group->Words))}}));
-					Open.emplace_back(Made.Id(), Group->Key);
+					Open.push_back({.Id = Made.Id(), .Group = Group->Key});
 					Found = std::prev(Open.end());
 				}
 				Found->Take(Line);

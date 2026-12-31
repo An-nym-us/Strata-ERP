@@ -204,10 +204,17 @@ print("SCRAM-SHA-256$4096:%s$%s:%s" % (base64.b64encode(salt).decode(),base64.b6
   fi
 }
 
+# Whether a value is one or more printable ASCII characters without spaces (0x21 to 0x7E). In another language than C the
+# range "!-~" follows that language's order and leaves out letters and digits, so C holds here, and only until this returns.
+is_printable_ascii() {
+  local LC_ALL=C
+  [[ $1 =~ ^[!-~]+$ ]]
+}
+
 # Makes a SCRAM-SHA-256 password verifier with python3's hashlib and hmac; the password arrives on stdin.
 make_scram_verifier() {
   local password=$1 verifier
-  if [[ ! $password =~ ^[!-~]+$ ]]; then
+  if ! is_printable_ascii "$password"; then
     die 'Database passwords must use only printable ASCII characters without spaces (0x21 to 0x7E): PostgreSQL normalizes other characters before hashing, so the SCRAM-SHA-256 verifier would not match.'
   fi
   if ! verifier=$(printf '%s' "$password" | python3 -I -c 'import sys,os,base64,hashlib,hmac
@@ -575,7 +582,7 @@ ask_new_secret() {
     if (( ${#first} < minimum )); then warn "Use at least $minimum characters."; continue; fi
     if [[ $first == *[[:cntrl:]]* ]]; then warn 'Use one line without control characters.'; continue; fi
     if [[ $first != "$(trim "$first")" ]]; then warn 'Do not start or end the value with spaces.'; continue; fi
-    if (( printable_only )) && [[ ! $first =~ ^[!-~]+$ ]]; then
+    if (( printable_only )) && ! is_printable_ascii "$first"; then
       warn 'Use printable ASCII characters without spaces (0x21 to 0x7E).'
       continue
     fi
@@ -586,7 +593,7 @@ ask_new_secret() {
 ask_secret_value() {
   # prompt current minimum allow-clear printable-only
   local prompt=$1 current=${2-} minimum=${3:-0} allow_clear=${4:-0} printable_only=${5:-0} first hint
-  if (( printable_only )) && [[ -n $current && ! $current =~ ^[!-~]+$ ]]; then
+  if (( printable_only )) && [[ -n $current ]] && ! is_printable_ascii "$current"; then
     warn 'The current value cannot be kept: use only printable ASCII characters without spaces (0x21 to 0x7E).'
     current=''
   fi
@@ -612,7 +619,7 @@ ask_secret_value() {
       warn 'Use one line without control characters or surrounding spaces.'
       continue
     fi
-    if (( printable_only )) && [[ ! $first =~ ^[!-~]+$ ]]; then
+    if (( printable_only )) && ! is_printable_ascii "$first"; then
       warn 'Use printable ASCII characters without spaces (0x21 to 0x7E).'
       continue
     fi
@@ -1994,7 +2001,7 @@ read_operation_answers() {
     if [[ ${NEWCFG[monitor_url]} =~ [[:space:]] ]]; then die 'monitor_url must not contain spaces.'; fi
     ask_secret_value 'Monitor hub report key (hidden)' "$(existing_value monitor_key '')" 32 0
     NEWCFG[monitor_key]=$REPLY_VALUE
-    if [[ ! ${NEWCFG[monitor_key]} =~ ^[!-~]{32,512}$ ]]; then die 'monitor_key must be 32 to 512 printable ASCII characters without spaces.'; fi
+    if ! is_printable_ascii "$REPLY_VALUE" || (( ${#REPLY_VALUE} < 32 || ${#REPLY_VALUE} > 512 )); then die 'monitor_key must be 32 to 512 printable ASCII characters without spaces.'; fi
     ask_text 'Monitor server name (optional)' "$(existing_value monitor_name '')" 1 0 0
     NEWCFG[monitor_name]=$REPLY_VALUE
     if [[ -n ${NEWCFG[monitor_name]} && ! ${NEWCFG[monitor_name]} =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
