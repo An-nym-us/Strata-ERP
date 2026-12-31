@@ -32,6 +32,13 @@ namespace
 		return Studio::PlaceOf(Change, Studio::TextOf(Change, "do") == "add" ? "new" : "what");
 	}
 
+	// The field whose lines a change is about; empty for a field of the screen itself, which may go by the name of a column. A new
+	// column is of the lines it is put into.
+	std::string LinesOf(const Studio::FDocument& Change)
+	{
+		return Studio::TextOf(Studio::PlaceOf(Change, Studio::TextOf(Change, "do") == "add" ? "at" : "what"), "lines");
+	}
+
 	// The words a change says for its part; empty where it says none.
 	std::string TypedIn(const Studio::FDocument& Change)
 	{
@@ -52,11 +59,11 @@ namespace
 	{
 		std::string Out = TypedIn(Change);
 		const Studio::FDocument Part = PartOf(Change);
-		const std::string Name = Studio::TextOf(Part, "name");
+		const std::string Name = Studio::TextOf(Part, "name"), Lines = LinesOf(Change);
 		for (const Studio::FDocument& Other : Name.empty() ? Studio::FDocument::array() : Changes)
 		{
 			const Studio::FDocument About = PartOf(Other);
-			if (Studio::TextOf(About, "name") == Name && Studio::TextOf(About, "tag") == Studio::TextOf(Part, "tag") && Studio::NumberOf(About, "nth", 1) == Studio::NumberOf(Part, "nth", 1))
+			if (Studio::TextOf(About, "name") == Name && Studio::TextOf(About, "tag") == Studio::TextOf(Part, "tag") && LinesOf(Other) == Lines && Studio::NumberOf(About, "nth", 1) == Studio::NumberOf(Part, "nth", 1))
 			{
 				const std::string Typed = TypedIn(Other);
 				Out = Typed.empty() ? Out : Typed;
@@ -176,6 +183,25 @@ std::vector<std::string> Studio::PartsInWords(const FDocument& Changes, const FD
 		}
 	}
 	return Out;
+}
+
+std::string Studio::TakeLostButton(const FDocument& Changes, const std::string& Name, FDocument& Lost)
+{
+	std::string Words;
+	FDocument Others = FDocument::array();
+	for (const FDocument& Change : Lost)
+	{
+		if (TextOf(PartOf(Change), "name") == Name)
+		{
+			Words = PartInWords(Changes, Change);
+		}
+		else
+		{
+			Others.push_back(Change);
+		}
+	}
+	Lost = std::move(Others);
+	return Words;
 }
 
 #undef LOCTEXT_NAMESPACE

@@ -34,6 +34,16 @@ test("a column of lines is called as the lines' own model calls it, where that i
   assert.equal(needLine(need('sometimes', 'order_line/unit_price'), { kind: 'form', fields: {} }).words.split('"')[1], 'Unit price in Order line')
 })
 
+test('another screen is named that calls a field what this one called it in any of its places, and not what its lines call it', async () => {
+  const { isWorthSaying, parseXml } = await loadScreens()
+  const shipped = parseXml('<form><field name="reason"/><field name="reason" string="Why"/><field name="order_line"><list><field name="reason" string="Cause"/></list></field></form>')
+  const isSaid = (label, more = {}) => isWorthSaying(need('called', 'reason', { label }), screenOf({ shipped, ...more }))
+  assert.deepEqual(['Why', 'Reason', '', 'Cause', 'Other'].map((label) => isSaid(label)), [true, true, true, false, false])
+  assert.equal(isSaid('', { shipped: parseXml('<form><field name="reason" string="Why"/></form>') }), false, 'it goes by its own name there, and did not here')
+  assert.equal(isSaid('Reason', { shipped: parseXml('<form/>') }), true)
+  assert.equal(isWorthSaying(need('sometimes', 'reason'), screenOf({ shipped })), true)
+})
+
 test('only what is new is asked about, and what stops comes first', async () => {
   const { newNeeds, needsToSay, needLines } = await loadScreens()
   const [times, row, stop] = [need('sometimes', 'reason'), need('not_a_column', 'reason'), need('required', 'order_line', { stops: true, roles: [] })]

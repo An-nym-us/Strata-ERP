@@ -21,6 +21,14 @@ namespace Studio
 		return View.Get("type").AsStr() == PaperKind;
 	}
 
+	// Whether people have had this document: an app brings it, or it was made in Studio and published. Not whether the Print menu
+	// offers it now. `Document`: under Sudo.
+	bool HasBeenPublished(const Strata::FRecordset& Document);
+
+	// What people know a document by, as the Print menu says it; one that does not open goes by the name its view has. `Document`:
+	// under Sudo.
+	std::string TitleOfDocument(const Strata::FRecordset& Document);
+
 	// Refuses a document with something in it that would not be printed as it is meant: a part in the wrong place, a condition that is
 	// not looked at, a way of writing that does not suit the field. What was so in `Shipped`, the XML without the changes, is the
 	// app's and is let be. That it is written to a contact, the engine asks itself. `Holder`: any records of the model, or none.

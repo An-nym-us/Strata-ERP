@@ -83,6 +83,8 @@ export async function openPanel(xml, { kind = 'form', later = () => [], needs = 
   const answers = {
     printed_documents: () => '[]',
     roles: () => '[]',
+    screens_to_open: () => '[]',
+    button_choices: () => '{"documents": [], "texts": [], "letters": "mail"}',
     look([, wanted]) {
       if (refuses(JSON.parse(wanted))) {
         throw new Error('refused')

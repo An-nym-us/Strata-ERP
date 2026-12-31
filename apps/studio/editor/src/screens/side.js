@@ -22,7 +22,7 @@ import ScreenSettings from './ScreenSettings.vue'
 import ScreenXml from './ScreenXml.vue'
 import { comesAfter, decidedLines } from './after.js'
 import { asker } from './asking.js'
-import { deedOf, isWork, offerFor, offersOf } from './buttons.js'
+import { NO_LEAD, deedOf, isWork, offerFor, offersOf } from './buttons.js'
 import { insteadOf, isAbout, madeAs, putBack, remade, saidOnScreens, sentences, withWhen, without } from './changes.js'
 import { documentsOf } from './documents.js'
 import { pictureFor } from './fields.js'
@@ -103,9 +103,9 @@ function buttonsOf(screen) {
   let learning = null
   async function offersNow() {
     const { thing } = screen.draft
-    const told = JSON.parse(await call('screens_to_open', [thing]))
+    const [told, more] = await Promise.all(['screens_to_open', 'button_choices'].map(async (method) => JSON.parse(await call(method, [thing]))))
     if (screen.draft.thing === thing) {
-      screen.offers = offersOf(state.menus, told)
+      Object.assign(screen, { offers: offersOf(state.menus, told), printable: more.documents, texts: more.texts, letters: more.letters })
     }
   }
   const learnOffers = () => {
@@ -135,7 +135,7 @@ function buttonsOf(screen) {
   }
   const forget = () => {
     learning = null
-    screen.offers = []
+    Object.assign(screen, { offers: [], printable: [], texts: [], letters: '' })
   }
   return { learnOffers, learnLabels, learnWork, forget }
 }
@@ -224,6 +224,9 @@ export function side() {
     typing: null, // the home of the one that is given another name where it stands
     roles: [], // [{ key, name }]
     offers: [], // what a button of this screen can open (buttons.js), once learnOffers was asked
+    printable: [], // the documents one can print, from then on too: [{ key, name }]
+    texts: [], // those a letter can begin with, in the same way
+    letters: '', // why no letter can be written here: 'mail' or 'messages', '' for no such reason
     labels: {}, // what the fields of other models are called: model -> name -> label (learnLabels)
     version: 0, // goes up when the screen is drawn anew
     onCanvas: null, // while it is drawn: { isDrawn(node), isFromRight() }, by pointing.js
@@ -355,15 +358,15 @@ export function side() {
     learnOffers: buttons.learnOffers,
     learnLabels: buttons.learnLabels,
     // What a new element does, as a sentence; '' for one that is only there to be seen.
-    deed: (made) => (made.tag === 'button' ? deedOf(made, screen.offers, (model, field) => screen.labels[model]?.[field] || field) : ''),
-    // The button that is picked does this from now on. One that opens what belongs to the record stands elsewhere than one that
-    // opens a screen: with its words and its roles it goes there.
+    deed: (made) => (made.tag === 'button' ? deedOf(made, screen, (model, field) => screen.labels[model]?.[field] || field) : ''),
+    // The button that is picked does this from now on. One that opens what belongs to the record stands elsewhere than the
+    // others: with its words and its roles it goes there.
     setWork(work) {
       const { picked } = screen
       const { ask, does } = madeAs(screen.wanted(), picked)
       const element = { tag: 'button', name: picked.name, ...work, ...(ask ? { ask } : {}) }
-      const site = does === work.does ? null : siteFor(screen, element)
-      screen.change((changes) => (site ? insteadOf(putIn(putBack(changes, picked), element, site), changes, picked) : remade(changes, picked, work)))
+      const site = [does, work.does].filter((one) => one === 'linked').length === 1 ? siteFor(screen, element) : null
+      screen.change((changes) => (site ? insteadOf(putIn(putBack(changes, picked), element, site), changes, picked) : remade(changes, picked, { ...NO_LEAD, ...work })))
     },
     takeOff() {
       const { picked } = screen

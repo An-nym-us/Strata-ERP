@@ -5,12 +5,16 @@
 #include "Conditions.h"
 #include "FieldKinds.h"
 #include "Layer.h"
+#include "Paper.h"
 #include "ScreenFields.h"
+#include "ScreenWords.h"
 #include "Windows.h"
 
 #include <Strata/Base.h>
 
 #include <algorithm>
+#include <array>
+#include <functional>
 #include <tuple>
 
 #define LOCTEXT_NAMESPACE "Studio"
@@ -19,7 +23,28 @@ using namespace Strata;
 
 namespace
 {
-	constexpr size_t MostButtons = 20;      // on one screen
+	constexpr size_t MostButtons = 20;  // on one screen
+	constexpr size_t MostChoices = 200; // of what a button can print, and of what it can write
+
+	// What a button can do, with the member that says where it leads and another one it may say, beside those every button may.
+	struct FWork
+	{
+		std::string_view Does;
+		const char* Lead = "";
+		std::string_view More;
+		bool bInBar = false; // the bar at the top is its only place
+	};
+	constexpr std::array<FWork, 4> Works{{
+		{.Does = "open", .Lead = "action", .More = "main", .bInBar = false},
+		{.Does = "linked", .Lead = "action", .More = "field", .bInBar = false},
+		{.Does = "prints", .Lead = "document", .More = "main", .bInBar = true},
+		{.Does = "letter", .Lead = "text", .More = "main", .bInBar = true},
+	}};
+
+	constexpr const char* ViewModel = "ir.ui.view";
+	// Mail's: Studio does not need that app, so it is asked first whether it is there.
+	constexpr const char* TextModel = "mail.template";
+
 	constexpr size_t LongestQuestion = 300; // characters
 	constexpr size_t LongestWords = 60;     // characters on a button
 
@@ -62,15 +87,70 @@ namespace
 		return Out;
 	}
 
+	// The document a button prints or sends along, none where it is gone or none is said.
+	FRecordset DocumentIn(const FEnv& System, const Studio::FButton& Button)
+	{
+		return Button.Document.is_null() ? System[ViewModel] : Studio::RecordCalled(System, ViewModel, Button.Document);
+	}
+
+	// The window, the document or the text a button leads to, none where it is gone.
+	FRecordset NamedIn(const FEnv& System, const Studio::FButton& Button)
+	{
+		if (Button.Does == "letter")
+		{
+			return System.HasModel(TextModel) ? Studio::RecordCalled(System, TextModel, Button.Text) : System[ViewModel];
+		}
+		return Button.Does == "prints" ? DocumentIn(System, Button) : Studio::WindowCalled(System, Button.Action);
+	}
+
+	// Whether a view is a document of the records a screen shows that people can print, for whoever `Env` works for. One that is not in the
+	// Print menu any more is there: the button is the way to it.
+	bool IsDocumentFor(const FEnv& Env, const FRecordset& View, const FRecordset& Document)
+	{
+		return !Document.IsEmpty() && Studio::IsPaper(Document) && Document.Related("inherit_id").IsEmpty() && Studio::HasBeenPublished(Document) &&
+		       Studio::TextIn(Document, "model") == Studio::TextIn(View, "model") && Studio::MayRead(Env, Studio::TextIn(View, "model"));
+	}
+
+	// The ready-made texts for the records a screen shows that whoever `Env` works for may read; none where they may not read the records.
+	FRecordset TextsOf(const FEnv& Env, const FRecordset& View)
+	{
+		const std::string Model = Studio::TextIn(View, "model");
+		if (!Env.HasModel(TextModel) || !Studio::MayRead(Env, TextModel) || !Studio::MayRead(Env, Model))
+		{
+			return Env[ViewModel].Browse({});
+		}
+		return Base::Search(Env[TextModel], FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = Model}}.OrderBy("name, id"));
+	}
+
 	bool IsThere(const FEnv& Env, const FRecordset& View, const Studio::FButton& Button)
 	{
-		const FRecordset Window = Studio::WindowCalled(View.Env(), Button.Action);
+		const FRecordset Window = NamedIn(View.Env(), Button);
+		if (Button.Does == "prints")
+		{
+			return IsDocumentFor(Env, View, Window);
+		}
+		if (Button.Does == "letter")
+		{
+			const std::vector<st_id> Texts = TextsOf(Env, View).Ids();
+			return !Window.IsEmpty() && std::ranges::find(Texts, Window.Id()) != Texts.end() && (Button.Document.is_null() || IsDocumentFor(Env, View, DocumentIn(View.Env(), Button)));
+		}
 		if (!Studio::IsWindowFor(Env, Window) || !Studio::IsOfNoRecord(Window))
 		{
 			return false;
 		}
 		const std::vector<std::string> Links = Button.Field.empty() ? std::vector<std::string>() : LinksTo(Env, Window, Studio::TextIn(View, "model"));
 		return Button.Field.empty() || std::ranges::find(Links, Button.Field) != Links.end();
+	}
+
+	// `Named`: what NamedIn or the window made for the button gives.
+	Studio::FLead LeadTo(const Studio::FButton& Button, const FRecordset& Named)
+	{
+		if (Button.Does == "letter")
+		{
+			const FRecordset Along = DocumentIn(Named.Env(), Button);
+			return {.Type = "email", .Number = Named.Id(), .Document = Along.IsEmpty() ? 0 : Along.Id()};
+		}
+		return {.Type = Button.Does == "prints" ? "print" : "action", .Number = Named.Id(), .Document = 0};
 	}
 
 	// Whether a version that was published had this button, doing the same.
@@ -80,12 +160,47 @@ namespace
 		{
 			const std::vector<Studio::FButton> Had = Studio::ButtonsIn(Studio::Parsed(Version.Get("content").AsStr()));
 			if (std::ranges::any_of(Had, [&](const Studio::FButton& One)
-			{ return std::tie(One.Name, One.Action, One.Field) == std::tie(Button.Name, Button.Action, Button.Field); }))
+			{ return std::tie(One.Name, One.Does, One.Action, One.Document, One.Text, One.Field) == std::tie(Button.Name, Button.Does, Button.Action, Button.Document, Button.Text, Button.Field); }))
 			{
 				return true;
 			}
 		}
 		return false;
+	}
+
+	// The first of these records as somebody can choose among them: by the name an app gave each, or its number, and what people know it by.
+	Studio::FDocument ChoicesOf(const FEnv& System, const FRecordset& Records, const std::function<std::string(const FRecordset&)>& Called)
+	{
+		std::map<st_id, std::string> Keys = Studio::KeysOf(System, Records.Model());
+		Studio::FDocument Out = Studio::FDocument::array();
+		for (const FRecordset&& One : Records)
+		{
+			if (Out.size() < MostChoices)
+			{
+				const std::string& Key = Keys[One.Id()];
+				Out.push_back({{"key", Key.empty() ? Studio::FDocument(One.Id()) : Studio::FDocument(Key)}, {"name", Called(One)}});
+			}
+		}
+		return Out;
+	}
+
+	// ---- where a button has to stand ----
+
+	// What a button stands in, as a step of an XPath, that is said to be the main one or given a picture; empty for any other change.
+	std::string PlaceNeeded(const Studio::FDocument& Change)
+	{
+		const std::string Attribute = Studio::TextOf(Change, "do") == "set" ? Studio::TextOf(Change, "attribute") : std::string();
+		if (Attribute == "main")
+		{
+			return "header";
+		}
+		return Attribute == "icon" ? "div[@name='button_box']" : "";
+	}
+
+	// The role that shows on a screen where the button of such a change ends up.
+	std::string MarkOfLook(size_t At)
+	{
+		return "studio.looks." + std::to_string(At) + ".";
 	}
 
 	// ---- the windows made for buttons ----
@@ -117,19 +232,28 @@ namespace
 Studio::FButton Studio::ButtonIn(const FDocument& New)
 {
 	const std::string Does = TextOf(New, "does");
-	const bool bLinked = Does == "linked";
+	const auto Work = std::ranges::find(Works, Does, &FWork::Does);
+	if (Work == Works.end())
+	{
+		RefuseChange();
+	}
 	for (const auto& Member : New.items())
 	{
 		const std::string& Key = Member.key();
-		if (Key != "tag" && Key != "name" && Key != "does" && Key != "action" && Key != "ask" && Key != (bLinked ? "field" : "main"))
+		if (Key != "tag" && Key != "name" && Key != "does" && Key != "ask" && Key != Work->Lead && Key != Work->More && !(Key == "document" && Does == "letter"))
 		{
 			RefuseChange();
 		}
 	}
-	const FDocument* const Action = MemberOf(New, "action");
+	const auto Said = [&](const char* const Key)
+	{
+		const FDocument* const Found = MemberOf(New, Key);
+		return Found ? *Found : FDocument();
+	};
 	const FDocument* const Main = MemberOf(New, "main");
-	FButton Out{TextOf(New, "name"), Action ? *Action : FDocument(), TextOf(New, "field"), TextOf(New, "ask"), MemberOf(New, "ask") != nullptr, Main && *Main == true};
-	if ((!bLinked && Does != "open") || !IsReference(Out.Action) || (Main && !Main->is_boolean()) || (bLinked && !IsPlainName(Out.Field)))
+	const FDocument* const Along = MemberOf(New, "document");
+	FButton Out{.Name = TextOf(New, "name"), .Does = Does, .Action = Said("action"), .Document = Said("document"), .Text = Said("text"), .Field = TextOf(New, "field"), .Ask = TextOf(New, "ask"), .bAsks = MemberOf(New, "ask") != nullptr, .bMain = Main && *Main == true};
+	if (!IsReference(Said(Work->Lead)) || (Along && !IsReference(*Along)) || (Main && !Main->is_boolean()) || (Does == "linked" && !IsPlainName(Out.Field)))
 	{
 		RefuseChange();
 	}
@@ -174,20 +298,75 @@ void Studio::RequireButtons(const FEnv& Env, const FRecordset& View, const FDocu
 	{
 		if (!IsThere(View.Env(), View, Button) || (!IsThere(Env, View, Button) && !WasPublished(View, Button)))
 		{
-			throw FError(LOCTEXT("OpensNothing", "What this button is to open is not there."));
+			throw FError(LOCTEXT("OpensNothing", "What this button is to open or print is not there."));
 		}
 	}
+}
+
+bool Studio::PrintsOneOf(const FDocument& Changes, const FRecordset& Documents)
+{
+	return std::ranges::any_of(ButtonsIn(Changes), [&](const FButton& Button)
+	{ return !(DocumentIn(Documents.Env(), Button) & Documents).IsEmpty(); });
+}
+
+std::vector<std::string> Studio::LeadingNowhere(const FRecordset& View, const FDocument& Changes, std::string_view Does)
+{
+	std::vector<std::string> Out;
+	for (const FButton& Button : ButtonsIn(Changes))
+	{
+		if (Button.Does == Does && !IsThere(View.Env(), View, Button))
+		{
+			Out.push_back(Button.Name);
+		}
+	}
+	return Out;
 }
 
 void Studio::RequireButtonPlaces(const std::string& Arch, const FDocument& Changes)
 {
 	for (const FButton& Button : ButtonsIn(Changes))
 	{
-		if (!IsButtonInPlace(Arch, Button.Name))
+		if (!IsButtonInPlace(Arch, Button.Name, std::ranges::find(Works, Button.Does, &FWork::Does)->bInBar))
 		{
 			RefuseChange();
 		}
+		if (Button.Does == "letter" && !HasMessages(Arch))
+		{
+			throw FError(LOCTEXT("LetterNeeds", "A letter needs the messages on this form."));
+		}
 	}
+}
+
+bool Studio::SayLooks(const FDocument& Changes)
+{
+	return std::ranges::any_of(Changes, [](const FDocument& Change)
+	{ return !PlaceNeeded(Change).empty(); });
+}
+
+Studio::FDocument Studio::LooksOutOfPlace(const FLook& Look, const FDocument& Changes)
+{
+	FDocument Out = FDocument::array();
+	if (!SayLooks(Changes)) // untested (always so): it only spares one more look at the screen
+	{
+		return Out;
+	}
+	FDocument Marked = Changes; // a button may be moved after that was said of it: so each asks for a role
+	for (size_t At = 0; At < Changes.size(); ++At)
+	{
+		if (!PlaceNeeded(Changes[At]).empty())
+		{
+			Marked[At] = Marking(Changes[At], MarkOfLook(At));
+		}
+	}
+	const std::string Arch = Look(Marked);
+	for (size_t At = 0; At < Changes.size(); ++At)
+	{
+		if (const std::string Needed = PlaceNeeded(Changes[At]); !Needed.empty() && !AreAllIn(Arch, MarkOfLook(At), Needed))
+		{
+			Out.push_back(Changes[At]);
+		}
+	}
+	return Out;
 }
 
 void Studio::RequireWords(const FDocument& Changes)
@@ -224,36 +403,62 @@ Studio::FDocument Studio::OpenableFrom(const FEnv& Env, const FRecordset& View)
 	return Out;
 }
 
-std::map<std::string, int64_t> Studio::WriteActions(const FRecordset& View, const FDocument& Changes)
+// review: this and TextsFor: what somebody is told here of a screen whose records they may not read; IsDocumentFor asks that of every
+// document, TextsOf of all texts together, which it reads with the rights of whoever asks
+Studio::FDocument Studio::PrintableFrom(const FEnv& Env, const FRecordset& View)
+{
+	const FDomain OfScreen{{.Field = "model", .OperatorCode = ST_EQ, .Value = View.Get("model")}, {.Field = "type", .OperatorCode = ST_EQ, .Value = PaperKind}, {.Field = "inherit_id", .OperatorCode = ST_EQ, .Value = FValue()}};
+	const FRecordset Documents = Base::Search(View.Env()[ViewModel], FDomain(OfScreen).OrderBy("priority, id").WithArchived()).Filtered([&](const FRecordset& Document)
+	{ return IsDocumentFor(Env, View, Document); });
+	return ChoicesOf(View.Env(), Documents, TitleOfDocument);
+}
+
+Studio::FDocument Studio::TextsFor(const FEnv& Env, const FRecordset& View)
+{
+	return ChoicesOf(View.Env(), TextsOf(Env, View), [](const FRecordset& Text)
+	{ return TextIn(Text, "name"); });
+}
+
+std::string Studio::WhyNoLetter(const FRecordset& View)
+{
+	if (!View.Env().HasModel(TextModel))
+	{
+		return "mail";
+	}
+	return HasMessages(ShownOf(View)) ? "" : "messages";
+}
+
+Studio::FLeads Studio::WriteActions(const FRecordset& View, const FDocument& Changes)
 {
 	FRecordset Left = ButtonsOn(View); // rows no button was found for yet
-	std::map<std::string, int64_t> Out;
+	FLeads Out;
 	for (const FButton& Button : ButtonsIn(Changes))
 	{
-		const FRecordset Window = WindowCalled(View.Env(), Button.Action);
-		if (Button.Field.empty())
+		const FRecordset Named = NamedIn(View.Env(), Button);
+		if (Button.Does != "linked")
 		{
-			Out[Button.Name] = Window.Id();
+			Out.emplace(Button.Name, LeadTo(Button, Named));
 			continue;
 		}
 		const FRecordset Row = RowOf(Left, Button.Name);
 		Left = Left - Row;
-		Out[Button.Name] = WriteWindow(View, Row, Button.Name, WindowLike(Window, TextIn(Window, "name"), LinkedDomain(Window, Button.Field), LinkedContext(Window, Button.Field)));
+		const int64_t Number = WriteWindow(View, Row, Button.Name, WindowLike(Named, TextIn(Named, "name"), LinkedDomain(Named, Button.Field), LinkedContext(Named, Button.Field)));
+		Out.emplace(Button.Name, FLead{.Type = "action", .Number = Number});
 	}
 	DropButtons(Left);
 	return Out;
 }
 
-std::map<std::string, int64_t> Studio::KnownActions(const FRecordset& View, const FDocument& Changes)
+Studio::FLeads Studio::KnownActions(const FRecordset& View, const FDocument& Changes)
 {
 	const FRecordset Rows = ButtonsOn(View);
-	std::map<std::string, int64_t> Out;
+	FLeads Out;
 	for (const FButton& Button : ButtonsIn(Changes))
 	{
-		const FRecordset Window = Button.Field.empty() ? WindowCalled(View.Env(), Button.Action) : CopiesOf(RowOf(Rows, Button.Name));
-		if (!Window.IsEmpty())
+		const FRecordset Named = Button.Does == "linked" ? CopiesOf(RowOf(Rows, Button.Name)) : NamedIn(View.Env(), Button);
+		if (!Named.IsEmpty())
 		{
-			Out[Button.Name] = Window.Id();
+			Out.emplace(Button.Name, LeadTo(Button, Named));
 		}
 	}
 	return Out;

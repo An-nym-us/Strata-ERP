@@ -20,6 +20,7 @@
 #include <Strata/Base.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -71,6 +72,13 @@ namespace
 		return Arch;
 	}
 
+	// How a screen is written with other changes, for KeptThings.h and Buttons.h.
+	Studio::FLook LookOf(const FRecordset& View)
+	{
+		return [View](const Studio::FDocument& Tried)
+		{ return TriedLayer(View, Studio::LayerOf(Tried, Studio::TextIn(View, "type")), Studio::WholeWithRoles); };
+	}
+
 	// The same as Studio's changes leave it, refused where a button or a part of a document stands in the wrong place. `ForNone`: the
 	// layer where there are no changes.
 	std::string TriedLook(const FRecordset& View, const Studio::FDocument& Changes, const std::string& ForNone = "")
@@ -83,6 +91,10 @@ namespace
 			Studio::RequirePrinted(View.Env()[Model], Shipped, Arch);
 		}
 		Studio::RequireButtonPlaces(Arch, Changes);
+		if (!Studio::LooksOutOfPlace(LookOf(View), Changes).empty())
+		{
+			Studio::RefuseChange();
+		}
 		return Arch;
 	}
 
@@ -145,6 +157,11 @@ namespace
 		[[nodiscard]] bool IsUndecided() const noexcept
 		{
 			return bUndecided;
+		}
+		// How often the screen might still have been tried.
+		[[nodiscard]] size_t StillAllowed() const noexcept
+		{
+			return TriesLeft;
 		}
 
 	private:
@@ -293,16 +310,10 @@ namespace
 		return Out;
 	}
 
-	// How a screen is written with other changes, for KeptThings.h.
-	Studio::FLook LookOf(const FRecordset& View)
-	{
-		return [View](const Studio::FDocument& Tried)
-		{ return TriedLayer(View, Studio::LayerOf(Tried, Studio::TextIn(View, "type")), Studio::WholeWithRoles); };
-	}
-
 	// What a person is to look at, in words, empty for nothing: what is kept because it is new, and what of the changes has no place.
 	// What keeps something by a number alone is not counted among that: it is remembered, and kept wherever it stands (KeptThings.h).
-	std::string ToLookAt(const Studio::FDocument& Changes, const std::vector<std::string>& Unsure, Studio::FDocument Lost)
+	// A button whose document is gone is told by itself. `View`: under Sudo.
+	std::string ToLookAt(const FRecordset& View, const Studio::FDocument& Changes, const std::vector<std::string>& Unsure, Studio::FDocument Lost)
 	{
 		std::erase_if(Lost.get_ref<Studio::FDocument::array_t&>(), [](const Studio::FDocument& Change)
 		{ return Studio::AnyKeptByNumber(Studio::FDocument::array({Change})); });
@@ -310,6 +321,19 @@ namespace
 		if (!Unsure.empty())
 		{
 			Words = FLocText::Format(LOCTEXT("KeptToBeSafe", "An app changed this screen after something on it was kept to some roles, and Studio cannot tell for sure what that is now. To be safe, whoever does not have those roles does not see this either: {0}. Look whether that is right, and publish the screen again."), Studio::Listed(Unsure));
+		}
+		const std::array<std::pair<std::string_view, FLocText>, 2> Nowhere{{
+			{"prints", LOCTEXT("PrintsNothing", "{0}: what it prints is not there.")},
+			{"letter", LOCTEXT("WritesNothing", "{0}: the text or the document of its letter is not there.")},
+		}};
+		for (const auto& [Does, Told] : Nowhere)
+		{
+			std::vector<std::string> Named;
+			for (const std::string& Name : Studio::LeadingNowhere(View, Lost, Does))
+			{
+				Named.push_back(Studio::TakeLostButton(Changes, Name, Lost));
+			}
+			Words += Named.empty() ? "" : (Words.empty() ? "" : " ") + FLocText::Format(Told, Studio::Listed(Named));
 		}
 		if (!Lost.empty())
 		{
@@ -336,11 +360,25 @@ namespace
 	FStands StandingOn(const FRecordset& View, const FRecordset& Version, size_t MostTries = std::numeric_limits<size_t>::max(), bool bSettled = false)
 	{
 		const Studio::FDocument Changes = Studio::Parsed(Version.Get("content").AsStr());
-		FFittedChanges Fitted = FittedChanges(View, Changes, MostTries);
+		size_t TriesLeft = MostTries; // for all moves together
+		const Studio::FFoundMoves Found = Studio::WithMovesFound(LookOf(View), Changes, ThingsOf(Version), [&](const Studio::FDocument& Some)
+		{
+			const size_t Most = std::min(TriesLeft, 2 * Some.size());
+			const FFitting Fitting(View, Some, Most);
+			TriesLeft -= Most - Fitting.StillAllowed();
+			return Fitting.IsUndecided() ? Studio::FDocument() : Fitting.Kept();
+		});
+		FFittedChanges Fitted = FittedChanges(View, Found.Changes, MostTries);
+		Fitted.Lost.insert(Fitted.Lost.end(), Found.Lost.begin(), Found.Lost.end());
 		const std::string Kind = Studio::TextIn(View, "type");
-		const bool bAll = Fitted.Changes == Changes;
+		const bool bAll = Fitted.Changes == Found.Changes && Found.Lost.empty();
 		Studio::FSafeChanges Safe = Studio::WithThingsKept(LookOf(View), {.Kind = Kind, .Changes = std::move(Fitted.Changes), .Lost = std::move(Fitted.Lost), .Things = ThingsOf(Version), .bAll = bAll, .bSettled = bSettled});
-		return {.Now = {{"content", Safe.Changes}, {"unsure", ToLookAt(Changes, Safe.Unsure, std::move(Safe.Lost))}}, .Things = std::move(Safe.Things)};
+		// What was said of a button is on that one again, which an app may have put elsewhere.
+		const Studio::FDocument Elsewhere = Studio::LooksOutOfPlace(LookOf(View), Safe.Changes);
+		std::erase_if(Safe.Changes.get_ref<Studio::FDocument::array_t&>(), [&](const Studio::FDocument& Change)
+		{ return std::ranges::find(Elsewhere, Change) != Elsewhere.end(); });
+		Safe.Lost.insert(Safe.Lost.end(), Elsewhere.begin(), Elsewhere.end());
+		return {.Now = {{"content", Safe.Changes}, {"unsure", ToLookAt(View, Changes, Safe.Unsure, std::move(Safe.Lost))}}, .Things = std::move(Safe.Things)};
 	}
 
 	// By what a notice about a screen is known.
@@ -399,6 +437,13 @@ namespace
 		return Things.contains("since");
 	}
 
+	// Whether a version is what people have, with a button that gets a letter ready: its text may be deleted where Studio is not asked.
+	bool IsOutWithLetters(const FRecordset& Version)
+	{
+		return Version.Get("state").AsStr() == "published" && std::ranges::any_of(Studio::ButtonsIn(Studio::Parsed(Version.Get("content").AsStr())), [](const Studio::FButton& Button)
+		{ return Button.Does == "letter"; });
+	}
+
 	// Brings what is known of a version, and the layer of one that is published, up to the screen as it is now. `bSettled`: by the
 	// scheduled action, once all is saved.
 	void FitVersion(const FRecordset& View, const FRecordset& Version, bool bSettled = false)
@@ -432,6 +477,25 @@ namespace
 	FRecordset VersionsInUse(const FRecordset& View)
 	{
 		return Base::Search(View.Env()["studio.screen"], {{.Field = "view_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(View.Id())}, {.Field = "state", .OperatorCode = ST_NE, .Value = "past"}});
+	}
+
+	// The screens with a button that prints one of these views, in what is published or in somebody's draft.
+	FRecordset PrintingOneOf(const FRecordset& Views)
+	{
+		const FRecordset Papers = Views.Sudo().Filtered(Studio::IsPaper); // access: OnUnlink asked for the right to delete them; nothing of the screens is told
+		FRecordset Out = Papers.Browse({});
+		if (Papers.IsEmpty()) // untested (always so): no button prints none; it only spares the search
+		{
+			return Out;
+		}
+		for (const FRecordset& Screen : AllArranged(Papers.Env()))
+		{
+			for (const FRecordset&& Version : VersionsInUse(Screen))
+			{
+				Out = Studio::PrintsOneOf(Studio::Parsed(Version.Get("content").AsStr()), Papers) ? Out | Screen : Out;
+			}
+		}
+		return Out;
 	}
 
 	// Reads each of these screens' drafts and what is published anew, in the transaction of the app's change, and writes the layer
@@ -495,7 +559,7 @@ void FStudioScreen::PutInPlace_Implementation(int64_t View, std::string_view Cha
 	const FRecordset Screen = ScreenCalled(View);
 	const Studio::FDocument Read = Studio::Parsed(Changes);
 	Studio::RequireWords(Read);
-	if (!Studio::ButtonsIn(Read).empty()) // untested (always so): it only spares trying the screen once more
+	if (!Studio::ButtonsIn(Read).empty() || Studio::SayLooks(Read)) // untested (always so): it only spares trying the screen once more
 	{
 		TriedLook(Screen, Read); // refuses a button in the wrong place; not after the layer is on, as a later view may move it
 	}
@@ -594,7 +658,8 @@ void FStudioScreen::TellOfScreens_Implementation()
 		}
 		for (const FRecordset&& Version : VersionsInUse(View))
 		{
-			if (HasMoreSince(ThingsOf(Version))) // no other: a draft with a change that had no place when it was kept stays whole
+			// No other: a draft with a change that had no place when it was kept stays whole.
+			if (HasMoreSince(ThingsOf(Version)) || IsOutWithLetters(Version))
 			{
 				FitVersion(View, Version, true);
 			}
@@ -637,6 +702,14 @@ std::string FStudioScreen::Openable_Implementation(int64_t View)
 	return Studio::OpenableFrom(Env(), ScreenCalled(View)).dump();
 }
 
+std::string FStudioScreen::ButtonChoices_Implementation(int64_t View)
+{
+	RequireEditor(View);
+	const FRecordset Screen = ScreenCalled(View);
+	const Studio::FDocument Choices{{"documents", Studio::PrintableFrom(Env(), Screen)}, {"texts", Studio::TextsFor(Env(), Screen)}, {"letters", Studio::WhyNoLetter(Screen)}};
+	return Choices.dump();
+}
+
 std::string FStudioScreen::NeededBy_Implementation(int64_t View, std::string_view Changes)
 {
 	const Studio::FDocument Read = ReadChanges(View, Changes);
@@ -674,7 +747,7 @@ std::string FStudioScreen::Roles_Implementation()
 bool FStudioView::OnUnlink_Implementation(FSuper Super)
 {
 	CheckAccess(EPerm::Unlink); // first: what follows is done as the system
-	const FRecordset Arranged = ArrangedOf(*this) - *this;
+	const FRecordset Arranged = (ArrangedOf(*this) | PrintingOneOf(*this)) - *this;
 	const FRecordset Layers = Studio::LayersOn(*this) - *this; // what is taken away along with its screen is not taken away twice
 	if (!Layers.IsEmpty())
 	{
@@ -686,7 +759,7 @@ bool FStudioView::OnUnlink_Implementation(FSuper Super)
 		TellOfScreen(Going, "");
 	}
 	const bool bGone = Super();
-	FitLayers(Arranged);
+	FitLayers(Arranged); // asked for before: what is gone is found by no name
 	return bGone;
 }
 

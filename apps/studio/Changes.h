@@ -17,10 +17,11 @@ namespace Studio
 	//   {"do": "add", "new": {"tag": "group", "name": "studio_k3f9"}, "where": ..., "at": <place>}
 	//       a field of the screen's model, or an empty group, tabs, tab or heading, whose name begins with studio_. A new filter of a search says
 	//       more: "conditions": [["state", "=", "sale"]] (Conditions.h) or "group_by": "date_order:month". So does a button of a
-	//       form: what it does (Buttons.h). It stands in the bar at the top or in the box of smart buttons (RequireButtonPlaces),
-	//       and the editor gives a form without one the bar, {"tag": "header", "name": "studio_..."} in a form, or the box,
-	//       {"tag": "box"} in a form or its sheet. An app may bring its own later, so two are not refused. For these alone "where"
-	//       may be "first" as well: before all that is in there
+	//       form: what it does, "open", "linked", "prints" or "letter" (Buttons.h). It stands in the bar at the top or in the box of
+	//       smart buttons, one that prints or writes in the bar alone, and one that writes needs the messages on the form
+	//       (RequireButtonPlaces). The editor gives a form without one the bar,
+	//       {"tag": "header", "name": "studio_..."} in a form, or the box, {"tag": "box"} in a form or its sheet. An app may bring its
+	//       own later, so two are not refused. For these alone "where" may be "first" as well: before all that is in there
 	//   {"do": "set", "what": <place>, "attribute": "string", "value": "Our words"}     an empty value takes the attribute away
 	//   {"do": "remove", "what": <place>}      a field or a filter: a chart is not drawn from it, a search does not offer it. On
 	//       other screens the editor hides it instead, so that what an app hangs on it still finds it
@@ -37,7 +38,14 @@ namespace Studio
 	// A new column is put "inside" such a list, or beside a column of it; a column never leaves its list. Lines within lines have no place.
 	//
 	// "set" says words, what a chart is drawn from, and what stands in Settings of Changes.cpp: how a field looks ("widget"), whether
-	// people type in the rows ("editable"), whether "New" is there ("create"). For what is so only at times there is:
+	// people type in the rows ("editable"), whether "New" is there ("create"). Of a button it says three things more:
+	//   {"do": "set", "what": <button>, "attribute": "help", "value": "Asks the warehouse"}     what is seen when the mouse rests on it:
+	//       one line of at most 200 characters. An empty one shows none where the app has one
+	//   {"do": "set", "what": <button>, "attribute": "icon", "value": "truck"}     its picture, one of those the client draws; only in
+	//       the box of smart buttons (LooksOutOfPlace in Buttons.h). An empty one takes away what the app says of it
+	//   {"do": "set", "what": <button>, "attribute": "main", "value": "1"}     it stands out from the others, "0": it does not; only in
+	//       the bar at the top. No attribute of that name is written: the class btn-primary comes, or that and oe_highlight go
+	// For what is so only at times there is:
 	//   {"do": "when", "what": <place>, "attribute": "invisible" | "required" | "readonly",
 	//    "rules": [["state", "in", ["cancel"]], ["amount", ">", 5]], "any": false, "beside": true}
 	//       "invisible" says when the thing is SHOWN, the other two when the field is so. One to five rules about fields of the same
@@ -63,11 +71,20 @@ namespace Studio
 
 	inline constexpr size_t MostChanges = 1000; // an element of a view holds no more than this, and each change is one within <data>
 
+	// What a button leads to, as a view says it.
+	struct FLead
+	{
+		std::string Type;     // "action": it opens a window; "print": it prints a document; "email": it gets a letter ready
+		int64_t Number = 0;   // of that window or document, or of the text the letter begins with
+		int64_t Document = 0; // that goes with a letter; none for 0
+	};
+	using FLeads = std::map<std::string, FLead>;
+
 	// The XML of the inheriting view that makes these changes, empty for none. A change that is not one of the above is refused.
 	// `Kind`: of the view that is changed ("form", "document"), which decides which of them there are.
-	// `Opens`: the number of the window each new button opens, by the button's name (WriteActions in Buttons.h). It is said
-	// last, so that every change finds the button by its name; without it, to try or to look at the screen, the button does nothing.
-	std::string LayerOf(const FDocument& Changes, std::string_view Kind, const std::map<std::string, int64_t>& Opens = {});
+	// `Leads`: what each new button leads to, by the button's name (WriteActions in Buttons.h). It is said last, so that every
+	// change finds the button by its name; without it, to try or to look at the screen, the button does nothing.
+	std::string LayerOf(const FDocument& Changes, std::string_view Kind, const FLeads& Leads = {});
 
 	[[noreturn]] void RefuseChange();
 

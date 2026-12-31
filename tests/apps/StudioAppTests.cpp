@@ -534,7 +534,7 @@ namespace
 			{"studio.dashboard", {{"copy_dashboard", {1, "x"}}, {"make_dashboard", {"{}"}}, {"own_dashboards", {}}, {"places_for_dashboards", {}}, {"put_dashboard_back", {1}}, {"take_dashboard_away", {1, "x"}}, {"take_dashboard_down", {1}}}},
 			{"studio.dashboard.version", {{"lost_in_dashboard", {1, "{}"}}}},
 			{"studio.entry", {}},
-			{"studio.screen", {{"after", {1, "[]"}}, {"drop_printed_document", {1}}, {"fitting", {1, "[]"}}, {"look", {1, "[]"}}, {"make_printed_document", {"res.partner", "x"}}, {"needed_by", {1, "[]"}}, {"printed_documents", {"res.partner"}}, {"roles", {}}, {"screens_to_open", {1}}, {"written", {1, "[]"}}}}};
+			{"studio.screen", {{"after", {1, "[]"}}, {"button_choices", {1}}, {"drop_printed_document", {1}}, {"fitting", {1, "[]"}}, {"look", {1, "[]"}}, {"make_printed_document", {"res.partner", "x"}}, {"needed_by", {1, "[]"}}, {"printed_documents", {"res.partner"}}, {"roles", {}}, {"screens_to_open", {1}}, {"written", {1, "[]"}}}}};
 		for (const char* const Versions : {"studio.app.version", "studio.automation.version", "studio.dashboard.version", "studio.screen"})
 		{
 			Out[Versions].insert({{"content_of", {1, 1}}, {"drop_draft", {1, ""}}, {"keep_draft", {1, "{}", 0, ""}}, {"publish", {1, "", 0}}, {"work_on", {1}}});

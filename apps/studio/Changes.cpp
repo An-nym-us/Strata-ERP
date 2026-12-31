@@ -4,6 +4,7 @@
 #include "ChangeParts.h"
 #include "Changes.h"
 #include "Conditions.h"
+#include "FieldKinds.h"
 #include "Strata/Sdk.h"
 #include "studio/Documents.h"
 
@@ -37,12 +38,13 @@ namespace Studio
 		constexpr std::array<std::string_view, 15> Chosen{{"bar", "line", "pie", "row", "col", "measure", "hour", "day", "week", "month", "quarter", "year", "asc", "desc", "0"}};
 
 		// What else can be set: an attribute, the tags it is for and the values it takes, with a blank between them. No values: the name of a field.
+		// The pictures are those StatIcon.vue draws; `main` is no attribute of its own (SettingMain).
 		struct FSetting
 		{
 			std::string_view Attribute, Tags, Values;
 		};
 		constexpr std::string_view Screens = "form list kanban calendar gantt";
-		constexpr std::array<FSetting, 12> Settings{{
+		constexpr std::array<FSetting, 14> Settings{{
 			{"editable", "list", "bottom top"},
 			{"create", Screens, "0"},
 			{"edit", Screens, "0"},
@@ -55,7 +57,10 @@ namespace Studio
 			{"column_invisible", "field", "0"}, // to show a column of lines the app hides
 			{"widget", "field", "radio priority state_selection badge statusbar percentpie float_time color_picker many2one_avatar_user many2many_avatar_user remaining_days avatar"},
 			{"precision", "field", "minute hour day"},
+			{"icon", "button", "calendar chart clock cube file link list money moves pencil people plus return tasks ticket trash truck"},
+			{"main", "button", "0 1"},
 		}};
+		constexpr size_t LongestHelp = 200; // characters, of a button
 
 		constexpr std::array<std::string_view, 3> OnPaper{{"document", "title", "p"}}; // the parts only a printed document has
 
@@ -134,8 +139,18 @@ namespace Studio
 		std::string ButtonOf(const FDocument& New)
 		{
 			const FButton Button = ButtonIn(New);
-			const std::string Look = Button.Field.empty() ? Button.bMain ? " class=\"btn-primary\"" : "" : " class=\"oe_stat_button\"";
+			const std::string Look = Button.Does == "linked" ? " class=\"oe_stat_button\"" : Button.bMain ? " class=\"btn-primary\"" : "";
 			return "<button id=\"" + Button.Name + "\" name=\"" + Button.Name + "\" type=\"action\"" + Look + (Button.Ask.empty() ? "" : " confirm=\"" + Escaped(Button.Ask) + "\"") + "/>";
+		}
+
+		// Has a new button lead somewhere, all of it in one change: a view in which it says its kind and no number yet is refused. The kind
+		// is written where it is another one than ButtonOf gives.
+		std::string LeadingOf(const std::string& Name, const FLead& Lead)
+		{
+			const FDocument Place{{"tag", "button"}, {"name", Name}};
+			const std::string Kind = Lead.Type == "action" ? "" : "<attribute name=\"type\">" + Lead.Type + "</attribute>";
+			const std::string Along = Lead.Document == 0 ? "" : "<attribute name=\"document\">" + std::to_string(Lead.Document) + "</attribute>";
+			return Opening(Place, "attributes") + ">" + Kind + "<attribute name=\"name\">" + std::to_string(Lead.Number) + "</attribute>" + Along + "</xpath>";
 		}
 
 		std::string AddOf(const FDocument& Change)
@@ -197,16 +212,31 @@ namespace Studio
 			return bDrawn && ((IsAmong(FieldNames, Attribute) && (Value.empty() || IsPlainName(Value))) || (IsAmong(Choices, Attribute) && (Value.empty() || IsAmong(Chosen, Value))));
 		}
 
+		// Makes a button the main one, or one like the others: by the classes a client knows it by. The others an app wrote stay.
+		std::string SettingMain(const FDocument& Place, const std::string& Value)
+		{
+			if (Value.empty())
+			{
+				RefuseChange();
+			}
+			return Opening(Place, "attributes") + "><attribute name=\"class\" " + (Value == "1" ? "add=\"btn-primary\"" : "remove=\"btn-primary oe_highlight\"") + " separator=\" \"/></xpath>";
+		}
+
 		std::string SetOf(const FDocument& Change)
 		{
 			const std::string Attribute = TextOf(Change, "attribute");
 			const std::string Value = TextOf(Change, "value");
 			const FDocument What = PlaceOf(Change, "what");
-			if (!CanBeSet(TextOf(What, "tag"), Attribute, Value) || (Attribute == "column_invisible" && TextOf(What, "lines").empty()))
+			const std::string Tag = TextOf(What, "tag");
+			if (!CanBeSet(Tag, Attribute, Value) || (Attribute == "column_invisible" && TextOf(What, "lines").empty()))
 			{
 				RefuseChange();
 			}
-			return SettingOf(What, Attribute, Value);
+			if (Tag == "button" && Attribute == "help" && !IsOneLine(Value, LongestHelp))
+			{
+				throw FError(FLocText::Format(LOCTEXT("HelpLong", "The help of a button is one line of at most {0} characters."), LongestHelp));
+			}
+			return Attribute == "main" ? SettingMain(What, Value) : SettingOf(What, Attribute, Value);
 		}
 
 		// Refuses what only a printed document has (PaperChanges.cpp).
@@ -364,7 +394,7 @@ namespace Studio
 		return SettingOf(What, "and_groups", Listed);
 	}
 
-	std::string LayerOf(const FDocument& Changes, std::string_view Kind, const std::map<std::string, int64_t>& Opens)
+	std::string LayerOf(const FDocument& Changes, std::string_view Kind, const FLeads& Leads)
 	{
 		// What says where a button leads is one change more, also while it is only a draft: one that is kept can be published.
 		if (!Changes.is_array() || Changes.size() + ButtonsIn(Changes).size() > MostChanges)
@@ -376,9 +406,9 @@ namespace Studio
 		{
 			Out += Kind == PaperKind ? PaperChangeOf(Change) : ScreenChangeOf(Change);
 		}
-		for (const auto& [Name, Window] : Opens)
+		for (const auto& [Name, Lead] : Leads)
 		{
-			Out += SettingOf({{"tag", "button"}, {"name", Name}}, "name", std::to_string(Window));
+			Out += LeadingOf(Name, Lead);
 		}
 		return Out.empty() ? Out : "<data>" + Out + "</data>";
 	}

@@ -514,7 +514,7 @@ async function panelOfScreen() {
   const [, template] = /<template>([\s\S]*)<\/template>/u.exec(source('screens/ScreenEdit.vue'))
   const render = compile(template.replace('v-model="find"', '')) // which asks for a real input
   const drawn = await partOf(new URL('../../apps/studio/editor/src/screens/ScreenEdit.vue', import.meta.url).href, { ...Object.fromEntries(parts.map((name) => [`../kit/${name}.vue`, moduleOf('export default {}')])), './ButtonWork.vue': moduleOf('export default {}'), '../kit/own-side.js': openSide, vue, '@client/shared/texts.js': texts, '@client/charts/measures.js': real('charts/measures.js') })
-  const panel = { ...drawn, render, components: Object.fromEntries(['ButtonWork', 'FieldLook', 'FilterRules', 'LineColumns', 'OnlyWhen', 'ScreenSettings'].map((name) => [name, () => ''])) }
+  const panel = { ...drawn, render, components: Object.fromEntries(['ButtonLook', 'ButtonWork', 'FieldLook', 'FilterRules', 'LineColumns', 'OnlyWhen', 'ScreenSettings'].map((name) => [name, () => ''])) }
   return (screen) => {
     globalThis.side = screen
     const app = createApp(panel)
@@ -1355,6 +1355,10 @@ const TELLS = [{ action: 7, key: 'sale.orders', model: 'sale.order', links: ['pa
 const opens = (id) => ({ model: 'ir.actions.act_window', id })
 const MENUS = [{ name: 'Sales', children: [{ name: 'Orders', children: [{ name: 'All orders', action: opens(7) }] }, { name: 'Again', action: opens(7) }, { name: 'Leads', action: opens(8) }, { name: 'Unknown', action: opens(10) }] }]
 const ORDERS = { does: 'linked', action: 'sale.orders', field: 'partner_id' }
+const PAPERS = [{ key: 'sale.document_order', name: 'Order' }, { key: 31, name: 'Packing list' }]
+const PRINT = { does: 'prints', document: 'sale.document_order' }
+const TEXTS = [{ key: 'sale.email_order', name: 'Your order' }, { key: 5, name: 'Thank you' }]
+const WRITE = { does: 'letter', text: 'sale.email_order' }
 
 // A form that is drawn as the server's changes leave it, as far as buttons go. `shipped`: its XML as the app has it.
 async function openButtons(shipped = '<form><sheet><field name="name"/></sheet></form>', published = []) {
@@ -1380,7 +1384,7 @@ async function openButtons(shipped = '<form><sheet><field name="name"/></sheet><
     return xml(root)
   }
   Object.assign(server, { menus: MENUS, fields: { 'sale.order': [{ name: 'partner_id', label: 'Customer' }, { name: 'payer_id', label: 'Payer' }] }, published: { number: 1, content: published } })
-  Object.assign(server.methods, { look: (_, changes) => draw(JSON.parse(changes)), roles: () => '[]', after: () => '{"roles": {}, "views": []}', needed_by: () => '[]', screens_to_open: () => JSON.stringify(TELLS) })
+  Object.assign(server.methods, { look: (_, changes) => draw(JSON.parse(changes)), roles: () => '[]', after: () => '{"roles": {}, "views": []}', needed_by: () => '[]', screens_to_open: () => JSON.stringify(TELLS), button_choices: () => JSON.stringify({ documents: PAPERS, texts: TEXTS, letters: '' }) })
   const screen = loaded.side()
   await screen.open('47')
   await passTurns(60)
@@ -1597,7 +1601,7 @@ test('a button of Studio is known by its lasting name, also where that of a publ
 
 // The window that asks what a button is to do, and what it sent.
 async function askWork(screen, work) {
-  const kit = { '../kit/PanelPick.vue': stubs['./kit/StudioIcon.vue'], '../kit/StudioIcon.vue': stubs['./kit/StudioIcon.vue'] }
+  const kit = { '../kit/PanelPart.vue': stubs['./kit/StudioIcon.vue'], '../kit/PanelPick.vue': stubs['./kit/StudioIcon.vue'], '../kit/StudioIcon.vue': stubs['./kit/StudioIcon.vue'] }
   const component = await loadComponent(new URL('../../apps/studio/editor/src/screens/ButtonWork.vue', import.meta.url), { ...kit, vue: mounted, '@client/shared/texts.js': texts, '@client/shared/store.js': store, './buttons.js': import.meta.resolve('../../apps/studio/editor/src/screens/buttons.js') })
   const sent = []
   const window = setUp(component, screen, { work }, { emit: (...what) => sent.push(what) })
@@ -1631,6 +1635,110 @@ test('the window of a button offers what fits, asks by which link only where the
   assert.deepEqual([again.window.made.value, again.window.offer.value.name], [made, 'Sales / Orders / All orders'])
 })
 
+test('a button that prints goes into the bar and says what it prints, by the name of the document', async () => {
+  const { screen, change } = await openButtons()
+  const [, button] = await change(put(screen, 'studio_a', PRINT, 'Print'))
+  assert.deepEqual([button.new, button.at.tag], [{ tag: 'button', name: 'studio_a', ...PRINT }, 'header'])
+  await screen.learnOffers()
+  await change(put(screen, 'studio_b', { does: 'prints', document: 31 }, 'Pack'))
+  await change(put(screen, 'studio_c', { does: 'prints', document: '31' }, 'Other'))
+  assert.deepEqual(screen.sentences(), ['Print added. Prints "Order".', 'Pack added. Prints "Packing list".', 'Other added. What it prints is not among the documents you can choose.'])
+})
+
+test('a button that is to print from now on says no more what it opened, and the other way round', async () => {
+  const { screen, change } = await openButtons(undefined, PUBLISHED)
+  screen.picked = { tag: 'button', name: 'studio_a', nth: 1, added: true }
+  const workNow = () => screen.draft.content.find((one) => one.new?.tag === 'button').new
+  await change(() => screen.setWork(PRINT))
+  assert.deepEqual([workNow(), screen.sentences()], [{ tag: 'button', name: 'studio_a', ...PRINT }, ['Orders does something else now. Prints "Order".']])
+  await change(() => screen.setWork(OPEN))
+  assert.deepEqual([screen.draft.content, screen.sentences()], [PUBLISHED, []])
+  // The box of smart buttons is for another kind; a picture is for that box and stays behind.
+  await change(() => screen.setWork(ORDERS))
+  await change(() => screen.change((changes) => [...changes, { do: 'set', what: screen.picked, attribute: 'icon', value: 'truck' }]))
+  assert.equal(screen.draft.content.find((one) => one.new?.tag === 'button').at.tag, 'box')
+  const back = await change(() => screen.setWork(PRINT))
+  assert.deepEqual([back.find((one) => one.new?.tag === 'button').at.tag, workNow()], ['header', { tag: 'button', name: 'studio_a', ...PRINT }])
+  assert.deepEqual(back.filter((one) => one.do === 'set').map((one) => [one.attribute, one.value]), [['string', 'Orders']])
+})
+
+test('the window of a button offers to print only where there is a document, by its name', async () => {
+  const { screen } = await openButtons()
+  const { window, sent } = await askWork(screen, null)
+  assert.deepEqual([window.kinds.value.map(([kind]) => kind), window.others.value], [['open', 'linked', 'prints', 'letter'], []])
+  window.choose(window.listed.value[0])
+  window.does.value = 'prints'
+  assert.equal(window.made.value, null, 'a screen is not printed')
+  await passTurns(60)
+  assert.deepEqual([window.offer.value, window.listed.value.map((one) => one.name)], [null, ['Order', 'Packing list']])
+  window.find.value = 'pack'
+  assert.deepEqual(window.listed.value.map((one) => one.key), [31])
+  window.choose(window.listed.value[0])
+  await passTurns(60)
+  assert.deepEqual([window.deed.value, window.links.value], ['Prints "Packing list".', []])
+  window.done()
+  assert.deepEqual(sent, [['done', { work: { does: 'prints', document: 31 }, label: 'Packing list' }]])
+  assert.equal((await askWork(screen, PRINT)).window.offer.value.name, 'Order', 'what it prints now is chosen')
+  const bare = await openButtons()
+  server.methods.button_choices = () => '{"documents": [], "texts": [], "letters": ""}'
+  const other = await askWork(bare.screen, PRINT)
+  assert.deepEqual([other.window.kinds.value.map(([kind]) => kind), other.window.does.value, other.window.offer.value], [['open', 'linked'], 'open', null])
+  assert.deepEqual(other.window.others.value, ['Print: there is no document for these records.', 'Write a letter: there is no ready-made text for these records.'])
+})
+
+test('a button gets a letter ready with a text and, where that is wanted, a document', async () => {
+  const { screen, change } = await openButtons()
+  await screen.learnOffers()
+  const [, button] = await change(put(screen, 'studio_a', WRITE, 'Write'))
+  assert.deepEqual([button.new, button.at.tag], [{ tag: 'button', name: 'studio_a', ...WRITE }, 'header'])
+  await change(put(screen, 'studio_b', { ...WRITE, document: 31 }, 'Send'))
+  await change(put(screen, 'studio_c', { ...WRITE, document: 32 }, 'Third'))
+  await change(put(screen, 'studio_d', { does: 'letter', text: 6 }, 'Fourth'))
+  const unknown = 'The text or the document of its letter is not among those you can choose.'
+  assert.deepEqual(screen.sentences(), [
+    'Write added. Gets a letter ready that begins with "Your order".',
+    'Send added. Gets a letter ready that begins with "Your order" and has "Packing list" with it.',
+    `Third added. ${unknown}`,
+    `Fourth added. ${unknown}`,
+  ])
+  screen.picked = { tag: 'button', name: 'studio_b', nth: 1, added: true }
+  const workNow = () => screen.draft.content.find((one) => one.new?.name === 'studio_b').new
+  await change(() => screen.setWork(WRITE))
+  assert.deepEqual(workNow(), { tag: 'button', name: 'studio_b', ...WRITE }, 'the document stays behind')
+  await change(() => screen.setWork(PRINT))
+  assert.deepEqual(workNow(), { tag: 'button', name: 'studio_b', ...PRINT })
+})
+
+test('the window of a button asks which text a letter begins with and what goes with it', async () => {
+  const { screen } = await openButtons()
+  const { window, sent } = await askWork(screen, null)
+  assert.deepEqual(window.alongs.value, [], 'nothing goes with a screen')
+  window.does.value = 'letter'
+  await passTurns(60)
+  assert.deepEqual([window.listed.value.map((one) => one.name), window.alongs.value], [['Your order', 'Thank you'], [['', 'Nothing'], ['0', 'Order'], ['1', 'Packing list']]])
+  window.choose(window.listed.value[1])
+  await passTurns(60)
+  assert.deepEqual(window.made.value, { does: 'letter', text: 5 })
+  window.along.value = '1'
+  assert.match(window.asks.value.note, /Nothing is sent before/u)
+  window.done()
+  assert.deepEqual(sent, [['done', { work: { does: 'letter', text: 5, document: 31 }, label: 'Thank you' }]])
+  const again = await askWork(screen, { does: 'letter', text: 5, document: 31 })
+  assert.deepEqual([again.window.offer.value.name, again.window.along.value, again.window.made.value], ['Thank you', '1', { does: 'letter', text: 5, document: 31 }])
+})
+
+test('where no letter can be written the window does not offer it and says why', async () => {
+  const saidFor = async (letters) => {
+    const { screen } = await openButtons()
+    server.methods.button_choices = () => JSON.stringify({ documents: PAPERS, texts: TEXTS, letters })
+    const { window } = await askWork(screen, WRITE)
+    assert.deepEqual([window.does.value, window.kinds.value.map(([kind]) => kind)], ['open', ['open', 'linked', 'prints']])
+    return window.others.value
+  }
+  assert.deepEqual(await saidFor('mail'), ['Write a letter: the app for letters is not there.'])
+  assert.deepEqual(await saidFor('messages'), ['Write a letter: this form does not show the messages, where a letter is written.'])
+})
+
 test('a button can be given another screen where nothing links to this one', async () => {
   const { screen } = await openButtons()
   server.methods.screens_to_open = () => JSON.stringify(TELLS.map((one) => ({ ...one, links: [] })))
@@ -1641,10 +1749,10 @@ test('a button can be given another screen where nothing links to this one', asy
   assert.deepEqual(window.made.value, { does: 'open', action: 8 })
 })
 
-// The panel for what is picked, with its real script.
-async function openPanel(screen) {
-  const kit = Object.fromEntries(['PanelPart', 'PanelSwitch', 'PanelText', 'StudioIcon', 'PanelPick'].map((name) => [`../kit/${name}.vue`, stubs['./kit/StudioIcon.vue']]))
-  return setUp(await loadComponent(new URL('../../apps/studio/editor/src/screens/ScreenEdit.vue', import.meta.url), { ...kit, './ButtonWork.vue': stubs['./kit/StudioIcon.vue'], vue: mounted, '@client/shared/texts.js': texts, '@client/charts/measures.js': import.meta.resolve('@client/charts/measures.js') }), screen)
+// The panel for what is picked, or a part of it, with its real script.
+async function openPanel(screen, name = 'ScreenEdit') {
+  const kit = Object.fromEntries(['PanelPart', 'PanelSwitch', 'PanelText', 'StudioIcon', 'PanelPick'].map((part) => [`../kit/${part}.vue`, stubs['./kit/StudioIcon.vue']]))
+  return setUp(await loadComponent(new URL(`../../apps/studio/editor/src/screens/${name}.vue`, import.meta.url), { ...kit, './ButtonWork.vue': stubs['./kit/StudioIcon.vue'], vue: mounted, '@client/shared/texts.js': texts, '@client/charts/measures.js': import.meta.resolve('@client/charts/measures.js') }), screen)
 }
 
 test('the panel tells a button of Studio from one of an app, and lets one button be the main one', async () => {
@@ -1652,14 +1760,15 @@ test('the panel tells a button of Studio from one of an app, and lets one button
   await change(put(screen, 'studio_a', { ...OPEN, main: true }, 'Orders'))
   await change(put(screen, 'studio_b', OPEN, 'More'))
   const panel = await openPanel(screen)
+  const look = await openPanel(screen, 'ButtonLook')
   const made = () => screen.draft.content.filter((one) => one.new).map((one) => [one.new.main, one.new.ask])
   assert.equal(panel.work.value.action, 'sale.orders')
-  await change(() => panel.setMain(true))
+  await change(() => look.setMain(true))
   assert.deepEqual(made(), [[undefined, undefined], [true, undefined]])
   await change(() => panel.setAsk(true))
   assert.deepEqual(made()[1], [true, 'Are you sure?'])
   await change(() => panel.setAsk(false))
-  await change(() => panel.setMain(false))
+  await change(() => look.setMain(false))
   assert.deepEqual(made(), [[undefined, undefined], [undefined, undefined]])
   screen.pick(screen.nodeOf({ tag: 'button', name: 'confirm', nth: 1 }))
   assert.equal(panel.work.value, null)
@@ -1681,7 +1790,7 @@ const partStubs = () => boardStubs({
   ...Object.fromEntries(PARTS.map((name) => [`../${name}.vue`, PLAIN_PART])),
   '../screens/FilterRules.vue': moduleOf("export default { inheritAttrs: false, props: { model: String }, render() { return 'The rules of ' + this.model } }"),
   '../kit/PickList.vue': moduleOf("export default { props: { things: Array }, emits: ['pick'], render() { return 'Choose: ' + this.things.map((one) => one.label).join(', ') } }"),
-  ...Object.fromEntries(['./TakeDashboard.vue', './NumberTile.vue', './RecordsTile.vue', './OnlyWhen.vue', './FieldLook.vue', './LineColumns.vue', './ScreenSettings.vue'].map((name) => [name, moduleOf('export default { render: () => null }')])),
+  ...Object.fromEntries(['./TakeDashboard.vue', './NumberTile.vue', './RecordsTile.vue', './OnlyWhen.vue', './ButtonLook.vue', './FieldLook.vue', './LineColumns.vue', './ScreenSettings.vue'].map((name) => [name, moduleOf('export default { render: () => null }')])),
 })
 async function partOfBoard(name) {
   await loadScreens()
