@@ -11,3 +11,5 @@ access_website_section_editor,website.section editor,model_website_section,group
 access_website_template_editor,website.template editor,model_website_template,group_website_editor,1,1,1,1
 access_website_removal_editor,website.removal editor,model_website_removal,group_website_editor,1,1,0,0
 access_website_message_editor,website.message editor,model_website_message,group_website_editor,1,1,0,1
+access_website_message_messages,website.message messages,model_website_message,group_website_messages,1,1,0,0
+access_website_message_keeping_editor,website.message.keeping editor,model_website_message_keeping,group_website_editor,1,1,1,0

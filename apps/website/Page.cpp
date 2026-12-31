@@ -6,6 +6,7 @@
 #include "FirstPage.h"
 #include "FormRules.h"
 #include "Languages.h"
+#include "MessageNotices.h"
 #include "Messages.h"
 #include "Opening.h"
 #include "PageChanges.h"
@@ -429,6 +430,23 @@ bool FWebsitePage::MakeFrontPage_Implementation()
 	return Write({{"path", ""}});
 }
 
+std::string FWebsitePage::FormPeople_Implementation()
+{
+	bool bForEverybody = true; // the footer is
+	Website::RequireEditorRole(Env());
+	if (!IsEmpty())
+	{
+		Cast<FWebsitePageVersion>(Env()["website.page.version"]).RequireEditor(Id());
+		bForEverybody = Get("opens").AsStr() == Website::ForEverybody;
+	}
+	Studio::FDocument Out = Studio::FDocument::array();
+	for (const FRecordset&& Person : Website::PeopleToTell(Env(), bForEverybody)) // access: the names of colleagues, and no address
+	{
+		Out.push_back({{"id", Person.Id()}, {"name", std::string(Person.Get("name").AsStr())}});
+	}
+	return Out.dump();
+}
+
 void FWebsitePage::MakeFirstPage_Implementation()
 {
 	if (SearchCount(FDomain()) == 0)
@@ -459,6 +477,7 @@ void FWebsitePageVersion::PutInPlace_Implementation(int64_t Page, std::string_vi
 	const Studio::FDocument Content = Studio::Parsed(Arrangement);
 	const FRecordset Record = Env().Sudo()["website.page"].Browse({Page});
 	Website::RequireWorkingForms(Content);
+	Website::RequirePeopleToTell(Env(), Content, Studio::Parsed(Record.Get("content").AsStr()), Record.Get("opens").AsStr() == Website::ForEverybody);
 	Website::RequireShortPage(Env(), Record, Content);
 	Website::RequirePictures(Env(), Website::RequireContent(Content, Website::KindsBrought(Env())), Record.Get("content").AsStr());
 	const FValue Moment = Record.Get("publish_at");
@@ -567,6 +586,7 @@ void FWebsiteVersion::PutInPlace_Implementation(int64_t Website, std::string_vie
 	const Studio::FDocument Site = Studio::Parsed(Arrangement);
 	const FRecordset Record = Env().Sudo()["website"].Browse({Website});
 	Website::RequireWorkingForms(Site); // the footer has some as well
+	Website::RequirePeopleToTell(Env(), Site, Studio::Parsed(Record.Get("content").AsStr()), true);
 	Website::RequireShortPages(Env(), Site);
 	Website::RequirePictures(Env(), Website::RequireSite(Site, Website::KindsBrought(Env())), Record.Get("content").AsStr());
 	Base::Write(Record, Env().Vals({{"content", Arrangement}}));

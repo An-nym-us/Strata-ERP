@@ -9,6 +9,7 @@ import LookTiles from './LookTiles.vue'
 import PictureChoice from './PictureChoice.vue'
 import SitePicture from './SitePicture.vue'
 import { leftOutOf, pagesFor, pagesFrom, sharedFrom } from './first-site.js'
+import { WHERE_KEEPING_IS_SET } from './legal-pages.js'
 import { mailLink, phoneLink } from './links.js'
 import { LOOKS, pictureAddress } from './looks.js'
 import { makerOf, readShared } from './making-site.js'
@@ -123,7 +124,7 @@ export default {
       step.value += 1
       return null
     }
-    return { answers, choose, drawn, emailHint, former, goOn, has, hasLeft, HOME, isForTheLaw, isFresh, isLast, leave, leftOut, lookOf, making, mayGoOn, MOST_ENTRIES, now, offered, onward, phoneHint, shared, site, step, STEPS, tick, tiles: tilesOf(), tradeOf, t }
+    return { answers, choose, drawn, emailHint, former, goOn, has, hasLeft, HOME, isForTheLaw, isFresh, isLast, leave, leftOut, lookOf, making, mayGoOn, MOST_ENTRIES, now, offered, onward, phoneHint, shared, site, step, STEPS, tick, tiles: tilesOf(), tradeOf, WHERE_KEEPING_IS_SET, t }
   },
 }
 </script>
@@ -154,6 +155,7 @@ export default {
             <PanelSwitch v-model="answers.takesOver" :label="t('Give every page the new look, header, menu and footer')" :hint="answers.takesOver ? t('Your look, header, menu and footer are replaced in your draft. Visitors see it when you publish; the history keeps the old one.') : ''" /></template>
           <fieldset v-for="page in offered" :key="page.key" class="ws-guide-tick" :disabled="isFresh && page.key === HOME"><PanelSwitch :label="page.name" :hint="page.isLegal ? t('At the foot of every page') : ''" :model-value="has(page)" @update:model-value="tick(page, $event)" /></fieldset>
           <p v-if="isForTheLaw" class="st-hint">{{ t('Those at the foot have places in brackets to fill in. Take out what does not fit you, and have somebody who knows the law read them before you publish.') }}</p>
+          <p v-if="answers.pages.includes('privacy')" class="st-hint">{{ WHERE_KEEPING_IS_SET }}</p>
           <p v-if="leftOut.length" class="st-warning">{{ t('The menu holds {0} entries. There is no room in it for: {1}', MOST_ENTRIES, leftOut.join(', ')) }}</p>
           <p class="st-deed">{{ t('This makes {0} pages as drafts. Nobody else sees them.', answers.pages.length) }}</p>
           <p v-if="making.busy" class="st-hint" role="status">{{ t('Making {0}…', now) }}</p>

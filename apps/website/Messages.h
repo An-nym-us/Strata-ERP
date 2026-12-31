@@ -16,6 +16,7 @@ struct FWebsiteMessage : Strata::TModel<FWebsiteMessage>
 	STRATA_MODEL_CLASS(FWebsiteMessage)
 	static constexpr auto _name = "website.message";
 	static constexpr auto _description = "Message from the website";
+	static constexpr auto _inherit = "mail.thread";
 	static constexpr auto _order = "is_done, id desc";
 
 	Strata::FChar Name = Char("name").String("Form").Required();
@@ -31,16 +32,43 @@ struct FWebsiteMessage : Strata::TModel<FWebsiteMessage>
 	Strata::FMany2one PageId = Many2one("page_id", "website.page").String("Sent From").OnDelete(Strata::SetNull).Readonly().Secret().Index();
 	Strata::FBoolean IsPrivate = Boolean("is_private").String("From a private page").Default(false).Readonly().Index().Help("The page it was sent from is, or was, for some people alone.");
 
+	Strata::FChar FormPage = Char("form_page").String("Form on Page").Readonly().Index().Help("The number of the page and the name of the form on it, as in 12/f1; 0 for a form in the footer of every page.");
+	Strata::FMany2many TellIds = Many2many("tell_ids", "res.users").Relation("website_message_tell_rel", "message_id", "user_id").String("Who Is Told").Readonly();
+	Strata::FDatetime ToldAt = Datetime("told_at").String("Told").Readonly().Index().Help("When colleagues were told of it (MessageNotices.h).");
+	// Who sent it, as a name that says nothing else of them (FEnv::RouteSender), to count what one sender sends in a day. None for
+	// people who logged in, and none any more after two days (MessageKeeping.h).
+	Strata::FChar Sender = Char("sender").Size(64).Readonly().Secret().Index();
+
 	// Every message a stranger sends has those of the last minutes and of the day counted first.
 	Strata::FConstraint BySent = Index("sent", {"create_date"});
+
+	// review: whoever answers visitors finds nothing that came from a page for some people alone, and an editor finds everything: the
+	// two rules add up for an editor, who has both roles
+	Strata::FRecordRule OpenRule = Rule("website_message_open_rule", NSLOCTEXT("Website", "RuleOpenMessages", "Messages from pages that were never private"), Strata::FDomain{{.Field = "is_private", .OperatorCode = ST_EQ, .Value = false}}).OnFor({"website.group_website_messages"});
+	Strata::FRecordRule EditorRule = Rule("website_message_editor_rule", NSLOCTEXT("Website", "RuleEveryMessage", "Every message"), Strata::FDomain()).OnFor({"website.group_website_editor"});
 
 	// What was sent stays as it was sent, whoever writes: a person says whether it is done, and who it is from.
 	STRATA_METHOD("write", OnWrite)
 	bool OnWrite_Implementation(Strata::FSuper Super, Strata::FVals Vals);
 
-	// The person as a contact: the one with this e-mail address, else a new one, found and made with the editor's own rights.
+	// The person as a contact: the one with this e-mail address, else a new one, found and made with the user's own rights.
 	STRATA_METHOD("make_contact", MakeContact)
 	bool MakeContact_Implementation();
+
+	// Whom an answer can go to: the visitor as well, by the address they typed, which nobody has checked. So it is never ticked by
+	// itself, and is called by nothing but the address.
+	STRATA_METHOD("message_recipients", MessageRecipients)
+	std::string MessageRecipients_Implementation(Strata::FSuper Super);
+
+	// Tells colleagues of what came in (MessageNotices.h). Run by "Website: tell colleagues of new messages".
+	STRATA_METHOD("_cron_tell", TellColleagues)
+	void TellColleagues_Implementation();
+	// Deletes what is done and older than messages are kept (MessageKeeping.h). Run by "Website: delete old messages".
+	STRATA_METHOD("_cron_delete_old", DeleteOld)
+	void DeleteOld_Implementation();
+	// Forgets who sent what is older than two days (MessageKeeping.h). Run by "Website: forget who sent messages".
+	STRATA_METHOD("_cron_forget_senders", ForgetSenders)
+	void ForgetSenders_Implementation();
 };
 
 namespace Website

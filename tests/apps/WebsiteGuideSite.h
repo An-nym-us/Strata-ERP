@@ -65,12 +65,12 @@ namespace WebsiteTests
 {"id":"g56","type":"title","col":1,"span":8,"row":10,"rows":1,"text":[{"t":"What stays in your browser"}],"size":"small"},
 {"id":"g57","type":"words","col":1,"span":8,"row":11,"rows":3,"text":[{"t":"These pages set no cookies. When you close a notice or a window, or choose a language, your browser remembers that on your device, so that you are not asked again. We are not told. You can delete it in your browser at any time."}]},
 {"id":"g58","type":"title","col":1,"span":8,"row":14,"rows":1,"text":[{"t":"When you write to us"}],"size":"small"},
-{"id":"g59","type":"words","col":1,"span":8,"row":15,"rows":2,"text":[{"t":"What you fill in to a form is sent to us and kept, together with the page you sent it from, so that we can answer you. [How long messages are kept]"}]},
-{"id":"g60","type":"title","col":1,"span":8,"row":17,"rows":1,"text":[{"t":"Films, maps and sharing"}],"size":"small"},
-{"id":"g61","type":"words","col":1,"span":8,"row":18,"rows":3,"text":[{"t":"A film or a map opens at the company that shows it, in a new tab, and only when you click it. So does a button that shares a page with others. That company then knows of your visit."}]},
-{"id":"g62","type":"title","col":1,"span":8,"row":21,"rows":1,"text":[{"t":"Your rights"}],"size":"small"},
-{"id":"g63","type":"words","col":1,"span":8,"row":22,"rows":3,"text":[{"t":"You may ask what we keep about you, and have it corrected or deleted. Write to us: "},{"t":"hello@example.com","to":"mailto:hello@example.com"},{"t":". You may also turn to the authority for data protection: [Name of the authority]"}]},
-{"id":"g64","type":"words","col":1,"span":8,"row":25,"rows":2,"text":[{"t":"Written on [Date]"}]}]}]},{"sections":[
+{"id":"g59","type":"words","col":1,"span":8,"row":15,"rows":4,"text":[{"t":"What you fill in to a form is sent to us and kept, together with the page you sent it from, so that we can answer you. [How long messages are kept] For two days we also keep a code made from the address of your device, so that nobody can send us a flood of messages."}]},
+{"id":"g60","type":"title","col":1,"span":8,"row":19,"rows":1,"text":[{"t":"Films, maps and sharing"}],"size":"small"},
+{"id":"g61","type":"words","col":1,"span":8,"row":20,"rows":3,"text":[{"t":"A film or a map opens at the company that shows it, in a new tab, and only when you click it. So does a button that shares a page with others. That company then knows of your visit."}]},
+{"id":"g62","type":"title","col":1,"span":8,"row":23,"rows":1,"text":[{"t":"Your rights"}],"size":"small"},
+{"id":"g63","type":"words","col":1,"span":8,"row":24,"rows":3,"text":[{"t":"You may ask what we keep about you, and have it corrected or deleted. Write to us: "},{"t":"hello@example.com","to":"mailto:hello@example.com"},{"t":". You may also turn to the authority for data protection: [Name of the authority]"}]},
+{"id":"g64","type":"words","col":1,"span":8,"row":27,"rows":2,"text":[{"t":"Written on [Date]"}]}]}]},{"sections":[
 {"id":"g65","name":"Imprint","background":"ground","items":[
 {"id":"g66","type":"title","col":1,"span":8,"row":1,"rows":1,"text":[{"t":"Imprint"}],"size":"big"},
 {"id":"g67","type":"words","col":1,"span":8,"row":2,"rows":4,"text":[{"t":"Miller\n[Kind of company]\nMill Lane 4\n12345 Milltown"}]},

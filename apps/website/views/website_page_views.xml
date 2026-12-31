@@ -91,77 +91,9 @@
         <field name="help" type="html"><p>No pages yet. Press Edit website above and make the first one.</p></field>
     </record>
 
-    <menuitem id="menu_website_root" name="Website" sequence="70" groups="group_website_editor" web_icon="website,static/icon.svg"/>
-    <record id="website_message_view_list" model="ir.ui.view">
-        <field name="name">website.message.list</field>
-        <field name="model">website.message</field>
-        <field name="arch" type="xml">
-            <list string="Messages" create="0" decoration-muted="is_done">
-                <field name="create_date" string="Sent"/>
-                <field name="name"/>
-                <field name="person"/>
-                <field name="email"/>
-                <field name="phone" optional="show"/>
-                <field name="path" optional="hide"/>
-                <field name="is_done"/>
-            </list>
-        </field>
-    </record>
-    <record id="website_message_view_form" model="ir.ui.view">
-        <field name="name">website.message.form</field>
-        <field name="model">website.message</field>
-        <field name="arch" type="xml">
-            <form string="Message" create="0">
-                <header>
-                    <button name="make_contact" string="Add to contacts" type="object" invisible="partner_id"/>
-                </header>
-                <sheet>
-                    <h1>
-                        <field name="name" readonly="1"/>
-                    </h1>
-                    <group>
-                        <group>
-                            <field name="person" readonly="1"/>
-                            <field name="email" readonly="1"/>
-                            <field name="phone" readonly="1"/>
-                        </group>
-                        <group>
-                            <field name="create_date" string="Sent" readonly="1"/>
-                            <field name="path" readonly="1"/>
-                            <field name="partner_id" readonly="1" invisible="not partner_id"/>
-                            <field name="is_done"/>
-                        </group>
-                    </group>
-                    <field name="answers" readonly="1" nolabel="1"/>
-                </sheet>
-            </form>
-        </field>
-    </record>
-    <record id="website_message_view_search" model="ir.ui.view">
-        <field name="name">website.message.search</field>
-        <field name="model">website.message</field>
-        <field name="arch" type="xml">
-            <search string="Messages">
-                <field name="name"/>
-                <field name="person"/>
-                <field name="email"/>
-                <field name="answers"/>
-                <filter name="open" string="Not done" domain="[('is_done', '=', False)]"/>
-                <filter name="done" string="Done" domain="[('is_done', '=', True)]"/>
-            </search>
-        </field>
-    </record>
-    <record id="website_message_action" model="ir.actions.act_window">
-        <field name="name">Messages</field>
-        <field name="res_model">website.message</field>
-        <field name="view_mode">list,form</field>
-        <field name="search_view_id" ref="website_message_view_search"/>
-        <field name="context">{'search_default_open': 1}</field>
-        <field name="help" type="html"><p>Nothing was sent yet. Put a form on a page in Studio, and what visitors send comes here.</p></field>
-    </record>
-
-    <!-- It shows no records, so the app opens at its pages as before, though this stands first. -->
-    <menuitem id="menu_website_edit" name="Edit website" parent="menu_website_root" action="website_edit_action" sequence="5"/>
-    <menuitem id="menu_website_messages" name="Messages" parent="menu_website_root" action="website_message_action" sequence="20"/>
-    <menuitem id="menu_website_pages" name="Pages" parent="menu_website_root" action="website_page_action" sequence="10"/>
+    <menuitem id="menu_website_root" name="Website" sequence="70" groups="group_website_messages" web_icon="website,static/icon.svg"/>
+    <!-- It shows no records, so the app opens at its pages as before, though this stands first. For who reads messages alone it opens
+         at those (website_message_views.xml). -->
+    <menuitem id="menu_website_edit" name="Edit website" parent="menu_website_root" action="website_edit_action" sequence="5" groups="group_website_editor"/>
+    <menuitem id="menu_website_pages" name="Pages" parent="menu_website_root" action="website_page_action" sequence="10" groups="group_website_editor"/>
 </odoo>

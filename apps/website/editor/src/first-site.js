@@ -120,9 +120,10 @@ function contactPage(answers) {
 }
 const SECTIONS = { home: homePage, own: ownPage, about: aboutPage, questions: questionsPage, contact: contactPage }
 
-// The pages that were ticked, [{ key, name, content }]. `bringsLists`: another app brings pieces that keep a list in the browser.
-export function pagesFrom(answers, paths, { bringsLists = false } = {}) {
-  const legal = legalPages(answers, { bringsLists })
+// The pages that were ticked, [{ key, name, content }]. `bringsLists`: another app brings pieces that keep a list in the browser;
+// `keeps`: how long messages are kept (readKeeping in site-pages.js).
+export function pagesFrom(answers, paths, { bringsLists = false, keeps = '' } = {}) {
+  const legal = legalPages(answers, { bringsLists, keeps })
   const contentOf = (key) => (SECTIONS[key] ? { sections: SECTIONS[key](answers, paths) } : legal.find((one) => one.key === key).make())
   return chosenPages(answers).map(({ key, name }) => ({ key, name, content: contentOf(key) }))
 }

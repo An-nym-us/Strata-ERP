@@ -1,17 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <!-- Who arranges the website. Everybody else reads what is published: the rules that say so stand next to the fields
-         (Page.h). -->
+    <!-- Who arranges the website, and who reads what visitors send. Everybody else reads what is published: the rules that say so
+         stand next to the fields (Page.h, Messages.h). -->
     <record id="res_groups_privilege_website" model="res.groups.privilege">
         <field name="name">Website</field>
         <field name="sequence">40</field>
+    </record>
+    <record id="group_website_messages" model="res.groups">
+        <field name="name">Website messages</field>
+        <field name="privilege_id" ref="res_groups_privilege_website"/>
+        <field name="sequence">5</field>
+        <field name="comment">Reads and answers what visitors send with the forms on the website, but for what came from a private page.</field>
+        <field name="implied_ids" eval="[Command.link(ref('base.group_user'))]"/>
     </record>
     <record id="group_website_editor" model="res.groups">
         <field name="name">Editor</field>
         <field name="privilege_id" ref="res_groups_privilege_website"/>
         <field name="sequence">10</field>
         <field name="comment">Makes and arranges the pages of the website, publishes them and takes them down.</field>
-        <field name="implied_ids" eval="[Command.link(ref('base.group_user'))]"/>
+        <field name="implied_ids" eval="[Command.link(ref('base.group_user')), Command.link(ref('group_website_messages'))]"/>
         <field name="user_ids" eval="[Command.link(ref('base.user_admin'))]"/>
     </record>
 </odoo>

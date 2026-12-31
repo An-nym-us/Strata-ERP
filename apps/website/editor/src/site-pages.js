@@ -18,6 +18,8 @@ export function pageIn(pages, id) {
 
 // The website itself, which holds what every page shares; undefined where there is none.
 export const readWebsite = async (fields) => (await api.model('website', 'search', { domain: [], fields, order: 'id', limit: 1 })).records[0]
+// How long messages are kept: 'never' deleted, or after so many months, '6', '12' or '24'.
+export const readKeeping = async () => (await readWebsite(['keep_messages']))?.keep_messages || 'never'
 
 // Old addresses that lead on to pages, [{ id, path, page_id }]: all of them, or those of `domain`.
 export const readOld = async (domain = []) => (await api.model('website.forward', 'search', { domain, fields: ['path', 'page_id'], limit: 0 })).records

@@ -12,4 +12,26 @@
         <field name="interval_number">1</field>
         <field name="interval_type">minutes</field>
     </record>
+    <!-- It also runs once more soon after a message came in (MessageNotices.h). -->
+    <record id="cron_tell_messages" model="ir.cron">
+        <field name="name">Website: tell colleagues of new messages</field>
+        <field name="model">website.message</field>
+        <field name="method">_cron_tell</field>
+        <field name="interval_number">15</field>
+        <field name="interval_type">minutes</field>
+    </record>
+    <record id="cron_delete_messages" model="ir.cron">
+        <field name="name">Website: delete old messages</field>
+        <field name="model">website.message</field>
+        <field name="method">_cron_delete_old</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">days</field>
+    </record>
+    <record id="cron_forget_senders" model="ir.cron">
+        <field name="name">Website: forget who sent messages</field>
+        <field name="model">website.message</field>
+        <field name="method">_cron_forget_senders</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">hours</field>
+    </record>
 </odoo>
