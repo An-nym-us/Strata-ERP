@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Documents.h"
+#include "Entries.h"
 
 #include <functional>
 #include <string>
@@ -20,6 +21,10 @@ namespace Studio
 	//               "follows": [{"filter": "f3k9x2ab", "field": "date_order"}]}],
 	//    "filters": [{"id": "f3k9x2ab", "kind": "date", "label": "When", "start": "month"}]}
 	// "place": the app under which it stands in the menu, by the name of its top menu or its number; "" for an app of its own.
+	// "under": the group of that app it stands in, {"menu": the same of a menu an app brought} or {"entry": "studio_ab12"} for a group made in
+	// Studio (Entries.h, FMenuPlace), whose menu has another number after every publishing; left out: in the app itself. "after": what it
+	// stands behind there, {"menu": ...} of an app's, of another dashboard or, on the home screen, of an app; "first": true for the beginning;
+	// without both it is at the end. No reader is told of any of these.
 	// "roles": who finds it, one of them being enough; none: everybody who is logged in. A tile can have roles as well.
 	//
 	// What is said of a number, a chart, a table and records alike: "model", "rules" (Conditions.h), and a "period" of the field "date". The
@@ -52,7 +57,18 @@ namespace Studio
 	// Reads it; what is none is refused, saying where and what. Whether what it names is there is another question.
 	FDocument DashboardIn(std::string_view Content);
 
-	// Refuses a tile, a field to follow by, a role and a place that are not there for whoever `Env` works for: gone, and not allowed, are told in the same
+	// Whether somebody said where among the menus beside it a dashboard stands. Else it was put at the end, or elsewhere by hand.
+	bool IsOrdered(const FDocument& Content);
+
+	// The group of an app that `Under` names, also one that is switched off: a menu right below the app that opens nothing. None where it
+	// is not there, and for the number of an entry made in Studio. `App`: its top menu, or none, under Sudo.
+	Strata::FRecordset GroupIn(const Strata::FRecordset& App, const FMenuPlace& Under);
+
+	// Whether whoever `Env` works for can put a dashboard into a group (GroupIn): they are sent it, or would be if it held something, as one
+	// that was just made.
+	bool IsGroupFor(const Strata::FEnv& Env, const Strata::FRecordset& Group);
+
+	// Refuses a tile, a field to follow by, a role, an app and a group that are not there for whoever `Env` works for: gone, and not allowed, are told in the same
 	// words. What stood just so in one of `Before` was chosen by somebody who may, and is not refused: an app may have gone, and
 	// nobody could go on working then. `Before` is asked for only where something would be refused.
 	void RequireOnDashboard(const Strata::FEnv& Env, const FDocument& Content, const std::function<std::vector<FDocument>()>& Before);

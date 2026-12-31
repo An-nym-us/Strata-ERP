@@ -21,6 +21,7 @@ import { choicesOf, completed, isCounted } from './chosen.js'
 import { MOST_FILTERS, following, followingAll, isFollowing, settled, withFilter, withoutFilter } from './filters.js'
 import { firstRoom, withoutTile } from './places.js'
 import { askedBy } from './reading.js'
+import { standingIn } from './standing.js'
 import { rulesAtStart } from './starting.js'
 import { firstSum, isNumber, restingOn } from './sums.js'
 import { sentences } from './words.js'
@@ -62,8 +63,8 @@ export function side() {
     asking: null, // the kind of a new tile and where it goes, while it is asked what it is about: { type, spot }
     question: computed(() => Boolean(board.asking)),
     lost: [], // the ids of the tiles that cannot be shown to the person who works on it
-    all: [], // [{ id, name, state, tag }]
-    places: [], // the apps it can stand in: [{ place, name }]
+    all: [], // [{ id, name, state, tag, menu: the number of the one that opens it, 0 for none }]
+    places: [], // the apps it can stand in, with their groups and what it can stand after: [{ place, name, groups: [{ at, name, after: [{ at, name }] }], after }]
     roles: [], // [{ key, name }]
     fromRight: false, // the page is read from the right, and so is its grid (DashboardCanvas.vue)
     dragTile: null, // what a tile is dragged with, as long as there is a canvas
@@ -254,7 +255,8 @@ export function side() {
     nobody: t('The roles this dashboard was kept to are not there any more, so nobody finds it. Choose others, or take them off.'),
     roleName: (key) => board.roles.find((role) => role.key === key)?.name || key,
     placeName: (place) => board.places.find((one) => one.place === place)?.name || t('an app that is not there'),
-    sentences: () => sentences(draft.published.number ? draft.published.content : EMPTY, draft.content, { placeName: board.placeName, roleName: board.roleName, isNew: !draft.published.number }),
+    standing: (content) => standingIn(content, board.places, board.record?.menu),
+    sentences: () => sentences(draft.published.number ? draft.published.content : EMPTY, draft.content, { placeName: board.placeName, standing: board.standing, roleName: board.roleName, isNew: !draft.published.number }),
     whenSeen() {
       if (board.areGone(draft.content.roles)) {
         return board.nobody
@@ -265,7 +267,9 @@ export function side() {
     async published() {
       await renew()
       await board.findLost()
-      return board.areGone(draft.published.content.roles) ? `${t('Published.')} ${board.nobody}` : t('Published. It is in the menu now.')
+      const { content } = draft.published
+      const isUnknown = content.under && !board.standing(content).isThere // a group for others, or one whose roles are gone
+      return board.areGone(content.roles) ? `${t('Published.')} ${board.nobody}` : isUnknown ? t('Published.') : t('Published. It is in the menu now.')
     },
     key(event) {
       const onward = board.fromRight ? -1 : 1

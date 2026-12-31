@@ -48,23 +48,6 @@ namespace
 		return Name.starts_with("studio_") && Studio::IsPlainName(Name) && Name.size() <= Studio::LongestLabel;
 	}
 
-	std::optional<Studio::FMenuPlace> PlaceIn(const Studio::FDocument& Entry, const char* Key)
-	{
-		const Studio::FDocument* const Place = Studio::MemberOf(Entry, Key);
-		if (!Place)
-		{
-			return std::nullopt;
-		}
-		Studio::RequireOnly(*Place, {"entry", "menu"});
-		const Studio::FDocument* const Menu = Studio::MemberOf(*Place, "menu");
-		Studio::FMenuPlace Out{Studio::TextOf(*Place, "entry"), Menu ? *Menu : Studio::FDocument()};
-		if (Menu ? !Out.Entry.empty() || !Studio::IsReference(*Menu) : Out.Entry.empty())
-		{
-			Studio::RefuseChange();
-		}
-		return Out;
-	}
-
 	void ReadOpens(const Studio::FDocument& Written, Studio::FEntry& Out)
 	{
 		Out.Opens = Written;
@@ -101,8 +84,8 @@ namespace
 		Studio::FEntry Out;
 		Out.Name = Studio::TextOf(Written, "name");
 		Out.Label = Studio::TextOf(Written, "label");
-		Out.Under = PlaceIn(Written, "under");
-		Out.After = PlaceIn(Written, "after");
+		Out.Under = Studio::MenuPlaceIn(Written, "under");
+		Out.After = Studio::MenuPlaceIn(Written, "after");
 		Out.Roles = RolesIn(Written);
 		const Studio::FDocument* const Opens = Studio::MemberOf(Written, "opens");
 		ReadOpens(Opens ? *Opens : Studio::FDocument::object(), Out);
@@ -183,6 +166,23 @@ namespace
 		}
 	}
 } // namespace
+
+std::optional<Studio::FMenuPlace> Studio::MenuPlaceIn(const FDocument& Written, const char* Key)
+{
+	const FDocument* const Place = MemberOf(Written, Key);
+	if (!Place)
+	{
+		return std::nullopt;
+	}
+	RequireOnly(*Place, {"entry", "menu"});
+	const FDocument* const Menu = MemberOf(*Place, "menu");
+	FMenuPlace Out{TextOf(*Place, "entry"), Menu ? *Menu : FDocument()};
+	if (Menu ? !Out.Entry.empty() || !IsReference(*Menu) : Out.Entry.empty())
+	{
+		RefuseChange();
+	}
+	return Out;
+}
 
 Studio::FAppContent Studio::ContentIn(const FDocument& Content, bool bOwn)
 {

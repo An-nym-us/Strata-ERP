@@ -8,7 +8,7 @@ import PanelPart from '../kit/PanelPart.vue'
 import PanelPick from '../kit/PanelPick.vue'
 import StudioIcon from '../kit/StudioIcon.vue'
 import { useSide } from '../kit/own-side.js'
-import { HOWS, MOST_VALUES } from './choices.js'
+import { HOWS, MOST_VALUES, withChosen } from './choices.js'
 
 const ORDERS = [['', t('The largest first')], ['asc', t('The smallest first')], ['name', t('By name')]]
 
@@ -24,8 +24,9 @@ export default {
     const isDate = (name) => partsOf(name).length > 0
     const parts = computed(() => partsOf(props.tile.by))
     const acrossParts = computed(() => partsOf(props.tile.across || ''))
-    const forLines = computed(() => props.fits.groups)
-    const forColumns = computed(() => [['', t('Nothing, one column alone')], ...props.fits.groups.filter(([name]) => name !== props.tile.by)])
+    const withNow = (choices, name) => withChosen(choices, name, props.fits.byName[name]?.label)
+    const forLines = computed(() => withNow(props.fits.groups, props.tile.by))
+    const forColumns = computed(() => [['', t('Nothing, one column alone')], ...withNow(props.fits.groups.filter(([name]) => name !== props.tile.by), props.tile.across)])
     // Dates stand one after the other, so for them no order is offered and none is kept; and nothing stands along both sides.
     const setBy = (by) => board.say({ by, part: isDate(by) ? 'month' : '', order: isDate(by) ? '' : props.tile.order, ...(props.tile.across === by ? { across: '', across_part: '' } : {}) })
     const setAcross = (across) => board.say({ across, across_part: isDate(across) ? 'month' : '' })

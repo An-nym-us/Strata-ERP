@@ -3,9 +3,11 @@
 #pragma once
 
 #include "Documents.h"
+#include "Entries.h"
 #include "Version.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -126,6 +128,14 @@ namespace Studio
 	// Whether whoever `Env` works for is sent a menu, as far as it decides itself and not what is above or below it: it is for one of
 	// their roles, and what it opens, if anything, they may use. `Menu`: under Sudo.
 	bool IsMenuFor(const Strata::FEnv& Env, const Strata::FRecordset& Menu);
+
+	// Those of these menus, and of all below them, that whoever `Env` works for is sent: each is for one of their roles, and opens
+	// what they may use or holds such a one. What stands under a menu they are not sent they are not sent either. `Menus`: under Sudo,
+	// on this `Level`: menus that somebody put below one another in a circle have no end.
+	Strata::FRecordset SentAmong(const Strata::FEnv& Env, const Strata::FRecordset& Menus, int Level = 1);
+
+	// What is published of an app, under Sudo; none where nothing is.
+	std::optional<FAppContent> PublishedContent(const Strata::FRecordset& App);
 
 	// Writes the menus of these apps anew where they are not what fits of what is published: less when an app went that brought a
 	// screen, and all of it again when it is back.

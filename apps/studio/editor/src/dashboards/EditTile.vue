@@ -19,7 +19,7 @@ import { useSide } from '../kit/own-side.js'
 import NewFilter from '../screens/NewFilter.vue'
 import EditSum from './EditSum.vue'
 import EditTable from './EditTable.vue'
-import { HOWS, MOST_COLUMNS, MOST_RULES, calledSo, fitting, kindOf } from './choices.js'
+import { HOWS, MOST_COLUMNS, MOST_RULES, calledSo, fitting, kindOf, withChosen } from './choices.js'
 import { followedFields, knownFields } from './chosen.js'
 import { followable, hasTimeBefore, useFilters } from './filters.js'
 import { PERIODS } from './periods.js'
@@ -78,6 +78,13 @@ export default {
     const orNone = (words, choices) => [['', words], ...choices]
     const parts = computed(() => fits.value.partsOf(tile.value.by).map((part) => [part, partName(part)]))
     const labelOf = (name) => fits.value.byName[name]?.label || name
+    // The fields each list offers, with the one that is chosen there.
+    const offered = computed(() => {
+      const { measures, groups, sorts, dates, byName } = fits.value
+      const { measure, by, then_by: colours, sort, date } = tile.value
+      const withNow = (choices, name) => withChosen(choices, name, byName[name]?.label)
+      return { measures: withNow(measures, measure), groups: withNow(groups, by), colours: withNow(groups.filter(([name]) => name !== by), colours), sorts: withNow(sorts, sort), dates: withNow(dates, date) }
+    })
     const free = computed(() => fits.value.columns.filter(([name]) => !tile.value.fields.includes(name)))
 
     // A period is one of some date: the first there is, until another one is chosen.
@@ -110,7 +117,7 @@ export default {
     const waysOf = (filter) => {
       const own = followable(filter, Object.values(fits.value.byName)).map(({ name, label }) => [name, label])
       const now = fieldOf(filter)
-      return [['', t('Does not follow it')], ...own, ...(now && !own.some(([name]) => name === now) ? [[now, furtherNames.value[now] || t('A field that is not there any more')]] : [])]
+      return [['', t('Does not follow it')], ...withChosen(own, now, furtherNames.value[now])]
     }
     const rule = ({ conditions }) => {
       if (conditions.length > MOST_RULES) {
@@ -120,7 +127,7 @@ export default {
         board.say({ rules: conditions })
       }
     }
-    return { board, tile, tiles, fits, source, isRuling, orNone, parts, labelOf, free, setPeriod, setBy, setDrawn, setColours, setMeasure, rule, canCompare, isHeld, goal, isNoGoal, typeGoal, endGoal, filters, further, fieldOf, waysOf, isNumber, AGAINST, NO_TIME, HOWS, TONES, DRAWN, ORDERS, PERIODS, LISTED, MOST_COLUMNS, WHY_LOST, t }
+    return { board, tile, tiles, fits, source, isRuling, orNone, parts, labelOf, offered, free, setPeriod, setBy, setDrawn, setColours, setMeasure, rule, canCompare, isHeld, goal, isNoGoal, typeGoal, endGoal, filters, further, fieldOf, waysOf, isNumber, AGAINST, NO_TIME, HOWS, TONES, DRAWN, ORDERS, PERIODS, LISTED, MOST_COLUMNS, WHY_LOST, t }
   },
 }
 </script>
@@ -137,14 +144,14 @@ export default {
       <EditTable v-else-if="tile.type === 'table'" :tile="tile" :fits="fits" />
       <template v-else-if="tile.type !== 'records'">
         <PanelPick v-if="tile.type === 'chart'" :label="t('Drawn as')" :model-value="tile.drawn === 'bar' ? '' : tile.drawn || ''" :choices="DRAWN" @update:model-value="setDrawn" />
-        <PanelPick :label="t('What is counted')" listed :model-value="tile.measure || ''" :choices="orNone(t('How many there are'), fits.measures)" @update:model-value="setMeasure" />
+        <PanelPick :label="t('What is counted')" listed :model-value="tile.measure || ''" :choices="orNone(t('How many there are'), offered.measures)" @update:model-value="setMeasure" />
         <PanelPick v-if="tile.measure" :label="t('Of all of them')" listed :model-value="tile.how === 'sum' ? '' : tile.how || ''" :choices="HOWS" @update:model-value="board.say({how: $event})" />
       </template>
       <PanelPick v-if="isNumber(tile)" :label="t('Colour')" listed :model-value="tile.tone || ''" :choices="TONES" @update:model-value="board.say({tone: $event})" />
       <template v-if="tile.type === 'chart'">
-        <PanelPick :label="tile.drawn === 'pie' ? t('A slice for each') : t('Along the bottom')" listed :model-value="tile.by" :choices="fits.groups" @update:model-value="setBy" />
+        <PanelPick :label="tile.drawn === 'pie' ? t('A slice for each') : t('Along the bottom')" listed :model-value="tile.by" :choices="offered.groups" @update:model-value="setBy" />
         <PanelPick v-if="parts.length" :label="t('One for each')" listed :model-value="tile.part || 'month'" :choices="parts" @update:model-value="board.say({part: $event})" />
-        <PanelPick v-if="tile.drawn !== 'pie'" :label="t('A colour for each')" listed :model-value="tile.then_by || ''" :choices="orNone(t('One colour'), fits.groups.filter(([name]) => name !== tile.by))" @update:model-value="setColours" />
+        <PanelPick v-if="tile.drawn !== 'pie'" :label="t('A colour for each')" listed :model-value="tile.then_by || ''" :choices="orNone(t('One colour'), offered.colours)" @update:model-value="setColours" />
         <PanelPick v-if="!parts.length" :label="t('Order')" listed :model-value="tile.order || ''" :choices="ORDERS" @update:model-value="board.say({order: $event})" />
       </template>
       <template v-if="tile.type === 'records'">
@@ -152,14 +159,14 @@ export default {
           <div v-for="name in tile.fields" :key="name" class="st-taken"><b>{{ labelOf(name) }}</b><button v-if="tile.fields.length > 1" type="button" class="quiet st-button" :title="t('Take it off')" @click="board.say({fields: tile.fields.filter((one) => one !== name)})"><StudioIcon name="x" :size="13" /></button></div>
           <select v-if="free.length && tile.fields.length < MOST_COLUMNS" class="st-more" :aria-label="t('Add a field')" @change="board.say({fields: [...tile.fields, $event.target.value]}), $event.target.value = ''"><option value="">{{ t('Add a field...') }}</option><option v-for="[name, label] in free" :key="name" :value="name">{{ label }}</option></select>
         </PanelPart>
-        <PanelPick :label="t('In the order of')" listed :model-value="tile.sort || ''" :choices="orNone(t('As the list has them'), fits.sorts)" @update:model-value="board.say({sort: $event, down: $event ? tile.down : false})" />
+        <PanelPick :label="t('In the order of')" listed :model-value="tile.sort || ''" :choices="orNone(t('As the list has them'), offered.sorts)" @update:model-value="board.say({sort: $event, down: $event ? tile.down : false})" />
         <PanelSwitch v-if="tile.sort" :label="t('The largest or latest first')" :model-value="Boolean(tile.down)" @update:model-value="board.say({down: $event})" />
         <PanelNumber :label="t('How many lines')" slides :least="3" :most="20" :model-value="tile.most || LISTED" @update:model-value="board.say({most: $event}, 'most')" />
       </template>
       <PanelPart v-if="tile.type !== 'sum'" :title="t('Which records')">
         <p v-if="source.left.length" class="st-hint">{{ t('The screen also shows only: {0}', source.left.join(', ')) }}</p>
         <PanelPick v-if="fits.dates.length" :label="t('From when')" listed :model-value="tile.period || ''" :choices="PERIODS" @update:model-value="setPeriod" />
-        <PanelPick v-if="tile.period" :label="t('By which date')" listed :model-value="tile.date" :choices="fits.dates" @update:model-value="board.say({date: $event})" />
+        <PanelPick v-if="tile.period" :label="t('By which date')" listed :model-value="tile.date" :choices="offered.dates" @update:model-value="board.say({date: $event})" />
         <div v-if="tile.rules" class="st-taken"><b>{{ t('Only those that fit your rules') }}</b><button type="button" class="quiet st-button" :title="t('Count all of them again')" :aria-label="t('Count all of them again')" @click="board.say({rules: []})"><StudioIcon name="x" :size="13" /></button></div>
         <button type="button" class="st-button" @click="isRuling = true"><StudioIcon name="search" /><span>{{ tile.rules ? t('Make other rules...') : t('Only some of them...') }}</span></button>
       </PanelPart>
