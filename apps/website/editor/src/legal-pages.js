@@ -46,13 +46,19 @@ function pageOf(name, parts) {
 }
 const writtenOn = () => ['', words(t('Written on {0}', blank(t('Date'))))]
 
-function privacyParts({ name, address, mail, phone }, bringsLists) {
+// How long messages are kept, as the website has it (keep_messages in Page.h): a number of months, or a place to fill in where nothing
+// deletes them by itself.
+const keptFor = (keeps) => (Number(keeps) ? t('We delete a message {0} months after we have dealt with it.', Number(keeps)) : blank(t('How long messages are kept')))
+// Said in the editor to whoever makes the page on privacy.
+export const WHERE_KEEPING_IS_SET = t('How long messages are kept is set in the menu "Website", under "How long are messages kept?". The page on privacy says it.')
+
+function privacyParts({ name, address, mail, phone }, { bringsLists, keeps }) {
   return [
     [t('Who is responsible'), [{ t: `${name}\n${address}\n` }, mail, { t: '\n' }, phone]],
     [t('When you look at these pages'), words(`${t('To send you a page, our server has to know the address of your device on the internet.')} ${blank(t('What is noted of a visit, and when it is deleted'))}`)],
     [t('What stays in your browser'), words(t('These pages set no cookies. When you close a notice or a window, or choose a language, your browser remembers that on your device, so that you are not asked again. We are not told. You can delete it in your browser at any time.'))],
     ...(bringsLists ? [[t('Lists you fill'), words(t('If you fill a list on these pages, such as a basket, your browser keeps it too. It is sent to us to show you what is in it, and when you order. Until an order has reached us, your browser also keeps a number for it, so that it does not reach us twice.'))]] : []),
-    [t('When you write to us'), words(`${t('What you fill in to a form is sent to us and kept, together with the page you sent it from, so that we can answer you.')} ${blank(t('How long messages are kept'))}`)],
+    [t('When you write to us'), words(`${t('What you fill in to a form is sent to us and kept, together with the page you sent it from, so that we can answer you.')} ${keptFor(keeps)} ${t('For two days we also keep a code made from the address of your device, so that nobody can send us a flood of messages.')}`)],
     [t('Films, maps and sharing'), words(t('A film or a map opens at the company that shows it, in a new tab, and only when you click it. So does a button that shares a page with others. That company then knows of your visit.'))],
     [t('Your rights'), [{ t: `${t('You may ask what we keep about you, and have it corrected or deleted. Write to us:')} ` }, mail, { t: `. ${t('You may also turn to the authority for data protection:')} ${blank(t('Name of the authority'))}` }]],
     writtenOn(),
@@ -79,8 +85,9 @@ const termsParts = ({ name, mail }) => [
 ]
 
 // The three, each { key, label, make }, as TEMPLATES in ready.js has its own. `bringsLists`: whether another app brings pieces that
-// keep a list in the visitor's browser; said where nobody knows yet, as the page only speaks of it for whoever fills one.
-export function legalPages(answers = {}, { bringsLists = true } = {}) {
-  const partsOf = { privacy: (owner) => privacyParts(owner, bringsLists), imprint: imprintParts, terms: termsParts }
-  return LEGAL_PAGES.map(([key, label]) => ({ key, label, make: () => pageOf(label, partsOf[key](ownerOf(answers))) }))
+// keep a list in the visitor's browser; said where nobody knows yet, as the page only speaks of it for whoever fills one. `keeps`: how
+// long messages are kept, as readKeeping() gives it (site-pages.js); make() takes it too, where it is known only then.
+export function legalPages(answers = {}, { bringsLists = true, keeps = '' } = {}) {
+  const partsOf = { privacy: privacyParts, imprint: imprintParts, terms: termsParts }
+  return LEGAL_PAGES.map(([key, label]) => ({ key, label, make: (known = {}) => pageOf(label, partsOf[key](ownerOf(answers), { bringsLists, keeps, ...known })) }))
 }

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Content.h"
+#include "MessageKeeping.h"
 
 #include <Strata/BaseModels.h>
 #include <Strata/Model.h>
@@ -82,6 +83,11 @@ struct FWebsitePage : Strata::TModel<FWebsitePage>
 	STRATA_METHOD("make_front_page", MakeFrontPage)
 	bool MakeFrontPage_Implementation();
 
+	// Who can be told when a form of this page is sent (MessageNotices.h), or, asked of no page, a form in the footer all pages share:
+	// [{"id", "name"}], for the website's editors alone.
+	STRATA_METHOD("form_people", FormPeople)
+	std::string FormPeople_Implementation();
+
 	// "Home", not published, where there is no page at all (data/website_first.xml).
 	STRATA_METHOD("_make_first_page", MakeFirstPage)
 	void MakeFirstPage_Implementation();
@@ -96,6 +102,7 @@ struct FWebsite : Strata::TModel<FWebsite>
 
 	Strata::FChar Name = Char("name").Required();
 	Strata::FJson Content = Json("content").Required();
+	Strata::FSelection KeepMessages = Selection("keep_messages", Website::KeepingTimes).String("Messages that are done are kept").Required().Default("never").Help("Chosen in the menu of the website, under \"How long are messages kept?\".");
 
 	// The content changes by publishing alone, so that the history tells it.
 	STRATA_METHOD("create", OnCreate)

@@ -4,6 +4,7 @@
 // own stands (`at`), and says `lines` where more than its own changes.
 import { PanelNumber, PanelPick, PanelSwitch, PanelText, notify, t } from 'studio-kit'
 
+import FormPeople from './FormPeople.vue'
 import IconChoice from './IconChoice.vue'
 import LineList from './LineList.vue'
 import LinkPicker from './LinkPicker.vue'
@@ -16,7 +17,7 @@ import { freedWords } from './form-rules.js'
 
 export default {
   name: 'PieceField',
-  components: { IconChoice, LineList, LinkPicker, PanelNumber, PanelPick, PanelSwitch, PanelText, PictureChoice, QuestionRule, RecordChoice, TableCells },
+  components: { FormPeople, IconChoice, LineList, LinkPicker, PanelNumber, PanelPick, PanelSwitch, PanelText, PictureChoice, QuestionRule, RecordChoice, TableCells },
   props: { field: Object, of: Object, everywhere: Boolean, lines: { type: Array, default: () => [] }, at: { type: Number, default: 0 } },
   emits: ['set', 'lines'],
 
@@ -59,6 +60,7 @@ export default {
   <PanelText v-else-if="field.kind === 'film'" :label="field.label" placeholder="https://www.youtube.com/watch?v=..." :hint="of.film ? '' : t('Copy it from the page of the film.')" :model-value="filmAddress(of)" @update:model-value="setFilm" />
   <LineList v-else-if="field.kind === 'list'" v-slot="{line, at: place, set: setLine}" :field="field" :model-value="of[field.key] || []" @edit="({lines: next, key}) => setLines(next, key)"><piece-field v-for="one in askedOf(line, place)" :key="one.key" :field="one" :of="line" :everywhere="everywhere" :lines="of[field.key]" :at="place" @set="({more, key}) => setLine(more, key)" @lines="(next) => setLines(next)" /></LineList>
   <RecordChoice v-else-if="field.kind === 'record' || field.kind === 'records'" :label="field.label" :hint="field.hint" :model="field.model" :many="field.kind === 'records'" :model-value="of[field.key]" @update:model-value="set" />
+  <FormPeople v-else-if="field.kind === 'people'" :label="field.label" :model-value="of[field.key]" @update:model-value="set" />
   <QuestionRule v-else-if="field.kind === 'rule'" :label="field.label" :lines="lines" :at="at" @lines="$emit('lines', $event)" />
   <TableCells v-else-if="field.kind === 'table'" :label="field.label" :model-value="of[field.key] || []" @edit="({lines: next, key}) => $emit('set', {more: {[field.key]: next}, key})" />
 </template>

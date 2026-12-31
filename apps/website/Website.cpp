@@ -12,6 +12,8 @@
 #include "Icons.h"
 #include "KeptSection.h"
 #include "Languages.h"
+#include "MessageKeeping.h"
+#include "MessageNotices.h"
 #include "Messages.h"
 #include "OpeningRoutes.h"
 #include "OwnWords.h"
@@ -255,8 +257,8 @@ namespace
 	}
 
 	// What a page can be drawn and written with, for the editor to offer: signs, pictures of ours, letters, the website's
-	// own words in each language it brings, and what other apps bring. Those are told to editors alone: which apps there are
-	// is nobody else's business.
+	// own words in each language it brings, what other apps bring, and whether letters can be sent. That is told to editors alone:
+	// which apps there are is nobody else's business.
 	void AnswerKit(const FEnv& Env, FRouteReply& Reply)
 	{
 		constexpr size_t MostAddresses = 2000; // that are offered for a link; any other can be typed
@@ -273,7 +275,7 @@ namespace
 		{
 			Lines.emplace(Sign.Name, Sign.Line);
 		}
-		AnswerJson(Reply, 200, {{"icons", Website::IconNames()}, {"icon_lines", std::move(Lines)}, {"pictures", Website::DrawingNames()}, {"fonts", std::move(Fonts)}, {"own_words", Website::OwnWordsKnown()}, {"parts", Website::KitBrought(Website::KindsBrought(Env))}, {"addresses", std::move(Addresses)}});
+		AnswerJson(Reply, 200, {{"icons", Website::IconNames()}, {"icon_lines", std::move(Lines)}, {"pictures", Website::DrawingNames()}, {"fonts", std::move(Fonts)}, {"own_words", Website::OwnWordsKnown()}, {"parts", Website::KitBrought(Website::KindsBrought(Env))}, {"addresses", std::move(Addresses)}, {"letters", Website::CanSendLetters(Env)}});
 	}
 
 	// The page as its editor sees it. In the place of one that is too long stands why, between a header and a footer to pick: so
@@ -423,7 +425,7 @@ namespace
 
 STRATA_APP()
 {
-	App.Register<FWebsitePart, FWebsitePage, FWebsite, FWebsitePicture, FWebsiteForward, FWebsiteKeptSection, FWebsiteTemplate, FWebsiteMessage, FWebsiteRemoval, FWebsitePageVersion, FWebsiteVersion, FWebsiteSide>();
+	App.Register<FWebsitePart, FWebsitePage, FWebsite, FWebsitePicture, FWebsiteForward, FWebsiteKeptSection, FWebsiteTemplate, FWebsiteMessage, FWebsiteMessageKeeping, FWebsiteRemoval, FWebsitePageVersion, FWebsiteVersion, FWebsiteSide>();
 	App.Route(Website::EditorPrefix, ST_ROUTE_PUBLIC, [](FEnv, const FRouteRequest& Request, FRouteReply& Reply)
 	{ Studio::AnswerFile(WebsiteEditorFiles(), Website::EditorPrefix, Request, Reply); });
 	// Before the pages, whose address covers it, and where none of them can be. Ten forms in ten minutes from one sender.

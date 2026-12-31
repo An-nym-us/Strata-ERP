@@ -113,8 +113,8 @@ const movingIn = (sections) => sections.flatMap((section) => [section.window ? {
 const hiddenOn = (where) => (where === 'phone' ? t('hidden on phones') : t('shown on phones only'))
 
 // What is to look at in a piece. `name`: what it is called here; `kind`: what it is; `texts`: its words in other languages;
-// `around`: where its links can lead (placesToGo).
-function foundInPiece(item, { name, kind, texts, around }) {
+// `around`: where its links can lead (placesToGo); `strangers`: the names of those it tells who may not read what comes with it.
+function foundInPiece(item, { name, kind, texts, around, strangers }) {
   const found = []
   if (item.hide_on) {
     found.push({ icon: 'eye', said: `${name}: ${hiddenOn(item.hide_on)}` })
@@ -126,7 +126,8 @@ function foundInPiece(item, { name, kind, texts, around }) {
     found.push({ icon: 'picture', said: t('{0}: say what the picture shows, for people who cannot see it.', name) })
   }
   if (item.type === 'form') {
-    found.push(...troubleWithForm(item, texts).map((said) => ({ icon: 'form', said: `${name}: ${said}` })))
+    const untold = strangers.map((person) => t('{0} can no longer read messages. Choose somebody else.', person))
+    found.push(...[...troubleWithForm(item, texts), ...untold].map((said) => ({ icon: 'form', said: `${name}: ${said}` })))
   }
   if (item.type === 'icon' && item.icon && item.to && !hasWords(item.alt)) {
     found.push({ icon: 'link', said: t('{0} leads somewhere, but nothing says where. Say what it means.', name) })
@@ -197,8 +198,9 @@ function foundBlanks({ sections, footer, above }) {
 }
 
 // `above`: { menu, header, notice, copyright }, what every page shares beside its footer. `texts`: { page, shared }, the words of both in other languages; `kinds`: of pieces, with those of other apps; `addresses`: of
-// the pages those apps have; `open`: the number of this page; `covers`: one of them stands at its address.
-export function checkPage({ sections, footer, above = {}, pages, open = 0, texts = {}, nameOf, kinds = PIECES, addresses = [], covers = false }) {
+// the pages those apps have; `open`: the number of this page; `covers`: one of them stands at its address; `noLongerReading(form,
+// inFooter)`: the names of those a form tells who may not read messages any more (form-people.js).
+export function checkPage({ sections, footer, above = {}, pages, open = 0, texts = {}, nameOf, kinds = PIECES, addresses = [], covers = false, noLongerReading = () => [] }) {
   const found = []
   const isFirst = (item) => item.type === 'title' && item.size === 'big'
   const bigOnes = sections.flatMap((section) => section.items.filter(isFirst))
@@ -224,7 +226,7 @@ export function checkPage({ sections, footer, above = {}, pages, open = 0, texts
       found.push({ icon: 'eye', said: `${name}: ${hiddenOn(section.hide_on)}`, section: section.id, item: '' })
     }
     for (const item of section.items) {
-      const about = { name: nameOf(item), kind: kindOf(kinds, item), texts: sections.includes(section) ? texts.page : texts.shared, around }
+      const about = { name: nameOf(item), kind: kindOf(kinds, item), texts: sections.includes(section) ? texts.page : texts.shared, around, strangers: noLongerReading(item, !sections.includes(section)) }
       found.push(...foundInPiece(item, about).map((one) => ({ ...one, section: section.id, item: item.id })))
     }
   }

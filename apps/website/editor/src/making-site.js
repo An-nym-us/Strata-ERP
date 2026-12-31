@@ -3,7 +3,7 @@
 import { api, inTurn, same, t } from 'studio-kit'
 
 import { chosenPages, pagesFrom, sharedFrom } from './first-site.js'
-import { readWebsite } from './site-pages.js'
+import { readKeeping, readWebsite } from './site-pages.js'
 
 const workOn = async (model, id) => JSON.parse(await api.call(model, [], 'work_on', [id]))
 // Keeps `content` as somebody's draft and gives the mark of it, none where the draft that is there has another one than `mark`.
@@ -92,8 +92,9 @@ export function makerOf(site, told) {
     await closeOpen(site)
     await lookAgain(isFresh)
     const paths = await pathsFor(chosenPages(answers), isFresh)
-    const said = JSON.stringify([answers, paths])
-    const pages = pagesFrom(answers, paths, { bringsLists: Boolean(site.kit.parts?.length) })
+    const keeps = await readKeeping()
+    const said = JSON.stringify([answers, paths, keeps])
+    const pages = pagesFrom(answers, paths, { bringsLists: Boolean(site.kit.parts?.length), keeps })
     await inTurn(pages, (page) => {
       told(page.name)
       return makePage(page, paths[page.key], said, isFresh && page.key === 'home' ? site.pages[0] : null)

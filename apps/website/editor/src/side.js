@@ -2,7 +2,8 @@
 // shares: its look, header, menu and footer. What a side has to offer is written in Studio's kit.js; what a page may hold is
 // the server's to say (RequireContent and RequireSite in Content.h). Here it all comes together; what has a file of its own is one
 // thing and its changes (thing-changes.js), sections (section-changes.js), the pages (site-pages.js), copying
-// (clipboard-on-page.js), pictures that are dropped (picture-drops.js), what is worth a look (looking-over.js), help (tour-steps.js).
+// (clipboard-on-page.js), pictures that are dropped (picture-drops.js), who is told of what comes with a form (form-people.js), what is
+// worth a look (looking-over.js), help (tour-steps.js).
 import { computed, markRaw, nextTick, reactive, watch } from 'vue'
 import { api, ask, attempt, fitted, formatMoment, fromBox, notify, placed, questions, t, untilGiven, useDraft } from 'studio-kit'
 
@@ -17,6 +18,7 @@ import { PIECES, newId } from './blocks.js'
 import { clipboardOnPage } from './clipboard-on-page.js'
 import { pageDifferences, sharedDifferences } from './differences.js'
 import { pairDrafts } from './drafts.js'
+import { peopleOfForms } from './form-people.js'
 import { lookingOver } from './looking-over.js'
 import { LOOKS } from './looks.js'
 import { MOST_ENTRIES } from './menu-lines.js'
@@ -101,7 +103,8 @@ export function side() {
     looking: false,
     page: null, // { id, name, path, description, is_published, publish_at, is_unlisted }
     pages: [], // every page there is, to lead to
-    kit: { icons: [], icon_lines: {}, pictures: [], fonts: [], own_words: {}, parts: [], addresses: [] }, // what the server can draw and write with, and what other apps bring
+    kit: { icons: [], icon_lines: {}, pictures: [], fonts: [], own_words: {}, parts: [], addresses: [], letters: false }, // what the server can draw and write with, what other apps bring, and whether it sends e-mail
+    people: {}, // who can be told of what comes with a form, once somebody asked (form-people.js)
     kinds: PIECES, // of pieces, with those of other apps (parts.js)
     covers: false, // an app has a page at the address of this one
     own: [], // the pictures people added, once somebody chooses one (PictureChoice.vue)
@@ -175,7 +178,7 @@ export function side() {
     () => site.page && site.address && attempt(() => site.readPage(site.page.id)),
   )
 
-  Object.assign(site, thingChanges(site), sectionChanges(site), clipboardOnPage(site), pictureDrops(site), lookingOver(site), pagesOf(site))
+  Object.assign(site, thingChanges(site), sectionChanges(site), clipboardOnPage(site), pictureDrops(site), peopleOfForms(site), lookingOver(site), pagesOf(site))
   return Object.assign(site, {
     draft,
     help: helpOf(site),

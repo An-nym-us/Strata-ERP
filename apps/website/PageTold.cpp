@@ -124,6 +124,7 @@ Write in the language of the page and as its texts are written, unless the wish 
 		if (const Website::FPieceKind* const Own = Website::FindPiece(Type); Own != nullptr)
 		{
 			TakeOver(Out, Piece, Own->Members);
+			Out.erase(Website::ToldMember); // who works here is nobody else's business
 		}
 		else if (const Website::FBroughtKind* const Brought = Kinds.Find(Type); Brought != nullptr)
 		{

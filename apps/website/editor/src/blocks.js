@@ -127,6 +127,7 @@ export const PIECES = {
     text('label', t('Words on the button')),
     { ...text('thanks', t('What it says afterwards')), kind: 'long' },
     link(t('Stay on the page')),
+    later({ kind: 'people', key: 'tell', label: t('Who is told') }),
   ]),
   icon: piece(t('Sign'), 'star', 2, 2, () => ({ icon: 'star', align: 'middle' }), [
     sign(),

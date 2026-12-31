@@ -54,7 +54,7 @@ namespace
 	constexpr auto BadgeMembers = std::to_array<FMember>({Title, Fill, Align});
 	constexpr auto RunningMembers = std::to_array<FMember>({Title});
 	constexpr auto QuestionLine = std::to_array<FMember>({Title, {.Key = "kind", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::QuestionKinds}, {.Key = "needed", .Kind = Flag}, {.Key = "choices", .Kind = Long}, {.Key = "hint", .Kind = Label}, {.Key = "key", .Kind = Code}, {.Key = "if_key", .Kind = Code}, {.Key = "if_how", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::AskedWhen}, {.Key = "if_what", .Kind = Plain}});
-	constexpr auto FormMembers = std::to_array<FMember>({{.Key = "name", .Kind = Label}, List, {.Key = "label", .Kind = Label}, {.Key = "thanks", .Kind = Long}, To});
+	constexpr auto FormMembers = std::to_array<FMember>({{.Key = "name", .Kind = Label}, List, {.Key = "label", .Kind = Label}, {.Key = "thanks", .Kind = Long}, To, {.Key = "tell", .Kind = Reference, .Least = 0, .Most = Website::MostPeopleTold}});
 	constexpr auto ContentsMembers = std::to_array<FMember>({{.Key = "heading", .Kind = Label}});
 
 	constexpr auto SignMembers = std::to_array<FMember>({Sign, {.Key = "size", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::SignSizes}, {.Key = "colour", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::SignColours}, {.Key = "ground", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::SignGrounds}, {.Key = "shape", .Kind = Choice, .Least = 0, .Most = 0, .Choices = Website::SignShapes}, Align, To, NewTab, Alt});

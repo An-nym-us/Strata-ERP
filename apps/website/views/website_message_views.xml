@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What visitors sent with a form (Messages.h): the answers as they came, and below them the conversation, where colleagues write
+     to each other and to the visitor. And how long messages are kept (MessageKeeping.h). -->
+<odoo>
+    <record id="website_message_view_list" model="ir.ui.view">
+        <field name="name">website.message.list</field>
+        <field name="model">website.message</field>
+        <field name="arch" type="xml">
+            <list string="Messages" create="0" decoration-muted="is_done">
+                <field name="create_date" string="Sent"/>
+                <field name="name"/>
+                <field name="person"/>
+                <field name="email"/>
+                <field name="phone" optional="show"/>
+                <field name="path" optional="hide"/>
+                <field name="is_done"/>
+            </list>
+        </field>
+    </record>
+    <record id="website_message_view_form" model="ir.ui.view">
+        <field name="name">website.message.form</field>
+        <field name="model">website.message</field>
+        <field name="arch" type="xml">
+            <form string="Message" create="0">
+                <header>
+                    <button name="make_contact" string="Add to contacts" type="object" invisible="partner_id" groups="base.group_partner_manager"/>
+                </header>
+                <sheet>
+                    <h1>
+                        <field name="name" readonly="1"/>
+                    </h1>
+                    <group>
+                        <group>
+                            <field name="person" readonly="1"/>
+                            <field name="email" readonly="1"/>
+                            <field name="phone" readonly="1"/>
+                        </group>
+                        <group>
+                            <field name="create_date" string="Sent" readonly="1"/>
+                            <field name="path" readonly="1"/>
+                            <field name="partner_id" readonly="1" invisible="not partner_id"/>
+                            <field name="is_done"/>
+                        </group>
+                    </group>
+                    <field name="answers" readonly="1" nolabel="1"/>
+                    <p invisible="not email">The visitor typed this address. Nobody has checked that it is theirs.</p>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+    <record id="website_message_view_search" model="ir.ui.view">
+        <field name="name">website.message.search</field>
+        <field name="model">website.message</field>
+        <field name="arch" type="xml">
+            <search string="Messages">
+                <field name="name"/>
+                <field name="person"/>
+                <field name="email"/>
+                <field name="answers"/>
+                <field name="path"/>
+                <filter name="open" string="Open" domain="[('is_done', '=', False)]"/>
+                <filter name="done" string="Done" domain="[('is_done', '=', True)]"/>
+                <filter name="private" string="From private pages" domain="[('is_private', '=', True)]" groups="group_website_editor"/>
+                <filter name="by_form" string="Form" context="{'group_by': 'name'}"/>
+                <filter name="by_page" string="Page" context="{'group_by': 'path'}"/>
+                <filter name="by_month" string="Sent" context="{'group_by': 'create_date:month'}"/>
+            </search>
+        </field>
+    </record>
+    <record id="website_message_action" model="ir.actions.act_window">
+        <field name="name">Messages</field>
+        <field name="res_model">website.message</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="website_message_view_search"/>
+        <field name="context">{'search_default_open': 1}</field>
+        <field name="help" type="html"><p>Nothing was sent yet. Put a form on a page in Studio, and what visitors send comes here.</p></field>
+    </record>
+
+    <record id="website_message_keeping_view_form" model="ir.ui.view">
+        <field name="name">website.message.keeping.form</field>
+        <field name="model">website.message.keeping</field>
+        <field name="arch" type="xml">
+            <form string="How long are messages kept?">
+                <sheet>
+                    <group>
+                        <field name="keep_messages" widget="radio"/>
+                    </group>
+                    <p>Only messages that are done are deleted, with the conversation below them, once nothing was changed on them for so long. Contacts made from them stay.</p>
+                </sheet>
+                <footer>
+                    <button name="keep_so_long" string="Save" type="object" class="btn-primary"/>
+                    <button string="Cancel" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="website_message_keeping_action" model="ir.actions.act_window">
+        <field name="name">How long are messages kept?</field>
+        <field name="res_model">website.message.keeping</field>
+        <field name="view_mode">form</field>
+        <field name="view_id" ref="website_message_keeping_view_form"/>
+        <field name="target">new</field>
+    </record>
+
+    <menuitem id="menu_website_messages" name="Messages" parent="menu_website_root" action="website_message_action" sequence="20"/>
+    <menuitem id="menu_website_message_keeping" name="How long are messages kept?" parent="menu_website_root" action="website_message_keeping_action" sequence="30" groups="group_website_editor"/>
+</odoo>

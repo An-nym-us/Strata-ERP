@@ -467,6 +467,14 @@ namespace
 			{
 				RefuseMany(Website::MostSteps, "step");
 			}
+			std::set<int64_t> People;
+			for (const FDocument& One : Website::MemberOf(Form, Website::ToldMember))
+			{
+				if (!People.insert(One.get<int64_t>()).second) // whole numbers, as CheckRecords found them
+				{
+					RefuseValue(Website::ToldMember, One.dump());
+				}
+			}
 		}
 
 		// A text in pieces, each with looks of its own or a link (MembersOfRuns). `Most` of the member: bytes of all, 0 for any; its

@@ -61,6 +61,11 @@ namespace Website
 
 	inline constexpr int64_t MostTabs = 12;
 
+	// The member of a form that names the colleagues who are told when it is sent, by their numbers (MessageNotices.h). For editors
+	// alone: neither a visitor's page nor what an assistant is told says it.
+	inline constexpr std::string_view ToldMember = "tell";
+	inline constexpr int64_t MostPeopleTold = 5;
+
 	struct FPieceKind
 	{
 		std::string_view Type{};
