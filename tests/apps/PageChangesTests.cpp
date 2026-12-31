@@ -888,6 +888,7 @@ namespace
 				const FRecordset Versions = FEnv(Handle.get())["website.version"];
 				CHECK_EQ(std::string(TellAssistant(Versions, World.Site, Text, "")), std::string());
 				CHECK_ERROR("says what an assistant may change", WithAnswer(Versions, World.Site, Text, "{\"changes\": []}", ""));
+				CHECK_EQ(std::string(WithAnswer(Versions, World.Site, Text, "", "")), "");
 			}
 			const Host::FEnvPtr Handle = Host::NewEnvAs(World.Nia);
 			const FRecordset Versions = FEnv(Handle.get())["website.version"];

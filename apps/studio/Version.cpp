@@ -85,10 +85,14 @@ std::string FStudioVersion::TellAssistant_Implementation(int64_t Thing, std::str
 	return {};
 }
 
-std::string FStudioVersion::WithAnswer_Implementation(int64_t Thing, std::string_view, std::string_view, std::string_view)
+std::string FStudioVersion::WithAnswer_Implementation(int64_t Thing, std::string_view, std::string_view Answer, std::string_view)
 {
 	RequireEditor(Thing);
-	throw FError("a model built on studio.version says what an assistant may change of its things");
+	if (!Answer.empty())
+	{
+		throw FError("a model built on studio.version says what an assistant may change of its things");
+	}
+	return {};
 }
 
 FRecordset FStudioVersion::VersionsOf(int64_t Thing, const FDomain& Among)
