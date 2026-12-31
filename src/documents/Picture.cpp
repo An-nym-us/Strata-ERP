@@ -23,9 +23,9 @@ namespace Strata::Documents
 	{
 
 		constexpr uint32_t MostAcross = 4096; // points on a side
-		// Points of a logo in the file: on paper it is 46 points of 72 to the inch high at the most, and at the most half as wide as
-		// the page, so these are as many as the best printers put there.
-		constexpr uint32_t PrintedDown = 400, PrintedAcross = 2000;
+		// Points across in the file: a logo is at the most half as wide as the page, so these, and its rows (RowsOfLogo), are as many as the
+		// best printers put there.
+		constexpr uint32_t PrintedAcross = 2000;
 		// Bytes a picture unpacks to, whatever its sides: a file of a few kilobytes can say 4096 by 4096 points of 8 bytes
 		// each, some 130 MB unpacked on every print (O10).
 		constexpr size_t MostUnpacked = size_t{32} << 20U;
@@ -35,6 +35,7 @@ namespace Strata::Documents
 			uint32_t Width = 0, Height = 0, Bits = 0, Kind = 0;
 			std::string_view Palette{}, PaletteCover{};
 			std::string Packed{};
+			uint32_t MostRows = RowsOfLogo; // that are printed of it
 
 			[[nodiscard]] bool HasCover() const noexcept
 			{
@@ -61,7 +62,7 @@ namespace Strata::Documents
 			// A picture of more points than are printed is made smaller: of so many points across and down it becomes one (608).
 			[[nodiscard]] uint32_t PointsForOne() const noexcept
 			{
-				return std::max((Width + PrintedAcross - 1) / PrintedAcross, (Height + PrintedDown - 1) / PrintedDown);
+				return std::max((Width + PrintedAcross - 1) / PrintedAcross, (Height + MostRows - 1) / MostRows);
 			}
 			[[nodiscard]] uint32_t Across(uint32_t ForOne) const noexcept
 			{
@@ -227,15 +228,16 @@ namespace Strata::Documents
 		}
 
 		// A file a stranger may have made is taken apart here; every size is checked before it is used
-		std::optional<FPicture> ReadPng(std::string_view Bytes)
+		std::optional<FPicture> ReadPng(std::string_view Bytes, uint32_t MostRows)
 		{
 			Core::FWorkMeasure::FHeld Unpacking;
 			Unpacking.Count(3 * Bytes.size()); // what is packed, put together from its parts: it is moved as it grows
-			const std::optional<FPng> Png = ReadParts(Bytes);
+			std::optional<FPng> Png = ReadParts(Bytes);
 			if (!Png)
 			{
 				return std::nullopt;
 			}
+			Png->MostRows = MostRows;
 			const size_t RowBytes = Png->RowBytes();
 			Unpacking.Count((RowBytes + 1) * Png->Height); // the file may say much more than it is large
 			std::string Rows((RowBytes + 1) * Png->Height, '\0');
@@ -264,11 +266,11 @@ namespace Strata::Documents
 
 	} // namespace
 
-	std::optional<FPicture> ReadPicture(std::string_view Bytes)
+	std::optional<FPicture> ReadPicture(std::string_view Bytes, uint32_t MostRows)
 	{
 		if (Bytes.starts_with("\x89PNG\r\n\x1a\n"))
 		{
-			return ReadPng(Bytes);
+			return ReadPng(Bytes, MostRows);
 		}
 		return Bytes.starts_with("\xFF\xD8") ? ReadJpeg(Bytes) : std::nullopt;
 	}

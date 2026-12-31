@@ -1,0 +1,12 @@
+<document string="Thing" paper="100x150" orientation="landscape" margins="10x5" bare="1">
+    <h1 align="middle">Thing <field name="name"/></h1>
+    <p size="large" color="#1f4e79" ground="#eef3f8">Dear <b>friend <i>of <u>ours</u></i></b>,<br/><span size="small" color="#ff0000" ground="#00ff00">until</span> <field name="day" widget="date" format="long" empty="never"/>.</p>
+    <ul><li>one<ol><li>two</li><li domain="[('done', '=', True)]">three</li></ol></li></ul>
+    <hr color="#cccccc"/>
+    <note color="#ff0000" ground="#ffeeee"><p>Mind <field name="partner_id.name"/></p><ul><li>this</li></ul></note>
+    <columns><column><sign>us</sign></column><column><sign align="right"><field name="partner_id"/></sign></column></columns>
+    <pagebreak/>
+    <field name="code" widget="qrcode" width="30" align="right"/>
+    <field name="partner_id" widget="picture" width="20" height="60"/>
+    <picture file="1" width="1200" align="middle"/>
+</document>

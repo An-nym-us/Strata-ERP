@@ -5,6 +5,7 @@
 #include "basics/HeldMemory.h"
 #include "basics/MemoryLimits.h"
 #include "documents/Paper.h"
+#include "worlds/NotedPaper.h"
 #include "worlds/Pictures.h"
 #include "worlds/SmallMemory.h"
 
@@ -40,74 +41,6 @@ using Strata::Core::FWorkMeasure;
 namespace
 {
 
-	// Paper that writes down what is asked of it, a line each. Every letter is half as wide as it is high.
-	struct FNotedPaper final : IPaper
-	{
-		FNotedPaper(const FNotedPaper&) = delete;
-		FNotedPaper& operator=(const FNotedPaper&) = delete;
-		FNotedPaper(FNotedPaper&&) = delete;
-		FNotedPaper& operator=(FNotedPaper&&) = delete;
-		~FNotedPaper() override = default;
-		std::string Notes{};
-		size_t Count = 0, Here = 0, Measured = 0; // how many bytes it was asked the width of
-		std::string Longest{};                    // of the texts written on it
-
-		FNotedPaper(double InWidth, double InHeight) noexcept
-		{
-			Width = InWidth;
-			Height = InHeight;
-		}
-		void SetLetters(ELetters /*Letters*/) noexcept override
-		{
-		}
-		void AddPage() noexcept override
-		{
-			Here = Count++;
-		}
-		[[nodiscard]] size_t Pages() const noexcept override
-		{
-			return Count;
-		}
-		void GoToPage(size_t Page) noexcept override
-		{
-			Here = Page;
-		}
-		double WidthOf(std::string_view Text, const FTextStyle& Style) override
-		{
-			Measured += Text.size();
-			return Style.Size / 2 * static_cast<double>(std::ranges::count_if(Text, [](char One) noexcept
-			{ return (NumberCutTo<unsigned char>(One) & 0xC0U) != 0x80U; }));
-		}
-		void Write(std::string_view Text, double X, double Y, const FTextStyle& Style) override
-		{
-			Longest = Text.size() > Longest.size() ? std::string(Text) : Longest;
-			Note("write", {X, Y, Style.Size}, Style.Color, (Style.bBold ? "bold \"" : "\"") + std::string(Text) + "\"");
-		}
-		void FillBox(double X, double Y, double BoxWidth, double BoxHeight, const FColor& Color) override
-		{
-			Note("fill", {X, Y, BoxWidth, BoxHeight}, Color, "");
-		}
-		void DrawLine(double X, double Y, double ToX, double ToY, double Thick, const FColor& Color) override
-		{
-			Note("line", {X, Y, ToX, ToY, Thick}, Color, "");
-		}
-		void DrawPicture(const FPicture& /*Picture*/, double X, double Y, double BoxWidth, double BoxHeight) override
-		{
-			Note("picture", {X, Y, BoxWidth, BoxHeight}, {}, "");
-		}
-
-	private:
-		void Note(const char* What, std::initializer_list<double> Numbers, const FColor& Color, const std::string& Words)
-		{
-			Notes += "page " + std::to_string(Here + 1) + " " + What;
-			for (const double Number : Numbers)
-			{
-				Notes += std::format(" {:.1f}", Number);
-			}
-			Notes += std::format(" #{:02x}{:02x}{:02x} {}\n", std::lround(Color.Red * 255), std::lround(Color.Green * 255), std::lround(Color.Blue * 255), Words);
-		}
-	};
-
 	FDocument Quotation(size_t Rows)
 	{
 		FDocument Out;
@@ -133,16 +66,6 @@ namespace
 		FNotedPaper Paper(Width, Height);
 		Draw(Paper, Document, From, Look, "Page {0} / {1}");
 		return Paper.Notes;
-	}
-
-	size_t CountOf(const std::string& Text, const std::string& Part) noexcept
-	{
-		size_t Out = 0;
-		for (size_t At = Text.find(Part); At != std::string::npos; At = Text.find(Part, At + Part.size()))
-		{
-			++Out;
-		}
-		return Out;
 	}
 
 	// ---- files of pictures, written by hand ----
@@ -978,6 +901,7 @@ namespace
 			Paper.DrawPicture(MustBeThere(ReadPicture(Jpeg(0xFFC0, 3, 2, 3))), 0, 0, 1, 1);
 			Paper.GoToPage(0);
 			Paper.Write("é", 50, 60, Plain);
+			Paper.Write("lean", 20, 30, {.Size = 10, .bItalic = true});
 			Paper.FillBox(1, 2, 3, 4, {.Red = 0, .Green = 1, .Blue = 0});
 			Paper.DrawLine(5, 6, 7, 8, 9, {.Red = 0, .Green = 0, .Blue = 1});
 			CHECK(IsSame(Paper.WidthOf("", Plain), 0) && Paper.WidthOf("é", Plain) > 4);
@@ -998,7 +922,7 @@ namespace
 			CHECK_EQ(CountOf(Inside, "30 0 0 40 10 140.5 cm"), size_t{3});
 			const size_t SecondPage = Inside.find("30 0 0 40 10 140.5 cm", Inside.find("30 0 0 40 10 140.5 cm") + 1);
 			CHECK(Inside.find("50 140.5 Td") < SecondPage); // on the first page, which was gone back to
-			for (const char* Said : {"1 0 0 rg", "50 140.5 Td", "0 1 0 rg", "1 194.5 3 4 re", "\nf\n", "9 w", "0 0 1 RG", "5 194.5 m", "7 192.5 l", "\nS\n", "10 Tf"})
+			for (const char* Said : {"1 0 0 rg", "50 140.5 Td", "1 0 0.21875 1 20 170.5 Tm", "0 1 0 rg", "1 194.5 3 4 re", "\nf\n", "9 w", "0 0 1 RG", "5 194.5 m", "7 192.5 l", "\nS\n", "10 Tf"})
 			{
 				CHECK_EQ(std::string(!Strata::HasPart(Inside, Said) ? Said : ""), std::string());
 			}

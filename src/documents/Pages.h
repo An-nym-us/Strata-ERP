@@ -29,7 +29,7 @@ namespace Strata::Documents
 	// The colours, letters and margins of one look on paper of one width.
 	struct FLookOnPaper
 	{
-		FLookOnPaper(const FLook& Look, double PaperWidth);
+		FLookOnPaper(const FLook& Look, const FSheet& Sheet, double PaperWidth, double PaperHeight);
 		FLookOnPaper(const FLookOnPaper&) = delete;
 		FLookOnPaper& operator=(const FLookOnPaper&) = delete;
 		FLookOnPaper(FLookOnPaper&&) = delete;
@@ -40,6 +40,7 @@ namespace Strata::Documents
 		const FShape Shape;
 		const double Side, Right, Inside; // the margin, the right end, and what is between
 		const FTextStyle Plain{.Size = 9.5, .bBold = false, .Color = Ink}, Bold{.Size = 9.5, .bBold = true, .Color = Ink}, Small{.Size = 8, .bBold = false, .Color = Quiet};
+		const double Above, Foot, Under; // where a page begins, where its foot does, and where the writing has to end
 
 		[[nodiscard]] FTextStyle InPrimary(double Size) const noexcept
 		{
@@ -60,7 +61,7 @@ namespace Strata::Documents
 	class FPages
 	{
 	public:
-		FPages(IPaper& InPaper, const FSender& InSender, const FLook& InLook);
+		FPages(IPaper& InPaper, const FSender& InSender, const FLook& InLook, const FSheet& Sheet);
 		FPages(const FPages&) = delete;
 		FPages& operator=(const FPages&) = delete;
 		FPages(FPages&&) = delete;
@@ -83,7 +84,7 @@ namespace Strata::Documents
 		}
 		[[nodiscard]] double Bottom() const noexcept
 		{
-			return Paper.Height - Look.Side - (Step(Look.Small) * 2.2);
+			return Look.Under;
 		}
 		void GoTo(double Place) noexcept
 		{
@@ -107,23 +108,21 @@ namespace Strata::Documents
 		// Lines under each other, broken to `Most`, down to the paper's lower edge; answers where they end.
 		double WriteLines(const std::vector<std::string>& Texts, double FromLeft, double Top, double Most, const FTextStyle& Style, bool bToRight = false);
 		void Frame(double FromLeft, double Top, double BoxWidth, double BoxHeight);
-		// On the pages from `First` on: the company's last lines and "Page 1 / 3", which `Words` says as "Page {0} / {1}".
-		void DrawFeet(const std::string& Words, size_t First);
+		// On all of its pages: the company's last lines and "Page 1 / 3", which `Words` says as "Page {0} / {1}".
+		void DrawFeet(const std::string& Words);
 
 	private:
 		IPaper& Paper;
 		const FSender& Sender;
 		const FLookOnPaper Look;
+		const bool bBare;   // no head and no foot
+		const size_t First; // page of the document
 		double Written = 0, Began = 0;
 
 		// The company at the head of each page, broken into lines once: beside its logo there is only its address.
 		std::vector<std::string> Name{}, Tagline{}, Address{};
 		double HeadDeep = 0;
 
-		[[nodiscard]] double HeadTop() const noexcept
-		{
-			return Look.Side * 0.8;
-		}
 		[[nodiscard]] double LogoHeight() const noexcept
 		{
 			return std::min(46.0, Paper.Height * 0.15);

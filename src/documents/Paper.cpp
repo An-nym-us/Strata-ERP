@@ -356,7 +356,15 @@ namespace Strata::Documents
 		HPDF_Page_BeginText(Haru->Page);
 		HPDF_Page_SetFontAndSize(Haru->Page, Haru->Font(Style), FHaru::Real(Style.Size));
 		HPDF_Page_SetRGBFill(Haru->Page, Style.Color.Red, Style.Color.Green, Style.Color.Blue);
-		HPDF_Page_TextOut(Haru->Page, FHaru::Real(FromLeft), Haru->Up(FromTop), Ended.c_str());
+		if (Style.bItalic)
+		{ // there is no font of leaning letters: the upright ones are drawn leaning by 12 degrees
+			HPDF_Page_SetTextMatrix(Haru->Page, 1, 0, 0.21875F, 1, FHaru::Real(FromLeft), Haru->Up(FromTop));
+			HPDF_Page_ShowText(Haru->Page, Ended.c_str());
+		}
+		else
+		{
+			HPDF_Page_TextOut(Haru->Page, FHaru::Real(FromLeft), Haru->Up(FromTop), Ended.c_str());
+		}
 		HPDF_Page_EndText(Haru->Page);
 	}
 
