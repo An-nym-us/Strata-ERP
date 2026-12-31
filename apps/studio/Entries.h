@@ -25,6 +25,9 @@ namespace Studio
 		FDocument Menu;
 	};
 
+	// The place an entry, or a dashboard, names as its "under" or its "after"; none where it is left out. Refuses what is no place.
+	std::optional<FMenuPlace> MenuPlaceIn(const FDocument& Written, const char* Key);
+
 	struct FEntry
 	{
 		std::string Name{}; // "studio_ab12", given by the editor
@@ -88,6 +91,9 @@ namespace Studio
 
 	// These menus and all below them, also those switched off.
 	Strata::FRecordset MenusBelow(const Strata::FRecordset& Menus);
+
+	// The rows of studio.entry that have one of these menus. Which entry has which menu changes with every publishing.
+	Strata::FRecordset EntriesAt(const Strata::FRecordset& Menus);
 
 	// Deletes rows of studio.entry with their menus and the windows made for them; the menus of `Staying` are somebody else's to delete.
 	void DropEntries(const Strata::FRecordset& Entries, const Strata::FRecordset& Staying);

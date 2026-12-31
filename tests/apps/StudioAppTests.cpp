@@ -146,25 +146,6 @@ namespace
 		}
 		return Out;
 	}
-	void WriteTo(const char* Model, st_id Id, const char* Field, const FValue& Value)
-	{
-		AsSystem([&](FEnv& Env)
-		{
-			Base::Write(Env[Model].Browse({Id}), Env.Vals({{Field, Value}}));
-			Env.Commit();
-		});
-	}
-	// `Parent` 0: an app of its own.
-	st_id MakeMenu(const std::string& Name, st_id Parent, int64_t Sequence = 50, const FValue& Action = FValue())
-	{
-		st_id Out = 0;
-		AsSystem([&](FEnv& Env)
-		{
-			Out = Base::Create(Env["ir.ui.menu"], Env.Vals({{"name", Name}, {"parent_id", (Parent != 0) ? FValue::Ref(Parent) : FValue()}, {"sequence", Sequence}, {"action", Action}})).Id();
-			Env.Commit();
-		});
-		return Out;
-	}
 	st_id MenuNamedSo(const std::string& Name)
 	{
 		st_id Out = 0;

@@ -56,28 +56,6 @@ namespace
 		return false; // of a kind nobody is sent
 	}
 
-	// Those of these menus, and of all below them, that whoever `Env` works for is sent: each is for one of their roles, and opens
-	// what they may use or holds such a one. What stands under a menu they are not sent they are not sent either. `Menus`: under Sudo,
-	// on this `Level`: menus that somebody put below one another in a circle have no end.
-	FRecordset SentAmong(const FEnv& Env, const FRecordset& Menus, int Level = 1)
-	{
-		FRecordset Out = Menus.Browse({});
-		if (Level > MostLevels)
-		{
-			return Out;
-		}
-		for (const FRecordset&& Menu : Menus)
-		{
-			if (!Studio::IsMenuFor(Env, Menu))
-			{
-				continue;
-			}
-			const FRecordset Below = SentAmong(Env, Base::Search(Menu, FDomain{{.Field = "parent_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Menu.Id())}}), Level + 1);
-			Out = !Studio::TextIn(Menu, "action").empty() || !Below.IsEmpty() ? Out | Menu | Below : Out;
-		}
-		return Out;
-	}
-
 	// The app somebody arranges, under Sudo; refused where they may not, and where it is not there for them.
 	FRecordset AppToArrange(const FEnv& Env, int64_t App)
 	{
@@ -88,17 +66,12 @@ namespace
 		{
 			// access: which shipped apps are arranged is told to nobody by a rule; whoever is sent the app may arrange it (SentAmong)
 			Found = Base::Search(Env.Sudo()["studio.app"], Asked && FDomain{{.Field = "is_own", .OperatorCode = ST_EQ, .Value = false}});
-			if (SentAmong(Env, Found.Related("root_id")).IsEmpty())
+			if (Studio::SentAmong(Env, Found.Related("root_id")).IsEmpty())
 			{
 				RefuseApp();
 			}
 		}
 		return Found;
-	}
-
-	FRecordset Published(const FRecordset& App)
-	{
-		return Base::Search(App.Env()["studio.app.version"], FDomain{{.Field = "app_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(App.Id())}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "published"}});
 	}
 
 	Studio::FAppContent ReadContent(const FRecordset& App, std::string_view Content)
@@ -189,7 +162,7 @@ std::string FStudioApp::MenuOf_Implementation(int64_t App)
 	const FRecordset Root = Found.Related("root_id"), Made = EntriesOf(Found).Related("menu_id");
 	std::map<st_id, std::string> Keys = Studio::KeysOf(Found.Env(), "ir.ui.menu");
 	Studio::FDocument Named = Studio::FDocument::array();
-	for (const FRecordset&& Menu : SentAmong(Env(), Root) - Root - Made) // no name of another one leaves the server
+	for (const FRecordset&& Menu : Studio::SentAmong(Env(), Root) - Root - Made) // no name of another one leaves the server
 	{
 		if (Keys.contains(Menu.Id()))
 		{
@@ -240,6 +213,7 @@ void FStudioAppVersion::PutInPlace_Implementation(int64_t App, std::string_view 
 		throw FError(FLocText::Format(LOCTEXT("EntriesTogether", "All apps together can have at most {0} entries made in Studio."), Studio::MostOfAllApps));
 	}
 	Studio::WriteMenu(Found, Read);
+	Studio::FitDashboardsIn(Found, Read);
 }
 
 std::string FStudioAppVersion::StartingContent_Implementation(int64_t App)
@@ -264,7 +238,7 @@ bool FStudioMenu::OnUnlink_Implementation(FSuper Super)
 	CheckAccess(EPerm::Unlink); // first: what follows is done as the system
 	const FRecordset Going = Sudo(), All = Studio::MenusBelow(Going);
 	const FRecordset Dashboards = Studio::LiftDashboards(All - Going);
-	const FRecordset Entries = Base::Search(Going.Env()["studio.entry"], FDomain{{.Field = "menu_id", .OperatorCode = ST_IN, .Value = FValue::Ids(All)}});
+	const FRecordset Entries = Studio::EntriesAt(All);
 	const FRecordset Apps = Entries.Related("app_id"), Shipped = Going - Entries.Related("menu_id");
 	Studio::DropEntries(Entries, Going);
 	const bool bGone = Super();
@@ -273,6 +247,10 @@ bool FStudioMenu::OnUnlink_Implementation(FSuper Super)
 		Studio::FitApps(Apps);
 	}
 	Studio::FitDashboards(Dashboards);
+	if (!Shipped.IsEmpty()) // no dashboard stands after an entry
+	{
+		Studio::FitNeighbours(Going.Env());
+	}
 	return bGone;
 }
 
@@ -291,7 +269,7 @@ bool FStudioRole::OnUnlink_Implementation(FSuper Super)
 	CheckAccess(EPerm::Unlink);
 	const FEnv System = Env().Sudo();
 	const FRecordset Kept = Base::Search(System["ir.ui.menu"], FDomain{{.Field = "group_ids", .OperatorCode = ST_IN, .Value = FValue::Ids(*this)}}.WithArchived());
-	const FRecordset Apps = Base::Search(System["studio.app"], FDomain{{.Field = "root_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Kept)}}) | Base::Search(System["studio.entry"], FDomain{{.Field = "menu_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Kept)}}).Related("app_id");
+	const FRecordset Apps = Base::Search(System["studio.app"], FDomain{{.Field = "root_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Kept)}}) | Studio::EntriesAt(Kept).Related("app_id");
 	const bool bGone = Super();
 	Studio::FitApps(Apps);
 	Studio::FitDashboards(Base::Search(System["studio.dashboard"], FDomain()));
@@ -301,8 +279,8 @@ bool FStudioRole::OnUnlink_Implementation(FSuper Super)
 bool Studio::IsAppFor(const FEnv& Env, const FDocument& Menu)
 {
 	const FRecordset Found = RecordCalled(Env.Sudo(), "ir.ui.menu", Menu);
-	const FRecordset Dashboards = Base::Search(Found.Env()["studio.dashboard"], FDomain{{.Field = "menu_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Found)}}); // nothing stands in one: it would be left behind on the home screen
-	return !Found.IsEmpty() && Dashboards.IsEmpty() && Found.Related("parent_id").IsEmpty() && !SentAmong(Env, Found).IsEmpty();
+	const bool bOfDashboard = !DashboardsAt(Found).IsEmpty(); // nothing stands in one: it would be left behind on the home screen
+	return !Found.IsEmpty() && !bOfDashboard && Found.Related("parent_id").IsEmpty() && !SentAmong(Env, Found).IsEmpty();
 }
 
 bool Studio::IsMenuFor(const FEnv& Env, const FRecordset& Menu)
@@ -310,21 +288,47 @@ bool Studio::IsMenuFor(const FEnv& Env, const FRecordset& Menu)
 	return IsForRoles(Env, Menu) && (TextIn(Menu, "action").empty() || MayOpen(Env, Menu));
 }
 
+FRecordset Studio::SentAmong(const FEnv& Env, const FRecordset& Menus, int Level)
+{
+	FRecordset Out = Menus.Browse({});
+	if (Level > MostLevels)
+	{
+		return Out;
+	}
+	for (const FRecordset&& Menu : Menus)
+	{
+		if (!IsMenuFor(Env, Menu))
+		{
+			continue;
+		}
+		const FRecordset Below = SentAmong(Env, Base::Search(Menu, FDomain{{.Field = "parent_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Menu.Id())}}), Level + 1);
+		Out = !TextIn(Menu, "action").empty() || !Below.IsEmpty() ? Out | Menu | Below : Out;
+	}
+	return Out;
+}
+
+std::optional<Studio::FAppContent> Studio::PublishedContent(const FRecordset& App)
+{
+	const FRecordset Version = Base::Search(App.Env()["studio.app.version"], FDomain{{.Field = "app_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(App.Id())}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "published"}});
+	return Version.IsEmpty() ? std::nullopt : std::optional(ReadContent(App, Version.Get("content").AsStr()));
+}
+
 void Studio::FitApps(const FRecordset& Apps)
 {
 	for (const FRecordset&& App : Apps.Exists())
 	{
-		const FRecordset Version = Published(App);
-		if (!Version.IsEmpty())
+		try
 		{
-			try
+			App.Env().Atomic([&]
 			{
-				App.Env().Atomic([&]
-				{ WriteMenu(App, ReadContent(App, Version.Get("content").AsStr())); });
-			}
-			catch (const FError&)
-			{ // untested: whatever is wrong with one menu, no app is kept from being installed or uninstalled for it
-			}
+				if (const std::optional<FAppContent> Content = PublishedContent(App))
+				{
+					WriteMenu(App, *Content);
+				}
+			});
+		}
+		catch (const FError&)
+		{ // untested: whatever is wrong with one menu, no app is kept from being installed or uninstalled for it
 		}
 	}
 }

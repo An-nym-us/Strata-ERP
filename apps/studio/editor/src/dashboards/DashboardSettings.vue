@@ -15,6 +15,7 @@ import FilterLine from './FilterLine.vue'
 import TakeDashboard from './TakeDashboard.vue'
 import { isCounted } from './chosen.js'
 import { MOST_FILTERS, useFilters } from './filters.js'
+import { IN_APP, groupsToChoose, orderToChoose } from './standing.js'
 
 export default {
   name: 'DashboardSettings',
@@ -32,6 +33,12 @@ export default {
       return known.includes(place) ? known : [...known, place]
     })
     const choices = computed(() => places.value.map((place, at) => [at, place === '' ? t('By itself, on the home screen') : board.places.some((one) => one.place === place) ? board.placeName(place) : t('By itself, as its app is not there')]))
+    const setPlace = (at) => board.sayAbout({ place: places.value[Number(at)], ...IN_APP })
+    const standing = computed(() => board.standing(content.value))
+    const groups = computed(() => groupsToChoose(content.value, standing.value))
+    const hasGroups = computed(() => standing.value.isInApp && (standing.value.groups.length > 0 || !standing.value.isThere))
+    const order = computed(() => orderToChoose(content.value, standing.value))
+    const isNeighbourGone = computed(() => Boolean(content.value.after) && !standing.value.neighbour)
     const isDown = computed(() => board.record?.state === 'taken_down')
     const putBack = () => attempt(board.putBack)
     const filters = useFilters(board)
@@ -42,7 +49,7 @@ export default {
       isCopying.value = false
       location.hash = `#/dashboards/${copy}`
     }
-    return { board, filters, isAdding, canAdd, isCopying, openCopy, isLeaving, content, places, choices, isDown, putBack, t }
+    return { board, filters, isAdding, canAdd, isCopying, openCopy, isLeaving, content, places, choices, setPlace, standing, groups, hasGroups, order, isNeighbourGone, isDown, putBack, t }
   },
 }
 </script>
@@ -50,7 +57,10 @@ export default {
 <template>
   <div v-if="isDown" class="st-warning"><p>{{ t('It was taken out of the menu, so nobody can open it.') }}</p><button type="button" class="st-button" @click="putBack">{{ t('Put it back') }}</button></div>
   <PanelText :label="t('Name')" :most="60" :model-value="content.name" @update:model-value="board.sayAbout({name: $event}, 'name')" />
-  <PanelPick :label="t('Where it is found')" listed :model-value="places.indexOf(content.place)" :choices="choices" @update:model-value="board.sayAbout({place: places[Number($event)]})" />
+  <PanelPick :label="t('Where it is found')" listed :model-value="places.indexOf(content.place)" :choices="choices" @update:model-value="setPlace" />
+  <PanelPick v-if="hasGroups" :label="t('Under')" listed :model-value="groups.chosen" :choices="groups.choices" @update:model-value="board.sayAbout(groups.says[Number($event)])" />
+  <PanelPick v-if="standing.isThere" :label="t('Its place there')" listed :model-value="order.chosen" :choices="order.choices" :hint="isNeighbourGone ? t('What it stood after is not there any more, so it is at the end.') : ''" @update:model-value="board.sayAbout(order.says[Number($event)])" />
+  <p v-if="standing.isInApp" class="st-hint">{{ t('A new group is made with the app itself, in "Apps".') }} <a href="#/apps">{{ t('Open "Apps"') }}</a></p>
   <PanelPart :title="t('Who finds it')">
     <p v-if="board.areGone(content.roles)" class="st-warning">{{ board.nobody }}</p>
     <PanelRoles :model-value="content.roles" :roles="board.roles" :hint="t('Everybody who is logged in. If you add roles, only those who have one of them find it. Nobody gets a right they do not have.')" @update:model-value="board.sayAbout({roles: $event})" />

@@ -2581,6 +2581,11 @@ test('a dashboard whose roles are all gone is said to be for nobody: when it is 
   assert.ok(!(await drawPart('DashboardSettings.vue', (await kept(['a.boss'])).board)).includes('nobody finds it'))
 })
 
+test('a dashboard in a group that is not told of is not said to be in the menu', async () => {
+  const told = async (where) => (await openBoard({ published: { number: 1, content: { ...EMPTY_BOARD, ...where, items: [wordsAt('a', 1, 1)] } }, state: 'shown' })).board.published()
+  assert.deepEqual([await told({}), await told({ place: 'sale.menu_root', under: { entry: 'studio_gone' } })], ['Published. It is in the menu now.', 'Published.'])
+})
+
 test('a dashboard whose app is gone is said to stand by itself, and one in an app goes by its name', async () => {
   const places = [{ place: 'sale.menu', name: 'Sales' }]
   const saidOf = async (place) => {

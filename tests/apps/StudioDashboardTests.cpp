@@ -229,14 +229,6 @@ namespace
 		return On(Who, Model, "read_group", {{"domain", Domain}, {"groupby", Groups}, {"aggregates", FJsonDoc::array({Total})}}).Status == 200;
 	}
 
-	void WriteTo(const char* Model, st_id Id, const char* Field, const FValue& Value)
-	{
-		AsSystem([&](FEnv& Env)
-		{
-			Base::Write(Env[Model].Browse({Id}), Env.Vals({{Field, Value}}));
-			Env.Commit();
-		});
-	}
 	// The menu a dashboard is opened by.
 	st_id MenuOf(int64_t Dashboard)
 	{
@@ -284,10 +276,22 @@ namespace
 		int64_t App = 0;
 		FJsonDoc Root{}; // the number of its top menu
 	};
+	FJsonDoc EntryOf(const std::string& Name, const std::string& Label)
+	{
+		return {{"name", Name}, {"label", Label}, {"opens", {{"kind", "screen"}, {"action", "contacts.action_partners"}}}};
+	}
+	FJsonDoc AllRentals()
+	{
+		return EntryOf("studio_a", "All");
+	}
+	// Publishes the app with these entries. None says what it stands after, so each comes before those listed earlier.
+	void ArrangeRentals(const FBoardWorld& World, int64_t App, const std::vector<FJsonDoc>& Entries, const FStrings& Roles = {})
+	{
+		CHECK_EQ(PublishContent(World.Admin, "studio.app.version", App, {{"about", {{"name", "Rentals"}, {"picture", "app-bike"}, {"roles", Roles}}}, {"entries", Entries}}), std::string());
+	}
 	void KeepRentalsTo(const FBoardWorld& World, int64_t App, const FStrings& Roles)
 	{
-		const FJsonDoc Entry{{"name", "studio_a"}, {"label", "All"}, {"opens", {{"kind", "screen"}, {"action", "contacts.action_partners"}}}};
-		CHECK_EQ(PublishContent(World.Admin, "studio.app.version", App, {{"about", {{"name", "Rentals"}, {"picture", "app-bike"}, {"roles", Roles}}}, {"entries", {Entry}}}), std::string());
+		ArrangeRentals(World, App, {AllRentals()}, Roles);
 	}
 	FRentals MakeRentals(const FBoardWorld& World)
 	{
@@ -1037,7 +1041,7 @@ namespace
 			const FBoardWorld World;
 			const int64_t Mine = World.Made(Board({}, {}, "", "Secret plan"));
 			const FJsonDoc Listed = SaidIn(FBoardWorld::Of(World.Admin, "own_dashboards"));
-			CHECK_EQ(Listed.dump(), FJsonDoc::array({{{"id", Mine}, {"name", "Secret plan"}, {"state", "draft"}, {"tag", "studio.dashboard." + std::to_string(Mine)}}}).dump());
+			CHECK_EQ(Listed.dump(), FJsonDoc::array({{{"id", Mine}, {"name", "Secret plan"}, {"state", "draft"}, {"tag", "studio.dashboard." + std::to_string(Mine)}, {"menu", 0}}}).dump());
 			CHECK_EQ(World.Of(World.Ada, "own_dashboards").Body["result"].get<std::string>(), std::string("[]"));
 			for (const char* Method : {"take_dashboard_down", "put_dashboard_back"})
 			{
@@ -1402,8 +1406,475 @@ namespace
 		});
 	}
 
+	// ---- in a group of an app, and after what ----
+
+	constexpr const char* NoGroup = "The part of the menu this dashboard is to stand in is not there.";
+	constexpr const char* ContactsPlace = "contacts.menu_contacts_root";
+	constexpr const char* ContactsGroup = "contacts.menu_contacts_config";
+
+	FJsonDoc Under(const FJsonDoc& Menu)
+	{
+		return {{"under", {{"menu", Menu}}}};
+	}
+	FJsonDoc InGroup(const std::string& Name)
+	{
+		return {{"under", {{"entry", Name}}}};
+	}
+	FJsonDoc After(const FJsonDoc& Menu)
+	{
+		return {{"after", {{"menu", Menu}}}};
+	}
+	FJsonDoc AtFirst()
+	{
+		return {{"first", true}};
+	}
+	FJsonDoc Both(FJsonDoc One, const FJsonDoc& Other)
+	{
+		One.update(Other);
+		return One;
+	}
+	// A dashboard with words alone on it, which everybody may read who finds it.
+	FJsonDoc Standing(const FJsonDoc& Where, const FJsonDoc& Place = SalesPlace, const std::string& Name = "Figures")
+	{
+		return Both(Board({Words("w")}, {}, Place, Name), Where);
+	}
+	FJsonDoc Equipment(const FStrings& Roles = {})
+	{
+		return {{"name", "studio_g"}, {"label", "Equipment"}, {"opens", {{"kind", "group"}}}, {"roles", Roles}};
+	}
+	void PutAnew(const FBoardWorld& World, int64_t Dashboard, const FJsonDoc& Content)
+	{
+		CHECK_EQ(PublishContent(World.Admin, Versions, Dashboard, Content), std::string());
+	}
+	int64_t NumberIn(int64_t Dashboard)
+	{
+		int64_t Out = 0;
+		AsSystem([&](FEnv& Env)
+		{ Out = Env["ir.ui.menu"].Browse({MenuOf(Dashboard)}).Get("sequence").AsInt(); });
+		return Out;
+	}
+	// The menu an entry made in Studio has until the next publishing.
+	st_id MenuOfEntry(const std::string& Name)
+	{
+		st_id Out = 0;
+		AsSystem([&](FEnv& Env)
+		{ Out = Base::Search(Env["studio.entry"], FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = Name}}).Related("menu_id").Id(); });
+		return Out;
+	}
+	std::string Listed(const FJsonDoc& Named)
+	{
+		std::string Out;
+		for (const FJsonDoc& One : Named)
+		{
+			Out += (Out.empty() ? "" : ", ") + One["name"].get<std::string>();
+		}
+		return Out;
+	}
+	std::string HomeOf(const Server::FHeaders& Who)
+	{
+		return Listed(AskAs(Who, "GET", "/api/menus").Body);
+	}
+	std::string OpensContacts()
+	{
+		return "ir.actions.act_window," + std::to_string(Called(Partners));
+	}
+
+	void GroupTests()
+	{
+		Run("studio dashboards: one stands in a group of an app, by its name or its number, and no reader is told where it stands", []
+		{
+			const FBoardWorld World;
+			const int64_t Plain = World.Shown(Board({Words("w")}));
+			const int64_t Dashboard = World.Shown(Standing(Both(Under(AtOrders), After("sale.menu_orders"))));
+			CHECK_EQ(MenuFor(World.Seller), Shown({"Orders (Quotations, Orders, Figures, Customers)", ProductsShown}));
+			CHECK_EQ(Whole(Reading(World.Seller, Dashboard)), Whole(Reading(World.Seller, Plain)));
+			CHECK_EQ(TilesFor(World.NoRole, Dashboard), std::string("-"));
+			PutAnew(World, Dashboard, Standing(Both(Under(Called(AtProducts)), AtFirst())));
+			CHECK_EQ(MenuFor(World.Seller), Shown({OrdersShown, "Products (Figures, Products)"}));
+			CHECK_EQ(Whole(Reading(World.Seller, Dashboard)), Whole(Reading(World.Seller, Plain)));
+			// The configuration of contacts is for administrators.
+			PutAnew(World, Dashboard, Standing(Under(ContactsGroup), ContactsPlace));
+			CHECK_EQ(MenuFor(World.Admin, "Contacts") + " / " + MenuFor(World.Seller, "Contacts"), std::string("Contacts, Configuration (Contact Tags, Figures) / Contacts"));
+			CHECK_EQ(FoundBy("sal", World.Seller, Dashboard), std::string("sal: not told, not shown"));
+			CHECK_EQ(Ways(), std::string("2 2 2"));
+		});
+
+		Run("studio dashboards: a part of the menu that is not there, opens something, is elsewhere or is for others is refused in the same words", []
+		{
+			const FBoardWorld World;
+			const st_id Role = MakeNight();
+			const FRentals Rentals = MakeRentals(World);
+			ArrangeRentals(World, Rentals.App, {AllRentals(), Equipment()});
+			const st_id Deep = MakeMenu("Deep", Called(AtOrders));
+			MakeMenu("in it", Deep, 1, FValue(OpensContacts()));
+			const st_id Closed = MakeMenu("Closed", Called(SalesPlace));
+			WriteTo("ir.ui.menu", MakeMenu("hidden", Closed, 1, FValue(OpensContacts())), "group_ids", FValue::Ids({Role}));
+			const std::vector<std::pair<FJsonDoc, FJsonDoc>> Wrong{{SalesPlace, Under("sale.menu_nothing")}, {SalesPlace, Under("sale.menu_orders")}, {SalesPlace, Under(SalesPlace)}, {SalesPlace, Under(ContactsGroup)}, {SalesPlace, Under("sale.action_orders")}, {SalesPlace, Under(99999999)}, {SalesPlace, Under(Deep)}, {SalesPlace, Under(Closed)}, {SalesPlace, InGroup("studio_g")}, {ContactsPlace, Under("contacts.menu_contacts")}, {Rentals.Root, InGroup("studio_a")}, {Rentals.Root, InGroup("studio_none")}, {Rentals.Root, Under(MenuOfEntry("studio_g"))}, {Rentals.Root, Under(AtOrders)}};
+			for (const auto& [Place, Where] : Wrong)
+			{
+				CHECK_EQ(Place.dump() + Where.dump() + " " + World.Refused(Standing(Where, Place)), Place.dump() + Where.dump() + " " + NoGroup);
+			}
+			CHECK_EQ(World.Refused(Standing(InGroup("studio_g"), Rentals.Root)), std::string());
+			CHECK_EQ(World.Refused(Standing(Under(ContactsGroup), ContactsPlace)), std::string());
+			ArrangeRentals(World, Rentals.App, {AllRentals(), Equipment(NightRole())});
+			WriteTo("ir.ui.menu", Called(ContactsGroup), "active", false);
+			CHECK_EQ(World.Refused(Standing(InGroup("studio_g"), Rentals.Root)), std::string(NoGroup));
+			CHECK_EQ(World.Refused(Standing(Under(ContactsGroup), ContactsPlace)), std::string(NoGroup));
+			// In an app that is for others now it goes on standing as it did, and in no group of it.
+			const int64_t Before = World.Shown(Standing(FJsonDoc::object()));
+			WriteTo("ir.ui.menu", Called(SalesPlace), "group_ids", FValue::Ids({Role}));
+			CHECK_EQ(PublishContent(World.Admin, Versions, Before, Standing(Under(AtOrders))), std::string(NoGroup));
+			CHECK_EQ(PublishContent(World.Admin, Versions, Before, Standing(AtFirst())), std::string());
+		});
+
+		Run("studio dashboards: where one stands is said in one way, and nothing else is taken for it", []
+		{
+			const FBoardWorld World;
+			CHECK_EQ(World.Refused(Standing(Under(AtOrders), "")), std::string("The dashboard: \"under\" cannot be \"\"."));
+			CHECK_EQ(World.Refused(Standing(Both(AtFirst(), After(AtOrders)))), std::string("The dashboard: \"first\" cannot be \"after\"."));
+			CHECK_EQ(World.Refused(Standing({{"after", {{"entry", "studio_a"}}}})), std::string("The dashboard: \"after\" cannot be \"studio_a\"."));
+			for (const FJsonDoc& Where : std::vector<FJsonDoc>{{{"under", AtOrders}}, {{"under", FJsonDoc::object()}}, {{"under", {{"menu", 1.5}}}}, {{"under", {{"menu", AtOrders}, {"entry", "studio_a"}}}}, {{"under", {{"menu", AtOrders}, {"colour", "red"}}}}, {{"after", AtOrders}}, {{"after", FJsonDoc::array()}}, {{"after", {{"menu", "a 'b"}}}}, {{"first", "yes"}}, {{"first", 1}}})
+			{
+				CHECK_EQ(Where.dump() + (World.Refused(Standing(Where)).empty() ? " taken" : " refused"), Where.dump() + " refused");
+			}
+			for (const FJsonDoc& Where : std::vector<FJsonDoc>{AtFirst(), {{"first", false}}, Both({{"first", false}}, After(AtOrders)), After("gone.menu"), Both(Under(AtOrders), After(5))})
+			{
+				CHECK_EQ(Where.dump() + World.Refused(Standing(Where)), Where.dump());
+			}
+			CHECK_EQ(World.Refused(Standing(After(SalesPlace), "")) + World.Refused(Standing(AtFirst(), "")), std::string());
+		});
+
+		Run("studio dashboards: one in a group made here stays in it however often the app is published, and is in it again when the group comes back", []
+		{
+			const FBoardWorld World;
+			const FRentals Rentals = MakeRentals(World);
+			ArrangeRentals(World, Rentals.App, {AllRentals(), Equipment()});
+			const int64_t Dashboard = World.Shown(Standing(InGroup("studio_g"), Rentals.Root));
+			const auto Arranged = [&](const std::vector<FJsonDoc>& Entries)
+			{
+				ArrangeRentals(World, Rentals.App, Entries);
+				return MenuFor(World.Seller, "Rentals");
+			};
+			CHECK_EQ(MenuFor(World.Seller, "Rentals"), std::string("Equipment (Figures), All"));
+			CHECK_EQ(Arranged({Equipment(), AllRentals()}), std::string("All, Equipment (Figures)"));
+			CHECK_EQ(Arranged({EntryOf("studio_n", "New"), Equipment(), AllRentals()}), std::string("All, Equipment (Figures), New"));
+			for (int Turn = 0; Turn < 2; ++Turn)
+			{
+				CHECK_EQ(Arranged({AllRentals()}), std::string("All, Figures"));
+			}
+			// Work on it goes on, and nobody can put another one there.
+			PutAnew(World, Dashboard, Standing(InGroup("studio_g"), Rentals.Root, "Later"));
+			CHECK_EQ(World.Refused(Standing(InGroup("studio_g"), Rentals.Root)), std::string(NoGroup));
+			CHECK_EQ(Arranged({AllRentals(), Equipment()}), std::string("Equipment (Later), All"));
+			CHECK_EQ(Arranged({AllRentals(), EntryOf("studio_g", "Equipment")}), std::string("Equipment, All, Later"));
+			CHECK_EQ(Arranged({AllRentals(), Equipment()}), std::string("Equipment (Later), All"));
+			CHECK_EQ(CallOf(World.Admin, "studio.app", "take_app_away", {Rentals.App, "Rentals"}).Error(), std::string());
+			CHECK_EQ(MenuFor(World.NoRole, "Later") + TilesFor(World.NoRole, Dashboard), std::string("w 1"));
+		});
+
+		Run("studio dashboards: one in a group for a role is there for those alone who have the role, and for nobody once the role is gone", []
+		{
+			const FBoardWorld World;
+			const st_id Role = MakeNight();
+			AsSystem([&](FEnv& Env)
+			{
+				GiveRole(Env, "nia", Role);
+				Env.Commit();
+			});
+			const FRentals Rentals = MakeRentals(World);
+			ArrangeRentals(World, Rentals.App, {AllRentals(), Equipment()});
+			const int64_t Dashboard = World.Shown(Standing(InGroup("studio_g"), Rentals.Root));
+			CHECK_EQ(FoundBy("sal", World.Seller, Dashboard), std::string("sal: told, shown"));
+			ArrangeRentals(World, Rentals.App, {AllRentals(), Equipment(NightRole())});
+			CHECK_EQ(MenuFor(World.NoRole, "Rentals") + " / " + MenuFor(World.Seller, "Rentals"), std::string("Equipment (Figures) / All"));
+			CHECK_EQ(FoundBy("nia", World.NoRole, Dashboard) + "; " + FoundBy("sal", World.Seller, Dashboard), std::string("nia: told, shown; sal: not told, not shown"));
+			CHECK_EQ(std::to_string(Reading(World.Seller, Dashboard).Status) + Whole(Reading(World.Seller, Dashboard)), "404" + Whole(Reading(World.Seller, 99999999)));
+			// Somebody deletes the group by hand: it is as if it was taken out of the app.
+			FBoardWorld::TakeAway("ir.ui.menu", MenuOfEntry("studio_g"));
+			CHECK_EQ(MenuFor(World.Seller, "Rentals"), std::string("All, Figures"));
+			ArrangeRentals(World, Rentals.App, {AllRentals(), Equipment(NightRole())});
+			CHECK_EQ(FoundBy("nia", World.NoRole, Dashboard) + "; " + FoundBy("sal", World.Seller, Dashboard), std::string("nia: told, shown; sal: not told, not shown"));
+			FBoardWorld::TakeAway("res.groups", Role);
+			const auto CheckNobody = [&]
+			{
+				for (const auto& [Name, Who] : World.People())
+				{
+					CHECK_EQ(FoundBy(Name, Who, Dashboard) + " " + MenuFor(Who, "Figures"), Name + ": not told, not shown -");
+				}
+				CHECK_EQ(MenuFor(World.Admin, "Rentals"), std::string("All"));
+			};
+			CheckNobody();
+			Leave("sale"); // all that is shown is written anew then
+			CheckNobody();
+			PutAnew(World, Dashboard, Standing(InGroup("studio_g"), Rentals.Root));
+			CheckNobody();
+			ArrangeRentals(World, Rentals.App, {AllRentals()});
+			CHECK_EQ(MenuFor(World.Admin, "Rentals"), std::string("All, Figures"));
+			ArrangeRentals(World, Rentals.App, {AllRentals(), Equipment()});
+			CHECK_EQ(MenuFor(World.Admin, "Rentals") + " / " + TilesFor(World.NoRole, Dashboard), std::string("Equipment (Figures), All / w 1"));
+		});
+
+		Run("studio dashboards: when the app of a group goes one stands by itself, and is in the group again when the app is back", []
+		{
+			const FBoardWorld World;
+			const int64_t Dashboard = World.Shown(Standing(Both(Under(AtOrders), AtFirst())));
+			Leave("sale");
+			CHECK_EQ(MenuFor(World.NoRole, "Figures") + TilesFor(World.NoRole, Dashboard), std::string("w 1"));
+			CHECK_EQ(NumberIn(Dashboard), 1000); // the beginning was that of the group
+			PutAnew(World, Dashboard, Standing(Both(Under(AtOrders), AtFirst()), SalesPlace, "Later"));
+			CHECK(Install({"sale"}));
+			CHECK_EQ(MenuFor(World.Admin), Shown({"Orders (Later, Quotations, Orders, Customers)", ProductsShown, ReportingShown}));
+		});
+	}
+
+	void OrderTests()
+	{
+		Run("studio dashboards: one stands at the beginning, after what it names, or at the end, where it is as well when that is not beside it", []
+		{
+			const FBoardWorld World;
+			const int64_t Dashboard = World.Shown(Standing(AtFirst()));
+			const auto Stands = [&](const FJsonDoc& Where)
+			{
+				PutAnew(World, Dashboard, Standing(Where));
+				return MenuFor(World.Seller) + " " + std::to_string(NumberIn(Dashboard));
+			};
+			const std::string AtEnd = Shown({OrdersShown, ProductsShown, "Figures"}) + " 1000";
+			CHECK_EQ(MenuFor(World.Seller) + " " + std::to_string(NumberIn(Dashboard)), Shown({"Figures", OrdersShown, ProductsShown}) + " 9");
+			CHECK_EQ(Stands(After(AtOrders)), Shown({OrdersShown, "Figures", ProductsShown}) + " 10");
+			CHECK_EQ(Stands(FJsonDoc::object()), AtEnd);
+			CHECK_EQ(Stands(After(Called(AtOrders))), Shown({OrdersShown, "Figures", ProductsShown}) + " 10");
+			for (const FJsonDoc& Menu : std::vector<FJsonDoc>{"sale.menu_nothing", "sale.menu_orders", "contacts.menu_contacts", MenuOf(Dashboard), 99999999, SalesPlace})
+			{
+				CHECK_EQ(Menu.dump() + Stands(After(Menu)), Menu.dump() + AtEnd);
+			}
+			CHECK_EQ(Stands(Both(Under(AtOrders), After(AtProducts))), Shown({"Orders (Quotations, Orders, Customers, Figures)", ProductsShown}) + " 1000");
+			CHECK_EQ(Stands({{"first", false}}), AtEnd);
+		});
+
+		Run("studio dashboards: one stands after a menu that is younger, and at the end after one of the highest number", []
+		{
+			const FBoardWorld World;
+			const int64_t Dashboard = World.Shown(Standing(AtFirst()));
+			const st_id Younger = MakeMenu("Younger", Called(SalesPlace), 15, FValue(OpensContacts()));
+			PutAnew(World, Dashboard, Standing(After(Younger)));
+			CHECK_EQ(MenuFor(World.Seller) + " " + std::to_string(NumberIn(Dashboard)), Shown({OrdersShown, "Younger", "Figures", ProductsShown}) + " 16");
+			MakeMenu("Far", Called(SalesPlace), 5000, FValue(OpensContacts()));
+			PutAnew(World, Dashboard, Standing(FJsonDoc::object()));
+			CHECK_EQ(NumberIn(Dashboard), 5001);
+			std::ignore = World.Shown(Standing(FJsonDoc::object(), SalesPlace, "Second"));
+			CHECK_EQ(MenuFor(World.Seller), Shown({OrdersShown, "Younger", ProductsShown, "Far", "Figures", "Second"}));
+			// The one an entry made here has is given to another at every publishing: it is no place to stand after.
+			const FRentals Rentals = MakeRentals(World);
+			PutAnew(World, Dashboard, Standing(After(MenuOfEntry("studio_a")), Rentals.Root));
+			CHECK_EQ(NumberIn(Dashboard), 1000);
+		});
+
+		Run("studio dashboards: several stand after the same, at the beginning and after one another, whichever was made first", []
+		{
+			const FBoardWorld World;
+			const int64_t One = World.Shown(Standing(After(AtOrders), SalesPlace, "One"));
+			const int64_t Two = World.Shown(Standing(After(AtOrders), SalesPlace, "Two"));
+			const auto Stand = [&](const FJsonDoc& First, const FJsonDoc& Second)
+			{
+				PutAnew(World, One, Standing(First, SalesPlace, "One"));
+				PutAnew(World, Two, Standing(Second, SalesPlace, "Two"));
+				return MenuFor(World.Seller);
+			};
+			const FJsonDoc AfterOne = After(MenuOf(One)), AfterTwo = After(MenuOf(Two));
+			CHECK_EQ(MenuFor(World.Seller), Shown({OrdersShown, "One", "Two", ProductsShown}));
+			CHECK_EQ(Stand(AtFirst(), AtFirst()), Shown({"One", "Two", OrdersShown, ProductsShown}));
+			CHECK_EQ(Stand(AfterTwo, After(AtOrders)), Shown({OrdersShown, "Two", "One", ProductsShown}));
+			CHECK_EQ(Stand(AfterTwo, AtFirst()), Shown({"Two", "One", OrdersShown, ProductsShown}));
+			CHECK_EQ(Stand(AfterTwo, FJsonDoc::object()), Shown({OrdersShown, ProductsShown, "Two", "One"}));
+			CHECK_EQ(Stand(AtFirst(), AfterOne), Shown({"One", "Two", OrdersShown, ProductsShown}));
+			// Each after the other: both are at the end, and nobody waits for the end of it.
+			CHECK_EQ(Stand(AfterTwo, AfterOne), Shown({OrdersShown, ProductsShown, "Two", "One"}));
+			// One in another part of the menu is not beside it.
+			CHECK_EQ(Stand(AfterTwo, Both(Under(AtOrders), AtFirst())), Shown({"Orders (Two, Quotations, Orders, Customers)", ProductsShown, "One"}));
+		});
+
+		Run("studio dashboards: one that stands after another goes with it, and to the end when that is gone", []
+		{
+			const FBoardWorld World;
+			const int64_t Leading = World.Shown(Standing(AtFirst(), SalesPlace, "Leading"));
+			const int64_t Dashboard = World.Shown(Standing(After(MenuOf(Leading))));
+			const std::string AtEnd = Shown({OrdersShown, ProductsShown, "Figures"});
+			CHECK_EQ(MenuFor(World.Seller), Shown({"Leading", "Figures", OrdersShown, ProductsShown}));
+			PutAnew(World, Leading, Standing(After(AtOrders), SalesPlace, "Leading"));
+			CHECK_EQ(MenuFor(World.Seller), Shown({OrdersShown, "Leading", "Figures", ProductsShown}));
+			PutAnew(World, Leading, Standing(Under(AtOrders), SalesPlace, "Leading"));
+			CHECK_EQ(MenuFor(World.Seller), Shown({"Orders (Quotations, Orders, Customers, Leading)", ProductsShown, "Figures"}));
+			PutAnew(World, Leading, Standing(AtFirst(), SalesPlace, "Leading"));
+			CHECK_EQ(MenuFor(World.Seller), Shown({"Leading", "Figures", OrdersShown, ProductsShown}));
+			CHECK_EQ(World.Of(World.Admin, "take_dashboard_down", {Leading}).Error(), std::string());
+			CHECK_EQ(MenuFor(World.Seller), AtEnd);
+			CHECK_EQ(World.Of(World.Admin, "put_dashboard_back", {Leading}).Error(), std::string());
+			PutAnew(World, Dashboard, Standing(After(MenuOf(Leading))));
+			CHECK_EQ(MenuFor(World.Seller), Shown({"Leading", "Figures", OrdersShown, ProductsShown}));
+			CHECK_EQ(World.Of(World.Admin, "take_dashboard_away", {Leading, "Leading"}).Error(), std::string());
+			CHECK_EQ(MenuFor(World.Seller), AtEnd);
+		});
+
+		Run("studio dashboards: publishing the app again and again moves none of them", []
+		{
+			const FBoardWorld World;
+			const FRentals Rentals = MakeRentals(World);
+			const int64_t First = World.Shown(Standing(AtFirst(), Rentals.Root, "First"));
+			const int64_t Second = World.Shown(Standing(After(MenuOf(First)), Rentals.Root, "Second"));
+			const int64_t Selling = World.Shown(Standing(AtFirst()));
+			const FRemote Begun = CallOf(World.Admin, "studio.app", "begin_app", {Called(SalesPlace)});
+			std::set<std::string> Met;
+			for (int Turn = 0; Turn < 3; ++Turn)
+			{
+				ArrangeRentals(World, Rentals.App, {AllRentals(), Equipment()});
+				CHECK_EQ(PublishContent(World.Admin, "studio.app.version", Begun.Body.at("result").get<int64_t>(), {{"entries", {EntryOf("studio_s", "Theirs")}}}), std::string());
+				CHECK_EQ(MenuFor(World.Seller, "Rentals"), std::string("First, Second, All"));
+				CHECK_EQ(MenuFor(World.Seller), Shown({"Figures", "Theirs", OrdersShown, ProductsShown}));
+				Met.insert(std::to_string(NumberIn(First)) + " " + std::to_string(NumberIn(Second)) + " " + std::to_string(NumberIn(Selling)));
+			}
+			CHECK_EQ(Met.size(), 1u);
+		});
+
+		Run("studio dashboards: an entry of the app that stands after one, or before all, stays where it is however often the app is published", []
+		{
+			const FBoardWorld World;
+			const int64_t Dashboard = World.Shown(Standing(AtFirst()));
+			const int64_t App = CallOf(World.Admin, "studio.app", "begin_app", {Called(SalesPlace)}).Body.at("result").get<int64_t>();
+			const auto Arranged = [&](const FJsonDoc& Entry)
+			{
+				std::set<std::string> Met;
+				for (int Turn = 0; Turn < 3; ++Turn)
+				{
+					CHECK_EQ(PublishContent(World.Admin, "studio.app.version", App, {{"entries", {Entry}}}), std::string());
+					Met.insert(MenuFor(World.Seller) + " " + std::to_string(NumberIn(Dashboard)));
+				}
+				return Met.size() == 1 ? *Met.begin() : "other each time";
+			};
+			const FJsonDoc Behind = Both(EntryOf("studio_s", "Theirs"), After(MenuOf(Dashboard)));
+			CHECK_EQ(Arranged(Behind), Shown({"Figures", "Theirs", OrdersShown, ProductsShown}) + " 8");
+			PutAnew(World, Dashboard, Standing(After(AtOrders)));
+			CHECK_EQ(Arranged(Behind), Shown({OrdersShown, "Figures", "Theirs", ProductsShown}) + " 10");
+			PutAnew(World, Dashboard, Standing(After("gone.menu")));
+			CHECK_EQ(Arranged(Behind), Shown({OrdersShown, ProductsShown, "Theirs", "Figures"}) + " 1000");
+			// One that somebody put there by hand, and that says nothing of it, is as a menu of the app.
+			PutAnew(World, Dashboard, Standing(FJsonDoc::object()));
+			WriteTo("ir.ui.menu", MenuOf(Dashboard), "sequence", 5);
+			CHECK_EQ(Arranged(EntryOf("studio_s", "Theirs")), Shown({"Theirs", "Figures", OrdersShown, ProductsShown}) + " 5");
+			CHECK_EQ(Arranged(Behind), Shown({"Figures", "Theirs", OrdersShown, ProductsShown}) + " 5");
+		});
+
+		Run("studio dashboards: what stood after an app, a menu or a dashboard that is deleted stands at the end at once", []
+		{
+			const FBoardWorld World;
+			const FRentals Rentals = MakeRentals(World);
+			const int64_t Alone = World.Shown(Standing(After(Rentals.Root), "", "Alone"));
+			CHECK_EQ(NumberIn(Alone), 10);
+			CHECK_EQ(CallOf(World.Admin, "studio.app", "take_app_away", {Rentals.App, "Rentals"}).Error(), std::string());
+			CHECK_EQ(NumberIn(Alone), 1000);
+			const st_id Extra = MakeMenu("Extra", Called(SalesPlace), 15, FValue(OpensContacts()));
+			const int64_t Dashboard = World.Shown(Standing(After(Extra)));
+			CHECK_EQ(NumberIn(Dashboard), 15);
+			FBoardWorld::TakeAway("ir.ui.menu", Extra);
+			CHECK_EQ(NumberIn(Dashboard), 1000);
+			// The one it stands after is younger, so it is written later than this one.
+			const st_id Role = MakeNight();
+			const int64_t Leading = World.Shown(Board({Words("w")}, NightRole(), SalesPlace, "Leading"));
+			PutAnew(World, Leading, Both(Board({Words("w")}, NightRole(), SalesPlace, "Leading"), AtFirst()));
+			PutAnew(World, Dashboard, Standing(After(MenuOf(Leading))));
+			CHECK_EQ(MenuFor(World.Seller), Shown({"Figures", OrdersShown, ProductsShown}));
+			FBoardWorld::TakeAway("res.groups", Role);
+			CHECK_EQ(MenuFor(World.Seller) + " " + Ways(), Shown({OrdersShown, ProductsShown, "Figures"}) + " 2 2 2");
+		});
+
+		Run("studio dashboards: without a word of its place in the order, the one somebody gave it by hand stays", []
+		{
+			const FBoardWorld World;
+			const int64_t Dashboard = World.Shown(Standing(FJsonDoc::object()));
+			CHECK_EQ(NumberIn(Dashboard), 1000);
+			WriteTo("ir.ui.menu", MenuOf(Dashboard), "sequence", 15);
+			PutAnew(World, Dashboard, Standing({{"first", false}}, SalesPlace, "Later"));
+			CHECK_EQ(NumberIn(Dashboard), 15);
+			Leave("sale");
+			CHECK(Install({"sale"}));
+			CHECK_EQ(NumberIn(Dashboard), 15);
+			PutAnew(World, Dashboard, Board({Words("w")}, Managers(), SalesPlace));
+			CHECK_EQ(NumberIn(Dashboard), 15);
+			PutAnew(World, Dashboard, Standing(Under(AtOrders)));
+			CHECK_EQ(NumberIn(Dashboard), 15);
+			PutAnew(World, Dashboard, Standing(AtFirst()));
+			WriteTo("ir.ui.menu", MenuOf(Dashboard), "sequence", 15);
+			PutAnew(World, Dashboard, Standing(AtFirst()));
+			CHECK_EQ(NumberIn(Dashboard), 9); // what it says itself goes before that
+		});
+
+		Run("studio dashboards: by itself on the home screen one stands among the apps, and a copy stands where the first one does", []
+		{
+			const FBoardWorld World;
+			const int64_t Dashboard = World.Shown(Standing(AtFirst(), ""));
+			CHECK_EQ(HomeOf(World.Seller), std::string("Figures, Contacts, Sales"));
+			PutAnew(World, Dashboard, Standing(After(SalesPlace), ""));
+			const std::string Among = HomeOf(World.Admin);
+			CHECK(Has(Among, "Sales, Figures, "));
+			Leave("sale");
+			CHECK(HomeOf(World.Admin).ends_with(", Figures"));
+			CHECK(Install({"sale"})); // the menu of the app is younger than its own now
+			CHECK_EQ(HomeOf(World.Admin), Among);
+			const int64_t Copy = std::stoll(CopiedBy(World.Admin, Dashboard, "Copy"));
+			PutAnew(World, Copy, SaidIn(CallOf(World.Admin, Versions, "work_on", {Copy}))["draft"]["content"]);
+			CHECK(Has(HomeOf(World.Admin), "Sales, Copy, Figures, "));
+		});
+	}
+
+	// What the editor is told of one app somebody may put a dashboard in; null where they are not told of it.
+	FJsonDoc PlaceTold(const Server::FHeaders& Who, const FJsonDoc& Place)
+	{
+		const FJsonDoc Places = SaidIn(FBoardWorld::Of(Who, "places_for_dashboards"));
+		const auto Found = std::ranges::find_if(Places, [&](const FJsonDoc& One)
+		{ return One["place"] == Place; });
+		return Found == Places.end() ? FJsonDoc() : *Found;
+	}
+
+	void OfferTests()
+	{
+		Run("studio dashboards: the editor is told of the groups of an app and of what one can stand after there, as far as one is sent them", []
+		{
+			const FBoardWorld World;
+			const FJsonDoc Sales = PlaceTold(World.Admin, SalesPlace);
+			CHECK_EQ(Listed(Sales["groups"]) + " / " + Listed(Sales["after"]), std::string("Orders, Products, Reporting / Orders, Products, Reporting"));
+			CHECK_EQ(Sales["groups"][0].dump(), FJsonDoc({{"at", {{"menu", AtOrders}}}, {"name", "Orders"}, {"after", {{{"at", {{"menu", "sale.menu_sale_quotations"}}}, {"name", "Quotations"}}, {{"at", {{"menu", "sale.menu_orders"}}}, {"name", "Orders"}}, {{"at", {{"menu", "sale.menu_customers"}}}, {"name", "Customers"}}}}}).dump());
+			CHECK(PlaceTold(World.Ada, SalesPlace).is_null());
+			const FJsonDoc Contacts = PlaceTold(World.Ada, ContactsPlace);
+			CHECK_EQ(Listed(Contacts["groups"]) + " / " + Listed(Contacts["after"]), std::string("Configuration / Contacts, Configuration"));
+			// Those for others are not named.
+			const st_id Role = MakeNight();
+			WriteTo("ir.ui.menu", Called(AtProducts), "group_ids", FValue::Ids({Role}));
+			WriteTo("ir.ui.menu", Called("sale.menu_orders"), "group_ids", FValue::Ids({Role}));
+			const FJsonDoc Fewer = PlaceTold(World.Admin, SalesPlace);
+			CHECK_EQ(Listed(Fewer["groups"]) + " / " + Listed(Fewer["after"]) + " / " + Listed(Fewer["groups"][0]["after"]), std::string("Orders, Reporting / Orders, Reporting / Quotations, Customers"));
+		});
+
+		Run("studio dashboards: a group made here is offered by its entry, also while it is empty, and of what stands beside it dashboards alone", []
+		{
+			const FBoardWorld World;
+			const FRentals Rentals = MakeRentals(World);
+			CHECK_EQ(PlaceTold(World.Admin, Rentals.Root).dump(), FJsonDoc({{"place", Rentals.Root}, {"name", "Rentals"}, {"groups", FJsonDoc::array()}, {"after", FJsonDoc::array()}}).dump());
+			ArrangeRentals(World, Rentals.App, {AllRentals(), Equipment()});
+			const FJsonDoc InIt{{"entry", "studio_g"}};
+			CHECK_EQ(PlaceTold(World.Admin, Rentals.Root)["groups"].dump(), FJsonDoc::array({FJsonDoc{{"at", InIt}, {"name", "Equipment"}, {"after", FJsonDoc::array()}}}).dump());
+			const int64_t Dashboard = World.Shown(Standing(InGroup("studio_g"), Rentals.Root));
+			const int64_t Beside = World.Shown(Standing(FJsonDoc::object(), Rentals.Root, "Beside"));
+			const FJsonDoc Told = PlaceTold(World.Admin, Rentals.Root);
+			CHECK_EQ(SaidIn(FBoardWorld::Of(World.Admin, "own_dashboards"))[0]["menu"].dump(), FJsonDoc(MenuOf(Dashboard)).dump()); // so that it is not offered itself
+			CHECK_EQ(Told["groups"][0]["after"].dump(), FJsonDoc::array({FJsonDoc{{"at", {{"menu", MenuOf(Dashboard)}}}, {"name", "Figures"}}}).dump());
+			CHECK_EQ(Told["after"].dump(), FJsonDoc::array({FJsonDoc{{"at", {{"menu", MenuOf(Beside)}}}, {"name", "Beside"}}}).dump());
+		});
+	}
+
 	void AppsStudioDashboardTestsEach()
 	{
+		GroupTests();
+		OrderTests();
+		OfferTests();
 		SayingTests();
 		ComparingTests();
 		FollowingTests();

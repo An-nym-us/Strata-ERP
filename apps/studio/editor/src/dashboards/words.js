@@ -30,10 +30,25 @@ function filterSentences(was, now) {
   ]
 }
 
-// `was` and `now`: contents; `placeName(place)` and `roleName(key)` give the words for them; `isNew`: nobody has seen it yet.
-export function sentences(was, now, { placeName, roleName, isNew }) {
+// What of it says where it stands, and what of that says beside what.
+const WHERE = ['place', 'under']
+const ORDER = ['after', 'first']
+const differsIn = (keys, was, now) => keys.some((key) => !same(was[key] || '', now[key] || ''))
+
+// "in the menu of Sales, under Orders, after Quotations". That it stands at the end is said where it stood elsewhere there before.
+function whereIn(was, now, { placeName, standing }) {
+  const { group, neighbour, isThere } = now.place || now.after ? standing(now) : { isThere: true }
+  const isMoved = !differsIn(WHERE, was, now) && differsIn(ORDER, was, now)
+  const order = now.first ? t('at the beginning') : neighbour ? t('after {0}', neighbour.name) : now.after || isMoved ? t('at the end') : ''
+  const inApp = isThere ? [group && t('under {0}', group.name), order] : [now.under && t('in a part that is not there')]
+  return [now.place === '' ? t('on the home screen') : t('in the menu of {0}', placeName(now.place)), ...inApp].filter(Boolean).join(', ')
+}
+
+// `was` and `now`: contents; `placeName(place)` and `roleName(key)` give the words for them, and `standing(content)` what there is of the
+// group and the neighbour it names (standing.js); `isNew`: nobody has seen it yet.
+export function sentences(was, now, { placeName, standing, roleName, isNew }) {
   const forWhom = (roles) => (roles?.length ? t('only for {0}', roles.map(roleName).join(', ')) : t('for everybody'))
-  const where = now.place === '' ? t('on the home screen') : t('in the menu of {0}', placeName(now.place))
+  const where = whereIn(was, now, { placeName, standing })
   // A tile is not said to follow otherwise where all that happened is that the filter came or went.
   const kept = (was.filters || []).map((filter) => filter.id).filter((id) => (now.filters || []).some((filter) => filter.id === id))
   const heeding = (tile) => ({ ...tile, follows: (tile.follows || []).filter((line) => kept.includes(line.filter)) })
@@ -44,7 +59,7 @@ export function sentences(was, now, { placeName, roleName, isNew }) {
   return [
     ...(isNew ? [`${t('The dashboard "{0}" appears {1}', now.name, where)}, ${forWhom(now.roles)}`] : []),
     ...(!isNew && was.name !== now.name ? [t('It is called "{0}"', now.name)] : []),
-    ...(!isNew && !same(was.place, now.place) ? [t('It stands {0}', where)] : []),
+    ...(!isNew && differsIn([...WHERE, ...ORDER], was, now) ? [t('It stands {0}', where)] : []),
     ...(!isNew && !same(was.roles, now.roles) ? [t('It is {0}', forWhom(now.roles))] : []),
     ...filterSentences(was.filters || [], now.filters || []),
     ...added.map((tile) => t('"{0}" added', calledSo(tile))),

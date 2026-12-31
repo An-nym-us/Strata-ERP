@@ -74,6 +74,10 @@ export function fitting(all) {
   }
 }
 
+// A list of fields with the one that is chosen in it, also where that is gone or offered no more: the list would be blank, as if nothing
+// was chosen. `label`: what it is called, where it is there.
+export const withChosen = (choices, name, label) => (!name || choices.some(([one]) => one === name) ? choices : [...choices, [name, label || t('A field that is not there any more')]])
+
 // `letter`: a tile's begins with t, and that of something readers can choose with f, as the server asks.
 export const newId = (letter = 't') => `${letter}${Math.random().toString(36).slice(2, 10).padEnd(8, '0')}`
 

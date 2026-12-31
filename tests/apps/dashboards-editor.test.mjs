@@ -13,7 +13,7 @@ const { api, session } = await import('@client/server/api.js')
 const { forgetFields } = await import('@client/shared/exchange.js')
 const { inTurn } = await import('@client/shared/in-turn.js')
 const { answer, state } = await import('@client/shared/store.js')
-const { fitting, newId, newTile, rulesOf, tellingFields } = await import('../../apps/studio/editor/src/dashboards/choices.js')
+const { fitting, newId, newTile, rulesOf, tellingFields, withChosen } = await import('../../apps/studio/editor/src/dashboards/choices.js')
 const { canFollow, furtherFields, hasTimeBefore, offeredFor, proposedField } = await import('../../apps/studio/editor/src/dashboards/filters.js')
 const { firstRoom, withoutTile } = await import('../../apps/studio/editor/src/dashboards/places.js')
 const { leftAtStart } = await import('../../apps/studio/editor/src/dashboards/starting.js')
@@ -322,12 +322,37 @@ test('without a time that has one before it a number is not compared any more', 
 })
 
 // The panel of the tile that is picked on a board, with its real script.
-async function panelOf(board) {
+async function panelOf(board, name = 'EditTile.vue', props = {}) {
   globalThis.side = board
   const own = moduleOf('export const useSide = () => globalThis.side')
-  const { setup } = await loadComponent(new URL('../../apps/studio/editor/src/dashboards/EditTile.vue', import.meta.url), { '../kit/own-side.js': own })
-  return setup({}, { emit() {} })
+  const { setup } = await loadComponent(new URL(`../../apps/studio/editor/src/dashboards/${name}`, import.meta.url), { '../kit/own-side.js': own })
+  return setup(props, { emit() {} })
 }
+
+test('a field that is chosen stands in its list also where it is gone or not offered, and nothing else is put there', async () => {
+  const withGone = (lists) => Object.entries(lists).filter(([, choices]) => choices.some(([, words]) => words === 'A field that is not there any more')).map(([name]) => name).join()
+  const shown = async (more) => {
+    const board = await opened([numberAt({ measure: undefined, ...more })])
+    board.pick('n1')
+    const panel = await panelOf(board)
+    await settlePromises()
+    return { board, panel }
+  }
+  const offeredTo = async (more) => withGone((await shown(more)).panel.offered.value)
+  assert.equal(await offeredTo({ type: 'chart', by: 'state' }), '')
+  assert.equal(await offeredTo({ type: 'chart', by: 'gone', then_by: 'away', measure: 'lost', period: 'month', date: 'past' }), 'measures,groups,colours,dates')
+  assert.equal(await offeredTo({ type: 'records', fields: ['name'], sort: 'gone' }), 'sorts')
+  const table = async (more) => {
+    const { board, panel } = await shown({ type: 'table', values: ['__count'], ...more })
+    const { forLines, forColumns } = await panelOf(board, 'EditTable.vue', { tile: board.tile, fits: panel.fits.value })
+    return withGone({ lines: forLines.value, columns: forColumns.value })
+  }
+  assert.equal(await table({ by: 'state' }), '')
+  assert.equal(await table({ by: 'gone', across: 'away' }), 'lines,columns')
+  // One that is there and not offered is called by its name.
+  assert.deepEqual(withChosen([['state', 'State']], 'day', 'Day'), [['state', 'State'], ['day', 'Day']])
+  assert.deepEqual([withChosen([['state', 'State']], 'state', 'x'), withChosen([['state', 'State']], undefined)], [[['state', 'State']], [['state', 'State']]])
+})
 
 test('a goal is taken as its maker types it, and only where it is one', async () => {
   const board = await opened([numberAt()])
@@ -526,6 +551,97 @@ test('a copy is proposed under a name that fits, and is not made without one', a
   shown.name.value = ' Mine '
   await shown.copy()
   assert.deepEqual([made, told], [[[4, 'Mine']], [['copied', 1]]])
+})
+
+// ---- where it stands ----
+
+const menuAt = (menu, name) => ({ at: { menu }, name })
+const PLACES = [
+  { place: 'sale.menu_root', name: 'Sales', groups: [{ ...menuAt('sale.menu_orders', 'Orders'), after: [menuAt('sale.menu_late', 'Late'), menuAt(41, 'This one')] }, { at: { entry: 'studio_g' }, name: 'Mine', after: [] }], after: [menuAt('sale.menu_orders', 'Orders'), menuAt(41, 'This one'), menuAt(42, 'Another')] },
+  { place: 20, name: 'Rentals', groups: [], after: [menuAt(43, 'Bikes')] },
+]
+// The panel of a dashboard that stands so, and what its two lists offer: the words, and which of them is chosen.
+async function standingPanel(where) {
+  const board = await opened()
+  Object.assign(board, { places: PLACES, all: [{ id: 4, name: 'Sales', state: 'shown', tag: 'studio.dashboard.4', menu: 41 }] })
+  board.sayAbout(where)
+  const panel = await panelOf(board, 'DashboardSettings.vue')
+  const shown = ({ value: { chosen, choices } }) => choices.map(([at, words]) => (at === chosen ? `[${words}]` : words)).join(', ')
+  return { board, panel, lists: () => [shown(panel.groups), shown(panel.order)], said: () => (({ place, under, after, first }) => JSON.stringify({ place, under, after, first }))(contentOf(board)) }
+}
+
+test('the panel offers the groups of an app where it has any, and what one can stand after there, never the dashboard itself', async () => {
+  const { panel, lists } = await standingPanel({ place: 'sale.menu_root' })
+  assert.deepEqual(lists(), ['[In the menu itself], Orders, Mine', '[At the end], At the beginning, After Orders, After Another'])
+  assert.deepEqual([panel.hasGroups.value, panel.standing.value.isThere], [true, true])
+  const inGroup = await standingPanel({ place: 'sale.menu_root', under: { menu: 'sale.menu_orders' }, first: true })
+  assert.deepEqual(inGroup.lists(), ['In the menu itself, [Orders], Mine', 'At the end, [At the beginning], After Late'])
+  const inOwn = await standingPanel({ place: 'sale.menu_root', under: { entry: 'studio_g' } })
+  assert.deepEqual(inOwn.lists(), ['In the menu itself, Orders, [Mine]', '[At the end], At the beginning'])
+  const without = await standingPanel({ place: 20, after: { menu: 43 } })
+  assert.deepEqual([without.panel.hasGroups.value, without.lists()[1]], [false, 'At the end, At the beginning, [After Bikes]'])
+})
+
+test('on the home screen there is no group, and one stands after apps', async () => {
+  const { panel, lists } = await standingPanel({ after: { menu: 20 } })
+  assert.deepEqual([panel.hasGroups.value, panel.standing.value.isInApp, lists()[1]], [false, false, 'At the end, At the beginning, After Sales, [After Rentals]'])
+})
+
+test('what is not there any more is said, and nothing is offered that would not be so', async () => {
+  const gone = await standingPanel({ place: 'sale.menu_root', after: { menu: 'sale.menu_gone' } })
+  assert.deepEqual([gone.lists()[1], gone.panel.isNeighbourGone.value], ['At the end, At the beginning, After Orders, After Another, [After something that is not there]', true])
+  gone.board.sayAbout(gone.panel.order.value.says[0]) // a list says nothing when what is chosen is chosen again, so this is another line
+  assert.deepEqual([gone.said(), gone.lists()[1].startsWith('[At the end]')], ['{"place":"sale.menu_root"}', true])
+  const others = await inTurn([{ first: true }, {}, { after: { menu: 42 } }], (where) => standingPanel({ place: 'sale.menu_root', ...where }))
+  assert.deepEqual(others.map((one) => one.panel.isNeighbourGone.value), [false, false, false])
+  const { panel, lists } = await standingPanel({ place: 20, under: { entry: 'studio_g' }, first: true })
+  assert.deepEqual([panel.hasGroups.value, panel.standing.value.isThere, lists()[0]], [true, false, 'In the menu itself, [In a part of the menu that is not there for you]'])
+  const away = await standingPanel({ place: 'gone.menu', under: { menu: 'gone.group' } })
+  assert.deepEqual([away.panel.hasGroups.value, away.panel.standing.value.isThere], [false, false])
+})
+
+test('another app, and another group, begin at the end, and one thing is said of the order', async () => {
+  const { board, panel, said } = await standingPanel({ place: 'sale.menu_root', under: { menu: 'sale.menu_orders' }, after: { menu: 'sale.menu_late' } })
+  const choose = (list, at) => board.sayAbout(list.value.says[at])
+  choose(panel.order, 1)
+  assert.equal(said(), '{"place":"sale.menu_root","under":{"menu":"sale.menu_orders"},"first":true}')
+  choose(panel.order, 2)
+  assert.equal(said(), '{"place":"sale.menu_root","under":{"menu":"sale.menu_orders"},"after":{"menu":"sale.menu_late"}}')
+  choose(panel.groups, 2)
+  assert.equal(said(), '{"place":"sale.menu_root","under":{"entry":"studio_g"}}')
+  choose(panel.order, 1)
+  choose(panel.groups, 0)
+  assert.equal(said(), '{"place":"sale.menu_root"}')
+  choose(panel.order, 3)
+  choose(panel.order, 0)
+  assert.equal(said(), '{"place":"sale.menu_root"}')
+  choose(panel.groups, 1)
+  panel.setPlace('2') // a list gives back words
+  assert.equal(said(), '{"place":20}')
+})
+
+test('each choice of where it stands has words, and the order is said where it alone is another', async () => {
+  const { board } = await standingPanel({ place: 'sale.menu_root' })
+  const group = { under: { menu: 'sale.menu_orders' } }
+  const told = (was, now) => {
+    Object.assign(board.draft, { published: { number: 1, content: { name: 'Sales', place: 'sale.menu_root', roles: [], items: [], ...was } }, content: { name: 'Sales', place: 'sale.menu_root', roles: [], items: [], ...now } })
+    return board.sentences().join('; ')
+  }
+  assert.equal(told({}, {}), '')
+  assert.equal(told({}, { first: true }), 'It stands in the menu of Sales, at the beginning')
+  assert.equal(told({ first: true }, {}), 'It stands in the menu of Sales, at the end')
+  assert.equal(told({}, { after: { menu: 42 } }), 'It stands in the menu of Sales, after Another')
+  assert.equal(told({}, group), 'It stands in the menu of Sales, under Orders')
+  assert.equal(told({}, { ...group, after: { menu: 'sale.menu_late' } }), 'It stands in the menu of Sales, under Orders, after Late')
+  assert.equal(told({ ...group, first: true }, group), 'It stands in the menu of Sales, under Orders, at the end')
+  assert.equal(told({ ...group, first: true }, {}), 'It stands in the menu of Sales')
+  assert.equal(told({}, { place: '', after: { menu: 20 } }), 'It stands on the home screen, after Rentals')
+  assert.equal(told({}, { after: { menu: 'sale.menu_gone' } }), 'It stands in the menu of Sales, at the end')
+  assert.equal(told({}, { under: { entry: 'studio_x' }, first: true }), 'It stands in the menu of Sales, in a part that is not there')
+  assert.equal(told({}, { place: 'gone.menu', first: true }), 'It stands in the menu of an app that is not there')
+  board.draft.published = { number: 0, content: null }
+  board.draft.content = { ...board.draft.content, place: 'sale.menu_root', ...group, first: true }
+  assert.deepEqual(board.sentences(), ['The dashboard "Sales" appears in the menu of Sales, under Orders, at the beginning, for everybody'])
 })
 
 // ---- what is said and how it looks ----

@@ -12,7 +12,10 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <map>
+#include <optional>
+#include <set>
 
 #define LOCTEXT_NAMESPACE "Studio"
 
@@ -99,11 +102,10 @@ namespace
 	// somebody moved it by hand, goes back to where it was published: it would be left on everybody's home screen.
 	void DropWays(const FRecordset& Dashboards)
 	{
-		const FEnv System = Dashboards.Env();
 		const FRecordset Actions = Dashboards.Related("action_id"), Menus = Dashboards.Related("menu_id");
 		const FRecordset Below = Studio::MenusBelow(Menus) - Menus;
 		const FRecordset Inside = Studio::LiftDashboards(Below);
-		const FRecordset Entries = Base::Search(System["studio.entry"], FDomain{{.Field = "menu_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Below)}});
+		const FRecordset Entries = Studio::EntriesAt(Below);
 		const FRecordset Apps = Entries.Related("app_id");
 		Studio::DropEntries(Entries, Menus);
 		Studio::DropMenus(Menus);
@@ -121,6 +123,191 @@ namespace
 		const bool bTop = !Above.IsEmpty() && Above.Related("parent_id").IsEmpty() && Above.Id() != Dashboard.Related("menu_id").Id();
 		return bTop ? Above.Id() : 0;
 	}
+
+	// What is published of a dashboard that was published.
+	Studio::FDocument PublishedOf(const FRecordset& Dashboard)
+	{
+		return ContentOfVersion(VersionsIn(Dashboard, FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "published"}}));
+	}
+
+	FRecordset AllDashboards(const FEnv& System)
+	{
+		return Base::Search(System["studio.dashboard"], FDomain());
+	}
+
+	// Under which menu a dashboard is to stand, 0 for the home screen; whether that is where it says; and whether it is to be in no menu.
+	struct FStanding
+	{
+		st_id Above = 0;
+		bool bAsSaid = true;
+		bool bAway = false;
+	};
+
+	// Works out where dashboards are to stand and in which order. It goes by what is published of them and of the apps, never by where the
+	// menus of dashboards are at the moment: those may be about to move as well. What is being published now is not kept as published yet,
+	// so it is said beforehand (Publish).
+	// review: that the numbers are the same however often and in whatever order dashboards and apps are fitted
+	class FStandings
+	{
+	public:
+		explicit FStandings(const FEnv& InSystem)
+			: System(InSystem)
+		{
+			System.LockKey("where dashboards stand"); // untested: of two who publish at once, the second counts with what the first wrote
+		}
+		FStandings(const FStandings&) = delete;
+		FStandings& operator=(const FStandings&) = delete;
+		FStandings(FStandings&&) = delete;
+		FStandings& operator=(FStandings&&) = delete;
+		~FStandings() = default;
+
+		void Publish(const FRecordset& Dashboard, const Studio::FDocument& Content)
+		{
+			Contents.insert_or_assign(Dashboard.Id(), Content);
+		}
+		void Publish(const FRecordset& App, const Studio::FAppContent& Content)
+		{
+			Arranged.insert_or_assign(App.Id(), Content);
+		}
+
+		// What is published of a dashboard, each read once.
+		const Studio::FDocument& ContentOf(const FRecordset& Dashboard)
+		{
+			if (!Contents.contains(Dashboard.Id()))
+			{
+				Contents.emplace(Dashboard.Id(), PublishedOf(Dashboard));
+			}
+			return Contents.at(Dashboard.Id());
+		}
+
+		FStanding StandingOf(const FRecordset& Dashboard)
+		{
+			const Studio::FDocument& Content = ContentOf(Dashboard);
+			const st_id Top = PlaceIn(Dashboard, Content);
+			const std::optional<Studio::FMenuPlace> Under = Studio::MenuPlaceIn(Content, "under");
+			if (Top == 0 || !Under)
+			{
+				return {Top, Top != 0 || Studio::MemberAt(Content, "place") == "", false};
+			}
+			const FRecordset App = System["ir.ui.menu"].Browse({Top}), Group = Studio::GroupIn(App, *Under);
+			return Group.IsEmpty() ? FStanding{Top, false, IsGroupAway(App, Under->Entry)} : FStanding{Group.Id(), true, false};
+		}
+
+		// The number of its menu, which decides the order there. Where two are the same, the older menu comes first. `Passed`: those it was
+		// asked for on the way here, as dashboards can stand after one another in a circle.
+		int64_t NumberOf(const FRecordset& Dashboard, std::set<st_id> Passed = {})
+		{
+			Passed.insert(Dashboard.Id());
+			const Studio::FDocument& Content = ContentOf(Dashboard);
+			const FStanding Standing = StandingOf(Dashboard);
+			const FRecordset Own = Dashboard.Related("menu_id"), Beside = MenusBeside(Dashboard, Standing.Above);
+			const std::optional<Studio::FMenuPlace> After = Standing.bAsSaid ? Studio::MenuPlaceIn(Content, "after") : std::nullopt;
+			const std::optional<int64_t> Behind = After ? NumberBehind(Studio::RecordCalled(System, "ir.ui.menu", After->Menu), Own, Standing.Above, Passed) : std::nullopt;
+			if (Behind)
+			{
+				return *Behind;
+			}
+			int64_t Least = AfterAllOthers, Most = AfterAllOthers;
+			for (const FRecordset&& Menu : Beside)
+			{
+				const int64_t Number = Menu.Get("sequence").AsInt();
+				Least = std::min(Least, Number);
+				Most = std::max(Most, JustAfter(Number, Menu, Own));
+			}
+			return Standing.bAsSaid && Studio::MemberAt(Content, "first") == true ? Least - 1 - RoomFor(Dashboard, Standing.Above) : Most;
+		}
+
+	private:
+		const FEnv System;
+		std::map<st_id, Studio::FDocument> Contents{};
+		std::map<st_id, std::optional<Studio::FAppContent>> Arranged{}; // by the app, none where nothing is published
+
+		// Whether a group made in Studio is still a part of its app, but in the menu no more, as the roles it is for are gone. What stands in
+		// it was for these roles alone, so it does not go anywhere else: everybody would find it there.
+		bool IsGroupAway(const FRecordset& App, const std::string& Entry)
+		{
+			const FRecordset Known = Base::Search(System["studio.app"], FDomain{{.Field = "root_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(App.Id())}});
+			if (Entry.empty() || Known.IsEmpty())
+			{
+				return false;
+			}
+			if (!Arranged.contains(Known.Id()))
+			{
+				Arranged.emplace(Known.Id(), Studio::PublishedContent(Known));
+			}
+			const std::optional<Studio::FAppContent>& Content = Arranged.at(Known.Id());
+			return Content && std::ranges::any_of(Content->Entries, [&](const Studio::FEntry& One)
+			{ return One.Name == Entry && One.Kind == "group" && !One.Roles.empty() && Studio::RolesThere(System, One.Roles).empty(); });
+		}
+
+		// The menus a dashboard is to stand beside. One that is to stand somewhere among them counts with those alone that have a number of
+		// their own: with one another they would go further up or down each time they are fitted.
+		FRecordset MenusBeside(const FRecordset& Dashboard, st_id Above)
+		{
+			FRecordset Out = MenusUnder(Above) - Dashboard.Related("menu_id");
+			if (Studio::IsOrdered(ContentOf(Dashboard)))
+			{
+				const FRecordset Placed = Studio::DashboardsAt(Out).Filtered([&](const FRecordset& Other)
+				{ return Studio::IsOrdered(ContentOf(Other)); });
+				Out = Out - Placed.Related("menu_id");
+			}
+			return Out;
+		}
+
+		FRecordset MenusUnder(st_id Above) const
+		{
+			return Base::Search(System["ir.ui.menu"], FDomain{{.Field = "parent_id", .OperatorCode = ST_EQ, .Value = Above ? FValue::Ref(Above) : FValue()}}.WithArchived());
+		}
+
+		// How many numbers one at the beginning leaves before the first menu: for those that stand after it, each one further than the one
+		// before at the most.
+		int64_t RoomFor(const FRecordset& Dashboard, st_id Above)
+		{
+			const FRecordset Following = Studio::DashboardsAt(MenusUnder(Above)).Filtered([&](const FRecordset& Other)
+			{ return Other.Id() != Dashboard.Id() && LeadsTo(Other, Dashboard); });
+			return static_cast<int64_t>(Following.Num());
+		}
+
+		// Whether a dashboard stands after another one, or after one that does.
+		bool LeadsTo(const FRecordset& Dashboard, const FRecordset& Other)
+		{
+			std::set<st_id> Passed;
+			FRecordset At = Dashboard;
+			while (!At.IsEmpty() && At.Id() != Other.Id() && Passed.insert(At.Id()).second)
+			{
+				const std::optional<Studio::FMenuPlace> After = Studio::MenuPlaceIn(ContentOf(At), "after");
+				At = Studio::DashboardsAt(After ? Studio::RecordCalled(System, "ir.ui.menu", After->Menu) : System["ir.ui.menu"]);
+			}
+			return At.Id() == Other.Id();
+		}
+
+		// The number with which `Own` comes right after this menu. One that is yet to be made (`Own` is empty) will be the youngest.
+		static int64_t JustAfter(int64_t Number, const FRecordset& Menu, const FRecordset& Own)
+		{
+			return Number + (!Own.IsEmpty() && Menu.Id() > Own.Id() ? 1 : 0);
+		}
+
+		// The same for what a dashboard says it stands after; none where that is not beside it. An entry made in Studio is not taken: its
+		// menu is another entry's after the next publishing.
+		std::optional<int64_t> NumberBehind(const FRecordset& Neighbour, const FRecordset& Own, st_id Above, const std::set<st_id>& Passed)
+		{
+			if (Neighbour.IsEmpty() || !Studio::EntriesAt(Neighbour).IsEmpty())
+			{
+				return std::nullopt;
+			}
+			const int64_t Number = Neighbour.Get("sequence").AsInt();
+			const FRecordset Other = Studio::DashboardsAt(Neighbour);
+			if (Other.IsEmpty())
+			{
+				return Neighbour.Related("parent_id").Id() == Above ? std::optional(JustAfter(Number, Neighbour, Own)) : std::nullopt;
+			}
+			if (Passed.contains(Other.Id()) || StandingOf(Other).Above != Above)
+			{
+				return std::nullopt;
+			}
+			return JustAfter(Studio::IsOrdered(ContentOf(Other)) ? NumberOf(Other, Passed) : Number, Neighbour, Own);
+		}
+	};
 
 	// The menu of a dashboard and all above it; none where nobody is sent it (MenusJson): one of them is switched off, or they stand
 	// below one another in a circle.
@@ -171,29 +358,122 @@ namespace
 	}
 
 	// Writes the menu, the action and the screen of a dashboard that is shown. The menu is kept to its roles; where those are all
-	// gone nobody comes to it: without a role it would be there for everybody.
-	void WriteWays(const FRecordset& Dashboard, const Studio::FDocument& Content)
+	// gone nobody comes to it: without a role it would be there for everybody. Its number stays as it is where nobody says after what it
+	// stands, as somebody may have given it one by hand; `bNumberAnew`: until now it said so.
+	void WriteWays(FStandings& Standings, const FRecordset& Dashboard, bool bNumberAnew = false)
 	{
 		const FEnv System = Dashboard.Env();
+		const Studio::FDocument& Content = Standings.ContentOf(Dashboard);
 		const std::vector<std::string> Named = Studio::RolesOf(Content);
 		const std::vector<st_id> Roles = Studio::RolesThere(System, Named);
-		if (!Named.empty() && Roles.empty())
+		const FStanding Standing = Standings.StandingOf(Dashboard);
+		if (Standing.bAway || (!Named.empty() && Roles.empty()))
 		{
 			DropWays(Dashboard);
 			return;
 		}
 		const std::string Name = Studio::TextOf(Content, "name"), Tag = TagOf(Dashboard.Id());
-		const st_id Above = PlaceIn(Dashboard, Content);
+		const st_id Above = Standing.Above;
+		const FRecordset Had = Dashboard.Related("menu_id");
+		const bool bKeepsNumber = !Had.IsEmpty() && !bNumberAnew && !Studio::IsOrdered(Content);
 		const st_id Action = Studio::KeepRecord(Dashboard.Related("action_id"), System.Vals({{"name", Name}, {"tag", Tag}}), std::array<std::string_view, 2>{{"name", "tag"}});
 		const FVals Wanted = System.Vals({{"name", Name},
 		                                  {"parent_id", Above ? FValue::Ref(Above) : FValue()},
 		                                  {"action", "ir.actions.client," + std::to_string(Action)},
 		                                  {"web_icon", Above ? FValue() : FValue("studio,static/app-chart.svg")},
-		                                  {"sequence", AfterAllOthers},
+		                                  {"sequence", bKeepsNumber ? Had.Get("sequence") : FValue(Standings.NumberOf(Dashboard))},
 		                                  {"active", true}});
-		const st_id Menu = Studio::KeepWithRoles(Dashboard.Related("menu_id"), Wanted, std::array<std::string_view, 5>{{"name", "parent_id", "action", "web_icon", "active"}}, Roles);
+		const st_id Menu = Studio::KeepWithRoles(Had, Wanted, std::array<std::string_view, 6>{{"name", "parent_id", "action", "web_icon", "sequence", "active"}}, Roles);
 		Studio::WriteWhatDiffers(Dashboard, System.Vals({{"action_id", FValue::Ref(Action)}, {"menu_id", FValue::Ref(Menu)}}), std::array<std::string_view, 2>{{"action_id", "menu_id"}});
 		WriteScreen(Dashboard, Content);
+	}
+
+	// Writes something of each of these dashboards that is shown.
+	void WriteShown(const FRecordset& Dashboards, const std::function<void(const FRecordset&)>& WriteOne)
+	{
+		for (const FRecordset&& Dashboard : Dashboards.Sudo().Exists())
+		{
+			if (Studio::TextIn(Dashboard, "state") != "shown")
+			{
+				continue;
+			}
+			try
+			{
+				Dashboard.Env().Atomic([&]
+				{ WriteOne(Dashboard); });
+			}
+			catch (const FError&)
+			{ // untested: whatever is wrong with one menu, no app is kept from being installed or uninstalled for it
+			}
+		}
+	}
+
+	// Writes the ways to those of these that are shown and say what they stand after (`bOrdered`), or to those that do not.
+	void FitThose(FStandings& Standings, const FRecordset& Dashboards, bool bOrdered)
+	{
+		WriteShown(Dashboards, [&](const FRecordset& Dashboard)
+		{
+			if (Studio::IsOrdered(Standings.ContentOf(Dashboard)) == bOrdered)
+			{
+				WriteWays(Standings, Dashboard);
+			}
+		});
+	}
+
+	// Those that say what they stand after go by where the others are, so they come last.
+	void FitAll(FStandings& Standings, const FRecordset& Dashboards)
+	{
+		FitThose(Standings, Dashboards, false);
+		FitThose(Standings, Dashboards, true);
+	}
+
+	// Those that are in a menu. One without a menu may be on its way out, and fitting it would bring it back.
+	FRecordset DashboardsInMenus(const FEnv& System)
+	{
+		return Base::Search(System["studio.dashboard"], FDomain{{.Field = "menu_id", .OperatorCode = ST_NE, .Value = FValue()}});
+	}
+
+	// ---- what the editor is told ----
+
+	// A menu as the content of a dashboard names it: by the name its app gave it, else by its number.
+	Studio::FDocument NameOfMenu(const std::map<st_id, std::string>& Keys, st_id Menu)
+	{
+		const auto Key = Keys.find(Menu);
+		return Key == Keys.end() ? Studio::FDocument(Menu) : Studio::FDocument(Key->second);
+	}
+
+	// What a dashboard can stand after below a menu, of those somebody is sent (`Sent`): no entries made in Studio, as their menus are given
+	// to others at every publishing.
+	Studio::FDocument NeighboursIn(const std::map<st_id, std::string>& Keys, const FRecordset& Sent, st_id Above)
+	{
+		const FRecordset Below = Base::Search(Sent.Env()["ir.ui.menu"], FDomain{{.Field = "parent_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Above)}}.OrderBy("sequence, id"));
+		const FRecordset OfEntries = Studio::EntriesAt(Below).Related("menu_id");
+		Studio::FDocument Out = Studio::FDocument::array();
+		for (const FRecordset&& Menu : Below)
+		{
+			if (Sent.Contains(Menu.Id()) && !OfEntries.Contains(Menu.Id()))
+			{
+				const Studio::FDocument At{{"menu", NameOfMenu(Keys, Menu.Id())}};
+				Out.push_back({{"at", At}, {"name", Studio::TextIn(Menu, "name")}});
+			}
+		}
+		return Out;
+	}
+
+	// The groups of an app somebody can put a dashboard in, with what it can stand after in each.
+	Studio::FDocument GroupsIn(const FEnv& Env, const std::map<st_id, std::string>& Keys, const FRecordset& Sent, const FRecordset& App)
+	{
+		Studio::FDocument Out = Studio::FDocument::array();
+		for (const FRecordset&& Menu : Base::Search(App, FDomain{{.Field = "parent_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(App.Id())}}.OrderBy("sequence, id")))
+		{
+			if (Studio::TextIn(Menu, "action").empty() && Studio::IsGroupFor(Env, Menu))
+			{
+				const FRecordset Entry = Studio::EntriesAt(Menu);
+				const Studio::FDocument At = Entry.IsEmpty() ? Studio::FDocument{{"menu", NameOfMenu(Keys, Menu.Id())}} : Studio::FDocument{{"entry", Studio::TextIn(Entry, "name")}};
+				Out.push_back({{"at", At}, {"name", Studio::TextIn(Menu, "name")}, {"after", NeighboursIn(Keys, Sent, Menu.Id())}});
+			}
+		}
+		return Out;
 	}
 
 	// ---- what a reader is told ----
@@ -209,26 +489,6 @@ namespace
 			bSent = bSent && Studio::IsMenuFor(Env, Menu);
 		}
 		return bSent;
-	}
-
-	// Writes something of each of these dashboards that is shown, with what is published of it.
-	void WriteShown(const FRecordset& Dashboards, void (*WriteOne)(const FRecordset&, const Studio::FDocument&))
-	{
-		for (const FRecordset&& Dashboard : Dashboards.Sudo().Exists())
-		{
-			if (Studio::TextIn(Dashboard, "state") != "shown")
-			{
-				continue;
-			}
-			try
-			{
-				Dashboard.Env().Atomic([&]
-				{ WriteOne(Dashboard, ContentOfVersion(VersionsIn(Dashboard, FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "published"}}))); });
-			}
-			catch (const FError&)
-			{ // untested: whatever is wrong with one menu, no app is kept from being installed or uninstalled for it
-			}
-		}
 	}
 
 	// The dashboard a reader's page asks for, as it is for them; nothing (null) for one that is not there for them, whatever the
@@ -254,7 +514,7 @@ std::string FStudioDashboard::Dashboards_Implementation()
 	Studio::FDocument Out = Studio::FDocument::array();
 	for (const FRecordset&& Dashboard : Base::Search(Env()["studio.dashboard"], FDomain()).Sudo())
 	{
-		Out.push_back({{"id", Dashboard.Id()}, {"name", ShownName(Dashboard, Env().Uid())}, {"state", Studio::TextIn(Dashboard, "state")}, {"tag", TagOf(Dashboard.Id())}});
+		Out.push_back({{"id", Dashboard.Id()}, {"name", ShownName(Dashboard, Env().Uid())}, {"state", Studio::TextIn(Dashboard, "state")}, {"tag", TagOf(Dashboard.Id())}, {"menu", Dashboard.Related("menu_id").Id()}});
 	}
 	return Out.dump();
 }
@@ -262,15 +522,15 @@ std::string FStudioDashboard::Dashboards_Implementation()
 std::string FStudioDashboard::Places_Implementation()
 {
 	Studio::RequireSettings(Env());
-	const FEnv System = Env().Sudo();
-	std::map<st_id, std::string> Keys = Studio::KeysOf(System, "ir.ui.menu");
+	const FEnv System = Env().Sudo(); // access: only apps and menus the caller is sent are told of (IsAppFor, SentAmong, IsGroupFor)
+	const std::map<st_id, std::string> Keys = Studio::KeysOf(System, "ir.ui.menu");
 	Studio::FDocument Out = Studio::FDocument::array();
 	for (const FRecordset&& Menu : Base::Search(System["ir.ui.menu"], FDomain{{.Field = "parent_id", .OperatorCode = ST_EQ, .Value = FValue()}}.OrderBy("sequence, id")))
 	{
 		if (Studio::IsAppFor(Env(), Menu.Id()))
 		{
-			const Studio::FDocument Place = Keys.contains(Menu.Id()) ? Studio::FDocument(Keys[Menu.Id()]) : Studio::FDocument(Menu.Id());
-			Out.push_back({{"place", Place}, {"name", Studio::TextIn(Menu, "name")}});
+			const FRecordset Sent = Studio::SentAmong(Env(), Menu);
+			Out.push_back({{"place", NameOfMenu(Keys, Menu.Id())}, {"name", Studio::TextIn(Menu, "name")}, {"groups", GroupsIn(Env(), Keys, Sent, Menu)}, {"after", NeighboursIn(Keys, Sent, Menu.Id())}});
 		}
 	}
 	return Out.dump();
@@ -308,7 +568,7 @@ void FStudioDashboard::TakeDown_Implementation(int64_t Dashboard)
 	if (Studio::TextIn(Found, "state") == "shown")
 	{
 		Base::Write(Found, Found.Env().Vals({{"state", "taken_down"}}));
-		DropWays(Found);
+		DropWays(Found); // those that stood after it are at the end now (FStudioMenu)
 	}
 }
 
@@ -318,7 +578,8 @@ void FStudioDashboard::PutBack_Implementation(int64_t Dashboard)
 	if (Studio::TextIn(Found, "state") == "taken_down")
 	{
 		Base::Write(Found, Found.Env().Vals({{"state", "shown"}}));
-		WriteWays(Found, ContentOfVersion(VersionsIn(Found, FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "published"}})));
+		FStandings Standings(Found.Env());
+		WriteWays(Standings, Found); // nothing stands after it yet: its menu is a new one
 	}
 }
 
@@ -372,7 +633,11 @@ void FStudioDashboardVersion::PutInPlace_Implementation(int64_t Dashboard, std::
 	}
 	const FRecordset Found = Env().Sudo()["studio.dashboard"].Browse({Dashboard});
 	Base::Write(Found, Found.Env().Vals({{"name", Name}, {"state", "shown"}}));
-	WriteWays(Found, Read);
+	const FRecordset Before = VersionsIn(Found, FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "published"}});
+	FStandings Standings(Found.Env());
+	Standings.Publish(Found, Read);
+	WriteWays(Standings, Found, !Before.IsEmpty() && Studio::IsOrdered(ContentOfVersion(Before)));
+	FitThose(Standings, DashboardsInMenus(Found.Env()), true); // others may stand after it
 }
 
 std::string FStudioDashboardVersion::StartingContent_Implementation(int64_t)
@@ -416,25 +681,58 @@ void Studio::AnswerDashboard(FEnv Env, const FRouteRequest& Request, FRouteReply
 
 void Studio::FitDashboards(const FRecordset& Dashboards)
 {
-	WriteShown(Dashboards, WriteWays);
+	if (!Dashboards.IsEmpty()) // else nobody has to wait for whoever publishes one
+	{
+		FStandings Standings(Dashboards.Env().Sudo());
+		FitAll(Standings, Dashboards);
+	}
+}
+
+void Studio::FitDashboardsIn(const FRecordset& App, const FAppContent& Content)
+{
+	FStandings Standings(App.Env());
+	Standings.Publish(App, Content);
+	const st_id Top = App.Related("root_id").Id();
+	FitAll(Standings, AllDashboards(App.Env()).Filtered([&](const FRecordset& Dashboard)
+	{ return TextIn(Dashboard, "state") == "shown" && PlaceIn(Dashboard, Standings.ContentOf(Dashboard)) == Top; }));
+}
+
+FRecordset Studio::DashboardsAt(const FRecordset& Menus)
+{
+	return Base::Search(Menus.Env()["studio.dashboard"], FDomain{{.Field = "menu_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Menus)}});
+}
+
+FRecordset Studio::OrderedDashboardsAt(const FRecordset& Menus)
+{
+	return DashboardsAt(Menus).Filtered([](const FRecordset& Dashboard)
+	{ return IsOrdered(PublishedOf(Dashboard)); });
+}
+
+void Studio::FitNeighbours(const FEnv& System)
+{
+	if (const FRecordset Dashboards = DashboardsInMenus(System); !Dashboards.IsEmpty()) // else nobody has to wait, as above
+	{
+		FStandings Standings(System);
+		FitThose(Standings, Dashboards, true);
+	}
 }
 
 void Studio::FitScreensBelow(const FRecordset& Menus)
 {
-	const FRecordset Below = MenusBelow(Menus);
-	WriteShown(Base::Search(Below.Env()["studio.dashboard"], FDomain{{.Field = "menu_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Below)}}), WriteScreen);
+	WriteShown(DashboardsAt(MenusBelow(Menus)), [](const FRecordset& Dashboard)
+	{ WriteScreen(Dashboard, PublishedOf(Dashboard)); });
 }
 
 FRecordset Studio::LiftDashboards(const FRecordset& Menus)
 {
-	const FRecordset Dashboards = Base::Search(Menus.Env()["studio.dashboard"], FDomain{{.Field = "menu_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Menus)}});
+	const FRecordset Dashboards = DashboardsAt(Menus);
 	Base::Write(Dashboards.Related("menu_id"), Menus.Env().Vals({{"parent_id", FValue()}}));
 	return Dashboards;
 }
 
 void Studio::DropDashboards(const FEnv& Env)
 {
-	DropWays(Base::Search(Env.Sudo()["studio.dashboard"], FDomain()));
+	DropWays(AllDashboards(Env.Sudo()));
 }
 
 #undef LOCTEXT_NAMESPACE

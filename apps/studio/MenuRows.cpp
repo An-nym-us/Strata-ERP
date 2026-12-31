@@ -1,5 +1,6 @@
 // Writing what an app is made of in Studio into the ERP's menus (Entries.h, WriteMenu), and taking it out again.
 #include "Checks.h"
+#include "Dashboard.h"
 #include "Entries.h"
 #include "Windows.h"
 
@@ -104,6 +105,7 @@ namespace
 			st_id Shipped = 0;
 			int64_t Sequence = 0;
 			const Studio::FEntry* Entry = nullptr;
+			bool bGoesByOthers = false; // a dashboard that says what it stands after: its number is worked out from those of the others
 		};
 
 		const FEnv System;
@@ -144,11 +146,11 @@ namespace
 		void ReadShipped()
 		{
 			const FRecordset Shipped = Studio::MenusBelow(Root) - Root - Rows.Related("menu_id");
-			std::set<st_id> Leading;
+			const FRecordset GoingByOthers = Studio::OrderedDashboardsAt(Shipped).Related("menu_id");
 			for (const FRecordset&& Menu : Base::Search(System["ir.ui.menu"], FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(Shipped)}}.OrderBy("sequence, id")))
 			{
 				const st_id Above = Menu.Related("parent_id").Id();
-				Below[KeyOf(Above)].push_back({Menu.Id(), Menu.Get("sequence").AsInt(), nullptr});
+				Below[KeyOf(Above)].push_back({Menu.Id(), Menu.Get("sequence").AsInt(), nullptr, GoingByOthers.Contains(Menu.Id())});
 				if (Above == Root.Id() && Studio::TextIn(Menu, "action").empty())
 				{
 					Holding.insert(Menu.Id());
@@ -212,19 +214,22 @@ namespace
 				{ return Line.Entry ? Line.Entry->Name == Entry.After->Entry : Line.Shipped == Shipped; });
 				At = Found == Beside.end() ? Found : Found + 1;
 			}
-			Beside.insert(At, {0, 0, &Entry});
+			Beside.insert(At, {0, 0, &Entry, false});
 			Standing.insert(Entry.Name);
 		}
 
 		void WriteBelow(const std::string& Above, st_id Parent)
 		{
 			const std::vector<FLine>& Lines = Below[Above];
+			// Entries do not begin before a dashboard that goes by the others, nor follow one that is at the beginning or at the end: it goes by
+			// them as well, and both would go further with every publishing. One that stands after a menu is right behind it, by 0 or 1.
 			const auto First = std::ranges::find_if(Lines, [](const FLine& Line) noexcept
-			{ return !Line.Entry; });
+			{ return !Line.Entry && !Line.bGoesByOthers; });
 			int64_t Sequence = First == Lines.end() ? 0 : First->Sequence - 1;
 			for (const FLine& Line : Lines)
 			{
-				Sequence = Line.Entry ? Sequence : Line.Sequence;
+				const bool bFollowed = !Line.bGoesByOthers || Line.Sequence == Sequence || Line.Sequence == Sequence + 1;
+				Sequence = Line.Entry || !bFollowed ? Sequence : Line.Sequence;
 				const st_id Menu = Line.Entry ? WriteEntry(*Line.Entry, Parent, Sequence) : Line.Shipped;
 				WriteBelow(Line.Entry ? Line.Entry->Name : KeyOf(Menu), Menu);
 			}
@@ -304,6 +309,11 @@ void Studio::WriteMenu(const FRecordset& App, const FAppContent& Content)
 FRecordset Studio::MenusBelow(const FRecordset& Menus)
 {
 	return WithAllBelow(Menus, "parent_id");
+}
+
+FRecordset Studio::EntriesAt(const FRecordset& Menus)
+{
+	return Base::Search(Menus.Env()["studio.entry"], FDomain{{.Field = "menu_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Menus)}});
 }
 
 void Studio::DropEntries(const FRecordset& Entries, const FRecordset& Staying)

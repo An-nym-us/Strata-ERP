@@ -2,6 +2,7 @@
 #include "Apps.h"
 #include "Checks.h"
 #include "Conditions.h"
+#include "Dashboard.h"
 #include "DashboardContent.h"
 #include "Entries.h"
 #include "FlowValues.h"
@@ -209,11 +210,12 @@ namespace
 		void CheckDashboard(const FDocument& Content)
 		{
 			static constexpr std::string_view Needed[] = {"name", "place", "roles", "items"};
-			static constexpr FMember Members[] = {{"place", Reference}, {"roles", Names, 0, Studio::MostRoles}};
-			static constexpr FMember Later[] = {{"filters", Lines, 0, Studio::MostFilters}};
+			static constexpr FMember Members[] = {{"place", Reference}, {"roles", Names, 0, Studio::MostRoles}, {"first", Flag}};
+			static constexpr FMember Later[] = {{"filters", Lines, 0, Studio::MostFilters}, {"under", Reference}, {"after", Reference}}; // looked at below
 			Place = LOCTEXT("TheDashboard", "The dashboard").ToString();
 			RequireKeys(Content, Needed, Members, Later);
 			CheckMembers(Content, Members, {});
+			CheckStanding(Content);
 			if (!Studio::IsOneLine(TextAt(Content, "name"), Studio::LongestEntry))
 			{
 				throw FError(FLocText::Format(LOCTEXT("DashboardLong", "A dashboard has a name of at most {0} characters, on one line."), Studio::LongestEntry));
@@ -269,6 +271,24 @@ namespace
 
 	private:
 		std::set<std::string, std::less<>> IdsOfFilters{};
+
+		// Where it stands in its app, or on the home screen, is said in one way.
+		void CheckStanding(const FDocument& Content) const
+		{
+			const std::optional<Studio::FMenuPlace> Under = Studio::MenuPlaceIn(Content, "under"), After = Studio::MenuPlaceIn(Content, "after");
+			if (Under && MemberAt(Content, "place") == "")
+			{
+				RefuseValue("under", "");
+			}
+			if (After && MemberAt(Content, "first") == true)
+			{
+				RefuseValue("first", "after");
+			}
+			if (After && !After->Entry.empty()) // its menu is another entry's after the next publishing
+			{
+				RefuseValue("after", After->Entry);
+			}
+		}
 
 		void CheckFilter(const FDocument& Filter, size_t Nth)
 		{
@@ -610,15 +630,31 @@ namespace
 		return FDocument::array({MemberAt(Tile, "model"), MemberAt(Filter, "kind"), MemberAt(Filter, "model"), MemberAt(Line, "field")});
 	}
 
+	// The group a dashboard names, with the app it is looked for in.
+	FDocument GroupNamed(const FDocument& Content)
+	{
+		return FDocument::array({MemberAt(Content, "place"), MemberAt(Content, "under")});
+	}
+
+	// Whether whoever `Env` works for can put a dashboard where this one says it stands in its app. One in the app itself can be.
+	bool IsUnderFor(const FEnv& Env, const FDocument& Content)
+	{
+		const std::optional<Studio::FMenuPlace> Under = Studio::MenuPlaceIn(Content, "under");
+		const FDocument& Place = MemberAt(Content, "place");
+		// access: which menus there are, for the server alone; the app and the group have to be there for them (IsAppFor, IsGroupFor)
+		return !Under || (Studio::IsAppFor(Env, Place) && Studio::IsGroupFor(Env, Studio::GroupIn(Studio::RecordCalled(Env.Sudo(), "ir.ui.menu", Place), *Under)));
+	}
+
 	// All that dashboards name which may be gone or never was: roles, places in the menu, what tiles show, and what they follow by.
 	struct FNamed
 	{
 		std::set<std::string> Roles{};
-		std::set<FDocument> Places{}, Shown{}, Followed{};
+		std::set<FDocument> Places{}, Groups{}, Shown{}, Followed{};
 
 		void Take(const FDocument& Content)
 		{
 			Places.insert(MemberAt(Content, "place"));
+			Groups.insert(GroupNamed(Content));
 			Roles.merge(RolesIn(Content));
 			for (const FDocument& Tile : MemberAt(Content, "items"))
 			{
@@ -723,6 +759,37 @@ FDocument Studio::DashboardIn(std::string_view Content)
 	return Read;
 }
 
+bool Studio::IsOrdered(const FDocument& Content)
+{
+	return Content.contains("after") || MemberAt(Content, "first") == true;
+}
+
+FRecordset Studio::GroupIn(const FRecordset& App, const FMenuPlace& Under)
+{
+	FRecordset Found = App.Browse({});
+	if (Under.Entry.empty())
+	{
+		Found = RecordCalled(App.Env(), "ir.ui.menu", Under.Menu);
+		Found = EntriesAt(Found).IsEmpty() ? Found : App.Browse({});
+	}
+	else
+	{
+		Found = Base::Search(App.Env()["studio.entry"], FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = Under.Entry}, {.Field = "app_id.root_id", .OperatorCode = ST_IN, .Value = FValue::Ids(App)}}.Limit(1)).Related("menu_id");
+	}
+	const bool bInApp = !(Found.Related("parent_id") & App).IsEmpty();
+	return bInApp && TextIn(Found, "action").empty() ? Found : App.Browse({});
+}
+
+bool Studio::IsGroupFor(const FEnv& Env, const FRecordset& Group)
+{
+	if (Group.IsEmpty() || !Group.Get("active").AsBool() || !IsMenuFor(Env, Group))
+	{
+		return false;
+	}
+	const FRecordset Inside = Base::Search(Group, FDomain{{.Field = "parent_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Group.Id())}}.WithArchived());
+	return !SentAmong(Env, Group).IsEmpty() || (Inside - DashboardsAt(Inside).Related("menu_id")).IsEmpty();
+}
+
 void Studio::RequireOnDashboard(const FEnv& Env, const FDocument& Content, const std::function<std::vector<FDocument>()>& Before)
 {
 	std::optional<FNamed> Had; // read at the first thing that is not there
@@ -757,6 +824,10 @@ void Studio::RequireOnDashboard(const FEnv& Env, const FDocument& Content, const
 	if (const FDocument& Place = MemberAt(Content, "place"); Place != "" && !IsAppFor(Env, Place) && !Known().Places.contains(Place))
 	{
 		throw FError(LOCTEXT("NoPlace", "The app this dashboard is to stand in is not there."));
+	}
+	if (!IsUnderFor(Env, Content) && !Known().Groups.contains(GroupNamed(Content)))
+	{
+		throw FError(LOCTEXT("NoGroup", "The part of the menu this dashboard is to stand in is not there."));
 	}
 	for (size_t Nth = 0; Nth < MemberAt(Content, "items").size(); ++Nth)
 	{

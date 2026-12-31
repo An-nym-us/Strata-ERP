@@ -103,6 +103,25 @@ namespace StudioTests
 		{ Out = Env.Ref(Name).Id(); });
 		return Out;
 	}
+	inline void WriteTo(const char* Model, st_id Id, const char* Field, const Strata::FValue& Value)
+	{
+		AsSystem([&](Strata::FEnv& Env)
+		{
+			Strata::Base::Write(Env[Model].Browse({Id}), Env.Vals({{Field, Value}}));
+			Env.Commit();
+		});
+	}
+	// `Parent` 0: an app of its own.
+	inline st_id MakeMenu(const std::string& Name, st_id Parent, int64_t Sequence = 50, const Strata::FValue& Action = Strata::FValue())
+	{
+		st_id Out = 0;
+		AsSystem([&](Strata::FEnv& Env)
+		{
+			Out = Strata::Base::Create(Env["ir.ui.menu"], Env.Vals({{"name", Name}, {"parent_id", (Parent != 0) ? Strata::FValue::Ref(Parent) : Strata::FValue()}, {"sequence", Sequence}, {"action", Action}})).Id();
+			Env.Commit();
+		});
+		return Out;
+	}
 	inline void Leave(const char* App)
 	{
 		std::string Why;
