@@ -3,6 +3,7 @@
 // is moved. Time is counted in "faces" (moments.js): a moment's place on the person's own clock.
 import { session } from '../server/api.js'
 import { and, or } from '../shared/domain.js'
+import { withCurrencies } from '../shared/money.js'
 import { faceOf, faceOfValue, formatDate, pad, shownTime, valueOfFace } from '../server/moments.js'
 import { t } from '../shared/texts.js'
 import { weekOf } from '../shared/words.js'
@@ -181,7 +182,7 @@ export function timeParts(arch, fields) {
   const dated = parts.start ? fields[parts.start].type : ''
   const named = Object.hasOwn(fields, 'name') ? ['name'] : []
   const names = [...named, parts.start, parts.stop, parts.delay, parts.allDay, parts.tint, parts.progress, parts.rows, parts.before, parts.after, parts.done, parts.whole, parts.firstStart, parts.firstStop, ...shown.map((node) => node.attrs.name)]
-  return { ...parts, type: dated, names: [...new Set(names.filter(Boolean))] }
+  return { ...parts, type: dated, names: withCurrencies(names.filter(Boolean), fields) }
 }
 
 // The records that lie in a window, at least in part. One with only an end or only a beginning

@@ -128,6 +128,14 @@ test('a drawn card says the values of its record, leaves empty ones out and show
   assert.equal(draw(RecordCard, { card, record: { ...record, name: 'Short' }, ticks: true }).text().slice(0, 7), '✓ Short', 'a mouse picks by the tick, so it is there all along')
 })
 
+test('an amount that stands as the state of a card is written as any other amount', () => {
+  state.currencies = { 'res.currency': { 3: { sign: '¥', after: false, digits: 0 } } }
+  const card = cardFields([column('name'), column('total', 'monetary', { 'decoration-danger': 'total < 0' }, { currency_field: 'coin' })])
+  assert.equal(names(card).state, 'total')
+  assert.match(draw(RecordCard, { card, record: { id: 1, name: 'A', total: 1500, coin: 3 } }).text(), /¥\s1,500$/u)
+  state.currencies = {}
+})
+
 test('a person on a card has their name beside the face, and several are faces alone', () => {
   const card = cardFields([column('name'), column('user_ids', 'many2many', { widget: 'many2many_avatar_user' }, { model: 'res.users' }), column('user_id', 'many2one', { widget: 'many2one_avatar_user' })])
   state.names = { 'res.users': { 7: 'Ada' } }

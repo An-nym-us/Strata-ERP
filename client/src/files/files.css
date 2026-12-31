@@ -356,6 +356,34 @@ img.face {
   width: 44px;
 }
 
+/* As large as its view says (picture-size.js), all of it in sight, and never wider than its place. */
+.picture.sized {
+  width: fit-content;
+  max-width: 100%;
+  height: auto;
+}
+
+.picture.sized .picture-look {
+  width: auto;
+  max-width: 100%;
+  height: auto;
+}
+
+.picture.sized.none .picture-look {
+  width: var(--picture-width);
+  min-width: 48px;
+  height: var(--picture-height);
+  min-height: 48px;
+}
+
+/* On a board's card as well. The rows of a list, a phone's cards and a picture that covers a card keep the size they have. */
+:is(.picture.sized .picture-look img, .k-field:not(.cover) > .fv-picture.sized) {
+  width: var(--picture-width);
+  max-width: 100%;
+  height: var(--picture-height);
+  object-fit: contain;
+}
+
 .lens {
   fill: none;
   stroke: var(--line-strong);

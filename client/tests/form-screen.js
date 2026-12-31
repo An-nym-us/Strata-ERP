@@ -38,6 +38,7 @@ const FormView = await loadComponent(componentFile, {
     }
     export async function loadAction() {}
     export function flashSaved() {}
+    export function forgetCurrencies() {}
     export function forgetPictures() {}
     export function notify(text, kind = 'error') { globalThis.__form.notices.push(text); state.message = { kind, text } }
     export function rememberName() {}

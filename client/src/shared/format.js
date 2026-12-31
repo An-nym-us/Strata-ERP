@@ -13,9 +13,19 @@ export function isNumber(field) {
   return field.type === 'integer' || field.type === 'float' || field.type === 'monetary'
 }
 
-// How many decimals a number field is shown with.
-export function digitsOf(field) {
-  return field.type === 'integer' ? 0 : Number.isInteger(field.digits) ? field.digits : 2
+// How many decimals a number field is shown with: an amount of money as many as its currency has, where that is known.
+export function digitsOf(field, currency = null) {
+  return currency ? currency.digits : field.type === 'integer' ? 0 : Number.isInteger(field.digits) ? field.digits : 2
+}
+
+// In a page read from the right the parts of an amount would change places: marks no one sees keep it together as it is written.
+const keptTogether = (text) => (globalThis.document?.documentElement?.dir === 'rtl' ? `\u2066${text}\u2069` : text)
+
+// An amount of money as everything on the screen writes it: with the sign of its currency on the side and the decimals that one
+// has ({ sign, after, digits }, money.js), and as a bare number of `digits` decimals where the currency is not known.
+export function amountText(value, currency, digits = 2) {
+  const number = formatNumber(value, currency ? currency.digits : digits)
+  return currency ? keptTogether(currency.after ? `${number}\u00a0${currency.sign}` : `${currency.sign}\u00a0${number}`) : number
 }
 
 // Of a number kept with many decimals, those that say something, and never less than two: 5.0000 reads 5.00, 0.1250 reads 0.125.
@@ -55,7 +65,7 @@ const numbered = (value) => value.name || `#${value.id}`
 const READS = new Map(Object.entries({
   boolean: (value) => (value ? 'Yes' : 'No'),
   float: (value, field) => formatNumber(value, neededDigits(value, digitsOf(field))),
-  monetary: (value, field) => formatNumber(value, digitsOf(field)),
+  monetary: (value, field, precision, currency) => amountText(value, currency, digitsOf(field)),
   integer: (value) => formatNumber(value, 0),
   selection: (value, field) => {
     const choice = (field.selection || []).find((item) => item.value === value)
@@ -69,13 +79,13 @@ const READS = new Map(Object.entries({
   date: (value) => formatDate(value),
 }))
 
-// `precision` is for moments alone: how exact the time is shown.
-export function formatValue(value, field, precision = 'second') {
+// `precision` is for moments alone: how exact the time is shown; `currency` for money: how it is written (currencyIn, money.js).
+export function formatValue(value, field, precision = 'second', currency = null) {
   if (value === null || value === undefined || value === false) {
     return field && field.type === 'boolean' ? 'No' : ''
   }
   const read = field && READS.get(field.type)
-  return read ? read(value, field, precision) : String(value)
+  return read ? read(value, field, precision, currency) : String(value)
 }
 
 // Hours and minutes of a number of hours, and back: 8.5 is "8:30" (the widget "float_time"). What is typed may also be

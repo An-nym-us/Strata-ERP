@@ -70,9 +70,12 @@
 
 :root.is-phone .oe_avatar {
   float: none;
+  margin: 4px 0 8px;
+}
+
+:root.is-phone .oe_avatar:not(.sized) {
   width: 96px;
   height: 96px;
-  margin: 4px 0 8px;
 }
 
 :root.is-phone :is(.f-value, .f-wide) + .f-wide {
@@ -113,8 +116,8 @@
   text-align: left;
 }
 
-/* A tick and its label are one line, the tick at the thumb's end of it. */
-:root.is-phone .g-leaf > .f-label:has(+ .f-value > .f-check) {
+/* A tick or a switch and its label are one line, the tick at the thumb's end of it. */
+:root.is-phone .g-leaf > .f-label:has(+ .f-value > :is(.f-check, .switch-button)) {
   display: flex;
   align-items: center;
   min-height: var(--tap);
@@ -124,7 +127,7 @@
   font-size: 16px;
 }
 
-:root.is-phone .g-leaf > .f-label + .f-value:has(> .f-check) {
+:root.is-phone .g-leaf > .f-label + .f-value:has(> :is(.f-check, .switch-button)) {
   display: grid;
   justify-content: end;
   align-items: center;

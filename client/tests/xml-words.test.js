@@ -59,6 +59,23 @@ test('an attribute is offered once, position only for a change, and a value by i
   assert.deepEqual(at('<xpath expr="//|', { anchors }).words, ["//field[@name='name']"])
 })
 
+test('a ribbon is offered with its words and its four colours, and a label on a card', () => {
+  assert.deepEqual(at('<form><widget name="|').words, ['web_ribbon', 'user_access'])
+  assert.deepEqual(at('<widget name="web_ribbon" t|').words.slice(0, 1), ['title'])
+  assert.deepEqual(at('<widget name="web_ribbon" bg_color="|').words, ['text-bg-success', 'text-bg-info', 'text-bg-warning', 'text-bg-danger'])
+  assert.ok(at('<kanban><card><l|').words.includes('label'))
+  assert.ok(at('<kanban><card><div><l|').words.includes('label'))
+})
+
+// The looks the server holds to a type of field are known here by the same names, and what draws them holds them to the same types.
+test('every look the server knows is offered', () => {
+  const checks = readFileSync(new URL('../../src/views/ViewChecks.cpp', import.meta.url), 'utf8')
+  const [, table] = /Draws = FixedMap<[^(]*\((.*)\);/u.exec(checks)
+  const names = [...table.matchAll(/\{"(\w+)", /gu)].map(([, name]) => name)
+  assert.ok(names.length > 20, `${names.length} looks were read`)
+  assert.deepEqual(names.filter((name) => !WIDGETS.includes(name)), [])
+})
+
 test('fields are those of the model the place belongs to', () => {
   assert.deepEqual(at('<field name="|').words, ['name', 'partner_id', 'line_ids'])
   assert.deepEqual(at('<field name="cust|').words, ['partner_id'])

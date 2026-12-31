@@ -1,6 +1,7 @@
 // The smart buttons of a form: what stands in its button boxes (<div name="button_box">), which the server has put the buttons
 // to all linked records into (views/LinkedButtons.h). Which there are, and what each of them says.
 import { formatValue, isNumber } from '../shared/format.js'
+import { currencyIn } from '../shared/money.js'
 import { formatNumber } from '../server/moments.js'
 import { holds } from '../views/pyexpr.js'
 import { wordsOf } from './buttons.js'
@@ -38,5 +39,6 @@ export function saidBy(node, fields, values, counts) {
   const others = wordsOf({ ...without(node), attrs: { name: '' } }, fields, values)
   const words = [attrs.string, others, ...labels].filter(Boolean).join(' ') || attrs.name
   const value = number ? values[number.attrs.name] : null
-  return { count: number ? formatValue(value || 0, fields[number.attrs.name]) : '', value: typeof value === 'number' ? value : null, words }
+  const field = number && fields[number.attrs.name]
+  return { count: number ? formatValue(value || 0, field, 'second', currencyIn(field, values)) : '', value: typeof value === 'number' ? value : null, words }
 }

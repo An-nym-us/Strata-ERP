@@ -166,21 +166,28 @@ namespace Strata::Core
 			}
 		}
 
-		void GatherForm(const FChecking& Of, const pugi::xml_node& Node, const FModelClass& Model, std::set<std::string>& Fields, std::vector<pugi::xml_node>& Labels);
+		void GatherLabels(const FChecking& Of, const pugi::xml_node& Node, const FModelClass& Model, std::set<std::string>& Fields, std::vector<pugi::xml_node>& Labels);
+
+		// The views whose labels are drawn beside their fields.
+		bool HasLabels(std::string_view Tag) noexcept
+		{
+			return Tag == "form" || Tag == "kanban";
+		}
 
 		// Every <label> of a form either names, with for, a field of the model that is in the form, or has a string of
-		// its own. A form written for the records of a field that lists them is checked for the linked model.
-		void CheckLabels(const FChecking& Of, const pugi::xml_node& Form, const FModelClass& Model)
+		// its own; so does one of a board, where one that says nothing may stay. A view written for the records of a field that
+		// lists them is checked for the linked model.
+		void CheckLabels(const FChecking& Of, const pugi::xml_node& Screen, const FModelClass& Model)
 		{
 			std::set<std::string> Fields;
 			std::vector<pugi::xml_node> Labels;
-			GatherForm(Of, Form, Model, Fields, Labels);
+			GatherLabels(Of, Screen, Model, Fields, Labels);
 			for (const pugi::xml_node& Label : Labels)
 			{
 				const std::string For = Label.attribute("for").value();
 				if (For.empty())
 				{
-					if ((*Label.attribute("string").value()) == 0)
+					if (std::string_view(Screen.name()) == "form" && (*Label.attribute("string").value()) == 0)
 					{
 						Of.Fail(Label, "<label> has neither for nor string");
 					}
@@ -197,7 +204,7 @@ namespace Strata::Core
 			}
 		}
 
-		void GatherForm(const FChecking& Of, const pugi::xml_node& Node, const FModelClass& Model, std::set<std::string>& Fields, std::vector<pugi::xml_node>& Labels)
+		void GatherLabels(const FChecking& Of, const pugi::xml_node& Node, const FModelClass& Model, std::set<std::string>& Fields, std::vector<pugi::xml_node>& Labels)
 		{
 			for (const pugi::xml_node& Child : Node.children())
 			{
@@ -214,7 +221,7 @@ namespace Strata::Core
 					const FModelClass* const Other = (Field != nullptr) ? Field->LinkedModel : nullptr;
 					for (const pugi::xml_node& Inner : Child.children())
 					{
-						if ((Other != nullptr) && std::string_view(Inner.name()) == "form")
+						if ((Other != nullptr) && HasLabels(Inner.name()))
 						{
 							CheckLabels(Of, Inner, *Other);
 						}
@@ -222,7 +229,7 @@ namespace Strata::Core
 				}
 				else
 				{
-					GatherForm(Of, Child, Model, Fields, Labels);
+					GatherLabels(Of, Child, Model, Fields, Labels);
 				}
 			}
 		}
@@ -233,10 +240,11 @@ namespace Strata::Core
 			// Up to two kinds of field, as each of these has.
 			using FKinds = std::array<uint32_t, 2>;
 			static constexpr FKinds Number{{ST_F_INT, ST_F_FLOAT}};
+			static constexpr FKinds Line{{ST_F_CHAR}};
 			static constexpr FKinds Choice{{ST_F_SELECTION}};
 			static constexpr FKinds Several{{ST_F_MANY2MANY, ST_F_ONE2MANY}};
 			// Only the widgets that draw a value in a way of their own; any other shows the field as it is.
-			static constexpr auto Draws = FixedMap<std::string_view, FKinds>({{"percentpie", Number}, {"float_time", Number}, {"color_picker", {{ST_F_INT}}}, {"kanban_color_picker", {{ST_F_INT}}}, {"priority", Choice}, {"state_selection", Choice}, {"project_task_state_selection", Choice}, {"radio", {{ST_F_SELECTION, ST_F_MANY2ONE}}}, {"statusbar", {{ST_F_SELECTION, ST_F_MANY2ONE}}}, {"remaining_days", {{ST_F_DATE, ST_F_DATETIME}}}, {"next_activity", {{ST_F_DATE, ST_F_DATETIME}}}, {"many2many_tags", Several}, {"many2many_avatar_user", Several}, {"many2one_avatar_user", {{ST_F_MANY2ONE}}}, {"roles", {{ST_F_MANY2MANY}}}, {"role_rights", {{ST_F_JSON}}}, {"job_progress", {{ST_F_JSON}}}});
+			static constexpr auto Draws = FixedMap<std::string_view, FKinds>({{"percentpie", Number}, {"float_time", Number}, {"color_picker", {{ST_F_INT}}}, {"kanban_color_picker", {{ST_F_INT}}}, {"priority", Choice}, {"state_selection", Choice}, {"project_task_state_selection", Choice}, {"radio", {{ST_F_SELECTION, ST_F_MANY2ONE}}}, {"statusbar", {{ST_F_SELECTION, ST_F_MANY2ONE}}}, {"remaining_days", {{ST_F_DATE, ST_F_DATETIME}}}, {"next_activity", {{ST_F_DATE, ST_F_DATETIME}}}, {"many2many_tags", Several}, {"many2many_avatar_user", Several}, {"many2one_avatar_user", {{ST_F_MANY2ONE}}}, {"roles", {{ST_F_MANY2MANY}}}, {"role_rights", {{ST_F_JSON}}}, {"job_progress", {{ST_F_JSON}}}, {"url", Line}, {"email", Line}, {"phone", Line}, {"CopyClipboardChar", {{ST_F_CHAR, ST_F_TEXT}}}, {"CopyClipboardText", {{ST_F_CHAR, ST_F_TEXT}}}, {"boolean_toggle", {{ST_F_BOOL}}}, {"percentage", Number}, {"progressbar", Number}, {"selection_badge", {{ST_F_SELECTION, ST_F_MANY2ONE}}}, {"many2many_checkboxes", {{ST_F_MANY2MANY}}}, {"daterange", {{ST_F_DATE, ST_F_DATETIME}}}});
 			const std::string_view Widget = Node.attribute("widget").value();
 			const auto Known = Draws.find(Widget);
 			if (Known != Draws.end() && std::ranges::find(Known->second, Field.Type) == Known->second.end())
@@ -276,6 +284,7 @@ namespace Strata::Core
 				}
 				CheckButton(Of, Child, Model);
 				CheckDateFilter(Of, Child, Model);
+				CheckRibbon(Of, Child);
 				if (std::string_view(Child.name()) != "field")
 				{
 					if (std::string_view(Child.name()) == "chatter" && !HasChatter(&Model))
@@ -467,7 +476,7 @@ namespace Strata::Core
 			const std::string_view Tag = Top.name();
 			CheckScreenAttributes(Of, Top, Model);
 			CheckFields(Of, Top, Model);
-			if (Tag == "form")
+			if (HasLabels(Tag))
 			{
 				CheckLabels(Of, Top, Model);
 			}

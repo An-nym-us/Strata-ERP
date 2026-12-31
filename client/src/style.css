@@ -10,6 +10,10 @@
 @import './styles/search.css';
 @import './styles/tables-and-forms.css';
 @import './forms/smart-buttons.css';
+@import './fields/links.css';
+@import './fields/choices.css';
+@import './fields/dates.css';
+@import './fields/numbers.css';
 @import './styles/settings.css';
 @import './styles/values.css';
 @import './boards/boards.css';

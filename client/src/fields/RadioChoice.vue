@@ -1,10 +1,10 @@
 <script>
-// A choice with all its possibilities in sight, one under the other: <field name="..." widget="radio"/>.
+// A choice with all its possibilities in sight, one under the other or beside each other: <field name="..." widget="radio"/>.
 import { useId } from 'vue'
 
 export default {
   name: 'RadioChoice',
-  props: { choices: Array, modelValue: String, label: String },
+  props: { choices: Array, modelValue: [String, Number], label: String, horizontal: Boolean },
   emits: ['update:modelValue'],
 
   setup(_props, { expose }) {
@@ -15,7 +15,7 @@ export default {
 </script>
 
 <template>
-  <div class="radio-choice" role="radiogroup" :aria-label="label">
+  <div class="radio-choice" :class="{beside: horizontal}" role="radiogroup" :aria-label="label">
     <label v-for="choice in choices" :key="choice.value"><input type="radio" :name="group" :value="choice.value" :checked="choice.value === modelValue" @change="$emit('update:modelValue', choice.value)">{{ choice.label }}</label>
   </div>
 </template>

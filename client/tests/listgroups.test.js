@@ -79,6 +79,19 @@ test('grouped list: a group opens by the groupings it was made by, whatever is c
   assert.deepEqual(data.parts.slice(-2).map((part) => part.group.path), [['b', 'bob'], ['b', null]])
 })
 
+test('grouped list: a sum of amounts says the one currency of its group, and none where there are two', async () => {
+  const asked = []
+  const ask = async (_model, _action, body) => {
+    asked.push(body.aggregates)
+    return { groups: [['ada', 2, 30, 1, 1, 2], ['bob', 2, 5, 1, 2, 2]] }
+  }
+  const price = { name: 'price', type: 'monetary', currency_field: 'coin' }
+  const search = { fields: { ...fields, price, coin: { name: 'coin', type: 'many2one', model: 'res.currency', sortable: true } }, groupings: { value: [{ field: 'who', by: '' }] } }
+  const { parts } = await useListGroups({ search, ask, data: { parts: [] }, model: 'x', names: [], summed: [{ name: 'price', field: price, sum: 'Total' }], orderNow: () => '' }).read([])
+  assert.deepEqual(asked, [['__count', 'price:sum', 'coin:min', 'coin:max', 'coin:count']])
+  assert.deepEqual(parts.map((part) => [part.group.sums.price, part.group.currencies.price]), [[30, 1], [5, 0]])
+})
+
 test('grouped list: of very many groups the first are read, the next on asking, and the last page offers no more', async () => {
   const table = Array.from({ length: GROUPS + 5 }, (_, at) => ({ id: at, who: `w${at}`, stage: 'a', hours: 1 }))
   const { data, groups } = groupsOf(table, ['who'])

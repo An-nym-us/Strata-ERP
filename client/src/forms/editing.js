@@ -17,7 +17,7 @@ export function changedValues(values, original, fields, names, chosen = new Set(
 
 // The fields shown by a view's tree with these values: name -> the attributes of each <field> that is
 // not hidden, without looking inside a field's own lines (they belong to another model).
-function shownFields(arch, values) {
+export function shownFields(arch, values) {
   const shown = new Map()
   const stack = [arch]
   while (stack.length) {
@@ -99,11 +99,15 @@ async function answerOf(model, id, values, fields, sent, changed, beside) {
   }
 }
 
+// Of what the model answered, what the record will hold once it is saved: the fields that are saved (`names`) and those the model
+// works out by itself. A currency that is only read for its sign stays as it is, for nobody would tell the server of another.
+export const keptAnswers = (answers, names, fields) => Object.fromEntries(Object.entries(answers).filter(([name]) => names.includes(name) || fields[name].readonly))
+
 // The values a new record starts with: the model's own, then what it makes of them and of those `given` ({ default_kind: 'company' }: the
 // action's and this page's own, never a stranger's),
 // a context whose other keys the server alone reads; a field without one is empty. `own` are the first alone, `warning` is
-// what the model warned of. `beside`: for a line, the values that place it in its record.
-export async function startingValues(model, fields, names, given, beside = {}) {
+// what the model warned of. `beside`: for a line, the values that place it in its record. `saved`: those of `names` that are saved.
+export async function startingValues(model, fields, names, given, { beside = {}, saved = names } = {}) {
   const own = (await api.model(model, 'default_get', { context: given })).values || {}
   const values = {}
   for (const name of names) {
@@ -113,7 +117,7 @@ export async function startingValues(model, fields, names, given, beside = {}) {
   const asked = Object.fromEntries(chosen.filter(([name]) => Object.hasOwn(fields, name)))
   const start = { ...values, ...asked }
   const made = await answerOf(model, 0, start, fields, names.filter((name) => start[name] !== null), {}, { values: beside, context: given })
-  return { own: values, values: { ...start, ...Object.fromEntries(Object.entries(made.values).filter(([name]) => names.includes(name))), ...asked }, warning: made.warning }
+  return { own: values, values: { ...start, ...Object.fromEntries(Object.entries(keptAnswers(made.values, saved, fields)).filter(([name]) => names.includes(name))), ...asked }, warning: made.warning }
 }
 
 // The model's own reactions to a change of the field `name` (its onchange methods): the values it sets

@@ -197,8 +197,8 @@ test('the clash panel sits in the form like the newer note and names both sides 
   assert.match(source, /<transition name="news"><div v-if="clash && !missing" class="clash newer" role="alert">/u)
   assert.match(source, /: clash\.message \}\}/u)
   assert.match(source, /t\('\{0\} saved this record since it was shown here\.', clash\.by\.name\)/u)
-  assert.match(source, /t\('Theirs'\)[\s\S]*?<field-value :field="screens\.fields\[name\]" :value="clash\.theirs\[name\]"><\/field-value>/u)
-  assert.match(source, /t\('Mine'\)[\s\S]*?<field-value :field="screens\.fields\[name\]" :value="form\.values\[name\]"><\/field-value>/u)
+  assert.match(source, /t\('Theirs'\)[\s\S]*?<field-value :field="screens\.fields\[name\]" :value="clash\.theirs\[name\]" :record="clash\.theirs"><\/field-value>/u)
+  assert.match(source, /t\('Mine'\)[\s\S]*?<field-value :field="screens\.fields\[name\]" :value="form\.values\[name\]" :record="form\.values"><\/field-value>/u)
   for (const [handler, label] of [['keepMine(name)', 'Keep mine'], ['takeTheirs(name)', 'Take theirs'], ['keepAllMine', 'Keep mine for all'], ['takeAllTheirs', 'Take theirs for all']]) {
     assert.ok(source.includes(`@click="${handler}">{{ t('${label}') }}</button>`), `${label} has its button`)
   }

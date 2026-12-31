@@ -22,6 +22,7 @@ export const state = reactive({
   names: {}, // model -> { id: display name }
   tints: {}, // model -> { id: number of its colour }
   pictures: {}, // model -> { id: the file with its picture }
+  currencies: {}, // 'res.currency' -> { id: how it writes an amount } (currencyOf)
   job: 0, // the background job looked at in a window of its own (JobWindow.vue)
   window: null, // the form over the screen that an action opened: { key, action, screens, how } (ActionWindow.vue)
   viewing: null, // the files being looked at over the screen: { files, at } (FileViewer.vue)
@@ -231,6 +232,7 @@ function forget() {
   state.names = {}
   state.tints = {}
   state.pictures = {}
+  state.currencies = {}
   state.pages = {}
   state.drafts = {}
   state.searches = {}
@@ -458,19 +460,20 @@ export function nameOf(model, id) {
   return '...'
 }
 
-// One value of many records, asked for together and kept in `state[place]`: 0 until the answer comes
-// and for records that have none. `valueOf` takes it out of a record read with `fieldOf(model)`.
-function gatheredValues(place, fieldOf, valueOf) {
+// What is wanted of many records, asked for together and kept in `state[place]`: 0 until the answer comes
+// and for records that have none. `valueOf` takes it out of a record read with `fieldsOf(model)`; `also`: more to ask with.
+function gatheredValues(place, fieldsOf, valueOf, also = {}) {
   const asked = new Map()
   async function fetchValues(model) {
     const ids = [...asked.get(model)]
     asked.delete(model)
     const values = state[place]
     const known = Object.fromEntries(ids.map((id) => [id, 0]))
+    const fields = fieldsOf(model)
     try {
-      // asked once: pictures are kept for as long as the page
-      for (const record of (await api.model(model, 'search', { domain: [['id', 'in', ids]], fields: [fieldOf(model)] }, true)).records) {
-        known[record.id] = valueOf(record[fieldOf(model)]) || 0
+      // asked once: pictures and the signs of currencies are kept for as long as the page
+      for (const record of (await api.model(model, 'search', { domain: [['id', 'in', ids]], fields, ...also }, true)).records) {
+        known[record.id] = valueOf(...fields.map((name) => record[name])) || 0
       }
     } catch {
       // records without one are drawn plain
@@ -495,11 +498,22 @@ function gatheredValues(place, fieldOf, valueOf) {
 
 // The number of the colour a record has (its `color` field), for tags. `colored` is said of the field
 // that links to them (fields_get): the records of other models have no colour to ask for.
-const colourOf = gatheredValues('tints', () => 'color', (colour) => colour)
+const colourOf = gatheredValues('tints', () => ['color'], (colour) => colour)
 export const tintOf = ({ model, colored }, id) => (colored ? colourOf(model, id) : 0)
 
+// How a currency writes an amount, by its number: { sign, after: whether the sign stands after it, digits }; null while that is
+// not known, and for whoever may not read currencies. One no longer in use still says how old amounts are written.
+const writingOf = gatheredValues('currencies', () => ['symbol', 'position', 'decimal_places'], (sign, position, digits) => sign && { sign, after: position !== 'before', digits: Number.isInteger(digits) ? digits : 2 }, { active_test: false })
+export const currencyOf = (id) => (id && writingOf('res.currency', id)) || null
+// One was saved: its sign may be another now.
+export function forgetCurrencies(model) {
+  if (model === 'res.currency') {
+    state.currencies = {}
+  }
+}
+
 // The file with a record's picture: a person's face, a company's logo.
-export const pictureOf = gatheredValues('pictures', (model) => (model === 'res.company' ? 'logo' : 'image_1920'), (file) => file && file.id)
+export const pictureOf = gatheredValues('pictures', (model) => [model === 'res.company' ? 'logo' : 'image_1920'], (file) => file && file.id)
 // A record was saved: its picture may be another now, or its contact's.
 export function forgetPictures(model) {
   if (['res.partner', 'res.users', 'res.company'].includes(model)) {

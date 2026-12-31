@@ -7,6 +7,7 @@
 #include "models/Field.h"
 #include "models/ModelClass.h"
 #include "views/ViewChecking.h"
+#include "views/ViewForUser.h"
 
 #include <pugixml.hpp>
 
@@ -69,30 +70,157 @@ namespace Strata::Core
 			return Read.Items;
 		}
 
-		// How a link is searched and opened. Any other option is its widget's own.
+		bool IsWholeUpTo(const FPythonValue& Value, int64_t Most) noexcept
+		{
+			return Value.Kind == FPythonValue::Int && Value.Number >= 0 && Value.Number <= Most;
+		}
+
+		bool IsSwitch(const FPythonValue& Value) noexcept
+		{
+			return Value.Kind == FPythonValue::Bool || IsWholeUpTo(Value, 1);
+		}
+
+		bool IsLetterCount(const FPythonValue& Value) noexcept
+		{
+			return IsWholeUpTo(Value, INT64_MAX);
+		}
+
+		// Minutes that fill a day evenly, so that every day begins on one of their steps; 0 for none.
+		bool IsMinuteStep(const FPythonValue& Value) noexcept
+		{
+			return IsWholeUpTo(Value, 60) && (Value.Number == 0 || 24 * 60 % Value.Number == 0);
+		}
+
+		// A whole number or one with a fraction: whatever is neither has nothing in `Real`.
+		bool IsAboveZero(const FPythonValue& Value) noexcept
+		{
+			return Value.Real > 0;
+		}
+
+		bool IsDayOrToday(const FPythonValue& Value)
+		{
+			FDateValue Parsed;
+			return Value.Kind == FPythonValue::Str && (Value.Text == "today" || FDateValue::Parse(Value.Text, Parsed));
+		}
+
+		// How exactly a day is chosen, from the finest to the coarsest.
+		constexpr auto Precisions = std::to_array<std::string_view>({"days", "months", "years"});
+
+		bool IsPrecision(const FPythonValue& Value)
+		{
+			return Value.Kind == FPythonValue::Str && std::ranges::find(Precisions, Value.Text) != Precisions.end();
+		}
+
+		// For an option that names a field: a reader who may not see that field would still get its name.
+		bool IsNeverTaken(const FPythonValue& /*Value*/) noexcept
+		{
+			return false;
+		}
+
+		// Width and height of a picture; one of them may be 0, which leaves it to the picture.
+		bool IsSize(const FPythonValue& Value)
+		{
+			const auto IsLength = [](const FPythonValue& One) noexcept
+			{ return IsWholeUpTo(One, 4000); };
+			const auto IsNothing = [](const FPythonValue& One) noexcept
+			{ return One.Number == 0; };
+			return Value.Kind == FPythonValue::List && Value.Items.size() == 2 && std::ranges::all_of(Value.Items, IsLength) && !std::ranges::all_of(Value.Items, IsNothing);
+		}
+
+		// What an option may say, and the end of the sentence that refuses anything else.
+		struct FOptionRule
+		{
+			bool (*Fits)(const FPythonValue& Value);
+			std::string_view Wanted;
+		};
+
+		constexpr FOptionRule SwitchRule{.Fits = IsSwitch, .Wanted = "is True or False"};
+		constexpr FOptionRule DayRule{.Fits = IsDayOrToday, .Wanted = "is 'today' or a day like 2026-12-31"};
+		constexpr FOptionRule PrecisionRule{.Fits = IsPrecision, .Wanted = "is 'days', 'months' or 'years'"};
+		constexpr FOptionRule OtherDayRule{.Fits = IsNeverTaken, .Wanted = "cannot be used yet: show the other day in a <field> of its own"};
+
+		// The options the screens know. Any other is its widget's own.
+		constexpr auto OptionRules = FixedMap<std::string_view, FOptionRule>({
+			{"no_create", SwitchRule},
+			{"no_quick_create", SwitchRule},
+			{"no_create_edit", SwitchRule},
+			{"no_open", SwitchRule},
+			{"horizontal", SwitchRule},
+			{"editable", SwitchRule},
+			{"warn_future", SwitchRule},
+			{"show_time", SwitchRule},
+			{"show_date", SwitchRule},
+			{"show_seconds", SwitchRule},
+			{"numeric", SwitchRule},
+			{"always_range", SwitchRule},
+			{"min_date", DayRule},
+			{"max_date", DayRule},
+			{"min_precision", PrecisionRule},
+			{"max_precision", PrecisionRule},
+			{"start_date_field", OtherDayRule},
+			{"end_date_field", OtherDayRule},
+			{"placeholder_field", {.Fits = IsNeverTaken, .Wanted = "cannot be used yet: write placeholder=\"...\""}},
+			{"search_threshold", {.Fits = IsLetterCount, .Wanted = "is a whole number of letters"}},
+			{"rounding", {.Fits = IsMinuteStep, .Wanted = "is 0 or a number of minutes up to 60 that fills a day evenly, like 5, 15 or 30"}},
+			{"max_value", {.Fits = IsAboveZero, .Wanted = "is a number above 0; it cannot name a field yet"}},
+			{"size", {.Fits = IsSize, .Wanted = "is a width and a height, like [0, 90]: whole numbers up to 4000, not both 0"}},
+		});
+
+		// What an option says, the last time it is written, as the screens read it; None where it is not.
+		FPythonValue OptionNamed(const std::vector<FPythonValue>& Pairs, std::string_view Name)
+		{
+			FPythonValue Said;
+			for (size_t At = 0; At + 1 < Pairs.size(); At += 2)
+			{
+				if (Pairs.at(At).Text == Name)
+				{
+					Said = Pairs.at(At + 1);
+				}
+			}
+			return Said;
+		}
+
+		// Options that are each right and contradict each other.
+		void CheckOptionPairs(const FChecking& Of, const pugi::xml_node& Node, const std::vector<FPythonValue>& Pairs)
+		{
+			const std::string Where = " in the options of '" + std::string(Node.attribute("name").value()) + "' ";
+			const auto IsOff = [&Pairs](std::string_view Name)
+			{
+				const FPythonValue Said = OptionNamed(Pairs, Name);
+				return Said.Kind != FPythonValue::None && Said.Number == 0;
+			};
+			if (IsOff("show_date") && IsOff("show_time"))
+			{
+				Of.Fail(Node, "'show_date' and 'show_time'" + Where + "are both off, and nothing would be shown");
+			}
+			FDateValue First;
+			FDateValue Last;
+			if (FDateValue::Parse(OptionNamed(Pairs, "min_date").Text, First) && FDateValue::Parse(OptionNamed(Pairs, "max_date").Text, Last) && First > Last)
+			{
+				Of.Fail(Node, "'min_date'" + Where + "is after 'max_date'");
+			}
+			const auto Finest = std::ranges::find(Precisions, OptionNamed(Pairs, "min_precision").Text);
+			const auto Coarsest = std::ranges::find(Precisions, OptionNamed(Pairs, "max_precision").Text);
+			if (Finest != Precisions.end() && Finest > Coarsest)
+			{
+				Of.Fail(Node, "'min_precision'" + Where + "is coarser than 'max_precision'");
+			}
+		}
+
+		// How a link is searched and opened, a day chosen and shown, a number or a picture drawn.
 		void CheckOptions(const FChecking& Of, const pugi::xml_node& Node)
 		{
-			static constexpr auto Switches = FixedSet<std::string_view>({"no_create", "no_quick_create", "no_create_edit", "no_open"});
 			const std::vector<FPythonValue> Pairs = ReadPairs(Of, Node, "options");
 			for (size_t At = 0; At + 1 < Pairs.size(); At += 2)
 			{
 				const std::string& Name = Pairs.at(At).Text;
-				const FPythonValue& Value = Pairs.at(At + 1);
-				const bool bWhole = Value.Kind == FPythonValue::Int && Value.Number >= 0;
-				if (Switches.contains(Name) && Value.Kind != FPythonValue::Bool && (!bWhole || Value.Number > 1))
+				const auto Rule = OptionRules.find(Name);
+				if (Rule != OptionRules.end() && !Rule->second.Fits(Pairs.at(At + 1)))
 				{
-					Of.Fail(Node, "'" + Name + "' in the options of '" + Node.attribute("name").value() + "' is True or False");
-				}
-				if (Name == "search_threshold" && !bWhole)
-				{
-					Of.Fail(Node, "'search_threshold' in the options of '" + std::string(Node.attribute("name").value()) + "' is a whole number of letters");
-				}
-				// The screens know how to draw it, but a reader who may not see the field it names would still get its name.
-				if (Name == "placeholder_field")
-				{
-					Of.Fail(Node, "'placeholder_field' in the options of '" + std::string(Node.attribute("name").value()) + "' cannot be used yet: write placeholder=\"...\"");
+					Of.Fail(Node, "'" + Name + "' in the options of '" + Node.attribute("name").value() + "' " + std::string(Rule->second.Wanted));
 				}
 			}
+			CheckOptionPairs(Of, Node, Pairs);
 		}
 
 		// A total under a column: of a list of its own the database adds up, what the table keeps; the lines inside a form are
@@ -202,6 +330,21 @@ namespace Strata::Core
 				}
 			}
 		}
+
+		// The colour of a ribbon, by the four names Odoo has for it: text-bg-danger, or bg-danger as older views write it.
+		void CheckRibbonColour(const FChecking& Of, const pugi::xml_node& Ribbon)
+		{
+			static constexpr auto Known = FixedSet<std::string_view>({"bg-danger", "bg-warning", "bg-success", "bg-info"});
+			std::string_view Said = Ribbon.attribute("bg_color").value();
+			if (Said.starts_with("text-"))
+			{
+				Said.remove_prefix(5);
+			}
+			if (!Said.empty() && !Known.contains(Said))
+			{
+				Of.Fail(Ribbon, Quoted(Ribbon, "bg_color") + " is no colour of a ribbon: write text-bg-danger, text-bg-warning, text-bg-success or text-bg-info, each also without \"text-\"");
+			}
+		}
 	} // namespace
 
 	bool IsPartOf(const FField& Field, std::string_view Part)
@@ -212,7 +355,7 @@ namespace Strata::Core
 
 	bool SaysHowScreensBehave(std::string_view Arch)
 	{
-		static constexpr auto Names = std::to_array<std::string_view>({"default_order", "default_group_by", "duplicate", "can_open", "precision", "options", "sum", "avg", "width"});
+		static constexpr auto Names = std::to_array<std::string_view>({"default_order", "default_group_by", "duplicate", "can_open", "precision", "options", "sum", "avg", "width", "web_ribbon", "bg_color"});
 		return std::ranges::any_of(Names, [Arch](std::string_view Name)
 		{ return HasPart(Arch, Name); });
 	}
@@ -255,6 +398,34 @@ namespace Strata::Core
 		if (IsList(Node.parent()) && Of.Wrote(Node, "width"))
 		{
 			CheckWidth(Of, Node);
+		}
+	}
+
+	void CheckRibbon(const FChecking& Of, const pugi::xml_node& Node)
+	{
+		if (std::string_view(Node.name()) != "widget" || std::string_view(Node.attribute("name").value()) != "web_ribbon")
+		{
+			return;
+		}
+		if (Of.Wrote(Node, "name"))
+		{
+			pugi::xml_node Screen = Node.parent();
+			while (!Screen.empty() && !IsSubview(Screen.name())) // untested (without "!Screen.empty()"): the outermost element of every kind of view there is is one
+			{
+				Screen = Screen.parent();
+			}
+			if (std::string_view(Screen.name()) != "form")
+			{
+				Of.Fail(Node, "<widget name=\"web_ribbon\"> stands on a form only");
+			}
+			if (Trimmed(Node.attribute("title").value()).empty())
+			{
+				Of.Fail(Node, "<widget name=\"web_ribbon\"> says nothing: write title=\"...\"");
+			}
+		}
+		if (Of.Wrote(Node, "bg_color"))
+		{
+			CheckRibbonColour(Of, Node);
 		}
 	}
 

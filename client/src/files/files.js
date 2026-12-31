@@ -10,7 +10,7 @@ import { problemText, t } from '../shared/texts.js'
 
 const FIRST_PIECE = 256 * 1024 // a piece grows while they go quickly, so that a slow line still shows it moving
 const QUICK = 700 // milliseconds
-const SMALL_SIDE = 512 // the longer side of a small copy, in pixels
+export const SMALL_SIDE = 512// the longer side of a small copy, in pixels
 const MOST_SMALL = 400 * 1024 // what the server takes
 const WAITS = [1000, 2000, 4000, 8000, 15000, 30000] // after the connection broke, until it is tried again
 const MOST_AT_ONCE = 3

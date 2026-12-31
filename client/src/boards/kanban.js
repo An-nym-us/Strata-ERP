@@ -1,6 +1,7 @@
 // What a board works out with no screen and no server: the parts of its view, its columns from the
 // server's groups, where a dragged card would land, and what a board was like when it was left.
 import { written } from '../views/pyexpr.js'
+import { withCurrencies } from '../shared/money.js'
 import { toneOf } from '../shared/states.js'
 import { formatGroup } from '../shared/words.js'
 import { fieldNames, isOff } from '../views/views.js'
@@ -28,7 +29,7 @@ export function boardParts(arch, fields) {
   return {
     card,
     menu: part('menu'),
-    fields: [...names],
+    fields: withCurrencies([...names], fields),
     groupBy: arch.attrs.default_group_by || '',
     color,
     progress,
@@ -43,12 +44,13 @@ export function boardParts(arch, fields) {
 
 const keyOf = (value) => (value === null || value === undefined || value === false ? '' : String(value))
 
-// The columns of a grouping, from read_group's answer (its rows are [key, count, sum?]). A choice
-// field has a column for every choice. `kept`: what the board was like before (keptBoard).
-export function columnsOf(got, field, by, kept) {
+// The columns of a grouping, from read_group's answer (its rows are [key, count, sum?, what tells its currency?]). A choice
+// field has a column for every choice. `kept`: what the board was like before (keptBoard); `currencyIn(cells, count)`: the
+// number of the one currency a sum is in, or 0.
+export function columnsOf(got, field, by, kept, currencyIn = () => 0) {
   const columns = got.groups.map((row) => {
     const value = Array.isArray(row[0]) ? row[0][0] : row[0]
-    return { key: keyOf(value), value, label: formatGroup(row[0], field, by), count: row[1], sum: row[2], folded: (got.folded || []).includes(value) }
+    return { key: keyOf(value), value, label: formatGroup(row[0], field, by), count: row[1], sum: row[2], currency: currencyIn(row.slice(3), row[1]), folded: (got.folded || []).includes(value) }
   })
   const ordered = []
   if (field.type === 'selection') {

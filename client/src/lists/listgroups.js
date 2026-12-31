@@ -5,6 +5,7 @@ import { CHUNK, newStretch } from './longlist.js'
 import { askedTotal } from './totals.js'
 import { and, inGroup } from '../shared/domain.js'
 import { inTurn } from '../shared/in-turn.js'
+import { currencyTotals } from '../shared/money.js'
 import { t } from '../shared/texts.js'
 import { formatGroup } from '../shared/words.js'
 import { textOfGrouping } from '../search/conditions.js'
@@ -15,6 +16,7 @@ export const GROUPS = 200 // asked for at a time, of one level
 // `orderNow()`: the order the records stand in.
 export function useListGroups({ search, ask, data, model, names, summed, orderNow }) {
   const { fields, groupings } = search
+  const money = currencyTotals(summed.map((column) => column.name), fields)
   const keyOf = (path) => JSON.stringify(path)
 
   // The groups of one level within `domain`, after the first `offset`: { parts, cut: whether there are more }. `levels`: the
@@ -22,7 +24,7 @@ export function useListGroups({ search, ask, data, model, names, summed, orderNo
   async function read(domain, path = [], offset = 0, limit = GROUPS, levels = groupings.value) {
     const depth = path.length
     const by = levels[depth]
-    const got = await ask(model, 'read_group', { domain, groupby: [textOfGrouping(by)], aggregates: ['__count', ...summed.map(askedTotal)], offset, limit: limit + 1 })
+    const got = await ask(model, 'read_group', { domain, groupby: [textOfGrouping(by)], aggregates: ['__count', ...summed.map(askedTotal), ...money.aggregates], offset, limit: limit + 1 })
     const parts = got.groups.slice(0, limit).map((row) => {
       const value = Array.isArray(row[0]) ? row[0][0] : row[0]
       return {
@@ -31,6 +33,7 @@ export function useListGroups({ search, ask, data, model, names, summed, orderNo
           label: formatGroup(row[0], fields[by.field], by.by) || t('None'),
           count: row[1],
           sums: Object.fromEntries(summed.map((column, at) => [column.name, row[2 + at]])),
+          currencies: money.idsIn(row.slice(2 + summed.length), row[1]), // the one each sum is in
           depth,
           levels,
           path: [...path, value],

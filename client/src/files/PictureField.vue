@@ -4,6 +4,7 @@
 import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { addressOf, hasCamera, look, useAdding, useDropping } from './files.js'
+import { copyFor } from './picture-size.js'
 import { notify } from '../shared/store.js'
 import { t } from '../shared/texts.js'
 import CameraBox from './CameraBox.vue'
@@ -11,7 +12,8 @@ import CameraBox from './CameraBox.vue'
 export default {
   name: 'PictureField',
   components: { CameraBox },
-  props: { modelValue: Object, readonly: Boolean, round: Boolean, label: String },
+  // size: how large the view wants it (picture-size.js)
+  props: { modelValue: Object, readonly: Boolean, round: Boolean, size: Object, label: String },
   emits: ['update:modelValue'],
 
   setup(props, { emit, expose }) {
@@ -46,15 +48,15 @@ export default {
     const waits = form && form.waits
     onMounted(() => waits && waits.add(adding.settled))
     onBeforeUnmount(() => waits && waits.delete(adding.settled))
-    return { file, job, input, taking, choose, taken, dropping, drag: dropping.drag, addressOf, look, hasCamera, dropJob: adding.drop, t }
+    return { file, job, input, taking, choose, taken, dropping, drag: dropping.drag, addressOf, copyFor, look, hasCamera, dropJob: adding.drop, t }
   },
 }
 </script>
 
 <template>
-  <div class="picture" :class="{round, over: drag.over && !readonly, none: !file}" @dragenter="dropping.enter" @dragover="dropping.enter" @dragleave="dropping.leave" @drop="dropping.let">
+  <div class="picture" :class="{round, over: drag.over && !readonly, none: !file, sized: size}" :style="size" @dragenter="dropping.enter" @dragover="dropping.enter" @dragleave="dropping.leave" @drop="dropping.let">
     <transition name="fade" mode="out-in">
-      <button v-if="file" :key="file.id" class="picture-look" type="button" :aria-label="t('Look at {0}', file.name)" @click="look([file])"><img :src="addressOf(file, 'small')" :alt="label || file.name" draggable="false"></button>
+      <button v-if="file" :key="file.id" class="picture-look" type="button" :aria-label="t('Look at {0}', file.name)" @click="look([file])"><img :src="addressOf(file, copyFor(size))" :alt="label || file.name" draggable="false"></button>
       <button v-else key="none" class="picture-look" type="button" :disabled="readonly" :aria-label="t('Add a picture')" @click="input.click()">
         <svg viewBox="0 0 48 48" aria-hidden="true"><path class="lens" d="M8 15h7l3-5h12l3 5h7a3 3 0 0 1 3 3v18a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V18a3 3 0 0 1 3-3z" /><circle class="lens" cx="24" cy="26" r="7.5" /></svg>
       </button>

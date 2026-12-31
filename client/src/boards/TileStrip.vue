@@ -9,7 +9,7 @@ import { useLive } from '../server/live.js'
 import { staggerOf } from '../shared/motion.js'
 import { questions } from '../shared/newest.js'
 import { bindAction, loadAction, loadActionViews } from '../shared/store.js'
-import { readTile, tileText, tilesOf } from './tiles.js'
+import { readTile, readTileCurrency, tileText, tilesOf } from './tiles.js'
 import { routeOf } from '../shared/trail.js'
 import CountUp from '../shared/CountUp.vue'
 
@@ -31,8 +31,9 @@ export default {
       try {
         const action = bindAction(await loadAction(tile.action), 0)
         const { fields } = await loadActionViews(action)
-        const value = await readTile((body) => ask(action.res_model, 'read_group', body, true), tile, action, fields)
-        show({ value, state: 'shown' })
+        const groups = (body) => ask(action.res_model, 'read_group', body, true)
+        const [value, currency] = await Promise.all([readTile(groups, tile, action, fields), readTileCurrency(groups, tile, action, fields).catch(() => 0)])
+        show({ value, currency, state: 'shown' })
       } catch {
         show({ state: 'hidden' }) // not this person's to see, or the server is away: the records below say so
       }
