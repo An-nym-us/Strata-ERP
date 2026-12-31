@@ -53,6 +53,7 @@ test('an attribute is offered once, position only for a change, and a value by i
   assert.deepEqual(at('<graph type="|').words, ['bar', 'line', 'pie'])
   assert.deepEqual(at('<button type="|').words, ['object', 'action', 'linked', 'email', 'print'])
   assert.equal(at('<group position="attributes"><attribute name="|').words.includes('string'), true)
+  assert.deepEqual(at('<list><field name="name" _width|').words, ['min_width', 'max_width'])
   assert.deepEqual(at('<field string="|').words, [])
   const anchors = [{ word: "//field[@name='name']", hint: 'Number' }, { word: '/form/sheet', hint: '' }]
   assert.deepEqual(at('<xpath expr="num|', { anchors }).words, ["//field[@name='name']"]) // found by its label

@@ -37,6 +37,11 @@ test('a label says the name of the field it is for, or its own words', () => {
   assert.deepEqual(cardWith('<label>Until <field name="due"/></label>', { due: 'soon' }), { labels: [], words: 'Until soon' }, 'one that says neither shows what is in it')
 })
 
+test('a condition on a card asks a field called uid before who is signed in', () => {
+  assert.equal(cardWith('<field name="due" invisible="uid == 9"/>', { due: 'soon', uid: 9 }).words, '')
+  assert.equal(cardWith('<field name="due" invisible="uid == 1"/>', { due: 'soon', uid: 9 }).words, 'soon')
+})
+
 test('a label goes with its value: none, or one that is kept from the person, has no label either', () => {
   for (const due of [null, undefined, '']) {
     assert.deepEqual(cardWith('<label for="due"/><field name="due"/>', { due }), { labels: [], words: '' })

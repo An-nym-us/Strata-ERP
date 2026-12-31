@@ -184,6 +184,40 @@ namespace
 				Views.Refuses({{("<list><field name=\"name\" width=\"" + Wrong + "\"/></list>").c_str(), ("width=\"" + Wrong + "\" is no width: write a whole number of pixels, like 120 or 120px").c_str()}});
 			}
 		});
+
+		Run("view attributes: the least and the greatest width of a column are whole pixels from 40 to 800", []
+		{
+			Begin({"tsaid"});
+			const FSaying Views;
+			for (const std::string Limit : {"min_width", "max_width"})
+			{
+				for (const std::string Right : {"40", "800", "120px", ""})
+				{
+					Views.Takes({("<list><field name=\"name\" " + Limit + "=\"" + Right + "\"/></list>").c_str()});
+				}
+				for (const std::string Wrong : {"39", "801", "0", "-50", "20%", "120.5", "px", "wide", "120 px"})
+				{
+					const std::string Said = Limit + "=\"" + Wrong + "\"";
+					const std::string Why = Said + " is no width to keep a column to: write whole pixels from 40 to 800, like 120 or 120px";
+					Views.Refuses({{("<list><field name=\"name\" " + Said + "/></list>").c_str(), Why.c_str()}});
+					Views.Refuses({{("<form><field name=\"line_ids\"><list><field name=\"size\" " + Said + "/></list></field></form>").c_str(), Why.c_str()}});
+				}
+			}
+			Views.Takes({R"(<form><field name="name" min_width="1"/></form>)"}); // no column: nothing reads it there
+		});
+
+		Run("view attributes: the least width of a column is not over its greatest, and its own is between the two", []
+		{
+			Begin({"tsaid"});
+			const FSaying Views;
+			Views.Takes({R"(<list><field name="name" min_width="120" max_width="120px"/></list>)", R"(<list><field name="name" min_width="100" width="100" max_width="200"/><field name="size" width="200" min_width="100" max_width="200"/></list>)", R"(<list><field name="name" width="20" max_width="60"/><field name="size" width="900" min_width="60"/></list>)"});
+			Views.Refuses({
+				{R"(<list><field name="name" min_width="121" max_width="120"/></list>)", "min_width=\"121\" is more than max_width=\"120\""},
+				{R"(<list><field name="name" min_width="100px" width="99"/></list>)", "min_width=\"100px\" is more than width=\"99\""},
+				{R"(<list><field name="name" width="201" max_width="200"/></list>)", "width=\"201\" is more than max_width=\"200\""},
+				{R"(<form><field name="line_ids"><list><field name="size" min_width="90" max_width="80"/></list></field></form>)", "min_width=\"90\" is more than max_width=\"80\""},
+			});
+		});
 	}
 
 	void ScreenTests()
@@ -295,6 +329,24 @@ namespace
 			CHECK_ERROR("default_order=\"gone\" names no field", Keep(SetTo("default_order", "gone"), List, true));
 			CHECK_EQ(FaultOf(Tried(List, R"(<field name="size" position="attributes"><attribute name="width">wide</attribute></field>)")), "1: width=\"wide\" is no width: write a whole number of pixels, like 120 or 120px");
 			CHECK(Keep(SetTo("default_order", "size desc"), List, true) != 0);
+		});
+
+		Run("view attributes: whoever writes one of a column's widths answers for how it stands beside the others", []
+		{
+			Begin({"tsaid"});
+			const auto Setting = [](const std::string& Attribute, const std::string& Value)
+			{ return "<field name=\"size\" position=\"attributes\"><attribute name=\"" + Attribute + "\">" + Value + "</attribute></field>"; };
+			const st_id List = Keep(R"(<list><field name="name"/><field name="size" width="100" min_width="80" max_width="200"/></list>)");
+			CHECK_EQ(FaultOf(Tried(List, Setting("min_width", "101"))), "1: min_width=\"101\" is more than width=\"100\"");
+			CHECK_EQ(FaultOf(Tried(List, Setting("max_width", "79"))), "1: min_width=\"80\" is more than max_width=\"79\"");
+			CHECK_EQ(FaultOf(Tried(List, Setting("width", "201"))), "1: width=\"201\" is more than max_width=\"200\"");
+			CHECK_EQ(FaultOf(Tried(List, Setting("width", "200"))), "");
+			// Kept from before there was a check: who changes something else of the column does not answer for it, nor is a width
+			// that is none compared with one that is.
+			PutRaw("ir_ui_view", List, "arch_db", R"(<list><field name="name"/><field name="size" min_width="wide" max_width="20"/></list>)");
+			CHECK_EQ(FaultOf(Tried(List, Setting("string", "Size"))), "");
+			CHECK_EQ(FaultOf(Tried(List, Setting("width", "10"))), "");
+			CHECK_EQ(FaultOf(Tried(List, Setting("width", "21"))), "1: width=\"21\" is more than max_width=\"20\"");
 		});
 
 		Run("view attributes: a screen kept before what it says was wrong is shown and changed as before", []

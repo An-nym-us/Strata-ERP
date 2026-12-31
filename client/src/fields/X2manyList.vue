@@ -9,7 +9,6 @@
 // records of a list are, and one is typed in on a sheet of its own (X2manyRow.vue).
 import { computed, inject, markRaw, nextTick, onMounted, reactive } from 'vue'
 
-import { session } from '../server/api.js'
 import { namesIn, startingValues } from '../forms/editing.js'
 import { cardFields } from '../lists/card-fields.js'
 import { device } from '../shared/device.js'
@@ -21,7 +20,7 @@ import { holds, written } from '../views/pyexpr.js'
 import { gripIn, movedTo, numbersInOrder, withoutGrip } from '../lists/row-order.js'
 import { useShownColumns } from '../lists/shown-columns.js'
 import { totalOfLines, totalText, totalledBy, wordsOfTotal } from '../lists/totals.js'
-import { widthOf } from '../lists/cut-text.js'
+import { isNarrow, tableWidth, widthOf } from '../lists/cut-text.js'
 import { listColumns, offered, rowNames } from '../views/views.js'
 import { t } from '../shared/texts.js'
 import CardTotals from '../lists/CardTotals.vue'
@@ -122,7 +121,7 @@ export default {
     )
 
     // What the field's context says, of the record's values; an expression that names what is not there says nothing.
-    const context = computed(() => written(props.node.attrs.context, { ...namesIn(form), id: form.id || null, active_id: form.id || null, uid: session.user ? session.user.uid : 0 }, {}))
+    const context = computed(() => written(props.node.attrs.context, { ...namesIn(form), id: form.id || null, active_id: form.id || null }, {}))
     // A line's reactions are worked out in that context, and as a line of this record once it is saved.
     const beside = computed(() => ({ context: context.value, values: form.id && Object.hasOwn(state.fields, props.field.inverse) ? { [props.field.inverse]: form.id } : {} }))
     const add = () =>
@@ -179,7 +178,7 @@ export default {
     const totalUnder = (column) => totals.value.find((one) => one.name === column.name)
     // What the lines are to X2manyRow.vue, drawn as a row or as a card.
     const kept = computed(() => ({ change, columns: columns.value, fields: state.fields, beside: beside.value, passed: passed.value, model: props.field.model, editable: canEdit.value, removable: state.may.unlink === true }))
-    return { form, state, device, card, kept, columns, optional, chosen, toggleColumn, lines, grip, moveLine, putBack, keepOrder, canEdit, beside, buttons, saved, picked, tick, tickAll, press, add, remove, totals, totalUnder, widthOf, isNumber, formatNumber, t }
+    return { form, state, device, card, kept, columns, optional, chosen, toggleColumn, lines, grip, moveLine, putBack, keepOrder, canEdit, beside, buttons, saved, picked, tick, tickAll, press, add, remove, totals, totalUnder, isNarrow, tableWidth, widthOf, isNumber, formatNumber, t }
   },
 }
 </script>
@@ -196,12 +195,12 @@ export default {
     </div>
     <ColumnsMenu v-if="state.ready" :optional="optional" :chosen="chosen" @pick="toggleColumn" />
     <div v-if="state.ready && !device.phone" class="lines-frame">
-      <table class="grid inner" :class="{picking: buttons.length, chosen: optional.length}">
+      <table class="grid inner" :class="{picking: buttons.length, chosen: optional.length}" :style="tableWidth(columns)">
         <thead>
           <tr>
             <th v-if="grip" class="grip-cell" />
             <th v-if="buttons.length" class="check"><input type="checkbox" :checked="saved.length > 0 && picked.length === saved.length" :disabled="!saved.length" :aria-label="t('Select all')" @change="tickAll"></th>
-            <FieldCard v-for="column in columns" :key="column.name" tag="th" :class="{num: isNumber(column.field), narrow: column.width}" :style="widthOf(column)" :field="column.field" :attrs="column.node.attrs" :model="field.model">{{ column.label }}</FieldCard>
+            <FieldCard v-for="column in columns" :key="column.name" tag="th" :class="{num: isNumber(column.field), narrow: isNarrow(column)}" :style="widthOf(column)" :field="column.field" :attrs="column.node.attrs" :model="field.model">{{ column.label }}</FieldCard>
             <th v-if="canEdit" class="line-x" />
           </tr>
         </thead>

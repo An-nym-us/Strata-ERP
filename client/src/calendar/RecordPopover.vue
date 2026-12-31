@@ -26,7 +26,7 @@ export default {
         return []
       }
       const { record } = data.open.event
-      const values = { ...record, context: search.action.names.context, uid: search.action.names.uid }
+      const values = { ...record, context: search.action.names.context }
       return parts.fields
         .filter((node) => node.attrs.name !== 'name' && !holds(node.attrs.invisible, values) && (!saysNothing(record[node.attrs.name]) || node.attrs.widget))
         .map((node) => ({ name: node.attrs.name, label: node.attrs.string || fields[node.attrs.name].label, field: fields[node.attrs.name], attrs: node.attrs }))

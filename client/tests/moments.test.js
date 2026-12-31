@@ -92,6 +92,18 @@ test('what is typed into a date-and-time box goes back as the same moment, also 
   assert.equal(momentOf({ year: 2026, month: 12, day: 31, hour: 14, minute: 5, second: 37 }), Date.UTC(2026, 11, 31, 20, 5, 37))
 })
 
+test('a reading the clock skips is the moment after, and one it shows twice the first, east and west of Greenwich', () => {
+  const at = (zone, ...[year, month, day, hour, minute = 0]) => new Date(momentOf({ year, month, day, hour, minute }, zone)).toISOString().slice(0, 16)
+  // Midnight is skipped: the day begins at one, and is not the last hour of the day before.
+  assert.equal(at('Africa/Cairo', 2026, 4, 24, 0), '2026-04-23T22:00')
+  assert.equal(at('America/Santiago', 2026, 9, 6, 0), '2026-09-06T04:00')
+  assert.equal(at('Europe/Berlin', 2026, 3, 29, 2, 30), '2026-03-29T01:30')
+  assert.equal(at('Africa/Cairo', 2026, 10, 29, 23, 30), '2026-10-29T20:30')
+  assert.equal(at('Australia/Lord_Howe', 2026, 4, 5, 1, 45), '2026-04-04T14:45') // set back by half an hour
+  assert.equal(at('Africa/Cairo', 2026, 4, 23, 23), '2026-04-23T21:00')
+  assert.equal(at('Africa/Cairo', 2026, 4, 24, 1), '2026-04-23T22:00')
+})
+
 test('a view says how exact its moments are shown', () => {
   assert.equal(precisionOf({}), 'second')
   assert.equal(precisionOf(undefined), 'second')

@@ -92,20 +92,21 @@ export function wallOf(millis, zone = shows.tz) {
   return wall
 }
 
+const DAY = 86400000 // milliseconds
+
 // The moment at which the wall clock shows that reading. In the hour a clock is set back the
-// reading comes twice: the first of the two is taken. In the hour it skips, the moment after.
+// reading comes twice: the first of the two is taken. In the hour it skips, the moment after: a day whose midnight is
+// skipped begins at one.
 export function momentOf(wall, zone = shows.tz) {
   if (!zone || !clockOf(zone)) {
     return new Date(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second || 0).getTime()
   }
   const asUtc = (reading) => Date.UTC(reading.year, reading.month - 1, reading.day, reading.hour, reading.minute, reading.second || 0)
   const wanted = asUtc(wall)
-  let guess = wanted
-  for (let round = 0; round < 3; round += 1) {
-    guess -= asUtc(wallOf(guess, zone)) - wanted
-  }
-  const earlier = guess - 3600000
-  return asUtc(wallOf(earlier, zone)) === wanted ? earlier : guess
+  // How far the zone is from UTC a day before and a day after: a change of the clock lies between the two, if there is one.
+  const [first, second] = [wanted - DAY, wanted + DAY].map((near) => wanted - (asUtc(wallOf(near, zone)) - near))
+  const isWanted = (moment) => asUtc(wallOf(moment, zone)) === wanted
+  return !isWanted(first) && isWanted(second) ? second : first
 }
 
 // How exact a time is shown: to the second unless the view says less ('minute', 'hour', 'day').

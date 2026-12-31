@@ -4,6 +4,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 
 import { device } from '../shared/device.js'
+import { withinLimits } from './cut-text.js'
 
 export const LINE = 38 // pixels; given to the styles as --line-high
 const TOUCH_LINE = 44 // under touch a line is itself a thumb target
@@ -20,17 +21,29 @@ export function drawnLines(first, seen, all) {
   return { from: start, to: Math.min(all, start + seen + (2 * AROUND) + STEP) }
 }
 
-// `count` gives how many lines there are, `card` how high a phone's card is with the room under it, all of them alike; without
-// it a line is one of the table. What `whenAtRest` is given is called when the table was scrolled and stands still.
+// The widths a table's columns keep, from those they were drawn with (`now`, the tick boxes first): within the limits their
+// view sets (`limits` of every column after the tick boxes: widthLimits, cut-text.js). The widest without any gets 0 and takes
+// what is left. `table` is the style of the table itself: never narrower than its columns, or just as wide where none gives way.
+export function keptWidths(now, limits) {
+  const widths = now.map((one, at) => (limits[at - 1] ? withinLimits(one, limits[at - 1]) : one))
+  const isFree = limits.map(({ least, most }) => !least && !most)
+  const mayGive = [isFree.every(Boolean), ...isFree] // the tick boxes never in place of a column that has limits
+  const most = Math.max(...widths.filter((_one, at) => mayGive[at]))
+  const widest = widths.findIndex((one, at) => mayGive[at] && one === most)
+  const all = widths.reduce((sum, one) => sum + one, 0)
+  return { widths: widths.map((one, at) => (at === widest ? 0 : one)), table: widest < 0 ? { width: `${all}px` } : { minWidth: `${all - BAR}px` } }
+}
+
+// `count` gives how many lines there are, `limits` the widths each column is kept to, and `card` how high a phone's card is with
+// the room under it, all of them alike. What `whenAtRest` is given is called when the table was scrolled and stands still.
 // The table's frame gets `frame` as its ref, `look` on scroll, `tell` on pointerover, and `style` while it is `long`;
-// `widths` are those of its columns, as the lines drawn first made them: others coming into sight do not move them.
-// The widest has none and takes what is left; the table is never less than `narrowest` wide.
-export function useScrolling({ count, card }) {
+// `kept` are the widths of its columns and the table's style, as the lines drawn first made them (keptWidths): others coming
+// into sight do not move them.
+export function useScrolling({ count, card, limits }) {
   const lineHeight = () => (device.phone && card ? card() : device.touch ? TOUCH_LINE : LINE)
   const frame = ref(null)
   const place = reactive({ first: 0, seen: 20, top: 0 })
-  const widths = ref(null)
-  const narrowest = ref(0)
+  const kept = ref(null)
   const long = computed(() => count() > SHORT)
   const drawn = computed(() => (long.value ? drawnLines(place.first, place.seen, count()) : { from: 0, to: count() }))
   const style = computed(() => (long.value ? { '--line-high': `${lineHeight()}px`, maxHeight: `max(260px, calc(100dvh - ${place.top + (device.phone ? 0 : 28)}px - var(--low-room, 0px)))` } : null))
@@ -56,15 +69,12 @@ export function useScrolling({ count, card }) {
     }
   }
   const freeze = () => {
-    if (!widths.value && long.value && frame.value) {
-      const now = [...frame.value.querySelectorAll('thead th')].map((one) => one.offsetWidth)
-      const widest = Math.max(...now)
-      narrowest.value = now.reduce((sum, one) => sum + one, 0) - BAR
-      widths.value = now.map((one, at) => (at === now.indexOf(widest) ? 0 : one))
+    if (!kept.value && long.value && frame.value) {
+      kept.value = keptWidths([...frame.value.querySelectorAll('thead th')].map((one) => one.offsetWidth), limits())
     }
   }
   const resized = async () => {
-    widths.value = null
+    kept.value = null
     fit()
     await nextTick()
     freeze()
@@ -96,5 +106,5 @@ export function useScrolling({ count, card }) {
     window.removeEventListener('resize', resized)
     clearTimeout(waiting)
   })
-  return { whenAtRest: (run) => (rested = run), frame, place, long, widths, narrowest, tell, drawn, style, look, goTo, above, below, refit: resized }
+  return { whenAtRest: (run) => (rested = run), frame, place, long, kept, tell, drawn, style, look, goTo, above, below, refit: resized }
 }

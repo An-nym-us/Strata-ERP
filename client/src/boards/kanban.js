@@ -66,8 +66,19 @@ export function columnsOf(got, field, by, kept, currencyIn = () => 0) {
   }
   return ordered.map((column) => {
     const before = (kept && kept.columns[column.key]) || {}
-    return { ...column, sum: column.sum || 0, folded: before.folded === undefined ? column.folded : before.folded, only: before.only || '', records: [], asked: before.shown || PAGE, loading: true, progress: {} }
+    const folded = before.folded === undefined ? column.folded : before.folded // its cards are not read until it is opened
+    return { ...column, sum: column.sum || 0, folded, only: before.only || '', records: [], asked: before.shown || PAGE, loading: !folded, progress: {} }
   })
+}
+
+// What a board was like before, or null, with its columns folded and open as the person made them (`folds`: a Map by their keys).
+// Any other column starts as its stage says.
+export function withFolds(kept, folds) {
+  const columns = { ...(kept && kept.columns) }
+  for (const [key, folded] of folds) {
+    columns[key] = { ...columns[key], folded }
+  }
+  return { columns }
 }
 
 // Takes the counts of the progress bar ([column, value, count] rows) into the columns.

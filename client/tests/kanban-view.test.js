@@ -38,7 +38,8 @@ let boards = 0
 
 // A board of two columns with a server that remembers the records and their order in each. `more`: values every card has besides,
 // a list of links or a text. `server.stageRules`: what the server changes by itself in a record whose stage changes.
-async function openBoard({ many = 0, sequenced = false, order = '', draggable = true, grouped = true, refuse = false, clash = false, more = {}, may: rights = { create: true, write: true, unlink: true } } = {}) {
+// `folded`: the stages that say their column starts folded.
+async function openBoard({ many = 0, folded = [], sequenced = false, order = '', draggable = true, grouped = true, refuse = false, clash = false, more = {}, may: rights = { create: true, write: true, unlink: true } } = {}) {
   const fields = {
     name: { name: 'name', type: 'char' },
     stage_id: { name: 'stage_id', type: 'many2one', model: 'board.stage' },
@@ -87,7 +88,7 @@ async function openBoard({ many = 0, sequenced = false, order = '', draggable = 
     asked.push({ action, body })
     if (action === 'read_group') {
       const groups = Object.keys(columns).map((key) => [[Number(key), key === '1' ? 'New' : 'Done'], columns[key].length])
-      return { groups: groups.slice(0, body.limit), ...(groups.length > body.limit ? { more: true } : {}) }
+      return { groups: groups.slice(0, body.limit), folded, ...(groups.length > body.limit ? { more: true } : {}) }
     }
     if (action === 'search') {
       const term = (body.domain || []).find((one) => Array.isArray(one) && one[0] === 'stage_id')
@@ -175,7 +176,9 @@ async function openBoard({ many = 0, sequenced = false, order = '', draggable = 
   }
   const board = {
     search: {
-      follow() {},
+      follow(again) {
+        board.again = again // reads the board again: quietly as it stands, or for another search
+      },
       live: { ask, begin: () => {}, state: { lit: new Set() } },
       grouping: { value: '' },
       view: { order },
@@ -504,6 +507,28 @@ test('a card\'s button calls its method on the card and follows what that said',
     assert.deepEqual(server.calls, [{ action: 'call/start', body: { ids: [1] } }])
     assert.deepEqual(board.followed, [board.answer])
     assert.ok(server.asked.length > before, 'the board is read again')
+  })
+})
+
+test('a column starts folded where its stage says so, says how many cards it has, and stays as the person left it', async () => {
+  await withBoard({ folded: [2] }, async ({ state, board }) => {
+    const folds = () => state.data.columns.map((column) => column.folded)
+    const [, done] = state.data.columns
+    assert.deepEqual([folds(), done.records.length, done.count, state.headText(done)(done.count)], [[false, true], 0, 1, '1'])
+    await state.fold(done)
+    await state.fold(state.data.columns[0])
+    assert.deepEqual([folds(), idsIn(done)], [[true, false], [4]])
+    const readAgain = async (quiet) => {
+      await board.again(quiet)
+      return [folds(), idsIn(state.data.columns[1])]
+    }
+    assert.deepEqual(await readAgain(true), [[true, false], [4]])
+    assert.deepEqual(await readAgain(false), [[true, false], [4]], 'for another search')
+    // Folded while the board is being read: the columns that were read do not open it again.
+    const reading = board.again(true)
+    await state.fold(state.data.columns[1])
+    await reading
+    assert.deepEqual(folds(), [true, true])
   })
 })
 

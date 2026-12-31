@@ -16,7 +16,7 @@ import { isMany, isNumber } from '../shared/format.js'
 import { CHUNK, MOST, lengthOf, lineCount, linesBetween, missingAmong, newStretch, recordsHeld, stretchReader } from './longlist.js'
 import { GROUPS, useListGroups } from './listgroups.js'
 import { cardFields, cardLines } from './card-fields.js'
-import { cellLook, widthOf } from './cut-text.js'
+import { cellLook, isNarrow, tableWidth, widthLimits, widthOf } from './cut-text.js'
 import { askedTotal, digitsOfTotal, totalText, totalledBy, wordsOfTotal } from './totals.js'
 import { noMenu, usePicking } from './picking.js'
 import { openJob } from '../jobs/jobs.js'
@@ -118,7 +118,11 @@ export default {
       records: everyRecord,
     })
     // What is drawn.
-    const { whenAtRest, frame, place: spot, long, widths, narrowest, tell, drawn, style, look, goTo, above, below, refit } = useScrolling({ count: () => lineCount(data.parts), card: () => CARD_ROOM + (CARD_LINE * cardLines(card)) })
+    const { whenAtRest, frame, place: spot, long, kept: sizes, tell, drawn, style, look, goTo, above, below, refit } = useScrolling({
+      count: () => lineCount(data.parts),
+      card: () => CARD_ROOM + (CARD_LINE * cardLines(card)),
+      limits: () => inTable.value.map((column) => widthLimits(column.node.attrs)),
+    })
     // Cards became a table or the other way round, or a column came or went: what was measured is measured again.
     watch(() => [device.phone, columnNames(inTable.value).join()], async () => {
       await nextTick()
@@ -895,8 +899,8 @@ export default {
     const helpText = computed(() => String(action.help || '').replace(/<[^>]*>/gu, ' ').replace(/\s+/gu, ' ').trim())
     return {
       t,
-      ordered, move, back, keepOrder, helpText, scrolled, scrolledTo, columns, inTable, optional, own, pressOwn, chosen, toggleColumn, isCellEmpty, view, data, facets: search.facets, counted, countThem, range, placesShown, choosePlaces, leavePlaces, idsShown, selected, picked, allPicked, may, staggerOf, currencyOf, digitsOfTotal, totalText, wordsOfTotal, widthOf, rows, grouping, whole, shown, positioned, canPrev, canNext, isNumber, cellLook, formatNumber,
-      frame, long, widths, narrowest, tell, style, look, above, below, lineCount, MOST,
+      ordered, move, back, keepOrder, helpText, scrolled, scrolledTo, columns, inTable, optional, own, pressOwn, chosen, toggleColumn, isCellEmpty, view, data, facets: search.facets, counted, countThem, range, placesShown, choosePlaces, leavePlaces, idsShown, selected, picked, allPicked, may, staggerOf, currencyOf, digitsOfTotal, totalText, wordsOfTotal, isNarrow, widthOf, rows, grouping, whole, shown, positioned, canPrev, canNext, isNumber, cellLook, formatNumber,
+      frame, long, sizes, tableWidth, tell, style, look, above, below, lineCount, MOST,
       picking, hold, letGo, tookTap, noMenu, sortable, sortBy, sortMark, turn, wheeled, toStart, toEnd, press, startNew, editing, typing: editing.row, place, toggle, toggleAll, removeSelected, toggleGroup, moreGroups, change, columnOf, changing, acts, picks, load, fields, lit: live.state.lit, device, card, sorts, pickNone,
     }
   },
@@ -933,12 +937,12 @@ export default {
         <ListCards :rows="rows" :card="card" :columns="columns" :above="above" :below="below" :selected="selected" :lit="lit" :picks="picks" :picking="picking" :sums="counted.count ? data.sums : {}" :currencies="data.currencies" @open="(record) => tookTap(record.id) || press(record, 0)" @group="toggleGroup" @more="moreGroups" @pick="toggle" @hold="({id, press: down}) => hold(id, down)" @let-go="letGo" />
         <nav v-if="!grouping && (long || canPrev || canNext)" class="cards-pages" :aria-label="t('Pages')"><ListPages :short="Boolean(range)" :prev="canPrev" :next="canNext" @start="toStart" @turn="turn" @end="toEnd" /></nav>
       </template>
-      <table v-else class="grid" :class="{picking, ordered, chosen: optional.length}" :aria-rowcount="lineCount(data.parts)" :style="long && widths ? {minWidth: `${narrowest}px`} : null">
-        <colgroup v-if="long && widths"><col v-for="(width, at) in widths" :key="at" :style="width ? {width: `${width}px`} : null"></colgroup>
+      <table v-else class="grid" :class="{picking, ordered, chosen: optional.length}" :aria-rowcount="lineCount(data.parts)" :style="long && sizes ? sizes.table : tableWidth(inTable)">
+        <colgroup v-if="long && sizes"><col v-for="(width, at) in sizes.widths" :key="at" :style="width ? {width: `${width}px`} : null"></colgroup>
         <thead>
           <tr>
             <th class="check"><input v-if="picks && !grouping" type="checkbox" :checked="allPicked" :aria-label="t('Select all')" @change="toggleAll"></th>
-            <FieldCard v-for="column in inTable" :key="column.name" tag="th" :class="{num: isNumber(column.field), sortable: sortable(column), narrow: column.width}" :style="widthOf(column)" :field="column.field" :attrs="column.node.attrs" :model="action.res_model" @click="sortBy(column)">{{ column.label }}{{ sortMark(column) }}</FieldCard>
+            <FieldCard v-for="column in inTable" :key="column.name" tag="th" :class="{num: isNumber(column.field), sortable: sortable(column), narrow: isNarrow(column)}" :style="widthOf(column)" :field="column.field" :attrs="column.node.attrs" :model="action.res_model" @click="sortBy(column)">{{ column.label }}{{ sortMark(column) }}</FieldCard>
           </tr>
         </thead>
         <tbody>
@@ -961,7 +965,7 @@ export default {
             <RowEditor v-else-if="typing && typing.record && typing.id === row.record.id" :editing="editing" :columns="inTable" :fields="fields" :model="action.res_model" />
             <tr v-else class="record-row" :class="{picked: selected.has(row.record.id), lit: lit.has(row.record.id)}" :style="{'--i': staggerOf(at)}" @click="tookTap(row.record.id) || press(row.record, columnOf($event))" @pointerdown="picks && hold(row.record.id, $event)" @pointerup="letGo" @pointercancel="letGo" @pointerleave="letGo" @contextmenu="noMenu">
               <td class="check" @click.stop="picks && $event.target === $event.currentTarget && toggle(row.record.id)"><RowGrip v-if="ordered" @move="move(row.record, $event)" @keep="keepOrder" @back="back" /><input v-if="picks" type="checkbox" :checked="selected.has(row.record.id)" :aria-label="t('Select')" @change="toggle(row.record.id)"></td>
-              <td v-for="column in inTable" :key="column.name" :class="cellLook(column.field)" :style="widthOf(column)">
+              <td v-for="column in inTable" :key="column.name" :class="cellLook(column.field, column.node.attrs)" :style="widthOf(column)">
                 <div v-if="!isCellEmpty(column, row.record)" class="one-line"><FieldValue :field="column.field" :attrs="column.node.attrs" :value="row.record[column.name]" :record="row.record" :may="may.write" @edit="change(row.record, column, $event)" /></div>
               </td>
             </tr>
