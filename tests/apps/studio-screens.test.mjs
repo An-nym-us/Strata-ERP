@@ -346,7 +346,7 @@ for (const [called, wanted] of [['Total is 1', ['Total is 5']], ['Big ones', []]
 // ---- how it looks ----
 
 // What the stylesheets of the editor say of `place`, in one line.
-const rules = ['studio.css', 'screens/screens.css'].flatMap((name) => readFileSync(new URL(name, EDITOR), 'utf8').split('\n'))
+const rules = ['studio.css', 'screens/screens.css', 'screens/canvas.css'].flatMap((name) => readFileSync(new URL(name, EDITOR), 'utf8').split('\n'))
 const looksOf = (place) => rules.filter((rule) => rule.startsWith(`${place} {`)).join(' ')
 for (const [what, place, wanted] of [
   ['a form or a list has room for two columns while it is arranged, and is as wide as the window in the preview', '.st-screen:not(.looking):is(.kind-form, .kind-list)', /min-width: 600px/u],
@@ -356,6 +356,9 @@ for (const [what, place, wanted] of [
   ['the buttons of a window have the letters of the page', '.st-frame button, :where(.dialog) button', /font: inherit/u],
   ['the second line of a change stands under its first', '.st-changes li', /display: flex/u],
   ['the sign of a document stands beside its name', '.st-kinds a', /display: inline-flex; align-items: center; gap/u],
+  ['why a thing is pale is said over the frame of what is picked, which would strike it through', '.st-pale > span', /z-index: 1;.*background: var\(--paper\)/u],
+  ['the mark of a change stands where one begins to read', '.st-changed::before', /; inset-inline-start: -7px;/u],
+  ['the lock of what was kept to roles stands at the other end, from whichever side one reads', '.st-changed .st-icon', /inset-inline-start: calc\(100% \+ 4px\);.* translate: 0 -50%/u],
 ]) {
   test(what, () => assert.match(looksOf(place), wanted))
 }

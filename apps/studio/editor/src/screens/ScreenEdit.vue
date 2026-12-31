@@ -19,12 +19,12 @@ import OnlyWhen from './OnlyWhen.vue'
 import ScreenSettings from './ScreenSettings.vue'
 import { partName, partsOf } from '@client/charts/measures.js'
 import { isWork } from './buttons.js'
-import { hiddenBy, isAbout, madeAs, moved, remade, rolesAt, withAttribute, withRoles } from './changes.js'
+import { hiddenBy, isAbout, madeAs, remade, rolesAt, withAttribute, withRoles } from './changes.js'
 import { useChoosing } from './choosing.js'
 import { pictureFor } from './fields.js'
 import { isOpen as isOpenAt, mayBeCalled, shippedOf } from './naming.js'
 import { isStudios, keyOf } from './places.js'
-import { besidePicked } from './pointing.js'
+import { stepsOfPicked } from './pointing.js'
 
 export default {
   name: 'ScreenEdit',
@@ -105,11 +105,7 @@ export default {
     const seen = computed(() => screen.whoSees(node.value))
 
     // One place on or back among those beside it.
-    const beside = computed(() => besidePicked(screen))
-    const step = (where) => {
-      const [picked, other] = [screen.picked, screen.homeOf(beside.value[where])]
-      screen.change((changes) => moved(changes, picked, where, other))
-    }
+    const steps = computed(() => stepsOfPicked(screen))
     // A grouping of Studio's own by a date: by which part of the calendar.
     const calendar = computed(() => {
       const [name, part] = String(madeAs(screen.homes, screen.picked)?.group_by || '').split(':')
@@ -149,7 +145,7 @@ export default {
     // What is hidden cannot be clicked any more: it is picked from a list.
     const hidden = computed(() => hiddenBy(screen.homes))
     const touched = computed(() => screen.homes.some((change) => isAbout(change, screen.picked)))
-    return { screen, head, choose, pictureFor, showAgain, seen, rules, setRules, node, field, work, isChoosing, setWork, say, setMain, setAsk, calendar, setPart, hasSettings, canSum, sum, words, asksRoles, set, typeName, named, isOpen, finder, roles, setRoles, beside, step, touched, hidden, isStudios, keyOf, t }
+    return { screen, head, choose, pictureFor, showAgain, seen, rules, setRules, node, field, work, isChoosing, setWork, say, setMain, setAsk, calendar, setPart, hasSettings, canSum, sum, words, asksRoles, set, typeName, named, isOpen, finder, roles, setRoles, steps, touched, hidden, isStudios, keyOf, t }
   },
 }
 </script>
@@ -190,8 +186,7 @@ export default {
       <PanelRoles ref="finder" :model-value="roles" :roles="screen.roles" :hint="t('Everybody the app shows it to. If you add roles, only those of them who have one of the roles still see it.')" @update:model-value="setRoles" />
     </PanelPart>
     <footer class="st-acts">
-      <button type="button" class="st-button" :disabled="!beside.before" @click="step('before')"><StudioIcon :name="beside.isFlat ? 'back' : 'up'" />{{ beside.isFlat ? t('To the left') : t('Up') }}</button>
-      <button type="button" class="st-button" :disabled="!beside.after" @click="step('after')"><StudioIcon :name="beside.isFlat ? 'on' : 'down'" />{{ beside.isFlat ? t('To the right') : t('Down') }}</button>
+      <button v-for="step in steps" :key="step.key" type="button" class="st-button" :disabled="step.off" @click="step.run()"><StudioIcon :name="step.icon" />{{ step.label }}</button>
       <button v-if="screen.kind === 'search' && node.tag !== 'search'" type="button" class="st-button" @click="screen.takeOff()"><StudioIcon name="trash" />{{ t('Take it off') }}</button>
       <button v-if="touched && !(screen.kind === 'search' && screen.picked.added)" type="button" class="st-button" @click="screen.putBack()"><StudioIcon :name="screen.picked.added ? 'trash' : 'undo'" />{{ screen.picked.added ? t('Take it off') : t('Put it back') }}</button>
     </footer>

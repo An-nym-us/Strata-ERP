@@ -308,6 +308,29 @@ test('new, changing and delete are taken off a screen and given back', async () 
   without.panel.close()
 })
 
+test('for each kind of screen the panel has the tabs that have something for it, and no other', async () => {
+  const [drawn, arranged] = [['edit'], ['add', 'edit', 'whole']]
+  const kinds = {
+    form: ['<form><field name="name"/></form>', arranged, PROTECTS_NOTHING],
+    list: ['<list><field name="name"/></list>', arranged, PROTECTS_NOTHING],
+    kanban: ['<kanban><card><field name="name"/></card></kanban>', arranged, PROTECTS_NOTHING],
+    search: ['<search><field name="name"/></search>', ['add', 'edit'], null],
+    calendar: ['<calendar date_start="due"><field name="name"/></calendar>', drawn, PROTECTS_NOTHING],
+    gantt: ['<gantt date_start="due" date_stop="due"><field name="name"/></gantt>', drawn, PROTECTS_NOTHING],
+    graph: ['<graph><field name="state"/></graph>', drawn, /One bar for each/u],
+    pivot: ['<pivot><field name="state" type="row"/></pivot>', drawn, /A row for each/u],
+  }
+  await inTurn(Object.entries(kinds), async ([kind, [xml, keys, words]]) => {
+    const screen = await openPanel(xml, { kind })
+    assert.deepEqual(screen.tabs.map((tab) => tab.key), keys, kind)
+    if (words) {
+      const panel = await drawPanel(screen.tabs.at(-1).component, screen)
+      assert.match(panel.words(), words, kind)
+      panel.close()
+    }
+  })
+})
+
 test('people type in the rows of a list where somebody says so, and new ones come where he says', async () => {
   const { screen, panel } = await settings('<list><field name="name"/></list>', { kind: 'list' })
   const what = { tag: 'list', nth: 1 }

@@ -540,6 +540,11 @@ test('the panel moves what stands side by side to the left and right, and all el
     return ['To the left', 'To the right', 'Up', 'Down'].filter((way) => words.includes(way)).join()
   })
   assert.deepEqual(ways, ['To the left,To the right', 'To the left,To the right', 'Up,Down'])
+  screen.pick(header.children[1])
+  const isLeftFirst = () => says(screen).indexOf('To the left') < says(screen).indexOf('To the right')
+  assert.equal(isLeftFirst(), true)
+  screen.onCanvas = { isDrawn: () => true, isFromRight: () => true }
+  assert.equal(isLeftFirst(), false, 'the step back leads to the right there')
 })
 
 test('the panel says that nobody sees what is kept to roles that are all gone', async () => {

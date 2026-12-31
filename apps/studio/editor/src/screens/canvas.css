@@ -3,8 +3,9 @@
 /* The box in which the label of what is picked is typed. */
 .st-rename { position: absolute; z-index: 30; box-sizing: border-box; padding: 0 9px; font: inherit; font-weight: 600; text-align: start; color: var(--ink); background: var(--paper); border: 2px solid var(--accent); border-radius: var(--radius); box-shadow: 0 8px 26px rgb(0 0 0 / .3); }
 .st-rename:focus { outline: 0; }
-/* What is not shown for the record the form is drawn with, and why it is pale. */
+/* What is not shown for the record the form is drawn with, and why it is pale. The words stand over the frame of what is picked, and where it
+   begins: its bar often stands at its end (kit/bar-place.js). */
 .st-pale { background: color-mix(in srgb, var(--paper) 50%, transparent); }
-.st-pale > span { position: absolute; inset-inline-end: 0; bottom: 0; translate: 0 60%; display: inline-flex; align-items: center; gap: 4px; padding: 1px 5px; font-size: 11px; white-space: nowrap; color: var(--ink-soft); background: var(--paper); border: 1px solid var(--line); border-radius: 9px; }
+.st-pale > span { position: absolute; z-index: 1; inset-inline-start: 0; bottom: 0; translate: 0 60%; display: inline-flex; align-items: center; gap: 4px; padding: 1px 5px; font-size: 11px; white-space: nowrap; color: var(--ink-soft); background: var(--paper); border: 1px solid var(--line); border-radius: 9px; }
 .st-pale > .at-left { inset-inline: auto; right: 100%; bottom: 50%; translate: -8px 50%; }
 .st-pale > .at-right { inset-inline: auto; left: 100%; bottom: 50%; translate: 8px 50%; }

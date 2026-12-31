@@ -170,8 +170,18 @@ namespace
 		});
 	}
 
+	void LabelTests()
+	{
+		Run("sale: the lines of an order are called so wherever the field is named, as in Studio", []
+		{
+			const FLoginWorld World;
+			CHECK_EQ(std::string(Host::Field("sale.order", "line_ids").Label), std::string("Order lines"));
+		});
+	}
+
 	void AppsSaleTestsEach()
 	{
+		LabelTests();
 		NamingTests();
 		TotalTests();
 		RevenueTests();

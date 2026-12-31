@@ -38,8 +38,12 @@ function placeFor(screen, element, more) {
     const site = siteOnPaper(screen.arch, parentsOf(screen.arch), picked, node)
     return site ? [site.where, screen.homeOf(site.at)] : []
   }
+  const holds = holdsIn(screen.arch)
+  if (picked?.tag === 'page' && holds(picked, node)) {
+    return ['inside', screen.picked] // the tab is open, and its page is what one looks at
+  }
   const holder = picked && parentsOf(screen.arch).get(picked)
-  if (holder && holdsIn(screen.arch)(holder, node)) {
+  if (holder && holds(holder, node)) {
     return ['after', screen.picked]
   }
   return element.into ? ['inside', screen.homeOf(element.into)] : placeOnForm(screen, node)

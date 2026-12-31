@@ -92,6 +92,53 @@ test('the bar begins where the thing begins, from the right too, and never leave
   assert.deepEqual([leftOf(boxAt(10, 700, 100), { width: 150 }, false), leftOf(boxAt(10, 700, 100), { width: 150 }, true)], [0, -50], 'its beginning is in sight on a page narrower than it')
 })
 
+const edges = ({ left, top, width, height }) => ({ left, top, right: left + width, bottom: top + height })
+test('where the bar would cover something else it stands at the nearest place that is free, and as before where nothing else is named', () => {
+  const row = (nth, left = 100, width = 500) => boxAt(left, 700 + (48 * nth), width, 40)
+  const placeOf = (box, others, fromRight = false) => barPlace(box, SIZE, PAGE, fromRight, others.map(edges))
+  assert.deepEqual(placeOf(row(0), [row(1)]), { left: 100, top: 652, where: 'above' }, 'nothing is over it')
+  assert.deepEqual(placeOf(row(0), [row(-1)]), { left: 100, top: 748, where: 'below' })
+  assert.deepEqual(placeOf(row(0), [row(-1), row(1)]), { left: 400, top: 700, where: 'inside' }, 'at its end: its name stands at its beginning')
+  assert.deepEqual(placeOf(row(0), [row(-1), row(1)], true), { left: 100, top: 700, where: 'inside' })
+  assert.deepEqual(placeOf(row(0), [row(-1)].concat(row(1, 100, 100))), { left: 400, top: 748, where: 'below' }, 'under it, past what stands there')
+  // Of buttons side by side: past the one row over them, and past the next button where there are many rows.
+  const button = (nth) => row(0, 100 + (90 * nth), 80)
+  const manyRows = [-4, -3, -2, -1, 1, 2, 3, 4, 5].map((nth) => row(nth))
+  assert.deepEqual(placeOf(button(0), [row(-1), row(1), button(1), button(2)]), { left: 100, top: 612, where: 'beside' })
+  assert.deepEqual(placeOf(button(0), [...manyRows, button(1)]), { left: 270, top: 700, where: 'beside' })
+  assert.deepEqual(barPlace(row(0), SIZE, PAGE, false), barPlace(row(0), SIZE, PAGE, false, []))
+})
+
+test('where nothing is free the bar covers as little as it can, and stays in sight', () => {
+  const page = { width: 300, height: 3000, top: 500, bottom: 1100 }
+  const columns = [0, 1, 2].map((nth) => boxAt(100 * nth, 400, 100, 900)) // of a table that is higher than what is in sight
+  const place = barPlace(columns[0], SIZE, page, false, [columns[1], columns[2]].map(edges))
+  assert.equal(place.left, 0, 'on one of the others, and not on both')
+  assert.ok(place.top >= page.top && place.top + SIZE.height <= page.bottom)
+  const full = barPlace(boxAt(0, 520, 300, 40), SIZE, page, false, [edges(boxAt(0, 560, 300, 2000))])
+  assert.deepEqual([full.left, full.top], [100, 520], 'over it there is no room in sight, so it stands in it')
+})
+
+const NARROW = { width: 600, height: 3000, top: 0, bottom: 800, left: 0, right: 375 } // a page that is wider than what one sees of it
+const [OVER, PICKED, UNDER] = [0, 1, 2].map((nth) => boxAt(25, 100 + (48 * nth), 550, 40))
+const AROUND = [OVER, UNDER].map(edges)
+test('the bar does not go to the end of its thing where that is out of sight', () => {
+  assert.deepEqual(barPlace(PICKED, SIZE, NARROW, false, AROUND), { left: 25, top: 148, where: 'inside' })
+})
+
+test('the bar goes out of sight with its thing, whatever it covers there', () => {
+  const scrolled = { ...NARROW, top: 300, bottom: 1100 }
+  assert.deepEqual(barPlace(PICKED, SIZE, scrolled, false, AROUND), barPlace(PICKED, SIZE, scrolled, false))
+})
+
+test('the bar stays near its thing, where only far away something is free', () => {
+  // Three groups under each other, each filled by its fields: free is only what is under the last.
+  const groups = [20, 140, 260].map((top) => boxAt(25, top, 550, 110))
+  const fields = groups.flatMap(({ top }) => [0, 1, 2].map((nth) => boxAt(25, top + (38 * nth), 550, 34)))
+  const { top } = barPlace(groups[0], SIZE, { ...NARROW, height: 420, right: 600 }, false, [groups[1], groups[2], ...fields].map(edges))
+  assert.ok(top < 140, `at the first group, and not at ${top}`)
+})
+
 const actOf = (key, more = {}) => ({ key, icon: 'up', label: key, run: () => globalThis.said.push(key), ...more })
 const barProps = (more = {}) => ({ icon: 'text', name: 'Words', acts: [actOf('Up'), actOf('Down', { off: true })], box: boxAt(900, 700), page: PAGE, fromRight: false, narrow: false, ...more })
 

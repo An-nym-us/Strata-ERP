@@ -2,8 +2,8 @@
 // The small bar at what is picked on a page: its sign and name, by which it is dragged, what is done to it most often, and "…" for all
 // the rest. It places itself (bar-place.js) and is drawn within the page. `acts`: [{ key, icon, label, run, off, said }], `said` being words
 // beside the sign; `box` and `page` as
-// barPlace() wants them; `narrow`, on a small page: the name and "…" alone. It says `take` when the name is pressed, and `more`, each
-// with the event.
+// barPlace() wants them, and `others`, where the page says what else can be pressed on it; `narrow`, on a small page: the name and "…"
+// alone. It says `take` when the name is pressed, and `more`, each with the event.
 import { computed, onMounted, onUpdated, ref } from 'vue'
 
 import { t } from '@client/shared/texts.js'
@@ -13,7 +13,7 @@ import { barPlace } from './bar-place.js'
 export default {
   name: 'ThingBar',
   components: { StudioIcon },
-  props: { icon: String, name: String, acts: Array, box: Object, page: Object, fromRight: Boolean, narrow: Boolean },
+  props: { icon: String, name: String, acts: Array, box: Object, page: Object, others: Array, fromRight: Boolean, narrow: Boolean },
   emits: ['take', 'more'],
 
   setup(props, { expose }) {
@@ -28,7 +28,7 @@ export default {
     }
     onMounted(measure)
     onUpdated(measure)
-    const place = computed(() => barPlace(props.box, size.value, props.page, props.fromRight))
+    const place = computed(() => barPlace(props.box, size.value, props.page, props.fromRight, props.others))
     const shown = computed(() => (props.narrow ? [] : props.acts))
     // One stop for the Tab key: the button that had the focus last. The arrows go between them.
     const last = ref(0)

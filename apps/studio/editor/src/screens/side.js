@@ -226,6 +226,7 @@ export function side() {
     offers: [], // what a button of this screen can open (buttons.js), once learnOffers was asked
     labels: {}, // what the fields of other models are called: model -> name -> label (learnLabels)
     version: 0, // goes up when the screen is drawn anew
+    onCanvas: null, // while it is drawn: { isDrawn(node), isFromRight() }, by pointing.js
 
     // `address`: the number of an action, and which of its screens where that is not the form: "47", "47.list", "47.paper.12" for
     // a printed document, by the number of its view. A menu without a form (tags, typed in their list) opens with its first screen.

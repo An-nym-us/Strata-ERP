@@ -337,6 +337,46 @@ test('only what can be said of a thing is offered', async () => {
   assert.deepEqual(await rows(fieldAt('reason'), '<form><field name="reason"/><field name="name"/></form>', { later }), ['Shown', 'Only to read'], 'a later view decides whether it has to be filled in')
 })
 
+const [MUST, COLUMN] = ['Has to be filled in', fieldAt('product', { lines: 'line_ids' })]
+const UNASKED = '<form><field name="paid"/><field name="tag_ids"/><field name="part_ids"/><field name="line_ids"><list><field name="product"/></list></field></form>'
+const UNASKED_PLACES = [fieldAt('paid'), fieldAt('tag_ids'), fieldAt('part_ids'), fieldAt('line_ids'), COLUMN]
+
+test('that something has to be filled in is offered only where people are asked for it', async () => {
+  await inTurn(UNASKED_PLACES, async (place) => {
+    const { panel } = await picked(place, UNASKED)
+    assert.deepEqual(['Shown', MUST, 'Only to read'].map((name) => panel.words().includes(name)), [true, false, true], place.name)
+    panel.close()
+  })
+  const { panel } = await picked(fieldAt('partner_id'), '<form><field name="partner_id"/></form>')
+  assert.ok(panel.words().includes(MUST), 'a link to one record is asked for')
+  panel.close()
+})
+
+test('what was arranged before where nobody is asked stays, and can only be taken away', async () => {
+  const always = (what, value = '1') => ({ do: 'set', what, attribute: 'required', value })
+  const atTimes = (what) => ({ ...CANCELLED, what, attribute: 'required' })
+  await inTurn(UNASKED_PLACES, async (place) => {
+    const { screen, panel } = await picked(place, UNASKED)
+    await panel.does(() => screen.change(() => [always(screen.picked)]))
+    assert.deepEqual([contentOf(screen), panel.within(MUST).words, panel.within(MUST).on], [[always(place)], `${MUST} No Always As the app has it`, ['Always']])
+    await panel.within(MUST).press('No')
+    assert.deepEqual([contentOf(screen), panel.words().includes(MUST)], [[], false])
+    await panel.does(() => screen.change(() => [atTimes(screen.picked)]))
+    assert.deepEqual([panel.within(MUST).on, panel.words().includes('Change...')], [['When...'], false])
+    await panel.within(MUST).press('When...')
+    assert.equal(panel.found('section').length, 0, 'no other rules are asked for')
+    await panel.press('Take this condition away')
+    assert.deepEqual([contentOf(screen), panel.words().includes(MUST)], [[], false])
+    panel.close()
+  })
+  const { screen, panel } = await picked(fieldAt('tag_ids'), '<form><field name="tag_ids" required="1"/></form>')
+  assert.ok(!panel.words().includes(MUST), 'what the app says alone does nothing either')
+  await panel.does(() => screen.change(() => [always(screen.picked, '0')]))
+  await panel.press('As the app has it')
+  assert.deepEqual([contentOf(screen), panel.words().includes(MUST)], [[], false])
+  panel.close()
+})
+
 test('of a column of a list it is said that only its cell is empty', async () => {
   const { screen, panel } = await picked(fieldAt('reason'), '<list><field name="name"/><field name="reason"/></list>', { kind: 'list' })
   await panel.within('Shown').press('Only when...')
