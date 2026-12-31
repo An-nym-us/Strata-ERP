@@ -1115,7 +1115,7 @@ whoever a ticket is assigned to sees it in any case. **Working hours** are in th
 
 ### Printed documents
 
-The server makes the PDF itself. An app describes a document as a view whose outermost element is `<document>`, changed by others as screens are:
+The server makes the PDF itself. An app describes a document as a view whose outermost element is `<document>` ([all there is of the format](docs/DOCUMENTS.md)), changed by others as screens are:
 
 ```xml
 <document string="Quotation / Order" address="partner_id" lang="partner_id.lang">

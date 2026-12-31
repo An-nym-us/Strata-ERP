@@ -23,6 +23,10 @@ namespace Strata
 		std::string_view Day_Implementation(int64_t Moment);
 		STRATA_METHOD("_amount", Amount)
 		std::string_view Amount_Implementation(double Value, int64_t Currency);
+		STRATA_METHOD("_decimals", Decimals)
+		std::string_view Decimals_Implementation(double Value, int64_t Least, int64_t Most, bool bHundredths);
+		STRATA_METHOD("_moment", Moment)
+		std::string_view Moment_Implementation(int64_t Micros, std::string_view Day, std::string_view Time, bool bClock);
 	};
 
 	namespace Base
@@ -52,6 +56,30 @@ namespace Strata
 		inline std::string_view WordedMoney(const FRecordset& Currency, double Amount)
 		{
 			return WordedAmount(Currency.Env()["ir.wording"], Amount, Currency.Id());
+		}
+		// How many digits stand behind the point at the least and at the most, and whether 0.15 is 15%.
+		struct FDecimals
+		{
+			int64_t Least = 0, Most = 0;
+			bool bHundredths = false;
+		};
+		inline constexpr TMethod<std::string_view(double, int64_t, int64_t, bool)> WordedDecimals{"_decimals"};
+		// A number with so many decimals, a half rounded away from 0.
+		inline std::string_view WordedNumber(const FEnv& Env, double Value, const FDecimals& Decimals)
+		{
+			return WordedDecimals(Env["ir.wording"], Value, Decimals.Least, Decimals.Most, Decimals.bHundredths);
+		}
+		// How long a day and a time are written: "short", "medium", "long" or "full"; empty: not at all. On the clock of the work, or
+		// on none, as a day alone has none.
+		struct FMomentStyle
+		{
+			std::string_view Day{}, Time{};
+			bool bClock = true;
+		};
+		inline constexpr TMethod<std::string_view(int64_t, std::string_view, std::string_view, bool)> WordedMomentOf{"_moment"};
+		inline std::string_view WordedMoment(const FEnv& Env, FDatetimeValue Moment, const FMomentStyle& Style)
+		{
+			return WordedMomentOf(Env["ir.wording"], Moment.Micros, Style.Day, Style.Time, Style.bClock);
 		}
 	} // namespace Base
 

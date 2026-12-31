@@ -9,7 +9,9 @@
 #include <pugixml.hpp>
 
 #include <optional>
+#include <set>
 #include <string_view>
+#include <tuple>
 
 namespace Strata::Documents
 {
@@ -17,7 +19,8 @@ namespace Strata::Documents
 	const Core::FField* FieldOf(const Core::FModelClass* Model, std::string_view Name);
 
 	// Whether whoever prints may see every field a dotted path goes through, and read the models it leads to. One that is not there is
-	// let through: the search then says the layout is wrong. No name at all is one they may not see, which the view was cleaned of.
+	// let through: the search then says the layout is wrong. No name at all is one they may not see, which the view was cleaned of, and
+	// a secret is for nobody.
 	bool SeesPath(const FRecordset& Record, std::string_view Path);
 
 	// The field a dotted path ends at ("product_id.barcode") and the model that has it; none where it leads nowhere.
@@ -37,7 +40,21 @@ namespace Strata::Documents
 
 		[[nodiscard]] FValue Value() const;
 	};
-	FPlace FollowPath(const FRecordset& Of, std::string_view Path);
+	// The records whoever prints is known to see, each asked for once: in a long table that is a good part of the work. For one
+	// document alone, as what they may see can change until the next.
+	class FSeenRecords
+	{
+	public:
+		// Whether they see all of `Records`.
+		bool Sees(const FRecordset& Records);
+		// These were asked for already (FRecordset::Seen), in the environment they are of.
+		void Know(const FRecordset& Seen);
+
+	private:
+		// What the system sees says nothing of anybody else. untested: a document is filled in one environment, so far
+		std::set<std::tuple<const st_env*, const Core::FModelClass*, st_id>> Known{};
+	};
+	FPlace FollowPath(const FRecordset& Of, std::string_view Path, FSeenRecords& Seen);
 
 	// The conditions an element has, all of them: [('state', '=', 'draft')], asked of records like these. Nothing where one is on what
 	// whoever prints may not see: it is not met, or whether something is printed would tell its value (S23).

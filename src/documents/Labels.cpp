@@ -109,9 +109,25 @@ namespace Strata::Documents
 				Write(Text, {.Size = Letters(), .bBold = false, .Color = Ink}, 1);
 			}
 
+			// A line from side to side, or one to sign on with room above it; none where that is too much.
+			void DrawRule(const FBlock& Block)
+			{
+				const bool bSign = Block.Kind == FBlock::EKind::Signature;
+				const double Above = bSign ? std::clamp(Height * 0.15, 12.0, 34.0) : 2;
+				if (Down + Above + 2 <= Bottom) // untested (<= as <): to the point, either way
+				{
+					Paper.get().DrawLine(FromLeft, Down + Above, FromLeft + Width, Down + Above, bSign ? 0.6 : 0.8, Block.Color.value_or(bSign ? Ink : Quiet));
+					Down += Above + 2;
+				}
+			}
+
 			// A picture or a square code as large as it is to be and there is room for, or the words of anything else, all of one look.
 			void DrawBlock(const FBlock& Block)
 			{
+				if (Block.Kind == FBlock::EKind::Rule || Block.Kind == FBlock::EKind::Signature)
+				{
+					DrawRule(Block);
+				}
 				const double Room = std::max(Bottom - Down, 0.0);
 				if (Block.Picture)
 				{
@@ -124,10 +140,12 @@ namespace Strata::Documents
 					Down += Placed.Height + 1;
 					return;
 				}
+				const FTextStyle Style{.Size = Letters(), .bBold = Block.Heading > 0, .Color = Ink};
 				std::string Text;
 				for (const FRun& Run : Block.Words.Runs)
 				{
-					Text += Run.Text;
+					const bool bRoom = !Run.bNumber || Paper.get().BeginningOf(Run.Text, Style, Width).Size == Run.Text.size();
+					Text += bRoom ? Run.Text : MarksWithin(Paper, Style, Width);
 				}
 				const double Side = Block.Kind == FBlock::EKind::Square ? std::min({Block.Width, Width, Room}) : 0;
 				if (DrawSquareCode(Paper, Text, FromLeft + ((Width - Side) / 2), Down, Side))
@@ -135,7 +153,7 @@ namespace Strata::Documents
 					Down += Side;
 					return;
 				}
-				Write(Block.Mark + Text, {.Size = Letters(), .bBold = Block.Heading > 0, .Color = Ink}, Height < 130 ? 1 : 4);
+				Write(Block.Mark + Text, Style, Height < 130 ? 1 : 4);
 			}
 		};
 

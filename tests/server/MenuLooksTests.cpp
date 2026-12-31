@@ -716,7 +716,7 @@ namespace
 				}
 				if (!On.empty())
 				{
-					Out["search_default_" + On] = 1;
+					Out.emplace("search_default_" + On, 1);
 				}
 				return Out;
 			};

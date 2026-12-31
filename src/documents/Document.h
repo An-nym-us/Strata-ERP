@@ -4,8 +4,10 @@
 
 #include "documents/Paper.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <set>
 
 namespace Strata::Documents
 {
@@ -18,9 +20,10 @@ namespace Strata::Documents
 	struct FColumn
 	{
 		std::string Label;
-		bool bRight = false;   // a number: its figures stand under each other
-		bool bBarcode = false; // its texts as bars, each above its text
-		double Share = 0;      // hundredths of the table's width; 0: what the others leave
+		bool bRight = false;         // a number: its figures stand under each other
+		bool bBarcode = false;       // its texts as bars, each above its text
+		double Share = 0;            // hundredths of the table's width; 0: what the others leave
+		std::set<size_t> StandIns{}; // the rows whose text only says that there is nothing: no bars
 	};
 
 	enum class EAlign : uint8_t
@@ -35,6 +38,7 @@ namespace Strata::Documents
 	{
 		std::string Text{};
 		bool bBold = false, bItalic = false, bUnderlined = false;
+		bool bNumber = false;          // never broken: marks stand for one that has no room in a line
 		double Size = 0;               // in points; 0: as the sentence
 		std::optional<FColor> Color{}; // none: as the sentence
 		std::optional<FColor> Ground{};

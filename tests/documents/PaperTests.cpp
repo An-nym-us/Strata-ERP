@@ -747,7 +747,7 @@ namespace
 			Wide.Parts.at(0).Columns.at(0).bRight = false;
 			Wide.Parts.at(0).Rows.at(0) = {"a", std::string(200, '1'), "9"}; // a number wider than the page leaves the words a third
 			CHECK_EQ(std::lround(PlaceOf(Drawn(Wide, Sender(), {}), "a")), 39L);
-			CHECK(CountOf(Drawn(Wide, Sender(), {}), "\"111") > 3);
+			CHECK(CountOf(Drawn(Wide, Sender(), {}), "\"###\"") == 1 && CountOf(Drawn(Wide, Sender(), {}), "\"111") == 0); // and is never broken into several
 		});
 	}
 
@@ -764,6 +764,7 @@ namespace
 			CHECK_EQ(Lines("one two three", 35), (FLines{"one two", "three"}));
 			CHECK_EQ(Lines("one two three", 34.9), (FLines{"one", "two", "three"}));
 			CHECK_EQ(Lines("one\r\n\ntwo\n", 50), (FLines{"one", "", "two"}));
+			CHECK_EQ(Lines("one\rtwo\r\n\rthree\r", 50), (FLines{"one", "two", "", "three"}));
 			CHECK_EQ(Lines("abcdefgh ij", 15), (FLines{"abc", "def", "gh", "ij"}));
 			CHECK_EQ(Lines("x abcdef", 15), (FLines{"x", "abc", "def"}));
 			CHECK_EQ(Lines("abcd ef", 20), (FLines{"abcd", "ef"}));

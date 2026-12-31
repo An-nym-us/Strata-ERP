@@ -4,6 +4,7 @@
 #include "Strata/Sdk.h"
 #include "documents/Paper.h"
 
+#include <cstddef>
 #include <map>
 #include <memory>
 
@@ -18,7 +19,8 @@ namespace Strata::Documents
 		std::shared_ptr<const FPicture> PictureOf(const FRecordset& File);
 
 	private:
-		std::map<st_id, std::shared_ptr<const FPicture>> Read{}; // none: one that cannot be printed
+		std::map<st_id, std::shared_ptr<const FPicture>> Read{}; // none: one that cannot be printed, which is not read again either
+		size_t Printable = 0;                                    // how many of them can be
 	};
 
 } // namespace Strata::Documents

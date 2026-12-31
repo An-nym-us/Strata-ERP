@@ -11,14 +11,18 @@
 #include "documents/StoredPictures.h"
 #include "documents/ValueWords.h"
 #include "worlds/LoginWorld.h"
+#include "worlds/NotedPaper.h"
 #include "worlds/Pictures.h"
 
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <initializer_list>
 #include <limits>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include <base/models/ir_attachment.h>
@@ -68,10 +72,12 @@ struct FWritingSheet : TModel<FWritingSheet>
 	FChar Name = Char("name");
 	FText Note = Text("note");
 	FChar Inside = Char("inside").Groups("base.group_system");
+	FChar Sealed = Char("sealed").Secret();
 	FDate Day = Date("day");
 	FDatetime Moment = Datetime("moment");
 	FFloat Ratio = Float("ratio");
 	FInteger Count = Integer("count");
+	FInteger SealedCount = Integer("sealed_count").Secret();
 	FMonetary Amount = Monetary("amount");
 	FMany2one CurrencyId = Many2one("currency_id", "res.currency");
 	TMany2one<FWritingWare> Ware = Many2one("ware_id", "twriting.ware");
@@ -92,6 +98,7 @@ struct FWritingLine : TModel<FWritingLine>
 	FChar Name = Char("name").String("What");
 	FChar Kind = Char("kind").String("Kind");
 	FChar Inside = Char("inside").Groups("base.group_system");
+	FChar Sealed = Char("sealed").Secret();
 	FFloat Weight = Float("weight").Digits(2);
 	FFloat Tiny = Float("tiny");
 	FFloat Cost = Float("cost").Groups("base.group_system");
@@ -221,9 +228,10 @@ namespace
 				const st_id Boat = Base::Create(Env["twriting.ware"], Env.Vals({{"name", "Boat"}, {"list_price", 1234.5}, {"cost", 9.0}, {"weight", 2.5}, {"currency_id", Euro}, {"since", FDateValue::Of(2026, 3, 1)}})).Id();
 				const st_id Oar = Base::Create(Env["twriting.ware"], Env.Vals({{"name", "Oar"}, {"list_price", 5.0}, {"cost", 1.0}, {"currency_id", Dollar}})).Id();
 				const st_id KeptBack = Base::Create(Env["twriting.ware"], Env.Vals({{"name", "kept back"}, {"list_price", 777.0}, {"currency_id", Dollar}, {"picture", FValue::Ref(KeptBackPicture)}})).Id();
-				Sheet = Base::Create(Env["twriting.sheet"], Env.Vals({{"name", "S1"}, {"inside", "secret"}, {"day", FDateValue::Of(2026, 12, 31)}, {"moment", FDatetimeValue::Of(2026, 1, 2, 15, 4)}, {"ratio", 0.1525}, {"count", 1234}, {"amount", 12.5}, {"currency_id", Dollar}, {"ware_id", FValue::Ref(Boat)}, {"inside_ware_id", FValue::Ref(Boat)}, {"picture", FValue::Ref(Picture)}, {"inside_picture", FValue::Ref(InsidePicture)}})).Id();
+				const FValue Vault = FValue::Ref(Base::Create(Env["twriting.vault"], Env.Vals({{"name", "Deep"}, {"weight", 7.5}})).Id());
+				Sheet = Base::Create(Env["twriting.sheet"], Env.Vals({{"name", "S1"}, {"inside", "secret"}, {"sealed", "word"}, {"vault_id", Vault}, {"day", FDateValue::Of(2026, 12, 31)}, {"moment", FDatetimeValue::Of(2026, 1, 2, 15, 4)}, {"ratio", 0.1525}, {"count", 1234}, {"amount", 12.5}, {"currency_id", Dollar}, {"ware_id", FValue::Ref(Boat)}, {"inside_ware_id", FValue::Ref(Boat)}, {"picture", FValue::Ref(Picture)}, {"inside_picture", FValue::Ref(InsidePicture)}})).Id();
 				const auto Line = [&](const char* Name, const char* Kind, double Amount, const FValue& Currency, st_id Ware)
-				{ Base::Create(Env["twriting.line"], Env.Vals({{"name", Name}, {"kind", Kind}, {"inside", Name}, {"weight", Amount / 10}, {"tiny", 0.1}, {"cost", 1.0}, {"amount", Amount}, {"currency_id", Currency}, {"ware_id", FValue::Ref(Ware)}, {"sheet_id", FValue::Ref(Sheet)}})); };
+				{ Base::Create(Env["twriting.line"], Env.Vals({{"name", Name}, {"kind", Kind}, {"inside", Name}, {"weight", Amount / 10}, {"tiny", 0.1}, {"cost", 1.0}, {"amount", Amount}, {"currency_id", Currency}, {"sealed", "word"}, {"vault_id", Vault}, {"ware_id", FValue::Ref(Ware)}, {"sheet_id", FValue::Ref(Sheet)}})); };
 				Line("one", "x", 10.1, Dollar, Oar);
 				Line("two", "y", 20.2, Dollar, Boat);
 				Line("three", "x", 0.7, Dollar, KeptBack);
@@ -250,6 +258,25 @@ namespace
 			AsSystem([&](FEnv& Env)
 			{ Out = Told(Documents::Fill(Env["twriting.sheet"].Browse({Sheet}), "<document>" + Inside + "</document>")); });
 			return Out;
+		}
+		// What is drawn of it for Sal, on a sheet of nothing else, 400 by 420 points.
+		[[nodiscard]] std::string DrawnForSal(const std::string& Inside) const
+		{
+			const auto Handle = Host::NewEnvAs(Sal);
+			const FEnv Env(Handle.get());
+			FNotedPaper Paper(400, 420);
+			Documents::Draw(Paper, Documents::Fill(Env["twriting.sheet"].Browse({Sheet}), "<document bare=\"1\" margins=\"0x0\">" + Inside + "</document>"), {}, {}, "");
+			return Paper.Notes;
+		}
+		// Writes values into the sheet, or into all of its lines.
+		void Change(bool bLines, std::initializer_list<std::pair<std::string_view, FValue>> Named) const
+		{
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset On = Env["twriting.sheet"].Browse({Sheet});
+				Base::Write(bLines ? On.Related("line_ids") : On, Env.Vals(Named));
+				Env.Commit();
+			});
 		}
 	};
 
@@ -299,7 +326,7 @@ namespace
 			CHECK_EQ(Said(R"(name="moment" widget="date" format="full")"), std::string("Friday, January 2, 2026"));
 			CHECK_ERROR("takes short, medium, long or full", Said(R"(name="day" widget="date" format="d/m")"));
 			const std::string Time = Said(R"(name="moment" widget="time")");
-			CHECK(Time == "3:04\xE2\x80\xAFPM" || Time == "3:04 PM");                   // the blank is a narrow one in the later releases of ICU
+			CHECK(Time == "3:04\xE2\x80\xAFPM" || Time == "3:04 PM");                   // which blank stands before PM is as new as the system's ICU
 			CHECK_EQ(Said(R"(name="day" widget="time")"), std::string("Dec 31, 2026")); // a day has none
 			CHECK_EQ(Said(R"(name="ratio" widget="percentage")"), std::string("15.25%"));
 			CHECK_EQ(Said(R"(name="ratio" widget="percentage" digits="0")"), std::string("15%"));
@@ -322,6 +349,44 @@ namespace
 				CHECK_EQ(Theirs(R"(name="moment" widget="time")"), std::string("10:04"));
 				CHECK_EQ(Theirs(R"(name="count" digits="1")"), std::string("1.234,0"));
 			});
+		});
+		Run("documents: a half is rounded away from 0, and what is below 0 is written as what is above, with its sign", []
+		{
+			const FWritingWorld World;
+			const auto Said = [&](double Ratio, const std::string& Attributes)
+			{
+				World.Change(false, {{"ratio", Ratio}, {"count", -7}, {"amount", -12.5}});
+				return World.ForSal("<field nolabel=\"1\" " + Attributes + "/>");
+			};
+			CHECK_EQ(Said(0.125, R"(name="ratio" digits="2")"), std::string("0.13"));
+			CHECK_EQ(Said(-0.125, R"(name="ratio" digits="2")"), std::string("-0.13"));
+			CHECK_EQ(Said(2.5, R"(name="ratio" digits="0")"), std::string("3"));
+			CHECK_EQ(Said(-2.5, R"(name="ratio" digits="0")"), std::string("-3"));
+			CHECK_EQ(Said(-1234.5, R"(name="ratio" digits="1")"), std::string("-1,234.5"));
+			CHECK_EQ(Said(-0.125, R"(name="ratio" widget="percentage" digits="0")"), std::string("-13%"));
+			CHECK_EQ(Said(0, R"(name="count" digits="1")"), std::string("-7.0"));
+			CHECK_EQ(Said(0, R"(name="amount" widget="monetary")"), std::string("-$12.50"));
+		});
+		Run("documents: what stands for an empty field is printed as words, never as the code its value would be", []
+		{
+			const FWritingWorld World;
+			for (const char* Widget : {"qrcode", "barcode"})
+			{
+				const std::string Field = std::string("<field name=\"note\" nolabel=\"1\" empty=\"none\" widget=\"") + Widget + "\"/>";
+				const std::string Drawn = World.DrawnForSal(Field);
+				CHECK(!HasPart(Drawn, "fill") && CountOf(Drawn, "\"none\"") == 1);
+			}
+			CHECK(HasPart(World.DrawnForSal(R"(<field name="name" widget="qrcode" empty="none"/>)"), "fill") && HasPart(World.DrawnForSal(R"(<field name="name" widget="barcode" empty="none"/>)"), "fill"));
+			const std::string Titled = World.DrawnForSal(R"(<title string="T"><field name="note" widget="barcode" empty="none"/></title>)");
+			CHECK(!HasPart(Titled, "fill") && HasPart(Titled, "\"T none\""));
+			const std::string Pictured = R"(<field name="picture" widget="picture" empty="none"/><field name="inside_picture" widget="picture" empty="none"/>)";
+			CHECK_EQ(World.ForSal(Pictured), std::string("{picture 40x20 }"));
+			World.Change(false, {{"picture", FValue()}, {"inside_picture", FValue()}});
+			CHECK_EQ(World.ForSal(Pictured), std::string("{none}")); // of the one they may not see nothing is said
+			World.Change(true, {{"kind", FValue()}});
+			const std::string Listed = World.DrawnForSal(Lines("", R"(<field name="name"/><field name="kind" widget="barcode" empty="none"/>)"));
+			CHECK(!HasPart(Listed, "fill") && CountOf(Listed, "\"none\"") == 3);
+			CHECK(HasPart(World.DrawnForSal(Lines("", R"(<field name="kind" widget="barcode" empty="none"/><field name="name" widget="barcode" empty="none"/>)")), "fill"));
 		});
 		Run("documents: what stands for an empty field is said of an empty one alone, not of one that is hidden", []
 		{
@@ -376,6 +441,8 @@ namespace
 			CHECK_EQ(World.ForSal("<p>\n  <b>in lines</b>\n  </p><p><b/></p><h1> \n </h1><p><!-- said by nobody --><b>x<!-- nor this --></b></p>"), std::string("{[b in lines]}\n{[b x]}"));
 			CHECK_EQ(World.ForSal(R"(<p><b domain="[('name', '=', 'S2')]">no</b><i domain="[('name', '=', 'S1')]">yes</i><field name="name" domain="[('count', '=', 0)]"/><blink>never</blink></p>)"), std::string("{[i yes]}"));
 			CHECK_EQ(World.ForSal(R"(<p>plain</p>)"), std::string("plain")); // as it always was
+			// Of a tag nobody knows its own words alone are not printed.
+			CHECK_EQ(World.ForSal("<p>Hello <strong>big</strong> world</p><p>a<![CDATA[b]]></p><p>a<!-- not this -->b</p>"), std::string("Hello  world\nab\nab"));
 			for (const char* Wrong : {R"(<p align="center">x</p>)", R"(<p size="12">x</p>)", R"(<p color="red">x</p>)", R"(<p ground="#ff00000">x</p>)", "<p><span color=\"url(x)\">x</span></p>", R"(<h1 align="">x</h1>)"})
 			{
 				CHECK_ERROR("of a document takes", World.ForSal(Wrong));
@@ -430,6 +497,36 @@ namespace
 				}
 				CHECK_EQ(World.ForSal("<note " + When + ">y</note><ul><li " + When + ">y</li></ul><note><p " + When + ">y</p></note><columns><column " + When + "><p>y</p></column><column><p " + When + ">y</p></column></columns><table><tr " + When + "><td>y</td></tr></table>"), std::string());
 			}
+			// What is behind a link to records they have no right to is not said to be empty either, though the link is theirs to see.
+			CHECK_EQ(World.ForAll("<p>x<field name=\"vault_id.name\" empty=\"none\"/></p>"), std::string("{xDeep}"));
+			World.Change(false, {{"vault_id", FValue()}});
+			CHECK_EQ(World.ForSal("<p>x<field name=\"vault_id.name\" empty=\"none\"/></p>"), std::string("{x}"));
+			CHECK_EQ(World.ForAll("<p>x<field name=\"vault_id.name\" empty=\"none\"/></p>"), std::string("{xnone}"));
+		});
+		Run("documents: secrets are not asked about, whoever prints", []
+		{
+			const FWritingWorld World;
+			for (const char* When : {"[('sealed', '!=', 'x')]", "[('sealed', '=', 'word')]", "[('sealed', '=', False)]"})
+			{
+				const std::string Layout = std::string("<p domain=\"") + When + "\">y</p>" + Lines(std::string("domain=\"") + When + "\"", "<field name=\"name\"/>");
+				CHECK_EQ(World.ForSal(Layout), std::string());
+				CHECK_EQ(World.ForAll(Layout), std::string());
+			}
+			AsSystem([&](FEnv& Env)
+			{
+				// An order by it would be another one.
+				const FRecordset Sheet = Env["twriting.sheet"].Browse({World.Sheet});
+				Base::Write(Sheet, Env.Vals({{"sealed_count", 7}}));
+				Base::Write(Sheet.Related("line_ids")[2], Env.Vals({{"sealed", "a word before"}}));
+				Env.Commit();
+				CHECK_EQ(Documents::Fill(Sheet, R"(<document labels="1x1" copies="sealed_count"/>)").Copies, 1U);
+				CHECK_EQ(Documents::Fill(Sheet, R"(<document labels="1x1" copies="count"/>)").Copies, 1234U);
+			});
+			for (const char* Attribute : {"default_order", "default_group_by"})
+			{
+				CHECK_EQ(World.ForAll(Lines(std::string(Attribute) + "=\"sealed\"", "<field name=\"name\"/>")), std::string("What| [one|] [two|] [three|]"));
+			}
+			CHECK_EQ(World.ForAll(Lines("", R"(<field name="name"/><field name="sealed"/>)")), std::string("What| [one|] [two|] [three|]"));
 		});
 	}
 
@@ -456,7 +553,7 @@ namespace
 			CHECK_EQ(World.ForSal(Layout), std::string());
 			CHECK_EQ(World.ForAll(Layout), std::string("{picture 8x8 }\n{picture 8x8 }\n{picture 8x8 }")); // but the one that is on no record
 		});
-		Run("documents: a file of documents holds fifty pictures at the most, and none that is broken", []
+		Run("documents: a file of documents holds fifty pictures at the most, those that cannot be printed not counted", []
 		{
 			const FWritingWorld World;
 			AsSystem([&](FEnv& Env)
@@ -470,13 +567,42 @@ namespace
 				};
 				const FRecordset Broken = On("no picture");
 				CHECK(Shelf.PictureOf(Broken) == nullptr && Shelf.PictureOf(Broken) == nullptr && Shelf.PictureOf(Ware.Env()["ir.attachment"]) == nullptr);
+				for (int Count = 0; Count < 51; ++Count)
+				{
+					CHECK(Shelf.PictureOf(On("no picture either")) == nullptr);
+				}
 				const FRecordset First = On(FMadeJpeg{}.File());
-				for (int Count = 2; Count < 50; ++Count)
+				for (int Count = 1; Count < 50; ++Count)
 				{
 					CHECK(Shelf.PictureOf(On(FMadeJpeg{}.File())) != nullptr);
 				}
 				CHECK(Shelf.PictureOf(First) != nullptr && Shelf.PictureOf(First) == Shelf.PictureOf(First));
 				CHECK_ERROR("at most 50 different pictures", (void)Shelf.PictureOf(On(FMadeJpeg{}.File())));
+				CHECK(Shelf.PictureOf(On("nor this")) == nullptr && Shelf.PictureOf(First) != nullptr);
+			});
+		});
+		Run("documents: a picture of 4 MB is printed, and none that is a byte larger", []
+		{
+			const FWritingWorld World;
+			AsSystem([&](FEnv& Env)
+			{
+				const auto IsPrinted = [&](size_t Size)
+				{
+					FMadeJpeg Made;
+					for (int Count = 0; Count < 64; ++Count) // words of whoever made it, which no program draws
+					{
+						Made.Before += JpegPart(0xFFFE, std::string(65000, 'w'));
+					}
+					Made.Before += JpegPart(0xFFFE, std::string(Size - Made.File().size() - 4, 'w'));
+					const std::string Bytes = Made.File();
+					CHECK_EQ(Bytes.size(), Size);
+					Documents::FPictureShelf Shelf;
+					const FValue Picture = FValue::Ref(Base::AddFile(Env, "w", Bytes).Id());
+					return Shelf.PictureOf(Base::Create(Env["twriting.ware"], Env.Vals({{"name", "w"}, {"picture", Picture}})).Related("picture")) != nullptr;
+				};
+				constexpr size_t Largest = size_t{4} * 1024 * 1024;
+				CHECK(IsPrinted(Largest));
+				CHECK(!IsPrinted(Largest + 1));
 			});
 		});
 		Run("documents: a square code holds what its field says, for whoever may see it", []
@@ -503,6 +629,48 @@ namespace
 			CHECK_ERROR("at most 3 fields", World.ForSal(Lines("default_order=\"name, kind, amount, id\"", Name)));
 			CHECK_ERROR("is not understood", World.ForSal(Lines("default_order=\"name sideways\"", Name)));
 			CHECK_ERROR("is a list of conditions", World.ForSal(Lines("domain=\"[('name', 'like', 'x')]\"", Name)));
+			for (const char* Several : {"['x', 'y']", "('x', 'y')", "[]", "{'x': 'y'}"})
+			{
+				CHECK_ERROR("is a list of conditions", World.ForSal(Lines(std::string("domain=\"[('kind', '=', ") + Several + ")]\"", Name)));
+			}
+			for (const char* None : {"False", "None"})
+			{
+				CHECK_EQ(World.ForSal(Lines(std::string("domain=\"[('kind', '=', ") + None + ")]\"", Name)), std::string());
+				CHECK_EQ(World.ForSal(Lines(std::string("domain=\"[('kind', '!=', ") + None + ")]\"", Name)), std::string("What| [one|] [two|] [three|]"));
+			}
+		});
+		Run("documents: a sum of nothing is not written, and one of hundredths is no amount of money", []
+		{
+			const FWritingWorld World;
+			CHECK_EQ(World.ForSal(Lines("", R"(<field name="name"/><field name="amount" widget="percentage" sum="Total"/>)")), std::string("What|Amount| [one|1,010%|] [two|2,020%|] [three|70%|] <Total|3,100%|>"));
+			World.Change(true, {{"amount", FValue()}});
+			CHECK_EQ(World.ForSal(Lines("", R"(<field name="name"/><field name="amount" sum="Total"/><field name="weight" sum="Total"/>)")), std::string("What|Amount|Weight| [one||1.01|] [two||2.02|] [three||0.07|] <Total||3.10|>"));
+			World.Change(true, {{"amount", 0.0}});
+			CHECK_EQ(World.ForSal(Lines("", R"(<field name="name"/><field name="amount" sum="Total"/>)")), std::string("What|Amount| [one|$0.00|] [two|$0.00|] [three|$0.00|] <Total|$0.00|>"));
+		});
+		Run("documents: a column with nothing but what stands for nothing is left out, and one whose numbers are all 0", []
+		{
+			const FWritingWorld World;
+			const std::string Kinds = R"(<field name="name"/><field name="kind" hide_empty="1" empty="-"/>)";
+			const std::string Weights = R"(<field name="name"/><field name="ware_id.weight" string="Of one" hide_empty="1"/>)";
+			CHECK_EQ(World.ForSal(Lines("", Weights)), std::string("What|Of one| [one||] [two|2.5|] [three||]"));
+			AsSystem([&](FEnv& Env)
+			{
+				const FRecordset Rows = Env["twriting.sheet"].Browse({World.Sheet}).Related("line_ids");
+				Base::Write(Rows[0], Env.Vals({{"kind", FValue()}}));
+				Base::Write(Rows[0].Related("ware_id"), Env.Vals({{"weight", 0.0}}));
+				Env.Commit();
+			});
+			CHECK_EQ(World.ForSal(Lines("", Kinds)), std::string("What|Kind| [one|-|] [two|y|] [three|x|]"));
+			CHECK_EQ(World.ForSal(Lines("", Weights)), std::string("What|Of one| [one||] [two|2.5|] [three||]"));
+			AsSystem([&](FEnv& Env)
+			{
+				Base::Write(Env["twriting.sheet"].Browse({World.Sheet}).Related("ware_id"), Env.Vals({{"weight", 0.0}}));
+				Env.Commit();
+			});
+			World.Change(true, {{"kind", FValue()}});
+			CHECK_EQ(World.ForSal(Lines("", Kinds)), std::string("What| [one|] [two|] [three|]"));
+			CHECK_EQ(World.ForSal(Lines("", Weights)), std::string("What| [one|] [two|] [three|]"));
 		});
 		Run("documents: columns have widths, and sums below them that are exact", []
 		{
@@ -541,6 +709,9 @@ namespace
 			const FWritingWorld World;
 			CHECK_EQ(World.ForSal(Lines("default_group_by=\"kind\"", "<field name=\"name\"/>")), std::string("What| <Kind: x> [one|] [three|] <Kind: y> [two|]"));
 			CHECK_EQ(World.ForSal(Lines("default_group_by=\"kind\" default_order=\"amount desc\"", R"(<field name="name"/><field name="amount" sum="Sum"/>)")), std::string("What|Amount| <Kind: y> [two|$20.20|] <Sum|$20.20|> <Kind: x> [one|$10.10|] [three|$0.70|] <Sum|$10.80|> <Sum|$31.00|>"));
+			// Along a link, too; each group's sum is said in its own currency, and that of them all not at all.
+			CHECK_EQ(World.ForSal(Lines("default_group_by=\"ware_id.name\"", "<field name=\"name\"/>")), std::string("What| <Name: Oar> [one|] <Name: Boat> [two|] <Name: \xE2\x80\x93> [three|]"));
+			CHECK_EQ(World.ForSal(Lines("default_group_by=\"kind\"", R"(<field name="name"/><field name="ware_id.list_price" sum="Sum"/>)")), std::string("What|List price| <Kind: x> [one|$5.00|] [three||] <Sum|$5.00|> <Kind: y> [two|€1,234.50|] <Sum|€1,234.50|> <Sum||>"));
 			// Two that are called the same are two.
 			AsSystem([&](FEnv& Env)
 			{
@@ -582,7 +753,15 @@ namespace
 				CHECK(Filled.Parts.at(0).Grid.Shares.size() == 2 && IsSame(Filled.Parts.at(0).Grid.Shares.at(0), 30.0) && IsSame(Filled.Parts.at(0).Grid.Shares.at(1), 0.0));
 			});
 			CHECK_EQ(World.ForSal("<table/><table><tr/></table><table><col/></table>"), std::string());
+			// A row whose cells are all for roles they do not hold is gone with them; one with nothing in its cells keeps its place.
+			CHECK_EQ(World.ForSal("<table><tr><td>a</td></tr><tr/><tr><td/></tr><tr>words</tr><tr><td>b</td></tr></table>"), std::string("(a|)(|)(b|)"));
 			CHECK(!World.ForSal("<table><tr>" + Often("<td>x</td>", 12) + "</tr></table>").empty() && !World.ForSal("<table>" + Often("<tr><td>x</td></tr>", 500) + "</table>").empty());
+			// A number goes to the next line whole, and marks say where it has no room at all; 36 points hold seven letters.
+			const std::string Amount = R"(<field name="amount" widget="monetary"/>)";
+			const std::string Whole = World.DrawnForSal("<table><col width=\"12\"/><col/><tr><td>much" + Amount + "</td><td>x</td></tr></table>");
+			CHECK(CountOf(Whole, "\"much\"") == 1 && CountOf(Whole, "\"$12.50\"") == 1 && !HasPart(Whole, "#\""));
+			const std::string Marked = World.DrawnForSal("<table><col width=\"8\"/><col/><tr><td>a " + Amount + "</td><td><field name=\"note\" empty=\"none at all\"/></td></tr></table>");
+			CHECK(CountOf(Marked, "\"a\"") == 1 && CountOf(Marked, "\"###\"") == 1 && !HasPart(Marked, "$") && HasPart(Marked, "\"none at all\""));
 			CHECK_ERROR("at most 12 columns", World.ForSal("<table><tr>" + Often("<td/>", 13) + "</tr></table>"));
 			CHECK_ERROR("at most 500 rows", World.ForSal("<table>" + Often("<tr><td/></tr>", 501) + "</table>"));
 			CHECK_ERROR("takes a whole number from 1 to 100", World.ForSal("<table><col width=\"0\"/><tr><td>x</td></tr></table>"));

@@ -38,14 +38,16 @@ namespace Strata::Documents
 				Pages.StartPage();
 				DrawOpening();
 				bool bBreak = false; // asked for: carried out when something follows
+				bool bAny = false;   // before the first part there is no page to end
 				for (size_t At = 0; At < Document.Parts.size(); ++At)
 				{
 					const FPart& Part = Document.Parts.at(At);
 					if (Part.Kind == FPart::EKind::Break)
 					{
-						bBreak = true;
+						bBreak = bAny;
 						continue;
 					}
+					bAny = true;
 					if (std::exchange(bBreak, false) && Pages.Down() > Pages.Top()) // where a page has just begun there is nothing to end
 					{
 						Pages.StartPage();
@@ -91,7 +93,7 @@ namespace Strata::Documents
 				}
 				if (Part.Kind == FPart::EKind::Table)
 				{
-					return HeadOfTable(Look);
+					return HeadOfTable(Paper, Pages, Part);
 				}
 				if (Part.Kind == FPart::EKind::Facts)
 				{
@@ -152,13 +154,15 @@ namespace Strata::Documents
 						Pages.Frame(FromLeft - 8, Pages.Down() - 6, Wide + 8, End - Pages.Down() + 12);
 					}
 				}
-				Pages.GoTo(End + 20);
 				const FTextStyle Style = Look.InPrimary(Look.Shape.TitleSize);
 				const std::optional<FBarcode> Barcode = BarcodeOf(Document.Barcode);
 				const double Beside = Look.Inside * 0.45;
 				const bool bBeside = Barcode && BarWithin(*Barcode, Beside) > 0; // too long a one stands below the title
 				const double Room = bBeside ? Look.Inside - Beside - 10 : Look.Inside;
-				Pages.MakeRoom(std::max(Pages.DeepOf(Document.Title, Room, Style), bBeside ? CodeDeep() : 0));
+				const double Needed = std::max(Pages.DeepOf(Document.Title, Room, Style), bBeside ? CodeDeep() : 0);
+				// On a low sheet a title below nobody's address stands at the top, rather than on a page after an empty one.
+				Pages.GoTo(End + (Document.Addressee.empty() && End + 20 + Needed > Pages.Bottom() ? 0 : 20)); // untested (> as >=): to the point
+				Pages.MakeRoom(Needed);
 				const double Top = Pages.Down();
 				End = Pages.WriteLines({Document.Title}, Look.Side, Top, Room, Style);
 				if (bBeside)
