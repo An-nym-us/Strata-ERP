@@ -16,9 +16,18 @@ export const LOOKS = [
 ]
 export const COLOURS = [['main', t('Main')], ['second', t('Second')], ['spark', t('Bright')], ['ground', t('Page')], ['ink', t('Words')]]
 
-// Where a picture stands on the server, drawn in the colours of a theme.
+// Where a picture stands on the server, drawn in the colours of a theme. This is the one place in the editor that makes such an address.
+// `own`: the pictures people added (`site.own`), where `name` can be one of them: those that are only on private pages are not where
+// everybody's are, and the server gives them to whoever edits the website at an address of its own, as it does on the page it draws.
+export const PRIVATE_PICTURES = '/api/website/picture/0/'
 export const colouredBy = (theme) => COLOURS.map(([key]) => theme[key].slice(1)).join('-')
-export const pictureAddress = (theme, name) => (name.startsWith('file:') ? `/site/assets/picture/${name.slice(5)}` : `/site/assets/art/${colouredBy(theme)}/${name}.svg`)
+export function pictureAddress(theme, name, own = []) {
+  if (!name.startsWith('file:')) {
+    return `/site/assets/art/${colouredBy(theme)}/${name}.svg`
+  }
+  const key = name.slice('file:'.length)
+  return `${own.find((one) => one.key === key)?.is_private ? PRIVATE_PICTURES : '/site/assets/picture/'}${key}`
+}
 
 // How well one colour is read on another: 1 for not at all to 21; words need 4.5.
 export const READABLE = 4.5

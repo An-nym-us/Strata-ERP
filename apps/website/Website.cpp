@@ -273,7 +273,13 @@ namespace
 		{
 			Lines.emplace(Sign.Name, Sign.Line);
 		}
-		AnswerJson(Reply, 200, {{"icons", Website::IconNames()}, {"icon_lines", std::move(Lines)}, {"pictures", Website::DrawingNames()}, {"fonts", std::move(Fonts)}, {"own_words", Website::OwnWordsKnown()}, {"parts", Website::KitBrought(Website::KindsBrought(Env))}, {"addresses", std::move(Addresses)}});
+		Studio::FDocument Kit{{"icons", Website::IconNames()}, {"icon_lines", std::move(Lines)}, {"pictures", Website::DrawingNames()}, {"fonts", std::move(Fonts)}, {"own_words", Website::OwnWordsKnown()}, {"parts", Website::KitBrought(Website::KindsBrought(Env))}, {"addresses", std::move(Addresses)}};
+		// review: which roles there are is told only to who manages access rights; for others there is no such member at all
+		if (Env.HasGroup("base.group_erp_manager"))
+		{
+			Kit.emplace("roles", Website::RolesToChoose(Env));
+		}
+		AnswerJson(Reply, 200, Kit);
 	}
 
 	// The page as its editor sees it. In the place of one that is too long stands why, between a header and a footer to pick: so
@@ -450,7 +456,7 @@ STRATA_APP()
 	{ Website::AnswerOpenedPage(Env, Request, Reply); });
 	App.Route(Website::OpenedPictureRoute, ST_ROUTE_USER, [](FEnv Env, const FRouteRequest& Request, FRouteReply& Reply)
 	{ Website::AnswerOpenedPicture(Env, Request, Reply); });
-	App.Route("/api/website/send", ST_ROUTE_USER, [](FEnv Env, const FRouteRequest& Request, FRouteReply& Reply)
+	App.Route(Website::PersonSendRoute, ST_ROUTE_USER, [](FEnv Env, const FRouteRequest& Request, FRouteReply& Reply)
 	{
 		AnswerSentWork(Request, Reply, [&]
 		{ Website::AnswerSentByPerson(Env, Request, Reply); });

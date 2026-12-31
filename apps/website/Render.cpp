@@ -4,6 +4,7 @@
 #include "Drawings.h"
 #include "Languages.h"
 #include "Markup.h"
+#include "OpeningRoutes.h"
 #include "Script.h"
 #include "Strata/Sdk.h"
 #include "Stylesheet.h"
@@ -263,13 +264,53 @@ namespace
 		}
 		return On.AddressOfPicture("fields");
 	}
+
+	// Where the page of an address of the website is asked for by who logged in: "/api/website/page/team" for "/site/team".
+	std::string AskedBehind(std::string_view Address)
+	{
+		constexpr std::string_view Before = "/site";
+		return std::string(Website::OpenedPageRoute).append(Address.substr(std::min(Before.size(), Address.size())));
+	}
+
+	// The way in, below the words that there is no page. Its words for what the script finds out go along with it (ScriptOpening.h),
+	// as only the server knows them in the language of the page.
+	// review: it is the same at every address but for the address itself, so nobody learns from it where a private page is
+	std::string DrawDoor(const Website::FPageFrame& Frame, const Website::FDrawing& On)
+	{
+		using Website::Attribute;
+		using Website::EOwnWord;
+		if (Frame.Door.empty())
+		{
+			return {};
+		}
+		On.bAsks = true;
+		std::string Login = "/web#/s/website.open?to=";
+		for (const char Letter : Frame.Door)
+		{
+			Login += Letter == '/' ? std::string("%2F") : std::string(1, Letter); // nothing else in an address needs it (IsPagePath)
+		}
+		const std::string Asks = Attribute("data-door", AskedBehind(Frame.Door)) + Attribute("data-login", Login);
+		const std::string Words = Attribute("data-as", On.Own->TextOf(EOwnWord::NothingForYou)) + Attribute("data-other", On.Own->TextOf(EOwnWord::LogInAsOther)) + Attribute("data-later", On.Own->TextOf(EOwnWord::NotLookedUp));
+		return std::format("<p class=\"door\"{}{}><span>{}</span> <a class=\"button line\"{}>{}</a></p>\n", Asks, Words, On.Say(EOwnWord::SomeForPeople), Attribute("href", Login), On.Say(EOwnWord::LogIn));
+	}
+
+	// What the body says of the page: that it is arranged, or, of a private one, where it came from and which address it is at.
+	std::string MarksOfBody(const Website::FPageFrame& Frame)
+	{
+		if (Frame.bForPeople)
+		{
+			const std::string Here = Website::AddressOf({.Language = {}, .Path = Frame.Path});
+			return Website::Attribute("data-behind", AskedBehind(Here)) + Website::Attribute("data-here", Here);
+		}
+		return Frame.bForEditor ? " class=\"arranged\"" : "";
+	}
 } // namespace
 
 Website::FDrawnPage Website::DrawPage(const FDocument& Content, const FDocument& Site, const FPageFrame& Frame)
 {
 	const FOwnWords Own(Site, Frame.Language);
 	const std::string Language = Frame.Language.empty() ? std::string("en") : WebLanguage(Frame.Language);
-	const FDrawing On{.Theme = ThemeFrom(MemberOf(Site, "theme")), .bForEditor = Frame.bForEditor, .bFromTheRight = IsFromTheRight(Language), .Page = &Content, .Path = Frame.Path, .Languages = Frame.Languages, .Front = Frame.Front, .Own = &Own, .Signs = Frame.Signs, .Brought = Frame.Brought, .PrivatePictures = &Frame.PrivatePictures, .Longest = Frame.Longest};
+	const FDrawing On{.Theme = ThemeFrom(MemberOf(Site, "theme")), .bForEditor = Frame.bForEditor, .bForPeople = Frame.bForPeople, .bFromTheRight = IsFromTheRight(Language), .Page = &Content, .Path = Frame.Path, .Languages = Frame.Languages, .Front = Frame.Front, .Own = &Own, .Signs = Frame.Signs, .Brought = Frame.Brought, .PrivatePictures = &Frame.PrivatePictures, .Longest = Frame.Longest};
 	const FDocument& Footer = MemberOf(Site, "footer");
 	const std::string_view Under = Footer.is_array() && !Footer.empty() ? ChoiceAt(Footer.front(), "background", Backgrounds) : Backgrounds.front();
 	const std::string_view Look = Frame.Brought != nullptr ? std::string_view(Frame.Brought->Look) : std::string_view();
@@ -290,9 +331,9 @@ Website::FDrawnPage Website::DrawPage(const FDocument& Content, const FDocument&
 	                               VersionOfThemes(),
 	                               VersionOf(Stylesheet()),
 	                               (Look.empty() ? std::string() : std::format(R"(<link rel="stylesheet" href="/site/assets/part.css?{}">)", Look)) + (Frame.bForEditor ? std::string() : std::format(R"(<script src="/site/assets/site.js?{}" defer></script>)", VersionOf(Script()))),
-	                               Frame.bForEditor ? " class=\"arranged\"" : "",
+	                               MarksOfBody(Frame),
 	                               DrawHeader(Site, On),
-	                               DrawSections(MemberOf(Content, "sections"), Under, On),
+	                               DrawSections(MemberOf(Content, "sections"), Under, On) + DrawDoor(Frame, On),
 	                               DrawFooter(Site, On)),
 	                   0);
 	Out.bAsks = On.bAsks || (Frame.Brought != nullptr && Frame.Brought->bAsks);

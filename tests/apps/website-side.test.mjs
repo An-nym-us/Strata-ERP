@@ -353,7 +353,7 @@ test('a page that was made is opened although the list could not be read, and it
 test('the list says of each page all that is told of it there', async () => {
   const site = await opened()
   const [{ fields }] = world.given['website.page/search']
-  assert.deepEqual(fields, ['name', 'path', 'description', 'is_published', 'publish_at', 'is_unlisted'])
+  assert.deepEqual(fields, ['name', 'path', 'description', 'is_published', 'publish_at', 'is_unlisted', 'opens'])
   assert.equal(site.pages.length, 2)
 })
 

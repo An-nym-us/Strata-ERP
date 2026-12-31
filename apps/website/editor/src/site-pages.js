@@ -4,8 +4,10 @@
 import { api, attempt, formatMoment, notify, plainly, same, sure, t } from 'studio-kit'
 
 import { MOST_ENTRIES } from './menu-lines.js'
+import { isPrivate, whoSees } from './opening.js'
 
-export const subtitleOf = (page) => (page.is_published ? t('Everybody sees it') : page.publish_at ? t('Goes public on {0}', formatMoment(page.publish_at, 'minute')) : t('Nobody sees it yet'))
+const saidOfMoment = (page) => (isPrivate(page) ? t('Can be opened from {0} on', formatMoment(page.publish_at, 'minute')) : t('Goes public on {0}', formatMoment(page.publish_at, 'minute')))
+export const subtitleOf = (page) => (page.is_published ? whoSees(page) : page.publish_at ? saidOfMoment(page) : t('Nobody sees it yet'))
 
 // The page with this id, of those there are.
 export function pageIn(pages, id) {

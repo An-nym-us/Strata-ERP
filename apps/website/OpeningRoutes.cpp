@@ -60,7 +60,10 @@ void Website::AnswerOpenedPage(const FEnv& Env, const FRouteRequest& Request, FR
 	const FRecordset Page = OpenedAt(Env, Place.Path);
 	if (Page.IsEmpty())
 	{
-		Refuse(Reply, 404, LOCTEXT("NothingToOpen", "There is no page here that you can open.").ToString());
+		// review: who asks, and nothing of the address: the same for a page they may not open and for none
+		const std::string Words = LOCTEXT("NothingToOpen", "There is no page here that you can open.").ToString();
+		const std::string Person(Env.User().Get("name").AsStr()); // access: only what whoever asks is called
+		AnswerJson(Reply, 404, {{"error", {{"message", Words}}}, {"as", Person}});
 		return;
 	}
 	const Studio::FDocument Content = Studio::Parsed(Page.Get("content").AsStr());

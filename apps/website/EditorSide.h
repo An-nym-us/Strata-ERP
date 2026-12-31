@@ -3,6 +3,7 @@
 
 #include <Strata/Model.h>
 #include <Strata/Sdk.h>
+#include <studio/Documents.h>
 #include <studio/Editor.h>
 #include <studio/Side.h>
 
@@ -13,6 +14,10 @@
 namespace Website
 {
 	inline constexpr std::string_view EditorPrefix = "/website-editor";
+
+	// The roles a page can be kept to, [{"key": the number, "name": "Sales / Administrator"}, ...], by their names. The caller asks first
+	// whether somebody may choose one.
+	Studio::FDocument RolesToChoose(const Strata::FEnv& Env);
 } // namespace Website
 
 struct FWebsiteSide : Strata::TExtend<FWebsiteSide, FStudioSide>

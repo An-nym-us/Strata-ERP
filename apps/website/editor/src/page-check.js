@@ -8,6 +8,7 @@ import { PIECES } from './blocks.js'
 import { choicesOf, isStep, nameOfLine, ruleOf } from './form-rules.js'
 import { languageNamed } from './languages.js'
 import { nameOfEntry } from './menu-lines.js'
+import { ROLES, isPrivate } from './opening.js'
 import { kindOf, leadsToApp } from './parts.js'
 
 // Every link in something, with the words around it: of a piece, its runs and its lines.
@@ -47,20 +48,70 @@ export const placesToGo = ({ sections, footer, pages, open = 0, addresses = [] }
   ids: new Set([...sections, ...footer].map(({ id }) => id)),
   addresses,
 })
+// The page of the website a link leads to, of those there are: none for a link to an app's page or to one that is not there, and null
+// for one that leads out of the pages.
+export function pageLedTo(link, pages) {
+  const [, path] = /^\/site(?:\/([^?#]*?))?\/?(?:[?#].*)?$/u.exec(link) || []
+  if (!/^\/site(?![\w-])/u.test(link) || (path || '').startsWith('assets/')) {
+    return null
+  }
+  return pages.find((one) => (one.path || '') === (path || ''))
+}
 // Why a link of the website leads nowhere, or nothing. Links to other websites are not looked at.
 export function troubleWith(link, { pages, ids, addresses }) {
   if (link.startsWith('#')) {
     return ids.has(link.slice(1)) ? '' : t('a section that is not here')
   }
-  const [, path] = /^\/site(?:\/([^?#]*?))?\/?(?:[?#].*)?$/u.exec(link) || []
-  if (!/^\/site(?![\w-])/u.test(link) || (path || '').startsWith('assets/')) {
+  const page = pageLedTo(link, pages)
+  if (page === null) {
     return ''
   }
-  const page = pages.find((one) => (one.path || '') === (path || ''))
   if (!page) {
     return leadsToApp(link, addresses) ? '' : t('a page that does not exist')
   }
   return page.is_published || page.publish_at ? '' : t('"{0}", which nobody sees yet', page.name)
+}
+
+// What is worth knowing about a link from a page for everybody to one that is not, or nothing.
+function lockBehind(link, pages) {
+  const page = pageLedTo(link, pages)
+  if (!isPrivate(page)) {
+    return ''
+  }
+  return page.opens === ROLES ? t('"{0}", which is only for people with certain roles', page.name) : t('"{0}", which is only for people who log in', page.name)
+}
+
+// ---- pages that are not for everybody ----
+
+// What is to look at because this page is private, or something on it was. `page`: the one that is open; `roles`: how many it is kept
+// to, where whoever edits it may know that; `covers`: an app has a page at its address.
+function foundPrivate({ page, roles, covers }) {
+  const found = []
+  if (covers) {
+    found.push({ icon: 'eye', said: isPrivate(page) ? t('Visitors get the page of the app here, also people who may open this one.') : t('An app has a page of its own at this address. Visitors see this one in its place.') })
+  }
+  if (page?.opens === ROLES && roles === 0) {
+    found.push({ icon: 'lock', said: t('Nobody but editors can open this page: its roles are gone.') })
+  }
+  return found
+}
+
+// The keys of the pictures people added, in whatever names them: "file:<key>", also as a background, "art:file:<key>".
+function addedPictures(thing, found = new Set()) {
+  if (typeof thing === 'string') {
+    const [, key] = /^(?:art:)?file:(.+)$/u.exec(thing) || []
+    return key ? found.add(key) : found
+  }
+  if (thing && typeof thing === 'object') {
+    Object.values(thing).forEach((one) => addedPictures(one, found))
+  }
+  return found
+}
+// The pictures that were on private pages alone, and that everybody can see once this is published: those of a page for everybody, and
+// those every page shares. `own`: the pictures people added, as far as they are read.
+function foundPictures({ sections, footer, above, page, own }) {
+  const keys = addedPictures([isPrivate(page) ? [] : sections, footer, above.header, above.menu])
+  return own.filter((one) => one.is_private && keys.has(one.key)).map((one) => ({ icon: 'picture', said: t('The picture "{0}" was only on private pages. Everybody can see it then.', one.name) }))
 }
 
 const picturesIn = (item, { fields }) => {
@@ -113,8 +164,8 @@ const movingIn = (sections) => sections.flatMap((section) => [section.window ? {
 const hiddenOn = (where) => (where === 'phone' ? t('hidden on phones') : t('shown on phones only'))
 
 // What is to look at in a piece. `name`: what it is called here; `kind`: what it is; `texts`: its words in other languages;
-// `around`: where its links can lead (placesToGo).
-function foundInPiece(item, { name, kind, texts, around }) {
+// `around`: where its links can lead (placesToGo); `isOpenToAll`: it stands on a page for everybody, and on that alone.
+function foundInPiece(item, { name, kind, texts, around, isOpenToAll }) {
   const found = []
   if (item.hide_on) {
     found.push({ icon: 'eye', said: `${name}: ${hiddenOn(item.hide_on)}` })
@@ -135,8 +186,9 @@ function foundInPiece(item, { name, kind, texts, around }) {
   if (unsaid.length) {
     found.push({ icon: 'link', said: t('{0} lead nowhere yet. Say the address of: {1}', name, unsaid.join(', ')) })
   }
-  const troubles = new Set(linksIn(item).map((link) => troubleWith(link, around)))
-  return [...found, ...[...troubles].filter(Boolean).map((trouble) => ({ icon: 'link', said: t('{0} leads to {1}.', name, trouble) }))]
+  const links = linksIn(item)
+  const saidOfLinks = (icon, words) => [...new Set(words)].filter(Boolean).map((where) => ({ icon, said: t('{0} leads to {1}.', name, where) }))
+  return [...found, ...saidOfLinks('link', links.map((link) => troubleWith(link, around))), ...saidOfLinks('lock', isOpenToAll ? links.map((link) => lockBehind(link, around.pages)) : [])]
 }
 
 // What is odd about an entry of the menu itself, in words.
@@ -197,17 +249,17 @@ function foundBlanks({ sections, footer, above }) {
 }
 
 // `above`: { menu, header, notice, copyright }, what every page shares beside its footer. `texts`: { page, shared }, the words of both in other languages; `kinds`: of pieces, with those of other apps; `addresses`: of
-// the pages those apps have; `open`: the number of this page; `covers`: one of them stands at its address.
-export function checkPage({ sections, footer, above = {}, pages, open = 0, texts = {}, nameOf, kinds = PIECES, addresses = [], covers = false }) {
+// the pages those apps have; `open`: the number of this page; `covers`: one of them stands at its address; `roles`: to how many it is
+// kept, null where that is not known; `own`: the pictures people added.
+export function checkPage({ sections, footer, above = {}, pages, open = 0, texts = {}, nameOf, kinds = PIECES, addresses = [], covers = false, roles = null, own = [] }) {
   const found = []
   const isFirst = (item) => item.type === 'title' && item.size === 'big'
   const bigOnes = sections.flatMap((section) => section.items.filter(isFirst))
   if (sections.length && bigOnes.length !== 1) {
     found.push({ icon: 'text', said: bigOnes.length ? t('There are {0} large headings. Search engines expect one, which says what the page is about.', bigOnes.length) : t('No heading is large. Search engines look for one, which says what the page is about.') })
   }
-  if (covers) {
-    found.push({ icon: 'eye', said: t('An app has a page of its own at this address. Visitors see this one in its place.') })
-  }
+  const page = pages.find((one) => one.id === open)
+  found.push(...foundPrivate({ page, roles, covers }), ...foundPictures({ sections, footer, above, page, own }))
   const moving = movingIn([...sections, ...footer])
   if (moving > MOST_MOVING) {
     found.push({ icon: 'on', said: t('{0} things on this page come into view with a movement. A few are pleasant; more make people wait for the words.', moving) })
@@ -223,8 +275,10 @@ export function checkPage({ sections, footer, above = {}, pages, open = 0, texts
     if (section.hide_on) {
       found.push({ icon: 'eye', said: `${name}: ${hiddenOn(section.hide_on)}`, section: section.id, item: '' })
     }
+    // A link in the footer to a private page is no mistake: it is the way in from everywhere, which the menu cannot be.
+    const isOpenToAll = sections.includes(section) && !isPrivate(page)
     for (const item of section.items) {
-      const about = { name: nameOf(item), kind: kindOf(kinds, item), texts: sections.includes(section) ? texts.page : texts.shared, around }
+      const about = { name: nameOf(item), kind: kindOf(kinds, item), texts: sections.includes(section) ? texts.page : texts.shared, around, isOpenToAll }
       found.push(...foundInPiece(item, about).map((one) => ({ ...one, section: section.id, item: item.id })))
     }
   }

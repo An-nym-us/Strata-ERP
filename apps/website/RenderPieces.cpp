@@ -3,6 +3,7 @@
 #include "FormRules.h"
 #include "Icons.h"
 #include "Markup.h"
+#include "OpeningRoutes.h"
 #include "PieceParts.h"
 #include "Strata/Sdk.h"
 #include "studio/Documents.h"
@@ -434,7 +435,7 @@ namespace Website
 		{
 			const std::string_view Id = TextAt(Item, "id");
 			const std::string_view Label = TextAt(Item, "label");
-			std::string Out = std::format(R"(<form class="form" data-form="{}" data-edition="{}" data-path="{}" data-failed="{}"{}>)", IsPlainId(Id) ? Id : std::string_view(), FormEdition(Item), Escaped(On.Path), On.Say(EOwnWord::NotSent), std::ranges::any_of(LinesOfForm(Item), IsStep) ? StepWords(*On.Own) : std::string());
+			std::string Out = std::format(R"(<form class="form" data-form="{}" data-edition="{}" data-path="{}" data-failed="{}"{}{}>)", IsPlainId(Id) ? Id : std::string_view(), FormEdition(Item), Escaped(On.Path), On.Say(EOwnWord::NotSent), Attribute("data-send", On.bForPeople ? PersonSendRoute : std::string_view()), std::ranges::any_of(LinesOfForm(Item), IsStep) ? StepWords(*On.Own) : std::string());
 			Out += DrawFormLines(Item, On);
 			Out += RobotsBox() + ScriptNote(On) + std::string(ProblemLine);
 			On.bAsks = true;

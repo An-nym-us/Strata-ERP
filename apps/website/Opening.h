@@ -25,6 +25,8 @@ namespace Website
 	Strata::FDomain PagesForEverybody();
 	// Which pages are for some people alone, whether published or not.
 	Strata::FDomain PrivatePages();
+	// Whether one of them is published, so that somebody can come for it.
+	bool IsAnyPrivate(const Strata::FEnv& Env);
 
 	// Whether whoever asks may open this page now, as the system too: only what the person themselves may do counts.
 	bool MayOpen(const Strata::FEnv& Asking, const Strata::FRecordset& Page);

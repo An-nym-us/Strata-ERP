@@ -144,7 +144,7 @@ export function usePage({ site, seen, frame, glass }) {
   // How many times as wide as high the picture of this name stands in the picked piece, or 0.
   function shapeOnPage(name) {
     const item = site.pickedItem()
-    const address = pictureAddress(site.theme(), name)
+    const address = pictureAddress(site.theme(), name, site.own)
     const shown = item && [...inside().querySelectorAll(`${selectorOf({ item: item.id })} img`)].find((one) => one.getAttribute('src') === address && one.offsetHeight)
     return shown ? shown.offsetWidth / shown.offsetHeight : 0
   }

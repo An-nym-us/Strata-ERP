@@ -142,9 +142,9 @@ for (const form of all('form[data-form]')) {
     const answers = questions.map((question) => (question.hidden ? '' : answerTo(question)))
     const sent = { path, query: location.search.slice(1), form: id, edition, answers, website: form.elements.website.value }
     try {
-      const said = await post('/site/assets/send', sent)
+      const said = await post(form.dataset.send ?? '/site/assets/send', sent) // a form of a private page goes to a route that knows who sends it
       if (said.taken) thank(form, said)
-      else refuse(said.error)
+      else refuse(said.status === 401 ? null : said.error) // who logged out meanwhile reads the website's words for it
     } catch {
       refuse()
     }

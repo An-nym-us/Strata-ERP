@@ -56,12 +56,19 @@ const turnOf = (part) => {
 
 // A part of the page anew: a link in it that leads to the page it stands on, or a form in it that only asks.
 let stands = location.pathname + location.search
+// Where a page is asked for: at its address, or, for a private one, behind the route it came from (ScriptOpening.h).
+const sourceOf = (address) => {
+  const behind = document.body?.dataset.behind
+  if (!behind) return address
+  const asked = address.replace(/^[^?]*\??/, '').split('&').filter((one) => one && one.split('=')[0] !== 'login')
+  return [behind, ...(asked.length ? [asked.join('&')] : [])].join('?')
+}
 const renew = async (address, ids, isNew) => {
   const asked = ids.map((id) => document.getElementById(id)).filter(Boolean).map((part) => ({ part, isLast: turnOf(part) }))
   const waiting = () => asked.filter(({ isLast }) => isLast()).map(({ part }) => part)
   for (const { part } of asked) part.setAttribute('aria-busy', 'true')
   try {
-    const got = await fetch(address, { headers: { Accept: 'text/html' } })
+    const got = await fetch(sourceOf(address), { headers: { Accept: 'text/html' } })
     const page = read(await got.text())
     const parts = waiting()
     if (!parts.length) return

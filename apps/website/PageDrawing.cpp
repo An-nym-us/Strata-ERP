@@ -153,8 +153,10 @@ Website::FDrawnPage Website::MissingPage(const FEnv& Env, const FDocument& Site,
 {
 	const FOwnWords Own(Site, Asked.Read);
 	const FDocument Content = NoPage(Own, !Asked.Path.empty()); // where the front page itself is missing, a way there would lead back to this
-	Asked.Path = "assets";                                      // where no page can be
-	return DrawIn(Env, Asked, {.Content = &Content, .Site = &Site, .Kinds = &Kinds}, {.Title = Own.TextOf(EOwnWord::NoPage), .bMissing = true, .Longest = Longest});
+	// review: asked of every address that can be a page's, never whether there is one: what is said here must tell nobody
+	std::string Door = IsPagePath(Asked.Path) && IsAnyPrivate(Env) ? AddressOf({.Language = Asked.Language, .Path = Asked.Path}) : std::string();
+	Asked.Path = "assets"; // where no page can be
+	return DrawIn(Env, Asked, {.Content = &Content, .Site = &Site, .Kinds = &Kinds}, {.Title = Own.TextOf(EOwnWord::NoPage), .Door = std::move(Door), .bMissing = true, .Longest = Longest});
 }
 
 void Website::RequireShortPage(const FEnv& Env, const FRecordset& Page, const FDocument& Content)

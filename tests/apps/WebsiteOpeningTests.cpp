@@ -984,10 +984,55 @@ namespace
 		});
 	}
 
+	// The way in: what a missing page says of it, what a page that came by it says of itself, and the roles the editor offers.
+	void DoorTests()
+	{
+		Run("website opening: a missing page has a way in while a private page is published, and only where a page could be", []
+		{
+			const FOpeningWorld World;
+			const auto HasDoor = [](const char* Address)
+			{ return Has(Visit(Address).Body, "data-door"); };
+			CHECK(!HasDoor("/site/none"));
+			const st_id Team = World.Shown({{"name", "Team"}, {"opens", "people"}}, WithForm());
+			const Server::FReply Missing = Visit("/site/none");
+			CHECK(Has(Missing.Body, "<p class=\"door\" data-door=\"/api/website/page/none\" data-login=\"/web#/s/website.open?to=%2Fsite%2Fnone\""));
+			CHECK(Has(Missing.Header("Content-Security-Policy"), "connect-src 'self'"));
+			CHECK(!HasDoor("/site/NONE") && !HasDoor("/site/assets/none"));
+			CHECK_EQ(World.TakeDown(Team).Error(), std::string());
+			CHECK(!HasDoor("/site/none"));
+		});
+
+		Run("website opening: a page that came by the way in says where from, and who finds none reads who they are", []
+		{
+			const FOpeningWorld World;
+			World.Show({{"name", "Team"}, {"opens", "people"}}, WithForm());
+			const Server::FReply Page = Opened(World.Rider, "/team");
+			CHECK(Has(Page.Body, "<body data-behind=\"/api/website/page/team\" data-here=\"/site/team\">") && Has(Page.Body, "data-send=\"/api/website/send\""));
+			CHECK_EQ(FJsonDoc::parse(Opened(World.Rider, "/none").Body).at("as").get<std::string>(), std::string("rider"));
+		});
+
+		Run("website opening: the editor is told the roles only of who manages access rights, and none of a switch", []
+		{
+			const FOpeningWorld World;
+			CHECK(!AskAs(World.Writer, "GET", "/api/website/kit").Body.contains("roles"));
+			st_id Switch = 0;
+			AsSystem([&](FEnv& Env)
+			{ Switch = Env.Ref("base.group_multi_company").Id(); });
+			const FJsonDoc Roles = AskAs(World.Second, "GET", "/api/website/kit").Body.at("roles");
+			std::set<st_id> Offered;
+			for (const FJsonDoc& One : Roles)
+			{
+				Offered.insert(One.at("key").get<st_id>());
+			}
+			CHECK(Offered.contains(World.Riders) && !Offered.contains(Switch));
+		});
+	}
+
 	void AppsWebsiteOpeningTestsEach()
 	{
 		TableTests();
 		AlikeTests();
+		DoorTests();
 		SourceTests();
 		SystemTests();
 		MenuTests();

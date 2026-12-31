@@ -8,7 +8,7 @@ import { WHOLE, matrixOf, sizeOfCut } from './cutting.js'
 const LONGEST_SIDE = 2000 // pixels: more than a screen shows across a page
 const SMALL_ENOUGH = 1024 * 1024 // bytes a drawing (PNG) may have to stay one, sharp to the last line
 const MOST_BYTES = 5 * 1024 * 1024 // what the server takes: MostPictureBytes in Picture.h
-const FIELDS = ['name', 'key', 'picture', 'original_id', 'cut']
+const FIELDS = ['name', 'key', 'picture', 'original_id', 'cut', 'is_private']
 
 export const nameOf = (picture) => `file:${picture.key}`
 

@@ -60,7 +60,7 @@ function useOriginal({ site, props, emit }) {
   const original = shallowRef(first)
   const cut = ref(first.id === picture.id ? { ...WHOLE } : { ...WHOLE, ...picture.cut })
   const seen = shallowRef(null)
-  const load = async () => (seen.value = await loadPicture(pictureAddress(site.theme(), nameOf(original.value)), original.value.name))
+  const load = async () => (seen.value = await loadPicture(pictureAddress(site.theme(), nameOf(original.value), site.own), original.value.name))
   // Where a colleague deleted the original since the pictures were read, this one is a whole picture now.
   const loadAnew = async (failure) => {
     await readAnew(site)
