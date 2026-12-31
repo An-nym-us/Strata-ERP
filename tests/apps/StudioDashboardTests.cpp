@@ -20,10 +20,10 @@ using namespace Strata;
 using namespace StudioTests;
 
 // An app that tells sellers alone what a contact is worth and since when they are one, nobody at all a key of theirs, and everybody
-// that they have a role, which only those who look after the users may read.
+// that they have a role, which only those who look after the users may read, and how often they called and came.
 STRATA_STATIC_APP(AppTboard, "tboard", "1.0", "sale")
 {
-	App.Extend("res.partner").Field("t_worth", Integer().Groups("sale.group_sale_salesman")).Field("t_since", Date().Groups("sale.group_sale_salesman")).Field("t_key", Char().Secret()).Field("t_role", Many2one("res.groups"));
+	App.Extend("res.partner").Field("t_calls", Integer()).Field("t_visits", Integer()).Field("t_worth", Integer().Groups("sale.group_sale_salesman")).Field("t_since", Date().Groups("sale.group_sale_salesman")).Field("t_key", Char().Secret()).Field("t_role", Many2one("res.groups"));
 }
 
 // An app with a mistake in it: whoever does not look after the settings and searches contacts by its field runs into it.
@@ -192,11 +192,34 @@ namespace
 		}
 	};
 
+	// The same for a table: each of its values, by what stands along its sides.
+	bool CanAskForTable(const Server::FHeaders& Who, const FJsonDoc& Shown, const FJsonDoc& Domain)
+	{
+		FJsonDoc Groups = FJsonDoc::array();
+		for (const auto& [Field, Part] : {std::pair("by", "part"), std::pair("across", "across_part")})
+		{
+			if (Shown.contains(Field))
+			{
+				Groups.push_back(Shown[Field].get<std::string>() + (Shown.contains(Part) ? ":" + Shown[Part].get<std::string>() : ""));
+			}
+		}
+		return std::ranges::all_of(Shown["values"], [&](const FJsonDoc& Value)
+		{ return On(Who, Shown["model"].get<std::string>(), "read_group", {{"domain", Domain}, {"groupby", Groups}, {"aggregates", FJsonDoc::array({Value == "__count" ? Value.get<std::string>() : Value.get<std::string>() + ":sum"})}}).Status == 200; });
+	}
+
 	// Whether somebody gets an answer who asks for what a tile shows by themselves.
 	bool CanAsk(const Server::FHeaders& Who, const FJsonDoc& Shown)
 	{
 		const std::string Model = Shown["model"].get<std::string>();
-		const FJsonDoc Domain = Shown.contains("rules") ? Shown["rules"] : FJsonDoc::array();
+		FJsonDoc Domain = Shown.contains("rules") ? Shown["rules"] : FJsonDoc::array();
+		if (Shown.contains("date"))
+		{
+			Domain.push_back(FJsonDoc::array({Shown["date"], ">", "2026-01-01"}));
+		}
+		if (Shown["type"] == "table")
+		{
+			return CanAskForTable(Who, Shown, Domain);
+		}
 		if (Shown["type"] == "records")
 		{
 			return On(Who, Model, "search", {{"domain", Domain}, {"fields", Shown["fields"]}, {"limit", 1}}).Status == 200;
@@ -485,7 +508,7 @@ namespace
 			const FJsonDoc Orders = Changed(Changed(CountOrders(), "date", "date_order"), "period", "month");
 			const int64_t Dashboard = World.Shown(Board({Orders}));
 			Leave("sale");
-			for (const auto& [Member, Value] : std::vector<std::pair<const char*, FJsonDoc>>{{"goal", "5"}, {"less", true}, {"against", "before"}})
+			for (const auto& [Member, Value] : std::vector<std::pair<const char*, FJsonDoc>>{{"goal", "5"}, {"less", true}, {"against", "before"}, {"from", 7}})
 			{
 				CHECK_EQ(Member + (" " + KeepContent(World.Admin, Versions, Dashboard, Board({Changed(Orders, Member, Value)})).Error()), Member + std::string(" "));
 			}
@@ -583,7 +606,7 @@ namespace
 				Changed(Whole, "roles", FJsonDoc::array({5})), Changed(Whole, "items", FJsonDoc::object()), Board({Good, Good}), Board({5}), Board({Lacking(Good, "type")}), Board({Changed(Good, "type", "map")}), Board({Lacking(Good, "id")}), Board({Changed(Good, "id", "a b")}), Board({Lacking(Good, "rows")}),
 				Board({Changed(Good, "col", 8)}), Board({Changed(Good, "col", 0)}), Board({Changed(Good, "span", 0)}), Board({Changed(Good, "row", 61)}), Board({Changed(Good, "rows", 31)}), Board({Changed(Good, "row", "1")}), Board({Changed(Good, "text", "x")}), Board({Changed(Good, "title", std::string(101, 'x'))}),
 				Board({Lacking(Good, "model")}), Board({Changed(Good, "model", "")}), Board({Changed(Good, "model", "sale order")}), Board({Changed(Good, "how", "median")}), Board({Changed(Good, "tone", "pink")}), Board({Changed(Good, "period", "month")}), Board({Changed(Changed(Good, "date", "date_order"), "period", "decade")}),
-				Board({Changed(Good, "rules", FJsonDoc::array({"|"}))}), Board({Changed(Good, "rules", "x")}), Board({Changed(Good, "roles", FJsonDoc::array({"a b"}))}), Board({Lacking(Drawn, "by")}), Board({Changed(Drawn, "drawn", "radar")}), Board({Changed(Drawn, "part", "decade")}), Board({Changed(Drawn, "order", "up")}),
+				Board({Changed(Good, "rules", FJsonDoc::array({"|"}))}), Board({Changed(Good, "rules", "x")}), Board({Changed(Good, "roles", FJsonDoc::array({"a b"}))}), Board({Changed(Good, "from", 1.5)}), Board({Changed(Words("a"), "from", 7)}), Board({Lacking(Drawn, "by")}), Board({Changed(Drawn, "drawn", "radar")}), Board({Changed(Drawn, "part", "decade")}), Board({Changed(Drawn, "order", "up")}),
 				Board({Lacking(Listed, "fields")}), Board({Changed(Listed, "fields", FJsonDoc::array())}), Board({Changed(Listed, "fields", {"a", "b", "c", "d", "e", "f"})}), Board({Changed(Listed, "most", 2)}), Board({Changed(Listed, "most", 21)}), Board({Changed(Listed, "down", "yes")}), Board({Words("a", 1, {{"text", std::string(2001, 'x')}})})};
 			for (const FJsonDoc& Content : Wrong)
 			{
@@ -600,12 +623,12 @@ namespace
 				Board({}), Board({}, {}, "", ""), Board({}, {}, "", std::string(60, 'x')), Board({Changed(Orders, "col", 7)}), Board({Changed(Changed(Orders, "col", 12), "span", 1)}), Board({Changed(Orders, "row", 60)}), Board({Changed(Orders, "rows", 30)}), Board({Changed(Orders, "title", std::string(100, 'x'))}),
 				Board({Changed(Changed(Orders, "date", "date_order"), "period", "month")}), Board({Changed(Changed(Changed(Orders, "measure", "total_amount"), "how", "avg"), "tone", "danger")}), Board({Changed(Orders, "rules", One("state", "=", "sale"))}),
 				Board({Tile("a", "chart", {{"model", "sale.order"}, {"by", "date_order"}, {"part", "month"}, {"then_by", "state"}, {"drawn", "line"}, {"order", "desc"}})}), Board({Tile("a", "records", {{"model", "sale.order"}, {"fields", {"name", "partner_id", "state", "date_order", "user_id"}}, {"sort", "date_order"}, {"down", true}, {"most", 3}})}),
-				Board({Words("a", 1, {{"text", std::string(2000, 'x')}})}), Board(ManyWords(12))};
+				Board({Words("a", 1, {{"text", std::string(2000, 'x')}})}), Board(ManyWords(20))};
 			for (const FJsonDoc& Content : Right)
 			{
 				CHECK_EQ(Content.dump() + " " + World.Refused(Content), Content.dump() + " ");
 			}
-			CHECK_EQ(World.Of(World.Admin, "make_dashboard", {Board(ManyWords(13)).dump()}).Status, 422);
+			CHECK_EQ(World.Of(World.Admin, "make_dashboard", {Board(ManyWords(21)).dump()}).Status, 422);
 			CHECK_EQ(World.Of(World.Admin, "make_dashboard", {Board({}, {}, "", std::string(61, 'x')).dump()}).Status, 422);
 			CHECK_EQ(World.Of(World.Admin, "make_dashboard", {Board({Changed(Changed(Orders, "col", 12), "span", 2)}).dump()}).Status, 422);
 		});
@@ -625,7 +648,7 @@ namespace
 			const FJsonDoc Contacts = Tile("a", "number", {{"model", "res.partner"}});
 			const FJsonDoc Listed = Tile("a", "records", {{"model", "res.partner"}, {"fields", {"name"}}});
 			const FJsonDoc Drawn = Tile("a", "chart", {{"model", "sale.order"}, {"by", "state"}});
-			const std::vector<FJsonDoc> Gone{Changed(Contacts, "model", "no.such"), Changed(Contacts, "measure", "no_such"), Changed(Contacts, "measure", "name"), Changed(Contacts, "date", "name"), Changed(Contacts, "date", "no_such"), Changed(Contacts, "rules", One("no_such", "=", 1)), Changed(Contacts, "rules", One("t_key", "=", "x")),
+			const std::vector<FJsonDoc> Gone{Changed(Contacts, "model", "no.such"), Changed(Contacts, "measure", "no_such"), Changed(Contacts, "measure", "name"), Changed(Contacts, "measure", "__count"), Changed(Drawn, "measure", "__count"), Changed(Contacts, "date", "name"), Changed(Contacts, "date", "no_such"), Changed(Contacts, "rules", One("no_such", "=", 1)), Changed(Contacts, "rules", One("t_key", "=", "x")),
 			                                 Changed(Listed, "fields", {"name", "no_such"}), Changed(Listed, "fields", {"t_key"}), Changed(Listed, "sort", "no_such"), Changed(Drawn, "by", "no_such"), Changed(Drawn, "then_by", "no_such")};
 			for (const FJsonDoc& Shown : Gone)
 			{
@@ -647,7 +670,7 @@ namespace
 		Run("studio dashboards: everybody is told of the tiles they could ask for themselves, and of no other", []
 		{
 			const FBoardWorld World({"sale", "studio", "tboard"});
-			const std::vector<FJsonDoc> Items{CountOrders("orders", 1), Tile("worth", "number", {{"model", "res.partner"}, {"measure", "t_worth"}}, 3), Tile("rich", "number", {{"model", "res.partner"}, {"rules", One("t_worth", ">", 41)}}, 5), Tile("contacts", "records", {{"model", "res.partner"}, {"fields", {"name", "t_worth"}}}, 7),
+			const std::vector<FJsonDoc> Items{Changed(CountOrders("orders", 1), "from", 71), Tile("worth", "number", {{"model", "res.partner"}, {"measure", "t_worth"}}, 3), Tile("rich", "number", {{"model", "res.partner"}, {"rules", One("t_worth", ">", 41)}}, 5), Tile("contacts", "records", {{"model", "res.partner"}, {"fields", {"name", "t_worth"}}}, 7),
 			                                  Tile("people", "chart", {{"model", "res.users"}, {"by", "login"}}, 9), Tile("sorted", "records", {{"model", "res.partner"}, {"fields", {"name"}}}, 11)};
 			const int64_t Dashboard = World.Shown(Board(Items));
 			for (const auto& [Name, Who] : World.People())
@@ -659,7 +682,7 @@ namespace
 					CHECK_EQ(Name + " " + Id + (Has(Told, "title of " + Id) ? " told" : " not told"), Name + " " + Id + (CanAsk(Who, Shown) ? " told" : " not told"));
 				}
 				CHECK_EQ(Name + (Has(Told, "t_worth") ? " told" : " not told"), Name + (CanAsk(Who, Items[1]) ? " told" : " not told"));
-				CHECK(!Has(Told, "\"id\"") && !Has(Told, "\"roles\""));
+				CHECK(!Has(Told, "\"id\"") && !Has(Told, "\"roles\"") && !Has(Told, "\"from\""));
 			}
 			CHECK(Has(Whole(Reading(World.Seller, Dashboard)), "title of worth"));
 			const std::string ForNia = Whole(Reading(World.NoRole, Dashboard));
@@ -781,12 +804,189 @@ namespace
 				{
 					Items.push_back(Shown);
 				}
-				if (Items.size() == 12)
+				if (Items.size() == 20)
 				{
 					Compare();
 				}
 			}
 			Compare();
+		});
+	}
+
+	// A table of contacts by their names, or of orders by their state, with whatever else is said of it.
+	FJsonDoc Table(const std::string& Id, const FJsonDoc& More = FJsonDoc::object(), int Row = 1)
+	{
+		FJsonDoc Out = Tile(Id, "table", {{"model", "res.partner"}, {"by", "name"}, {"values", {"__count"}}}, Row);
+		Out.update(More);
+		return Out;
+	}
+
+	void TableTests()
+	{
+		Run("studio dashboards: a table says what stands along its sides and what is counted, once each", []
+		{
+			const FBoardWorld World;
+			const FJsonDoc Orders = Table("a", {{"model", "sale.order"}, {"by", "state"}});
+			const auto With = [&](const FJsonDoc& More)
+			{
+				FJsonDoc Out = Orders;
+				Out.update(More);
+				return Out;
+			};
+			const FJsonDoc Dates{{"by", "date_order"}, {"part", "month"}, {"across", "date_order"}, {"across_part", "year"}};
+			for (const FJsonDoc& Shown : std::vector<FJsonDoc>{Orders, With(Dates), With({{"across", ""}, {"order", "name"}, {"how", "avg"}}), With({{"across", "partner_id"}, {"values", {"__count", "total_amount", "amount"}}, {"order", "asc"}, {"how", "max"}, {"date", "date_order"}, {"period", "year"}})})
+			{
+				CHECK_EQ(Shown.dump() + " " + World.Refused(Board({Shown})), Shown.dump() + " ");
+			}
+			const std::vector<FJsonDoc> Wrong{Lacking(Orders, "by"), Changed(Orders, "by", ""), Lacking(Orders, "values"), Changed(Orders, "values", FJsonDoc::array()), Changed(Orders, "values", "__count"), Changed(Orders, "values", {"a", "b", "c", "d"}), Changed(Orders, "values", {"__count", "total_amount", "__count"}), Changed(Orders, "across", "state"), With({{"across", "state"}, {"part", "month"}}), Changed(With(Dates), "across_part", "month"), Lacking(With(Dates), "part"), Lacking(With(Dates), "across_part"), Changed(With(Dates), "across_part", "decade"), Changed(Orders, "order", "desc"), Changed(Orders, "how", "median"), Changed(Orders, "measure", "total_amount"), Changed(Orders, "then_by", "partner_id"), Changed(CountOrders(), "values", {"__count"})};
+			for (const FJsonDoc& Shown : Wrong)
+			{
+				CHECK_EQ(Shown.dump() + (World.Refused(Board({Shown})).empty() ? " taken" : " refused"), Shown.dump() + " refused");
+			}
+			CHECK_EQ(World.Refused(Board({Changed(Orders, "values", {"__count", "__count"})})), std::string("Tile 1: \"values\" cannot be \"__count\"."));
+			CHECK_EQ(World.Refused(Board({Changed(Orders, "across", "state")})), std::string("Tile 1: \"across\" cannot be \"state\"."));
+			// Along both sides the same word needs two parts of a date, and what is no date has none.
+			for (const FJsonDoc& More : std::vector<FJsonDoc>{{{"by", "state"}, {"part", "month"}, {"across", "state"}, {"across_part", "year"}}, {{"values", {"name"}}}, {{"values", {"__count", "date_order"}}, {"how", "max"}}, {{"values", {"no_such"}}}, {{"across", "no_such"}}, {{"across", "partner_id.name"}}, {{"by", "partner_id.name"}}})
+			{
+				CHECK_EQ(More.dump() + " " + World.Refused(Board({With(More)})), More.dump() + " Tile 1: what it is to show is not there.");
+			}
+		});
+
+		Run("studio dashboards: a table is there for those alone who may ask for each of its sides and each of its numbers, and names nobody else the others", []
+		{
+			const FBoardWorld World({"sale", "studio", "tboard"});
+			const std::vector<FJsonDoc> Items{Table("plain", {{"across", "t_calls"}, {"values", {"__count", "t_calls", "t_visits"}}}, 1), Table("by", {{"by", "t_worth"}}, 3), Table("since", {{"by", "t_since"}, {"part", "month"}}, 5), Table("across", {{"across", "t_worth"}}, 7), Table("later", {{"across", "t_since"}, {"across_part", "year"}}, 9), Table("only", {{"values", {"t_worth"}}}, 11),
+			                                  Table("first", {{"values", {"t_worth", "__count", "t_calls"}}}, 13), Table("second", {{"values", {"__count", "t_worth", "t_calls"}}}, 15), Table("third", {{"values", {"__count", "t_calls", "t_worth"}}}, 17), Table("rules", {{"rules", One("t_worth", ">", 41)}}, 19), Table("away", {{"rules", One("parent_id.t_worth", ">", 41)}}, 21), Table("during", {{"date", "t_since"}, {"period", "month"}}, 23)};
+			const int64_t Dashboard = World.Shown(Board(Items));
+			std::vector<std::pair<std::string, Server::FHeaders>> People = World.People();
+			People.emplace_back("colleague", World.Colleague()); // is told of contacts, and not of what is for sellers
+			for (const auto& [Name, Who] : People)
+			{
+				const std::string Told = Whole(Reading(Who, Dashboard));
+				for (const FJsonDoc& Shown : Items)
+				{
+					const std::string Id = Shown["id"].get<std::string>();
+					CHECK_EQ(Name + " " + Id + (Has(Told, "title of " + Id + "\"") ? " told" : " not told"), Name + " " + Id + (CanAsk(Who, Shown) ? " told" : " not told"));
+				}
+			}
+			CHECK_EQ(TilesFor(World.Seller, Dashboard), std::string("plain 1, by 3, since 5, across 7, later 9, only 11, first 13, second 15, third 17, rules 19, away 21, during 23"));
+			CHECK_EQ(TilesFor(People.back().second, Dashboard), std::string("plain 1"));
+			const std::string Told = Whole(Reading(People.back().second, Dashboard));
+			CHECK(!Has(Told, "t_worth") && !Has(Told, "t_since") && !Has(Told, "41"));
+		});
+
+		Run("studio dashboards: a table follows what is there for its reader, and is not told of the rest", []
+		{
+			const FBoardWorld World({"sale", "studio", "tboard"});
+			const std::vector<FJsonDoc> Filters{Filter("fsince", "date"), Filter("fword", "text"), Filter("fabove", "date")};
+			const int64_t Dashboard = World.Shown(Choosing(Filters, {Following(Table("a"), {{"fsince", "t_since"}, {"fword", "name"}, {"fabove", "parent_id.t_since"}})}));
+			const auto Followed = [&](const Server::FHeaders& Who)
+			{ return Reading(Who, Dashboard).Body["items"][0]["follows"].size(); };
+			CHECK_EQ(Followed(World.Seller), 3u);
+			const Server::FHeaders Colleague = World.Colleague();
+			CHECK_EQ(Followed(Colleague), 1u);
+			CHECK(!Has(Whole(Reading(Colleague, Dashboard)), "t_since"));
+		});
+	}
+
+	// A number worked out of the one called `First`, and of what else is said: "second" or "number".
+	FJsonDoc Sum(const std::string& Id, const std::string& First, const FJsonDoc& More, int Row = 1)
+	{
+		FJsonDoc Out = Tile(Id, "sum", {{"first", First}, {"how", "plus"}}, Row);
+		Out.update(More);
+		return Out;
+	}
+	// The ids somebody is told on a dashboard, in the order of its tiles; "-" for a tile without one.
+	std::string IdsFor(const Server::FHeaders& Who, int64_t Dashboard)
+	{
+		const FJsonDoc Told = Reading(Who, Dashboard).Body;
+		std::string Out;
+		for (const FJsonDoc& Shown : Told["items"])
+		{
+			Out += (Out.empty() ? "" : " ") + (Shown.contains("id") ? Shown["id"].get<std::string>() : "-");
+		}
+		return Out;
+	}
+
+	void SumTests()
+	{
+		Run("studio dashboards: a number is worked out of one on the same dashboard and another, or one that is typed", []
+		{
+			const FBoardWorld World;
+			const auto Refused = [&](const FJsonDoc& One)
+			{ return World.Refused(Board({One, CountOrders("n", 3), CountOrders("m", 5), Words("w", 7), Tile("c", "chart", {{"model", "sale.order"}, {"by", "state"}}, 9)})); };
+			for (const FJsonDoc& More : std::vector<FJsonDoc>{{{"second", "m"}}, {{"second", "n"}, {"how", "minus"}}, {{"number", "0"}}, {{"number", "0"}, {"how", "times"}}, {{"number", "123456789012.25"}, {"how", "divided"}}, {{"number", "0.01"}, {"how", "percent"}, {"goal", "50"}, {"less", true}, {"tone", "info"}}, {{"second", "m"}, {"number", ""}}})
+			{
+				CHECK_EQ(More.dump() + " " + Refused(Sum("s", "n", More)), More.dump() + " ");
+			}
+			const FJsonDoc Whole = Sum("s", "n", {{"second", "m"}});
+			for (const FJsonDoc& Wrong : std::vector<FJsonDoc>{Lacking(Whole, "how"), Lacking(Whole, "first"), Changed(Whole, "first", ""), Changed(Whole, "how", ""), Changed(Whole, "how", "average"), Changed(Whole, "model", "sale.order"), Changed(Whole, "against", "before"), Changed(Whole, "goal", "0"), Changed(Whole, "second", 5)})
+			{
+				CHECK_EQ(Wrong.dump() + (Refused(Wrong).empty() ? " taken" : " refused"), Wrong.dump() + " refused");
+			}
+			CHECK_EQ(Refused(Lacking(Whole, "second")), std::string("Tile 1: \"second\" cannot be \"\"."));
+			CHECK_EQ(Refused(Changed(Whole, "number", "5")), std::string("Tile 1: \"second\" cannot be \"m\"."));
+			for (const FJsonDoc& Other : std::vector<FJsonDoc>{{{"second", "gone"}}, {{"second", "w"}}, {{"second", "c"}}, {{"first", "gone"}, {"number", "5"}}, {{"first", "w"}, {"number", "5"}}})
+			{
+				CHECK_EQ(Other.dump() + " " + Refused(Sum("s", "n", Other)), Other.dump() + " Tile 1: a number it is worked out from is not on this dashboard.");
+			}
+			for (const FJsonDoc& Typed : std::vector<FJsonDoc>{{{"number", "x"}}, {{"number", "-1"}}, {{"number", "1234567890123"}}, {{"number", "1.234"}}, {{"number", "1e3"}}, {{"number", "0"}, {"how", "divided"}}, {{"number", "0.00"}, {"how", "percent"}}})
+			{
+				CHECK_EQ(Typed.dump() + " " + Refused(Sum("s", "n", Typed)), Typed.dump() + " Tile 1: type a number with at most 12 digits and 2 decimals.");
+			}
+		});
+
+		Run("studio dashboards: no number is worked out of itself, however long the way round is, and a long way without a circle is taken", []
+		{
+			const FBoardWorld World;
+			const auto Says = [](int Nth)
+			{ return "Tile " + std::to_string(Nth) + " is worked out from itself. Choose another number."; };
+			CHECK_EQ(World.Refused(Board({CountOrders("n"), Sum("a", "a", {{"number", "1"}}, 3)})), Says(2));
+			CHECK_EQ(World.Refused(Board({CountOrders("n"), Sum("a", "n", {{"second", "b"}}, 3), Sum("b", "a", {{"number", "1"}}, 5)})), Says(2));
+			// One that only leads into a circle is not the one that is named.
+			CHECK_EQ(World.Refused(Board({Sum("into", "a", {{"number", "1"}}, 1), Sum("a", "b", {{"number", "1"}}, 3), Sum("b", "a", {{"number", "1"}}, 5)})), Says(2));
+			// Each is twice the one before it: gone through part by part that would be half a million ways.
+			std::vector<FJsonDoc> Chain{CountOrders("s0")};
+			for (int Nth = 1; Nth < 20; ++Nth)
+			{
+				const std::string Before = "s" + std::to_string(Nth - 1);
+				Chain.push_back(Sum("s" + std::to_string(Nth), Before, {{"second", Before}}, 1 + (2 * Nth)));
+			}
+			CHECK_EQ(World.Refused(Board(Chain)), std::string());
+			CHECK_EQ(TilesFor(World.NoRole, World.Shown(Board(Chain))), std::string()); // it all rests on orders, which are not for them
+			Chain[1]["second"] = "s19";
+			CHECK_EQ(World.Refused(Board(Chain)), Says(2));
+		});
+
+		Run("studio dashboards: a number is there for those alone who get all it is worked out of, and nothing tells the others that something is hidden", []
+		{
+			const FBoardWorld World({"sale", "studio", "tboard"});
+			const FJsonDoc Contacts = Tile("contacts", "number", {{"model", "res.partner"}}, 1);
+			const FJsonDoc Open = Sum("open", "contacts", {{"number", "2"}, {"how", "times"}}, 3);
+			const std::vector<FJsonDoc> Items{Contacts, Open, Sum("through", "both", {{"number", "1"}}, 5), Sum("both", "contacts", {{"second", "worth"}}, 7), Tile("worth", "number", {{"model", "res.partner"}, {"measure", "t_worth"}}, 9), Tile("led", "number", {{"model", "res.partner"}, {"roles", Managers()}}, 11), Sum("lead", "led", {{"second", "contacts"}}, 13), Sum("kept", "contacts", {{"number", "1"}, {"roles", Managers()}}, 15), Sum("onkept", "kept", {{"second", "open"}}, 17)};
+			const int64_t Dashboard = World.Shown(Board(Items));
+			const Server::FHeaders Colleague = World.Colleague(); // is told of contacts, and not of what they are worth
+			CHECK_EQ(TilesFor(Colleague, Dashboard), std::string("contacts 1, open 3"));
+			CHECK_EQ(Whole(Reading(Colleague, Dashboard)), Whole(Reading(Colleague, World.Shown(Board({Contacts, Open})))));
+			CHECK_EQ(TilesFor(World.Seller, Dashboard), std::string("contacts 1, open 3, through 5, both 7, worth 9"));
+			// The ids are those that a number of theirs is worked out of, and no others.
+			CHECK_EQ(IdsFor(Colleague, Dashboard), std::string("contacts -"));
+			CHECK_EQ(IdsFor(World.Seller, Dashboard), std::string("contacts - - both worth"));
+			CHECK_EQ(IdsFor(World.Seller, World.Shown(Board({Contacts, Words("w", 3)}))), std::string("- -"));
+			CHECK_EQ(TilesFor(World.NoRole, Dashboard), std::string());
+		});
+
+		Run("studio dashboards: the maker is told of a number that is lost with what it was worked out of", []
+		{
+			const FBoardWorld World;
+			const FJsonDoc Content = Board({Sum("twice", "share", {{"number", "2"}, {"how", "times"}}, 1), CountOrders("orders", 3), Tile("people", "number", {{"model", "res.users"}}, 5), Sum("share", "orders", {{"second", "people"}, {"how", "divided"}}, 7), Sum("others", "people", {{"number", "1"}, {"how", "minus"}}, 9)});
+			const int64_t Dashboard = World.Shown(Content);
+			CHECK_EQ(TilesFor(World.Admin, Dashboard), std::string("twice 1, orders 3, people 5, share 7, others 9"));
+			Leave("sale");
+			CHECK_EQ(TilesFor(World.Admin, Dashboard), std::string("people 1, others 3"));
+			CHECK_EQ(SaidIn(CallOf(World.Admin, Versions, "lost_in_dashboard", {Dashboard, Content.dump()})).dump(), std::string(R"(["twice","orders","share"])"));
+			CHECK_EQ(PublishContent(World.Admin, Versions, Dashboard, Changed(Content, "name", "Later")), std::string());
+			CHECK(Install({"sale"}));
 		});
 	}
 
@@ -1209,6 +1409,8 @@ namespace
 		FollowingTests();
 		CopyTests();
 		ReaderTests();
+		TableTests();
+		SumTests();
 		EditorTests();
 		MenuTests();
 		LeavingTests();

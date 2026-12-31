@@ -1,13 +1,15 @@
 // What each kind of tile asks the server for, and what is made of the answers. A tile is asked for by the browser of whoever looks
 // at it, as any list or chart is: the server answers with that person's rights, and nothing here knows of anybody else's.
 import { OTHERS, SERIES, readChart } from '@client/charts/chart.js'
-import { COUNT, dimensionFrom, groupOf } from '@client/charts/measures.js'
+import { dimensionFrom, groupOf } from '@client/charts/measures.js'
 import { and, dated } from '@client/shared/domain.js'
 import { t } from '@client/shared/texts.js'
-import { hashOf, routeOf } from '@client/shared/trail.js'
+import { NOTHING, hashOf, routeOf } from '@client/shared/trail.js'
 import { firstMenuOf } from '@client/shared/store.js'
 import { conditionsOf } from './chosen.js'
+import { isAddedUp, measureOf, totalOf } from './measured.js'
 import { ANY, between, comparedWith, periodDomain } from './periods.js'
+import { readTable } from './table.js'
 
 export const LISTED = 5 // records a list shows where nothing else is said
 const MOST_AT_ONCE = 4 // questions of all tiles of a page that are on their way together: a page of charts must not keep others waiting
@@ -58,20 +60,6 @@ export function questionOf(tile, fields, today, picked = []) {
   const isCut = others.some((one) => one.kind === 'date' && one.field === time.field && one.value !== ANY)
   return { time, isCut, during, domain: during(time ? periodDomain(fields[time.field], time.value, today) : []) }
 }
-
-// What is measured, as charts know it: how many there are, or a number that is added up in some way.
-export function measureOf(tile, fields) {
-  if (!tile.measure) {
-    return { name: COUNT, label: t('How many'), field: null }
-  }
-  const field = fields[tile.measure]
-  if (!field) {
-    throw new Error(t('Could not be read.'))
-  }
-  return { name: tile.measure, label: field.label, field }
-}
-const isAddedUp = (tile) => !tile.measure || !tile.how || tile.how === 'sum'
-const totalOf = (tile) => (tile.measure ? `${tile.measure}:${tile.how || 'sum'}` : COUNT)
 
 // One place of a chart: what it is grouped by, and the group of each.
 const placeOf = (dimensions, keys) => JSON.stringify([dimensions.map((one) => one.text), keys])
@@ -155,7 +143,7 @@ async function readRecords(ask, tile, fields, { domain }) {
   return { records, columns }
 }
 
-const READERS = { number: readNumber, chart: readBars, records: readRecords }
+const READERS = { number: readNumber, chart: readBars, table: readTable, records: readRecords }
 // `ask(action, body)`: a question about the tile's model; `picked`: what a reader chose of what it follows.
 export const readTile = (ask, tile, fields, today, picked) => READERS[tile.type](ask, tile, fields, questionOf(tile, fields, today, picked), today)
 
@@ -168,8 +156,9 @@ export const askedBy = (tile) => JSON.stringify(Object.entries(tile).filter(([ke
 export const WHY_LOST = t('Its app may not be installed, or you may not see what it is about. Those who may see it still do.')
 
 // The address of the records behind a tile, or of one of them, in the first entry of the menu that lists such records; empty where
-// the person has none.
-export function addressOf(menus, tile, domain, words, record = '') {
+// the person has none. What that entry begins with is taken off: the tile counted without it. `more`: what
+// the address says besides, as pivotOf in table.js.
+export function addressOf(menus, tile, domain, words, record = '', more = {}) {
   const found = firstMenuOf(menus, tile.model)
-  return found ? hashOf(routeOf({ action: found.action, record, links: [], from: null }, { m: found.root, ...(domain.length ? { d: JSON.stringify(domain), dn: words } : {}) })) : ''
+  return found ? hashOf(routeOf({ action: found.action, record, links: [], from: null }, { m: found.root, ...(record ? {} : { f: NOTHING }), ...(domain.length ? { d: JSON.stringify(domain), dn: words } : {}), ...more })) : ''
 }

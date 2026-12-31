@@ -3,7 +3,7 @@
 import { shallowRef, watch } from 'vue'
 
 import { fieldsOf } from '@client/shared/exchange.js'
-import { choicesOf, completed } from './chosen.js'
+import { choicesOf, completed, isCounted } from './chosen.js'
 import { fewAtOnce } from './reading.js'
 
 export const MOST_FILTERS = 5 // as the server has it (DashboardContent.h)
@@ -26,7 +26,6 @@ export function proposedField(filter, tile, fields, name = '') {
   return filter.kind === 'choice' || filter.kind === 'text' ? fits.find((one) => one === name) || '' : fits.find((one) => one === tile.date) || fits[0] || ''
 }
 
-export const isCounted = (tile) => tile.type !== 'words'
 const lineOf = (tile, id) => (tile.follows || []).find((line) => line.filter === id)
 // The tile as it follows a filter by a field; '' for not at all.
 export function following(tile, id, field) {

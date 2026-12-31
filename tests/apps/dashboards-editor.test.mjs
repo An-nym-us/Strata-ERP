@@ -1,6 +1,6 @@
 // Tests the side of Studio for dashboards (apps/studio/editor/src/dashboards): what a new tile shows and where it goes, what moves up
-// when one is taken off, what a draft is said to change, and that no number is cut. More of it is in studio-editor.test.mjs. The
-// server is pretended. Run by itself: node --import ./client/tests/client-loader.mjs --test tests/apps/dashboards-editor.test.mjs
+// when one is taken off and what goes with it, what a draft is said to change, and that no number is cut. More of it is in
+// studio-editor.test.mjs. The server is pretended. Run by itself: node --import ./client/tests/client-loader.mjs --test tests/apps/dashboards-editor.test.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { beforeEach, mock, test } from 'node:test'
@@ -16,6 +16,7 @@ const { answer, state } = await import('@client/shared/store.js')
 const { fitting, newId, newTile, rulesOf, tellingFields } = await import('../../apps/studio/editor/src/dashboards/choices.js')
 const { canFollow, furtherFields, hasTimeBefore, offeredFor, proposedField } = await import('../../apps/studio/editor/src/dashboards/filters.js')
 const { firstRoom, withoutTile } = await import('../../apps/studio/editor/src/dashboards/places.js')
+const { leftAtStart } = await import('../../apps/studio/editor/src/dashboards/starting.js')
 const { side } = await import('../../apps/studio/editor/src/dashboards/side.js')
 const { sentences } = await import('../../apps/studio/editor/src/dashboards/words.js')
 
@@ -42,6 +43,7 @@ const groupsOf = ({ groupby: [by], limit }) => {
 }
 
 const tileAt = (id, col, row, span = 4, rows = 2) => ({ id, type: 'words', text: id, col, row, span, rows })
+const numberAt = (more = {}) => ({ id: 'n1', type: 'number', title: 'Sold', model: 'sale.order', col: 1, row: 1, span: 3, rows: 3, ...more })
 const places = (items) => items.map(({ id, col, row }) => `${id} ${col}/${row}`).join(', ')
 
 beforeEach(() => {
@@ -126,6 +128,67 @@ test('the rules of a screen are taken over only where the server would take them
   assert.deepEqual([rulesOf({ domain: [], domain_text: '[]' }), rulesOf({})], [[], []], 'all are listed')
 })
 
+// The search view of orders, as the server sends it: what it can say without knowing who asks it says as JSON as well.
+const SEARCH = `<search>
+  <filter name="draft" string="Quotations" domain="[('state','=','draft')]" domain-json='[["state","=","draft"]]'/>
+  <filter name="sent" string="Sent" domain="[('state','=','sent')]" domain-json='[["state","=","sent"]]'/>
+  <separator/>
+  <filter name="due" string="Due" domain="[('day','&lt;','today')]" domain-json='[["day","&lt;","today"]]'/>
+  <separator/>
+  <filter name="mine" string="My Orders" domain="[('buyer_id','=',uid)]"/>
+  <filter name="when" string="Ordered" date="day"/>
+  <filter name="by_state" string="State" context="{'group_by': 'state'}" context-json='{"group_by": "state"}'/>
+</search>`
+// Pretends the windows with these numbers; the client keeps what it knows of one, so each test has numbers of its own.
+function pretendScreens(actions) {
+  const { model } = api
+  const asks = []
+  api.action = async (id) => ({ id, res_model: 'sale.order', view_mode: ['list'], views: [], search_view_id: id, domain: [], domain_text: '[]', context: {}, context_text: '{}', ...actions[id] })
+  api.model = async (name, action, body) => {
+    asks.push([action, body.domain])
+    return action === 'get_views' ? { fields: FIELDS, views: { search: { id: 1, arch: SEARCH } } } : model(name, action, body)
+  }
+  return asks
+}
+
+test('a tile about a screen counts what is seen when that is opened: its filters come along as rules, and what cannot be one is named', async () => {
+  const board = await opened()
+  const [draft, sent, due] = [['state', '=', 'draft'], ['state', '=', 'sent'], ['day', '<', 'today']]
+  const isSold = ['state', '!=', 'cancel']
+  const many = Array.from({ length: 50 }, () => isSold)
+  const on = (...names) => ({ context: Object.fromEntries(names.map((name) => [`search_default_${name}`, 1])) })
+  const actions = {
+    201: [on('draft'), [draft], ''],
+    202: [{ ...on('draft'), domain: [isSold] }, [isSold, draft], ''],
+    203: [on('sent', 'draft', 'due'), ['|', sent, draft, due], ''],
+    204: [on('draft', 'mine'), [draft], 'My Orders'],
+    205: [on('by_state', 'gone'), [], ''],
+    206: [{ context: { search_default_when: 'month' } }, ['&', ['day', '>=', 'today =1d'], ['day', '<', 'today =1d +1m']], ''],
+    207: [{ context: { search_default_buyer_id: 7, search_default_draft: 0 } }, [['buyer_id', 'in', [7]]], ''],
+    208: [{ context: null, context_text: "{'search_default_draft': 1, 'search_default_buyer_id': uid, 'default_x': active_id}" }, [draft], 'buyer_id'],
+    209: [{ ...on('draft', 'due'), domain: many }, many, 'Quotations, Due'],
+    210: [on('mine'), [], 'My Orders'],
+  }
+  pretendScreens(Object.fromEntries(Object.entries(actions).map(([id, [said]]) => [id, said])))
+  await inTurn(Object.entries(actions), async ([id, [, rules, left]]) => {
+    await board.add('number')
+    await board.addAbout({ ...ORDERS, action: Number(id) })
+    assert.deepEqual([board.tile.rules || [], board.tile.from, (await leftAtStart(Number(id))).join(', ')], [rules, Number(id), left], id)
+    board.takeOff()
+  })
+})
+
+test('what a new chart shows by itself is chosen among the records the screen begins with, whatever day it names', async () => {
+  const board = await opened()
+  values = { arrival: 1, state: 3 }
+  const asks = pretendScreens({ 221: { context: { search_default_due: 1 } } })
+  await board.add('chart')
+  await board.addAbout({ ...ORDERS, action: 221 })
+  const domains = asks.filter(([action]) => action === 'read_group').map(([, domain]) => domain[0][2])
+  assert.ok(domains.length === 2 && domains.every((day) => /^\d{4}-\d\d-\d\d$/u.test(day)), String(domains))
+  assert.deepEqual([...board.tile.rules], [['day', '<', 'today']], 'the tile keeps the word: tomorrow it is another day')
+})
+
 // ---- where tiles go ----
 
 test('a new tile takes the first place that is large enough', async () => {
@@ -172,9 +235,62 @@ test('taking a tile off and closing the hole are one step, which can be taken ba
   assert.deepEqual([board.items.length, state.message], [0, null], 'where nothing moved nothing is said')
 })
 
+test('taking off a number others are worked out of asks first, and takes all of them off in one step', async () => {
+  const sumOf = (id, row, more) => ({ ...tileAt(id, 1, row), type: 'sum', title: id.toUpperCase(), first: 'n', how: 'plus', number: '1', text: undefined, ...more })
+  const number = { ...tileAt('n', 1, 1), type: 'number', model: 'sale.order' }
+  const items = [number, sumOf('s', 3), tileAt('w', 1, 5)]
+  const board = await opened(items)
+  const takesOff = async (id, says) => {
+    board.pick(id)
+    const done = board.takeOff()
+    const { title, go } = state.question
+    state.question.reply(says)
+    await done
+    return [title, go, places(board.items)]
+  }
+  assert.deepEqual(await takesOff('n', false), ['“S” is worked out from it. Take both off?', 'Take both off', places(items)])
+  assert.deepEqual([board.picked, board.draft.done.length], ['n', 0], 'nothing was done')
+  assert.deepEqual((await takesOff('n', true)).at(-1), 'w 1/1')
+  assert.equal(board.draft.done.length, 1)
+  await answer('undo')
+  assert.equal(places(board.items), places(items))
+  board.pick('s')
+  board.takeOff()
+  assert.deepEqual([state.question, places(board.items)], [null, 'n 1/1, w 1/3'], 'nothing is made of the sum')
+  // Further away as well, and each by its name.
+  const more = await opened([number, sumOf('s', 3), sumOf('t', 5, { first: 's' })])
+  more.pick('n')
+  more.takeOff()
+  assert.deepEqual([state.question.title, state.question.go], ['These are worked out from it: “S”, “T”. Take all of them off?', 'Take all off'])
+  state.question.reply(false)
+  // What was done while it was asked is not taken back by the answer.
+  more.pick('n')
+  const done = more.takeOff()
+  more.pick('t')
+  more.say({ title: 'Other' })
+  state.question.reply(true)
+  await done
+  assert.equal(more.items.length, 3)
+})
+
+test('a new number that is worked out is made of what stands there, and none is made of nothing', async () => {
+  const board = await opened([tileAt('w', 1, 1)])
+  await board.add('sum')
+  assert.equal(board.items.length, 1)
+  const filled = await opened([numberAt(), numberAt({ id: 'n2', col: 4 })])
+  await filled.add('sum')
+  const { first, how, second, col, row } = filled.tile
+  assert.deepEqual([first, how, second, col, row], ['n1', 'plus', 'n2', 7, 1])
+  filled.lost = ['n1', 'n2', filled.tile.id]
+  filled.pick('n1')
+  filled.say({ title: 'Sold so far' })
+  assert.equal(filled.lost.length, 3, 'it is called something else only')
+  filled.say({ model: 'sale.report' })
+  assert.deepEqual(filled.lost, ['n2'], 'what is worked out of it is tried again as well')
+})
+
 // ---- what a number is held against ----
 
-const numberAt = (more = {}) => ({ id: 'n1', type: 'number', title: 'Sold', model: 'sale.order', col: 1, row: 1, span: 3, rows: 3, ...more })
 const contentOf = (board) => JSON.parse(JSON.stringify(board.draft.content))
 
 test('a number grows with its lines, in the same step of undo, and never shrinks what somebody made higher', async () => {
@@ -254,6 +370,27 @@ test('what is wrong with the goal of one tile is not said of the next one', asyn
   board.pick('n2')
   await settlePromises(20)
   assert.deepEqual([panel.isNoGoal.value, panel.goal.value], [false, ''])
+})
+
+test('the panel names the screen a tile is made from, and where that is not known the kind of its records and no screen', async () => {
+  const entry = (id, name) => ({ id, name, action: { model: 'ir.actions.act_window', id, res_model: 'sale.order' }, children: [] })
+  state.menus = [{ id: 1, name: 'Sales', children: [entry(231, 'My Orders'), entry(232, 'All Orders'), entry(233, 'Customers'), entry(233, 'Vendors')] }]
+  const board = await opened([numberAt({ from: 232 }), numberAt({ id: 'old', col: 5 }), numberAt({ id: 'gone', col: 9, from: 999 }), tileAt('w', 1, 9), numberAt({ id: 'two', col: 5, row: 9, from: 233 })])
+  pretendScreens({ 232: { context: { search_default_mine: 1 } }, 233: { context: { search_default_mine: 1 } } })
+  api.describe = async (model) => ({ description: `Kind of ${model}` })
+  board.pick('n1')
+  const panel = await panelOf(board)
+  const about = async (id) => {
+    board.pick(id)
+    await settlePromises(60)
+    return [panel.source.value.name, ...panel.source.value.left]
+  }
+  assert.deepEqual([await about('n1'), await about('old'), await about('gone'), await about('w')], [['Sales / All Orders', 'My Orders'], ['Kind of sale.order'], ['Kind of sale.order'], ['']])
+  assert.deepEqual(await about('two'), ['Kind of sale.order', 'My Orders'], 'two entries open the same screen, and it is not known which was chosen')
+  api.describe = async () => {
+    throw new Error('not for you')
+  }
+  assert.deepEqual([await about('old'), await about('n1')], [[''], ['Sales / All Orders', 'My Orders']])
 })
 
 test('the panel says by which fields a tile can follow, and keeps one that is gone or further away in sight', async () => {
@@ -417,9 +554,9 @@ test('what is another in a tile is said by name', () => {
 })
 
 test('every choice of the panel is told of when it changes', () => {
-  const panel = readFileSync(new URL('../../apps/studio/editor/src/dashboards/EditTile.vue', import.meta.url), 'utf8')
+  const panel = ['EditTile', 'EditTable', 'EditSum'].map((name) => readFileSync(new URL(`../../apps/studio/editor/src/dashboards/${name}.vue`, import.meta.url), 'utf8')).join('\n')
   const keys = new Set([...panel.matchAll(/board\.say\(\{ ?([^}]*)\}/gu)].flatMap(([, said]) => [...said.matchAll(/(?:^|, )([a-z_]+)(?=[:,]| *$)/gu)].map(([, key]) => key)))
-  assert.ok(keys.size > 14, [...keys].join())
+  assert.ok(keys.size > 20 && ['across', 'across_part', 'values', 'first', 'second', 'number'].every((key) => keys.has(key)), [...keys].join())
   const tile = tileAt('a', 1, 1)
   for (const key of keys) {
     const contents = [tile, { ...tile, [key]: ['x'] }].map((one) => ({ name: '', place: '', roles: [], items: [one] }))

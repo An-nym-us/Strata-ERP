@@ -1,4 +1,4 @@
-// What a tile can be made of: the four kinds, the records there are to count, and which of their fields fit where. The server refuses
+// What a tile can be made of: its kinds, the records there are to count, and which of their fields fit where. The server refuses
 // what does not; this only offers what will do.
 import { COUNT, dimensionFrom, dimensionsOf, measuresOf } from '@client/charts/measures.js'
 import { session } from '@client/server/api.js'
@@ -6,20 +6,26 @@ import { firstInTurn, inTurn } from '@client/shared/in-turn.js'
 import { t } from '@client/shared/texts.js'
 import { fitted } from '../kit/grid.js'
 import { screensOf } from '../screens/buttons.js'
+import { isNumber } from './sums.js'
 
-export const MOST_TILES = 12 // as the server has it (DashboardContent.h)
+export const MOST_TILES = 20 // as the server has it (DashboardContent.h)
 export const MOST_COLUMNS = 5
+export const MOST_VALUES = 3 // numbers in a cell of a table
 export const MOST_RULES = 50 // their parts, as the database is asked
 
 // By their words, with their icons and how large a new one is.
 export const KINDS = [
   { type: 'number', icon: 'number', label: t('A number'), hint: t('How many, or how much'), span: 3, rows: 3 },
   { type: 'chart', icon: 'bars', label: t('A chart'), hint: t('Bars, a line or a pie'), span: 6, rows: 8 },
+  { type: 'table', icon: 'wall', label: t('A table'), hint: t('Numbers by two things'), span: 8, rows: 9 },
   { type: 'records', icon: 'menu', label: t('A short list'), hint: t('The first or the latest few'), span: 6, rows: 7 },
+  { type: 'sum', icon: 'numbers', label: t('Worked out'), hint: t('Out of other numbers on this dashboard'), span: 3, rows: 3 },
   { type: 'words', icon: 'words', label: t('Words'), hint: t('A heading or a note'), span: 4, rows: 3 },
 ]
 export const kindOf = (tile) => KINDS.find((kind) => kind.type === tile.type)
 export const calledSo = (tile) => (tile.title || '').trim() || kindOf(tile).label
+// How a number of each record is made one for all of them.
+export const HOWS = [['', t('Added up')], ['avg', t('The average')], ['min', t('The smallest')], ['max', t('The largest')]]
 
 // The records one can count, by the menus people know: [{ model, action, name: "Sales / Orders", label: "Orders" }], every screen that
 // lists some, as two of the same records may list others of them.
@@ -35,7 +41,7 @@ const COMPARES = ['=', '!=', '<', '<=', '>', '>=', 'ilike', 'not ilike', '=ilike
 const isPlain = (value) => ['string', 'number', 'boolean'].includes(typeof value)
 const isCompared = (how, value) => COMPARES.includes(how) && (how.endsWith('in') ? Array.isArray(value) && value.every(isPlain) : isPlain(value))
 // Whether these are conditions of a field, an operator and a value, and what joins them.
-function areRules(parts) {
+export function areRules(parts) {
   const isRule = (part) => ['&', '|', '!'].includes(part) || (Array.isArray(part) && part.length === 3 && (['any', 'not any'].includes(part[1]) ? areRules(part[2]) : isCompared(part[1], part[2])))
   return Array.isArray(parts) && parts.length > 0 && parts.every(isRule)
 }
@@ -71,13 +77,14 @@ export function fitting(all) {
 // `letter`: a tile's begins with t, and that of something readers can choose with f, as the server asks.
 export const newId = (letter = 't') => `${letter}${Math.random().toString(36).slice(2, 10).padEnd(8, '0')}`
 
-// The fields a new tile would show by itself, the best first: a row for the bars of a chart, and one for each column of a list but its
-// name. The company is in none: for most it is the same on every line.
+// The fields a new tile would show by itself, the best first: a row for the bars of a chart or the lines of a table, and one for each column
+// of a list but its name. The company is in none: for most it is the same on every line.
+const isGrouped = (type) => type === 'chart' || type === 'table'
 const BARS = ['selection', 'many2one', 'date', 'datetime', 'boolean', 'char', 'integer', 'many2many']
 function rowsFor(type, fits) {
   const ofType = (one) => fits.groups.map(([name]) => name).filter((name) => fits.byName[name].type === one && fits.byName[name].model !== 'res.company')
   const listed = (one) => ofType(one).filter((name) => fits.columns.some(([column]) => column === name))
-  return { number: [], words: [], chart: [BARS.flatMap(ofType)], records: [listed('many2one'), listed('selection')] }[type]
+  return isGrouped(type) ? [BARS.flatMap(ofType)] : type === 'records' ? [listed('many2one'), listed('selection')] : []
 }
 const MOST_TRIED = 6 // fields of a row that are asked about
 
@@ -100,23 +107,26 @@ export function tellingFields(type, fits, ask) {
   })
 }
 
-// What a new tile says to begin with, where nobody said anything yet. `about`: { model, label }; null for words. `telling`: the
-// fields that say most (tellingFields).
+// What a new tile says to begin with, where nobody said anything yet. `about`: { model, label, action: the screen it is made
+// from, which it keeps as `from` for its maker to be told of }; null for words and sums. `telling`: the fields that say most (tellingFields).
 export function newTile(type, about, fits, telling = []) {
   const { span, rows } = KINDS.find((kind) => kind.type === type)
   const tile = { id: newId(), type, col: 1, row: 1, span, rows }
   if (type === 'words') {
     return { ...tile, text: t('Write something here') }
   }
-  const source = { ...tile, title: about.label, model: about.model }
+  if (type === 'sum') {
+    return tile // of which numbers firstSum says (sums.js)
+  }
+  const source = { ...tile, title: about.label, model: about.model, ...(about.action ? { from: about.action } : {}) }
   if (type === 'number') {
     return source
   }
-  // A chart needs a field all the same; a column that says the same on every line is left out of a list.
-  const best = rowsFor(type, fits).map((row, nth) => telling[nth] || (type === 'chart' || telling[nth] === undefined ? row[0] : ''))
-  if (type === 'chart') {
+  // A chart and a table need a field all the same; a column that says the same on every line is left out of a list.
+  const best = rowsFor(type, fits).map((row, nth) => telling[nth] || (isGrouped(type) || telling[nth] === undefined ? row[0] : ''))
+  if (isGrouped(type)) {
     const [by] = best
-    return by ? { ...source, by, ...(fits.partsOf(by).length ? { part: 'month' } : {}) } : null
+    return by ? { ...source, by, ...(fits.partsOf(by).length ? { part: 'month' } : {}), ...(type === 'table' ? { values: [COUNT] } : {}) } : null
   }
   const called = ['name', 'display_name'].find((name) => fits.columns.some(([one]) => one === name)) || fits.columns.map(([name]) => name).find((name) => fits.byName[name].type === 'char')
   const fields = [called, ...best].filter(Boolean)
@@ -126,7 +136,7 @@ export function newTile(type, about, fits, telling = []) {
 
 // How many rows a number needs for its lines: one more for what it is compared with, and one for its goal.
 const LEAST_ROWS = kindOf({ type: 'number' }).rows
-const rowsOf = (tile) => (tile.type === 'number' ? LEAST_ROWS + Number(Boolean(tile.against)) + Number(Boolean(tile.goal)) : 0)
+const rowsOf = (tile) => (isNumber(tile) ? LEAST_ROWS + Number(Boolean(tile.against)) + Number(Boolean(tile.goal)) : 0)
 // A tile that says more than it did (`was`), as high as it needs to be.
 export const grown = (tile, was) => (rowsOf(tile) > rowsOf(was) && tile.rows < rowsOf(tile) ? fitted({ ...tile, rows: rowsOf(tile) }) : tile)
 

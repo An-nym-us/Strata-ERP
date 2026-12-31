@@ -4,7 +4,7 @@
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 
 import { t } from '@client/shared/texts.js'
-import { startOf, wordsFor } from './chosen.js'
+import { isCounted, startOf, wordsFor } from './chosen.js'
 import { same } from '../kit/written.js'
 import { canMove, movedBy } from './periods.js'
 
@@ -24,7 +24,7 @@ export default {
     const sayOf = (filter) => wordsFor(filter, props.chosen[filter.id])
     const isMoved = (filter) => filter.kind === 'date' && canMove(props.chosen[filter.id])
     const move = (filter, by) => emit('choose', { id: filter.id, value: movedBy(props.chosen[filter.id], by, props.today) })
-    const counted = computed(() => props.items.filter((tile) => tile.type !== 'words'))
+    const counted = computed(() => props.items.filter(isCounted))
     const following = (filter) => counted.value.filter((tile) => tile.follows?.some((line) => line.filter === filter.id)).length
     watch(
       () => props.chosen,

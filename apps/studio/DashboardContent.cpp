@@ -30,10 +30,11 @@ namespace
 	using Studio::MemberAt;
 	using Studio::TextIn;
 
-	// ---- the four kinds of tile ----
+	// ---- the kinds of tile ----
 
 	constexpr int64_t MostTitle = 100, MostWords = 2000; // characters
 	constexpr int64_t FewestRecords = 3, MostRecords = 20;
+	constexpr int64_t MostValues = 3;                   // of a table, in each of its columns
 	constexpr size_t MostDigits = 12, MostDecimals = 2; // of a number that is typed
 	constexpr int64_t LongestNumber = MostDigits + 1 + MostDecimals;
 
@@ -42,12 +43,14 @@ namespace
 	constexpr std::string_view Tones[] = {"", "success", "warning", "danger", "info"};
 	constexpr std::string_view Drawings[] = {"bar", "line", "pie"};
 	constexpr std::string_view DateParts[] = {"", "hour", "day", "week", "month", "quarter", "year"};
-	constexpr std::string_view Orders[] = {"", "asc", "desc"};
+	constexpr std::string_view Orders[] = {"", "asc", "desc"}, TableOrders[] = {"", "asc", "name"};
+	constexpr std::string_view HowMany = "__count"; // among the values of a table: how many records there are
 	constexpr std::string_view Against[] = {"", "before", "year"};
+	constexpr std::string_view SumsHow[] = {"plus", "minus", "times", "divided", "percent"}; // the client works it out: sums.js
 
 	// What every tile can say, and what every one that counts or lists records can.
 	constexpr FMember OfAll[] = {{"title", Label, 0, MostTitle}, {"roles", Names, 0, Studio::MostRoles}};
-	constexpr std::array<FMember, 5> OfSource{{{"model", Name}, {"rules", Rules, 0, Studio::MostRules}, {"date", Name}, {"period", Choice, 0, 0, Periods}, {"follows", Lines, 0, Studio::MostFilters}}};
+	constexpr std::array<FMember, 6> OfSource{{{"model", Name}, {"rules", Rules, 0, Studio::MostRules}, {"date", Name}, {"period", Choice, 0, 0, Periods}, {"follows", Lines, 0, Studio::MostFilters}, {"from", Reference}}};
 	constexpr FMember OfFollowing[] = {{"filter", Code}, {"field", Name}};
 
 	template <size_t NumOwn>
@@ -60,9 +63,11 @@ namespace
 	constexpr auto OfNumber = WithSource(std::array<FMember, 6>{{{"measure", Name}, {"how", Choice, 0, 0, Totals}, {"tone", Choice, 0, 0, Tones}, {"against", Choice, 0, 0, Against}, {"goal", Label, 0, LongestNumber}, {"less", Flag}}});
 	constexpr auto OfChart = WithSource(std::array<FMember, 7>{{{"measure", Name}, {"how", Choice, 0, 0, Totals}, {"drawn", Choice, 0, 0, Drawings}, {"by", Name}, {"part", Choice, 0, 0, DateParts}, {"then_by", Name}, {"order", Choice, 0, 0, Orders}}});
 	constexpr auto OfRecords = WithSource(std::array<FMember, 4>{{{"fields", Names, 1, Studio::MostColumns}, {"sort", Name}, {"down", Flag}, {"most", Number, FewestRecords, MostRecords}}});
+	constexpr auto OfTable = WithSource(std::array<FMember, 7>{{{"by", Name}, {"part", Choice, 0, 0, DateParts}, {"across", Name}, {"across_part", Choice, 0, 0, DateParts}, {"values", Names, 1, MostValues}, {"how", Choice, 0, 0, Totals}, {"order", Choice, 0, 0, TableOrders}}});
 	constexpr FMember OfWords[] = {{"text", Long, 0, MostWords}};
+	constexpr FMember OfSum[] = {{"first", Code}, {"how", Choice, 0, 0, SumsHow}, {"second", Code}, {"number", Label, 0, LongestNumber}, {"tone", Choice, 0, 0, Tones}, {"goal", Label, 0, LongestNumber}, {"less", Flag}};
 
-	constexpr std::string_view NumberNeeds[] = {"model"}, ChartNeeds[] = {"model", "by"}, RecordsNeed[] = {"model", "fields"};
+	constexpr std::string_view NumberNeeds[] = {"model"}, SumNeeds[] = {"first", "how"}, ChartNeeds[] = {"model", "by"}, RecordsNeed[] = {"model", "fields"}, TableNeeds[] = {"model", "by", "values"};
 
 	struct FTileKind
 	{
@@ -70,10 +75,10 @@ namespace
 		TListView<const FMember> Members;
 		Studio::FChoices Needed; // of them, which have to say something
 	};
-	constexpr FTileKind TileKinds[] = {{"number", OfNumber, NumberNeeds}, {"chart", OfChart, ChartNeeds}, {"records", OfRecords, RecordsNeed}, {"words", OfWords, {}}};
+	constexpr FTileKind TileKinds[] = {{"number", OfNumber, NumberNeeds}, {"chart", OfChart, ChartNeeds}, {"records", OfRecords, RecordsNeed}, {"table", OfTable, TableNeeds}, {"sum", OfSum, SumNeeds}, {"words", OfWords, {}}};
 
 	// What of a tile names nothing it shows that could be gone: how it looks, where it stands, and what it follows, which is asked by itself.
-	constexpr std::string_view OnlyLooks[] = {"id", "col", "span", "row", "rows", "title", "tone", "drawn", "most", "roles", "against", "goal", "less", "follows"};
+	constexpr std::string_view OnlyLooks[] = {"id", "col", "span", "row", "rows", "title", "tone", "drawn", "most", "roles", "against", "goal", "less", "follows", "from"};
 
 	// ---- what readers can choose ----
 
@@ -116,6 +121,87 @@ namespace
 		return AreDigits(Text.substr(0, Point), MostDigits) && (Point == Text.size() || AreDigits(Text.substr(Point + 1), MostDecimals));
 	}
 
+	// Whether nothing but zeros was typed.
+	bool IsZero(std::string_view Text)
+	{
+		return Text.find_first_of("123456789") == std::string_view::npos;
+	}
+
+	// ---- numbers that are worked out of others ----
+
+	std::string Said(const FDocument& Tile, std::string_view Key)
+	{
+		return std::string(TextIn(MemberAt(Tile, Key)));
+	}
+
+	// The ids of the tiles a sum is made of; none of any other tile.
+	std::vector<std::string> PartsOf(const FDocument& Tile)
+	{
+		std::vector<std::string> Out;
+		for (const std::string_view Key : {"first", "second"})
+		{
+			if (std::string Part = Said(Tile, Key); !Part.empty())
+			{
+				Out.push_back(std::move(Part));
+			}
+		}
+		return Out;
+	}
+
+	// The tile of this id, or null.
+	const FDocument* TileCalled(const FDocument& Tiles, std::string_view Id)
+	{
+		const auto Found = std::ranges::find_if(Tiles, [&](const FDocument& One)
+		{ return TextIn(MemberAt(One, "id")) == Id; });
+		return Found == Tiles.end() ? nullptr : &*Found;
+	}
+
+	// Whether a sum is made of itself, however long the way round is. Each tile is gone to once, so it ends after as many steps as there are.
+	bool IsMadeOfItself(const FDocument& Tiles, const FDocument& Sum)
+	{
+		std::set<std::string> Met;
+		std::vector<std::string> Waiting = PartsOf(Sum);
+		while (!Waiting.empty())
+		{
+			const std::string Id = std::move(Waiting.back());
+			Waiting.pop_back();
+			if (const FDocument* const Tile = TileCalled(Tiles, Id); Tile != nullptr && Met.insert(Id).second)
+			{
+				std::ranges::copy(PartsOf(*Tile), std::back_inserter(Waiting));
+			}
+		}
+		return Met.contains(Said(Sum, "id"));
+	}
+
+	// The ids of the tiles that are not there for somebody: those `IsThere` says no to, and with them every number that is worked out of one
+	// of them, also through another one.
+	std::set<std::string> TilesGone(const FDocument& Tiles, const std::function<bool(const FDocument&)>& IsThere)
+	{
+		std::set<std::string> Out;
+		for (const FDocument& Tile : Tiles)
+		{
+			if (!IsThere(Tile))
+			{
+				Out.insert(Said(Tile, "id"));
+			}
+		}
+		for (size_t Before = Tiles.size() + 1; Before != Out.size();)
+		{
+			Before = Out.size();
+			for (const FDocument& Tile : Tiles)
+			{
+				const std::vector<std::string> Parts = PartsOf(Tile);
+				const bool bGoes = std::ranges::any_of(Parts, [&](const std::string& Part)
+				{ return Out.contains(Part); });
+				if (bGoes)
+				{
+					Out.insert(Said(Tile, "id"));
+				}
+			}
+		}
+		return Out;
+	}
+
 	// Goes through a dashboard with the walk that is shared with everything Studio arranges.
 	class FDashboardCheck : public Studio::TMemberCheck<FDashboardCheck>
 	{
@@ -145,6 +231,14 @@ namespace
 			for (size_t Nth = 0; Nth < Tiles.size(); ++Nth)
 			{
 				CheckTile(Content, Tiles[Nth], Studio::NameOfTile(Nth));
+			}
+			for (size_t Nth = 0; Nth < Tiles.size(); ++Nth) // once it is known that all are tiles
+			{
+				if (MemberAt(Tiles[Nth], "type") == "sum")
+				{
+					Place = Studio::NameOfTile(Nth);
+					CheckSum(Tiles, Tiles[Nth]);
+				}
 			}
 		}
 
@@ -219,13 +313,57 @@ namespace
 		void CheckComparison(const FDocument& Content, const FDocument& Tile) const
 		{
 			const std::string_view Goal = TextIn(MemberAt(Tile, "goal"));
-			if (!Goal.empty() && (!IsTypedNumber(Goal) || Goal.find_first_of("123456789") == std::string_view::npos))
+			if (!Goal.empty() && (!IsTypedNumber(Goal) || IsZero(Goal)))
 			{
 				throw FError(FLocText::Format(LOCTEXT("NoGoal", "{0}: a goal is a number above 0, with at most {1} digits and {2} decimals."), Place, MostDigits, MostDecimals));
 			}
 			if (!TextIn(MemberAt(Tile, "against")).empty() && !HasTimeBefore(Content, Tile))
 			{
 				throw FError(FLocText::Format(LOCTEXT("NoTimeBefore", "{0}: choose a time that has one before it, to compare with."), Place));
+			}
+		}
+
+		// A table counts each of its values once, and has not the same along both sides: of one date these can be two parts of it.
+		void CheckTable(const FDocument& Tile) const
+		{
+			std::set<std::string_view> Met;
+			for (const FDocument& Value : MemberAt(Tile, "values"))
+			{
+				if (!Met.insert(TextIn(Value)).second)
+				{
+					RefuseValue("values", TextIn(Value));
+				}
+			}
+			const std::string_view Across = TextIn(MemberAt(Tile, "across")), Part = TextIn(MemberAt(Tile, "part")), AcrossPart = TextIn(MemberAt(Tile, "across_part"));
+			if (Across == TextIn(MemberAt(Tile, "by")) && (Part.empty() || AcrossPart.empty() || Part == AcrossPart))
+			{
+				RefuseValue("across", Across);
+			}
+		}
+
+		// A sum is made of one number of the same dashboard and of another one, or of one that was typed.
+		void CheckSum(const FDocument& Tiles, const FDocument& Tile) const
+		{
+			const std::string_view Second = TextIn(MemberAt(Tile, "second")), Typed = TextIn(MemberAt(Tile, "number")), How = TextIn(MemberAt(Tile, "how"));
+			if (Second.empty() == Typed.empty())
+			{
+				RefuseValue("second", Second);
+			}
+			for (const std::string& Part : PartsOf(Tile))
+			{
+				const FDocument* const Found = TileCalled(Tiles, Part);
+				if (Found == nullptr || (MemberAt(*Found, "type") != "number" && MemberAt(*Found, "type") != "sum"))
+				{
+					throw FError(FLocText::Format(LOCTEXT("SumOfNothing", "{0}: a number it is worked out from is not on this dashboard."), Place));
+				}
+			}
+			if (!Typed.empty() && (!IsTypedNumber(Typed) || (IsZero(Typed) && (How == "divided" || How == "percent"))))
+			{
+				throw FError(FLocText::Format(LOCTEXT("SumWithNoNumber", "{0}: type a number with at most {1} digits and {2} decimals."), Place, MostDigits, MostDecimals));
+			}
+			if (IsMadeOfItself(Tiles, Tile))
+			{
+				throw FError(FLocText::Format(LOCTEXT("SumOfItself", "{0} is worked out from itself. Choose another number."), Place));
 			}
 		}
 
@@ -257,6 +395,10 @@ namespace
 			}
 			CheckFollows(Tile);
 			CheckComparison(Content, Tile);
+			if (Type == "table")
+			{
+				CheckTable(Tile);
+			}
 		}
 
 		void CheckNames(const FDocument& Object, const FMember& Member) const
@@ -271,11 +413,6 @@ namespace
 	};
 
 	// ---- asking for a tile as somebody ----
-
-	std::string Said(const FDocument& Tile, std::string_view Key)
-	{
-		return std::string(TextIn(MemberAt(Tile, Key)));
-	}
 
 	// Asks for what a tile shows as whoever the records are read for, and for none of it: that no record has the number 0 is known
 	// only to the database, and before it is asked, the engine has refused a model, a field and a rule that they may not use.
@@ -305,36 +442,71 @@ namespace
 		return Slot && std::ranges::find(Types, Slot->type) != Types.end();
 	}
 
-	// Adds up as a number or a chart does, of no records at all: refused where whoever asks may not. Its groups: none, one, or one
-	// within the other.
-	void AddUpNothing(const FRecordset& Records, const FDocument& Tile)
+	// The numbers a tile adds up, by the names of their fields: one of a number or a chart, each of a table's. How many there are is no field.
+	std::vector<std::string> MeasuredBy(const FDocument& Tile)
 	{
-		const std::string Measure = Said(Tile, "measure"), Part = Said(Tile, "part"), How = Said(Tile, "how"), Then = Said(Tile, "then_by");
-		const std::string Total = Measure.empty() ? "__count" : Measure + ":" + (How.empty() ? "sum" : How);
-		const std::string By = Said(Tile, "by") + (Part.empty() ? "" : ":" + Part);
-		const FDomain Nothing = NothingOf(Tile);
-		if (By.empty())
+		std::vector<std::string> Out;
+		if (const FDocument& Values = MemberAt(Tile, "values"); Values.is_array())
 		{
-			std::ignore = Records.ReadGroup(Nothing, {}, {Total});
-		}
-		else if (Then.empty())
-		{
-			std::ignore = Records.ReadGroup(Nothing, {By}, {Total});
+			Out = Values.get<std::vector<std::string>>();
 		}
 		else
 		{
-			std::ignore = Records.ReadGroup(Nothing, {By, Then}, {Total});
+			const std::string Measure = Said(Tile, "measure");
+			Out.push_back(Measure.empty() ? std::string(HowMany) : Measure);
 		}
+		return Out;
+	}
+
+	// What is grouped by, a date by a part of it: "date_order:month". Empty for nothing.
+	std::string GroupedBy(const FDocument& Tile, std::string_view Key, std::string_view PartKey)
+	{
+		const std::string Part = Said(Tile, PartKey);
+		return Said(Tile, Key) + (Part.empty() ? "" : ":" + Part);
+	}
+
+	// Adds up as a number, a chart or a table does, of no records at all: refused where whoever asks may not. Its groups: none, one, or one
+	// within the other. A table's values are asked for one by one, so each by itself has to be there for them.
+	void AddUpNothing(const FRecordset& Records, const FDocument& Tile)
+	{
+		const std::string How = Said(Tile, "how"), By = GroupedBy(Tile, "by", "part");
+		const std::string Within = Said(Tile, "type") == "table" ? GroupedBy(Tile, "across", "across_part") : Said(Tile, "then_by");
+		const FDomain Nothing = NothingOf(Tile);
+		for (const std::string& Measure : MeasuredBy(Tile))
+		{
+			const std::string Total = Measure == HowMany ? Measure : Measure + ":" + (How.empty() ? "sum" : How);
+			if (By.empty())
+			{
+				std::ignore = Records.ReadGroup(Nothing, {}, {Total});
+			}
+			else if (Within.empty())
+			{
+				std::ignore = Records.ReadGroup(Nothing, {By}, {Total});
+			}
+			else
+			{
+				std::ignore = Records.ReadGroup(Nothing, {By, Within}, {Total});
+			}
+		}
+	}
+
+	// Whether all a tile adds up are numbers: of a date there is a smallest one, but no tile draws it. How many there are goes by its own word
+	// among the values of a table alone; as a "measure" that is no field, as any other word that names none.
+	bool AreNumbers(const FRecordset& Records, const FDocument& Tile)
+	{
+		const bool bHasMeasure = !Said(Tile, "measure").empty();
+		return std::ranges::all_of(MeasuredBy(Tile), [&](const std::string& Measure)
+		{ return (Measure == HowMany && !bHasMeasure) || IsOfType(Records, Measure, {ST_F_INT, ST_F_FLOAT, ST_F_MONETARY}); });
 	}
 
 	// Whether whoever `Env` works for can be shown a tile: with their rights alone it would be filled. Why not is nobody's business.
 	bool CanBeShown(const FEnv& Env, const FDocument& Tile)
 	{
-		if (MemberAt(Tile, "type") == "words")
+		if (const FDocument& Type = MemberAt(Tile, "type"); Type == "words" || Type == "sum") // a sum is there where all it is made of is (TilesGone)
 		{
 			return true;
 		}
-		const std::string Model = Said(Tile, "model"), Measure = Said(Tile, "measure"), Date = Said(Tile, "date");
+		const std::string Model = Said(Tile, "model"), Date = Said(Tile, "date");
 		if (!Env.HasModel(Model))
 		{
 			return false;
@@ -342,7 +514,7 @@ namespace
 		try
 		{
 			const FRecordset Records = Env[Model];
-			if ((!Measure.empty() && !IsOfType(Records, Measure, {ST_F_INT, ST_F_FLOAT, ST_F_MONETARY})) || (!Date.empty() && !IsOfType(Records, Date, {ST_F_DATE, ST_F_DATETIME})))
+			if (!AreNumbers(Records, Tile) || (!Date.empty() && !IsOfType(Records, Date, {ST_F_DATE, ST_F_DATETIME})))
 			{
 				return false;
 			}
@@ -493,7 +665,7 @@ namespace
 	FDocument TileFor(const FEnv& Env, const FDocument& Content, const FDocument& Tile)
 	{
 		FDocument Out = Tile;
-		for (const std::string_view Key : {"id", "roles", "follows"})
+		for (const std::string_view Key : {"id", "roles", "follows", "from"})
 		{
 			Out.erase(Key);
 		}
@@ -594,10 +766,13 @@ void Studio::RequireOnDashboard(const FEnv& Env, const FDocument& Content, const
 
 std::vector<std::string> Studio::TilesLost(const FEnv& Env, const FDocument& Content)
 {
+	const FDocument& Tiles = MemberAt(Content, "items");
+	const std::set<std::string> Gone = TilesGone(Tiles, [&](const FDocument& Tile)
+	{ return CanBeShown(Env, Tile); });
 	std::vector<std::string> Out;
-	for (const FDocument& Tile : MemberAt(Content, "items"))
+	for (const FDocument& Tile : Tiles) // in their order
 	{
-		if (!CanBeShown(Env, Tile))
+		if (Gone.contains(Said(Tile, "id")))
 		{
 			Out.push_back(Said(Tile, "id"));
 		}
@@ -625,19 +800,35 @@ FDocument Studio::DashboardFor(const FEnv& Env, const FDocument& Content)
 	FDocument Items = FDocument::array();
 	std::vector<FGridPlace> Places;
 	std::map<std::vector<std::string>, bool> Asked; // for whom tiles are, each list of roles asked about once
-	for (const FDocument& Tile : All)
+	const std::set<std::string> Gone = TilesGone(All, [&](const FDocument& Tile)
 	{
 		const auto [Answer, bNew] = Asked.try_emplace(RolesOf(Tile), false);
 		if (bNew) // untested (always so): it only spares asking again what was answered
 		{
 			Answer->second = IsForReader(Env, Tile);
 		}
-		if (Answer->second && CanBeShown(Env, Tile))
+		return Answer->second && CanBeShown(Env, Tile);
+	});
+	std::set<std::string> Used; // what the sums they get are made of: only these need their ids
+	for (const FDocument& Tile : All)
+	{
+		if (!Gone.contains(Said(Tile, "id")))
+		{
+			std::ranges::copy(PartsOf(Tile), std::inserter(Used, Used.end()));
+		}
+	}
+	for (const FDocument& Tile : All)
+	{
+		if (const std::string Id = Said(Tile, "id"); !Gone.contains(Id))
 		{
 			const auto At = [&](std::string_view Key)
 			{ return MemberAt(Tile, Key).get<int64_t>(); };
 			Places.push_back({{{At("col"), At("row")}}, {{At("span"), At("rows")}}});
 			Items.push_back(TileFor(Env, Content, Tile));
+			if (Used.contains(Id))
+			{
+				Items.back()["id"] = Id;
+			}
 		}
 	}
 	if (Items.size() < All.size()) // else it is as somebody arranged it, with the room they left
