@@ -169,7 +169,7 @@ namespace
 		if (!bWell)
 		{
 			On.bAsks = bAskedBefore;
-			return std::nullopt;
+			Out.reset();
 		}
 		return Out;
 	}

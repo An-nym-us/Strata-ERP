@@ -186,39 +186,55 @@ namespace
 	bool Fits(std::string_view Text, EValue Kind, std::string_view App)
 	{
 		constexpr std::string_view Digits = "0123456789";
-		switch (Kind)
+		if (Kind == EValue::Classes)
 		{
-			case EValue::Classes:
-				return AreClasses(Text, App);
-			case EValue::Id:
-				return Website::IsPlainId(Text) && IsNamedAfter(Text, App);
-			case EValue::Address:
-				return Website::IsSafeLink(Text);
-			case EValue::Nofollow:
-				return Text == "nofollow";
-			case EValue::Role:
-				return IsMadeOf(Text, "", LongestWord);
-			case EValue::Moment:
-				return Text.size() <= LongestWord && Text.find_first_not_of("0123456789-:+. TZ") == std::string_view::npos;
-			case EValue::Name:
-				return Website::IsPlainId(Text) && Text != RobotsName;
-			case EValue::InputKind:
-				return Website::IsAmong(InputKinds, Text);
-			case EValue::ButtonKind:
-				return Website::IsAmong(ButtonKinds, Text);
-			case EValue::Figure:
-				return Text == "any" || (Text.size() <= LongestWord && Text.find_first_of(Digits) != std::string_view::npos && Text.find_first_not_of("0123456789.-") == std::string_view::npos);
-			case EValue::Filling:
-				return Website::IsAmong(Fillings, Text);
-			case EValue::ItemWord:
-				return Text.size() <= LongestWord && std::ranges::all_of(Text, Strata::Ascii::IsLetterOrDigit);
-			case EValue::ItemKind:
-				return Website::IsAmong(ItemKinds, Text);
-			case EValue::Any:
-			case EValue::Flag: // which is looked at before it is read as a text
-				break;
+			return AreClasses(Text, App);
 		}
-		return true;
+		if (Kind == EValue::Id)
+		{
+			return Website::IsPlainId(Text) && IsNamedAfter(Text, App);
+		}
+		if (Kind == EValue::Address)
+		{
+			return Website::IsSafeLink(Text);
+		}
+		if (Kind == EValue::Nofollow)
+		{
+			return Text == "nofollow";
+		}
+		if (Kind == EValue::Role)
+		{
+			return IsMadeOf(Text, "", LongestWord);
+		}
+		if (Kind == EValue::Moment)
+		{
+			return Text.size() <= LongestWord && Text.find_first_not_of("0123456789-:+. TZ") == std::string_view::npos;
+		}
+		if (Kind == EValue::Name)
+		{
+			return Website::IsPlainId(Text) && Text != RobotsName;
+		}
+		if (Kind == EValue::InputKind)
+		{
+			return Website::IsAmong(InputKinds, Text);
+		}
+		if (Kind == EValue::ButtonKind)
+		{
+			return Website::IsAmong(ButtonKinds, Text);
+		}
+		if (Kind == EValue::Figure)
+		{
+			return Text == "any" || (Text.size() <= LongestWord && Text.find_first_of(Digits) != std::string_view::npos && Text.find_first_not_of("0123456789.-") == std::string_view::npos);
+		}
+		if (Kind == EValue::Filling)
+		{
+			return Website::IsAmong(Fillings, Text);
+		}
+		if (Kind == EValue::ItemWord)
+		{
+			return Text.size() <= LongestWord && std::ranges::all_of(Text, Strata::Ascii::IsLetterOrDigit);
+		}
+		return Kind != EValue::ItemKind || Website::IsAmong(ItemKinds, Text); // any text will do, and a flag is looked at before it is read as one
 	}
 
 	// A text or a whole number as text; none for anything else.

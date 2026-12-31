@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <iterator>
 
 using namespace Strata;
 using Studio::FDocument;
@@ -241,8 +243,9 @@ std::vector<std::string> Studio::SettableFields(const FRecordset& Records)
 {
 	const st_model& Model = *Records.Raw().cache->model;
 	std::vector<std::string> Out;
-	for (const st_field_slot& Slot : std::span(Model.ftab, size_t(Model.fmask) + 1))
+	for (std::ptrdiff_t At = 0; At <= std::ptrdiff_t(Model.fmask); ++At)
 	{
+		const st_field_slot& Slot = *std::next(Model.ftab, At);
 		if (const std::string Name = Slot.name ? Detail::NameStr(Slot.name) : std::string(); !Name.empty() && IsOpenField(Records, Slot, Name))
 		{
 			Out.push_back(Name);

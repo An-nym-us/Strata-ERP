@@ -34,7 +34,7 @@ namespace Studio
 	// the place of, null for none) kept and is not there now, and what was taken off by its number, "worded": {a change of words by
 	// a number: [the key of what it is on, the lists that is kept to, and of a frame how many of its kind stand in it round the first
 	// thing that has a key]}}, the last of which older versions do not say. Null where nothing is kept.
-	// WithThingsKept adds "since": {key: lists}, what an app put into a kept part after that.
+	// WithThingsKept adds "since": {key: lists}, what an app put into a kept part after that; once it went again it may be "gone" too.
 	FDocument ThingsOn(const FLook& Look, const FDocument& Changes, const FDocument& Before);
 
 	struct FSafeChanges

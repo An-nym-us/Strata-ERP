@@ -151,10 +151,10 @@ namespace
 
 	struct FBoardWorld : FStudioWorld
 	{
-		Server::FHeaders Nobody{}, Nia, Eva; // not logged in, without a role, looks after the users
+		Server::FHeaders Nobody{}, Roleless, UserManager; // not logged in, without a role, looks after the users
 
 		explicit FBoardWorld(const FStrings& Apps = {"sale", "studio"}) noexcept(false)
-			: FStudioWorld(Apps), Nia(LogIn("nia", NiaPw)), Eva(LogIn("eva", EvaPw))
+			: FStudioWorld(Apps), Roleless(LogIn("nia", NiaPw)), UserManager(LogIn("eva", EvaPw))
 		{
 		}
 		FBoardWorld(const FBoardWorld&) = delete;
@@ -164,7 +164,7 @@ namespace
 		~FBoardWorld() = default;
 		[[nodiscard]] std::vector<std::pair<std::string, Server::FHeaders>> People() const
 		{
-			return {{"admin", Admin}, {"ada", Ada}, {"sal", Seller}, {"nia", Nia}, {"eva", Eva}};
+			return {{"admin", Admin}, {"ada", Ada}, {"sal", Seller}, {"nia", Roleless}, {"eva", UserManager}};
 		}
 		static FRemote Of(const Server::FHeaders& Who, const std::string& Method, const std::vector<FJsonDoc>& Arguments = {})
 		{
@@ -412,13 +412,13 @@ namespace
 			};
 			CHECK_EQ(Told(World.Admin), std::string("fsince fword frole fabove / Since when Called Role Above"));
 			CHECK_EQ(Told(World.Seller), std::string("fsince fword fabove / Since when Called Above"));
-			CHECK_EQ(Told(World.Nia), std::string("fword / Called"));
-			CHECK(!Has(Whole(Reading(World.Nia, Dashboard)), "t_since") && !Has(Whole(Reading(World.Nia, Dashboard)), "res.groups"));
+			CHECK_EQ(Told(World.Roleless), std::string("fword / Called"));
+			CHECK(!Has(Whole(Reading(World.Roleless, Dashboard)), "t_since") && !Has(Whole(Reading(World.Roleless, Dashboard)), "res.groups"));
 			CHECK_EQ(Reading(World.Seller, Dashboard).Body["filters"][0].dump(), Filters[0].dump());
 			// Where it is all there was to choose, the dashboard reads as one on which there is nothing to choose.
 			const int64_t Hidden = World.Shown(Choosing({Filters[0]}, {Following(Contacts, {{"fsince", "t_since"}})}));
 			const int64_t Plain = World.Shown(Board({Contacts}));
-			CHECK_EQ(Whole(Reading(World.Nia, Hidden)), Whole(Reading(World.Nia, Plain)));
+			CHECK_EQ(Whole(Reading(World.Roleless, Hidden)), Whole(Reading(World.Roleless, Plain)));
 			CHECK(!Has(Whole(Reading(World.Admin, Plain)), "filters") && !Has(Whole(Reading(World.Admin, Plain)), "follows"));
 		});
 
@@ -426,11 +426,11 @@ namespace
 		{
 			const FBoardWorld World;
 			const int64_t Dashboard = World.Shown(Choosing({Filter("fwhen", "date")}, {Following(CountOrders(), {{"fwhen", "date_order"}}), Words("w", 3)}));
-			for (const Server::FHeaders& Who : {World.Seller, World.Nia})
+			for (const Server::FHeaders& Who : {World.Seller, World.Roleless})
 			{
 				CHECK_EQ(Whole(AskAs(Who, "POST", "/api/studio/dashboard", {{"dashboard", Dashboard}, {"fwhen", "last_month"}, {"filters", {{"fwhen", "x"}}}, {"roles", {"sale.group_sale_salesman"}}})), Whole(Reading(Who, Dashboard)));
 			}
-			CHECK(!Has(Whole(Reading(World.Nia, Dashboard)), "fwhen"));
+			CHECK(!Has(Whole(Reading(World.Roleless, Dashboard)), "fwhen"));
 		});
 
 		Run("studio dashboards: when the app of a tile is gone, what it follows can stay and can be taken off", []
@@ -520,7 +520,7 @@ namespace
 			CHECK_EQ(Kept.dump(), Changed(Content, "name", "Copy").dump()); // without its role it would be there for everybody
 			CHECK_EQ(KeepContent(World.Admin, Versions, Copy, Changed(Kept, "name", "Copy of it")).Error(), std::string());
 			CHECK_EQ(PublishContent(World.Admin, Versions, Copy, Changed(Kept, "name", "Copy of it")), std::string());
-			CHECK_EQ(TilesFor(World.Nia, Copy), std::string("-"));
+			CHECK_EQ(TilesFor(World.Roleless, Copy), std::string("-"));
 		});
 	}
 
@@ -617,7 +617,7 @@ namespace
 				CHECK(!Has(Told, "\"id\"") && !Has(Told, "\"roles\""));
 			}
 			CHECK(Has(Whole(Reading(World.Seller, Dashboard)), "title of worth"));
-			const std::string ForNia = Whole(Reading(World.Nia, Dashboard));
+			const std::string ForNia = Whole(Reading(World.Roleless, Dashboard));
 			for (const char* Hidden : {"orders", "sale.order", "worth", "rich", "41", "title of contacts"})
 			{
 				CHECK_EQ(std::string(Hidden) + (Has(ForNia, Hidden) ? " told" : " not told"), std::string(Hidden) + " not told");
@@ -642,13 +642,13 @@ namespace
 			const FJsonDoc ForManagers = Words("managers", 9, {{"roles", Managers()}});
 			const int64_t Dashboard = World.Shown(Board({CountOrders(), Hello}));
 			CHECK_EQ(TilesFor(World.Seller, Dashboard), std::string("orders 1, hello 5"));
-			CHECK_EQ(TilesFor(World.Nia, Dashboard), std::string("hello 1"));
+			CHECK_EQ(TilesFor(World.Roleless, Dashboard), std::string("hello 1"));
 			CHECK_EQ(PublishContent(World.Admin, Versions, Dashboard, Board({Hello, ForManagers})), std::string());
 			CHECK_EQ(TilesFor(World.Seller, Dashboard), std::string("hello 1"));
 			// One on which nothing is left reads as one on which nothing stands.
 			const int64_t Hidden = World.Shown(Board({CountOrders()}));
 			const int64_t Empty = World.Shown(Board({}));
-			CHECK_EQ(Whole(Reading(World.Nia, Hidden)), Whole(Reading(World.Nia, Empty)));
+			CHECK_EQ(Whole(Reading(World.Roleless, Hidden)), Whole(Reading(World.Roleless, Empty)));
 		});
 
 		Run("studio dashboards: a tile and a dashboard for a role are there for those who have one of the roles, whoever else may ask", []
@@ -657,14 +657,14 @@ namespace
 			const st_id Role = MakeNight();
 			const int64_t Kept = World.Shown(Board({Words("w")}, NightRole()));
 			const int64_t Partly = World.Shown(Board({Words("w", 1, {{"roles", NightRole()}}), Words("all", 3)}));
-			CHECK_EQ(TilesFor(World.Nia, Kept) + " " + TilesFor(World.Nia, Partly), std::string("- all 1"));
+			CHECK_EQ(TilesFor(World.Roleless, Kept) + " " + TilesFor(World.Roleless, Partly), std::string("- all 1"));
 			CHECK_EQ(TilesFor(World.Admin, Kept), std::string("-")); // who made it as well: they see it in Studio
 			AsSystem([&](FEnv& Env)
 			{
 				Base::Write(Env["res.users"].Browse({UserCalled("nia")}), Env.Vals({{"group_ids", FValue::Ids(&Role, 1, ST_IDS_ADD)}}));
 				Env.Commit();
 			});
-			CHECK_EQ(TilesFor(World.Nia, Kept) + " " + TilesFor(World.Nia, Partly), std::string("w 1 w 1, all 3"));
+			CHECK_EQ(TilesFor(World.Roleless, Kept) + " " + TilesFor(World.Roleless, Partly), std::string("w 1 w 1, all 3"));
 		});
 
 		Run("studio dashboards: one that is not there, not published, taken down or for others is told in the same words", []
@@ -674,15 +674,15 @@ namespace
 			const int64_t Down = World.Shown(Board({Words("w")}));
 			const int64_t Others = World.Shown(Board({Words("w")}, Managers()));
 			CHECK_EQ(World.Of(World.Admin, "take_dashboard_down", {Down}).Error(), std::string());
-			const std::string Expected = Whole(Reading(World.Nia, 99999999));
+			const std::string Expected = Whole(Reading(World.Roleless, 99999999));
 			CHECK(Expected.starts_with("404 ") && Has(Expected, NotThere));
 			for (const FJsonDoc& Asked : std::vector<FJsonDoc>{Draft, Down, Others, 0, -1, "1", 1.5, nullptr, FJsonDoc::array({Down}), FJsonDoc::object()})
 			{
-				CHECK_EQ(Asked.dump() + " " + Whole(Reading(World.Nia, Asked)), Asked.dump() + " " + Expected);
+				CHECK_EQ(Asked.dump() + " " + Whole(Reading(World.Roleless, Asked)), Asked.dump() + " " + Expected);
 			}
 			for (const char* Body : {"", "{", "[]", "5", R"({"dashboard": 1, "dashboard": 2, "more": 3})"})
 			{
-				const Server::FReply Got = Server::Handle("POST", "/api/studio/dashboard", Body, World.Nia);
+				const Server::FReply Got = Server::Handle("POST", "/api/studio/dashboard", Body, World.Roleless);
 				CHECK_EQ(std::string(Body) + " " + std::to_string(Got.Status), std::string(Body) + " 404");
 			}
 			CHECK_EQ(Whole(Reading(World.Admin, Draft)), Expected); // its maker as well: the page of the menu knows no drafts
@@ -741,7 +741,7 @@ namespace
 			const int64_t Dashboard = World.Shown(Board({Words("w")}));
 			const std::vector<std::pair<std::string, std::vector<FJsonDoc>>> Calls{{"own_dashboards", {}}, {"places_for_dashboards", {}}, {"make_dashboard", {Board({}).dump()}}, {"take_dashboard_down", {Dashboard}}, {"put_dashboard_back", {Dashboard}}, {"take_dashboard_away", {Dashboard, "Figures"}}, {"copy_dashboard", {Dashboard, "Copy"}}};
 			const std::vector<std::pair<std::string, std::vector<FJsonDoc>>> OfVersions{{"work_on", {Dashboard}}, {"keep_draft", {Dashboard, Board({}).dump(), 1, ""}}, {"publish", {Dashboard, "", 1}}, {"drop_draft", {Dashboard, ""}}, {"content_of", {Dashboard, 1}}, {"lost_in_dashboard", {Dashboard, Board({}).dump()}}};
-			for (const Server::FHeaders& Who : {World.Seller, World.Nia, World.Eva})
+			for (const Server::FHeaders& Who : {World.Seller, World.Roleless, World.UserManager})
 			{
 				for (const auto& [Method, Arguments] : Calls)
 				{
@@ -752,7 +752,7 @@ namespace
 					CHECK_EQ(Method + " " + std::to_string(CallOf(Who, Versions, Method, Arguments).Status), Method + " 404");
 				}
 			}
-			CHECK_EQ(TilesFor(World.Nia, Dashboard), std::string("w 1"));
+			CHECK_EQ(TilesFor(World.Roleless, Dashboard), std::string("w 1"));
 		});
 
 		Run("studio dashboards: nobody writes one past Studio", []
@@ -772,7 +772,7 @@ namespace
 					}
 				}
 			}
-			CHECK_EQ(TilesFor(World.Nia, Dashboard), std::string("w 1"));
+			CHECK_EQ(TilesFor(World.Roleless, Dashboard), std::string("w 1"));
 		});
 
 		Run("studio dashboards: one that nobody published is there for its maker alone, and another administrator is told of none", []
@@ -849,15 +849,15 @@ namespace
 			CHECK_EQ(Ways(), std::string("1 1 1"));
 			CHECK_EQ(MenuFor(World.Seller), Shown({OrdersShown, ProductsShown, "Figures"}));
 			CHECK(IsToldOfScreen(World.Seller, Dashboard));
-			CHECK_EQ(MenuFor(World.Nia) + " " + MenuFor(World.Nia, "Figures"), std::string("- -"));
-			CHECK(!IsToldOfScreen(World.Nia, Dashboard));
+			CHECK_EQ(MenuFor(World.Roleless) + " " + MenuFor(World.Roleless, "Figures"), std::string("- -"));
+			CHECK(!IsToldOfScreen(World.Roleless, Dashboard));
 			CHECK_EQ(PublishContent(World.Admin, Versions, Dashboard, Changed(ForSellers, "name", "Numbers")), std::string());
 			CHECK_EQ(MenuFor(World.Seller), Shown({OrdersShown, ProductsShown, "Numbers"}));
 			CHECK_EQ(Ways(), std::string("1 1 1"));
 			// By itself, for everybody.
 			CHECK_EQ(PublishContent(World.Admin, Versions, Dashboard, Board({})), std::string());
-			CHECK_EQ(MenuFor(World.Seller) + " / " + MenuFor(World.Nia, "Figures"), Shown({OrdersShown, ProductsShown}) + " / ");
-			CHECK(IsToldOfScreen(World.Nia, Dashboard));
+			CHECK_EQ(MenuFor(World.Seller) + " / " + MenuFor(World.Roleless, "Figures"), Shown({OrdersShown, ProductsShown}) + " / ");
+			CHECK(IsToldOfScreen(World.Roleless, Dashboard));
 			CHECK_EQ(Ways(), std::string("1 1 1"));
 		});
 
@@ -865,9 +865,9 @@ namespace
 		{
 			const FBoardWorld World;
 			const int64_t Dashboard = World.Shown(Board({Words("w")}, {}, SalesPlace));
-			CHECK_EQ(TilesFor(World.Seller, Dashboard) + " " + TilesFor(World.Nia, Dashboard), std::string("w 1 -"));
-			CHECK_EQ(Whole(Reading(World.Nia, Dashboard)), Whole(Reading(World.Nia, 99999999)));
-			CHECK(IsToldOfScreen(World.Seller, Dashboard) && !IsToldOfScreen(World.Nia, Dashboard));
+			CHECK_EQ(TilesFor(World.Seller, Dashboard) + " " + TilesFor(World.Roleless, Dashboard), std::string("w 1 -"));
+			CHECK_EQ(Whole(Reading(World.Roleless, Dashboard)), Whole(Reading(World.Roleless, 99999999)));
+			CHECK(IsToldOfScreen(World.Seller, Dashboard) && !IsToldOfScreen(World.Roleless, Dashboard));
 			// With a role of its own as well both are needed. The name is told to none who has the one role alone.
 			const st_id Role = MakeNight();
 			AsSystem([&](FEnv& Env)
@@ -876,8 +876,8 @@ namespace
 				Env.Commit();
 			});
 			CHECK_EQ(PublishContent(World.Admin, Versions, Dashboard, Board({Words("w")}, NightRole(), SalesPlace)), std::string());
-			CHECK_EQ(TilesFor(World.Seller, Dashboard) + " " + TilesFor(World.Nia, Dashboard), std::string("- -"));
-			CHECK(!Has(AskAs(World.Nia, "GET", "/api/screens").Body.dump(), "Figures"));
+			CHECK_EQ(TilesFor(World.Seller, Dashboard) + " " + TilesFor(World.Roleless, Dashboard), std::string("- -"));
+			CHECK(!Has(AskAs(World.Roleless, "GET", "/api/screens").Body.dump(), "Figures"));
 			AsSystem([&](FEnv& Env)
 			{
 				GiveRole(Env, "sal", Role);
@@ -890,13 +890,13 @@ namespace
 		{
 			const FBoardWorld World;
 			const int64_t Everyones = World.Shown(Board({Words("w")}));
-			CHECK_EQ(TilesFor(World.Nia, Everyones), std::string("w 1"));
+			CHECK_EQ(TilesFor(World.Roleless, Everyones), std::string("w 1"));
 			WriteTo("ir.ui.menu", MenuOf(Everyones), "active", false);
-			CHECK_EQ(TilesFor(World.Nia, Everyones), std::string("-"));
+			CHECK_EQ(TilesFor(World.Roleless, Everyones), std::string("-"));
 			std::ignore = MakeNight();
 			const int64_t Kept = World.Shown(Board({Words("w")}, NightRole()));
 			WriteTo("ir.ui.menu", MenuOf(Kept), "group_ids", FValue::Ids({}));
-			CHECK_EQ(TilesFor(World.Nia, Kept), std::string("-"));
+			CHECK_EQ(TilesFor(World.Roleless, Kept), std::string("-"));
 		});
 
 		Run("studio dashboards: when an app made here is kept to a role, so is the page of a dashboard in it", []
@@ -905,9 +905,9 @@ namespace
 			std::ignore = MakeNight();
 			const FRentals Rentals = MakeRentals(World);
 			const int64_t Dashboard = World.Shown(Board({Words("w")}, {}, Rentals.Root));
-			CHECK_EQ(FoundBy("nia", World.Nia, Dashboard), std::string("nia: told, shown"));
+			CHECK_EQ(FoundBy("nia", World.Roleless, Dashboard), std::string("nia: told, shown"));
 			KeepRentalsTo(World, Rentals.App, NightRole());
-			CHECK_EQ(FoundBy("nia", World.Nia, Dashboard), std::string("nia: not told, not shown"));
+			CHECK_EQ(FoundBy("nia", World.Roleless, Dashboard), std::string("nia: not told, not shown"));
 		});
 
 		Run("studio dashboards: when the last role of the app one stands in goes, nobody is told of it any more, until the app is there again", []
@@ -932,7 +932,7 @@ namespace
 			CHECK_EQ(World.Of(World.Admin, "put_dashboard_back", {Dashboard}).Error(), std::string());
 			CheckHidden();
 			KeepRentalsTo(World, Rentals.App, {});
-			CHECK_EQ(FoundBy("nia", World.Nia, Dashboard), std::string("nia: told, shown"));
+			CHECK_EQ(FoundBy("nia", World.Roleless, Dashboard), std::string("nia: told, shown"));
 		});
 
 		Run("studio dashboards: when somebody changes for whom a menu above is, or where it stands, so is the page", []
@@ -942,11 +942,11 @@ namespace
 			const st_id Sales = Called(SalesPlace);
 			const int64_t Dashboard = World.Shown(Board({Words("w")}, {}, SalesPlace));
 			const auto Found = [&]
-			{ return FoundBy("sal", World.Seller, Dashboard) + "; " + FoundBy("nia", World.Nia, Dashboard); };
+			{ return FoundBy("sal", World.Seller, Dashboard) + "; " + FoundBy("nia", World.Roleless, Dashboard); };
 			CHECK_EQ(Found(), std::string("sal: told, shown; nia: not told, not shown"));
 			WriteTo("ir.ui.menu", Sales, "group_ids", FValue::Ids({}));
 			CHECK_EQ(Found(), std::string("sal: told, shown; nia: told, shown"));
-			CHECK(Has(MenuFor(World.Nia), "Figures"));
+			CHECK(Has(MenuFor(World.Roleless), "Figures"));
 			WriteTo("ir.ui.menu", Sales, "group_ids", FValue::Ids({Role}));
 			CHECK_EQ(Found(), std::string("sal: not told, not shown; nia: not told, not shown"));
 			WriteTo("ir.ui.menu", Sales, "group_ids", FValue::Ids({}));
@@ -1048,7 +1048,7 @@ namespace
 			CHECK_EQ(Ways(), std::string("0 0 0"));
 			CHECK(!IsToldOfScreen(World.Admin, Dashboard));
 			CHECK_EQ(World.Of(World.Admin, "put_dashboard_back", {Dashboard}).Error(), std::string());
-			CHECK_EQ(MenuFor(World.Nia, "Figures") + TilesFor(World.Nia, Dashboard), std::string("w 1"));
+			CHECK_EQ(MenuFor(World.Roleless, "Figures") + TilesFor(World.Roleless, Dashboard), std::string("w 1"));
 			const int64_t Draft = World.Made(Board({}, {}, "", "Not yet"));
 			CHECK_EQ(World.Of(World.Admin, "put_dashboard_back", {Draft}).Error(), std::string());
 			CHECK_EQ(MenuFor(World.Admin, "Not yet") + TilesFor(World.Admin, Draft), std::string("--")); // nothing was published that could come back
@@ -1094,7 +1094,7 @@ namespace
 			CHECK_EQ(World.Of(World.Admin, "take_dashboard_down", {Dashboard}).Error(), std::string());
 			CHECK_EQ(Ways(), std::string("0 0 0"));
 			CHECK_EQ(World.Of(World.Admin, "put_dashboard_back", {Dashboard}).Error(), std::string());
-			CHECK_EQ(MenuFor(World.Nia, "Figures"), std::string());
+			CHECK_EQ(MenuFor(World.Roleless, "Figures"), std::string());
 			WriteTo("ir.ui.menu", MenuOf(Dashboard), "parent_id", FValue::Ref(MenuOf(Dashboard)));
 			CHECK_EQ(World.Of(World.Admin, "take_dashboard_away", {Dashboard, "Figures"}).Error(), std::string());
 			CHECK_EQ(Ways(), std::string("0 0 0"));

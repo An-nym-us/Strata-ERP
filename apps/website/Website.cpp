@@ -387,7 +387,7 @@ namespace
 			Env["website.page"].CheckAccess(EPerm::Create);
 			std::string Name(Website::TextIn(Website::MemberOf(Asked, "name")));
 			Website::RequirePageName(Name);
-			return {.Name = std::move(Name)};
+			return {.Name = std::move(Name), .Path = {}, .Description = {}};
 		}
 		Cast<FWebsitePageVersion>(Env["website.page.version"]).RequireEditor(Id);
 		const FRecordset Record = Env["website.page"].Browse({Id});

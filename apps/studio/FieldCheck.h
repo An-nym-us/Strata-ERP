@@ -225,40 +225,36 @@ namespace Studio
 		{
 			const std::string Words = Value.is_string() ? Value.get<std::string>() : std::string();
 			bool bFits = false;
-			switch (Out.Kind.Kind)
+			const EFieldKind Kind = Out.Kind.Kind;
+			if (Kind == EFieldKind::ShortText)
 			{
-				case EFieldKind::ShortText:
-					bFits = !Words.empty() && IsOneLine(Words, LongestText);
-					break;
-				case EFieldKind::Whole:
-					bFits = Value.is_number_integer() && Strata::FDecimal::FromText(Value.dump());
-					break;
-				case EFieldKind::Decimal:
-					bFits = Value.is_number() && Strata::FDecimal::FromValue(Value.get<double>());
-					break;
-				case EFieldKind::YesNo:
-					bFits = Value.is_boolean();
-					break;
-				case EFieldKind::Day:
-				{
-					Strata::FDateValue Day;
-					bFits = Strata::FDateValue::Parse(Words, Day) && IsKeptDay(Day);
-					break;
-				}
-				case EFieldKind::Moment:
-				{
-					Strata::FDatetimeValue Moment;
-					bFits = Strata::FDatetimeValue::Parse(Words, Moment) && IsKeptDay(Moment.Date());
-					break;
-				}
-				case EFieldKind::Choice:
-					bFits = std::ranges::find(Out.Choices, Words, &FChoice::Key) != Out.Choices.end();
-					break;
-				case EFieldKind::LongText:
-				case EFieldKind::Money:
-				case EFieldKind::Link:
-				case EFieldKind::Several:
-					break;
+				bFits = !Words.empty() && IsOneLine(Words, LongestText);
+			}
+			else if (Kind == EFieldKind::Whole)
+			{
+				bFits = Value.is_number_integer() && Strata::FDecimal::FromText(Value.dump());
+			}
+			else if (Kind == EFieldKind::Decimal)
+			{
+				bFits = Value.is_number() && Strata::FDecimal::FromValue(Value.get<double>());
+			}
+			else if (Kind == EFieldKind::YesNo)
+			{
+				bFits = Value.is_boolean();
+			}
+			else if (Kind == EFieldKind::Day)
+			{
+				Strata::FDateValue Day;
+				bFits = Strata::FDateValue::Parse(Words, Day) && IsKeptDay(Day);
+			}
+			else if (Kind == EFieldKind::Moment)
+			{
+				Strata::FDatetimeValue Moment;
+				bFits = Strata::FDatetimeValue::Parse(Words, Moment) && IsKeptDay(Moment.Date());
+			}
+			else if (Kind == EFieldKind::Choice)
+			{
+				bFits = std::ranges::find(Out.Choices, Words, &FChoice::Key) != Out.Choices.end();
 			}
 			if (!bFits)
 			{

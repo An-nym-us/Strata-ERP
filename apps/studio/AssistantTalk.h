@@ -68,7 +68,7 @@ namespace Studio::Assistant
 
 	struct FSaid
 	{
-		std::string Text;     // of an answer that is whole; empty for every other end
+		std::string Text{};   // of an answer that is whole; empty for every other end
 		int64_t UnitsIn = 0;  // as the provider counts them; 0 where it does not say
 		int64_t UnitsOut = 0; // with what it thought
 		EEnd End = EEnd::Unreadable;

@@ -546,19 +546,33 @@ namespace
 			Out.Frames.erase(std::string(Nobody));
 			return Out;
 		}
-		// Has what came into a kept part and went again count for nothing any more, unless something that was kept went too: it may
-		// come back with that. Only for when all is saved: until then it may be on its way to another place.
+		// Has what came into a kept part and went again be missed no longer, unless something that was kept went too: it may come back
+		// with that. For the same reason it is not forgotten, but gone as well, where something an earlier version kept is gone. Only
+		// for when all is saved: until then it may be on its way to another place.
 		void ForgetWhatWent(const FTimes& Now)
 		{
-			if (std::ranges::all_of(Kept, [&](const auto& One)
-			{ return IsThere(One, Now); }))
+			if (std::ranges::any_of(Kept, [&](const auto& One)
+			{ return !IsThere(One, Now); }))
 			{
-				std::erase_if(Since, [&](const auto& One)
-				{ return !Now.contains(One.first); });
+				return;
 			}
+			std::map<std::string, FLists> Went;
+			std::ranges::copy_if(Since, std::inserter(Went, Went.end()), [&](const auto& One)
+			{ return !Now.contains(One.first); });
+			std::erase_if(Since, [&](const auto& One)
+			{ return Went.contains(One.first); });
+			std::erase_if(Went, [&](const auto& One)
+			{ return !IsAnyAway(One.second, Now); });
+			Gone.merge(Went);
 		}
 
 	private:
+		// Whether something that an earlier version kept to one of these lists is still gone.
+		[[nodiscard]] bool IsAnyAway(const FLists& Asked, const FTimes& Now) const
+		{
+			return std::ranges::any_of(Gone, [&](const auto& One)
+			{ return !Now.contains(One.first) && !Common(One.second, Asked).empty(); });
+		}
 		// Whether something that was kept is on a screen as often as it was.
 		static bool IsThere(const FTimes::value_type& Was, const FTimes& Now)
 		{
@@ -932,6 +946,7 @@ Studio::FSafeChanges Studio::WithThingsKept(const FLook& Look, const FStanding& 
 	if (Standing.bSettled)
 	{
 		Known.ForgetWhatWent(TimesOf(Now, Known.Lists));
+		Out.Things["gone"] = Known.Gone;
 	}
 	std::map<std::string, FLists> Guessed;
 	if (!IsAsItWas(Now, Known, Standing.bAll))

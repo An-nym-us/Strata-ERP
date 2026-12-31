@@ -51,18 +51,17 @@ namespace
 		return Out;
 	}
 
-	// Of combinations that hold all words of this text the one whose whole name it ends with, in capitals or small letters, or all of
-	// them where it is no whole name: "T-shirt (Red, S)" is not lost among those whose size or name holds an "s" too.
-	FRecordset NamedInFull(const FRecordset& Combinations, std::string_view Asked)
+	// Of the products the user may see and asked for, the ones whose whole name this text ends with, in capitals or small letters:
+	// "T-shirt (Red, S)" is not to be lost among those whose size or name holds an "s" too. `Products`: none of them.
+	FRecordset NamedInFull(const FRecordset& Products, const FDomain& Which, std::string_view Asked)
 	{
 		if (!Asked.ends_with(')')) // untested (never so): it only spares reading every name
 		{
-			return Combinations;
+			return Products;
 		}
 		const std::string Wanted = Ascii::Lower(Asked);
-		const FRecordset Whole = Combinations.Filtered([&](const FRecordset& Product)
+		return Base::Search(Products, Which).Filtered([&](const FRecordset& Product)
 		{ return Wanted.ends_with(Ascii::Lower(Base::DisplayName(Product))); });
-		return Whole.IsEmpty() ? Combinations : Whole;
 	}
 
 	// "RB-S" of "[RB-S] City bike (Red, S)", as orders put a product's code before its name; empty where there is none.
@@ -247,17 +246,17 @@ FRecordset FVariantProduct::SearchWithChoice_Implementation(FSuper Super, std::s
 	{
 		Conditions = Conditions && FDomain{{.Field = "is_family", .OperatorCode = ST_EQ, .Value = false}};
 	}
-	const FRecordset Named = Super(Asked, Conditions, Limit);
-	const int64_t Room = Limit - static_cast<int64_t>(Named.Num());
+	FRecordset Out = Super(Asked, Conditions, Limit);
+	const int64_t Room = Limit - static_cast<int64_t>(Out.Num());
 	const std::string_view Looked = Shortened(Asked);
 	const std::string_view Code = CodeBeforeName(Looked);
 	std::istringstream Words{WithChoiceFirst(Code.empty() ? Looked : Looked.substr(Code.size() + 2))};
 	std::string Word;
 	if (Asked.size() > LongestAsked || (Limit > 0 && Room <= 0) || !(Words >> Word))
 	{
-		return Named;
+		return Out;
 	}
-	FDomain Which{{.Field = "family_id", .OperatorCode = ST_NE, .Value = FValue()}, {.Field = "id", .OperatorCode = ST_NOT_IN, .Value = FValue::Ids(Named)}};
+	FDomain Which{{.Field = "family_id", .OperatorCode = ST_NE, .Value = FValue()}, {.Field = "id", .OperatorCode = ST_NOT_IN, .Value = FValue::Ids(Out)}};
 	if (!Code.empty()) // a name may begin with such brackets itself
 	{
 		Which = Which && (FDomain{{.Field = "default_code", .OperatorCode = ST_ILIKE, .Value = Code}} || FDomain{{.Field = "name", .OperatorCode = ST_ILIKE, .Value = Looked.substr(0, Code.size() + 2)}});
@@ -267,10 +266,15 @@ FRecordset FVariantProduct::SearchWithChoice_Implementation(FSuper Super, std::s
 		Which = Which && (FDomain{{.Field = "name", .OperatorCode = ST_ILIKE, .Value = Word}} || FDomain{{.Field = "combination_words", .OperatorCode = ST_ILIKE, .Value = Word}});
 	}
 	// access: found as the system, as the values are asked for; the user's own search goes on with these alone, and with what was asked
-	// speed: two more questions for a text that few names hold; of combinations alone
-	const FRecordset Made = NamedInFull(Base::Search(Browse({}).Sudo(), Which.WithArchived()), Looked);
+	// speed: two more questions for a text that few names hold, three for one that ends as a whole name does; of combinations alone
+	const FRecordset Made = Base::Search(Browse({}).Sudo(), Which.WithArchived());
 	FDomain Found = Conditions && FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(Made)}};
-	return Named | Base::Search(Browse({}), Limit > 0 ? Found.Limit(static_cast<uint32_t>(Room)) : Found);
+	if (const FRecordset Whole = NamedInFull(Browse({}), Found, Looked); !Whole.IsEmpty())
+	{
+		Found = Found && FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(Whole)}};
+	}
+	Out = Out | Base::Search(Browse({}), Limit > 0 ? Found.Limit(static_cast<uint32_t>(Room)) : Found);
+	return Out;
 }
 
 #undef LOCTEXT_NAMESPACE

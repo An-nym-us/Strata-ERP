@@ -65,11 +65,16 @@ namespace Studio
 	// The member of a document, or nothing (null) where there is none. It is not copied: what is asked may be nested without end.
 	inline const FDocument& MemberAt(const FDocument& Document, std::string_view Key)
 	{
-		// Given for a member that is not there. It owns no memory, so nothing of it is left to end when the library goes.
-		alignas(FDocument) static constinit std::array<std::byte, sizeof(FDocument)> Room{};
+		// Where the document lies that is given for a member that is not there. It is made in it once and never changed, so each library
+		// may have its own. It owns no memory, so nothing of it is left to end when the library goes.
+		struct FRoom
+		{
+			alignas(FDocument) mutable std::array<std::byte, sizeof(FDocument)> Bytes{};
+		};
+		static constinit const FRoom Room{};
 		static const FDocument& Nothing = *std::construct_at([]
 		{
-			void* const Place = Room.data();
+			void* const Place = Room.Bytes.data();
 			return static_cast<FDocument*>(Place);
 		}());
 		const auto Found = Document.find(Key);
@@ -266,41 +271,34 @@ namespace Studio
 
 		void CheckMember(const FDocument& Object, const FMember& Member, Strata::TListView<const FMember> Line)
 		{
-			switch (Member.Kind)
+			using enum EMember;
+			const EMember Kind = Member.Kind;
+			if (Kind == Flag)
 			{
-				case EMember::Flag:
-					if (!MemberAt(Object, Member.Key).is_boolean())
-					{
-						RefuseKind(Member.Key);
-					}
-					break;
-				case EMember::Number:
-					NumberAt(Object, Member.Key, Member.Least, Member.Most);
-					break;
-				case EMember::Cells:
-					CheckCells(ListAt(Object, Member.Key, Strata::NumberAs<size_t>(Member.Most)), Member.Key);
-					break;
-				case EMember::Lines:
-					CheckLines(ListAt(Object, Member.Key, Strata::NumberAs<size_t>(Member.Most)), Line);
-					break;
-				case EMember::Words:
-				case EMember::Texts:
-				case EMember::Names:
-				case EMember::Rules:
-				case EMember::Reference:
-					static_cast<FOwn*>(this)->CheckOwn(Object, Member);
-					break;
-				case EMember::Label:
-				case EMember::Long:
-				case EMember::Plain:
-				case EMember::Choice:
-				case EMember::Code:
-				case EMember::Link:
-				case EMember::Picture:
-				case EMember::Icon:
-				case EMember::Moment:
-				case EMember::Name:
-					CheckText(TextAt(Object, Member.Key), Member);
+				if (!MemberAt(Object, Member.Key).is_boolean())
+				{
+					RefuseKind(Member.Key);
+				}
+			}
+			else if (Kind == Number)
+			{
+				NumberAt(Object, Member.Key, Member.Least, Member.Most);
+			}
+			else if (Kind == Cells)
+			{
+				CheckCells(ListAt(Object, Member.Key, Strata::NumberAs<size_t>(Member.Most)), Member.Key);
+			}
+			else if (Kind == Lines)
+			{
+				CheckLines(ListAt(Object, Member.Key, Strata::NumberAs<size_t>(Member.Most)), Line);
+			}
+			else if (Kind == Words || Kind == Texts || Kind == Names || Kind == Rules || Kind == Reference)
+			{
+				static_cast<FOwn*>(this)->CheckOwn(Object, Member);
+			}
+			else
+			{
+				CheckText(TextAt(Object, Member.Key), Member);
 			}
 		}
 

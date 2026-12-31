@@ -126,7 +126,8 @@ namespace
 		{
 			if (!Menu.Get("active").AsBool() || Way.Contains(Menu.Id()))
 			{
-				return Own.Browse({});
+				Way = Own.Browse({});
+				break;
 			}
 			Way = Way | Menu;
 		}

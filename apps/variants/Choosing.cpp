@@ -282,7 +282,7 @@ namespace Variants
 			const auto First = std::ranges::find_if(Judged, &FJudged::bPossible);
 			if (First == Judged.end())
 			{
-				return {}; // of the first attribute already: below it, the combination known has a value
+				return Out; // nothing yet, as it is the first attribute already: below it, the combination known has a value
 			}
 			const bool bKept = Meant && Judged[Meant->Option].bPossible;
 			const FPlace Taken = bKept ? *Meant : FPlace{Question, static_cast<size_t>(First - Judged.begin())};

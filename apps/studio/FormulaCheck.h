@@ -65,14 +65,14 @@ namespace Studio
 		struct FGiven
 		{
 			EGives Gives = EGives::Number;
-			bool bWhole = false;           // a number that never has decimals
-			bool bWritten = false;         // a number made of written ones alone: beside money it is an amount of that money
-			std::vector<std::string> Keys; // the choices it can be
+			bool bWhole = false;             // a number that never has decimals
+			bool bWritten = false;           // a number made of written ones alone: beside money it is an amount of that money
+			std::vector<std::string> Keys{}; // the choices it can be
 		};
 		struct FPart
 		{
-			FPiece Piece;
-			FGiven Given;
+			FPiece Piece{};
+			FGiven Given{};
 		};
 		// A part as it was sent: all of it, what stands under its word, and how deep it lies.
 		struct FSent

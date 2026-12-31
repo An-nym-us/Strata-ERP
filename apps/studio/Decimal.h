@@ -10,6 +10,7 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -58,11 +59,12 @@ namespace Strata
 				return std::nullopt;
 			}
 			std::array<char, 32> Room{{}};
-			const char* const End = std::to_chars(Room.data(), Room.data() + Room.size(), std::fabs(Value), std::chars_format::scientific, 14).ptr;
+			const char* const End = std::to_chars(Room.data(), std::next(Room.data(), std::ssize(Room)), std::fabs(Value), std::chars_format::scientific, 14).ptr;
 			const std::string_view Written(Room.data(), static_cast<size_t>(End - Room.data())); // "1.23456789012345e-05"
 			const size_t Mark = Written.find('e');
+			const std::string_view Exponent = Written.substr(Mark + (Written[Mark + 1] == '+' ? 2 : 1));
 			int Power = 0;
-			std::from_chars(Written.data() + Mark + (Written[Mark + 1] == '+' ? 2 : 1), End, Power);
+			std::from_chars(Exponent.data(), End, Power);
 			if (Power >= MostDigits)
 			{
 				return std::nullopt;
@@ -98,7 +100,7 @@ namespace Strata
 			FDecimal Out;
 			if (bNegative != Other.bNegative)
 			{
-				const bool bThisIsLarger = Compared(Groups, Other.Groups) > 0;
+				const bool bThisIsLarger = std::is_gt(Compared(Groups, Other.Groups));
 				Out.Groups = bThisIsLarger ? Without(Groups, Other.Groups) : Without(Other.Groups, Groups);
 				return Out.Signed(bThisIsLarger ? bNegative : Other.bNegative);
 			}
@@ -206,7 +208,7 @@ namespace Strata
 		{
 			const std::string Written = ToText();
 			double Out = 0;
-			std::from_chars(Written.data(), Written.data() + Written.size(), Out);
+			std::from_chars(Written.data(), std::next(Written.data(), std::ssize(Written)), Out);
 			return Out;
 		}
 		// "-12.5": as short as it can be written.
@@ -306,7 +308,7 @@ namespace Strata
 			while (TooMany - Fits > 1)
 			{
 				const uint32_t Middle = Fits + (TooMany - Fits) / 2;
-				(Compared(Multiple(Of, Middle), Rest) > 0 ? TooMany : Fits) = Middle;
+				(std::is_gt(Compared(Multiple(Of, Middle), Rest)) ? TooMany : Fits) = Middle;
 			}
 			return Fits;
 		}

@@ -31,13 +31,13 @@ namespace StudioTests
 	// Keeps a draft of a thing's content in place of the one they had. `Model`: that of its versions.
 	inline FRemote KeepContent(const Strata::Server::FHeaders& Who, const std::string& Model, int64_t Thing, const FJsonDoc& Content)
 	{
-		const FRemote Work = CallOf(Who, Model, "work_on", {Thing});
-		if (Work.Status != 200)
+		FRemote Got = CallOf(Who, Model, "work_on", {Thing});
+		if (Got.Status == 200)
 		{
-			return Work;
+			const FJsonDoc Now = SaidIn(Got);
+			Got = CallOf(Who, Model, "keep_draft", {Thing, Content.dump(), Now["published"], Now["draft"].is_null() ? FJsonDoc("") : Now["draft"]["mark"]});
 		}
-		const FJsonDoc Now = SaidIn(Work);
-		return CallOf(Who, Model, "keep_draft", {Thing, Content.dump(), Now["published"], Now["draft"].is_null() ? FJsonDoc("") : Now["draft"]["mark"]});
+		return Got;
 	}
 	// Keeps and publishes it; what was refused, empty where nothing was.
 	inline std::string PublishContent(const Strata::Server::FHeaders& Who, const std::string& Model, int64_t Thing, const FJsonDoc& Content)

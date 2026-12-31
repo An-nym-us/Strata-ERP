@@ -87,14 +87,14 @@ namespace
 	std::string PartInWords(const Studio::FDocument& Changes, const Studio::FDocument& Change)
 	{
 		std::string Typed = TypedFor(Changes, Change);
-		if (!Typed.empty())
+		if (Typed.empty())
 		{
-			return Typed;
+			const Studio::FDocument Part = PartOf(Change);
+			const std::string Tag = Studio::TextOf(Part, "tag"), Name = Studio::TextOf(Part, "name");
+			// A button is named after what it runs, and what Studio made after nothing.
+			Typed = Name.empty() || Tag == "button" || Name.starts_with("studio_") ? KindOf(Tag) : Studio::Shortened(Studio::WordsOf(Name));
 		}
-		const Studio::FDocument Part = PartOf(Change);
-		const std::string Tag = Studio::TextOf(Part, "tag"), Name = Studio::TextOf(Part, "name");
-		// A button is named after what it runs, and what Studio made after nothing.
-		return Name.empty() || Tag == "button" || Name.starts_with("studio_") ? KindOf(Tag) : Studio::Shortened(Studio::WordsOf(Name));
+		return Typed;
 	}
 } // namespace
 

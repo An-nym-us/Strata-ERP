@@ -2115,7 +2115,8 @@ namespace
 				CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city phone [Open] vat lang");
 				World.Update(FormWithin("", MailedInCity), bSettled);
 				CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city phone [Open] vat lang");
-				CHECK(!Has(World.WorkOf(World.Ada, World.Screen)["unsure"].get<std::string>(), "To be safe")); // it is known, not guessed
+				// It is known, not guessed.
+				CHECK(!Has(World.WorkOf(World.Ada, World.Screen)["unsure"].get<std::string>(), "To be safe"));
 				World.Update(FormWithin("", MailedInCity, ZipField), bSettled); // while each thing of the group is there, what is new is open
 				CHECK_EQ(World.Both(), "name kind [Open] vat lang zip / name kind email city phone [Open] vat lang zip");
 				World.Update(FormWithin(MailedInCity), bSettled);
@@ -2137,6 +2138,34 @@ namespace
 			World.Arrange(FJsonDoc::array({SetAttribute(FieldAt("lang"), "string", "Speaks")}), 1);
 			World.Update(FormWithin("", MailedInCity), true);
 			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city phone [Open] vat lang");
+		});
+
+		Run("studio: a field an update puts into a kept group stays kept too where the screen was published while the group was away", []
+		{
+			const FUpdatedCard World;
+			World.Update(FormWithin(""), true);
+			World.Arrange(FJsonDoc::array({SetAttribute(FieldAt("lang"), "string", "Speaks")}), 1); // it knows the group only as gone
+			World.Update(FormWithin(MailedInCity), true);
+			World.Update(FormWithin(""), true);
+			World.Update(FormWithin("", MailedInCity), true);
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email city phone [Open] vat lang");
+			World.Update(FormWithin(MailedInCity), true);
+			World.Update(FormWithin(Mailed), true); // it goes while all that was away is there
+			World.Update(FormWithin(Mailed, "", ZipField), true);
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang zip / name kind email phone [Open] vat lang zip");
+		});
+
+		Run("studio: what came into a kept group and went again hides nothing new either where something kept before is gone for good", []
+		{
+			const FUpdatedCard World;
+			const std::string OnlyMail = R"(<field name="email"/>)";
+			World.Update(FormWithin(OnlyMail), true);
+			World.Arrange(FJsonDoc::array({ReachKept()}), 1); // the phone is known only as gone
+			World.Update(FormWithin(OnlyMail + CityField), true);
+			World.Update(FormWithin(OnlyMail), true);
+			World.Update(FormWithin(OnlyMail, "", ZipField), true);
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang zip / name kind email [Open] vat lang zip");
+			CHECK(!Has(World.WorkOf(World.Ada, World.Screen)["unsure"].get<std::string>(), "To be safe"));
 		});
 
 		Run("studio: a field an update puts into a kept group and into the open is open, wherever it goes", []
@@ -2191,7 +2220,7 @@ namespace
 			RunWhatIsDue();
 			CHECK_EQ(World.Both(), "name kind [Open] vat lang zip / name kind email phone [Open] vat lang zip");
 			World.Update(FormWithin(Mailed));
-			CHECK_EQ(TellingActions(), "1, 0"); // nothing to tell, and nothing to forget
+			CHECK_EQ(TellingActions(), "1, 0");                // nothing to tell, and nothing to forget
 			World.Update(FormWithin(Mailed, CityField), true); // it is new again, and open
 			CHECK_EQ(World.Both(), "name kind city [Open] vat lang / name kind city email phone [Open] vat lang");
 		});
@@ -2435,11 +2464,11 @@ namespace
 				Said += Name == Names.back() ? "" : ", The " + Name;
 			}
 			const FCardWorld World;
-			const st_id Theirs = FCardWorld::AddView(World.Screen, AtPlace(Lang, "after", R"(<field name="city"/>)" + Fields));
+			const st_id Added = FCardWorld::AddView(World.Screen, AtPlace(Lang, "after", R"(<field name="city"/>)" + Fields));
 			World.Arrange(Changes);
-			FCardWorld::Rewrite(Theirs, AtPlace(Lang, "after", R"(<field name="state_id"/>)"));
+			FCardWorld::Rewrite(Added, AtPlace(Lang, "after", R"(<field name="state_id"/>)"));
 			CHECK_EQ(LostIn(ToldNow()), Said);
-			FCardWorld::TakeAway("ir.ui.view", Theirs);
+			FCardWorld::TakeAway("ir.ui.view", Added);
 			CHECK_EQ(LostIn(ToldNow()), Said + ", ...");
 			const st_id Zip = FCardWorld::AddView(World.Screen, AtPlace(Lang, "after", R"(<field name="zip"/>)"));
 			World.Arrange(FJsonDoc::array({PrivateKept(), SetAttribute(FieldAt("zip"), "string", "Post code")}), 1);

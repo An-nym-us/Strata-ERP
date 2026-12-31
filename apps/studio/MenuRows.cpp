@@ -23,7 +23,8 @@ namespace
 		{
 			if (!(Above & Passed).IsEmpty())
 			{
-				return Menu.Browse({});
+				Nearest = Menu.Browse({});
+				break;
 			}
 			Nearest = Nearest.IsEmpty() && (Above & Going).IsEmpty() ? Above : Nearest;
 			Passed = Passed | Above;

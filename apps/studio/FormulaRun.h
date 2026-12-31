@@ -76,35 +76,37 @@ namespace Studio
 		// Calls itself for the parts of a part: ten deep at the most, as it was checked.
 		FAnswer ValueOf(const FPiece& Piece) const
 		{
-			switch (Piece.Does)
+			if (Piece.Does == EPiece::Field)
 			{
-				case EPiece::Field:
-					return FieldValue(Piece.Field);
-				case EPiece::Written:
-					return Piece.Value;
-				case EPiece::Plus:
-				case EPiece::Minus:
-				case EPiece::Times:
-				case EPiece::Divided:
-				case EPiece::Least:
-				case EPiece::Most:
-					return Calculated(Piece);
-				case EPiece::Round:
-				{
-					const FNumber Number = NumberFrom(Piece.Of[0]);
-					return Answer(Number ? Number->Rounded(Piece.Digits) : Number);
-				}
-				case EPiece::Joined:
-					return Joined(Piece);
-				case EPiece::DaysAfter:
-					return DaysAfter(Piece);
-				case EPiece::DaysBetween:
-					return DaysBetween(Piece);
-				case EPiece::EitherOr:
-					break;
+				return FieldValue(Piece.Field);
 			}
-			const std::optional<bool> bHolds = Holds(Piece.Conditions);
-			return bHolds ? ValueOf(Piece.Of[*bHolds ? 0 : 1]) : FAnswer(); // the other part is not worked out: "if it is not 0, divide by it" has an answer
+			if (Piece.Does == EPiece::Written)
+			{
+				return Piece.Value;
+			}
+			if (Piece.Does == EPiece::Round)
+			{
+				const FNumber Number = NumberFrom(Piece.Of[0]);
+				return Answer(Number ? Number->Rounded(Piece.Digits) : Number);
+			}
+			if (Piece.Does == EPiece::Joined)
+			{
+				return Joined(Piece);
+			}
+			if (Piece.Does == EPiece::DaysAfter)
+			{
+				return DaysAfter(Piece);
+			}
+			if (Piece.Does == EPiece::DaysBetween)
+			{
+				return DaysBetween(Piece);
+			}
+			if (Piece.Does == EPiece::EitherOr)
+			{
+				const std::optional<bool> bHolds = Holds(Piece.Conditions);
+				return bHolds ? ValueOf(Piece.Of[*bHolds ? 0 : 1]) : FAnswer(); // the other part is not worked out: "if it is not 0, divide by it" has an answer
+			}
+			return Calculated(Piece);
 		}
 		static FAnswer Answer(const FNumber& Number)
 		{
@@ -126,24 +128,28 @@ namespace Studio
 			{
 				return Empty;
 			}
-			switch (Gives)
+			if (Gives == EGives::Number || Gives == EGives::Money)
 			{
-				case EGives::Number:
-				case EGives::Money:
-					return Answer(Value.Raw.type == ST_FLOAT ? Strata::FDecimal::FromValue(Value.AsFloat()) : Strata::FDecimal::FromWhole(Value.AsInt()));
-				case EGives::YesNo:
-					return Value.AsBool();
-				case EGives::Day:
-					return IsKeptDay(Value.AsDate()) ? FAnswer(Value.AsDate()) : FAnswer();
-				case EGives::Text:
-					// A long text can have millions of letters. One more than a text of a formula can have is all that matters:
-					// no result is longer, and no condition holds for a text that goes on.
-					// untested: a cut further on gives the same, only slower
-					return std::string(FirstCharacters(Value.AsStr(), LongestText + 1));
-				case EGives::Choice:
-					return Value.AsStr().empty() ? Empty : FFormulaValue(std::string(Value.AsStr()));
-				case EGives::Record:
-					break;
+				return Answer(Value.Raw.type == ST_FLOAT ? Strata::FDecimal::FromValue(Value.AsFloat()) : Strata::FDecimal::FromWhole(Value.AsInt()));
+			}
+			if (Gives == EGives::YesNo)
+			{
+				return Value.AsBool();
+			}
+			if (Gives == EGives::Day)
+			{
+				return IsKeptDay(Value.AsDate()) ? FAnswer(Value.AsDate()) : FAnswer();
+			}
+			if (Gives == EGives::Text)
+			{
+				// A long text can have millions of letters. One more than a text of a formula can have is all that matters:
+				// no result is longer, and no condition holds for a text that goes on.
+				// untested: a cut further on gives the same, only slower
+				return std::string(FirstCharacters(Value.AsStr(), LongestText + 1));
+			}
+			if (Gives == EGives::Choice)
+			{
+				return Value.AsStr().empty() ? Empty : FFormulaValue(std::string(Value.AsStr()));
 			}
 			return Value.AsInt() == 0 ? Empty : FFormulaValue(true); // which record it is, nobody asks
 		}
@@ -245,24 +251,23 @@ namespace Studio
 			const FFormulaValue& Asked = Test.Values.front();
 			const bool bAmong = std::ranges::find(Test.Values, Value) != Test.Values.end();
 			const bool bThere = !std::holds_alternative<std::monostate>(Value);
-			switch (Test.Test)
+			if (Test.Test == ETest::Equal || Test.Test == ETest::AmongThem)
 			{
-				case ETest::Equal:
-				case ETest::AmongThem:
-					return bAmong;
-				case ETest::NotEqual:
-				case ETest::NotAmongThem:
-					return !bAmong;
-				case ETest::Less:
-					return bThere && Value < Asked;
-				case ETest::AtMost:
-					return bThere && Value <= Asked;
-				case ETest::More:
-					return bThere && Value > Asked;
-				case ETest::AtLeast:
-					break;
+				return bAmong;
 			}
-			return bThere && Value >= Asked;
+			if (Test.Test == ETest::NotEqual || Test.Test == ETest::NotAmongThem)
+			{
+				return !bAmong;
+			}
+			if (Test.Test == ETest::Less)
+			{
+				return bThere && Value < Asked;
+			}
+			if (Test.Test == ETest::AtMost)
+			{
+				return bThere && Value <= Asked;
+			}
+			return bThere && (Test.Test == ETest::More ? Value > Asked : Value >= Asked);
 		}
 	};
 } // namespace Studio

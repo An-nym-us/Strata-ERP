@@ -6,8 +6,8 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <set>
+#include <system_error>
 
 using namespace Strata;
 
@@ -193,7 +193,7 @@ int64_t Studio::NumberOpened(const FRecordset& Menu, std::string_view Model)
 {
 	const std::string Opens = TextIn(Menu, "action"), Kind = std::string(Model) + ",";
 	int64_t Number = 0;
-	return Opens.starts_with(Kind) && std::from_chars(Opens.data() + Kind.size(), Opens.data() + Opens.size(), Number).ec == std::errc() ? Number : 0;
+	return Opens.starts_with(Kind) && ReadNumber(std::string_view(Opens).substr(Kind.size()), Number).Error == std::errc() ? Number : 0;
 }
 
 FRecordset Studio::CopiesOf(const FRecordset& Rows)

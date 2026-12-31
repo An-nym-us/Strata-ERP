@@ -46,7 +46,7 @@ namespace
 		explicit FGoing(const FRecordset& Pages)
 		{
 			std::vector<std::string> Paths;
-			for (const FRecordset& Page : Pages)
+			for (const FRecordset&& Page : Pages)
 			{
 				Paths.emplace_back(Page.Get("path").AsStr());
 			}
@@ -281,7 +281,7 @@ namespace
 	std::string NamesOf(const FRecordset& Pages)
 	{
 		std::string Out;
-		for (const FRecordset& Page : Pages)
+		for (const FRecordset&& Page : Pages)
 		{
 			Out.append(Out.empty() ? "" : ", ").append(Page.Get("name").AsStr());
 		}

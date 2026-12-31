@@ -34,21 +34,15 @@ namespace Studio
 	// (a division by nothing), and is nothing here too: as 0 it would make a wrong amount that looks right.
 	inline FFormulaValue EmptyOf(EGives Gives, bool bWorkedOut)
 	{
-		switch (Gives)
+		if (Gives == EGives::Number || Gives == EGives::Money)
 		{
-			case EGives::Number:
-			case EGives::Money:
-				return bWorkedOut ? FFormulaValue() : FFormulaValue(Strata::FDecimal());
-			case EGives::Text:
-				return std::string();
-			case EGives::YesNo:
-				return false;
-			case EGives::Day:
-			case EGives::Choice:
-			case EGives::Record:
-				break;
+			return bWorkedOut ? FFormulaValue() : FFormulaValue(Strata::FDecimal());
 		}
-		return std::monostate();
+		if (Gives == EGives::Text)
+		{
+			return std::string();
+		}
+		return Gives == EGives::YesNo ? FFormulaValue(false) : FFormulaValue();
 	}
 
 	// Whether a day can be kept: from the first day of year 1 to the last of 9999, which is what a date is written with.

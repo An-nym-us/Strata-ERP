@@ -5,7 +5,7 @@
 #include <pugixml.hpp>
 
 #include <algorithm>
-#include <cstring>
+#include <string_view>
 
 using namespace Strata;
 
@@ -255,7 +255,7 @@ namespace
 		};
 		for (const pugi::xml_node& Top : Document.children())
 		{
-			if (std::strcmp(Top.name(), "data") == 0)
+			if (std::string_view(Top.name()) == "data")
 			{
 				std::ranges::for_each(Top.children(), Add);
 			}
@@ -272,7 +272,7 @@ namespace
 	{
 		for (const pugi::xml_node& Child : Node.children())
 		{
-			if (std::strcmp(Child.name(), "field") == 0)
+			if (std::string_view(Child.name()) == "field")
 			{
 				Out.emplace_back(Child.attribute("name").value());
 			}
@@ -377,7 +377,7 @@ std::vector<std::string> Studio::FieldsInChange(const std::string& Arch, int64_t
 		{
 			const size_t Before = Out.size();
 			AddFieldsIn(Change, Out);
-			if (Out.size() == Before && std::strcmp(Change.name(), "field") == 0)
+			if (Out.size() == Before && std::string_view(Change.name()) == "field")
 			{
 				Out.emplace_back(Change.attribute("name").value());
 			}
