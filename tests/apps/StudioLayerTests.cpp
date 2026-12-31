@@ -32,14 +32,15 @@ namespace
 	// The layer of one change on the first of these screens that takes it, and why the last one did not where none does.
 	std::string LayerAmong(const FStudioWorld& World, const std::vector<st_id>& Views, const std::string& Change)
 	{
-		const std::string Changes = "[" + Change + "]";
 		std::string Why;
 		for (const st_id View : Views)
 		{
-			const FRemote Got = FStudioWorld::Ask(World.Admin, "written", FJsonDoc::array({View, Changes}));
+			const FRemote Got = FStudioWorld::Ask(World.Admin, "written", FJsonDoc::array({View, "[" + Change + "]"}));
 			if (Got.Status == 200)
 			{
-				return FJsonDoc::parse(Got.Body["result"].get<std::string>())["studio"].get<std::string>();
+				const std::string Written = Got.Body.at("result").get<std::string>();
+				const FJsonDoc Layers = FJsonDoc::parse(Written);
+				return Layers.at("studio").get<std::string>();
 			}
 			Why = "no screen takes it: " + Got.Error();
 		}
