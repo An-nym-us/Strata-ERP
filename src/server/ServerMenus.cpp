@@ -3,23 +3,27 @@
 #include "Strata/Base.h"
 #include "Strata/Host.h"
 #include "access/Access.h"
-#include "basics/PythonText.h"
 #include "basics/Text.h"
 #include "basics/Texts.h"
 #include "basics/Values.h"
 #include "server/ServerActions.h"
+#include "server/ServerMenuLooks.h"
 #include "server/ServerOutput.h"
 #include "server/ServerReply.h"
 #include "server/ServerRequest.h"
 #include "views/ViewForUser.h"
 
+#include <base/models/ir_actions.h>
+#include <base/models/ir_ui_menu.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <map>
-#include <set>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -69,35 +73,108 @@ namespace Strata::Server
 		return (Model != nullptr) && Core::IsOperationAllowed(ClientRequest.Env(), Model, ST_PERM_READ) ? Model : nullptr;
 	}
 
-	// How deep entries may stand under one another and still be shown.
-	// review: 10: the apps here and Odoo's use four at the most, and each level is a list within a list of the answer
-	static constexpr size_t MostMenuLevels = 10;
-
 	namespace
 	{
-		// The entries of a client's menu by their number, and which stand under which (0: at the top).
+		// An entry that is for the person by its own roles and by what it opens.
+		struct FMenuEntry
+		{
+			std::string Name{};
+			std::string Icon{}; // the picture as a row names it: "sale,static/icon.svg", with a colour behind it or without
+			int64_t Sequence = 0;
+			bool bLast = false;   // it has no number to stand by: after all that have one, as the storage puts it
+			FJson Action{};       // null: it opens nothing
+			st_id Uploaded = 0;   // an ir.attachment said to be its picture
+			bool bHidden = false; // by what an app says of it: then neither it nor what stands under it now is sent
+		};
+		using FMenuEntries = std::map<st_id, FMenuEntry>;
+
+		// The entry as it was shipped; none where it is for others, or opens what the person may not.
+		std::optional<FMenuEntry> EntryShipped(const FRequest& ClientRequest, const FRecordset& Menu)
+		{
+			const std::vector<st_id> Roles = Menu.Related("group_ids").Ids();
+			if (!Roles.empty() && !Core::HoldsAny(ClientRequest.Env(), Roles))
+			{
+				return std::nullopt;
+			}
+			const FValue Sequence = Menu.Get("sequence");
+			FMenuEntry Out{.Name = TextOf(Menu, "name"), .Icon = TextOf(Menu, "web_icon"), .Sequence = Sequence.AsInt(), .bLast = Sequence.IsNull()};
+			const std::string Action = TextOf(Menu, "action");
+			const size_t Comma = Action.find(',');
+			if (Comma == std::string::npos)
+			{
+				return Out;
+			}
+			const st_id ActionId = Core::WholeNumber(std::string_view(Action).substr(Comma + 1)).value_or(0);
+			const std::string Kind = Action.substr(0, Comma);
+			const FModelClass* Opened = Kind == "ir.actions.act_window" ? Core::ModelOfWindow(ClientRequest.Env(), ActionId) : nullptr;
+			Out.Action = (Opened != nullptr) ? FJson{{"model", Kind}, {"id", ActionId}, {"res_model", Opened->NameText}} : OtherActionJson(ClientRequest, Kind, ActionId);
+			return Out.Action.is_null() ? std::nullopt : std::optional(std::move(Out));
+		}
+
+		// What an app says of an entry, but for where it stands.
+		void PutLook(const FRequest& ClientRequest, const FMenuLook& Look, FMenuEntry& Entry)
+		{
+			Entry.Name = Look.Name.empty() ? Entry.Name : Look.Name;
+			Entry.Sequence = Look.Sequence.value_or(Entry.Sequence);
+			Entry.bLast = Entry.bLast && !Look.Sequence;
+			Entry.Uploaded = Look.Picture;
+			Entry.bHidden = Look.bHidden || (!Look.Roles.empty() && !Core::HoldsAny(ClientRequest.Env(), Look.Roles));
+			if (!Look.Color.empty())
+			{
+				Entry.Icon = Entry.Icon.substr(0, Entry.Icon.find(',', Entry.Icon.find(',') + 1)) + "," + Look.Color; // in place of a colour of its own
+			}
+		}
+
+		// Whether the person was sent an entry where it was shipped: every entry above it there is for them too.
+		// review: what may be said of an entry never gives anybody one for which this is false
+		bool WasSent(const FMenuPlaces& Shipped, const FMenuEntries& Entries, st_id Menu)
+		{
+			bool bSent = ReachesTop(Shipped, Menu);
+			while (bSent && Menu != 0)
+			{
+				bSent = Entries.contains(Menu);
+				Menu = Shipped.at(Menu);
+			}
+			return bSent;
+		}
+
+		// The entries a person is sent, as they stand under one another.
 		struct FMenuTree
 		{
-			std::map<st_id, FJson> Nodes{};
-			std::map<st_id, std::vector<st_id>> Children{};
-			std::set<st_id> Opening{}; // entries with an action the user may use
+			FMenuEntries Entries;
+			FUploadedPictures Pictures;
+			std::map<st_id, std::vector<st_id>> Children{}; // in order; under 0 those at the top
 
-			// Those under `Parent`, which stand on `Level`, each with its own. They are taken out: an entry stands under one parent.
-			FJson TakeBelow(st_id Parent, size_t Level)
+			// One that opens nothing and holds nothing is not shown.
+			[[nodiscard]] bool IsShown(st_id Menu) const
+			{
+				const auto Under = Children.find(Menu);
+				const bool bHolds = Under != Children.end() && std::ranges::any_of(Under->second, [this](st_id Child)
+				{ return IsShown(Child); });
+				return bHolds || !Entries.at(Menu).Action.is_null();
+			}
+
+			// Those under `Parent`, each with its own.
+			FJson Below(st_id Parent)
 			{
 				FJson Out = FJson::array();
-				if (Level > MostMenuLevels)
+				for (const st_id Menu : Children[Parent])
 				{
-					return Out;
-				}
-				for (const st_id Id : Children[Parent])
-				{
-					FJson Node = std::move(Nodes[Id]);
-					Node["children"] = TakeBelow(Id, Level + 1);
-					if ((Opening.contains(Id)) || !Node["children"].empty())
-					{ // an entry that opens nothing and holds nothing is not shown
-						Out.push_back(std::move(Node));
+					if (!IsShown(Menu))
+					{
+						continue;
 					}
+					const FMenuEntry& Entry = Entries.at(Menu);
+					FJson Node = {{"id", Menu}, {"name", Entry.Name}, {"sequence", Entry.Sequence}};
+					const std::string Uploaded = Pictures.Take(Menu, Entry.Uploaded);
+					if (const std::string Picture = Uploaded.empty() ? PictureOf(Entry.Icon) : Uploaded; !Picture.empty())
+					{
+						Node.emplace("icon", Picture);
+					}
+					Node.emplace("action", FJson(Entry.Action));
+					CountAnswer(Node);
+					Node.emplace("children", Below(Menu));
+					Out.push_back(std::move(Node));
 				}
 				return Out;
 			}
@@ -106,46 +183,47 @@ namespace Strata::Server
 
 	FJson MenusJson(const FRequest& ClientRequest)
 	{
+		// access: read as the system; each entry is sent only to whom its roles, those above it and what is said of it name
 		const Strata::FEnv Env = Strata::FEnv(ClientRequest.Env()->Raw()).Sudo();
 		const std::map<st_id, std::string> Keys = ExternalIds(Env, "ir.ui.menu");
-		const FRecordset Menus = Base::Search(Env["ir.ui.menu"], FDomain().OrderBy("sequence, id"));
-		FMenuTree Tree;
+		const FRecordset Menus = Base::Search(Env["ir.ui.menu"], FDomain());
+		const std::map<st_id, FMenuLook> Looks = ReadMenuLooks(Base::MenuLooksOf(Env["ir.ui.menu"]));
+		FMenuPlaces Shipped;
+		FMenuEntries Entries;
+		std::vector<st_id> Order;
 		for (uint32_t Index = 0; Index < Menus.Num(); ++Index)
 		{
 			const FRecordset Menu = Menus[Index];
-			FJson Node = FJson::object();
-			Node["id"] = Menu.Id();
-			Node["name"] = NamedIn(Keys, "ir.ui.menu", Menu.Id(), TextOf(Menu, "name"));
-			Node["sequence"] = Menu.Get("sequence").AsInt();
-			const std::string Action = TextOf(Menu, "action");
-			if (const std::string Picture = PictureOf(TextOf(Menu, "web_icon")); !Picture.empty())
-			{
-				Node["icon"] = Picture;
-			}
-			const size_t Comma = Action.find(',');
-			Node["action"] = nullptr;
-			if (!Core::HoldsAny(ClientRequest.Env(), Menu.Related("group_ids").Ids()) && !Menu.Related("group_ids").IsEmpty())
-			{
-				continue; // not for this user: nothing under it is reached either
-			}
-			if (Comma != std::string::npos)
-			{
-				const st_id ActionId = Core::WholeNumber(std::string_view(Action).substr(Comma + 1)).value_or(0);
-				const std::string Kind = Action.substr(0, Comma);
-				const FModelClass* Opened = Kind == "ir.actions.act_window" ? Core::ModelOfWindow(ClientRequest.Env(), ActionId) : nullptr;
-				Node["action"] = (Opened != nullptr) ? FJson{{"model", Kind}, {"id", ActionId}, {"res_model", Opened->NameText}} : OtherActionJson(ClientRequest, Kind, ActionId);
-				if (Node["action"].is_null())
-				{
-					continue;
-				}
-				Tree.Opening.insert(Menu.Id());
-			}
-			CountAnswer(Node);
-			Tree.Nodes[Menu.Id()] = std::move(Node);
 			const FValue Parent = Menu.Get("parent_id");
-			Tree.Children[Parent.IsNull() ? 0 : Parent.AsInt()].push_back(Menu.Id());
+			Shipped.emplace(Menu.Id(), Parent.IsNull() ? 0 : Parent.AsInt());
+			std::optional<FMenuEntry> Entry = EntryShipped(ClientRequest, Menu);
+			if (!Entry)
+			{
+				continue; // not for this user: nothing shipped under it is reached either
+			}
+			Entry->Name = NamedIn(Keys, "ir.ui.menu", Menu.Id(), Entry->Name);
+			if (const auto Look = Looks.find(Menu.Id()); Look != Looks.end())
+			{
+				PutLook(ClientRequest, Look->second, *Entry);
+			}
+			Order.push_back(Menu.Id());
+			Entries.emplace(Menu.Id(), std::move(*Entry));
 		}
-		return Tree.TakeBelow(0, 1);
+		std::ranges::stable_sort(Order, {}, [&Entries](st_id Menu)
+		{
+			const FMenuEntry& Entry = Entries.at(Menu);
+			return std::tuple(Entry.bLast, Entry.Sequence, Menu);
+		});
+		const FMenuPlaces Places = PlacesSaid(Shipped, Looks);
+		FMenuTree Tree{.Entries = std::move(Entries), .Pictures = FUploadedPictures(Env, Looks)};
+		for (const st_id Menu : Order)
+		{
+			if (!Tree.Entries.at(Menu).bHidden && WasSent(Shipped, Tree.Entries, Menu))
+			{
+				Tree.Children[Places.at(Menu)].push_back(Menu);
+			}
+		}
+		return Tree.Below(0);
 	}
 
 	void PutViewKinds(FJson& Action, const std::string& Written, const FJson& First)
@@ -158,16 +236,16 @@ namespace Strata::Server
 			const size_t End = std::min(Written.find(',', At), Written.size());
 			std::string Mode = Written.substr(At, End - At);
 			std::erase(Mode, ' ');
-			Mode = Mode == "tree" ? "list" : Mode; // what Odoo called a list until version 17
 			if (!Mode.empty())
 			{
 				// The first kind written has the view, also where there is no such kind: it is never another's.
 				const FJson Own = std::exchange(ViewId, nullptr);
+				const std::string Kind = KindOfView(Mode);
 				// Each kind there is, once: what is written is a text of any length.
-				if (Core::IsSubview(Mode) && std::ranges::find(Modes, FJson(Mode)) == Modes.end())
+				if (!Kind.empty() && std::ranges::find(Modes, FJson(Kind)) == Modes.end())
 				{
-					Views.push_back(FJson::array({Own, Mode}));
-					Modes.push_back(Mode);
+					Views.push_back(FJson::array({Own, Kind}));
+					Modes.push_back(Kind);
 				}
 			}
 			At = End + 1;
@@ -176,24 +254,7 @@ namespace Strata::Server
 		Action["views"] = std::move(Views);
 	}
 
-	namespace
-	{
-		// The domain or the context of an action as JSON, `Empty` when none is written; null for what cannot be read without the
-		// client, which then has the text alone.
-		FJson WrittenJson(const std::string& Written, FJson Empty)
-		{
-			constexpr size_t Most = size_t{64} << 10U; // it is written by hand; read, it takes many times its length
-			std::string Json;
-			if (Written.empty())
-			{
-				return Empty;
-			}
-			// fuzzed: PyValue (the JSON is what PythonToJson wrote, no deeper than its reader allows)
-			return Written.size() <= Most && Core::PythonToJson(Written, Json) ? FJson::parse(Json) : FJson(nullptr);
-		}
-	} // namespace
-
-	FJson WindowActionJson(const FRequest& ClientRequest, st_id Id)
+	FJson WindowActionJson(const FRequest& ClientRequest, st_id Id, EWindowAs As)
 	{
 		FJson Out;
 		const Strata::FEnv Env(ClientRequest.Env()->Raw());
@@ -215,10 +276,14 @@ namespace Strata::Server
 		const FValue SearchViewId = Action.Get("search_view_id");
 		Out["search_view_id"] = SearchViewId.IsNull() ? FJson(nullptr) : FJson(SearchViewId.AsInt());
 		PutViewKinds(Out, TextOf(Action, "view_mode"), ViewId.IsNull() ? FJson(nullptr) : FJson(ViewId.AsInt()));
+		const FWindowLook Look = As == EWindowAs::Arranged ? ReadWindowLook(Base::WindowLooksOf(Action)) : FWindowLook();
+		PutKindsSaid(Env.Sudo(), Model, Look, Out);
 		for (const char* Name : {"domain", "context"})
 		{
-			const std::string Written = Core::ConditionFor(ClientRequest.Env(), Model, TextOf(Action, Name)); // access: ConditionFor: names no field kept from them
-			Out[Name] = WrittenJson(Written, std::string_view(Name) == "domain" ? FJson::array() : FJson::object());
+			const bool bDomain = std::string_view(Name) == "domain";
+			const std::string Kept = bDomain ? TextOf(Action, Name) : ContextSaid(Look, TextOf(Action, Name));
+			const std::string Written = Core::ConditionFor(ClientRequest.Env(), Model, Kept); // access: ConditionFor: names no field kept from them, nor does a filter put on
+			Out[Name] = WrittenJson(Written, bDomain ? FJson::array() : FJson::object());
 			const std::string AsWritten = std::string(Name) + "_text";
 			Out[std::string_view(AsWritten)] = Written;
 		}
@@ -227,7 +292,7 @@ namespace Strata::Server
 
 	FJson ActionJson(const FRequest& ClientRequest, const std::string& IdText)
 	{
-		FJson Out = WindowActionJson(ClientRequest, Core::WholeNumber(IdText).value_or(0));
+		FJson Out = WindowActionJson(ClientRequest, Core::WholeNumber(IdText).value_or(0), EWindowAs::Arranged);
 		if (Out.is_null())
 		{ // the same answer for an action that is gone and for one that opens what the user may not read
 			RefuseRequest(404, "there is no window action with id " + NameForMessage(IdText));

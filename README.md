@@ -726,6 +726,21 @@ Screens are Odoo's XML, kept in `ir.ui.view` and shipped as data files. The kind
 <menuitem id="menu_sale_root" name="Sales" sequence="20"><menuitem id="menu_orders" action="action_orders"/></menuitem>
 ```
 
+`web_icon="sale,static/icon.svg"` is the picture of a menu at the top; `web_icon="sale,static/icon.svg,#1d7a5f"` puts that colour (`#` and six hex digits) wherever the
+drawing says `currentColor`.
+
+**An app that lets people arrange menus and windows** does not write to rows another app ships, which are written anew at each update. It overrides two methods that answer
+with JSON text, 1 MB at the most, `{}` as shipped:
+
+- `_menu_looks` of `ir.ui.menu`, asked once for all menus, by the menu's id: `{"12": {"name": "Shop", "parent": 7, "sequence": 3, "hidden": true, "groups": [4], "color": "#1d7a5f",
+  "picture": 31}}`. `parent` 0 is the top; a place in a circle or below ten levels is left out. `picture` is an `ir.attachment` that belongs to the menu: PNG, JPEG or WebP, 64 KB,
+  and 1 MB together; after that the shipped pictures are sent.
+- `_window_looks` of `ir.actions.act_window`, asked for one window: `{"added": [{"kind": "pivot", "view": 12}], "removed": ["kanban"], "first": "pivot", "filters_on": ["mine"], "filters_off": []}`.
+  The form and the search always stay, and the form comes first only where it did or `first` names it. A kind the model has no view of is left out. Its model, domain, roles and target cannot be said.
+
+It can only take away: the roles an entry and those above it were shipped with are asked first, wherever it is moved to, and `groups` and those it stands under now beside them. What is
+not written as it has to be is left out by itself, so that nobody is locked out; but an entry whose `hidden` or `groups` cannot be read is sent to nobody.
+
 Any app can change any other app's screen. A view with `inherit_id` holds changes, each naming a place in the other view; the lowest `priority` number goes first:
 
 ```xml

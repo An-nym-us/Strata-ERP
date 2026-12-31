@@ -16,6 +16,7 @@
 #include <mutex>
 #include <shared_mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Strata::Host
@@ -86,26 +87,50 @@ namespace Strata::Host
 		return Out;
 	}
 
+	bool IsPictureColor(std::string_view Text) noexcept
+	{
+		return Text.size() == 7 && Text.starts_with('#') && Text.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string_view::npos;
+	}
+
+	namespace
+	{
+		// A drawing with a colour wherever it says currentColor.
+		std::string Colored(std::string Drawing, std::string_view Color)
+		{
+			constexpr std::string_view Open = "currentColor";
+			for (size_t At = Drawing.find(Open); At != std::string::npos; At = Drawing.find(Open, At))
+			{
+				Drawing.replace(At, Open.size(), Color);
+			}
+			return Drawing;
+		}
+	} // namespace
+
 	std::string Picture(const std::string& App, const std::string& Name)
 	{
 		FRuntime& Runtime = TheRuntime();
 		std::shared_lock<std::shared_mutex> const Lock(Runtime.Mutex);
-		const size_t DotAt = Name.rfind('.');
-		const std::string Kind = DotAt == std::string::npos ? "" : Name.substr(DotAt + 1);
-		const bool bSvg = Kind == "svg";
 		const FAppDef* const Found = Runtime.Apps.Find(App);
-		if ((!bSvg && Kind != "png") || (Found == nullptr))
+		if (Found == nullptr)
 		{
 			return "";
 		}
-		for (const FAppDef::FFile& File : Found->Pictures)
+		std::string_view Color;
+		auto File = std::ranges::find(Found->Pictures, Name, &FAppDef::FFile::Name);
+		if (File == Found->Pictures.end()) // otherwise a comma in it is one of the file's name
 		{
-			if (File.Name == Name)
-			{
-				return std::string(bSvg ? "data:image/svg+xml;base64," : "data:image/png;base64,") + Crypto::ToBase64(File.Bytes, Crypto::EBase64::Standard);
-			}
+			const size_t Comma = std::min(Name.find(','), Name.size());
+			Color = std::string_view(Name).substr(std::min(Comma + 1, Name.size()));
+			File = std::ranges::find(Found->Pictures, Name.substr(0, Comma), &FAppDef::FFile::Name);
 		}
-		return "";
+		const std::string Path = File == Found->Pictures.end() ? std::string() : File->Name;
+		const bool bSvg = Path.ends_with(".svg");
+		if (!bSvg && !Path.ends_with(".png"))
+		{
+			return "";
+		}
+		const std::string Bytes = bSvg && IsPictureColor(Color) ? Colored(std::string(File->Bytes), Color) : std::string(File->Bytes);
+		return std::string(bSvg ? "data:image/svg+xml;base64," : "data:image/png;base64,") + Crypto::ToBase64(Bytes, Crypto::EBase64::Standard);
 	}
 
 } // namespace Strata::Host

@@ -195,8 +195,11 @@ namespace Strata::Host
 	// key) if its source is still `Source`, or else `Source`.
 	std::string Translate(const std::string& Lang, const std::string& Namespace, const std::string& Key, const std::string& Source);
 	// A picture a mounted app ships ("sale", "static/icon.svg"), as a data: address a page can show. Empty when
-	// it ships none of that name, or one that is neither .svg nor .png.
+	// it ships none of that name, or one that is neither .svg nor .png. "static/icon.svg,#1d7a5f" is the .svg with that colour
+	// in place of currentColor; what is no colour (IsPictureColor) changes nothing, and a .png has its own.
 	std::string Picture(const std::string& App, const std::string& Name);
+	// Whether a text is a colour a picture can be given: # and six hex digits.
+	bool IsPictureColor(std::string_view Text) noexcept;
 	std::vector<std::string> Languages(); // those the mounted apps have texts for
 	// The texts the models of an installed app show people, for a translator:
 	// field labels and help, selection choices, model descriptions.
