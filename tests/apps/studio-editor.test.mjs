@@ -3555,7 +3555,7 @@ test('what an app wrote is read where it is one row of comparisons, and else sai
   assert.deepEqual(when("parent.state == 'sale'", fields).when, 'Status is Order')
   assert.deepEqual(when("(state == 'sale' and name) or context.get('x') or parent.amount or state", fields), { when: '', from: 'Status, Number, from where the screen was opened, Total' })
   assert.deepEqual(when('gone == 1'), { when: '', from: 'gone' })
-  assert.deepEqual(['amount', 'not amount', 'amount == 0', 'parent.amount'].map((text) => when(text, fields).when), ['Total is not 0', 'Total is 0', 'Total is 0', 'Total is not 0'], 'a number always has something in it')
+  assert.deepEqual(['amount', 'not amount', 'amount == 0', 'parent.amount'].map((text) => when(text, fields).when), ['Total is not 0', 'Total is 0', 'Total is equal to 0.00', 'Total is not 0'], 'a number always has something in it')
   assert.deepEqual(['not id', 'id or amount', 'id == 5'].map((text) => when(text)), [{ when: 'it is not saved yet', from: '' }, { when: 'it is saved or Total is not 0', from: '' }, { when: '', from: 'id' }])
 })
 

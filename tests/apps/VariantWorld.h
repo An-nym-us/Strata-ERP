@@ -93,14 +93,14 @@ namespace VariantWorld
 			return Base::Create(Env["product.attribute.value"], Env.Vals({{"attribute_id", FValue::Ref(Attribute)}, {"name", Name}})).Id();
 		}
 		// Gives a product a value it comes in.
-		static FRecordset Offer(FEnv& Env, st_id Product, st_id Value, double Extra = 0)
+		static FRecordset Offer(FEnv& Env, st_id Family, st_id Value, double Extra = 0)
 		{
-			return Base::Create(Env["product.family.value"], Env.Vals({{"family_id", FValue::Ref(Product)}, {"value_id", FValue::Ref(Value)}, {"price_extra", Extra}}));
+			return Base::Create(Env["product.family.value"], Env.Vals({{"family_id", FValue::Ref(Family)}, {"value_id", FValue::Ref(Value)}, {"price_extra", Extra}}));
 		}
 		// The line of a product that says it comes in this value.
-		static FRecordset LineOf(FEnv& Env, st_id Product, st_id Value)
+		static FRecordset LineOf(FEnv& Env, st_id Family, st_id Value)
 		{
-			return Base::Search(Env["product.family.value"], FDomain{{.Field = "family_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Product)}, {.Field = "value_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Value)}}.WithArchived());
+			return Base::Search(Env["product.family.value"], FDomain{{.Field = "family_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Family)}, {.Field = "value_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Value)}}.WithArchived());
 		}
 		// Says of a value of the bicycle that it does not go with these.
 		void Exclude(FEnv& Env, st_id Value, const std::vector<st_id>& Others) const

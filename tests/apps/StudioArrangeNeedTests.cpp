@@ -63,7 +63,7 @@ STRATA_STATIC_APP(AppTerrands, "terrands", "1.0", "sale,studio")
 
 namespace
 {
-	const std::string Usual = R"([["kind", "=", "usual"]])";
+	constexpr const char* Usual = R"([["kind", "=", "usual"]])";
 
 	FJsonDoc List(std::initializer_list<FJsonDoc> Changes)
 	{
@@ -85,15 +85,13 @@ namespace
 	{
 		return "<xpath expr=\"" + Place + R"(" position="attributes"><attribute name=")" + Attribute + "\">" + Value + "</attribute></xpath>";
 	}
-	const FJsonDoc& TheForm()
+	FJsonDoc TheForm()
 	{
-		static const FJsonDoc Out = ElementAt("form");
-		return Out;
+		return ElementAt("form");
 	}
-	const FJsonDoc& TheList()
+	FJsonDoc TheList()
 	{
-		static const FJsonDoc Out = ElementAt("list");
-		return Out;
+		return ElementAt("list");
 	}
 
 	struct FErrandWorld : FStudioWorld

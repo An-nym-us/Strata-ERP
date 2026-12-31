@@ -406,7 +406,17 @@ namespace
 			CHECK(Before > Website::LongestPage - 900000 && Before < Website::LongestPage);
 			const size_t Room = Website::LongestPage - Before + 1;
 			CHECK_EQ(Visited(Room).Body.size(), Website::LongestPage);
-			CHECK_EQ(Visited(Room + 1).Status, 503);
+			CHECK_EQ(Visited(Room + 1).Status, 200); // it can have been published before there was a limit
+			const size_t Shown = Website::LongestShown - Before + 1;
+			CHECK_EQ(Visited(Shown).Body.size(), Website::LongestShown);
+			CHECK_EQ(Visited(Shown + 1).Status, 503);
+			const auto Published = [&](size_t Letters, int Based)
+			{
+				CHECK_EQ(Keep(World.Writer, World.Home, Lettered(Letters), Based).Error(), std::string());
+				return Publish(World.Writer, World.Home, "", Based).Error();
+			};
+			CHECK_EQ(Published(Room, 1), std::string());
+			CHECK_EQ(Published(Room + 1, 2), std::string("This page gets too long to be shown. Take something away from it, or make two pages of it."));
 			// The longest of them is still a page in the editor, marks and all.
 			const std::string Arranged = World.Drawn(Lettered(Room));
 			CHECK(Arranged.size() > Website::LongestPage && Has(Arranged, "data-label=\"list.39.cells.7\""));

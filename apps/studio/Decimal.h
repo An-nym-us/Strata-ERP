@@ -10,6 +10,8 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -58,11 +60,10 @@ namespace Strata
 				return std::nullopt;
 			}
 			std::array<char, 32> Room{{}};
-			const char* const End = std::to_chars(Room.data(), Room.data() + Room.size(), std::fabs(Value), std::chars_format::scientific, 14).ptr;
+			const char* const End = std::to_chars(Room.data(), std::next(Room.data(), std::ssize(Room)), std::fabs(Value), std::chars_format::scientific, 14).ptr;
 			const std::string_view Written(Room.data(), static_cast<size_t>(End - Room.data())); // "1.23456789012345e-05"
 			const size_t Mark = Written.find('e');
-			int Power = 0;
-			std::from_chars(Written.data() + Mark + (Written[Mark + 1] == '+' ? 2 : 1), End, Power);
+			const int Power = NumberIn<int>(Written.substr(Mark + (Written[Mark + 1] == '+' ? 2 : 1)));
 			if (Power >= MostDigits)
 			{
 				return std::nullopt;
@@ -204,10 +205,7 @@ namespace Strata
 		// The nearest a double comes to it: the number itself where it has up to 15 digits.
 		double ToValue() const
 		{
-			const std::string Written = ToText();
-			double Out = 0;
-			std::from_chars(Written.data(), Written.data() + Written.size(), Out);
-			return Out;
+			return NumberIn<double>(ToText());
 		}
 		// "-12.5": as short as it can be written.
 		std::string ToText() const
@@ -242,6 +240,14 @@ namespace Strata
 		FGroups Groups{{}};
 		bool bNegative = false; // never of 0
 
+		// The number a text is that was written here a moment ago.
+		template <class NumberType>
+		static NumberType NumberIn(std::string_view Text)
+		{
+			NumberType Out = 0;
+			std::from_chars(std::to_address(Text.begin()), std::to_address(Text.end()), Out);
+			return Out;
+		}
 		static constexpr bool AreDigits(std::string_view Text)
 		{
 			return !Text.empty() && Text.size() <= Places && std::ranges::all_of(Text, [](char Letter) noexcept

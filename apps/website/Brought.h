@@ -58,6 +58,7 @@ namespace Website
 			: Env(WorkEnv)
 		{
 		}
+		explicit FKindsAsked(const Strata::FEnv&&) = delete; // it would be gone before the kinds are asked for
 		FKindsAsked(const FKindsAsked&) = delete;
 		FKindsAsked& operator=(const FKindsAsked&) = delete;
 		FKindsAsked(FKindsAsked&&) = delete;

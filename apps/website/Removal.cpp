@@ -45,23 +45,24 @@ namespace
 	public:
 		explicit FGoing(const FRecordset& Pages)
 		{
+			const FEnv Env = Pages.Env();
 			std::vector<std::string> Paths;
-			for (const FRecordset& Page : Pages)
+			for (const FRecordset&& Page : Pages)
 			{
 				Paths.emplace_back(Page.Get("path").AsStr());
 			}
-			for (const FRecordset&& Old : Base::Search(Pages.Env()["website.forward"], FDomain{{.Field = "page_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Pages)}}))
+			for (const FRecordset&& Old : Base::Search(Env["website.forward"], FDomain{{.Field = "page_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Pages)}}))
 			{
 				Paths.emplace_back(Old.Get("path").AsStr());
 			}
-			const FDocument Site = Website::PublishedSite(Pages.Env());
+			const FDocument Site = Website::PublishedSite(Env);
 			std::vector<Website::FLanguage> Languages = Website::LanguagesOf(Site);
 			Languages.emplace_back(); // addresses of the first one say none
-			Website::FKindsAsked Kinds(Pages.Env());
+			Website::FKindsAsked Kinds(Env);
 			for (const std::string& Path : Paths)
 			{
 				// speed: asks every app once for each address
-				if (Website::PageBrought(Pages.Env(), Website::AskedOf(Pages.Env(), Site, {.Language = {}, .Path = Path}, {}), Kinds))
+				if (Website::PageBrought(Env, Website::AskedOf(Env, Site, {.Language = {}, .Path = Path}, {}), Kinds))
 				{
 					continue;
 				}
@@ -281,7 +282,7 @@ namespace
 	std::string NamesOf(const FRecordset& Pages)
 	{
 		std::string Out;
-		for (const FRecordset& Page : Pages)
+		for (const FRecordset&& Page : Pages)
 		{
 			Out.append(Out.empty() ? "" : ", ").append(Page.Get("name").AsStr());
 		}

@@ -649,6 +649,14 @@ namespace
 			return bLacks;
 		}
 
+		// Whether a thing is known, or anything in it. One that is all new is only guessed to be what is missing, frame or not.
+		[[nodiscard]] bool HoldsKnown(size_t Thing) const
+		{
+			const auto First = Things.begin() + NumberAs<std::ptrdiff_t>(Thing);
+			return std::any_of(First, Things.begin() + NumberAs<std::ptrdiff_t>(Things.at(Thing).End), [&](const FThing& One)
+			{ return Known.Knows(One.Key); });
+		}
+
 		void Ask(size_t At, const std::string& List) // as deep as the engine lets a view be
 		{
 			const FThing& Thing = Things.at(At);
@@ -656,6 +664,7 @@ namespace
 			const bool bAllOfIt = (Thing.Key.empty() || (New.at(At) && OfFrames.contains(List))) && IsAllFor(At, List);
 			if (Studio::CanBeKept(Thing.Tag) && (Lacking.at(At).contains(List) || bAllOfIt))
 			{
+				const bool bGuess = (New.at(At) && !bAllOfIt) || !HoldsKnown(At);
 				Asked.push_back(Keeping(PlaceOf(Thing), List, bOnPaper));
 				for (size_t Within = At; Within < Thing.End; ++Within)
 				{
@@ -663,7 +672,7 @@ namespace
 					{
 						Doubtful.insert(Within);
 					}
-					if (New.at(At) && !bAllOfIt)
+					if (bGuess)
 					{
 						Guessed[Things.at(Within).Key].insert(List);
 					}

@@ -1480,12 +1480,7 @@ namespace
 		Run("studio: what is kept to the roles of an app stays hidden when that app is uninstalled, also from whoever arranges the screen then", []
 		{
 			const FStudioWorld World;
-			AsSystem([&](FEnv& Env) // somebody who still works here when the roles of sale are gone
-			{
-				Base::Create(Env["res.users"], Env.Vals({{"name", "Cas"}, {"login", "cas"}, {"password", "cas's own password"}, {"group_ids", FValue::Ids({Env.Ref("base.group_user").Id()})}, {"company_id", FValue::Ref(World.Company)}, {"company_ids", FValue::Ids({World.Company})}}));
-				Env.Commit();
-			});
-			const Server::FHeaders Cas = LogIn("cas", "cas's own password");
+			const Server::FHeaders Cas = World.Colleague(); // still works here when the roles of sale are gone
 			const auto Own = [](const char* Name)
 			{ return ElementAt("group", Name); };
 			const FJsonDoc Both = KeepTo(FieldAt("vat"), {"sale.group_sale_manager", "base.group_system"});
@@ -1632,6 +1627,15 @@ namespace
 	{
 		return R"(<group name="top"><field name="name"/><field name="kind"/></group>)" + Between + R"(<group string="Open"><field name="vat"/></group><field name="lang"/>)";
 	}
+	// One whose group with a name is kept, and what keeps it.
+	std::string ReachCard()
+	{
+		return NamedCard(R"(<group name="reach"><field name="email"/><field name="phone"/></group>)");
+	}
+	FJsonDoc ReachKept()
+	{
+		return FJsonDoc::array({KeepTo(ElementAt("group", "reach"), SystemRole())});
+	}
 	// Puts something in place of its kept group, and more into the group before.
 	std::string InsteadOfReach(const std::string& There, const std::string& AtTheTop)
 	{
@@ -1653,10 +1657,6 @@ namespace
 
 		Run("studio: a part without a name stays hidden whatever an app puts before, around, into and in place of it", []
 		{
-			const FCardWorld World;
-			CHECK_EQ(World.Shown(World.Seller), AllOfCard());
-			World.Arrange(FJsonDoc::array({PrivateKept()}));
-			const std::string Layer = FCardWorld::OnlyLayer().Arch;
 			const std::vector<FCase> Cases{
 				{.Name = "a group before it", .Arch = AtPlace(AtTop, "before", NewGroup), .Sellers = "[New] city " + OpenOfCard(), .Ours = "[New] city " + AllOfCard(), .Unsure = ""},
 				{.Name = "the group before it goes", .Arch = AtPlace(AtTop, "replace", ""), .Sellers = "[Open] vat lang", .Ours = "[Private] email phone [Open] vat lang", .Unsure = ""},
@@ -1673,6 +1673,10 @@ namespace
 			};
 			for (const FCase& Case : Cases)
 			{
+				const FCardWorld World; // of its own: what an app put into a kept part is remembered (the test after this one)
+				CHECK_EQ(World.Shown(World.Seller), AllOfCard());
+				World.Arrange(FJsonDoc::array({PrivateKept()}));
+				const std::string Layer = FCardWorld::OnlyLayer().Arch;
 				const std::string Said = std::string(Case.Name) + ": ";
 				const st_id Theirs = FCardWorld::AddView(World.Screen, Case.Arch);
 				CHECK_EQ(Said + World.Both(), Said + Case.Sellers + " / " + Case.Ours);
@@ -1685,11 +1689,23 @@ namespace
 			}
 		});
 
+		Run("studio: what an app put into a kept part stays hidden where it goes then, until somebody publishes without that", []
+		{
+			const FCardWorld World;
+			World.Arrange(FJsonDoc::array({PrivateKept()}));
+			const st_id Theirs = FCardWorld::AddView(World.Screen, AtPlace("//field[@name='email']", "after", R"(<field name="city"/>)"));
+			CHECK_EQ(World.Both(), OpenOfCard() + " / name kind [Private] email city phone [Open] vat lang");
+			CHECK_EQ(Notices(), std::string());
+			FCardWorld::Rewrite(Theirs, AtPlace(Lang, "after", R"(<field name="city"/>)"));
+			CHECK_EQ(World.Both(), OpenOfCard() + " / " + AllOfCard() + " city");
+			CHECK_EQ(NamedIn(Notices()), "city");
+			World.Arrange(FJsonDoc::array({PrivateKept()}), 1);
+			CHECK_EQ(World.Both(), OpenOfCard() + " city / " + AllOfCard() + " city");
+			CHECK_EQ(Notices(), std::string());
+		});
+
 		Run("studio: where only a group with a name is gone, what was in it stays hidden wherever it is now, and nothing else is", []
 		{
-			const FCardWorld World(NamedCard(R"(<group name="reach"><field name="email"/><field name="phone"/></group>)"));
-			World.Arrange(FJsonDoc::array({KeepTo(ElementAt("group", "reach"), SystemRole())}));
-			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email phone [Open] vat lang");
 			const auto Anew = [](const std::string& Sheet)
 			{ return AtPlace("//sheet", "replace", "<sheet>" + Sheet + "</sheet>"); };
 			const std::vector<FCase> Cases{
@@ -1703,6 +1719,9 @@ namespace
 			};
 			for (const FCase& Case : Cases)
 			{
+				const FCardWorld World(ReachCard());
+				World.Arrange(ReachKept());
+				CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind email phone [Open] vat lang");
 				const std::string Said = std::string(Case.Name) + ": ";
 				const st_id Theirs = FCardWorld::AddView(World.Screen, Case.Arch);
 				CHECK_EQ(Said + World.Both(), Said + Case.Sellers + " / " + Case.Ours);
@@ -1712,6 +1731,16 @@ namespace
 				FCardWorld::TakeAway("ir.ui.view", Theirs);
 				CHECK_EQ(Said + World.Both(), Said + "name kind [Open] vat lang / name kind email phone [Open] vat lang");
 			}
+		});
+
+		Run("studio: what was hidden only to be safe is there for everybody once what was missing is back", []
+		{
+			const FCardWorld World(ReachCard());
+			World.Arrange(ReachKept());
+			const st_id Theirs = FCardWorld::AddView(World.Screen, InsteadOfReach("", R"(<field name="phone"/><field name="zip"/>)"));
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang / name kind phone zip [Open] vat lang"); // the field may be the other one that was kept
+			FCardWorld::Rewrite(Theirs, AtPlace(Lang, "after", R"(<field name="zip"/>)"));
+			CHECK_EQ(World.Both(), "name kind [Open] vat lang zip / name kind email phone [Open] vat lang zip");
 		});
 
 		Run("studio: where only a group with a name is gone from a search, a new filter is there for everybody", []
@@ -1948,12 +1977,7 @@ namespace
 			const FStudioWorld World;
 			FStudioWorld::AddView(World.Form, R"(<xpath expr="//sheet" position="inside"><notebook><page name="private" string="Private"><separator string="Ours"/></page></notebook></xpath>)");
 			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({KeepTo(ElementAt("notebook", "", 2), SystemRole())}), 0), 1); // the first is sale's
-			AsSystem([&](FEnv& Env)                                                                                            // somebody who still works here when the roles of sale are gone
-			{
-				Base::Create(Env["res.users"], Env.Vals({{"name", "Cas"}, {"login", "cas"}, {"password", "cas's own password"}, {"group_ids", FValue::Ids({Env.Ref("base.group_user").Id()})}, {"company_id", FValue::Ref(World.Company)}, {"company_ids", FValue::Ids({World.Company})}}));
-				Env.Commit();
-			});
-			const Server::FHeaders Cas = LogIn("cas", "cas's own password");
+			const Server::FHeaders Cas = World.Colleague();                                                                    // still works here when the roles of sale are gone
 			const auto Seen = [&]
 			{ return std::string(FReadScreen(FStudioWorld::ScreenOf(Cas)).Element("private", "page").empty() ? "hidden" : "shown") + ", " + (FReadScreen(FStudioWorld::ScreenOf(World.Ada)).Element("private", "page").empty() ? "hidden" : "shown"); };
 			std::string Why;
@@ -2029,6 +2053,7 @@ namespace
 	// kind of notice is no choice any more that could be asked for.
 	std::string NoticeCount()
 	{
+		RunWhatIsDue();
 		std::string Out;
 		AsSystem([&](FEnv& Env)
 		{

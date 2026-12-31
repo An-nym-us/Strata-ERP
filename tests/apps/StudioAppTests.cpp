@@ -531,7 +531,7 @@ namespace
 			{"studio.app.version", {{"fitting", {1, "{}"}}}},
 			{"studio.automation", {{"make_automation", {"x", "sale.order"}}, {"models_for_automations", {}}, {"own_automations", {}}, {"remove_automation", {1, "x"}}, {"rename_automation", {1, "x"}}, {"steps_for_automation", {1}}, {"switch_automation", {1, false}}, {"try_automation", {1, "{}", 1}}}},
 			{"studio.automation.version", {}},
-			{"studio.dashboard", {{"make_dashboard", {"{}"}}, {"own_dashboards", {}}, {"places_for_dashboards", {}}, {"put_dashboard_back", {1}}, {"take_dashboard_away", {1, "x"}}, {"take_dashboard_down", {1}}}},
+			{"studio.dashboard", {{"copy_dashboard", {1, "x"}}, {"make_dashboard", {"{}"}}, {"own_dashboards", {}}, {"places_for_dashboards", {}}, {"put_dashboard_back", {1}}, {"take_dashboard_away", {1, "x"}}, {"take_dashboard_down", {1}}}},
 			{"studio.dashboard.version", {{"lost_in_dashboard", {1, "{}"}}}},
 			{"studio.entry", {}},
 			{"studio.screen", {{"after", {1, "[]"}}, {"drop_printed_document", {1}}, {"fitting", {1, "[]"}}, {"look", {1, "[]"}}, {"make_printed_document", {"res.partner", "x"}}, {"needed_by", {1, "[]"}}, {"printed_documents", {"res.partner"}}, {"roles", {}}, {"screens_to_open", {1}}, {"written", {1, "[]"}}}}};

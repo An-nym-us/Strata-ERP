@@ -172,19 +172,19 @@ function comparisonFrom(signs) {
 export function rulesWritten(text) {
   const signs = signsOf(text) || []
   const parts = [[]]
-  const joined = new Set()
+  const joinedBy = new Set()
   let depth = 0
   for (const one of signs) {
     depth += isSign(one, '(') ? 1 : isSign(one, ')') ? -1 : 0
     if (!depth && (isWord(one, 'and') || isWord(one, 'or'))) {
-      joined.add(one.word)
+      joinedBy.add(one.word)
       parts.push([])
     } else {
       parts.at(-1).push(one)
     }
   }
-  const rules = joined.size < 2 && parts.length <= MOST_PARTS && signs.length ? parts.map(comparisonFrom) : [null]
-  return rules.every(Boolean) ? { rules, any: joined.has('or') } : null
+  const rules = joinedBy.size < 2 && parts.length <= MOST_PARTS && signs.length ? parts.map(comparisonFrom) : [null]
+  return rules.every(Boolean) ? { rules, any: joinedBy.has('or') } : null
 }
 
 // An app's rule as one that could be made here, so that it is said in the same words.

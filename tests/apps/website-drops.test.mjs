@@ -36,9 +36,12 @@ beforeEach(() => {
   sent = []
   globalThis.addingOf = (keep) => {
     const jobs = reactive([])
-    const drop = (job) => jobs.splice(jobs.indexOf(job), 1)
+    const drop = (job) => jobs.splice(jobs.indexOf(job), 1).forEach(({ done }) => done())
     const add = (files) => files.forEach((file) => {
       const job = reactive({ key: file.name, name: file.name, size: 10, sent: 0, problem: '' })
+      job.going = new Promise((done) => {
+        job.done = done
+      })
       jobs.push(job)
       sent.push({
         file,
@@ -50,7 +53,7 @@ beforeEach(() => {
         isLeft: () => !jobs.length,
       })
     })
-    return { jobs, add, drop, again: (job) => (job.problem = '') }
+    return { jobs, add, drop, again: (job) => (job.problem = ''), settled: () => Promise.all(jobs.map(({ going }) => going)) }
   }
   globalThis.answer = async (model, method, { values }) => (method === 'create' ? { id: 5, ...values } : { records: [{ id: 5, key: 'new', name: 'mill', picture: { id: 90 } }] })
   openBrowser()

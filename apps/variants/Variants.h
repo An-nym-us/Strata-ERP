@@ -23,10 +23,10 @@ namespace Variants
 	//    "chosen": [ids], "complete": bool, "changes": [sentences], "price": number, "product": id or null}
 	// "complete" is false only when nothing at all can be had. "product" is null for a combination nobody used yet:
 	// CombinationOf makes it. A product without choices has no attributes, is complete, and is its own "product".
-	inline Strata::TMethod<std::string_view(Strata::FRecordset, Strata::FRecordset, bool)> ChoicesFor{"_choices_for"};
+	inline constexpr Strata::TMethod<std::string_view(Strata::FRecordset, Strata::FRecordset, bool)> ChoicesFor{"_choices_for"};
 	// The product of a whole choice, made if nobody used it yet: one value of each attribute, and all of them go together. Of a
 	// product without choices, itself. The caller asks beforehand whether the user may do what the product is wanted for.
-	inline Strata::TMethod<Strata::FRecordset(Strata::FRecordset)> CombinationOf{"_combination_of"};
+	inline constexpr Strata::TMethod<Strata::FRecordset(Strata::FRecordset)> CombinationOf{"_combination_of"};
 
 	// For the record rules of what is part of a product: those of every company's products, and of the user's companies.
 	inline Strata::FDomain OfSeenProduct(std::string_view Link)

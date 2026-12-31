@@ -62,18 +62,41 @@ namespace Studio
 		return std::ranges::find(Choices, Word) != Choices.end();
 	}
 
+	// Given for a member that is not there: a document that is nothing (null). It owns no memory, so nothing of it is left to end when
+	// the library goes.
+	class FNoMember
+	{
+	public:
+		FNoMember() noexcept
+			: Held(std::construct_at(PlaceIn(Room.data())))
+		{
+		}
+		FNoMember(const FNoMember&) = delete;
+		FNoMember& operator=(const FNoMember&) = delete;
+		FNoMember(FNoMember&&) = delete;
+		FNoMember& operator=(FNoMember&&) = delete;
+		~FNoMember() = default;
+		[[nodiscard]] const FDocument& Document() const noexcept
+		{
+			return *Held;
+		}
+
+	private:
+		static FDocument* PlaceIn(void* InRoom) noexcept
+		{
+			return static_cast<FDocument*>(InRoom);
+		}
+
+		alignas(FDocument) std::array<std::byte, sizeof(FDocument)> Room{};
+		const FDocument* const Held;
+	};
+
 	// The member of a document, or nothing (null) where there is none. It is not copied: what is asked may be nested without end.
 	inline const FDocument& MemberAt(const FDocument& Document, std::string_view Key)
 	{
-		// Given for a member that is not there. It owns no memory, so nothing of it is left to end when the library goes.
-		alignas(FDocument) static constinit std::array<std::byte, sizeof(FDocument)> Room{};
-		static const FDocument& Nothing = *std::construct_at([]
-		{
-			void* const Place = Room.data();
-			return static_cast<FDocument*>(Place);
-		}());
+		static const FNoMember Nothing;
 		const auto Found = Document.find(Key);
-		return Found == Document.end() ? Nothing : *Found;
+		return Found == Document.end() ? Nothing.Document() : *Found;
 	}
 
 	// The text a document is, empty where it is none.
