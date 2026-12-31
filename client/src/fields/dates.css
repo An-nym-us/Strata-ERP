@@ -1,0 +1,75 @@
+/* Days and moments that are typed in: a month or a year alone, two on one line, and what is said of them. */
+.date-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.date-parts {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.date-parts select {
+  flex: 1;
+  min-width: 0;
+}
+
+.f-input.date-year {
+  flex: none;
+  width: 5em;
+}
+
+.date-field .f-input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.date-trouble,
+.date-later {
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+}
+
+.date-trouble {
+  color: var(--danger);
+}
+
+.date-later {
+  color: color-mix(in srgb, var(--tone) 55%, var(--ink));
+}
+
+/* Nothing is still to come: the line that would say so takes no room. */
+.date-later:empty {
+  margin-block-start: -4px;
+}
+
+/* ---- a start and an end on one line; where they do not fit, the end is under the start ---- */
+.date-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 8px;
+}
+
+.date-range > .date-field {
+  flex: 1 1 150px;
+}
+
+.date-range > .date-field:has([type='datetime-local']) {
+  flex-basis: 220px;
+}
+
+.date-arrow {
+  display: inline-block;
+  color: var(--ink-soft);
+}
+
+.date-arrow:dir(rtl) {
+  transform: scaleX(-1);
+}
+
+:root.is-touch .date-range > .btn {
+  height: var(--tap);
+}

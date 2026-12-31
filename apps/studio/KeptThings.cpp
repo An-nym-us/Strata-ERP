@@ -1,17 +1,16 @@
 // Keeping what was kept on a screen that an app has changed (KeptThings.h).
 #include "Changes.h"
 #include "Conditions.h"
+#include "KeptButtons.h"
+#include "KeptReading.h"
 #include "KeptThings.h"
 #include "ScreenWords.h"
 #include "Strata/Sdk.h"
 #include "studio/Documents.h"
 
-#include <pugixml.hpp>
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <iterator>
 #include <map>
@@ -29,155 +28,9 @@ namespace
 	// Stands for a role where a part is hidden from everybody: such a one is looked after like one that is kept to roles.
 	constexpr std::string_view Nobody = "studio.nobody";
 
-	using FLists = std::set<std::string>; // of roles, "sale.group_sale_manager,base.group_system": people need one of each
-
-	// One element of a screen.
-	struct FThing
-	{
-		std::string Tag{}, Name{}; // as a change names it; without a name where only its number tells it
-		int64_t Nth = 0;           // of those that are alike in both
-		std::string Lines{};       // of a column of lines on a form, the field that holds them
-		int64_t NthInLines = 0;    // of such a column, among those of its name in the tables of that field
-		std::string Key{};         // what it is known by, whatever comes before it; empty for one that says nothing
-		std::string Words{};       // what a person is told it is
-		size_t Holder = 0;         // the number of what it is in; the outermost is in itself
-		size_t End = 0;            // the number after the last that is in it
-		bool bHidden = false;      // from everybody, by the app
-		bool bOnlyWords = false;   // a heading, a sentence: nothing of a record, and nothing to press
-		FLists Lists{};            // asked by it and by all round it
-	};
-	using FThings = std::deque<FThing>; // each stays where it was made: moving a set may throw on Windows
-
-	std::string Trimmed(std::string_view Text)
-	{
-		const size_t From = Text.find_first_not_of(" \t\r\n");
-		return From == std::string_view::npos ? std::string() : std::string(Text.substr(From, Text.find_last_not_of(" \t\r\n") - From + 1));
-	}
-
-	// Reads the elements of a screen in the order they are written.
-	class FReading
-	{
-	public:
-		FThings Things{};
-
-		explicit FReading(const std::string& Arch)
-		{
-			pugi::xml_document Document;
-			// not fuzzed: the engine wrote and bounded it
-			Document.load_buffer(Arch.data(), Arch.size());
-			bOnPaper = Document.document_element().name() == Studio::PaperKind;
-			Read(Document.document_element(), 0, "");
-		}
-
-	private:
-		std::map<std::string, int64_t> Seen{}; // how many of a kind, of a kind and a name, and of a name and the lines it is a column of
-		bool bOnPaper = false;                 // where columns go by their number alone
-
-		// `Path`: the fields it is in, each with a slash.
-		void Read(const pugi::xml_node& Node, size_t Holder, const std::string& Path) // as deep as the engine lets a view be
-		{
-			const size_t At = Things.size();
-			FThing& Thing = Things.emplace_back();
-			Thing.Holder = Holder;
-			if (At != 0)
-			{
-				const FThing& Round = Things.at(Holder);
-				Thing.Lists = Round.Lists;
-				Thing.bHidden = Round.bHidden;
-			}
-			Enter(Node, Path, Thing);
-			const std::string Within = Thing.Tag == "field" ? Path + Node.attribute("name").value() + "/" : Path;
-			for (const pugi::xml_node& Child : Node.children())
-			{
-				if (Child.type() == pugi::node_element)
-				{
-					Read(Child, At, Within);
-				}
-			}
-			Thing.End = Things.size();
-		}
-
-		// Writes down what an element says itself, beside what it has from all round it.
-		void Enter(const pugi::xml_node& Node, const std::string& Path, FThing& Thing)
-		{
-			const std::string Name = Node.attribute("name").value();
-			Thing.Tag = Node.name();
-			Thing.Name = Studio::IsPlainName(Name) ? Name : std::string();
-			++Seen[Thing.Tag];
-			++Seen[Thing.Tag + "|" + Thing.Name];
-			Thing.Nth = Seen[Thing.Name.empty() ? Thing.Tag : Thing.Tag + "|" + Thing.Name];
-			Thing.Lines = LinesOf(Node, Thing);
-			Thing.NthInLines = Thing.Lines.empty() ? 0 : ++Seen[Thing.Tag + "|" + Thing.Name + "|" + Thing.Lines];
-			AddAudience(Node, Thing);
-			std::string Own = Node.attribute("string").value();
-			bool bHolds = false; // other elements
-			for (const pugi::xml_node& Child : Node.children())
-			{
-				Own += Trimmed(Child.value());
-				bHolds = bHolds || Child.type() == pugi::node_element;
-			}
-			Thing.bOnlyWords = !Own.empty() && !bHolds && Thing.Tag != "field" && Thing.Tag != "button" && Thing.Tag != "filter";
-			const std::string& Called = Name.empty() ? Thing.Tag : Name;
-			Thing.Words = Own.empty() ? Called : Own;
-			if (Studio::CanBeKept(Thing.Tag) && (!Name.empty() || !Own.empty() || (Node.first_child() == nullptr))) // or it is only a frame round others
-			{
-				const bool bAsWritten = Thing.Tag == "button" || (Name.empty() && Own.empty()); // a button's name is only what it runs
-				// What tells it from others of its name.
-				std::string Told;
-				if (bAsWritten)
-				{
-					Told = WrittenOn(Node, Own);
-				}
-				else if (Name.empty())
-				{
-					Told = "#" + Sha256Hex(Own);
-				}
-				Thing.Key = Path + "|" + Thing.Tag + "|" + Name + Told;
-			}
-		}
-
-		// The field whose lines an element is a column of, as a place says it (Changes.h); empty for any other.
-		[[nodiscard]] std::string LinesOf(const pugi::xml_node& Node, const FThing& Thing) const
-		{
-			const pugi::xml_node List = Node.parent(), Field = List.parent();
-			const std::string Lines = Field.attribute("name").value();
-			const bool bColumn = !bOnPaper && Thing.Tag == "field" && !Thing.Name.empty() && std::string_view(List.name()) == "list" && std::string_view(Field.name()) == "field";
-			return bColumn && Studio::IsPlainName(Lines) && Lines.find('.') == std::string::npos ? Lines : std::string();
-		}
-
-		// All that is written on an element, with its words, but the roles it asks for.
-		static std::string WrittenOn(const pugi::xml_node& Node, const std::string& Words)
-		{
-			std::string Written = Words + "\n";
-			for (const pugi::xml_attribute& One : Node.attributes())
-			{
-				Written += std::string_view(One.name()).ends_with("groups") ? std::string() : std::string(One.name()) + "=" + One.value() + "\n";
-			}
-			return "#" + Sha256Hex(Written);
-		}
-
-		static void AddAudience(const pugi::xml_node& Node, FThing& Thing)
-		{
-			const auto Add = [&](std::string_view List)
-			{ Thing.Lists.insert(Trimmed(List)); };
-			if (const pugi::xml_attribute Own = Node.attribute("groups"))
-			{
-				Add(Own.value());
-			}
-			std::string_view Beside = Node.attribute("and_groups").value();
-			while (!Beside.empty())
-			{
-				const size_t End = std::min(Beside.find(';'), Beside.size());
-				Add(Beside.substr(0, End));
-				Beside.remove_prefix(std::min(End + 1, Beside.size()));
-			}
-			for (const char* Condition : {"invisible", "column_invisible"})
-			{
-				const std::string_view Said = Node.attribute(Condition).value();
-				Thing.bHidden = Thing.bHidden || Said == "1" || Said == "True" || Said == "true";
-			}
-		}
-	};
+	using Studio::FLists;
+	using Studio::FThing;
+	using Studio::FThings;
 
 	bool IsOfPart(const Studio::FDocument& Change) // and not of the whole screen
 	{
@@ -187,12 +40,19 @@ namespace
 	{
 		return Studio::TextOf(Change, "do") == "set" && Studio::TextOf(Change, "attribute") == "invisible" && Studio::TextOf(Change, "value") == "1" && IsOfPart(Change);
 	}
-	// Whether it may be about another part as soon as an app puts something before: several buttons may run the same.
-	// review: the first of a name is taken for the one it was, also where an app puts another one of that name before it
+	bool IsOfButton(const Studio::FDocument& Change) // only to be asked of one that has a "what": what is added has none
+	{
+		return Studio::TextOf(Studio::PlaceOf(Change, "what"), "tag") == "button";
+	}
+	// Whether it may be about another part as soon as an app puts something before: several buttons may run the same, so each is named by
+	// its number, the first one too, and found again by its key.
+	// review: words of the first field, group or tab of a name go to another one of that name an app puts before it. Whom they are kept
+	// from does not hang on that: it goes by all of the name (FRemembered::ListsFor). And where a button was moved to is not found again:
+	// one an app puts before it is moved in its stead, while whom each is for and what was said of it goes along with the right one
 	bool IsByNumber(const Studio::FDocument& Change)
 	{
 		const Studio::FDocument What = Studio::PlaceOf(Change, "what");
-		return Studio::TextOf(What, "name").empty() || Studio::NumberOf(What, "nth", 1) > 1 || Studio::TextOf(What, "tag") == "button";
+		return Studio::TextOf(What, "name").empty() || Studio::NumberOf(What, "nth", 1) > 1 || IsOfButton(Change);
 	}
 	bool RemovesByNumber(const Studio::FDocument& Change)
 	{
@@ -230,7 +90,8 @@ namespace
 		return Out;
 	}
 
-	Studio::FDocument PlaceOf(const FThing& Thing)
+	// The place of a thing, as a change says it.
+	Studio::FDocument PlaceOfThing(const FThing& Thing)
 	{
 		Studio::FDocument Place{{"tag", Thing.Tag}, {"nth", Thing.Lines.empty() ? Thing.Nth : Thing.NthInLines}};
 		if (!Thing.Name.empty())
@@ -277,7 +138,18 @@ namespace
 				Change = Studio::FDocument{{"do", "roles"}, {"what", Studio::PlaceOf(Change, "what")}, {"roles", Studio::FDocument::array({Role})}};
 			}
 		}
-		return FReading(Look(Changes)).Things;
+		FThings Out = Studio::ReadThings(Look(Changes));
+		// Moved by a number it may be another one that stands there now: the part a button is in tells nothing then.
+		const bool bMoves = std::ranges::any_of(Changes, [](const Studio::FDocument& Change)
+		{ return Studio::TextOf(Change, "do") == "move" && IsByNumber(Change); });
+		if (bMoves)
+		{
+			for (FThing& Thing : Out)
+			{
+				Thing.Telling.at(Studio::PartInTelling).clear();
+			}
+		}
+		return Out;
 	}
 
 	// The screen as some changes leave it. Nothing where they have no place on it any more, as those of an older version may not.
@@ -285,7 +157,7 @@ namespace
 	{
 		try
 		{
-			return FReading(Look(Changes)).Things;
+			return Studio::ReadThings(Look(Changes));
 		}
 		catch (const FError&)
 		{
@@ -570,6 +442,7 @@ namespace
 		FWorded Worded{};
 		std::vector<FPart> Parts{};            // not said by older versions
 		std::map<std::string, FLists> Since{}; // what came into a kept part after that: new, and kept to these lists wherever it goes
+		Studio::FKnownButtons Buttons{};       // what told them apart
 		FLists Lists{};                        // all there are
 
 		explicit FRemembered(const Studio::FDocument& Things)
@@ -584,6 +457,7 @@ namespace
 			Worded = WordedFrom(Things.value("worded", Studio::FDocument::object()));
 			Parts = PartsFrom(Things.value("parts", Studio::FDocument::array()));
 			Since = Things.value("since", std::map<std::string, FLists>());
+			Buttons = Things.value("buttons", Studio::FKnownButtons());
 			for (const auto& [Key, Times] : Kept)
 			{
 				Lists.merge(AllOf(Times));
@@ -602,6 +476,77 @@ namespace
 		[[nodiscard]] bool Knows(const std::string& Key) const
 		{
 			return WasThere(Key) || Gone.contains(Key);
+		}
+		// The buttons it knows: `bThere`, those that stood on the screen or came since, or else those that were gone by then.
+		[[nodiscard]] Studio::FKnownButtons ButtonsKnown(bool bThere) const
+		{
+			return Studio::ButtonsWhere(Buttons, [&](const std::string& Key)
+			{
+				const bool bWas = WasThere(Key) || Since.contains(Key);
+				return bThere ? bWas : !bWas && Gone.contains(Key);
+			});
+		}
+		// And those whose keys are among these.
+		[[nodiscard]] Studio::FKnownButtons ButtonsAmong(const std::map<std::string, FLists>& Keys) const
+		{
+			return Studio::ButtonsWhere(Buttons, [&](const std::string& Key)
+			{ return Keys.contains(Key); });
+		}
+		// What it kept, and what came since: gone, where that is not on the screen of a later version.
+		[[nodiscard]] std::map<std::string, FLists> AllAway() const
+		{
+			std::map<std::string, FLists> Out = Gone;
+			for (const auto& [Key, Times] : Kept)
+			{
+				Out.insert_or_assign(Key, AllOf(Times));
+			}
+			for (const auto& [Key, Asked] : Since)
+			{
+				Out.insert_or_assign(Key, Asked);
+			}
+			return Out;
+		}
+		// Has the buttons nobody can tell apart now be one thing, kept to all that any of them was kept to.
+		void TakeTogether(const Studio::FDoubt& Doubt)
+		{
+			std::set<FLists> Each;
+			FLists All;
+			for (const std::string& Key : Doubt.Were)
+			{
+				const FLists Asked = ListsOfNew(Key, ListsOf(Key));
+				All.insert(Asked.begin(), Asked.end());
+				Each.insert(Asked);
+				Open.erase(Key);
+				Kept.erase(Key);
+				Gone.erase(Key);
+				Since.erase(Key);
+			}
+			if (Each.size() > 1 || Doubt.Are > Doubt.Were.size() || Doubt.bLongGone)
+			{
+				Unclear.insert(Doubt.Key);
+			}
+			if (Doubt.bLongGone)
+			{
+				Gone.emplace(Doubt.Key, All);
+			}
+			else if (All.empty())
+			{
+				Open.emplace(Doubt.Key, Doubt.Were.size());
+			}
+			else
+			{
+				Kept.emplace(Doubt.Key, std::vector<FLists>(Doubt.Were.size(), All));
+			}
+			for (FPart& Part : Parts)
+			{
+				for (const std::string& Key : Doubt.Were)
+				{
+					if (auto Held = Part.Holds.extract(Key))
+					{
+						Part.Holds.emplace(Doubt.Key, Held.mapped());
+					}
+				}
+			}
 		}
 		// Whether something with this key, there `Times` times now, may be what is missing: it was not there, or was open and is there
 		// more often. Which of them came nobody can say.
@@ -622,9 +567,13 @@ namespace
 			return Lost != Gone.end() ? Lost->second : FLists();
 		}
 		// Whether this one, there `Times` times now, is kept as it was: not of one that was there more often or less, and not kept
-		// alike each time. Of those nobody can say which is which now.
+		// alike each time, nor of buttons in doubt. Of those nobody can say which is which now.
 		[[nodiscard]] bool IsSureOf(const std::string& Key, size_t Times) const
 		{
+			if (Unclear.contains(Key))
+			{
+				return false;
+			}
 			const auto Had = Kept.find(Key);
 			return Had == Kept.end() || Had->second.size() == Times || std::ranges::all_of(Had->second, [&](const FLists& One)
 			{ return One == Had->second.front(); });
@@ -697,6 +646,8 @@ namespace
 		}
 
 	private:
+		std::set<std::string> Unclear{}; // the keys of buttons that are kept together though one may be new, or open
+
 		// Whether something that an earlier version kept to one of these lists is still gone.
 		[[nodiscard]] bool IsAnyAway(const FLists& Asked, const FTimes& Now) const
 		{
@@ -710,6 +661,54 @@ namespace
 			return Found != Now.end() && Found->second.size() >= Was.second.size();
 		}
 	};
+
+	// The things of a screen, and what is remembered of it, as far as nobody can tell apart what was there.
+	struct FScreen
+	{
+		FThings Things;
+		FRemembered Known;
+		std::vector<Studio::FDoubt> Doubts{};
+
+		FScreen(FThings InThings, const FRemembered& Memory)
+			: Things(std::move(InThings)), Known(Memory)
+		{
+		}
+	};
+	FScreen ScreenWith(FThings Things, const FRemembered& Memory)
+	{
+		FScreen Out(std::move(Things), Memory);
+		Out.Doubts = Studio::NameButtons(Out.Things, Memory.ButtonsKnown(true), Memory.ButtonsKnown(false), false);
+		for (const Studio::FDoubt& Doubt : Out.Doubts)
+		{
+			Out.Known.TakeTogether(Doubt);
+		}
+		return Out;
+	}
+	// How often each thing is there, where a button in doubt counts as each of those it may be: but not as one that was kept while there
+	// are fewer than there were.
+	FTimes TimesInDoubt(const FScreen& Screen, const FRemembered& Memory)
+	{
+		FTimes Out = TimesOf(Screen.Things, Memory.Lists);
+		for (const Studio::FDoubt& Doubt : Screen.Doubts)
+		{
+			const std::vector<FLists> Times = Out.at(Doubt.Key);
+			for (const std::string& Key : Doubt.Were)
+			{
+				if (!Doubt.bLongGone && (Doubt.Are >= Doubt.Were.size() || !Memory.Kept.contains(Key)))
+				{
+					Out.emplace(Key, Times);
+				}
+			}
+		}
+		return Out;
+	}
+
+	// Whether a thing, there `Times` times now, is kept already though it may be the one of several that was open: a change by a number
+	// goes on with the one that is left. Not where only what is round it is kept.
+	bool IsKeptInDoubt(const FThings& Things, const FThing& Thing, const FRemembered& Known, size_t Times)
+	{
+		return !Known.IsSureOf(Thing.Key, Times) && !Common(Without(Thing.Lists, Things.at(Thing.Holder).Lists), Known.Lists).empty();
+	}
 
 	// Asks for the lists the things of a screen lack, each on as few elements as hold nothing that is known not to have it.
 	class FAsking
@@ -743,7 +742,7 @@ namespace
 				}
 				Wanted.at(At) = Known.ListsFor(Key, Turn, Times, Thing.bOnlyWords ? OfWords : Missing.Any);
 				Lacking.at(At) = Without(Wanted.at(At), Thing.Lists);
-				if (!Lacking.at(At).empty() && (bNew || !Known.IsSureOf(Key, Times)))
+				if ((!Lacking.at(At).empty() && (bNew || !Known.IsSureOf(Key, Times))) || IsKeptInDoubt(Things, Thing, Known, Times))
 				{
 					Doubtful.insert(At);
 				}
@@ -971,7 +970,7 @@ namespace
 			if (Studio::CanBeKept(Thing.Tag) && (Lacking.at(At).contains(List) || bAllOfIt))
 			{
 				const bool bGuess = (New.at(At) && !bAllOfIt && !Came.at(At).contains(List)) || !HoldsKnown(At, List);
-				Asked.push_back(Keeping(PlaceOf(Thing), List, bOnPaper));
+				Asked.push_back(Keeping(PlaceOfThing(Thing), List, bOnPaper));
 				for (size_t Within = At; Within < Thing.End; ++Within)
 				{
 					if (New.at(Within) && bAllOfIt && !Things.at(Within).bHidden)
@@ -1010,7 +1009,9 @@ namespace
 	bool IsAsItWas(const FThings& Things, const FRemembered& Known, bool bNoMore)
 	{
 		const FTimes Now = TimesOf(Things, Known.Lists);
-		if (!std::ranges::all_of(Known.Parts, [&](const FPart& Part)
+		const bool bInDoubt = std::ranges::any_of(Things, [&](const FThing& Thing)
+		{ return !Thing.Key.empty() && IsKeptInDoubt(Things, Thing, Known, Now.at(Thing.Key).size()); });
+		if (bInDoubt || !std::ranges::all_of(Known.Parts, [&](const FPart& Part)
 		{ return IsWhereItWas(Things, Now, Part); }))
 		{
 			return false;
@@ -1037,16 +1038,16 @@ namespace
 		});
 	}
 
-	// What came into a kept part since a version was kept, with the lists it is kept to there: `Things` is the screen with all that
-	// is kept. Not what also stands in the open, and not what is there that is `Guessed` alone (FAsking).
+	// What came into a kept part since a version was kept, with the lists it is kept to there, and what had come `Before`: `Screen` is
+	// the one with all that is kept. Not what also stands in the open, and not what is there that is `Guessed` alone (FAsking).
 	// review: it stays kept until somebody publishes or it goes (ForgetWhatWent), also where an app only had it in a kept part while its
 	// views were loaded
-	std::map<std::string, FLists> CameSince(const FThings& Things, const FRemembered& Known, const std::map<std::string, FLists>& Guessed)
+	std::map<std::string, FLists> CameSince(const FScreen& Screen, const std::map<std::string, FLists>& Before, const std::map<std::string, FLists>& Guessed)
 	{
-		std::map<std::string, FLists> Out = Known.Since;
-		for (const auto& [Key, Times] : TimesOf(Things, Known.Lists))
+		std::map<std::string, FLists> Out = Before;
+		for (const auto& [Key, Times] : TimesOf(Screen.Things, Screen.Known.Lists))
 		{
-			if (Known.Knows(Key))
+			if (Screen.Known.Knows(Key))
 			{
 				continue;
 			}
@@ -1082,11 +1083,37 @@ namespace
 			const bool bWhole = Studio::CanBeKept(Thing.Tag); // or what is in it is kept: a board's one card is no part
 			for (const std::string& List : bWhole ? Lists : FLists())
 			{
-				Out.push_back(Keeping(PlaceOf(Thing), List, false));
+				Out.push_back(Keeping(PlaceOfThing(Thing), List, false));
 			}
 			At = bWhole ? Thing.End : At + 1;
 		}
 		return Out;
+	}
+
+	// The same change, about this part.
+	Studio::FDocument SaidOf(Studio::FDocument Change, const FThing& Part)
+	{
+		const Studio::FDocument Place = PlaceOfThing(Part);
+		Change["what"] = Place;
+		return Change;
+	}
+	// Says what was said of a button again for that one, where it is there and kept to all it was. Where it may be one of several, only
+	// when it is shown is said, of each of them. Whether it is said of the one it was meant for.
+	bool PutOnButton(const FScreen& Now, const Studio::FDocument& Change, const FWordedOn& Was, Studio::FDocument& Out)
+	{
+		const auto Doubt = std::ranges::find_if(Now.Doubts, [&](const Studio::FDoubt& One)
+		{ return One.Were.contains(Was.Key); });
+		const bool bSure = Doubt == Now.Doubts.end(), bWhenShown = IsCondition(Change) && Studio::TextOf(Change, "attribute") == "invisible";
+		bool bSaid = false;
+		for (const FThing& Thing : Now.Things)
+		{
+			if (Thing.Key == (bSure ? Was.Key : Doubt->Key) && (bWhenShown || (bSure && Without(Was.Lists, Thing.Lists).empty())))
+			{
+				Out.push_back(SaidOf(Change, Thing));
+				bSaid = true;
+			}
+		}
+		return bSaid && bSure;
 	}
 
 	// Says a condition again for every part it was about.
@@ -1108,44 +1135,60 @@ namespace
 			}
 			if (Part->Tag == Tag && Inner == 0)
 			{
-				Out.push_back(Change);
-				Out.back()["what"] = PlaceOf(*Part);
+				Out.push_back(SaidOf(Change, *Part));
 			}
 		}
 	}
 
-	// Takes out the words that were typed for one part and stand on another now, or on one that is not kept from all it was kept
-	// from, and puts a condition back on its own part. `Now`: the screen with these changes.
-	void PutWordsInPlace(const FThings& Now, const FRemembered& Known, Studio::FSafeChanges& Safe)
+	// The same for what was said of any part by its number.
+	bool PutOnPart(const FScreen& Now, const Studio::FDocument& Change, const FWordedOn& Was, Studio::FDocument& Out)
 	{
-		const FWorded Worded = WordedOf(Now, Safe.Changes, Known.Lists);
-		Studio::FDocument Out = Studio::FDocument::array();
-		Studio::FDocument Conditions = Studio::FDocument::array(); // last, as the numbers are those the parts have then
+		if (IsOfButton(Change))
+		{
+			return PutOnButton(Now, Change, Was, Out);
+		}
+		const size_t Before = Out.size();
+		if (IsCondition(Change))
+		{
+			PutConditions(Now.Things, Change, Was, Out);
+		}
+		return Out.size() > Before;
+	}
+
+	// Takes out the words that were typed for one part and stand on another now, or on one that is not kept from all it was kept
+	// from, and puts a condition, and all that was said of a button, back on its own part, that of a button without a place among what
+	// is `Lost` as well. `Now`: the screen with these changes.
+	void PutWordsInPlace(const FScreen& Now, Studio::FSafeChanges& Safe)
+	{
+		const FWorded& Known = Now.Known.Worded;
+		const FWorded Worded = WordedOf(Now.Things, Safe.Changes, Now.Known.Lists);
+		Studio::FDocument Out = Studio::FDocument::array(), Lost = Studio::FDocument::array();
+		Studio::FDocument Again = Studio::FDocument::array(); // last, as the numbers are those the parts have then
+		for (const Studio::FDocument& Change : Safe.Lost)
+		{
+			const auto Was = SetsByNumber(Change) && IsOfButton(Change) ? Known.find(MarkOf(Change)) : Known.end();
+			if (Was == Known.end() || !PutOnButton(Now, Change, Was->second, Again))
+			{
+				Lost.push_back(Change);
+			}
+		}
 		for (const Studio::FDocument& Change : Safe.Changes)
 		{
-			const auto Was = SetsByNumber(Change) ? Known.Worded.find(MarkOf(Change)) : Known.Worded.end();
-			if (Was != Known.Worded.end())
+			const auto Was = SetsByNumber(Change) ? Known.find(MarkOf(Change)) : Known.end();
+			const FWordedOn Had = Was == Known.end() ? FWordedOn() : Was->second;
+			const FWordedOn& Is = Was == Known.end() ? Had : Worded.at(Was->first);
+			if (Is.Key == Had.Key && (!Had.Within || Is.Within == Had.Within) && Without(Had.Lists, Is.Lists).empty())
 			{
-				const FWordedOn& Is = Worded.at(Was->first);
-				const FWordedOn& Had = Was->second;
-				if (Is.Key != Had.Key || (Had.Within && Is.Within != Had.Within) || !Without(Had.Lists, Is.Lists).empty())
-				{
-					const size_t Before = Conditions.size();
-					if (IsCondition(Change))
-					{
-						PutConditions(Now, Change, Had, Conditions);
-					}
-					if (Conditions.size() == Before)
-					{
-						Safe.WordsLost.push_back(Change);
-					}
-					continue;
-				}
+				Out.push_back(Change);
 			}
-			Out.push_back(Change);
+			else if (!PutOnPart(Now, Change, Had, Again))
+			{
+				Lost.push_back(Change);
+			}
 		}
-		Out.insert(Out.end(), Conditions.begin(), Conditions.end());
+		Out.insert(Out.end(), Again.begin(), Again.end());
 		Safe.Changes = std::move(Out);
+		Safe.Lost = std::move(Lost);
 	}
 } // namespace
 
@@ -1173,7 +1216,7 @@ Studio::FDocument Studio::WithLines(const FLook& Look, const FDocument& Changes,
 			{ return Thing.Tag == "field" && Thing.Name == TextOf(What, "name") && Thing.Nth == NumberOf(What, "nth", 1); });
 			if (Found != Things.end() && !Found->Lines.empty())
 			{
-				Out[At]["what"] = PlaceOf(*Found);
+				Out[At]["what"] = PlaceOfThing(*Found);
 			}
 		}
 		bRead = bRead && TextOf(Changes[At], "do") == "roles"; // which moves nothing
@@ -1190,14 +1233,15 @@ Studio::FDocument Studio::ThingsOn(const FLook& Look, const FDocument& Changes, 
 {
 	const FRemembered Known(Before);
 	FLists Lists = ListsIn(Changes);
-	const bool bConditions = std::ranges::any_of(Changes, [](const FDocument& Change)
-	{ return IsCondition(Change) && IsByNumber(Change); });
-	if (Lists.empty() && Known.Lists.empty() && !bConditions)
+	const bool bFollows = std::ranges::any_of(Changes, [](const FDocument& Change) // what was said goes with its part
+	{ return (IsCondition(Change) && IsByNumber(Change)) || (SetsByNumber(Change) && IsOfButton(Change)); });
+	if (Lists.empty() && Known.Lists.empty() && !bFollows)
 	{
 		return nullptr;
 	}
 	Lists.insert(Known.Lists.begin(), Known.Lists.end());
-	const FThings Things = ThingsWith(Look, Changes);
+	FThings Things = ThingsWith(Look, Changes);
+	NameButtons(Things, Known.ButtonsKnown(true), Known.ButtonsKnown(false), true);
 	const FTimes Now = TimesOf(Things, Lists);
 	std::map<std::string, size_t> Open;
 	FTimes Kept;
@@ -1212,64 +1256,69 @@ Studio::FDocument Studio::ThingsOn(const FLook& Look, const FDocument& Changes, 
 			Kept[Key] = Times;
 		}
 	}
-	std::map<std::string, FLists> Gone = Known.Gone;
-	for (const auto& [Key, Times] : Known.Kept)
-	{
-		Gone[Key] = AllOf(Times);
-	}
-	for (const auto& [Key, Asked] : Known.Since)
-	{
-		Gone[Key] = Asked;
-	}
-	if (std::ranges::any_of(Changes, RemovesByNumber))
-	{
-		for (const auto& [Key, Times] : TimesOf(ThingsWith(Look, FDocument::array()), {}))
-		{
-			Gone[Key].emplace(Nobody);
-		}
-	}
+	std::map<std::string, FLists> Gone = Known.AllAway();
 	std::erase_if(Gone, [&](const auto& One)
 	{ return Now.contains(One.first); });
-	return {{"open", Open}, {"kept", Kept}, {"gone", Gone}, {"worded", WrittenDown(WordedOf(Things, Changes, Lists))}, {"parts", WrittenDown(PartsOf(Things, Lists))}};
+	FKnownButtons Buttons = ButtonsOn(Things), Away = Known.ButtonsAmong(Gone);
+	if (std::ranges::any_of(Changes, RemovesByNumber))
+	{
+		FThings Bare = ThingsWith(Look, FDocument::array());
+		NameButtons(Bare, Buttons, Away, true);
+		for (const auto& [Key, Times] : TimesOf(Bare, {}))
+		{
+			if (!Now.contains(Key))
+			{
+				Gone[Key].emplace(Nobody);
+			}
+		}
+		AddButtons(Away, ButtonsOn(Bare));
+	}
+	AddButtons(Buttons, Away);
+	return {{"open", Open}, {"kept", Kept}, {"gone", Gone}, {"worded", WrittenDown(WordedOf(Things, Changes, Lists))}, {"parts", WrittenDown(PartsOf(Things, Lists))}, {"buttons", Buttons}};
 }
 
 Studio::FSafeChanges Studio::WithThingsKept(const FLook& Look, const FStanding& Standing)
 {
 	const FDocument& Changes = Standing.Changes;
-	FRemembered Known(Standing.Things);
-	FSafeChanges Out{.Changes = Changes, .Unsure = {}, .WordsLost = FDocument::array(), .Things = Standing.Things};
-	if (Known.Lists.empty() && Known.Worded.empty())
+	FRemembered Memory(Standing.Things);
+	FSafeChanges Out{.Changes = Changes, .Unsure = {}, .Lost = Standing.Lost, .Things = Standing.Things};
+	if (Memory.Lists.empty() && Memory.Worded.empty())
 	{
 		return Out;
 	}
-	FThings Now = ThingsWith(Look, Changes);
+	FScreen Now = ScreenWith(ThingsWith(Look, Changes), Memory);
 	if (Standing.bSettled)
 	{
-		Known.ForgetWhatWent(TimesOf(Now, Known.Lists));
-		Out.Things["gone"] = Known.Gone;
+		Memory.ForgetWhatWent(TimesInDoubt(Now, Memory));
+		Out.Things["gone"] = Memory.Gone;
+		Now = ScreenWith(std::move(Now.Things), Memory);
 	}
 	std::map<std::string, FLists> Guessed;
-	if (!IsAsItWas(Now, Known, Standing.bAll))
+	if (!IsAsItWas(Now.Things, Now.Known, Standing.bAll))
 	{
 		Out.Changes = FDocument::array();
 		std::ranges::copy_if(Changes, std::back_inserter(Out.Changes), std::not_fn(KeepsByNumber));
-		Now = ThingsWith(Look, Out.Changes);
-		const FAsking Asking(Now, Known, Standing.Kind == PaperKind);
+		Now = ScreenWith(ThingsWith(Look, Out.Changes), Memory);
+		const FAsking Asking(Now.Things, Now.Known, Standing.Kind == PaperKind);
 		Out.Changes.insert(Out.Changes.end(), Asking.Asked.begin(), Asking.Asked.end());
 		Out.Unsure = Asking.Unsure();
 		Guessed = Asking.OnlyGuessed();
 		if (Out.Changes.size() > MostChanges)
 		{
-			Out.Changes = AllKept(ThingsWith(Look, FDocument::array()), Known.Lists);
+			Out.Changes = AllKept(ThingsWith(Look, FDocument::array()), Memory.Lists);
 		}
-		Now = ThingsWith(Look, Out.Changes);
+		Now = ScreenWith(ThingsWith(Look, Out.Changes), Memory);
 	}
-	const std::map<std::string, FLists> Since = CameSince(Now, Known, Guessed);
+	const std::map<std::string, FLists> Since = CameSince(Now, Memory.Since, Guessed);
 	Out.Things.erase("since");
 	if (!Since.empty())
 	{
 		Out.Things["since"] = Since;
+		FKnownButtons Buttons = Memory.Buttons;
+		AddButtons(Buttons, ButtonsWhere(ButtonsOn(Now.Things), [&](const std::string& Key)
+		{ return Since.contains(Key); }));
+		Out.Things["buttons"] = Buttons;
 	}
-	PutWordsInPlace(Now, Known, Out);
+	PutWordsInPlace(Now, Out);
 	return Out;
 }

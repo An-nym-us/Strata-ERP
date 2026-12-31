@@ -3,7 +3,9 @@
 // Each tile says how many records of an action there are and opens them. `measure="hours:avg"` shows that total in their
 // place (with `widget="float_time"` as 7:30), and `of="[...]"` which share of those the tile's records are.
 import { and, dated } from '../shared/domain.js'
-import { hoursText } from '../shared/format.js'
+import { amountText, hoursText } from '../shared/format.js'
+import { readCurrencies } from '../shared/money.js'
+import { currencyOf } from '../shared/store.js'
 import { formatNumber } from '../server/moments.js'
 import { written } from '../views/pyexpr.js'
 import { toneOf } from '../shared/states.js'
@@ -26,11 +28,14 @@ export function tilesOf(arch, names = {}) {
     }))
 }
 
+// The records a tile speaks of: those of its action that meet its own conditions.
+const within = (action, domain, fields, now) => dated(and(action.domain || [], domain), fields, now)
+
 // What a tile shows, read with `ask` (the server's read_group for the action's model): a number, a share from 0 to 1, or null
 // where there is nothing to say. `action` is bound to the person, `fields` are its model's.
 export async function readTile(ask, tile, action, fields, now) {
   const total = async (domain) => {
-    const got = await ask({ domain: dated(and(action.domain || [], domain), fields, now), groupby: [], aggregates: [tile.measure] })
+    const got = await ask({ domain: within(action, domain, fields, now), groupby: [], aggregates: [tile.measure] })
     return got.groups.length ? got.groups[0][0] : null
   }
   if (!tile.of) {
@@ -38,6 +43,13 @@ export async function readTile(ask, tile, action, fields, now) {
   }
   const [part, whole] = await Promise.all([total(and(tile.of, tile.domain)), total(tile.of)])
   return whole ? (part || 0) / whole : null
+}
+
+// The number of the one currency the amounts a tile adds up are in; 0 where they have several, and for what is no amount: a share,
+// or how many there are.
+export async function readTileCurrency(ask, tile, action, fields, now) {
+  const [name, total] = tile.measure.split(':')
+  return tile.of || !['sum', 'avg', 'min', 'max'].includes(total) ? 0 : (await readCurrencies(ask, within(action, tile.domain, fields, now), [name], fields))[name] || 0
 }
 
 // The text of a tile's number.
@@ -50,6 +62,10 @@ export function tileText(tile, value) {
   }
   if (tile.widget === 'float_time') {
     return hoursText(value)
+  }
+  const currency = currencyOf(tile.currency)
+  if (currency) {
+    return amountText(value, currency)
   }
   return tile.measure === COUNT ? formatNumber(Math.round(value)) : formatNumber(Math.round(value * 10) / 10, 1)
 }

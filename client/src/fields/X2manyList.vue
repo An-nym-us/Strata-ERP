@@ -15,7 +15,8 @@ import { cardFields } from '../lists/card-fields.js'
 import { device } from '../shared/device.js'
 import { isMany, isNumber } from '../shared/format.js'
 import { formatNumber } from '../server/moments.js'
-import { attempt, loadViews, showWarning } from '../shared/store.js'
+import { currenciesOfRecord, sharedCurrency, withCurrencies } from '../shared/money.js'
+import { attempt, currencyOf, loadViews, showWarning } from '../shared/store.js'
 import { holds, written } from '../views/pyexpr.js'
 import { gripIn, movedTo, numbersInOrder, withoutGrip } from '../lists/row-order.js'
 import { useShownColumns } from '../lists/shown-columns.js'
@@ -93,6 +94,10 @@ export default {
       before = null
     }
 
+    // What a line is read with: the fields its list names, and `beyond` them those that only say how their amounts are written.
+    const named = computed(() => rowNames(state.arch, state.fields))
+    const needed = computed(() => withCurrencies(named.value, state.fields))
+    const beyond = computed(() => needed.value.filter((one) => !named.value.includes(one)))
     onMounted(() =>
       attempt(async () => {
         const inner = props.node.children.find((child) => child.tag === 'list' || child.tag === 'tree')
@@ -109,9 +114,8 @@ export default {
         const { lines: held } = form // others stand in their place once the form is read again: these come too late then
         const ids = form.values[name.value] || []
         if (!held[name.value]) {
-          const names = rowNames(state.arch, screens.fields)
-          const got = ids.length ? await form.ask(props.field.model, 'read', { ids: ids.slice(0, SHOWN), fields: names }) : { records: [] }
-          held[name.value] ??= got.records.map((record) => ({ key: newKey(), id: record.id, values: record, original: { ...record }, removed: false }))
+          const got = ids.length ? await form.ask(props.field.model, 'read', { ids: ids.slice(0, SHOWN), fields: needed.value }) : { records: [] }
+          held[name.value] ??= got.records.map((record) => ({ key: newKey(), id: record.id, values: record, original: { ...record }, removed: false, beside: beyond.value }))
         }
         Object.assign(state, { hiddenCount: Math.max(0, ids.length - SHOWN), ready: true })
       }),
@@ -124,7 +128,7 @@ export default {
     const add = () =>
       attempt(async () => {
         const { lines: held } = form
-        const { values, warning } = await startingValues(props.field.model, state.fields, rowNames(state.arch, state.fields), context.value, beside.value.values)
+        const { values, warning } = await startingValues(props.field.model, state.fields, needed.value, context.value, { beside: beside.value.values, saved: named.value })
         if (held !== form.lines) {
           return // the form was read again since
         }
@@ -134,7 +138,7 @@ export default {
         }
         const key = newKey()
         Object.assign(state, { added: key })
-        held[name.value].push({ key, id: 0, values, original: {}, removed: false })
+        held[name.value].push({ key, id: 0, values, original: {}, removed: false, beside: beyond.value })
         form.touched += 1
         nextTick().then(() => (state.added = 0)) // its sheet opens once: not again when the lines are drawn anew
         showWarning(warning)
@@ -160,16 +164,21 @@ export default {
       Object.assign(line.values, values)
       form.touched += 1
     }
+    const passed = computed(() => currenciesOfRecord(state.fields, props.field.inverse, form.values)) // shown in place of the lines' own
     // The totals of the lines as they stand on the screen, typed or saved: { name: { label, words, text } }. None where some lines
     // are not read, whose numbers would be missing in them.
     const totals = computed(() => {
       const wanted = state.hiddenCount ? [] : columns.value.filter(totalledBy)
-      const added = wanted.map((column) => ({ column, total: totalOfLines(column, lines.value.map((line) => line.values[column.name])) }))
-      return added.filter((one) => one.total !== null).map(({ column, total }) => ({ name: column.name, label: column.label, words: wordsOfTotal(column), text: totalText(total, column) }))
+      const records = lines.value.map((line) => ({ ...line.values, ...passed.value }))
+      const added = wanted.map((column) => {
+        const currency = currencyOf(sharedCurrency(column.field, records))
+        return { column, currency, total: totalOfLines(column, records.map((values) => values[column.name]), currency) }
+      })
+      return added.filter((one) => one.total !== null).map(({ column, currency, total }) => ({ name: column.name, label: column.label, words: wordsOfTotal(column), text: totalText(total, column, currency) }))
     })
     const totalUnder = (column) => totals.value.find((one) => one.name === column.name)
     // What the lines are to X2manyRow.vue, drawn as a row or as a card.
-    const kept = computed(() => ({ change, columns: columns.value, fields: state.fields, beside: beside.value, model: props.field.model, editable: canEdit.value, removable: state.may.unlink === true }))
+    const kept = computed(() => ({ change, columns: columns.value, fields: state.fields, beside: beside.value, passed: passed.value, model: props.field.model, editable: canEdit.value, removable: state.may.unlink === true }))
     return { form, state, device, card, kept, columns, optional, chosen, toggleColumn, lines, grip, moveLine, putBack, keepOrder, canEdit, beside, buttons, saved, picked, tick, tickAll, press, add, remove, totals, totalUnder, widthOf, isNumber, formatNumber, t }
   },
 }

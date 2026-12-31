@@ -60,15 +60,23 @@ export default {
         emit('choose', typed)
       }
     }
+    // However it is closed, a word that was typed counts, as every other choice did at once: a press beside the window takes it away
+    // before its box has said that it was changed, and nobody hears what a closed window says.
+    const close = () => {
+      if (props.filter.kind === 'text') {
+        setWord()
+      }
+      emit('close')
+    }
     const linked = computed(() => ({ name: props.filter.id, model: props.filter.model })) // as a field of a record would be
     const isForMe = computed(() => props.filter.model === 'res.users')
-    return { nothing, periods, choosePeriod, days, isWrong, setDay, isFull, tick, within, records, setRecords, word, setWord, linked, isForMe, ME, LONGEST_WORD, MOST_CHOSEN, t }
+    return { nothing, periods, choosePeriod, days, isWrong, setDay, isFull, tick, within, records, setRecords, word, setWord, close, linked, isForMe, ME, LONGEST_WORD, MOST_CHOSEN, t }
   },
 }
 </script>
 
 <template>
-  <DialogBox :title="filter.name" @close="$emit('close')">
+  <DialogBox :title="filter.name" @close="close">
     <div ref="within" class="ds-window">
       <template v-if="filter.kind === 'date'">
         <div class="ds-ticks" role="group" :aria-label="filter.name">
@@ -92,7 +100,7 @@ export default {
         <button type="button" :class="{on: !value.length}" :aria-pressed="!value.length" @click="$emit('choose', [])">{{ nothing }}</button>
         <button v-for="[key, words] in filter.choices" :key="key" type="button" :class="{on: value.includes(key)}" :aria-pressed="value.includes(key)" :disabled="isFull && !value.includes(key)" @click="tick(key)">{{ words }}</button>
       </div>
-      <label v-else class="ds-word"><span>{{ t('Contains') }}</span><input v-model="word" v-focus type="text" class="f-input" :maxlength="LONGEST_WORD" @change="setWord" @keydown.enter.prevent="setWord(), $emit('close')"></label>
+      <label v-else class="ds-word"><span>{{ t('Contains') }}</span><input v-model="word" v-focus type="text" class="f-input" :maxlength="LONGEST_WORD" @change="setWord" @keydown.enter.prevent="close"></label>
       <p v-if="filter.kind === 'text'" class="ds-note">{{ t('It stands in the address of the page.') }}</p>
       <p v-else-if="filter.kind !== 'date' && isFull" class="ds-note">{{ t('At most {0} can be chosen.', MOST_CHOSEN) }}</p>
     </div>

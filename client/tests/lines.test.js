@@ -106,6 +106,7 @@ afterEach(() => {
   mounted = null
   state.message = null
   state.question = null
+  state.currencies = {} // not before the form is gone, which would ask for them again
 })
 
 test('a new line starts with what the model gives and what the field\'s context says of the record', async () => {
@@ -349,6 +350,38 @@ test('the lines\' own totals follow what is typed in them, by the view\'s words,
   mounted.unmount()
   const many = await lines({ list, fields, saved: Array.from({ length: 201 }, (_one, at) => ({ id: at + 1, done: 1, rank: 1 })) })
   assert.deepEqual(many.screen.totals, [])
+})
+
+test('a total of amounts has a sign while all lines have one currency, which is read with them and never saved', async () => {
+  const list = '<list editable="bottom"><field name="price" sum="Total"/></list>'
+  const fields = [{ name: 'price', label: 'Price', type: 'monetary', currency_field: 'coin' }, { name: 'coin', label: 'Currency', type: 'many2one', model: 'res.currency' }]
+  Object.assign(state, { currencies: { 'res.currency': { 1: { sign: '$', after: false, digits: 2 }, 3: { sign: '¥', after: false, digits: 0 } } } })
+  const { form, screen, asked } = await lines({ list, fields, saved: [{ id: 1, price: 2, coin: 3 }, { id: 2, price: 3, coin: 3 }] })
+  assert.deepEqual(asked.find(([action]) => action === 'read')[1].fields, ['price', 'coin'])
+  assert.deepEqual([screen.totals[0].text, form.lines.line_ids[0].beside], ['¥\u00a05', ['coin']])
+  screen.kept.change(form.lines.line_ids[1], { coin: 1 })
+  assert.equal(screen.totals[0].text, '5.00', 'two currencies are not added up under one sign')
+  const { lineCommands } = await import('../src/forms/lines.js')
+  assert.deepEqual(lineCommands(form, 'line_ids'), [])
+})
+
+test('lines are in the currency chosen in the form above them, before it is saved, whatever the model answers of their own', async () => {
+  const list = '<list editable="bottom"><field name="price" sum="Total"/></list>'
+  const coin = { name: 'coin', label: 'Currency', type: 'many2one', model: 'res.currency' }
+  const price = { name: 'price', label: 'Price', type: 'monetary', currency_field: 'coin' }
+  Object.assign(state, { currencies: { 'res.currency': { 1: { sign: '$', after: false, digits: 2 }, 3: { sign: '¥', after: false, digits: 0 } } } })
+  const saved = [{ id: 1, price: 2, coin: 3 }]
+  const onchange = () => ({ value: { price: 4, coin: 1 } })
+  const ofOrder = await lines({ list, fields: [price, { ...coin, readonly: true, related: 'order_id.currency_id' }], saved, onchange, values: { currency_id: 3 } })
+  const shown = () => [ofOrder.screen.totals[0].text, ofOrder.row(0).values.coin]
+  assert.deepEqual(shown(), ['¥\u00a02', 3])
+  ofOrder.form.values.currency_id = 1
+  await nextTick()
+  assert.deepEqual(shown(), ['$\u00a02.00', 1])
+  mounted.unmount()
+  const own = await lines({ list, fields: [price, coin], saved, onchange, values: { currency_id: 1 } })
+  await own.row(0).commit('price')
+  assert.deepEqual({ ...own.form.lines.line_ids[0].values }, { id: 1, price: 4, coin: 3 }, 'one that is not saved with the line is not taken over')
 })
 
 test('the grey text of an empty cell is what the line says in another field, else the view\'s words', async () => {

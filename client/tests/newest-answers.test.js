@@ -30,6 +30,7 @@ const boardStubs = {
   '../search/search.js': moduleOf('export const useSearch = () => ({ ...globalThis.__board.search, follow: (reload) => (globalThis.__board.reload = reload) })'),
   '../shared/store.js': moduleOf(`
     export const attempt = async (work) => { try { return await work() } catch (problem) { globalThis.__board.said.push(problem.message); return undefined } }
+    export const currencyOf = () => null
     export const loadViews = (...args) => globalThis.__board.loadViews(...args)
     export const offerUndo = () => {}
     export const sure = async () => true`),

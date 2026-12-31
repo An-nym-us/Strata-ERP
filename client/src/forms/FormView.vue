@@ -10,11 +10,12 @@ import { api, session } from '../server/api.js'
 import { useDebugScreen } from '../debug/debug-screen.js'
 import FormNode from './FormNode.vue'
 import { canPress, headerButtons, isHidden, wordsOf } from './buttons.js'
-import { changedValues, defaultsOf, missingFields, proposedBy, reactions, startingValues } from './editing.js'
+import { changedValues, defaultsOf, keptAnswers, missingFields, proposedBy, reactions, startingValues } from './editing.js'
 import { registerUnsaved, settleUnsaved } from './leaving.js'
 import { IN_BAR, formOverflow, mainFirst } from './overflow.js'
 import { device } from '../shared/device.js'
-import { lineCommands, missingInLines, showPageOf } from './lines.js'
+import { troubledIn } from './date-troubles.js'
+import { lineCommands, missingInLines, showPageOf, troubledLine } from './lines.js'
 import { isMany, sameValue } from '../shared/format.js'
 import { useLive } from '../server/live.js'
 import { formatNumber } from '../server/moments.js'
@@ -23,7 +24,8 @@ import { smartButtons } from './smart-buttons.js'
 import { print, printing } from '../documents/printing.js'
 import PrintButton from '../documents/PrintButton.vue'
 import { boundTo, followAction, linkedAction, openAction, runServerAction } from '../shared/actions.js'
-import { attempt, flashSaved, forgetPictures, loadAction, notify, rememberName, selfMayHaveChanged, showWarning, state, sure } from '../shared/store.js'
+import { withCurrencies } from '../shared/money.js'
+import { attempt, flashSaved, forgetCurrencies, forgetPictures, loadAction, notify, rememberName, selfMayHaveChanged, showWarning, state, sure } from '../shared/store.js'
 import { t } from '../shared/texts.js'
 import { questions } from '../shared/newest.js'
 import { partFor } from '../shared/own-parts.js'
@@ -64,6 +66,7 @@ export default {
     if (archivable && !names.includes('active')) {
       names.push('active')
     }
+    const needed = withCurrencies(names, fields) // read with them, and never saved: how the amounts among them are written
     const version = ref(0) // the form is drawn afresh after each load
     // What the action gives new records: {'default_kind': 'company'}, as in Odoo.
     const { n, ...query } = inWindow ? {} : route.query // `n`: what this new record starts with (trail.js)
@@ -170,7 +173,7 @@ export default {
         if (form.id) {
           // A record that is gone and one the person may not read (another company's, say) are
           // answered alike, and shown alike: it is not there.
-          const got = await live.ask(model, 'read', { ids: [form.id], fields: [...new Set([...names, ...(fields.write_uid ? ['write_uid'] : [])])] }).catch((problem) => (problem.status === 403 || problem.status === 404 ? { records: [] } : Promise.reject(problem)))
+          const got = await live.ask(model, 'read', { ids: [form.id], fields: [...new Set([...needed, ...(fields.write_uid ? ['write_uid'] : [])])] }).catch((problem) => (problem.status === 403 || problem.status === 404 ? { records: [] } : Promise.reject(problem)))
           if (!isWanted()) {
             return
           }
@@ -185,10 +188,10 @@ export default {
             return
           }
           [values] = got.records
-          names.filter((name) => values[name] === undefined).forEach((name) => (values[name] = isMany(fields[name]) ? [] : null))
+          needed.filter((name) => values[name] === undefined).forEach((name) => (values[name] = isMany(fields[name]) ? [] : null))
           original = copy(values)
         } else {
-          const start = await startingValues(model, fields, names, defaults)
+          const start = await startingValues(model, fields, needed, defaults, { saved: names })
           if (!isWanted()) {
             return
           }
@@ -284,6 +287,12 @@ export default {
         }
         return false
       }
+      const troubled = troubledIn(arch, fields, form.values, form.id ? original : {}) || troubledLine(form)
+      if (troubled) {
+        notify(troubled.words)
+        showPageOf(form, troubled.name)
+        return false
+      }
       setBusy(true)
       let saved = false
       let clashed = false
@@ -307,6 +316,7 @@ export default {
         saved = true
         accessNote.value = ''
         forgetPictures(model)
+        forgetCurrencies(model)
         flashSaved()
         await selfMayHaveChanged(model)
       })
@@ -571,10 +581,11 @@ export default {
     }
     function onchange(name) {
       const asked = version.value
-      reacting = reactions(model, form.id, form.values, fields, names.filter((key) => chosen.has(key) || !fromLink.value.includes(key)), name).then(({ values, warning }) => {
+      reacting = reactions(model, form.id, form.values, fields, needed.filter((key) => chosen.has(key) || !fromLink.value.includes(key)), name).then(({ values, warning }) => {
         if (version.value === asked) { // else the record was read again since: this is about what it was before
-          Object.assign(form.values, values)
-          Object.keys(values).forEach((key) => chosen.add(key))
+          const kept = keptAnswers(values, names, fields)
+          Object.assign(form.values, kept)
+          Object.keys(kept).forEach((key) => chosen.add(key))
           showWarning(warning)
         }
       })
@@ -630,7 +641,7 @@ export default {
       skip: () => form.busy, // its own save: read again in a moment
       news: (answers) => {
         // Of the record, only what the form shows; of its lines, anything.
-        const differs = ({ action: how, answer, before, model: of }) => of !== model || how !== 'read' || !answer || !answer.records.length || names.some((name) => !sameValue(before.records[0][name], answer.records[0][name], fields[name]))
+        const differs = ({ action: how, answer, before, model: of }) => of !== model || how !== 'read' || !answer || !answer.records.length || needed.some((name) => !sameValue(before.records[0][name], answer.records[0][name], fields[name]))
         const [record] = answers.filter((one) => one.model === model && one.answer && one.answer.records.length).map((one) => one.answer.records[0])
         const different = answers.filter(differs)
         if (!different.length) {
@@ -729,8 +740,8 @@ export default {
       <div class="clash-fields">
         <div v-for="name in clashFields" :key="name" class="clash-field">
           <b>{{ screens.fields[name] ? screens.fields[name].label : name }}</b>
-          <span class="clash-value"><span class="muted">{{ t('Theirs') }}</span><FieldValue :field="screens.fields[name]" :value="clash.theirs[name]" /></span>
-          <span class="clash-value"><span class="muted">{{ t('Mine') }}</span><FieldValue :field="screens.fields[name]" :value="form.values[name]" /></span>
+          <span class="clash-value"><span class="muted">{{ t('Theirs') }}</span><FieldValue :field="screens.fields[name]" :value="clash.theirs[name]" :record="clash.theirs" /></span>
+          <span class="clash-value"><span class="muted">{{ t('Mine') }}</span><FieldValue :field="screens.fields[name]" :value="form.values[name]" :record="form.values" /></span>
           <span class="clash-actions">
             <button class="btn" type="button" :disabled="form.busy" @click="keepMine(name)">{{ t('Keep mine') }}</button>
             <button class="btn" type="button" :disabled="form.busy" @click="takeTheirs(name)">{{ t('Take theirs') }}</button>

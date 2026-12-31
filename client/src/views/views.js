@@ -5,13 +5,20 @@ import { findAll, walk } from './xml.js'
 const ASKING = ['invisible', 'column_invisible', 'readonly', 'required', 'domain', 'context']
 // What may be chosen in a field: what the view says there, else what the model does, as in Odoo.
 export const domainOf = (attrs, field) => attrs.domain || (field && field.domain) || ''
-const optionsOf = (attrs) => written(attrs.options, {}, null) || {}
+// What a view's options="{...}" say, by name; nothing where they cannot be read. Many views write yes and no there as JavaScript does.
+export const optionsOf = (attrs) => written(attrs.options, { true: true, false: false }, null) || {}
 // The field whose text stands in grey in this one while it is empty: options="{'placeholder_field': 'default_code'}"; '' for none.
 export const placeholderField = (attrs) => optionsOf(attrs).placeholder_field || ''
-// The names an element's conditions, domain, context and grey text ask for (pyexpr.js namesAsked).
+// The options that name another field of the record: the grey text, the other end of a stretch of time, and what makes a bar full.
+const NAMING = ['placeholder_field', 'start_date_field', 'end_date_field', 'max_value']
+const namedBy = (attrs) => {
+  const said = optionsOf(attrs)
+  return NAMING.map((option) => said[option]).filter((name) => typeof name === 'string')
+}
+// The names an element's conditions, domain, context and options ask for (pyexpr.js namesAsked).
 const askedBy = ({ tag, attrs }, fields) =>
   [
-    tag === 'field' ? placeholderField(attrs) : '',
+    ...(tag === 'field' ? namedBy(attrs) : []),
     ...Object.entries(attrs)
       .filter(([key]) => ASKING.includes(key) || key.startsWith('decoration-'))
       .map(([, text]) => text),

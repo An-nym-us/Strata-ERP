@@ -140,6 +140,9 @@ export function wordsFor(filter, value) {
 
 // ---- for the tiles ----
 
+// Whether a tile asks for records, so that it can follow something. A sum follows what it is made of follows (partOfSum in sums.js).
+export const isCounted = (tile) => tile.type !== 'words' && tile.type !== 'sum'
+
 // What of it is for one tile: { picked: [{ kind, field, value, words }], what is on that it follows; aside: the names of what is on and it
 // does not follow; narrowed: whether something it follows is another than its maker had it }.
 export function partFor(tile, filters, chosen) {
@@ -148,7 +151,7 @@ export function partFor(tile, filters, chosen) {
   return {
     // The names of records stay out of the words: these go into the address of the list behind the tile.
     picked: followed.filter(isOn).map((filter) => ({ kind: filter.kind, field: lineOf(tile, filter).field, value: chosen[filter.id], words: filter.kind === 'link' ? filter.name : wordsFor(filter, chosen[filter.id]) })),
-    aside: tile.type === 'words' ? [] : filters.filter((filter) => isOn(filter) && !followed.includes(filter)).map((filter) => filter.name),
+    aside: isCounted(tile) ? filters.filter((filter) => isOn(filter) && !followed.includes(filter)).map((filter) => filter.name) : [],
     narrowed: followed.some((filter) => !isStart(filter, chosen[filter.id])),
   }
 }

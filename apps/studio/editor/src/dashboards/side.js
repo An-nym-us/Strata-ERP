@@ -3,8 +3,9 @@
 import { computed, markRaw, reactive } from 'vue'
 
 import { api, session } from '@client/server/api.js'
+import { dated } from '@client/shared/domain.js'
 import { fieldsOf } from '@client/shared/exchange.js'
-import { attempt, loadAction, notify, start, state } from '@client/shared/store.js'
+import { attempt, loadAction, notify, start, state, sure } from '@client/shared/store.js'
 import { t } from '@client/shared/texts.js'
 import { useDraft } from '../kit/draft.js'
 import { fitted, placed } from '../kit/grid.js'
@@ -15,11 +16,13 @@ import DashboardCanvas from './DashboardCanvas.vue'
 import DashboardPicker from './DashboardPicker.vue'
 import DashboardSettings from './DashboardSettings.vue'
 import EditTile from './EditTile.vue'
-import { MOST_TILES, cleaned, countableIn, fitting, grown, newId, newTile, rulesOf, tellingFields } from './choices.js'
-import { choicesOf, completed } from './chosen.js'
-import { MOST_FILTERS, following, followingAll, isCounted, isFollowing, settled, withFilter, withoutFilter } from './filters.js'
+import { MOST_TILES, calledSo, cleaned, countableIn, fitting, grown, newId, newTile, rulesOf, tellingFields } from './choices.js'
+import { choicesOf, completed, isCounted } from './chosen.js'
+import { MOST_FILTERS, following, followingAll, isFollowing, settled, withFilter, withoutFilter } from './filters.js'
 import { firstRoom, withoutTile } from './places.js'
 import { askedBy } from './reading.js'
+import { rulesAtStart } from './starting.js'
+import { firstSum, isNumber, restingOn } from './sums.js'
 import { sentences } from './words.js'
 
 const EMPTY = { name: '', place: '', roles: [], items: [] }
@@ -106,16 +109,23 @@ export function side() {
         notify(t('At most {0} tiles stand on a dashboard.', MOST_TILES))
       } else if (type === 'words') {
         board.putNew(newTile(type), spot)
+      } else if (type === 'sum') {
+        if (board.items.some(isNumber)) { // else it is offered in grey
+          board.putNew({ ...newTile(type), ...firstSum(board.items) }, spot)
+        }
       } else {
         board.asking = { type, spot }
       }
     },
-    // `about`: one of `countable`. The tile takes the rules of that screen over, so that it counts what is listed there.
+    // `about`: one of `countable`. The tile takes the rules of that screen over, so that it counts what is listed there, and the filters it
+    // is opened with (starting.js). Which of these it cannot have the panel says.
     async addAbout(about) {
       const { asking } = board
       const fits = fitting(await fieldsOf(about.model))
-      const rules = about.action ? rulesOf(await loadAction(about.action)) : []
-      const telling = asking ? await tellingFields(asking.type, fits, (body) => api.model(about.model, 'read_group', { ...body, domain: rules || [] }, true)) : []
+      const action = about.action ? await loadAction(about.action) : { domain: [] }
+      const isPart = !rulesOf(action) // of what the screen lists: its own rules are none for a tile
+      const { rules } = await rulesAtStart(action)
+      const telling = asking ? await tellingFields(asking.type, fits, (body) => api.model(about.model, 'read_group', { ...body, domain: dated(rules, fits.byName) }, true)) : []
       if (!asking || board.asking !== asking) {
         return // closed or answered while the answers were on their way
       }
@@ -124,12 +134,12 @@ export function side() {
       board.asking = null
       if (tile) {
         const filters = await completed(board.filters, board.items)
-        board.putNew(followingAll(cleaned({ ...tile, rules: rules || [] }), filters, board.items, Object.values(fits.byName)), spot)
+        board.putNew(followingAll(cleaned({ ...tile, rules }), filters, board.items, Object.values(fits.byName)), spot)
       } else {
         notify(t('There is nothing in "{0}" that could be shown so.', about.label))
       }
-      if (tile && !rules) {
-        notify(t('"{0}" lists only some of its records, by rules a tile cannot have. The tile is about all of them, until you choose "Only some of them...".', about.label), 'warning')
+      if (tile && isPart) {
+        notify(t('"{0}" lists only some of its records, by rules a tile cannot have. The tile is about more of them, until you choose "Only some of them...".', about.label), 'warning')
       }
     },
     putNew(tile, spot) {
@@ -152,7 +162,9 @@ export function side() {
       const { picked, tile: was } = board
       const next = settled(cleaned({ ...was, ...more }), board.filters)
       if (askedBy(next) !== askedBy(was)) {
-        board.lost = board.lost.filter((id) => id !== picked) // it shows something else now, so it is tried again
+        // It shows something else now, so it is tried again, and so is what is worked out of it.
+        const tried = [next, ...restingOn(board.items, picked)].map((one) => one.id)
+        board.lost = board.lost.filter((id) => !tried.includes(id))
       }
       const higher = grown(next, was)
       const items = (higher !== next && placed(board.items, higher, was)) || board.items.map((tile) => (tile.id === picked ? next : tile)) // it stays as high where there is no room
@@ -196,9 +208,18 @@ export function side() {
       const next = settled(following(was, id, field), board.filters)
       draft.change({ ...draft.content, items: board.items.map((tile) => (tile === was ? next : tile)) })
     },
-    takeOff() {
+    // Takes the tile that is picked off, and with it what is worked out of it, once that was said yes to.
+    async takeOff() {
       const { tile, items } = board
-      const left = withoutTile(items, tile)
+      const sums = restingOn(items, tile.id)
+      if (sums.length) {
+        const names = sums.map(calledSo)
+        const [question, go] = names.length > 1 ? [t('These are worked out from it: {0}. Take all of them off?', names.map((name) => `“${name}”`).join(', ')), t('Take all off')] : [t('“{0}” is worked out from it. Take both off?', ...names), t('Take both off')]
+        if (!(await sure(question, go)) || board.items !== items) {
+          return // something else was done while it was asked
+        }
+      }
+      const left = [tile, ...sums].reduce((rest, { id }) => withoutTile(rest, rest.find((one) => one.id === id)), items) // each from where it stands by then
       board.picked = ''
       draft.change({ ...draft.content, items: left })
       if (left.some((one) => !items.includes(one))) {

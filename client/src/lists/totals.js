@@ -12,9 +12,10 @@ export const askedTotal = (column) => `${column.name}:${totalledBy(column)}`
 const readAs = (column) => (totalledBy(column) === 'avg' && column.field.type === 'integer' ? { ...column.field, type: 'float' } : column.field)
 // A column of hours reads 1:35, and so does its total: a minute is less than two decimals tell.
 const isHours = (column) => column.widget === 'float_time'
-export const digitsOfTotal = (column) => (isHours(column) ? 6 : digitsOf(readAs(column)))
-const numberText = (value, column) => (isHours(column) ? hoursText(value) : formatValue(value, readAs(column)))
-export const totalText = (value, column) => (typeof value === 'number' ? numberText(value, column) : '')
+export const digitsOfTotal = (column, currency) => (isHours(column) ? 6 : digitsOf(readAs(column), currency))
+const numberText = (value, column, currency) => (isHours(column) ? hoursText(value) : formatValue(value, readAs(column), 'second', currency))
+// `currency`: the one all that was added up is in (currencyOf, store.js), or null for a bare number.
+export const totalText = (value, column, currency) => (typeof value === 'number' ? numberText(value, column, currency) : '')
 
 // ---- lines on the screen --------------------------------------------------------------------------
 
@@ -35,7 +36,7 @@ function dividedBy(number, by) {
 }
 
 // The total of `values`, those of one column in every line, to as many decimals as it is shown with; null where none says a number.
-export function totalOfLines(column, values) {
+export function totalOfLines(column, values, currency) {
   const numbers = values.filter((value) => Number.isFinite(value)).map(wholeAndDecimals)
   if (!numbers.length) {
     return null
@@ -43,6 +44,6 @@ export function totalOfLines(column, values) {
   const most = Math.max(...numbers.map((one) => one.decimals))
   const sum = numbers.reduce((so, one) => so + (one.digits * (10n ** BigInt(most - one.decimals))), 0n)
   const count = totalledBy(column) === 'avg' ? BigInt(numbers.length) : 1n
-  const shown = digitsOfTotal(column)
+  const shown = digitsOfTotal(column, currency)
   return Number(`${dividedBy(sum * (10n ** BigInt(shown)), count * (10n ** BigInt(most)))}e-${shown}`)
 }

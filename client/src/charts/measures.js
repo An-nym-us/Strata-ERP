@@ -76,8 +76,9 @@ export function measureParts(arch, fields, names = {}) {
 
 // The total a measure asks the server for, and how its numbers read.
 export const totalOf = (measure) => (measure.name === COUNT ? COUNT : `${measure.name}:sum`)
-export const digitsOfMeasure = (measure) => (measure.field ? digitsOf(measure.field) : 0)
-export const showMeasure = (measure, value) => (value === null || value === undefined ? '' : measure.field ? formatValue(value, measure.field) : formatNumber(value))
+// `measure.currency`: how the one currency all records measured are in is written, where that is known (totals.js).
+export const digitsOfMeasure = (measure) => (measure.field ? digitsOf(measure.field, measure.currency) : 0)
+export const showMeasure = (measure, value) => (value === null || value === undefined ? '' : measure.field ? formatValue(value, measure.field, 'second', measure.currency) : formatNumber(value))
 
 // One group of an answer: its value, a text that tells it from the others, and what it is called.
 export function groupOf(cell, dimension) {

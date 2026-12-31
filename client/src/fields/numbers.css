@@ -1,0 +1,159 @@
+/* An amount with its currency, a switch, a share in percent and a bar that fills. */
+
+/* ---- a number that is typed in ---- */
+/* It is there for the sign of a currency alone: any other number's box stands in its place as if this were not. */
+.number-box {
+  display: contents;
+}
+
+/* Sign and number stand as the currency writes them, also where a page is read the other way round. */
+.number-box.money {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  direction: ltr;
+}
+
+.number-box.money .f-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.money-sign {
+  flex: none;
+  color: var(--ink-soft);
+}
+
+.money-sign.before {
+  order: -1;
+}
+
+/* ---- a switch ---- */
+/* On or off is told by the place of the knob, and by the colour as well. */
+.switch-button {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+/* The border is seen only where the system paints its own colours, without grounds. */
+.switch-button i {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--ink-soft);
+  transition: background-color var(--dur-fast);
+}
+
+.switch-button i::before {
+  position: absolute;
+  top: 2px;
+  inset-inline-start: 2px;
+  box-sizing: border-box; /* the rule for everything (colours.css) does not reach what is drawn before an element */
+  width: 14px;
+  height: 14px;
+  border: 7px solid var(--paper);
+  border-radius: 50%;
+  content: '';
+  transition: inset-inline-start var(--dur-base) var(--ease-out);
+}
+
+.switch-button[aria-checked='true'] i {
+  background: var(--accent);
+}
+
+.switch-button[aria-checked='true'] i::before {
+  inset-inline-start: 16px;
+}
+
+.switch-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.switch-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* In a form the switch is as high as its target, so that two under each other do not take each other's press. In a row and on a
+   card the target is laid over it (touch.css), and one that may not be changed lets the press through to them. */
+:root.is-touch .f-value > .switch-button {
+  min-width: var(--tap);
+  min-height: var(--tap);
+}
+
+:root.is-touch .switch-button:disabled {
+  pointer-events: none;
+}
+
+/* ---- a bar that fills ---- */
+/* As wide as its place and never wider: the bar gives way first, then the words take a second line. */
+.progress-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.progress-track {
+  flex: 1 100 80px;
+  width: 80px;
+  min-width: 24px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--line);
+}
+
+.progress-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width var(--dur-base) var(--ease-out);
+}
+
+/* As wide as "100 %" at the least, so that the bars of a column are equally long and can be compared. */
+.progress-said {
+  flex: 0 1 auto;
+  min-width: 5ch;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+
+/* On a phone's card a fact is one line, and cuts off what goes under it: the bar stands beside its label. */
+.list-card-fact:has(> .progress-line) {
+  display: flex;
+  align-items: center;
+}
+
+.list-card-fact > .progress-line {
+  flex: 1;
+  width: auto;
+}
+
+.progress-line .f-input {
+  flex: 0 1 76px;
+  width: 76px;
+  min-width: 48px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch-button i,
+  .switch-button i::before,
+  .progress-track i {
+    transition: none;
+  }
+}

@@ -143,6 +143,22 @@
   margin-bottom: 3px;
 }
 
+/* A label and its value are one line, and what comes after them begins the next. */
+.card .k-label {
+  margin-inline-end: 6px;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+}
+
+.card .k-label + .k-field {
+  display: inline;
+}
+
+.card .k-label + .k-field::after {
+  content: '\A';
+  white-space: pre;
+}
+
 /* Numbers side by side, each above what it counts: <div class="card-numbers"><span><field .../> open</span> ...</div> */
 .card-numbers {
   display: flex;

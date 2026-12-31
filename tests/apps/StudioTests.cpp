@@ -5,6 +5,7 @@
 #include "Strata/Base.h"
 #include "Strata/Host.h"
 #include "Strata/Server.h"
+#include "StudioCard.h"
 #include "StudioWorld.h"
 #include "base/models/ir_model.h"
 #include "worlds/EveryWorld.h"
@@ -1515,20 +1516,6 @@ namespace
 		});
 	}
 
-	// Whoever may arrange screens, as the list of roles KeepTo takes.
-	FStrings SystemRole()
-	{
-		return {"base.group_system"};
-	}
-
-	// The names a sentence about what is hidden to be safe ends with: "phone, City".
-	std::string NamedIn(const std::string& Told)
-	{
-		const std::string Before = "does not see this either: ";
-		const size_t From = Told.find(Before);
-		return From == std::string::npos ? Told : Told.substr(From + Before.size(), Told.find(". Look whether", From) - From - Before.size());
-	}
-
 	std::string AllOfCard()
 	{
 		return "name kind [Private] email phone [Open] vat lang";
@@ -1538,71 +1525,9 @@ namespace
 		return "name kind [Open] vat lang";
 	}
 
-	// A contact's form of an app's own, which is the first people get, and what other apps change of it.
-	struct FCardWorld : FStudioWorld
-	{
-		st_id Screen = 0;
-
-		explicit FCardWorld(const std::string& Sheet = R"(<group name="top"><field name="name"/><field name="kind"/></group>
-			<group string="Private"><field name="email"/><field name="phone"/></group><group string="Open"><field name="vat"/></group><field name="lang"/>)") noexcept(false)
-		{
-			Screen = AddOf("form", 0, "<form><sheet>" + Sheet + "</sheet></form>");
-		}
-		FCardWorld(const FCardWorld&) = delete;
-		FCardWorld& operator=(const FCardWorld&) = delete;
-		FCardWorld(FCardWorld&&) = delete;
-		FCardWorld& operator=(FCardWorld&&) = delete;
-		~FCardWorld() = default;
-
-		// What somebody sees of it from top to bottom: each field by its name, all else by its words. What is there but hidden
-		// counts not, nor do the smart buttons the engine adds by itself: they are in no view, and lead only to what the reader may read.
-		static std::string Shown(const Server::FHeaders& Who)
-		{
-			const std::string Arch = ScreenOf(Who);
-			pugi::xml_document Document;
-			CHECK(Document.load_buffer(Arch.data(), Arch.size()));
-			std::string Out;
-			for (const pugi::xpath_node& One : Document.select_nodes("//sheet//*[(self::field or @string) and not(@made) and not(ancestor::field)]"))
-			{
-				const pugi::xml_node Node = One.node();
-				const std::string Words = std::string(Node.name()) == "field" ? Node.attribute("name").value() : "[" + std::string(Node.attribute("string").value()) + "]";
-				Out += Node.attribute("invisible").as_bool() ? std::string() : (Out.empty() ? "" : " ") + Words;
-			}
-			return Out;
-		}
-		[[nodiscard]] std::string Both() const
-		{
-			return Shown(Seller) + " / " + Shown(Ada);
-		}
-		void Arrange(const FJsonDoc& Changes, int64_t Based = 0) const
-		{
-			CHECK_EQ(Publish(Admin, Changes, Based, "", Screen), Based + 1);
-		}
-		static void Rewrite(st_id View, const std::string& Arch)
-		{
-			Rewrite(View, "arch_db", Arch);
-		}
-		static void Rewrite(st_id View, const char* Field, const FValue& Value)
-		{
-			AsSystem([&](FEnv& Env)
-			{
-				Base::Write(Env["ir.ui.view"].Browse({View}), Env.Vals({{Field, Value}}));
-				Env.Commit();
-			});
-		}
-	};
-
-	std::string AtPlace(const std::string& Place, const char* Where, const std::string& Element)
-	{
-		return "<xpath expr=\"" + Place + "\" position=\"" + Where + "\">" + Element + "</xpath>";
-	}
 	std::string Taking(const std::string& Field)
 	{
 		return "<xpath expr=\"//field[@name='" + Field + R"(']" position="move"/>)";
-	}
-	std::string Together(const std::string& One, const std::string& Other)
-	{
-		return "<data>" + One + Other + "</data>";
 	}
 
 	constexpr const char *AtTop = "//group[@name='top']", *Private = "//group[@string='Private']", *Lang = "//field[@name='lang']";
@@ -1771,7 +1696,8 @@ namespace
 			{ return "<" + std::string(Tag) + R"( name="reach">)" + What + "</" + Tag + ">"; };
 			const std::vector<FLeft> Cases{
 				{.Name = "all there", .Before = Within("group", Mail + Button + Words), .After = Mail + Button + Words, .bKnown = true},
-				{.Name = "a button called otherwise", .Before = Within("group", Mail + Button), .After = Mail + R"(<button name="action_new_order" type="object" string="Phone"/>)", .bKnown = false},
+				{.Name = "a button called otherwise", .Before = Within("group", Mail + Button), .After = Mail + R"(<button name="action_new_order" type="object" string="Phone"/>)", .bKnown = true},
+				{.Name = "a button that does something else", .Before = Within("group", Mail + Button), .After = Mail + R"(<button special="cancel" string="Call"/>)", .bKnown = false},
 				{.Name = "no button", .Before = Within("group", Mail + Button), .After = Mail, .bKnown = false},
 				{.Name = "other words", .Before = Within("group", Mail + Words), .After = Mail + R"(<separator string="Profit"/>)", .bKnown = false},
 				{.Name = "no words", .Before = Within("group", Mail + Words), .After = Mail, .bKnown = false},
@@ -1848,7 +1774,7 @@ namespace
 			World.Arrange(FJsonDoc::array({KeepTo(First, SystemRole()), SetAttribute(First, "string", "Our price")}), 1);
 			CHECK_EQ(World.Both(), "name [Discard] lang / name [Our price] [Discard] lang");
 			FCardWorld::AddView(World.Screen, Swapped);
-			CHECK_EQ(World.Both(), "name [Discard] lang / name [Discard] [Cancel] lang");
+			CHECK_EQ(World.Both(), "name [Discard] lang / name [Discard] [Our price] lang");
 		});
 
 		Run("studio: the second field of a name stays hidden when an app puts another one of it before", []

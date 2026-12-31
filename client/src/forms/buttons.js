@@ -1,6 +1,7 @@
 // The buttons of a form's header: which there are, when one is hidden or cannot be pressed, and what it says. The form draws
 // them where the view has them (FormNode.vue); on a phone they stand in the bar at the bottom and in its menu (FormView.vue).
 import { formatValue } from '../shared/format.js'
+import { currencyIn } from '../shared/money.js'
 import { holds } from '../views/pyexpr.js'
 
 // Every button of the form's own headers, in the view's order: { node, asked }, where `asked` holds the conditions that hide
@@ -21,6 +22,7 @@ export const canPress = ({ attrs }) => ['object', 'action', 'linked', 'email', '
 
 // What it says in one line of words, for a menu: its own text, else what stands inside it, else its method's name.
 export function wordsOf(node, fields, values) {
-  const inside = (one) => (one.tag === 'field' ? (fields[one.attrs.name] ? formatValue(values[one.attrs.name], fields[one.attrs.name]) : '') : one.tag ? (one.children || []).map(inside).join(' ') : one.text)
+  const valueOf = (name) => (fields[name] ? formatValue(values[name], fields[name], 'second', currencyIn(fields[name], values)) : '')
+  const inside = (one) => (one.tag === 'field' ? valueOf(one.attrs.name) : one.tag ? (one.children || []).map(inside).join(' ') : one.text)
   return node.attrs.string || inside({ ...node, tag: 'button' }).replace(/\s+/gu, ' ').trim() || node.attrs.name
 }

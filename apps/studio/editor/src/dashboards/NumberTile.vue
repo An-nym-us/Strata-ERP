@@ -3,10 +3,10 @@
 import { computed } from 'vue'
 
 import { changeOf, showChange } from '@client/charts/compared.js'
-import { digitsOfMeasure, showMeasure } from '@client/charts/measures.js'
 import { formatNumber } from '@client/server/moments.js'
 import CountUp from '@client/shared/CountUp.vue'
 import { t } from '@client/shared/texts.js'
+import { waysToShow } from './measured.js'
 import { timeName } from './periods.js'
 
 const FROM_LEFT = '\u200e' // unseen: keeps a sign before its number where people read from the right
@@ -15,16 +15,15 @@ const EXACT = 12 // digits a share is worked out to: 100 * 0.29 is a little less
 export default {
   name: 'NumberTile',
   components: { CountUp },
-  // narrowed: a reader looks at a part of it, for which its goal was not made
+  // narrowed: a part is looked at, for which its goal was not made; said: of readNumber in reading.js, or of SumTile.vue with `ways` and `note`
   props: { tile: Object, said: Object, canOpen: Boolean, narrowed: Boolean },
   emits: ['open'],
 
   setup(props, { expose }) {
     expose({})
-    // An average of whole numbers is seldom one.
-    const isBetween = computed(() => props.tile.how === 'avg' && props.said.measure.field?.type === 'integer')
-    const digits = computed(() => (isBetween.value ? 1 : digitsOfMeasure(props.said.measure)))
-    const show = (value) => (isBetween.value ? formatNumber(value, 1) : showMeasure(props.said.measure, value))
+    const ways = computed(() => props.said.ways || waysToShow(props.tile, props.said.measure))
+    const digits = computed(() => ways.value.digits)
+    const show = (value) => ways.value.show(value)
     const under = computed(() => [props.tile.title ? '' : props.said.measure.label, props.said.time ? timeName(props.said.time) : ''].filter(Boolean).join(', '))
 
     // { arrow, words, spoken, both, isWorse }; null where nothing is compared, as while a time that is running has no number so far and the
@@ -72,6 +71,7 @@ export default {
   <component :is="canOpen ? 'button' : 'div'" :type="canOpen ? 'button' : null" class="ds-number" :class="[`with-${lines}`]" :title="canOpen ? t('Show the records') : null" @click="$emit('open')">
     <b><span v-if="said.value === null">–</span><CountUp v-else :value="said.value" :digits="digits" :show="show" arrive /></b>
     <span v-if="under" class="ds-when">{{ under }}</span>
+    <span v-if="said.note" class="ds-why">{{ said.note }}</span>
     <span v-if="change" class="ds-change" :class="{'change-less': change.isWorse}" :title="change.both"><span aria-hidden="true"><i v-if="change.arrow">{{ change.arrow }}</i> {{ change.words }}</span><span class="sr">{{ change.spoken }}</span></span>
     <span v-if="goal" class="ds-goal"><i v-if="goal.share !== null" aria-hidden="true"><i :style="{inlineSize: `${goal.share}%`}" /></i>{{ goal.words }}</span>
   </component>

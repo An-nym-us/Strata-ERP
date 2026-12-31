@@ -20,6 +20,7 @@ const stubs = {
     export async function attempt(work) {
       try { return await work() } catch (problem) { globalThis.__board.errors.push(problem); return undefined }
     }
+    export function currencyOf() { return null }
     export function loadViews() { return Promise.resolve({ may: {} }) }
     export function offerUndo(text, undo) { globalThis.__board.undos.push({ text, undo }) }
     export function sure() { return Promise.resolve(true) }

@@ -301,6 +301,9 @@ An app built for 18 goes on working. New for whoever builds apps:
 - In printed documents: `widget="barcode"` draws a text as an EAN or a Code 128, a `<field>` may be one of a linked record (`product_id.barcode`), and
   `<document labels="4x12" paper="57x32" copies="quantity">` prints labels, each record as often as its whole number says. `<button type="print">` prints
   the form's record, or the records one of its fields lists.
+- An app may have menus and windows shown otherwise without writing to the rows of the app that ships them: it overrides `_menu_looks` of `ir.ui.menu`
+  and `_window_looks` of `ir.actions.act_window`. Nobody gets an entry, a window or a record by it that is not for them (README.md, "Views, actions and menus"). As shipped nothing changes.
+- `web_icon="sale,static/icon.svg,#1d7a5f"`: the drawing is given this colour wherever it says `currentColor`.
 
 ## 18 (2026-12-25)
 

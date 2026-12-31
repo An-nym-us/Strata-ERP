@@ -17,14 +17,16 @@ import { notebookKey, pageKey } from './lines.js'
 import FieldCard from '../debug/FieldCard.vue'
 import FieldValue from '../fields/FieldValue.vue'
 import FieldWidget from '../fields/FieldWidget.vue'
+import RibbonMark from './RibbonMark.vue'
 
 const HTML = new Set(['div', 'span', 'p', 'h1', 'h2', 'h3', 'h4', 'b', 'i', 'u', 'strong', 'em', 'small', 'ul', 'ol', 'li', 'hr', 'br'])
-// <widget name="..."/>: a part of a form that is no field, by the component that draws it.
+// <widget name="..."/>: a part of a form that is no field, by the component that draws it. One more, web_ribbon, takes its words
+// from the view.
 const WIDGETS = { user_access: 'user-access' }
 
 export default {
   name: 'FormNode',
-  components: { FieldCard, FieldValue, FieldWidget },
+  components: { FieldCard, FieldValue, FieldWidget, RibbonMark },
   props: { node: Object, inGroup: Boolean, inButton: Boolean },
 
   setup(props, { expose }) {
@@ -112,6 +114,7 @@ export default {
   </template>
   <button v-else-if="node.tag === 'button'" class="btn" type="button" :class="style" :disabled="form.busy || !canPress(node)" :title="attrs.help || null" @click="form.press(node)"><template v-if="words">{{ words }}</template><component :is="InsideNode" v-for="(child, at) in node.children" :key="at" :node="child" in-button /></button>
   <div v-else-if="node.tag === 'separator'" class="f-separator">{{ attrs.string }}</div>
+  <RibbonMark v-else-if="node.tag === 'widget' && attrs.name === 'web_ribbon'" :title="attrs.title" :colour="attrs.bg_color" />
   <component :is="WIDGETS[attrs.name]" v-else-if="node.tag === 'widget' && WIDGETS[attrs.name]" />
   <FieldCard v-else-if="node.tag === 'label' && labelTarget.field" tag="label" class="f-label" :class="{required: labelFor.required}" :field="labelTarget.field" :attrs="labelTarget.attrs" :model="form.model" :help="labelFor.help || ''">{{ labelFor.text }}</FieldCard>
   <label v-else-if="node.tag === 'label'" class="f-label" :class="{required: labelFor.required}" :title="labelFor.help">{{ labelFor.text }}</label>

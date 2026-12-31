@@ -22,21 +22,29 @@ namespace Studio
 	// "place": the app under which it stands in the menu, by the name of its top menu or its number; "" for an app of its own.
 	// "roles": who finds it, one of them being enough; none: everybody who is logged in. A tile can have roles as well.
 	//
-	// What is said of a number, a chart and records alike: "model", "rules" (Conditions.h), and a "period" of the field "date". The
+	// What is said of a number, a chart, a table and records alike: "model", "rules" (Conditions.h), and a "period" of the field "date". The
 	// client turns a period into two moments on the person's own clock (editor/src/dashboards/periods.js); the server knows the words alone.
-	// "follows": which field each filter means there, one of linked records as "order_id.date_order".
+	// "follows": which field each filter means there, one of linked records as "order_id.date_order". "from": the window whose entry of the
+	// menu it was made from, by its number, for its maker alone; one made before that was kept has none.
 	//   number:  "measure", none for how many there are; "how" it is added up; "tone"; what it is compared with, "against" the time
 	//            "before" or a "year" earlier; a "goal", as it was typed to the last digit; "less", where less is better
 	//   chart:   "measure", "how"; "drawn"; a bar for each "by", of a date with its "part"; colours for each "then_by"; "order"
+	//   table:   a line for each "by" and a column for each "across", dates with a "part" and an "across_part"; without "across" one column
+	//            alone; one to three "values", numbers or "__count" for how many there are; "how" all of these are added up; "order" of the
+	//            lines, "asc" for the smallest first or "name". What a table is high is "rows", as of any tile
 	//   records: "fields", the columns; "sort", largest first with "down"; "most" of them
+	//   sum:     a number worked out of the tile "first", and of the tile "second" or a "number" that was typed: "how" is "plus", "minus",
+	//            "times", "divided" or "percent". The reader's browser works it out of what the two tiles show (editor/src/dashboards/sums.js);
+	//            nothing here is ever run. "tone", "goal", "less" as of a number. It is made of numbers and sums, never of itself
 	//   words:   "text", plain, of several lines
-	// "model", the "by" of a chart and the "fields" of a list have to be there; what else is left out says nothing.
+	// "model", the "by" of a chart, the "by" and the "values" of a table, the "fields" of a list, and the "first" and the "how" of a sum have
+	// to be there; what else is left out says nothing.
 	//
 	// "filters": what a reader can choose for all tiles that follow. The server is never told what they chose: their own browser adds it to
 	// questions they could ask anyway. "kind": "date" for a time, "link" for records of a "model", "choice" for one of a few, "text" for
 	// a word. "start", what it begins with: a period, "me" for whoever is looking (of users alone), the key of a choice, none of a word.
 	inline constexpr size_t LongestDashboard = 200000; // characters
-	inline constexpr size_t MostTiles = 12, MostRules = 50, MostColumns = 5, MostFilters = 5;
+	inline constexpr size_t MostTiles = 20, MostRules = 50, MostColumns = 5, MostFilters = 5;
 
 	// What a tile is called where nothing better is known: as a person counts them.
 	std::string NameOfTile(size_t Nth);
@@ -49,7 +57,7 @@ namespace Studio
 	// nobody could go on working then. `Before` is asked for only where something would be refused.
 	void RequireOnDashboard(const Strata::FEnv& Env, const FDocument& Content, const std::function<std::vector<FDocument>()>& Before);
 
-	// The ids of the tiles that could not be shown to whoever `Env` works for.
+	// The ids of the tiles that could not be shown to whoever `Env` works for, and of the sums that are worked out of one of them.
 	std::vector<std::string> TilesLost(const Strata::FEnv& Env, const FDocument& Content);
 
 	// The names of the roles a dashboard, or a tile, is kept to.
@@ -60,6 +68,7 @@ namespace Studio
 	bool IsForReader(const Strata::FEnv& Env, const FDocument& Kept);
 
 	// What they are told of a dashboard that is for them: {"name", "items", "filters"}, the tiles they could fill themselves, without the
-	// roles and ids, closed up where one is missing, and the filters some of these follow by a field that is there for them.
+	// roles, closed up where one is missing, with the ids of those alone that a sum of theirs is worked out of, and the filters
+	// some of these follow by a field that is there for them.
 	FDocument DashboardFor(const Strata::FEnv& Env, const FDocument& Content);
 } // namespace Studio

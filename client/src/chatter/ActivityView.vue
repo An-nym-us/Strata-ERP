@@ -10,6 +10,7 @@ import { useCount } from '../search/counting.js'
 import { and } from '../shared/domain.js'
 import { look } from './inbox.js'
 import { device } from '../shared/device.js'
+import { withCurrencies } from '../shared/money.js'
 import { staggerOf } from '../shared/motion.js'
 import { useSearch } from '../search/search.js'
 import { attempt } from '../shared/store.js'
@@ -69,7 +70,7 @@ export default {
         const where = and(domain(), [['activity_ids', '!=', false]])
         const [kinds, found, number] = await Promise.all([
           activityKinds(),
-          ask(model, 'search', { domain: where, fields: more, limit: PAGE, offset: view.offset }),
+          ask(model, 'search', { domain: where, fields: withCurrencies(more, fields), limit: PAGE, offset: view.offset }),
           count(where, view.offset + PAGE),
         ])
         if (turn !== asked) {

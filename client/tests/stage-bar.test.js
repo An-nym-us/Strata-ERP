@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { h, nextTick, provide, reactive } from 'vue'
+import { inTurn } from '../src/shared/in-turn.js'
 import { createApp } from './drawing.js'
 import { loadComponent, moduleOf, sourceOf } from './component.js'
 import { doTimes } from './waiting.js'
@@ -115,6 +116,16 @@ test('a clickable selection statusbar writes through the form save and a refused
   } finally {
     app.unmount()
   }
+})
+
+test('a statusbar is clickable in every way a view says yes, in small letters too', async () => {
+  const said = await inTurn(["'1'", 'True', 'true', '1', "'0'", 'False', 'false', '0'], async (written) => {
+    const { app, state } = await openBar({ field: selectionField, attrs: { options: `{'clickable': ${written}}` }, form: makeForm({ state: 'draft' }).form })
+    const { clickable } = state
+    app.unmount()
+    return clickable
+  })
+  assert.deepEqual(said, [true, true, true, true, false, false, false, false])
 })
 
 test('a selection statusbar is not clickable when the form is read-only or the view does not ask for clicks', async () => {

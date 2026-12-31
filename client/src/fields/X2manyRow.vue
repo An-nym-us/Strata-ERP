@@ -1,7 +1,7 @@
 <script>
 import { computed, inject, nextTick, onBeforeMount, onMounted, provide, reactive, ref, watch } from 'vue'
 
-import { isUnfilled, reactions } from '../forms/editing.js'
+import { isUnfilled, keptAnswers, reactions } from '../forms/editing.js'
 import { goToEmptyCell } from '../forms/lines.js'
 import { cellLook, widthOf } from '../lists/cut-text.js'
 import { showWarning } from '../shared/store.js'
@@ -34,6 +34,7 @@ export default {
   props: {
     line: Object, change: Function, columns: Array, fields: Object, model: String, editable: Boolean, removable: Boolean,
     beside: Object, // what its record's list gives its reactions (editing.js)
+    passed: Object, // values it shows of its record as that stands in the form, in place of its own
     card: Object, starts: Boolean, picking: Boolean, picked: Boolean,
   },
 
@@ -42,13 +43,14 @@ export default {
   setup(props, { emit, expose }) {
     expose({})
     const parent = inject('form')
+    const values = computed(() => ({ ...props.line.values, ...props.passed }))
     // What the model sets in answer to the field `name`; saving the record waits for it.
     function react(name) {
       const { line } = props
       const answered = reactions(props.model, line.id, line.values, props.fields, Object.keys(line.values), name, props.beside)
-        .then(({ values, warning }) => {
+        .then(({ values: answers, warning }) => {
           if (!line.removed) {
-            props.change(line, values)
+            props.change(line, keptAnswers(answers, Object.keys(line.values).filter((key) => !(line.beside || []).includes(key)), props.fields))
             showWarning(warning)
           }
         })
@@ -61,7 +63,7 @@ export default {
       reactive({
         model: computed(() => props.model),
         fields: computed(() => props.fields),
-        values: computed(() => props.line.values),
+        values,
         parent,
         locked: computed(() => !props.editable),
         inLine: true, // a line's numbers do not count up from zero when it is drawn
@@ -87,7 +89,7 @@ export default {
       typing.value = false
       emit('remove')
     }
-    const names = computed(() => ({ ...props.line.values, parent: parent.values })) // what the condition of a cell may name
+    const names = computed(() => ({ ...values.value, parent: parent.values })) // what the condition of a cell may name
     // The column of the cell that held up saving, until something is typed in it.
     const lacking = computed(() => {
       const cell = parent.lacking

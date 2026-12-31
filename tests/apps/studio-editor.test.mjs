@@ -2391,10 +2391,10 @@ test('tiles are put on a dashboard, moved and resized, and one more than fits is
   await board.add('chart')
   await board.addAbout({ model: 'mail.note', label: 'Notes' })
   assert.deepEqual([board.question, board.items.length, globalThis.said.length], [false, 2, 1], 'nothing of a note can be drawn')
-  await doTimes(10, () => board.add('words'))
+  await doTimes(18, () => board.add('words'))
   await board.add('words')
   await board.add('number')
-  assert.deepEqual([board.items.length, board.question, globalThis.said.length], [12, false, 3])
+  assert.deepEqual([board.items.length, board.question, globalThis.said.length], [20, false, 3])
 })
 
 test('a tile that is no longer asked for is not put down when its fields come late, and one is put down once', async () => {

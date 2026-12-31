@@ -337,19 +337,29 @@ test('only what can be said of a thing is offered', async () => {
   assert.deepEqual(await rows(fieldAt('reason'), '<form><field name="reason"/><field name="name"/></form>', { later }), ['Shown', 'Only to read'], 'a later view decides whether it has to be filled in')
 })
 
-const [MUST, COLUMN] = ['Has to be filled in', fieldAt('product', { lines: 'line_ids' })]
-const UNASKED = '<form><field name="paid"/><field name="tag_ids"/><field name="part_ids"/><field name="line_ids"><list><field name="product"/></list></field></form>'
-const UNASKED_PLACES = [fieldAt('paid'), fieldAt('tag_ids'), fieldAt('part_ids'), fieldAt('line_ids'), COLUMN]
+const MUST = 'Has to be filled in'
+const UNASKED = '<form><field name="paid"/><field name="tag_ids"><list><field name="done"/></list></field></form>'
+const UNASKED_PLACES = [fieldAt('paid'), fieldAt('done', { lines: 'tag_ids' })]
+const ASKED = '<form><field name="partner_id"/><field name="tag_ids"/><field name="part_ids"/><field name="line_ids"><list><field name="product"/><field name="tax_ids"/></list></field></form>'
+const ASKED_PLACES = [fieldAt('partner_id'), fieldAt('tag_ids'), fieldAt('part_ids'), fieldAt('line_ids'), fieldAt('product', { lines: 'line_ids' }), fieldAt('tax_ids', { lines: 'line_ids' })]
 
-test('that something has to be filled in is offered only where people are asked for it', async () => {
-  await inTurn(UNASKED_PLACES, async (place) => {
-    const { panel } = await picked(place, UNASKED)
-    assert.deepEqual(['Shown', MUST, 'Only to read'].map((name) => panel.words().includes(name)), [true, false, true], place.name)
+test('that something has to be filled in is offered wherever people are asked for it: for all but a yes or no', async () => {
+  await inTurn([...UNASKED_PLACES.map((place) => [place, UNASKED, false]), ...ASKED_PLACES.map((place) => [place, ASKED, true])], async ([place, form, isAsked]) => {
+    const { panel } = await picked(place, form)
+    assert.deepEqual(['Shown', MUST, 'Only to read'].map((name) => panel.words().includes(name)), [true, isAsked, true], place.name)
     panel.close()
   })
-  const { panel } = await picked(fieldAt('partner_id'), '<form><field name="partner_id"/></form>')
-  assert.ok(panel.words().includes(MUST), 'a link to one record is asked for')
-  panel.close()
+})
+
+test('a list of records and a column of lines are said to have to be filled in, always or at times', async () => {
+  await inTurn([fieldAt('line_ids'), fieldAt('product', { lines: 'line_ids' })], async (place) => {
+    const { screen, panel } = await picked(place, ASKED)
+    await panel.within(MUST).press('Always')
+    assert.deepEqual(contentOf(screen), [{ do: 'set', what: place, attribute: 'required', value: '1' }])
+    await panel.within(MUST).press('When...')
+    assert.equal(panel.found('section').length, 1, 'the rules are asked for')
+    panel.close()
+  })
 })
 
 test('what was arranged before where nobody is asked stays, and can only be taken away', async () => {
@@ -369,7 +379,7 @@ test('what was arranged before where nobody is asked stays, and can only be take
     assert.deepEqual([contentOf(screen), panel.words().includes(MUST)], [[], false])
     panel.close()
   })
-  const { screen, panel } = await picked(fieldAt('tag_ids'), '<form><field name="tag_ids" required="1"/></form>')
+  const { screen, panel } = await picked(fieldAt('paid'), '<form><field name="paid" required="1"/></form>')
   assert.ok(!panel.words().includes(MUST), 'what the app says alone does nothing either')
   await panel.does(() => screen.change(() => [always(screen.picked, '0')]))
   await panel.press('As the app has it')

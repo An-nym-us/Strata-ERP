@@ -26,7 +26,8 @@ import { lengthWanted, placesShown, rangeIn, tooLongText, useRange } from './ran
 import { useRowEditing } from './rowediting.js'
 import { useScrolling } from './scrolling.js'
 import { useSearch } from '../search/search.js'
-import { attempt, notify, offerUndo, sure } from '../shared/store.js'
+import { currencyTotals, withCurrencies } from '../shared/money.js'
+import { attempt, currencyOf, notify, offerUndo, sure } from '../shared/store.js'
 import { boundTo, followAction, runServerAction } from '../shared/actions.js'
 import { valuesAsShown } from '../shared/shown-values.js'
 import { t } from '../shared/texts.js'
@@ -86,20 +87,22 @@ export default {
     const orderNow = () => view.order || ownOrder || undefined // what the person chose, else what the list says itself
     const { counted, after: countAfter, show, all: countAll, read: countRead } = useCount(live.ask, model)
     // `parts`: the table cut where its groups begin, or the one part that has no group (longlist.js).
-    const data = reactive({ parts: [], sums: {}, loading: true })
+    const data = reactive({ parts: [], sums: {}, currencies: {}, loading: true }) // currencies: the one each sum is in (money.js)
     const whole = computed(() => (data.parts.length && !data.parts[0].group ? data.parts[0].stretch : null)) // the records, when nothing is grouped
     const selected = reactive(new Set())
     const changing = ref(null) // the records whose value is being changed together
     const may = offered(screens.list, screens.may) // what the user may do here and the list offers: no button for the rest
 
     const summed = columns.filter(totalledBy)
-    const sumsOf = (where) => live.ask(model, 'read_group', { domain: where, groupby: [], aggregates: summed.map(askedTotal) })
+    const money = currencyTotals(summed.map((column) => column.name), fields)
+    const sumsOf = (where) => live.ask(model, 'read_group', { domain: where, groupby: [], aggregates: [...summed.map(askedTotal), ...(money.aggregates.length ? ['__count', ...money.aggregates] : [])] })
 
     // A list that is typed in where it stands: "bottom" or "top" is where a new row goes.
     const place = may.write || may.create ? (screens.list && screens.list.attrs.editable) || '' : ''
     // Every column is read, also one that is not ticked: it is there at once when it is. A cell's condition may name what no column shows.
     // speed: a column that is not ticked is read for nothing; of a computed one that costs time on every page
-    const names = place ? rowNames(screens.list, fields) : readNames(screens.list, columns, fields)
+    const typed = rowNames(screens.list, fields)
+    const names = withCurrencies(place ? typed : readNames(screens.list, columns, fields), fields)
     const { readIds, need } = stretchReader(live.ask, model, names)
     const groups = useListGroups({ search, ask: live.ask, data, model, names, summed, orderNow })
     const opened = () => data.parts.filter((part) => part.stretch).map((part) => part.stretch)
@@ -108,7 +111,8 @@ export default {
     const editing = useRowEditing({
       model,
       fields,
-      names,
+      names: typed,
+      read: names,
       arch: screens.list,
       defaults: defaultsOf(action),
       records: everyRecord,
@@ -162,7 +166,7 @@ export default {
       await goTo(place === 'top' ? 0 : lineCount(data.parts))
       return editing.add()
     }
-    const putSums = (row = []) => (data.sums = Object.fromEntries(summed.map((column, at) => [column.name, row[at]])))
+    const putSums = (row = []) => Object.assign(data, { sums: Object.fromEntries(summed.map((column, at) => [column.name, row[at]])), currencies: money.idsIn(row.slice(summed.length + 1), row[summed.length]) })
 
     // Looking through millions takes a while, and a person may ask for something else meanwhile: what `asking`
     // brings is shown only when it was the last thing asked for.
@@ -891,7 +895,7 @@ export default {
     const helpText = computed(() => String(action.help || '').replace(/<[^>]*>/gu, ' ').replace(/\s+/gu, ' ').trim())
     return {
       t,
-      ordered, move, back, keepOrder, helpText, scrolled, scrolledTo, columns, inTable, optional, own, pressOwn, chosen, toggleColumn, isCellEmpty, view, data, facets: search.facets, counted, countThem, range, placesShown, choosePlaces, leavePlaces, idsShown, selected, picked, allPicked, may, staggerOf, digitsOfTotal, totalText, wordsOfTotal, widthOf, rows, grouping, whole, shown, positioned, canPrev, canNext, isNumber, cellLook, formatNumber,
+      ordered, move, back, keepOrder, helpText, scrolled, scrolledTo, columns, inTable, optional, own, pressOwn, chosen, toggleColumn, isCellEmpty, view, data, facets: search.facets, counted, countThem, range, placesShown, choosePlaces, leavePlaces, idsShown, selected, picked, allPicked, may, staggerOf, currencyOf, digitsOfTotal, totalText, wordsOfTotal, widthOf, rows, grouping, whole, shown, positioned, canPrev, canNext, isNumber, cellLook, formatNumber,
       frame, long, widths, narrowest, tell, style, look, above, below, lineCount, MOST,
       picking, hold, letGo, tookTap, noMenu, sortable, sortBy, sortMark, turn, wheeled, toStart, toEnd, press, startNew, editing, typing: editing.row, place, toggle, toggleAll, removeSelected, toggleGroup, moreGroups, change, columnOf, changing, acts, picks, load, fields, lit: live.state.lit, device, card, sorts, pickNone,
     }
@@ -926,7 +930,7 @@ export default {
     <ColumnsMenu :optional="optional" :chosen="chosen" @pick="toggleColumn" />
     <div ref="frame" :class="[device.phone ? 'sheet-cards' : 'sheet-table', {typing, long, scrolled}]" :style="style" @scroll.passive="scrolledTo" @pointerover="tell" @wheel="wheeled">
       <template v-if="device.phone">
-        <ListCards :rows="rows" :card="card" :columns="columns" :above="above" :below="below" :selected="selected" :lit="lit" :picks="picks" :picking="picking" :sums="counted.count ? data.sums : {}" @open="(record) => tookTap(record.id) || press(record, 0)" @group="toggleGroup" @more="moreGroups" @pick="toggle" @hold="({id, press: down}) => hold(id, down)" @let-go="letGo" />
+        <ListCards :rows="rows" :card="card" :columns="columns" :above="above" :below="below" :selected="selected" :lit="lit" :picks="picks" :picking="picking" :sums="counted.count ? data.sums : {}" :currencies="data.currencies" @open="(record) => tookTap(record.id) || press(record, 0)" @group="toggleGroup" @more="moreGroups" @pick="toggle" @hold="({id, press: down}) => hold(id, down)" @let-go="letGo" />
         <nav v-if="!grouping && (long || canPrev || canNext)" class="cards-pages" :aria-label="t('Pages')"><ListPages :short="Boolean(range)" :prev="canPrev" :next="canNext" @start="toStart" @turn="turn" @end="toEnd" /></nav>
       </template>
       <table v-else class="grid" :class="{picking, ordered, chosen: optional.length}" :aria-rowcount="lineCount(data.parts)" :style="long && widths ? {minWidth: `${narrowest}px`} : null">
@@ -945,7 +949,7 @@ export default {
               <td class="check"><button class="group-fold" type="button" :aria-expanded="row.part.open" :aria-label="row.part.group.label" @click.stop="toggleGroup(row.part)">{{ row.part.open ? '▾' : '▸' }}</button></td>
               <td v-for="(column, nth) in inTable" :key="column.name" :class="{num: isNumber(column.field) && nth > 0}">
                 <template v-if="nth === 0"><span class="group-name" :style="{'--deep': row.part.group.depth}">{{ row.part.group.label }}</span> <span class="muted">({{ formatNumber(row.part.group.count) }})</span></template>
-                <template v-else-if="typeof row.part.group.sums[column.name] === 'number'"><span class="total-words">{{ wordsOfTotal(column) }}</span> {{ totalText(row.part.group.sums[column.name], column) }}</template>
+                <template v-else-if="typeof row.part.group.sums[column.name] === 'number'"><span class="total-words">{{ wordsOfTotal(column) }}</span> {{ totalText(row.part.group.sums[column.name], column, currencyOf(row.part.group.currencies[column.name])) }}</template>
               </td>
             </tr>
             <tr v-else-if="row.kind === 'rest'" class="more-row"><td class="check" /><td :colspan="inTable.length"><button class="btn group-name quiet" type="button" :style="{'--deep': row.part.rest.depth}" @click="moreGroups(row.part)">{{ t('Show more groups') }}</button></td></tr>
@@ -968,7 +972,7 @@ export default {
         <tfoot v-if="Object.keys(data.sums).length && counted.count">
           <tr>
             <td />
-            <td v-for="column in inTable" :key="column.name" :class="{num: isNumber(column.field)}"><template v-if="typeof data.sums[column.name] === 'number'"><span class="total-words">{{ wordsOfTotal(column) }}</span> <CountUp :value="data.sums[column.name]" :show="(n) => totalText(n, column)" :digits="digitsOfTotal(column)" arrive :place="`sum/${action.id}/${column.name}`" /></template></td>
+            <td v-for="column in inTable" :key="column.name" :class="{num: isNumber(column.field)}"><template v-if="typeof data.sums[column.name] === 'number'"><span class="total-words">{{ wordsOfTotal(column) }}</span> <CountUp :value="data.sums[column.name]" :show="(n) => totalText(n, column, currencyOf(data.currencies[column.name]))" :digits="digitsOfTotal(column, currencyOf(data.currencies[column.name]))" arrive :place="`sum/${action.id}/${column.name}`" /></template></td>
           </tr>
         </tfoot>
       </table>

@@ -8,8 +8,8 @@ import PanelPick from '../kit/PanelPick.vue'
 import PanelText from '../kit/PanelText.vue'
 import StudioIcon from '../kit/StudioIcon.vue'
 import { useSide } from '../kit/own-side.js'
-import { ME, kindOfFilter, wordsFor } from './chosen.js'
-import { isCounted, isFollowing } from './filters.js'
+import { ME, isCounted, kindOfFilter, wordsFor } from './chosen.js'
+import { isFollowing } from './filters.js'
 import { PERIODS } from './periods.js'
 
 export default {

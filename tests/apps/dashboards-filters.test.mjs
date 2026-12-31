@@ -341,6 +341,8 @@ test('the list behind a tile is of the records that it counted', async () => {
   state.menus = [{ id: 10, name: 'Sales', action: { model: 'ir.actions.act_window', id: 7, res_model: 'sale.order' }, children: [] }]
   const address = addressOf(state.menus, tile, questionOf(tile, ORDERS, TODAY, picked).domain, 'Sold')
   assert.deepEqual(JSON.parse(new URLSearchParams(address.split('?')[1]).get('d')), asked[0])
+  const beginsWith = (...what) => new URLSearchParams(addressOf(state.menus, tile, ...what).split('?')[1]).get('f')
+  assert.deepEqual([beginsWith(asked[0], 'Sold'), beginsWith([], 'Sold'), beginsWith([], 'Sold', 5)], ['-', '-', null], 'the filters that entry begins with are off, as the tile knows nothing of them')
 })
 
 test('the page reads its address, follows it back, and lets go of it on the way to another page', async () => {

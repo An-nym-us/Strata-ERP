@@ -1,6 +1,6 @@
 // Tests the parts of a dashboard of Studio as they are drawn (apps/studio/editor/src/dashboards), with their real templates on a page of
-// plain nodes: what the keys do in the row of filters and in its window, when a tile asks and which of its answers it shows, and what the
-// page and the canvas begin with. The server is pretended. Run by itself:
+// plain nodes: what the keys do in the row of filters and in its window, when a tile asks and which of its answers it shows, what a
+// table and a number worked out of others look like, and what the page and the canvas begin with. The server is pretended. Run by itself:
 //   node --import ./client/tests/client-loader.mjs --test tests/apps/dashboards-drawn.test.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -28,6 +28,8 @@ const load = (name) => import(`../../apps/studio/editor/src/${name}`)
 const { giveSide } = await load('kit/own-side.js')
 const { chosenFrom } = await load('dashboards/chosen.js')
 const { fewAtOnce } = await load('dashboards/reading.js')
+const { default: AddTile } = await load('dashboards/AddTile.vue')
+const { default: TableTile } = await load('dashboards/TableTile.vue')
 const [{ default: DashboardCanvas }, { default: DashboardFilters }, { default: DashboardGrid }, { default: DashboardPage }, { default: DashboardTile }, { default: FilterWindow }] = await Promise.all(['Canvas', 'Filters', 'Grid', 'Page', 'Tile'].map((name) => load(`dashboards/Dashboard${name}.vue`)).concat(load('dashboards/FilterWindow.vue')))
 
 // A window over the page needs a browser: here it stands where it is asked for.
@@ -36,11 +38,12 @@ FilterWindow.components.DialogBox = {
   props: { title: String },
   emits: ['close'],
 
-  setup(_props, { expose, slots }) {
+  setup(_props, { emit, expose, slots }) {
     expose({})
-    return () => h('section', { role: 'dialog' }, slots.default())
+    return () => h('section', { role: 'dialog', onBeside: () => emit('close') }, slots.default()) // a press beside it closes it
   },
 }
+AddTile.components.DialogBox = FilterWindow.components.DialogBox
 // The records that are chosen, each with a cross.
 FilterWindow.components.Many2manyTags = {
   name: 'RecordsOfTest',
@@ -177,6 +180,40 @@ test('a word that is typed and ended with Enter is said once, for its filter, an
   })
   assert.deepEqual([said, key.prevented, row.ofTag('input').length], [[{ id: 'fword', value: 'oak' }], 1, 0])
   row.close()
+})
+
+test('a word counts however its window is closed, once, and closing says nothing of what was chosen otherwise', async () => {
+  const { said, row } = await rowOf([WORD, BUYER, WHEN], 'fbuyer=14')
+  await row.press('Word: All')
+  await row.does(() => row.ofTag('input')[0].given['onUpdate:modelValue']('oak'))
+  const [box] = row.ofTag('input')
+  await row.does(() => {
+    row.ofTag('section')[0].given.onBeside()
+    box.given.onChange({}) // what the browser says of a box that goes comes too late
+  })
+  assert.deepEqual([said, row.ofTag('input').length], [[{ id: 'fword', value: 'oak' }], 0])
+  await inTurn(['Word: All', 'Buyer: Ada', 'When: As each tile says'], async (words) => {
+    await row.press(words)
+    await row.does(() => row.ofTag('section')[0].given.onBeside())
+  })
+  assert.deepEqual([said.length, row.ofTag('section').length], [1, 0], 'nothing was typed or pressed in these')
+  row.close()
+})
+
+test('Enter opens the one screen that is left of those looked for, and none while there are several or nothing was typed', async () => {
+  const taken = []
+  const countable = [{ action: 1, name: 'Sales / Orders' }, { action: 2, name: 'Sales / Order lines' }]
+  const board = reactive({ asking: { type: 'number' }, countable, items: [], dragTile: null, add() {}, addAbout: async (about) => taken.push(about.action) })
+  const page = await drawn(AddTile, {}, () => giveSide(() => board))
+  const enter = async (typed) => {
+    await page.does(() => page.ofTag('input')[0].given['onUpdate:modelValue'](typed))
+    await page.does(() => page.ofTag('input')[0].given.onKeydown({ key: 'Enter', preventDefault() {} }))
+    return [...taken]
+  }
+  assert.deepEqual([await enter('order'), await enter('nothing like it'), await enter('lines')], [[], [], [2]])
+  board.countable = countable.slice(0, 1)
+  assert.deepEqual([await enter(' '), await enter('sales')], [[2], [2, 1]], 'the only one there is has to be looked for as well')
+  page.close()
 })
 
 test('a window that is closed chooses nothing any more', async () => {
@@ -378,6 +415,271 @@ test('each tile of the grid gets what is chosen of what it follows, and the name
   const grid = await drawn({ ...DashboardGrid, components: { DashboardTile: tile } }, { items, today: TODAY, filters, chosen: chosenFrom('fwhen=today', filters) })
   assert.deepEqual(got, { n1: [['today'], [], true], n2: [[], ['When'], false] })
   grid.close()
+})
+
+// ---- numbers worked out of others ----
+
+const [SOLD, ORDERS, EACH] = [
+  { ...NUMBER, rules: [['state', '=', 'sale']] },
+  { ...NUMBER, id: 'n2', title: 'Orders', col: 4 },
+  { id: 's1', type: 'sum', title: 'Each', first: 'n1', how: 'divided', second: 'n2', col: 7, row: 1, span: 3, rows: 3 },
+]
+const OTHER = { ...NUMBER, id: 'n3', title: 'Other', col: 10 }
+// The grid with these tiles. `says(id)`: what a tile says; `sees(...ids)`: scrolls to these and no others.
+async function numbersOf(items, more = {}) {
+  const watched = []
+  globalThis.window.IntersectionObserver = function IntersectionObserver(seen) {
+    return { observe: (node) => watched.push([seen, node]), disconnect() {} }
+  }
+  const props = shallowReactive({ items, today: TODAY, menus: [], go: () => {}, ...more })
+  const grid = await drawn(DashboardGrid, props)
+  const tileOf = (id) => grid.ofTag('section').find((node) => node.given['data-tile'] === id)
+  return {
+    grid,
+    tileOf,
+    says: (id) => wordsOf(tileOf(id)),
+    sees: (...ids) => grid.does(() => watched.forEach(([seen, node]) => seen([{ isIntersecting: ids.includes(node.given['data-tile']) }]))),
+    change: (changed) => grid.does(() => Object.assign(props, changed)),
+    press: (id) => grid.does(() => all(tileOf(id)).find((node) => node.tag === 'button').given.onClick({})),
+    answers: (...numbers) => grid.does(() => numbers.forEach((number, at) => asked[at].answer(number))),
+  }
+}
+
+test('what a sum is made of asks also out of sight, and the sum shows nothing until all of it is there', async () => {
+  const { grid, tileOf, says, sees } = await numbersOf([SOLD, ORDERS, OTHER, EACH])
+  assert.equal(asked.length, 0)
+  await sees('s1')
+  assert.deepEqual(asked.map((one) => one.domain), [[['state', '=', 'sale']], []], 'its two numbers and no other')
+  await grid.does(() => asked[0].answer(6))
+  assert.deepEqual([says('s1'), isOf(tileOf('s1'), 'asked')], ['Each', true], 'half of it is not shown')
+  await grid.does(() => asked[1].answer(4))
+  assert.deepEqual([says('s1'), says('n1'), asked.length], ['Each 1.5', 'Sold 6', 2])
+  assert.deepEqual([all(tileOf('s1')).filter((node) => node.tag === 'button').length, isOf(tileOf('s1'), 'number')], [0, true], 'it opens nothing')
+  await sees('n1', 'n2', 's1')
+  assert.equal(asked.length, 2, 'what is there is not asked again')
+  grid.close()
+})
+
+test('a reader sees each sum of a dashboard, though only what sums are made of has an id there', async () => {
+  const [other, each] = [OTHER, EACH].map((tile) => ({ ...tile, id: undefined }))
+  const sold = { ...SOLD, follows: [{ filter: 'fwhen', field: 'day' }] }
+  const { grid, sees, answers } = await numbersOf([other, sold, ORDERS, { ...each, row: 4 }, { ...each, title: 'Less', how: 'minus', row: 7 }], { filters: [WHEN], chosen: chosenFrom('fwhen=today', [WHEN]) })
+  await sees(grid.ofTag('section').find((node) => wordsOf(node).startsWith('Less')).given['data-tile'])
+  assert.equal(asked.length, 2, 'what it is made of, and not the first one without an id')
+  await answers(6, 4)
+  const partly = 'A part of it does not follow "When"'
+  assert.deepEqual(grid.ofTag('section').map(wordsOf).filter((words) => !/^(?:Other|Orders|Sold)/u.test(words)), [`Each ${partly} 1.5`, `Less ${partly} 2`])
+  grid.close()
+})
+
+test('a sum of a sum asks for all of it, and for what it is made of from now on', async () => {
+  const twice = { id: 's2', type: 'sum', title: 'Twice', first: 's1', how: 'times', number: '2', col: 1, row: 4, span: 3, rows: 3 }
+  const { grid, says, sees, change, answers } = await numbersOf([SOLD, ORDERS, OTHER, EACH, twice])
+  await sees('s2')
+  await answers(6, 4)
+  assert.deepEqual([says('s2'), says('s1')], ['Twice 3', 'Each 1.5'])
+  await change({ items: [SOLD, ORDERS, OTHER, EACH, { ...twice, first: 'n3' }] })
+  assert.deepEqual([asked.length, says('s2')], [3, 'Twice 3'], 'what it came to stays until the other is there')
+  await grid.does(() => asked[2].answer(7))
+  assert.equal(says('s2'), 'Twice 14')
+  grid.close()
+})
+
+test('a sum asks for what another sum it is made of is made of now, though that is not looked at', async () => {
+  const twice = { id: 's2', type: 'sum', title: 'Twice', first: 's1', how: 'times', number: '2', col: 1, row: 4, span: 3, rows: 3 }
+  const { grid, says, sees, change, answers } = await numbersOf([SOLD, ORDERS, OTHER, EACH, twice])
+  await sees('s2')
+  await answers(6, 4)
+  await change({ items: [SOLD, ORDERS, OTHER, { ...EACH, second: 'n3' }, twice] })
+  assert.equal(asked.length, 3)
+  await grid.does(() => asked[2].answer(3))
+  assert.equal(says('s2'), 'Twice 4')
+  grid.close()
+})
+
+test('a number that was read before a sum needs it is read again, unless it is still in sight', async () => {
+  const { grid, says, sees, answers } = await numbersOf([SOLD, ORDERS, OTHER, EACH])
+  await sees('n1')
+  await answers(6)
+  await sees() // nobody follows it from now on
+  await sees('s1')
+  assert.equal(asked.length, 3)
+  const [again, other] = [asked.find((one, at) => at && one.domain.length), asked.find((one) => !one.domain.length)]
+  await grid.does(() => other.answer(4))
+  assert.equal(says('s1'), 'Each', 'what was read long ago is not divided by what was read now')
+  await grid.does(() => again.answer(8))
+  assert.equal(says('s1'), 'Each 2')
+  grid.close()
+  asked.splice(0)
+  const still = await numbersOf([SOLD, ORDERS, EACH])
+  await still.sees('n1')
+  await still.answers(6)
+  await still.sees('n1', 's1')
+  assert.deepEqual(asked.map((one) => one.domain.length), [1, 0])
+  still.grid.close()
+})
+
+test('a sum of which a part failed says so, and trying again asks that part alone', async () => {
+  const { grid, says, sees, press } = await numbersOf([SOLD, ORDERS, EACH])
+  await sees('s1')
+  await grid.does(() => asked[0].answer(6))
+  await grid.does(() => asked[1].fail())
+  assert.deepEqual([says('s1'), says('n1'), says('n2')], ['Each Could not be read. Try again', 'Sold 6', 'Orders Could not be read. Try again'])
+  await press('s1')
+  assert.deepEqual([asked.length, asked[2].domain, says('s1')], [3, [], 'Each'])
+  await grid.does(() => asked[2].answer(4))
+  assert.deepEqual([says('s1'), says('n2')], ['Each 1.5', 'Orders 4'])
+  grid.close()
+})
+
+test('a sum without a title says what it is made of, is held against its goal, and says where it cannot be worked out', async () => {
+  const right = await numbersOf([SOLD, ORDERS, { ...EACH, title: '', goal: '2' }])
+  await right.sees('s1')
+  await right.answers(6, 4)
+  assert.equal(right.says('s1'), '1.5 Sold ÷ Orders 75% of 2')
+  right.grid.close()
+  asked.splice(0)
+  const wrong = await numbersOf([SOLD, ORDERS, { ...EACH, goal: '2' }])
+  await wrong.sees('s1')
+  await wrong.answers(6, 0)
+  assert.equal(wrong.says('s1'), 'Each – It cannot be worked out right now.')
+  assert.equal(wordsOf(wrong.grid.ofClass('ds-why')), 'It cannot be worked out right now.', 'not in the line that a low tile leaves out')
+  wrong.grid.close()
+})
+
+test('a sum waits for what a reader chose, and says which of it only a part of it follows', async () => {
+  const follows = [{ filter: 'fwhen', field: 'day' }]
+  const filters = [WHEN]
+  const { grid, says, sees, change, answers } = await numbersOf([{ ...SOLD, follows }, { ...ORDERS, follows }, OTHER, { ...EACH, goal: '2' }, { ...EACH, id: 's2', title: 'Mixed', second: 'n3', row: 4 }], { filters, chosen: chosenFrom('', filters) })
+  await sees('s1', 's2')
+  await answers(6, 4, 3)
+  assert.deepEqual([says('s1'), says('s2')], ['Each 1.5 75% of 2', 'Mixed 2'])
+  await change({ chosen: chosenFrom('fwhen=today', filters) })
+  assert.equal(asked.length, 5, 'only what follows it asks again')
+  await grid.does(() => asked[3].answer(1))
+  assert.equal(says('s1'), 'Each 1.5 75% of 2', 'nothing is worked out of a new number and an old one')
+  await grid.does(() => asked[4].answer(2))
+  assert.deepEqual([says('s1'), says('s2')], ['Each 0.5', 'Mixed A part of it does not follow "When" 0.33'], 'its goal was made for all of it')
+  grid.close()
+})
+
+test('a number to be worked out is offered once there is one to work with', async () => {
+  const board = reactive({ asking: null, countable: [], dragTile: null, items: [{ id: 'w', type: 'words' }], add() {} })
+  const page = await drawn(AddTile, {}, () => giveSide(() => board))
+  const offered = () => {
+    const found = page.ofTag('button').find((node) => wordsOf(node).startsWith('Worked out'))
+    return [wordsOf(found), Boolean(found.given.disabled)]
+  }
+  assert.deepEqual(offered(), ['Worked out Put a number on the dashboard first.', true])
+  await page.does(() => Object.assign(board, { items: [NUMBER] }))
+  assert.deepEqual(offered(), ['Worked out Out of other numbers on this dashboard', false])
+  page.close()
+})
+
+// ---- a table ----
+
+const TALLY = { ...NUMBER, id: 'tt', type: 'table', title: 'By buyer', by: 'buyer_id', values: ['__count'] }
+const isBuyer = (id) => [['buyer_id', '=', id]]
+const isState = (value) => [['state', '=', value]]
+// What a table was told (readTable in table.js): two buyers in two states, or what else is said of it.
+const toldOf = (more = {}) => ({
+  by: { label: 'Buyer', text: 'buyer_id' },
+  across: { label: 'State', text: 'state' },
+  measures: [{ name: '__count', label: 'How many', field: null }],
+  values: [{ measure: '' }],
+  lines: [{ key: '1', label: 'Ada', within: isBuyer(1), cells: [[3], [null]], all: [3] }, { key: '2', label: 'Bo', within: isBuyer(2), cells: [[0], [1200]], all: [1200] }],
+  columns: [{ key: 'a', label: 'Open', within: isState('draft'), all: [3] }, { key: 'b', label: 'Sold', within: isState('sale'), all: [1200] }],
+  all: [1203],
+  cut: { lines: '', columns: '' },
+  ...more,
+})
+async function tableOf(said = {}, more = {}) {
+  const went = []
+  const table = await drawn(TableTile, shallowReactive({ tile: TALLY, said: toldOf(said), menus: [], canOpen: true, onOpen: (what) => went.push(what), ...more }))
+  const rows = () => table.ofTag('tr').map((row) => row.children.filter((cell) => ['th', 'td'].includes(cell.tag)))
+  return { ...table, went, rows, written: () => rows().map((row) => row.map(wordsOf).join(' | ')) }
+}
+const menuOf = (id) => [{ id: 10, name: 'Sales', action: { model: 'ir.actions.act_window', id, res_model: 'sale.order' }, children: [] }]
+
+test('a table is one for those who hear it as well: a caption, and heads that say what they are for', async () => {
+  const table = await tableOf()
+  assert.deepEqual(table.written(), ['Buyer | Open | Sold | All', 'Ada | 3 | – | 3', 'Bo | 0 | 1,200 | 1,200', 'All | 3 | 1,200 | 1,203'])
+  assert.equal(wordsOf(table.ofTag('caption')[0]), 'How many for each Buyer and each State')
+  const scopes = table.rows().map((row) => row.map((cell) => cell.given.scope || '').join())
+  assert.deepEqual(scopes, ['col,col,col,col', 'row,,,', 'row,,,', 'row,,,'])
+  assert.deepEqual([table.has('ds-cut'), table.has('ds-more')], [false, false])
+  table.close()
+})
+
+test('a press on a cell, on what a line or a column is called and on a total opens the records behind it', async () => {
+  const table = await tableOf()
+  const buttons = table.rows().map((row) => row.map((cell) => all(cell).find((node) => node.tag === 'button')))
+  assert.deepEqual(buttons.map((row) => row.map((button) => (button ? 'x' : '-')).join('')), ['-xx-', 'xx-x', 'xxxx', '-xxx'], 'nothing is behind a cell without records')
+  await table.does(() => [buttons[2][2], buttons[1][0], buttons[0][1], buttons[1][3], buttons[3][2], buttons[3][3]].forEach((button) => button.given.onClick({})))
+  assert.deepEqual(table.went.map(({ within, words }) => [within, words]), [
+    [[...isBuyer(2), ...isState('sale')], 'Bo / Sold'],
+    [isBuyer(1), 'Ada'],
+    [isState('draft'), 'Open'],
+    [isBuyer(1), 'Ada'],
+    [isState('sale'), 'Sold'],
+    [[], ''],
+  ])
+  table.close()
+  const still = await tableOf({}, { canOpen: false })
+  assert.deepEqual([still.ofTag('button').length, still.written()[2]], [0, 'Bo | 0 | 1,200 | 1,200'])
+  still.close()
+})
+
+test('two numbers split each column under a second head, one column stands alone, and one line needs no line of all', async () => {
+  const measures = [{ name: '__count', label: 'How many', field: null }, { name: 'pieces', label: 'Pieces', field: fieldOf('pieces', 'integer') }]
+  const [line] = toldOf().lines
+  const both = { measures, values: [{ measure: '', how: 'avg' }, { measure: 'pieces', how: 'avg' }], lines: [{ ...line, cells: [[3, 1.5], [null, null]], all: [3, 1.5] }], all: [3, 1.5] }
+  const table = await tableOf(both, { tile: { ...TALLY, how: 'avg' } })
+  assert.deepEqual(table.written(), ['Buyer | Open | Sold | All', 'How many | Pieces | How many | Pieces | How many | Pieces', 'Ada | 3 | 1.5 | – | – | 3 | 1.5'])
+  const [head] = table.rows()
+  assert.deepEqual(head.map(({ given }) => [given.scope, given.rowspan, given.colspan].map(String).join()), ['col,2,undefined', 'colgroup,undefined,2', 'colgroup,undefined,2', 'colgroup,undefined,2'])
+  assert.deepEqual(table.ofTag('colgroup').map(({ given }) => given?.span || 1), [1, 2, 2, 2], 'a head of several columns is one for them only where they are a group')
+  table.close()
+  const alone = await tableOf({ across: null, columns: [], lines: toldOf().lines.map((one) => ({ ...one, cells: [] })) })
+  assert.deepEqual([alone.written(), wordsOf(alone.ofTag('caption')[0])], [['Buyer | How many', 'Ada | 3', 'Bo | 1,200', 'All | 1,203'], 'How many for each Buyer'])
+  alone.close()
+  const none = await tableOf({ lines: [], columns: [] })
+  assert.equal(none.words(), 'Nothing here right now')
+  none.close()
+})
+
+test('a table says what it does not show', async () => {
+  const notes = async (lines, columns) => {
+    const table = await tableOf({ cut: { lines, columns } })
+    const said = table.ofTag('small').map(wordsOf)
+    table.close()
+    return said
+  }
+  assert.deepEqual(await notes('groups', 'groups'), ['Only the 20 largest are shown. The totals count all of them.', 'Only the 8 largest columns are shown. The totals count all of them.'])
+  assert.deepEqual(await notes('dates', 'dates'), ['Only the latest 20 are shown.', 'Only the latest 8 columns are shown.'])
+  assert.equal((await notes('', 'dates')).length, 1)
+})
+
+test('the whole table is offered where the menu has one that says the same, and opens as this one stands', async () => {
+  const modes = { 401: ['list', 'pivot'], 402: ['list'] }
+  api.action = async (id) => ({ id, view_mode: modes[id] })
+  const isOffered = async (menus, said = {}, more = {}) => {
+    const table = await tableOf(said, { menus, ...more })
+    const has = table.has('ds-more')
+    table.close()
+    return has
+  }
+  const average = { values: [{ measure: '' }, { measure: 'pieces', how: 'avg' }] }
+  assert.deepEqual([await isOffered(menuOf(401)), await isOffered(menuOf(402)), await isOffered(menuOf(401), average), await isOffered(menuOf(401), {}, { canOpen: false }), await isOffered([])], [true, false, false, false, false], 'the one of the menu adds up')
+  const went = []
+  const answers = [[['sale', 4]], [['sale', 4]], [[4]]]
+  api.model = async (model, action) => (action === 'fields_get' ? { fields: FIELDS } : { groups: answers.shift() })
+  const tile = await drawn(DashboardTile, propsOf({ ...TALLY, by: 'state', rules: isBuyer(14) }, { menus: menuOf(401), go: (address) => went.push(new URLSearchParams(address.split('?')[1])) }))
+  await tile.press('Open the whole table')
+  await tile.press('Sold')
+  const [whole, line] = went.map((address) => ['v', 'r', 'f', 'd', 'dn'].map((key) => address.get(key)))
+  assert.deepEqual([whole, line], [['pivot', '__count,state,', '-', '[["buyer_id","=",14]]', 'By buyer'], [null, null, '-', '[["buyer_id","=",14],["state","=","sale"]]', 'Sold']])
+  tile.close()
 })
 
 // ---- the page and the canvas ----

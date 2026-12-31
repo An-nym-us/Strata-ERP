@@ -15,11 +15,12 @@ import { catalogOf } from './catalog.js'
 import { PAGE, barOf, boardParts, columnsOf, keepBoard, keptBoard, placeAt, takeProgress } from './kanban.js'
 import { followAction } from '../shared/actions.js'
 import { formatNumber } from '../server/moments.js'
-import { isMany } from '../shared/format.js'
+import { amountText, isMany } from '../shared/format.js'
+import { currencyTotals } from '../shared/money.js'
 import { reducedMotion, staggerOf } from '../shared/motion.js'
 import { questions } from '../shared/newest.js'
 import { useSearch } from '../search/search.js'
-import { attempt, loadViews, offerUndo, sure } from '../shared/store.js'
+import { attempt, currencyOf, loadViews, offerUndo, sure } from '../shared/store.js'
 import { valuesAsShown } from '../shared/shown-values.js'
 import { saveToTakeBack } from '../shared/taking-back.js'
 import { t } from '../shared/texts.js'
@@ -163,6 +164,9 @@ export default {
       }
     }
 
+    // What stands over a column: the sum its view asks for, with its sign where all of it is in one currency, or how many cards.
+    const money = currencyTotals(parts.progress && parts.progress.sum ? [parts.progress.sum] : [], fields)
+    const headText = (column) => (value) => (column.currency && currencyOf(column.currency) ? amountText(value, currencyOf(column.currency)) : formatNumber(value))
     const place = () => `${action.id}/${action.active}/${JSON.stringify([search.view, chosen.value && chosen.value.name])}`
     let shownAt = ''
     const asked = questions()
@@ -170,8 +174,8 @@ export default {
     async function readColumns(by, kept) {
       if (by) {
         const sum = parts.progress && parts.progress.sum
-        const got = await ask(model, 'read_group', { domain: search.domain(), groupby: [textOf(by)], aggregates: ['__count', ...(sum ? [`${sum}:sum`] : [])], expand: true, limit: data.wide })
-        return { columns: columnsOf(got, by.field, by.by, kept).map((column) => ({ ...column, group: markRaw(by) })), cut: Boolean(got.more) }
+        const got = await ask(model, 'read_group', { domain: search.domain(), groupby: [textOf(by)], aggregates: ['__count', ...(sum ? [`${sum}:sum`, ...money.aggregates] : [])], expand: true, limit: data.wide })
+        return { columns: columnsOf(got, by.field, by.by, kept, (cells, count) => money.idsIn(cells, count)[sum] || 0).map((column) => ({ ...column, group: markRaw(by) })), cut: Boolean(got.more) }
       }
       const { count } = await ask(model, 'count', { domain: search.domain() })
       const before = kept && kept.columns['']
@@ -617,7 +621,7 @@ export default {
     const bar = (column) => barOf(column, parts.progress, fields[parts.progress.field].selection)
     return {
       t,
-      root, data, live, parts, fields, may, group, linked, movable, stages, staggerOf, formatNumber, more, showMore, pick, pickColumn, startNew, quickMake, fold, only, change,
+      root, data, live, parts, fields, may, group, linked, movable, stages, staggerOf, currencyOf, headText, formatNumber, more, showMore, pick, pickColumn, startNew, quickMake, fold, only, change,
       canSlide, columnInSight, slide, noteColumn, stoodStill, forgetPressed,
       startNaming, rename, widen, startAdding, addColumn, dropColumn, movesFor, moveTo, openCard, remove, toggleMenu, hasMenu, bar, scrolled,
     }
@@ -658,7 +662,7 @@ export default {
               <button v-if="linked && column.value && stages.write" class="k-link" type="button" @click="startNaming(column)">{{ t('Rename') }}</button>
               <button v-if="linked && column.value && stages.unlink" class="danger k-link" type="button" @click="dropColumn(column)">{{ t('Delete') }}</button>
             </MenuDrop>
-            <span class="column-count"><CountUp :value="parts.progress && parts.progress.sum ? column.sum : column.count" :show="formatNumber" /></span>
+            <span class="column-count"><CountUp :value="parts.progress && parts.progress.sum ? column.sum : column.count" :show="headText(column)" :digits="(currencyOf(column.currency) || {digits: 0}).digits" /></span>
             <span v-if="!column.folded && parts.progress" class="column-bar">
               <button v-for="part in bar(column)" :key="part.value" class="bar-part" :class="[part.tone, {on: part.value && column.only === part.value}]" type="button" :style="{flexGrow: part.share}" :title="`${part.label || t('Other')}: ${formatNumber(part.count)}`" :aria-label="`${part.label || t('Other')}: ${formatNumber(part.count)}`" :disabled="!part.value" @click.stop="only(column, part.value)" />
             </span>

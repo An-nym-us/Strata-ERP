@@ -8,7 +8,7 @@ const words = (text) => text.split(' ')
 // What any element may have, besides its own.
 const ANYWHERE = words('string class groups and_groups invisible')
 // What each element may have, and what may stand in it.
-const HTML = { attrs: [], inside: words('field button span div p b i strong small br') }
+const HTML = { attrs: [], inside: words('field button span div p b i strong small br label') }
 export const ELEMENTS = {
   form: { attrs: words('create edit delete duplicate smart_buttons'), inside: words('header sheet group notebook field button separator label div p widget footer chatter app') },
   header: { attrs: [], inside: words('button field widget') },
@@ -20,14 +20,14 @@ export const ELEMENTS = {
   button: { attrs: words('name type help confirm special context action icon document records'), inside: words('field span div') },
   separator: { attrs: words('name'), inside: [] },
   label: { attrs: words('for'), inside: [] },
-  widget: { attrs: words('name'), inside: [] },
+  widget: { attrs: words('name title bg_color'), inside: [] },
   chatter: { attrs: [], inside: [] },
   footer: { attrs: [], inside: words('button field span div') },
   list: { attrs: words('create edit delete duplicate editable default_order default_group_by decoration-danger decoration-warning decoration-success decoration-info decoration-muted'), inside: words('field button header') },
   search: { attrs: [], inside: words('field filter group separator') },
   filter: { attrs: words('name domain context help'), inside: [] },
   kanban: { attrs: words('default_group_by highlight_color records_draggable group_create quick_create create can_open type action catalog_of'), inside: words('field card progressbar tiles menu') },
-  card: { attrs: [], inside: words('field div span footer a button') },
+  card: { attrs: [], inside: words('field div span footer a button label') },
   menu: { attrs: [], inside: words('a field') },
   progressbar: { attrs: words('field colors sum_field'), inside: [] },
   tiles: { attrs: [], inside: words('tile') },
@@ -54,7 +54,7 @@ export const ELEMENTS = {
 }
 const CHANGE_ONLY = words('data xpath attribute')
 
-export const WIDGETS = words('many2many_tags many2one_avatar_user many2many_avatar_user statusbar priority badge avatar attachment_image image monetary float_time date remaining_days percentpie progressbar statinfo radio handle color color_picker kanban_color_picker language letter_text next_activity password state_selection project_task_state_selection job_progress roles role_rights document_look letter_example barcode boolean_toggle dashboard_graph')
+export const WIDGETS = words('many2many_tags many2one_avatar_user many2many_avatar_user statusbar priority badge avatar attachment_image image monetary float_time date remaining_days percentpie progressbar statinfo radio handle color color_picker kanban_color_picker language letter_text next_activity password state_selection project_task_state_selection job_progress roles role_rights document_look letter_example barcode boolean_toggle dashboard_graph url email phone CopyClipboardChar CopyClipboardText percentage selection_badge many2many_checkboxes daterange')
 
 const YES_NO = ['1', '0']
 const VALUES = {
@@ -67,8 +67,10 @@ const VALUES = {
   default_scale: ['month', 'week', 'day', 'year'],
   interval: ['day', 'week', 'month', 'quarter', 'year'],
   widget: WIDGETS,
+  bg_color: ['text-bg-success', 'text-bg-info', 'text-bg-warning', 'text-bg-danger'],
   ...Object.fromEntries(words('create edit delete duplicate can_open nolabel records_draggable group_create quick_create stacked display_quantity disable_linking hide_time smart_buttons').map((name) => [name, YES_NO])),
 }
+const PARTS = ['web_ribbon', 'user_access'] // what <widget name="..."/> can be (FormNode.vue)
 const TYPES = { button: ['object', 'action', 'linked', 'email', 'print'], a: ['object', 'action'], graph: ['bar', 'line', 'pie'], field: ['row', 'col', 'measure'], kanban: ['action'] }
 // Attributes that name a field, and those that hold an expression over the record's fields.
 const NAMES_FIELD = new Set(words('for field sum_field highlight_color default_group_by default_order date_start date_stop date_delay all_day color progress dependency_field dependency_inverted_field done_field whole_field first_date_start first_date_stop measure'))
@@ -193,7 +195,7 @@ function valuesAt(place, fields, anchors) {
   if ((tag === 'field' && attribute === 'name') || NAMES_FIELD.has(attribute) || EXPRESSIONS.has(attribute)) {
     return fieldWords(fields)
   }
-  return ((attribute === 'type' ? TYPES[tag] : VALUES[attribute]) || []).map((word) => ({ word, hint: '' }))
+  return ((tag === 'widget' && attribute === 'name' ? PARTS : attribute === 'type' ? TYPES[tag] : VALUES[attribute]) || []).map((word) => ({ word, hint: '' }))
 }
 
 // Of a value that is an expression, a list or a word with a minus before it, what one is writing now begins here.

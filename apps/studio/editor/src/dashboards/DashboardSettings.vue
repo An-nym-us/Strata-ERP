@@ -13,7 +13,8 @@ import StudioIcon from '../kit/StudioIcon.vue'
 import { useSide } from '../kit/own-side.js'
 import FilterLine from './FilterLine.vue'
 import TakeDashboard from './TakeDashboard.vue'
-import { MOST_FILTERS, isCounted, useFilters } from './filters.js'
+import { isCounted } from './chosen.js'
+import { MOST_FILTERS, useFilters } from './filters.js'
 
 export default {
   name: 'DashboardSettings',

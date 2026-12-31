@@ -1,17 +1,19 @@
 // What the lines inside a form come to when it is saved: what the server is told of each, and what the view of their own list
 // still wants filled in. A line nobody touched is not sent, and holds up nothing.
+import { troubledDate } from './date-troubles.js'
 import { isUnfilled, requiredFields } from './editing.js'
 import { isMany, sameValue, toServer } from '../shared/format.js'
 import { holds } from '../views/pyexpr.js'
 import { findAll, walk } from '../views/xml.js'
 import { isCellEmpty } from '../views/views.js'
 
-// What the server is told of one line, { values, original, id, removed }; null when there is nothing to tell.
+// What the server is told of one line, { values, original, id, removed, beside }; null when there is nothing to tell. `beside`: the
+// names of values that were only read to show the others (the currency of an amount): nobody was asked for them.
 function commandOf(line, fields) {
   if (line.removed) {
     return line.id ? [2, line.id] : null
   }
-  const isChanged = ([key, value]) => fields[key] && key !== 'id' && !fields[key].readonly && !isMany(fields[key]) && (!line.id || !sameValue(value, line.original[key], fields[key]))
+  const isChanged = ([key, value]) => fields[key] && !(line.beside || []).includes(key) && key !== 'id' && !fields[key].readonly && !isMany(fields[key]) && (!line.id || !sameValue(value, line.original[key], fields[key]))
   const changed = Object.fromEntries(Object.entries(line.values).filter(isChanged).map(([key, value]) => [key, toServer(value, fields[key])]))
   if (!line.id) {
     return [0, 0, changed]
@@ -29,20 +31,40 @@ function countOf(form, name) {
   return (form.values[name] || []).length + lines.filter((line) => !line.id).length - lines.filter((line) => line.removed).length
 }
 
-// The first cell of the lines that will be saved which the view of their list marks required and that says nothing: only one that
-// shows and can be typed in, by its own conditions and those of the list. { list, key, column, label } or null. What a line does
-// not hold (a file's bytes are never read) and what no cell lets one type (json) is not asked for.
-function emptyCell(form, lists) {
-  for (const name of lists.filter((one) => form.lineLists[one])) {
-    const columns = form.lineLists[name].columns()
-    for (const line of (form.lines[name] || []).filter((one) => !one.removed && commandOf(one, form.lineFields[name]))) {
+// Which of these fields of lines show now and can be typed in, and which of those need a line: { open, required }.
+const listsIn = (form, names) => requiredFields(form.values, form.fields, names, form.arch)
+
+// The lines that will be saved, in the order they stand, each with those of its cells that show and can be typed in, by their own
+// conditions and those of the list: [{ list, line, names: what a condition of theirs may name, columns }]. What a line does not
+// hold (a file's bytes are never read) and what no cell lets one type (json) is not among them.
+function typedLines(form, lists) {
+  return lists.filter((list) => form.lineLists[list]).flatMap((list) => {
+    const all = form.lineLists[list].columns()
+    return (form.lines[list] || []).filter((one) => !one.removed && commandOf(one, form.lineFields[list])).map((line) => {
       const names = { ...line.values, parent: form.values }
       const canType = ({ name: key, field, node }) => Object.hasOwn(line.values, key) && field.type !== 'json' && !field.readonly && !holds(node.attrs.readonly, names)
-      const lacks = (one) => holds(one.node.attrs.required, names) && canType(one) && isUnfilled(line.values[one.name], one.field)
-      const column = columns.find((one) => !isCellEmpty(one, names) && lacks(one))
-      if (column) {
-        return { list: name, key: line.key, column: column.name, label: column.label }
-      }
+      return { list, line, names, columns: all.filter((one) => !isCellEmpty(one, names) && canType(one)) }
+    })
+  })
+}
+
+// The first cell of these lines which the view of their list marks required and that says nothing: { list, key, column, label } or null.
+function emptyCell(form, lists) {
+  for (const { list, line, names, columns } of typedLines(form, lists)) {
+    const column = columns.find((one) => holds(one.node.attrs.required, names) && isUnfilled(line.values[one.name], one.field))
+    if (column) {
+      return { list, key: line.key, column: column.name, label: column.label }
+    }
+  }
+  return null
+}
+
+// The first day in a line that keeps the form from being saved (date-troubles.js), as { name: the field of the lines, words }; or null.
+export function troubledLine(form) {
+  for (const { list, line, names, columns } of typedLines(form, listsIn(form, Object.keys(form.lineLists)).open)) {
+    const found = troubledDate(columns.map((one) => one.node.attrs), form.lineFields[list], line.values, line.id ? line.original : {}, names)
+    if (found) {
+      return { name: list, words: `${form.fields[list].label}: ${found.words}` }
     }
   }
   return null
@@ -51,8 +73,7 @@ function emptyCell(form, lists) {
 // What is still to be filled in among the lists of records of a form: `lists`, those that need a line and have none, unless none
 // can be added there, and `cell`, the first empty one of a line. `names`: the form's fields.
 export function missingInLines(form, names) {
-  const many = names.filter((name) => form.fields[name].type === 'one2many')
-  const { required, open } = requiredFields(form.values, form.fields, many, form.arch)
+  const { required, open } = listsIn(form, names.filter((name) => form.fields[name].type === 'one2many'))
   const canAdd = (name) => !form.lineLists[name] || form.lineLists[name].canAdd()
   return { lists: required.filter((name) => !countOf(form, name) && canAdd(name)), cell: emptyCell(form, open) }
 }

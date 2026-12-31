@@ -7,7 +7,14 @@ import { kindOfFilter } from './chosen.js'
 const PLACE = ['col', 'span', 'row', 'rows']
 
 // What a tile says of what it shows, in words.
-const PARTS = [[['text'], t('its words')], [['model'], t('what it is about')], [['measure', 'how'], t('what is counted')], [['drawn'], t('how it is drawn')], [['by', 'part'], t('what the bars stand for')], [['then_by'], t('its colours')], [['tone'], t('its colour')], [['fields'], t('its columns')], [['order', 'sort', 'down'], t('its order')], [['most'], t('how many lines it has')], [['rules', 'period', 'date'], t('which records it is about')], [['against'], t('what it is compared with')], [['goal', 'less'], t('its goal')], [['follows'], t('what it follows')]]
+const PARTS = [[['text'], t('its words')], [['model'], t('what it is about')], [['measure', 'values', 'how'], t('what is counted')], [['first', 'second', 'number'], t('what it is worked out from')], [['drawn'], t('how it is drawn')], [['by', 'part'], t('what the bars stand for')], [['across', 'across_part'], t('what its columns stand for')], [['then_by'], t('its colours')], [['tone'], t('its colour')], [['fields'], t('its columns')], [['order', 'sort', 'down'], t('its order')], [['most'], t('how many lines it has')], [['rules', 'period', 'date'], t('which records it is about')], [['against'], t('what it is compared with')], [['goal', 'less'], t('its goal')], [['follows'], t('what it follows')]]
+// What one kind calls otherwise.
+const OWN_PARTS = { table: [[['by', 'part'], t('what its lines stand for')]], sum: [[['first', 'how', 'second', 'number'], t('what it is worked out from')]] }
+function partsOf(tile) {
+  const own = OWN_PARTS[tile.type] || []
+  const isOwn = (key) => own.some(([keys]) => keys.includes(key))
+  return [...own, ...PARTS.filter(([keys]) => !keys.some(isOwn))]
+}
 // Which of these `parts`, [[keys, words], ...], are others in `now` than in `was`: their words.
 export const whatChanged = (was, now, parts) => parts.filter(([keys]) => keys.some((key) => !same(was[key], now[key]))).map(([, words]) => words)
 
@@ -43,7 +50,7 @@ export function sentences(was, now, { placeName, roleName, isNew }) {
     ...added.map((tile) => t('"{0}" added', calledSo(tile))),
     ...gone.map((tile) => t('"{0}" taken off', calledSo(tile))),
     ...stays.filter(([old, tile]) => (old.title || '') !== (tile.title || '')).map(([old, tile]) => (tile.title ? t('"{0}" is called "{1}"', calledSo(old), tile.title) : t('"{0}" has no title any more', calledSo(old)))),
-    ...stays.map(([old, tile]) => [tile, whatChanged(heeding(old), heeding(tile), PARTS)]).filter(([, parts]) => parts.length).map(([tile, parts]) => t('"{0}" changed: {1}', calledSo(tile), parts.join(', '))),
+    ...stays.map(([old, tile]) => [tile, whatChanged(heeding(old), heeding(tile), partsOf(tile))]).filter(([, parts]) => parts.length).map(([tile, parts]) => t('"{0}" changed: {1}', calledSo(tile), parts.join(', '))),
     ...stays.filter(([old, tile]) => PLACE.some((key) => old[key] !== tile[key])).map(([, tile]) => t('"{0}" moved or resized', calledSo(tile))),
     ...[...added.filter((tile) => tile.roles?.length), ...stays.filter(([old, tile]) => !same(old.roles || [], tile.roles || [])).map(([, tile]) => tile)].map((tile) => t('"{0}" is {1}', calledSo(tile), forWhom(tile.roles))),
   ]

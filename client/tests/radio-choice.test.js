@@ -25,3 +25,21 @@ test('every choice is in sight, the one that is chosen is marked, and a press sa
   assert.deepEqual(problems(), [])
   app.unmount()
 })
+
+test('they stand beside each other only where that is asked, and ids are choices as words are', () => {
+  const people = [{ value: 7, label: 'Ada' }, { value: 8, label: 'Bob' }]
+  const drawn = (props) => {
+    const picked = []
+    const app = createApp({ render: () => h(RadioChoice, { choices: people, label: 'Who', 'onUpdate:modelValue': (value) => picked.push(value), ...props }) })
+    const problems = watchDrawing(app)
+    const root = {}
+    app.mount(root)
+    const [group] = root.children
+    const boxes = group.children.filter((node) => node.tag === 'label').map((label) => label.children.find((node) => node.tag === 'input').given)
+    boxes[1].onChange()
+    app.unmount()
+    return { look: group.given.class, checked: boxes.map((box) => box.checked), picked, problems: problems() }
+  }
+  assert.deepEqual(drawn({ modelValue: 7, horizontal: true }), { look: 'radio-choice beside', checked: [true, false], picked: [8], problems: [] })
+  assert.deepEqual(drawn({ modelValue: null }), { look: 'radio-choice', checked: [false, false], picked: [8], problems: [] })
+})

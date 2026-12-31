@@ -9,7 +9,7 @@ import { rowForm } from './rowediting.js'
 import FieldValue from '../fields/FieldValue.vue'
 import FieldWidget from '../fields/FieldWidget.vue'
 
-const REACHED = 'input:not([disabled]), select:not([disabled]), textarea:not([disabled])'
+const REACHED = 'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button[role="switch"]:not([disabled])'
 
 export default {
   name: 'RowEditor',
