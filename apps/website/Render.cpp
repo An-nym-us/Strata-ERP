@@ -207,7 +207,7 @@ std::string Website::DrawSaid(std::string_view Tag, std::string_view Class, std:
 
 std::string Website::DrawFramed(const FFramed& Picture, const FDrawing& On)
 {
-	const std::string Address = PictureAddress(Picture.Name, On.Theme);
+	const std::string Address = On.AddressOfPicture(Picture.Name);
 	const std::string Link = LinkTo(Picture.Link);
 	if (Address.empty())
 	{
@@ -222,16 +222,20 @@ namespace
 {
 	// What search engines read of a page, and what a link to it shows where it is shared. Addresses are whole ones there, so
 	// the own address must be known.
-	std::string DrawForOthers(const Website::FPageFrame& Frame, const Website::FTheme& Theme)
+	std::string DrawForOthers(const Website::FPageFrame& Frame, const Website::FDrawing& On)
 	{
 		const auto Said = [](std::string_view Key, std::string_view Name, std::string_view What)
 		{ return What.empty() ? std::string() : std::format(R"(<meta {}="{}" content="{}">)", Key, Name, Escaped(What)); };
+		if (Frame.bForPeople)
+		{
+			return Said("name", "robots", "noindex");
+		}
 		std::string Out = Said("name", "description", Frame.Description) + Said("name", "robots", Frame.bUnlisted ? "noindex" : "");
 		Out += Said("property", "og:type", "website") + Said("property", "og:title", Frame.Title) + Said("property", "og:description", Frame.Description);
 		if (!Frame.OwnAddress.empty())
 		{
 			const std::string Here = Frame.OwnAddress + Website::AddressOf({.Language = {}, .Path = Frame.Path});
-			const std::string Picture = Website::PictureAddress(Frame.Picture, Theme);
+			const std::string Picture = On.AddressOfPicture(Frame.Picture);
 			Out += Said("property", "og:url", Here) + Said("property", "og:image", Picture.empty() ? "" : Frame.OwnAddress + Picture) + std::format(R"(<link rel="canonical" href="{}">)", Escaped(Here));
 			for (const Website::FPageLanguage& One : Frame.Languages)
 			{
@@ -247,17 +251,17 @@ namespace
 
 	// What a browser shows beside the page's name: the picture chosen for it, else the one beside the website's own, else a drawing of
 	// ours. A page that names none is asked for /favicon.ico, which is not there.
-	std::string TabPicture(const FDocument& Site, const Website::FTheme& Theme)
+	std::string TabPicture(const FDocument& Site, const Website::FDrawing& On)
 	{
 		const FDocument& Header = Website::MemberOf(Site, "header");
 		for (const std::string_view Name : {Website::TextAt(Header, "tab"), Website::TextAt(Header, "art")})
 		{
-			if (std::string Address = Website::PictureAddress(Name, Theme); !Address.empty())
+			if (std::string Address = On.AddressOfPicture(Name); !Address.empty())
 			{
 				return Address;
 			}
 		}
-		return Website::PictureAddress("fields", Theme);
+		return On.AddressOfPicture("fields");
 	}
 } // namespace
 
@@ -265,7 +269,7 @@ Website::FDrawnPage Website::DrawPage(const FDocument& Content, const FDocument&
 {
 	const FOwnWords Own(Site, Frame.Language);
 	const std::string Language = Frame.Language.empty() ? std::string("en") : WebLanguage(Frame.Language);
-	const FDrawing On{.Theme = ThemeFrom(MemberOf(Site, "theme")), .bForEditor = Frame.bForEditor, .bFromTheRight = IsFromTheRight(Language), .Page = &Content, .Path = Frame.Path, .Languages = Frame.Languages, .Front = Frame.Front, .Own = &Own, .Signs = Frame.Signs, .Brought = Frame.Brought, .Longest = Frame.Longest};
+	const FDrawing On{.Theme = ThemeFrom(MemberOf(Site, "theme")), .bForEditor = Frame.bForEditor, .bFromTheRight = IsFromTheRight(Language), .Page = &Content, .Path = Frame.Path, .Languages = Frame.Languages, .Front = Frame.Front, .Own = &Own, .Signs = Frame.Signs, .Brought = Frame.Brought, .PrivatePictures = &Frame.PrivatePictures, .Longest = Frame.Longest};
 	const FDocument& Footer = MemberOf(Site, "footer");
 	const std::string_view Under = Footer.is_array() && !Footer.empty() ? ChoiceAt(Footer.front(), "background", Backgrounds) : Backgrounds.front();
 	const std::string_view Look = Frame.Brought != nullptr ? std::string_view(Frame.Brought->Look) : std::string_view();
@@ -280,8 +284,8 @@ Website::FDrawnPage Website::DrawPage(const FDocument& Content, const FDocument&
 	                               Escaped(Language),
 	                               On.bFromTheRight ? " dir=\"rtl\"" : "",
 	                               Escaped(Frame.Title),
-	                               Frame.bForEditor || Frame.bMissing ? std::string() : DrawForOthers(Frame, On.Theme),
-	                               TabPicture(Site, On.Theme),
+	                               Frame.bForEditor || Frame.bMissing ? std::string() : DrawForOthers(Frame, On),
+	                               TabPicture(Site, On),
 	                               ThemeInAddress(On.Theme),
 	                               VersionOfThemes(),
 	                               VersionOf(Stylesheet()),

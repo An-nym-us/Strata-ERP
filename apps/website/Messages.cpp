@@ -4,6 +4,7 @@
 #include "Content.h"
 #include "FormRules.h"
 #include "Languages.h"
+#include "Opening.h"
 #include "OwnWords.h"
 #include "Page.h"
 #include "PageDrawing.h"
@@ -41,6 +42,7 @@ namespace
 	// the smaller limit here, so that they alone keep nobody from sending; many customers' together can. After many in one day
 	// as many are taken in ten minutes as in one before: a flood then writes a gigabyte a day at the most.
 	constexpr uint32_t MostInMinute = 700, ManyInDay = 10000, MostInTenMinutesThen = 700;
+	constexpr uint32_t MostOfPerson = 20; // in ten minutes, of one who logged in
 
 	struct FAnswered
 	{
@@ -70,17 +72,31 @@ namespace
 		return Found == Forms.end() ? nullptr : *Found;
 	}
 
-	// What the page holds that a form was sent from, in the language it was shown in: what can be chosen has other words there. As
-	// visitors find it (AnswerAt in Website.cpp), the website's own or else one of an app; none where no page stands.
-	std::optional<FDocument> PageSentFrom(const FEnv& Env, const FDocument& Site, const Website::FPlace& Place, std::string_view Query)
+	// The page a form was sent from: what it holds, in the language it was shown in, as what can be chosen has other words there;
+	// where it stands; and, for one of the website, which it is and whether it is for some people alone.
+	struct FSentFrom
 	{
-		if (const FRecordset Page = Website::PublishedAt(Env, Place.Path); !Page.IsEmpty())
+		FDocument Content{};
+		std::string Path{};
+		st_id Page = 0;
+		bool bPrivate = false;
+	};
+	// As whoever sends finds it. A visitor (AnswerAt in Website.cpp): the website's own for everybody or else one of an app; a
+	// person who logged in (OpeningRoutes.h): one of the website they may open. None where no page stands.
+	std::optional<FSentFrom> PageSentFrom(const FEnv& Env, const FDocument& Site, const Website::FPlace& Place, std::string_view Query, Website::ESender Sender)
+	{
+		const bool bPerson = Sender == Website::ESender::Person;
+		if (const FRecordset Page = bPerson ? Website::OpenedAt(Env, Place.Path) : Website::PublishedAt(Env, Place.Path); !Page.IsEmpty())
 		{
-			return Website::InLanguage(Studio::Parsed(Page.Get("content").AsStr()), Place.Language);
+			return FSentFrom{.Content = Website::InLanguage(Studio::Parsed(Page.Get("content").AsStr()), Place.Language), .Path = std::string(Page.Get("path").AsStr()), .Page = Page.Id(), .bPrivate = Page.Get("opens").AsStr() != Website::ForEverybody};
+		}
+		if (bPerson)
+		{
+			return std::nullopt;
 		}
 		Website::FKindsAsked Kinds(Env);
 		const std::optional<Website::FBroughtPage> Page = Website::PageBrought(Env, Website::AskedOf(Env, Site, Place, Query), Kinds);
-		return Page && Page->Onward.empty() ? std::optional(Website::InLanguage(Page->Content, Place.Language)) : std::nullopt;
+		return Page && Page->Onward.empty() ? std::optional(FSentFrom{.Content = Website::InLanguage(Page->Content, Place.Language), .Path = Place.Path}) : std::nullopt;
 	}
 
 	// Without what no keyboard types into a form: control characters, a line break where there is one line. Ends are trimmed.
@@ -255,13 +271,26 @@ namespace
 	}
 
 	// Whether so many were taken lately that one more has to wait. Those who send at the same moment are asked one after the
-	// other, on every server: each finds the messages of all before it.
-	bool IsTooMuch(const FEnv& Env)
+	// other, on every server: each finds the messages of all before it. A person who logged in is counted by themselves as well,
+	// since the server counts what an address sends for the visitors' route alone.
+	bool IsTooMuch(const FEnv& Env, Website::ESender Sender)
 	{
 		Env.LockKey("website.message taken");
-		const auto WereSentWithin = [&](int64_t Micros, uint32_t Many)
-		{ return Base::SearchCount(Env.Sudo()["website.message"], FDomain{{.Field = "create_date", .OperatorCode = ST_GE, .Value = FDatetimeValue{FDatetimeValue::Now().Micros - Micros}}}.Limit(Many)) >= Many; };
-		return WereSentWithin(MinuteMicros, MostInMinute) || (WereSentWithin(DayMicros, ManyInDay) && WereSentWithin(10 * MinuteMicros, MostInTenMinutesThen));
+		// access: only how many there are
+		const auto WereSentWithin = [&](int64_t Micros, uint32_t Many, const FDomain& Among)
+		{ return Base::SearchCount(Env.Sudo()["website.message"], (Among && FDomain{{.Field = "create_date", .OperatorCode = ST_GE, .Value = FDatetimeValue{FDatetimeValue::Now().Micros - Micros}}}).Limit(Many)) >= Many; };
+		const FDomain Everyone;
+		const FDomain Own{{.Field = "create_uid", .OperatorCode = ST_EQ, .Value = FValue::Ref(Env.Uid())}};
+		return (Sender == Website::ESender::Person && WereSentWithin(10 * MinuteMicros, MostOfPerson, Own)) || WereSentWithin(MinuteMicros, MostInMinute, Everyone) || (WereSentWithin(DayMicros, ManyInDay, Everyone) && WereSentWithin(10 * MinuteMicros, MostInTenMinutesThen, Everyone));
+	}
+
+	// Whether the page became private since it was read here. Until the message is kept nobody changes that: KeepMessagesPrivate then
+	// finds it.
+	bool BecamePrivate(const FEnv& Env, st_id Page)
+	{
+		Website::HoldWebsite(Env);
+		// access: only whom the page is for, to mark the message
+		return Base::SearchCount(Env.Sudo()["website.page"], Website::PrivatePages() && FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = Page}}) > 0;
 	}
 } // namespace
 
@@ -270,15 +299,15 @@ const char* Website::FAnswerRefused::what() const noexcept
 	return FValidationError::what();
 }
 
-Website::FTaken Website::TakeMessage(const FEnv& Env, const FDocument& Sent)
+Website::FTaken Website::TakeMessage(const FEnv& Env, const FDocument& Sent, ESender Sender)
 {
 	const FDocument Site = PublishedSite(Env);
 	const FPlace Place = PlaceOf(Site, TextIn(MemberOf(Sent, "path")));
 	const FOwnWords Own(Site, LanguageRead(Site, Place.Language, Env.Lang()));
 	const std::string_view Id = TextIn(MemberOf(Sent, "form"));
-	const std::optional<FDocument> Page = PageSentFrom(Env, Site, Place, TextIn(MemberOf(Sent, "query")));
+	const std::optional<FSentFrom> Page = PageSentFrom(Env, Site, Place, TextIn(MemberOf(Sent, "query")), Sender);
 	const FDocument Shared = InLanguage(Site, Place.Language);
-	const FDocument* const OnPage = Page ? FormIn(*Page, Id) : nullptr;
+	const FDocument* const OnPage = Page ? FormIn(Page->Content, Id) : nullptr;
 	const FDocument* const Form = (OnPage != nullptr) ? OnPage : FormIn(Shared, Id);
 	if (Form == nullptr)
 	{
@@ -297,17 +326,40 @@ Website::FTaken Website::TakeMessage(const FEnv& Env, const FDocument& Sent)
 	{
 		throw FValidationError(Own.TextOf(EOwnWord::NothingSaid));
 	}
-	if (IsTooMuch(Env))
+	if (IsTooMuch(Env, Sender))
 	{
 		return {.Status = 429, .What = Own.TextOf(EOwnWord::TooMuch), .Onward = {}};
 	}
 	const std::string_view Called = TextIn(MemberOf(*Form, "name"));
-	Base::Create(Env.Sudo()["website.message"], Env.Vals({{"name", Called.empty() ? LOCTEXT("Message", "Message").ToString() : std::string(Called)}, {"person", Read.Person}, {"email", Read.Email}, {"phone", Read.Phone}, {"answers", Read.Text}, {"path", Page ? AddressOf(Place) : std::string("/site")}}));
+	const std::string From = Page ? AddressOf({.Language = Place.Language, .Path = Page->Path}) : std::string("/site");
+	const bool bOwnPage = Page && Page->Page != 0;
+	const FValue Record = bOwnPage ? FValue::Ref(Page->Page) : FValue();
+	// untested (without "BecamePrivate"): only an editor who writes in the same instant needs it
+	const bool bPrivate = bOwnPage && (Page->bPrivate || BecamePrivate(Env, Page->Page));
+	Base::Create(Env.Sudo()["website.message"], Env.Vals({{"name", Called.empty() ? LOCTEXT("Message", "Message").ToString() : std::string(Called)}, {"person", Read.Person}, {"email", Read.Email}, {"phone", Read.Phone}, {"answers", Read.Text}, {"path", From}, {"page_id", Record}, {"is_private", bPrivate}}));
 	return Thanks();
+}
+
+void Website::KeepMessagesPrivate(const FRecordset& Pages)
+{
+	std::vector<st_id> Private;
+	for (const FRecordset&& Page : Pages.Sudo()) // access: only whom each page is for, to mark what was sent from it
+	{
+		if (Page.Get("opens").AsStr() != ForEverybody)
+		{
+			Private.push_back(Page.Id());
+		}
+	}
+	const FRecordset Messages = Pages.Env().Sudo()["website.message"];
+	Base::Write(Base::Search(Messages, FDomain{{.Field = "page_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Private)}, {.Field = "is_private", .OperatorCode = ST_EQ, .Value = false}}), Pages.Env().Vals({{"is_private", true}}));
 }
 
 bool FWebsiteMessage::OnWrite_Implementation(FSuper Super, FVals Vals)
 {
+	if (!Env().IsSudo() && (Vals.Has("page_id") || Vals.Has("is_private")))
+	{
+		throw FUserError(LOCTEXT("SaidByServer", "The server alone says which page a message came from."));
+	}
 	for (const FRecordset& Message : *this)
 	{
 		for (const std::string_view Said : {"name", "person", "email", "phone", "answers", "path"})

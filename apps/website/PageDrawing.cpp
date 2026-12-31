@@ -3,6 +3,7 @@
 #include "Addresses.h"
 #include "Content.h"
 #include "FirstPage.h"
+#include "Opening.h"
 #include "OwnWords.h"
 #include "Page.h"
 #include "Strata/Base.h"
@@ -43,7 +44,36 @@ namespace
 		Take(Website::MemberOf(*Written.Content, "sections"), Website::MemberOf(*Read.Content, "sections"));
 		Frame.bUnlisted = Frame.bUnlisted || (!Items.empty() && !Asked.Query.empty());
 		Take(Website::MemberOf(*Written.Site, "footer"), Website::MemberOf(*Read.Site, "footer"));
-		return Items.empty() ? Website::FBroughtDrawn() : Website::DrawBrought(Env, Items, *Read.Site, (*Written.Kinds)(), Asked);
+		return Items.empty() ? Website::FBroughtDrawn() : Website::DrawBrought(Env, Items, *Read.Site, (*Written.Kinds)(), Asked, Frame.PrivatePictures);
+	}
+
+	// The page as DrawIn says it, from what is written for whoever reads it.
+	Website::FDrawnPage DrawArranged(const FEnv& Env, const Website::FAsked& Asked, const Website::FArranged& Written, Website::FPageFrame Frame)
+	{
+		const FDocument& Content = *Written.Content;
+		const FDocument& Site = *Written.Site;
+		const std::string& Language = Asked.Language;
+		const std::vector<Website::FLanguage> Languages = Website::LanguagesOf(Site);
+		// Who is led on by the language of their browser is so from the page as it was written, and to a translation there is.
+		const bool bWelcomes = !Frame.bMissing && !Frame.bForEditor && !Frame.bForPeople && Language.empty() && Website::TextIn(Website::MemberOf(Site, "first_visit")) != Website::FirstVisits.at(1);
+		const std::set<std::string, std::less<>> Translated = bWelcomes ? Website::TranslatedInto(Content) : std::set<std::string, std::less<>>(); // untested (always so): asked for every page the answer is the same, only later
+		Frame.Path = Website::PathOf({.Language = Language, .Path = Asked.Path});
+		for (size_t Nth = 0; Nth < Languages.size() && Languages.size() > 1; ++Nth)
+		{
+			const Website::FLanguage& One = Languages.at(Nth);
+			const std::string Code = Nth == 0 ? std::string() : One.Code; // as addresses say it
+			Frame.Languages.push_back({.Code = One.Code, .Name = One.Name, .Address = Website::AddressOf({.Language = Code, .Path = Frame.bMissing ? std::string() : Asked.Path}), .bHere = Code == Language, .bWelcomes = bWelcomes && (Nth == 0 || Translated.contains(One.Code))});
+		}
+		Frame.Language = Asked.Read;
+		Frame.Front = Website::AddressOf({.Language = Language, .Path = {}});
+		Frame.Title = Website::TranslatedText(Content, Language, Frame.Title);
+		Frame.Description = Website::TranslatedText(Content, Language, Frame.Description);
+		Frame.Signs = Website::SignsBrought(Env, Asked);
+		const FDocument ContentRead = Website::InLanguage(Content, Language);
+		const FDocument SiteRead = Website::InLanguage(Site, Language);
+		const Website::FBroughtDrawn Pieces = DrawPieces(Env, Written, {.Content = &ContentRead, .Site = &SiteRead, .Kinds = Written.Kinds}, Asked, Frame);
+		Frame.Brought = &Pieces;
+		return Website::DrawPage(ContentRead, SiteRead, Frame);
 	}
 
 	// The languages pages stand in, each with the code that stands in addresses: none for the first.
@@ -105,30 +135,18 @@ Website::FPageFrame Website::FrameOf(const FRecordset& Page)
 
 Website::FDrawnPage Website::DrawIn(const FEnv& Env, const FAsked& Asked, const FArranged& Written, FPageFrame Frame)
 {
-	const FDocument& Content = *Written.Content;
-	const FDocument& Site = *Written.Site;
-	const std::string& Language = Asked.Language;
-	const std::vector<FLanguage> Languages = LanguagesOf(Site);
-	// Who is led on by the language of their browser is so from the page as it was written, and to a translation there is.
-	const bool bWelcomes = !Frame.bMissing && !Frame.bForEditor && Language.empty() && TextIn(MemberOf(Site, "first_visit")) != FirstVisits.at(1);
-	const std::set<std::string, std::less<>> Translated = bWelcomes ? TranslatedInto(Content) : std::set<std::string, std::less<>>(); // untested (always so): asked for every page the answer is the same, only later
-	Frame.Path = PathOf({.Language = Language, .Path = Asked.Path});
-	for (size_t Nth = 0; Nth < Languages.size() && Languages.size() > 1; ++Nth)
+	if (Frame.bForEditor) // who arranges the website sees every entry and link as it was written
 	{
-		const FLanguage& One = Languages.at(Nth);
-		const std::string Code = Nth == 0 ? std::string() : One.Code; // as addresses say it
-		Frame.Languages.push_back({.Code = One.Code, .Name = One.Name, .Address = AddressOf({.Language = Code, .Path = Frame.bMissing ? std::string() : Asked.Path}), .bHere = Code == Language, .bWelcomes = bWelcomes && (Nth == 0 || Translated.contains(One.Code))});
+		return DrawArranged(Env, Asked, Written, std::move(Frame));
 	}
-	Frame.Language = Asked.Read;
-	Frame.Front = AddressOf({.Language = Language, .Path = {}});
-	Frame.Title = TranslatedText(Content, Language, Frame.Title);
-	Frame.Description = TranslatedText(Content, Language, Frame.Description);
-	Frame.Signs = SignsBrought(Env, Asked);
-	const FDocument ContentRead = InLanguage(Content, Language);
-	const FDocument SiteRead = InLanguage(Site, Language);
-	const FBroughtDrawn Pieces = DrawPieces(Env, Written, {.Content = &ContentRead, .Site = &SiteRead, .Kinds = Written.Kinds}, Asked, Frame);
-	Frame.Brought = &Pieces;
-	return DrawPage(ContentRead, SiteRead, Frame);
+	const FPrivatePages Private(Env, *Written.Site);
+	if (Private.IsEmpty())
+	{
+		return DrawArranged(Env, Asked, Written, std::move(Frame));
+	}
+	const FDocument Content = WithWaysIn(*Written.Content, Private);
+	const FDocument Site = WithWaysIn(WithoutPrivateEntries(*Written.Site, Private), Private);
+	return DrawArranged(Env, Asked, {.Content = &Content, .Site = &Site, .Kinds = Written.Kinds}, std::move(Frame));
 }
 
 Website::FDrawnPage Website::MissingPage(const FEnv& Env, const FDocument& Site, FAsked Asked, FKindsAsked& Kinds, size_t Longest)

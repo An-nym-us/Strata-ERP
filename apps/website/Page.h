@@ -28,8 +28,13 @@ struct FWebsitePage : Strata::TModel<FWebsitePage>
 	Strata::FChar Picture = Char("picture").String("Sharing picture").Help("The website picture a shared link shows, as pages name it.");
 	Strata::FBoolean IsUnlisted = Boolean("is_unlisted").String("Hidden from search engines").Default(false).Help("Whoever has its address still opens it. Nobody but the website's editors finds it in a list.");
 
+	// Whom it is shown to. Opening.h decides who may open it; the rules below only say who finds it in a list.
+	Strata::FSelection Opens = Selection("opens", {{"everybody", "Everybody"}, {"people", "People who log in"}, {"roles", "People with certain roles"}}).String("This page is for").Required().Default("everybody");
+	Strata::FMany2many RoleIds = Many2many("role_ids", "res.groups").Relation("website_page_role_rel", "page_id", "group_id").String("Roles").Groups("base.group_erp_manager").Help("Whoever has one of these roles opens the page, and the website's editors do. With none left it is for the editors alone.");
+
 	Strata::FConstraint PathUnique = Unique("path_uniq", {"path"}, "There is a page at this address already.");
-	Strata::FRecordRule PublishedRule = Rule("website_page_published_rule", NSLOCTEXT("Website", "RulePublished", "Published pages"), Strata::FDomain{{.Field = "is_published", .OperatorCode = ST_EQ, .Value = true}, {.Field = "is_unlisted", .OperatorCode = ST_EQ, .Value = false}}).OnFor({"base.group_public", "base.group_user"});
+	Strata::FRecordRule PublishedRule = Rule("website_page_published_rule", NSLOCTEXT("Website", "RulePublished", "Published pages"), Strata::FDomain{{.Field = "is_published", .OperatorCode = ST_EQ, .Value = true}, {.Field = "is_unlisted", .OperatorCode = ST_EQ, .Value = false}, {.Field = "opens", .OperatorCode = ST_EQ, .Value = "everybody"}}).OnFor({"base.group_public", "base.group_user"});
+	Strata::FRecordRule PeopleRule = Rule("website_page_people_rule", NSLOCTEXT("Website", "RulePeople", "Published pages for people who log in"), Strata::FDomain{{.Field = "is_published", .OperatorCode = ST_EQ, .Value = true}, {.Field = "is_unlisted", .OperatorCode = ST_EQ, .Value = false}, {.Field = "opens", .OperatorCode = ST_EQ, .Value = "people"}}).OnFor({"base.group_user"});
 	Strata::FRecordRule EditorRule = Rule("website_page_editor_rule", NSLOCTEXT("Website", "RuleEditor", "Every page"), Strata::FDomain()).OnFor({"website.group_website_editor"});
 
 	// What a page holds and whether it is published change by publishing and taking down alone, so that the history tells it.
@@ -37,9 +42,17 @@ struct FWebsitePage : Strata::TModel<FWebsitePage>
 	Strata::FRecordset OnCreate_Implementation(Strata::FSuper Super, Strata::FVals Vals);
 	STRATA_METHOD("write", OnWrite)
 	bool OnWrite_Implementation(Strata::FSuper Super, Strata::FVals Vals);
-	// A copy has a name and an address of its own, holds the same, and is not published.
+	// A copy has a name and an address of its own, holds the same for the same people, and is not published.
 	STRATA_METHOD("copy", OnCopy)
 	Strata::FRecordset OnCopy_Implementation(Strata::FSuper Super, Strata::FVals Vals);
+	// What only this page showed to everybody may be for some people alone from now on (SortPictures).
+	STRATA_METHOD("unlink", OnUnlink)
+	bool OnUnlink_Implementation(Strata::FSuper Super);
+	STRATA_CONSTRAINS("_check_front_opens", CheckFrontOpens, "opens", "path")
+	void CheckFrontOpens_Implementation();
+	// A page is kept to few roles, and to none that a setting could answer for.
+	STRATA_CONSTRAINS("_check_roles", CheckRoles, "role_ids")
+	void CheckRoles_Implementation();
 	STRATA_CONSTRAINS("_check_path", CheckPath, "path")
 	void CheckPath_Implementation();
 	// Whatever writes it, a page holds only what it can show.
@@ -168,7 +181,7 @@ namespace Website
 	void HoldWebsite(const Strata::FEnv& Env);
 	// What every page shares, as published; as it is in a new website where there is none.
 	Studio::FDocument PublishedSite(const Strata::FEnv& Env);
-	// The page visitors see at this address, one hidden from search engines too, or none. Read as the system, as whoever has
+	// The page everybody sees at this address, one hidden from search engines too, or none. Read as the system, as whoever has
 	// the address opens it, while no list names it to them: nothing but this page may be told on.
 	Strata::FRecordset PublishedAt(const Strata::FEnv& Env, std::string_view Path);
 } // namespace Website

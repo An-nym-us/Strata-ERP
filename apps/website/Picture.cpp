@@ -3,6 +3,7 @@
 #include "Brought.h"
 #include "Content.h"
 #include "Drawings.h"
+#include "Opening.h"
 #include "Page.h"
 #include "Strata/Model.h"
 #include "Strata/Sdk.h"
@@ -15,8 +16,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <random>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -76,18 +79,7 @@ namespace
 	// seen by nobody and holds no picture back.
 	FDomain LivingDrafts(const FEnv& Env)
 	{
-		std::vector<st_id> Roles{Env.Ref("website.group_website_editor").Id()}; // and every role that is built on it
-		for (size_t At = 0; At < Roles.size(); ++At)
-		{
-			for (const st_id Above : Env.Sudo()["res.groups"].Browse({Roles.at(At)}).Related("implied_by_ids").Ids())
-			{
-				// untested (always so): a role is never built on itself, and one met twice would only be asked for twice
-				if (std::ranges::find(Roles, Above) == Roles.end())
-				{
-					Roles.push_back(Above);
-				}
-			}
-		}
+		const std::vector<st_id> Roles = Website::RolesReached(Env, {Env.Ref("website.group_website_editor").Id()}, "implied_by_ids"); // and every role that is built on it
 		const std::vector<st_id> Editors = Base::Search(Env.Sudo()["res.users"], FDomain{{.Field = "group_ids", .OperatorCode = ST_IN, .Value = FValue::Ids(Roles)}}).Ids();
 		return {{.Field = "state", .OperatorCode = ST_EQ, .Value = "draft"}, {.Field = "author_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Editors)}};
 	}
@@ -127,17 +119,86 @@ namespace
 		}
 		return {};
 	}
+
+	// The picture of that key among these, as a file; no bytes where there is none.
+	Website::FPictureFile FileAmong(const FEnv& Env, const FDomain& Among, std::string_view Key)
+	{
+		if (!Website::IsPictureKey(Key)) // so no text that is no key reaches the search
+		{
+			return {};
+		}
+		const FRecordset Found = Base::Search(Env.Sudo()["website.picture"], (Among && FDomain{{.Field = "key", .OperatorCode = ST_EQ, .Value = Key}}).Limit(1)); // access: whoever has the key was shown it
+		if (Found.IsEmpty())
+		{
+			return {};
+		}
+		const FRecordset File = Found.Related("picture");
+		return {.ContentType = std::string(File.Get("mimetype").AsStr()), .Bytes = std::string(Base::BytesOf(File, 0, Website::MostPictureBytes))};
+	}
+
+	// Adds the names of the added pictures that stand somewhere in this.
+	void FindPictures(const Studio::FDocument& Document, std::set<std::string, std::less<>>& Found)
+	{
+		if (Document.is_structured())
+		{
+			for (const Studio::FDocument& One : Document)
+			{
+				FindPictures(One, Found);
+			}
+			return;
+		}
+		std::string_view Name = Website::TextIn(Document);
+		Name.remove_prefix(Name.starts_with(Website::ArtBackground) ? Website::ArtBackground.size() : 0U);
+		if (!Website::StoredPictureKey(Name).empty())
+		{
+			Found.emplace(Name);
+		}
+	}
+
+	// The names of the pictures any of these pages shows.
+	std::set<std::string, std::less<>> PicturesOfPages(const FRecordset& Pages)
+	{
+		std::set<std::string, std::less<>> Out;
+		for (const FRecordset&& Page : Pages) // speed: reads what each of them holds
+		{
+			Out.merge(Website::PicturesOfPage(Page));
+		}
+		return Out;
+	}
+
+	// The whole picture this is or was cut out of.
+	st_id WholeOf(const FRecordset& Picture)
+	{
+		const FRecordset Original = Picture.Related("original_id");
+		return Original.IsEmpty() ? Picture.Id() : Original.Id();
+	}
+
+	std::string NameOnPages(const FRecordset& Picture)
+	{
+		return std::string(Website::StoredPicture).append(Picture.Get("key").AsStr());
+	}
 } // namespace
 
+// A part of a picture that is for some people alone is so from the start.
 FRecordset FWebsitePicture::OnCreate_Implementation(FSuper Super, FVals Vals)
 {
+	Website::HoldWebsite(Env()); // untested (always so): only two requests in the same instant need it
 	Vals.Set("key", NewKey());
-	return Super(Vals);
+	Vals.Set("is_private", false);
+	FRecordset Made = Super(Vals);
+	const FRecordset Stored = Made.Sudo(); // access: only the marks of the picture it was cut out of, and of its other parts
+	const st_id Whole = WholeOf(Stored);
+	const FDomain Together = FDomain{{.Field = "id", .OperatorCode = ST_EQ, .Value = Whole}} || FDomain{{.Field = "original_id", .OperatorCode = ST_EQ, .Value = Whole}};
+	if (Base::SearchCount(Stored, Together && FDomain{{.Field = "is_private", .OperatorCode = ST_EQ, .Value = true}}) > 0)
+	{
+		Base::Write(Stored, Env().Vals({{"is_private", true}}));
+	}
+	return Made;
 }
 
 bool FWebsitePicture::OnWrite_Implementation(FSuper Super, FVals Vals)
 {
-	if (Vals.Has("key") || Vals.Has("picture") || Vals.Has("original_id") || Vals.Has("cut"))
+	if (Vals.Has("key") || Vals.Has("picture") || Vals.Has("original_id") || Vals.Has("cut") || (Vals.Has("is_private") && !Env().IsSudo()))
 	{
 		throw FUserError(LOCTEXT("StaysAsItIs", "A picture stays what it is. Add the new one, and choose it on your pages."));
 	}
@@ -221,17 +282,76 @@ void Website::RequirePictures(const FEnv& Env, const FNamedPictures& Named, std:
 
 Website::FPictureFile Website::PictureFile(const FEnv& Env, std::string_view Key)
 {
-	if (!IsPictureKey(Key)) // so no text that is no key reaches the search
+	return FileAmong(Env, FDomain{{.Field = "is_private", .OperatorCode = ST_EQ, .Value = false}}, Key);
+}
+
+Website::FPictureFile Website::PrivatePictureFile(const FEnv& Env, std::string_view Key)
+{
+	return FileAmong(Env, FDomain(), Key);
+}
+
+std::set<std::string, std::less<>> Website::PicturesOn(const Studio::FDocument& Document)
+{
+	std::set<std::string, std::less<>> Out;
+	FindPictures(Document, Out);
+	return Out;
+}
+
+std::set<std::string, std::less<>> Website::PicturesOfPage(const FRecordset& Page)
+{
+	std::set<std::string, std::less<>> Out = PicturesOn(Studio::Parsed(Page.Get("content").AsStr()));
+	FindPictures(Studio::FDocument(Page.Get("picture").AsStr()), Out);
+	return Out;
+}
+
+std::set<std::string, std::less<>> Website::PrivateKeysAmong(const FEnv& Env, const std::set<std::string, std::less<>>& Names)
+{
+	std::set<std::string, std::less<>> Out;
+	// access: only whether pictures that somebody was shown by name are for everybody
+	for (const FRecordset&& Picture : Base::Search(Env.Sudo()["website.picture"], FDomain{{.Field = "is_private", .OperatorCode = ST_EQ, .Value = true}}))
 	{
-		return {};
+		if (Names.contains(NameOnPages(Picture)))
+		{
+			Out.emplace(Picture.Get("key").AsStr());
+		}
 	}
-	const FRecordset Found = Base::Search(Env.Sudo()["website.picture"], FDomain{{.Field = "key", .OperatorCode = ST_EQ, .Value = Key}}.Limit(1));
-	if (Found.IsEmpty())
+	return Out;
+}
+
+// review: this alone says which pictures strangers are given. A picture that was private once stays so until something public
+// shows it: a page that is deleted, taken down or changed opens none.
+// speed: reads every published page, and every picture, once for each thing that is published while a page is private
+void Website::SortPictures(const FEnv& Env)
+{
+	HoldWebsite(Env);                                    // untested (always so): only two requests in the same instant need it
+	const FRecordset Pages = Env.Sudo()["website.page"]; // access: only which pictures each page names, to mark them
+	const FRecordset Pictures = Env.Sudo()["website.picture"];
+	const FRecordset Private = Base::Search(Pages, PrivatePages() && FDomain{{.Field = "is_published", .OperatorCode = ST_EQ, .Value = true}});
+	if (Private.IsEmpty() && Base::SearchCount(Pictures, {{.Field = "is_private", .OperatorCode = ST_EQ, .Value = true}}) == 0)
 	{
-		return {};
+		return; // untested (always so): nothing would be marked, only later
 	}
-	const FRecordset File = Found.Related("picture");
-	return {.ContentType = std::string(File.Get("mimetype").AsStr()), .Bytes = std::string(Base::BytesOf(File, 0, MostPictureBytes))};
+	std::set<std::string, std::less<>> Public = PicturesOfPages(Base::Search(Pages, PagesForEverybody()));
+	Public.merge(PicturesOn(PublishedSite(Env)));
+	const std::set<std::string, std::less<>> Kept = PicturesOfPages(Private);
+	const FRecordset All = Base::Search(Pictures, FDomain());
+	std::set<st_id> Wholes; // of the pictures that are marked, by themselves or as a part
+	for (const FRecordset&& Picture : All)
+	{
+		const std::string Name = NameOnPages(Picture);
+		if (!Public.contains(Name) && (Kept.contains(Name) || Picture.Get("is_private").AsBool()))
+		{
+			Wholes.insert(WholeOf(Picture));
+		}
+	}
+	for (const FRecordset&& Picture : All)
+	{
+		const bool bPrivate = !Public.contains(NameOnPages(Picture)) && Wholes.contains(WholeOf(Picture));
+		if (bPrivate != Picture.Get("is_private").AsBool())
+		{
+			Base::Write(Picture, Env.Vals({{"is_private", bPrivate}}));
+		}
+	}
 }
 
 #undef LOCTEXT_NAMESPACE

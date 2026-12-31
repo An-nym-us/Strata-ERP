@@ -1,6 +1,7 @@
 // Old addresses of pages, and the files search engines ask for (Addresses.h).
 #include "Addresses.h"
 #include "Brought.h"
+#include "Opening.h"
 #include "Page.h"
 #include "Strata/Model.h"
 #include "website/Content.h"
@@ -64,11 +65,16 @@ void Website::ForwardTo(const FRecordset& Page, std::string_view Path)
 	Base::Create(Page.Env().Sudo()["website.forward"], Page.Env().Vals({{"path", Path}, {"page_id", FValue::Ref(Page.Id())}}));
 }
 
+FRecordset Website::PageMovedFrom(const FEnv& Env, std::string_view Path)
+{
+	return ForwardAt(Env, Path).Related("page_id");
+}
+
 std::string Website::ForwardedFrom(const FEnv& Env, const FPlace& Place)
 {
-	const FRecordset Old = ForwardAt(Env, Place.Path);
-	const FRecordset Page = Old.IsEmpty() ? Old : Old.Related("page_id");
-	return Old.IsEmpty() || !Page.Get("is_published").AsBool() ? std::string() : AddressOfPage(Page, Place.Language);
+	const FRecordset Moved = PageMovedFrom(Env, Place.Path);
+	const FRecordset Page = Base::Search(Env.Sudo()["website.page"], (PagesForEverybody() && FDomain{{.Field = "id", .OperatorCode = ST_IN, .Value = FValue::Ids(Moved)}}).Limit(1));
+	return Page.IsEmpty() ? std::string() : AddressOfPage(Page, Place.Language);
 }
 
 std::string Website::Sitemap(const FEnv& Env)
@@ -86,7 +92,7 @@ std::string Website::Sitemap(const FEnv& Env)
 		Languages.push_back(All.at(Nth).Code);
 	}
 	std::vector<std::string> Paths;
-	for (const FRecordset&& Page : Base::Search(Env["website.page"], FDomain{{.Field = "is_published", .OperatorCode = ST_EQ, .Value = true}, {.Field = "is_unlisted", .OperatorCode = ST_EQ, .Value = false}}.OrderBy("path").Limit(MostListed)))
+	for (const FRecordset&& Page : Base::Search(Env["website.page"], (PagesForEverybody() && FDomain{{.Field = "is_unlisted", .OperatorCode = ST_EQ, .Value = false}}).OrderBy("path").Limit(MostListed)))
 	{
 		Paths.emplace_back(Page.Get("path").AsStr());
 	}
@@ -94,7 +100,7 @@ std::string Website::Sitemap(const FEnv& Env)
 	{
 		// access: also the pages hidden from search engines, only to leave out the address of an app that one of them covers
 		std::set<std::string, std::less<>> Covered;
-		for (const FRecordset&& Page : Base::Search(Env.Sudo()["website.page"], FDomain{{.Field = "is_published", .OperatorCode = ST_EQ, .Value = true}}))
+		for (const FRecordset&& Page : Base::Search(Env.Sudo()["website.page"], PagesForEverybody()))
 		{
 			Covered.emplace(Page.Get("path").AsStr());
 		}

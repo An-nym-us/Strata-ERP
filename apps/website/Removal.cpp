@@ -91,54 +91,16 @@ namespace
 		std::set<std::string, std::less<>> Addresses{};
 	};
 
-	// The menu without the entries that lead to pages that go, and what those are called. An entry that opens to others leads
-	// nowhere itself, and goes once none of them is left.
-	struct FMenuLeft
+	// The menu without the entries that lead to pages that go.
+	Website::FMenuLeft MenuLeftBy(const FGoing& Going, const FDocument& Site)
 	{
-		FDocument Menu = FDocument::array();
-		std::vector<std::string> Gone{};
-	};
-	FMenuLeft MenuWithout(const FDocument& Menu, const FGoing& Going)
-	{
-		FMenuLeft Out;
-		const auto Goes = [&](const FDocument& One)
-		{
-			const bool bGoes = Going.AreLedToBy(TextIn(MemberOf(One, "to")));
-			if (bGoes)
-			{
-				Out.Gone.emplace_back(TextIn(MemberOf(One, "title")));
-			}
-			return bGoes;
-		};
-		for (FDocument Entry : Menu)
-		{
-			if (MemberOf(Entry, "list").empty())
-			{
-				if (!Goes(Entry))
-				{
-					Out.Menu.push_back(std::move(Entry));
-				}
-				continue;
-			}
-			FDocument Left = FDocument::array();
-			for (const FDocument& One : Entry["list"])
-			{
-				if (!Goes(One))
-				{
-					Left.push_back(One);
-				}
-			}
-			if (!Left.empty())
-			{
-				Entry["list"] = std::move(Left);
-				Out.Menu.push_back(std::move(Entry));
-			}
-		}
-		return Out;
+		return Website::MenuWithout(MemberOf(Site, "menu"), [&](std::string_view Link)
+		{ return Going.AreLedToBy(Link); });
 	}
 	FDocument WithoutEntries(FDocument Site, const FGoing& Going)
 	{
-		Site["menu"] = MenuWithout(MemberOf(Site, "menu"), Going).Menu;
+		Website::FMenuLeft Left = MenuLeftBy(Going, Site);
+		Site["menu"] = std::move(Left.Menu);
 		return Site;
 	}
 
@@ -164,7 +126,8 @@ namespace
 		// What every page shares.
 		void AddShared(const FDocument& Site, const FGoing& Going)
 		{
-			for (const std::string& Title : MenuWithout(MemberOf(Site, "menu"), Going).Gone)
+			const Website::FMenuLeft Left = MenuLeftBy(Going, Site);
+			for (const std::string& Title : Left.Gone)
 			{
 				Add(FLocText::Format(LOCTEXT("LedFromMenu", "\"{0}\" in the menu"), Title));
 				bInMenu = true;
@@ -249,13 +212,53 @@ namespace
 	}
 } // namespace
 
+Website::FMenuLeft Website::MenuWithout(const FDocument& Menu, const std::function<bool(std::string_view)>& Leaves)
+{
+	FMenuLeft Out;
+	const auto Goes = [&](const FDocument& One)
+	{
+		const bool bGoes = Leaves(TextIn(MemberOf(One, "to")));
+		if (bGoes)
+		{
+			Out.Gone.emplace_back(TextIn(MemberOf(One, "title")));
+		}
+		return bGoes;
+	};
+	for (FDocument Entry : Menu)
+	{
+		if (MemberOf(Entry, "list").empty())
+		{
+			if (!Goes(Entry))
+			{
+				Out.Menu.push_back(std::move(Entry));
+			}
+			continue;
+		}
+		FDocument Left = FDocument::array();
+		for (const FDocument& One : Entry["list"])
+		{
+			if (!Goes(One))
+			{
+				Left.push_back(One);
+			}
+		}
+		if (!Left.empty())
+		{
+			Entry["list"] = std::move(Left);
+			Out.Menu.push_back(std::move(Entry));
+		}
+	}
+	return Out;
+}
+
 void Website::TakeOutOfMenu(const FRecordset& Pages, const FLocText& Note)
 {
 	const FEnv Env = Pages.Env();
-	const FGoing Going(Pages);
 	const FRecordset Versions = Env["website.version"];
 	const int64_t Site = Base::Search(Env["website"], FDomain().OrderBy("id").Limit(1)).Id();
 	Env.LockKey(Versions.Call(TurnName, Site)); // before the draft is read, as keeping it does
+	HoldWebsite(Env);                           // untested (always so): only two requests in the same instant need it; what all pages share is read from here on
+	const FGoing Going(Pages);
 	const FDocument Work = Studio::Parsed(Versions.Call(WorkOn, Site));
 	const int64_t Before = Work.at("published").get<int64_t>();
 	const FDocument& Content = Work.at("content");

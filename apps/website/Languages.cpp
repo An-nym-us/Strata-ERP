@@ -81,6 +81,22 @@ namespace Website
 		return Link.empty() || Strata::HasPart(std::string_view("/?#"), Link.front());
 	}
 
+	std::string PathBehind(const FDocument& Site, std::string_view Link)
+	{
+		constexpr std::string_view Front = "/site";
+		std::string_view Path = Link.substr(0, Link.find_first_of("?#")).substr(Front.size());
+		Path.remove_prefix(Path.starts_with('/') ? 1U : 0U);
+		Path.remove_suffix(Path.ends_with('/') ? 1U : 0U);
+		return PlaceOf(Site, Path).Path;
+	}
+
+	void ChangeLinks(FDocument& Document, const std::function<std::string(std::string_view)>& Change)
+	{
+		ForEachText(
+			Document, [](const FDocument&) {}, [&](FDocument& Link)
+		{ Link = Change(TextIn(Link)); });
+	}
+
 	std::string LinkInLanguage(std::string_view Link, std::string_view Language)
 	{
 		constexpr std::string_view Site = "/site";

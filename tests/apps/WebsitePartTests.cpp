@@ -13,7 +13,6 @@
 
 #include <website/Drawn.h>
 #include <website/Part.h>
-#include <base/models/ir_config_parameter.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -796,11 +795,7 @@ namespace
 			CHECK_EQ(Visit("/site/fr/shop/to-shop").Header("Location"), std::string("/site/fr/shop?of=1"));
 			const st_id About = On(World.Writer, "website.page", "create", {{"values", {{"name", "About"}, {"is_unlisted", true}}}}).Body.at("id").get<st_id>();
 			World.Release(About, GoodContent(), 0);
-			AsSystem([&](FEnv& Env)
-			{
-				Cast<FIrConfigParameter>(Env["ir.config_parameter"]).SetParam("web.base.url", "https://example.com");
-				Env.Commit();
-			});
+			SetOwnAddress("https://example.com");
 			// "about" is a page of the website that search engines are not told of, and the app's behind it is none either.
 			const std::string Map = Visit("/site/sitemap.xml").Body;
 			CHECK_EQ(Map.substr(Map.find("<url>")), std::string("<url><loc>https://example.com/site/shop</loc></url>\n<url><loc>https://example.com/site/fr/shop</loc></url>\n<url><loc>https://example.com/site/shop/red-bike</loc></url>\n<url><loc>https://example.com/site/fr/shop/red-bike</loc></url>\n</urlset>\n"));

@@ -28,7 +28,8 @@ namespace Website
 	FPageFrame FrameOf(const Strata::FRecordset& Page);
 
 	// A page in one of the languages of the website: `Frame` says what the page is called, `Asked` where it stands in the first
-	// one, and the language it is drawn in, none for the first. FPageTooLong where it gets longer than `Frame` says.
+	// one, and the language it is drawn in, none for the first. Whoever reads it finds nothing in the menu of a page they may not
+	// open (Opening.h). FPageTooLong where it gets longer than `Frame` says.
 	FDrawnPage DrawIn(const Strata::FEnv& Env, const FAsked& Asked, const FArranged& Written, FPageFrame Frame);
 
 	// What is said where there is no page, in the language of the address. `Longest`: bytes it may have.

@@ -6,6 +6,8 @@
 #include "FirstPage.h"
 #include "FormRules.h"
 #include "Languages.h"
+#include "Messages.h"
+#include "Opening.h"
 #include "PageChanges.h"
 #include "PageDrawing.h"
 #include "PageTold.h"
@@ -17,10 +19,13 @@
 
 #include <Strata/Base.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #define LOCTEXT_NAMESPACE "Website"
 
@@ -50,6 +55,58 @@ namespace
 		if (!Env.IsSudo() && (Vals.Has("content") || Vals.Get("is_published").AsBool()))
 		{
 			throw FAccessError(LOCTEXT("OnlyPublishing", "What a page holds is changed in Studio and published there."));
+		}
+	}
+
+	bool IsForRoles(const FRecordset& Page)
+	{
+		return Page.Get("opens").AsStr() == Website::ForRoles;
+	}
+
+	// Whether these values keep one of these pages to roles, or open one again that was.
+	bool SaysRoles(const FRecordset& Pages, const FVals& Vals)
+	{
+		bool bChanges = Vals.Get("opens").AsStr() == Website::ForRoles;
+		for (const FRecordset&& Page : Pages)
+		{
+			bChanges = bChanges || IsForRoles(Page);
+		}
+		return Vals.Has("role_ids") || (Vals.Has("opens") && bChanges);
+	}
+	// Refuses who may not say which roles a page is for, where something of that is to be written.
+	void RequireRoleKeeper(const FEnv& Env, bool bOfRoles)
+	{
+		if (bOfRoles && !Env.IsSudo() && !Env.HasGroup("base.group_erp_manager"))
+		{
+			throw FAccessError(LOCTEXT("OnlyRoleKeepers", "Only who manages access rights keeps a page to roles, or opens it again."));
+		}
+	}
+
+	// After these values were written: a page that is for roles has some, where somebody said so just now; any other has none.
+	// `Asked`: who wrote them. A page whose roles were all deleted since goes on without one: it is for the editors alone.
+	void SettleRoles(const FRecordset& Pages, bool bAsked)
+	{
+		const std::vector<st_id> None;
+		for (const FRecordset&& Page : Pages.Sudo()) // access: only whether there are roles, after RequireRoleKeeper
+		{
+			const bool bNone = Page.Related("role_ids").IsEmpty();
+			if (IsForRoles(Page) && bNone && bAsked)
+			{
+				throw FValidationError(LOCTEXT("NoRole", "Choose at least one role."));
+			}
+			if (!IsForRoles(Page) && !bNone)
+			{
+				Base::Write(Page, Page.Env().Vals({{"role_ids", FValue::Ids(None)}}));
+			}
+		}
+	}
+
+	// Refuses to let the assistant work on a page that is for some people alone: it would be told what the page says.
+	void RequirePageForEverybody(const FRecordset& Page)
+	{
+		if (Page.Get("opens").AsStr() != Website::ForEverybody)
+		{
+			throw FUserError(LOCTEXT("NoAssistant", "The assistant does not work on private pages."));
 		}
 	}
 
@@ -162,7 +219,15 @@ FRecordset FWebsitePage::OnCreate_Implementation(FSuper Super, FVals Vals)
 		Vals.Set("path", FreePath(Env(), PathFromName(Vals.Get("name").AsStr())));
 	}
 	Website::ForgetForward(Env(), Vals.Get("path").AsStr());
-	return Super(Vals);
+	const bool bRolesSaid = Vals.Has("role_ids");
+	FRecordset Made = Super(Vals);
+	RequireRoleKeeper(Env(), bRolesSaid || IsForRoles(Made.Sudo())); // as it was made: a default of the request's own counts too
+	SettleRoles(Made, !Env().IsSudo());
+	if (Made.Sudo().Get("is_published").AsBool())
+	{
+		Website::SortPictures(Env());
+	}
+	return Made;
 }
 
 // An address taken away is that of the front page: it is kept as "", which one page alone can have. The one a page had
@@ -171,13 +236,15 @@ bool FWebsitePage::OnWrite_Implementation(FSuper Super, FVals Vals)
 {
 	CheckAccess(EPerm::Write); // first, as above
 	RequirePublishing(Env(), Vals);
-	if (Vals.Has("path"))
+	const bool bSorts = Vals.Has("content") || Vals.Has("picture") || Vals.Has("opens") || Vals.Has("is_published");
+	if (bSorts || Vals.Has("path"))
 	{
 		Website::HoldWebsite(Env());
-		if (Vals.Get("path").IsNull())
-		{
-			Vals.Set("path", "");
-		}
+	}
+	RequireRoleKeeper(Env(), SaysRoles(*this, Vals));
+	if (Vals.Has("path") && Vals.Get("path").IsNull())
+	{
+		Vals.Set("path", "");
 	}
 	RequireCanWait(*this, Vals);
 	for (const FRecordset& Page : *this)
@@ -197,7 +264,26 @@ bool FWebsitePage::OnWrite_Implementation(FSuper Super, FVals Vals)
 		}
 		Website::ForgetForward(Env(), Next); // that of a page which stays where it is, too
 	}
-	return Super(Vals);
+	const bool bWritten = Super(Vals);
+	if (Vals.Has("opens") || Vals.Has("role_ids"))
+	{
+		SettleRoles(*this, !Env().IsSudo());
+		Website::KeepMessagesPrivate(*this);
+	}
+	if (bSorts)
+	{
+		Website::SortPictures(Env());
+	}
+	return bWritten;
+}
+
+bool FWebsitePage::OnUnlink_Implementation(FSuper Super)
+{
+	CheckAccess(EPerm::Unlink); // first, as above
+	Website::HoldWebsite(Env());
+	const bool bGone = Super();
+	Website::SortPictures(Env());
+	return bGone;
 }
 
 FRecordset FWebsitePage::OnCopy_Implementation(FSuper /*unused*/, FVals Vals)
@@ -205,19 +291,22 @@ FRecordset FWebsitePage::OnCopy_Implementation(FSuper /*unused*/, FVals Vals)
 	Website::RequireEditorRole(Env());
 	RequirePublishing(Env(), Vals);
 	RequireSharedPicture(Env(), Vals, {});
+	RequireRoleKeeper(Env(), SaysRoles(*this, Vals));
 	const FRecordset& Pages = *this;
 	FRecordset Copies = Pages.Browse({});
 	for (const FRecordset& Page : *this)
 	{
+		const FRecordset Stored = Page.Sudo(); // access: whom the page is for, which its copy keeps, and nobody is told
 		const std::string Called(Vals.Has("name") ? std::string(Vals.Get("name").AsStr()) : FLocText::Format(LOCTEXT("CopyOf", "{0} (copy)"), Page.Get("name").AsStr()));
 		FVals Values = Env().Vals({{"name", Called}, {"content", Page.Get("content")}, {"path", Vals.Get("path")}}); // no address: one from its name
-		for (const std::string_view Same : {"description", "picture", "is_unlisted"})
+		for (const std::string_view Same : {"description", "picture", "is_unlisted", "opens", "role_ids"})
 		{
-			Values.Set(Same, Vals.Has(Same) ? Vals.Get(Same) : Page.Get(Same));
+			Values.Set(Same, Vals.Has(Same) ? Vals.Get(Same) : Stored.Get(Same));
 		}
 		Copies = Copies | Browse({Base::Create(Env().Sudo()["website.page"], Values).Id()});
 	}
 	Copies.CheckAccess(EPerm::Create); // made as the system, asked for as the person
+	SettleRoles(Copies, !Env().IsSudo() && (Vals.Has("opens") || Vals.Has("role_ids")));
 	return Copies;
 }
 
@@ -232,6 +321,40 @@ void FWebsitePage::CheckPath_Implementation()
 		if (const Website::FPlace Place = Website::PlaceOf(Website::PublishedSite(Env()), Page.Get("path").AsStr()); !Place.Language.empty())
 		{
 			throw FValidationError(FLocText::Format(LOCTEXT("PathOfLanguage", "Addresses that begin with \"{0}\" are those of the pages in that language."), Place.Language));
+		}
+	}
+}
+
+void FWebsitePage::CheckFrontOpens_Implementation()
+{
+	for (const FRecordset& Page : *this)
+	{
+		if (Page.Get("path").AsStr().empty() && Page.Get("opens").AsStr() != Website::ForEverybody)
+		{
+			throw FValidationError(LOCTEXT("PrivateFront", "The front page is for everybody. Make another page the front page first."));
+		}
+	}
+}
+
+void FWebsitePage::CheckRoles_Implementation()
+{
+	constexpr size_t MostRoles = 20;
+	const TListView<const std::string_view> Switches = Website::RolesOfSwitches();
+	for (const FRecordset&& Page : Sudo()) // access: only what the roles are called, which whoever may choose some knows
+	{
+		const FRecordset Roles = Page.Related("role_ids");
+		if (Roles.Ids().size() > MostRoles)
+		{
+			throw FValidationError(FLocText::Format(LOCTEXT("ManyRoles", "Choose {0} roles at the most."), MostRoles));
+		}
+		for (const FRecordset&& Role : Roles)
+		{
+			const std::vector<std::string> Names = Website::NamesOfRole(Role);
+			if (Names.empty() || std::ranges::any_of(Names, [&](const std::string& Called)
+			{ return std::ranges::find(Switches, Called) != Switches.end(); }))
+			{
+				throw FValidationError(LOCTEXT("OddRole", "This role cannot be used here."));
+			}
 		}
 	}
 }
@@ -291,6 +414,10 @@ bool FWebsitePage::MakeFrontPage_Implementation()
 {
 	Website::RequireEditorRole(Env());
 	Website::HoldWebsite(Env());
+	if (Get("opens").AsStr() != Website::ForEverybody)
+	{
+		throw FUserError(LOCTEXT("PrivateToFront", "The front page is for everybody. Show this page to everybody first."));
+	}
 	if (!Get("is_published").AsBool())
 	{
 		throw FUserError(LOCTEXT("PublishFirst", "Publish this page first. Visitors would find nothing at the front."));
@@ -328,6 +455,7 @@ void FWebsitePageVersion::CheckContent_Implementation(int64_t Page, std::string_
 
 void FWebsitePageVersion::PutInPlace_Implementation(int64_t Page, std::string_view Arrangement)
 {
+	Website::HoldWebsite(Env()); // untested (always so): only two requests in the same instant need it; what all pages share is read from here on
 	const Studio::FDocument Content = Studio::Parsed(Arrangement);
 	const FRecordset Record = Env().Sudo()["website.page"].Browse({Page});
 	Website::RequireWorkingForms(Content);
@@ -347,12 +475,14 @@ std::string FWebsitePageVersion::StartingContent_Implementation(int64_t Page)
 std::string FWebsitePageVersion::TellAssistant_Implementation(int64_t Page, std::string_view Arrangement, std::string_view Part)
 {
 	RequireEditor(Page);
+	RequirePageForEverybody(Env()["website.page"].Browse({Page}));
 	return Website::TellOfPage(Env()["website.page"].Browse({Page}), Studio::Parsed(Arrangement), Part);
 }
 
 std::string FWebsitePageVersion::WithAnswer_Implementation(int64_t Page, std::string_view Arrangement, std::string_view Answer, std::string_view Wish)
 {
 	RequireEditor(Page);
+	RequirePageForEverybody(Env()["website.page"].Browse({Page}));
 	// What is refused is for the assistant to read, so it is said as the program says it: the person's language is told to nobody.
 	const auto Scope = Env().WithContext({{"lang", FValue()}});
 	const Studio::FDocument Before = Studio::Parsed(Arrangement);
@@ -368,13 +498,26 @@ std::string FWebsitePageVersion::WithAnswer_Implementation(int64_t Page, std::st
 FRecordset FWebsite::OnCreate_Implementation(FSuper Super, FVals Vals)
 {
 	RequirePublishing(Env(), Vals);
-	return Super(Vals);
+	Website::HoldWebsite(Env());
+	FRecordset Made = Super(Vals);
+	Website::SortPictures(Env());
+	return Made;
 }
 
 bool FWebsite::OnWrite_Implementation(FSuper Super, FVals Vals)
 {
 	RequirePublishing(Env(), Vals);
-	return Super(Vals);
+	const bool bSorts = Vals.Has("content");
+	if (bSorts)
+	{
+		Website::HoldWebsite(Env());
+	}
+	const bool bWritten = Super(Vals);
+	if (bSorts)
+	{
+		Website::SortPictures(Env());
+	}
+	return bWritten;
 }
 
 void FWebsite::CheckSiteContent_Implementation()
@@ -436,7 +579,7 @@ std::string FWebsiteVersion::StartingContent_Implementation(int64_t Website)
 
 void Website::RequireEditorRole(const FEnv& Env)
 {
-	if (!Env.HasGroup("website.group_website_editor"))
+	if (!IsEditor(Env))
 	{
 		throw FAccessError(LOCTEXT("OnlyEditors", "Only an editor of the website arranges its pages."));
 	}
@@ -464,7 +607,7 @@ Studio::FDocument Website::PublishedSite(const FEnv& Env)
 FRecordset Website::PublishedAt(const FEnv& Env, std::string_view Path)
 {
 	const FRecordset Pages = Env.Sudo()["website.page"];
-	return IsPagePath(Path) ? Base::Search(Pages, FDomain{{.Field = "path", .OperatorCode = ST_EQ, .Value = Path}, {.Field = "is_published", .OperatorCode = ST_EQ, .Value = true}}.Limit(1)) : Pages.Browse({}); // what is no address is not looked for
+	return IsPagePath(Path) ? Base::Search(Pages, (PagesForEverybody() && FDomain{{.Field = "path", .OperatorCode = ST_EQ, .Value = Path}}).Limit(1)) : Pages.Browse({}); // what is no address is not looked for
 }
 
 #undef LOCTEXT_NAMESPACE

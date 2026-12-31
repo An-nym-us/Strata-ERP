@@ -472,7 +472,7 @@ namespace
 			constexpr std::string_view Prefix = "/site/assets/picture/";
 			const std::string_view Name = Website::TextAt(Says, "of");
 			const bool bOwn = Name.starts_with(Prefix) && Website::IsPictureKey(Name.substr(Prefix.size()));
-			const std::string Address = bOwn ? std::string(Name) : Website::PictureAddress(Name, On.Theme);
+			const std::string Address = bOwn ? std::string(Name) : On.AddressOfPicture(Name);
 			if (Address.empty())
 			{
 				LeaveOut("the picture", Name);
