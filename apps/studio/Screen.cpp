@@ -339,9 +339,8 @@ namespace
 		FFittedChanges Fitted = FittedChanges(View, Changes, MostTries);
 		const std::string Kind = Studio::TextIn(View, "type");
 		const bool bAll = Fitted.Changes == Changes;
-		Studio::FSafeChanges Safe = Studio::WithThingsKept(LookOf(View), {.Kind = Kind, .Changes = std::move(Fitted.Changes), .Things = ThingsOf(Version), .bAll = bAll, .bSettled = bSettled});
-		Fitted.Lost.insert(Fitted.Lost.end(), Safe.WordsLost.begin(), Safe.WordsLost.end());
-		return {.Now = {{"content", Safe.Changes}, {"unsure", ToLookAt(Changes, Safe.Unsure, std::move(Fitted.Lost))}}, .Things = std::move(Safe.Things)};
+		Studio::FSafeChanges Safe = Studio::WithThingsKept(LookOf(View), {.Kind = Kind, .Changes = std::move(Fitted.Changes), .Lost = std::move(Fitted.Lost), .Things = ThingsOf(Version), .bAll = bAll, .bSettled = bSettled});
+		return {.Now = {{"content", Safe.Changes}, {"unsure", ToLookAt(Changes, Safe.Unsure, std::move(Safe.Lost))}}, .Things = std::move(Safe.Things)};
 	}
 
 	// By what a notice about a screen is known.
@@ -551,6 +550,11 @@ void FStudioScreen::RememberState_Implementation(int64_t View, int64_t Version)
 	try
 	{
 		Known = Studio::ThingsOn(LookOf(Screen), Changes, Before.IsEmpty() ? Studio::FDocument() : ThingsOf(Before));
+		// Where nothing is kept from anybody, a change that has no place already is no app's doing: publishing it is refused (FitAnew).
+		if (!Known.is_null() && Known["kept"].empty() && Known["gone"].empty() && !Fits(Screen, Changes))
+		{
+			Known = nullptr;
+		}
 	}
 	catch (const FError&)
 	{

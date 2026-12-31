@@ -32,11 +32,10 @@ export function stateOf(screen, home, attribute) {
 }
 export const isHidden = (screen, home) => stateOf(screen, home, 'invisible') === 'yes'
 
-// Whether the client asks for the thing with this home while nothing is in it, so that "Has to be filled in" does something: it asks for no
-// yes or no, which is never empty.
-// It waits for the client to ask for lists of records and for the columns of lines as well (missingFields in client/src/forms/editing.js):
-// once it does, only the first of the three stays here.
-export const isAskedFor = (home, field) => field?.type !== 'boolean' && !['one2many', 'many2many'].includes(field?.type) && !home.lines
+// Whether the client asks for a field while nothing is in it, so that "Has to be filled in" does something (missingFields in
+// client/src/forms/editing.js, missingInLines in lines.js): for all, lists of records and columns of lines too, but a yes or no, which
+// is never empty.
+export const isAskedFor = (field) => field?.type !== 'boolean'
 
 // These give what makes new changes of those there are, for screen.change and screen.takeAway.
 export const withColumnThere = (screen, home) => (changes) => (isColumnOff(screen, home) ? withAttribute(changes, home, 'column_invisible', '0', shippedOf(screen, home, 'column_invisible')) : changes)

@@ -30,7 +30,7 @@ export default {
     expose({})
     const screen = useSide()
     // What would do nothing is not offered. Where it was arranged before, it can still be taken away.
-    const isOffered = (name) => name !== 'required' || isAskedFor(screen.picked, screen.fieldOf(screen.pickedNode()))
+    const isOffered = (name) => name !== 'required' || isAskedFor(screen.fieldOf(screen.pickedNode()))
     const isArranged = (name) => Boolean(whenAt(screen.wanted(), screen.picked, name)) || setTo(screen, screen.picked, name) !== undefined
     // One of them as it stands: `state`, the condition of the app (`app`) and whether it counts, and that of Studio (`said`).
     const switchOf = (name) => {

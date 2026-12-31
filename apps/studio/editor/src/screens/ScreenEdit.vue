@@ -66,8 +66,11 @@ export default {
     // Whoever picks the whole form is offered what can be done on it, unless an app decides that later: this panel says so already.
     const hasSettings = computed(() => screen.kind === 'form' && node.value === screen.arch && isOpen('look'))
 
-    // The total under a column of a list: its attribute is what the total is called.
-    const canSum = computed(() => isOpen('sum') && screen.kind === 'list' && Boolean(field.value) && ['integer', 'float', 'monetary'].includes(field.value.type))
+    // The total under a column of numbers: its attribute is what the total is called. The server adds up a list of its own, and only
+    // numbers that are stored, by which it can sort as well; the lines within a form are added up in the browser, whatever they hold.
+    // A column has a total or an average. What stands there otherwise, from the app or from before, can still be taken away.
+    const isAdded = () => ['integer', 'float', 'monetary'].includes(field.value?.type) && !node.value.attrs.avg && (screen.picked.lines ? true : screen.kind === 'list' && field.value.sortable)
+    const canSum = computed(() => isOpen('sum') && Boolean(node.value.attrs.sum || shipped('sum') || isAdded()))
     const sum = (on) => set('sum', on ? shipped('sum') || t('Total') : '')
 
     const roles = computed(() => rolesAt(screen.homes, screen.picked))

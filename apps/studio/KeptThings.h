@@ -7,6 +7,13 @@
 // all that was kept is there. A part that says nothing is found by what was in it, and what is new beside that is kept like it, also
 // where something open came there too; in doubt it is kept in each place that may be the part. Nothing is looked for: what was open stays open, and all else is hidden. Of a printed document a part
 // may also be printed only when its record is so: such a condition goes along with its part.
+// A button is known by the fields it is in and by what it runs (its type and name, a menu or a wizard of the client's where it has
+// none), one of Studio's own by its lasting name: its words, colour, picture, conditions and place may change. Only where several
+// run the same is it asked which is which: those alike in all go by their order while there are as many, then each by its lasting
+// name, then by the part it stands in, what it gives along, its words or its conditions, where that was said of one alone, is said of
+// one alone now and nothing else speaks for another; and where one of each is left, those two are the same. Of the rest, one that
+// came or went among them, nobody can say which it is: all of them are kept as each of them was, and it is told. What was said of a
+// button goes along with it; where it may be one of several, only when it is shown is said, of each of them.
 // review: while nothing is missing, what is new is open: an app may show again in it what is kept (a field read through another, a
 // total in a heading), as it may on a screen that nobody arranged. Keeping a part from somebody is no right on what is in it.
 #pragma once
@@ -36,16 +43,18 @@ namespace Studio
 	// a number: [the key of what it is on, the lists that is kept to, and of a frame how many of its kind stand in it round the first
 	// thing that has a key]}, the last of which older versions do not say, "parts": [{"key", "tag", "nth", "lists", "holds": {key of a
 	// thing in it: [how many of the part's kind stand between the two, how many round the part]}}], each part that is kept itself and
-	// says nothing, or only its name, and those of its kind that are not kept, which older versions do not say either}. Null where nothing is kept.
+	// says nothing, or only its name, and those of its kind that are not kept, which older versions do not say either, "buttons": {what
+	// it runs: {key: what told it apart (FTelling in KeptReading.h)}}, of all that are there or gone}. Null where nothing is kept, and
+	// nothing said that has to find its part again.
 	// WithThingsKept adds "since": {key: lists}, what an app put into a kept part after that; once it went again it may be "gone" too.
 	FDocument ThingsOn(const FLook& Look, const FDocument& Changes, const FDocument& Before);
 
 	struct FSafeChanges
 	{
 		FDocument Changes = FDocument::array();
-		std::vector<std::string> Unsure;          // what is kept because it is new, in words
-		FDocument WordsLost = FDocument::array(); // those left out, as their part has another number now
-		FDocument Things;                         // what is to be remembered from now on
+		std::vector<std::string> Unsure;     // what is kept because it is new, in words
+		FDocument Lost = FDocument::array(); // those left out: they have no place, or their part has another number now
+		FDocument Things;                    // what is to be remembered from now on
 	};
 
 	// What a version of a view of this kind (LayerOf in Changes.h) is to become now.
@@ -53,6 +62,7 @@ namespace Studio
 	{
 		std::string Kind;
 		FDocument Changes = FDocument::array(); // all of which have a place
+		FDocument Lost = FDocument::array();    // those that have none now
 		FDocument Things;                       // what is remembered of it (ThingsOn)
 		bool bAll = false;                      // none was left out before
 		bool bSettled = false;                  // nobody is in the middle of changing it: what came "since" and went again is forgotten

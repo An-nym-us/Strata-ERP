@@ -3,7 +3,7 @@
 import { beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { beginPanel, contentOf, drawPanel, editorPart, openPanel } from './studio-panel.mjs'
+import { FIELDS, beginPanel, contentOf, drawPanel, editorPart, openPanel } from './studio-panel.mjs'
 import { inTurn } from '@client/shared/in-turn.js'
 import { state } from '@client/shared/store.js'
 
@@ -400,6 +400,54 @@ test('the way back to the whole table stands above what else is asked of a colum
   const words = panel.words()
   assert.ok(words.includes('The whole table') && words.indexOf('The whole table') < words.indexOf('Label'), words)
   panel.close()
+})
+
+const TOTAL = 'Total under the column'
+// The panel for one field of a screen the app ships so, where orders and their lines have a number more that is worked out each time.
+async function withMargin(xml, kind, place, look) {
+  const margin = { name: 'margin', label: 'Margin', type: 'float', searchable: false, sortable: false }
+  const having = [FIELDS.order, FIELDS.line]
+  having.forEach((fields) => fields.push(margin))
+  try {
+    const screen = await openPanel(xml, { kind })
+    screen.pick(screen.nodeOf(place))
+    const panel = await drawPanel(ScreenEdit, screen)
+    await look({ screen, panel, isOffered: () => panel.words().includes(TOTAL) })
+    panel.close()
+  } finally {
+    having.forEach((fields) => fields.pop())
+  }
+}
+
+test('a total under a column is offered in a list for a stored number, and in the lines of a form for any number', async () => {
+  const [list, form] = ['<list><field name="name"/><field name="total"/><field name="margin"/></list>', '<form><field name="total"/><field name="line_ids"><list><field name="product"/><field name="amount"/><field name="margin"/></list></field></form>']
+  const own = (name) => ({ tag: 'field', name, nth: 1 })
+  await inTurn([[list, 'list', own('name'), false], [list, 'list', own('total'), true], [list, 'list', own('margin'), false], [form, 'form', own('total'), false], [form, 'form', column('product'), false], [form, 'form', column('amount'), true], [form, 'form', column('margin'), true]], ([xml, kind, place, wanted]) =>
+    withMargin(xml, kind, place, async ({ screen, panel, isOffered }) => {
+      assert.equal(isOffered(), wanted, `${kind} ${place.name}`)
+      if (wanted) {
+        await panel.within(TOTAL).turn(true)
+        assert.deepEqual(contentOf(screen), [set(place, 'sum', 'Total')])
+        await panel.within(TOTAL).turn(false)
+        assert.deepEqual(contentOf(screen), [])
+      }
+    }))
+})
+
+test('a total that is there already can be taken away wherever it stands, and beside an average none is offered', async () => {
+  const margin = { tag: 'field', name: 'margin', nth: 1 }
+  await withMargin('<list><field name="name"/><field name="margin" sum="All"/></list>', 'list', margin, async ({ screen, panel, isOffered }) => {
+    await panel.within(TOTAL).turn(false)
+    assert.deepEqual([contentOf(screen), isOffered()], [[set(margin, 'sum', '')], true])
+    await panel.within(TOTAL).turn(true)
+    assert.deepEqual(contentOf(screen), [], 'as the app has it')
+  })
+  await withMargin('<list><field name="name"/><field name="margin"/></list>', 'list', margin, async ({ screen, panel, isOffered }) => {
+    await panel.does(() => screen.change(() => [set(margin, 'sum', 'Ours')]))
+    await panel.within(TOTAL).turn(false)
+    assert.deepEqual([contentOf(screen), isOffered()], [[], false], 'what was arranged before goes and does not come back')
+  })
+  await withMargin('<list><field name="name"/><field name="total" avg="On average"/></list>', 'list', { ...margin, name: 'total' }, ({ isOffered }) => assert.equal(isOffered(), false, 'a column has room for one of them'))
 })
 
 test('whoever picks the whole form is offered what can be done on it, and of a later view it is said once', async () => {
