@@ -112,15 +112,16 @@ namespace Strata
 			{ return unum_formatDecimal(Style.get(), Digits.data(), Count, Room, Size, nullptr, Trouble); });
 		}
 
-		std::string NumberInWords(const std::string& Lang, double Value, int Digits)
+		std::string DecimalInWords(const FNumberStyle& Style, double Value)
 		{
-			if (Digits < 0)
-			{
-				return ExactInWords(Lang, Value);
-			}
-			const FNumberStyle Style = NumberStyle(Lang, UNUM_DECIMAL, std::min(Digits, 2), Digits); // as on the screens: of more than two, those that say something
 			return Written([&](UChar* Room, int32_t Size, UErrorCode* Trouble) noexcept
 			{ return unum_formatDouble(Style.get(), Value, Room, Size, nullptr, Trouble); });
+		}
+
+		std::string NumberInWords(const std::string& Lang, double Value, int Digits)
+		{
+			// As on the screens: of more than two digits, those that say something.
+			return Digits < 0 ? ExactInWords(Lang, Value) : DecimalInWords(NumberStyle(Lang, UNUM_DECIMAL, std::min(Digits, 2), Digits), Value);
 		}
 
 		std::string MoneyInWords(const std::string& Lang, double Amount, const FRecordset& Currency)
@@ -132,17 +133,28 @@ namespace Strata
 			{ return unum_formatDoubleCurrency(Style.get(), Amount, Code.data(), Room, Size, nullptr, Trouble); });
 		}
 
+		// How long a day and a time are written.
+		struct FMomentLook
+		{
+			UDateFormatStyle Day = UDAT_MEDIUM, Time = UDAT_NONE;
+		};
+		UDateFormatStyle LengthOf(std::string_view Said) noexcept
+		{
+			static constexpr auto Known = FixedMap<std::string_view, UDateFormatStyle>({{"short", UDAT_SHORT}, {"medium", UDAT_MEDIUM}, {"long", UDAT_LONG}, {"full", UDAT_FULL}});
+			const auto Found = Known.find(Said);
+			return Found == Known.end() ? UDAT_NONE : Found->second;
+		}
+
 		// A moment on the clock of this zone, or on none (UTC) when it is empty; a day alone has none.
-		std::string MomentInWords(const std::string& Lang, double Milliseconds, const std::string& Zone, bool bTime)
+		std::string MomentInWords(const std::string& Lang, double Milliseconds, const std::string& Zone, const FMomentLook& Look)
 		{
 			const std::u16string Clock = Wide(Zone.empty() ? "UTC" : Zone);
 			const auto ClockLetters = NumberAs<int32_t>(Clock.size());
 			const auto Style = Opened<UDateFormat>(Lang, [](UDateFormat* One) noexcept
 			{ udat_close(One); }, [&](const char* Of, UErrorCode* Trouble) noexcept
-			{ return udat_open(bTime ? UDAT_SHORT : UDAT_NONE, UDAT_MEDIUM, Of, Clock.data(), ClockLetters, nullptr, 0, Trouble); });
-			const std::string Out = Written([&](UChar* Room, int32_t Size, UErrorCode* Trouble) noexcept
+			{ return udat_open(Look.Time, Look.Day, Of, Clock.data(), ClockLetters, nullptr, 0, Trouble); });
+			return Written([&](UChar* Room, int32_t Size, UErrorCode* Trouble) noexcept
 			{ return udat_format(Style.get(), Milliseconds, Room, Size, nullptr, Trouble); });
-			return bTime && Zone.empty() ? Out + " UTC" : Out;
 		}
 
 		std::string NamesOf(const FRecordset& Records)
@@ -195,9 +207,12 @@ namespace Strata
 					return Currency.IsEmpty() ? NumberInWords(Lang, Value.AsFloat(), 2) : MoneyInWords(Lang, Value.AsFloat(), Currency);
 				}
 				case ST_F_DATE:
-					return MomentInWords(Lang, static_cast<double>(Value.AsDate().Days) * 86400000.0, "UTC", false);
+					return MomentInWords(Lang, static_cast<double>(Value.AsDate().Days) * 86400000.0, "UTC", {});
 				case ST_F_DATETIME:
-					return MomentInWords(Lang, static_cast<double>(Value.AsDatetime().Micros) / 1000.0, ZoneOf(Owner(Record.Env().Raw())), true);
+				{
+					const std::string Zone = ZoneOf(Owner(Record.Env().Raw()));
+					return MomentInWords(Lang, static_cast<double>(Value.AsDatetime().Micros) / 1000.0, Zone, {.Day = UDAT_MEDIUM, .Time = UDAT_SHORT}) + (Zone.empty() ? " UTC" : "");
+				}
 				case ST_F_SELECTION:
 					return ChoiceInWords(Model, Field, std::string(Value.AsStr()));
 				case ST_F_CHAR:
@@ -257,7 +272,17 @@ namespace Strata
 
 	std::string_view FIrWording::Day_Implementation(int64_t Moment)
 	{
-		return Env().Hold(MomentInWords(LanguageOf(Env()), static_cast<double>(Moment) / 1000.0, ZoneOf(Owner(Env().Raw())), false));
+		return Env().Hold(MomentInWords(LanguageOf(Env()), static_cast<double>(Moment) / 1000.0, ZoneOf(Owner(Env().Raw())), {}));
+	}
+
+	std::string_view FIrWording::Moment_Implementation(int64_t Micros, std::string_view Day, std::string_view Time, bool bClock)
+	{
+		return Env().Hold(MomentInWords(LanguageOf(Env()), static_cast<double>(Micros) / 1000.0, bClock ? ZoneOf(Owner(Env().Raw())) : std::string(), {.Day = LengthOf(Day), .Time = LengthOf(Time)}));
+	}
+
+	std::string_view FIrWording::Decimals_Implementation(double Value, int64_t Least, int64_t Most, bool bHundredths)
+	{
+		return Env().Hold(DecimalInWords(NumberStyle(LanguageOf(Env()), bHundredths ? UNUM_PERCENT : UNUM_DECIMAL, NumberAs<int>(Least), NumberAs<int>(Most)), Value));
 	}
 
 	std::string_view FIrWording::Amount_Implementation(double Value, int64_t Currency)

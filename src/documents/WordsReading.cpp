@@ -32,11 +32,6 @@ namespace Strata::Documents
 		constexpr size_t MostBlocks = 2000; // in one document
 		constexpr FColor NoteEdge{.Red = 0.55F, .Green = 0.60F, .Blue = 0.67F}, NoteGround{.Red = 0.95F, .Green = 0.96F, .Blue = 0.97F};
 
-		std::string_view WidgetOf(const pugi::xml_node& Node)
-		{
-			return Node.attribute("widget").value();
-		}
-
 		uint32_t HeadingOf(std::string_view Tag) noexcept
 		{
 			static constexpr auto Headings = FixedMap<std::string_view, uint32_t>({{"h1", 1U}, {"h2", 2U}, {"h3", 3U}});
@@ -102,9 +97,16 @@ namespace Strata::Documents
 			{
 				continue;
 			}
-			else if (Tag == "field" || Tag == "br")
+			else if (Tag == "field")
 			{
-				Run.Text = Tag == "br" ? "\n" : Values.ValueOf(Child, Record);
+				FSaid Said = Values.SaidOf(Child, Record);
+				Run.Text = std::move(Said.Words);
+				const Core::FField* const Field = Run.Text.empty() ? nullptr : EndOf(Core::ClassOf(Record), Child.attribute("name").value()).Field;
+				Run.bNumber = !Said.bStandsIn && Field != nullptr && IsNumber(*Field);
+			}
+			else if (Tag == "br")
+			{
+				Run.Text = "\n";
 			}
 			else if (Tag == "b" || Tag == "i" || Tag == "u" || Tag == "span")
 			{
@@ -239,23 +241,32 @@ namespace Strata::Documents
 		}
 	}
 
-	// A field that is a picture, or a text as a square code.
+	// A field that is a picture, or a text as a square code; or the words that stand for either where there is none.
 	void FWordsReading::AddField(const pugi::xml_node& Node, FBlocks& Out)
 	{
+		constexpr int64_t LeastSide = 10, UsualSide = 25, MostSide = 100; // millimetres
+		FSaid Said = Values.SaidOf(Node, Record);
+		double Side = 0;
 		if (WidgetOf(Node) == "picture")
 		{
-			const FPlace At = FollowPath(Record, Node.attribute("name").value());
+			const FPlace At = Values.PlaceOf(Record, Node.attribute("name").value());
 			const bool bPicture = At.Field != nullptr && !At.Record.IsEmpty() && At.Field->Type == ST_F_MANY2ONE && At.Field->LinkedModel->bFiles;
 			AddPicture(Node, bPicture ? At.Record.Related(Core::NameToText(At.Field->Name)) : Record.Browse({}), Out);
-			return;
+			if (!Said.bStandsIn)
+			{
+				return;
+			}
 		}
-		constexpr int64_t LeastSide = 10, UsualSide = 25, MostSide = 100; // millimetres
+		else
+		{
+			Side = static_cast<double>(NumberWithin(Node, "width", LeastSide, MostSide).value_or(UsualSide)) * PointsPerMillimetre;
+		}
 		FBlock Block;
-		Block.Kind = FBlock::EKind::Square;
+		Block.Kind = Said.bStandsIn ? FBlock::EKind::Words : FBlock::EKind::Square;
 		Block.Words.Align = AlignSaid(Node);
-		Block.Width = static_cast<double>(NumberWithin(Node, "width", LeastSide, MostSide).value_or(UsualSide)) * PointsPerMillimetre;
+		Block.Width = Said.bStandsIn ? 0 : Side;
 		FRun Run;
-		Run.Text = Values.ValueOf(Node, Record);
+		Run.Text = std::move(Said.Words);
 		if (!Run.Text.empty())
 		{
 			Block.Words.Runs.push_back(std::move(Run));

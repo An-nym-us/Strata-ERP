@@ -221,7 +221,7 @@ namespace Strata::Documents
 					Fix(6, At, At % 2 == 0);
 					Fix(At, 6, At % 2 == 0);
 				}
-				for (const auto& [Column, Row] : {std::pair<uint32_t, uint32_t>(3, 3), std::pair<uint32_t, uint32_t>(Side - 4, 3), std::pair<uint32_t, uint32_t>(3, Side - 4)})
+				for (const auto& [Column, Row] : {std::pair(3U, 3U), std::pair(Side - 4, 3U), std::pair(3U, Side - 4)})
 				{
 					PaintSquares(Column, Row, 4, 2);
 				}

@@ -55,14 +55,19 @@ namespace Strata::Documents
 		{
 			return Found->second;
 		}
-		if (Read.size() >= MostPictures)
-		{
-			throw FError("a file of documents holds at most " + std::to_string(MostPictures) + " different pictures");
-		}
 		std::shared_ptr<const FPicture> Out;
-		if (Stored.Get("file_size").AsInt() <= MostBytes)
+		const bool bSmall = Stored.Get("file_size").AsInt() <= MostBytes;
+		// What is read of a file is held until all is printed, so of one of another kind it is no more than its beginning.
+		// untested: only spares the memory, as ReadPicture gives nothing for them either
+		const bool bMayBe = bSmall && BeginsAsPicture(Base::BytesOf(Stored, 0, 8));
+		if (bMayBe)
 		{
 			std::optional<FPicture> Picture = ReadPicture(Base::BytesOf(Stored, 0, MostBytes), MostRows);
+			if (Picture && Printable == MostPictures)
+			{
+				throw FError("a file of documents holds at most " + std::to_string(MostPictures) + " different pictures");
+			}
+			Printable += Picture ? 1 : 0;
 			Out = Picture ? std::make_shared<const FPicture>(std::move(*Picture)) : nullptr;
 		}
 		Read.emplace(Stored.Id(), Out);

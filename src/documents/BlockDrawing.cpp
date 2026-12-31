@@ -77,27 +77,45 @@ namespace Strata::Documents
 			void AddRun(const FRun& Run)
 			{
 				const FPiece Look = PieceOf(Run);
+				if (Run.bNumber)
+				{
+					AddNumber(Run.Text, Look);
+					return;
+				}
 				const double Blank = Paper.WidthOf(" ", Look.Style);
 				std::string_view Text = Run.Text;
 				while (!Text.empty())
 				{
 					const size_t End = std::min(Text.find_first_of(" \r\n"), Text.size());
 					AddLetters(Text.substr(0, End), Look);
-					if (End < Text.size())
+					Text.remove_prefix(End);
+					if (Text.empty())
 					{
-						EndWord();
-						if (Text.at(End) == '\n')
-						{
-							Tallest = std::max(Tallest, Look.Style.Size);
-							EndLine();
-						}
-						if (Text.at(End) == ' ')
-						{
-							AddBlank(Look, Blank);
-						}
+						break;
 					}
-					Text.remove_prefix(std::min(End + 1, Text.size()));
+					EndWord();
+					if (Text.front() == ' ')
+					{
+						AddBlank(Look, Blank);
+						Text.remove_prefix(1);
+						continue;
+					}
+					Tallest = std::max(Tallest, Look.Style.Size);
+					EndLine();
+					Text.remove_prefix(SizeOfLineEnd(Text));
 				}
+			}
+
+			// A number goes on with the word before it where there is room for all of it, and else begins a line.
+			void AddNumber(const std::string& Number, const FPiece& Look)
+			{
+				const bool bRoom = Paper.BeginningOf(Number, Look.Style, Room.Width).Size == Number.size();
+				const std::string Said = bRoom ? Number : MarksWithin(Paper, Look.Style, Room.Width);
+				if (WordWide + Paper.WidthOf(Said, Look.Style) > Room.Width + Hair)
+				{
+					EndWord();
+				}
+				AddLetters(Said, Look);
 			}
 
 			void AddBlank(const FPiece& Look, double Wide)
@@ -357,10 +375,10 @@ namespace Strata::Documents
 			}
 
 		public:
-			// How far from the left something stands that leaves so much white.
-			static double PlaceOf(EAlign Align, double White) noexcept
+			// How far from the left something stands that leaves so much free.
+			static double PlaceOf(EAlign Align, double Free) noexcept
 			{
-				return Align == EAlign::Left ? 0 : White / (Align == EAlign::Middle ? 2 : 1);
+				return Align == EAlign::Left ? 0 : Free / (Align == EAlign::Middle ? 2 : 1);
 			}
 		};
 
@@ -578,6 +596,12 @@ namespace Strata::Documents
 	void AddSentence(IPaper& Paper, const FSentence& Sentence, const FTextStyle& Plain, const FLineRoom& Room, FStrips& Out)
 	{
 		FSentenceBreaking(Paper, Sentence, Plain, Room, Out).Break();
+	}
+
+	std::string MarksWithin(IPaper& Paper, const FTextStyle& Style, double Width)
+	{
+		constexpr std::string_view Marks = "###";
+		return std::string(Marks.substr(0, Paper.BeginningOf(Marks, Style, Width).Size));
 	}
 
 	void DrawStrips(IPaper& Paper, FPages& Pages, const std::vector<FStripColumn>& Columns, double Together, const std::function<void(double, double)>& Behind)

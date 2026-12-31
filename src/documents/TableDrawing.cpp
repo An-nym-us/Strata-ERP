@@ -1,5 +1,6 @@
 // Drawing the table of a document (TableDrawing.h): its headings on every page it reaches, and lines that may go on over pages.
 #include "documents/TableDrawing.h"
+#include "basics/Text.h"
 #include "documents/Barcode.h"
 #include "documents/BlockDrawing.h"
 #include "documents/Document.h"
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -51,11 +53,17 @@ namespace Strata::Documents
 			return Out;
 		}
 
+		// Whether there is a number in what a column of numbers says; all languages whose letters are printed write them with these.
+		bool HoldsNumber(std::string_view Said) noexcept
+		{
+			return Said.find_first_of("0123456789") != std::string_view::npos;
+		}
+
 		class FTableDrawing
 		{
 		public:
 			FTableDrawing(IPaper& InPaper, FPages& InPages, const FPart& InPart)
-				: Paper(InPaper), Pages(InPages), Look(InPages.LookOf()), Part(InPart), Widths(WidthsOf())
+				: Paper(InPaper), Pages(InPages), Look(InPages.LookOf()), Part(InPart), Widths(WidthsOf()), Labels(LabelsOf())
 			{
 			}
 			FTableDrawing(const FTableDrawing&) = delete;
@@ -64,9 +72,15 @@ namespace Strata::Documents
 			FTableDrawing& operator=(FTableDrawing&&) = delete;
 			~FTableDrawing() = default;
 
+			// How much room it needs to begin on a page: its headings never stand alone at the foot of one.
+			[[nodiscard]] double RoomToBegin() const noexcept
+			{
+				return HeadDeep() + (Step(Look.Plain) * 2) + 20 - Step(Look.Heading());
+			}
+
 			void DrawAll()
 			{
-				Pages.MakeRoom(HeadOfTable(Look)); // the headings never stand alone at the foot of a page
+				Pages.MakeRoom(RoomToBegin());
 				if (!Part.Bands.empty() && Part.Bands.front().Before == 0)
 				{
 					Pages.MakeRoom(std::min(HeadDeep() + DeepOfBand(Part.Bands.front()) + RoomOfRow(LinesOfRow(0)), Pages.Bottom() - Pages.Top()));
@@ -95,6 +109,7 @@ namespace Strata::Documents
 			const FLookOnPaper& Look;
 			const FPart& Part;
 			const std::vector<double> Widths;
+			const std::vector<std::vector<std::string>> Labels; // the lines of each column's heading
 
 			// How wide a text is, or all there is for one that is wider.
 			[[nodiscard]] double WidthIn(std::string_view Text, const FTextStyle& Style) const
@@ -103,18 +118,26 @@ namespace Strata::Documents
 				return Fits.Size < Text.size() ? Look.Inside : Fits.Width;
 			}
 
-			// How wide a cell wants to be: as its text, or as its bars at their widest.
-			[[nodiscard]] double WidthOfCell(const FColumn& Head, const std::string& Said) const
+			// The bars of a cell, where it has any.
+			[[nodiscard]] std::optional<FBarcode> BarsOf(size_t Row, size_t Column) const
 			{
-				const std::optional<FBarcode> Barcode = Head.bBarcode ? BarcodeOf(Said) : std::nullopt;
-				return std::max(WidthIn(Said, Look.Plain), Barcode ? std::min(WidthOfBars(*Barcode), Look.Inside) : 0);
+				const FColumn& Head = Part.Columns.at(Column);
+				return Head.bBarcode && !Head.StandIns.contains(Row) ? BarcodeOf(Part.Rows.at(Row).at(Column)) : std::nullopt;
+			}
+
+			// How wide a cell wants to be: as its text, or as its bars at their widest.
+			[[nodiscard]] double WidthOfCell(size_t Row, size_t Column) const
+			{
+				const std::optional<FBarcode> Barcode = BarsOf(Row, Column);
+				return std::max(WidthIn(Part.Rows.at(Row).at(Column), Look.Plain), Barcode ? std::min(WidthOfBars(*Barcode), Look.Inside) : 0);
 			}
 
 			// How narrow a cell may be: no word of it is broken, unless one is wider than a third of the page, and its bars stay
 			// wide enough for any scanner.
-			[[nodiscard]] double LeastOfCell(const FColumn& Head, std::string_view Said) const
+			[[nodiscard]] double LeastOfCell(size_t Row, size_t Column) const
 			{
-				const std::optional<FBarcode> Barcode = Head.bBarcode ? BarcodeOf(Said) : std::nullopt;
+				const std::string_view Said = Part.Rows.at(Row).at(Column);
+				const std::optional<FBarcode> Barcode = BarsOf(Row, Column);
 				double Least = Barcode ? WidthOfBars(*Barcode) * 0.75 : 0;
 				for (size_t At = 0; At < Said.size();)
 				{
@@ -163,10 +186,10 @@ namespace Strata::Documents
 					const FColumn& Head = Part.Columns.at(Column);
 					double Widest = std::max(WidthIn(Head.Label, Look.Heading()), WidestSum(Column));
 					double Narrowest = Head.bRight ? 0 : Widest;
-					for (const std::vector<std::string>& Row : Part.Rows)
+					for (size_t Row = 0; Row < Part.Rows.size(); ++Row)
 					{
-						Widest = std::max(Widest, WidthOfCell(Head, Row.at(Column)));
-						Narrowest = Head.bRight ? 0 : std::max(Narrowest, LeastOfCell(Head, Row.at(Column)));
+						Widest = std::max(Widest, WidthOfCell(Row, Column));
+						Narrowest = Head.bRight ? 0 : std::max(Narrowest, LeastOfCell(Row, Column));
 					}
 					Out.push_back(Widest + 14);
 					Least.push_back(Head.bRight ? 0 : std::min(Narrowest, Widest) + 14);
@@ -186,9 +209,44 @@ namespace Strata::Documents
 				return Out;
 			}
 
+			// A long heading goes on in more lines, three at the most, and no more than leave room for a line of the table on a low page.
+			[[nodiscard]] std::vector<std::vector<std::string>> LabelsOf() const
+			{
+				const double Room = Pages.Bottom() - Pages.Top() - 10 - Step(Look.Plain) - 8;
+				const auto Most = static_cast<size_t>(std::clamp(Room / Step(Look.Heading()), 1.0, 3.0));
+				std::vector<std::vector<std::string>> Out;
+				for (size_t Column = 0; Column < Widths.size(); ++Column)
+				{
+					Out.push_back(Paper.LinesOf(Part.Columns.at(Column).Label, Look.Heading(), Widths.at(Column) - 12, Most));
+				}
+				return Out;
+			}
 			[[nodiscard]] double HeadDeep() const noexcept
 			{
-				return Step(Look.Heading()) + 10;
+				size_t Lines = 1;
+				for (const std::vector<std::string>& Label : Labels)
+				{
+					Lines = std::max(Lines, Label.size());
+				}
+				return (static_cast<double>(Lines) * Step(Look.Heading())) + 10;
+			}
+
+			// The lines of a cell, or of a sum with its words. In a column of numbers none is broken: marks stand for one wider than it.
+			[[nodiscard]] std::vector<std::string> LinesWithin(const std::string& Said, size_t Column, const FTextStyle& Style, size_t Most) const
+			{
+				const double Wide = Widths.at(Column) - 12;
+				std::vector<std::string> Lines = Paper.LinesOf(Said, Style, Wide, Most);
+				if (Part.Columns.at(Column).bRight && Lines.size() > 1)
+				{
+					std::string Whole;
+					for (const std::string& Word : Core::Split(Said, ' '))
+					{
+						const bool bRoom = !HoldsNumber(Word) || Paper.BeginningOf(Word, Style, Wide).Size == Word.size();
+						Whole += (Whole.empty() ? "" : " ") + (bRoom ? Word : MarksWithin(Paper, Style, Wide));
+					}
+					Lines = Paper.LinesOf(Whole, Style, Wide, Most);
+				}
+				return Lines;
 			}
 
 			void DrawHead()
@@ -202,9 +260,9 @@ namespace Strata::Documents
 				double FromLeft = Look.Side;
 				for (size_t Column = 0; Column < Widths.size(); ++Column)
 				{
-					const FColumn& Head = Part.Columns.at(Column);
+					const bool bRight = Part.Columns.at(Column).bRight;
 					const double Wide = Widths.at(Column);
-					Pages.WriteAt(Head.Label, Head.bRight ? FromLeft + Wide - 7 : FromLeft + 7, Pages.Down() + 5, Style, Head.bRight);
+					WriteUnder(Labels.at(Column), bRight ? FromLeft + Wide - 7 : FromLeft + 7, Pages.Down() + 5, Style, bRight);
 					FromLeft += Wide;
 				}
 				Pages.MoveDown(Deep);
@@ -235,14 +293,14 @@ namespace Strata::Documents
 				const double Top = Pages.Down();
 				if (!bSums)
 				{
-					WriteBand(LinesOfName(Band), Look.Side + 7, Top + 4, Style, false);
+					WriteUnder(LinesOfName(Band), Look.Side + 7, Top + 4, Style, false);
 				}
 				double FromLeft = Look.Side;
 				for (size_t Column = 0; Column < Band.Cells.size(); ++Column)
 				{
 					const bool bRight = Part.Columns.at(Column).bRight;
 					const double Wide = Widths.at(Column);
-					WriteBand(LinesOfSum(Band, Column), bRight ? FromLeft + Wide - 7 : FromLeft + 7, Top + 4, Style, bRight);
+					WriteUnder(LinesOfSum(Band, Column), bRight ? FromLeft + Wide - 7 : FromLeft + 7, Top + 4, Style, bRight);
 					FromLeft += Wide;
 				}
 				Paper.DrawLine(Look.Side, Top + Deep, Look.Right, Top + Deep, 0.8, Look.Primary);
@@ -260,14 +318,17 @@ namespace Strata::Documents
 			{
 				return Paper.LinesOf(Band.Heading, StyleOfBand(Band), Look.Inside - 14, MostLines);
 			}
-			// A number that takes more is left out: the beginning of one is another number.
+			// Where words leave the number behind them no room, marks stand for it all; words without a number are left out there.
 			[[nodiscard]] std::vector<std::string> LinesOfSum(const FBand& Band, size_t Column) const
 			{
-				std::vector<std::string> Lines = Paper.LinesOf(Band.Cells.at(Column), StyleOfBand(Band), Widths.at(Column) - 12, MostLines + 1);
-				if (Lines.size() > MostLines)
+				const FTextStyle Style = StyleOfBand(Band);
+				const std::string& Said = Band.Cells.at(Column);
+				std::vector<std::string> Lines = LinesWithin(Said, Column, Style, MostLines + 1);
+				if (Lines.size() > MostLines && Part.Columns.at(Column).bRight)
 				{
-					Lines.resize(Part.Columns.at(Column).bRight ? 0 : MostLines);
+					Lines.assign(1, HoldsNumber(Said) ? MarksWithin(Paper, Style, Widths.at(Column) - 12) : std::string());
 				}
+				Lines.resize(std::min(Lines.size(), MostLines));
 				return Lines;
 			}
 			[[nodiscard]] double DeepOfBand(const FBand& Band) const
@@ -280,7 +341,7 @@ namespace Strata::Documents
 				return (static_cast<double>(Lines) * Step(Look.Bold)) + 8;
 			}
 
-			void WriteBand(const std::vector<std::string>& Lines, double FromLeft, double Top, const FTextStyle& Style, bool bToRight)
+			void WriteUnder(const std::vector<std::string>& Lines, double FromLeft, double Top, const FTextStyle& Style, bool bToRight)
 			{
 				for (const std::string& Line : Lines)
 				{
@@ -300,8 +361,7 @@ namespace Strata::Documents
 				FRowLines Out;
 				for (size_t Column = 0; Column < Widths.size(); ++Column)
 				{
-					const std::string& Said = Part.Rows.at(Row).at(Column);
-					std::vector<std::string>& Lines = Out.Cells.emplace_back(Paper.LinesOf(Said, Look.Plain, Widths.at(Column) - 12));
+					std::vector<std::string>& Lines = Out.Cells.emplace_back(LinesWithin(Part.Rows.at(Row).at(Column), Column, Look.Plain, SIZE_MAX));
 					if (HasBars(Row, Column))
 					{
 						Lines.insert(Lines.begin(), LinesOfBars, std::string());
@@ -343,7 +403,7 @@ namespace Strata::Documents
 			static constexpr size_t LinesOfBars = 2;
 			[[nodiscard]] bool HasBars(size_t Row, size_t Column) const
 			{
-				const std::optional<FBarcode> Barcode = Part.Columns.at(Column).bBarcode ? BarcodeOf(Part.Rows.at(Row).at(Column)) : std::nullopt;
+				const std::optional<FBarcode> Barcode = BarsOf(Row, Column);
 				return Barcode && BarWithin(*Barcode, Widths.at(Column) - 8) > 0;
 			}
 
@@ -452,9 +512,9 @@ namespace Strata::Documents
 
 	} // namespace
 
-	double HeadOfTable(const FLookOnPaper& Look) noexcept
+	double HeadOfTable(IPaper& Paper, FPages& Pages, const FPart& Part)
 	{
-		return (Step(Look.Plain) * 2) + 30;
+		return FTableDrawing(Paper, Pages, Part).RoomToBegin();
 	}
 
 	double HeadOfGrid(IPaper& Paper, const FPages& Pages, const FGrid& Grid)

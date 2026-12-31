@@ -36,21 +36,16 @@ namespace Strata::Documents
 		constexpr uint32_t MostRows = 10000; // some 250 pages: what is read for a table is held until it is drawn (O9)
 		constexpr size_t MostOrders = 3;
 
-		bool IsBarcode(const pugi::xml_node& Node)
+		// Whether a column is left out where nothing stands in it.
+		bool MayBeLeftOut(const pugi::xml_node& Node)
 		{
-			return std::string_view(Node.attribute("widget").value()) == "barcode";
+			return Node.attribute("hide_empty").as_bool();
 		}
 
-		bool IsNumber(const Core::FField& Field) noexcept
+		// Whether a cell with something in it stays blank: a 0 in a column that may be left out.
+		bool IsBlank(const pugi::xml_node& Node, const Core::FField& Field, const FRecordset& Of, const FValueWords& Values)
 		{
-			return Field.Type == ST_F_INT || Field.Type == ST_F_FLOAT || Field.Type == ST_F_MONETARY;
-		}
-
-		// Whether a cell stays blank: one of a column that is left out where nothing stands in it (hide_empty="1"), with nothing in it or 0.
-		bool IsBlank(const pugi::xml_node& Node, const FRecordset& Of)
-		{
-			const Core::FField* const Field = FieldOf(Core::ClassOf(Of), Node.attribute("name").value());
-			return Node.attribute("hide_empty").as_bool() && Field != nullptr && IsNumber(*Field) && Detail::IsNothing(Of.Get(Core::NameToText(Field->Name)).AsFloat());
+			return MayBeLeftOut(Node) && IsNumber(Field) && Detail::IsNothing(Values.PlaceOf(Of, Node.attribute("name").value()).Value().AsFloat());
 		}
 
 		// The order a list asks for, without what whoever prints may not see, or what is not there any more.
@@ -66,7 +61,7 @@ namespace Strata::Documents
 			{
 				const std::string Name = One.substr(0, One.find(' '));
 				const FPathEnd End = HasPart(std::string_view(Name), '.') ? FPathEnd{} : EndOf(Core::ClassOf(Rows), Name);
-				if (End.Field != nullptr && !HasFlag(End.Field->Flags, ST_FF_SECRET) && SeesPath(Rows, Name))
+				if (End.Field != nullptr && SeesPath(Rows, Name))
 				{
 					Out += (Out.empty() ? "" : ", ") + One;
 				}
@@ -138,7 +133,7 @@ namespace Strata::Documents
 			{
 				pugi::xml_node Node{};
 				const Core::FField* Field = nullptr;
-				bool bSummed = false;
+				bool bSummed = false, bHeld = false; // held: something stands in it
 				FAmount OfGroup{}, OfAll{};
 			};
 			struct FGroup
@@ -167,13 +162,13 @@ namespace Strata::Documents
 					}
 					const std::string Name = Field.attribute("name").value();
 					const Core::FField* const Column = EndOf(Model, Name).Field; // one whose app is gone is left out
-					// The view is cleaned of the fields whoever prints may not see; not of those a link leads to.
-					if (Column == nullptr || (HasPart(std::string_view(Name), '.') && !SeesPath(Rows, Name)))
+					// The view is cleaned of the fields whoever prints may not see; not of those a link leads to, nor of secrets for the system.
+					if (Column == nullptr || HasFlag(Column->Flags, ST_FF_SECRET) || (HasPart(std::string_view(Name), '.') && !SeesPath(Rows, Name)))
 					{
 						continue;
 					}
 					Columns.push_back({.Node = Field, .Field = Column, .bSummed = Field.attribute("sum") && IsNumber(*Column) && SeesPath(Rows, Name)});
-					Out.Columns.push_back({.Label = LabelOf(Field, Model), .bRight = IsNumber(*Column), .bBarcode = IsBarcode(Field), .Share = static_cast<double>(NumberWithin(Field, "width", 1, 100).value_or(0))});
+					Out.Columns.push_back({.Label = LabelOf(Field, Model), .bRight = IsNumber(*Column), .bBarcode = IsBarcode(Field), .Share = static_cast<double>(NumberWithin(Field, "width", 1, 100).value_or(0)), .StandIns = {}});
 				}
 			}
 
@@ -195,7 +190,7 @@ namespace Strata::Documents
 				for (const FRecordset&& Row : Rows)
 				{
 					const std::string Words = Values.ValueOf(Asked, Row);
-					const st_id Linked = By->Type == ST_F_MANY2ONE && !Words.empty() ? FollowPath(Row, GroupName).Value().AsInt() : 0;
+					const st_id Linked = By->Type == ST_F_MANY2ONE && !Words.empty() ? Values.PlaceOf(Row, GroupName).Value().AsInt() : 0;
 					const auto [Place, bNew] = Places.emplace(std::pair(Words, Linked), Groups.size());
 					if (bNew)
 					{
@@ -211,8 +206,16 @@ namespace Strata::Documents
 				std::vector<std::string> Cells;
 				for (FSummed& Column : Columns)
 				{
-					std::string Said = Values.ValueOf(Column.Node, Row); // nothing where the user may not see it
-					Cells.push_back(!Said.empty() && IsBlank(Column.Node, Row) ? std::string() : std::move(Said));
+					FSaid Said = Values.SaidOf(Column.Node, Row); // nothing where the user may not see it
+					const bool bHeld = !Said.Words.empty() && !Said.bStandsIn;
+					const bool bBlank = bHeld && IsBlank(Column.Node, *Column.Field, Row, Values);
+					Column.bHeld = Column.bHeld || (bHeld && !bBlank);
+					if (Said.bStandsIn)
+					{
+						Core::FWorkMeasure::CountAnswer(64); // its place in the list
+						Out.Columns.at(Cells.size()).StandIns.insert(Out.Rows.size());
+					}
+					Cells.push_back(bBlank ? std::string() : std::move(Said.Words));
 					if (Column.bSummed)
 					{
 						Count(Column, Row);
@@ -223,7 +226,7 @@ namespace Strata::Documents
 
 			void Count(FSummed& Column, const FRecordset& Row) const
 			{
-				const FPlace At = FollowPath(Row, Column.Node.attribute("name").value());
+				const FPlace At = Values.PlaceOf(Row, Column.Node.attribute("name").value());
 				const FValue Value = At.Value();
 				if (Value.IsNull())
 				{
@@ -253,7 +256,7 @@ namespace Strata::Documents
 					}
 					const FAmount Amount = bAll ? Column.OfAll : std::exchange(Column.OfGroup, {});
 					const FRecordset Currency = Rows.Env().Sudo()["res.currency"].Browse(Amount.Currency == 0 ? std::vector<st_id>() : std::vector<st_id>{Amount.Currency});
-					Cells.at(At) = Amount.bBlank ? std::string() : Values.NumberSaid(Column.Node, *Column.Field, Amount.Sum.Total(), Currency);
+					Cells.at(At) = Amount.bBlank || !Amount.bAny ? std::string() : Values.NumberSaid(Column.Node, *Column.Field, Amount.Sum.Total(), Currency);
 				}
 				if (bSums && bWanted)
 				{
@@ -267,8 +270,7 @@ namespace Strata::Documents
 				std::vector<size_t> Kept;
 				for (size_t At = 0; At < Columns.size(); ++At)
 				{
-					if (!Columns.at(At).Node.attribute("hide_empty").as_bool() || !std::ranges::all_of(Out.Rows, [At](const std::vector<std::string>& Cells)
-					{ return Cells.at(At).empty(); }))
+					if (Columns.at(At).bHeld || !MayBeLeftOut(Columns.at(At).Node))
 					{
 						Kept.push_back(At);
 					}
@@ -373,6 +375,7 @@ namespace Strata::Documents
 		{
 			throw FError("a table of more than " + std::to_string(MostRows) + " lines is not printed, and '" + Core::NameToText(Link->Name) + "' has " + std::to_string(Rows.Num()));
 		}
+		Values.KnowSeen(Rows); // untested: only spares asking again
 		return FListing(Node.child("list"), Rows, Values).Fill();
 	}
 
@@ -388,10 +391,11 @@ namespace Strata::Documents
 			{
 				throw FError("a <table> of a document has at most " + std::to_string(MostOwnRows) + " rows");
 			}
-			if (Meets(Record, Row))
+			std::vector<FCell> Cells = Meets(Record, Row) ? CellsOf(Row, Record, Reading) : std::vector<FCell>();
+			if (!Cells.empty()) // none are left where all are for roles whoever prints does not hold
 			{
-				Out.Grid.Rows.push_back(CellsOf(Row, Record, Reading));
-				Widest = std::max(Widest, Out.Grid.Rows.back().size());
+				Widest = std::max(Widest, Cells.size());
+				Out.Grid.Rows.push_back(std::move(Cells));
 			}
 		}
 		for (std::vector<FCell>& Cells : Out.Grid.Rows)
@@ -406,10 +410,6 @@ namespace Strata::Documents
 			}
 		}
 		Out.Grid.Shares.resize(Widest);
-		if (Widest == 0)
-		{
-			Out.Grid.Rows.clear();
-		}
 		return Out;
 	}
 

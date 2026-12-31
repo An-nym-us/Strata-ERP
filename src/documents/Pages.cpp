@@ -44,26 +44,35 @@ namespace Strata::Documents
 			return Words;
 		}
 
+		constexpr double PartAbove = 0.8; // of the margin below, where the layout asks for none
+
 		// The margin beside a page, in points: what the layout asks for, but something is left between the two.
 		double MarginBeside(const FSheet& Sheet, double Width) noexcept
 		{
 			return Sheet.Margins ? std::min(Sheet.Margins->first * PointsPerMillimetre, Width / 3) : std::clamp(Width * 0.08, 14.0, 50.0);
 		}
-		// The one above and below, where the layout asks for one. Beside the company's head and foot, which on small paper take 0.3 of the
-		// height and 44 points at the most, a quarter of the height is left to write on.
-		std::optional<double> MarginAbove(const FSheet& Sheet, double Height) noexcept
+		// The one above and below: what the layout asks for, or as beside the page. Beside the company's head and foot, which on small paper
+		// take 0.3 of the height and 44 points at the most, a quarter of the height is left to write on, however low and wide the sheet.
+		double MarginAbove(const FSheet& Sheet, double Height, double Beside) noexcept
 		{
 			const double Most = Sheet.bBare ? Height / 4 : std::clamp((Height * 0.225) - 22, 0.0, Height / 4);
-			return Sheet.Margins ? std::optional(std::min(Sheet.Margins->second * PointsPerMillimetre, Most)) : std::nullopt;
+			return std::min(Sheet.Margins ? Sheet.Margins->second * PointsPerMillimetre : Beside, Sheet.Margins ? Most : Most / PartAbove);
+		}
+
+		// How far from the end of the paper the first line of a page's foot ends. Two stand there, so on a sheet that is low for its width the
+		// second needs room for its tails.
+		double RoomUnderFoot(double Edge, double Beside, double OfLine) noexcept
+		{
+			return Edge < Beside ? std::max(Edge * 0.7, OfLine + 3) : Edge * 0.7;
 		}
 
 	} // namespace
 
 	FLookOnPaper::FLookOnPaper(const FLook& Look, const FSheet& Sheet, double PaperWidth, double PaperHeight)
 		: Primary(Look.Primary), Secondary(Look.Secondary), Shape(ShapeOf(Look.Name)), Side(MarginBeside(Sheet, PaperWidth)), Right(PaperWidth - Side), Inside(Right - Side),
-		  Above(MarginAbove(Sheet, PaperHeight).value_or(Side * 0.8)),
-		  Foot(PaperHeight - (Sheet.Margins ? Above + Step(Small) : Side * 0.7) - Step(Small)),
-		  Under(PaperHeight - (Sheet.bBare ? Above : (Sheet.Margins ? Above + 8 : Side) + (Step(Small) * 2.2)))
+		  Edge(MarginAbove(Sheet, PaperHeight, Side)), Above(Sheet.Margins ? Edge : Edge * PartAbove),
+		  Foot(PaperHeight - (Sheet.Margins ? Edge + Step(Small) : RoomUnderFoot(Edge, Side, Step(Small))) - Step(Small)),
+		  Under(PaperHeight - (Sheet.bBare ? Above : (Sheet.Margins ? Edge + 8 : Edge) + (Step(Small) * 2.2)))
 	{
 	}
 
@@ -145,7 +154,8 @@ namespace Strata::Documents
 
 	void FPages::MakeRoom(double Needed)
 	{
-		if (Written + Needed > Bottom()) // untested (> as >=): what fits to the last point stays well either way
+		const bool bBegun = Written > Began;       // where a page has only just begun no other has more room
+		if (bBegun && Written + Needed > Bottom()) // untested (> as >=): what fits to the last point stays well either way
 		{
 			StartPage();
 		}

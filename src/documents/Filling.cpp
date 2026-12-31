@@ -81,12 +81,7 @@ namespace Strata::Documents
 
 			[[nodiscard]] bool Shown(const Core::FField& Field) const
 			{
-				return Core::FieldShownThrough(Record.Env().Raw(), ClassOf(Record), Field);
-			}
-
-			[[nodiscard]] static bool IsBarcode(const pugi::xml_node& Node)
-			{
-				return std::string_view(Node.attribute("widget").value()) == "barcode";
+				return SeesPath(Record, Core::NameToText(Field.Name));
 			}
 
 			// How often a label is printed: what the whole number named by copies="…" says, once where none is named or it is not theirs to see.
@@ -113,25 +108,25 @@ namespace Strata::Documents
 			}
 
 			// `Home`: the country whose name is left out, as in letters within it.
-			static std::vector<std::string> AddresseeOf(const FRecordset& Contact, int64_t Home)
+			[[nodiscard]] std::vector<std::string> AddresseeOf(const FRecordset& Contact, int64_t Home) const
 			{
-				std::vector<std::string> Out;
+				std::vector<std::string> Lines;
 				if (Contact.IsEmpty())
 				{
-					return Out;
+					return Lines;
 				}
-				Out.push_back(PrintedName(Contact));
+				Lines.push_back(PrintedName(Contact));
 				std::string Address(Base::AddressOf(Contact, Home));
 				// untested: no app keeps the company of a contact from anybody, yet
-				const FRecordset Above = FollowPath(Contact, "parent_id").Field == nullptr ? Contact.Browse({}) : Contact.Related("parent_id").Seen();
+				const FRecordset Above = Values.PlaceOf(Contact, "parent_id").Field == nullptr ? Contact.Browse({}) : Contact.Related("parent_id").Seen();
 				if (!Above.IsEmpty())
 				{ // somebody at a company is written to there, unless they have an address of their own
-					Out.push_back(PrintedName(Above));
+					Lines.push_back(PrintedName(Above));
 					Address = Address.empty() ? std::string(Base::AddressOf(Above, Home)) : Address;
 				}
 				const std::vector<std::string> Rest = LinesIn(Address);
-				Out.insert(Out.end(), Rest.begin(), Rest.end());
-				return Out;
+				Lines.insert(Lines.end(), Rest.begin(), Rest.end());
+				return Lines;
 			}
 
 			void ReadPart(const pugi::xml_node& Node)
@@ -206,25 +201,37 @@ namespace Strata::Documents
 				Out.Barcode.clear();
 				for (const pugi::xml_node& Field : Node.children("field"))
 				{
-					const std::string Value = Meets(Record, Field) ? Values.ValueOf(Field, Record) : std::string();
-					if (IsBarcode(Field))
+					const FSaid Said = Meets(Record, Field) ? Values.SaidOf(Field, Record) : FSaid();
+					if (IsBarcode(Field) && !Said.bStandsIn)
 					{
-						Out.Barcode = Value;
+						Out.Barcode = Said.Words;
 					}
 					else
 					{
-						Out.Title += (Out.Title.empty() || Value.empty() ? "" : " ") + Value;
+						Out.Title += (Out.Title.empty() || Said.Words.empty() ? "" : " ") + Said.Words;
 					}
 				}
+			}
+
+			// The words that stand in an element itself, without those in a tag inside it.
+			static std::string OwnWords(const pugi::xml_node& Node)
+			{
+				std::string Out;
+				for (const pugi::xml_node& Child : Node.children())
+				{
+					Out += Child.type() == pugi::node_pcdata || Child.type() == pugi::node_cdata ? Child.value() : "";
+				}
+				return Out;
 			}
 
 			void ReadWords(const pugi::xml_node& Node)
 			{
 				const bool bParagraph = std::string_view(Node.name()) == "p";
+				FSaid Said = bParagraph ? FSaid{.Words = OwnWords(Node), .bStandsIn = false} : Values.SaidOf(Node, Record);
 				FPart Part;
-				Part.Kind = IsBarcode(Node) ? FPart::EKind::Barcode : FPart::EKind::Words;
+				Part.Kind = IsBarcode(Node) && !Said.bStandsIn ? FPart::EKind::Barcode : FPart::EKind::Words;
 				Part.bLarge = std::string_view(Node.attribute("class").value()) == "large";
-				Part.Text = bParagraph ? std::string(Node.child_value()) : Values.ValueOf(Node, Record);
+				Part.Text = std::move(Said.Words);
 				Part.Heading = bParagraph || Node.attribute("nolabel").as_bool() ? std::string() : LabelOf(Node, ClassOf(Record));
 				const bool bAny = !Part.Text.empty();
 				Keep(std::move(Part), bAny);

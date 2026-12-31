@@ -13,7 +13,7 @@ namespace Strata::Documents
 	void DrawGrid(IPaper& Paper, FPages& Pages, const FGrid& Grid);
 
 	// How much room each needs to begin on a page.
-	double HeadOfTable(const FLookOnPaper& Look) noexcept;
+	double HeadOfTable(IPaper& Paper, FPages& Pages, const FPart& Part);
 	double HeadOfGrid(IPaper& Paper, const FPages& Pages, const FGrid& Grid);
 
 } // namespace Strata::Documents

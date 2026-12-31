@@ -53,6 +53,9 @@ namespace Strata::Documents
 	};
 	void AddSentence(IPaper& Paper, const FSentence& Sentence, const FTextStyle& Plain, const FLineRoom& Room, FStrips& Out);
 
+	// What stands for a number that has no room in a line so wide: "###", or as many of them as fit. A part of it would read as another.
+	std::string MarksWithin(IPaper& Paper, const FTextStyle& Style, double Width);
+
 	// A column of strips, and where it stands on the page.
 	struct FStripColumn
 	{

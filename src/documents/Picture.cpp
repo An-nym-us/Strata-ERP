@@ -22,6 +22,7 @@ namespace Strata::Documents
 	namespace
 	{
 
+		constexpr std::string_view PngBeginning = "\x89PNG\r\n\x1a\n", JpegBeginning = "\xFF\xD8";
 		constexpr uint32_t MostAcross = 4096; // points on a side
 		// Points across in the file: a logo is at the most half as wide as the page, so these, and its rows (RowsOfLogo), are as many as the
 		// best printers put there.
@@ -266,13 +267,18 @@ namespace Strata::Documents
 
 	} // namespace
 
+	bool BeginsAsPicture(std::string_view Bytes) noexcept
+	{
+		return Bytes.starts_with(PngBeginning) || Bytes.starts_with(JpegBeginning);
+	}
+
 	std::optional<FPicture> ReadPicture(std::string_view Bytes, uint32_t MostRows)
 	{
-		if (Bytes.starts_with("\x89PNG\r\n\x1a\n"))
+		if (Bytes.starts_with(PngBeginning))
 		{
 			return ReadPng(Bytes, MostRows);
 		}
-		return Bytes.starts_with("\xFF\xD8") ? ReadJpeg(Bytes) : std::nullopt;
+		return Bytes.starts_with(JpegBeginning) ? ReadJpeg(Bytes) : std::nullopt;
 	}
 
 } // namespace Strata::Documents

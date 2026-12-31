@@ -5,6 +5,7 @@
 #include "access/Access.h"
 #include "basics/PythonText.h"
 #include "basics/Values.h"
+#include "basics/WorkMeasure.h"
 #include "models/Field.h"
 #include "models/ModelClass.h"
 #include "records/Environment.h"
@@ -16,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Strata::Documents
 {
@@ -25,23 +27,34 @@ namespace Strata::Documents
 
 		using Core::ClassOf;
 
-		// A value of a condition, as the search takes it. The texts stay where `Said` has them.
-		FValue ValueSaid(const Core::FPythonValue& Said)
+		// A value of a condition, as the search takes it: False and None are nothing. The texts stay where `Said` has them. None at all for
+		// what is no single value, as a list.
+		std::optional<FValue> ValueSaid(const Core::FPythonValue& Said)
 		{
 			using FPythonValue = Core::FPythonValue;
 			if (Said.Kind == FPythonValue::Str)
 			{
-				return std::string_view(Said.Text);
+				return FValue(std::string_view(Said.Text));
 			}
 			if (Said.Kind == FPythonValue::Int)
 			{
-				return Said.Number;
+				return FValue(Said.Number);
 			}
 			if (Said.Kind == FPythonValue::Float)
 			{
-				return Said.Real;
+				return FValue(Said.Real);
 			}
-			return Said.Kind == FPythonValue::Bool && (Said.Number != 0) ? FValue(true) : FValue();
+			if (Said.Kind == FPythonValue::Bool)
+			{
+				return Said.Number != 0 ? FValue(true) : FValue();
+			}
+			return Said.Kind == FPythonValue::None ? std::optional(FValue()) : std::nullopt;
+		}
+
+		// Whether anything of a field may be said or asked: no secret is, and what is not for whoever prints.
+		bool IsShown(const FRecordset& Record, const Core::FModelClass* Model, const Core::FField& Field)
+		{
+			return !HasFlag(Field.Flags, ST_FF_SECRET) && Core::FieldShownThrough(Record.Env().Raw(), Model, Field);
 		}
 
 		// Whether whoever prints may read any record a link leads to: of a model they have no right to, not even the names of its
@@ -70,7 +83,7 @@ namespace Strata::Documents
 			{
 				return true;
 			}
-			if (!Core::FieldShownThrough(Record.Env().Raw(), Model, *Field))
+			if (!IsShown(Record, Model, *Field))
 			{
 				return false;
 			}
@@ -112,7 +125,33 @@ namespace Strata::Documents
 		return Field == nullptr || Record.IsEmpty() ? FValue() : Record.Get(Core::NameToText(Field->Name));
 	}
 
-	FPlace FollowPath(const FRecordset& Of, std::string_view Path)
+	bool FSeenRecords::Sees(const FRecordset& Records)
+	{
+		const std::vector<st_id> Ids = Records.Ids();
+		if (std::ranges::all_of(Ids, [&](st_id Id)
+		{ return Known.contains({Records.Env().Raw(), ClassOf(Records), Id}); }))
+		{
+			return true;
+		}
+		const bool bAll = Records.Seen().Num() == Records.Num();
+		if (bAll)
+		{
+			Know(Records); // untested: only spares asking again
+		}
+		return bAll;
+	}
+
+	void FSeenRecords::Know(const FRecordset& Seen)
+	{
+		Core::FWorkMeasure::CountAnswer(Seen.Num() * 64); // the place of each in the list
+		for (const st_id Id : Seen.Ids())
+		{
+			Known.emplace(Seen.Env().Raw(), ClassOf(Seen), Id);
+		}
+	}
+
+	// review: `Seen` spares asking the rules again for a record, never the check of a field or of the right to its model
+	FPlace FollowPath(const FRecordset& Of, std::string_view Path, FSeenRecords& Seen)
 	{
 		FRecordset Record = Of;
 		for (std::string_view Rest = Path;;)
@@ -120,8 +159,8 @@ namespace Strata::Documents
 			const size_t DotAt = std::min(Rest.find('.'), Rest.size());
 			const Core::FModelClass* const Model = ClassOf(Record);
 			const Core::FField* const Field = FieldOf(Model, Rest.substr(0, DotAt));
-			const bool bShown = Field != nullptr && !HasFlag(Field->Flags, ST_FF_SECRET) && Core::FieldShownThrough(Record.Env().Raw(), Model, *Field);
-			if (!bShown || Record.Seen().Num() != Record.Num() || (DotAt < Rest.size() && (Field->Type != ST_F_MANY2ONE || !MayFollow(Record, *Field))))
+			const bool bShown = Field != nullptr && IsShown(Record, Model, *Field);
+			if (!bShown || !Seen.Sees(Record) || (DotAt < Rest.size() && (Field->Type != ST_F_MANY2ONE || !MayFollow(Record, *Field))))
 			{
 				return {.Record = Record, .Field = nullptr};
 			}
@@ -143,7 +182,8 @@ namespace Strata::Documents
 			const std::string Way = One.Items.size() == 3 ? One.Items.at(1).Text : std::string();
 			static constexpr auto Ways = FixedMap<std::string_view, st_op>({{"=", ST_EQ}, {"!=", ST_NE}, {">", ST_GT}, {"<", ST_LT}, {">=", ST_GE}, {"<=", ST_LE}});
 			const auto Found = Ways.find(Way);
-			if (Found == Ways.end())
+			const std::optional<FValue> Value = One.Items.size() == 3 ? ValueSaid(One.Items.at(2)) : std::nullopt;
+			if (Found == Ways.end() || !Value)
 			{
 				throw FError(std::string("a document's domain is a list of conditions like ('state', '=', 'draft'), which '") + Written + "' is not");
 			}
@@ -151,7 +191,7 @@ namespace Strata::Documents
 			{
 				return std::nullopt;
 			}
-			Domain = Domain && FDomain{{.Field = One.Items.at(0).Text, .OperatorCode = Found->second, .Value = ValueSaid(One.Items.at(2))}};
+			Domain = Domain && FDomain{{.Field = One.Items.at(0).Text, .OperatorCode = Found->second, .Value = *Value}};
 		}
 		return Domain;
 	}

@@ -164,6 +164,12 @@ namespace
 			// Lines of the sentence's own end where it says; one of nothing has its place.
 			const std::string Ends = Column({Words({Plain("a\n\nb")})});
 			CHECK(HasPart(Ends, "40.0 9.5 #21262e \"a\"") && HasPart(Ends, "66.6 9.5 #21262e \"b\""));
+			// However a line ends in what somebody typed, it ends once.
+			for (const char* End : {"\n", "\r\n", "\r"})
+			{
+				const std::string Typed = Column({Words({Plain(std::string("a") + End + "b" + End)})});
+				CHECK(CountOf(Typed, "write") == 2 && HasPart(Typed, "40.0 9.5 #21262e \"a\"") && HasPart(Typed, "53.3 9.5 #21262e \"b\""));
+			}
 		});
 		Run("documents: words stand in the middle and at the right, lean, are underlined, and have a colour and a ground", []
 		{
@@ -264,6 +270,8 @@ namespace
 			CHECK(HasPart(Bare({Head, Beside({{Pictured(1, 60000, 3400, 3400)}})}), "page 1 write"));
 			CHECK_EQ(PagesOf({Lines(1), Break(), Break(), Lines(1), Break()}), size_t{2}); // nothing follows the last one
 			CHECK(HasPart(Bare({Lines(1), Break(), Break(), Lines(1), Break()}), "page 2 write 0.0 10.0"));
+			CHECK_EQ(PagesOf({Break(), Break(), Lines(1)}), size_t{1}); // nor does the first part of all end a page
+			CHECK_EQ(PagesOf({Break(), Lines(1), Break(), Lines(1)}), size_t{2});
 		});
 		Run("documents: a note has its ground and edge on every page it is on", []
 		{
@@ -337,6 +345,43 @@ namespace
 			Draw(Small, Few, Company, {}, "Page {0} / {1}");
 			CHECK(Small.Count <= 4 && CountOf(Small.Notes, "\"x\"") == 9);
 		});
+		Run("documents: a low and wide sheet has room for a few lines on every page, in every look", []
+		{
+			const FSender Company{.Name = "Northwind", .Tagline = "Boats", .Lines = {"12 Harbour Road", "Portland", "Telephone 1"}, .Footer = "Bank\nAccount"};
+			for (const char* Name : {"light", "boxed", "bold", "striped"})
+			{
+				for (const double Width : {142.0, 567.0, 1701.0})
+				{
+					FDocument Low;
+					Low.Title = "T";
+					Low.Addressee = {"Bob", "8 Long Street", "Paris"};
+					Low.Parts = {Lines(30)};
+					FNotedPaper Paper(Width, 142);
+					Draw(Paper, Low, Company, {.Name = Name}, "Page {0} / {1}");
+					CHECK_EQ(CountOf(Paper.Notes, "\"x\""), size_t{30});
+					CHECK(Paper.Count <= 14); // three lines on each but the first two
+					CHECK_EQ(Outside(Paper.Notes, Width, 142), std::string());
+					// The tails of the last line in the foot are on the paper, too.
+					const size_t Last = Paper.Notes.find("\"Account\"");
+					double X = 0;
+					double Y = 0;
+					std::istringstream(Paper.Notes.substr(Last == std::string::npos ? Paper.Notes.size() : Paper.Notes.rfind("write", Last) + 6)) >> X >> Y;
+					CHECK(Width < 500 ? Y < 142 : Y > 100 && Y < 139);
+				}
+				for (const char* Code : {"", "123"})
+				{ // with nobody to write to, the title is on the first page
+					FDocument Low;
+					Low.Title = "T";
+					Low.Barcode = Code;
+					Low.Parts = {Lines(1)};
+					FNotedPaper Paper(567, 142);
+					Draw(Paper, Low, Company, {.Name = Name}, "Page {0} / {1}");
+					const size_t Title = Paper.Notes.find("\"T\"");
+					CHECK(Title != std::string::npos && Paper.Notes.substr(Paper.Notes.rfind("page ", Title)).starts_with("page 1 "));
+					CHECK_EQ(Outside(Paper.Notes, 567, 142), std::string());
+				}
+			}
+		});
 	}
 
 	void PictureTests()
@@ -396,6 +441,35 @@ namespace
 			for (const double Height : {5.0, 20.0, 30.0, 60.0, 90.0})
 			{
 				CHECK_EQ(Outside(On(Parts, Height), 160, Height), std::string());
+			}
+			// A number too wide for the label is not cut into another one.
+			FRun Long = Plain(std::string(60, '1'));
+			Long.bNumber = true;
+			const std::string Marked = On({Beside({{Words({Plain("a "), Long})}})}, 180);
+			CHECK(HasPart(Marked, "\"a ###\"") && !HasPart(Marked, "11"));
+			Long.Text = "11";
+			CHECK(HasPart(On({Beside({{Words({Plain("a "), Long})}})}, 180), "\"a 11\""));
+			// A line and a place to sign, as far as there is room; what follows stands below them.
+			FBlock Rule;
+			Rule.Kind = FBlock::EKind::Rule;
+			Rule.Color = FColor{.Red = 1};
+			FBlock Sign = Words({Plain("us")});
+			Sign.Kind = FBlock::EKind::Signature;
+			const std::vector<FPart> Lined{Beside({{Words({Plain("a")}), Rule, Sign, Words({Plain("b")})}})};
+			const std::string Drawn = On(Lined, 180);
+			CHECK(CountOf(Drawn, " line 5.0") == 2 && HasPart(Drawn, "#ff0000") && Drawn.find("\"a\"") < Drawn.find("line") && Drawn.find("\"us\"") > Drawn.rfind("line") && Drawn.find("\"b\"") > Drawn.find("\"us\""));
+			const auto PlaceOfLine = [&](size_t From)
+			{
+				double X = 0;
+				double Y = 0;
+				std::istringstream(Drawn.substr(Drawn.find(" line ", From) + 6)) >> X >> Y;
+				return Y;
+			};
+			CHECK(PlaceOfLine(Drawn.find("#ff0000")) - PlaceOfLine(0) > 20);              // room to sign in
+			CHECK(!HasPart(On(Lined, 5), "line") && CountOf(On(Lined, 28), "line") == 1); // a place to sign needs more room than a line
+			for (const double Height : {5.0, 20.0, 28.0, 30.0, 60.0, 90.0})
+			{
+				CHECK_EQ(Outside(On(Lined, Height), 160, Height), std::string());
 			}
 			FPart Grid;
 			Grid.Kind = FPart::EKind::Grid;
@@ -475,6 +549,72 @@ namespace
 			Narrow.Bands = {{.Before = 1, .Cells = {"Sum", "123456.00"}}};
 			const std::string Without = Bare({Narrow});
 			CHECK(HasPart(Without, "bold \"Sum\"") && !HasPart(Without, "bold \"1"));
+		});
+		Run("documents: a number is written whole or not at all, in a line of the table as in a sum", []
+		{
+			// Letters are 4.75 wide, and 12 of a column are white: 60 points hold ten letters, 48 seven and 30 three.
+			const auto With = [](double Share, const std::string& Said, const std::string& Sum)
+			{
+				FPart Out = Table(1);
+				Out.Columns.at(1).Label = "P";
+				Out.Columns.at(1).Share = Share;
+				Out.Rows.at(0).at(1) = Said;
+				Out.Bands = {{.Before = 1, .Cells = {"", Sum}}};
+				return Bare({Out});
+			};
+			const std::string Fits = With(15, "1,234.50", "7,890.50");
+			CHECK(HasPart(Fits, "\"1,234.50\"") && HasPart(Fits, "bold \"7,890.50\"") && !HasPart(Fits, "#\""));
+			const std::string Cut = With(12, "1,234.50", "7,890.50");
+			CHECK(CountOf(Cut, "\"###\"") == 2 && !HasPart(Cut, "1,2") && !HasPart(Cut, ".50") && !HasPart(Cut, "7,8"));
+			CHECK_EQ(Outside(Cut, 400, 420), std::string());
+			// The words of a sum stand above it, and what stands for nothing is no number.
+			const std::string Named = With(15, "none at all", "Total 7,890.50");
+			CHECK(HasPart(Named, "bold \"Total\"") && HasPart(Named, "bold \"7,890.50\"") && HasPart(Named, "\"none at\"") && HasPart(Named, "\"all\""));
+			// With more words than two lines hold there is no room for the number either.
+			const std::string Wordy = With(15, "1", "The total of all 7,890.50");
+			CHECK(CountOf(Wordy, "bold \"###\"") == 1 && !HasPart(Wordy, "7,8") && !HasPart(Wordy, "bold \"The"));
+			CHECK(HasPart(With(1, "12", "34"), "\"#\"")); // where one mark alone has room
+			// Words alone below a narrow column of numbers are no number without room.
+			FPart Counted = Table(1);
+			Counted.Columns.at(0) = {.Label = "N", .bRight = true, .Share = 5};
+			Counted.Rows = {{"1", "12"}};
+			Counted.Bands = {{.Before = 1, .Cells = {"Total", "34"}}};
+			const std::string Below = Bare({Counted});
+			CHECK(!HasPart(Below, "#\"") && HasPart(Below, "bold \"34\"") && !HasPart(Below, "bold \"T"));
+		});
+		Run("documents: the heading of a narrow column goes on in more lines, all in its own", []
+		{
+			const auto With = [](const std::string& Label, size_t Rows, double Width = 400, double Height = 420)
+			{
+				FPart Out = Table(Rows);
+				Out.Columns.at(0) = {.Label = Label, .Share = 15};
+				return Bare({Out}, Width, Height);
+			};
+			const std::string One = With("What", 1);
+			CHECK(HasPart(One, "write 7.0 43.9 8.5 #1f4f78 bold \"What\"") && HasPart(One, "line 0.0 51.9"));
+			// 48 points hold eleven letters of 8.5.
+			const std::string Three = With("Quantity in stock", 1);
+			CHECK(HasPart(Three, "43.9 8.5 #1f4f78 bold \"Quantity in\"") && HasPart(Three, "55.8 8.5 #1f4f78 bold \"stock\"") && HasPart(Three, "line 0.0 63.8"));
+			const std::string Long = With(std::string(5000, 'w'), 40);
+			CHECK(HasPart(Long, "bold \"" + std::string(11, 'w') + "\"") && !HasPart(Long, std::string(12, 'w')) && Outside(Long, 400, 420).empty());
+			// Never so many that a page has no room for a line of the table.
+			const std::string Low = With(std::string(5000, 'w'), 9, 400, 60);
+			CHECK_EQ(Outside(Low, 400, 60), std::string());
+			CHECK_EQ(CountOf(Low, "\"row"), size_t{9});
+			// Nor does it leave a page that has just begun with nothing on it, where it wants more room than any has.
+			FPart Deep = Table(1);
+			Deep.Columns.at(0) = {.Label = std::string(5000, 'w'), .Share = 15};
+			FNotedPaper Paper(400, 70);
+			DrawBare(Paper, {Lines(1), Break(), Deep});
+			CHECK(Paper.Count == 2 && HasPart(Paper.Notes, "page 2 write 7.0"));
+			for (size_t Above = 15; Above < 28; ++Above)
+			{ // the headings, however deep, are on the page of the first line
+				FPart Next = Table(1);
+				Next.Columns.at(0) = {.Label = std::string(5000, 'w'), .Share = 15};
+				const std::string Notes = Bare({Lines(Above), Next});
+				CHECK(HasPart(Notes, "page 1 line") == HasPart(Notes, "page 1 write 7.0") && Outside(Notes, 400, 420).empty() && PagesIn(Notes) <= 2);
+				CHECK_EQ(CountOf(Notes, "bold \"0\"") + CountOf(Notes, std::string(11, 'w')), size_t{3});
+			}
 		});
 		Run("documents: a table of the layout's own is as wide as the page, and cut only between lines", []
 		{
@@ -647,8 +787,8 @@ namespace
 		return Out;
 	}
 
-	// The text a code holds, or what is wrong with it.
-	std::string ReadBack(const FSquareCode& Code)
+	// Which of the eight patterns lies over the points of a code; none where what it says of itself is wrong.
+	std::optional<uint32_t> WayOf(const FSquareCode& Code)
 	{
 		static constexpr std::array<uint32_t, 8> Formats{{0x5412, 0x5125, 0x5E7C, 0x5B4B, 0x45F9, 0x40CE, 0x4F97, 0x4AA0}}; // of level M
 		uint32_t Format = 0;
@@ -660,13 +800,21 @@ namespace
 			Again |= (Bit < 8 ? Code.IsDark(Code.Side - 1 - Bit, 8) : Code.IsDark(8, Code.Side - 15 + Bit)) ? 1U << Bit : 0U;
 		}
 		const auto Found = std::ranges::find(Formats, Format);
-		if (Found == Formats.end() || Format != Again || !Code.IsDark(8, Code.Side - 8))
+		const bool bWrong = Found == Formats.end() || Format != Again || !Code.IsDark(8, Code.Side - 8);
+		return bWrong ? std::nullopt : std::optional(NumberAs<uint32_t>(Found - Formats.begin()));
+	}
+
+	// The text a code holds, or what is wrong with it.
+	std::string ReadBack(const FSquareCode& Code)
+	{
+		const std::optional<uint32_t> Way = WayOf(Code);
+		if (!Way)
 		{
 			return "no format";
 		}
 		const uint32_t Size = (Code.Side - 17) / 4;
 		const FKnownSize Known = KnownSize(Size);
-		const std::vector<uint32_t> Bytes = BytesOn(Code, NumberAs<uint32_t>(Found - Formats.begin()));
+		const std::vector<uint32_t> Bytes = BytesOn(Code, *Way);
 		if (Bytes.size() != Known.Bytes)
 		{
 			return "of another size";
@@ -745,6 +893,18 @@ namespace
 			CHECK(MustBeThere(SquareCodeOf(std::string(14, 'x'))).Side == 21 && MustBeThere(SquareCodeOf(std::string(15, 'x'))).Side == 25);
 			CHECK(MustBeThere(SquareCodeOf(std::string(180, 'x'))).Side == 53 && MustBeThere(SquareCodeOf(std::string(181, 'x'))).Side == 57 && MustBeThere(SquareCodeOf(std::string(213, 'x'))).Side == 57 && MustBeThere(SquareCodeOf(std::string(214, 'x'))).Side == 61);
 			CHECK(!SquareCodeOf("") && !SquareCodeOf(std::string(601, 'x')) && SquareCodeOf(std::string(600, 'x')));
+		});
+		Run("documents: a square code can be read under each of the eight patterns", []
+		{
+			std::array<size_t, 8> Seen{};
+			for (uint32_t Number = 0; Number < 600; ++Number)
+			{
+				const std::string Text = std::to_string(Number * 7919);
+				const FSquareCode Code = MustBeThere(SquareCodeOf(Text));
+				CHECK_EQ(ReadBack(Code), Text);
+				++Seen.at(MustBeThere(WayOf(Code)));
+			}
+			CHECK_EQ(std::ranges::count(Seen, size_t{0}), std::ptrdiff_t{0});
 		});
 		Run("documents: a square code has its corners, its marks and the number of its size where the standard has them", []
 		{

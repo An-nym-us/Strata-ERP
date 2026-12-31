@@ -47,12 +47,17 @@ namespace Strata::Documents
 	// A PNG or a JPEG, as far as they are read here; nothing for anything else, or one that is broken or too large. A PNG of more
 	// than `MostRows` is made smaller.
 	std::optional<FPicture> ReadPicture(std::string_view Bytes, uint32_t MostRows = RowsOfLogo);
+	// Whether a file with these first eight bytes may be one of them.
+	bool BeginsAsPicture(std::string_view Bytes) noexcept;
 
 	enum class ELetters : uint8_t
 	{
 		Sans,
 		Serif
 	};
+
+	// How many bytes the end of a line takes with which a text begins: "\r\n" is one end, and so is each of the two alone.
+	size_t SizeOfLineEnd(std::string_view Text) noexcept;
 
 	struct IPaper
 	{

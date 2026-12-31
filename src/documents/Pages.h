@@ -40,6 +40,7 @@ namespace Strata::Documents
 		const FShape Shape;
 		const double Side, Right, Inside; // the margin, the right end, and what is between
 		const FTextStyle Plain{.Size = 9.5, .bBold = false, .Color = Ink}, Bold{.Size = 9.5, .bBold = true, .Color = Ink}, Small{.Size = 8, .bBold = false, .Color = Quiet};
+		const double Edge;               // the margin above and below, as the layout asks for it or beside the page
 		const double Above, Foot, Under; // where a page begins, where its foot does, and where the writing has to end
 
 		[[nodiscard]] FTextStyle InPrimary(double Size) const noexcept

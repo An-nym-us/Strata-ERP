@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace Strata::Documents
 {
@@ -26,6 +27,18 @@ namespace Strata::Documents
 		int64_t Whole = 0, Fraction = 0; // the second in parts of 10^15, on the same side of 0 as the first or not
 	};
 
+	bool IsNumber(const Core::FField& Field) noexcept;
+	std::string_view WidgetOf(const pugi::xml_node& Node);
+	// Whether a <field> is to be drawn as bars.
+	bool IsBarcode(const pugi::xml_node& Node);
+
+	// What a <field> shows, and whether that only stands there for nothing (empty="…"): then it is no number and no code.
+	struct FSaid
+	{
+		std::string Words{};
+		bool bStandsIn = false;
+	};
+
 	class FValueWords
 	{
 	public:
@@ -38,7 +51,14 @@ namespace Strata::Documents
 		~FValueWords() = default;
 
 		// What a <field> shows of a record; nothing where whoever prints may not see it, or where the app that had the field is gone.
+		[[nodiscard]] FSaid SaidOf(const pugi::xml_node& Node, const FRecordset& Of) const;
+		// The words of that alone.
 		[[nodiscard]] std::string ValueOf(const pugi::xml_node& Node, const FRecordset& Of) const;
+
+		// Where a path leads from a record (FollowPath), each record on the way asked for once in this document.
+		[[nodiscard]] FPlace PlaceOf(const FRecordset& Of, std::string_view Path) const;
+		// The rows of a table, of which it is known that whoever prints sees them.
+		void KnowSeen(const FRecordset& Rows) const;
 
 		// The currency an amount is said in, none for a plain number: the document's own for a field of the record or the line that is
 		// said to be money, and that of the record at the end of a path.
@@ -50,6 +70,7 @@ namespace Strata::Documents
 
 	private:
 		const FRecordset Document, Currency;
+		mutable FSeenRecords Seen{}; // only spares asking again
 
 		[[nodiscard]] std::string WidgetSaid(const pugi::xml_node& Node, const FPlace& At, const std::string& Words) const;
 	};
