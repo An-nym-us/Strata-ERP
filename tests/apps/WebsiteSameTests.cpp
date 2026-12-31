@@ -73,7 +73,8 @@ namespace
 			All["header"].update(ParseJson(R"({"label": "Write to us", "to": "/site/rides#s1"})"));
 			All["menu"] = ParseJson(R"([{"id": "m1", "title": "Rides", "to": "/site/tours?from=menu"}, {"id": "m2", "title": "More", "to": "", "list": [
 				{"id": "m3", "title": "Hidden", "to": "/site/hidden/"}, {"id": "m4", "title": "Outside", "to": "https://example.com/site/rides"}]}])");
-			All["footer"] = PageOf(ParseJson(R"([{"type": "words", "text": [{"t": "Find us", "to": "/site/rides"}]}])"))["sections"];
+			const FJsonDoc Below = PageOf(ParseJson(R"([{"type": "words", "text": [{"t": "Find us", "to": "/site/rides"}]}])"));
+			All["footer"] = Below.at("sections");
 			All["texts"] = ParseJson(R"({"fr": {"Rides": "Balades", "Find us": "Nous trouver"}})");
 			Share(All, 0);
 			FJsonDoc Every = PageOf(EveryPiece());

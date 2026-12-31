@@ -489,7 +489,8 @@ namespace
 			{"id": "m4", "title": "Entry all gone", "to": "", "list": [{"id": "m5", "title": "Entry below", "to": "/site/ride/"}]},
 			{"id": "m6", "title": "Entry some left", "to": "", "list": [{"id": "m7", "title": "Entry kept", "to": "/site/open"}, {"id": "m8", "title": "Entry gone", "to": "/site/ride"}]},
 			{"id": "m9", "title": "Entry later", "to": "/site/later"}, {"id": "m10", "title": "Entry open", "to": "/site/open"}, {"id": "m11", "title": "Entry nowhere", "to": "/site/nowhere"}])");
-		All["footer"] = PageOf(ParseJson(R"([{"type": "words", "text": [{"t": "Below", "to": "/site/ride#below"}]}])"))["sections"];
+		const FJsonDoc Below = PageOf(ParseJson(R"([{"type": "words", "text": [{"t": "Below", "to": "/site/ride#below"}]}])"));
+		All["footer"] = Below.at("sections");
 		return All;
 	}
 	// The titles of the entries a menu shows.
