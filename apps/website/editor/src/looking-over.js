@@ -19,7 +19,7 @@ export function lookingOver(site) {
   // [{ icon, said, go }, ...]; without `go` it is about the page as a whole.
   function found() {
     const { page: { content: page }, shared: { content: shared } } = site.draft
-    const all = checkPage({ sections: page.sections, footer: shared.footer, above: shared, pages: site.pages, open: site.page?.id, texts: { page: page.texts, shared: shared.texts }, nameOf: site.nameOf, kinds: site.kinds, addresses: site.kit?.addresses, covers: site.covers, noLongerReading })
+    const all = checkPage({ sections: page.sections, footer: shared.footer, above: shared, pages: site.pages, open: site.page?.id, texts: { page: page.texts, shared: shared.texts }, nameOf: site.nameOf, kinds: site.kinds, addresses: site.kit?.addresses, covers: site.covers, roles: site.keptTo ? site.keptTo.length : null, own: site.own, noLongerReading })
     return all.map((one) => ({ icon: one.icon, said: one.said, go: wayTo(one) }))
   }
   // For the panel, which shows what is known now, and the rest once it came: who may read messages is asked where a form tells somebody.

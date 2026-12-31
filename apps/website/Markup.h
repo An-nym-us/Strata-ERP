@@ -27,6 +27,7 @@ namespace Website
 	{
 		FTheme Theme;
 		bool bForEditor = false;                          // whether sections, pieces and words are marked for the editor to find them
+		bool bForPeople = false;                          // whether it is a private page, whose forms are sent by the person who logged in
 		bool bFromTheRight = false;                       // whether the language of the page is written so
 		const Studio::FDocument* Page;                    // the content of the page
 		std::string_view Path;                            // where the page stands

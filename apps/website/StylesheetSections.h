@@ -83,6 +83,14 @@ body:not(.arranged) .drift-much .backdrop{top:-30%;height:160%;--way:18.7%}}}
 @keyframes drift{from{transform:translateY(calc(var(--way)*-1))}to{transform:translateY(var(--way))}}
 )css";
 
+	// Where there is no page, but one for people who log in could be (DrawDoor in Render.cpp): the words wait a moment for what the
+	// script is told, so that nobody who may open the page reads first that there is none. They show without the script too.
+	inline constexpr std::string_view DoorStyles = R"css(.door{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:12px 20px;padding:28px}
+.door .button{align-self:center}
+main:has(>.door){animation:shown 0s .6s both}
+@keyframes shown{from{visibility:hidden}}
+)css";
+
 	// The pieces of a section, or one of them, come into view once, when the script has seen them (`seen`). It says `runs` as
 	// soon as it looks after them; where it does not come, everything shows after three seconds, and without scripts at once.
 	inline constexpr std::string_view ArrivalStyles = R"css([class*=" appear-"]{--up:0px;--across:0px;--size:1;--much:1;--after:0}

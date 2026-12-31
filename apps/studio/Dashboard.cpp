@@ -377,11 +377,12 @@ namespace
 		const FRecordset Had = Dashboard.Related("menu_id");
 		const bool bKeepsNumber = !Had.IsEmpty() && !bNumberAnew && !Studio::IsOrdered(Content);
 		const st_id Action = Studio::KeepRecord(Dashboard.Related("action_id"), System.Vals({{"name", Name}, {"tag", Tag}}), std::array<std::string_view, 2>{{"name", "tag"}});
+		const FValue Number = bKeepsNumber ? Had.Get("sequence") : FValue(Standings.NumberOf(Dashboard));
 		const FVals Wanted = System.Vals({{"name", Name},
 		                                  {"parent_id", Above ? FValue::Ref(Above) : FValue()},
 		                                  {"action", "ir.actions.client," + std::to_string(Action)},
 		                                  {"web_icon", Above ? FValue() : FValue("studio,static/app-chart.svg")},
-		                                  {"sequence", bKeepsNumber ? Had.Get("sequence") : FValue(Standings.NumberOf(Dashboard))},
+		                                  {"sequence", Number},
 		                                  {"active", true}});
 		const st_id Menu = Studio::KeepWithRoles(Had, Wanted, std::array<std::string_view, 6>{{"name", "parent_id", "action", "web_icon", "sequence", "active"}}, Roles);
 		Studio::WriteWhatDiffers(Dashboard, System.Vals({{"action_id", FValue::Ref(Action)}, {"menu_id", FValue::Ref(Menu)}}), std::array<std::string_view, 2>{{"action_id", "menu_id"}});

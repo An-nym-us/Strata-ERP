@@ -5,6 +5,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch,
 import { StudioIcon, attempt, focus, notify, oneAtATime, t, useSide } from 'studio-kit'
 
 import { TYPED, linkOf } from './links.js'
+import { isPrivate, saidOfLock } from './opening.js'
 import { leadsToApp } from './parts.js'
 import { plain } from './runs.js'
 import { isMac } from './word-box.js'
@@ -83,7 +84,12 @@ export default {
       kind.value = typedKind(to)
       text.value = kind.value ? to.replace(TYPED[kind.value].from, '') : ''
     }
-    const pages = computed(() => site.pages.map((page) => [site.addressOf(page), page.is_published ? page.name : `${page.name} (${t('nobody sees it yet')})`]))
+    // A list can only hold words: the lock is a sign among them, and who the page is for stands beside it.
+    const nameIn = (page) => {
+      const notes = [saidOfLock(page), page.is_published ? '' : t('nobody sees it yet')].filter(Boolean).join(', ')
+      return [page.name, ...(isPrivate(page) ? ['\u{1F512}'] : []), ...(notes ? [`(${notes})`] : [])].join(' ')
+    }
+    const pages = computed(() => site.pages.map((page) => [site.addressOf(page), nameIn(page)]))
     const parts = computed(() =>
       site.draft.page.content.sections.map((section, at) => {
         const title = section.items.find((item) => item.type === 'title')

@@ -3,5 +3,5 @@
   "version": "1.0",
   "summary": "Pages for everybody to read, built from sections on a grid, in a look of your own",
   "depends": ["studio", "mail"],
-  "data": ["security/website_security.xml", "security/ir.model.access.csv", "data/website_first.xml", "views/website_screens.xml", "views/website_page_views.xml", "views/website_message_views.xml"]
+  "data": ["security/website_security.xml", "security/ir.model.access.csv", "data/website_first.xml", "views/website_screens.xml", "views/website_open.xml", "views/website_page_views.xml", "views/website_message_views.xml"]
 }

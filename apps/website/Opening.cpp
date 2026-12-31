@@ -85,6 +85,12 @@ FDomain Website::PrivatePages()
 	return {{.Field = "opens", .OperatorCode = ST_NE, .Value = ForEverybody}};
 }
 
+bool Website::IsAnyPrivate(const FEnv& Env)
+{
+	const FDomain Published = PrivatePages() && FDomain{{.Field = "is_published", .OperatorCode = ST_EQ, .Value = true}};
+	return Base::SearchCount(Env.Sudo()["website.page"], Published) > 0; // access: only whether there is one, never which
+}
+
 // review: everything that keeps a private page from somebody goes through here. It is asked with the person's own rights, whatever
 // the caller works with: the system is said to have every role.
 bool Website::MayOpen(const FEnv& Asking, const FRecordset& Page)

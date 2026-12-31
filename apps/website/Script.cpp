@@ -2,13 +2,15 @@
 // two pictures compared, a film or a map once somebody asks for it, a countdown, numbers that count up, words that are typed
 // out, sections and pieces that come into view when they are first seen, sections that open as a window, and a notice that can
 // be closed; ScriptPictures.h has what it does for pictures that open large, ScriptForms.h for forms, and ScriptParts.h for
-// what other apps bring. Before all of that it leads who comes for the first time to the language of their browser: chosen here and not by the
-// server, so that an address answers everybody the same. It sends nothing but forms, once they are filled in, and the lists
+// what other apps bring. Before all of that ScriptOpening.h asks for a private page where there is none for everybody, and who
+// comes for the first time is led to the language of their browser: chosen here and not by the server, so that an address
+// answers everybody the same. It sends nothing but forms, once they are filled in, and the lists
 // other apps have it keep, to have them drawn. It keeps which notice and which windows were closed, which language somebody
 // reads, and those lists with a number for what was sent of them. The ready page on privacy tells visitors just this
 // (editor/src/legal-pages.js): what a page keeps, sends or opens elsewhere is changed there too.
 #include "Script.h"
 #include "ScriptForms.h"
+#include "ScriptOpening.h"
 #include "ScriptParts.h"
 #include "ScriptPictures.h"
 #include "Strata/Sdk.h"
@@ -344,14 +346,14 @@ addEventListener('keydown', (event) => {
 })
 )js";
 	constexpr std::string_view Ending = "})()\n";
-	constexpr size_t WholeLength = EveryPage.size() + Website::PictureScript.size() + Website::FormScript.size() + Website::PartScript.size() + Ending.size();
+	constexpr size_t WholeLength = Website::OpeningScript.size() + EveryPage.size() + Website::PictureScript.size() + Website::FormScript.size() + Website::PartScript.size() + Ending.size();
 
 	// All of it as one text, joined while the program is built.
 	consteval std::array<char, WholeLength> Joined()
 	{
 		std::array<char, WholeLength> Out{};
 		size_t Written = 0;
-		for (const std::string_view Part : std::to_array<std::string_view>({EveryPage, Website::PictureScript, Website::FormScript, Website::PartScript, Ending}))
+		for (const std::string_view Part : std::to_array<std::string_view>({Website::OpeningScript, EveryPage, Website::PictureScript, Website::FormScript, Website::PartScript, Ending}))
 		{
 			std::ranges::copy(Part, Strata::TListView<char>(Out).subspan(Written).first(Part.size()).begin());
 			Written += Part.size();

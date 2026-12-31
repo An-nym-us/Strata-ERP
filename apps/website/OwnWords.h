@@ -65,7 +65,12 @@ namespace Website
 		Thanks,
 		NothingSaid,
 		TooMuch,
-		NewTab, // read out behind a link that opens one
+		NewTab,        // read out behind a link that opens one
+		SomeForPeople, // where there is no page: who logs in may find one (ScriptOpening.h)
+		LogIn,
+		NothingForYou, // {0}: the name of whoever is logged in
+		LogInAsOther,
+		NotLookedUp,
 		Count
 	};
 

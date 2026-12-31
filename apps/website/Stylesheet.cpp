@@ -247,6 +247,7 @@ mark{padding:0 .1em;background:var(--marked,linear-gradient(transparent 58%,colo
 		To.Append(Website::PaleWordStyles);
 		To.Append(Website::DriftStyles);
 		To.Append(Website::ArrivalStyles);
+		To.Append(Website::DoorStyles);
 		To.Append(Website::BroughtStyles);
 		Places(".after-", "{--after:", "}\n", Website::LongestDelay);
 		To.Append(Frame);

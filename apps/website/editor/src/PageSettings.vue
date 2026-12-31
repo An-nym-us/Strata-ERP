@@ -8,7 +8,9 @@ import DeletePage from './DeletePage.vue'
 import MenuSays from './MenuSays.vue'
 import PictureChoice from './PictureChoice.vue'
 import TranslatePage from './TranslatePage.vue'
+import WhoOpens from './WhoOpens.vue'
 import { newestAnswer } from './answers.js'
+import { isPrivate, whoSees } from './opening.js'
 import { readOld, written } from './site-pages.js'
 
 // Forgets what was typed in the boxes of these keys, where it still says what it said when it was sent (`typed`).
@@ -16,7 +18,7 @@ const forget = (boxes, typed, keys) => keys.filter((key) => boxes[key] === typed
 
 export default {
   name: 'PageSettings',
-  components: { DeletePage, MenuSays, PanelPart, PanelSwitch, PanelText, PictureChoice, StudioIcon, TranslatePage },
+  components: { DeletePage, MenuSays, PanelPart, PanelSwitch, PanelText, PictureChoice, StudioIcon, TranslatePage, WhoOpens },
 
   setup(_props, { expose }) {
     expose({})
@@ -98,7 +100,13 @@ export default {
       const { id } = site.page
       return attempt(async () => (await site.forgetOld(old)) && readAbout(id))
     }
-    return { site, language, found, name, calledBefore, keepName, written, path, moment, about, description, olds, template, keep, keepTemplate, putInFront, leaving, takeDown, isDown, isPast, isNewMoment, keepMoment, forgetMoment, unlist, forgetOld, t }
+    const whoNow = () => {
+      if (site.page.is_published) {
+        return isPrivate(site.page) ? whoSees(site.page) : t('Everybody, without logging in.')
+      }
+      return site.whenSeen() || (isPrivate(site.page) ? t('Nobody yet. Review and publish shows it to those it is for.') : t('Nobody yet. Review and publish shows it to everybody.'))
+    }
+    return { isPrivate, whoNow, site, language, found, name, calledBefore, keepName, written, path, moment, about, description, olds, template, keep, keepTemplate, putInFront, leaving, takeDown, isDown, isPast, isNewMoment, keepMoment, forgetMoment, unlist, forgetOld, t }
   },
 }
 </script>
@@ -112,7 +120,8 @@ export default {
       <MenuSays :page="site.page" :former="calledBefore" />
     </PanelPart>
     <PanelPart :title="t('Who sees it')">
-      <p class="st-hint">{{ site.page.is_published ? t('Everybody, without logging in.') : site.whenSeen() || t('Nobody yet. Review and publish shows it to everybody.') }}</p>
+      <p class="st-hint">{{ whoNow() }}</p>
+      <WhoOpens />
       <div v-if="site.page.is_published" class="st-acts"><a class="st-button" v-bind="site.visitLink(site.page)"><StudioIcon name="eye" />{{ t('Visit it') }}</a>
         <button type="button" class="st-button" @click="takeDown">{{ t('Take it down') }}</button></div>
       <template v-else>
@@ -123,12 +132,15 @@ export default {
           <button type="button" class="st-button" @click="forgetMoment">{{ t('Do not wait') }}</button></div>
       </template>
       <p v-if="!site.page.path" class="st-hint">{{ t('This is the front page: the first thing visitors see.') }}</p>
-      <button v-else-if="site.page.is_published" type="button" class="st-button" @click="putInFront"><StudioIcon name="site" />{{ t('Make it the front page') }}</button>
+      <button v-else-if="site.page.is_published && !isPrivate(site.page)" type="button" class="st-button" @click="putInFront"><StudioIcon name="site" />{{ t('Make it the front page') }}</button>
     </PanelPart>
     <PanelPart v-if="site.languages().length > 1" :title="t('In other languages')">
       <button v-for="one in site.languages().slice(1)" :key="one.code" type="button" class="st-choice" @click="language = one"><StudioIcon name="words" />{{ one.name }}</button>
     </PanelPart>
-    <PanelPart v-if="about" :title="t('Search and sharing')">
+    <PanelPart v-if="isPrivate(site.page)" :title="t('Search and sharing')">
+      <p class="st-hint">{{ t('No search engine and no shared link shows a private page.') }}</p>
+    </PanelPart>
+    <PanelPart v-else-if="about" :title="t('Search and sharing')">
       <PanelText v-model="description" long :label="t('What the page is about')" :placeholder="t('e.g. Guided bicycle tours for families, every weekend from May to October.')" :hint="t('A sentence or two. Search engines and shared links show it below the name.')" />
       <button type="button" class="st-button" :disabled="description.trim() === (site.page.description || '')" @click="keep({description: description.trim()})">{{ t('Keep') }}</button>
       <PictureChoice :label="t('Picture of a shared link')" :model-value="about.picture || ''" none only-added @update:model-value="keep({picture: $event})" />

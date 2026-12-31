@@ -5,16 +5,18 @@
 import { computed, ref } from 'vue'
 import { StudioIcon, notify, t, useLines, useSide } from 'studio-kit'
 
+import PageLock from './PageLock.vue'
 import PieceField from './PieceField.vue'
 import { IS_WIDE, NARROW, TITLE, TO, WIDE } from './menu-fields.js'
 import { MOST_ENTRIES, added, changed, isUnnamed, landsBefore, mayStand, movedTo, nameOfEntry, rowsOf, saidOfMove, without } from './menu-lines.js'
-import { placesToGo, troubleWith } from './page-check.js'
+import { isPrivate } from './opening.js'
+import { pageLedTo, placesToGo, troubleWith } from './page-check.js'
 
 const SAID_FOR = 9 // seconds
 
 export default {
   name: 'MenuLines',
-  components: { PieceField, StudioIcon },
+  components: { PageLock, PieceField, StudioIcon },
   props: { inPanel: Boolean },
 
   setup(props, { expose }) {
@@ -32,11 +34,16 @@ export default {
       const trouble = troubleWith(entry.to || '', around.value)
       return trouble ? t('Leads to {0}', trouble) : entry.to || under ? '' : t('Leads nowhere')
     }
+    // The private page a row leads to: the menu says it only to who may open it, and so on private pages alone. None for any other.
+    const privatePageOf = ({ entry }) => {
+      const page = entry.list?.length ? undefined : pageLedTo(entry.to || '', site.pages)
+      return isPrivate(page) ? page : null
+    }
     const fieldsOf = ({ under, entry }) => {
       const holder = menu.value.find(({ id }) => id === under)
       return holder ? (holder.wide ? WIDE : NARROW).line : [TITLE, entry.list?.length ? IS_WIDE : TO]
     }
-    const rows = computed(() => rowsOf(menu.value).map((row) => ({ ...row, name: nameOfEntry(row.entry), fields: fieldsOf(row), trouble: troubleOf(row), isFull: (row.entry.list || []).length >= NARROW.most })))
+    const rows = computed(() => rowsOf(menu.value).map((row) => ({ ...row, name: nameOfEntry(row.entry), fields: fieldsOf(row), trouble: troubleOf(row), page: privatePageOf(row), isFull: (row.entry.list || []).length >= NARROW.most })))
     const rowOf = (key) => rows.value.find((row) => row.key === key)
     const change = (next, words = '', key = '') => {
       site.setMenu(next, key)
@@ -84,8 +91,9 @@ export default {
         <div v-if="landsAt === at" class="st-line-landing" :class="{under: landing.under}" />
         <div class="ws-line" :class="{under: row.under}" :data-line="row.key" :data-under="row.under || null" :data-of="row.under || row.key">
           <button v-if="rows.length > 1" type="button" class="st-grip" :aria-label="t('Move {0}. The arrow keys move it.', row.name)" @pointerdown="take($event, row.key)" @keydown="press($event, row.key)"><StudioIcon name="grip" :size="14" /></button>
-          <details :open="isOpen(row)"><summary><span class="ws-line-name">{{ row.name }}</span><span v-if="row.trouble" class="ws-trouble">{{ row.trouble }}</span></summary><div class="ws-line-body" :data-field="row.under ? 'list' : null">
+          <details :open="isOpen(row)"><summary><span class="ws-line-name">{{ row.name }}<PageLock v-if="row.page" :page="row.page" /></span><span v-if="row.trouble" class="ws-trouble">{{ row.trouble }}</span></summary><div class="ws-line-body" :data-field="row.under ? 'list' : null">
             <PieceField v-for="field in row.fields" :key="field.key" :data-field="row.under ? null : field.key" everywhere :field="field" :of="row.entry" @set="({more, key}) => set(row.key, more, key)" />
+            <p v-if="row.page" class="st-hint">{{ t('It shows on private pages only. For a way in from everywhere, put a link in the footer or the button at the top.') }}</p>
             <div v-if="!row.under"><span class="st-label">{{ MORE }}</span><button type="button" class="st-button" :disabled="row.isFull" @click="add(row.key)"><StudioIcon name="plus" />{{ t('One more under it') }}</button></div>
           </div></details>
           <span class="ws-line-acts"><button type="button" :title="t('Remove')" @click="remove(row.key)"><StudioIcon name="x" :size="14" /></button></span>

@@ -14,7 +14,7 @@ export default {
     expose({})
     const site = useSide()
     const made = computed(() => props.ready.make())
-    const picture = computed(() => (props.ready.background.startsWith('art:') ? pictureAddress(site.theme(), props.ready.background.slice(4)) : ''))
+    const picture = computed(() => (props.ready.background.startsWith('art:') ? pictureAddress(site.theme(), props.ready.background.slice(4), site.own) : ''))
     const placeOf = (item) => ({ gridColumn: `${item.col} / span ${item.span}`, gridRow: `${item.row} / span ${item.rows}` })
     const drag = (event) => site.sectionDrag && event.pointerType !== 'touch' && takeUp(event, site.sectionDrag(props.ready.make(), props.ready.label))
     return { site, made, picture, placeOf, drag }

@@ -35,7 +35,7 @@ export { useGrid } from '${dragging('on-grid.js')}'
 export { useLines } from '${dragging('dragging-lines.js')}'
 export { barPlace } from '${studioKit('bar-place.js')}'
 export { finds, plainly } from '${studioKit('finding.js')}'
-export const [PanelNumber, PanelPick, PanelSwitch, PanelText, PickList, StudioIcon, ThingBar, ThingMenu] = Array.from({ length: 8 }, () => ({ render: () => null }))
+export const [PanelNumber, PanelPick, PanelRoles, PanelSwitch, PanelText, PickList, StudioIcon, ThingBar, ThingMenu] = Array.from({ length: 9 }, () => ({ render: () => null }))
 export const FileThumb = { render: () => null }
 export const DialogBox = { inheritAttrs: false, render() { return [this.$slots.default?.(), this.$slots.foot?.()] } }
 export const PanelPart = { inheritAttrs: false, render() { return this.$slots.default() } }

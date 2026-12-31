@@ -20,11 +20,13 @@ import { pageDifferences, sharedDifferences } from './differences.js'
 import { pairDrafts } from './drafts.js'
 import { peopleOfForms } from './form-people.js'
 import { lookingOver } from './looking-over.js'
-import { LOOKS } from './looks.js'
+import { LOOKS, PRIVATE_PICTURES } from './looks.js'
 import { MOST_ENTRIES } from './menu-lines.js'
+import { openingChanges } from './opening-changes.js'
+import { WITH_LOGIN, isPrivate, saidOfShowing, saidOnceShown } from './opening.js'
 import { kindOf, kindsWith } from './parts.js'
 import { pictureDrops } from './picture-drops.js'
-import { readPictures } from './pictures.js'
+import { readAnew, readPictures } from './pictures.js'
 import { plain } from './runs.js'
 import { sectionChanges } from './section-changes.js'
 import { pageIn, pagesOf, readWebsite, subtitleOf } from './site-pages.js'
@@ -101,9 +103,10 @@ export function side() {
     tab: 'add',
     devices: true,
     looking: false,
-    page: null, // { id, name, path, description, is_published, publish_at, is_unlisted }
+    page: null, // { id, name, path, description, is_published, publish_at, is_unlisted, opens }
+    keptTo: null, // the roles it is kept to, by their numbers, null where whoever edits it is not told (opening-changes.js)
     pages: [], // every page there is, to lead to
-    kit: { icons: [], icon_lines: {}, pictures: [], fonts: [], own_words: {}, parts: [], addresses: [], letters: false }, // what the server can draw and write with, what other apps bring, and whether it sends e-mail
+    kit: { icons: [], icon_lines: {}, pictures: [], fonts: [], own_words: {}, parts: [], addresses: [], letters: false }, // what the server can draw and write with, what other apps bring, and whether it sends e-mail; `roles` too for who manages access rights
     people: {}, // who can be told of what comes with a form, once somebody asked (form-people.js)
     kinds: PIECES, // of pieces, with those of other apps (parts.js)
     covers: false, // an app has a page at the address of this one
@@ -178,7 +181,14 @@ export function side() {
     () => site.page && site.address && attempt(() => site.readPage(site.page.id)),
   )
 
-  Object.assign(site, thingChanges(site), sectionChanges(site), clipboardOnPage(site), pictureDrops(site), peopleOfForms(site), lookingOver(site), pagesOf(site))
+  // The server draws a picture that is only on private pages at an address of its own. What it is called is said before publishing
+  // (page-check.js), so the pictures are read as soon as there is one; where they cannot be, the page is there all the same.
+  watch(
+    () => site.html.includes(PRIVATE_PICTURES),
+    (isThere) => isThere && site.readOwn().catch(() => []),
+  )
+
+  Object.assign(site, thingChanges(site), sectionChanges(site), clipboardOnPage(site), pictureDrops(site), peopleOfForms(site), lookingOver(site), pagesOf(site), openingChanges(site))
   return Object.assign(site, {
     draft,
     help: helpOf(site),
@@ -189,7 +199,7 @@ export function side() {
       isOpen = isWanted
       clearTimeout(trying)
       typedOn[address] ||= {}
-      Object.assign(site, { address: '', language: '', title: '', subtitle: '', html: '', ...NOTHING_ASKED, typed: typedOn[address], tab: 'add' }) // after a failure any page is opened anew
+      Object.assign(site, { address: '', language: '', title: '', subtitle: '', html: '', keptTo: null, ...NOTHING_ASKED, typed: typedOn[address], tab: 'add' }) // after a failure any page is opened anew
       const [pages, shared, kit] = await Promise.all([
         site.readPages(),
         readWebsite(['name']),
@@ -197,6 +207,9 @@ export function side() {
         site.readKept(),
       ])
       takeIn(isWanted, { ...aboutPage(pageIn(pages, id)), kit, kinds: kindsWith(kit.parts) })
+      if (isWanted() && isPrivate(site.page)) {
+        attempt(() => site.readRoles(id)) // the page opens without waiting for them
+      }
       if (!shared) {
         throw new Error(t('There is no website here.'))
       }
@@ -225,7 +238,7 @@ export function side() {
     },
     async readPages() {
       const { records } = await newestPages(
-        api.model('website.page', 'search', { domain: [], fields: ['name', 'path', 'description', 'is_published', 'publish_at', 'is_unlisted'], order: 'path', limit: 0 }),
+        api.model('website.page', 'search', { domain: [], fields: ['name', 'path', 'description', 'is_published', 'publish_at', 'is_unlisted', 'opens'], order: 'path', limit: 0 }),
         (found) => (site.pages = found.records),
       )
       return records
@@ -242,8 +255,9 @@ export function side() {
     unkept: () => site.bringing.length > 0 || site.pages.some((page) => differs(typedOn[page.id] || {}, page)),
     addressOf: (page) => `/site${page.path ? `/${page.path}` : ''}`,
     // A link that opens the page itself. Studio's own pages tell nobody where a click came from; this one does, within this
-    // server, so that the website does not take an editor for a first visit and lead them to another language (Script.cpp).
-    visitLink: (page) => ({ href: site.addressOf(page), target: '_blank', rel: 'noopener', referrerpolicy: 'same-origin' }),
+    // server, so that the website does not take an editor for a first visit and lead them to another language (Script.cpp). One to a
+    // private page asks for the login, where that has ended meanwhile.
+    visitLink: (page) => ({ href: `${site.addressOf(page)}${isPrivate(page) ? WITH_LOGIN : ''}`, target: '_blank', rel: 'noopener', referrerpolicy: 'same-origin' }),
 
     // ---- what is picked ----
 
@@ -420,8 +434,15 @@ export function side() {
       return `${site.kindOf(item).label}${said ? ` "${said.length > 26 ? `${said.slice(0, 25)}…` : said}"` : ''}`
     },
     whenSeen: () => (site.page.publish_at ? t('Visitors see it from {0} on.', formatMoment(site.page.publish_at, 'minute')) : ''),
-    // What to say once it is published: words, or { said, link } where everybody sees it now.
+    // Draws the page once more, though nothing of its content changed: who it is for did, and so where its pictures are.
+    drawAnew: () => follow(),
+    // What to say once it is published: words, or { said, link } where it is seen now. Pictures that were on private pages alone may be
+    // everybody's by it, and have another address then.
     async published() {
+      if (site.own.some((one) => one.is_private)) {
+        await attempt(() => readAnew(site))
+        follow()
+      }
       // It is published all the same when it cannot be read again: what was known of it says when it is seen.
       const known = site.page
       const read = await attempt(() => site.readPage(known.id))
@@ -429,11 +450,11 @@ export function side() {
       if (page.publish_at) {
         return t('Published. Visitors see it from {0} on.', formatMoment(page.publish_at, 'minute'))
       }
-      const said = t('Published. Everybody sees it now.')
+      const said = saidOnceShown(page)
       return read?.is_published ? { said, link: site.visitLink(read) } : said
     },
     sentences: () => [
-      ...(site.page.is_published || site.page.publish_at ? [] : [t('The page is shown to everybody')]),
+      ...(site.page.is_published || site.page.publish_at ? [] : [saidOfShowing(site.page)]),
       ...pageDifferences(draft.page.published.content, draft.page.content, site.nameOf),
       ...sharedDifferences(draft.shared.published.content, draft.shared.content, site.nameOf),
     ],

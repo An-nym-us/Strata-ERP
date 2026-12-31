@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The screen that people come through who log in to read a private page (editor/src/enter.js): the login of the client leads to it,
+     and it goes on to the page. It is for everybody in the company, as a page itself says who may read it. -->
+<odoo>
+    <record id="screen_open_website" model="ir.client.screen">
+        <field name="name">Open the website</field>
+        <field name="tag">website.open</field>
+        <field name="module">/website-editor/enter.js</field>
+        <field name="group_ids" eval="[(6, 0, [ref('base.group_user')])]"/>
+    </record>
+</odoo>

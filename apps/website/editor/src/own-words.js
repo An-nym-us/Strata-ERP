@@ -7,6 +7,7 @@ export const LONGEST = 150 // letters: whatever the language, the server keeps a
 // Where a word stands that does not say so itself: "On" is no switch, and "Leave" closes no page.
 const [SHARING, COUNTDOWN] = [t('Where visitors share the page'), t('Below a number of a countdown')]
 const FILM = t('Below a film. {0} is the website that has it.', '{0}')
+const NO_PAGE = t('Where there is no page, once one of yours is only for people who log in')
 const CHOICE = t('Above a question of a form. {1} is the answer it waits for.', '', '{1}')
 export const NOTES = {
   Close: t('Closes a window, or the notice above the page'),
@@ -34,6 +35,11 @@ export const NOTES = {
   Send: t('The button of a form that has no words of its own'),
   'Thank you. We have your message.': t('Once a form was sent that has no words of its own for it'),
   'opens in a new tab': t('Read out after a link that opens a new tab'),
+  'Some pages are only for people who log in.': NO_PAGE,
+  'Log in': NO_PAGE,
+  'You are logged in as {0}. There is no page here for you.': t('Where there is no page for somebody who is logged in. {0} is their name.', '{0}'),
+  'Log in as somebody else': NO_PAGE,
+  'This cannot be looked up at the moment. Try again in a while, please.': NO_PAGE,
 }
 
 export function ownWordsIn(site, code) {

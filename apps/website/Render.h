@@ -49,6 +49,7 @@ namespace Website
 	struct FPageFrame
 	{
 		std::string Title = {};
+		std::string Door = {};                     // the address somebody came to, "/site/team", where there is no page but a private one could be; else empty
 		std::string Language = {};                 // as Strata says it ("fr_BE"); empty is English
 		std::string Path = {};                     // where the page stands, "" for the front page; behind its language where it is translated
 		std::vector<FPageLanguage> Languages = {}; // it is to be had in, itself among them; none where there is one alone
