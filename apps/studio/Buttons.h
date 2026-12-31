@@ -1,8 +1,11 @@
 // The buttons an administrator puts on a form. What one may do is a closed list: it opens a window there is, with all its records
-// or with those that link to the one on screen. Whoever presses it opens it with their own rights.
+// or with those that link to the one on screen, prints the one on screen as a document there is, or gets a letter about it ready,
+// which nobody but the person at the screen sends. Whoever presses it does so with their own rights.
 #pragma once
 
+#include "Changes.h"
 #include "Documents.h"
+#include "KeptThings.h"
 
 #include <Strata/BaseModels.h>
 #include <Strata/Model.h>
@@ -33,13 +36,19 @@ namespace Studio
 	// A button as the changes of a screen say it (Changes.h):
 	//   {"tag": "button", "name": "studio_k3f9", "does": "open", "action": "sale.action_orders", "main": true, "ask": "Really?"}
 	//   {"tag": "button", "name": "studio_p2w7", "does": "linked", "action": 47, "field": "partner_id", "ask": "Really?"}
-	// "main" and "ask" may be left out.
+	//   {"tag": "button", "name": "studio_t5r1", "does": "prints", "document": "sale.document_order", "main": true, "ask": "Really?"}
+	//   {"tag": "button", "name": "studio_h8d4", "does": "letter", "text": "sale.email_order", "document": 31, "main": true, "ask": "Really?"}
+	// "main" and "ask" may be left out, and of a letter the "document" that goes with it. One that prints or writes stands in the bar
+	// at the top.
 	struct FButton
 	{
 		std::string Name;
-		FDocument Action;  // the window, by the name its app gave it, which it has again when the app is back; else by its number
-		std::string Field; // of the records it opens: their link to the one on screen; empty where it opens all of them
-		std::string Ask;   // what the person is asked before
+		std::string Does;
+		FDocument Action;   // the window, by the name its app gave it, which it has again when the app is back; else by its number
+		FDocument Document; // what it prints or sends along, named in the same way
+		FDocument Text;     // the ready-made text a letter begins with, too
+		std::string Field;  // of the records it opens: their link to the one on screen; empty where it opens all of them
+		std::string Ask;    // what the person is asked before
 		bool bAsks = false;
 		bool bMain = false;
 	};
@@ -52,15 +61,29 @@ namespace Studio
 
 	// In all that follows, `View` is a screen under Sudo.
 
-	// Refuses buttons on what is no form, and the first that opens what is not there for whoever `Env` works for: gone, and not
-	// allowed, are told in the same words. Under Sudo it asks alone whether all is there. One that was published as it is was
-	// chosen by somebody who may, and is only asked whether it is there: a colleague can still arrange the rest of the screen,
-	// also in an editor that was open before a newer version came without that button.
+	// Refuses buttons on what is no form, and the first that opens or prints what is not there for whoever `Env` works for: gone, not
+	// allowed, of other records and never published are told in the same words. Under Sudo it asks alone whether all is there. One
+	// that was published as it is was chosen by somebody who may, and is only asked whether it is there: a colleague can still
+	// arrange the rest of the screen, also in an editor that was open before a newer version came without that button.
 	void RequireButtons(const Strata::FEnv& Env, const Strata::FRecordset& View, const FDocument& Changes);
 
+	// Whether one of the buttons among these changes prints one of these documents, or sends it along (views under Sudo).
+	bool PrintsOneOf(const FDocument& Changes, const Strata::FRecordset& Documents);
+
+	// The names of the buttons among these changes that do this ("prints", "letter") with what is not there.
+	std::vector<std::string> LeadingNowhere(const Strata::FRecordset& View, const FDocument& Changes, std::string_view Does);
+
 	// Refuses a new button that stands elsewhere than in a bar or a box of smart buttons, or on the form of the lines in a
-	// field, where it would open what belongs to another record. `Arch`: the screen as the changes leave it.
+	// field, where it would open what belongs to another record, and a letter where the form does not show the messages, among
+	// which it is written. `Arch`: the screen as the changes leave it.
 	void RequireButtonPlaces(const std::string& Arch, const FDocument& Changes);
+
+	// Whether these changes say something of a button that hangs on where it stands: its picture, or that it is the main one.
+	bool SayLooks(const FDocument& Changes);
+
+	// Those of them whose button stands elsewhere once all are made: a picture is for one in the box of smart buttons alone, and the main
+	// button is one in the bar at the top. `Look`: the screen with other changes; it is asked once, and only where SayLooks.
+	FDocument LooksOutOfPlace(const FLook& Look, const FDocument& Changes);
 
 	// Refuses a new button that says nothing, as the client would show its name, and one that asks first and has no question.
 	void RequireWords(const FDocument& Changes);
@@ -70,12 +93,23 @@ namespace Studio
 	// records of the screen.
 	FDocument OpenableFrom(const Strata::FEnv& Env, const Strata::FRecordset& View);
 
-	// Makes what the buttons need, changes what differs and deletes what none needs any more. Gives the number of the window
-	// each opens, by its name. The changes have passed RequireButtons.
-	std::map<std::string, int64_t> WriteActions(const Strata::FRecordset& View, const FDocument& Changes);
+	// What buttons on this screen can print, of what is there for whoever `Env` works for, as a JSON list of {"key": the name its app
+	// gave it, or its number, "name": as the Print menu says it}.
+	FDocument PrintableFrom(const Strata::FEnv& Env, const Strata::FRecordset& View);
+
+	// The texts a letter from this screen can begin with, in the same way: those for its records that `Env` may read.
+	FDocument TextsFor(const Strata::FEnv& Env, const Strata::FRecordset& View);
+
+	// Why no button of this screen can get a letter ready: "mail" where the app for it is not there, "messages" where the form does
+	// not show any; else empty.
+	std::string WhyNoLetter(const Strata::FRecordset& View);
+
+	// Makes what the buttons need, changes what differs and deletes what none needs any more. Gives what each leads to, by its
+	// name. The changes have passed RequireButtons.
+	FLeads WriteActions(const Strata::FRecordset& View, const FDocument& Changes);
 
 	// The same as far as it is known without making anything: a button that opens linked records has a window once it is published.
-	std::map<std::string, int64_t> KnownActions(const Strata::FRecordset& View, const FDocument& Changes);
+	FLeads KnownActions(const Strata::FRecordset& View, const FDocument& Changes);
 
 	// The rows of studio.button of these screens, under Sudo.
 	Strata::FRecordset ButtonsOn(const Strata::FRecordset& Views);

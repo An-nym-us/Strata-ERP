@@ -3,6 +3,7 @@
 import { debugMode } from '@client/debug/debug-mode.js'
 import { titleOf } from '@client/settings/apps.js'
 import { t } from '@client/shared/texts.js'
+import { walk } from '@client/views/xml.js'
 import { written } from '../kit/written.js'
 import { hiddenBy } from './changes.js'
 import { nodeAt } from './places.js'
@@ -24,14 +25,14 @@ function labelOf(screen, path, own = '') {
   const inLines = inside.length === 1 && screen.fieldsAt?.({ lines: name })[inside[0]]?.label
   return inside.length ? t('{0} in {1}', own || inLines || titleOf(inside.at(-1)), outer) : own || outer
 }
-// `screen`: what the words are taken from, { kind, fields, shipped }.
-const shippedLabel = (screen, name) => {
-  const node = nodeAt(screen.shipped, { tag: 'field', name, nth: 1 })
-  return (node && node.attrs.string) || labelOf(screen, name)
+// What the apps call a field on this screen, each time it stands there. `screen`: what the words are taken from, { kind, fields, shipped }.
+const shippedLabels = (screen, name) => {
+  const nodes = walk(screen.shipped, ['field']).filter((node) => node.tag === 'field' && node.attrs.name === name) // not those of its lines
+  return nodes.length ? nodes.map((node) => node.attrs.string || labelOf(screen, name)) : [labelOf(screen, name)]
 }
 
 // What the server cannot know, as it has no labels: of the other screens those count that call a field what this one called it.
-export const isWorthSaying = (need, screen) => need.why !== 'called' || (need.label || labelOf(screen, need.field)) === shippedLabel(screen, need.field)
+export const isWorthSaying = (need, screen) => need.why !== 'called' || shippedLabels(screen, need.field).includes(need.label || labelOf(screen, need.field))
 
 // What is seen here without asking: the total under a column goes with the column. `changes`: as homes.
 export const totalsLost = (screen, changes) =>

@@ -1,4 +1,12 @@
-/* How a field is shown, to choose from (FieldLook.vue), and the colours of the bar over the columns of a board (BoardBar.vue). */
+/* How a field is shown, to choose from (FieldLook.vue), the help and the pictures of a button (ButtonLook.vue), and the colours of the bar
+   over the columns of a board (BoardBar.vue). */
+.st-help { display: flex; align-items: flex-start; gap: 4px; }
+.st-help > .st-row { flex: 1; min-width: 0; }
+.st-help > .st-button { margin-block-start: 22px; }
+.st-stat-pictures { display: flex; flex-wrap: wrap; gap: 4px; }
+.st-stat-pictures button { display: grid; place-items: center; box-sizing: border-box; width: 40px; height: 40px; padding: 0; background: var(--ground); border: 1px solid var(--line-soft); border-radius: var(--radius); cursor: pointer; }
+.st-stat-pictures button:is(:hover, :focus-visible) { border-color: var(--accent); background: var(--hover); }
+.st-stat-pictures .on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-soft-ink); }
 .st-look-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .st-look-cards button { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 7px 4px 6px; font-size: 12.5px; line-height: 1.25; background: var(--ground); border: 1px solid var(--line-soft); border-radius: var(--radius); cursor: pointer; }
 .st-look-cards button:is(:hover, :focus-visible) { border-color: var(--accent); background: var(--hover); }

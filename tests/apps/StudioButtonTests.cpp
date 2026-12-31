@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -22,7 +23,7 @@ using namespace StudioTests;
 namespace
 {
 	constexpr const char* Orders = "sale.action_orders";
-	constexpr const char* NotThere = "What this button is to open is not there.";
+	constexpr const char* NotThere = "What this button is to open or print is not there.";
 
 	FJsonDoc OpenWork(const FJsonDoc& Action = Orders)
 	{
@@ -590,8 +591,500 @@ namespace
 		});
 	}
 
+	// ---- help, a picture, and the main one ----
+
+	constexpr const char* NoChange = "This is no change Studio can make.";
+	constexpr const char* HelpTooLong = "The help of a button is one line of at most 200 characters.";
+
+	// The buttons an app has on a form, which all do the same: the first two in the bar, the third in the box, the last in lines.
+	FJsonDoc TheirButton(int Nth)
+	{
+		return ElementAt("button", "action_new_order", Nth);
+	}
+	st_id FormOfFour()
+	{
+		const auto Theirs = [](const std::string& Words, const std::string& More)
+		{ return R"(<button name="action_new_order" type="object" string=")" + Words + "\" " + More + "/>"; };
+		return FormWith("<header>" + Theirs("First", R"(class="mine btn-primary wide")") + Theirs("Second", R"(class="oe_highlight mine")") + R"(</header><sheet><div name="button_box" class="oe_button_box">)" + Theirs("Smart", R"(class="oe_stat_button" icon="fa-truck" help="Theirs")") + R"(</div><field name="name"/><field name="child_ids"><list><field name="name"/>)" + Theirs("Line", "") + "</list></field></sheet>");
+	}
+	FRemote LookedAt(const FStudioWorld& World, st_id View, const FJsonDoc& Change)
+	{
+		return FStudioWorld::Ask(World.Admin, "look", FJsonDoc::array({View, FJsonDoc::array({Change}).dump()}));
+	}
+	// What the button with these words says once this is changed, which must go well.
+	std::string SaidWith(const FStudioWorld& World, st_id View, const FJsonDoc& Change, const std::string& Words, const char* Attribute)
+	{
+		const FRemote Got = LookedAt(World, View, Change);
+		CHECK_EQ(Got.Error(), std::string());
+		const std::string Arch = Got.Status == 200 ? Got.Body["result"].get<std::string>() : std::string("<form/>");
+		pugi::xml_document Document;
+		CHECK(Document.load_buffer(Arch.data(), Arch.size()));
+		return Document.select_node(("//button[@string='" + Words + "']").c_str()).node().attribute(Attribute).value();
+	}
+
+	void LookTests()
+	{
+		Run("studio buttons: the help of a button is one line of 200 characters at the most, quoted as any words", []
+		{
+			const FStudioWorld World;
+			const st_id View = FormOfFour();
+			std::string Longest;
+			for (int Index = 0; Index < 200; ++Index)
+			{
+				Longest += "\xC3\xBC"; // counted are characters, not bytes
+			}
+			const auto Helped = [&](int Nth, const char* Words, const std::string& Help)
+			{ return SaidWith(World, View, SetAttribute(TheirButton(Nth), "help", Help), Words, "help"); };
+			CHECK(Helped(1, "First", Longest) == Longest);
+			CHECK_EQ(Helped(1, "First", R"("a" & <b> 'c')"), std::string(R"("a" & <b> 'c')"));
+			CHECK_EQ(Helped(3, "Smart", ""), std::string()); // the app has one, and none is shown
+			CHECK_EQ(Helped(4, "Line", "Of a line"), std::string("Of a line"));
+			for (const std::string& Wrong : {Longest + "u", std::string("One\nTwo")})
+			{
+				const FJsonDoc Change = SetAttribute(TheirButton(1), "help", Wrong);
+				CHECK_EQ(LookedAt(World, View, Change).Error(), std::string(HelpTooLong));
+				CHECK_EQ(World.Keep(World.Admin, FJsonDoc::array({Change}).dump(), 0, View).Error(), std::string(HelpTooLong));
+			}
+			CHECK_EQ(LookedAt(World, View, SetAttribute(FieldAt("name"), "help", Longest + "u")).Error(), std::string()); // that of a field may be longer
+		});
+
+		Run("studio buttons: a picture is one of the list, for a button in the box alone", []
+		{
+			const FStudioWorld World;
+			const st_id View = FormOfFour();
+			CHECK_EQ(SaidWith(World, View, SetAttribute(TheirButton(3), "icon", "clock"), "Smart", "icon"), std::string("clock"));
+			CHECK_EQ(SaidWith(World, View, SetAttribute(TheirButton(3), "icon", ""), "Smart", "icon"), std::string());
+			for (const char* Icon : {"rocket", "fa-truck", "Truck", "truck clock", R"(x" onclick=")"})
+			{
+				CHECK_EQ(std::string(Icon) + ": " + LookedAt(World, View, SetAttribute(TheirButton(3), "icon", Icon)).Error(), std::string(Icon) + ": " + NoChange);
+			}
+			CHECK_EQ(LookedAt(World, View, SetAttribute(FieldAt("name"), "icon", "clock")).Error(), std::string(NoChange));
+			for (const int Elsewhere : {1, 4})
+			{
+				const FJsonDoc Change = SetAttribute(TheirButton(Elsewhere), "icon", "clock");
+				CHECK_EQ(LookedAt(World, View, Change).Error(), std::string(NoChange));
+				CHECK_EQ(World.Keep(World.Admin, FJsonDoc::array({Change}).dump(), 0, View).Error(), std::string()); // a draft may be put right yet
+				CHECK_EQ(World.PublishDraft(World.Admin, 0, "", View).Error(), std::string(NoChange));
+			}
+		});
+
+		Run("studio buttons: the main one gets one class and any other loses two, and every other class an app wrote stays", []
+		{
+			const FStudioWorld World;
+			const st_id View = FormOfFour();
+			const auto ClassOf = [&](int Nth, const char* Words, const char* Main)
+			{ return SaidWith(World, View, SetAttribute(TheirButton(Nth), "main", Main), Words, "class"); };
+			CHECK_EQ(ClassOf(1, "First", "0"), std::string("mine wide"));
+			CHECK_EQ(ClassOf(1, "First", "1"), std::string("mine btn-primary wide"));
+			CHECK_EQ(ClassOf(2, "Second", "0"), std::string("mine"));
+			CHECK_EQ(ClassOf(2, "Second", "1"), std::string("oe_highlight mine btn-primary"));
+			CHECK_EQ(SaidWith(World, View, SetAttribute(TheirButton(1), "main", "0"), "First", "main"), std::string()); // it is no attribute
+			for (const char* Wrong : {"", "2", "true"})
+			{
+				CHECK_EQ(std::string(Wrong) + ": " + LookedAt(World, View, SetAttribute(TheirButton(1), "main", Wrong)).Error(), std::string(Wrong) + ": " + NoChange);
+			}
+			for (const FJsonDoc& Elsewhere : {TheirButton(3), TheirButton(4), FieldAt("name")})
+			{
+				CHECK_EQ(LookedAt(World, View, SetAttribute(Elsewhere, "main", "1")).Error(), std::string(NoChange));
+			}
+		});
+
+		Run("studio buttons: that a button is the main one goes once an app takes it out of the bar, and is back with it", []
+		{
+			const FStudioWorld World;
+			const st_id View = FormOfFour();
+			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({SetAttribute(TheirButton(1), "main", "0"), SetAttribute(TheirButton(1), "help", "Ours")}), 0, "", View), 1);
+			const std::string Before = World.OnlyLayer().Arch;
+			CHECK(Has(Before, "btn-primary") && Has(Before, "Ours"));
+			const st_id Moving = FStudioWorld::AddView(View, R"(<xpath expr="//field[@name='name']" position="before"><xpath expr="//button[@string='First']" position="move"/></xpath>)");
+			const std::string After = World.OnlyLayer().Arch;
+			CHECK(!Has(After, "btn-primary") && Has(After, "Ours"));
+			CHECK_EQ(LostIn(Notices()), std::string("a button"));
+			FStudioWorld::TakeAway("ir.ui.view", Moving);
+			CHECK_EQ(World.OnlyLayer().Arch, Before);
+		});
+	}
+
+	// ---- one that prints ----
+
+	constexpr const char* OrderPaper = "sale.document_order";
+
+	FJsonDoc PrintWork(const FJsonDoc& Document = OrderPaper)
+	{
+		return {{"does", "prints"}, {"document", Document}};
+	}
+	// One in the bar of the order form, with its words.
+	FJsonDoc Printing(const FJsonDoc& Work, const std::string& Words = "Print")
+	{
+		return FJsonDoc::array({AddButton("studio_a", Work, ElementAt("header")), Called("studio_a", Words)});
+	}
+	// A company that arranges the form of its orders.
+	struct FPrintWorld : FStudioWorld
+	{
+		st_id Order = 0;
+		st_id Paper = 0;
+
+		FPrintWorld() noexcept(false)
+			: Order(ViewCalled("sale.view_order_form")), Paper(ViewCalled(OrderPaper))
+		{
+		}
+		FPrintWorld(const FPrintWorld&) = delete;
+		FPrintWorld& operator=(const FPrintWorld&) = delete;
+		FPrintWorld(FPrintWorld&&) = delete;
+		FPrintWorld& operator=(FPrintWorld&&) = delete;
+		~FPrintWorld() = default;
+
+		// What an administrator is told who puts this button on the form.
+		[[nodiscard]] std::string Said(const FJsonDoc& Changes, const Server::FHeaders& Who, st_id View = 0) const
+		{
+			return Ask(Who, "look", FJsonDoc::array({View == 0 ? Order : View, Changes.dump()})).Error();
+		}
+		// A document made in Studio that nobody can print yet.
+		[[nodiscard]] st_id Made(const char* Name) const
+		{
+			const FRemote Got = Ask(Admin, "make_printed_document", FJsonDoc::array({"sale.order", Name}));
+			CHECK_EQ(Got.Error(), std::string());
+			return Got.Status == 200 ? Got.Body["result"].get<st_id>() : 0;
+		}
+		// The names of the documents a button of a screen can print, or of the "texts" for its letter, as this person is told.
+		[[nodiscard]] std::string Choices(const Server::FHeaders& Who, st_id View, const char* Kind = "documents") const
+		{
+			const FRemote Got = Ask(Who, "button_choices", FJsonDoc::array({View}));
+			CHECK_EQ(Got.Error(), std::string());
+			const FJsonDoc Told = FJsonDoc::parse(Got.Body["result"].get<std::string>());
+			std::string Out;
+			for (const FJsonDoc& One : Told[Kind])
+			{
+				Out += One["key"].dump() + " " + One["name"].get<std::string>() + "\n";
+			}
+			return Out;
+		}
+		// What the seller's button does on the form as it is now, "print 12"; " " where there is none.
+		[[nodiscard]] std::string Button() const
+		{
+			const std::string Arch = ScreenOf(Seller, "sale.order");
+			return SaidBy(Arch, "studio_a", "type") + " " + SaidBy(Arch, "studio_a", "name");
+		}
+		// The name of the file the seller gets who presses it.
+		[[nodiscard]] std::string PrintedBy(const std::string& Number) const
+		{
+			const FRemote Got = On(Seller, "sale.order", "print", FJsonDoc{{"ids", FJsonDoc::array({Own})}, {"document", std::stoll(Number)}});
+			CHECK_EQ(Got.Error(), std::string());
+			return Got.Status == 200 ? Got.Body["name"].get<std::string>() : std::string();
+		}
+	};
+	// Takes a document out of the Print menu.
+	void TakeOutOfMenu(st_id Document)
+	{
+		AsSystem([&](FEnv& Env)
+		{
+			Base::Write(Env["ir.ui.view"].Browse({Document}), Env.Vals({{"active", false}}));
+			Env.Commit();
+		});
+	}
+
+	// A document of orders as another app brings it, or brings it again after it was gone.
+	void BringSlip()
+	{
+		AsSystem([](FEnv& Env)
+		{
+			Base::Unlink(Base::Search(Env["ir.model.data"], {{.Field = "module", .OperatorCode = ST_EQ, .Value = "loyalty"}, {.Field = "name", .OperatorCode = ST_EQ, .Value = "slip"}}));
+			const st_id View = Base::Create(Env["ir.ui.view"], Env.Vals({{"name", "slip"}, {"model", "sale.order"}, {"type", "document"}, {"arch_db", "<document string=\"Slip\"><title string=\"Slip\"/></document>"}})).Id();
+			Base::Create(Env["ir.model.data"], Env.Vals({{"module", "loyalty"}, {"name", "slip"}, {"model", "ir.ui.view"}, {"res_id", View}}));
+			Env.Commit();
+		});
+	}
+
+	void PrintTests()
+	{
+		Run("studio buttons: one that prints says which document, and nothing of a screen", []
+		{
+			const FPrintWorld World;
+			const auto With = [](const char* Member, const FJsonDoc& Value)
+			{
+				FJsonDoc Work = PrintWork();
+				Work[Member] = Value;
+				return Work;
+			};
+			for (const FJsonDoc& Work : {FJsonDoc{{"does", "prints"}}, FJsonDoc{{"does", "prints"}, {"action", Orders}}, With("action", Orders), With("field", "partner_id"), With("text", 1), With("document", nullptr), With("document", ""), With("document", "x\" or 1=1"), With("document", 1.5), With("main", 1)})
+			{
+				CHECK_EQ(Work.dump() + World.Said(Printing(Work), World.Admin), Work.dump() + NoChange);
+			}
+			CHECK_EQ(World.Said(Printing(With("main", true)), World.Admin), std::string());
+			CHECK_EQ(World.Said(Printing(With("ask", "Print it?")), World.Admin), std::string());
+			CHECK_EQ(World.Said(Printing(PrintWork(World.Paper)), World.Admin), std::string());
+			FJsonDoc InBox = Printing(PrintWork());
+			const FJsonDoc Box = ElementAt("box");
+			InBox.at(0).at("at") = Box;
+			CHECK_EQ(World.Said(InBox, World.Admin), std::string(NoChange)); // the bar alone
+		});
+
+		Run("studio buttons: one that prints is written in one place, as the client reads it", []
+		{
+			const FPrintWorld World;
+			FJsonDoc Work = PrintWork();
+			Work["main"] = true;
+			Work["ask"] = "Print it?";
+			CHECK_EQ(World.Publish(World.Admin, Printing(Work, "Pack <1>"), 0, "", World.Order), 1);
+			const std::string Arch = FStudioWorld::ScreenOf(World.Seller, "sale.order");
+			CHECK_EQ(World.Button(), "print " + std::to_string(World.Paper));
+			CHECK_EQ(SaidBy(Arch, "studio_a", "string") + " " + SaidBy(Arch, "studio_a", "class") + " " + SaidBy(Arch, "studio_a", "confirm"), std::string("Pack <1> btn-primary Print it?"));
+		});
+
+		Run("studio buttons: one that prints gives the right document to somebody without Studio, also when it left the Print menu and an app came", []
+		{
+			const FPrintWorld World;
+			CHECK_EQ(World.Publish(World.Admin, Printing(PrintWork()), 0, "", World.Order), 1);
+			CHECK_EQ(World.PrintedBy(std::to_string(World.Paper)), std::string("Quotation O-own.pdf"));
+			TakeOutOfMenu(World.Paper);
+			CHECK(Install({"loyalty"}));
+			CHECK_EQ(World.Button(), "print " + std::to_string(World.Paper));
+			CHECK_EQ(World.PrintedBy(std::to_string(World.Paper)), std::string("Quotation O-own.pdf"));
+			CHECK(Has(World.Choices(World.Admin, World.Order), "\"sale.document_order\" Quotation / Order\n")); // it can be chosen as well
+		});
+
+		Run("studio buttons: a document that is gone, of others, of another model or never published is told in the same words", []
+		{
+			const FPrintWorld World;
+			const st_id Note = World.Made("Note");
+			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({SetAttribute(ElementAt("document"), "string", "Order")}), 0, "", World.Paper), 1); // a layer of the kind "document"
+			for (const FJsonDoc& Document : {FJsonDoc("sale.nothing"), FJsonDoc(999999), FJsonDoc(0), FJsonDoc(Note), FJsonDoc(FStudioWorld::OnlyLayer().Id), FJsonDoc(World.Order), FJsonDoc("sale.view_order_form"), FJsonDoc(Orders)})
+			{
+				CHECK_EQ(Document.dump() + World.Said(Printing(PrintWork(Document)), World.Admin), Document.dump() + NotThere);
+			}
+			CHECK_EQ(World.Said(Printing(PrintWork()), World.Ada), std::string(NotThere)); // she may not read orders
+			const st_id Contact = FormWith("<header/><field name=\"name\"/>");
+			CHECK_EQ(World.Said(Printing(PrintWork()), World.Admin, Contact), std::string(NotThere));
+			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({SetAttribute(ElementAt("document"), "string", "Slip")}), 0, "", Note), 1);
+			CHECK_EQ(World.Said(Printing(PrintWork(Note)), World.Admin), std::string());
+			TakeOutOfMenu(Note);
+			CHECK_EQ(World.Said(Printing(PrintWork(Note)), World.Admin), std::string());
+		});
+
+		Run("studio buttons: what can be printed is told by the names people know, and to nobody who may not read the records", []
+		{
+			const FPrintWorld World;
+			const std::string Shipped = "\"sale.document_order\" Quotation / Order\n";
+			const st_id Note = World.Made("Note");
+			CHECK_EQ(World.Choices(World.Admin, World.Order), Shipped); // nobody published the other
+			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({SetAttribute(ElementAt("document"), "string", "Slip")}), 0, "", Note), 1);
+			CHECK_EQ(World.Choices(World.Admin, World.Order), Shipped + std::to_string(Note) + " Slip\n");
+			CHECK_EQ(World.Choices(World.Ada, World.Order), std::string());
+			const std::string OfContacts = World.Choices(World.Admin, World.Form);
+			CHECK(Has(OfContacts, " Contact Card\n") && !Has(OfContacts, "sale.document_order") && !Has(OfContacts, "Slip"));
+			CHECK_EQ(World.Ask(World.Seller, "button_choices", FJsonDoc::array({World.Order})).Status, 404);
+		});
+
+		Run("studio buttons: when a document is deleted the button to it goes and all else stays", []
+		{
+			const FPrintWorld World;
+			const st_id Note = World.Made("Note");
+			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({SetAttribute(ElementAt("document"), "string", "Slip")}), 0, "", Note), 1);
+			FJsonDoc Changes = Printing(PrintWork(Note));
+			Changes.push_back(SetAttribute(FieldAt("date_order"), "string", "Day"));
+			CHECK_EQ(World.Publish(World.Admin, Changes, 0, "", World.Order), 1);
+			CHECK_EQ(World.PrintedBy(std::to_string(Note)), std::string("O-own.pdf"));
+			CHECK_EQ(World.Ask(World.Admin, "drop_printed_document", FJsonDoc::array({Note})).Error(), std::string());
+			CHECK_EQ(World.Button(), std::string(" "));
+			CHECK_EQ(FReadScreen(FStudioWorld::ScreenOf(World.Seller, "sale.order")).AttributeOf("date_order", "string"), std::string("Day"));
+			const std::string Told = Notices();
+			CHECK(Has(Told, ": Print: what it prints is not there.\n") && !Has(Told, "has no place on it"));
+		});
+
+		Run("studio buttons: one that prints goes with the app of its document and comes back with it", []
+		{
+			const FPrintWorld World;
+			BringSlip();
+			CHECK_EQ(World.Publish(World.Admin, Printing(PrintWork("loyalty.slip")), 0, "", World.Order), 1);
+			CHECK(World.Button().starts_with("print "));
+			const st_id Slip = FStudioWorld::ViewCalled("loyalty.slip");
+			FStudioWorld::TakeAway("ir.ui.view", Slip);
+			CHECK_EQ(World.Button(), std::string(" "));
+			BringSlip();
+			FStudioWorld::AddView(World.Order, CallingIt("//field[@name='date_order']", "Day")); // the screens are fitted when an app changes one
+			CHECK_EQ(World.Button(), "print " + std::to_string(FStudioWorld::ViewCalled("loyalty.slip")));
+			CHECK(!Has(Notices(), "is not there"));
+		});
+
+		Run("studio buttons: a colleague who may not read what a button prints arranges the rest, and cannot let it print something else", []
+		{
+			const FPrintWorld World;
+			CHECK_EQ(World.Publish(World.Admin, Printing(PrintWork()), 0, "", World.Order), 1);
+			FJsonDoc More = Printing(PrintWork());
+			More.push_back(SetAttribute(FieldAt("date_order"), "string", "Day"));
+			CHECK_EQ(World.Publish(World.Ada, More, 1, "", World.Order), 2);
+			CHECK_EQ(World.Button(), "print " + std::to_string(World.Paper));
+			CHECK_EQ(World.Said(Printing(PrintWork(World.Paper)), World.Ada), std::string(NotThere)); // the same one, but said anew
+			CHECK_EQ(World.Said(Printing(OpenWork()), World.Ada), std::string(NotThere));
+		});
+	}
+
+	// ---- one that gets a letter ready ----
+
+	constexpr const char* OrderText = "sale.email_order";
+	constexpr const char* NeedsMessages = "A letter needs the messages on this form.";
+
+	FJsonDoc LetterWork(const FJsonDoc& Text = OrderText, const FJsonDoc& Document = nullptr)
+	{
+		FJsonDoc Out{{"does", "letter"}, {"text", Text}};
+		if (!Document.is_null())
+		{
+			Out["document"] = Document;
+		}
+		return Out;
+	}
+	// How many letters there are, sent or not.
+	int64_t LetterCount()
+	{
+		int64_t Out = 0;
+		AsSystem([&](FEnv& Env)
+		{ Out = Base::SearchCount(Env["mail.mail"], FDomain()); });
+		return Out;
+	}
+	// A text of nobody's for these records, by its number.
+	st_id TextFor(const char* Model)
+	{
+		st_id Out = 0;
+		AsSystem([&](FEnv& Env)
+		{
+			Out = Base::Create(Env["mail.template"], Env.Vals({{"name", "Ours"}, {"model", Model}, {"body", "Hello"}})).Id();
+			Env.Commit();
+		});
+		return Out;
+	}
+
+	void LetterTests()
+	{
+		Run("studio buttons: one that writes says which text it begins with, and which document goes with it", []
+		{
+			const FPrintWorld World;
+			const auto With = [](const char* Member, const FJsonDoc& Value)
+			{
+				FJsonDoc Work = LetterWork();
+				Work[Member] = Value;
+				return Work;
+			};
+			for (const FJsonDoc& Work : {FJsonDoc{{"does", "letter"}}, FJsonDoc{{"does", "letter"}, {"document", OrderPaper}}, With("action", Orders), With("field", "partner_id"), With("text", "x\" or 1=1"), With("text", nullptr), With("document", nullptr), With("document", ""), With("main", "1"), FJsonDoc{{"does", "sends"}, {"text", OrderText}}})
+			{
+				CHECK_EQ(Work.dump() + World.Said(Printing(Work), World.Admin), Work.dump() + NoChange);
+			}
+			CHECK_EQ(World.Said(Printing(With("main", true)), World.Admin), std::string());
+			FJsonDoc InBox = Printing(LetterWork());
+			const FJsonDoc Box = ElementAt("box");
+			InBox.at(0).at("at") = Box;
+			CHECK_EQ(World.Said(InBox, World.Admin), std::string(NoChange)); // the bar alone
+		});
+
+		Run("studio buttons: one that writes is there for somebody without Studio, fills in the text, and pressing it sends nothing", []
+		{
+			const FPrintWorld World;
+			CHECK_EQ(World.Publish(World.Admin, Printing(LetterWork(OrderText, OrderPaper), "Write"), 0, "", World.Order), 1);
+			const st_id Text = FStudioWorld::ViewCalled(OrderText);
+			CHECK_EQ(World.Button(), "email " + std::to_string(Text));
+			CHECK_EQ(SaidBy(FStudioWorld::ScreenOf(World.Seller, "sale.order"), "studio_a", "document"), std::to_string(World.Paper));
+			const int64_t Before = LetterCount();
+			const FRemote Pressed = On(World.Seller, "sale.order", "call/message_text", FJsonDoc{{"ids", FJsonDoc::array({World.Own})}, {"args", FJsonDoc::array({Text, FJsonDoc::array()})}});
+			CHECK_EQ(Pressed.Error(), std::string());
+			CHECK(Pressed.Status == 200 && Has(Pressed.Body["result"].get<std::string>(), "Thank you for your order O-own"));
+			CHECK_EQ(LetterCount(), Before);
+			// Without a document none is named.
+			CHECK_EQ(World.Publish(World.Admin, Printing(LetterWork(), "Write"), 1, "", World.Order), 2);
+			CHECK_EQ(World.Button() + SaidBy(FStudioWorld::ScreenOf(World.Seller, "sale.order"), "studio_a", "document"), "email " + std::to_string(Text));
+		});
+
+		Run("studio buttons: a text or a document of a letter that is gone, of others or of another model is told in the same words", []
+		{
+			const FPrintWorld World;
+			const st_id Note = World.Made("Note");
+			for (const FJsonDoc& Work : {LetterWork("sale.nothing"), LetterWork(999999), LetterWork(TextFor("res.partner")), LetterWork(OrderPaper), LetterWork(OrderText, "sale.nothing"), LetterWork(OrderText, Note), LetterWork(OrderText, World.Order)})
+			{
+				CHECK_EQ(Work.dump() + World.Said(Printing(Work), World.Admin), Work.dump() + NotThere);
+			}
+			CHECK_EQ(World.Said(Printing(LetterWork()), World.Ada), std::string(NotThere)); // she may not read orders
+			CHECK_EQ(World.Said(Printing(LetterWork(TextFor("sale.order"))), World.Admin), std::string());
+		});
+
+		Run("studio buttons: a letter needs the messages on the form, as it is with the changes", []
+		{
+			const FPrintWorld World;
+			const st_id Text = TextFor("res.partner");
+			const st_id Without = FormWith("<header/><field name=\"name\"/>");
+			CHECK_EQ(World.Said(Printing(LetterWork(Text)), World.Admin, Without), std::string(NeedsMessages));
+			const st_id Inside = FormWith("<header/><sheet><field name=\"name\"/></sheet><chatter/>");
+			CHECK_EQ(World.Said(Printing(LetterWork(Text)), World.Admin, Inside), std::string());
+			for (const auto& [View, Why] : std::vector<std::pair<st_id, std::string>>{{Without, "messages"}, {Inside, ""}})
+			{
+				const FRemote Got = World.Ask(World.Admin, "button_choices", FJsonDoc::array({View}));
+				const FJsonDoc Told = FJsonDoc::parse(Got.Body["result"].get<std::string>());
+				CHECK_EQ(Told["letters"].get<std::string>(), Why);
+			}
+		});
+
+		Run("studio buttons: the texts for a letter are told by name, and to nobody who may not read the records", []
+		{
+			const FPrintWorld World;
+			const st_id Ours = TextFor("sale.order");
+			CHECK_EQ(World.Choices(World.Admin, World.Order, "texts"), std::to_string(Ours) + " Ours\n\"sale.email_quotation\" Sales: send a quotation\n\"sale.email_order\" Sales: send an order\n");
+			CHECK_EQ(World.Choices(World.Ada, World.Order, "texts"), std::string());
+		});
+
+		Run("studio buttons: without the app for letters there is none, and that is said", []
+		{
+			Begin({"studio"});
+			AsSystem([](FEnv& Env)
+			{
+				Base::Write(Env.Ref("base.user_admin"), Env.Vals({{"password", AdminPw}, {"must_change_password", false}}));
+				Env.Commit();
+			});
+			const Server::FHeaders Admin = LogIn("admin", AdminPw);
+			const st_id View = FormWith("<header/><field name=\"name\"/>");
+			const FRemote Told = FStudioWorld::Ask(Admin, "button_choices", FJsonDoc::array({View}));
+			CHECK_EQ(Told.Error(), std::string());
+			const FJsonDoc Choices = FJsonDoc::parse(Told.Body["result"].get<std::string>());
+			CHECK_EQ(Choices["letters"], "mail");
+			CHECK_EQ(Choices["texts"].size(), size_t{0});
+			CHECK_EQ(FStudioWorld::Ask(Admin, "look", FJsonDoc::array({View, Printing(LetterWork(1)).dump()})).Error(), std::string(NotThere));
+		});
+
+		Run("studio buttons: one that writes goes with its document and is told of by its words, a colleague arranges the rest", []
+		{
+			const FPrintWorld World;
+			const st_id Note = World.Made("Note");
+			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({SetAttribute(ElementAt("document"), "string", "Slip")}), 0, "", Note), 1);
+			FJsonDoc Changes = Printing(LetterWork(OrderText, Note), "Write");
+			CHECK_EQ(World.Publish(World.Admin, Changes, 0, "", World.Order), 1);
+			Changes.push_back(SetAttribute(FieldAt("date_order"), "string", "Day"));
+			CHECK_EQ(World.Publish(World.Ada, Changes, 1, "", World.Order), 2);
+			CHECK_EQ(World.Said(Printing(LetterWork(OrderText)), World.Ada), std::string(NotThere)); // without the document it is another one
+			CHECK_EQ(World.Said(Printing(LetterWork("sale.email_quotation", Note)), World.Ada), std::string(NotThere));
+			CHECK_EQ(World.Ask(World.Admin, "drop_printed_document", FJsonDoc::array({Note})).Error(), std::string());
+			CHECK_EQ(World.Button(), std::string(" "));
+			CHECK_EQ(FReadScreen(FStudioWorld::ScreenOf(World.Seller, "sale.order")).AttributeOf("date_order", "string"), std::string("Day"));
+			CHECK(Has(Notices(), ": Write: the text or the document of its letter is not there.\n"));
+		});
+
+		Run("studio buttons: when the text of a letter is deleted the daily look at the screens takes its button away and tells of it", []
+		{
+			const FPrintWorld World;
+			const st_id Text = TextFor("sale.order");
+			CHECK_EQ(World.Publish(World.Admin, Printing(LetterWork(Text), "Write"), 0, "", World.Order), 1);
+			CHECK_EQ(World.Button(), "email " + std::to_string(Text));
+			FStudioWorld::TakeAway("mail.template", Text);
+			AsSystem([](FEnv& Env)
+			{
+				Base::RunAt(Env.Ref("studio.ir_cron_tell_of_screens"), Now());
+				Env.Commit();
+			});
+			CHECK(Has(Notices(), ": Write: the text or the document of its letter is not there.\n"));
+			CHECK_EQ(World.Button(), std::string(" "));
+		});
+	}
+
 	void AppsStudioButtonTestsEach()
 	{
+		LetterTests();
+		PrintTests();
+		LookTests();
 		SayingTests();
 		PlaceTests();
 		OpeningTests();

@@ -1,4 +1,5 @@
 // Keeping what was kept on a screen that an app has changed (KeptThings.h).
+#include "Buttons.h"
 #include "Changes.h"
 #include "Conditions.h"
 #include "KeptButtons.h"
@@ -47,8 +48,8 @@ namespace
 	// Whether it may be about another part as soon as an app puts something before: several buttons may run the same, so each is named by
 	// its number, the first one too, and found again by its key.
 	// review: words of the first field, group or tab of a name go to another one of that name an app puts before it. Whom they are kept
-	// from does not hang on that: it goes by all of the name (FRemembered::ListsFor). And where a button was moved to is not found again:
-	// one an app puts before it is moved in its stead, while whom each is for and what was said of it goes along with the right one
+	// from does not hang on that: it goes by all of the name (FRemembered::ListsFor). And what a button is put beside is not found again
+	// where that is another button that goes by its number: the button moved is (WithMovesFound)
 	bool IsByNumber(const Studio::FDocument& Change)
 	{
 		const Studio::FDocument What = Studio::PlaceOf(Change, "what");
@@ -74,10 +75,29 @@ namespace
 		return (Doing == "set" || Doing == "say" || Doing == "when") && IsByNumber(Change) && IsOfPart(Change) && !HidesFromAll(Change);
 	}
 
+	// Puts a button of an app's elsewhere. One of Studio's own has a name that lasts, and is never another one.
+	bool MovesButton(const Studio::FDocument& Change)
+	{
+		return Studio::TextOf(Change, "do") == "move" && IsOfButton(Change) && !Studio::TextOf(Studio::PlaceOf(Change, "what"), "name").starts_with("studio_");
+	}
+
 	// The role that shows on a screen where such a change ends up.
 	std::string MarkOf(const Studio::FDocument& Change)
 	{
 		return "studio.at_" + Sha256Hex(Change.dump());
+	}
+	// The same for each of the changes, by its number. The same move said once more is of another button, and gets a mark of its own.
+	std::vector<std::string> MarksOf(const Studio::FDocument& Changes)
+	{
+		std::vector<std::string> Out;
+		std::map<std::string, size_t> Times;
+		for (const Studio::FDocument& Change : Changes)
+		{
+			const std::string Mark = MarkOf(Change);
+			const size_t Before = MovesButton(Change) ? Times[Mark]++ : size_t{0};
+			Out.push_back(Before == 0 ? Mark : Mark + "_" + std::to_string(Before));
+		}
+		return Out;
 	}
 
 	std::string ListText(const Studio::FDocument& Change)
@@ -126,6 +146,15 @@ namespace
 		return {{"do", "roles"}, {"what", Place}, {"roles", std::move(Roles)}};
 	}
 
+	// The part a button is in tells nothing of it once a number says what is moved: it may be another one that stands there now.
+	void ForgetParts(FThings& Things)
+	{
+		for (FThing& Thing : Things)
+		{
+			Thing.Telling.at(Studio::PartInTelling).clear();
+		}
+	}
+
 	// The screen with these changes, where a part one of them hides from everybody asks for the role nobody has, and one whose words
 	// they change by its number asks for their mark and says what the app says.
 	FThings ThingsWith(const Studio::FLook& Look, Studio::FDocument Changes)
@@ -134,22 +163,33 @@ namespace
 		{
 			if (HidesFromAll(Change) || SetsByNumber(Change))
 			{
-				const std::string Role = HidesFromAll(Change) ? std::string(Nobody) : MarkOf(Change);
-				Change = Studio::FDocument{{"do", "roles"}, {"what", Studio::PlaceOf(Change, "what")}, {"roles", Studio::FDocument::array({Role})}};
+				Change = Studio::Marking(Change, HidesFromAll(Change) ? std::string(Nobody) : MarkOf(Change));
 			}
 		}
 		FThings Out = Studio::ReadThings(Look(Changes));
-		// Moved by a number it may be another one that stands there now: the part a button is in tells nothing then.
-		const bool bMoves = std::ranges::any_of(Changes, [](const Studio::FDocument& Change)
-		{ return Studio::TextOf(Change, "do") == "move" && IsByNumber(Change); });
-		if (bMoves)
+		if (std::ranges::any_of(Changes, [](const Studio::FDocument& Change)
+		{ return Studio::TextOf(Change, "do") == "move" && IsByNumber(Change); }))
 		{
-			for (FThing& Thing : Out)
-			{
-				Thing.Telling.at(Studio::PartInTelling).clear();
-			}
+			ForgetParts(Out);
 		}
 		return Out;
+	}
+
+	// The changes, where each button one of them moves asks for the mark of that before it goes. All as they are where they would be
+	// more than an arrangement holds: then no move is remembered.
+	Studio::FDocument WithMovesMarked(const Studio::FDocument& Changes)
+	{
+		Studio::FDocument Out = Studio::FDocument::array();
+		const std::vector<std::string> Marks = MarksOf(Changes);
+		for (size_t At = 0; At < Changes.size(); ++At)
+		{
+			if (MovesButton(Changes[At]))
+			{
+				Out.push_back(Studio::Marking(Changes[At], Marks.at(At)));
+			}
+			Out.push_back(Changes[At]);
+		}
+		return Out.size() + Studio::ButtonsIn(Changes).size() > Studio::MostChanges ? Changes : Out;
 	}
 
 	// The screen as some changes leave it. Nothing where they have no place on it any more, as those of an older version may not.
@@ -168,12 +208,18 @@ namespace
 	// How often each thing is on a screen, and whom it is kept from each time, in the order they stand there.
 	using FTimes = std::map<std::string, std::vector<FLists>>;
 
-	// What a change of words by a number ends up on.
+	// What a change of words by a number ends up on, or a button that is moved.
 	struct FWordedOn
 	{
 		std::string Key{};              // of that thing, or of the first in it where it is only a frame
 		FLists Lists{};                 // it is kept to
 		std::optional<size_t> Within{}; // how many others of its kind stand round that first one, inside it; not said by older versions
+
+		// Of a button that is moved, `Within` is CountInOrder.
+		bool IsOfTheSame(const FWordedOn& Other) const
+		{
+			return Key == Other.Key && Within == Other.Within;
+		}
 	};
 	using FWorded = std::map<std::string, FWordedOn>; // by the mark of the change
 
@@ -202,15 +248,30 @@ namespace
 		return Out;
 	}
 
+	// How many buttons do what this one does, where another of them is like it in all but its place: then only their order tells which is
+	// which, and with one more or less nobody knows. 0 where its own look tells it.
+	size_t CountInOrder(const FThings& Things, const FThing& Button)
+	{
+		size_t Same = 0, Alike = 0;
+		for (const FThing& One : Things)
+		{
+			const bool bSame = !One.Runs.empty() && One.Runs == Button.Runs;
+			Same += bSame ? size_t{1} : size_t{0};
+			Alike += bSame && One.Telling == Button.Telling ? size_t{1} : size_t{0};
+		}
+		return Alike > 1 ? Same : 0;
+	}
+
 	// `Among`: the lists that are asked for.
 	FWorded WordedOf(const FThings& Things, const Studio::FDocument& Changes, const FLists& Among)
 	{
 		FWorded Out;
-		for (const Studio::FDocument& Change : Changes)
+		const std::vector<std::string> Marks = MarksOf(Changes);
+		for (size_t Number = 0; Number < Changes.size(); ++Number)
 		{
-			if (SetsByNumber(Change))
+			if (SetsByNumber(Changes[Number]) || MovesButton(Changes[Number]))
 			{
-				const std::string Mark = MarkOf(Change);
+				const std::string& Mark = Marks.at(Number);
 				const auto Itself = std::ranges::find_if(Things, [&](const FThing& Thing)
 				{ return Thing.Lists.contains(Mark); });
 				const auto Says = std::find_if(Itself, Things.end(), [&](const FThing& Thing)
@@ -223,7 +284,7 @@ namespace
 				if (Says != Things.end())
 				{
 					On.Key = Says->Key;
-					On.Within = CountWithin(Things, NumberAs<size_t>(Says - Things.begin()), NumberAs<size_t>(Itself - Things.begin()));
+					On.Within = MovesButton(Changes[Number]) ? CountInOrder(Things, *Itself) : CountWithin(Things, NumberAs<size_t>(Says - Things.begin()), NumberAs<size_t>(Itself - Things.begin()));
 				}
 				Out[Mark] = std::move(On);
 			}
@@ -1155,6 +1216,50 @@ namespace
 		return Out.size() > Before;
 	}
 
+	// Whether each move of a button that is remembered is of the one it was made for, in one look at the screen.
+	bool AreMovesAsTheyWere(const Studio::FLook& Look, const Studio::FDocument& Changes, const FRemembered& Memory)
+	{
+		try
+		{
+			const FScreen Now = ScreenWith(ThingsWith(Look, WithMovesMarked(Changes)), Memory);
+			const FWorded Worded = WordedOf(Now.Things, Changes, Memory.Lists);
+			const std::vector<std::string> Marks = MarksOf(Changes);
+			for (size_t At = 0; At < Changes.size(); ++At)
+			{
+				const auto Was = MovesButton(Changes[At]) ? Memory.Worded.find(Marks.at(At)) : Memory.Worded.end();
+				if (Was != Memory.Worded.end() && !Worded.at(Was->first).IsOfTheSame(Was->second))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+		catch (const FError&)
+		{
+			return false; // one of the changes has no place
+		}
+	}
+
+	// The screen a move of a button finds, after what comes `Before` it.
+	FThings ScreenBefore(const Studio::FLook& Look, const Studio::FDocument& Before, const FRemembered& Memory)
+	{
+		FThings Things = ThingsWith(Look, Before);
+		ForgetParts(Things); // as they are not remembered where a button is moved
+		return ScreenWith(std::move(Things), Memory).Things;
+	}
+
+	// The same move, of the button with this key; null where none is that one for sure.
+	Studio::FDocument MoveOfButton(const FThings& Things, const Studio::FDocument& Move, const std::string& Key)
+	{
+		const auto Found = std::ranges::find(Things, Key, &FThing::Key);
+		if (Found == Things.end() || CountInOrder(Things, *Found) > 0)
+		{
+			return nullptr;
+		}
+		const Studio::FDocument What = Studio::PlaceOf(Move, "what");
+		return Found->Name == Studio::TextOf(What, "name") && Found->Nth == Studio::NumberOf(What, "nth", 1) ? Move : SaidOf(Move, *Found);
+	}
+
 	// Takes out the words that were typed for one part and stand on another now, or on one that is not kept from all it was kept
 	// from, and puts a condition, and all that was said of a button, back on its own part, that of a button without a place among what
 	// is `Lost` as well. `Now`: the screen with these changes.
@@ -1234,13 +1339,13 @@ Studio::FDocument Studio::ThingsOn(const FLook& Look, const FDocument& Changes, 
 	const FRemembered Known(Before);
 	FLists Lists = ListsIn(Changes);
 	const bool bFollows = std::ranges::any_of(Changes, [](const FDocument& Change) // what was said goes with its part
-	{ return (IsCondition(Change) && IsByNumber(Change)) || (SetsByNumber(Change) && IsOfButton(Change)); });
+	{ return (IsCondition(Change) && IsByNumber(Change)) || (SetsByNumber(Change) && IsOfButton(Change)) || MovesButton(Change); });
 	if (Lists.empty() && Known.Lists.empty() && !bFollows)
 	{
 		return nullptr;
 	}
 	Lists.insert(Known.Lists.begin(), Known.Lists.end());
-	FThings Things = ThingsWith(Look, Changes);
+	FThings Things = ThingsWith(Look, WithMovesMarked(Changes));
 	NameButtons(Things, Known.ButtonsKnown(true), Known.ButtonsKnown(false), true);
 	const FTimes Now = TimesOf(Things, Lists);
 	std::map<std::string, size_t> Open;
@@ -1275,6 +1380,49 @@ Studio::FDocument Studio::ThingsOn(const FLook& Look, const FDocument& Changes, 
 	}
 	AddButtons(Buttons, Away);
 	return {{"open", Open}, {"kept", Kept}, {"gone", Gone}, {"worded", WrittenDown(WordedOf(Things, Changes, Lists))}, {"parts", WrittenDown(PartsOf(Things, Lists))}, {"buttons", Buttons}};
+}
+
+Studio::FDocument Studio::Marking(const FDocument& Change, const std::string& Role)
+{
+	return {{"do", "roles"}, {"what", PlaceOf(Change, "what")}, {"roles", FDocument::array({Role})}};
+}
+
+Studio::FFoundMoves Studio::WithMovesFound(const FLook& Look, const FDocument& Changes, const FDocument& Things, const FThoseInPlace& HavePlace)
+{
+	const FRemembered Memory(Things);
+	// Of the button a move was made for; empty where that is not remembered.
+	std::vector<std::string> Keys;
+	for (const std::string& Mark : MarksOf(Changes))
+	{
+		const auto Was = MovesButton(Changes[Keys.size()]) ? Memory.Worded.find(Mark) : Memory.Worded.end();
+		Keys.push_back(Was == Memory.Worded.end() ? std::string() : Was->second.Key);
+	}
+	FFoundMoves Out{.Changes = Changes};
+	const bool bRemembers = std::ranges::any_of(Keys, [](const std::string& Key) noexcept
+	{ return !Key.empty(); });
+	if (!bRemembers || AreMovesAsTheyWere(Look, Changes, Memory))
+	{
+		return Out;
+	}
+	Out.Changes = FDocument::array();
+	FDocument Before = FDocument::array(); // what comes before a move, as far as it has a place
+	for (size_t At = 0; At < Changes.size(); ++At)
+	{
+		const FDocument& Change = Changes[At];
+		const std::string& Key = Keys.at(At);
+		FDocument Now = Change;
+		if (!Key.empty())
+		{
+			Before = Before.is_null() ? Before : HavePlace(Before);
+			Now = Before.is_null() ? Before : MoveOfButton(ScreenBefore(Look, Before, Memory), Change, Key);
+		}
+		(Now.is_null() ? Out.Lost : Out.Changes).push_back(Now.is_null() ? Change : Now);
+		if (!Before.is_null() && !Now.is_null())
+		{
+			Before.push_back(std::move(Now));
+		}
+	}
+	return Out;
 }
 
 Studio::FSafeChanges Studio::WithThingsKept(const FLook& Look, const FStanding& Standing)

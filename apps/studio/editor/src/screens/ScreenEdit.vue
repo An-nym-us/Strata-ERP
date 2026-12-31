@@ -11,6 +11,7 @@ import { useSide } from '../kit/own-side.js'
 import { t } from '@client/shared/texts.js'
 import PanelPick from '../kit/PanelPick.vue'
 import PanelRoles from '../kit/PanelRoles.vue'
+import ButtonLook from './ButtonLook.vue'
 import ButtonWork from './ButtonWork.vue'
 import FieldLook from './FieldLook.vue'
 import FilterRules from './FilterRules.vue'
@@ -18,7 +19,6 @@ import LineColumns from './LineColumns.vue'
 import OnlyWhen from './OnlyWhen.vue'
 import ScreenSettings from './ScreenSettings.vue'
 import { partName, partsOf } from '@client/charts/measures.js'
-import { isWork } from './buttons.js'
 import { hiddenBy, isAbout, madeAs, remade, rolesAt, withAttribute, withRoles } from './changes.js'
 import { useChoosing } from './choosing.js'
 import { pictureFor } from './fields.js'
@@ -28,7 +28,7 @@ import { stepsOfPicked } from './pointing.js'
 
 export default {
   name: 'ScreenEdit',
-  components: { ButtonWork, FieldLook, FilterRules, LineColumns, OnlyWhen, PanelPart, PanelPick, PanelRoles, PanelSwitch, PanelText, PickList, ScreenSettings, StudioIcon },
+  components: { ButtonLook, ButtonWork, FieldLook, FilterRules, LineColumns, OnlyWhen, PanelPart, PanelPick, PanelRoles, PanelSwitch, PanelText, PickList, ScreenSettings, StudioIcon },
 
   setup(_props, { expose }) {
     expose({})
@@ -139,16 +139,11 @@ export default {
       const { picked } = screen
       screen.change((changes) => remade(changes, picked, more), key && `${key} ${keyOf(picked)}`)
     }
-    // One at the most is the main one: of two that stand out neither does.
-    const setMain = (on) => {
-      const { picked } = screen
-      screen.change((changes) => remade(changes.filter(isWork).reduce((list, one) => (on && one.new.main ? remade(list, one.what, { main: undefined }) : list), changes), picked, { main: on || undefined }))
-    }
     const setAsk = (on) => say({ ask: on ? t('Are you sure?') : undefined })
     // What is hidden cannot be clicked any more: it is picked from a list.
     const hidden = computed(() => hiddenBy(screen.homes))
     const touched = computed(() => screen.homes.some((change) => isAbout(change, screen.picked)))
-    return { screen, head, choose, pictureFor, showAgain, seen, rules, setRules, node, field, work, isChoosing, setWork, say, setMain, setAsk, calendar, setPart, hasSettings, canSum, sum, words, asksRoles, set, typeName, named, isOpen, finder, roles, setRoles, steps, touched, hidden, isStudios, keyOf, t }
+    return { screen, head, choose, pictureFor, showAgain, seen, rules, setRules, node, field, work, isChoosing, setWork, say, setAsk, calendar, setPart, hasSettings, canSum, sum, words, asksRoles, set, typeName, named, isOpen, finder, roles, setRoles, steps, touched, hidden, isStudios, keyOf, t }
   },
 }
 </script>
@@ -171,11 +166,11 @@ export default {
     <PanelPart v-if="work" :title="t('What it does')">
       <p class="st-deed">{{ screen.deed(work) }}</p>
       <button type="button" class="st-button" @click="isChoosing = true"><StudioIcon name="link" />{{ t('Choose something else...') }}</button>
-      <PanelSwitch v-if="work.does === 'open'" :model-value="Boolean(work.main)" :label="t('The main button')" :hint="t('It stands out from the others.')" @update:model-value="setMain" />
       <PanelSwitch :model-value="work.ask !== undefined" :label="t('Ask first')" @update:model-value="setAsk" />
       <PanelText v-if="work.ask !== undefined" :label="t('The question')" :model-value="work.ask" :most="300" @update:model-value="say({ask: $event}, 'ask')" />
     </PanelPart>
     <p v-else-if="node.tag === 'button'" class="st-hint">{{ isStudios(node) ? t('This button comes from another screen. What it does is chosen there.') : t('What it does is up to the app.') }}</p>
+    <ButtonLook />
     <ButtonWork v-if="isChoosing && work" :work="work" @close="isChoosing = false" @done="setWork" />
     <FilterRules v-if="rules" :key="keyOf(screen.picked)" :model="screen.model" :conditions="rules" @remake="setRules" />
     <PanelPick v-if="calendar" :label="t('By')" :model-value="calendar.part" :choices="calendar.choices" listed @update:model-value="setPart" />

@@ -54,8 +54,8 @@ std::string FStudioScreen::Written_Implementation(int64_t View, std::string_view
 {
 	const Studio::FDocument Read = ReadChanges(View, Changes);
 	const FRecordset Screen = ScreenCalled(View);
-	const std::map<std::string, int64_t> Opens = Studio::KnownActions(Screen, Read);
-	const std::string Layer = Studio::LayerOf(Read, Studio::TextIn(Screen, "type"), Opens);
+	const Studio::FLeads Leads = Studio::KnownActions(Screen, Read);
+	const std::string Layer = Studio::LayerOf(Read, Studio::TextIn(Screen, "type"), Leads);
 	Studio::FDocument Out;
 	Studio::OnlyTry(Screen.Env(), [&]
 	{
@@ -66,7 +66,7 @@ std::string FStudioScreen::Written_Implementation(int64_t View, std::string_view
 		{
 			LeftOut.push_back({{"app", Studio::AppOf(Screen.Browse({One["view"].get<st_id>()}))}, {"name", One["name"]}, {"at", One["at"]}, {"why", One["why"]}});
 		}
-		Out = {{"whole", std::string(Whole.Get("arch").AsStr())}, {"studio", Layer}, {"left_out", std::move(LeftOut)}, {"numbered", Opens.size() == Studio::ButtonsIn(Read).size()}};
+		Out = {{"whole", std::string(Whole.Get("arch").AsStr())}, {"studio", Layer}, {"left_out", std::move(LeftOut)}, {"numbered", Leads.size() == Studio::ButtonsIn(Read).size()}};
 	});
 	return Out.dump();
 }

@@ -298,7 +298,7 @@ namespace
 			CHECK_EQ(World.OnForm({Steps, OneMore("stage")}), std::string());
 			CHECK_EQ(World.OnForm({SetAttribute(FieldAt("stage"), "widget", "radio")}), std::string());
 			CHECK_EQ(World.OnForm({SetAttribute(FieldAt("share"), "widget", "percentpie")}), std::string("required share!"));
-			for (const auto& [Options, Told] : std::initializer_list<std::pair<const char*, const char*>>{{"{'clickable': '1'}", ""}, {"{'clickable': True}", ""}, {"{'clickable': '0'}", "required stage!"}, {"{'clickable': False}", "required stage!"}, {"{'clickable': ''}", "required stage!"}, {"{'other': '1'}", "required stage!"}, {"{'other': '0', 'clickable': '1'}", ""}})
+			for (const auto& [Options, Told] : std::initializer_list<std::pair<const char*, const char*>>{{"{'clickable': '1'}", ""}, {"{'clickable': True}", ""}, {"{'clickable': '0'}", "required stage!"}, {"{'clickable': False}", "required stage!"}, {"{'clickable': ''}", "required stage!"}, {"{'other': '1'}", "required stage!"}, {"{'other': '0', 'clickable': '1'}", ""}, {"{'clickable': true}", ""}, {R"({"clickable": true})", ""}, {"{'clickable': false}", "required stage!"}, {"{'other': true, 'clickable': false}", "required stage!"}})
 			{
 				World.AppSets(World.Errand, "//field[@name='stage']", "options", Options);
 				CHECK_EQ(Options + World.OnForm({Steps}), std::string(Options) + Told);

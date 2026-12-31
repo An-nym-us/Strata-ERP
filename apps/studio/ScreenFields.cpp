@@ -51,10 +51,10 @@ namespace
 	bool IsOnlyDrawn(const pugi::xml_node& Field)
 	{
 		const std::string_view Look = Field.attribute("widget").value();
-		const std::string_view Options = Field.attribute("options").value(); // {'clickable': '1'}
+		const std::string_view Options = Field.attribute("options").value(); // {'clickable': '1'}, or True, or true as JSON has it
 		const size_t Said = Options.find("clickable");
-		const size_t Value = Said == std::string_view::npos ? Said : Options.find_first_of("01TF", Said);
-		const bool bClickable = Value != std::string_view::npos && (Options[Value] == '1' || Options[Value] == 'T');
+		const size_t Value = Said == std::string_view::npos ? Said : Options.find_first_of("01TFtf", Said); // none of them is in the word itself
+		const bool bClickable = Value != std::string_view::npos && (Options[Value] == '1' || Options[Value] == 'T' || Options[Value] == 't');
 		return Look == "percentpie" || (Look == "statusbar" && !bClickable);
 	}
 
@@ -347,11 +347,26 @@ std::string Studio::TitleOf(const std::string& Arch)
 	return Document.document_element().attribute("string").value();
 }
 
-bool Studio::IsButtonInPlace(const std::string& Arch, const std::string& Id)
+bool Studio::IsButtonInPlace(const std::string& Arch, const std::string& Id, bool bBarAlone)
 {
 	pugi::xml_document Document;
 	Load(Document, Arch);
-	return !Document.select_node(("//button[@id='" + Id + "'][ancestor::field or not(parent::header or parent::div[@name='button_box'])]").c_str());
+	const std::string Holders = bBarAlone ? "parent::header" : "parent::header or parent::div[@name='button_box']";
+	return !Document.select_node(("//button[@id='" + Id + "'][ancestor::field or not(" + Holders + ")]").c_str());
+}
+
+bool Studio::HasMessages(const std::string& Arch)
+{
+	pugi::xml_document Document;
+	Load(Document, Arch);
+	return !Document.document_element().child("chatter").empty();
+}
+
+bool Studio::AreAllIn(const std::string& Arch, const std::string& Role, const std::string& Holder)
+{
+	pugi::xml_document Document;
+	Load(Document, Arch);
+	return !Document.select_node(("//button[contains(@and_groups, '" + Role + "')][ancestor::field or not(parent::" + Holder + ")]").c_str());
 }
 
 std::map<std::string, std::string> Studio::RolesByElement(const std::string& Arch)

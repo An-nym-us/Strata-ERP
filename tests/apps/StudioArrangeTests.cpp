@@ -238,6 +238,19 @@ namespace
 			CHECK_EQ(Said(Now()), Wanted);
 		});
 
+		Run("studio arranging: a column that is gone is told of by its own words, not by those of the form's field of that name", []
+		{
+			const FStudioWorld World;
+			const FJsonDoc Changes = FJsonDoc::array({SetAttribute(FieldAt("name"), "string", "Our number"), SetAttribute(ColumnAt("line_ids", "name"), "readonly", "1"), SetAttribute(ColumnAt("line_ids", "customer_lead"), "string", "Our days"), SetAttribute(ColumnAt("line_ids", "customer_lead"), "invisible", "1")});
+			CHECK_EQ(World.Publish(World.Admin, Changes, 0, "", World.OrderForm), 1);
+			const auto TakingOut = [](const char* Name)
+			{ return "<xpath expr=\"" + OrderColumn(Name) + R"(" position="replace"/>)"; };
+			const st_id Theirs = FStudioWorld::AddView(World.OrderForm, "<data>" + TakingOut("name") + TakingOut("customer_lead") + "</data>", "extension", "sale.order");
+			CHECK_EQ(LostIn(Notices()), "Name, Our days");
+			FStudioWorld::TakeAway("ir.ui.view", Theirs);
+			CHECK_EQ(Notices(), std::string());
+		});
+
 		Run("studio arranging: where a table stands twice, each of its two columns is reached", []
 		{
 			const FStudioWorld World;

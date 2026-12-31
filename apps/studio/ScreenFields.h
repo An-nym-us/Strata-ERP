@@ -66,8 +66,15 @@ namespace Studio
 	// The words a screen has for itself, those of its outermost element; empty where it has none.
 	std::string TitleOf(const std::string& Arch);
 
-	// Whether every button with this id, a plain name, is the form's own and stands in a bar or in a box of smart buttons.
-	bool IsButtonInPlace(const std::string& Arch, const std::string& Id);
+	// Whether every button with this id, a plain name, is the form's own and stands in a bar, or in a box of smart buttons where not
+	// the bar alone is its place.
+	bool IsButtonInPlace(const std::string& Arch, const std::string& Id, bool bBarAlone);
+
+	// Whether a form shows the messages of its record, where a letter is written.
+	bool HasMessages(const std::string& Arch);
+
+	// Whether every button that asks for this role beside the app's is the form's own and stands right in this element, an XPath's step.
+	bool AreAllIn(const std::string& Arch, const std::string& Role, const std::string& Holder);
 
 	// The roles elements ask for themselves, of those that ask for any: "field|email|1" (its kind, its name, and which of those
 	// that are alike in both it is, in the order they are written) -> its lists, with ";" between them.

@@ -118,9 +118,10 @@ export const without = (changes, what) => rolesLast([...changes.filter((one) => 
 // `undefined` in `more` is said no longer.
 export const remade = (changes, what, more) => changes.map((one) => (one.do === 'add' && isAbout(one, what) ? { ...one, new: Object.fromEntries(Object.entries({ ...one.new, ...more }).filter(([, value]) => value !== undefined)) } : one))
 
-// `changes`, in which a new element was put somewhere else, with the words and roles it had in `before`.
+// `changes`, in which a new button went from the bar to the box of smart ones or back, with the words and roles it had in `before`.
+// Its picture is for the box alone and stays behind.
 export function insteadOf(changes, before, what) {
-  const isSaid = (one) => isAbout(one, what) && ['set', 'when', 'roles'].includes(one.do)
+  const isSaid = (one) => isAbout(one, what) && ['set', 'when', 'roles'].includes(one.do) && one.attribute !== 'icon'
   return rolesLast([...changes, ...before.filter(isSaid)])
 }
 
@@ -240,6 +241,12 @@ export const saidOnScreens = ({ call, fieldsFor, fields }) => (usual) => {
           return t('{0} looks like: {1}', call(what), value ? LOOKS[value]() : t('As usual'))
         case 'precision':
           return t('{0} is shown {1}', call(what), value ? EXACT[value]() : t('with seconds'))
+        case 'main':
+          return value === '1' ? t('{0} stands out from the others', call(what)) : t('{0} looks like the others', call(what))
+        case 'icon':
+          return t('{0} has another picture', call(what))
+        case 'help':
+          return value ? t('The help of {0} is "{1}"', call(what), value) : t('{0} shows no help', call(what))
         default:
           return usual.set(one)
       }

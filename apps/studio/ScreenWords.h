@@ -28,4 +28,7 @@ namespace Studio
 	// What some of these changes are about, each thing once: by the words somebody typed for it, else by the name an app gave it, else by
 	// its kind, "a button". `Lost`: some of `Changes`.
 	std::vector<std::string> PartsInWords(const FDocument& Changes, const FDocument& Lost);
+
+	// The words of the button Studio gave this name, which is among `Lost`: all that is about it is taken out of there.
+	std::string TakeLostButton(const FDocument& Changes, const std::string& Name, FDocument& Lost);
 } // namespace Studio

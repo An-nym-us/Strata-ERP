@@ -2,6 +2,7 @@
 // of its kind, and every move changes the numbers. So the editor knows each by its home, which never changes: its place on the
 // screen as the apps ship it, or for one that was added its name and `added`. The server takes places as the changes before
 // each left them: `asWritten` makes those of homes, `asHomes` homes of those.
+import { mainAttrs } from './buttons.js'
 import { isPaper, isWithin, keyOf, nodeAt, placeOf } from './places.js'
 
 // A copy to move about in; each element remembers the one it was made of.
@@ -99,7 +100,7 @@ export function drawnFrom(shipped, changes) {
   for (const change of changes) {
     const what = doIt(screen, change, change.do === 'add' ? null : findHome(screen, shipped, change.what), findHome(screen, shipped, change.at))
     if (change.do === 'set' && what) {
-      what.attrs = { ...what.attrs, [change.attribute]: change.value }
+      what.attrs = change.attribute === 'main' ? mainAttrs(what.attrs, change.value === '1') : { ...what.attrs, [change.attribute]: change.value }
     }
     if (change.do === 'bar') {
       putBar(screen, change)

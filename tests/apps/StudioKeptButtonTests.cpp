@@ -204,8 +204,65 @@ namespace
 				CheckEach(R"(<field name="name"/>)" + ButtonOf("Call") + ButtonOf("Call"), KeptButton(Nth), Updates);
 			}
 		});
+	}
 
-		Run("studio: a kept button an administrator moved is not taken for one an app puts where it was, which is moved in its stead", []
+	void MovedButtonTests()
+	{
+		const std::string New = AtPlace("//field[@name='name']", "after", City); // what stands before it is before all that was there
+
+		Run("studio: a button an administrator moved is the one that is moved, whatever button that does the same an app puts beside it", [New]
+		{
+			const std::string Call = Called("Call");
+			const std::vector<FUpdate> Updates{
+				{.Name = "nothing but a field", .Arch = New, .Sellers = "Call city", .Ours = "Call city", .Unsure = ""},
+				{.Name = "one before it", .Arch = Together(New, AtPlace(Call, "before", ButtonOf("Buzz"))), .Sellers = "Call city Buzz", .Ours = "Call city Buzz", .Unsure = ""},
+				{.Name = "one after it", .Arch = Together(New, AtPlace(Call, "after", ButtonOf("Buzz"))), .Sellers = "Call city Buzz", .Ours = "Call city Buzz", .Unsure = ""},
+				{.Name = "one before it, and other words on it", .Arch = Together(New, AtPlace(Call, "before", ButtonOf("Buzz")) + Writing(Call, {{"string", "Phone"}})), .Sellers = "Phone city Buzz", .Ours = "Phone city Buzz", .Unsure = ""},
+			};
+			CheckEach(OneButton(), FJsonDoc::array({MoveTo(ButtonAt(1), "before", FieldAt("name"))}), Updates);
+		});
+
+		Run("studio: of two buttons moved one after the other, each goes where it was put when an app puts a third before both", [New]
+		{
+			const FJsonDoc Changes = FJsonDoc::array({MoveTo(ButtonAt(2), "before", FieldAt("name")), MoveTo(ButtonAt(2), "after", FieldAt("vat")), KeepTo(ButtonAt(1), SystemRole())});
+			const FUpdate Third{.Name = "a third one", .Arch = Together(New, AtPlace(Called("Call"), "before", ButtonOf("Buzz"))), .Sellers = "city Buzz Call", .Ours = "Ring city Buzz Call", .Unsure = ""};
+			CheckEach(TwoButtons(), Changes, {Third});
+		});
+
+		Run("studio: of the same move said twice, each is of the button it was made for", [New]
+		{
+			const FJsonDoc Second = MoveTo(ButtonAt(2), "before", FieldAt("name")); // the first of them is the second then
+			const FUpdate Third{.Name = "a third one", .Arch = Together(New, AtPlace(Called("Call"), "before", ButtonOf("Buzz"))), .Sellers = "Ring Call city Buzz", .Ours = "Ring Call city Buzz", .Unsure = ""};
+			CheckEach(TwoButtons(), FJsonDoc::array({Second, Second}), {Third});
+		});
+
+		Run("studio: of two buttons just alike the one that was moved stays moved until an app puts a third beside them, and that is told", [New]
+		{
+			const std::string Same = ButtonOf("Call");
+			const FCardWorld World(R"(<group name="top"><field name="name"/>)" + Same + R"(</group><group name="more"><field name="vat"/>)" + Same + "</group>");
+			World.Arrange(FJsonDoc::array({MoveTo(ButtonAt(2), "before", FieldAt("name"))}));
+			const st_id Theirs = FCardWorld::AddView(World.Screen, New);
+			CHECK_EQ(SentTo(World.Seller) + " / " + Notices(), std::string("Call city Call / "));
+			FCardWorld::Rewrite(Theirs, Together(New, AtPlace(Called("Call"), "before", ButtonOf("Buzz"))));
+			CHECK_EQ(SentTo(World.Seller) + " / " + LostIn(Notices()), std::string("city Buzz Call Call / a button"));
+			FCardWorld::Rewrite(Theirs, New);
+			CHECK_EQ(SentTo(World.Seller) + " / " + Notices(), std::string("Call city Call / "));
+		});
+
+		Run("studio: a moved button that is gone, or may be one of two just alike, moves none of them, and that is told", [New]
+		{
+			const FCardWorld World(OneButton());
+			World.Arrange(FJsonDoc::array({MoveTo(ButtonAt(1), "before", FieldAt("name"))}));
+			const std::string Call = Called("Call");
+			const st_id Theirs = FCardWorld::AddView(World.Screen, Together(New, AtPlace(Call, "before", ButtonOf("Call", R"(icon="phone" invisible="not id")"))));
+			CHECK_EQ(SentTo(World.Seller) + " / " + LostIn(Notices()), std::string("city Call Call / a button"));
+			FCardWorld::Rewrite(Theirs, Together(New, AtPlace(Call, "replace", "")));
+			CHECK_EQ(SentTo(World.Seller) + " / " + LostIn(Notices()), std::string("city / a button"));
+			FCardWorld::Rewrite(Theirs, New);
+			CHECK_EQ(SentTo(World.Seller) + " / " + Notices(), std::string("Call city / "));
+		});
+
+		Run("studio: a kept button an administrator moved, and one just alike an app puts before it, are both kept, and neither is moved", []
 		{
 			const FUpdate Same{.Name = "just the same before it", .Arch = AtPlace(Called("Call"), "before", ButtonOf("Call", R"(icon="phone" invisible="not id")")), .Sellers = "", .Ours = "Call Call", .Unsure = "Call, Call"};
 			CheckEach(OneButton(), FJsonDoc::array({MoveTo(ButtonAt(1), "before", FieldAt("name")), KeepTo(ButtonAt(1), SystemRole())}), {Same});
@@ -309,6 +366,7 @@ namespace
 	{
 		OneButtonTests();
 		SeveralButtonTests();
+		MovedButtonTests();
 		ButtonWordsTests();
 		ButtonVersionTests();
 	}

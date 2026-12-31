@@ -47,21 +47,25 @@ namespace
 		}
 		return "<document string=\"" + Studio::Escaped(Name) + "\"" + Address + ">" + Title + "</document>";
 	}
-
-	// What people know a document by, as the Print menu says it; one that does not open goes by the name its view has.
-	std::string TitleOfView(const FRecordset& View)
-	{
-		std::string Name;
-		try
-		{
-			Name = Studio::TitleOf(Studio::WholeScreen(View));
-		}
-		catch (const FError&)
-		{ // an app that is at fault: the others are listed all the same
-		}
-		return Name.empty() ? Studio::TextIn(View, "name") : Name;
-	}
 } // namespace
+
+std::string Studio::TitleOfDocument(const FRecordset& Document)
+{
+	std::string Name;
+	try
+	{
+		Name = TitleOf(WholeScreen(Document));
+	}
+	catch (const FError&)
+	{ // an app that is at fault: the others are listed all the same
+	}
+	return Name.empty() ? TextIn(Document, "name") : Name;
+}
+
+bool Studio::HasBeenPublished(const FRecordset& Document)
+{
+	return Document.Get("key").AsStr() != DocumentKey || !PublishedOn(Document, 1).IsEmpty();
+}
 
 std::string FStudioScreen::Documents_Implementation(std::string_view Model)
 {
@@ -75,7 +79,7 @@ std::string FStudioScreen::Documents_Implementation(std::string_view Model)
 	const FDomain Documents{{.Field = "model", .OperatorCode = ST_EQ, .Value = Model}, {.Field = "type", .OperatorCode = ST_EQ, .Value = Studio::PaperKind}, {.Field = "inherit_id", .OperatorCode = ST_EQ, .Value = FValue()}};
 	for (const FRecordset&& View : Base::Search(Env().Sudo()["ir.ui.view"], (Documents && There).OrderBy("priority, id").WithArchived()))
 	{
-		Out.push_back({{"view", View.Id()}, {"name", TitleOfView(View)}, {"own", View.Get("key").AsStr() == Studio::DocumentKey}, {"published", View.Get("active").AsBool()}});
+		Out.push_back({{"view", View.Id()}, {"name", Studio::TitleOfDocument(View)}, {"own", View.Get("key").AsStr() == Studio::DocumentKey}, {"published", View.Get("active").AsBool()}});
 	}
 	return Out.dump();
 }

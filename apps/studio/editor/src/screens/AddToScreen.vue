@@ -46,7 +46,7 @@ export default {
     const addButton = ({ work, label }) => {
       const { where, at } = making.value
       making.value = null
-      const isAtBar = work.does === 'open' // the other kind has a box of its own
+      const isAtBar = work.does !== 'linked' // that kind has a box of its own
       screen.add({ tag: 'button', name: newName(), ...work }, isAtBar ? where : '', isAtBar ? at : null, { string: label })
     }
     const grouped = computed(() => new Set(searchParts(screen.arch, screen.fields).groups.map((group) => group.field)))
