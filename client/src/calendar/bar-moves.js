@@ -9,7 +9,7 @@ import { formatNumber } from '../server/moments.js'
 import { dragFrom } from '../shared/drag.js'
 import { attempt, offerUndo } from '../shared/store.js'
 import { t } from '../shared/texts.js'
-import { DAY, SNAPS, pushedBy, snapped, spanText } from './timeline.js'
+import { DAY, pushedBy, snapAt, snapped, spanText } from './timeline.js'
 import { changeOf } from './changes.js'
 import { readLinked, readerOf } from './plan-reader.js'
 import { carriedBy, earliestOf, nodeOf } from './plan.js'
@@ -37,12 +37,13 @@ export function useBarMoves(times, { faceAt, rowAt, rowValues, scroller }) {
   }
 
   // ---- one move, however it is made --------------------------------------------------------------
-  const snapOf = (event) => (event.whole ? DAY : SNAPS[scale.value])
-  // How a move changes the times, by how much: all of it, its end, or its start.
+  const snapOf = (event) => (event.whole ? DAY : snapAt(parts, scale.value))
+  // How a move changes the times, by how much: all of it, its end, or its start. One step is left of a bar, or all of one that
+  // is shorter than that.
   const shapes = {
     all: (event, by) => ({ start: event.start + by, stop: event.stop + by }),
-    end: (event, by) => ({ start: event.start, stop: Math.max(event.stop + by, event.start + snapOf(event)) }),
-    start: (event, by) => ({ start: Math.min(event.start + by, event.stop - snapOf(event)), stop: event.stop }),
+    end: (event, by) => ({ start: event.start, stop: Math.max(event.stop + by, Math.min(event.stop, event.start + snapOf(event))) }),
+    start: (event, by) => ({ start: Math.min(event.start + by, Math.max(event.start, event.stop - snapOf(event))), stop: event.stop }),
   }
   function show(move) {
     const now = new Map([[move.event.id, move.to], ...move.carried.map((one) => [one.id, one])])

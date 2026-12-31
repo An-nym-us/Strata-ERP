@@ -14,7 +14,8 @@ import { changedValues, defaultsOf, missingFields, proposedBy, reactions, starti
 import { registerUnsaved, settleUnsaved } from './leaving.js'
 import { IN_BAR, formOverflow, mainFirst } from './overflow.js'
 import { device } from '../shared/device.js'
-import { isMany, sameValue, toServer } from '../shared/format.js'
+import { lineCommands, missingInLines, showPageOf } from './lines.js'
+import { isMany, sameValue } from '../shared/format.js'
 import { useLive } from '../server/live.js'
 import { formatNumber } from '../server/moments.js'
 import { leaveFor, pageIn } from '../chatter/sign-in.js'
@@ -102,6 +103,8 @@ export default {
       touched: 0,
       lines: {}, // one2many field -> [{ key, id, values, original, removed }]
       lineFields: {}, // one2many field -> the fields of its lines
+      lineLists: markRaw({}), // one2many field -> { columns(), canAdd() }: what its list shows, and whether a line can be added (X2manyList.vue)
+      lacking: null, // the empty cell of a line that held up the last save: { list, key, column, label } (lines.js)
       waits: markRaw(new Set()), // what saving waits for: files on their way, asked by calling each
       inWindow,
       tabs: inWindow ? {} : (state.pages[route.path] ||= {}),
@@ -137,43 +140,12 @@ export default {
       return fields[name].type === 'one2many'
     }
 
-    // What changed in the lines of a one2many field, as the server takes it.
-    function lineCommands(name) {
-      const commands = []
-      const lineFields = form.lineFields[name] || {}
-      for (const line of form.lines[name] || []) {
-        if (line.removed) {
-          if (line.id) {
-            commands.push([2, line.id])
-          }
-          continue
-        }
-        const changed = {}
-        for (const [key, value] of Object.entries(line.values)) {
-          const field = lineFields[key]
-          if (!field || field.readonly || isMany(field) || key === 'id') {
-            continue
-          }
-          if (!line.id || !sameValue(value, line.original[key], field)) {
-            changed[key] = toServer(value, field)
-          }
-        }
-        if (!line.id) {
-          commands.push([0, 0, changed])
-        } else if (Object.keys(changed).length) {
-          // review: says nothing of what the screen had shown of the line, as the record's own save does: two people on one order's lines
-          commands.push([1, line.id, changed])
-        }
-      }
-      return commands
-    }
-
     const dirty = computed(() => {
       void form.touched
       if (names.some((name) => !isOne2many(name) && !sameValue(form.values[name], (form.id ? original : begun)[name], fields[name]))) {
         return true
       }
-      return Object.keys(form.lines).some((name) => lineCommands(name).length > 0)
+      return Object.keys(form.lines).some((name) => lineCommands(form, name).length > 0)
     })
     // What the record is called: its name, or else the first text the form shows of it. A mark alone ("/", before a number is given) is no name.
     const title = computed(() => {
@@ -247,7 +219,7 @@ export default {
     }
 
     function changes() {
-      const lines = names.filter(isOne2many).map((name) => [name, lineCommands(name)])
+      const lines = names.filter(isOne2many).map((name) => [name, lineCommands(form, name)])
       return { ...changedValues(form.values, original, fields, names, form.id ? undefined : new Set([...chosen, ...fromLink.value])), ...Object.fromEntries(lines.filter(([, commands]) => commands.length)) }
     }
 
@@ -302,8 +274,14 @@ export default {
         return false
       }
       const empty = missingFields(form.values, fields, names, arch)
-      if (empty.length) {
-        notify(t('Fill in: {0}', empty.map((name) => fields[name].label).join(', ')))
+      const { lists, cell } = missingInLines(form, names)
+      form.lacking = cell
+      if (empty.length || lists.length || cell) {
+        const inLine = cell ? [`${fields[cell.list].label}: ${cell.label}`] : []
+        notify(t('Fill in: {0}', [...[...empty, ...lists].map((name) => fields[name].label), ...inLine].join(', ')))
+        if (cell) {
+          showPageOf(form, cell.list)
+        }
         return false
       }
       setBusy(true)
@@ -491,7 +469,7 @@ export default {
       {
         items:
           settled.value
-            ? [...(may.create && action ? [{ label: t('Duplicate'), run: duplicate }] : []), ...(archivable && may.write ? [{ label: form.values.active === false ? t('Unarchive') : t('Archive'), run: archive }] : [])]
+            ? [...(may.duplicate && action ? [{ label: t('Duplicate'), run: duplicate }] : []), ...(archivable && may.write ? [{ label: form.values.active === false ? t('Unarchive') : t('Archive'), run: archive }] : [])]
             : [],
       },
       // The server actions offered for this model's forms: run on this record, then the form is read again.

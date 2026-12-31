@@ -15,7 +15,7 @@ const widgetOf = (column) => column.node.attrs.widget || ''
 const isPicture = (column) => PICTURES.includes(widgetOf(column)) || column.field.file === 'image'
 const isDecorated = (column) => Object.keys(column.node.attrs).some((name) => name.startsWith('decoration-'))
 const isState = (column) => STATES.includes(widgetOf(column))
-const isAmount = (column) => isNumber(column.field) && (column.field.type === 'monetary' || widgetOf(column) === 'monetary' || Boolean(column.sum))
+const isAmount = (column) => isNumber(column.field) && (column.field.type === 'monetary' || widgetOf(column) === 'monetary' || Boolean(column.sum || column.avg))
 const isDay = (column) => ['date', 'datetime'].includes(column.field.type)
 const isLong = (column) => ['text', 'html', 'json'].includes(column.field.type)
 const isWords = (column) => ['char', 'many2one', 'reference', 'text'].includes(column.field.type) && !isPicture(column)

@@ -12,11 +12,12 @@ import { changesInPlace } from '../shared/change-in-place.js'
 import { keepBoard, keptBoard } from '../boards/kanban.js'
 import { device } from '../shared/device.js'
 import { defaultsOf } from '../forms/editing.js'
-import { digitsOf, formatValue, isMany, isNumber } from '../shared/format.js'
+import { isMany, isNumber } from '../shared/format.js'
 import { CHUNK, MOST, lengthOf, lineCount, linesBetween, missingAmong, newStretch, recordsHeld, stretchReader } from './longlist.js'
 import { GROUPS, useListGroups } from './listgroups.js'
 import { cardFields, cardLines } from './card-fields.js'
-import { cellLook } from './cut-text.js'
+import { cellLook, widthOf } from './cut-text.js'
+import { askedTotal, digitsOfTotal, totalText, totalledBy, wordsOfTotal } from './totals.js'
 import { noMenu, usePicking } from './picking.js'
 import { openJob } from '../jobs/jobs.js'
 import { formatNumber } from '../server/moments.js'
@@ -29,7 +30,7 @@ import { attempt, notify, offerUndo, sure } from '../shared/store.js'
 import { boundTo, followAction, runServerAction } from '../shared/actions.js'
 import { valuesAsShown } from '../shared/shown-values.js'
 import { t } from '../shared/texts.js'
-import { columnNames, isCellEmpty, listColumns, offered, readNames, rowNames } from '../views/views.js'
+import { columnNames, firstOrder, isCellEmpty, listColumns, offered, readNames, rowNames } from '../views/views.js'
 import { useShownColumns } from './shown-columns.js'
 import { gripIn, withoutGrip } from './row-order.js'
 import { useRowOrder } from './row-moves.js'
@@ -81,6 +82,8 @@ export default {
     const card = cardFields(columns) // what stands where on a phone's cards
     const search = useSearch(props)
     const { view, domain, grouping, keep, open, live } = search
+    const ownOrder = firstOrder(screens.list)
+    const orderNow = () => view.order || ownOrder || undefined // what the person chose, else what the list says itself
     const { counted, after: countAfter, show, all: countAll, read: countRead } = useCount(live.ask, model)
     // `parts`: the table cut where its groups begin, or the one part that has no group (longlist.js).
     const data = reactive({ parts: [], sums: {}, loading: true })
@@ -89,8 +92,8 @@ export default {
     const changing = ref(null) // the records whose value is being changed together
     const may = offered(screens.list, screens.may) // what the user may do here and the list offers: no button for the rest
 
-    const summed = columns.filter((column) => column.sum && isNumber(column.field))
-    const sumsOf = (where) => live.ask(model, 'read_group', { domain: where, groupby: [], aggregates: summed.map((column) => `${column.name}:sum`) })
+    const summed = columns.filter(totalledBy)
+    const sumsOf = (where) => live.ask(model, 'read_group', { domain: where, groupby: [], aggregates: summed.map(askedTotal) })
 
     // A list that is typed in where it stands: "bottom" or "top" is where a new row goes.
     const place = may.write || may.create ? (screens.list && screens.list.attrs.editable) || '' : ''
@@ -98,7 +101,7 @@ export default {
     // speed: a column that is not ticked is read for nothing; of a computed one that costs time on every page
     const names = place ? rowNames(screens.list, fields) : readNames(screens.list, columns, fields)
     const { readIds, need } = stretchReader(live.ask, model, names)
-    const groups = useListGroups({ search, ask: live.ask, data, model, names, summed })
+    const groups = useListGroups({ search, ask: live.ask, data, model, names, summed, orderNow })
     const opened = () => data.parts.filter((part) => part.stretch).map((part) => part.stretch)
     const everyRecord = () => opened().flatMap((stretch) => [...recordsHeld(stretch), undefined])
     const everyId = () => opened().flatMap((stretch) => stretch.ids || recordsHeld(stretch).filter((one) => one && !one.gone).map((one) => one.id))
@@ -177,7 +180,7 @@ export default {
       if (!stretch || !stretch.ends || counted.more || range.value) { // a range was asked for by its place
         return
       }
-      if (countedFor.value !== countKey(stretch.domain, stretch.order) || JSON.stringify(stretch.domain) !== JSON.stringify(domain()) || stretch.order !== (view.order || undefined)) {
+      if (countedFor.value !== countKey(stretch.domain, stretch.order) || JSON.stringify(stretch.domain) !== JSON.stringify(domain()) || stretch.order !== orderNow()) {
         return
       }
       const span = lengthOf(stretch)
@@ -249,7 +252,7 @@ export default {
     // The records asked for by their places. Which they are is asked for at once, where not all of them came: so that all that is
     // done with them is done with those and no other.
     const ranged = useRange({
-      view, range, ask: live.ask, model, names,
+      view, range, ask: live.ask, model, names, orderNow,
       show: (stretch, start, found) => {
         showFrom(stretch, start, found)
         if (found.records.length < lengthWanted(stretch)) {
@@ -305,7 +308,7 @@ export default {
     // The last page, asked for from the end (`last: true`), never counted to. How many stand before it is known
     // only when the whole count is, or when the page holds every record: otherwise the pager says no number.
     async function loadEnd(where, asking) {
-      const order = view.order || undefined
+      const order = orderNow()
       const tail = await live.ask(model, 'search', { domain: where, fields: names, limit: CHUNK, order, last: true })
       if (asking === latest) { // else the later look says what comes next
         showEnd(where, order, tail)
@@ -318,7 +321,7 @@ export default {
     // they stand at their place in the whole list, which one can still scroll to the top of and pick all of; past them the
     // list starts at the record found, and nothing above it is counted however far down it is. Null when it is gone.
     async function loadAround(where, asking) {
-      const order = view.order || undefined
+      const order = orderNow()
       const ask = (side, limit) => live.ask(model, 'search', { domain: where, fields: names, limit, order, [side]: view.top })
       const [before, from] = await Promise.all([ask('until', CHUNK / 4), ask('from', CHUNK)])
       if (asking !== latest) {
@@ -368,7 +371,7 @@ export default {
       }
       const base = wanted - (wanted % MOST)
       const start = Math.min(MOST, Math.max(base, wanted - (CHUNK / 4)))
-      const order = view.order || undefined
+      const order = orderNow()
       const found = await live.ask(model, 'search', { domain: where, fields: names, limit: CHUNK, offset: start, order })
       if (asking !== latest) {
         return true
@@ -510,13 +513,18 @@ export default {
     onBeforeUnmount(() => clearTimeout(noting))
 
     const sortable = (column) => column.field.sortable && !isMany(column.field)
+    const sortedBy = (order = '') => order.split(', ')[0] // of an order by several fields, the one that is seen
+    // Up, down, and back to the list's own order, which is left out where it would put the records as they stand already.
     const sortBy = (column) => {
       if (!sortable(column)) {
         return
       }
-      search.orderBy(view.order === column.name ? `${column.name} desc` : view.order === `${column.name} desc` ? '' : column.name)
+      const [up, down] = [column.name, `${column.name} desc`]
+      const now = sortedBy(orderNow())
+      const back = [up, down].includes(sortedBy(ownOrder)) ? up : ''
+      search.orderBy(now === up ? down : now === down ? back : up)
     }
-    const sortMark = (column) => (view.order === column.name ? ' ▲' : view.order === `${column.name} desc` ? ' ▼' : '')
+    const sortMark = (column) => ({ [column.name]: ' ▲', [`${column.name} desc`]: ' ▼' }[sortedBy(orderNow())] || '')
     // A phone has no headings to press: the same three steps are offered with its filters.
     const sorts = computed(() => columns.filter(sortable).map((column) => ({ name: column.name, label: column.label, mark: sortMark(column), run: () => sortBy(column) })))
 
@@ -601,7 +609,7 @@ export default {
       }
       const length = lengthOf(stretch)
       const anchor = lastIdOf(stretch)
-      const order = view.order || undefined
+      const order = orderNow()
       const found = anchor ? await askBeside(stretch, turn, order, { limit: CHUNK + 1, from: anchor }) : null
       if (!found) {
         return
@@ -623,7 +631,7 @@ export default {
         return
       }
       const until = firstIdOf(stretch)
-      const order = view.order || undefined
+      const order = orderNow()
       const found = until ? await askBeside(stretch, turn, order, { limit: CHUNK, until }) : null
       const records = (found && found.records) || []
       if (records.length === 0) {
@@ -785,7 +793,7 @@ export default {
     const { hold, letGo, tookTap } = usePicking(toggle, picking)
     // Rows are dragged only where they stand in the order of that number: not in groups, nor sorted by another column.
     const grip = gripIn(everyColumn)
-    const ordered = computed(() => Boolean(grip && may.write) && !grouping.value && [grip.name, undefined, ''].includes(view.order))
+    const ordered = computed(() => Boolean(grip && may.write) && !grouping.value && [grip.name, ''].includes(sortedBy(orderNow())))
     const { move, back, keep: keepOrder } = useRowOrder({ stretch: () => whole.value, model, number: grip?.name, reload: () => load(true) })
     const picked = computed(() => [...selected])
     const allPicked = computed(() => Boolean(whole.value) && selected.size > 0 && selected.size >= lengthOf(whole.value))
@@ -844,7 +852,7 @@ export default {
     const acts = computed(() => [
       ...(device.phone ? own : []).map((node) => ({ label: node.attrs.string || node.attrs.name, run: () => pressOwn(node) })),
       ...(may.write ? [{ label: t('Change a field'), run: () => (changing.value = [...selected]) }] : []),
-      ...(may.create ? [{ label: t('Duplicate'), run: duplicate }] : []),
+      ...(may.duplicate ? [{ label: t('Duplicate'), run: duplicate }] : []),
       ...(archivable ? [{ label: t('Archive'), run: () => put(false) }, { label: t('Unarchive'), run: () => put(true) }] : []),
       // The server actions offered for this model's lists, run on the records picked.
       ...boundTo(screens.actions, 'list').map((one) => ({ label: one.name, run: () => runServerAction(model, one.id, [...selected], opening([...selected])) })),
@@ -877,16 +885,15 @@ export default {
       }
     }
     const columnOf = (event) => Math.max(0, (event.target.closest('td') || { cellIndex: 1 }).cellIndex - 1)
-    const number = (value, column) => (value === null || value === undefined ? '' : formatValue(value, column.field))
 
     onMounted(() => load())
     // An action's help is a little HTML; only its words are shown.
     const helpText = computed(() => String(action.help || '').replace(/<[^>]*>/gu, ' ').replace(/\s+/gu, ' ').trim())
     return {
       t,
-      ordered, move, back, keepOrder, helpText, scrolled, scrolledTo, columns, inTable, optional, own, pressOwn, chosen, toggleColumn, isCellEmpty, view, data, facets: search.facets, counted, countThem, range, placesShown, choosePlaces, leavePlaces, idsShown, selected, picked, allPicked, may, staggerOf, digitsOf, rows, grouping, whole, shown, positioned, canPrev, canNext, isNumber, cellLook, formatNumber,
+      ordered, move, back, keepOrder, helpText, scrolled, scrolledTo, columns, inTable, optional, own, pressOwn, chosen, toggleColumn, isCellEmpty, view, data, facets: search.facets, counted, countThem, range, placesShown, choosePlaces, leavePlaces, idsShown, selected, picked, allPicked, may, staggerOf, digitsOfTotal, totalText, wordsOfTotal, widthOf, rows, grouping, whole, shown, positioned, canPrev, canNext, isNumber, cellLook, formatNumber,
       frame, long, widths, narrowest, tell, style, look, above, below, lineCount, MOST,
-      picking, hold, letGo, tookTap, noMenu, sortable, sortBy, sortMark, turn, wheeled, toStart, toEnd, press, startNew, editing, typing: editing.row, place, toggle, toggleAll, removeSelected, toggleGroup, moreGroups, change, number, columnOf, changing, acts, picks, load, fields, lit: live.state.lit, device, card, sorts, pickNone,
+      picking, hold, letGo, tookTap, noMenu, sortable, sortBy, sortMark, turn, wheeled, toStart, toEnd, press, startNew, editing, typing: editing.row, place, toggle, toggleAll, removeSelected, toggleGroup, moreGroups, change, columnOf, changing, acts, picks, load, fields, lit: live.state.lit, device, card, sorts, pickNone,
     }
   },
 }
@@ -927,7 +934,7 @@ export default {
         <thead>
           <tr>
             <th class="check"><input v-if="picks && !grouping" type="checkbox" :checked="allPicked" :aria-label="t('Select all')" @change="toggleAll"></th>
-            <FieldCard v-for="column in inTable" :key="column.name" tag="th" :class="{num: isNumber(column.field), sortable: sortable(column)}" :field="column.field" :attrs="column.node.attrs" :model="action.res_model" @click="sortBy(column)">{{ column.label }}{{ sortMark(column) }}</FieldCard>
+            <FieldCard v-for="column in inTable" :key="column.name" tag="th" :class="{num: isNumber(column.field), sortable: sortable(column), narrow: column.width}" :style="widthOf(column)" :field="column.field" :attrs="column.node.attrs" :model="action.res_model" @click="sortBy(column)">{{ column.label }}{{ sortMark(column) }}</FieldCard>
           </tr>
         </thead>
         <tbody>
@@ -938,7 +945,7 @@ export default {
               <td class="check"><button class="group-fold" type="button" :aria-expanded="row.part.open" :aria-label="row.part.group.label" @click.stop="toggleGroup(row.part)">{{ row.part.open ? '▾' : '▸' }}</button></td>
               <td v-for="(column, nth) in inTable" :key="column.name" :class="{num: isNumber(column.field) && nth > 0}">
                 <template v-if="nth === 0"><span class="group-name" :style="{'--deep': row.part.group.depth}">{{ row.part.group.label }}</span> <span class="muted">({{ formatNumber(row.part.group.count) }})</span></template>
-                <template v-else-if="column.name in row.part.group.sums">{{ number(row.part.group.sums[column.name], column) }}</template>
+                <template v-else-if="typeof row.part.group.sums[column.name] === 'number'"><span class="total-words">{{ wordsOfTotal(column) }}</span> {{ totalText(row.part.group.sums[column.name], column) }}</template>
               </td>
             </tr>
             <tr v-else-if="row.kind === 'rest'" class="more-row"><td class="check" /><td :colspan="inTable.length"><button class="btn group-name quiet" type="button" :style="{'--deep': row.part.rest.depth}" @click="moreGroups(row.part)">{{ t('Show more groups') }}</button></td></tr>
@@ -950,7 +957,7 @@ export default {
             <RowEditor v-else-if="typing && typing.record && typing.id === row.record.id" :editing="editing" :columns="inTable" :fields="fields" :model="action.res_model" />
             <tr v-else class="record-row" :class="{picked: selected.has(row.record.id), lit: lit.has(row.record.id)}" :style="{'--i': staggerOf(at)}" @click="tookTap(row.record.id) || press(row.record, columnOf($event))" @pointerdown="picks && hold(row.record.id, $event)" @pointerup="letGo" @pointercancel="letGo" @pointerleave="letGo" @contextmenu="noMenu">
               <td class="check" @click.stop="picks && $event.target === $event.currentTarget && toggle(row.record.id)"><RowGrip v-if="ordered" @move="move(row.record, $event)" @keep="keepOrder" @back="back" /><input v-if="picks" type="checkbox" :checked="selected.has(row.record.id)" :aria-label="t('Select')" @change="toggle(row.record.id)"></td>
-              <td v-for="column in inTable" :key="column.name" :class="cellLook(column.field)">
+              <td v-for="column in inTable" :key="column.name" :class="cellLook(column.field)" :style="widthOf(column)">
                 <div v-if="!isCellEmpty(column, row.record)" class="one-line"><FieldValue :field="column.field" :attrs="column.node.attrs" :value="row.record[column.name]" :record="row.record" :may="may.write" @edit="change(row.record, column, $event)" /></div>
               </td>
             </tr>
@@ -961,7 +968,7 @@ export default {
         <tfoot v-if="Object.keys(data.sums).length && counted.count">
           <tr>
             <td />
-            <td v-for="column in inTable" :key="column.name" :class="{num: isNumber(column.field)}" :title="column.sum"><CountUp v-if="typeof data.sums[column.name] === 'number'" :value="data.sums[column.name]" :show="(n) => number(n, column)" :digits="digitsOf(column.field)" arrive :place="`sum/${action.id}/${column.name}`" /></td>
+            <td v-for="column in inTable" :key="column.name" :class="{num: isNumber(column.field)}"><template v-if="typeof data.sums[column.name] === 'number'"><span class="total-words">{{ wordsOfTotal(column) }}</span> <CountUp :value="data.sums[column.name]" :show="(n) => totalText(n, column)" :digits="digitsOfTotal(column)" arrive :place="`sum/${action.id}/${column.name}`" /></template></td>
           </tr>
         </tfoot>
       </table>

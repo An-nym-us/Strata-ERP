@@ -15,6 +15,7 @@ const { parseXml } = await import('../src/views/xml.js')
 
 const X2manyList = await partOf('../src/fields/X2manyList.vue')
 const X2manyRow = await partOf('../src/fields/X2manyRow.vue')
+const CardTotals = await partOf('../src/lists/CardTotals.vue')
 const FieldWidget = await partOf('../src/fields/FieldWidget.vue')
 
 const FIELDS = [
@@ -67,6 +68,8 @@ async function lines({ list = LIST, attrs = '', values = {}, id = 7, saved = [],
     id,
     lines: {},
     lineFields: {},
+    lineLists: {},
+    lacking: null,
     waits: new Set(),
     touched: 0,
     busy: false,
@@ -82,6 +85,7 @@ async function lines({ list = LIST, attrs = '', values = {}, id = 7, saved = [],
   app.provide('form', form)
   app.config.globalProperties.t = (text, ...parts) => text.replace('{0}', parts[0])
   app.component('X2manyRow', X2manyRow)
+  app.component('CardTotals', CardTotals)
   app.component('FieldWidget', FieldWidget)
   app.component('FieldCard', (props, { slots }) => h('th', slots.default()))
   app.component('Many2oneField', (props) => h('i', String(props.modelValue ? props.modelValue.id || props.modelValue : '-')))
@@ -295,6 +299,74 @@ test('a line\'s cell is empty where its column says so of the line and of its re
   form.values.state = 'done'
   await nextTick()
   assert.deepEqual([said().includes('kilos'), heads()], [false, ['unit', 'done']])
+})
+
+test('the cell that held up saving is marked until something is typed in it, and on a phone its sheet opens', async () => {
+  const visits = []
+  globalThis.document = { querySelector: (what) => visits.push(what) && null }
+  const lacks = (form, key) => {
+    form.lacking = { list: 'line_ids', key, column: 'unit', label: 'Unit' }
+    return nextTick()
+  }
+  const saved = [{ id: 1, unit: 'kg' }, { id: 2, unit: '' }]
+  const { form, screen } = await lines({ list: '<list editable="bottom"><field name="unit"/></list>', saved })
+  assert.deepEqual(form.lineLists.line_ids.columns().map((column) => column.name), ['unit'])
+  const marks = () => rowsOf(mounted._instance.subTree).map(({ setupState }) => [setupState.lacking, setupState.typing])
+  assert.deepEqual(marks(), [['', false], ['', false]])
+  await lacks(form, form.lines.line_ids[1].key)
+  await waitUntil(() => visits.length === 1)
+  assert.deepEqual(marks(), [['', false], ['unit', false]])
+  screen.kept.change(form.lines.line_ids[1], { unit: 'g' })
+  assert.deepEqual(marks(), [['', false], ['', false]])
+  device.phone = true
+  form.lines.line_ids[1].values.unit = ''
+  await nextTick()
+  await lacks(form, form.lines.line_ids[1].key)
+  await waitUntil(() => visits.length === 2)
+  assert.deepEqual(marks(), [['', false], ['unit', true]])
+  delete globalThis.document
+})
+
+test('the lines\' own totals follow what is typed in them, by the view\'s words, and are left out where some lines are', async () => {
+  const list = '<list editable="bottom"><field name="unit" width="70"/><field name="done" sum="Total"/><field name="rank" avg="On average"/></list>'
+  const fields = [...FIELDS, { name: 'rank', label: 'Rank', type: 'integer' }]
+  const saved = [{ id: 1, unit: 'kg', done: 0.1, rank: 1 }, { id: 2, unit: 'g', done: 0.2, rank: 2 }]
+  const { form, screen, said } = await lines({ list, fields, saved })
+  const told = () => screen.totals.map((one) => [one.name, one.words, one.text])
+  assert.deepEqual(told(), [['done', 'Total', '0.30'], ['rank', 'On average', '1.50']])
+  assert.match(said(), /Total 0\.30 +On average 1\.50/u)
+  assert.deepEqual(screen.columns.map(screen.widthOf), [{ width: '70px', minWidth: '70px', maxWidth: '70px' }, null, null])
+  screen.kept.change(form.lines.line_ids[1], { done: 5 })
+  assert.equal(told()[0][2], '5.10')
+  screen.remove(form.lines.line_ids[0])
+  assert.deepEqual(told(), [['done', 'Total', '5.00'], ['rank', 'On average', '2.00']])
+  screen.remove(form.lines.line_ids.find((line) => !line.removed))
+  assert.deepEqual(told(), []) // no lines, no total
+  mounted.unmount()
+  device.phone = true
+  assert.match((await lines({ list, fields, saved })).said(), /Done Total 0\.30 Rank On average 1\.50/u)
+  device.phone = false
+  mounted.unmount()
+  const many = await lines({ list, fields, saved: Array.from({ length: 201 }, (_one, at) => ({ id: at + 1, done: 1, rank: 1 })) })
+  assert.deepEqual(many.screen.totals, [])
+})
+
+test('the grey text of an empty cell is what the line says in another field, else the view\'s words', async () => {
+  const list = `<list editable="bottom"><field name="unit" placeholder="Unit" options="{'placeholder_field': 'code'}"/></list>`
+  const fields = [...FIELDS, { name: 'code', label: 'Code', type: 'char' }]
+  const { asked, row } = await lines({ list, fields, saved: [{ id: 1, unit: '', code: 'KG' }, { id: 2, unit: '', code: '' }] })
+  assert.ok(asked.some(([, body]) => body.fields && body.fields.includes('code')), 'it is read with the lines')
+  const grey = (at) => {
+    const app = createApp({ render: () => h(FieldWidget, { node: parseXml(list).children[0] }) })
+    app.provide('form', row(at))
+    app.config.globalProperties.t = (text) => text
+    const root = {}
+    app.mount(root)
+    const [{ given }] = root.children
+    app.unmount()
+    return given.placeholder
+  }
+  assert.deepEqual([grey(0), grey(1)], ['KG', 'Unit'])
 })
 
 const RANKED = [{ name: 'rank', label: 'Rank', type: 'integer' }, { name: 'unit', label: 'Unit', type: 'char' }]

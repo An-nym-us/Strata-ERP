@@ -3,9 +3,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { createApp } from './drawing.js'
+import { h, nextTick } from 'vue'
+import { createApp, partOf, textOf } from './drawing.js'
 import { rememberValues } from './waiting.js'
 
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
 const { default: MatchList } = await import('../src/shared/MatchList.vue')
 const { underBox } = await import('../src/shared/popover.js')
 
@@ -37,6 +39,34 @@ test('a long list needs no more room than it is given at the most', () => {
 test('with too little room on both sides it takes the larger one, and is no higher than that', () => {
   assert.deepEqual(inWindow(230, () => underBox(box(50), 250)), { left: '40px', width: '200px', maxHeight: '136px', top: '82px', bottom: 'auto' })
   assert.equal(inWindow(230, () => underBox(box(120), 250)).maxHeight, '106px')
+})
+
+test('a link has a button that opens its record, but not where the view says no_open; its box says how many letters it wants', async () => {
+  const Many2oneField = await partOf('../src/fields/Many2oneField.vue')
+  const drawnWith = (props) => {
+    const root = {}
+    const app = createApp({ render: () => h(Many2oneField, { field: { type: 'many2one', model: 'm', open: true }, modelValue: { id: 7, name: 'Ada' }, ...props }) })
+    app.config.globalProperties.t = (text) => text
+    app.component('MatchList', (given) => h('p', `wants ${given.matches.wants}`))
+    app.provide('form', { openLink() {} })
+    app.mount(root)
+    return { app, root, says: () => textOf(root).replace(/\s+/gu, ' ').trim() }
+  }
+  const looks = (props) => {
+    const { app, says } = drawnWith(props)
+    const said = says()
+    app.unmount()
+    return said
+  }
+  const closed = { opens: false, letters: 0 }
+  assert.deepEqual([looks({}), looks({ link: closed })], ['→ ×', '×'])
+  assert.deepEqual([looks({ readonly: true }), looks({ readonly: true, link: closed })], ['Ada →', 'Ada'])
+  const { app, root, says } = drawnWith({ link: { opens: true, letters: 2 } })
+  const [typedIn] = root.children[0].children
+  typedIn.given.onFocus()
+  await nextTick()
+  assert.match(says(), /wants 2$/u)
+  app.unmount()
 })
 
 test('the list is opened over everything, goes wherever its box goes, and looks for it no more once it is gone', () => {

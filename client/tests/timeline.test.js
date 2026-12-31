@@ -6,7 +6,7 @@ import { test } from 'node:test'
 globalThis.localStorage = { getItem: () => null, setItem: () => {} }
 const { setFormats } = await import('../src/server/moments.js')
 const {
-  DAY, dayOfTimes, divisions, faceFrom, firstWeekday, ganttRows, HOUR, inWindow, MINUTE, namedEvery, packLanes, perDay, placeFrom, placeText, pushedBy, rowOf, SCALES, scrolledTo, snapped, spanText, stepped, timeParts, timesOf, tintFor, valuesAt, windowName, windowOf,
+  DAY, dayOfTimes, divisions, faceFrom, firstWeekday, ganttRows, HOUR, inWindow, MINUTE, namedEvery, packLanes, perDay, placeFrom, placeText, pushedBy, rowOf, SCALES, scrolledTo, snapAt, snapped, spanText, stepped, timeParts, timesOf, tintFor, valuesAt, windowName, windowOf,
 } = await import('../src/calendar/timeline.js')
 const { parseXml } = await import('../src/views/xml.js')
 const { listQuery, listState, newWith, startsWith, wayBack, trailOf } = await import('../src/shared/trail.js')
@@ -102,6 +102,18 @@ test('view: what it says, and no field the model has not', () => {
   const parts = partsOf('<gantt date_start="from" date_stop="to" color="who" default_group_by="kind,who" default_scale="week" scales="day, week,decade" dependency_field="before" dependency_inverted_field="constructor" quick_create="0"><field name="kind"/><field name="nothing"/></gantt>')
   assert.deepEqual([parts.start, parts.stop, parts.tint, parts.rows, parts.before, parts.after, parts.scale, parts.scales, parts.quick, parts.type], ['from', 'to', 'who', 'kind', 'before', '', 'week', ['day', 'week'], false, 'datetime'])
   assert.deepEqual(parts.names, ['name', 'from', 'to', 'who', 'kind', 'before'])
+})
+
+test('a drag moves by the step the view names for a scale, and by the chart\'s own at the others', () => {
+  const steps = (said) => {
+    const parts = partsOf(`<gantt date_start="from" ${said}/>`)
+    return ['day', 'week', 'month', 'year'].map((scale) => snapAt(parts, scale) / MINUTE)
+  }
+  assert.deepEqual(steps(''), [15, 60, 1440, 1440])
+  assert.deepEqual(steps(`precision="{'day': 'hour:half', 'week': 'day:half', 'month': 'day'}"`), [30, 720, 1440, 1440])
+  assert.deepEqual(steps(`precision="{'day': 'hour', 'month': 'day:half'}"`), [60, 60, 720, 1440])
+  assert.deepEqual(steps(`precision="{'day': 'hour:quarter', 'week': 'day'}"`), [15, 1440, 1440, 1440])
+  assert.deepEqual(steps(`precision="{'day': 'hour:full', 'week': 'day:full'}"`), [60, 1440, 1440, 1440])
 })
 
 test('times: of moments, of days, with a length, with only one end; and what a drag writes back', () => {

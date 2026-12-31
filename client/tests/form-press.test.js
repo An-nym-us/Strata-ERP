@@ -37,6 +37,23 @@ async function pressed(press) {
   return seen
 }
 
+test('Duplicate is in the gear of a form, but not where its view or the person\'s rights leave it out', async () => {
+  const offers = async (said, create = true) => {
+    const { app, state } = await mountForm({
+      model: 'm',
+      screens: { fields, form: parseXml(`<form ${said}><field name="name"/></form>`), may: { create, write: true, unlink: true }, actions: [], documents: [], printers: [] },
+      recordId: 4,
+      action: { id: 1, context: {} },
+      trail: { action: 1, record: 4, links: [], from: null },
+      crumbs: [],
+    }, { model: async () => ({ records: [{ id: 4, name: 'Front page' }] }) })
+    const labels = state.gear.flatMap((part) => part.items.map((one) => one.label))
+    app.unmount()
+    return labels.includes('Duplicate')
+  }
+  assert.deepEqual([await offers(''), await offers('duplicate="0"'), await offers('create="0"'), await offers('duplicate="1"', false)], [true, false, false, false])
+})
+
 test('a record that its own button deleted is left', async () => {
   const seen = await pressed((there) => {
     there.delete(4)

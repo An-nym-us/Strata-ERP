@@ -13,6 +13,7 @@ import ChatterPanel from '../chatter/ChatterPanel.vue'
 import { partFor } from '../shared/own-parts.js'
 import { canPress } from './buttons.js'
 import { labelFieldOf, labelOf } from './labels.js'
+import { notebookKey, pageKey } from './lines.js'
 import FieldCard from '../debug/FieldCard.vue'
 import FieldValue from '../fields/FieldValue.vue'
 import FieldWidget from '../fields/FieldWidget.vue'
@@ -47,11 +48,10 @@ export default {
       return tone ? ['banner', tone] : null
     })
     const pages = computed(() => (node.value.tag === 'notebook' ? node.value.children.filter((child) => child.tag === 'page' && !holds(child.attrs.invisible, form.values)) : []))
-    const tabKey = computed(() => (node.value.tag === 'notebook' ? node.value.children.map((child) => (child.attrs && (child.attrs.name || child.attrs.string)) || '').join('|') : ''))
-    const pageKey = (candidate) => candidate.attrs.name || candidate.attrs.string
+    const tabKey = computed(() => (node.value.tag === 'notebook' ? notebookKey(node.value) : ''))
     const page = computed(() => pages.value.find((candidate) => pageKey(candidate) === form.tabs[tabKey.value]) || pages.value[0] || null)
     const showPage = (candidate) => (form.tabs[tabKey.value] = pageKey(candidate))
-    const labelFor = computed(() => (node.value.tag === 'label' ? labelOf(node.value, form.fields) : null))
+    const labelFor = computed(() => (node.value.tag === 'label' ? labelOf(node.value, form.fields, form.arch) : null))
     const labelTarget = computed(() => (node.value.tag === 'label' ? labelFieldOf(node.value, form.fields, form.arch) : { field: null, attrs: {} }))
     const style = computed(() => {
       const classes = (attrs.value.class || '').split(' ')
@@ -106,7 +106,7 @@ export default {
     </span>
     <div v-else-if="wide" class="f-wide" :class="banner" :role="banner ? 'status' : null"><FieldWidget :node="node" /></div>
     <template v-else>
-      <FieldCard tag="label" class="f-label" :class="{required}" :field="field" :attrs="attrs" :model="form.model" :help="field.help || ''">{{ attrs.string || field.label }}</FieldCard>
+      <FieldCard tag="label" class="f-label" :class="{required}" :field="field" :attrs="attrs" :model="form.model" :help="attrs.help || field.help || ''">{{ attrs.string || field.label }}</FieldCard>
       <div class="f-value"><FieldWidget :node="node" /></div>
     </template>
   </template>

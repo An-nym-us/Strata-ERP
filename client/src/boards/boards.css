@@ -126,7 +126,12 @@
   border-left-color: var(--line);
 }
 
-.card:hover,
+/* A card that opens nothing (can_open="0") does not look as if it would. */
+.card.still {
+  cursor: default;
+}
+
+.card:where(:not(.still)):hover,
 .card:focus-visible {
   border-color: var(--line-strong);
   border-left-color: var(--tint);

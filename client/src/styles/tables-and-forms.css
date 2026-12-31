@@ -55,6 +55,12 @@
   text-align: right;
 }
 
+/* A column whose view says how wide it is: its heading takes more lines and not more room. */
+.grid th.narrow {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .grid th.sortable {
   cursor: pointer;
 }
@@ -85,6 +91,13 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;
   text-overflow: ellipsis;
+}
+
+/* The cell of a line that has to be filled in and held up saving, and on a phone its card. */
+.lacking,
+.list-card.lacks {
+  outline: 2px solid var(--danger);
+  outline-offset: -2px;
 }
 
 .grid td.cut .tags:not(:focus-within) {
@@ -251,6 +264,13 @@
 .grid .unseen td {
   padding: 0;
   border: 0;
+}
+
+/* What a view calls the total of a column ("Total", "On average"), before the number. */
+.total-words {
+  color: var(--ink-soft);
+  font-size: 0.85em;
+  font-weight: 400;
 }
 
 .grid tfoot td {
@@ -907,6 +927,10 @@ select:disabled {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+}
+
+.rel-wants {
+  padding: 6px 8px;
 }
 
 .rel-item {

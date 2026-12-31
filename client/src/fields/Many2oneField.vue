@@ -11,12 +11,13 @@ import { t } from '../shared/texts.js'
 export default {
   name: 'Many2oneField',
   components: { MatchList },
-  props: { field: Object, modelValue: [Object, Number], readonly: Boolean, required: Boolean, placeholder: String, within: Function },
+  // link: what the view says of it, whether it opens and how many letters are typed before it is searched (linkOptions, views.js)
+  props: { field: Object, modelValue: [Object, Number], readonly: Boolean, required: Boolean, placeholder: String, within: Function, link: { type: Object, default: () => ({ opens: true, letters: 0 }) } },
   emits: ['update:modelValue'],
 
   setup(props, { emit, expose }) {
     expose({})
-    const matches = useMatches(() => props.field.model, () => [], () => (props.within ? props.within() : []))
+    const matches = useMatches(() => props.field.model, () => [], () => (props.within ? props.within() : []), () => props.link.letters)
     const name = computed(() => {
       const value = props.modelValue
       if (!value) {
@@ -37,7 +38,7 @@ export default {
     // Only in a form's own fields (a line of a list has no trail to go deeper along).
     const form = inject('form', null)
     const idOf = (value) => (value && typeof value === 'object' ? value.id : value)
-    const opens = computed(() => Boolean(props.field.open && props.modelValue && form && form.openLink))
+    const opens = computed(() => Boolean(props.field.open && props.link.opens && props.modelValue && form && form.openLink))
     const open = () => form.openLink(props.field.model, idOf(props.modelValue))
     const typing = (event) => {
       matches.state.typed = event.target.value
@@ -62,6 +63,6 @@ export default {
     >
     <button v-if="opens" class="rel-open" :class="{alone: required}" type="button" :title="t('Open')" :aria-label="t('Open')" @click="open">→</button>
     <button v-if="modelValue && !required" class="rel-clear" type="button" :aria-label="t('Clear')" @mousedown.prevent @click="clear">×</button>
-    <MatchList v-if="matches.open && matches.found.length" :matches="matches" @pick="pick" />
+    <MatchList v-if="matches.open && (matches.found.length || matches.wants)" :matches="matches" @pick="pick" />
   </div>
 </template>

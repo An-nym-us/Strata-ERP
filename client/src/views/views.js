@@ -5,9 +5,13 @@ import { findAll, walk } from './xml.js'
 const ASKING = ['invisible', 'column_invisible', 'readonly', 'required', 'domain', 'context']
 // What may be chosen in a field: what the view says there, else what the model does, as in Odoo.
 export const domainOf = (attrs, field) => attrs.domain || (field && field.domain) || ''
-// The names an element's conditions, domain and context ask for (pyexpr.js namesAsked).
+const optionsOf = (attrs) => written(attrs.options, {}, null) || {}
+// The field whose text stands in grey in this one while it is empty: options="{'placeholder_field': 'default_code'}"; '' for none.
+export const placeholderField = (attrs) => optionsOf(attrs).placeholder_field || ''
+// The names an element's conditions, domain, context and grey text ask for (pyexpr.js namesAsked).
 const askedBy = ({ tag, attrs }, fields) =>
   [
+    tag === 'field' ? placeholderField(attrs) : '',
     ...Object.entries(attrs)
       .filter(([key]) => ASKING.includes(key) || key.startsWith('decoration-'))
       .map(([, text]) => text),
@@ -31,8 +35,8 @@ export function fieldNames(arch, fields = {}) {
   return [...new Set([...shown.filter(Boolean), ...askedNames(arch, fields)])]
 }
 
-// The columns of a list: [{ name, label, field, widget, sum, node }]. `names`: what column_invisible may name, for the lines
-// of a record { parent: its values } (column_invisible="parent.state == 'draft'"), as in Odoo.
+// The columns of a list: [{ name, label, field, widget, sum, avg, width, node }], `sum` and `avg` the words of its total (totals.js) and
+// `width` in pixels, 0 where the view says none. `names`: what column_invisible may name, for the lines of a record { parent: its values } (column_invisible="parent.state == 'draft'"), as in Odoo.
 export function listColumns(arch, fields, names = {}) {
   const columns = []
   for (const node of arch.children) {
@@ -43,10 +47,15 @@ export function listColumns(arch, fields, names = {}) {
       continue
     }
     const field = fields[node.attrs.name]
-    columns.push({ name: field.name, label: node.attrs.string || field.label, field, widget: node.attrs.widget, sum: node.attrs.sum, node })
+    columns.push({ name: field.name, label: node.attrs.string || field.label, field, widget: node.attrs.widget, sum: node.attrs.sum, avg: node.attrs.avg, width: Number.parseInt(node.attrs.width, 10) || 0, node })
   }
   return columns
 }
+
+// The order a list has before anybody presses a heading (default_order="date desc, name"), each field written as the headings
+// write theirs: "name" up and "name desc" down; '' where it says none.
+export const firstOrder = (arch) =>
+  ((arch && arch.attrs.default_order) || '').split(',').map((one) => one.trim().replace(/\s+asc$/iu, '').replace(/\s+desc$/iu, ' desc')).filter(Boolean).join(', ')
 
 // The fields a list has to ask for to draw its columns.
 export const columnNames = (columns) => columns.map((column) => column.name)
@@ -58,12 +67,22 @@ export const rowNames = (arch, fields) => lightOnes(fieldNames(arch, fields), fi
 // Those of a list that is only read: its columns, and what their conditions name (invisible="state == 'done'").
 export const readNames = (arch, columns, fields) => [...new Set([...columnNames(columns), ...lightOnes(askedNames(arch), fields)])]
 
-// What a list or form offers of what the user may do: a view can leave out making, changing or
-// deleting (`create="0"`, `edit="0"`, `delete="0"`, as Odoo's views do) and never adds to it.
+// Whether a view says no to what it offers otherwise.
+export const isOff = (value) => value === '0' || value === 'false' || value === 'False'
+// What a list or form offers of what the user may do: a view can leave out making, copying, changing or
+// deleting (`create="0"`, `duplicate="0"`, `edit="0"`, `delete="0"`, as Odoo's views do) and never adds to it.
 export function offered(arch, may) {
-  const off = (value) => value === '0' || value === 'false' || value === 'False'
   const attrs = (arch && arch.attrs) || {}
-  return { create: may.create && !off(attrs.create), write: may.write && !off(attrs.edit), unlink: may.unlink && !off(attrs.delete) }
+  const create = may.create && !isOff(attrs.create)
+  return { create, duplicate: create && !isOff(attrs.duplicate), write: may.write && !isOff(attrs.edit), unlink: may.unlink && !isOff(attrs.delete) }
+}
+
+// What a view's `options` say of a link to a record or to several: whether it can be opened from here ('no_open'), and how many
+// letters are typed before it is searched ('search_threshold'). Nothing is made from a link, whatever 'no_create',
+// 'no_quick_create' and 'no_create_edit' say: they ask for what is so already.
+export function linkOptions(attrs) {
+  const said = optionsOf(attrs)
+  return { opens: !said.no_open, letters: said.search_threshold || 0 }
 }
 
 function jsonAttr(node, name) {

@@ -10,9 +10,10 @@ import { questions } from './newest.js'
 const MATCHES = 8
 
 // The list of matches under a box someone types in. `within`: the conditions the view gives the
-// field (domain="[('project_id', '=', project_id)]"), as they stand for the record on screen.
-export function useMatches(model, exclude, within = () => []) {
-  const state = reactive({ open: false, typed: '', found: [], at: 0 })
+// field (domain="[('project_id', '=', project_id)]"), as they stand for the record on screen. `least`: how many letters are
+// typed before anything is looked for; with fewer `state.wants` says that number, and nothing is found.
+export function useMatches(model, exclude, within = () => [], least = () => 0) {
+  const state = reactive({ open: false, typed: '', found: [], at: 0, wants: 0 })
   let timer = null
   let hiding = null
   const asked = questions()
@@ -23,6 +24,12 @@ export function useMatches(model, exclude, within = () => []) {
   }, { flush: 'sync' })
   const ask = () => {
     clearTimeout(timer)
+    state.wants = [...state.typed.trim()].length < least() ? least() : 0
+    if (state.wants) {
+      asked.leave()
+      state.found = []
+      return
+    }
     timer = setTimeout(async () => {
       const isWanted = asked.begin()
       const show = (seen) => isWanted() && Object.assign(state, seen)

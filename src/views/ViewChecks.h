@@ -3,6 +3,8 @@
 
 #include <Strata/BaseModels.h>
 
+#include <string_view>
+
 namespace pugi
 {
 	class xml_node;
@@ -20,6 +22,8 @@ namespace Strata::Core
 	// The same for a view put together already: `Top` is its outermost element, `Kind` what it is of, and `View` the one a
 	// refusal names. FMissingPart when it names a field or method that is not there. `Asker`: who is changing the view just now.
 	// In what the changes being edited had to do with (ViewMarks.h), a field kept from that user is one that is not there.
-	void CheckWhole(const FRecordset& View, const FViewKind& Kind, const pugi::xml_node& Top, FEnv* Asker = nullptr);
+	// `Whose`: the view being saved, as the marks name it, which answers for what it says of how the screen behaves (AttributeChecks.h);
+	// empty: that is not looked at.
+	void CheckWhole(const FRecordset& View, const FViewKind& Kind, const pugi::xml_node& Top, FEnv* Asker = nullptr, std::string_view Whose = {});
 
 } // namespace Strata::Core

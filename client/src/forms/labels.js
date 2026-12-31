@@ -7,18 +7,8 @@ function namedField(node, fields) {
   return node.tag === 'label' && name && Object.hasOwn(fields, name) ? fields[name] : null
 }
 
-export function labelOf(node, fields) {
-  const attrs = node.attrs || {}
-  const field = namedField(node, fields)
-  return {
-    text: attrs.string || (field ? field.label : ''),
-    required: Boolean(field && field.required && !field.readonly),
-    help: (field && field.help) || null,
-  }
-}
-
 // The field a <label for="..."> names and the attributes of its <field> element in the view: the
-// conditions a field card tells are written on that element, not on the label.
+// conditions a field card tells and the help the view gives it are written on that element, not on the label.
 export function labelFieldOf(node, fields, arch) {
   const field = namedField(node, fields)
   if (!field) {
@@ -26,4 +16,14 @@ export function labelFieldOf(node, fields, arch) {
   }
   const found = arch ? findAll(arch, 'field', ['field']).find((child) => child.attrs.name === node.attrs.for) : null
   return { field, attrs: found ? found.attrs : {} }
+}
+
+export function labelOf(node, fields, arch) {
+  const own = node.attrs || {}
+  const { field, attrs } = labelFieldOf(node, fields, arch)
+  return {
+    text: own.string || (field ? field.label : ''),
+    required: Boolean(field && field.required && !field.readonly),
+    help: (field && (attrs.help || field.help)) || null,
+  }
 }

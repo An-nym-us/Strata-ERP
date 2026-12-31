@@ -4,23 +4,24 @@
 // table's are (scrolling.js), so that only the cards in sight need to be there.
 import { formatNumber } from '../server/moments.js'
 import { device } from '../shared/device.js'
-import { formatValue } from '../shared/format.js'
 import { staggerOf } from '../shared/motion.js'
 import { MOST } from './longlist.js'
 import { noMenu } from './picking.js'
+import { totalText, totalledBy, wordsOfTotal } from './totals.js'
 import { t } from '../shared/texts.js'
+import CardTotals from './CardTotals.vue'
 import RecordCard from './RecordCard.vue'
 
 export default {
   name: 'ListCards',
-  components: { RecordCard },
+  components: { CardTotals, RecordCard },
   // that are not drawn; picks: whether a record can be picked at all
   props: { rows: Array, card: Object, columns: Array, above: Number, below: Number, selected: Object, lit: Object, picks: Boolean, picking: Boolean, sums: Object },
   emits: ['open', 'group', 'more', 'pick', 'hold', 'letGo'],
 
   setup(props, { expose }) {
     expose({})
-    const totalsOf = (sums) => props.columns.filter((column) => column.sum && typeof sums[column.name] === 'number').map((column) => ({ name: column.name, label: column.label, text: formatValue(sums[column.name], column.field) }))
+    const totalsOf = (sums) => props.columns.filter((column) => totalledBy(column) && typeof sums[column.name] === 'number').map((column) => ({ name: column.name, label: column.label, words: wordsOfTotal(column), text: totalText(sums[column.name], column) }))
     return { MOST, device, noMenu, formatNumber, staggerOf, totalsOf, t }
   },
 }
@@ -32,7 +33,7 @@ export default {
     <template v-for="(row, at) in rows" :key="row.key">
       <button v-if="row.kind === 'group'" class="cards-group" type="button" :aria-expanded="row.part.open" :style="{'--i': staggerOf(at), '--deep': row.part.group.depth}" @click="$emit('group', row.part)">
         <span class="cards-fold" :class="{open: row.part.open}" aria-hidden="true">›</span><b>{{ row.part.group.label }}</b><span class="cards-count">{{ formatNumber(row.part.group.count) }}</span>
-        <span v-for="one in totalsOf(row.part.group.sums)" :key="one.name" class="cards-sum" :title="one.label">{{ one.text }}</span>
+        <span v-for="one in totalsOf(row.part.group.sums)" :key="one.name" class="cards-sum" :title="one.label"><span class="total-words">{{ one.words }}</span> {{ one.text }}</span>
       </button>
       <button v-else-if="row.kind === 'rest'" class="cards-group cards-rest" type="button" :style="{'--deep': row.part.rest.depth}" @click="$emit('more', row.part)">{{ t('Show more groups') }}</button>
       <p v-else-if="row.kind === 'more'" class="cards-more muted">{{ t('the first {0} of {1}', formatNumber(MOST), formatNumber(row.part.stretch.total)) }}</p>
@@ -45,5 +46,5 @@ export default {
     </template>
     <div v-if="below" :style="{height: `${below}px`}" aria-hidden="true" />
   </div>
-  <dl v-if="totalsOf(sums).length" class="cards-totals"><template v-for="one in totalsOf(sums)" :key="one.name"><dt>{{ one.label }}</dt><dd>{{ one.text }}</dd></template></dl>
+  <CardTotals :totals="totalsOf(sums)" />
 </template>

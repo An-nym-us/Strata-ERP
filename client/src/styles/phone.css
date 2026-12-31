@@ -628,7 +628,7 @@
   box-shadow: var(--card-shadow);
 }
 
-:root.is-phone :is(.list-card, .card, .agenda-row):active {
+:root.is-phone :is(.list-card, .card, .agenda-row):where(:not(.still)):active {
   background-color: var(--hover);
 }
 

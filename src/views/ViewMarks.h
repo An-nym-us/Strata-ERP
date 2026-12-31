@@ -21,6 +21,8 @@ namespace Strata::Core
 	// for the changes being edited; `ChangedBy` the same of every change made to the element since, parted by spaces.
 	inline constexpr const char* WrittenIn = "strata-from";
 	inline constexpr const char* ChangedBy = "strata-changed";
+	// Which attributes of the element a change set, as "<view id>:<name>" or "own:<name>", parted by spaces.
+	inline constexpr const char* AttributesBy = "strata-attributes";
 	inline constexpr const char* OwnMark = "own"; // the view of a mark that stands for the changes being edited
 
 	// The line and column, from 1, of places in a text. They are asked from the first to the last.
@@ -57,7 +59,11 @@ namespace Strata::Core
 	std::string MarksOf(const pugi::xml_node& Node);
 	// The line of the changes being edited that last had to do with what is marked so; 0: none had.
 	int OwnLineIn(std::string_view Marks);
+	// Whether `Whose` (a view's id, or OwnMark) wrote the element or set this attribute of it since.
+	bool HasWritten(const pugi::xml_node& Node, std::string_view Attribute, std::string_view Whose);
 	// Takes the marks off again.
 	void ForgetMarks(const pugi::xml_node& Top);
+	// Takes off those that say which attributes were set: who edits a view is told of its elements alone.
+	void ForgetAttributeMarks(const pugi::xml_node& Top);
 
 } // namespace Strata::Core

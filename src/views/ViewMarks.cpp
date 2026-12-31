@@ -1,6 +1,7 @@
 // Marking where the elements of a view were written (ViewMarks.h).
 #include "views/ViewMarks.h"
 #include "Strata/Sdk.h"
+#include "basics/Text.h"
 #include "views/WholeXml.h"
 
 #include <pugixml.hpp>
@@ -10,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace Strata::Core
 {
@@ -41,14 +43,26 @@ namespace Strata::Core
 		template <typename EachType>
 		FEachElement(EachType) -> FEachElement<EachType>;
 
-		void TakeMarks(pugi::xml_node Node)
+		void TakeAttribute(pugi::xml_node Node, const char* Name)
 		{
-			for (const char* Name : {WrittenIn, ChangedBy})
+			while (Node.remove_attribute(Name))
 			{
-				while (Node.remove_attribute(Name))
-				{
-				}
 			}
+		}
+
+		void TakeMarks(const pugi::xml_node& Node)
+		{
+			for (const char* Name : {WrittenIn, ChangedBy, AttributesBy})
+			{
+				TakeAttribute(Node, Name);
+			}
+		}
+
+		// Writes one mark more behind those an element has under this name.
+		void AddMark(const pugi::xml_node& Target, const char* Name, const std::string& Mark)
+		{
+			const std::string Before = Target.attribute(Name).value();
+			WriteAttribute(Target, Name, (Before.empty() ? "" : Before + " ") + Mark);
 		}
 	} // namespace
 
@@ -85,13 +99,17 @@ namespace Strata::Core
 		{
 			return;
 		}
-		const std::string Before = Target.attribute(ChangedBy).value();
-		WriteAttribute(Target, ChangedBy, (Before.empty() ? "" : Before + " ") + Mark.value());
+		const std::string Said = Mark.value();
+		AddMark(Target, ChangedBy, Said);
+		if (std::string_view(Change.name()) == "attribute")
+		{
+			AddMark(Target, AttributesBy, Said.substr(0, Said.find(':') + 1) + Change.attribute("name").value());
+		}
 	}
 
 	bool IsMark(std::string_view Attribute) noexcept
 	{
-		return Attribute == WrittenIn || Attribute == ChangedBy;
+		return Attribute == WrittenIn || Attribute == ChangedBy || Attribute == AttributesBy;
 	}
 
 	std::string MarksOf(const pugi::xml_node& Node)
@@ -113,12 +131,28 @@ namespace Strata::Core
 		return Line;
 	}
 
+	bool HasWritten(const pugi::xml_node& Node, std::string_view Attribute, std::string_view Whose)
+	{
+		const std::string Mark = std::string(Whose) + ":";
+		const std::vector<std::string> Set = Split(Node.attribute(AttributesBy).value(), ' ');
+		return std::string_view(Node.attribute(WrittenIn).value()).starts_with(Mark) || std::ranges::find(Set, Mark + std::string(Attribute)) != Set.end();
+	}
+
 	void ForgetMarks(const pugi::xml_node& Top)
 	{
 		pugi::xml_node From = Top;
 		TakeMarks(From);
 		FEachElement Taking([](pugi::xml_node& Node)
 		{ TakeMarks(Node); });
+		From.traverse(Taking);
+	}
+
+	void ForgetAttributeMarks(const pugi::xml_node& Top)
+	{
+		pugi::xml_node From = Top;
+		TakeAttribute(From, AttributesBy);
+		FEachElement Taking([](pugi::xml_node& Node)
+		{ TakeAttribute(Node, AttributesBy); });
 		From.traverse(Taking);
 	}
 

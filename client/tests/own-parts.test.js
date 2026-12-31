@@ -88,6 +88,25 @@ test('a card of a board draws the part that was handed over, inside too', () => 
   assert.deepEqual(seen, ['card', 'div', 'b', 'bold'])
 })
 
+test('a card opens by a press or Enter, but where the view says it opens nothing; in a catalogue the press adds all the same', () => {
+  const pressed = (canOpen, catalog = null) => {
+    const root = {}
+    let opens = 0
+    const app = createApp({ render: () => h(parts.KanbanCard, { record: { id: 1 }, parts: { card: parseXml('<card><b>bold</b></card>'), canOpen }, at: 0, onOpen: () => (opens += 1) }) })
+    app.config.warnHandler = () => {}
+    app.provide('board', { names: {}, fields: {}, may: {}, catalog })
+    app.mount(root)
+    const [{ given }] = root.children
+    given.onClick()
+    const looks = [opens, given.tabindex, given.class.split(' ').includes('still')]
+    app.unmount()
+    return looks
+  }
+  assert.deepEqual(pressed(true), [1, 0, false])
+  assert.deepEqual(pressed(false), [0, null, true])
+  assert.deepEqual(pressed(false, { cards: {} }), [1, 0, false])
+})
+
 test('a name nobody asks for is refused: it would never be drawn', () => {
   assert.throws(() => handOverParts(createApp({}), { FormNode: {}, ListView: {} }), /ListView is no part .*FormNode/u)
 })

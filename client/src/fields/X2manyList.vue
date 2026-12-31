@@ -19,8 +19,11 @@ import { attempt, loadViews, showWarning } from '../shared/store.js'
 import { holds, written } from '../views/pyexpr.js'
 import { gripIn, movedTo, numbersInOrder, withoutGrip } from '../lists/row-order.js'
 import { useShownColumns } from '../lists/shown-columns.js'
+import { totalOfLines, totalText, totalledBy, wordsOfTotal } from '../lists/totals.js'
+import { widthOf } from '../lists/cut-text.js'
 import { listColumns, offered, rowNames } from '../views/views.js'
 import { t } from '../shared/texts.js'
+import CardTotals from '../lists/CardTotals.vue'
 import ColumnsMenu from '../lists/ColumnsMenu.vue'
 import FieldCard from '../debug/FieldCard.vue'
 import RowGrip from '../lists/RowGrip.vue'
@@ -39,7 +42,7 @@ export default {
   name: 'X2manyList',
 
   components: {
-    ColumnsMenu, FieldCard, RowGrip,
+    CardTotals, ColumnsMenu, FieldCard, RowGrip,
 
     get X2manyRow() {
       return X2manyRow // each draws the other: it is there once both are read
@@ -99,6 +102,10 @@ export default {
         state.may = offered(state.arch, screens.may) // what the person may do and the list offers
         state.editable = Boolean(state.arch.attrs.editable)
         form.lineFields[name.value] = screens.fields
+        if (form.lineLists) {
+          // For the form, which looks for what is still empty when it is saved: only for what can be filled in here.
+          form.lineLists[name.value] = { columns: () => columns.value, canAdd: () => canEdit.value && state.may.create === true }
+        }
         const { lines: held } = form // others stand in their place once the form is read again: these come too late then
         const ids = form.values[name.value] || []
         if (!held[name.value]) {
@@ -153,9 +160,17 @@ export default {
       Object.assign(line.values, values)
       form.touched += 1
     }
+    // The totals of the lines as they stand on the screen, typed or saved: { name: { label, words, text } }. None where some lines
+    // are not read, whose numbers would be missing in them.
+    const totals = computed(() => {
+      const wanted = state.hiddenCount ? [] : columns.value.filter(totalledBy)
+      const added = wanted.map((column) => ({ column, total: totalOfLines(column, lines.value.map((line) => line.values[column.name])) }))
+      return added.filter((one) => one.total !== null).map(({ column, total }) => ({ name: column.name, label: column.label, words: wordsOfTotal(column), text: totalText(total, column) }))
+    })
+    const totalUnder = (column) => totals.value.find((one) => one.name === column.name)
     // What the lines are to X2manyRow.vue, drawn as a row or as a card.
     const kept = computed(() => ({ change, columns: columns.value, fields: state.fields, beside: beside.value, model: props.field.model, editable: canEdit.value, removable: state.may.unlink === true }))
-    return { form, state, device, card, kept, columns, optional, chosen, toggleColumn, lines, grip, moveLine, putBack, keepOrder, canEdit, beside, buttons, saved, picked, tick, tickAll, press, add, remove, isNumber, formatNumber, t }
+    return { form, state, device, card, kept, columns, optional, chosen, toggleColumn, lines, grip, moveLine, putBack, keepOrder, canEdit, beside, buttons, saved, picked, tick, tickAll, press, add, remove, totals, totalUnder, widthOf, isNumber, formatNumber, t }
   },
 }
 </script>
@@ -168,6 +183,7 @@ export default {
     </div>
     <div v-if="state.ready && device.phone" class="cards">
       <X2manyRow v-for="line in lines" :key="line.key" v-bind="kept" :line="line" :card="card" :starts="line.key === state.added" :picking="buttons.length > 0 && line.id > 0" :picked="picked.includes(line.id)" @pick="tick(line.id)" @remove="remove(line)" />
+      <CardTotals :totals="totals" />
     </div>
     <ColumnsMenu v-if="state.ready" :optional="optional" :chosen="chosen" @pick="toggleColumn" />
     <div v-if="state.ready && !device.phone" class="lines-frame">
@@ -176,13 +192,16 @@ export default {
           <tr>
             <th v-if="grip" class="grip-cell" />
             <th v-if="buttons.length" class="check"><input type="checkbox" :checked="saved.length > 0 && picked.length === saved.length" :disabled="!saved.length" :aria-label="t('Select all')" @change="tickAll"></th>
-            <FieldCard v-for="column in columns" :key="column.name" tag="th" :class="{num: isNumber(column.field)}" :field="column.field" :attrs="column.node.attrs" :model="field.model">{{ column.label }}</FieldCard>
+            <FieldCard v-for="column in columns" :key="column.name" tag="th" :class="{num: isNumber(column.field), narrow: column.width}" :style="widthOf(column)" :field="column.field" :attrs="column.node.attrs" :model="field.model">{{ column.label }}</FieldCard>
             <th v-if="canEdit" class="line-x" />
           </tr>
         </thead>
         <tbody>
           <X2manyRow v-for="line in lines" :key="line.key" v-bind="kept" :line="line" @remove="remove(line)"><td v-if="grip" class="grip-cell"><RowGrip @move="moveLine(line, $event)" @keep="keepOrder" @back="putBack" /></td><td v-if="buttons.length" class="check" @click.stop><input v-if="line.id" type="checkbox" :checked="picked.includes(line.id)" :aria-label="t('Select')" @change="tick(line.id)"></td></X2manyRow>
         </tbody>
+        <tfoot v-if="totals.length">
+          <tr><td v-if="grip" /><td v-if="buttons.length" /><td v-for="column in columns" :key="column.name" :class="{num: isNumber(column.field)}"><template v-if="totalUnder(column)"><span class="total-words">{{ totalUnder(column).words }}</span> {{ totalUnder(column).text }}</template></td><td v-if="canEdit" /></tr>
+        </tfoot>
       </table>
     </div>
     <div v-if="state.hiddenCount" class="lines-more muted">+ {{ formatNumber(state.hiddenCount) }}</div>
