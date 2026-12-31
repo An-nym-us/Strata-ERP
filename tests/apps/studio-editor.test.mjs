@@ -2522,10 +2522,11 @@ async function boardCanvas(columns) {
     ...partStubs(),
     '@client/shared/store.js': moduleOf(`export * from '${store}'\nexport const state = {}`),
     '../kit/dragging.js': moduleOf(`export { glassPresses } from '${new URL('../kit/dragging.js', DASHBOARDS)}'\nexport const takeUp = (...given) => globalThis.takenUp(...given)`),
+    './today.js': moduleOf('export const useToday = () => ({ value: 0 })'),
     vue: moduleOf(`export * from '${vue}'\nexport const onMounted = () => {}\nexport const onBeforeUnmount = () => {}`),
   }
   const canvas = setUp(await partOf(new URL('DashboardCanvas.vue', DASHBOARDS).href, own), board)
-  canvas.paper.value = { getBoundingClientRect: () => ({ left: 0, top: 0, right: 1200, bottom: 600 }), closest: () => null }
+  canvas.paper.value = { getBoundingClientRect: () => ({ left: 0, top: 0, right: 1200, bottom: 600 }), closest: () => null, querySelector: () => null }
   Object.assign(canvas.seen, { on: { id: 'grid', grid: { left: 0, top: 0, right: 1200, bottom: 600 }, tracks: [30, 30], gap: 0, usual: 30, columns }, tiles: [{ id: 'a', box: { left: 0, top: 0, right: 400, bottom: 60 } }] })
   return { board, canvas, taken }
 }
@@ -2670,7 +2671,7 @@ async function drawTile(tile, answer, slow = 0) {
       clock += slow
       return answer()
     }
-    return { state: { lit: new Set() }, follow, begin: () => (live.begun += 1), ask }
+    return { state: { lit: new Set() }, follow, begin: () => (live.begun += 1), overtake() {}, ask }
   }
   const own = (name) => import.meta.resolve(name)
   const component = await loadComponent(new URL('DashboardTile.vue', DASHBOARDS), {

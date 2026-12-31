@@ -7,6 +7,8 @@ import { t } from '@client/shared/texts.js'
 import { formatGroup } from '@client/shared/words.js'
 
 const DAY = 86400000 // milliseconds; on the face of a clock every day has as many (moments.js)
+const WEEK = 7 * DAY
+const NO_DAY = Date.UTC(10000, 0, 1) // the first one that cannot be written: a year has four digits
 
 // By the word the server knows (DashboardContent.cpp), in the order they are offered.
 export const PERIODS = [
@@ -52,20 +54,20 @@ function endsOf(time, today) {
   const quarter = month - (month % 3)
   return {
     today: [today, today + DAY],
-    week: [monday, monday + (7 * DAY)],
+    week: [monday, monday + WEEK],
     month: months(month, 1),
     quarter: months(quarter, 3),
     year: months(0, 12),
     last_month: months(month - 1, 1),
     last_30: [today - (29 * DAY), today + DAY],
     last_365: [today - (364 * DAY), today + DAY],
-    next_7: [today, today + (7 * DAY)],
+    next_7: [today, today + WEEK],
     late: [null, today],
   }[time] || endsOfRange(time)
 }
 
-// The conditions for a date that lies between these; none for one without an end.
-export const between = (field, [from, to]) => [...(from === null ? [] : [[field.name, '>=', valueOfFace(from, field.type)]]), [field.name, '<', valueOfFace(to, field.type)]]
+// The conditions for a date that lies between these; none for the end there is not, as after the last day that can be written.
+export const between = (field, [from, to]) => [...(from === null ? [] : [[field.name, '>=', valueOfFace(from, field.type)]]), ...(to >= NO_DAY ? [] : [[field.name, '<', valueOfFace(to, field.type)]])]
 // The conditions for a date that lies in a time; none for any time. A field that is not there is a mistake, not "any time". `field`:
 // { name, type }; `today`: todayFace().
 export const periodDomain = (field, time, today) => (!time || time === ANY ? [] : between(field, endsOf(time, today)))
@@ -92,13 +94,16 @@ const PART = { 1: 'month', 3: 'quarter', 12: 'year' } // of the calendar, by its
 const RUNNING = ['today', 'week', 'month', 'quarter', 'year'] // those today is in
 const CAN_MOVE = [...RUNNING, 'last_month']
 export const canMove = (time) => CAN_MOVE.includes(time) || Boolean(endsOfRange(time))
+// From one day to another by the word of the period that has these days now; any other time as it is.
+const wordOf = (time, today) => CAN_MOVE.find((period) => rangeOf(endsOf(period, today)) === time) || time
 
-// The time that is one such time later, or `by` -1 earlier: the month before a month, as many days for from one day to another.
+// The time that is one such time later, or `by` -1 earlier: the month before a month, as many days for from one day to another. There and
+// back is where it began, in the same words, but for days that come to a whole month: from there it goes on by months.
 export function movedBy(time, by, today) {
   const ends = endsOf(time, today)
   const many = monthsIn(ends)
   const next = rangeOf(many ? ends.map((face) => monthsLater(face, by * many)) : ends.map((face) => face + (by * (ends[1] - ends[0]))))
-  return isTime(next) ? RUNNING.find((period) => rangeOf(endsOf(period, today)) === next) || next : time // else past the last year there is
+  return isTime(next) ? wordOf(next, today) : time // else past the last year there is
 }
 
 // What a time is called: "This month", "November 2026", "3 to 9 November 2026" in the words of the language.
@@ -127,10 +132,11 @@ const BEFORE = { 1: t('the month before'), 3: t('the quarter before'), 12: t('th
 
 const daysBefore = (many) => (many === 1 ? t('the day before') : t('the {0} days before', many))
 const WEEKS_OF_YEAR = 52 // a week is compared with one that begins on the same day of the week
+const isWeek = ([from, to]) => to - from === WEEK && new Date(from).getUTCDay() === 1
 // What moves a day of a time to where the time it is compared with has it. `whole`: how many months it is long (monthsIn).
 function moveBack(time, [from, to], whole, isYear) {
-  if (time === 'week') {
-    return (face) => face - ((isYear ? WEEKS_OF_YEAR : 1) * (to - from))
+  if (canMove(time) && isWeek([from, to])) {
+    return (face) => face - ((isYear ? WEEKS_OF_YEAR : 1) * WEEK)
   }
   const months = isYear ? 12 : { month: 1, quarter: 3, year: 12 }[time] || whole
   return months ? (face) => monthsLater(face, -months) : (face) => face - (to - from)
@@ -138,8 +144,9 @@ function moveBack(time, [from, to], whole, isYear) {
 
 // The time a time is compared with: { ends, soFar: the ends of the one looked at as far as it is over, null where that is all of it,
 // words }. Null where nothing comes before it. `against`: 'before', or 'year' for the same a year earlier. One that is running is compared
-// up to the end of today, or every month would look bad until its last day.
-export function comparedWith(time, against, today) {
+// up to the end of today, or every month would look bad until its last day; also where it was `chosen` from its first day to its last.
+export function comparedWith(chosen, against, today) {
+  const time = wordOf(chosen, today)
   const ends = time && time !== ANY ? endsOf(time, today) : null
   if (!ends || ends[0] === null) {
     return null

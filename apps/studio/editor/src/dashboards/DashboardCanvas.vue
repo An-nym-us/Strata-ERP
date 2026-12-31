@@ -15,7 +15,7 @@ import DashboardGrid from './DashboardGrid.vue'
 import { calledSo } from './choices.js'
 import { startOf } from './chosen.js'
 import { useFilters } from './filters.js'
-import { todayFace } from './periods.js'
+import { useToday } from './today.js'
 
 const ROW = 30 // pixels: a row nothing stands in (dashboard.css)
 
@@ -74,7 +74,12 @@ export default {
     const pull = (event, wide, high) => stretch(event, seen.on, board.tile, wide, high)
     const pickedBox = computed(() => seen.tiles.find((one) => one.id === board.picked)?.box || null)
 
-    watch(() => [board.items, board.looking], () => nextTick().then(measure))
+    const today = useToday()
+    const filters = useFilters(board)
+    // The tiles are drawn once it is known what they follow: before that they would ask for all there is, and then once more.
+    const isKnown = ref(false)
+    watch(filters, () => (isKnown.value = true), { once: true })
+    watch(() => [board.items, board.looking, isKnown.value], () => nextTick().then(measure))
     let watching = null
     onMounted(() => {
       watching = new ResizeObserver(() => nextTick().then(measure))
@@ -84,13 +89,11 @@ export default {
       watching.disconnect()
       board.dragTile = null
     })
-    const today = todayFace()
-    const filters = useFilters(board)
     const tried = ref({}) // what was chosen here, by the filters' ids
     const chosen = computed(() => Object.fromEntries(filters.value.map((filter) => [filter.id, tried.value[filter.id] ?? startOf(filter)])))
     const choose = ({ id, value }) => (tried.value = { ...tried.value, [id]: value })
     const clear = () => (tried.value = {})
-    return { board, filters, chosen, choose, clear, paper, seen, isWide, point, press, tap, hold, pull, pickedBox, placeOf, today, state, t }
+    return { board, filters, isKnown, chosen, choose, clear, paper, seen, isWide, point, press, tap, hold, pull, pickedBox, placeOf, today, state, t }
   },
 }
 </script>
@@ -100,7 +103,7 @@ export default {
     <h1 class="ds-name">{{ board.title }}</h1>
     <DashboardFilters v-if="filters.length" :filters="filters" :chosen="chosen" :items="board.items" :today="today" @choose="choose" @clear="clear" />
     <div ref="paper" class="ds-paper">
-      <DashboardGrid :items="board.items" :today="today" :menus="state.menus" :lost="board.lost" :filters="filters" :chosen="chosen" />
+      <DashboardGrid v-if="isKnown" :items="board.items" :today="today" :menus="state.menus" :lost="board.lost" :filters="filters" :chosen="chosen" />
       <div v-if="!board.looking" class="st-glass" @pointermove="point" @pointerleave="seen.over = null" @pointerdown="press" @click="tap" @touchmove="hold">
         <div v-if="seen.near" class="st-columns" :style="placeOf({...seen.on.grid, top: 0, bottom: paper.offsetHeight})"><i v-for="at in 12" :key="at" /></div>
         <div v-if="seen.over" class="st-over" :style="placeOf(seen.over)" />

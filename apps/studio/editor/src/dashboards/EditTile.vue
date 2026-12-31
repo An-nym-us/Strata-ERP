@@ -81,7 +81,11 @@ export default {
     const canCompare = computed(() => hasTimeBefore(tile.value, board.filters))
     const isHeld = computed(() => Boolean(tile.value.against || tile.value.goal))
     const typedGoal = ref(null) // what stands in the box as long as it is no number that can be kept
-    watch(() => tile.value?.id, () => (typedGoal.value = null))
+    const isNoGoal = ref(false)
+    watch(() => tile.value?.id, () => {
+      typedGoal.value = null
+      isNoGoal.value = false
+    })
     const goal = computed(() => typedGoal.value ?? (tile.value.goal || '').replace('.', usualWays().decimal))
     const sayGoal = (text) => {
       const number = text.trim() ? readNumber(text) : 0
@@ -92,7 +96,6 @@ export default {
       }
       return isGoal
     }
-    const isNoGoal = ref(false)
     const typeGoal = (text) => (isNoGoal.value = !sayGoal(text))
     const endGoal = () => {
       if (!isNoGoal.value) {

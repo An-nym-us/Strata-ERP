@@ -7,7 +7,7 @@ import { t } from '@client/shared/texts.js'
 import { hashOf, routeOf } from '@client/shared/trail.js'
 import { firstMenuOf } from '@client/shared/store.js'
 import { conditionsOf } from './chosen.js'
-import { between, comparedWith, periodDomain } from './periods.js'
+import { ANY, between, comparedWith, periodDomain } from './periods.js'
 
 export const LISTED = 5 // records a list shows where nothing else is said
 const MOST_AT_ONCE = 4 // questions of all tiles of a page that are on their way together: a page of charts must not keep others waiting
@@ -37,15 +37,26 @@ export function together(most) {
 }
 export const fewAtOnce = together(MOST_AT_ONCE)
 
-// Which records a tile is about: { time: { field, value }, the time it is about, or null, during(conditions): the same records with these in
-// place of that time, domain }. `fields`: those of its model, by their names. Its rules count whatever a reader picked (partFor in
-// chosen.js), and its own period unless they picked another time of the same field. Rules can name a day in words, "the last 7 days".
+// The time a tile is about, { field, value }, or null: one picked for its own date, else its own period, else another that was picked; and
+// "at any time" only where there is no real one. `times`: those that were picked.
+function timeOf(tile, times) {
+  const own = times.filter((one) => one.field === tile.date)
+  const period = tile.period && !own.length ? [{ kind: 'date', field: tile.date, value: tile.period }] : []
+  const inOrder = [...own, ...period, ...times]
+  return inOrder.find((one) => one.value !== ANY) || inOrder[0] || null
+}
+
+// Which records a tile is about: { time: the one it is about (timeOf), isCut: whether another time was picked of the same date, so that
+// no other time can be put in the place of this one, during(conditions): the same records with these in place of that time, domain }.
+// `fields`: those of its model, by their names. Its rules count whatever a reader picked (partFor in chosen.js), and its own period unless
+// they picked another time of the same field. Rules can name a day in words, "the last 7 days".
 export function questionOf(tile, fields, today, picked = []) {
-  const times = picked.filter((one) => one.kind === 'date')
-  const time = times.find((one) => one.field === tile.date) || (tile.period ? { kind: 'date', field: tile.date, value: tile.period } : times[0]) || null
-  const others = picked.filter((one) => one !== time).map((one) => conditionsOf(one, fields, today))
-  const during = (conditions) => and(dated(tile.rules || [], fields), conditions, ...others)
-  return { time, during, domain: during(time ? periodDomain(fields[time.field], time.value, today) : []) }
+  const time = timeOf(tile, picked.filter((one) => one.kind === 'date'))
+  const others = picked.filter((one) => one !== time)
+  const conditions = others.map((one) => conditionsOf(one, fields, today))
+  const during = (own) => and(dated(tile.rules || [], fields), own, ...conditions)
+  const isCut = others.some((one) => one.kind === 'date' && one.field === time.field && one.value !== ANY)
+  return { time, isCut, during, domain: during(time ? periodDomain(fields[time.field], time.value, today) : []) }
 }
 
 // What is measured, as charts know it: how many there are, or a number that is added up in some way.
@@ -81,14 +92,14 @@ function askingFor(tile, dimensions, ask, told) {
 
 // { value, measure, time: the one it is about, compared: { was, now, words } or null }. `now` is another number than `value` where the time
 // is still running: then both are of as many days.
-async function readNumber(ask, tile, fields, { time, during, domain }, today) {
+async function readNumber(ask, tile, fields, { time, isCut, during, domain }, today) {
   const measure = measureOf(tile, fields)
   const read = async (records) => {
     const { groups } = await ask('read_group', { domain: records, groupby: [], aggregates: [totalOf(tile)] })
     const value = groups[0] ? groups[0][0] : null
     return value === null && isAddedUp(tile) ? 0 : value
   }
-  const other = tile.against && time ? comparedWith(time.value, tile.against, today) : null
+  const other = tile.against && time && !isCut ? comparedWith(time.value, tile.against, today) : null
   const readDuring = (ends) => read(during(between(fields[time.field], ends)))
   const [value, was, soFar] = await Promise.all([read(domain), other && readDuring(other.ends), other?.soFar && readDuring(other.soFar)])
   return { value, measure, time: time ? time.value : '', compared: other && { was, now: other.soFar ? soFar : value, words: other.words } }

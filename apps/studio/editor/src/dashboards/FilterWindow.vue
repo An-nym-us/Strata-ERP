@@ -39,24 +39,37 @@ export default {
     const isFull = computed(() => props.value.length >= MOST_CHOSEN)
     const tick = (key) => emit('choose', props.value.includes(key) ? props.value.filter((one) => one !== key) : [...props.value, key])
     const records = computed(() => (props.filter.kind === 'link' ? props.value.filter((one) => one !== ME) : []))
-    const setRecords = (ids) => emit('choose', ids.slice(0, MOST_CHOSEN))
+    const within = ref(null)
+    // A record that is taken off goes with its cross, which was pressed: the keys stay in the window.
+    const setRecords = (ids) => {
+      if (ids.length < records.value.length) {
+        within.value.closest('[role=dialog]').focus()
+      }
+      emit('choose', ids.slice(0, MOST_CHOSEN))
+    }
     const word = ref('')
-    watch(() => props.value, (value) => (word.value = value), { immediate: true })
+    let said = '' // the word as it was chosen last: Enter says it, and the box once more as it loses the keys
+    watch(() => props.value, (value) => {
+      word.value = value
+      said = value
+    }, { immediate: true })
     const setWord = () => {
-      if (word.value.trim() !== props.value) {
-        emit('choose', word.value.trim())
+      const typed = word.value.trim()
+      if (typed !== said) {
+        said = typed
+        emit('choose', typed)
       }
     }
     const linked = computed(() => ({ name: props.filter.id, model: props.filter.model })) // as a field of a record would be
     const isForMe = computed(() => props.filter.model === 'res.users')
-    return { nothing, periods, choosePeriod, days, isWrong, setDay, isFull, tick, records, setRecords, word, setWord, linked, isForMe, ME, LONGEST_WORD, MOST_CHOSEN, t }
+    return { nothing, periods, choosePeriod, days, isWrong, setDay, isFull, tick, within, records, setRecords, word, setWord, linked, isForMe, ME, LONGEST_WORD, MOST_CHOSEN, t }
   },
 }
 </script>
 
 <template>
   <DialogBox :title="filter.name" @close="$emit('close')">
-    <div class="ds-window">
+    <div ref="within" class="ds-window">
       <template v-if="filter.kind === 'date'">
         <div class="ds-ticks" role="group" :aria-label="filter.name">
           <button type="button" :class="{on: !value}" :aria-pressed="!value" @click="choosePeriod('')">{{ nothing }}</button>
@@ -79,7 +92,7 @@ export default {
         <button type="button" :class="{on: !value.length}" :aria-pressed="!value.length" @click="$emit('choose', [])">{{ nothing }}</button>
         <button v-for="[key, words] in filter.choices" :key="key" type="button" :class="{on: value.includes(key)}" :aria-pressed="value.includes(key)" :disabled="isFull && !value.includes(key)" @click="tick(key)">{{ words }}</button>
       </div>
-      <label v-else class="ds-word"><span>{{ t('Contains') }}</span><input v-model="word" v-focus type="text" class="f-input" :maxlength="LONGEST_WORD" @change="setWord" @keydown.enter="setWord(), $emit('close')"></label>
+      <label v-else class="ds-word"><span>{{ t('Contains') }}</span><input v-model="word" v-focus type="text" class="f-input" :maxlength="LONGEST_WORD" @change="setWord" @keydown.enter.prevent="setWord(), $emit('close')"></label>
       <p v-if="filter.kind === 'text'" class="ds-note">{{ t('It stands in the address of the page.') }}</p>
       <p v-else-if="filter.kind !== 'date' && isFull" class="ds-note">{{ t('At most {0} can be chosen.', MOST_CHOSEN) }}</p>
     </div>

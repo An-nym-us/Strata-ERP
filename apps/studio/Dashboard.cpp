@@ -58,6 +58,12 @@ namespace
 		return Base::Search(Dashboard.Env()["studio.dashboard.version"], (FDomain{{.Field = "dashboard_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Dashboard.Id())}} && Among).OrderBy("state, number desc").Limit(MostVersionsRead));
 	}
 
+	// What stands on a dashboard for somebody who works on it: their own draft, and then what is published.
+	FRecordset VersionsStanding(const FRecordset& Dashboard, st_id Person)
+	{
+		return VersionsIn(Dashboard, FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "published"}} || (FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "draft"}} && FDomain{{.Field = "author_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Person)}}));
+	}
+
 	Studio::FDocument ContentOfVersion(const FRecordset& Version)
 	{
 		return Studio::Parsed(Version.Get("content").AsStr());
@@ -285,7 +291,7 @@ int64_t FStudioDashboard::MakeCopy_Implementation(int64_t Dashboard, std::string
 	{
 		throw FError(LOCTEXT("CopyUnnamed", "Give the copy a name."));
 	}
-	const FRecordset Versions = VersionsIn(Found, FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "published"}} || (FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "draft"}} && FDomain{{.Field = "author_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Env().Uid())}}));
+	const FRecordset Versions = VersionsStanding(Found, Env().Uid());
 	Studio::FDocument Content = Studio::Parsed(Versions.IsEmpty() ? Cast<FStudioVersion>(Env()["studio.dashboard.version"]).StartingContent(Dashboard) : std::string(Versions[0].Get("content").AsStr()));
 	Content["name"] = Called;
 	const std::string Written = Content.dump();
@@ -342,11 +348,15 @@ void FStudioDashboardVersion::CheckContent_Implementation(int64_t Dashboard, std
 	Studio::RequireOnDashboard(Env(), Studio::DashboardIn(Content), [&]
 	{
 		std::vector<Studio::FDocument> Before;
-		// Their own draft as well: an app may have gone while they were working on it.
-		const FDomain Seen = FDomain{{.Field = "state", .OperatorCode = ST_NE, .Value = "draft"}} || FDomain{{.Field = "author_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Env().Uid())}};
-		for (const FRecordset&& Version : VersionsIn(Env().Sudo()["studio.dashboard"].Browse({Dashboard}), Seen))
+		const FRecordset Found = Env().Sudo()["studio.dashboard"].Browse({Dashboard});
+		// Their own draft as well: an app may have gone while they were working on it. Those of the past are read by themselves, as only
+		// so many are: what stands there now would not be among them.
+		for (const FRecordset& Versions : {VersionsStanding(Found, Env().Uid()), VersionsIn(Found, FDomain{{.Field = "state", .OperatorCode = ST_EQ, .Value = "past"}})})
 		{
-			Before.push_back(ContentOfVersion(Version));
+			for (const FRecordset&& Version : Versions)
+			{
+				Before.push_back(ContentOfVersion(Version));
+			}
 		}
 		return Before;
 	});

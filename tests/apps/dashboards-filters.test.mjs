@@ -40,6 +40,7 @@ const tileOf = (follows, more = {}) => ({ type: 'number', model: 'sale.order', f
 const onlyChosen = (more) => ({ ...chosenFrom('', ALL), ...more })
 // Where there is no page around a component, it is on it at once.
 const mounted = moduleOf(`export * from '${import.meta.resolve('vue')}'\nexport const onMounted = (work) => work()\nexport const onBeforeUnmount = () => {}`)
+const stillClock = moduleOf(`import { ref } from '${import.meta.resolve('vue')}'\nexport const useToday = () => ref(${Date.parse('2026-12-24T00:00:00Z')})`) // in place of today.js
 const context = { emit() {}, expose() {} }
 
 beforeEach(() => {
@@ -84,6 +85,9 @@ test('a time is compared with the one before it, and one that is running only as
     ['2026-12-31', '2026-02-01~2026-02-28', '2026-01-01 2026-01-31'], // a month as a whole
     ['2026-12-31', '2026-04-01~2026-06-30', '2026-01-01 2026-03-31'],
     ['2026-12-31', '2026-02-02~2026-02-28', '2026-01-06 2026-02-01'], // as many days
+    ['2026-12-31', '2026-02-01~2026-04-30', '2025-11-04 2026-01-31'], // three months that are no quarter
+    ['2026-12-24', '2026-12-01~2026-12-31', '2026-11-01 2026-11-24 / 2026-12-01 2026-12-24'], // chosen by its days, and running all the same
+    ['2026-12-24', '2026-12-21~2026-12-27', '2026-12-14 2026-12-17 / 2026-12-21 2026-12-24'],
   ]
   assert.deepEqual(expected.map(([day, time]) => [day, time, compared(day, time)]), expected.map(([day, time, said, isOver]) => [day, time, isOver ? said.split(' / ')[0] : said]))
   assert.deepEqual(['', 'any', 'late'].map((time) => compared('2026-12-31', time)), [null, null, null])
@@ -100,8 +104,26 @@ test('a year earlier it is the same days, and a week begins on the same day of t
     ['2026-12-24', 'last_30', '2025-11-25 2025-12-24'],
     ['2026-12-24', '2027-02-01~2027-02-28', '2026-02-01 2026-02-28'],
     ['2026-12-24', '2028-02-29~2028-03-02', '2027-02-28 2027-03-02'],
+    ['2026-12-24', '2026-11-02~2026-11-08', '2025-11-03 2025-11-09'], // from a Monday to a Sunday it is a week, also where that is over
+    ['2026-12-24', '2028-02-28~2028-03-05', '2027-03-01 2027-03-07'], // seven days, with a 29 February among them
+    ['2026-12-24', '2026-11-03~2026-11-09', '2025-11-03 2025-11-09'], // seven days from a Tuesday are none
   ]
   assert.deepEqual(expected.map(([day, time]) => [day, time, compared(day, time, 'year')]), expected)
+})
+
+test('what a time is compared with is called what it is', () => {
+  const called = (time, how = 'before', day = '2026-12-24') => comparedWith(time, how, face(day)).words
+  const running = { today: 'yesterday', week: 'last week up to the same day', month: 'last month up to the same day', quarter: 'last quarter up to the same day', year: 'last year up to the same day' }
+  assert.deepEqual(Object.fromEntries(Object.keys(running).map((time) => [time, called(time)])), running)
+  const over = { last_month: 'the month before', '2026-04-01~2026-06-30': 'the quarter before', '2025-01-01~2025-12-31': 'the year before', '2026-11-03~2026-11-03': 'the day before', '2026-11-03~2026-11-04': 'the 2 days before', last_30: 'the 30 days before', '2026-02-01~2026-04-30': 'the 89 days before' }
+  assert.deepEqual(Object.fromEntries(Object.keys(over).map((time) => [time, called(time)])), over)
+  assert.deepEqual([called('month', 'year'), called('month', 'year', '2026-12-31'), called('last_month', 'year')], ['a year earlier up to the same day', 'a year earlier', 'a year earlier'])
+  assert.equal(called('2026-12-01~2026-12-31'), running.month, 'also where its days were chosen')
+})
+
+test('no day is asked for that cannot be written', () => {
+  const asked = (time) => periodDomain(ORDERS.day, time, TODAY)
+  assert.deepEqual([asked('2026-12-01~9999-12-31'), asked('2026-12-01~9999-12-30')], [[['day', '>=', '2026-12-01']], [['day', '>=', '2026-12-01'], ['day', '<', '9999-12-31']]])
 })
 
 test('the time compared with begins and ends when its days do, also where the clocks were changed in between', () => {
@@ -117,7 +139,7 @@ test('the time compared with begins and ends when its days do, also where the cl
 })
 
 test('a time moves to the one before and after, and is a period again where it is one', () => {
-  const moves = [['month', -1, '2026-11-01~2026-11-30'], ['2026-11-01~2026-11-30', 1, 'month'], ['last_month', 1, 'month'], ['last_month', -1, '2026-10-01~2026-10-31'], ['month', 1, '2027-01-01~2027-01-31'], ['quarter', -1, '2026-07-01~2026-09-30'], ['year', -1, '2025-01-01~2025-12-31'], ['today', -1, '2026-12-23~2026-12-23'], ['week', -1, '2026-12-14~2026-12-20'], ['2026-12-14~2026-12-20', 1, 'week'], ['2026-11-03~2026-11-09', 1, '2026-11-10~2026-11-16'], ['9999-12-01~9999-12-31', 1, '9999-12-01~9999-12-31']]
+  const moves = [['month', -1, 'last_month'], ['2026-11-01~2026-11-30', 1, 'month'], ['last_month', 1, 'month'], ['last_month', -1, '2026-10-01~2026-10-31'], ['2026-10-01~2026-10-31', 1, 'last_month'], ['month', 1, '2027-01-01~2027-01-31'], ['quarter', -1, '2026-07-01~2026-09-30'], ['year', -1, '2025-01-01~2025-12-31'], ['today', -1, '2026-12-23~2026-12-23'], ['week', -1, '2026-12-14~2026-12-20'], ['2026-12-14~2026-12-20', 1, 'week'], ['2026-11-03~2026-11-09', 1, '2026-11-10~2026-11-16'], ['9999-12-01~9999-12-31', 1, '9999-12-01~9999-12-31']]
   assert.deepEqual(moves.map(([time, by]) => [time, by, movedBy(time, by, TODAY)]), moves)
   assert.deepEqual(['month', 'last_month', '2026-11-03~2026-11-09', 'last_30', 'late', 'any', ''].map(canMove), [true, true, true, false, false, false, false])
   assert.deepEqual(['2026-11-01~2026-11-30', '2026-07-01~2026-09-30', '2025-01-01~2025-12-31', 'month', 'any', '2026-12-23~2026-12-23'].map(timeName), ['November 2026', 'Q3 2026', '2025', 'This month', 'At any time', 'December 23, 2026'])
@@ -251,6 +273,19 @@ test('a number asks for the time before, and for as much of its own only while t
   assert.deepEqual((await readAgainst([null, null], { how: 'avg', date: 'day', period: 'last_month', against: 'year' })).said.compared, { was: null, now: null, words: 'a year earlier' })
 })
 
+test('two times of one date both count, a real one is what the tile is about, and nothing is compared then', async () => {
+  const timed = (field, value) => ({ kind: 'date', field, value })
+  const asked = (...picked) => questionOf({ rules: [] }, ORDERS, TODAY, picked)
+  const [any, today, month] = ['any', 'today', 'month'].map((value) => timed('day', value))
+  const days = { today: [['day', '>=', '2026-12-24'], ['day', '<', '2026-12-25']], month: [['day', '>=', '2026-12-01'], ['day', '<', '2027-01-01']] }
+  assert.deepEqual([asked(any, today), asked(today, any)].map(({ time, isCut, domain }) => [time.value, isCut, domain]), [['today', false, days.today], ['today', false, days.today]], '"at any time" takes nothing from the other')
+  assert.deepEqual([asked(any).time.value, asked(any).domain], ['any', []])
+  assert.deepEqual([asked(month, today).isCut, asked(month, today).domain], [true, [...days.month, ...days.today]])
+  assert.equal(asked(month, timed('due', 'today')).isCut, false, 'one of another date can stand beside any time')
+  const cut = await readAgainst([50], { against: 'before' }, [month, today])
+  assert.deepEqual([cut.asked.length, cut.said.compared], [1, null], 'nothing of last month is also of today')
+})
+
 const drawNumber = (tile, said, narrowed = false) => {
   const { change, goal, lines } = NumberTile.setup({ tile, said: { measure: { field: null }, time: '', compared: null, ...said }, narrowed, canOpen: false }, context)
   return { change: change.value, goal: goal.value, lines: lines.value }
@@ -266,10 +301,15 @@ test('a comparison says which way it went without a colour, and is worse where l
   assert.deepEqual(worded({}, 40, 35), ['↓', '\u200e-12.5% against yesterday', '12.5% less than yesterday', true])
   assert.deepEqual([worded({ less: true }, 40, 45)[3], worded({ less: true }, 40, 35)[3]], [true, false])
   assert.deepEqual([worded({}, 40, 40), worded({ less: true }, 40, 40)[3]], [['→', '\u200e0.0% against yesterday', 'As much as yesterday', false], false])
-  for (const [was, now] of [[0, 5], [null, 5], [5, null]]) {
+  for (const [was, now] of [[0, 5], [null, 5], [null, null]]) {
     assert.deepEqual(worded({}, was, now), ['', 'Nothing yesterday to compare with', 'Nothing yesterday to compare with', false])
   }
   assert.equal(drawNumber({}, against(40, 45)).change.both, '40 then, 45 now')
+  const none = drawNumber({}, against(5, null))
+  assert.deepEqual([none.change, none.lines], [null, 0], 'there was something yesterday, there is only nothing so far')
+  const asMuch = ['→', '\u200e0.0% against yesterday', 'As much as yesterday', false]
+  assert.deepEqual([worded({}, 1000000, 1000300), worded({ less: true }, 1000000, 1000300), worded({}, 1000000, 999700)], [asMuch, asMuch, asMuch], 'what reads as nothing went nowhere')
+  assert.deepEqual(worded({}, 1000, 1001).slice(0, 2), ['↑', '\u200e+0.1% against yesterday'])
   assert.deepEqual(drawNumber({ goal: '5' }, { ...against(1, 2), value: null }), { change: null, goal: null, lines: 0 }, 'of no number nothing is said')
 })
 
@@ -278,7 +318,14 @@ test('a goal says how much of it there is, not more than there is, and goes whil
   assert.deepEqual([said('50000', 48210), said('50000', 49999), said('50000', 52000)], [{ words: '96% of 50,000', share: 96 }, { words: '99% of 50,000', share: 99 }, { words: '104% of 50,000', share: 100 }])
   assert.deepEqual([said('1', 0.29).words, said('4.50', 0).words, said('10', -5)], ['29% of 1', '0% of 4.50', { words: '-50% of 10', share: 0 }])
   assert.deepEqual(said('50000', 52000, { less: true }), { words: '104% of at most 50,000', share: null })
+  assert.deepEqual([50000, 50400, 49600].map((value) => said('50000', value, { less: true }).words), ['100% of at most 50,000', '101% of at most 50,000', '100% of at most 50,000'], 'too much never reads as just enough')
   assert.deepEqual([drawNumber({ goal: '5' }, { value: 1 }, true).goal, drawNumber({}, { value: 1 }).goal], [null, null])
+})
+
+test('under a number stands the time it is about, and what is counted only where the tile has no title', () => {
+  const measure = { field: null, label: 'How many' }
+  const under = (tile, time) => NumberTile.setup({ tile, said: { value: 1, measure, time, compared: null } }, context).under.value
+  assert.deepEqual([under({ title: 'Sold' }, 'month'), under({}, 'month'), under({}, ''), under({ title: 'Sold' }, '')], ['This month', 'How many, This month', 'How many', ''])
 })
 
 // ---- a tile and the page ----
@@ -306,9 +353,8 @@ test('the page reads its address, follows it back, and lets go of it on the way 
     window: { addEventListener: (name, work) => (listeners[name] = work), removeEventListener() {} },
     fetch: async () => new globalThis.Response(JSON.stringify(said), { status: 200, headers: { 'Content-Type': 'application/json' } }),
   })
-  mock.timers.enable({ apis: ['setInterval'] }) // the page looks at the clock again and again
   try {
-    const { setup } = await loadComponent(new URL('../../apps/studio/editor/src/dashboards/DashboardPage.vue', import.meta.url), { vue: mounted })
+    const { setup } = await loadComponent(new URL('../../apps/studio/editor/src/dashboards/DashboardPage.vue', import.meta.url), { vue: mounted, './today.js': stillClock })
     const page = setup({ dashboard: 3 }, context)
     await page.read()
     const now = () => page.chosen.value.fwhen
@@ -333,7 +379,7 @@ test('the page reads its address, follows it back, and lets go of it on the way 
 test('a tile asks again only when something is chosen that it follows', async () => {
   const before = { window: globalThis.window, asked: globalThis.asked }
   Object.assign(globalThis, { window: {}, asked: [] })
-  const live = moduleOf(`export const useLive = () => ({ state: {}, begin() {}, follow() {}, ask: async (model, action, body) => {
+  const live = moduleOf(`export const useLive = () => ({ state: {}, begin() {}, overtake() {}, follow() {}, ask: async (model, action, body) => {
     globalThis.asked.push(JSON.stringify(body.domain))
     return { groups: [[1]] }
   } })`)
@@ -364,7 +410,7 @@ test('the row says once something differs from its start, moves a time, and tell
   const row = DashboardFilters.setup(props, { emit: (...what) => said.push(what), expose() {} })
   assert.deepEqual([row.isChanged.value, row.isMoved(filters[0]), row.isMoved(STATE)], [false, true, false])
   row.move(filters[0], -1)
-  assert.deepEqual(said, [['choose', { id: 'fwhen', value: '2026-11-01~2026-11-30' }]])
+  assert.deepEqual(said, [['choose', { id: 'fwhen', value: 'last_month' }]])
   props.chosen = { ...props.chosen, fwhen: 'last_month' }
   await nextTick()
   assert.deepEqual([row.isChanged.value, row.news.value], [true, 'When: Last month. 1 of 2 tiles follow.'])
@@ -396,4 +442,9 @@ test('in the window each choice counts at once, no more than twenty, and days on
   word.window.word.value = ' oak '
   word.window.setWord()
   assert.deepEqual(word.said, [['choose', 'oak']])
+  word.window.setWord() // the box loses the keys after Enter, before what was chosen has come back
+  assert.equal(word.said.length, 1, 'a word is said once')
+  word.window.word.value = ''
+  word.window.setWord()
+  assert.deepEqual(word.said[1], ['choose', ''])
 })

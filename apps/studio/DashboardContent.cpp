@@ -92,6 +92,21 @@ namespace
 		return Start.empty() || Kind == "choice" || (Kind == "link" && Model == "res.users" && Start == "me");
 	}
 
+	// The filter a line of a tile's "follows" names. It is there: DashboardIn refuses a dashboard without it.
+	const FDocument& FilterOf(const FDocument& Content, const FDocument& Line)
+	{
+		return *std::ranges::find_if(MemberAt(Content, "filters"), [&](const FDocument& One)
+		{ return MemberAt(One, "id") == MemberAt(Line, "filter"); });
+	}
+
+	// Whether a tile can be about a time that has one before it: its own, or one a reader chooses.
+	bool HasTimeBefore(const FDocument& Content, const FDocument& Tile)
+	{
+		const std::string_view Period = TextIn(MemberAt(Tile, "period"));
+		return (!Period.empty() && Period != "late") || std::ranges::any_of(MemberAt(Tile, "follows"), [&](const FDocument& Line)
+		{ return MemberAt(FilterOf(Content, Line), "kind") == "date"; });
+	}
+
 	// A number as it is kept that somebody typed: up to twelve digits, and one or two more after a point.
 	bool IsTypedNumber(std::string_view Text)
 	{
@@ -129,7 +144,7 @@ namespace
 			const FDocument& Tiles = ListAt(Content, "items", Studio::MostTiles);
 			for (size_t Nth = 0; Nth < Tiles.size(); ++Nth)
 			{
-				CheckTile(Tiles[Nth], Studio::NameOfTile(Nth));
+				CheckTile(Content, Tiles[Nth], Studio::NameOfTile(Nth));
 			}
 		}
 
@@ -159,7 +174,7 @@ namespace
 		}
 
 	private:
-		std::map<std::string, std::string, std::less<>> KindsOfFilters{}; // by their ids
+		std::set<std::string, std::less<>> IdsOfFilters{};
 
 		void CheckFilter(const FDocument& Filter, size_t Nth)
 		{
@@ -179,7 +194,7 @@ namespace
 			{
 				throw FError(FLocText::Format(LOCTEXT("FilterStart", "{0}: it cannot begin with that."), Place));
 			}
-			KindsOfFilters.emplace(Id, Kind);
+			IdsOfFilters.emplace(Id);
 		}
 
 		// What a tile follows is on the dashboard, once each, by a field of its own records or of records these are linked to.
@@ -189,7 +204,7 @@ namespace
 			for (const FDocument& Line : MemberAt(Tile, "follows"))
 			{
 				const std::string_view Filter = TextIn(MemberAt(Line, "filter")), Field = TextIn(MemberAt(Line, "field"));
-				if (!KindsOfFilters.contains(Filter))
+				if (!IdsOfFilters.contains(Filter))
 				{
 					throw FError(FLocText::Format(LOCTEXT("FollowsNothing", "{0}: it follows something that is not on this dashboard."), Place));
 				}
@@ -200,29 +215,21 @@ namespace
 			}
 		}
 
-		// Whether a tile can be about a time that has one before it: its own, or one a reader chooses.
-		bool HasTimeBefore(const FDocument& Tile) const
-		{
-			const std::string_view Period = TextIn(MemberAt(Tile, "period"));
-			return (!Period.empty() && Period != "late") || std::ranges::any_of(MemberAt(Tile, "follows"), [&](const FDocument& Line)
-			{ return KindsOfFilters.find(TextIn(MemberAt(Line, "filter")))->second == "date"; });
-		}
-
 		// What a number is held against. Other tiles have none of it.
-		void CheckComparison(const FDocument& Tile) const
+		void CheckComparison(const FDocument& Content, const FDocument& Tile) const
 		{
 			const std::string_view Goal = TextIn(MemberAt(Tile, "goal"));
 			if (!Goal.empty() && (!IsTypedNumber(Goal) || Goal.find_first_of("123456789") == std::string_view::npos))
 			{
 				throw FError(FLocText::Format(LOCTEXT("NoGoal", "{0}: a goal is a number above 0, with at most {1} digits and {2} decimals."), Place, MostDigits, MostDecimals));
 			}
-			if (!TextIn(MemberAt(Tile, "against")).empty() && !HasTimeBefore(Tile))
+			if (!TextIn(MemberAt(Tile, "against")).empty() && !HasTimeBefore(Content, Tile))
 			{
 				throw FError(FLocText::Format(LOCTEXT("NoTimeBefore", "{0}: choose a time that has one before it, to compare with."), Place));
 			}
 		}
 
-		void CheckTile(const FDocument& Tile, const std::string& Called)
+		void CheckTile(const FDocument& Content, const FDocument& Tile, const std::string& Called)
 		{
 			Place = Called;
 			const std::string_view Type = Tile.is_object() ? TextIn(MemberAt(Tile, "type")) : std::string_view();
@@ -249,7 +256,7 @@ namespace
 				RefuseValue("date", "");
 			}
 			CheckFollows(Tile);
-			CheckComparison(Tile);
+			CheckComparison(Content, Tile);
 		}
 
 		void CheckNames(const FDocument& Object, const FMember& Member) const
@@ -361,13 +368,6 @@ namespace
 	}
 
 	// ---- the fields tiles follow filters by ----
-
-	// The filter a line of a tile's "follows" names. It is there: DashboardIn refuses a dashboard without it.
-	const FDocument& FilterOf(const FDocument& Content, const FDocument& Line)
-	{
-		return *std::ranges::find_if(MemberAt(Content, "filters"), [&](const FDocument& One)
-		{ return MemberAt(One, "id") == MemberAt(Line, "filter"); });
-	}
 
 	// Whether a field of these records is of the kind a filter chooses by.
 	bool IsOfFilter(const FRecordset& Records, const FDocument& Filter, const std::string& Field)
@@ -488,7 +488,8 @@ namespace
 
 	// ---- what a reader is told ----
 
-	// A tile without what is nobody's business, and with those lines of "follows" alone that are there for the reader.
+	// A tile without what is nobody's business, and with those lines of "follows" alone that are there for the reader. Where no time is
+	// left that has one before it, nothing is said of a comparison either: it would tell that a line was left out.
 	FDocument TileFor(const FEnv& Env, const FDocument& Content, const FDocument& Tile)
 	{
 		FDocument Out = Tile;
@@ -499,6 +500,14 @@ namespace
 		if (const FDocument Follows = FollowedBy(Env, Content, Tile); !Follows.empty())
 		{
 			Out["follows"] = Follows;
+		}
+		if (!HasTimeBefore(Content, Out))
+		{
+			Out.erase("against");
+			if (TextIn(MemberAt(Out, "goal")).empty())
+			{
+				Out.erase("less"); // it was said of the comparison
+			}
 		}
 		return Out;
 	}

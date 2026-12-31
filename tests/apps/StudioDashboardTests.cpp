@@ -427,6 +427,33 @@ namespace
 			CHECK(!Has(Whole(Reading(World.Admin, Plain)), "filters") && !Has(Whole(Reading(World.Admin, Plain)), "follows"));
 		});
 
+		Run("studio dashboards: where the time a number is compared by is hidden from a reader, nothing tells them that it is compared", []
+		{
+			const FBoardWorld World({"sale", "studio", "tboard"});
+			const Server::FHeaders Colleague = World.Colleague();
+			const std::vector<FJsonDoc> Filters{Filter("fsince", "date"), Filter("fword", "text")};
+			const FJsonDoc Plain = Tile("contacts", "number", {{"model", "res.partner"}});
+			const auto Told = [&](const Server::FHeaders& Who, const FJsonDoc& Shown)
+			{ return Whole(Reading(Who, World.Shown(Choosing(Filters, {Shown})))); };
+			const auto Compared = [&](const FJsonDoc& Shown)
+			{ return Changed(Shown, "against", "before"); };
+			const std::vector<std::pair<std::string, std::string>> Since{{"fsince", "t_since"}};
+			const FJsonDoc Better = Changed(Plain, "less", true);
+			CHECK_EQ(Told(Colleague, Following(Compared(Better), Since)), Told(Colleague, Plain));
+			CHECK_EQ(Told(Colleague, Following(Compared(Changed(Plain, "against", "")), Since)), Told(Colleague, Plain));
+			// What is said of a goal stays, and so does the comparison where another time is left: the tile's own, or one they choose.
+			CHECK_EQ(Told(Colleague, Following(Compared(Changed(Better, "goal", "5")), Since)), Told(Colleague, Changed(Better, "goal", "5")));
+			CHECK_EQ(Told(Colleague, Following(Compared(Changed(Changed(Better, "date", "create_date"), "period", "month")), Since)), Told(Colleague, Compared(Changed(Changed(Better, "date", "create_date"), "period", "month"))));
+			const FJsonDoc Known = Following(Compared(Better), {{"fword", "name"}, {"fsince", "create_date"}});
+			for (const FJsonDoc& Kept : {Changed(Changed(Compared(Better), "date", "create_date"), "period", "month"), Known})
+			{
+				const std::string Answer = Told(Colleague, Kept);
+				CHECK(Has(Answer, R"("against":"before")") && Has(Answer, R"("less":true)"));
+			}
+			CHECK(Has(Told(World.Seller, Following(Compared(Better), Since)), R"("against":"before")"));
+			CHECK(!Has(Told(Colleague, Following(Compared(Better), {{"fword", "name"}, {"fsince", "t_since"}})), "against")); // a word is no time
+		});
+
 		Run("studio dashboards: nothing a reader adds to the question changes the answer", []
 		{
 			const FBoardWorld World;
@@ -450,6 +477,19 @@ namespace
 			CHECK_EQ(PublishContent(World.Admin, Versions, Dashboard, Choosing({Filters[0]}, {Following(Orders, {{"fwhen", "date_order"}})})), std::string());
 			CHECK_EQ(KeepContent(World.Admin, Versions, Dashboard, Choosing({Filters[0]}, {Following(Orders, {{"fwhen", "validity_date"}})})).Error(), std::string("Tile 1: a field it is to follow by is not there."));
 			CHECK_EQ(PublishContent(World.Admin, Versions, Dashboard, Board({Lacking(Orders, "follows")})), std::string());
+		});
+
+		Run("studio dashboards: when the app of a number is gone, what it is held against can still be changed, and what it counts cannot", []
+		{
+			const FBoardWorld World;
+			const FJsonDoc Orders = Changed(Changed(CountOrders(), "date", "date_order"), "period", "month");
+			const int64_t Dashboard = World.Shown(Board({Orders}));
+			Leave("sale");
+			for (const auto& [Member, Value] : std::vector<std::pair<const char*, FJsonDoc>>{{"goal", "5"}, {"less", true}, {"against", "before"}})
+			{
+				CHECK_EQ(Member + (" " + KeepContent(World.Admin, Versions, Dashboard, Board({Changed(Orders, Member, Value)})).Error()), Member + std::string(" "));
+			}
+			CHECK_EQ(KeepContent(World.Admin, Versions, Dashboard, Board({Changed(Orders, "period", "year")})).Error(), std::string("Tile 1: what it is to show is not there."));
 		});
 	}
 
@@ -628,6 +668,18 @@ namespace
 				CHECK_EQ(std::string(Hidden) + (Has(ForNia, Hidden) ? " told" : " not told"), std::string(Hidden) + " not told");
 			}
 			CHECK_EQ(Reading(World.Nobody, Dashboard).Status, 401);
+		});
+
+		Run("studio dashboards: a tile about a date that is hidden from a reader is not there for them, and that date is not named to them", []
+		{
+			const FBoardWorld World({"sale", "studio", "tboard"});
+			const FJsonDoc Since{{"model", "res.partner"}, {"date", "t_since"}, {"period", "month"}};
+			const std::vector<FJsonDoc> Items{Tile("number", "number", Since), Tile("drawn", "chart", Changed(Since, "by", "name"), 3), Tile("listed", "records", Changed(Since, "fields", {"name"}), 5), Tile("idle", "number", Lacking(Since, "period"), 7), Tile("contacts", "number", {{"model", "res.partner"}}, 9)};
+			const int64_t Dashboard = World.Shown(Board(Items));
+			CHECK_EQ(TilesFor(World.Seller, Dashboard), std::string("number 1, drawn 3, listed 5, idle 7, contacts 9"));
+			const Server::FHeaders Colleague = World.Colleague(); // may read contacts, and not since when they are one
+			CHECK_EQ(TilesFor(Colleague, Dashboard), std::string("contacts 1"));
+			CHECK(!Has(Whole(Reading(Colleague, Dashboard)), "t_since"));
 		});
 
 		Run("studio dashboards: a mistake of an app's is answered as one, and never as a tile that is not for the reader", []
@@ -854,6 +906,8 @@ namespace
 			CHECK_EQ(Ways(), std::string("1 1 1"));
 			CHECK_EQ(MenuFor(World.Seller), Shown({OrdersShown, ProductsShown, "Figures"}));
 			CHECK(IsToldOfScreen(World.Seller, Dashboard));
+			CHECK(std::ranges::any_of(AskAs(World.Seller, "GET", "/api/screens").Body, [&](const FJsonDoc& Screen)
+			{ return Screen["tag"] == "studio.dashboard." + std::to_string(Dashboard) && Screen["module"] == "/studio/dashboard.js"; })); // the program the editor's build puts there (dashboards-drawn.test.mjs)
 			CHECK_EQ(MenuFor(World.NoRole) + " " + MenuFor(World.NoRole, "Figures"), std::string("- -"));
 			CHECK(!IsToldOfScreen(World.NoRole, Dashboard));
 			CHECK_EQ(PublishContent(World.Admin, Versions, Dashboard, Changed(ForSellers, "name", "Numbers")), std::string());
@@ -1076,6 +1130,30 @@ namespace
 			CHECK(Install({"sale"}));
 			CHECK_EQ(MenuFor(World.Admin), Shown({OrdersShown, ProductsShown, ReportingShown, "Later"}));
 			CHECK_EQ(TilesFor(World.Admin, Dashboard), std::string("orders 1, w 3"));
+		});
+
+		Run("studio dashboards: when an app is gone, what is published, one's own draft and what was published before are all known, however many versions there were", []
+		{
+			const FBoardWorld World;
+			const FJsonDoc Counting = Board({CountOrders(), Words("w", 3)});
+			const FJsonDoc Plain = Board({Words("w", 3)});
+			const int64_t Dashboard = World.Shown(Counting);
+			AsSystem([&](FEnv& Env)
+			{
+				for (int Nth = 0; Nth < 100; ++Nth)
+				{
+					Base::Create(Env[Versions], Env.Vals({{"dashboard_id", FValue::Ref(Dashboard)}, {"author_id", FValue::Ref(UserCalled("ada"))}, {"state", "past"}, {"content", Plain.dump()}, {"based_on", 0}}));
+				}
+				Env.Commit();
+			});
+			const int64_t Drafted = World.Shown(Plain);
+			CHECK_EQ(KeepContent(World.Admin, Versions, Drafted, Counting).Error(), std::string());
+			Leave("sale");
+			CHECK_EQ(PublishContent(World.Admin, Versions, Dashboard, Changed(Counting, "name", "Later")), std::string());
+			CHECK_EQ(PublishContent(World.Admin, Versions, Dashboard, Plain), std::string());
+			CHECK_EQ(PublishContent(World.Admin, Versions, Dashboard, Counting), std::string()); // out of its history
+			CHECK_EQ(KeepContent(World.Admin, Versions, Drafted, Changed(Counting, "name", "Later")).Error(), std::string());
+			CHECK_EQ(KeepContent(World.Ada, Versions, Drafted, Counting).Error(), std::string("Tile 1: what it is to show is not there.")); // the draft is not hers
 		});
 
 		Run("studio dashboards: when its last role goes nobody opens it, and nobody gets it who had not the role", []
