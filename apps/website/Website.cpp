@@ -371,7 +371,7 @@ namespace
 	// The page an editor has drawn, by what it says of itself.
 	struct FDrawnFor
 	{
-		std::string Name, Path, Description;
+		std::string Name{}, Path{}, Description{};
 		bool bIsThere = false; // whether it is a page of this website, and not one that is only thought of
 	};
 
@@ -387,7 +387,7 @@ namespace
 			Env["website.page"].CheckAccess(EPerm::Create);
 			std::string Name(Website::TextIn(Website::MemberOf(Asked, "name")));
 			Website::RequirePageName(Name);
-			return {.Name = std::move(Name), .Path = {}, .Description = {}};
+			return {.Name = std::move(Name)};
 		}
 		Cast<FWebsitePageVersion>(Env["website.page.version"]).RequireEditor(Id);
 		const FRecordset Record = Env["website.page"].Browse({Id});

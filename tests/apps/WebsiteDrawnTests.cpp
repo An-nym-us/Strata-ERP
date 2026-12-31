@@ -7,6 +7,7 @@
 
 #include <website/Drawn.h>
 #include <website/Part.h>
+#include <website/Render.h>
 
 #include <cstddef>
 #include <string>
@@ -263,13 +264,15 @@ namespace
 			CHECK_EQ(Made("tdrawn.long", Room).size(), Website::LongestDrawn);
 			CHECK_EQ(Made("tdrawn.long", Room + 1), std::string(Failed));
 			CHECK_EQ(Made("tdrawn.long", 5000000), std::string(Failed));
-			// Each of these is short enough, and all of them together are too long for a page.
+			// Each of these is short enough, and all of them together are too long for a page: its editor sees them, and cannot publish it.
 			FJsonDoc Pieces = FJsonDoc::array();
 			for (int Nth = 0; Nth < 11; ++Nth)
 			{
 				Pieces.push_back({{"type", "tdrawn.long"}, {"many", 490000}});
 			}
-			CHECK(Has(World.Drawn(PageOf(Pieces)), "This page gets too long to be shown."));
+			CHECK(World.Drawn(PageOf(Pieces)).size() > Website::LongestPage);
+			CHECK_EQ(Keep(World.Writer, World.Home, PageOf(Pieces)).Error(), std::string());
+			CHECK(Has(Publish(World.Writer, World.Home, "", 0).Error(), "This page gets too long to be shown."));
 			CHECK_EQ(Made("tdrawn.broken", 1), std::string(Failed));
 			for (const char* const Said : {"{", "[\"p\"", "<p>x</p>", "[\"p\"] x", R"(["p", "\ud800"])"})
 			{

@@ -325,7 +325,7 @@ namespace
 		const std::string& Tag = Things.at(Outer).Tag;
 		for (size_t At = Thing; At > Outer; At = Things.at(At).Holder)
 		{
-			Out += Things.at(At).Tag == Tag ? 1 : 0;
+			Out += Things.at(At).Tag == Tag ? size_t{1} : size_t{0};
 		}
 		return Out;
 	}
@@ -509,10 +509,11 @@ namespace
 			{
 				return Had->second.at(Turn);
 			}
-			if (!IsNew(Key, Times))
-			{
-				return ListsOf(Key);
-			}
+			return IsNew(Key, Times) ? ListsOfNew(Key, OfNew) : ListsOf(Key);
+		}
+		// What something new is kept to: `OfNew`, and what it was kept to since it came.
+		[[nodiscard]] FLists ListsOfNew(const std::string& Key, const FLists& OfNew) const
+		{
 			FLists Out = OfNew;
 			if (const auto Came = Since.find(Key); Came != Since.end())
 			{
@@ -613,8 +614,7 @@ namespace
 				FLists& Lacks = Lacking.at(At);
 				Lacks = Without(Wanted.at(At), Thing.Lists);
 				All.insert(Lacks.begin(), Lacks.end());
-				// Of what is new it is sure what it was kept to since it came: all it would be kept to if nothing were missing.
-				if (bNew ? !Without(Lacks, Known.ListsFor(Key, Turn, Times, {})).empty() : !Lacks.empty() && !Known.IsSureOf(Key, Times))
+				if (!Lacks.empty() && (bNew || !Known.IsSureOf(Key, Times)))
 				{
 					Doubtful.insert(At);
 				}
@@ -681,14 +681,30 @@ namespace
 			return bLacks;
 		}
 
+		// Whether something came into a part kept to this list: it is kept as that part was, and no guess.
+		[[nodiscard]] bool CameInto(const std::string& Key, const std::string& List) const
+		{
+			const auto Came = Known.Since.find(Key);
+			return Came != Known.Since.end() && Came->second.contains(List);
+		}
+
+		// Whether a thing is known, or anything in it, also as what came into a kept part. One that is all new is only guessed to be what
+		// is missing, frame or not.
+		[[nodiscard]] bool HoldsKnown(size_t Thing) const
+		{
+			const auto First = Things.begin() + NumberAs<std::ptrdiff_t>(Thing);
+			return std::any_of(First, Things.begin() + NumberAs<std::ptrdiff_t>(Things.at(Thing).End), [&](const FThing& One)
+			{ return Known.Knows(One.Key) || Known.Since.contains(One.Key); });
+		}
+
 		void Ask(size_t At, const std::string& List) // as deep as the engine lets a view be
 		{
 			const FThing& Thing = Things.at(At);
-			// One without words, or a new one that may stand for the one that is gone: what is new in it came into a kept part. A thing that
-			// holds nothing is no frame, and is only guessed to be what is missing.
-			const bool bAllOfIt = (Thing.Key.empty() || (New.at(At) && Thing.End > At + 1 && OfFrames.contains(List))) && IsAllFor(At, List);
+			// One without words, or a new one that may stand for the one that is gone.
+			const bool bAllOfIt = (Thing.Key.empty() || (New.at(At) && OfFrames.contains(List))) && IsAllFor(At, List);
 			if (Studio::CanBeKept(Thing.Tag) && (Lacking.at(At).contains(List) || bAllOfIt))
 			{
+				const bool bGuess = (New.at(At) && !bAllOfIt && !CameInto(Thing.Key, List)) || !HoldsKnown(At);
 				Asked.push_back(Keeping(PlaceOf(Thing), List, bOnPaper));
 				for (size_t Within = At; Within < Thing.End; ++Within)
 				{
@@ -696,7 +712,11 @@ namespace
 					{
 						Doubtful.insert(Within);
 					}
-					if (New.at(At) && !bAllOfIt)
+					else if (New.at(Within) && !Thing.Key.empty() && !New.at(At) && Without(Lacking.at(Within), Lacking.at(At)).empty())
+					{
+						Doubtful.erase(Within); // it is in a part that was kept, and hidden with that
+					}
+					if (bGuess)
 					{
 						Guessed[Things.at(Within).Key].insert(List);
 					}
@@ -803,7 +823,7 @@ namespace
 			size_t Inner = Was.Within.value_or(0); // of its kind, to be passed over
 			while ((Part->Tag != Tag || Inner > 0) && Part != &Now.front())
 			{
-				Inner -= Part->Tag == Tag ? 1 : 0;
+				Inner -= Part->Tag == Tag ? size_t{1} : size_t{0};
 				Part = &Now.at(Part->Holder);
 			}
 			if (Part->Tag == Tag && Inner == 0)

@@ -426,16 +426,16 @@ namespace
 					return Out;
 				};
 				using FFound = std::set<st_id>;
-				CHECK(Found(ST_ILIKE, FValue("red")) == FFound({RedLarge, RedSmall}));
-				CHECK(Found(ST_ILIKE, FValue("Red, L")) == FFound({RedLarge}));
-				CHECK(Found(ST_ILIKE, FValue("l,red")) == FFound({RedLarge})); // in whatever order, with or without a space
+				CHECK(Found(ST_ILIKE, FValue("red")) == (FFound{RedLarge, RedSmall}));
+				CHECK(Found(ST_ILIKE, FValue("Red, L")) == FFound{RedLarge});
+				CHECK(Found(ST_ILIKE, FValue("l,red")) == FFound{RedLarge}); // in whatever order, with or without a space
 				CHECK(Found(ST_ILIKE, FValue("Red, Huge")).empty());
-				CHECK(Found(ST_NOT_ILIKE, FValue("red")) == FFound({World.Bike, BlueLarge}));
-				CHECK(Found(ST_EQ, FValue()) == FFound({World.Bike}));
-				CHECK(Found(ST_NE, FValue()) == FFound({RedLarge, RedSmall, BlueLarge}));
+				CHECK(Found(ST_NOT_ILIKE, FValue("red")) == (FFound{World.Bike, BlueLarge}));
+				CHECK(Found(ST_EQ, FValue()) == FFound{World.Bike});
+				CHECK(Found(ST_NE, FValue()) == (FFound{RedLarge, RedSmall, BlueLarge}));
 				Base::Write(Env["product.attribute.value"].Browse({World.Red}), Env.Vals({{"name", "Cherry"}}));
 				CHECK(Found(ST_ILIKE, FValue("red")).empty());
-				CHECK(Found(ST_ILIKE, FValue("cherry, s")) == FFound({RedSmall}));
+				CHECK(Found(ST_ILIKE, FValue("cherry, s")) == FFound{RedSmall});
 				CHECK_EQ(ShownName(Env["product.product"].Browse({RedSmall})), "City bike (Cherry, S)");
 			});
 		});

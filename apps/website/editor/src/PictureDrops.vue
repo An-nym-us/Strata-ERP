@@ -51,13 +51,9 @@ export default {
         notify(t('Drop it on a section.'), 'warning')
         return
       }
-      const [picture] = picturesAmong(files)
-      if (picture) {
-        if (files.length > 1) {
-          notify(t('One picture at a time here.'), 'warning')
-        }
+      if (picturesAmong(files).length) {
         pickPlace(target)
-        site.bringPicture(picture, target)
+        site.bringPictures(files, target)
       }
     }
 

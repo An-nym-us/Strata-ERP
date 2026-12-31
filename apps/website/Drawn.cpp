@@ -151,7 +151,7 @@ namespace
 	// Whether a text is nothing but small letters and these, and no longer than that.
 	bool IsMadeOf(std::string_view Text, std::string_view Others, size_t Longest)
 	{
-		return Text.size() <= Longest && std::ranges::all_of(Text, [&](char Letter)
+		return Text.size() <= Longest && std::ranges::all_of(Text, [&](char Letter) noexcept
 		{ return (Letter >= 'a' && Letter <= 'z') || Strata::HasPart(Others, Letter); });
 	}
 
@@ -183,58 +183,68 @@ namespace
 		return true;
 	}
 
-	bool Fits(std::string_view Text, EValue Kind, std::string_view App)
+	// Whether a text is one of the few words an attribute of this kind can say. Of any other kind every text is: of Any, and of a
+	// Flag, which is looked at before it is read as a text.
+	bool IsOneOfItsWords(std::string_view Text, EValue Kind)
 	{
-		constexpr std::string_view Digits = "0123456789";
-		if (Kind == EValue::Classes)
-		{
-			return AreClasses(Text, App);
-		}
-		if (Kind == EValue::Id)
-		{
-			return Website::IsPlainId(Text) && IsNamedAfter(Text, App);
-		}
-		if (Kind == EValue::Address)
-		{
-			return Website::IsSafeLink(Text);
-		}
-		if (Kind == EValue::Nofollow)
-		{
-			return Text == "nofollow";
-		}
-		if (Kind == EValue::Role)
-		{
-			return IsMadeOf(Text, "", LongestWord);
-		}
-		if (Kind == EValue::Moment)
-		{
-			return Text.size() <= LongestWord && Text.find_first_not_of("0123456789-:+. TZ") == std::string_view::npos;
-		}
-		if (Kind == EValue::Name)
-		{
-			return Website::IsPlainId(Text) && Text != RobotsName;
-		}
-		if (Kind == EValue::InputKind)
+		using enum EValue;
+		if (Kind == InputKind)
 		{
 			return Website::IsAmong(InputKinds, Text);
 		}
-		if (Kind == EValue::ButtonKind)
+		if (Kind == ButtonKind)
 		{
 			return Website::IsAmong(ButtonKinds, Text);
 		}
-		if (Kind == EValue::Figure)
-		{
-			return Text == "any" || (Text.size() <= LongestWord && Text.find_first_of(Digits) != std::string_view::npos && Text.find_first_not_of("0123456789.-") == std::string_view::npos);
-		}
-		if (Kind == EValue::Filling)
+		if (Kind == Filling)
 		{
 			return Website::IsAmong(Fillings, Text);
 		}
-		if (Kind == EValue::ItemWord)
+		return Kind != ItemKind || Website::IsAmong(ItemKinds, Text);
+	}
+
+	// Whether an attribute of this kind can say that text, on a piece of this app.
+	bool Fits(std::string_view Text, EValue Kind, std::string_view App)
+	{
+		using enum EValue;
+		const bool bIsWord = Text.size() <= LongestWord;
+		if (Kind == Classes)
 		{
-			return Text.size() <= LongestWord && std::ranges::all_of(Text, Strata::Ascii::IsLetterOrDigit);
+			return AreClasses(Text, App);
 		}
-		return Kind != EValue::ItemKind || Website::IsAmong(ItemKinds, Text); // any text will do, and a flag is looked at before it is read as one
+		if (Kind == Id)
+		{
+			return Website::IsPlainId(Text) && IsNamedAfter(Text, App);
+		}
+		if (Kind == Address)
+		{
+			return Website::IsSafeLink(Text);
+		}
+		if (Kind == Nofollow)
+		{
+			return Text == "nofollow";
+		}
+		if (Kind == Role)
+		{
+			return IsMadeOf(Text, "", LongestWord);
+		}
+		if (Kind == Moment)
+		{
+			return bIsWord && Text.find_first_not_of("0123456789-:+. TZ") == std::string_view::npos;
+		}
+		if (Kind == Name)
+		{
+			return Website::IsPlainId(Text) && Text != RobotsName;
+		}
+		if (Kind == Figure)
+		{
+			return Text == "any" || (bIsWord && Text.find_first_of("0123456789") != std::string_view::npos && Text.find_first_not_of("0123456789.-") == std::string_view::npos);
+		}
+		if (Kind == ItemWord)
+		{
+			return bIsWord && std::ranges::all_of(Text, Strata::Ascii::IsLetterOrDigit);
+		}
+		return IsOneOfItsWords(Text, Kind);
 	}
 
 	// A text or a whole number as text; none for anything else.
@@ -266,11 +276,11 @@ namespace
 		void Write(const FDocument& Node, unsigned Allowed, unsigned Banned, int Level)
 		{
 			RequireShort();
-			++Nodes;
-			if (Nodes > Website::MostNodes || Level > Website::DeepestTree)
+			if (Nodes >= Website::MostNodes || Level > Website::DeepestTree)
 			{
 				throw Strata::FError(std::format("a tree has {} nodes at the most, and {} within each other", Website::MostNodes, Website::DeepestTree));
 			}
+			++Nodes;
 			if (const std::optional<std::string> Text = TextFrom(Node))
 			{
 				if ((Allowed & Words) == 0)
@@ -316,7 +326,7 @@ namespace
 			}
 		}
 
-		std::string Out;
+		std::string Out{};
 
 	private:
 		const Website::FTreeOf& Of;
@@ -485,7 +495,7 @@ namespace
 		void WriteSwatch(const FDocument& Says)
 		{
 			const FDocument& Colours = Website::MemberOf(Says, "colours");
-			const bool bFits = Colours.is_array() && !Colours.empty() && Colours.size() <= 2 && std::ranges::all_of(Colours, [](const FDocument& One)
+			const bool bFits = Colours.is_array() && !Colours.empty() && Colours.size() <= 2 && std::ranges::all_of(Colours, [](const FDocument& One) noexcept
 			{ return Website::IsColour(Website::TextIn(One)); });
 			if (!bFits)
 			{

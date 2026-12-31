@@ -80,7 +80,7 @@ test('a running line that may not move is read in lines, once, and shared button
 // A header with a name, a menu and a button, `needs` pixels wide in a line. The name may take two lines beside them, which makes the
 // header no higher; what has no room then goes to a second row. In the middle the name has a row of its own.
 function headerWith(needs, inMiddle = false) {
-  const header = pageOf(`<header class="head${inMiddle ? ' head-middle' : ''}"><div><a class="brand"></a><nav class="line"></nav></div></header>`).querySelector('header')
+  const header = pageOf(`<header class="head${inMiddle ? ' head-middle' : ''}"><div><a class="brand"><img></a><nav class="line"></nav></div></header>`).querySelector('header')
   const bar = header.querySelector('div')
   const nameAlone = () => (header.classes.has('measured') || needs.name <= header.clientWidth ? 25 : 50)
   const inOneRow = () => header.classes.has('measured') || needs.rest + (inMiddle ? 0 : needs.name / 2) <= header.clientWidth
@@ -123,4 +123,17 @@ test('the menu goes behind its button where the header would be higher with it, 
   // On a phone it is so from the start, by the same rules.
   assert.ok(source('Stylesheet.cpp').includes('WriteFolded(To, ".head")') && source('Stylesheet.cpp').includes('WriteFolded(To, ".folded")'))
   has('& nav.line,&>div>:is(.button,.languages){display:none}', '& .sheet{display:block}')
+})
+
+test('the menu is looked at again once the picture beside the name is there, which takes room', () => {
+  const needs = { name: 200, rest: 800 }
+  const header = headerWith(needs)
+  header.clientWidth = 1144
+  const look = menuOf(header)
+  look()
+  needs.name = 700
+  look()
+  assert.ok(!header.classes.has('folded'), 'the width is the same, so nothing is looked at')
+  header.querySelector('img').listeners.load()
+  assert.ok(header.classes.has('folded') && !header.classes.has('measured'))
 })

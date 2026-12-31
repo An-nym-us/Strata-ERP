@@ -63,7 +63,7 @@ namespace
 				R"(<div class="buttons align-middle"><a class="button spark button-large button-wide with-icon" href="/site/more" target="_blank" rel="noopener">Go<svg )",
 				"</svg>" + InNewTab + R"(</a><a class="button line button-large button-wide with-icon" href="/site/about" target="_blank" rel="noopener">More about it<svg )",
 				"</svg>" + InNewTab + "</a></div>",
-				R"(<figure class="picture"><span class="frame shape-arch hover-tilt" data-large><img src=")" + Art + R"(bike.svg" alt="A bicycle" loading="lazy"></span><figcaption>Built here</figcaption></figure>)",
+				R"(<figure class="picture" data-close="Close"><span class="frame shape-plain whole hover-tilt phone-wide" data-large><img src=")" + Art + R"(bike.svg" alt="A bicycle" loading="lazy"></span><figcaption>Built here</figcaption></figure>)",
 				R"(<article class="card fill-soft">)" + Framed("cargo", "", " card-art") + R"(<span class="sign"><svg )",
 				R"(</svg></span><h3><a class="whole-card" href="/site/cargo" target="_blank" rel="noopener">Cargo)" + InNewTab + "</a></h3><p>Carries a sofa.</p></article>",
 				R"(<ul class="ticks"><li><svg )",
@@ -79,8 +79,8 @@ namespace
 				R"(<div class="questions"><details><summary>How long?</summary><p>Two days.<br>Often one.</p></details></div>)",
 				R"(<ol class="years"><li><b>1987</b><p>The first frame.</p></li></ol>)",
 				R"(<div class="tabs"><input type="radio" name="tabs-1" id="tabs-1-1" checked><label for="tabs-1-1">Rent</label><input type="radio" name="tabs-1" id="tabs-1-2"><label for="tabs-1-2">Buy</label><p>By the day.</p><p>For good.</p></div>)",
-				R"(<div class="slides" data-moves data-back="Back" data-on="On"><ul><li><a class="frame" href="/site/rides"><img src=")" + Art + R"(hills.svg" alt="Hills" loading="lazy"></a><h2>Out there</h2></li></ul></div>)",
-				R"(<div class="wall"><figure><span class="frame shape-rounded hover-closer" data-large><img src=")" + Art + R"(parts.svg" alt="Parts" loading="lazy"></span><figcaption>Spares</figcaption></figure></div>)",
+				R"(<div class="slides" data-moves data-back="Back" data-on="On"><ul><li><a class="frame whole" href="/site/rides"><img src=")" + Art + R"(hills.svg" alt="Hills" loading="lazy"></a><h2>Out there</h2></li></ul></div>)",
+				R"(<div class="wall wall-row beside-3 gap-small" tabindex="0" data-close="Close" data-back="Back" data-on="On"><figure><span class="frame shape-plain hover-closer whole" data-large><img src=")" + Art + R"(parts.svg" alt="Parts" loading="lazy"></span><figcaption>Spares</figcaption></figure></div>)",
 				R"(<div class="compare" data-label-of="How much of each picture shows">)" + Framed("bike", "Before and after") + Framed("cargo", "") + "</div>",
 				R"(<div class="film">)" + Framed("workshop", "") + R"(<a href="https://www.youtube.com/watch?v=abc_DEF-123" target="_blank" rel="noopener">)",
 				R"(<b>How a frame is made</b><small>Plays at YouTube in a new tab. YouTube then knows of your visit.</small></a></div>)",
@@ -501,7 +501,7 @@ namespace
 			World.Release(World.Home, GoodContent(), 0);
 			int Based = 0;
 			// The one chosen for it, the one beside the website's name, and what is shown then; without a choice as with an empty one.
-			for (const auto& [Chosen, Own, Named] : {std::tuple{"-", "cargo", "cargo"}, std::tuple{"-", "", "hills"}, std::tuple{"", "cargo", "cargo"}, std::tuple{"", "", "hills"}, std::tuple{"kids", "cargo", "kids"}, std::tuple{"kids", "", "kids"}})
+			for (const auto& [Chosen, Own, Named] : {std::tuple{"-", "cargo", "cargo"}, std::tuple{"-", "", "fields"}, std::tuple{"", "cargo", "cargo"}, std::tuple{"", "", "fields"}, std::tuple{"kids", "cargo", "kids"}, std::tuple{"kids", "", "kids"}})
 			{
 				Shared["header"]["art"] = Own;
 				if (std::string_view(Chosen) != "-")

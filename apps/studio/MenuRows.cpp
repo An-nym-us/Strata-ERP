@@ -19,14 +19,12 @@ namespace
 	FRecordset FirstAboveOutside(const FRecordset& Menu, const FRecordset& Going)
 	{
 		FRecordset Nearest = Menu.Browse({}), Passed = Menu;
-		for (FRecordset Above = Menu.Related("parent_id"); !Above.IsEmpty(); Above = Above.Related("parent_id"))
+		bool bRound = false;
+		for (FRecordset Above = Menu.Related("parent_id"); !bRound && !Above.IsEmpty(); Above = Above.Related("parent_id"))
 		{
-			if (!(Above & Passed).IsEmpty())
-			{
-				Nearest = Menu.Browse({});
-				break;
-			}
+			bRound = !(Above & Passed).IsEmpty();
 			Nearest = Nearest.IsEmpty() && (Above & Going).IsEmpty() ? Above : Nearest;
+			Nearest = bRound ? Menu.Browse({}) : Nearest;
 			Passed = Passed | Above;
 		}
 		return Nearest;
@@ -112,15 +110,15 @@ namespace
 		const FRecordset App, Root;
 		const Studio::FAppContent& Content;
 		const FRecordset Rows;
-		std::map<std::string, std::vector<FLine>> Below; // by KeyOf of a shipped menu, or the name of an entry
-		std::set<st_id> Holding;                         // shipped ones that can hold entries
-		std::set<std::string> Standing;                  // entries of Studio's that have their place
+		std::map<std::string, std::vector<FLine>> Below{}; // by KeyOf of a shipped menu, or the name of an entry
+		std::set<st_id> Holding{};                         // shipped ones that can hold entries
+		std::set<std::string> Standing{};                  // entries of Studio's that have their place
 		st_id NewestShipped = 0;
-		FRecordset Free; // rows of studio.entry to deal out, in the order of their menus
+		FRecordset Free{}; // rows of studio.entry to deal out, in the order of their menus
 		uint32_t Taken = 0;
-		std::map<std::string, st_id> MenuOf;   // the menu each entry has now
-		std::map<std::string, int64_t> CopyOf; // the window made for each entry before
-		std::set<st_id> Used;                  // those that are still wanted
+		std::map<std::string, st_id> MenuOf{};   // the menu each entry has now
+		std::map<std::string, int64_t> CopyOf{}; // the window made for each entry before
+		std::set<st_id> Used{};                  // those that are still wanted
 
 		// The menus somebody put under an entry of Studio's by hand, with the name of that entry: they stay with it whichever row it
 		// gets, and stand in the app itself once it is gone.
@@ -210,7 +208,7 @@ namespace
 			if (Entry.After && !bLost)
 			{
 				const st_id Shipped = ShippedCalled(*Entry.After);
-				const auto Found = std::ranges::find_if(Beside, [&](const FLine& Line)
+				const auto Found = std::ranges::find_if(Beside, [&](const FLine& Line) noexcept
 				{ return Line.Entry ? Line.Entry->Name == Entry.After->Entry : Line.Shipped == Shipped; });
 				At = Found == Beside.end() ? Found : Found + 1;
 			}
@@ -221,7 +219,7 @@ namespace
 		void WriteBelow(const std::string& Above, st_id Parent)
 		{
 			const std::vector<FLine>& Lines = Below[Above];
-			const auto First = std::ranges::find_if(Lines, [](const FLine& Line)
+			const auto First = std::ranges::find_if(Lines, [](const FLine& Line) noexcept
 			{ return !Line.Entry; });
 			int64_t Sequence = First == Lines.end() ? 0 : First->Sequence - 1;
 			for (const FLine& Line : Lines)

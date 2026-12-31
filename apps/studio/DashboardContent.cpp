@@ -441,8 +441,8 @@ namespace
 	// All that dashboards name which may be gone or never was: roles, places in the menu, what tiles show, and what they follow by.
 	struct FNamed
 	{
-		std::set<std::string> Roles;
-		std::set<FDocument> Places, Shown, Followed;
+		std::set<std::string> Roles{};
+		std::set<FDocument> Places{}, Shown{}, Followed{};
 
 		void Take(const FDocument& Content)
 		{

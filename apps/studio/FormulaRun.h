@@ -101,12 +101,12 @@ namespace Studio
 			{
 				return DaysBetween(Piece);
 			}
-			if (Piece.Does == EPiece::EitherOr)
+			if (Piece.Does != EPiece::EitherOr)
 			{
-				const std::optional<bool> bHolds = Holds(Piece.Conditions);
-				return bHolds ? ValueOf(Piece.Of[*bHolds ? 0 : 1]) : FAnswer(); // the other part is not worked out: "if it is not 0, divide by it" has an answer
+				return Calculated(Piece);
 			}
-			return Calculated(Piece);
+			const std::optional<bool> bHolds = Holds(Piece.Conditions);
+			return bHolds ? ValueOf(Piece.Of[*bHolds ? 0 : 1]) : FAnswer(); // the other part is not worked out: "if it is not 0, divide by it" has an answer
 		}
 		static FAnswer Answer(const FNumber& Number)
 		{
@@ -250,7 +250,6 @@ namespace Studio
 		{
 			const FFormulaValue& Asked = Test.Values.front();
 			const bool bAmong = std::ranges::find(Test.Values, Value) != Test.Values.end();
-			const bool bThere = !std::holds_alternative<std::monostate>(Value);
 			if (Test.Test == ETest::Equal || Test.Test == ETest::AmongThem)
 			{
 				return bAmong;
@@ -259,15 +258,15 @@ namespace Studio
 			{
 				return !bAmong;
 			}
-			if (Test.Test == ETest::Less)
+			if (std::holds_alternative<std::monostate>(Value))
 			{
-				return bThere && Value < Asked;
+				return false;
 			}
-			if (Test.Test == ETest::AtMost)
+			if (Test.Test == ETest::Less || Test.Test == ETest::AtMost)
 			{
-				return bThere && Value <= Asked;
+				return Test.Test == ETest::Less ? Value < Asked : Value <= Asked;
 			}
-			return bThere && (Test.Test == ETest::More ? Value > Asked : Value >= Asked);
+			return Test.Test == ETest::More ? Value > Asked : Value >= Asked;
 		}
 	};
 } // namespace Studio

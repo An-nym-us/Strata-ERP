@@ -389,8 +389,8 @@ Write in the language of the page and as its texts are written, unless the wish 
 			Website::ForEachLetter(Words, [&](std::string_view Letter)
 			{
 				const bool bRight = Website::IsLetterFromTheRight(Letter);
-				Right += bRight ? 1 : 0;
-				Others += !bRight && Studio::IsSeen(Letter) ? 1 : 0;
+				Right += bRight ? size_t{1} : size_t{0};
+				Others += !bRight && Studio::IsSeen(Letter) ? size_t{1} : size_t{0};
 			});
 		}
 		return Right > Others;

@@ -36,9 +36,12 @@ beforeEach(() => {
   sent = []
   globalThis.addingOf = (keep) => {
     const jobs = reactive([])
-    const drop = (job) => jobs.splice(jobs.indexOf(job), 1)
+    const drop = (job) => jobs.splice(jobs.indexOf(job), 1).forEach(({ done }) => done())
     const add = (files) => files.forEach((file) => {
       const job = reactive({ key: file.name, name: file.name, size: 10, sent: 0, problem: '' })
+      job.going = new Promise((done) => {
+        job.done = done
+      })
       jobs.push(job)
       sent.push({
         file,
@@ -50,7 +53,7 @@ beforeEach(() => {
         isLeft: () => !jobs.length,
       })
     })
-    return { jobs, add, drop, again: (job) => (job.problem = '') }
+    return { jobs, add, drop, again: (job) => (job.problem = ''), settled: () => Promise.all(jobs.map(({ going }) => going)) }
   }
   globalThis.answer = async (model, method, { values }) => (method === 'create' ? { id: 5, ...values } : { records: [{ id: 5, key: 'new', name: 'mill', picture: { id: 90 } }] })
   openBrowser()
@@ -127,7 +130,7 @@ test('the header, an entry of the menu and the footer take a picture too, also w
   await inTurn(ways, (way) => way.arrive())
   assert.deepEqual(await Promise.all(ways.map(({ there }) => there)), [true, true, true, true, false, false])
   const { header, menu, footer } = site.draft.shared.content
-  assert.deepEqual([header, menu[0].list, footer[0].items.map(({ art, row }) => [art, row])], [{ name: 'Mill', art: 'file:new' }, [{ title: 'Here', art: 'file:new' }], [['file:new', 1], ['file:new', 7]]])
+  assert.deepEqual([header, menu[0].list, footer[0].items.map(({ art, row }) => [art, row])], [{ name: 'Mill', art: 'file:new', fit: 'whole' }, [{ title: 'Here', art: 'file:new' }], [['file:new', 1], ['file:new', 7]]])
   assert.deepEqual([itemOf(site, 'a').art, onPage(site)[0].items.length, globalThis.said], ['bike', 1, [GONE, GONE]])
   const early = await bring(site, { owner: { part: 'header' }, path: 'art' })
   site.draft.shared.ready = false
@@ -378,6 +381,18 @@ test('one picture at a time: the first of several, and never what is no picture'
   tell('drop', [50, 150], { files: [fileOf('logo.svg', 'image/svg+xml')] })
   await settle()
   assert.deepEqual([sent.length, globalThis.said.at(-1)], [1, 'Choose a picture: a PNG, JPEG, WebP or GIF file'])
+})
+
+test('several that are let go beside every picture become a wall there', async () => {
+  const { site, tell } = await held()
+  tell('drop', [900, 220], { files: [fileOf('one.gif'), fileOf('two.gif')] })
+  await settle()
+  await sent[0].arrive()
+  await settle()
+  await sent[1].arrive()
+  const [wall, ...others] = onPage(site)[0].items.slice(2)
+  assert.deepEqual([wall.type, wall.col, wall.row, wall.list, others], ['wall', 1, 4, [{ art: 'file:new' }, { art: 'file:new' }], []], 'as wide as the page')
+  assert.deepEqual([site.picked, globalThis.said], [{ section: 's', item: wall.id }, []])
 })
 
 test('a file that misses never takes the browser away from the editor', async () => {

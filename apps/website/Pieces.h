@@ -63,8 +63,8 @@ namespace Website
 
 	struct FPieceKind
 	{
-		std::string_view Type;
-		Strata::TListView<const FMember> Members, Line = {};
+		std::string_view Type{};
+		Strata::TListView<const FMember> Members{}, Line{};
 	};
 
 	// What a run of words can hold beside the words themselves ("t"). Which beginnings a text takes, its own member says

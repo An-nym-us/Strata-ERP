@@ -1269,6 +1269,7 @@ test('what belongs to something else is asked for only where that is there', asy
   assert.deepEqual([await tabOf(''), await tabOf('/site/shop'), await tabOf('https://example.com'), await tabOf('#s1'), await tabOf('mailto:a@example.com'), await tabOf('tel:+15550100')], [false, true, true, false, false, false])
   const phone = async (more) => Boolean((await asked({ type: 'picture', art: 'bike', ...more }))('phone_shape'))
   assert.deepEqual([await phone({}), await phone({ figure: 'dots' }), await phone({ shape: 'round' })], [true, false, false])
+  assert.deepEqual([await phone({ shape: 'round', fit: 'whole' }), await phone({ figure: 'dots', fit: 'whole' })], [true, false], 'one shown whole is not cut round')
   assert.deepEqual([Boolean((await asked({ type: 'picture', fit: 'whole' }))('shape')), Boolean((await asked({ type: 'picture', fit: 'fill' }))('shape'))], [false, true])
   assert.deepEqual([Boolean((await asked({ type: 'icon' }))('shape')), Boolean((await asked({ type: 'icon', ground: 'none' }))('shape')), Boolean((await asked({ type: 'icon', ground: 'soft' }))('shape'))], [false, false, true])
   const hint = async (arrangement) => (await asked({ type: 'wall', arrangement }))('arrangement').hint

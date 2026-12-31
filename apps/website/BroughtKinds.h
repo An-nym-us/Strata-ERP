@@ -48,9 +48,9 @@ namespace Website
 	// What was answered when apps were asked for their kinds, by their technical names.
 	struct FKindsSaid
 	{
-		FAppTitles Titles;                                             // of the apps that are installed
-		std::map<std::string, Studio::FDocument, std::less<>> Answers; // a list each
-		std::set<std::string, std::less<>> Failed;                     // whose kinds are not known now, though they may well have some
+		FAppTitles Titles{};                                             // of the apps that are installed
+		std::map<std::string, Studio::FDocument, std::less<>> Answers{}; // a list each
+		std::set<std::string, std::less<>> Failed{};                     // whose kinds are not known now, though they may well have some
 	};
 
 	class FBroughtKinds

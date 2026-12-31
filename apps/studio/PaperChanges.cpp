@@ -189,6 +189,6 @@ namespace Studio
 		{
 			RefuseChange();
 		}
-		return KeepingOf(Change);
+		return RoleSettingOf(Change);
 	}
 } // namespace Studio

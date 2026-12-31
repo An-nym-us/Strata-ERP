@@ -87,7 +87,7 @@ namespace Studio
 		size_t End = 0;
 		for (size_t Count = 0; End < Text.size(); ++End)
 		{
-			Count += BeginsCharacter(Text[End]) ? 1 : 0;
+			Count += BeginsCharacter(Text[End]) ? size_t{1} : size_t{0};
 			if (Count > Most)
 			{
 				break;
@@ -100,7 +100,7 @@ namespace Studio
 	using FLetterRange = std::pair<std::string_view, std::string_view>;
 	inline bool IsWithin(std::string_view Letter, Strata::TListView<const FLetterRange> Ranges)
 	{
-		return std::ranges::any_of(Ranges, [&](const FLetterRange& One)
+		return std::ranges::any_of(Ranges, [&](const FLetterRange& One) noexcept
 		{ return Letter >= One.first && Letter <= One.second; });
 	}
 	// Whether a letter ends a line, controls a terminal or turns the direction of writing: the same ones the host takes out of a

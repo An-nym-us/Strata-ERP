@@ -258,7 +258,7 @@ namespace Studio
 			}
 			if (Doing == "roles")
 			{
-				return KeepingOf(Change);
+				return RoleSettingOf(Change);
 			}
 			if (Doing == "when")
 			{
@@ -349,7 +349,7 @@ namespace Studio
 	}
 
 	// Roles are asked for beside those the app shipped, never in their place.
-	std::string KeepingOf(const FDocument& Change)
+	std::string RoleSettingOf(const FDocument& Change)
 	{
 		std::string Listed;
 		for (const std::string& Role : RolesNamed(Change))

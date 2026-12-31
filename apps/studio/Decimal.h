@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -62,22 +63,20 @@ namespace Strata
 			const char* const End = std::to_chars(Room.data(), std::next(Room.data(), std::ssize(Room)), std::fabs(Value), std::chars_format::scientific, 14).ptr;
 			const std::string_view Written(Room.data(), static_cast<size_t>(End - Room.data())); // "1.23456789012345e-05"
 			const size_t Mark = Written.find('e');
-			const std::string_view Exponent = Written.substr(Mark + (Written[Mark + 1] == '+' ? 2 : 1));
-			int Power = 0;
-			std::from_chars(Exponent.data(), End, Power);
+			const int Power = NumberIn<int>(Written.substr(Mark + (Written[Mark + 1] == '+' ? 2 : 1)));
 			if (Power >= MostDigits)
 			{
 				return std::nullopt;
 			}
 			FDecimal Out;
-			int Place = MostDigits + Power;
+			size_t Left = Power < -MostDigits ? 0 : static_cast<size_t>(MostDigits + Power) + 1; // places, from that of the first digit down
 			for (const char Letter : Written.substr(0, Mark))
 			{
-				if (Letter != '.' && Place >= 0)
+				if (Letter != '.' && Left > 0)
 				{
-					Out.PutDigit(static_cast<size_t>(Place), Letter);
+					--Left;
+					Out.PutDigit(Left, Letter);
 				}
-				Place -= Letter != '.' ? 1 : 0;
 			}
 			return Out.Signed(Value < 0);
 		}
@@ -172,13 +171,13 @@ namespace Strata
 		constexpr std::optional<FDecimal> Rounded(int Digits) const
 		{
 			const size_t Dropped = static_cast<size_t>(MostDigits - std::clamp(Digits, 0, MostDigits));
-			if (Dropped == 0)
+			std::optional<FDecimal> Out = *this;
+			if (Dropped > 0)
 			{
-				return *this;
+				FDecimal Half;
+				Half.PutDigit(Dropped - 1, '5');
+				Out = Plus(Half.Signed(bNegative));
 			}
-			FDecimal Half;
-			Half.PutDigit(Dropped - 1, '5');
-			std::optional<FDecimal> Out = Plus(Half.Signed(bNegative));
 			if (Out)
 			{
 				std::fill_n(Out->Groups.begin(), Dropped / DigitsOfGroup, 0U);
@@ -206,10 +205,7 @@ namespace Strata
 		// The nearest a double comes to it: the number itself where it has up to 15 digits.
 		double ToValue() const
 		{
-			const std::string Written = ToText();
-			double Out = 0;
-			std::from_chars(Written.data(), std::next(Written.data(), std::ssize(Written)), Out);
-			return Out;
+			return NumberIn<double>(ToText());
 		}
 		// "-12.5": as short as it can be written.
 		std::string ToText() const
@@ -244,9 +240,17 @@ namespace Strata
 		FGroups Groups{{}};
 		bool bNegative = false; // never of 0
 
+		// The number a text is that was written here a moment ago.
+		template <class NumberType>
+		static NumberType NumberIn(std::string_view Text)
+		{
+			NumberType Out = 0;
+			std::from_chars(std::to_address(Text.begin()), std::to_address(Text.end()), Out);
+			return Out;
+		}
 		static constexpr bool AreDigits(std::string_view Text)
 		{
-			return !Text.empty() && Text.size() <= Places && std::ranges::all_of(Text, [](char Letter)
+			return !Text.empty() && Text.size() <= Places && std::ranges::all_of(Text, [](char Letter) noexcept
 			{ return Letter >= '0' && Letter <= '9'; });
 		}
 		static constexpr uint32_t TenTo(size_t Power)

@@ -122,14 +122,11 @@ namespace
 	{
 		const FRecordset Own = Dashboard.Related("menu_id");
 		FRecordset Way = Own.Browse({});
-		for (FRecordset Menu = Own; !Menu.IsEmpty(); Menu = Menu.Related("parent_id"))
+		bool bSent = true;
+		for (FRecordset Menu = Own; bSent && !Menu.IsEmpty(); Menu = Menu.Related("parent_id"))
 		{
-			if (!Menu.Get("active").AsBool() || Way.Contains(Menu.Id()))
-			{
-				Way = Own.Browse({});
-				break;
-			}
-			Way = Way | Menu;
+			bSent = Menu.Get("active").AsBool() && !Way.Contains(Menu.Id());
+			Way = bSent ? Way | Menu : Own.Browse({});
 		}
 		return Way;
 	}

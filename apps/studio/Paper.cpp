@@ -34,7 +34,7 @@ namespace
 	class FPaperReading
 	{
 	public:
-		FPaperFaults Faults;
+		FPaperFaults Faults{};
 
 		explicit FPaperReading(const FRecordset& InHolder)
 			: Holder(InHolder)

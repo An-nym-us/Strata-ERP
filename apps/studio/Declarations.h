@@ -39,9 +39,9 @@ namespace Studio
 	{
 		// The model, the field: none where it is not there, and none where the person may not know that it is. What is refused for the
 		// one is refused for the other in the same words. The names are as somebody sent them: any text at all.
-		std::function<std::optional<FDeclaredModel>(const std::string& Model)> Model;
-		std::function<std::optional<FDeclaredField>(const std::string& Model, const std::string& Name)> Field;
+		std::function<std::optional<FDeclaredModel>(const std::string& Model)> Model{};
+		std::function<std::optional<FDeclaredField>(const std::string& Model, const std::string& Name)> Field{};
 		// Whether a role of this external id is there: "sale.group_sale_manager".
-		std::function<bool(const std::string& Role)> HasRole;
+		std::function<bool(const std::string& Role)> HasRole{};
 	};
 } // namespace Studio

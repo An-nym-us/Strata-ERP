@@ -5,7 +5,6 @@
 #include <pugixml.hpp>
 
 #include <algorithm>
-#include <string_view>
 
 using namespace Strata;
 
@@ -119,20 +118,20 @@ namespace
 	// What an element takes over from all that is round it.
 	struct FSurroundings
 	{
-		Studio::FFieldsOwner Of;
-		std::string Lines; // the field whose lines these are, by its path; empty outside them
+		Studio::FFieldsOwner Of{};
+		std::string Lines{}; // the field whose lines these are, by its path; empty outside them
 		bool bShown = true;
 		bool bFilled = true;
 		bool bSaved = true; // what holds the lines can be saved
-		Studio::FRoleLists Roles;
-		std::set<std::string> OnlyWhen;
+		Studio::FRoleLists Roles{};
+		std::set<std::string> OnlyWhen{};
 	};
 
 	class FFieldReading
 	{
 	public:
-		Studio::FScreenFields Found;
-		std::map<std::string, Studio::FFieldsOwner> Made; // Studio::NewPlacesOf
+		Studio::FScreenFields Found{};
+		std::map<std::string, Studio::FFieldsOwner> Made{}; // Studio::NewPlacesOf
 
 		// `Top`: the outermost element of a form, a list or another kind of screen. As the client has it, "create" and "edit" say
 		// what can be done there; lines can be added only where they can be changed as well.

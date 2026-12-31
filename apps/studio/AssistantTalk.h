@@ -48,9 +48,9 @@ namespace Studio::Assistant
 	// What goes to the provider. The key stands in one of the headers: they are never logged.
 	struct FToSend
 	{
-		std::string Path;
-		std::vector<std::pair<std::string, std::string>> Headers;
-		std::string Body;
+		std::string Path{};
+		std::vector<std::pair<std::string, std::string>> Headers{};
+		std::string Body{};
 	};
 
 	enum class EEnd : uint8_t
@@ -89,7 +89,7 @@ namespace Studio::Assistant
 	// Whether a text can be a key: letters, digits and signs of ASCII alone. A line break would begin a header of its own.
 	inline bool CanBeKey(std::string_view Key)
 	{
-		return !Key.empty() && std::ranges::all_of(Key, [](char Letter)
+		return !Key.empty() && std::ranges::all_of(Key, [](char Letter) noexcept
 		{ return Letter > ' ' && Letter < '\x7f'; });
 	}
 

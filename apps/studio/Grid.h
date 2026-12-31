@@ -36,7 +36,7 @@ namespace Studio
 	{
 		std::vector<size_t> Order(Places.size());
 		std::iota(Order.begin(), Order.end(), size_t{0});
-		std::ranges::stable_sort(Order, {}, [&](size_t Nth)
+		std::ranges::stable_sort(Order, {}, [&](size_t Nth) noexcept
 		{ return Places[Nth].From[Along]; });
 		bool bMoved = false;
 		for (size_t Turn = 0; Turn < Order.size(); ++Turn)

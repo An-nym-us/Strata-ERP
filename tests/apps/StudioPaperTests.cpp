@@ -416,7 +416,7 @@ namespace
 			{
 				CHECK(!Refused(Rules).empty());
 			}
-			CHECK(!Refused(Rule("amount", "=", 9223372036854775808ULL)).empty()); // one more than any number there is
+			CHECK(!Refused(Rule("amount", "=", uint64_t{1} << 63U)).empty()); // one more than any number there is
 			CHECK_EQ(Refused(Rule("amount_total", ">", 5)), std::string("A part cannot be printed by that condition on 'amount_total'."));
 			CHECK_EQ(Refused(Rule("amount", "=", "many")), std::string("A part cannot be printed by that condition on 'amount'."));
 			CHECK_EQ(Refused(Rule("amount", "=", 999999.0)), std::string()); // which no order there is meets

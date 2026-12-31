@@ -741,7 +741,8 @@ namespace
 
 	void AttackTests()
 	{
-		const std::vector<std::string> Turning = {"\u061c", "\u200e", "\u200f", "\u202a", "\u202e", "\u2066", "\u2069"};
+		// Said by their bytes, as gcc lets no letter that turns the reading stand in code: U+061C, 200E, 200F, 202A, 202E, 2066, 2069.
+		const std::vector<std::string> Turning = {"\u061c", "\xE2\x80\x8E", "\xE2\x80\x8F", "\xE2\x80\xAA", "\xE2\x80\xAE", "\xE2\x81\xA6", "\xE2\x81\xA9"};
 		const std::vector<std::string> Unseen = {"\u200b", "\u2028", "\u2060", "\u2064", "\u2065", "\u206f", "\ufeff", "\ufff0", "\ufff9", "\ufffb", "\U000E0000", "\U000E0041", "\U000E01EF", "\U000E0FFF", "\x07", "\x7f", "\r",
 		                                         "\u034f", "\u115f", "\u1160", "\u3164", "\uffa0", "\u17b4", "\u17b5", "\u180b", "\u180e", "\u180f", "\u2800", "\U0001D173", "\U0001D17A",
 		                                         "\ufe00", "\ufe0d", "\ufe0e", "\ufe0f"}; // the last two: behind a letter that is drawn in one way
@@ -795,7 +796,7 @@ namespace
 			FJsonDoc Arabic = ThreeSections();
 			FJsonDoc Hebrew = ThreeSections();
 			English["sections"][0]["items"][0]["text"][0]["t"] = "Good morning says one as \u0635\u0628\u0627\u062d"; // some of it is no matter
-			Arabic["sections"][0]["items"][0]["text"][0]["t"] = "\u0635\u0628\u0627\u062d \u0627\u0644\u062e\u064a\u0631 \u200f\u0635\u0628\u0627\u062d \u0627\u0644\u062e\u064a\u0631";
+			Arabic["sections"][0]["items"][0]["text"][0]["t"] = "\u0635\u0628\u0627\u062d \u0627\u0644\u062e\u064a\u0631 \xE2\x80\x8F\u0635\u0628\u0627\u062d \u0627\u0644\u062e\u064a\u0631";
 			Hebrew["sections"][0]["items"][0]["text"][0]["t"] = "\u05d1\u05d5\u05e7\u05e8 \u05d8\u05d5\u05d1 \u05d1\u05d5\u05e7\u05e8 \u05d8\u05d5\u05d1";
 			for (const std::string& Letter : Turning)
 			{
@@ -825,7 +826,7 @@ namespace
 			{
 				FJsonDoc Page = English;
 				Page["sections"][0]["items"][0]["text"][0]["t"] = Repeated(Letter);
-				const std::string Answer = "{\"changes\": [" + Writing("Good\u200fevening") + "]}";
+				const std::string Answer = "{\"changes\": [" + Writing(std::string("Good\xE2\x80\x8F") + "evening") + "]}";
 				if (bRight)
 				{
 					CHECK(!World.Answered(Page, Answer).is_null());
@@ -934,7 +935,7 @@ namespace
 			{
 				Keys.insert(Key);
 			}
-			CHECK(Keys == std::set<std::string>({"drawings", "every_piece", "kinds", "page", "pages", "pictures", "section", "signs"}));
+			CHECK(Keys == (std::set<std::string>{"drawings", "every_piece", "kinds", "page", "pages", "pictures", "section", "signs"}));
 			CHECK(Told["page"] == (FJsonDoc{{"name", "Home"}, {"sections", Page["sections"]}}));
 			CHECK(std::ranges::find(Told["drawings"], "bike") != Told["drawings"].end() && std::ranges::find(Told["signs"], "heart") != Told["signs"].end());
 
@@ -1048,7 +1049,7 @@ namespace
 			const FAssistantWorld World;
 			CHECK_EQ(On(World.Writer, "website.page", "write", {{"ids", {World.Home}}, {"values", {{"name", std::string(150, 'y')}}}}).Status, 200);
 			FJsonDoc Page = ThreeSections();
-			Page["sections"][0]["items"][0]["text"][0]["t"] = "Good\u200b mor\U000E0041ning\u202e\nto\ufe00\ufe0f\ufe0e you\u200d\u200c\u200d, \u2764\ufe0f\ufe0e\u3164!";
+			Page["sections"][0]["items"][0]["text"][0]["t"] = "Good\u200b mor\U000E0041ning\xE2\x80\xAE\nto\ufe00\ufe0f\ufe0e you\u200d\u200c\u200d, \u2764\ufe0f\ufe0e\u3164!";
 			const FJsonDoc Told = World.Tell(Page)["page"];
 			CHECK_EQ(Told["sections"][0]["items"][0]["text"][0]["t"].get<std::string>(), std::string("Good morning\nto you\u200d, \u2764\ufe0f!"));
 			CHECK_EQ(Told["name"].get<std::string>(), std::string(100, 'y'));

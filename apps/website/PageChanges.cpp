@@ -144,7 +144,7 @@ namespace
 	// What a member holds, in the words of the rules (PageTold.cpp); nothing for what an assistant is not told of and cannot say.
 	FDocument ToldAs(const FMember& Member)
 	{
-		constexpr auto Plainly = std::to_array<std::pair<Website::EMember, std::string_view>>({
+		static constexpr auto Said = std::to_array<std::pair<Studio::EMember, std::string_view>>({
 			{Label, "line"},
 			{Long, "text"},
 			{Words, "runs"},
@@ -154,12 +154,10 @@ namespace
 			{Flag, "true or false"},
 			{Moment, "day and time, 2027-01-31 18:00"},
 		});
-		for (const auto& [Kind, Said] : Plainly)
+		const auto Found = std::ranges::find(Said, Member.Kind, &std::pair<Studio::EMember, std::string_view>::first);
+		if (Found != Said.end())
 		{
-			if (Member.Kind == Kind)
-			{
-				return Said;
-			}
+			return Found->second;
 		}
 		if (Member.Kind == Choice)
 		{

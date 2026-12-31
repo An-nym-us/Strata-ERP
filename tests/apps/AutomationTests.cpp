@@ -68,7 +68,7 @@ struct FTAutoOrder : TModel<FTAutoOrder>
 			{
 				const FIrSequence Numbers = Cast<FIrSequence>(Env().Sudo()["ir.sequence"]);
 				*GNumbers = Numbers.NextByCode("sale.order");
-				*GNumbers += " " + std::string(Numbers.NextByCode("sale.order"));
+				*GNumbers += " " + Numbers.NextByCode("sale.order");
 			}
 		}
 	}

@@ -45,23 +45,24 @@ namespace
 	public:
 		explicit FGoing(const FRecordset& Pages)
 		{
+			const FEnv Env = Pages.Env();
 			std::vector<std::string> Paths;
 			for (const FRecordset&& Page : Pages)
 			{
 				Paths.emplace_back(Page.Get("path").AsStr());
 			}
-			for (const FRecordset&& Old : Base::Search(Pages.Env()["website.forward"], FDomain{{.Field = "page_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Pages)}}))
+			for (const FRecordset&& Old : Base::Search(Env["website.forward"], FDomain{{.Field = "page_id", .OperatorCode = ST_IN, .Value = FValue::Ids(Pages)}}))
 			{
 				Paths.emplace_back(Old.Get("path").AsStr());
 			}
-			const FDocument Site = Website::PublishedSite(Pages.Env());
+			const FDocument Site = Website::PublishedSite(Env);
 			std::vector<Website::FLanguage> Languages = Website::LanguagesOf(Site);
 			Languages.emplace_back(); // addresses of the first one say none
-			Website::FKindsAsked Kinds(Pages.Env());
+			Website::FKindsAsked Kinds(Env);
 			for (const std::string& Path : Paths)
 			{
 				// speed: asks every app once for each address
-				if (Website::PageBrought(Pages.Env(), Website::AskedOf(Pages.Env(), Site, {.Language = {}, .Path = Path}, {}), Kinds))
+				if (Website::PageBrought(Env, Website::AskedOf(Env, Site, {.Language = {}, .Path = Path}, {}), Kinds))
 				{
 					continue;
 				}
@@ -87,7 +88,7 @@ namespace
 		}
 
 	private:
-		std::set<std::string, std::less<>> Addresses;
+		std::set<std::string, std::less<>> Addresses{};
 	};
 
 	// The menu without the entries that lead to pages that go, and what those are called. An entry that opens to others leads
@@ -95,7 +96,7 @@ namespace
 	struct FMenuLeft
 	{
 		FDocument Menu = FDocument::array();
-		std::vector<std::string> Gone;
+		std::vector<std::string> Gone{};
 	};
 	FMenuLeft MenuWithout(const FDocument& Menu, const FGoing& Going)
 	{
@@ -150,7 +151,7 @@ namespace
 	// What leads to pages that go, in words for people, each once.
 	struct FPlaces
 	{
-		std::vector<std::string> Said;
+		std::vector<std::string> Said{};
 		bool bInMenu = false;
 
 		void Add(std::string Place)

@@ -219,10 +219,6 @@ struct FShopPart : TModel<FShopPart>
 		{
 			throw std::runtime_error("the shelves are gone");
 		}
-		if (std::string Asks = PageWithForm(Path, Query); !Asks.empty())
-		{
-			return Asks;
-		}
 		if (Path.starts_with("shop/to-"))
 		{
 			static constexpr auto Onward = FixedMap<std::string_view, std::string_view>({{"shop/to-shop", "/site/shop?of=1"}, {"shop/to-itself", "/site/shop/to-itself"}, {"shop/to-file", "/site/assets/site.css"}, {"shop/to-lines", "/site/shop\r\nSet-Cookie: a=b"}});
@@ -230,7 +226,7 @@ struct FShopPart : TModel<FShopPart>
 			const std::string_view To = Found == Onward.end() ? "https://evil.example/" : Found->second;
 			return Studio::FDocument({{"onward", To}}).dump();
 		}
-		return {};
+		return PageWithForm(Path, Query);
 	}
 
 	STRATA_METHOD("_addresses", Addresses)

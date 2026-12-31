@@ -23,10 +23,10 @@ import ScreenXml from './ScreenXml.vue'
 import { comesAfter, decidedLines } from './after.js'
 import { asker } from './asking.js'
 import { deedOf, isWork, offerFor, offersOf } from './buttons.js'
-import { insteadOf, isAbout, isSetting, madeAs, putBack, remade, saidOnScreens, sentences, withWhen, without } from './changes.js'
+import { insteadOf, isAbout, madeAs, putBack, remade, saidOnScreens, sentences, withWhen, without } from './changes.js'
 import { documentsOf } from './documents.js'
 import { pictureFor } from './fields.js'
-import { FIGURES, besides, figureSentences, isDrawn, stateOf } from './figures.js'
+import { FIGURES, figureSentences, isDrawn, stateOf, staying } from './figures.js'
 import { asHomes, asWritten, drawnFrom, whereabouts } from './homes.js'
 import { needLines, needsToSay } from './needs.js'
 import { rename } from './naming.js'
@@ -403,7 +403,7 @@ export function side() {
         return [...looked, ...documents.sentences(screen.homes, before, nameOf)]
       }
       // What a chart or a board is drawn by was said already.
-      const isOther = (changes) => (FIGURES[screen.kind] ? [...(isDrawn(screen.kind) ? [] : besides(screen.kind, changes)), ...changes.filter((one) => one.what?.tag === screen.kind && isSetting(one))] : changes)
+      const isOther = (changes) => (FIGURES[screen.kind] ? staying(screen.kind, changes) : changes)
       return [...looked, ...whole, ...sentences(isOther(screen.homes), isOther(before), nameOf, screen.roleName, screen.deed, saidOnScreens({ call: nameOf, fieldsFor: fieldsAt, fields: screen.fields }))]
     },
     whenSeen: () => (screen.kind === 'document' ? t('The next time somebody prints it. What was printed stays as it is.') : ''),

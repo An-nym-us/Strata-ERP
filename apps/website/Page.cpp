@@ -135,7 +135,7 @@ namespace
 	std::string HeldBefore(const FRecordset& Versions, std::string_view Link, int64_t Thing, std::string Published)
 	{
 		// untested (always so): only two requests in the same instant need it
-		Versions.Env().LockKey("arranging " + std::string(Versions.Model()) + " " + std::to_string(Thing));
+		Versions.Env().LockKey("arranging " + Versions.Model() + " " + std::to_string(Thing));
 		// access: the caller's own draft alone, after RequireEditor
 		for (const FRecordset&& Draft : Base::Search(Versions.Env().Sudo()[Versions.Model()], FDomain{{.Field = Link, .OperatorCode = ST_EQ, .Value = FValue::Ref(Thing)}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "draft"}, {.Field = "author_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Versions.Env().Uid())}}))
 		{

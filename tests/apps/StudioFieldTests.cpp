@@ -5,6 +5,8 @@
 #include "Strata/Base.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <set>
 #include <string>
@@ -135,7 +137,7 @@ namespace
 			CHECK(Fresh({}));
 			Studio::FDeclaredModel Said;
 			Studio::FDeclarations Declared;
-			Declared.Model = [&](const std::string&)
+			Declared.Model = [&](const std::string&) noexcept
 			{
 				return std::optional(Said);
 			};
@@ -343,7 +345,7 @@ namespace
 			const std::vector<std::pair<std::string, std::vector<FDocument>>> Wrong = {
 				{"text", {"", std::string(251, 'a'), "a\nb", 5, true, nullptr}},
 				{"long_text", {"a"}},
-				{"whole", {0.5, "5", true, 1000000000000000000, 18446744073709551615ULL}},
+				{"whole", {0.5, "5", true, 1000000000000000000, std::numeric_limits<uint64_t>::max()}},
 				{"decimal", {"0.5", true, 1e18}},
 				{"money", {5}},
 				{"yes_no", {1, "yes", nullptr}},

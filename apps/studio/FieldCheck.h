@@ -57,7 +57,7 @@ namespace Studio
 	private:
 		const FDocument& Sent;
 		const FDeclarations& Declared;
-		FFieldDefinition Out;
+		FFieldDefinition Out{};
 
 		[[noreturn]] static void RefuseDefinition()
 		{
@@ -215,7 +215,7 @@ namespace Studio
 				return;
 			}
 			Out.MovingStart = TextOf(Start, "what");
-			if (std::ranges::none_of(MovingStarts, [&](const FMovingStart& One)
+			if (std::ranges::none_of(MovingStarts, [&](const FMovingStart& One) noexcept
 			{ return One.Word == Out.MovingStart && One.Kind == Out.Kind.Kind && One.LinkedModel == Out.LinkedModel; }))
 			{
 				RefuseStart();
@@ -223,43 +223,43 @@ namespace Studio
 		}
 		void RequireStart(const FDocument& Value) const
 		{
-			const std::string Words = Value.is_string() ? Value.get<std::string>() : std::string();
-			bool bFits = false;
-			const EFieldKind Kind = Out.Kind.Kind;
-			if (Kind == EFieldKind::ShortText)
-			{
-				bFits = !Words.empty() && IsOneLine(Words, LongestText);
-			}
-			else if (Kind == EFieldKind::Whole)
-			{
-				bFits = Value.is_number_integer() && Strata::FDecimal::FromText(Value.dump());
-			}
-			else if (Kind == EFieldKind::Decimal)
-			{
-				bFits = Value.is_number() && Strata::FDecimal::FromValue(Value.get<double>());
-			}
-			else if (Kind == EFieldKind::YesNo)
-			{
-				bFits = Value.is_boolean();
-			}
-			else if (Kind == EFieldKind::Day)
-			{
-				Strata::FDateValue Day;
-				bFits = Strata::FDateValue::Parse(Words, Day) && IsKeptDay(Day);
-			}
-			else if (Kind == EFieldKind::Moment)
-			{
-				Strata::FDatetimeValue Moment;
-				bFits = Strata::FDatetimeValue::Parse(Words, Moment) && IsKeptDay(Moment.Date());
-			}
-			else if (Kind == EFieldKind::Choice)
-			{
-				bFits = std::ranges::find(Out.Choices, Words, &FChoice::Key) != Out.Choices.end();
-			}
-			if (!bFits)
+			if (!CanStartWith(Value))
 			{
 				RefuseStart();
 			}
+		}
+		// Of a long text, an amount, a link and several of a list no value can be written down to begin with.
+		bool CanStartWith(const FDocument& Value) const
+		{
+			const EFieldKind Kind = Out.Kind.Kind;
+			const std::string Words = Value.is_string() ? Value.get<std::string>() : std::string();
+			if (Kind == EFieldKind::ShortText)
+			{
+				return !Words.empty() && IsOneLine(Words, LongestText);
+			}
+			if (Kind == EFieldKind::Whole)
+			{
+				return Value.is_number_integer() && Strata::FDecimal::FromText(Value.dump());
+			}
+			if (Kind == EFieldKind::Decimal)
+			{
+				return Value.is_number() && Strata::FDecimal::FromValue(Value.get<double>());
+			}
+			if (Kind == EFieldKind::YesNo)
+			{
+				return Value.is_boolean();
+			}
+			if (Kind == EFieldKind::Day)
+			{
+				Strata::FDateValue Day;
+				return Strata::FDateValue::Parse(Words, Day) && IsKeptDay(Day);
+			}
+			if (Kind == EFieldKind::Moment)
+			{
+				Strata::FDatetimeValue Moment;
+				return Strata::FDatetimeValue::Parse(Words, Moment) && IsKeptDay(Moment.Date());
+			}
+			return Kind == EFieldKind::Choice && std::ranges::find(Out.Choices, Words, &FChoice::Key) != Out.Choices.end();
 		}
 
 		void ReadFormula()
