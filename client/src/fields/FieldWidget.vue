@@ -9,7 +9,7 @@ import { session } from '../server/api.js'
 import { languageName } from './letter-text.js'
 import { namesIn } from '../forms/editing.js'
 import { domainOf, linkOptions, placeholderField } from '../views/views.js'
-import { holds, written } from '../views/pyexpr.js'
+import { holds, writtenDomain } from '../views/pyexpr.js'
 import { state } from '../shared/store.js'
 import { t } from '../shared/texts.js'
 import CountUp from '../shared/CountUp.vue'
@@ -79,7 +79,7 @@ export default {
     const showNumber = (number) => formatValue(number, field.value)
     // Beside a password stands whether one is kept, in the field its options name: it never comes to the screen itself.
     const kept = computed(() => form.values[(/'kept':\s*'(\w+)'/u.exec(attrs.value.options || '') || [])[1]])
-    const within = () => written(domainOf(attrs.value, field.value), namesIn(form), [])
+    const within = () => writtenDomain(domainOf(attrs.value, field.value), namesIn(form))
     const link = computed(() => linkOptions(attrs.value))
     // The grey text of an empty field: what the record says in the field the view names for it, else the view's own words.
     const placeholder = computed(() => {

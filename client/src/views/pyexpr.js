@@ -4,8 +4,22 @@
 // This evaluates them against a record's values. It knows comparisons, in,
 // and / or / not, brackets, numbers, texts, True / False / None, lists, {'a': 1}, and
 // names (a field of the record; a many2one counts as its id, as in Odoo). The names an action
-// gives besides are uid, active_id and context, of which context.get('key') is read.
+// gives besides are active_id and context, of which context.get('key') is read.
+// Known in every expression, unless the record has a field of that name:
+//   uid     the number of who is signed in (the store tells it: knowEverywhere)
+//   today   the day it is, '2026-12-31', and
+//   now     the moment it is, as the server writes one, both by the person's clock
+// Compared with a day or a moment, a text such as 'today +7d' or 'now -2H' is the one it names (relativeMoment, domain.js):
+//   invisible="date_deadline >= 'today'"      decoration-warning="date_deadline <= 'today +7d'"
+// In a domain the text is the better one, too: it is made what the field holds, where the names stay a day and a moment.
 // What it cannot read is treated as false, so a screen still shows.
+import { datedAsDays, relativeMoment } from '../shared/domain.js'
+import { faceOfValue, valueOfFace } from '../server/moments.js'
+
+// What gives the names known in every expression their value, each asked when an expression names it.
+const EVERYWHERE = { today: () => relativeMoment('today', 'date'), now: () => relativeMoment('now', 'datetime') }
+// Adds names to those: { name: what gives its value }. In a test without a server there are the clock's alone.
+export const knowEverywhere = (names) => Object.assign(EVERYWHERE, names)
 
 function tokenize(source) {
   const tokens = []
@@ -73,6 +87,31 @@ function isAmong(value, list) {
   return Array.isArray(list) ? list.some((item) => same(item, value)) : String(list ?? '').includes(String(value))
 }
 
+// How a day and a moment look as the server writes them.
+const LOOKS = { date: /^\d{4}-\d{2}-\d{2}$/u, datetime: /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/u }
+// Which of the two a value looks like; '' for neither.
+const momentKind = (value) => Object.keys(LOOKS).find((kind) => typeof value === 'string' && LOOKS[kind].test(value)) || ''
+
+// One side of a comparison as it is meant beside the other: next to a day or a moment, 'today +7d' is the one it names, and
+// a day next to a moment is when it begins on the person's clock. Anything else is what it is.
+function besideOther(value, other) {
+  const kind = momentKind(other)
+  if (kind === 'datetime' && momentKind(value) === 'date') {
+    return valueOfFace(faceOfValue(value), kind)
+  }
+  return (kind && typeof value === 'string' && relativeMoment(value, kind)) || value
+}
+
+// What each sign of a comparison asks of its two sides. An empty day is neither before nor after another.
+const COMPARISONS = {
+  '==': same,
+  '!=': (left, right) => !same(left, right),
+  '<=': (left, right) => left <= right,
+  '>=': (left, right) => left >= right,
+  '<': (left, right) => left < right,
+  '>': (left, right) => left > right,
+}
+
 // Brackets inside brackets are read by the reader calling itself; past this many it refuses,
 // before a text made of a hundred thousand brackets runs the stack out. No view needs more.
 const DEEPEST = 100
@@ -125,7 +164,11 @@ class ExpressionReader {
   #named(name) {
     const parts = name.split('.')
     const asks = this.#peek('(') && parts.length > 1 && parts[parts.length - 1] === 'get' ? parts.pop() : ''
-    if (this.#strict && !hasIn(this.#values, parts[0])) {
+    const bOwn = hasIn(this.#values, parts[0])
+    if (!bOwn && Object.hasOwn(EVERYWHERE, name)) {
+      return EVERYWHERE[name]()
+    }
+    if (this.#strict && !bOwn) {
       throw new Error(`"${this.#source}": ${parts[0]} is not known here`)
     }
     let value = this.#values
@@ -204,18 +247,10 @@ class ExpressionReader {
   #comparison() {
     let left = this.#atom()
     for (;;) {
-      if (this.#take('==')) {
-        left = same(left, this.#atom())
-      } else if (this.#take('!=')) {
-        left = !same(left, this.#atom())
-      } else if (this.#take('<=')) {
-        left = left <= this.#atom()
-      } else if (this.#take('>=')) {
-        left = left >= this.#atom()
-      } else if (this.#take('<')) {
-        left = left < this.#atom()
-      } else if (this.#take('>')) {
-        left = left > this.#atom()
+      const sign = Object.keys(COMPARISONS).find((one) => this.#take(one))
+      if (sign) {
+        const right = this.#atom()
+        left = COMPARISONS[sign](besideOther(left, right), besideOther(right, left))
       } else if (this.#take('in')) {
         left = isAmong(left, this.#atom())
       } else if (this.#peek('not') && this.#tokens[this.#at + 1] && this.#tokens[this.#at + 1].value === 'in') {
@@ -298,4 +333,11 @@ export function written(text, names, otherwise) {
   } catch {
     return otherwise
   }
+}
+
+// The domain that says what may be chosen in a link, with the days it names ('today -7d') worked out: no conditions where it
+// is missing or cannot be read.
+export function writtenDomain(text, names) {
+  const domain = written(text, names, [])
+  return Array.isArray(domain) ? datedAsDays(domain) : domain || [] // the name of a field that is empty says nothing
 }

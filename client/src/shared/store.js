@@ -9,7 +9,7 @@ import { leaveWithChanges, unsavedOnScreen } from '../forms/leaving.js'
 import { screenChanges } from '../debug/debug-mode.js'
 import { setFormats } from '../server/moments.js'
 import { t } from './texts.js'
-import { written } from '../views/pyexpr.js'
+import { knowEverywhere, written } from '../views/pyexpr.js'
 import { parseXml } from '../views/xml.js'
 
 export const state = reactive({
@@ -62,6 +62,10 @@ export function setTheme(theme) {
   localStorage.setItem('strata.theme', session.theme)
   document.documentElement.dataset.theme = session.theme
 }
+
+// The number of who is signed in, 0 for nobody: every condition of a view knows it as uid.
+const signedIn = () => (session.user ? session.user.uid : 0)
+knowEverywhere({ uid: signedIn })
 
 // What the server says of the person, taken over: who they are, how they read dates and numbers, their colours.
 function know(user) {
@@ -396,7 +400,7 @@ export const DRAWN = ['list', 'kanban', 'calendar', 'gantt', 'graph', 'pivot', '
 // An action with its conditions and context worked out for the person, and for the record it was
 // opened for (`active`, 0 for none): what Odoo writes as uid, active_id and context in them.
 export function bindAction(action, active) {
-  const names = { uid: session.user ? session.user.uid : 0, active_id: active || null, active_ids: active ? [active] : [], context: {} }
+  const names = { uid: signedIn(), active_id: active || null, active_ids: active ? [active] : [], context: {} }
   const context = { ...(action.context || written(action.context_text, names, {})), ...(action.defaults || {}) }
   names.context = { ...context, active_id: active || null }
   const kinds = action.view_mode.filter((kind) => DRAWN.includes(kind))

@@ -10,7 +10,7 @@ import { api } from '../server/api.js'
 import { device } from '../shared/device.js'
 import { oneAtATime } from '../shared/one-at-a-time.js'
 import { t } from '../shared/texts.js'
-import { written } from '../views/pyexpr.js'
+import { written, writtenDomain } from '../views/pyexpr.js'
 import { domainOf } from '../views/views.js'
 import MenuDrop from '../shared/MenuDrop.vue'
 
@@ -31,7 +31,7 @@ export default {
     const steps = ref([])
     const open = ref(false)
     const here = computed(() => (props.value && typeof props.value === 'object' ? props.value.id : props.value))
-    const domain = computed(() => written(domainOf(props.attrs, props.field), form.values, []))
+    const domain = computed(() => writtenDomain(domainOf(props.attrs, props.field), form.values))
     const visible = computed(() => String(props.attrs.statusbar_visible || '').split(',').map((name) => name.trim()).filter(Boolean))
     const showMenu = (to) => (open.value = to)
     watch(
