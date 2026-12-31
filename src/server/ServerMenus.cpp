@@ -125,8 +125,10 @@ namespace Strata::Server
 			}
 		}
 
-		// Whether the person was sent an entry where it was shipped: every entry above it there is for them too.
-		// review: what may be said of an entry never gives anybody one for which this is false
+		// Whether an entry is for the person where it was shipped: every entry above it there is for them too. What may be said of an
+		// entry never gives anybody one for which this is false.
+		// review: a folder without roles whose own entries are kept from them is for them, though it was not shown while they saw
+		// nothing in it: once an entry they are sent is moved into it, they are sent its name and picture
 		bool WasSent(const FMenuPlaces& Shipped, const FMenuEntries& Entries, st_id Menu)
 		{
 			bool bSent = ReachesTop(Shipped, Menu);

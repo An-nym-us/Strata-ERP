@@ -738,7 +738,8 @@ with JSON text, 1 MB at the most, `{}` as shipped:
 - `_window_looks` of `ir.actions.act_window`, asked for one window: `{"added": [{"kind": "pivot", "view": 12}], "removed": ["kanban"], "first": "pivot", "filters_on": ["mine"], "filters_off": []}`.
   The form and the search always stay, and the form comes first only where it did or `first` names it. A kind the model has no view of is left out. Its model, domain, roles and target cannot be said.
 
-It can only take away: the roles an entry and those above it were shipped with are asked first, wherever it is moved to, and `groups` and those it stands under now beside them. What is
+It can only take away: the roles an entry and those above it were shipped with are asked first, wherever it is moved to, and `groups` and those it stands under now beside them. A folder
+that somebody was not shown because nothing in it is for them is shown, by its name and picture, once something of theirs is moved into it: give it `groups` where its name is to stay unseen. What is
 not written as it has to be is left out by itself, so that nobody is locked out; but an entry whose `hidden` or `groups` cannot be read is sent to nobody.
 
 Any app can change any other app's screen. A view with `inherit_id` holds changes, each naming a place in the other view; the lowest `priority` number goes first:

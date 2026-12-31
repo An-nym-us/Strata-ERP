@@ -389,6 +389,20 @@ namespace
 			// Into one that is kept to a role: whoever holds none of its roles loses it.
 			SayOfMenus(R"({"@desk": {"parent": @boss}, "@door": {"parent": @sales}})");
 			SeenBy(World, "works(office(lamp) sales(orders till door))", "works(office(lamp))", "works(office(lamp) sales(orders till door) boss(desk safe))");
+			// A folder without roles of its own, in which nothing was for the person: its name comes with what is moved into it, and
+			// nothing else of it does; roles that are said of it keep both from them.
+			AsSystem([](FEnv& Env)
+			{
+				Base::Write(Env.Ref("tmenus.safe"), Env.Vals({{"group_ids", FValue::Ids({Env.Ref("base.group_system").Id()})}}));
+				Base::Write(Env.Ref("tmenus.boss"), Env.Vals({{"group_ids", FValue::Ids(std::vector<st_id>{})}}));
+				Env.Commit();
+			});
+			SayOfMenus("{}");
+			SeenAsShipped(World);
+			SayOfMenus(R"({"@desk": {"parent": @boss}})");
+			CHECK_EQ(MenusDrawn(World.Nia), "works(office(lamp) boss(desk) door)");
+			SayOfMenus(R"({"@desk": {"parent": @boss}, "@boss": {"groups": [@base.group_system]}})");
+			CHECK_EQ(MenusDrawn(World.Nia), "works(office(lamp) door)");
 			// A window whose records a person may not read is not theirs to open, whatever its roles.
 			AsSystem([](FEnv& Env)
 			{
