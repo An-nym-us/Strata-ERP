@@ -211,6 +211,7 @@ namespace Strata::Server
 			{"import", {DoImport}},
 			{"linked_counts", {DoLinkedCounts, Reads}},
 			{"name_search", {DoNameSearch, Reads}},
+			{"new_id", {DoNewId}},
 			{"onchange", {DoOnchange}},
 			{"print", {DoPrint}},
 			{"read", {DoRead, Reads}},

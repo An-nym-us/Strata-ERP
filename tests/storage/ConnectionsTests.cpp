@@ -127,6 +127,11 @@ namespace
 		{
 			Refuse();
 		}
+		st_id NewId(const std::string& /*Table*/) override
+		{
+			Refuse();
+			return {};
+		}
 		st_id Insert(const std::string& /*Table*/, const FRow& /*Row*/, const FInsertHint& /*Hint*/) override
 		{
 			Refuse();

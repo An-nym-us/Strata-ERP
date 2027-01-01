@@ -252,17 +252,23 @@ namespace Strata::Core
 
 			// ---- changing records ----
 
+			st_id NewId(const std::string& Table) override
+			{
+				return NewIds.Next(Table, 1);
+			}
 			st_id Insert(const std::string& Table, const FRow& Row, const FInsertHint& Hint) override
 			{
+				const auto TakeId = [&]
+				{ return Hint.Id != 0 ? Hint.Id : NewIds.Next(Table); };
 				if ((Held.IsInBatch() || Hint.bCertain) && !Row.empty()) // untested (never so; without "Held.IsInBatch()"; without "Hint.bCertain"; without "!Row.empty()"): the row then goes by the other way, at another speed
 				{
-					const st_id Id = NewIds.Next(Table);
+					const st_id Id = TakeId();
 					Held.AddRow(Table, Id, Row, Hint.Links);
 					return Id;
 				}
-				if (NewIds.HasSpare(Table))
+				if (Hint.Id != 0 || NewIds.HasSpare(Table))
 				{ // ids were taken ahead: the next one of those, so that they rise in the order of creation
-					const st_id Id = NewIds.Next(Table);
+					const st_id Id = TakeId();
 					InsertAt(Table, Id, Row);
 					return Id;
 				}

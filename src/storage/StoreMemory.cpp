@@ -707,11 +707,24 @@ namespace Strata::Core
 				return Out;
 			}
 
-			st_id Insert(const std::string& Table, const FRow& Row, const FInsertHint& /*Hint*/) override
+			st_id NewId(const std::string& Table) override
 			{
 				const auto Lock = HoldStoreLock();
+				return Shared->Tables.Table(Table).Next++; // like a database sequence, a number is not reused after a rollback
+			}
+			st_id Insert(const std::string& Table, const FRow& Row, const FInsertHint& Hint) override
+			{
+				const st_id Id = Hint.Id != 0 ? Hint.Id : NewId(Table);
+				auto Lock = HoldStoreLock();
+				if (Hint.Id != 0)
+				{ // who adds the same row at this moment is waited for, as in PostgreSQL
+					KeepRow(Lock, Table, Id);
+				}
 				FMemoryTable& TableData = Shared->Tables.Table(Table);
-				const st_id Id = TableData.Next++; // like a database sequence, a number is not reused after a rollback
+				if (TableData.Rows.contains(Id))
+				{
+					throw FStoreRefusal("40001", "");
+				}
 				PlaceRow(Table, TableData, Id, Row);
 				return Id;
 			}

@@ -393,7 +393,9 @@ namespace Strata::Core
 			throw FFault(std::string("the database could not carry out ") + Doing);
 		}
 		const char* const Rule = PQresultErrorField(Result, PG_DIAG_CONSTRAINT_NAME);
-		throw FStoreRefusal(SqlState, (Rule != nullptr) ? Rule : "");
+		const std::string Broken = (Rule != nullptr) ? Rule : "";
+		// A table gives each id once: a row that has the same one was made by the same save, asked twice (FInsertHint::Id).
+		throw FStoreRefusal(Broken.ends_with("_pkey") ? "40001" : SqlState, Broken);
 	}
 
 	std::string FPostgresConnection::SealedPassword(const std::string& User, const std::string& Password)

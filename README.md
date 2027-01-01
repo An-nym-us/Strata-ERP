@@ -185,6 +185,13 @@ options that do the same on the command line.
   with `redis_user` and `redis_password` when Redis asks for them and `redis_ca_file` for a certificate of your own. Redis is optional
   and never keeps the only copy of anything: without it, or while it is away, each server learns of the others' changes from the
   database a little later, and who may do what is never asked of it.
+- When a server goes away while somebody presses Save, the form sends the save again by itself for about half a minute, and another server of
+  the database takes it. It is kept once, also when the first server had saved it already and only its answer was lost. If no server answers in
+  that time, or none answers as new lines are about to be saved, the form says so, keeps what was typed, and Save can be pressed again.
+- `db_read_hosts` (empty): other computers where PostgreSQL itself keeps the same database, a comma between them:
+  `db_read_hosts = replica1.example.com, replica2.example.com`. What only reads, such as lists, searches and totals, is asked of one of them;
+  everything else goes to `db_host`, and so does what only reads when none of them answers. Port, user, password, database and encryption are
+  those of `db_host`. It may stay empty: then everything is asked of `db_host`.
 - `mail_inside_addresses` (empty): the mail servers inside this computer or its network that the mail settings may name, a comma between
   them: `mail_inside_addresses = mail.inside.example, 10.0.0.5:2525, [fd00::25]`. A name or an address alone is open on mail's usual
   ports (25, 465, 587, 143, 993), with `:port` on that port only. It is read from the file alone: no option, no variable and nothing in the
@@ -493,7 +500,7 @@ API keys or AI agents away**: whoever resets one because somebody else had it lo
 the user before has a count of its own. At most 4 attempts wait at once for known browsers and 4 for all others; one more is answered 503 with `Retry-After: 1`. A count is
 forgotten after 15 minutes. Wrong passwords count for the address they come from as well, whatever logins they were for: after 10 the next attempt from there waits, up to 30 seconds,
 and one is worked off every 30 seconds. An IPv6 site (/48) has 8 times as many beside those of each of its networks (/64). Browsers a user logged in from before are not delayed by this; people at
-new ones wait for the wrong passwords of everybody behind the same address. Each server counts for itself.
+new ones wait for the wrong passwords of everybody behind the same address. They are counted in the database, for all its servers together.
 
 **API keys** are for scripts: `Authorization: Bearer <key>`. A key works as its user until it is revoked, past its date, its user is archived or must choose a new password. It cannot change the password
 or make or revoke keys. One of somebody who manages users leads to everything they may do: such a person does best with none, or one that ends soon.

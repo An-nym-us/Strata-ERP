@@ -5,6 +5,8 @@
 #include "access/Access.h"
 #include "basics/AppHandles.h"
 #include "basics/OutsideJson.h"
+#include "basics/Secrets.h"
+#include "basics/Text.h"
 #include "basics/Values.h"
 #include "models/Field.h"
 #include "records/CommonMethods.h"
@@ -14,14 +16,17 @@
 #include "server/ServerOutput.h"
 #include "server/ServerReply.h"
 #include "server/ServerRequest.h"
+#include "storage/Store.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -64,6 +69,10 @@ namespace Strata::Server
 			}
 			const auto Linked = [bReference](const FJson& Value) -> FJson
 			{
+				if (Core::FReferred To; Value.is_string() && Core::FReferred::Parse(Value.get_ref<const std::string&>(), To)) // as a save gives it
+				{
+					return FJson::array({To.Model, To.Id});
+				}
 				if (!Value.contains("id")) // none, or the bare number of a client of its own
 				{
 					return Value;
@@ -73,13 +82,21 @@ namespace Strata::Server
 			return Linked(Now) == Linked(OnScreen);
 		}
 
+		// A value as it is kept once it is given: a number with no more decimals than its field has.
+		// review: what is kept otherwise than given (an amount rounded to its currency, a text an app's own write changes) is told as a clash when the save is asked again
+		FJson AsKept(const FField& Field, const FJson& Given)
+		{
+			return Given.is_number_float() ? FJson(RoundDigits(Given.get<double>(), Field.Digits)) : Given;
+		}
+
 		// A save from a screen says what the screen showed of the fields it changes ("was"): the screen may be hours old, or
 		// have missed what others saved. What is read here is the version the change is checked against when it is written: a
 		// save by somebody else in between is a clash, and the request is done again, which then finds what they saved.
 		// Where one of those fields holds something else by now, the save is refused, and the answer says what each such field
 		// holds and who saved last, for the person to choose. What others changed in fields this save leaves alone is no
-		// clash: both changes stay.
-		void RefuseChangedMeanwhile(FRequest& ClientRequest, const FModelClass& Model, const FRecordset& Records, const FJson& Was)
+		// clash: both changes stay. `Given`: the values of a save that is asked again, else nothing. A field that holds just
+		// what it is given is no clash then: the save was kept the first time.
+		void RefuseChangedMeanwhile(FRequest& ClientRequest, const FModelClass& Model, const FRecordset& Records, const FJson& Was, const FJson& Given)
 		{
 			if (!Was.is_object() || Records.Num() != 1)
 			{
@@ -105,7 +122,8 @@ namespace Strata::Server
 			for (const auto& [Name, OnScreen] : Was.items())
 			{
 				// review: how each kind is compared: rounded numbers, times, another language, fields worked out anew. Too loose loses another's save
-				if (!IsAsShown(RequirePointed(Model.FieldNamed(FindPermanentName(Name))), Now.at(Name), OnScreen)) // there: it was read just now
+				const FField& Field = RequirePointed(Model.FieldNamed(FindPermanentName(Name))); // there: it was read just now
+				if (!IsAsShown(Field, Now.at(Name), OnScreen) && !(Given.contains(Name) && IsAsShown(Field, Now.at(Name), AsKept(Field, Given.at(Name)))))
 				{
 					Theirs[std::string_view(Name)] = Now.at(Name);
 				}
@@ -285,6 +303,108 @@ namespace Strata::Server
 			}
 		}
 
+		// What the id for a save is sealed for: this person and this model alone.
+		std::string SaveIdPurpose(const FRequest& ClientRequest, const FModelClass& Model)
+		{
+			return "a save of " + Model.NameText + " by user " + std::to_string(ClientRequest.Env()->Who.Uid);
+		}
+
+		// A save that may be asked twice, as the page cannot know whether the save was lost or only its answer. While this lives,
+		// the first record of `Model` that is made gets the id the save was given. `Sealed`: as new_id answered it; null: none.
+		// review: the first record of the model has the id. Where an app's own create makes another one before, that is not the one
+		// that was answered: asked again, the save is kept once all the same, but the answer names the other one
+		class FSaveOnce
+		{
+		public:
+			FSaveOnce(const FRequest& ClientRequest, const FModelClass& Model, const FJson& Sealed)
+				: Env(RequirePointed(ClientRequest.Env()))
+			{
+				if (Sealed.is_null())
+				{
+					return;
+				}
+				try
+				{
+					Id = Core::WholeNumber(Core::OpenSecret(SaveIdPurpose(ClientRequest, Model), Sealed.is_string() ? Sealed.get<std::string>() : "")).value_or(0);
+				}
+				catch (const FError&)
+				{
+					RefuseRequest(400, "\"save_id\" is what new_id answered to this person, for this model");
+				}
+				std::vector<FStoreTerm> Own{{.Column = "id", .OperatorCode = ST_EQ, .Value = Core::FVal::OfInt(Id)}};
+				if (Model.CreateUidSlot >= 0) // a model may keep no note of who made a record
+				{
+					Own.push_back({.Column = "create_uid", .OperatorCode = ST_EQ, .Value = Core::FVal::OfInt(Env.Who.Uid)});
+				}
+				// The same save under way elsewhere is waited for: what it changed would else look like somebody else's change.
+				// access: the seal says that the id was given to this person, and the record is one they made
+				Env.Store().LockKey("save " + Model.Table + " " + std::to_string(Id));
+				bKept = !Env.Store().Search(Model.Table, Own, FStorePage{}).empty();
+				Env.SaveId = {.Model = &Model, .Id = Id, .UsedAfter = 0, .bUsed = false};
+			}
+			~FSaveOnce()
+			{
+				Env.SaveId = {}; // a batch goes on with the same environment
+			}
+			FSaveOnce(const FSaveOnce&) = delete;
+			FSaveOnce& operator=(const FSaveOnce&) = delete;
+			FSaveOnce(FSaveOnce&&) = delete;
+			FSaveOnce& operator=(FSaveOnce&&) = delete;
+
+			// All of it was kept when it was asked before: nothing is left to do.
+			[[nodiscard]] bool WasKept() const noexcept
+			{
+				return bKept;
+			}
+			[[nodiscard]] st_id KeptId() const noexcept
+			{
+				return Id;
+			}
+
+		private:
+			Core::FEnv& Env;
+			st_id Id = 0;
+			bool bKept = false;
+		};
+
+		// The values of a save that is asked again, without the commands to delete lines that are gone: they went the first time.
+		FJson WithoutGoneLines(const FRequest& ClientRequest, const FModelClass* Model, const FJson& Values)
+		{
+			const auto DeletedBy = [](const FJson& Command)
+			{ return Command.is_array() && Command.size() == 2 && Command[0] == ST_CMD_DELETE ? Core::WholeNumberIn(Command[1]) : std::nullopt; };
+			FJson Out = Values;
+			for (const auto& [Name, Given] : Values.items())
+			{
+				const FField& Field = FieldOf(Model, Name);
+				std::vector<st_id> Deleted;
+				for (const FJson& Command : Core::IsMany(Field.Type) && Given.is_array() ? Given : FJson::array())
+				{
+					if (const std::optional<int64_t> Id = DeletedBy(Command))
+					{
+						Deleted.push_back(*Id);
+					}
+				}
+				FModelClass* const Lines = Deleted.empty() ? nullptr : TargetOf(ClientRequest, Field);
+				if (Lines == nullptr)
+				{
+					continue;
+				}
+				const FRecordset There = ClientRequest.All(Lines).Browse(Deleted).Exists();
+				FJson Left = FJson::array();
+				std::ranges::copy_if(Given, std::back_inserter(Left), [&](const FJson& Command)
+				{
+					const std::optional<int64_t> Id = DeletedBy(Command);
+					return !Id || There.Contains(*Id);
+				});
+				Out[Name] = std::move(Left);
+				if (Out[Name].empty()) // an empty list would take every line out
+				{
+					Out.erase(Name);
+				}
+			}
+			return Out;
+		}
+
 	} // namespace
 
 	FJson DoSearch(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
@@ -373,9 +493,16 @@ namespace Strata::Server
 		return Out;
 	}
 
+	FJson DoNewId(const FRequest& ClientRequest, FModelClass* Model, const FJson& In)
+	{
+		RefuseUnknownKeys(In, {}, "new_id");
+		Core::RequireRight(ClientRequest.Env(), Model, ST_PERM_CREATE);
+		return FJson{{"id", Core::SealSecret(SaveIdPurpose(ClientRequest, RequirePointed(Model)), std::to_string(ClientRequest.Env()->Store().NewId(Model->Table)))}};
+	}
+
 	FJson DoCreate(FRequest& ClientRequest, FModelClass* Model, const FJson& In)
 	{
-		RefuseUnknownKeys(In, {"values"}, "create");
+		RefuseUnknownKeys(In, {"values", "save_id"}, "create");
 		if (!In.contains("values"))
 		{
 			RefuseRequest(400, "\"values\" is missing: the field values of the new record");
@@ -383,6 +510,10 @@ namespace Strata::Server
 		FJson Out = FJson::object();
 		if (In["values"].is_array())
 		{ // a list of records: they are made together
+			if (In.contains("save_id"))
+			{
+				RefuseRequest(400, "\"save_id\" goes with one record");
+			}
 			std::vector<st_vals*> Raw;
 			for (const FJson& One : In["values"])
 			{
@@ -401,7 +532,8 @@ namespace Strata::Server
 			Out["ids"] = std::move(Ids);
 			return Out;
 		}
-		Out["id"] = Base::Create(ClientRequest.All(Model), ValsFrom(ClientRequest, Model, In["values"], "\"values\"")).Id();
+		const FSaveOnce Once(ClientRequest, RequirePointed(Model), In.value("save_id", FJson()));
+		Out["id"] = Once.WasKept() ? Once.KeptId() : Base::Create(ClientRequest.All(Model), ValsFrom(ClientRequest, Model, In["values"], "\"values\"")).Id();
 		return Out;
 	}
 
@@ -427,19 +559,28 @@ namespace Strata::Server
 			Out["ok"] = bAll;
 			return Out;
 		}
-		RefuseUnknownKeys(In, {"ids", "values", "was"}, "write");
+		RefuseUnknownKeys(In, {"ids", "values", "was", "save_id", "again"}, "write");
 		if (!In.contains("values"))
 		{
 			RefuseRequest(400, "\"values\" is missing: the field values to change");
 		}
+		const bool bMakesLines = In.contains("save_id"); // which are of the model it names
+		const FSaveOnce Once(ClientRequest, bMakesLines ? *FindModel(ClientRequest, In["save_id"].at("model").get<std::string>()) : RequirePointed(Model), bMakesLines ? In["save_id"].at("id") : FJson());
+		if (Once.WasKept())
+		{
+			Out["ok"] = true;
+			return Out;
+		}
+		const bool bAgain = In.value("again", false);
+		const FJson Values = bAgain && In["values"].is_object() ? WithoutGoneLines(ClientRequest, Model, In["values"]) : In["values"];
 		const FRecordset Records = RecordsFrom(ClientRequest, Model, In, true);
 		const FRequest::FReadingFor Each(ClientRequest, std::max(Records.Num(), 1U));
 		if (In.contains("was"))
 		{
-			RefuseChangedMeanwhile(ClientRequest, RequirePointed(Model), Records, In["was"]);
+			RefuseChangedMeanwhile(ClientRequest, RequirePointed(Model), Records, In["was"], bAgain ? Values : FJson());
 		}
 		Out["ok"] = ChangeRecords(ClientRequest, Model, Records, ST_PERM_WRITE, [&]
-		{ return Base::Write(Records, ValsFrom(ClientRequest, Model, In["values"], "\"values\"")); });
+		{ return Base::Write(Records, ValsFrom(ClientRequest, Model, Values, "\"values\"")); });
 		return Out;
 	}
 

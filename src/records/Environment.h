@@ -77,6 +77,15 @@ namespace Strata::Core
 		st_id View;
 		std::string From;
 	};
+	// The id for the first record of a model that a save makes, handed out before it (Server::DoNewId). All of a save is one
+	// transaction, so whoever finds a record with this id knows that the whole save was kept.
+	struct FSaveId
+	{
+		const FModelClass* Model = nullptr;
+		st_id Id = 0;
+		uint32_t UsedAfter = 0; // the savepoint set last when a record got it
+		bool bUsed = false;
+	};
 	struct FEnv
 	{
 		st_env Abi{}; // must stay first
@@ -102,6 +111,7 @@ namespace Strata::Core
 			st_id Id = 0;
 			bool bBefore = false;
 		} SearchStart{};
+		FSaveId SaveId{}; // of the save that is under way, if it has one
 		// Set while apps are set up: a view that does not fit is noted here and asked about again once every app has loaded
 		// its files, as what it changes, or what changes it, may be of the version before until then.
 		std::vector<FUnfitView>* UnfitViews = nullptr;

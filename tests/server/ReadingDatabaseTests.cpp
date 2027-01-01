@@ -241,6 +241,7 @@ namespace
 		        {"default_get", None, false},
 		        {"export", {{"ids", {Id}}, {"fields", {"name"}}}, false},
 		        {"import", {{"fields", {"name"}}, {"rows", FJsonDoc::array({FJsonDoc::array({"Brought"})})}}, false},
+		        {"new_id", None, false},
 		        {"onchange", {{"values", {{"name", "New"}}}, {"field", "name"}}, false},
 		        {"print", Ids, false},
 		        {"resequence", Ids, false},

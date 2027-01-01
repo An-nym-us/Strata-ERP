@@ -229,6 +229,8 @@ namespace
 		To.On(World.AsAdmin, "res.partner", "write", {{"each", {{{"id", Ada}, {"values", {{"name", "Ada"}}}}}}});
 		To.On(World.AsAdmin, "res.partner", "copy", {{"ids", {Ada}}});
 		To.On(World.AsAdmin, "res.partner", "unlink", {{"ids", {Ada}}});
+		const FJsonDoc SaveId = To.On(World.AsAdmin, "res.partner", "new_id", FJsonDoc::object()).value("id", FJsonDoc());
+		To.On(World.AsAdmin, "res.partner", "create", {{"values", {{"name", "Ada"}}}, {"save_id", SaveId}});
 		To.On(World.AsAdmin, "project.task.type", "resequence", {{"ids", {World.Stages}}});
 		To.On(World.AsAdmin, "res.partner", "import", {{"fields", {"name"}}, {"rows", {{"Bob"}}}, {"mode", "test"}});
 		st_id Runs = 0;

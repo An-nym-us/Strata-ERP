@@ -12,6 +12,7 @@ import FormNode from './FormNode.vue'
 import { canPress, headerButtons, isHidden, wordsOf } from './buttons.js'
 import { changedValues, defaultsOf, keptAnswers, missingFields, proposedBy, reactions, startingValues } from './editing.js'
 import { registerUnsaved, settleUnsaved } from './leaving.js'
+import { modelsOfNewLines, savesOfForm } from './saving-once.js'
 import { IN_BAR, formOverflow, mainFirst } from './overflow.js'
 import { device } from '../shared/device.js'
 import { troubledIn } from './date-troubles.js'
@@ -160,6 +161,8 @@ export default {
       form.busy = on
     }
     const reads = questions()
+    const saves = savesOfForm()
+    onBeforeUnmount(saves.stop)
     let shown = false // read once already: a later read is a re-read
     async function load(mine) { // `mine`: for what the person changed themselves
       const isWanted = reads.begin()
@@ -210,6 +213,10 @@ export default {
         chosen = new Set(form.id ? [] : typedBefore({ n }))
         form.lines = {}
         form.touched = 0
+        saves.forget()
+        if (!form.id && !form.locked) {
+          saves.askId(model) // not waited for: it is there by the time the person saves
+        }
         shown = true
         version.value += 1
         if (form.id) {
@@ -244,10 +251,10 @@ export default {
       const asked = anyway ? { lose_own_access: true } : {}
       try {
         if (!form.id) {
-          return await api.model(model, 'create', { values, context: { ...defaults, ...asked } }) // never what a link proposed: that is in `values`, as the person saved it
+          return await saves.send(model, 'create', { values, context: { ...defaults, ...asked } }, [model]) // never what a link proposed: that is in `values`, as the person saved it
         }
         if (Object.keys(values).length) {
-          await api.model(model, 'write', { ids: [form.id], values, was: valuesAsShown(values, original, fields), ...(anyway ? { context: asked } : {}) })
+          await saves.send(model, 'write', { ids: [form.id], values, was: valuesAsShown(values, original, fields), ...(anyway ? { context: asked } : {}) }, modelsOfNewLines(values, fields))
         }
         return {}
       } catch (problem) {

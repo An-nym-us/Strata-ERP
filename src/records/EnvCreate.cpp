@@ -309,7 +309,15 @@ namespace Strata::Core
 						InsertDraft(Env, Model, Id, Stored);
 						return;
 					}
+					FSaveId& SaveId = Env->SaveId;
+					const bool bHasSaveId = SaveId.Model == Model && !SaveId.bUsed;
+					Hint.Id = bHasSaveId ? SaveId.Id : 0;
 					Id = Env->StoreToChange().Insert(Model->Table, Stored, Hint);
+					if (bHasSaveId)
+					{
+						SaveId.bUsed = true;
+						SaveId.UsedAfter = Env->Transaction.LatestSavepoint();
+					}
 				}
 				catch (const std::exception& Problem)
 				{

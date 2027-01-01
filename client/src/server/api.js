@@ -26,8 +26,11 @@ export class ApiError extends Error {
     this.code = code
     this.kind = kind // what the client is to do about it ("LosesOwnAccess": ask the person, then save anyway)
     this.details = details // what the server said about the refusal ("ChangedMeanwhile": theirs, by)
+    this.unanswered = false // no answer of Strata's came: nobody knows whether what was asked was done
   }
 }
+const unanswered = (message) => Object.assign(new ApiError(message, 0), { unanswered: true })
+const AWAY = [502, 503, 504] // what stands before a server answers for one that is away; Strata's own say why, as JSON
 
 // What a refusal means for the session: it is over (the login screen comes back), or the
 // server wants a new password before anything else.
@@ -57,7 +60,8 @@ function headersOf(body, byItself) {
 function errorOf(status, data) {
   const error = (data && data.error) || {}
   noteRefusal(status, error.code || '')
-  return new ApiError(error.message || `The server answered ${status}`, status, error.code || '', error.name || '', error.details || null)
+  const refusal = new ApiError(error.message || `The server answered ${status}`, status, error.code || '', error.name || '', error.details || null)
+  return Object.assign(refusal, { unanswered: AWAY.includes(status) && !(data && data.error) })
 }
 
 // What was asked last counts: an answer nobody waits for any more is no trouble to tell anybody of (`attempt` in store.js).
@@ -84,13 +88,16 @@ async function send(method, path, body, quiet = false, byItself = false, signal 
       })
     } catch {
       refuseOvertaken(signal)
-      throw new ApiError('The server cannot be reached. Is "strata serve" running?', 0)
+      throw unanswered('The server cannot be reached. Is "strata serve" running?')
     }
     try {
       data = await response.json()
     } catch {
       refuseOvertaken(signal)
-      // an answer without JSON: the status says what happened
+      if (response.ok) {
+        throw unanswered('The answer of the server was cut off.')
+      }
+      // a refusal without JSON: the status says what happened
     }
   } finally {
     session.pending -= quiet ? 0 : 1

@@ -485,7 +485,10 @@ namespace Strata::Core
 		{
 			bool bCertain = false;            // nothing the database checks can refuse it: it may go out later, with others
 			std::vector<std::string> Links{}; // the tables it links to: rows of theirs that wait go out before it
+			st_id Id = 0;                     // the id it gets, one that NewId gave; 0: the table's next. That a row has it by now is a clash
 		};
+		// An id of the table's own numbering, for a row that may be added later (FInsertHint::Id). It is given to nobody else.
+		virtual st_id NewId(const std::string& Table) = 0;
 		virtual st_id Insert(const std::string& Table, const FRow& Row, const FInsertHint& Hint) = 0;
 		st_id Insert(const std::string& Table, const FRow& Row)
 		{

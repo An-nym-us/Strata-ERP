@@ -147,7 +147,7 @@ namespace Strata::Server
 				const bool bPlainAction = Parts.size() == 4 && IsBuiltIn(Action);
 				if (!bCall && !bPlainAction)
 				{
-					RefuseRequest(404, "a model has search, search_read, count, read, create, write, unlink, copy, default_get, fields_get, get_views, linked_counts, name_search, onchange, check_save, exists, read_group, resequence, export, import, print and call/<method>; there is no '" + NameForMessage(Action) + "'");
+					RefuseRequest(404, "a model has search, search_read, count, read, create, write, unlink, copy, default_get, fields_get, get_views, linked_counts, name_search, new_id, onchange, check_save, exists, read_group, resequence, export, import, print and call/<method>; there is no '" + NameForMessage(Action) + "'");
 				}
 				if (!bPost)
 				{

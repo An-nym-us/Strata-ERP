@@ -15,12 +15,12 @@
 namespace Strata::Core
 {
 
-	st_id FRecordIds::Next(const std::string& Table)
+	st_id FRecordIds::Next(const std::string& Table, uint32_t AtFirst)
 	{
 		FTakenIds& Taken = Tables[Table];
 		if (Taken.Spare.empty())
 		{
-			Taken.Block = (Taken.Block != 0U) ? std::min<uint32_t>(Taken.Block * 2, 2048) : 8;
+			Taken.Block = (Taken.Block != 0U) ? std::min<uint32_t>(Taken.Block * 2, 2048) : AtFirst;
 			FParams Params;
 			Params.Add(FVal::OfStr(std::string(Connection.QuotedName(Table).Text())));
 			Params.Add(FVal::OfInt(Taken.Block));
