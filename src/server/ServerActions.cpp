@@ -429,10 +429,13 @@ namespace Strata::Server
 					const std::optional<int64_t> Id = DeletedBy(Command);
 					return !Id || There.Contains(*Id);
 				});
-				Out[Name] = std::move(Left);
-				if (Out[Name].empty()) // an empty list would take every line out
+				if (Left.empty()) // an empty list would take every line out
 				{
 					Out.erase(Name);
+				}
+				else
+				{
+					Out.at(Name) = std::move(Left);
 				}
 			}
 			return Out;

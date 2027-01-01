@@ -65,6 +65,9 @@ namespace Pretend
 		[[nodiscard]] virtual bool SaidItEnds() const = 0;       // whether the other end ended the encryption, as it has to, and did not just go
 	};
 
+	// Connects to a server at a numeric address and has `Say` talk to it; the connection ends with that. False: nobody answers there.
+	bool TalkTo(const std::string& Address, int Port, const std::function<void(FTalk&)>& Say);
+
 	// Every line a pretended server was told, for a test to look at.
 	class FHeardLines
 	{

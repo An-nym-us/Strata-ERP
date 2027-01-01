@@ -30,7 +30,6 @@ export class ApiError extends Error {
   }
 }
 const unanswered = (message) => Object.assign(new ApiError(message, 0), { unanswered: true })
-const AWAY = [502, 503, 504] // what stands before a server answers for one that is away; Strata's own say why, as JSON
 
 // What a refusal means for the session: it is over (the login screen comes back), or the
 // server wants a new password before anything else.
@@ -61,7 +60,8 @@ function errorOf(status, data) {
   const error = (data && data.error) || {}
   noteRefusal(status, error.code || '')
   const refusal = new ApiError(error.message || `The server answered ${status}`, status, error.code || '', error.name || '', error.details || null)
-  return Object.assign(refusal, { unanswered: AWAY.includes(status) && !(data && data.error) })
+  // What stands before a server answers for one that is away, each with a status of its own (502, 522, ...). Strata's own say why.
+  return Object.assign(refusal, { unanswered: status >= 500 && !error.message })
 }
 
 // What was asked last counts: an answer nobody waits for any more is no trouble to tell anybody of (`attempt` in store.js).

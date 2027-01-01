@@ -72,8 +72,10 @@ export function savesOfForm() {
     return got
   }
 
-  // `made`: the models of what the save makes. It brings an id for the first of them, which it uses itself and can so be sent again,
-  // and beside it those of all earlier saves that may have been kept: where one of them was, the server does nothing and says so.
+  // `made`: the models of what the save makes. It brings an id for each of them, which it uses itself and can so be sent again, and
+  // beside them those of all earlier saves that may have been kept: of saves that share a model, whichever comes second finds an id
+  // of the other, does nothing and says so. What stays: an earlier save that shares no model with the later one and arrives after it
+  // is carried out, so lines that were taken out since come back, and its cells and lists of records take the place of the later ones.
   async function send(model, action, body, made) {
     if (kept) {
       if (kept.values !== JSON.stringify(body.values)) {
@@ -81,21 +83,23 @@ export function savesOfForm() {
       }
       return kept.got
     }
-    const own = made.length ? askId(made[0]) : null
-    const brought = given.filter((one) => one === own || one.sent !== undefined)
+    const own = made.map(askId)
+    const brought = given.filter((one) => own.includes(one) || one.sent !== undefined)
     const ids = await Promise.all(brought.map((one) => one.id))
-    if (own?.problem && (own.problem.unanswered || own.problem.status >= 429)) { // no server, or one that is busy or failed
-      throw own.problem // and nothing is sent: without an id it could be kept twice
+    const problems = own.map((one) => one.problem).filter(Boolean)
+    const passing = problems.find((one) => one.unanswered || one.status === 429 || one.status >= 500) // no server, or one that is busy or failed
+    if (passing) {
+      throw passing // and nothing is sent: without an id it could be kept twice
     }
     const named = brought.map((one, at) => ({ model: one.model, id: ids[at] })).filter(({ id }) => id)
     const saveId = named.length ? { save_id: action === 'create' ? named[0].id : named } : {}
-    const waits = own?.problem ? [] : [...WAITS]
+    const waits = problems.length ? [] : [...WAITS]
     const answer = await untilGiven(async () => {
       const again = places && action === 'write' ? { again: true } : {}
       try {
         return { got: await api.model(model, action, { ...body, ...saveId, ...again }) }
       } catch (problem) {
-        if (problem.unanswered || problem.status === 500) { // no answer came, or the server failed as it kept it
+        if (problem.unanswered || problem.status >= 500) { // no answer came, or the server failed, maybe after it was kept (507)
           remember(brought, body.values)
         }
         if (!problem.unanswered || !waits.length) {

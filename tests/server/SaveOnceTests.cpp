@@ -9,12 +9,19 @@
 #include "storage/Store.h"
 #include "worlds/LoginWorld.h"
 #include "worlds/OfTest.h"
+#include "worlds/PretendMail.h"
+
+#include <libpq-fe.h>
 
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -109,6 +116,13 @@ namespace
 		const FLoginWorld World{true, {"sale", "tonce"}};
 		const Server::FHeaders Admin = LogIn("admin", AdminPw);
 		const Server::FHeaders Sal = LogIn("sal", SalPw);
+
+		FOnceWorld() = default;
+		FOnceWorld(const FOnceWorld&) = delete;
+		FOnceWorld(FOnceWorld&&) = delete;
+		FOnceWorld& operator=(const FOnceWorld&) = delete;
+		FOnceWorld& operator=(FOnceWorld&&) = delete;
+		~FOnceWorld() = default;
 
 		// An id for a save, as the page is given it.
 		[[nodiscard]] std::string NewId(const std::string& Model, const Server::FHeaders& Who) const
@@ -360,6 +374,31 @@ namespace
 				{
 					CHECK_EQ(CountOf(Lists.at(Nth).first.c_str()), int64_t{Nth <= Kept ? 1 : 0});
 				}
+			}
+		});
+
+		Run("save once: of two saves that make lines of one model the one that comes second does nothing, whichever it is and whatever else each makes", []
+		{
+			const FOnceWorld World;
+			const st_id Id = World.Order({}).first;
+			for (const bool bInOrder : {true, false}) // the later one comes first, as the earlier one was stuck on its way
+			{
+				const std::vector<int64_t> Before{CountOf("tonce.line"), CountOf("tonce.note"), CountOf("tonce.task")};
+				const FJsonDoc Ids = World.NewIds({"tonce.line", "tonce.note", "tonce.task"});
+				const FJsonDoc Lines = FJsonDoc::array({FOnceWorld::Line("one")});
+				const auto Earlier = [&]
+				{ return World.Write({{"ids", {Id}}, {"values", {{"line_ids", Lines}, {"note_ids", Lines}}}, {"save_id", FJsonDoc::array({Ids.at(0), Ids.at(1)})}}); };
+				// The lines were taken out, the notes are the same, and there is a task.
+				const auto Later = [&]
+				{ return World.Write({{"ids", {Id}}, {"values", {{"note_ids", Lines}, {"task_ids", Lines}}}, {"save_id", Ids}, {"again", true}}); };
+				const FRemote First = bInOrder ? Earlier() : Later();
+				const FRemote Second = bInOrder ? Later() : Earlier();
+				CHECK_EQ(First.Status, 200);
+				CHECK_EQ(Second.Status, 200);
+				CHECK_EQ(Second.Body, FOnceWorld::KeptBefore(First, bInOrder ? FStrings{"tonce.line", "tonce.note"} : FStrings{"tonce.note"}));
+				CHECK_EQ(CountOf("tonce.line"), Before.at(0) + static_cast<int64_t>(bInOrder));
+				CHECK_EQ(CountOf("tonce.note"), Before.at(1) + 1);
+				CHECK_EQ(CountOf("tonce.task"), Before.at(2) + static_cast<int64_t>(!bInOrder));
 			}
 		});
 
@@ -739,6 +778,183 @@ namespace
 		});
 	}
 
+	// Where a connection to PostgreSQL breaks: as a COMMIT is sent, which does not arrive, or once it was done, and its answer does not.
+	enum class EBreak : uint8_t
+	{
+		Nowhere,
+		BeforeCommit,
+		AfterCommit
+	};
+
+	// Stands between the server and PostgreSQL for the storages opened while it is there: passes everything on both ways, and cuts one
+	// connection at both ends where it is told to. It stands before the test's world.
+	class FCommitRelay
+	{
+	public:
+		FCommitRelay() noexcept(false)
+			: OfAllTests(Program().Postgres)
+		{
+			std::ignore = NameOnServer("relay"); // from here the run has its own connections, which do not go through this
+			const std::unique_ptr<PGconn, decltype(&PQfinish)> Direct(PQconnectdb(OfAllTests.c_str()), &PQfinish);
+			const char* const Said = PQhostaddr(Direct.get());
+			const std::string Address = Said == nullptr || *Said == '\0' ? "127.0.0.1" : Said; // none where it is reached by a file
+			Listener = std::make_unique<Pretend::FListener>(false, [this, Address, Port = std::stoi(PQport(Direct.get()))](Pretend::FTalk& Server)
+			{ Serve(Server, Address, Port); }, "127.0.0.1", std::nullopt, true);
+			Program().Postgres += " host=127.0.0.1 hostaddr=127.0.0.1 port=" + std::to_string(Listener->Port) + " sslmode=disable gssencmode=disable password='"; // the last one named counts
+			// The password is said as well: one of a password file goes by the port.
+			for (const char Letter : std::string(PQpass(Direct.get())))
+			{
+				Program().Postgres += Letter == '\'' || Letter == '\\' ? std::string{'\\', Letter} : std::string{Letter};
+			}
+			Program().Postgres += "'";
+		}
+		~FCommitRelay()
+		{
+			TakeDown("ending the relay", [this]
+			{
+				Program().Postgres = OfAllTests;
+				std::string ErrorText;
+				Host::Close(ErrorText); // its connections go through this
+				bStop = true;
+				Listener.reset();
+			});
+		}
+		FCommitRelay(const FCommitRelay&) = delete;
+		FCommitRelay& operator=(const FCommitRelay&) = delete;
+		FCommitRelay(FCommitRelay&&) = delete;
+		FCommitRelay& operator=(FCommitRelay&&) = delete;
+
+		// The next COMMIT, on whichever connection, breaks it there.
+		void BreakNextCommit(EBreak Where) noexcept
+		{
+			Break = Where;
+		}
+
+	private:
+		// The next message of PostgreSQL's protocol: a letter, but before a connection's very first one, its length in four bytes, which
+		// counts itself, and what it says. Empty: the other end has gone.
+		static std::string NextMessage(Pretend::FTalk& From, bool bVeryFirst)
+		{
+			const size_t Size = bVeryFirst ? 4 : 5;
+			std::string Out = From.ReadBytes(Size);
+			if (Out.size() < Size)
+			{
+				return "";
+			}
+			size_t Length = 0;
+			for (const char Byte : Out.substr(Size - 4))
+			{
+				Length = Length * 256 + NumberCutTo<unsigned char>(Byte);
+			}
+			const std::string Says = From.ReadBytes(Length - 4);
+			return Says.size() < Length - 4 ? "" : Out + Says;
+		}
+		// Passes on what one end says, all that is there at once, until either end has gone or the connection is cut.
+		struct FConnected
+		{
+			std::atomic<bool> bOver = false;
+			std::atomic<bool> bCommits = false; // a COMMIT was passed on whose answer is not
+		};
+		void PassOn(Pretend::FTalk& From, Pretend::FTalk& To, FConnected& Both, bool bAsks)
+		{
+			for (bool bVeryFirst = bAsks; !bStop && !Both.bOver;)
+			{
+				if (!From.Wait(20))
+				{
+					continue;
+				}
+				std::string Said;
+				for (bool bMore = true; bMore; bMore = !Both.bOver && From.Wait(0))
+				{
+					const std::string Message = NextMessage(From, std::exchange(bVeryFirst, false));
+					if (Message.empty() || IsCut(Message, Both, bAsks))
+					{
+						Both.bOver = true;
+					}
+					Said += Message;
+				}
+				if (!Both.bOver)
+				{
+					To.Write(Said);
+				}
+			}
+		}
+		// Whether the connection ends before this message of the server's (`bAsks`) or of PostgreSQL's is passed on.
+		bool IsCut(const std::string& Message, FConnected& Both, bool bAsks) noexcept
+		{
+			const EBreak Where = Break;
+			const bool bCommit = bAsks && Message.starts_with('Q') && Message.ends_with(std::string_view("COMMIT\0", 7));
+			Both.bCommits = Both.bCommits || (bCommit && Where == EBreak::AfterCommit);
+			const bool bCut = bAsks ? bCommit && Where == EBreak::BeforeCommit : Both.bCommits && Message.starts_with('C'); // it is done
+			if (bCut)
+			{
+				Break = EBreak::Nowhere;
+			}
+			return bCut;
+		}
+		void Serve(Pretend::FTalk& Server, const std::string& Address, int Port)
+		{
+			std::ignore = Pretend::TalkTo(Address, Port, [&](Pretend::FTalk& Postgres)
+			{
+				FConnected Both;
+				std::thread Back([&]
+				{ PassOn(Postgres, Server, Both, false); });
+				PassOn(Server, Postgres, Both, true);
+				Back.join();
+			});
+		}
+
+		std::string OfAllTests; // the settings the other tests go on with
+		std::atomic<EBreak> Break = EBreak::Nowhere;
+		std::atomic<bool> bStop = false;
+		std::unique_ptr<Pretend::FListener> Listener{}; // the last, so that it stops first
+	};
+
+	void BrokenTests()
+	{
+
+		Run("save once: where the connection to the database breaks at the COMMIT of a save, the same save is kept once, whether the COMMIT arrived or not", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("in memory there is no connection that could break");
+				return;
+			}
+			FCommitRelay Relay;
+			const FOnceWorld World;
+			const st_id Order = World.Order({}).first;
+			for (const EBreak Where : {EBreak::AfterCommit, EBreak::BeforeCommit})
+			{
+				const bool bKept = Where == EBreak::AfterCommit;
+				const auto Breaks = [&Relay, Where](const FEnv&)
+				{ Relay.BreakNextCommit(Where); };
+				// Asks the save whose COMMIT is broken, and then the same again: each makes one more line.
+				const auto Twice = [bKept](const std::function<FRemote()>& Save)
+				{
+					const int64_t Before = CountOf("tonce.line");
+					CHECK_EQ(Save().Status, 500);
+					CHECK_EQ(CountOf("tonce.line"), Before + static_cast<int64_t>(bKept)); // on another connection
+					const FRemote Again = Save();
+					CHECK_EQ(Again.Status, 200);
+					CHECK_EQ(Again.Body.contains("kept_before"), bKept);
+					CHECK_EQ(CountOf("tonce.line"), Before + 1);
+					return Again;
+				};
+				const int64_t Orders = CountOf("tonce.order");
+				const std::string SaveId = World.NewId();
+				*GAfterMade = Once(Breaks);
+				const FRemote Made = Twice([&]
+				{ return World.Create(SaveId, {{"name", "New"}, {"line_ids", {FOnceWorld::Line("one")}}}); });
+				CHECK_EQ(CountOf("tonce.order"), Orders + 1);
+				CHECK_EQ(World.Read(Made.Body.at("id").get<st_id>()).at("name"), FJsonDoc("New"));
+				const FJsonDoc LinesId = World.NewIds({"tonce.line"});
+				*GAfterWritten = Once(Breaks);
+				Twice([&]
+				{ return World.Write({{"ids", {Order}}, {"values", {{"line_ids", {FOnceWorld::Line("one")}}}}, {"save_id", LinesId}}); });
+			}
+		});
+	}
+
 	void ServerSaveOnceTestsEach()
 	{
 		TwiceTests();
@@ -747,6 +963,7 @@ namespace
 		MomentTests();
 		AppTests();
 		KindTests();
+		BrokenTests();
 	}
 } // namespace
 

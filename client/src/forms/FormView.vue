@@ -343,8 +343,8 @@ export default {
         await selfMayHaveChanged(model)
       })
       setBusy(false)
-      // A clash keeps what was typed: it is not a refusal that puts a widget's value back.
-      return clashed ? undefined : saved
+      // A clash keeps what was typed, and so does a save that may have been kept: neither is a refusal that puts a widget's value back.
+      return clashed || (!saved && saves.isUnread()) ? undefined : saved
     }
     function save(staying = true) {
       goingOn ||= !staying
