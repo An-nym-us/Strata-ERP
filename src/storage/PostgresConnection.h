@@ -28,6 +28,26 @@ namespace Strata::Core
 	// longer its type.
 	bool IsNoConnection(const FError& Problem) noexcept;
 
+	// What is said where a connection broke while it was in use.
+	inline constexpr const char* ConnectionLost = "the connection to the database was lost: whether this was done is not known";
+	// A connection broke while it was in use, maybe with a COMMIT that was carried out; what libpq said is in the log alone. Not
+	// answered as FNoConnection is, after which nothing was done: a program that asked again would do it twice.
+	struct FConnectionLost : FFault
+	{
+		FConnectionLost();
+		[[nodiscard]] const char* what() const noexcept override;
+	};
+	// Whether it is that: by its words, which are always the same and are left where the type is not (IsNoConnection).
+	bool IsConnectionLost(const FError& Problem) noexcept;
+
+	// How long the computer PostgreSQL runs on may be silent before a connection to it is taken for broken. `Short` is for what
+	// people wait for; `Long` for what makes, copies, restores and removes whole databases, which a short silence is not to end.
+	enum class ESilence : uint8_t
+	{
+		Short,
+		Long
+	};
+
 	// How many connections to PostgreSQL this program holds open now, any database's: what the monitor hub is told.
 	int64_t PostgresConnectionsOpen() noexcept;
 
@@ -40,7 +60,7 @@ namespace Strata::Core
 
 		// One that looks at the server from outside any Strata: nothing is made ready in the database it is connected to, and
 		// nothing there can stand in for PostgreSQL's own.
-		explicit FPostgresConnection(const std::string& Settings);
+		explicit FPostgresConnection(const std::string& Settings, ESilence Silence = ESilence::Long);
 		FPostgresConnection(const FPostgresConnection&) = delete;
 		FPostgresConnection& operator=(const FPostgresConnection&) = delete;
 		FPostgresConnection(FPostgresConnection&&) = delete;
@@ -126,8 +146,10 @@ namespace Strata::Core
 		}
 		void TellSavepoints();
 		const std::string& PreparedName(FSqlView Sql, const char* Doing);
-		// Throws unless the statement went well.
+		// Throws unless the statement went well; without a result it did not.
 		void Check(const PGresult* Result, const char* Doing) const;
+		// Whether a statement failed as the connection broke, by the code PostgreSQL gave for it, null when it gave none.
+		[[nodiscard]] bool IsBroken(const char* SqlState) const noexcept;
 		// What libpq says went wrong, on one line, for the log.
 		[[nodiscard]] std::string Message() const;
 

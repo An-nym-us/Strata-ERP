@@ -51,7 +51,8 @@ struct FTRouteNotice : TModel<FTRouteNotice>
 };
 
 // A visit the public's route writes down, which the public may make. Its length is worked out when the work is kept, and
-// one named "late" is refused then, and at one named "away" the database cannot be reached.
+// one named "late" is refused then, at one named "away" the database cannot be reached, and at one named "lost" the
+// connection to it is lost.
 struct FTRouteVisit : TModel<FTRouteVisit>
 {
 	STRATA_MODEL_CLASS(FTRouteVisit)
@@ -75,6 +76,10 @@ struct FTRouteVisit : TModel<FTRouteVisit>
 			if (Given == "away")
 			{
 				throw Core::FNoConnection(Core::NoConnection);
+			}
+			if (Given == "lost")
+			{
+				throw Core::FConnectionLost();
 			}
 			if (Given == "fault")
 			{ // reads a field it does not say it depends on: a fault of the app
@@ -242,7 +247,7 @@ namespace
 				throw FError("the visit's secret");
 			}
 			const std::optional<std::string> Much = Under(Request, "/troute/visit/much-");
-			Reply.Status = Much || *Visit == "late" || *Visit == "away" || *Visit == "fault" ? 200 : std::stoi(*Visit);
+			Reply.Status = Much || *Visit == "late" || *Visit == "away" || *Visit == "lost" || *Visit == "fault" ? 200 : std::stoi(*Visit);
 			if (Much)
 			{
 				GiveMuch(*Much, Reply);
@@ -824,6 +829,9 @@ namespace
 			CHECK(Late.Status == 409 && Has(Late.Body, "found at the end"));
 			const Server::FReply Away = Server::Handle("POST", "/api/troute/visit", "away", Sal);
 			CHECK(Away.Status == 503 && Has(Away.Body, "the database cannot be reached at the moment") && Away.Header("Retry-After") == "5");
+			const Server::FReply Lost = Server::Handle("POST", "/api/troute/visit", "lost", Sal); // nor is a connection to it that broke
+			CHECK(Lost.Status == 500 && Has(Lost.Body, "\"connection_lost\"") && Has(Lost.Body, "whether this was done is not known"));
+			CHECK(NoticesOf("server").empty());
 			CHECK_EQ(FRouteWorld::Kept("troute.visit"), "");
 			const Server::FReply Thrown = Server::Handle("POST", "/api/troute/make", "thrown", Sal);
 			CHECK(Thrown.Status == 500 && Has(Thrown.Body, "the app could not answer") && !Has(Thrown.Body, "1234"));
@@ -852,8 +860,12 @@ namespace
 			});
 			const Server::FReply Front = FRouteWorld::Public("/"); // and the client's page does not take the place of the app's
 			CHECK(Front.Status == 503 && Front.Body == Away.Body && Front.Header("Retry-After") == "5" && Front.Header(Server::Behind::FrontPage) == "1");
+			const Server::FReply Lost = FRouteWorld::Public("/troute/visit/lost");
+			CHECK(NoticesOf("server").empty());
 			const Server::FReply Fault = FRouteWorld::Public("/troute/visit/fault"); // the app's fault found when kept: a fault, not a refusal
 			CHECK(Fault.Status == 500 && !Has(Fault.Body, "depends") && FRouteWorld::Kept("troute.visit") == "200\n399\n");
+			CHECK_EQ(JsonOf(Fault), FJsonDoc({{"error", {{"message", "the server could not carry out the request"}}}}));
+			CHECK(Lost.Status == 500 && Lost.Body == Fault.Body && Lost.Headers == Fault.Headers); // that the database was lost a stranger is not told
 			for (const char* Part : {"body", "type", "name", "value"})
 			{ // an answer the host has no memory for a part of: a failure, and undone, not a 200 that says less
 				Host::SetMemoryLimit(1);

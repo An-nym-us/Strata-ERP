@@ -71,6 +71,11 @@ namespace Strata::Server
 		return ComeAgain("the database cannot be reached at the moment: try again in a moment");
 	}
 
+	FReply NotCarriedOut()
+	{
+		return Problem(500, "the server could not carry out the request");
+	}
+
 	FReply NoRoomForAnswer()
 	{
 		return Problem(507, "the server has no room at this moment for an answer this long. What was changed is kept: do not send it again. To read what this would have said, ask for that in a moment, or for less at once");
@@ -160,7 +165,7 @@ namespace Strata::Server
 			const std::string Asked = Core::PlainText(What, Core::EReader::Log);
 			std::cerr << "strata server: " << Asked << " failed: " << Core::ForLog(Exception) << "\n";
 			Host::NoteForOperator("server", WithoutNumbers(Asked), Asked + " failed: " + Core::PlainText(Exception.what(), Core::EReader::Page));
-			return Problem(500, "the server could not carry out the request");
+			return NotCarriedOut();
 		}
 
 		// A model refused: a missing value, a delete rule, an app's own check. Or nothing is wrong with what was asked, and the same
@@ -214,8 +219,8 @@ namespace Strata::Server
 			return Problem(413, Exception.what());
 		}
 		catch (const FFault& Exception)
-		{ // a bug in an app
-			return Broken(What, Exception);
+		{ // a bug in an app, or the connection to the database broke: no notice, as there is nowhere to write it, and the log has said why
+			return Core::IsConnectionLost(Exception) ? Problem(500, Exception.what(), "connection_lost") : Broken(What, Exception);
 		}
 		catch (const FError& Exception)
 		{
@@ -232,7 +237,7 @@ namespace Strata::Server
 		catch (...)
 		{
 			Host::NoteForOperator("server", WithoutNumbers(What), What + " failed"); // untested: nothing in Strata throws what is no exception
-			return Problem(500, "the server could not carry out the request");
+			return NotCarriedOut();
 		}
 	}
 

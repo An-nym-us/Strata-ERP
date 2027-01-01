@@ -778,20 +778,23 @@ namespace
 		});
 	}
 
-	// Where a connection to PostgreSQL breaks: as a COMMIT is sent, which does not arrive, or once it was done, and its answer does not.
+	// Where a connection to PostgreSQL breaks: once an INSERT was carried out, whose answer does not arrive, or as the rows of a COPY
+	// are sent, which do not; as a COMMIT is sent, which does not arrive, or once it was done, and its answer does not.
 	enum class EBreak : uint8_t
 	{
 		Nowhere,
+		InStatement,
+		InCopy,
 		BeforeCommit,
 		AfterCommit
 	};
 
 	// Stands between the server and PostgreSQL for the storages opened while it is there: passes everything on both ways, and cuts one
 	// connection at both ends where it is told to. It stands before the test's world.
-	class FCommitRelay
+	class FDatabaseRelay
 	{
 	public:
-		FCommitRelay() noexcept(false)
+		FDatabaseRelay() noexcept(false)
 			: OfAllTests(Program().Postgres)
 		{
 			std::ignore = NameOnServer("relay"); // from here the run has its own connections, which do not go through this
@@ -808,7 +811,7 @@ namespace
 			}
 			Program().Postgres += "'";
 		}
-		~FCommitRelay()
+		~FDatabaseRelay()
 		{
 			TakeDown("ending the relay", [this]
 			{
@@ -819,13 +822,13 @@ namespace
 				Listener.reset();
 			});
 		}
-		FCommitRelay(const FCommitRelay&) = delete;
-		FCommitRelay& operator=(const FCommitRelay&) = delete;
-		FCommitRelay(FCommitRelay&&) = delete;
-		FCommitRelay& operator=(FCommitRelay&&) = delete;
+		FDatabaseRelay(const FDatabaseRelay&) = delete;
+		FDatabaseRelay& operator=(const FDatabaseRelay&) = delete;
+		FDatabaseRelay(FDatabaseRelay&&) = delete;
+		FDatabaseRelay& operator=(FDatabaseRelay&&) = delete;
 
-		// The next COMMIT, on whichever connection, breaks it there.
-		void BreakNextCommit(EBreak Where) noexcept
+		// The next of these statements, on whichever connection, breaks it there.
+		void BreakNext(EBreak Where) noexcept
 		{
 			Break = Where;
 		}
@@ -856,43 +859,42 @@ namespace
 			const std::string Says = From.ReadBytes(Length - 4);
 			return Says.size() < Length - 4 ? "" : Out + Says;
 		}
-		// Passes on what one end says, all that is there at once, until either end has gone or the connection is cut.
-		struct FConnected
+		// Passes on what one end says, all that is there at once, until either end has gone or the connection is cut. Both ways of a
+		// connection share `bOver` and `bCommits`: a COMMIT was passed on whose answer is not.
+		void PassOn(Pretend::FTalk& From, Pretend::FTalk& To, std::atomic<bool>& bOver, std::atomic<bool>& bCommits, bool bAsks)
 		{
-			std::atomic<bool> bOver = false;
-			std::atomic<bool> bCommits = false; // a COMMIT was passed on whose answer is not
-		};
-		void PassOn(Pretend::FTalk& From, Pretend::FTalk& To, FConnected& Both, bool bAsks)
-		{
-			for (bool bVeryFirst = bAsks; !bStop && !bAway && !Both.bOver;)
+			for (bool bVeryFirst = bAsks; !bStop && !bAway && !bOver;)
 			{
 				if (!From.Wait(20))
 				{
 					continue;
 				}
 				std::string Said;
-				for (bool bMore = true; bMore; bMore = !Both.bOver && From.Wait(0))
+				for (bool bMore = true; bMore; bMore = !bOver && From.Wait(0))
 				{
 					const std::string Message = NextMessage(From, std::exchange(bVeryFirst, false));
-					if (Message.empty() || IsCut(Message, Both, bAsks))
+					if (Message.empty() || IsCut(Message, bCommits, bAsks))
 					{
-						Both.bOver = true;
+						bOver = true;
 					}
 					Said += Message;
 				}
-				if (!Both.bOver)
+				if (!bOver)
 				{
 					To.Write(Said);
 				}
 			}
 		}
 		// Whether the connection ends before this message of the server's (`bAsks`) or of PostgreSQL's is passed on.
-		bool IsCut(const std::string& Message, FConnected& Both, bool bAsks) noexcept
+		bool IsCut(const std::string& Message, std::atomic<bool>& bCommits, bool bAsks) noexcept
 		{
 			const EBreak Where = Break;
 			const bool bCommit = bAsks && Message.starts_with('Q') && Message.ends_with(std::string_view("COMMIT\0", 7));
-			Both.bCommits = Both.bCommits || (bCommit && Where == EBreak::AfterCommit);
-			const bool bCut = bAsks ? bCommit && Where == EBreak::BeforeCommit : Both.bCommits && Message.starts_with('C'); // it is done
+			bCommits = bCommits || (bCommit && Where == EBreak::AfterCommit);
+			const bool bUnsent = bAsks && ((bCommit && Where == EBreak::BeforeCommit) || (Message.starts_with('d') && Where == EBreak::InCopy));
+			// 'C': a statement is done, and which kind it was is said after the letter and the length.
+			const bool bUnheard = !bAsks && Message.starts_with('C') && (bCommits || (Message.find("INSERT") == 5 && Where == EBreak::InStatement));
+			const bool bCut = bUnsent || bUnheard;
 			if (bCut)
 			{
 				Break = EBreak::Nowhere;
@@ -904,10 +906,11 @@ namespace
 			++Connections;
 			std::ignore = !bAway && Pretend::TalkTo(Address, Port, [&](Pretend::FTalk& Postgres)
 			{
-				FConnected Both;
+				std::atomic<bool> bOver = false;
+				std::atomic<bool> bCommits = false;
 				std::thread Back([&]
-				{ PassOn(Postgres, Server, Both, false); });
-				PassOn(Server, Postgres, Both, true);
+				{ PassOn(Postgres, Server, bOver, bCommits, false); });
+				PassOn(Server, Postgres, bOver, bCommits, true);
 				Back.join();
 			});
 			--Connections;
@@ -921,29 +924,43 @@ namespace
 		std::unique_ptr<Pretend::FListener> Listener{}; // the last, so that it stops first
 	};
 
+	// What is answered where the connection to the database broke: not that nothing was done, and nothing of PostgreSQL's words.
+	void CheckLost(const FRemote& Got)
+	{
+		CHECK_EQ(Got.Status, 500);
+		CHECK_EQ(Got.Body, FJsonDoc({{"error", {{"message", "the connection to the database was lost: whether this was done is not known"}, {"name", "connection_lost"}}}}));
+	}
+
 	void BrokenTests()
 	{
 
-		Run("save once: where the connection to the database breaks at the COMMIT of a save, the same save is kept once, whether the COMMIT arrived or not", []
+		Run("save once: where the connection to the database breaks in a save, in a statement or at the COMMIT, the answer says that nobody knows whether it was done, and the same save is kept once", []
 		{
 			if (!OnPostgres())
 			{
 				Skip("in memory there is no connection that could break");
 				return;
 			}
-			FCommitRelay Relay;
+			FDatabaseRelay Relay;
 			const FOnceWorld World;
 			const st_id Order = World.Order({}).first;
-			for (const EBreak Where : {EBreak::AfterCommit, EBreak::BeforeCommit})
+			for (const EBreak Where : {EBreak::AfterCommit, EBreak::BeforeCommit, EBreak::InStatement})
 			{
 				const bool bKept = Where == EBreak::AfterCommit;
-				const auto Breaks = [&Relay, Where](const FEnv&)
-				{ Relay.BreakNextCommit(Where); };
-				// Asks the save whose COMMIT is broken, and then the same again: each makes one more line.
-				const auto Twice = [bKept](const std::function<FRemote()>& Save)
+				const bool bAtCommit = Where != EBreak::InStatement;
+				const auto Breaks = [&Relay, Where, bAtCommit](const FEnv&)
+				{
+					if (bAtCommit) // the next one is the save's own
+					{
+						Relay.BreakNext(Where);
+					}
+				};
+				// Asks the save in which the connection breaks, and then the same again: each makes one more line.
+				const auto Twice = [&](const std::function<FRemote()>& Save)
 				{
 					const int64_t Before = CountOf("tonce.line");
-					CHECK_EQ(Save().Status, 500);
+					Relay.BreakNext(bAtCommit ? EBreak::Nowhere : Where);
+					CheckLost(Save());
 					CHECK_EQ(CountOf("tonce.line"), Before + static_cast<int64_t>(bKept)); // on another connection
 					const FRemote Again = Save();
 					CHECK_EQ(Again.Status, 200);
@@ -957,12 +974,34 @@ namespace
 				const FRemote Made = Twice([&]
 				{ return World.Create(SaveId, {{"name", "New"}, {"line_ids", {FOnceWorld::Line("one")}}}); });
 				CHECK_EQ(CountOf("tonce.order"), Orders + 1);
-				CHECK_EQ(World.Read(Made.Body.at("id").get<st_id>()).at("name"), FJsonDoc("New"));
+				const FJsonDoc Kept = World.Read(Made.Body.at("id").get<st_id>());
+				CHECK_EQ(Kept.at("name"), FJsonDoc("New"));
+				CHECK_EQ(Kept.at("line_ids").size(), size_t{1});
 				const FJsonDoc LinesId = World.NewIds({"tonce.line"});
 				*GAfterWritten = Once(Breaks);
 				Twice([&]
 				{ return World.Write({{"ids", {Order}}, {"values", {{"line_ids", {FOnceWorld::Line("one")}}}}, {"save_id", LinesId}}); });
 			}
+			CHECK(NoticesOf("server").empty());
+		});
+
+		Run("save once: where the connection to the database breaks as many rows are sent at once, the answer is the same and none of them is kept", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("in memory there is no connection that could break");
+				return;
+			}
+			FDatabaseRelay Relay;
+			const FOnceWorld World;
+			const FJsonDoc Tasks(FJsonDoc::array_t(50, FJsonDoc{{"name", "one"}})); // from so many rows on they go by COPY
+			const auto Make = [&]
+			{ return On(World.Sal, "tonce.task", "create", {{"values", Tasks}}); };
+			Relay.BreakNext(EBreak::InCopy);
+			CheckLost(Make());
+			CHECK_EQ(CountOf("tonce.task"), int64_t{0});
+			CHECK_EQ(Make().Status, 200);
+			CHECK_EQ(CountOf("tonce.task"), int64_t{50});
 		});
 
 		Run("save once: while PostgreSQL cannot be reached everybody is told to come again, and once it is back the same save makes the record", []
@@ -972,7 +1011,7 @@ namespace
 				Skip("in memory there is no database that could go away");
 				return;
 			}
-			FCommitRelay Relay;
+			FDatabaseRelay Relay;
 			const FOnceWorld World;
 			const st_id Order = World.Order({}).first;
 			const FJsonDoc Save{{"values", {{"name", "New"}}}, {"save_id", World.NewId()}};

@@ -277,6 +277,8 @@ namespace Strata::Core
 		// has the turn. A database that another holds for long (a copy made from it) is not waited for without end. Whether the
 		// program is still there is not asked while a statement runs (client_connection_check_interval): a DROP ended in the
 		// middle leaves the database half removed.
+		// When PostgreSQL's computer is silent for a moment, this one waits longer than such a lock is waited for
+		// (ESilence::Long): given up sooner, the work would end and the turn go back while PostgreSQL still waits to carry it out.
 		void PrepareToChange(FPostgresConnection& Connection)
 		{
 			Connection.RunStatement("SET lock_timeout = '20s'", "preparing to change a database"); // untested: a lock held for long

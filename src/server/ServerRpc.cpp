@@ -16,6 +16,7 @@
 #include "server/ServerOutput.h"
 #include "server/ServerReply.h"
 #include "server/ServerRequest.h"
+#include "storage/PostgresConnection.h"
 #include "storage/Store.h"
 
 #include <chrono>
@@ -60,8 +61,8 @@ namespace Strata::Server
 			ErrorText = {.Code = CodeOfStatus(Problem.Status()), .Message = Problem.what()};
 		}
 		catch (const FFault& Exception)
-		{ // a bug in an app
-			ErrorText = Broken(Exception);
+		{ // a bug in an app, or the connection to the database broke, maybe after all was kept: whoever called looks first
+			ErrorText = Core::IsConnectionLost(Exception) ? FRpcError{.Code = -32603, .Message = Exception.what()} : Broken(Exception);
 		}
 		catch (const FError& Exception)
 		{ // a model refused

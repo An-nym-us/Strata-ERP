@@ -76,6 +76,34 @@ test('a wrong code leaves the password there and clears the code; a wrong backup
   assert.deepEqual([got.second.value, got.backup.value, got.password.value], [false, false, ''])
 })
 
+test('while the server cannot be reached the login stays where it is, with what was typed, and only the button tries again', async () => {
+  const { got } = opened(parts.login)
+  const unreached = (code) => () => Promise.reject(Object.assign(new Error('of the server'), { code, unanswered: true }))
+  const pressed = async (answer) => {
+    answers.login = answer
+    await got.submit()
+    return [got.login.value, got.password.value, got.code.value, got.trust.value, got.second.value, got.backup.value, got.busy.value]
+  }
+  Object.assign(got.login, { value: 'ada' })
+  Object.assign(got.password, { value: 'typed' })
+  assert.deepEqual(await pressed(unreached('')), ['ada', 'typed', '', false, false, false, false])
+  assert.match(got.problem.value, /^The server cannot be reached at the moment\./u)
+  assert.equal(questions('login').length, 1)
+  await pressed(refusal('code_required'))
+  got.swap()
+  got.code.value = 'backup'
+  got.trust.value = true
+  const typed = ['ada', 'typed', 'backup', true, true, true, false]
+  assert.deepEqual(await pressed(unreached('')), typed)
+  assert.match(got.problem.value, /^The server cannot be reached at the moment\./u)
+  assert.equal(questions('login').length, 3, 'nothing is sent again by itself')
+  assert.deepEqual(await pressed(unreached('busy')), typed)
+  assert.match(got.problem.value, /^Too many attempts are waiting\./u)
+  assert.deepEqual(await pressed({}), typed)
+  assert.equal(got.problem.value, '')
+  assert.deepEqual(questions('login').slice(2), Array(3).fill(['ada', 'typed', { code: 'backup', trust: true }]))
+})
+
 test('a link for who forgot the password is said to be sent only when it was', async () => {
   const { got } = opened(parts.login)
   got.login.value = 'ada'

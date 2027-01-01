@@ -42,22 +42,45 @@ namespace Strata::Core
 		return dynamic_cast<const FNoConnection*>(&Problem) != nullptr || std::string_view(Problem.what()) == NoConnection;
 	}
 
+	FConnectionLost::FConnectionLost()
+		: FFault(ConnectionLost)
+	{
+	}
+
+	const char* FConnectionLost::what() const noexcept
+	{
+		return FFault::what();
+	}
+
+	bool IsConnectionLost(const FError& Problem) noexcept
+	{
+		return std::string_view(Problem.what()) == ConnectionLost;
+	}
+
 	namespace
 	{
 		std::atomic<int64_t> ConnectionsOpen{0}; // each libpq connection from its making to its PQfinish
 
 		// Connects with `Settings` (key=value pairs or a postgresql:// address), in UTF-8 whatever PGCLIENTENCODING the
 		// computer has: in some encodings a byte of a letter is a quote or a backslash.
-		PGconn* OpenInUtf8(const std::string& Settings)
+		PGconn* OpenInUtf8(const std::string& Settings, ESilence Silence)
 		{
 			// A server that is gone without a word is found out, at the connect and while a connection waits for an answer,
-			// unless `Settings` say otherwise (537): what they hold comes after these, and is taken instead.
+			// unless `Settings` say otherwise (537): what they hold comes after these, and is taken instead. What was sent is to be
+			// acknowledged within ten seconds (tcp_user_timeout), and who waits for an answer asks after five whether the other
+			// computer is there. However long a statement takes, a busy database is not cut by this: its computer still acknowledges.
+			// The long silence is the one PostgreSQL bears on the connection that holds the turn to change databases (WhileHeld in
+			// src/databases/DatabasesTurn.cpp).
+			// review: the rows of a COPY are sent while PostgreSQL stores them. Where it reads none of them for ten seconds, as it
+			// waits for somebody else's lock, Linux takes that for silence too (tcp_user_timeout), though the computer acknowledges.
+			const bool bLong = Silence == ESilence::Long; // untested: no test takes the power or the network from a computer
 			// review: whether every form of settings that leads to another computer is encrypted and checked: a host list, a service, the environment
 			const std::string Encryption = EncryptionToAdd(Settings);
 			const std::string Waited = EnvironmentValue("PGCONNECT_TIMEOUT");
 			const std::string Patience = Waited.empty() ? "30" : Waited; // libpq's own word for it; untested: it shows only with a server that is slow to let anybody in
-			const std::array<const char*, 9> Keywords{{"connect_timeout", "keepalives", "keepalives_idle", "keepalives_interval", "keepalives_count", "dbname", "client_encoding", Encryption.empty() ? nullptr : "sslmode", nullptr}};
-			const std::array<const char*, 9> Values{{Patience.c_str(), "1", "60", "10", "6", Settings.c_str(), "UTF8", Encryption.c_str(), nullptr}};
+			const std::array<const char*, 10> Keywords{{"connect_timeout", "tcp_user_timeout", "keepalives", "keepalives_idle", "keepalives_interval", "keepalives_count", "dbname", "client_encoding", Encryption.empty() ? nullptr : "sslmode", nullptr}};
+			// untested: as above
+			const std::array<const char*, 10> Values{{Patience.c_str(), bLong ? "60000" : "10000", "1", bLong ? "30" : "5", bLong ? "10" : "3", "3", Settings.c_str(), "UTF8", Encryption.c_str(), nullptr}};
 			PGconn* Made = PQconnectdbParams(Keywords.data(), Values.data(), 1);
 			PQsetErrorVerbosity(Made, PQERRORS_TERSE);                // the log gets what went wrong, and not the values of the row it went wrong with (476)
 			ConnectionsOpen += static_cast<int64_t>(Made != nullptr); // one that failed is held, and finished, all the same
@@ -99,8 +122,8 @@ namespace Strata::Core
 		--ConnectionsOpen;
 	}
 
-	FPostgresConnection::FPostgresConnection(const std::string& Settings)
-		: Handle(OpenInUtf8(Settings))
+	FPostgresConnection::FPostgresConnection(const std::string& Settings, ESilence Silence)
+		: Handle(OpenInUtf8(Settings, Silence))
 	{
 		if (PQstatus(Handle.get()) != CONNECTION_OK)
 		{ // libpq's words name the host, the port, the user and the database: the log has them, nobody it is told to (463)
@@ -114,7 +137,7 @@ namespace Strata::Core
 	}
 
 	FPostgresConnection::FPostgresConnection(const std::string& Settings, const std::string& Schema, bool bFirst, bool bReads)
-		: FPostgresConnection(Settings)
+		: FPostgresConnection(Settings, ESilence::Short)
 	{
 		bOnlyReads = bReads;
 		RunStatement("RESET search_path", "preparing the connection");
@@ -380,12 +403,15 @@ namespace Strata::Core
 		bSent = PQputCopyEnd(Handle.get(), nullptr) == 1 && bSent; // untested: only when the connection breaks
 		const FQueryResult Done(PQgetResult(Handle.get()));
 		const FQueryResult Nothing(PQgetResult(Handle.get())); // the end of the answer: the connection is free again
-		if (!bSent)                                            // untested (never so): only when the connection breaks
-		{
-			std::cerr << "strata database: while " << Doing << ": " << Message() << "\n";     // untested: the connection broke
-			throw FFault(std::string("the connection to the database broke while ") + Doing); // untested: as above
-		}
-		Check(Done.get(), Doing);
+		Check(bSent ? Done.get() : nullptr, Doing);            // untested (always so): only when the connection breaks, which its answer says as well
+	}
+
+	// review: whether a connection that broke is always found here. libpq gives no code where no answer came, and PostgreSQL one of
+	// the class 57P0 as it ends a connection: it stops, it crashed, somebody ended it.
+	bool FPostgresConnection::IsBroken(const char* SqlState) const noexcept
+	{
+		// untested (without): a connection that breaks shows more than one of them at once
+		return SqlState == nullptr || PQstatus(Handle.get()) == CONNECTION_BAD || std::string_view(SqlState).starts_with("57P0");
 	}
 
 	void FPostgresConnection::Check(const PGresult* Result, const char* Doing) const
@@ -397,7 +423,11 @@ namespace Strata::Core
 		}
 		std::cerr << "strata database: while " << Doing << ": " << Message() << "\n";
 		const char* const SqlState = (Result != nullptr) ? PQresultErrorField(Result, PG_DIAG_SQLSTATE) : nullptr;
-		if ((SqlState == nullptr) || RefusalWords(SqlState).empty())
+		if (IsBroken(SqlState))
+		{
+			throw FConnectionLost();
+		}
+		if (RefusalWords(SqlState).empty())
 		{
 			throw FFault(std::string("the database could not carry out ") + Doing);
 		}

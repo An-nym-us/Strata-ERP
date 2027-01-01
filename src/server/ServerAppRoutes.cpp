@@ -420,11 +420,18 @@ namespace Strata::Server
 		}
 		catch (const FError& Problem)
 		{
-			if (!bFront || !Core::IsNoConnection(Problem))
+			if (Core::IsConnectionLost(Problem))
+			{
+				Out = NotCarriedOut(); // as for any other fault: that it was the database is not for strangers
+			}
+			else if (bFront && Core::IsNoConnection(Problem))
+			{
+				Out = DatabaseAway(); // an app's page may be chosen: nobody can say now
+			}
+			else
 			{
 				throw;
 			}
-			Out = DatabaseAway(); // an app's page may be chosen: nobody can say now
 		}
 		if (Out && bFront)
 		{

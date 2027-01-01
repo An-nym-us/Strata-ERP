@@ -8,10 +8,12 @@
 #include "login/Auth.h"
 #include "login/LoginSlowdown.h"
 #include "storage/PostgresConnection.h"
+#include "worlds/HeardLog.h"
 #include "worlds/LoginWorld.h"
 
 #include <server/Gate.h>
 #include <server/ServerReply.h>
+#include <server/ServerRpc.h>
 
 #include <atomic>
 #include <chrono>
@@ -21,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -134,6 +137,34 @@ namespace
 				CHECK_EQ(Got.Status, 503);
 				CHECK_EQ(JsonOf(Got), FJsonDoc({{"error", {{"message", "the database cannot be reached at the moment: try again in a moment"}, {"name", "busy"}}}}));
 				CHECK_EQ(Got.Header("Retry-After"), "5");
+			}
+			CHECK(NoticesOf("server").empty());
+		});
+
+		Run("answers: where the connection to the database was lost whoever asks is told that nobody knows whether it was done, and no notice is written for it", []
+		{
+			const FLoginWorld World;
+			for (const bool bTyped : {true, false}) // as above
+			{
+				const FHeardLog Log;
+				const auto Breaks = [bTyped]() -> Server::FReply
+				{
+					if (bTyped)
+					{
+						throw Core::FConnectionLost();
+					}
+					throw FFault(Core::ConnectionLost);
+				};
+				const Server::FReply Got = Server::AnswerOrProblem("the work", Breaks);
+				CHECK_EQ(Got.Status, 500);
+				CHECK_EQ(JsonOf(Got), FJsonDoc({{"error", {{"message", "the connection to the database was lost: whether this was done is not known"}, {"name", "connection_lost"}}}}));
+				CHECK_EQ(Got.Header("Retry-After"), ""); // not to be asked again by whoever goes by that
+				Server::FRpcError Told{.Code = 0, .Message = ""};
+				CHECK(!Server::RpcGuard([&Breaks]
+				{ std::ignore = Breaks(); }, Told));
+				CHECK_EQ(Told.Code, -32603);
+				CHECK_EQ(Told.Message, Core::ConnectionLost);
+				CHECK_EQ(Log.Text(), ""); // the connection wrote its line as it found out
 			}
 			CHECK(NoticesOf("server").empty());
 		});

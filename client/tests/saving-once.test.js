@@ -25,6 +25,8 @@ const cut = async () => {
 const failing = async () => {
   throw new TypeError('fetch failed')
 }
+// What the server says where its connection to the database broke.
+const LOST = async () => ({ error: { message: 'the connection to the database was lost: whether this was done is not known', name: 'connection_lost' } })
 
 test('a request no answer came to says so: none at all, one cut short, or that of what stands before the server', async () => {
   assert.equal((await endOf(failing)).unanswered, true)
@@ -44,6 +46,26 @@ test('an answer of Strata\'s is one, unless it says that there is none now (503)
   assert.equal((await endOf(answering(404, cut))).unanswered, false)
   assert.equal((await endOf(answering(499, cut))).unanswered, false)
   assert.deepEqual(await endOf(answering(200, async () => ({ id: 5 }))), { got: { id: 5 } })
+  const lost = await endOf(answering(500, LOST))
+  assert.deepEqual([lost.status, lost.kind, lost.unanswered], [500, 'connection_lost', true], 'nor does the server know whether it was done')
+})
+
+test('the api sends nothing again by itself, neither an import nor a method nor any other question, whatever became of it', async () => {
+  const asks = Object.entries(fresh).filter(([name]) => name !== 'bodyOf')
+  assert.ok(['call', 'model', 'sheets', 'together'].every((name) => asks.some(([one]) => one === name)))
+  const ends = [answering(500, LOST), answering(503, LOST), answering(502, cut), failing]
+  const waits = []
+  globalThis.setTimeout = (_then, wait) => waits.push(wait)
+  await inTurn(ends, (end) => inTurn(asks, async ([name, ask]) => {
+    let sent = 0
+    globalThis.fetch = (...request) => {
+      sent += 1
+      return end(...request)
+    }
+    await assert.rejects(ask(...(name === 'together' ? [[['m', 'import', {}]]] : ['m', 'import', {}])), { unanswered: true }, name)
+    assert.equal(sent, 1, name)
+  }))
+  assert.deepEqual(waits, [])
 })
 
 test('a request that was taken back is not one without an answer', async () => {
@@ -505,20 +527,45 @@ function savesAnswered(server, statuses, json) {
   return savesAlone(fresh)
 }
 
-test('a server that says it cannot answer now (503) is sent the save again, five times at the most; one that failed (500) is not', async () => {
+test('a server that says it cannot answer now (503), or lost the database (500), is sent the save again, five times at the most; one that failed (500) is not', async () => {
   const message = 'try again in a moment'
-  const sentTo = async (statuses, end) => {
+  const sentTo = async (statuses, end, json = async () => ({ error: { message } })) => {
     const server = serverOf([])
-    await end(savesAnswered(server, statuses, async () => ({ error: { message } })).send('m', 'write', { values: {} }, ['line']))
+    await end(savesAnswered(server, statuses, json).send('m', 'write', { values: {} }, ['line']))
     return server.asked('write').map(([, body]) => [body.save_id[0].id, body.again])
   }
   const kept = async (sent) => assert.deepEqual(await sent, { ok: true })
-  const told = (status) => (sent) => assert.rejects(sent, { status, message })
+  const told = (status, words = message) => (sent) => assert.rejects(sent, { status, message: words })
   const times = (count) => [['id 1', undefined], ...Array(count).fill(['id 1', true])]
   assert.deepEqual(await sentTo([503], kept), times(1))
   assert.deepEqual(await sentTo(Array(5).fill(503), kept), times(5))
   assert.deepEqual(await sentTo(Array(6).fill(503), told(503)), times(5))
   assert.deepEqual(await sentTo([500], told(500)), times(0))
+  assert.deepEqual(await sentTo([500], kept, LOST), times(1))
+  assert.deepEqual(await sentTo(Array(6).fill(500), told(500, (await LOST()).error.message), LOST), times(5))
+})
+
+test('a button whose method may have been carried out is not pressed again by itself: what it saved before is, and the person is told', async () => {
+  const server = serverOf([unanswered])
+  const pressed = []
+  const answer = server.model
+  const model = async (of, action, body) => {
+    if (!action.startsWith('call/')) {
+      return answer(of, action, body)
+    }
+    pressed.push(action)
+    throw unanswered()
+  }
+  const { app, form: open } = await openForm({ model }, 1)
+  try {
+    open.setValue('name', 'New')
+    await open.press({ tag: 'button', attrs: { name: 'action_post', type: 'object' } })
+    assert.equal(server.asked('write').length, 2)
+    assert.deepEqual(pressed, ['call/action_post'])
+    assert.deepEqual(globalThis.__form.notices, ['no answer'])
+  } finally {
+    app.unmount()
+  }
 })
 
 test('a page of what stands before the server, with a status of its own, is no answer: the save is sent again by itself', async () => {
