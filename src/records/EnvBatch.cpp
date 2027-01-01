@@ -61,6 +61,7 @@ namespace Strata::Core
 				Borrower->ForgetWork(); // untested: the one who borrowed goes next, and what waits there with it
 				Borrower->Changes.ForgetMade();
 				Owner->Transaction.TakeBack(Borrower->Transaction);
+				Owner->CountChangesOf(*Borrower);
 				Borrower->InputsRead.MoveTo(Owner->InputsRead);
 				// untested (without "WithoutThrowing"): as below; let go of here it would end the whole server
 				WithoutThrowing("what follows a batch was not all noted", [this]() noexcept

@@ -287,6 +287,38 @@ namespace
 			});
 		});
 
+		Run("stock plan: goods added on the form of a transfer under way join those there once, also where the same save is sent again", []
+		{
+			const FEngineWorld World;
+			st_id Id = 0;
+			AsSystem([&](FEnv& Env)
+			{
+				Id = World.MakeTransfer(Env, {{World.Product, 3}});
+				Env["stock.picking"].Browse({Id}).CallDynamic("action_confirm");
+				Env.Commit();
+			});
+			const auto Ask = [&](const std::string& Action, FJsonDoc Body)
+			{
+				Body["ids"] = FJsonDoc::array({Id});
+				return On(World.AsClerk, "stock.picking", Action, Body);
+			};
+			const FJsonDoc Read = Ask("read", {{"fields", {"scheduled_date"}}, {"stamps", true}}).Body;
+			const FJsonDoc Move{{"product_id", World.Product}, {"uom_id", World.Units}, {"product_uom_qty", 5}, {"location_id", World.Shelf}, {"location_dest_id", World.Customers}, {"picking_type_id", World.Deliveries}, {"date", Read.at("records").at(0).at("scheduled_date")}};
+			FJsonDoc Save{{"stamps", Read.at("stamps")}};
+			Save["values"]["move_ids"] = FJsonDoc::array({FJsonDoc::array({0, 0, Move})});
+			for (const int Told : {200, 409})
+			{
+				CHECK_EQ(Ask("write", Save).Status, Told);
+				CHECK_EQ(Ask("call/action_confirm", FJsonDoc::object()).Status, 200);
+				AsSystem([&](const FEnv& Env)
+				{
+					const FRecordset One = Env["stock.picking"].Browse({Id}).Related("move_ids");
+					CHECK_EQ(One.Num(), 1);
+					CHECK_EQ(One.Get("product_uom_qty").AsFloat(), 8.0);
+				});
+			}
+		});
+
 		Run("stock plan: moves that become one keep the steps before and after them", []
 		{
 			const FEngineWorld World;

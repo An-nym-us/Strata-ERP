@@ -406,6 +406,17 @@ namespace Strata::Core
 				{ return Changed.contains(Id); });
 				return Others;
 			}
+			void RenewStamps(const std::string& Table, const std::vector<st_id>& Ids, const std::vector<int64_t>& Stamps) override
+			{
+				const std::vector<std::vector<FVal>> Now = Read(Table, Ids, {StampName()}, nullptr);
+				for (size_t Index = 0; Index < Ids.size(); ++Index)
+				{
+					if (!Now.at(Index).empty() && Now.at(Index).front().IntValue == Stamps.at(Index))
+					{
+						Update(Table, {Ids.at(Index)}, {});
+					}
+				}
+			}
 			void Savepoint(const std::string& Name) override
 			{
 				Undo.Savepoint(Name);

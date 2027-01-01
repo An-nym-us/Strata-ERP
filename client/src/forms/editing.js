@@ -3,6 +3,7 @@
 import { api } from '../server/api.js'
 import { idsOf, isMany, sameValue, toServer } from '../shared/format.js'
 import { holds } from '../views/pyexpr.js'
+import { askInTime, untilAnswered } from './saving-once.js'
 
 // A field's value as the server takes it.
 export const asSent = (value, field) => (isMany(field) ? idsOf(value) : toServer(value, field))
@@ -91,11 +92,12 @@ export const namesIn = (form) => (form.parent ? { ...form.values, parent: form.p
 // What the model makes of a form that holds `values`, of which `sent` are told to it: the values it sets, and the warning it gave, if any.
 async function answerOf(model, id, values, fields, sent, changed, beside) {
   const told = sent.filter((key) => Object.hasOwn(fields, key) && !fields[key].readonly && !isMany(fields[key])).map((key) => [key, toServer(values[key], fields[key])])
+  const body = { ...(id ? { id } : {}), values: { ...Object.fromEntries(told), ...beside.values }, ...changed, ...(beside.context ? { context: beside.context } : {}) }
   try {
-    const got = await api.model(model, 'onchange', { ...(id ? { id } : {}), values: { ...Object.fromEntries(told), ...beside.values }, ...changed, ...(beside.context ? { context: beside.context } : {}) })
+    const got = await untilAnswered(() => askInTime(model, 'onchange', body), () => false)
     return { values: Object.fromEntries(Object.entries(got.value || {}).filter(([key]) => Object.hasOwn(fields, key) && !isMany(fields[key]))), warning: got.warning || null }
-  } catch {
-    return { values: {}, warning: null } // a model that cannot react yet (a value still missing) says so when saving
+  } catch (problem) {
+    return { values: {}, warning: null, unanswered: problem.unanswered && problem } // a model that cannot react yet (a value still missing) says so when saving
   }
 }
 
@@ -117,13 +119,17 @@ export async function startingValues(model, fields, names, given, { beside = {},
   const asked = Object.fromEntries(chosen.filter(([name]) => Object.hasOwn(fields, name)))
   const start = { ...values, ...asked }
   const made = await answerOf(model, 0, start, fields, names.filter((name) => start[name] !== null), {}, { values: beside, context: given })
+  if (made.unanswered) {
+    throw made.unanswered
+  }
   return { own: values, values: { ...start, ...Object.fromEntries(Object.entries(keptAnswers(made.values, saved, fields)).filter(([name]) => names.includes(name))), ...asked }, warning: made.warning }
 }
 
 // The model's own reactions to a change of the field `name` (its onchange methods): the values it sets
 // and the warning it gave, if any. `id` is 0 for a record not saved yet. What was typed (or set by a later reaction) while the
 // answer was on its way stays: `values` is looked at again when it comes. `beside`: for a line, the { values } that place it in its
-// record and the { context } its list gives. A name that is no field (a saved line's "id") is passed over.
+// record and the { context } its list gives. A name that is no field (a saved line's "id") is passed over. `unanswered`: the problem, where no
+// answer came however often it was asked, so that what the model would have set is not known.
 export async function reactions(model, id, values, fields, names, name, beside = {}) {
   if (!fields[name] || isMany(fields[name])) {
     return { values: {}, warning: null }
@@ -131,5 +137,5 @@ export async function reactions(model, id, values, fields, names, name, beside =
   const before = { ...values }
   const got = await answerOf(model, id, values, fields, names, { field: name }, beside)
   const set = Object.entries(got.values).filter(([key]) => names.includes(key) && sameValue(values[key], before[key], fields[key]))
-  return { values: Object.fromEntries(set), warning: got.warning }
+  return { ...got, values: Object.fromEntries(set) }
 }

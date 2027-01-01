@@ -37,14 +37,14 @@ const FormView = await loadComponent(componentFile, {
       try { return await work() } catch (problem) { globalThis.__form.notices.push(problem.message || String(problem)); return undefined }
     }
     export async function loadAction() {}
-    export function flashSaved() {}
+    export function flashSaved() { globalThis.__form.saved += 1 }
     export function forgetCurrencies() {}
     export function forgetPictures() {}
     export function notify(text, kind = 'error') { globalThis.__form.notices.push(text); state.message = { kind, text } }
     export function rememberName() {}
     export async function selfMayHaveChanged() {}
     export function showWarning() {}
-    export function sure() { return Promise.resolve(true) }
+    export function sure(question) { globalThis.__form.asked.push(question); return Promise.resolve(globalThis.__form.isSure) }
   `),
   '../shared/texts.js': moduleOf(`
     export function t(source, ...args) {
@@ -72,6 +72,9 @@ export async function mountForm(props, server, query = {}) {
   globalThis.__form = {
     model: server.model,
     notices: [],
+    asked: [], // what the person was asked to say yes to, which they do where `isSure`
+    isSure: true,
+    saved: 0, // how often they were told that it was saved
     route: { query, path: '/f' },
     router: { replace: async (to) => pushed.push(to), push: async (to) => pushed.push(to) },
   }

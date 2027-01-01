@@ -11,7 +11,6 @@
 #include "records/GivenValues.h"
 #include "storage/Store.h"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -310,15 +309,12 @@ namespace Strata::Core
 						InsertDraft(Env, Model, Id, Stored);
 						return;
 					}
-					const auto SaveId = std::ranges::find_if(Env->SaveIds, [this](const FSaveId& One)
-					{ return One.Model == Model && !One.bUsed; });
-					const bool bHasSaveId = SaveId != Env->SaveIds.end();
-					Hint.Id = bHasSaveId ? SaveId->Id : 0;
+					const bool bHasSaveId = Env->SaveId.Model == Model && !Env->SaveId.UsedAfter;
+					Hint.Id = bHasSaveId ? Env->SaveId.Id : 0;
 					Id = Env->StoreToChange().Insert(Model->Table, Stored, Hint);
 					if (bHasSaveId)
 					{
-						SaveId->bUsed = true;
-						SaveId->UsedAfter = Env->Transaction.LatestSavepoint();
+						Env->SaveId.UsedAfter = Env->Transaction.LatestSavepoint();
 					}
 				}
 				catch (const std::exception& Problem)

@@ -1,5 +1,6 @@
-// A save that is sent again because no answer came (new_id, save_id, again): it is kept once, whoever sends it, whatever the app does
-// while it is made and also when both are under way at the same moment.
+// What is asked twice because no answer came: of a record, by the stamp it was read with (AsRead.h), and a new record by the id it was
+// to get (new_id, save_id). It is done once, whoever asks it, whatever the app does meanwhile and also when both are under way at the
+// same moment.
 #include "Harness.h"
 #include "Strata/Base.h"
 #include "Strata/Model.h"
@@ -27,6 +28,7 @@ namespace
 	constinit TOfTest<std::function<void(const FEnv&)>> GBeforeMade; // what the app does before an order is made
 	constinit TOfTest<std::function<void(const FEnv&)>> GAfterMade;  // and once it is, in the same transaction
 	constinit TOfTest<std::function<void(const FEnv&)>> GAfterWritten;
+	constinit TOfTest<std::function<void(const FEnv&)>> GWork; // what the button "work" of an order does
 } // namespace
 
 // An order with lines, of an app that may do anything while one is saved.
@@ -37,11 +39,7 @@ struct FOnceOrder : TModel<FOnceOrder>
 	static constexpr auto _description = "Order";
 	FChar Name = Char("name");
 	FFloat Weight = Float("weight").Digits(2);
-	FMany2one PartnerId = Many2one("partner_id", "res.partner");
-	FReference About = Reference("about", {{"res.partner", "Contact"}});
 	FOne2many LineIds = One2many("line_ids", "tonce.line", "order_id");
-	FOne2many NoteIds = One2many("note_ids", "tonce.note", "order_id");
-	FOne2many TaskIds = One2many("task_ids", "tonce.task", "order_id");
 
 	STRATA_METHOD("create", OnCreate)
 	FRecordset OnCreate_Implementation(FSuper Super, FVals Vals)
@@ -67,6 +65,14 @@ struct FOnceOrder : TModel<FOnceOrder>
 		}
 		return bDone;
 	}
+	STRATA_METHOD("work", Work)
+	void Work_Implementation()
+	{
+		if (*GWork)
+		{
+			(*GWork)(Env());
+		}
+	}
 };
 
 // Made of an order of its own.
@@ -84,10 +90,8 @@ STRATA_STATIC_APP(AppTonce, "tonce", "1.0", "")
 {
 	App.Register<FOnceOrder>();
 	App.Register<FOnceParcel>();
-	// With a rule, so that whoever deletes a line must be able to see it: one that is gone is refused.
+	// With a rule, so that there are lines a person may not see.
 	App.Model("tonce.line").Field("name", Char()).Field("order_id", Many2one("tonce.order").OnDelete(Cascade)).Rule("tonce_line_rule", NSLOCTEXT("Tests", "NotHidden", "Lines that are not hidden"), FDomain{{.Field = "name", .OperatorCode = ST_NE, .Value = "hidden"}}, EPerm::All, true);
-	App.Model("tonce.note").Field("name", Char()).Field("order_id", Many2one("tonce.order").OnDelete(Cascade));
-	App.Model("tonce.task").Field("name", Char()).Field("order_id", Many2one("tonce.order").OnDelete(Cascade));
 	App.Model("tonce.place").ParentStore().Field("name", Char()).Field("parent_id", Many2one("tonce.place"));
 	App.Model("tonce.bare").LogAccess(false).Field("name", Char());
 	App.Model("tonce.seen").Field("name", Char());
@@ -96,8 +100,6 @@ STRATA_STATIC_APP(AppTonce, "tonce", "1.0", "")
 	                                         "order_user,order,model_tonce_order,base.group_user,1,1,1,1\n"
 	                                         "parcel_user,parcel,model_tonce_parcel,base.group_user,1,1,1,1\n"
 	                                         "line_user,line,model_tonce_line,base.group_user,1,1,1,1\n"
-	                                         "note_user,note,model_tonce_note,base.group_user,1,1,1,1\n"
-	                                         "task_user,task,model_tonce_task,base.group_user,1,1,1,1\n"
 	                                         "place_user,place,model_tonce_place,base.group_user,1,1,1,1\n"
 	                                         "bare_user,bare,model_tonce_bare,base.group_user,1,1,1,1\n"
 	                                         "seen_user,seen,model_tonce_seen,base.group_user,1,1,0,1\n");
@@ -130,23 +132,16 @@ namespace
 		{
 			return NewId(Model, Sal);
 		}
-		// What a write brings as its "save_id": a new id for each of these models, in this order.
-		[[nodiscard]] FJsonDoc NewIds(const FStrings& Models) const
-		{
-			FJsonDoc Out = FJsonDoc::array();
-			for (const std::string& Model : Models)
-			{
-				Out.push_back({{"model", Model}, {"id", NewId(Model)}});
-			}
-			return Out;
-		}
 		[[nodiscard]] FRemote Create(const std::string& SaveId, const FJsonDoc& Values, const std::string& Model = "tonce.order") const
 		{
 			return On(Sal, Model, "create", {{"values", Values}, {"save_id", SaveId}});
 		}
-		[[nodiscard]] FRemote Write(const FJsonDoc& Body) const
+		// What is answered to the question whether the record is there.
+		[[nodiscard]] FJsonDoc IsThere(const std::string& SaveId) const
 		{
-			return On(Sal, "tonce.order", "write", Body);
+			const FRemote Got = On(Sal, "tonce.order", "create", {{"save_id", SaveId}});
+			CHECK_EQ(Got.Status, 200);
+			return Got.Body;
 		}
 		// One order of sal's with lines of these names, and its lines' ids.
 		[[nodiscard]] std::pair<st_id, std::vector<st_id>> Order(const FStrings& Lines) const
@@ -161,29 +156,53 @@ namespace
 		}
 		[[nodiscard]] FJsonDoc Read(st_id Id) const
 		{
-			return On(Sal, "tonce.order", "read", {{"ids", {Id}}, {"fields", {"name", "weight", "partner_id", "about", "line_ids"}}}).Body.at("records").at(0);
+			return On(Sal, "tonce.order", "read", {{"ids", {Id}}, {"fields", {"name", "weight", "line_ids", "write_date"}}}).Body.at("records").at(0);
 		}
-		// What answers a save that was kept when it was asked before: what the first answer said, and that. `Models`: those a
-		// write says it was found by.
-		static FJsonDoc KeptBefore(const FRemote& First, const FStrings& Models = {})
+		// The stamp an order has now, as a form reads it.
+		[[nodiscard]] int64_t Stamp(st_id Id) const
 		{
-			CHECK(!First.Body.contains("kept_before") && !First.Body.contains("kept_models"));
+			return On(Sal, "tonce.order", "read", {{"ids", {Id}}, {"fields", FJsonDoc::array()}, {"stamps", true}}).Body.at("stamps").at(0).get<int64_t>();
+		}
+		// Asks something of an order as it was read with this stamp.
+		[[nodiscard]] FRemote Ask(st_id Id, int64_t Read, const std::string& Action, const FJsonDoc& More = FJsonDoc::object()) const
+		{
+			FJsonDoc Body = More;
+			Body["ids"] = FJsonDoc::array({Id});
+			Body["stamps"] = FJsonDoc::array({Read});
+			return On(Sal, "tonce.order", Action, Body);
+		}
+		// Asks the same of an order twice: the first is done, and the second, out of date by then, does nothing.
+		void AskTwice(st_id Id, const std::string& Action) const
+		{
+			const int64_t Before = Stamp(Id);
+			CHECK_EQ(Ask(Id, Before, Action).Status, 200);
+			CHECK(Stamp(Id) != Before);
+			CheckOutOfDate(Ask(Id, Before, Action), 1);
+		}
+		// That an answer says the record is out of date, and tells of so many records.
+		static void CheckOutOfDate(const FRemote& Got, size_t Told)
+		{
+			CHECK_EQ(Got.Status, 409);
+			CHECK_EQ(Got.Body.at("error").value("name", ""), "OutOfDate");
+			CHECK_EQ(ToldOf(Got).size(), Told);
+		}
+		// The records an answer tells of, as they are now.
+		static FJsonDoc ToldOf(const FRemote& Got)
+		{
+			return Got.Body.at("error").at("details").at("records");
+		}
+		// What answers a create whose record is there already.
+		static FJsonDoc KeptBefore(const FRemote& First)
+		{
+			CHECK(!First.Body.contains("kept_before"));
 			FJsonDoc Out = First.Body;
 			Out["kept_before"] = true;
-			if (!Models.empty())
-			{
-				Out["kept_models"] = Models;
-			}
 			return Out;
 		}
 		// The command that makes a line.
 		static FJsonDoc Line(const std::string& Name)
 		{
 			return FJsonDoc::array({0, 0, {{"name", Name}}});
-		}
-		static FJsonDoc Deleted(st_id Id)
-		{
-			return FJsonDoc::array({2, Id});
 		}
 	};
 
@@ -218,6 +237,38 @@ namespace
 		Beside.join();
 		return Out;
 	}
+	// Asks `Save` and, while it is made (`Hook` is called then) and not saved yet, the same once more, which has to wait for it. The
+	// first fails then, if so asked. Gives both answers.
+	std::pair<FRemote, FRemote> AskWhileUnderWay(std::function<void(const FEnv&)>& Hook, const std::function<FRemote()>& Save, bool bFirstFails)
+	{
+		std::pair<FRemote, FRemote> Out;
+		std::atomic<bool> bOver = false;
+		std::atomic<bool> bCame = false;
+		std::thread Beside;
+		Hook = [&](const FEnv&)
+		{
+			if (bCame.exchange(true))
+			{
+				return; // the second, or the first done again
+			}
+			Beside = std::thread([&]
+			{
+				Out.second = Save();
+				bOver = true;
+			});
+			CHECK(Becomes([&]
+			{ return bOver || SomeoneWaitsForALock(); }));
+			CHECK(!bOver);
+			if (bFirstFails)
+			{
+				throw FError("not this time");
+			}
+		};
+		Out.first = Save();
+		Beside.join();
+		Hook = nullptr;
+		return Out;
+	}
 	// Does `Work` the first time it is called, and nothing within it or later.
 	std::function<void(const FEnv&)> Once(std::function<void(const FEnv&)> Work)
 	{
@@ -230,7 +281,294 @@ namespace
 		};
 	}
 
-	void TwiceTests()
+	// ---- a record as it was read ----
+
+	void StampTests()
+	{
+		Run("as read: a save with the stamp the record was read with is done, and the same again does nothing and says how the record is now", []
+		{
+			const FOnceWorld World;
+			const st_id Id = World.Order({"old"}).first;
+			for (const FJsonDoc& Body : {FJsonDoc{{"ids", {Id}}}, FJsonDoc{{"ids", {Id}}, {"stamps", false}}})
+			{
+				CHECK(!On(World.Sal, "tonce.order", "read", Body).Body.contains("stamps"));
+			}
+			const int64_t Before = World.Stamp(Id);
+			CHECK_EQ(World.Stamp(Id), Before); // reading changes nothing
+			const FJsonDoc Save{{"values", {{"line_ids", {FOnceWorld::Line("new")}}}}}; // of lines alone
+			CHECK_EQ(World.Ask(Id, Before, "write", Save).Body, FJsonDoc({{"ok", true}}));
+			CHECK_EQ(CountOf("tonce.line"), int64_t{2});
+			const int64_t After = World.Stamp(Id);
+			CHECK(After != Before);
+			const FRemote Again = World.Ask(Id, Before, "write", Save);
+			FOnceWorld::CheckOutOfDate(Again, 1);
+			CHECK_EQ(CountOf("tonce.line"), int64_t{2});
+			const FJsonDoc Now = FOnceWorld::ToldOf(Again).at(0);
+			CHECK_EQ(Now.at("id"), FJsonDoc(Id));
+			CHECK_EQ(Now.at("stamp"), FJsonDoc(After));
+			CHECK_EQ(Now.at("write_uid").at("id"), FJsonDoc(World.World.Sal));
+			CHECK_EQ(Now.at("write_date"), World.Read(Id).at("write_date"));
+			CHECK_EQ(World.Ask(Id, After, "write", Save).Status, 200);
+			CHECK_EQ(CountOf("tonce.line"), int64_t{3});
+		});
+
+		Run("as read: a first try that arrives after its repeat does nothing, also where other values were sent by then", []
+		{
+			const FOnceWorld World;
+			const st_id Id = World.Order({}).first;
+			const int64_t Read = World.Stamp(Id);
+			CHECK_EQ(World.Ask(Id, Read, "write", {{"values", {{"name", "Later"}}}}).Status, 200);
+			FOnceWorld::CheckOutOfDate(World.Ask(Id, Read, "write", {{"values", {{"name", "Earlier"}, {"line_ids", {FOnceWorld::Line("one")}}}}}), 1);
+			CHECK_EQ(World.Read(Id).at("name"), FJsonDoc("Later"));
+			CHECK_EQ(CountOf("tonce.line"), int64_t{0});
+		});
+
+		Run("as read: what somebody else did after the first try stays: a line they deleted, and values they gave or put back", []
+		{
+			const FOnceWorld World;
+			const auto [Id, Lines] = World.Order({"one", "two"});
+			const int64_t Read = World.Stamp(Id);
+			const FJsonDoc Save{{"values", {{"name", "Mine"}, {"line_ids", {FJsonDoc::array({1, Lines.at(0), {{"name", "changed"}}})}}}}};
+			CHECK_EQ(World.Ask(Id, Read, "write", Save).Status, 200);
+			CHECK_EQ(On(World.Admin, "tonce.order", "write", {{"ids", {Id}}, {"values", {{"name", "Theirs"}, {"line_ids", {FJsonDoc::array({2, Lines.at(0)})}}}}}).Status, 200);
+			const FRemote Again = World.Ask(Id, Read, "write", Save);
+			FOnceWorld::CheckOutOfDate(Again, 1);
+			CHECK(FOnceWorld::ToldOf(Again).at(0).at("write_uid").at("id") != FJsonDoc(World.World.Sal));
+			CHECK_EQ(World.Read(Id).at("name"), FJsonDoc("Theirs"));
+			CHECK_EQ(World.Read(Id).at("line_ids"), FJsonDoc::array({Lines.at(1)}));
+			// What was shown ("was") would let this one through: they put the value back to what it was.
+			const int64_t Later = World.Stamp(Id);
+			const FJsonDoc Plain{{"values", {{"name", "Mine"}}}, {"was", {{"name", "Theirs"}}}};
+			CHECK_EQ(World.Ask(Id, Later, "write", Plain).Status, 200);
+			CHECK_EQ(On(World.Admin, "tonce.order", "write", {{"ids", {Id}}, {"values", {{"name", "Theirs"}}}}).Status, 200);
+			FOnceWorld::CheckOutOfDate(World.Ask(Id, Later, "write", Plain), 1);
+			CHECK_EQ(World.Read(Id).at("name"), FJsonDoc("Theirs"));
+		});
+
+		Run("as read: of two people who changed different fields both have theirs, once the second sends it with the stamp it was told; of the same field the second is told", []
+		{
+			const FOnceWorld World;
+			const st_id Id = World.Order({}).first;
+			for (const bool bSame : {false, true})
+			{
+				const int64_t Read = World.Stamp(Id);
+				const FJsonDoc Save{{"values", {{"name", "Mine"}}}, {"was", {{"name", World.Read(Id).at("name")}}}};
+				const FJsonDoc Theirs = bSame ? FJsonDoc{{"name", "Theirs"}} : FJsonDoc{{"weight", 3.5}};
+				CHECK_EQ(On(World.Admin, "tonce.order", "write", {{"ids", {Id}}, {"values", Theirs}}).Status, 200);
+				const FRemote First = World.Ask(Id, Read, "write", Save);
+				FOnceWorld::CheckOutOfDate(First, 1);
+				const FRemote Second = World.Ask(Id, FOnceWorld::ToldOf(First).at(0).at("stamp").get<int64_t>(), "write", Save);
+				CHECK_EQ(Second.Status, bSame ? 409 : 200);
+				CHECK(!bSame || Second.Body.at("error").at("name") == "ChangedMeanwhile");
+				CHECK_EQ(World.Read(Id).at("name"), FJsonDoc(bSame ? "Theirs" : "Mine"));
+				CHECK_EQ(World.Read(Id).at("weight"), FJsonDoc(3.5));
+			}
+		});
+
+		Run("as read: of several records one that changed holds up all, and is told of alone; one that is gone or may not be seen is not told of", []
+		{
+			const FOnceWorld World;
+			const std::vector<st_id> Lines = World.Order({"one", "two", "three"}).second;
+			const auto Read = [&]
+			{ return On(World.Sal, "tonce.line", "read", {{"ids", Lines}, {"fields", {"name"}}, {"stamps", true}}).Body.at("stamps"); };
+			const auto Save = [&](const FJsonDoc& Stamps)
+			{ return On(World.Sal, "tonce.line", "write", {{"ids", Lines}, {"values", {{"name", "mine"}}}, {"stamps", Stamps}}); };
+			const auto Name = [&](size_t At, const char* As)
+			{
+				AsSystem([&](FEnv& Env)
+				{
+					Base::Write(Env["tonce.line"].Browse({Lines.at(At)}), Env.Vals({{"name", As}}));
+					Env.Commit();
+				});
+			};
+			const FJsonDoc First = Read();
+			Name(1, "theirs");
+			const FRemote One = Save(First);
+			FOnceWorld::CheckOutOfDate(One, 1);
+			CHECK_EQ(FOnceWorld::ToldOf(One).at(0).at("id"), FJsonDoc(Lines.at(1)));
+			const FJsonDoc Second = Read();
+			Name(0, "hidden");
+			Name(2, "theirs");
+			CHECK_EQ(On(World.Admin, "tonce.line", "unlink", {{"ids", {Lines.at(1)}}}).Status, 200);
+			const FRemote Three = Save(Second);
+			FOnceWorld::CheckOutOfDate(Three, 1);
+			CHECK_EQ(FOnceWorld::ToldOf(Three).at(0).at("id"), FJsonDoc(Lines.at(2)));
+			AsSystem([&](FEnv& Env)
+			{ CHECK_EQ(Base::SearchCount(Env["tonce.line"], FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = "mine"}}), int64_t{0}); });
+		});
+
+		Run("as read: stamps are one for each record, and numbers a read gave", []
+		{
+			const FOnceWorld World;
+			const st_id Id = World.Order({}).first;
+			const int64_t Read = World.Stamp(Id);
+			const FJsonDoc Ids = FJsonDoc::array({Id});
+			const auto With = [&](const FJsonDoc& Of, const FJsonDoc& Stamps)
+			{ return On(World.Sal, "tonce.order", "write", {{"ids", Of}, {"values", {{"name", "New"}}}, {"stamps", Stamps}}).Status; };
+			for (const char* Wrong : {"[]", "[1, 2]", "[0]", "[-1]", "[\"1\"]", "[null]", "null", "1", "{}"})
+			{
+				CHECK_EQ(std::string(Wrong) + " " + std::to_string(With(Ids, FJsonDoc::parse(Wrong))), std::string(Wrong) + " 400");
+			}
+			CHECK_EQ(With(FJsonDoc::array({Id, Id}), FJsonDoc::array({Read, Read})), 400);
+			CHECK(On(World.Sal, "tonce.order", "write", {{"each", FJsonDoc::array()}, {"stamps", FJsonDoc::array({Read})}}).Status >= 400);
+			CHECK(On(World.Sal, "tonce.sheet", "read", {{"ids", Ids}, {"stamps", true}}).Status >= 400);
+			CHECK_EQ(World.Read(Id).at("name"), FJsonDoc("Old"));
+			CHECK_EQ(With(Ids, FJsonDoc::array({Read})), 200);
+		});
+
+		Run("as read: what one batch does to a record in turn is its own change, and no one else's", []
+		{
+			const FOnceWorld World;
+			const st_id Id = World.Order({}).first;
+			const FJsonDoc Call{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tonce.order.write"}, {"params", {{"ids", {Id}}, {"values", {{"line_ids", {FOnceWorld::Line("one")}}}}, {"stamps", FJsonDoc::array({World.Stamp(Id)})}}}};
+			const FJsonDoc Both = AskAs(World.Sal, "POST", "/api/rpc/atomic", FJsonDoc::array({Call, Call})).Body;
+			CHECK(Both.at(0).contains("result") && Both.at(1).contains("result"));
+			CHECK_EQ(CountOf("tonce.line"), int64_t{2});
+			const FJsonDoc Again = AskAs(World.Sal, "POST", "/api/rpc", FJsonDoc::array({Call, Call})).Body;
+			CHECK(Again.at(0).contains("error") && Again.at(1).contains("error"));
+			CHECK_EQ(CountOf("tonce.line"), int64_t{2});
+		});
+	}
+
+	// Buttons, copies and deletions.
+	void PressedTests()
+	{
+		Run("as read: a button, a copy and a deletion are each done once, also where only other records were made", []
+		{
+			const FOnceWorld World;
+			const st_id Id = World.Order({"one"}).first;
+			const FJsonDoc Before = World.Read(Id);
+			size_t Heard = 0;
+			*GAfterWritten = [&](const FEnv&)
+			{ ++Heard; };
+			*GWork = [](const FEnv& Env)
+			{ MakeOrder(Env, "of the button"); };
+			World.AskTwice(Id, "call/work");
+			CHECK_EQ(CountOf("tonce.order"), int64_t{2});
+			World.AskTwice(Id, "copy");
+			CHECK_EQ(CountOf("tonce.order"), int64_t{3});
+			CHECK_EQ(World.Read(Id), Before); // it has a new stamp, and nothing else
+			CHECK_EQ(Heard, size_t{0});
+			*GWork = [&](const FEnv& Env)
+			{ Base::Write(Env["tonce.order"].Browse({Id}), Env.Vals({{"name", "Confirmed"}})); };
+			World.AskTwice(Id, "call/work");
+			CHECK_EQ(Heard, size_t{1});
+			const int64_t Read = World.Stamp(Id);
+			CHECK_EQ(World.Ask(Id, Read, "unlink").Status, 200);
+			FOnceWorld::CheckOutOfDate(World.Ask(Id, Read, "unlink"), 0); // gone is gone
+		});
+
+		Run("as read: a request that changed nothing leaves the stamp, and so does one that was refused", []
+		{
+			const FOnceWorld World;
+			const st_id Id = World.Order({}).first;
+			const int64_t Read = World.Stamp(Id);
+			CHECK_EQ(World.Ask(Id, Read, "call/work").Status, 200);
+			*GWork = [](const FEnv& Env)
+			{
+				MakeOrder(Env, "taken back");
+				throw FError("not this time");
+			};
+			CHECK_EQ(World.Ask(Id, Read, "call/work").Status, 422);
+			CHECK_EQ(World.Stamp(Id), Read);
+			CHECK_EQ(CountOf("tonce.order"), int64_t{1});
+		});
+
+		Run("as read: an app that saves in the middle of its work, or takes back what it did, has it done once all the same", []
+		{
+			const FOnceWorld World;
+			const st_id Id = World.Order({}).first;
+			*GWork = [](const FEnv& Env)
+			{
+				MakeOrder(Env, "first half");
+				FEnv(Env).Commit();
+				throw FError("the second half fails");
+			};
+			const int64_t Read = World.Stamp(Id);
+			CHECK_EQ(World.Ask(Id, Read, "call/work").Status, 422);
+			FOnceWorld::CheckOutOfDate(World.Ask(Id, Read, "call/work"), 1);
+			CHECK_EQ(CountOf("tonce.order"), int64_t{2});
+			*GWork = [](const FEnv& Env)
+			{
+				MakeOrder(Env, "taken back");
+				FEnv(Env).Rollback();
+				MakeOrder(Env, "kept");
+			};
+			World.AskTwice(Id, "call/work");
+			CHECK_EQ(CountOf("tonce.order"), int64_t{3});
+		});
+
+		Run("as read: where somebody changes the record as the app takes back what it did, nothing more is done for the old stamp", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("in memory nobody can be let go on by taking back what was done");
+				return;
+			}
+			const FOnceWorld World;
+			const st_id Id = World.Order({}).first;
+			std::thread Beside;
+			*GWork = [&](const FEnv& Env)
+			{
+				Beside = std::thread([&]
+				{ CHECK_EQ(On(World.Admin, "tonce.order", "write", {{"ids", {Id}}, {"values", {{"name", "Theirs"}}}}).Status, 200); });
+				CHECK(Becomes([]
+				{ return SomeoneWaitsForALock(); }));
+				FEnv(Env).Rollback();
+				MakeOrder(Env, "of the button");
+			};
+			const FRemote Got = World.Ask(Id, World.Stamp(Id), "call/work");
+			Beside.join();
+			FOnceWorld::CheckOutOfDate(Got, 1);
+			CHECK_EQ(CountOf("tonce.order"), int64_t{1});
+		});
+	}
+
+	void StampMomentTests()
+	{
+		Run("as read: of the same request twice at one moment one is done, whether it changes the record or only others", []
+		{
+			const FOnceWorld World;
+			const st_id Id = World.Order({}).first;
+			*GWork = [](const FEnv& Env)
+			{ MakeOrder(Env, "of the button"); };
+			const FJsonDoc Save{{"values", {{"line_ids", {FOnceWorld::Line("one")}}}}};
+			for (int64_t Nth = 1; Nth <= 20; ++Nth)
+			{
+				for (const bool bSaves : {true, false})
+				{
+					const int64_t Read = World.Stamp(Id);
+					const auto Ask = [&]
+					{ return bSaves ? World.Ask(Id, Read, "write", Save) : World.Ask(Id, Read, "call/work"); };
+					const auto [One, Other] = AtOnce(Ask, Ask);
+					CHECK_EQ(One.Status + Other.Status, 200 + 409);
+					FOnceWorld::CheckOutOfDate(One.Status == 200 ? Other : One, 1);
+				}
+				CHECK_EQ(CountOf("tonce.line"), Nth);
+				CHECK_EQ(CountOf("tonce.order"), 1 + Nth);
+			}
+		});
+
+		Run("as read: one that comes while the first is not saved yet waits for it, and does nothing once that is, or is done where that failed", []
+		{
+			const FOnceWorld World;
+			const st_id Id = World.Order({}).first;
+			for (const bool bFirstFails : {false, true})
+			{
+				const int64_t Read = World.Stamp(Id);
+				const int64_t Before = CountOf("tonce.line");
+				const auto [First, Second] = AskWhileUnderWay(*GAfterWritten, [&]
+				{ return World.Ask(Id, Read, "write", {{"values", {{"line_ids", {FOnceWorld::Line("one")}}}}}); }, bFirstFails);
+				CHECK_EQ(First.Status, bFirstFails ? 422 : 200);
+				CHECK_EQ(Second.Status, bFirstFails ? 200 : 409);
+				CHECK_EQ(CountOf("tonce.line"), Before + 1);
+			}
+		});
+	}
+
+	// ---- a new record ----
+
+	void NewTests()
 	{
 		Run("save once: the same create sent twice makes one record with its lines once, and the second answer says so", []
 		{
@@ -259,172 +597,21 @@ namespace
 			}
 		});
 
-		Run("save once: the same write with new lines sent twice makes each line once", []
+		Run("save once: whether a new record is there is asked without its values, and nothing is made by that, never made or deleted since", []
 		{
 			const FOnceWorld World;
-			const st_id Id = World.Order({"old"}).first;
-			FJsonDoc Body{{"ids", {Id}},
-			              {"values", {{"name", "New"}, {"line_ids", {FOnceWorld::Line("one"), FOnceWorld::Line("two")}}}},
-			              {"was", {{"name", "Old"}}},
-			              {"save_id", World.NewIds({"tonce.line"})}};
-			const FRemote First = World.Write(Body);
-			const FRemote Second = World.Write(Body);
-			CHECK_EQ(First.Status, 200);
-			CHECK_EQ(First.Body, FJsonDoc({{"ok", true}}));
-			CHECK_EQ(Second.Status, 200);
-			CHECK_EQ(Second.Body, FOnceWorld::KeptBefore(First, {"tonce.line"}));
-			// With the new lines taken out again the page still learns of it by that id, and nothing is changed.
-			Body["values"] = {{"name", "Newer"}};
-			Body["again"] = true;
-			CHECK_EQ(World.Write(Body).Body, Second.Body);
-			CHECK_EQ(World.Read(Id).at("name"), FJsonDoc("New"));
-			CHECK_EQ(CountOf("tonce.line"), int64_t{3});
-			// Where no save with the id was kept, it goes like any that comes again.
-			Body["save_id"] = World.NewIds({"tonce.line"});
-			Body["was"] = {{"name", "New"}};
-			CHECK_EQ(World.Write(Body).Body, First.Body);
-			CHECK_EQ(World.Write(Body).Body, First.Body);
-			CHECK_EQ(World.Read(Id).at("name"), FJsonDoc("Newer"));
+			const std::string SaveId = World.NewId();
+			const FJsonDoc NotThere{{"id", nullptr}, {"kept_before", false}};
+			CHECK_EQ(World.IsThere(SaveId), NotThere);
+			const FRemote Made = World.Create(SaveId, {{"name", "New"}});
+			CHECK_EQ(Made.Status, 200); // asking did not use the id up
+			CHECK_EQ(World.IsThere(SaveId), FOnceWorld::KeptBefore(Made));
+			CHECK_EQ(On(World.Admin, "tonce.order", "unlink", {{"ids", {Made.Body.at("id")}}}).Status, 200);
+			CHECK_EQ(World.IsThere(SaveId), NotThere);
+			CHECK_EQ(CountOf("tonce.order"), int64_t{0});
+			CHECK_EQ(On(World.Sal, "tonce.order", "create", FJsonDoc::object()).Status, 400);
 		});
 
-		Run("save once: a write that says it comes again finds what it gave and the lines it deleted gone; any other is told of both", []
-		{
-			const FOnceWorld World;
-			const auto [Id, Lines] = World.Order({"one", "two", "three"});
-			FJsonDoc Body{{"ids", {Id}}, {"values", {{"name", "New"}, {"line_ids", {FOnceWorld::Deleted(Lines.at(0))}}}}, {"was", {{"name", "Old"}}}};
-			CHECK_EQ(World.Write(Body).Status, 200);
-			const FRemote Refused = World.Write(Body);
-			CHECK_EQ(Refused.Status, 409);
-			CHECK_EQ(Refused.Body.at("error").at("name"), FJsonDoc("ChangedMeanwhile"));
-			FJsonDoc Unasked = Body;
-			Unasked.erase("was");
-			CHECK(World.Write(Unasked).Status >= 400); // the line is gone
-			Body["again"] = true;
-			CHECK_EQ(World.Write(Body).Status, 200);
-			CHECK_EQ(CountOf("tonce.line"), int64_t{2}); // and no other line went
-			// Of several commands only the ones for lines that are gone are passed over.
-			Body["values"]["line_ids"] = {FOnceWorld::Deleted(Lines.at(0)), FJsonDoc::array({1, Lines.at(1), {{"name", "changed"}}}), FOnceWorld::Deleted(Lines.at(2))};
-			CHECK_EQ(World.Write(Body).Status, 200);
-			CHECK_EQ(World.Read(Id).at("line_ids"), FJsonDoc({Lines.at(1)}));
-			CHECK_EQ(On(World.Sal, "tonce.line", "read", {{"ids", {Lines.at(1)}}, {"fields", {"name"}}}).Body.at("records").at(0).at("name"), FJsonDoc("changed"));
-			// What somebody else saved meanwhile is told of all the same.
-			CHECK_EQ(On(World.Admin, "tonce.order", "write", {{"ids", {Id}}, {"values", {{"name", "Theirs"}}}}).Status, 200);
-			CHECK_EQ(World.Write(Body).Status, 409);
-			CHECK_EQ(World.Read(Id).at("name"), FJsonDoc("Theirs"));
-		});
-
-		Run("save once: a write that comes again knows a value of each kind for the one it gave", []
-		{
-			const FOnceWorld World;
-			const st_id Id = World.Order({}).first;
-			const st_id Partner = World.World.Partner;
-			const auto Change = [&](const char* Field, const FJsonDoc& Given, const FJsonDoc& Other)
-			{
-				FJsonDoc Body{{"ids", {Id}}, {"values", {{Field, Given}}}, {"was", {{Field, World.Read(Id).at(Field)}}}};
-				CHECK_EQ(World.Write(Body).Status, 200);
-				CHECK_EQ(std::string(Field) + " " + std::to_string(World.Write(Body).Status), std::string(Field) + " 409");
-				Body["again"] = true;
-				CHECK_EQ(std::string(Field) + " " + std::to_string(World.Write(Body).Status), std::string(Field) + " 200");
-				Body["values"][Field] = Other; // not what the field holds
-				CHECK_EQ(std::string(Field) + " " + std::to_string(World.Write(Body).Status), std::string(Field) + " 409");
-			};
-			Change("name", "New", "Another");
-			Change("name", nullptr, "Another");
-			Change("weight", 1.2345, 1.3);
-			Change("partner_id", Partner, nullptr);
-			Change("about", "res.partner," + std::to_string(Partner), "res.partner," + std::to_string(World.World.Sal + 1000));
-		});
-	}
-
-	// Saves with other lines each time, one after the other, as no answer came to the ones before: each brings their ids too.
-	void OthersTests()
-	{
-		Run("save once: of three saves with other lines each time the one that was kept is found by the later ones, and no line is made twice", []
-		{
-			const FOnceWorld World;
-			const st_id Id = World.Order({}).first;
-			const std::vector<std::pair<std::string, std::string>> Lists{{"tonce.line", "line_ids"}, {"tonce.task", "task_ids"}, {"tonce.note", "note_ids"}};
-			for (size_t Kept = 0; Kept < Lists.size(); ++Kept) // those before it were lost
-			{
-				const FJsonDoc Ids = World.NewIds({Lists.at(0).first, Lists.at(1).first, Lists.at(2).first});
-				const auto Save = [&](size_t Nth)
-				{
-					FJsonDoc Brought = FJsonDoc::array();
-					for (size_t Earlier = 0; Earlier <= Nth; ++Earlier)
-					{
-						Brought.push_back(Ids.at(Earlier));
-					}
-					return World.Write({{"ids", {Id}}, {"values", {{Lists.at(Nth).second, {FOnceWorld::Line("one")}}}}, {"save_id", Brought}, {"again", true}});
-				};
-				const FRemote First = Save(Kept);
-				CHECK_EQ(First.Status, 200);
-				CHECK_EQ(First.Body, FJsonDoc({{"ok", true}}));
-				for (size_t Later = Kept; Later < Lists.size(); ++Later)
-				{
-					const FRemote Again = Save(Later);
-					CHECK_EQ(Again.Status, 200);
-					CHECK_EQ(Again.Body, FOnceWorld::KeptBefore(First, {Lists.at(Kept).first}));
-				}
-				for (size_t Nth = 0; Nth < Lists.size(); ++Nth)
-				{
-					CHECK_EQ(CountOf(Lists.at(Nth).first.c_str()), int64_t{Nth <= Kept ? 1 : 0});
-				}
-			}
-		});
-
-		Run("save once: of two saves that make lines of one model the one that comes second does nothing, whichever it is and whatever else each makes", []
-		{
-			const FOnceWorld World;
-			const st_id Id = World.Order({}).first;
-			for (const bool bInOrder : {true, false}) // the later one comes first, as the earlier one was stuck on its way
-			{
-				const std::vector<int64_t> Before{CountOf("tonce.line"), CountOf("tonce.note"), CountOf("tonce.task")};
-				const FJsonDoc Ids = World.NewIds({"tonce.line", "tonce.note", "tonce.task"});
-				const FJsonDoc Lines = FJsonDoc::array({FOnceWorld::Line("one")});
-				const auto Earlier = [&]
-				{ return World.Write({{"ids", {Id}}, {"values", {{"line_ids", Lines}, {"note_ids", Lines}}}, {"save_id", FJsonDoc::array({Ids.at(0), Ids.at(1)})}}); };
-				// The lines were taken out, the notes are the same, and there is a task.
-				const auto Later = [&]
-				{ return World.Write({{"ids", {Id}}, {"values", {{"note_ids", Lines}, {"task_ids", Lines}}}, {"save_id", Ids}, {"again", true}}); };
-				const FRemote First = bInOrder ? Earlier() : Later();
-				const FRemote Second = bInOrder ? Later() : Earlier();
-				CHECK_EQ(First.Status, 200);
-				CHECK_EQ(Second.Status, 200);
-				CHECK_EQ(Second.Body, FOnceWorld::KeptBefore(First, bInOrder ? FStrings{"tonce.line", "tonce.note"} : FStrings{"tonce.note"}));
-				CHECK_EQ(CountOf("tonce.line"), Before.at(0) + static_cast<int64_t>(bInOrder));
-				CHECK_EQ(CountOf("tonce.note"), Before.at(1) + 1);
-				CHECK_EQ(CountOf("tonce.task"), Before.at(2) + static_cast<int64_t>(!bInOrder));
-			}
-		});
-
-		Run("save once: each model's first line gets its own id, also after one that was taken back", []
-		{
-			const FOnceWorld World;
-			const st_id Id = World.Order({}).first;
-			const FJsonDoc Ids = World.NewIds({"tonce.line", "tonce.note"});
-			const auto MakeNote = [Id](const FEnv& Env)
-			{ Base::Create(Env["tonce.note"], Env.Vals({{"name", "beside"}, {"order_id", FValue::Ref(Id)}})); };
-			*GAfterWritten = Once([MakeNote](const FEnv& Env)
-			{
-				CHECK_ERROR("taken back", Env.Atomic([&]
-				{
-					MakeNote(Env);
-					throw FError("taken back");
-				}));
-				MakeNote(Env);
-				MakeNote(Env);
-			});
-			const FJsonDoc Body{{"ids", {Id}}, {"values", {{"line_ids", {FOnceWorld::Line("one"), FOnceWorld::Line("two")}}}}, {"save_id", Ids}};
-			const FRemote First = World.Write(Body);
-			CHECK_EQ(First.Status, 200);
-			CHECK_EQ(World.Write(Body).Body, FOnceWorld::KeptBefore(First, {"tonce.line", "tonce.note"}));
-			CHECK_EQ(CountOf("tonce.line"), int64_t{2});
-			CHECK_EQ(CountOf("tonce.note"), int64_t{2});
-		});
-	}
-
-	void RefusedTests()
-	{
 		Run("save once: an id for a save is given to whoever may make such a record, and for models that keep records", []
 		{
 			const FOnceWorld World;
@@ -446,29 +633,10 @@ namespace
 			for (const FJsonDoc& Wrong : {FJsonDoc(World.NewId("tonce.order", World.Admin)), FJsonDoc(World.NewId("tonce.line")), FJsonDoc(Changed), FJsonDoc("7"), FJsonDoc(""), FJsonDoc(7)})
 			{
 				CHECK_EQ(On(World.Sal, "tonce.order", "create", {{"values", Values}, {"save_id", Wrong}}).Status, 400);
+				CHECK_EQ(On(World.Sal, "tonce.order", "create", {{"save_id", Wrong}}).Status, 400);
 			}
 			CHECK_EQ(On(World.Sal, "tonce.order", "create", {{"values", FJsonDoc::array({Values, Values})}, {"save_id", Own}}).Status, 400);
 			CHECK_EQ(CountOf("tonce.order"), int64_t{0});
-			const st_id Id = World.Order({}).first;
-			const auto WriteWith = [&](const FJsonDoc& SaveId)
-			{ return World.Write({{"ids", {Id}}, {"values", {{"line_ids", {FOnceWorld::Line("one")}}}}, {"save_id", SaveId}}).Status; };
-			const auto Named = [](const char* Model, const FJsonDoc& Sealed)
-			{ return FJsonDoc{{"model", Model}, {"id", Sealed}}; };
-			const std::string OfLine = World.NewId("tonce.line");
-			CHECK_EQ(WriteWith(FJsonDoc::array({Named("tonce.line", Own)})), 400);
-			CHECK_EQ(WriteWith(FJsonDoc::array({FJsonDoc{{"model", "tonce.line"}}})), 400);
-			CHECK_EQ(WriteWith(FJsonDoc::array({Own})), 400);
-			CHECK_EQ(WriteWith(Own), 400);
-			CHECK_EQ(WriteWith(Named("tonce.line", OfLine)), 400); // one alone is a list of one
-			CHECK_EQ(WriteWith(FJsonDoc::array({Named("no.such.model", Own)})), 404);
-			// One that is right does not help another beside it, and a model is named once.
-			CHECK_EQ(WriteWith(FJsonDoc::array({Named("tonce.line", OfLine), Named("tonce.note", World.NewId("tonce.note", World.Admin))})), 400);
-			CHECK_EQ(WriteWith(FJsonDoc::array({Named("tonce.line", OfLine), Named("tonce.line", World.NewId("tonce.line"))})), 400);
-			CHECK_EQ(WriteWith(FJsonDoc::array({Named("tonce.line", OfLine), Named("tonce.line", OfLine)})), 400);
-			CHECK_EQ(CountOf("tonce.line"), int64_t{0});
-			CHECK_EQ(WriteWith(FJsonDoc::array({Named("tonce.line", OfLine)})), 200);
-			CHECK_EQ(WriteWith(FJsonDoc::array()), 200);
-			CHECK_EQ(CountOf("tonce.line"), int64_t{2});
 		});
 
 		Run("save once: of another person's record with that id nothing is told", []
@@ -478,6 +646,7 @@ namespace
 			const FRemote First = World.Create(SaveId, {{"name", "New"}});
 			CHECK_EQ(First.Status, 200);
 			PutRaw("tonce_order", First.Body.at("id").get<st_id>(), "create_uid", FValue::Ref(World.World.Eva));
+			CHECK_EQ(World.IsThere(SaveId).at("id"), FJsonDoc(nullptr));
 			const FRemote Second = World.Create(SaveId, {{"name", "New"}});
 			CHECK(Second.Status >= 400);
 			CHECK(!Second.Body.contains("id"));
@@ -485,16 +654,14 @@ namespace
 		});
 	}
 
-	void MomentTests()
+	void NewMomentTests()
 	{
-		Run("save once: the same save twice at one moment makes one record each time, and neither is refused", []
+		Run("save once: the same create twice at one moment makes one record each time, and neither is refused", []
 		{
 			const FOnceWorld World;
-			const st_id Order = World.Order({}).first;
-			for (int Nth = 1; Nth <= 20; ++Nth)
+			for (int64_t Nth = 1; Nth <= 20; ++Nth)
 			{
 				const std::string SaveId = World.NewId();
-				const FJsonDoc LinesId = World.NewIds({"tonce.line"});
 				const auto Create = [&]
 				{ return World.Create(SaveId, {{"name", "New"}, {"line_ids", {FOnceWorld::Line("one")}}}); };
 				const auto [First, Second] = AtOnce(Create, Create);
@@ -502,34 +669,7 @@ namespace
 				CHECK_EQ(Second.Status, 200);
 				CHECK_EQ(First.Body.at("id"), Second.Body.at("id"));
 				CHECK(First.Body.contains("kept_before") != Second.Body.contains("kept_before"));
-				CHECK_EQ(CountOf("tonce.order"), int64_t{1 + Nth});
-				const auto Write = [&]
-				{ return World.Write({{"ids", {Order}}, {"values", {{"name", "New " + std::to_string(Nth)}, {"line_ids", {FOnceWorld::Line("more")}}}}, {"was", {{"name", World.Read(Order).at("name")}}}, {"save_id", LinesId}}); };
-				const auto [Changed, Again] = AtOnce(Write, Write);
-				CHECK_EQ(Changed.Status, 200);
-				CHECK_EQ(Again.Status, 200);
-				CHECK_EQ(World.Read(Order).at("line_ids").size(), static_cast<size_t>(Nth));
-			}
-		});
-
-		Run("save once: two saves that bring the same two ids in turned order at one moment wait for each other in one order, and each line is made once", []
-		{
-			const FOnceWorld World;
-			const st_id Order = World.Order({}).first;
-			for (int64_t Nth = 1; Nth <= 20; ++Nth)
-			{
-				const FJsonDoc Ids = World.NewIds({"tonce.line", "tonce.note"});
-				const auto With = [&](const FJsonDoc& SaveId)
-				{ return World.Write({{"ids", {Order}}, {"values", {{"line_ids", {FOnceWorld::Line("one")}}, {"note_ids", {FOnceWorld::Line("one")}}}}, {"save_id", SaveId}}); };
-				const auto [First, Second] = AtOnce([&]
-				{ return With(Ids); }, [&]
-				{ return With(FJsonDoc::array({Ids.at(1), Ids.at(0)})); });
-				CHECK_EQ(First.Status, 200);
-				CHECK_EQ(Second.Status, 200);
-				const bool bFirstMade = !First.Body.contains("kept_before");
-				CHECK_EQ((bFirstMade ? Second : First).Body, FOnceWorld::KeptBefore(bFirstMade ? First : Second, {"tonce.line", "tonce.note"}));
-				CHECK_EQ(CountOf("tonce.line"), Nth);
-				CHECK_EQ(CountOf("tonce.note"), Nth);
+				CHECK_EQ(CountOf("tonce.order"), Nth);
 			}
 		});
 
@@ -540,67 +680,14 @@ namespace
 			{
 				const std::string SaveId = World.NewId();
 				const int64_t Before = CountOf("tonce.order");
-				FRemote Second;
-				std::atomic<bool> bOver = false;
-				std::thread Beside;
-				std::atomic<bool> bCame = false;
-				*GAfterMade = [&](const FEnv&)
-				{
-					if (bCame.exchange(true))
-					{
-						return; // the second, or the first done again
-					}
-					Beside = std::thread([&]
-					{
-						Second = World.Create(SaveId, {{"name", "New"}});
-						bOver = true;
-					});
-					CHECK(Becomes([&]
-					{ return bOver || SomeoneWaitsForALock(); }));
-					if (bFirstFails)
-					{
-						throw FError("not this time");
-					}
-				};
-				const FRemote First = World.Create(SaveId, {{"name", "New"}});
-				Beside.join();
-				*GAfterMade = nullptr;
+				const auto [First, Second] = AskWhileUnderWay(*GAfterMade, [&]
+				{ return World.Create(SaveId, {{"name", "New"}}); }, bFirstFails);
 				CHECK_EQ(First.Status, bFirstFails ? 422 : 200);
 				CHECK_EQ(Second.Status, 200);
 				CHECK_EQ(Second.Body.contains("kept_before"), !bFirstFails);
 				CHECK(bFirstFails || Second.Body == FOnceWorld::KeptBefore(First));
 				CHECK_EQ(CountOf("tonce.order"), Before + 1);
 			}
-		});
-
-		Run("save once: a write that comes while the same one is not saved yet is no change of somebody else's", []
-		{
-			const FOnceWorld World;
-			const auto [Id, Lines] = World.Order({"old"});
-			const FJsonDoc Body{{"ids", {Id}},
-			                    {"values", {{"name", "New"}, {"line_ids", {FOnceWorld::Line("one"), FOnceWorld::Deleted(Lines.at(0))}}}},
-			                    {"was", {{"name", "Old"}}},
-			                    {"save_id", World.NewIds({"tonce.line"})}};
-			FRemote Second;
-			std::atomic<bool> bOver = false;
-			std::thread Beside;
-			*GAfterWritten = Once([&](const FEnv&)
-			{
-				Beside = std::thread([&]
-				{
-					Second = World.Write(Body);
-					bOver = true;
-				});
-				CHECK(Becomes([&]
-				{ return bOver || SomeoneWaitsForALock(); }));
-				CHECK(!bOver); // it waits before it looks at anything
-			});
-			const FRemote First = World.Write(Body);
-			Beside.join();
-			CHECK_EQ(First.Status, 200);
-			CHECK_EQ(Second.Status, 200);
-			CHECK_EQ(CountOf("tonce.line"), int64_t{1});
-			CHECK_EQ(World.Read(Id).at("name"), FJsonDoc("New"));
 		});
 
 		Run("save once: in the storage an id that NewId gave is taken by one row, and a second with it is refused as any value that is taken", []
@@ -627,7 +714,7 @@ namespace
 		});
 	}
 
-	// What an app does while the save is made.
+	// What an app does while the record is made.
 	void AppTests()
 	{
 		Run("save once: a save an app refused is made by the next one with the same id", []
@@ -698,19 +785,6 @@ namespace
 			CHECK_EQ(World.Create(SaveId, {{"name", "New"}}).Body, FOnceWorld::KeptBefore(Made));
 			CHECK_EQ(CountOf("tonce.order"), Before + 2);
 		});
-
-		Run("save once: a write's id is the lines' alone, whatever else the save makes", []
-		{
-			const FOnceWorld World;
-			const st_id Id = World.Order({}).first;
-			*GAfterWritten = [](const FEnv& Env)
-			{ MakeOrder(Env, "beside"); };
-			const FJsonDoc Body{{"ids", {Id}}, {"values", {{"line_ids", {FOnceWorld::Line("one")}}}}, {"save_id", World.NewIds({"tonce.line"})}};
-			CHECK_EQ(World.Write(Body).Status, 200);
-			CHECK_EQ(World.Write(Body).Status, 200);
-			CHECK_EQ(CountOf("tonce.line"), int64_t{1});
-			CHECK_EQ(CountOf("tonce.order"), int64_t{2});
-		});
 	}
 
 	void KindTests()
@@ -723,6 +797,10 @@ namespace
 			CHECK_EQ(Bare.Status, 200);
 			CHECK_EQ(World.Create(BareId, {{"name", "x"}}, "tonce.bare").Body, FOnceWorld::KeptBefore(Bare));
 			CHECK_EQ(CountOf("tonce.bare"), int64_t{1});
+			// Nor does it keep who wrote last: of a change only the stamp is told.
+			const FRemote Told = On(World.Sal, "tonce.bare", "write", {{"ids", {Bare.Body.at("id")}}, {"values", {{"name", "y"}}}, {"stamps", FJsonDoc::array({int64_t{1} << 40U})}});
+			FOnceWorld::CheckOutOfDate(Told, 1);
+			CHECK_EQ(FOnceWorld::ToldOf(Told).at(0).size(), size_t{2});
 
 			const std::string ParcelId = World.NewId("tonce.parcel");
 			const FJsonDoc Parcel{{"label", "P"}, {"name", "Its order"}};
@@ -731,7 +809,15 @@ namespace
 			CHECK_EQ(World.Create(ParcelId, Parcel, "tonce.parcel").Body, FOnceWorld::KeptBefore(Made));
 			CHECK_EQ(CountOf("tonce.parcel"), int64_t{1});
 			CHECK_EQ(CountOf("tonce.order"), int64_t{1});
-			CHECK_EQ(On(World.Sal, "tonce.parcel", "read", {{"ids", {Made.Body.at("id")}}, {"fields", {"name"}}}).Body.at("records").at(0).at("name"), FJsonDoc("Its order"));
+			const FJsonDoc Ids = FJsonDoc::array({Made.Body.at("id")});
+			CHECK_EQ(On(World.Sal, "tonce.parcel", "read", {{"ids", Ids}, {"fields", {"name"}}}).Body.at("records").at(0).at("name"), FJsonDoc("Its order"));
+			// A save of what only its order holds is one of the parcel.
+			const FJsonDoc Read = On(World.Sal, "tonce.parcel", "read", {{"ids", Ids}, {"fields", {"label"}}, {"stamps", true}}).Body.at("stamps");
+			const auto Save = [&]
+			{ return On(World.Sal, "tonce.parcel", "write", {{"ids", Ids}, {"values", {{"line_ids", {FOnceWorld::Line("one")}}}}, {"stamps", Read}}); };
+			CHECK_EQ(Save().Status, 200);
+			FOnceWorld::CheckOutOfDate(Save(), 1);
+			CHECK_EQ(CountOf("tonce.line"), int64_t{1});
 
 			const st_id Root = World.Create(World.NewId("tonce.place"), {{"name", "Root"}}, "tonce.place").Body.at("id").get<st_id>();
 			const std::string PlaceId = World.NewId("tonce.place");
@@ -775,7 +861,6 @@ namespace
 
 	void BrokenTests()
 	{
-
 		Run("save once: where the connection to the database breaks in a save, in a statement or at the COMMIT, the answer says that nobody knows whether it was done, and the same save is kept once", []
 		{
 			if (!OnPostgres())
@@ -804,9 +889,7 @@ namespace
 					Relay.BreakNext(bAtCommit ? EBreak::Nowhere : Where);
 					CheckLost(Save());
 					CHECK_EQ(CountOf("tonce.line"), Before + static_cast<int64_t>(bKept)); // on another connection
-					const FRemote Again = Save();
-					CHECK_EQ(Again.Status, 200);
-					CHECK_EQ(Again.Body.contains("kept_before"), bKept);
+					FRemote Again = Save();
 					CHECK_EQ(CountOf("tonce.line"), Before + 1);
 					return Again;
 				};
@@ -815,14 +898,15 @@ namespace
 				*GAfterMade = Once(Breaks);
 				const FRemote Made = Twice([&]
 				{ return World.Create(SaveId, {{"name", "New"}, {"line_ids", {FOnceWorld::Line("one")}}}); });
+				CHECK_EQ(Made.Status, 200);
+				CHECK_EQ(Made.Body.contains("kept_before"), bKept);
 				CHECK_EQ(CountOf("tonce.order"), Orders + 1);
-				const FJsonDoc Kept = World.Read(Made.Body.at("id").get<st_id>());
-				CHECK_EQ(Kept.at("name"), FJsonDoc("New"));
-				CHECK_EQ(Kept.at("line_ids").size(), size_t{1});
-				const FJsonDoc LinesId = World.NewIds({"tonce.line"});
+				CHECK_EQ(World.Read(Made.Body.at("id").get<st_id>()).at("line_ids").size(), size_t{1});
+				const int64_t Read = World.Stamp(Order);
 				*GAfterWritten = Once(Breaks);
-				Twice([&]
-				{ return World.Write({{"ids", {Order}}, {"values", {{"line_ids", {FOnceWorld::Line("one")}}}}, {"save_id", LinesId}}); });
+				const FRemote Written = Twice([&]
+				{ return World.Ask(Order, Read, "write", {{"values", {{"line_ids", {FOnceWorld::Line("one")}}}}}); });
+				CHECK_EQ(Written.Status, bKept ? 409 : 200);
 			}
 			CHECK(NoticesOf("server").empty());
 		});
@@ -836,14 +920,14 @@ namespace
 			}
 			FDatabaseRelay Relay;
 			const FOnceWorld World;
-			const FJsonDoc Tasks(FJsonDoc::array_t(50, FJsonDoc{{"name", "one"}})); // from so many rows on they go by COPY
+			const FJsonDoc Lines(FJsonDoc::array_t(50, FJsonDoc{{"name", "one"}})); // from so many rows on they go by COPY
 			const auto Make = [&]
-			{ return On(World.Sal, "tonce.task", "create", {{"values", Tasks}}); };
+			{ return On(World.Sal, "tonce.line", "create", {{"values", Lines}}); };
 			Relay.BreakNext(EBreak::InCopy);
 			CheckLost(Make());
-			CHECK_EQ(CountOf("tonce.task"), int64_t{0});
+			CHECK_EQ(CountOf("tonce.line"), int64_t{0});
 			CHECK_EQ(Make().Status, 200);
-			CHECK_EQ(CountOf("tonce.task"), int64_t{50});
+			CHECK_EQ(CountOf("tonce.line"), int64_t{50});
 		});
 
 		Run("save once: while PostgreSQL cannot be reached everybody is told to come again, and once it is back the same save makes the record", []
@@ -882,10 +966,11 @@ namespace
 
 	void ServerSaveOnceTestsEach()
 	{
-		TwiceTests();
-		OthersTests();
-		RefusedTests();
-		MomentTests();
+		StampTests();
+		PressedTests();
+		StampMomentTests();
+		NewTests();
+		NewMomentTests();
 		AppTests();
 		KindTests();
 		BrokenTests();

@@ -20,7 +20,8 @@ namespace Strata::Server
 
 	// Runs an action: one of BuiltIn(), or "call/<method>".
 	// Any action may come with "context": what travels with the work, as in Odoo
-	// ({"active_test": false, "default_partner_id": 7, "date": "2026-01-31"}).
+	// ({"active_test": false, "default_partner_id": 7, "date": "2026-01-31"}). One that changes records may come with "stamps",
+	// the version of each of "ids" it is about: RequireAsRead() in AsRead.h.
 	FJson RunActionInContext(FRequest& ClientRequest, FModelClass* Model, const std::string& Action, const FJson& In);
 
 	// ---- ServerActions.cpp
@@ -35,21 +36,20 @@ namespace Strata::Server
 	FJson DoCount(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// {"ids", "fields"?}: the values of those records, of the fields the person may see; a record they may not read is refused.
+	// With {"stamps": true} also the stamp of each, in the order of the ids, for what is done with them next (AsRead.h).
 	FJson DoRead(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
-	// {}: {"id": ...}, sealed for the person: what a save may bring along as "save_id", so that it is kept once however often it
-	// is asked. For whoever may create the model's records.
+	// {}: {"id": ...}, sealed for the person: what one create may bring along as "save_id", so that its record is made once however
+	// often it is asked. For whoever may create the model's records.
 	FJson DoNewId(const FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// {"values", "save_id"?}: makes a record and gives its "id"; given a list of values, makes them together, all or none, and
-	// gives their "ids". For whoever may create the model's records. A save whose "save_id" was kept when it was asked before is
-	// not made again, whatever values it brings now: beside the answer stands "kept_before": true, here and in DoWrite.
+	// gives their "ids". For whoever may create the model's records. Where the record with that "save_id" is there, nothing is
+	// made, whatever the values, and "kept_before": true stands beside its id. {"save_id"} alone only asks whether it is there:
+	// an "id" of null says that it is not.
 	FJson DoCreate(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
-	// The same values for several records, or, as "each", its own for each of them: all of it or nothing. A save may bring
-	// "save_id": [{"model", "id"}], each model once: an id for the first line it makes of a model, and those of earlier saves that may
-	// have been kept. Where one of them was, nothing is done, and "kept_models" in the answer names the models whose ids are there.
-	// {"again": true} says that the same was asked before: a field that holds what it is given is then no change of somebody else's.
+	// The same values for several records, or, as "each", its own for each of them: all of it or nothing.
 	FJson DoWrite(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// Records put in the order given, by a whole number field that keeps it. `moved`, a record that was

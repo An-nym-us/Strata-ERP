@@ -9,7 +9,7 @@ export const STORE_READ_METHODS = ['Read', 'Search', 'SearchRead', 'Count', 'Gro
 export const STORE_OTHER_METHODS = [
   'Connect', 'Begin', 'Commit', 'Rollback', 'Savepoint', 'RollbackTo', 'Release', 'LimitTime', 'LimitLockWait', 'KnowsUnicodeCapitals', 'Alive', 'Reusable',
   'EnsureTable', 'DeleteStored', 'NoteMovesDone', 'NamesOfColumn', 'EnsureReference', 'DropReference', 'NewId', 'Insert', 'InsertAt', 'Update', 'UpdateRows',
-  'Remove', 'BeginBatch', 'EndBatch', 'EnsureIndex', 'EnsureConstraints', 'EnsureRelation', 'RelAdd', 'RelRemove', 'LockRow', 'LockRows',
+  'Remove', 'BeginBatch', 'EndBatch', 'EnsureIndex', 'EnsureConstraints', 'EnsureRelation', 'RelAdd', 'RelRemove', 'LockRow', 'LockRows', 'RenewStamps',
   'Increment', 'AddTo', 'LockKey', 'TakeKeyIfFree', 'KeyHolder', 'LiftTimeLimits', 'TakeFromCounter', 'CounterTaken', 'LockCounter', 'ForgetCounter', 'EnsureWatched', 'ChangesNoted', 'Fingerprint', 'RunningSince', 'ClockMicros', 'SaveApps', 'BytesOnDisk', 'KeepAppBuild', 'ColumnSorts', 'ChangeColumn', 'KeepFieldNotes',
   'JoinServers', 'BeatAsServer', 'HoldFirstPlace', 'RemoveSilentServers', 'LeaveServers', 'CountWrongPasswords', 'ForgetWrongPasswords',
 ]

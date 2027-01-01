@@ -201,6 +201,11 @@ namespace Strata::Core
 		Changes.ForgetMade();
 		try
 		{
+			for (const FAskedOn& One : AskedOn)
+			{ // access: a new stamp and nothing else, for records that were kept to this transaction as it began
+				Store().RenewStamps(One.Model->Table, One.Ids, One.Stamps);
+			}
+			AskedOn.clear();
 			Transaction.End(true);
 		}
 		catch (...)
@@ -334,9 +339,9 @@ namespace Strata::Core
 			CreatedInBatch->ForgetSince(Savepoint);
 		}
 		KeptOut.ForgetSince(Savepoint);
-		for (FSaveId& One : SaveIds)
-		{
-			One.bUsed = One.bUsed && One.UsedAfter < Savepoint; // else the record that had it is gone, and the next one gets it
+		if (SaveId.UsedAfter >= Savepoint)
+		{ // the record that had it is gone, and the next one gets it
+			SaveId.UsedAfter.reset();
 		}
 		AfterCommit.TakeBackBytesSince(Savepoint);
 		ForgetWork();

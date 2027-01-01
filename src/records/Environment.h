@@ -77,14 +77,20 @@ namespace Strata::Core
 		st_id View;
 		std::string From;
 	};
-	// The id for the first record of a model that a save makes, handed out before it (Server::DoNewId). All of a save is one
-	// transaction, so whoever finds a record with this id knows that the whole save was kept.
+	// The id for the next record made of a model, handed out before it (Server::DoNewId). All of a save is one transaction, so
+	// whoever finds a record with this id knows that the whole save was kept.
 	struct FSaveId
 	{
 		const FModelClass* Model = nullptr;
 		st_id Id = 0;
-		uint32_t UsedAfter = 0; // the savepoint set last when a record got it
-		bool bUsed = false;
+		std::optional<uint32_t> UsedAfter{}; // the savepoint set last when a record got it; none: it is free
+	};
+	// The records a request is asked on, with the version of each that whoever asks had read (RowStampColumn).
+	struct FAskedOn
+	{
+		const FModelClass* Model = nullptr;
+		std::vector<st_id> Ids{};
+		std::vector<int64_t> Stamps{};
 	};
 	struct FEnv
 	{
@@ -111,7 +117,10 @@ namespace Strata::Core
 			st_id Id = 0;
 			bool bBefore = false;
 		} SearchStart{};
-		std::vector<FSaveId> SaveIds{}; // of the save that is under way, one for each model at the most
+		FSaveId SaveId{}; // of the record a request makes
+		// Each of these gets a new stamp with the first commit, whatever else the work wrote: asked again with the old one, the
+		// same request is out of date.
+		std::vector<FAskedOn> AskedOn{};
 		// Set while apps are set up: a view that does not fit is noted here and asked about again once every app has loaded
 		// its files, as what it changes, or what changes it, may be of the version before until then.
 		std::vector<FUnfitView>* UnfitViews = nullptr;
@@ -215,6 +224,11 @@ namespace Strata::Core
 		[[nodiscard]] uint64_t ChangeCount() const noexcept
 		{
 			return Changed;
+		}
+		// Counts what another environment changed in this one's transaction.
+		void CountChangesOf(const FEnv& Borrower) noexcept
+		{
+			Changed += Borrower.Changed;
 		}
 		// Screens hear of these records once the change is committed; not of what a form being filled in does.
 		void NoteTouched(const FModelClass* Model, TListView<const st_id> Ids)

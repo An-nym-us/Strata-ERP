@@ -7,6 +7,7 @@
 #include "access/Access.h"
 #include "access/AgentLimits.h"
 #include "basics/Values.h"
+#include "basics/WithoutThrowing.h"
 #include "login/Agents.h"
 #include "login/Auth.h"
 #include "models/ModelClass.h"
@@ -19,6 +20,7 @@
 #include "server/ServerRequest.h"
 #include "server/ServerRpc.h"
 #include "server/Session.h"
+#include "storage/PostgresConnection.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -336,10 +338,11 @@ namespace Strata::Server
 					Core::Auth::Agents::NoteLook(*Who.Agent, Deed);
 				}
 			}, Why);
-			if (!bDone)
+			if (!bDone && Why.Message != Core::ConnectionLost) // after which nobody knows whether it was done
 			{
 				Deed.bRefused = true;
-				Core::Auth::Agents::NoteLook(*Who.Agent, Deed);
+				Core::WithoutThrowing("noting what an agent was refused", [&]
+				{ Core::Auth::Agents::NoteLook(*Who.Agent, Deed); });
 			}
 			return {{"content", FJson::array({{{"type", "text"}, {"text", bDone ? Out.dump() : Why.Message}}})}, {"isError", !bDone}};
 		}

@@ -551,6 +551,15 @@ namespace Strata::Core
 				return Others;
 			}
 
+			// review: that an id written as it is takes the lock of a row whose key stays: who links to the record does not wait
+			void RenewStamps(const std::string& Table, const std::vector<st_id>& Ids, const std::vector<int64_t>& Stamps) override
+			{
+				FParams Params;
+				Params.AddIds(Ids);
+				Params.AddIds(Stamps);
+				Statements.RunPrepared("UPDATE " + Connection.QuotedName(Table) + " t SET id = t.id FROM unnest($1::bigint[], $2::bigint[]) AS known(id, stamp) WHERE t.id = known.id AND t.xmin::text::bigint = known.stamp", Params, "noting a request on its records");
+			}
+
 			std::optional<int64_t> Increment(const std::string& Table, const std::string& Column, st_id Id, int64_t By, std::optional<int64_t> Lowest) override
 			{
 				const FSql ColumnText = Connection.QuotedName(Column);

@@ -120,12 +120,17 @@ export function showWarning(warning) {
 // else could be done about it, { label, run }; the message is then a warning.
 export const offerUndo = (text, undo, also = null, stays = 0) => notify(text, also ? 'warning' : 'ok', undo, also, stays)
 
+const UNTIL_SEEN = 86_400 // seconds: a day, or until it is clicked away
+
 // Runs something that asks the server; a refusal shows in the message bar, but not where nobody waits for the answer any more.
+// That it is not known whether something was done stays there.
 export async function attempt(work) {
   try {
     return await work()
   } catch (problem) {
-    if (problem.code !== OVERTAKEN) {
+    if (problem.mayBeDone) {
+      notify(t('No answer came, so it is not known whether this was done. Look whether it was before you do it again.'), 'error', null, null, UNTIL_SEEN)
+    } else if (problem.code !== OVERTAKEN) {
       notify(problem.message || String(problem))
     }
     return undefined

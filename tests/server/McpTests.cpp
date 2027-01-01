@@ -6,6 +6,7 @@
 #include "Strata/Model.h"
 #include "Strata/Server.h"
 #include "basics/FairTurns.h"
+#include "worlds/DatabaseRelay.h"
 #include "worlds/LoginWorld.h"
 #include "worlds/MadeAgent.h"
 #include "worlds/OfTest.h"
@@ -260,6 +261,33 @@ namespace
 			const FJsonDoc Told = Meets(9, Tool);
 			CHECK(Told["isError"] == true && Told["content"][0]["text"] == Words);
 			CHECK(Tries == 3 && Values(Ids) == std::vector<int64_t>({0, -3}));
+		});
+
+		Run("mcp: where the connection to the database breaks as an agent's change is saved it is told that nobody knows, and no refusal is written down", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("in memory there is no connection that could break");
+				return;
+			}
+			FDatabaseRelay Relay;
+			const FLoginWorld World(true, {"sale", "tmcp"});
+			const Server::FHeaders Agent = MadeAgent(LogIn("sal", SalPw), SalPw, "tmcp", true);
+			st_id Reading = 0;
+			AsSystem([&](FEnv& Env)
+			{
+				Reading = Base::Create(Env["tmcp.reading"], Env.Vals({{"base", 1}})).Id();
+				Env.Commit();
+			});
+			for (const EBreak Where : {EBreak::BeforeCommit, EBreak::AfterCommit})
+			{
+				*GBeforeWrite = [&Relay, Where](st_id) noexcept
+				{ Relay.BreakNext(Where); };
+				const FJsonDoc Told = AskAs(Agent, "POST", "/api/mcp", {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"}, {"params", {{"name", "change_records"}, {"arguments", {{"model", "tmcp.reading"}, {"ids", {Reading}}, {"values", {{"base", 2}}}}}}}}).Body.at("result");
+				CHECK(Told.at("isError") == true && Has(Told.dump(), "whether this was done is not known"));
+			}
+			AsSystem([&](FEnv& Env)
+			{ CHECK_EQ(Base::SearchCount(Env["res.users.agent.deed"], FDomain{{.Field = "refused", .OperatorCode = ST_EQ, .Value = true}}), int64_t{0}); });
 		});
 	}
 } // namespace

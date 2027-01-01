@@ -5,6 +5,7 @@
 #include "basics/Values.h"
 #include "basics/WithoutThrowing.h"
 #include "documents/Print.h"
+#include "server/AsRead.h"
 #include "server/PublicDemo.h"
 #include "server/ServerActions.h"
 #include "server/ServerDescribe.h"
@@ -239,10 +240,8 @@ namespace Strata::Server
 		}
 
 		// The built-in actions come first; any other name is a method of the model.
-		FJson RunAction(FRequest& ClientRequest, FModelClass* Model, const std::string& Action, const FJson& In)
+		FJson RunByName(FRequest& ClientRequest, FModelClass* Model, const std::string& Action, const FJson& In)
 		{
-			RequireOpenInPublicDemo(RequirePointed(Model), Action, In);
-			LimitDemoWriting(ClientRequest, Action);
 			if (const auto Found = Actions.find(Action); Found != Actions.end())
 			{
 				static constexpr auto OfNoRecord = FixedSet<std::string_view>({"check_save", "default_get", "fields_get", "get_views", "onchange"});
@@ -254,6 +253,22 @@ namespace Strata::Server
 			}
 			RequireKeepsRecords(Model, In, false);
 			return DoCall(ClientRequest, Model, Action.starts_with("call/") ? Action.substr(5) : Action, In);
+		}
+
+		// What may change records is done only where they are as the request read them, if it says so.
+		FJson RunAction(FRequest& ClientRequest, FModelClass* Model, const std::string& Action, const FJson& In)
+		{
+			RequireOpenInPublicDemo(RequirePointed(Model), Action, In);
+			LimitDemoWriting(ClientRequest, Action);
+			if (!In.contains("stamps") || OnlyReads(Action)) // what only reads is asked for them (DoRead)
+			{
+				return RunByName(ClientRequest, Model, Action, In);
+			}
+			RequireKeepsRecords(Model, In, true);
+			RequireAsRead(ClientRequest, Model, In);
+			FJson Rest = In;
+			Rest.erase("stamps");
+			return RunByName(ClientRequest, Model, Action, Rest);
 		}
 
 	} // namespace

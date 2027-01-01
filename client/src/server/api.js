@@ -26,7 +26,8 @@ export class ApiError extends Error {
     this.code = code
     this.kind = kind // what the client is to do about it ("LosesOwnAccess": ask the person, then save anyway)
     this.details = details // what the server said about the refusal ("ChangedMeanwhile": theirs, by)
-    this.unanswered = false // no answer of Strata's came, or only that there is none now: whether what was asked was done is not known
+    this.unanswered = false // no answer of Strata's came, or only that there is none now (503): whether what was asked was done is not known
+    this.mayBeDone = false // the same of a change the person asked for: they are told so until they have seen it (`attempt` in store.js)
   }
 }
 const unanswered = (message) => Object.assign(new ApiError(message, 0), { unanswered: true })
@@ -69,7 +70,7 @@ function errorOf(status, data) {
 // What was asked last counts: an answer nobody waits for any more is no trouble to tell anybody of (`attempt` in store.js).
 export const OVERTAKEN = 'overtaken'
 function refuseOvertaken(signal) {
-  if (signal && signal.aborted) {
+  if (signal && signal.aborted && signal.reason?.name !== 'TimeoutError') { // after a while without an answer there is none
     throw new ApiError('Something else was asked meanwhile.', 0, OVERTAKEN)
   }
 }
@@ -119,6 +120,8 @@ const there = (body) => ({ ...body, context: { ...(body.context || {}), tz: zone
 
 // The body a question to a model is sent with.
 const bodyOf = (action, body) => spoken(['read_group', 'export', 'import', 'print'].includes(action) ? there(body) : body)
+
+const CHANGES = /^(?:call\/|copy$|create$|import$|resequence$|run_action$|unlink$|write$)/u // the actions that may change something
 
 export const api = {
   whoami: () => send('GET', '/session'),
@@ -182,7 +185,14 @@ export const api = {
   action: (id) => (session.lang ? send('POST', `/actions/${id}`, spoken()) : send('GET', `/actions/${id}`)),
   // search, count, read, create, write, unlink, default_get, name_search,
   // onchange, read_group, get_views, export, import, and `call/<method>`.
-  model: (model, action, body, quiet, signal) => send('POST', `/models/${encodeURIComponent(model)}/${action}`, bodyOf(action, body), quiet, quiet, signal),
+  model: async (model, action, body, quiet, signal) => {
+    try {
+      return await send('POST', `/models/${encodeURIComponent(model)}/${action}`, bodyOf(action, body), quiet, quiet, signal)
+    } catch (problem) {
+      problem.mayBeDone = !quiet && problem.unanswered && problem.status !== 503 && CHANGES.test(action)
+      throw problem
+    }
+  },
   // What a model is: its fields for this person, and `name_field`, the one its records are called by, where they may see it.
   describe: (model) => send('GET', `/models/${encodeURIComponent(model)}`, undefined, true),
   bodyOf,

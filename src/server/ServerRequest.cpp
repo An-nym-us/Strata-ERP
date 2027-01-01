@@ -213,6 +213,10 @@ namespace Strata::Server
 	void FRequest::KeepChanges()
 	{
 		AskBeforeLosingAccess();
+		if (OwnEnv->ChangeCount() == 0)
+		{ // nothing was done that should not be done again
+			OwnEnv->AskedOn.clear();
+		}
 		try
 		{
 			OwnEnv->Commit();

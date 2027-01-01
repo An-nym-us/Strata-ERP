@@ -614,6 +614,9 @@ namespace Strata::Core
 		// held when Ids[i] was read. A row this transaction itself changed since is still that. Gives the ids of the others:
 		// changed by somebody else, or gone. The rows are taken in the order of their ids, as LockRow's callers should.
 		virtual std::vector<st_id> LockUnchanged(const std::string& Table, const std::vector<st_id>& Ids, const std::vector<int64_t>& Stamps) = 0;
+		// Gives those of the rows that still have the stamp that was read, and so were not written in this transaction, a new
+		// one. Nothing else of them changes.
+		virtual void RenewStamps(const std::string& Table, const std::vector<st_id>& Ids, const std::vector<int64_t>& Stamps) = 0;
 		// Keeps a row to the transaction and reads one column of it, for a number to be added to: whoever adds at the same
 		// time waits, and reads what this one left. Throws when the row is not there.
 		FVal LockAndReadOne(const std::string& Table, const std::string& Column, st_id Id)

@@ -272,6 +272,10 @@ namespace
 			Refuse();
 			return {};
 		}
+		void RenewStamps(const std::string& /*Table*/, const std::vector<st_id>& /*Ids*/, const std::vector<int64_t>& /*Stamps*/) override
+		{
+			Refuse();
+		}
 		int64_t TakeFromCounter(const FCounter& /*Of*/) override
 		{
 			Refuse();

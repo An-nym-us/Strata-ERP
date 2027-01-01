@@ -102,7 +102,7 @@ namespace Strata::Core
 			FWorkMeasure::CountWritten(Ids.size(), 0);
 			BeforeAdding(Env, Model, *Field, Ids);
 			// access: the right and the rules to change the record were asked just above
-			const std::optional<int64_t> Was = RequirePointed(Env).Store().Increment(Model->Table, Field->Column, Ids.at(0), By, Lowest);
+			const std::optional<int64_t> Was = RequirePointed(Env).StoreToChange().Increment(Model->Table, Field->Column, Ids.at(0), By, Lowest);
 			if (!Was)
 			{
 				return Was;
@@ -155,7 +155,7 @@ namespace Strata::Core
 			FWorkMeasure::CountWritten(Ids.size(), 0);
 			BeforeAdding(Env, Model, *Field, Ids);
 			// access: the right and the rules to change the records were asked just above
-			const std::vector<FVal> Before = RequirePointed(Env).Store().AddTo(Model->Table, Field->Column, Ids, Sums, Field->Digits);
+			const std::vector<FVal> Before = RequirePointed(Env).StoreToChange().AddTo(Model->Table, Field->Column, Ids, Sums, Field->Digits);
 			for (const st_id Id : Ids)
 			{
 				ReadAgain(RequirePointed(Cache), RequirePointed(Cache).Row(Id)); // what the database added up is read from it, rounded as it rounded

@@ -48,8 +48,10 @@ export default {
     function react(name) {
       const { line } = props
       const answered = reactions(props.model, line.id, line.values, props.fields, Object.keys(line.values), name, props.beside)
-        .then(({ values: answers, warning }) => {
-          if (!line.removed) {
+        .then(({ values: answers, warning, unanswered }) => {
+          if (unanswered && !line.removed) {
+            parent.unheard?.set(line, () => react(name)) // saving asks again
+          } else if (!line.removed) {
             props.change(line, keptAnswers(answers, Object.keys(line.values).filter((key) => !(line.beside || []).includes(key)), props.fields))
             showWarning(warning)
           }
