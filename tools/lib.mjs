@@ -205,6 +205,7 @@ export const AREAS = [
   ['src/models', 'What a model is: what apps declare, put together into one class for each model (the registry)'],
   ['src/records', 'Records at work: read, computed, created, written and searched for one request, and their files'],
   ['src/storage', 'Where records are kept: PostgreSQL or memory, the tables, the connections'],
+  ['src/swarm', 'The servers that work with one database, and which of them plans the scheduled actions'],
   ['src/mounting', 'Apps as libraries: mounted, checked, installed with their data files, upgraded, removed'],
   ['src/settings', 'The settings apps declare: read and kept for the whole database, a company or a user, and the two screens that show them'],
   ['apps/base', 'The base app, which is always there and built into the host, laid out as Odoo\'s odoo/addons/base: its models\' code, data, views, roles and words in other languages'],

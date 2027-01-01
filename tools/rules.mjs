@@ -11,6 +11,7 @@ export const STORE_OTHER_METHODS = [
   'EnsureTable', 'DeleteStored', 'NoteMovesDone', 'NamesOfColumn', 'EnsureReference', 'DropReference', 'Insert', 'InsertAt', 'Update', 'UpdateRows',
   'Remove', 'BeginBatch', 'EndBatch', 'EnsureIndex', 'EnsureConstraints', 'EnsureRelation', 'RelAdd', 'RelRemove', 'LockRow', 'LockRows',
   'Increment', 'AddTo', 'LockKey', 'TakeKeyIfFree', 'KeyHolder', 'LiftTimeLimits', 'TakeFromCounter', 'CounterTaken', 'LockCounter', 'ForgetCounter', 'EnsureWatched', 'ChangesNoted', 'Fingerprint', 'RunningSince', 'ClockMicros', 'SaveApps', 'BytesOnDisk', 'KeepAppBuild', 'ColumnSorts', 'ChangeColumn', 'KeepFieldNotes',
+  'JoinServers', 'BeatAsServer', 'HoldFirstPlace', 'RemoveSilentServers', 'LeaveServers',
 ]
 
 // The virtual methods `header` declares, in order; the destructor is left out.
