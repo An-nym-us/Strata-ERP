@@ -676,12 +676,12 @@ namespace Strata::Core
 		// The servers that work with this database, in the order they came (src/swarm), each known by its mark. Of each of these
 		// the change lasts with the transaction that is open. PostgreSQL ends one that stands still in it for ten seconds and
 		// takes its work back, so that no server that freezes keeps the others waiting.
-		// The server comes last. Whoever plans now is waited for.
+		// The server comes last, as a Sub unless it is alone. A Dom that plans now is waited for.
 		virtual void JoinServers(const std::string& Mark) = 0;
 		// The server lives. False when it is not among them any more.
 		virtual bool BeatAsServer(const std::string& Mark) = 0;
-		// Whether the server is the first of them; it then stays that until this transaction ends, and nobody else is meanwhile.
-		// To be asked before anything else in the transaction.
+		// Whether the server is the first of them, the Dom; it then stays that until this transaction ends, and nobody else is it
+		// meanwhile. To be asked before anything else in the transaction.
 		virtual bool HoldFirstPlace(const std::string& Mark) = 0;
 		// Takes out those whose last beat, by the database's clock, is longer ago than this, or further ahead. One that a
 		// transaction holds stays, and nobody waits for it.

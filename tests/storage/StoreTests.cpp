@@ -2883,7 +2883,7 @@ namespace
 	void ServerListTests()
 	{
 		using FServers = FServersStored;
-		Run("storage: of the servers of a database the first that came holds the first place, and the next once it left", []
+		Run("storage: of the servers of a database the first that came is the Dom, and the next once it left", []
 		{
 			const FServers World;
 			IStore& One = *World.One;
@@ -2908,7 +2908,7 @@ namespace
 			FServers::Join(Two, "two");
 			CHECK(FServers::Hold(Two, "two"));
 		});
-		Run("storage: a server that is silent, or whose last beat is far ahead, is taken out, the next is first then, and it comes back last", []
+		Run("storage: a server that is silent, or whose last beat is far ahead, is taken out, the next is the Dom then, and it comes back as the last Sub", []
 		{
 			const FServers World;
 			IStore& One = *World.One;
@@ -2929,13 +2929,13 @@ namespace
 			CHECK(!FServers::Hold(One, "silent") && !FServers::Beat(One, "silent") && FServers::Hold(One, "late"));
 			FServers::Join(One, "silent anew");
 			CHECK_EQ(World.Listed(), (FStrings{"late", "soon", "beats", "holds", "silent anew"}));
-			// Who holds the first place lives, too.
+			// Who was told that it is the Dom lives, too.
 			Set("late", TwoHours);
 			CHECK(FServers::Hold(One, "late"));
 			FServers::RemoveSilent(*World.Two);
 			CHECK_EQ(World.Listed().size(), size_t{5});
 		});
-		Run("storage: a server held by an open transaction is not taken out though it is silent, nobody else is first, and it goes on afterwards", []
+		Run("storage: a Dom held by an open transaction is not taken out though it is silent, nobody else is it, and it goes on afterwards", []
 		{
 			for (const bool bSaves : {true, false})
 			{
@@ -2975,7 +2975,7 @@ namespace
 	void ServerListOnPostgresTests()
 	{
 		using FServers = FServersStored;
-		Run("storage: whoever joins the servers waits for the one that holds the first place", []
+		Run("storage: whoever joins the servers waits for the Dom that plans", []
 		{
 			if (!OnPostgres())
 			{
@@ -2995,7 +2995,7 @@ namespace
 			Joining.join();
 			CHECK_EQ(World.Listed(), (FStrings{"one", "two"}));
 		});
-		Run("storage: two servers are never both first, also in a database whose transactions go by what stood when they began", []
+		Run("storage: there are never two Doms among the servers, also in a database whose transactions go by what stood when they began", []
 		{
 			if (!OnPostgres())
 			{

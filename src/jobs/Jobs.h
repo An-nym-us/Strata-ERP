@@ -62,7 +62,7 @@ namespace Strata::Core::Jobs
 	std::string NotSchedulable();
 
 	// Makes a job out of every scheduled action that is due, unless the one before it is not over yet. `Swarm`: this server's
-	// place among those of the database, of which the first alone plans; none for tests and scripts, which plan by themselves.
+	// place among those of the database, of which the Dom alone plans; none for tests and scripts, which plan by themselves.
 	void PlanDueActions(std::string& Problems, const FSwarm* Swarm = nullptr);
 	// Whether somebody asked for an action to run at a moment that has come (ir.cron._trigger).
 	bool HasDueTrigger();

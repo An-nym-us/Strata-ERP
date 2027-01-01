@@ -165,7 +165,7 @@ namespace Strata::Core
 
 	// What was noted is asked in the same message, so it takes no journey of its own. Every statement sees what was committed
 	// before it, whatever the database is set to: one that waited for a lock goes by what the one waited for left, and with
-	// what stood when the transaction began, two servers could each take themselves for the first (IStore::HoldFirstPlace).
+	// what stood when the transaction began, two servers could each take themselves for the Dom (IStore::HoldFirstPlace).
 	void FPostgresConnection::Begin()
 	{
 		const FQueryResult Result = TryStatement("BEGIN ISOLATION LEVEL READ COMMITTED; EXECUTE strata_noted");

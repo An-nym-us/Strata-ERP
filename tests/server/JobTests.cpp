@@ -2557,7 +2557,7 @@ namespace
 
 	void SeveralServersTests()
 	{
-		Run("jobs: of several servers the one that came first plans what is due, and the next once it left; a script plans by itself", []
+		Run("jobs: of several servers the Dom alone plans what is due, and the first Sub once it left; a script plans by itself", []
 		{
 			const FJobWorld World;
 			Core::FSwarm First(AnHour);
@@ -2577,7 +2577,7 @@ namespace
 			ActionDue(MakeAction());
 			CHECK_EQ(PlanAs(nullptr), int64_t{4});
 		});
-		Run("jobs: a server that freezes while it plans loses what it had begun, and the next one plans that very action", []
+		Run("jobs: a Dom that freezes while it plans loses what it had begun, and the next Dom plans that very action", []
 		{
 			if (!OnPostgres())
 			{
@@ -2614,7 +2614,7 @@ namespace
 			{ return HowManyStandStill() == 0; });
 			if (!bEnded)
 			{
-				throw std::runtime_error("the server that stands still was not ended");
+				throw std::runtime_error("the Dom that stands still was not ended");
 			}
 			CHECK_EQ(PlanAs(&Second), int64_t{0}); // it still counts as one that lives
 			AsSystem([&](FEnv& Env)
@@ -2627,7 +2627,7 @@ namespace
 			CHECK_ERROR("", FEnv(Frozen.get()).Commit());
 			CHECK_EQ(JobsIn(), int64_t{1});
 		});
-		Run("jobs: a server holds the first place in the very transaction that plans, until the job is saved", []
+		Run("jobs: the Dom holds the first place in the very transaction that plans, until the job is saved", []
 		{
 			const FJobWorld World;
 			Core::EndServersIdleAfter(0);
@@ -2646,7 +2646,7 @@ namespace
 			CHECK_EQ(PlanAs(&First), int64_t{1});
 			CHECK_EQ(ServersNow(), FStrings{Both.at(0)});
 		});
-		Run("jobs: a server's threads plan only once it is the first of the servers, and leave none behind when they end", []
+		Run("jobs: the threads of a Sub plan nothing until it is the Dom, and leave no server behind when they end", []
 		{
 			const FJobWorld World;
 			const st_id Action = MakeAction();

@@ -1111,7 +1111,7 @@ namespace Strata::Core
 				LimitIdling();
 				return HasChanged(Statements.RunPrepared("UPDATE strata_server SET last_beat = clock_timestamp() WHERE mark = $1", ServerParams(Mark), "saying that the server lives"));
 			}
-			// review: that no two transactions are ever both told yes. Whoever was told yes holds its row, so nobody can take that out
+			// review: that there are never two Doms, both told yes. Whoever was told yes holds its row, so nobody can take that out
 			// before its transaction ends, and until then every other server sees a row before its own; none is ever added before one
 			// that is there (JoinServers)
 			bool HoldFirstPlace(const std::string& Mark) override

@@ -329,7 +329,7 @@ namespace Strata::Server
 			TryJobInside([](std::string&)
 			{ Core::Auth::SendForgotLinks(); });
 			// Here, and by no other thread: a server that cannot plan, as it changes its apps, was left behind or hangs, is not to say
-			// that it lives, and loses its place to the next one.
+			// that it lives, and loses its place: were it the Dom, nobody would plan.
 			TryJobInside([this](std::string&)
 			{ Swarm.Beat(InSystemTransaction); });
 			bool bAsked = false;

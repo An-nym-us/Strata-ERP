@@ -1,5 +1,7 @@
 // The servers that work with one database: each says every few seconds that it lives, and the one that has been there longest
-// plans what is scheduled. The list of them is the database's own (IStore::JoinServers).
+// plans what is scheduled. The list of them is the database's own (IStore::JoinServers). Their two roles:
+// Dom, Directs Other Machines: the server that holds the first place and plans the scheduled actions.
+// Sub, Serves Until Bumped: every other server; it moves up when those before it are gone.
 #pragma once
 
 #include "storage/Store.h"
@@ -25,10 +27,10 @@ namespace Strata::Core
 		// those that are silent, once this one has beaten for so long without a gap: after the database was away for a while, all
 		// have had the time to beat again by then, and keep their places.
 		void Beat(const FInTransaction& InTransaction);
-		// Whether this server is the one that plans, and stays it until the transaction open on `Store` ends. To be asked first in
-		// that transaction, and in every one that plans: nobody remembers it.
+		// Whether this server is the Dom, and stays it until the transaction open on `Store` ends. To be asked first in that
+		// transaction, and in every one that plans: nobody remembers it.
 		[[nodiscard]] bool HoldFirstPlace(IStore& Store) const;
-		// This server stops: the next one plans at once.
+		// This server stops. When it was the Dom, the first Sub is it at once.
 		void Leave(const FInTransaction& InTransaction);
 
 	private:

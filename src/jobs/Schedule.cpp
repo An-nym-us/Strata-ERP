@@ -81,7 +81,7 @@ namespace Strata::Core::Jobs
 
 		// Makes the job of one action that is due. The row is kept to this server meanwhile. When it is somebody else's, another
 		// server is planning it, or a person changes it in a save that stays open: it is left for the next look (521). False when
-		// this server is not the one that plans: nothing was done.
+		// this server is a Sub: nothing was done.
 		// review: nothing is asked or changed in this transaction before the first place is held
 		bool PlanAction(st_id Id, const FSwarm* Swarm)
 		{
