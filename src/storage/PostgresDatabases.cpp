@@ -272,13 +272,14 @@ namespace Strata::Core
 			}
 		}
 		// review: a connection that acts on a database by its name after its number was asked. When this computer goes away,
-		// PostgreSQL has to notice it here before it notices it on the connection that holds the turn (WhileHeld, 30 seconds
-		// and more), so that no DROP is still waiting for its lock when another server has the turn. A database that another
-		// holds for long (a copy made from it) is not waited for without end. Whether the program is still there is not asked
-		// while a statement runs (client_connection_check_interval): a DROP ended in the middle leaves the database half removed.
+		// PostgreSQL has to notice it here (within seconds, as on every FPostgresConnection) before it notices it on the connection
+		// that holds the turn (WhileHeld, 30 seconds and more), so that no DROP is still waiting for its lock when another server
+		// has the turn. A database that another holds for long (a copy made from it) is not waited for without end. Whether the
+		// program is still there is not asked while a statement runs (client_connection_check_interval): a DROP ended in the
+		// middle leaves the database half removed.
 		void PrepareToChange(FPostgresConnection& Connection)
 		{
-			Connection.RunStatement("SET lock_timeout = '20s'; SET tcp_keepalives_idle = 5; SET tcp_keepalives_interval = 3; SET tcp_keepalives_count = 3", "preparing to change a database"); // untested: a network that fails, or a lock held for long
+			Connection.RunStatement("SET lock_timeout = '20s'", "preparing to change a database"); // untested: a lock held for long
 		}
 	} // namespace
 

@@ -138,6 +138,14 @@ namespace
 		{
 			return On(Sal, "tonce.order", "read", {{"ids", {Id}}, {"fields", {"name", "weight", "partner_id", "about", "line_ids"}}}).Body.at("records").at(0);
 		}
+		// What answers a save that was kept when it was asked before: what the first answer said, and that.
+		static FJsonDoc KeptBefore(const FRemote& First)
+		{
+			CHECK(!First.Body.contains("kept_before"));
+			FJsonDoc Out = First.Body;
+			Out["kept_before"] = true;
+			return Out;
+		}
 		// The command that makes a line.
 		static FJsonDoc Line(const std::string& Name)
 		{
@@ -174,7 +182,7 @@ namespace
 
 	void TwiceTests()
 	{
-		Run("save once: the same create sent twice makes one record with its lines once, and is answered alike", []
+		Run("save once: the same create sent twice makes one record with its lines once, and the second answer says so", []
 		{
 			const FOnceWorld World;
 			const std::string SaveId = World.NewId();
@@ -184,7 +192,10 @@ namespace
 			CHECK_EQ(First.Status, 200);
 			CHECK_EQ(Second.Status, 200);
 			CHECK(First.Body.at("id").get<st_id>() > 0);
-			CHECK_EQ(Second.Body, First.Body);
+			CHECK_EQ(Second.Body, FOnceWorld::KeptBefore(First));
+			// Other values by now change nothing of it: the answer is what tells the page.
+			CHECK_EQ(World.Create(SaveId, {{"name", "Newer"}}).Body, Second.Body);
+			CHECK_EQ(World.Read(First.Body.at("id").get<st_id>()).at("name"), FJsonDoc("New"));
 			CHECK_EQ(CountOf("tonce.order"), int64_t{1});
 			CHECK_EQ(CountOf("tonce.line"), int64_t{2});
 			// Another id is another save, and without one each is made, as ever.
@@ -202,18 +213,28 @@ namespace
 		{
 			const FOnceWorld World;
 			const st_id Id = World.Order({"old"}).first;
-			const FJsonDoc Body{{"ids", {Id}},
-			                    {"values", {{"name", "New"}, {"line_ids", {FOnceWorld::Line("one"), FOnceWorld::Line("two")}}}},
-			                    {"was", {{"name", "Old"}}},
-			                    {"save_id", {{"model", "tonce.line"}, {"id", World.NewId("tonce.line")}}}};
+			FJsonDoc Body{{"ids", {Id}},
+			              {"values", {{"name", "New"}, {"line_ids", {FOnceWorld::Line("one"), FOnceWorld::Line("two")}}}},
+			              {"was", {{"name", "Old"}}},
+			              {"save_id", {{"model", "tonce.line"}, {"id", World.NewId("tonce.line")}}}};
 			const FRemote First = World.Write(Body);
 			const FRemote Second = World.Write(Body);
 			CHECK_EQ(First.Status, 200);
 			CHECK_EQ(First.Body, FJsonDoc({{"ok", true}}));
 			CHECK_EQ(Second.Status, 200);
-			CHECK_EQ(Second.Body, First.Body);
+			CHECK_EQ(Second.Body, FOnceWorld::KeptBefore(First));
+			// With the new lines taken out again the page still learns of it by that id, and nothing is changed.
+			Body["values"] = {{"name", "Newer"}};
+			Body["again"] = true;
+			CHECK_EQ(World.Write(Body).Body, Second.Body);
 			CHECK_EQ(World.Read(Id).at("name"), FJsonDoc("New"));
 			CHECK_EQ(CountOf("tonce.line"), int64_t{3});
+			// Where no save with the id was kept, it goes like any that comes again.
+			Body["save_id"]["id"] = World.NewId("tonce.line");
+			Body["was"] = {{"name", "New"}};
+			CHECK_EQ(World.Write(Body).Body, First.Body);
+			CHECK_EQ(World.Write(Body).Body, First.Body);
+			CHECK_EQ(World.Read(Id).at("name"), FJsonDoc("Newer"));
 		});
 
 		Run("save once: a write that says it comes again finds what it gave and the lines it deleted gone; any other is told of both", []
@@ -348,7 +369,8 @@ namespace
 				{ return World.Create(SaveId, {{"name", "New"}, {"line_ids", {FOnceWorld::Line("one")}}}); });
 				CHECK_EQ(First.Status, 200);
 				CHECK_EQ(Second.Status, 200);
-				CHECK_EQ(First.Body, Second.Body);
+				CHECK_EQ(First.Body.at("id"), Second.Body.at("id"));
+				CHECK(First.Body.contains("kept_before") != Second.Body.contains("kept_before"));
 				CHECK_EQ(CountOf("tonce.order"), int64_t{1 + Nth});
 				const auto [Changed, Again] = AtOnce([&]
 				{ return World.Write({{"ids", {Order}}, {"values", {{"name", "New " + std::to_string(Nth)}, {"line_ids", {FOnceWorld::Line("more")}}}}, {"was", {{"name", World.Read(Order).at("name")}}}, {"save_id", LinesId}}); });
@@ -392,7 +414,8 @@ namespace
 				*GAfterMade = nullptr;
 				CHECK_EQ(First.Status, bFirstFails ? 422 : 200);
 				CHECK_EQ(Second.Status, 200);
-				CHECK(bFirstFails || First.Body == Second.Body);
+				CHECK_EQ(Second.Body.contains("kept_before"), !bFirstFails);
+				CHECK(bFirstFails || Second.Body == FOnceWorld::KeptBefore(First));
 				CHECK_EQ(CountOf("tonce.order"), Before + 1);
 			}
 		});
@@ -427,7 +450,7 @@ namespace
 			CHECK_EQ(World.Read(Id).at("name"), FJsonDoc("New"));
 		});
 
-		Run("save once: in the storage an id that NewId gave is taken by one row, and a second with it is a clash", []
+		Run("save once: in the storage an id that NewId gave is taken by one row, and a second with it is refused as any value that is taken", []
 		{
 			const FOnceWorld World;
 			st_id Id = 0;
@@ -437,21 +460,16 @@ namespace
 				Id = Store.NewId("tonce_bare");
 				CHECK(Store.NewId("tonce_bare") != Id);
 			});
-			const auto Add = [&](const FEnv& Env, bool bCertain)
-			{ CHECK_EQ(Core::Owner(Env.Raw())->Store().Insert("tonce_bare", {{"name", Core::FVal::OfStr("x")}}, {.bCertain = bCertain, .Links = {}, .Id = Id}), Id); };
-			const auto AddAtOnce = [&](const FEnv& Env)
-			{ Add(Env, false); };
-			const std::string Clash(Core::RefusalWords("40001"));
-			CHECK_EQ(InTheSameMoment(AddAtOnce, AddAtOnce), Clash);
-			const auto AddLater = [&]
+			const auto Add = [&](bool bCertain)
 			{
 				AsSystem([&](const FEnv& Env)
 				{
-					Add(Env, true);
+					CHECK_EQ(Core::Owner(Env.Raw())->Store().Insert("tonce_bare", {{"name", Core::FVal::OfStr("x")}}, {.bCertain = bCertain, .Links = {}, .Id = Id}), Id);
 					Env.Commit();
 				});
 			};
-			CHECK_ERROR(Clash, AddLater());
+			Add(true);
+			CHECK_ERROR(std::string(Core::RefusalWords("23505")), Add(false)); // and not 40001, for which the request would be done again
 			CHECK_EQ(CountOf("tonce.bare"), int64_t{1});
 		});
 	}
@@ -468,7 +486,7 @@ namespace
 			CHECK_EQ(CountOf("tonce.order"), int64_t{0});
 			const FRemote Made = World.Create(SaveId, {{"name", "New"}});
 			CHECK_EQ(Made.Status, 200);
-			CHECK_EQ(World.Create(SaveId, {{"name", "New"}}).Body, Made.Body);
+			CHECK_EQ(World.Create(SaveId, {{"name", "New"}}).Body, FOnceWorld::KeptBefore(Made));
 			CHECK_EQ(CountOf("tonce.order"), int64_t{1});
 		});
 
@@ -481,7 +499,7 @@ namespace
 			const FRemote Made = World.Create(After, {{"name", "New"}});
 			CHECK_EQ(Made.Status, 200);
 			CHECK_EQ(World.Read(Made.Body.at("id").get<st_id>()).at("name"), FJsonDoc("New"));
-			CHECK_EQ(World.Create(After, {{"name", "New"}}).Body, Made.Body);
+			CHECK_EQ(World.Create(After, {{"name", "New"}}).Body, FOnceWorld::KeptBefore(Made));
 			CHECK_EQ(CountOf("tonce.order"), int64_t{2});
 			const std::string Before = World.NewId();
 			*GBeforeMade = Once([](const FEnv& Env)
@@ -501,7 +519,7 @@ namespace
 				*GBeforeMade = Once(std::move(Work));
 				const FRemote Made = World.Create(SaveId, {{"name", "New"}});
 				CHECK_EQ(Made.Status, 200);
-				CHECK_EQ(World.Create(SaveId, {{"name", "New"}}).Body, Made.Body); // the one that was answered has the id
+				CHECK_EQ(World.Create(SaveId, {{"name", "New"}}).Body, FOnceWorld::KeptBefore(Made)); // the one that was answered has the id
 				CHECK_EQ(CountOf("tonce.order"), Before + 1);
 			};
 			MadeWhile([](const FEnv& Env)
@@ -524,7 +542,7 @@ namespace
 			const int64_t Before = CountOf("tonce.order");
 			const FRemote Made = World.Create(SaveId, {{"name", "New"}});
 			CHECK_EQ(Made.Status, 200);
-			CHECK_EQ(World.Create(SaveId, {{"name", "New"}}).Body, Made.Body);
+			CHECK_EQ(World.Create(SaveId, {{"name", "New"}}).Body, FOnceWorld::KeptBefore(Made));
 			CHECK_EQ(CountOf("tonce.order"), Before + 2);
 		});
 
@@ -550,14 +568,14 @@ namespace
 			const std::string BareId = World.NewId("tonce.bare");
 			const FRemote Bare = World.Create(BareId, {{"name", "x"}}, "tonce.bare");
 			CHECK_EQ(Bare.Status, 200);
-			CHECK_EQ(World.Create(BareId, {{"name", "x"}}, "tonce.bare").Body, Bare.Body);
+			CHECK_EQ(World.Create(BareId, {{"name", "x"}}, "tonce.bare").Body, FOnceWorld::KeptBefore(Bare));
 			CHECK_EQ(CountOf("tonce.bare"), int64_t{1});
 
 			const std::string ParcelId = World.NewId("tonce.parcel");
 			const FJsonDoc Parcel{{"label", "P"}, {"name", "Its order"}};
 			const FRemote Made = World.Create(ParcelId, Parcel, "tonce.parcel");
 			CHECK_EQ(Made.Status, 200);
-			CHECK_EQ(World.Create(ParcelId, Parcel, "tonce.parcel").Body, Made.Body);
+			CHECK_EQ(World.Create(ParcelId, Parcel, "tonce.parcel").Body, FOnceWorld::KeptBefore(Made));
 			CHECK_EQ(CountOf("tonce.parcel"), int64_t{1});
 			CHECK_EQ(CountOf("tonce.order"), int64_t{1});
 			CHECK_EQ(On(World.Sal, "tonce.parcel", "read", {{"ids", {Made.Body.at("id")}}, {"fields", {"name"}}}).Body.at("records").at(0).at("name"), FJsonDoc("Its order"));
@@ -588,7 +606,7 @@ namespace
 				FJsonDoc WithId = Plain;
 				WithId["save_id"] = World.NewId();
 				const FJsonDoc Answer = AskAs(World.Sal, "POST", Path, FJsonDoc::array({Call(WithId), Call(Plain), Call(WithId), Call(Plain)})).Body;
-				CHECK_EQ(Answer.at(0).at("result"), Answer.at(2).at("result"));
+				CHECK_EQ(Answer.at(2).at("result"), FJsonDoc({{"id", Answer.at(0).at("result").at("id")}, {"kept_before", true}}));
 				CHECK(Answer.at(0).at("result") != Answer.at(1).at("result"));
 				CHECK(Answer.at(3).contains("result"));
 				CHECK_EQ(CountOf("tonce.order"), Before + 5);

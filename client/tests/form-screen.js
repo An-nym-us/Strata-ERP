@@ -16,7 +16,7 @@ export const componentFile = new URL('../src/forms/FormView.vue', import.meta.ur
 
 const FormView = await loadComponent(componentFile, {
   'vue-router': moduleOf(`
-    export const RouterLink = {}
+    export const RouterLink = { render: () => null }
     export function useRoute() { return globalThis.__form.route }
     export function useRouter() { return globalThis.__form.router }
     export function onBeforeRouteLeave(guard) { globalThis.__form.leave = guard }

@@ -107,6 +107,18 @@ test('a 409 ChangedMeanwhile keeps the typed values and shows theirs, mine and w
   }
 })
 
+test('whoever leaves a form with changes that clash stays on it, with what was typed', async () => {
+  const { app, state, form } = await openForm({ record: original, clash: { theirs: { name: 'Theirs' }, by: null } })
+  try {
+    form.setValue('name', 'Mine')
+    assert.equal(await globalThis.__form.leave(), false)
+    assert.ok(state.clash)
+    assert.equal(form.values.name, 'Mine')
+  } finally {
+    app.unmount()
+  }
+})
+
 test('Keep mine clears the field and the next save sends was as theirs, so a third save is still caught', async () => {
   const clash = { theirs: { name: 'Theirs' }, by: { id: 2, name: 'Ada' } }
   const { app, state, form, server } = await openForm({ record: original, clash })

@@ -42,7 +42,8 @@ namespace Strata::Server
 	FJson DoNewId(const FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// {"values", "save_id"?}: makes a record and gives its "id"; given a list of values, makes them together, all or none, and
-	// gives their "ids". For whoever may create the model's records.
+	// gives their "ids". For whoever may create the model's records. A save whose "save_id" was kept when it was asked before is
+	// not made again, whatever values it brings now: beside the answer stands "kept_before": true, here and in DoWrite.
 	FJson DoCreate(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// The same values for several records, or, as "each", its own for each of them: all of it or nothing. A save that makes lines

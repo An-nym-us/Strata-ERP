@@ -715,15 +715,11 @@ namespace Strata::Core
 			st_id Insert(const std::string& Table, const FRow& Row, const FInsertHint& Hint) override
 			{
 				const st_id Id = Hint.Id != 0 ? Hint.Id : NewId(Table);
-				auto Lock = HoldStoreLock();
-				if (Hint.Id != 0)
-				{ // who adds the same row at this moment is waited for, as in PostgreSQL
-					KeepRow(Lock, Table, Id);
-				}
+				const auto Lock = HoldStoreLock();
 				FMemoryTable& TableData = Shared->Tables.Table(Table);
 				if (TableData.Rows.contains(Id))
 				{
-					throw FStoreRefusal("40001", "");
+					throw FStoreRefusal("23505", Table + "_pkey"); // as PostgreSQL refuses it
 				}
 				PlaceRow(Table, TableData, Id, Row);
 				return Id;

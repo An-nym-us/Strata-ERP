@@ -87,6 +87,8 @@ export default {
     // A save the server refused because somebody saved since: { message, by, theirs: { field: value } }.
     // The fields keep what was typed here until the person chooses theirs or mine for each.
     const clash = ref(null)
+    // The answer that told of it: a save no answer had come to was kept, and the form has other values by now. They stay in it.
+    const earlier = ref(null)
     const live = useLive()
     let leaving = false
     const may = offered(arch, screens.may) // what the user may do with these records, and the form offers
@@ -144,9 +146,13 @@ export default {
       return fields[name].type === 'one2many'
     }
 
+    const saves = savesOfForm()
+    onBeforeUnmount(saves.stop)
+    // A field of a record that is there which was put back to what it was, after a save that may have been kept: a change all the same.
+    const isPutBack = (name) => Boolean(form.id) && saves.isUnsure() && chosen.has(name)
     const dirty = computed(() => {
       void form.touched
-      if (names.some((name) => !isOne2many(name) && !sameValue(form.values[name], (form.id ? original : begun)[name], fields[name]))) {
+      if (names.some((name) => !isOne2many(name) && (isPutBack(name) || !sameValue(form.values[name], (form.id ? original : begun)[name], fields[name])))) {
         return true
       }
       return Object.keys(form.lines).some((name) => lineCommands(form, name).length > 0)
@@ -161,14 +167,13 @@ export default {
       form.busy = on
     }
     const reads = questions()
-    const saves = savesOfForm()
-    onBeforeUnmount(saves.stop)
     let shown = false // read once already: a later read is a re-read
     async function load(mine) { // `mine`: for what the person changed themselves
       const isWanted = reads.begin()
       setBusy(true)
       newer.value = null
       clash.value = null
+      earlier.value = null
       live.begin()
       const wasTyped = !shown || dirty.value
       await attempt(async () => {
@@ -230,7 +235,7 @@ export default {
 
     function changes() {
       const lines = names.filter(isOne2many).map((name) => [name, lineCommands(form, name)])
-      return { ...changedValues(form.values, original, fields, names, form.id ? undefined : new Set([...chosen, ...fromLink.value])), ...Object.fromEntries(lines.filter(([, commands]) => commands.length)) }
+      return { ...changedValues(form.values, original, fields, names, new Set(form.id ? names.filter(isPutBack) : [...chosen, ...fromLink.value])), ...Object.fromEntries(lines.filter(([, commands]) => commands.length)) }
     }
 
     // One save at a time: a second press, or leaving while one is under way, waits for that one, so
@@ -258,6 +263,10 @@ export default {
         }
         return {}
       } catch (problem) {
+        if (problem.kept) {
+          earlier.value = problem.kept
+          return null
+        }
         if (problem.kind === 'ChangedMeanwhile') {
           showClash(problem)
           return null
@@ -306,7 +315,7 @@ export default {
       await attempt(async () => {
         const made = await send(changes())
         if (!made) {
-          clashed = clash.value !== null
+          clashed = clash.value !== null || earlier.value !== null
           return
         }
         const first = !form.id
@@ -370,6 +379,11 @@ export default {
       save().finally(() => {
         anyway = false
       })
+    }
+    // The way to the record of that earlier save, which opens beside this form: what was typed here can be read meanwhile.
+    const placeOfEarlier = () => {
+      const id = form.id || earlier.value.id
+      return inWindow ? routeOf({ action: model, record: id, links: [], from: null }) : routeOf(form.id ? props.trail : withRecord(props.trail, id), query)
     }
     // What the server said changed since this form was read: each field keeps what was typed here,
     // the panel shows theirs and mine, and the person chooses for each field or for all.
@@ -671,7 +685,8 @@ export default {
     // Leaving a record with changes saves them, as Odoo does. What cannot be saved (a field
     // still empty, a refusal) keeps the person on it, told why; Discard is how changes are dropped. A new record nobody
     // typed in is not saved, whatever it was given to start with; one a link filled in is asked about first.
-    const guard = async () => leaving || !dirty.value || form.locked || (fromLink.value.length ? settleUnsaved(() => save(false)) : save(false))
+    // The router stays for `false` alone, and a save that leaves the person a choice gives nothing.
+    const guard = async () => leaving || !dirty.value || form.locked || Boolean(await (fromLink.value.length ? settleUnsaved(() => save(false)) : save(false)))
     if (!inWindow) {
       onBeforeRouteLeave(guard)
       onBeforeRouteUpdate((to, from) => sameScreen(to, from) || guard()) // Back to the same address (sheets.js): the form stays, with what was typed
@@ -692,7 +707,7 @@ export default {
     }
 
     expose({ dirty, form })
-    return { boxed, foot, ViewNode: partFor('FormNode', FormNode), keepAndClose, live: live.state, newer, showNewer, linkNote, accessNote, losing, saveAnyway, clash, clashFields, keepMine, takeTheirs, keepAllMine, takeAllTheirs, arch, form, version, missing, dirty, title, may, state, gear, overflow, unsaved, inBar, placeOf, mayAdd, device, settled, save, discard, remove, back, another, around, place, step, formatNumber, t }
+    return { boxed, foot, ViewNode: partFor('FormNode', FormNode), keepAndClose, live: live.state, newer, showNewer, linkNote, accessNote, losing, saveAnyway, earlier, placeOfEarlier, clash, clashFields, keepMine, takeTheirs, keepAllMine, takeAllTheirs, arch, form, version, missing, dirty, title, may, state, gear, overflow, unsaved, inBar, placeOf, mayAdd, device, settled, save, discard, remove, back, another, around, place, step, formatNumber, t }
   },
 }
 </script>
@@ -756,6 +771,7 @@ export default {
         </div>
       </div>
     </div></transition>
+    <transition name="news"><div v-if="earlier && !missing" class="newer" role="alert"><span>{{ t('Your earlier save went through. What you typed after it is not saved yet: open the record and add it.') }}</span><RouterLink class="btn primary" :to="placeOfEarlier()" target="_blank">{{ t('Open the record') }}</RouterLink></div></transition>
     <transition name="news"><div v-if="linkNote" class="from-link newer" role="alert"><span>{{ linkNote }}</span></div></transition>
     <transition name="news"><div v-if="accessNote && !missing" class="losing-access newer" role="alert"><span>{{ accessNote }}</span></div></transition>
     <DialogBox v-if="losing" question :title="t('Take away your own access?')" @close="losing = ''">

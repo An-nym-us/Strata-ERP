@@ -533,7 +533,13 @@ namespace Strata::Server
 			return Out;
 		}
 		const FSaveOnce Once(ClientRequest, RequirePointed(Model), In.value("save_id", FJson()));
-		Out["id"] = Once.WasKept() ? Once.KeptId() : Base::Create(ClientRequest.All(Model), ValsFrom(ClientRequest, Model, In["values"], "\"values\"")).Id();
+		if (Once.WasKept())
+		{
+			Out["id"] = Once.KeptId();
+			Out["kept_before"] = true;
+			return Out;
+		}
+		Out["id"] = Base::Create(ClientRequest.All(Model), ValsFrom(ClientRequest, Model, In["values"], "\"values\"")).Id();
 		return Out;
 	}
 
@@ -569,6 +575,7 @@ namespace Strata::Server
 		if (Once.WasKept())
 		{
 			Out["ok"] = true;
+			Out["kept_before"] = true;
 			return Out;
 		}
 		const bool bAgain = In.value("again", false);

@@ -101,7 +101,10 @@ namespace Strata::Core
 			std::cerr << "strata database: could not connect: " << Message() << "\n";
 			throw FNoConnection("could not connect to PostgreSQL: the server's log says why");
 		}
-		RunStatement("SET client_min_messages TO warning; SET application_name TO 'strata'; SET search_path TO pg_catalog", "preparing the connection");
+		// The locks of a computer that went away without a word stand until PostgreSQL notices, by default after hours: told to look
+		// sooner, it lets them go within seconds, and a save that is sent again finds them free.
+		// untested: no test takes the power or the network from a computer
+		RunStatement("SET client_min_messages TO warning; SET application_name TO 'strata'; SET search_path TO pg_catalog; SET tcp_keepalives_idle = 5; SET tcp_keepalives_interval = 3; SET tcp_keepalives_count = 3", "preparing the connection");
 	}
 
 	FPostgresConnection::FPostgresConnection(const std::string& Settings, const std::string& Schema, bool bFirst, bool bReads)
@@ -393,9 +396,7 @@ namespace Strata::Core
 			throw FFault(std::string("the database could not carry out ") + Doing);
 		}
 		const char* const Rule = PQresultErrorField(Result, PG_DIAG_CONSTRAINT_NAME);
-		const std::string Broken = (Rule != nullptr) ? Rule : "";
-		// A table gives each id once: a row that has the same one was made by the same save, asked twice (FInsertHint::Id).
-		throw FStoreRefusal(Broken.ends_with("_pkey") ? "40001" : SqlState, Broken);
+		throw FStoreRefusal(SqlState, (Rule != nullptr) ? Rule : "");
 	}
 
 	std::string FPostgresConnection::SealedPassword(const std::string& User, const std::string& Password)
