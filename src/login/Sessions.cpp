@@ -173,7 +173,7 @@ namespace Strata::Core::Auth
 			return Who;
 		}
 		const bool bSetUp = !Session.Related("passkey_id").IsEmpty() || !TwoFactor::MustSetUp(SystemLogin.Env, User.Id()); // a passkey is a second step itself
-		Who = FWho{.Uid = User.Id(), .bMustChange = User.Get("must_change_password").AsBool(), .bMustSetUp = !bSetUp, .bKey = false, .bNoted = false, .Companies = {}};
+		Who = FWho{.Uid = User.Id(), .bMustChange = User.Get("must_change_password").AsBool(), .bMustSetUp = !bSetUp, .bKey = false, .bNoted = false, .bJustSaved = false, .Companies = {}};
 		const FValue Kept = Session.Get("companies");
 		if (!Kept.IsNull())
 		{ // written by KeepCompanies alone: a list of ids

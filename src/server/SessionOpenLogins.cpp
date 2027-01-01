@@ -59,7 +59,7 @@ namespace Strata::Server::Session
 	void AddOpenLoginRoutes(FRoutes& Routes)
 	{
 		Routes["logins"] = {.Get = OwnLogins, .Post = nullptr};
-		Routes["logins/of"] = {.Get = nullptr, .Post = LoginsOfAnother};
+		Routes["logins/of"] = {.Get = nullptr, .Post = LoginsOfAnother, .bPostOnlyReads = true};
 		Routes["logins/end"] = {.Get = nullptr, .Post = EndLogin};
 	}
 

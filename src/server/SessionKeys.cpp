@@ -89,7 +89,7 @@ namespace Strata::Server::Session
 	void AddKeyRoutes(FRoutes& Routes)
 	{
 		Routes["apikeys"] = {.Get = OwnKeys, .Post = MakeKey, .Who = FRoute::EWho::Session, .WhoGets = FRoute::EWho::AnyWay};
-		Routes["apikeys/of"] = {.Get = nullptr, .Post = KeysOfAnother};
+		Routes["apikeys/of"] = {.Get = nullptr, .Post = KeysOfAnother, .bPostOnlyReads = true};
 		Routes["apikeys/revoke"] = {.Get = nullptr, .Post = RevokeKey};
 	}
 

@@ -42,7 +42,7 @@ namespace Strata::Core::Auth
 			{
 				return {};
 			}
-			return FWho{.Uid = User.Id(), .bMustChange = false, .bMustSetUp = false, .bKey = true, .bNoted = false, .Companies = {}};
+			return FWho{.Uid = User.Id(), .bMustChange = false, .bMustSetUp = false, .bKey = true, .bNoted = false, .bJustSaved = false, .Companies = {}};
 		}
 		return {};
 	}

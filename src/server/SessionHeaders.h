@@ -10,7 +10,7 @@ namespace Strata::Server::Session
 {
 	inline constexpr size_t LongestSecret = 1024; // a login, password or token longer than this is not one
 
-	// The session's cookie is for /api only and is never shown to scripts; the device cookie
+	// The session's cookie is for /api only and is never shown to scripts, as is the one that says something was just saved; the device cookie
 	// goes to the session routes alone, the database manager's to its own. SameSite=Strict: no other site's page can make a
 	// browser send them.
 	// Over an encrypted connection their names say so ("__Secure-session_id"): a browser takes such a cookie from
@@ -39,6 +39,10 @@ namespace Strata::Server::Session
 		[[nodiscard]] std::string ManagerToken() const; // of the database manager's: this browser entered before
 		// The word in the address the database manager is opened with on the server's own computer.
 		[[nodiscard]] std::string ManagerKey() const;
+		// Whether this browser saved something less than Live::MayBeMissing ago, at whichever server of the database. Whoever makes
+		// it up is answered by the main database, as everybody is without others.
+		[[nodiscard]] bool HasJustSaved() const;
+		[[nodiscard]] std::string JustSavedCookie() const; // what says so, as a Set-Cookie header
 		// The cookies as a Set-Cookie header gives them, for so many seconds.
 		[[nodiscard]] std::string SessionCookie(const std::string& Token, int64_t Seconds) const;
 		[[nodiscard]] std::string DeviceCookie(const std::string& Token, int64_t Seconds) const;

@@ -2,6 +2,7 @@
 #include "server/SessionHeaders.h"
 #include "access/PublicDemo.h"
 #include "basics/Values.h"
+#include "live/ChangeLog.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -17,6 +18,7 @@ namespace Strata::Server::Session
 		constexpr const char* DeviceName = "strata_device";
 		constexpr const char* ManagerKeyName = "strata_manager"; // client/src/databases/manager-key.js writes it
 		constexpr const char* ManagerName = "strata_manager_device";
+		constexpr const char* JustSavedName = "strata_just_saved";
 	} // namespace
 
 	std::string FSentHeaders::Of(const char* Name) const
@@ -81,6 +83,16 @@ namespace Strata::Server::Session
 	std::string FSentHeaders::ManagerCookie(const std::string& Token, int64_t Seconds) const
 	{
 		return Cookie(ManagerName, Token, "/api/databases", Seconds);
+	}
+
+	bool FSentHeaders::HasJustSaved() const
+	{
+		return !CookieOf(JustSavedName).empty();
+	}
+
+	std::string FSentHeaders::JustSavedCookie() const
+	{
+		return Cookie(JustSavedName, "1", "/api", Live::MayBeMissing.count());
 	}
 
 	std::string FSentHeaders::CookieName(const char* Name) const

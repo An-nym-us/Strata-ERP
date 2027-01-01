@@ -74,11 +74,8 @@ namespace Strata::Core
 			Make("CREATE TABLE IF NOT EXISTS strata_server (number bigint PRIMARY KEY, mark text NOT NULL UNIQUE, last_beat timestamptz NOT NULL)");
 			// The wrong passwords of the last quarter of an hour (IStore::CountWrongPasswords), and the attempts under way. Not logged: no
 			// copy of the database needs them, and after a crash of PostgreSQL's they are forgotten.
-			Make("CREATE UNLOGGED TABLE IF NOT EXISTS strata_wrong_password (key text PRIMARY KEY, wrong double precision NOT NULL, at double precision NOT NULL)");
-			// review: changed only where they are missing: PostgreSQL takes a whole table for itself even to find that a column is there
-			// already, and would let nobody log in for as long as somebody else, a copy being made perhaps, reads it
-			Make("DO $since$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = 'strata_wrong_password'::pg_catalog.regclass AND attname = 'starts') THEN "
-			     "ALTER TABLE strata_wrong_password ADD COLUMN under_way double precision NOT NULL DEFAULT 0, ADD COLUMN starts double precision NOT NULL DEFAULT 0; END IF; END $since$");
+			Make("CREATE UNLOGGED TABLE IF NOT EXISTS strata_wrong_password (key text PRIMARY KEY, wrong double precision NOT NULL, at double precision NOT NULL, "
+			     "under_way double precision[] NOT NULL DEFAULT '{}', starts double precision NOT NULL DEFAULT 0)");
 			// The places that keep the fields' values (IStore::LoadFieldNotes).
 			Make("CREATE TABLE IF NOT EXISTS strata_field_note (table_name text, column_name text, app text NOT NULL, model text NOT NULL, field text NOT NULL, label text NOT NULL, "
 			     "kind text NOT NULL, detail text NOT NULL, gone boolean NOT NULL, PRIMARY KEY (table_name, column_name))");
@@ -107,8 +104,9 @@ namespace Strata::Core
 		}
 		// The locks of a computer that went away without a word stand until PostgreSQL notices, by default after hours: told to look
 		// sooner, it lets them go within seconds, and a save that is sent again finds them free.
-		// untested: no test takes the power or the network from a computer
-		RunStatement("SET client_min_messages TO warning; SET application_name TO 'strata'; SET search_path TO pg_catalog; SET tcp_keepalives_idle = 5; SET tcp_keepalives_interval = 3; SET tcp_keepalives_count = 3", "preparing the connection");
+		// Numbers keep every digit, whatever the role or the database says: an attempt at a login is found again by its moment.
+		// untested: no test takes the power or the network from a computer, and by default no digit is missing
+		RunStatement("SET client_min_messages TO warning; SET extra_float_digits TO 1;SET application_name TO 'strata'; SET search_path TO pg_catalog; SET tcp_keepalives_idle = 5; SET tcp_keepalives_interval = 3; SET tcp_keepalives_count = 3", "preparing the connection");
 	}
 
 	FPostgresConnection::FPostgresConnection(const std::string& Settings, const std::string& Schema, bool bFirst, bool bReads)

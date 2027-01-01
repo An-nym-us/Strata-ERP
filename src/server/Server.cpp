@@ -14,6 +14,7 @@
 #include "basics/Crypto.h"
 #include "basics/WithoutThrowing.h"
 #include "basics/WorkMeasure.h"
+#include "live/ChangeLog.h"
 #include "live/Presence.h"
 #include "login/LoginSlowdown.h"
 #include "login/Passwords.h"
@@ -114,6 +115,7 @@ namespace Strata::Server
 			if (bApps)
 			{
 				Out = ChangeApps(Who, Method, Parts, Body);
+				Live::Changes().NoteSaver(Who.Uid); // the system made the change, and it is theirs; after a mere look the main database is asked, no more
 			}
 			else if (bFiles)
 			{
@@ -237,12 +239,19 @@ namespace Strata::Server
 		const Core::FWorkMeasure Measure{std::chrono::seconds(Core::GWholeRequestSeconds.load())};
 		LimitDemoWriting();
 		FDeprecatedUse Uses;
+		static_cast<void>(Live::TakeSavedHere()); // what this thread did before is not this request's
 		FReply Out = AnswerOrProblem(Method + " " + Path, [&]
 		{
 			Core::FWorkMeasure::AnswerIs(0); // a try before this one is gone, with its answer
 			return Answer(Method, Path, Body, In, bCounted);
 		});
 		Uses.Say(Out, Path);
+		// Also where the request was refused in the end: what an app kept by itself stays kept (told by the change log, where
+		// anybody listens to it). Not for an API key, which keeps no cookies.
+		if (const Session::FSentHeaders Sent(In); Live::TakeSavedHere() && !Sent.SessionToken().empty())
+		{
+			Out.Headers.emplace_back("Set-Cookie", Sent.JustSavedCookie());
+		}
 		return Out;
 	}
 

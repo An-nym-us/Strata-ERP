@@ -381,11 +381,11 @@ namespace
 		{
 			Refuse();
 		}
-		void NoteAttempts(const std::string& /*Key*/, double /*UnderWay*/, double /*Starts*/) override
+		void NoteAttempts(const std::string& /*Key*/, const std::vector<double>& /*UnderWay*/, double /*Starts*/) override
 		{
 			Refuse();
 		}
-		void EndAttempt(const std::string& /*Key*/, bool /*bForget*/) override
+		void EndAttempt(const std::string& /*Key*/, double /*Started*/, bool /*bForget*/) override
 		{
 			Refuse();
 		}

@@ -51,6 +51,11 @@ namespace
 			: First(Clock(), Sleep()), Second(Clock(), Sleep())
 		{
 		}
+		FTwoServers(const FTwoServers&) = delete;
+		FTwoServers& operator=(const FTwoServers&) = delete;
+		FTwoServers(FTwoServers&&) = delete;
+		FTwoServers& operator=(FTwoServers&&) = delete;
+		~FTwoServers() = default;
 		[[nodiscard]] std::function<double()> Clock()
 		{
 			return [this]() noexcept
@@ -97,14 +102,15 @@ namespace
 				CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Wrong), 0.0);
 			}
 		});
-		Run("slowdown: an attempt that was neither wrong nor right forgets nothing and counts for nothing, at any server", []
+		Run("slowdown: an attempt that was neither wrong nor right forgets nothing and is no wrong one, and the next waits from it on, at any server", []
 		{
 			FTwoServers Two;
 			const FTrier Who{.Key = "login\nsal"};
 			CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Wrong), 0.0);
 			CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Wrong), 1.0);
 			CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Half), 2.0);
-			CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Wrong), 0.0); // those two seconds have passed
+			CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Half), 2.0);
+			CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Wrong), 2.0);
 			CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Wrong), 4.0); // three were wrong, not four
 		});
 		Run("slowdown: a network's wrong passwords, and an IPv6 site's, count together at all servers, and a right one forgets none of them", []
@@ -194,15 +200,97 @@ namespace
 		return Out;
 	}
 
-	// An attempt that may start at this moment, at a server that goes before it is over.
-	void LeaveUnderWay(const std::string& Key, double Starts)
+	// Attempts that may start at these moments, at a server that goes before they are over.
+	void LeaveUnderWay(const std::string& Key, const std::vector<double>& Starts)
 	{
 		AsSystem([&](FEnv& Env)
 		{
 			Core::IStore& Store = Core::Owner(Env.Raw())->Store();
 			Store.HoldWrongPasswords(Core::Crypto::Sha256Hex(Key));
-			Store.NoteAttempts(Core::Crypto::Sha256Hex(Key), 1, Starts);
+			Store.NoteAttempts(Core::Crypto::Sha256Hex(Key), Starts, Starts.back());
 			Env.Commit();
+		});
+	}
+
+	// What is left behind by a server that is gone, and what comes too late.
+	void LeftBehindTests()
+	{
+		Run("slowdown: an attempt whose server is gone counts as a wrong one until two minutes after it might start, and no longer", []
+		{
+			FTwoServers Two;
+			const FTrier Who{.Key = "login\nsal"};
+			LeaveUnderWay(Who.Key, {1000});
+			Two.World.Time = 1120; // two minutes, and not longer
+			CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Wrong), 0.0);
+			CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Right), 2.0); // the one that is gone, and the wrong one
+			CHECK_EQ(Two.World.Time, 1122.0);
+			CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Wrong), 0.0);
+			CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Wrong), 1.0); // the wrong one alone
+			CHECK(KeptOf(Who.Key).UnderWay.empty());
+			LeaveUnderWay("login\neva", {Two.World.Time});
+			Two.World.Time += 901;
+			CHECK_EQ(KeptOf("login\neva").UnderWay.size(), size_t{1});
+			CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Wrong), 0.0); // what is over is looked for, and goes
+			CHECK(KeptOf("login\neva").UnderWay.empty());
+			LeaveUnderWay("login\nnia", {Two.World.Time});
+			Two.World.Time -= 1000; // the clock was put back: as if that one had half a minute to wait, and not the thousand seconds
+			CHECK_EQ(Two.WaitOf(Two.First, {.Key = "login\nnia"}, EOutcome::Right), 31.0);
+		});
+		Run("slowdown: twelve attempts left behind make nobody wait after two minutes, however often somebody logs in there meanwhile", []
+		{
+			FTwoServers Two;
+			const FTrier Who{.Key = "login\nsal"};
+			LeaveUnderWay(Who.Key, std::vector<double>(12, 1000));
+			std::vector<double> Waits;
+			for (const double Time : {1001.0, 1031.0, 1061.0, 1091.0, 1121.0, 1151.0})
+			{
+				Two.World.Time = Time;
+				Waits.push_back(Two.WaitOf(Time < 1060 ? Two.First : Two.Second, Who, EOutcome::Right));
+			}
+			CHECK(Waits == (std::vector<double>{29, 29, 29, 29, 0, 0}));
+			CHECK_EQ(SlowedKeys({}), size_t{0});
+			LeaveUnderWay(Who.Key, {1200, 1201, 1290}); // each by its own moment, not by the last one's
+			Two.World.Time = 1321;
+			CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Right), 0.0); // two are left, 31 seconds after the last of them
+			CHECK(KeptOf(Who.Key).UnderWay == (std::vector<double>{1201, 1290}));
+		});
+		Run("slowdown: an end that comes after two minutes, or twice, changes nothing of the attempts of others", []
+		{
+			FTwoServers Two;
+			const FTrier Who{.Key = "login\nsal"};
+			const auto Ends = [&](double Started)
+			{
+				AsSystem([&](FEnv& Env)
+				{
+					Core::Owner(Env.Raw())->Store().EndAttempt(Core::Crypto::Sha256Hex(Who.Key), Started, false);
+					Env.Commit();
+				});
+			};
+			LeaveUnderWay(Who.Key, {1000, 1100});
+			Two.World.Time = 1121;
+			CHECK(Two.First.Check(Who.Key, 0, {}, [&]
+			{
+				CHECK(KeptOf(Who.Key).UnderWay == (std::vector<double>{1100, 1121}));
+				Ends(1000); // it was no longer among them
+				CHECK(KeptOf(Who.Key).UnderWay == (std::vector<double>{1100, 1121}));
+				Ends(1100);
+				Ends(1100);
+				CHECK(KeptOf(Who.Key).UnderWay == std::vector<double>{1121});
+				return EOutcome::Wrong;
+			}) == EOutcome::Wrong);
+			CHECK(KeptOf(Who.Key).UnderWay.empty());
+			CHECK_EQ(KeptOf(Who.Key).Wrong, 1.0);
+			// One that took longer than two minutes is no longer among them when it ends, and a wrong one is counted all the same.
+			CHECK(Two.First.Check(Who.Key, 0, {}, [&]
+			{
+				Two.World.Time += 121;
+				CHECK(Two.Second.Check(Who.Key, 0, {}, []() noexcept
+				{ return EOutcome::Half; }) == EOutcome::Half);
+				CHECK(KeptOf(Who.Key).UnderWay.empty());
+				return EOutcome::Wrong;
+			}) == EOutcome::Wrong);
+			CHECK_EQ(KeptOf(Who.Key).Wrong, 2.0);
+			CHECK(KeptOf(Who.Key).UnderWay.empty());
 		});
 	}
 
@@ -252,7 +340,7 @@ namespace
 					const std::scoped_lock<std::mutex> Lock(Mutex);
 					return Waits.size() == 6;
 				}));
-				CHECK_EQ(KeptOf("login\nnia").UnderWay, 6.0);
+				CHECK_EQ(KeptOf("login\nnia").UnderWay.size(), size_t{6});
 				{
 					const std::scoped_lock<std::mutex> Lock(Mutex);
 					bOpen = true;
@@ -262,7 +350,7 @@ namespace
 			std::ranges::stable_sort(Waits);
 			CHECK(Waits == (std::vector<double>{0, 1, 3, 7, 15, 31}));
 			CHECK_EQ(Wrong.load(), 6);
-			CHECK_EQ(KeptOf("login\nnia").UnderWay, 0.0);
+			CHECK(KeptOf("login\nnia").UnderWay.empty());
 			CHECK_EQ(KeptOf("login\nnia").Wrong, 6.0);
 		});
 		Run("slowdown: a right password at one server forgets the wrong ones before it, and not an attempt under way at another", []
@@ -275,33 +363,11 @@ namespace
 			{
 				CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Right), 4.0); // two wrong ones and this one
 				CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Half), 1.0);  // this one
-				CHECK_EQ(KeptOf(Who.Key).UnderWay, 1.0);
+				CHECK_EQ(KeptOf(Who.Key).UnderWay.size(), size_t{1});
 				return EOutcome::Wrong;
 			}) == EOutcome::Wrong);
 			CHECK_EQ(KeptOf(Who.Key).Wrong, 1.0);
-			CHECK_EQ(KeptOf(Who.Key).UnderWay, 0.0);
-		});
-		Run("slowdown: an attempt whose server is gone counts as a wrong one until a quarter of an hour after the last one there, and no longer", []
-		{
-			FTwoServers Two;
-			const FTrier Who{.Key = "login\nsal"};
-			LeaveUnderWay(Who.Key, 1000);
-			Two.World.Time = 1900; // a quarter of an hour, and not longer
-			CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Wrong), 0.0);
-			CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Right), 2.0); // the one that is gone, and the wrong one
-			CHECK_EQ(KeptOf(Who.Key).UnderWay, 1.0);
-			Two.World.Time += 900.5;
-			CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Wrong), 0.0);
-			CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Wrong), 1.0); // the wrong one alone
-			CHECK_EQ(KeptOf(Who.Key).UnderWay, 0.0);
-			LeaveUnderWay("login\neva", Two.World.Time);
-			Two.World.Time += 901;
-			CHECK_EQ(KeptOf("login\neva").UnderWay, 1.0);
-			CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Wrong), 0.0); // what is over is looked for, and goes
-			CHECK_EQ(KeptOf("login\neva").UnderWay, 0.0);
-			LeaveUnderWay("login\nnia", Two.World.Time);
-			Two.World.Time -= 1000; // the clock was put back: as if that one had half a minute to wait, and not the thousand seconds
-			CHECK_EQ(Two.WaitOf(Two.First, {.Key = "login\nnia"}, EOutcome::Right), 31.0);
+			CHECK(KeptOf(Who.Key).UnderWay.empty());
 		});
 		Run("slowdown: an attempt there is no place for leaves nothing behind, neither a row nor one more under way", []
 		{
@@ -325,7 +391,7 @@ namespace
 				CHECK(!Server->Check("login\nthird", 0, Office, Wrong)); // one network has two places
 				CHECK(!Server->Check("login\nsecond", 0, Office, Wrong));
 				CHECK_EQ(Rows(), Before);
-				CHECK_EQ(KeptOf("login\nsecond").UnderWay, 1.0);
+				CHECK_EQ(KeptOf("login\nsecond").UnderWay.size(), size_t{1});
 			});
 			for (int Nth = 0; Nth < 10; ++Nth)
 			{
@@ -394,7 +460,7 @@ namespace
 			std::ranges::stable_sort(Starts);
 			CHECK(std::ranges::adjacent_find(Starts, [](double One, double Next) noexcept
 			{ return Next - One < 0.999; }) == Starts.end()); // a second apart at the least
-			CHECK_EQ(KeptOf("login\nnia").UnderWay, 0.0);
+			CHECK(KeptOf("login\nnia").UnderWay.empty());
 			CHECK_EQ(First.HoldersOfPlaces() + Second.HoldersOfPlaces() + First.KeysUnderWay() + Second.KeysUnderWay(), size_t{0});
 		});
 	}
@@ -464,7 +530,8 @@ namespace
 			const std::string& Where = Program().Opened;
 			RunByHand(Where, "ALTER TABLE strata_wrong_password ADD CONSTRAINT by_hand CHECK (1 / (wrong - 1) <> 0) NOT VALID"); // the first wrong one cannot be worked out, an attempt under way can
 			const Server::FReply Failed = In("sal", "a guess");
-			CHECK(Failed.Status == 500 && CookieSet(Failed, "session_id").empty());
+			CHECK(Failed.Status != 200 && CookieSet(Failed, "session_id").empty()); // which refusal it is depends on the database's version
+			CHECK(!Has(Failed.Body, "sal") && !Has(Failed.Body, "uid") && !Has(Failed.Body, Core::Crypto::Sha256Hex("sal")));
 			CHECK_EQ(In("sal", SalPw).Status, 200);
 			CHECK_ERROR("the check broke off", Two.First.Check("login\nsal", 0, {}, CheckThatBreaksOff)); // its own error, not that of counting it
 			RunByHand(Where, "ALTER TABLE strata_wrong_password DROP CONSTRAINT by_hand");
@@ -519,6 +586,7 @@ namespace
 	{
 		SeveralServersTests();
 		UnderWayTests();
+		LeftBehindTests();
 		KeepingTests();
 		WithRedisTests();
 	}

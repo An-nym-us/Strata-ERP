@@ -25,6 +25,7 @@ namespace Strata::Core::Auth
 		bool bMustSetUp = false;  // the settings ask two-factor login of them and it is not on: they set it up before anything else
 		bool bKey = false;        // came with an API key, not a session
 		bool bNoted = false;      // the session's use was noted with this request: it lasts longer from here
+		bool bJustSaved = false;  // their browser says so, from whichever server it heard it: a database only read from may not have it yet
 		// The companies the session's user chose to work in, the current one first, as kept; they
 		// are checked against the user's own when used (Core::WorkIn). None: nothing was chosen.
 		std::vector<st_id> Companies{};

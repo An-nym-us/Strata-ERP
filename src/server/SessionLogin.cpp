@@ -322,7 +322,7 @@ namespace Strata::Server::Session
 
 	void AddLoginRoutes(FRoutes& Routes)
 	{
-		Routes[""] = {.Get = WhoAmI, .Post = WhoAmI, .Who = FRoute::EWho::AnyWay, .WhoGets = FRoute::EWho::AnyWay, .bSettingUp = true};
+		Routes[""] = {.Get = WhoAmI, .Post = WhoAmI, .Who = FRoute::EWho::AnyWay, .WhoGets = FRoute::EWho::AnyWay, .bSettingUp = true, .bPostOnlyReads = true};
 		Routes["login"] = {.Get = nullptr, .Post = LogIn, .Who = FRoute::EWho::Anyone};
 		Routes["logout"] = {.Get = nullptr, .Post = LogOut, .Who = FRoute::EWho::Anyone};
 		Routes["companies"] = {.Get = nullptr, .Post = ChooseCompanies, .Who = FRoute::EWho::AnyWay}; // it tells a key what to do instead

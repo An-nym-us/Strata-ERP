@@ -48,7 +48,7 @@ namespace Strata::Core::Auth
 			}
 			const FSessionRows Sessions(Env);
 			Out.Life = Sessions.LifeOf(User.Id());
-			Out.Who = FWho{.Uid = User.Id(), .bMustChange = User.Get("must_change_password").AsBool(), .bMustSetUp = (Opening.Passkey == 0) && TwoFactor::MustSetUp(Env, User.Id()), .bKey = false, .bNoted = false, .Companies = {}};
+			Out.Who = FWho{.Uid = User.Id(), .bMustChange = User.Get("must_change_password").AsBool(), .bMustSetUp = (Opening.Passkey == 0) && TwoFactor::MustSetUp(Env, User.Id()), .bKey = false, .bNoted = false, .bJustSaved = false, .Companies = {}};
 			const FAddedRow Device = Sessions.AddBrowser(User.Id(), Opening.TrustedUntil, Opening.Where);
 			Out.Device = Device.Token;
 			Out.Token = Sessions.AddLogin(User.Id(), {.Seconds = Out.Life, .Device = Device.Id, .Passkey = Opening.Passkey, .Where = Opening.Where}).Token;

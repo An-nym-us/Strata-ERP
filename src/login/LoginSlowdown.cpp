@@ -28,6 +28,9 @@ namespace Strata::Core::Auth
 	namespace
 	{
 		constexpr double SweepEvery = 60;
+		// An attempt is answered within moments of when it may start: one that is under way so many seconds after that was made at a
+		// server that is gone, and nobody waits for it any more.
+		constexpr double AttemptsLast = 120;
 
 		void RealSleep(double Seconds)
 		{
@@ -45,19 +48,19 @@ namespace Strata::Core::Auth
 		}
 
 		// An attempt is over that was not wrong, or could not be counted. What came of it stands also when that cannot be written:
-		// then it counts as under way until its time is over.
+		// then it counts as under way until its time is over. `Key`: what it was an attempt at, and when it might start.
 		void EndAttempt(const FWrongKey& Key, bool bForget) noexcept
 		{
 			WithoutThrowing("an attempt to log in that is over still counts as under way", [&]
 			{ WithCounted([&](IStore& Store)
-			  { Store.EndAttempt(Key.Key, bForget); }); });
+			  { Store.EndAttempt(Key.Key, Key.At, bForget); }); });
 		}
 
 		// What an attempt is counted under, each as a SHA-256: what it is an attempt at; and, but for a known browser's, its network, and the site of an IPv6 one.
 		std::vector<FWrongKey> KeysOf(const std::string& Key, st_id Known, const std::string& Network, const std::string& From)
 		{
 			std::vector<FWrongKey> Out;
-			Out.push_back({.Key = Crypto::Sha256Hex(Key), .Ended = 1});
+			Out.push_back({.Key = Crypto::Sha256Hex(Key)});
 			const auto AddPlace = [&Out](const std::string& Place, double Share)
 			{ Out.push_back({.Key = Crypto::Sha256Hex("network\n" + Place), .PerSecond = Share / LongestWait, .Most = 2 * MostWrongFromOne * Share}); };
 			if (Known == 0)
@@ -166,17 +169,20 @@ namespace Strata::Core::Auth
 		FWrongKey& Login = Who.Keys.front();
 		Store.HoldWrongPasswords(Login.Key);
 		const double At = ReadClock(Store);
-		const std::vector<FWrongKept> Kept = Store.LoadWrongPasswords(Who.Keys); // access: the login's own counting: nobody is shown any of it
+		std::vector<FWrongKept> Kept = Store.LoadWrongPasswords(Who.Keys); // access: the login's own counting: nobody is shown any of it
 		const auto LeftOf = [&](size_t Index)
 		{
 			Who.Keys.at(Index).At = At;
 			return WrongLeft(Who.Keys.at(Index), Kept.at(Index));
 		};
-		// Those of a server that is gone never end: they are over when wrong ones are, a quarter of an hour after the last attempt there.
-		const double UnderWay = At - Kept.front().Starts > WrongPasswordsLast ? 0 : Kept.front().UnderWay;
-		const double Before = LeftOf(0) + UnderWay;
-		// Never ahead, should the database's clock have been put back; or no further than those under way wait one behind the other.
-		const double Last = std::max(std::min(Kept.front().At, At), UnderWay > 0 ? std::min(Kept.front().Starts, At + (UnderWay * LongestWait)) : 0);
+		std::vector<double>& UnderWay = Kept.front().UnderWay;
+		std::erase_if(UnderWay, [At](double Starts) noexcept
+		{ return At - Starts > AttemptsLast; });
+		const auto Others = static_cast<double>(UnderWay.size());
+		const double Before = LeftOf(0) + Others;
+		// The last wrong one, or the last attempt there was, whatever became of it. Never ahead, should the database's clock have been
+		// put back, or no further than those under way wait one behind the other.
+		const double Last = std::max(std::min(Kept.front().At, At), std::min(Kept.front().Starts, At + (Others * LongestWait)));
 		const double Start = (Before > 0) ? std::max(At, Last + std::min(std::ldexp(1.0, NumberCutTo<int>(std::min(Before, 11.0)) - 1), LongestWait)) : At;
 		Wait = Start - At;
 		for (size_t Index = 1; Index < Kept.size(); ++Index)
@@ -188,7 +194,8 @@ namespace Strata::Core::Auth
 			return false; // the transaction is taken back
 		}
 		Login.At = Start;
-		Store.NoteAttempts(Login.Key, UnderWay + 1, Start);
+		UnderWay.push_back(Start);
+		Store.NoteAttempts(Login.Key, UnderWay, Start);
 		System.Env.Commit();
 		return true;
 	}

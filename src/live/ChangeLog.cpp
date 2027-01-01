@@ -33,8 +33,21 @@ namespace Strata::Live
 			return std::to_string(Random()) + std::to_string(Random());
 		}
 		constinit std::atomic<FMoment (*)() noexcept> OtherClock{nullptr};
+		constinit std::atomic<FChangeLog*> OtherLog{nullptr};
 		constexpr std::chrono::seconds OneSecond{1};
+		constexpr int64_t System = 1; // the user the system works as
+		constinit thread_local bool bSavedHere = false;
+
+		void NoteSavedHere(int64_t Person) noexcept
+		{
+			bSavedHere = bSavedHere || Person > System;
+		}
 	} // namespace
+
+	bool TakeSavedHere() noexcept
+	{
+		return std::exchange(bSavedHere, false);
+	}
 
 	FMoment MomentNow() noexcept
 	{
@@ -65,6 +78,7 @@ namespace Strata::Live
 
 	void FChangeLog::Add(const FRecordsOf& Changed, int64_t Person)
 	{
+		NoteSavedHere(Person);
 		AddFromElsewhere(Changed, Person);
 		std::function<void(const FRecordsOf&, int64_t)> Tell;
 		{
@@ -93,6 +107,7 @@ namespace Strata::Live
 
 	void FChangeLog::NoteSaver(int64_t Person)
 	{
+		NoteSavedHere(Person);
 		const std::scoped_lock<std::mutex> Lock(Mutex);
 		AddSaver(Person);
 	}
@@ -236,7 +251,13 @@ namespace Strata::Live
 	FChangeLog& Changes()
 	{
 		static Core::TKeptToTheEnd<FChangeLog> const Log(size_t{10000});
-		return *Log; // a list of numbers and times
+		FChangeLog* const Other = OtherLog.load();
+		return Other != nullptr ? *Other : *Log; // a list of numbers and times
+	}
+
+	void SetChanges(FChangeLog* Log) noexcept
+	{
+		OtherLog = Log;
 	}
 
 } // namespace Strata::Live

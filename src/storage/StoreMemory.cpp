@@ -260,7 +260,7 @@ namespace Strata::Core
 					{
 						if (Row.at("key").StringValue == Keys.at(Index).Key)
 						{
-							Out.at(Index) = {.Wrong = Row.at("wrong").Num(), .At = Row.at("at").Num(), .UnderWay = Row.at("under_way").Num(), .Starts = Row.at("starts").Num()};
+							Out.at(Index) = {.Wrong = Row.at("wrong").Num(), .At = Row.at("at").Num(), .UnderWay = MomentsIn(Row.at("under_way").StringValue), .Starts = Row.at("starts").Num()};
 						}
 					}
 					return true;
@@ -277,7 +277,7 @@ namespace Strata::Core
 					FWrongKept Kept = LoadWrongPasswords({One}).front();
 					Kept.Wrong = std::min(WrongLeft(One, Kept) + 1, One.Most);
 					Kept.At = Kept.At - One.At > WrongPasswordsLast ? One.At : std::max(Kept.At, One.At);
-					Kept.UnderWay = std::max(0.0, Kept.UnderWay - One.Ended);
+					TakeMomentOff(Kept.UnderWay, One.At);
 					PutWrongPasswords(One.Key, Kept);
 				}
 			}
@@ -291,19 +291,19 @@ namespace Strata::Core
 			{
 				LockKey(WrongTable + Key);
 			}
-			void NoteAttempts(const std::string& Key, double UnderWay, double Starts) override
+			void NoteAttempts(const std::string& Key, const std::vector<double>& UnderWay, double Starts) override
 			{
 				FWrongKept Kept = LoadWrongPasswords({{.Key = Key}}).front();
 				Kept.UnderWay = UnderWay;
 				Kept.Starts = Starts;
 				PutWrongPasswords(Key, Kept);
 			}
-			void EndAttempt(const std::string& Key, bool bForget) override
+			void EndAttempt(const std::string& Key, double Started, bool bForget) override
 			{
 				HoldWrongPasswords(Key);
 				FWrongKept Kept = LoadWrongPasswords({{.Key = Key}}).front();
 				Kept.Wrong = bForget ? 0 : Kept.Wrong;
-				Kept.UnderWay = std::max(0.0, Kept.UnderWay - 1);
+				TakeMomentOff(Kept.UnderWay, Started);
 				PutWrongPasswords(Key, Kept);
 			}
 
@@ -959,13 +959,27 @@ namespace Strata::Core
 			{
 				return Search(Table, {FStoreTerm{.Column = Column, .OperatorCode = ST_EQ, .Value = FVal::OfStr(Text)}}, FStorePage{});
 			}
+			// Takes the first of these moments that is this one off them, if there is one.
+			static void TakeMomentOff(std::vector<double>& Moments, double Moment)
+			{
+				const auto Found = std::ranges::find(Moments, Moment);
+				if (Found != Moments.end())
+				{
+					Moments.erase(Found);
+				}
+			}
 			// Of a key that is held: this, or no row where there is nothing to keep.
 			void PutWrongPasswords(const std::string& Key, const FWrongKept& Kept)
 			{
 				Remove(WrongTable, RowsWith(WrongTable, "key", Key));
-				if (Kept.Wrong > 0 || Kept.UnderWay > 0)
+				if (Kept.Wrong > 0 || !Kept.UnderWay.empty())
 				{
-					Insert(WrongTable, {{"key", FVal::OfStr(Key)}, {"wrong", OfFraction(Kept.Wrong)}, {"at", OfFraction(Kept.At)}, {"under_way", OfFraction(Kept.UnderWay)}, {"starts", OfFraction(Kept.Starts)}}, FInsertHint{});
+					std::string UnderWay;
+					for (const double Moment : Kept.UnderWay)
+					{
+						UnderWay += OfFraction(Moment).Text() + ","; // the digits that give it back
+					}
+					Insert(WrongTable, {{"key", FVal::OfStr(Key)}, {"wrong", OfFraction(Kept.Wrong)}, {"at", OfFraction(Kept.At)}, {"under_way", FVal::OfStr(UnderWay)}, {"starts", OfFraction(Kept.Starts)}}, FInsertHint{});
 				}
 			}
 			std::vector<st_id> ServersMarked(const std::string& Mark)

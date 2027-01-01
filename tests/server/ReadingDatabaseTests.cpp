@@ -73,6 +73,15 @@ struct FReadNote : TModel<FReadNote>
 			(*GWhileWorkedOut)(Env());
 		}
 	}
+
+	// A button that keeps what it did by itself, and then fails.
+	STRATA_METHOD("keep_and_fail", KeepAndFail)
+	[[noreturn]] void KeepAndFail_Implementation()
+	{
+		Set("name", "Kept");
+		Env().Commit();
+		throw FError("after it");
+	}
 };
 
 STRATA_STATIC_APP(AppTread, "tread", "1.0", "")
@@ -211,6 +220,11 @@ namespace
 				Env.Commit();
 			});
 		}
+		FNoteWorld(const FNoteWorld&) = delete;
+		FNoteWorld& operator=(const FNoteWorld&) = delete;
+		FNoteWorld(FNoteWorld&&) = delete;
+		FNoteWorld& operator=(FNoteWorld&&) = delete;
+		~FNoteWorld() = default;
 		// What "told" of the second note is answered as: 4 when all is well.
 		[[nodiscard]] FJsonDoc Told() const
 		{
@@ -1004,6 +1018,124 @@ namespace
 		});
 	}
 
+	// Another server of the same database, for as long as this is there: its change log, which has not heard of what was saved at the
+	// first, and hears only what is done at it.
+	struct FSecondServer
+	{
+		Live::FChangeLog Log{10};
+
+		FSecondServer() noexcept(false)
+		{
+			Log.KeepSavers();
+			Live::SetChanges(&Log);
+		}
+		~FSecondServer()
+		{
+			Live::SetChanges(nullptr);
+		}
+		FSecondServer(const FSecondServer&) = delete;
+		FSecondServer& operator=(const FSecondServer&) = delete;
+		FSecondServer(FSecondServer&&) = delete;
+		FSecondServer& operator=(FSecondServer&&) = delete;
+	};
+
+	constexpr const char* JustSaved = "strata_just_saved";
+
+	// Whether what only reads, asked with these headers, goes to the database that is only read from.
+	bool IsAskedThere(const Server::FHeaders& Asker)
+	{
+		FReadFrom::Taken();
+		CHECK_EQ(On(Asker, "tread.note", "count").Status, 200);
+		return FReadFrom::Taken() == 1;
+	}
+	// The headers a browser sends once it has this cookie as well.
+	Server::FHeaders WithCookie(const Server::FHeaders& Browser, const std::string& Cookie)
+	{
+		return {{"Cookie", Browser.at(0).second + "; " + Cookie}};
+	}
+
+	// What a browser says of what it saved a moment ago, at whichever server.
+	void SavedCookieTests()
+	{
+		Run("connections: the answer to what a browser changed brings a cookie that says so for ten seconds, and the answer to what it only asked does not", []
+		{
+			const FNoteWorld World;
+			const Server::FHeaders Sal = LogIn("sal", SalPw);
+			const auto Says = [](const Server::FHeaders& Who, const std::string& Path, const FJsonDoc& Body)
+			{
+				const Server::FReply Reply = Server::Handle("POST", Path, Body.dump(), Who);
+				return std::to_string(Reply.Status) + CookieSet(Reply, JustSaved);
+			};
+			const std::string Notes = "/api/models/tread.note/";
+			const FJsonDoc First{{"ids", {World.Notes.at(0)}}};
+			for (const char* Action : {"search", "search_read", "count"})
+			{
+				CHECK_EQ(Says(Sal, Notes + Action, FJsonDoc::object()), "200");
+			}
+			CHECK_EQ(Says(Sal, Notes + "check_save", {{"values", {{"name", "Not kept"}}}}), "200");
+			CHECK_EQ(Says(Sal, Notes + "create", {{"values", {{"name", "New"}}}}), "2001");
+			CHECK_EQ(Says(Sal, Notes + "search", FJsonDoc::object()), "200"); // the request before it is not this one
+			CHECK_EQ(Says(Sal, Notes + "write", {{"ids", {World.Notes.at(0)}}, {"values", {{"name", "Saved"}}}}), "2001");
+			// As where a database is only read from: the log hears of what an app keeps by itself.
+			Live::Changes().KeepSavers();
+			CHECK_EQ(Says(Sal, Notes + "call/keep_and_fail", First).substr(3), "1"); // refused in the end, and kept all the same
+			CHECK_EQ(Says(Sal, Notes + "unlink", First), "2001");
+			CHECK_EQ(Says(Sal, Notes + "create", {{"values", {{"nothing", "New"}}}}), "400"); // refused: nothing was changed
+			CHECK_EQ(Says(Sal, "/api/models/sale.order/call/confirm", {{"ids", {World.World.Own}}}), "2001");
+			CHECK_EQ(Says(Sal, "/api/rpc", Call("tread.note.create", {{"values", {{"name", "New"}}}})), "2001");
+			CHECK_EQ(Says(Sal, "/api/session", FJsonDoc::object()), "200");
+			CHECK_EQ(Says(Sal, "/api/session/companies", {{"ids", {World.World.Company}}}), "2001");
+			CHECK_EQ(Says(Sal, "/api/session/companies", {{"ids", FJsonDoc::array()}}), "422");
+			const Server::FHeaders Eva = LogIn("eva", EvaPw);
+			for (const char* Of : {"apikeys", "logins", "passkeys", "twofactor", "agents"})
+			{
+				CHECK_EQ(Says(Eva, std::string("/api/session/") + Of + "/of", {{"id", World.World.Sal}}), "200");
+			}
+			CHECK_EQ(Says(World.Admin, "/api/apps/look", FJsonDoc::object()), "2001");
+			CHECK_EQ(Says(Sal, "/api/apps/look", FJsonDoc::object()), "404");
+			// A program with a key keeps no cookies, and is sent none.
+			const FRemote Key = AskAs(Sal, "POST", "/api/session/apikeys", {{"name", "script"}, {"password", SalPw}});
+			const Server::FHeaders ByKey{{"Authorization", "Bearer " + Key.Text("key")}};
+			CHECK_EQ(Says(ByKey, Notes + "create", {{"values", {{"name", "New"}}}}), "200");
+			// The session's own attributes, for so long as what was saved may be missing elsewhere. It is the last header:
+			// the cookie of a session that is renewed comes before it.
+			const std::string Create = FJsonDoc{{"values", {{"name", "New"}}}}.dump();
+			CHECK_EQ(Server::Handle("POST", Notes + "create", Create, Sal).Headers.back().second, "strata_just_saved=1; Path=/api; Max-Age=10; HttpOnly; SameSite=Strict");
+			const Server::FHeaders Encrypted{{"Cookie", "__Secure-" + Sal.at(0).second}, {"Encrypted-Connection", "1"}};
+			CHECK_EQ(Server::Handle("POST", Notes + "create", Create, Encrypted).Headers.back().second, "__Secure-strata_just_saved=1; Path=/api; Max-Age=10; HttpOnly; SameSite=Strict; Secure");
+		});
+
+		Run("connections: what a browser saved at one server it reads from the main database at another as well, and a cookie that is made up does no more", []
+		{
+			const FNoteWorld World;
+			const Server::FHeaders Sal = LogIn("sal", SalPw);
+			const FReadFrom Reading;
+			const Server::FReply Saved = Server::Handle("POST", "/api/models/tread.note/write", FJsonDoc{{"ids", {World.Notes.at(0)}}, {"values", {{"name", "Saved"}}}}.dump(), Sal);
+			const Server::FHeaders Browser = WithCookie(Sal, std::string(JustSaved) + "=" + CookieSet(Saved, JustSaved));
+			{
+				const FSecondServer Second;
+				CHECK(IsAskedThere(Sal)); // it has not heard of it
+				CHECK(!IsAskedThere(Browser));
+				CHECK(!Second.Log.HasJustSaved(World.World.Sal));
+				CHECK_EQ(AskAs(Sal, "POST", "/api/session/companies", {{"ids", {World.World.Company}}}).Status, 200);
+				CHECK(Second.Log.HasJustSaved(World.World.Sal));
+				CHECK(!IsAskedThere(Sal)); // what is changed of a login is theirs too
+			}
+			CHECK(!IsAskedThere(Sal)); // the first server knows it by itself
+			FReadFrom::Later();
+			CHECK(IsAskedThere(Sal));
+			for (const char* MadeUp : {"=1", "=anything at all"})
+			{
+				const Server::FHeaders Sly = WithCookie(LogIn("nia", NiaPw), JustSaved + std::string(MadeUp));
+				FReadFrom::Taken();
+				CHECK_EQ(On(Sly, "sale.order", "search").Status, On(LogIn("nia", NiaPw), "sale.order", "search").Status); // it lets nobody see more
+				CHECK(!IsAskedThere(WithCookie(World.Admin, JustSaved + std::string(MadeUp))));
+			}
+			CHECK(IsAskedThere(WithCookie(World.Admin, std::string(JustSaved) + "=")));
+			CHECK_EQ(AskAs({{"Cookie", std::string(JustSaved) + "=1"}}, "POST", "/api/models/tread.note/count", FJsonDoc::object()).Status, 401);
+		});
+	}
+
 	// What was saved a moment ago, which another database may not have yet.
 	void JustSavedTests()
 	{
@@ -1013,22 +1145,16 @@ namespace
 			const Server::FHeaders Sal = LogIn("sal", SalPw);
 			const Core::Auth::FWho Who = World.AsSal();
 			const FReadFrom Reading;
-			const auto AskedThere = [&](const Server::FHeaders& Asker)
-			{
-				FReadFrom::Taken();
-				CHECK_EQ(On(Asker, "tread.note", "count").Status, 200);
-				return FReadFrom::Taken() == 1;
-			};
-			CHECK(AskedThere(Sal));
+			CHECK(IsAskedThere(Sal));
 			CHECK_EQ(On(Sal, "tread.note", "write", {{"ids", {World.Notes.at(0)}}, {"values", {{"name", "Saved"}}}}).Status, 200);
-			CHECK(!AskedThere(Sal));
-			CHECK(AskedThere(World.Admin));
+			CHECK(!IsAskedThere(Sal));
+			CHECK(IsAskedThere(World.Admin));
 			FReadFrom::Later(Live::MayBeMissing - std::chrono::seconds(1));
-			CHECK(!AskedThere(Sal));
+			CHECK(!IsAskedThere(Sal));
 			FReadFrom::Later(std::chrono::seconds(1));
-			CHECK(AskedThere(Sal));
+			CHECK(IsAskedThere(Sal));
 			CHECK_EQ(On(Sal, "tread.note", "check_save", {{"values", {{"name", "Not kept"}}}}).Status, 200);
-			CHECK(AskedThere(Sal)); // nothing was saved
+			CHECK(IsAskedThere(Sal)); // nothing was saved
 			// What an app kept by itself stays kept, whatever becomes of the request.
 			CHECK_ERROR("after it", Server::WorkInRequest(Who, false, [](const Server::FRequest& ClientRequest)
 			{
@@ -1037,7 +1163,7 @@ namespace
 				Env.Commit();
 				throw FError("after it");
 			}));
-			CHECK(!AskedThere(Sal));
+			CHECK(!IsAskedThere(Sal));
 		});
 
 		Run("connections: a screen answered where a change made just before may be missing asks once more, and one where nothing changed does not", []
@@ -1122,6 +1248,7 @@ namespace
 	void ServerReadingDatabaseTestsEach()
 	{
 		JustSavedTests();
+		SavedCookieTests();
 		WhereTests();
 		RefusedTests();
 		StoppedTests();

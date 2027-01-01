@@ -113,7 +113,8 @@ namespace Strata::Server::Session
 		FAnswer Get = nullptr, Post = nullptr;
 		EWho Who = EWho::Session;
 		EWho WhoGets = EWho::Session;
-		bool bSettingUp = false; // open to who must set up two-factor login before anything else
+		bool bSettingUp = false;     // open to who must set up two-factor login before anything else
+		bool bPostOnlyReads = false; // a POST to it changes nothing either
 	};
 
 	using FRoutes = std::map<std::string, FRoute>; // by what follows /api/session/

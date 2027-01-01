@@ -184,8 +184,8 @@ namespace Strata::Server::Session
 		Routes["agents"] = {.Get = OwnAgents, .Post = MakeAgent};
 		Routes["agents/change"] = {.Get = nullptr, .Post = ChangeAgent};
 		Routes["agents/stop"] = {.Get = nullptr, .Post = StopAgent};
-		Routes["agents/did"] = {.Get = nullptr, .Post = DeedsOfAgent};
-		Routes["agents/of"] = {.Get = nullptr, .Post = AgentsOfAnother};
+		Routes["agents/did"] = {.Get = nullptr, .Post = DeedsOfAgent, .bPostOnlyReads = true};
+		Routes["agents/of"] = {.Get = nullptr, .Post = AgentsOfAnother, .bPostOnlyReads = true};
 	}
 
 } // namespace Strata::Server::Session

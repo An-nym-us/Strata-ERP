@@ -45,6 +45,13 @@ namespace Strata::Core
 	namespace
 	{
 
+		// A list without the first place in it that holds this, and as it is where none does: the SQL for it, of the SQL for both.
+		FSql WithoutOne(FSqlView List, FSqlView One)
+		{
+			const FSql Place = "array_position(" + List + ", " + One + ")";
+			return "coalesce(" + List + "[:" + Place + " - 1] || " + List + "[" + Place + " + 1:], " + List + ")";
+		}
+
 		// What the answer to a page takes in memory while it is read, told to the page (FStorePage::Held) before a piece is copied.
 		class FAnswerBytes
 		{
@@ -1149,14 +1156,14 @@ namespace Strata::Core
 				FParams Params;
 				Params.AddList(Keys.size(), [&](size_t Index)
 				{ return FVal::OfStr(Keys.at(Index).Key); });
-				const FQueryResult Result = Statements.RunPrepared("SELECT kept.wrong, kept.at, kept.under_way, kept.starts FROM unnest($1::text[]) WITH ORDINALITY AS given (key, place) LEFT JOIN strata_wrong_password AS kept USING (key) ORDER BY place", Params, "reading the wrong passwords");
+				const FQueryResult Result = Statements.RunPrepared("SELECT kept.wrong, kept.at, array_to_string(kept.under_way, ','), kept.starts FROM unnest($1::text[]) WITH ORDINALITY AS given (key, place) LEFT JOIN strata_wrong_password AS kept USING (key) ORDER BY place", Params, "reading the wrong passwords");
 				std::vector<FWrongKept> Out;
 				for (const int Row : RowNumbers(Result.get()))
 				{
 					FWrongKept& Kept = Out.emplace_back();
 					ReadNumber(PQgetvalue(Result.get(), Row, 0), Kept.Wrong); // where nothing is kept there is no number to read, and it stays 0
 					ReadNumber(PQgetvalue(Result.get(), Row, 1), Kept.At);
-					ReadNumber(PQgetvalue(Result.get(), Row, 2), Kept.UnderWay);
+					Kept.UnderWay = MomentsIn(PQgetvalue(Result.get(), Row, 2));
 					ReadNumber(PQgetvalue(Result.get(), Row, 3), Kept.Starts);
 				}
 				return Out;
@@ -1169,15 +1176,16 @@ namespace Strata::Core
 				FParams Params;
 				Params.AddList(Keys.size(), [&](size_t Index)
 				{ return FVal::OfStr(Keys.at(Index).Key); });
-				for (double FWrongKey::* const Part : {&FWrongKey::At, &FWrongKey::PerSecond, &FWrongKey::Most, &FWrongKey::Ended})
+				for (double FWrongKey::* const Part : {&FWrongKey::At, &FWrongKey::PerSecond, &FWrongKey::Most})
 				{
 					Params.AddList(Keys.size(), [&](size_t Index)
 					{ return OfFraction(Keys.at(Index).*Part); });
 				}
-				Statements.RunPrepared("WITH given AS (SELECT * FROM unnest($1::text[], $2::double precision[], $3::double precision[], $4::double precision[], $5::double precision[]) AS one (key, at, per_second, most, ended)) "
+				Statements.RunPrepared("WITH given AS (SELECT * FROM unnest($1::text[], $2::double precision[], $3::double precision[], $4::double precision[]) AS one (key, at, per_second, most)) "
 				                       "INSERT INTO strata_wrong_password AS kept (key, wrong, at) SELECT key, 1, at FROM given ORDER BY key "
 				                       "ON CONFLICT (key) DO UPDATE SET at = CASE WHEN kept.at - excluded.at > " +
-				                           FSql::Fraction(WrongPasswordsLast) + " THEN excluded.at ELSE greatest(kept.at, excluded.at) END, (under_way, wrong) = (SELECT greatest(0, kept.under_way - given.ended), least(given.most, 1 + CASE WHEN abs(given.at - kept.at) > " +
+				                           FSql::Fraction(WrongPasswordsLast) + " THEN excluded.at ELSE greatest(kept.at, excluded.at) END, (under_way, wrong) = (SELECT " +
+				                           WithoutOne("kept.under_way", "given.at") + ", least(given.most, 1 + CASE WHEN abs(given.at - kept.at) > " +
 				                           FSql::Fraction(WrongPasswordsLast) + " THEN 0 ELSE greatest(0, kept.wrong - greatest(0, given.at - kept.at) * given.per_second) END) FROM given WHERE given.key = excluded.key)",
 				                       Params, "counting a wrong password");
 			}
@@ -1196,25 +1204,26 @@ namespace Strata::Core
 				Params.Push(Key);
 				Statements.RunPrepared("INSERT INTO strata_wrong_password AS kept (key, wrong, at) VALUES ($1, 0, 0) ON CONFLICT (key) DO UPDATE SET wrong = kept.wrong", Params, "holding the wrong passwords of a key");
 			}
-			void NoteAttempts(const std::string& Key, double UnderWay, double Starts) override
+			void NoteAttempts(const std::string& Key, const std::vector<double>& UnderWay, double Starts) override
 			{
 				FParams Params;
 				Params.Push(Key);
-				Params.Add(OfFraction(UnderWay));
+				Params.AddList(UnderWay.size(), [&](size_t Index)
+				{ return OfFraction(UnderWay.at(Index)); });
 				Params.Add(OfFraction(Starts));
 				Statements.RunPrepared("UPDATE strata_wrong_password SET under_way = $2, starts = $3 WHERE key = $1", Params, "noting an attempt under way");
 			}
 			// review: that no end is lost when several attempts end at once: the row is held first, and what becomes of it goes by what
 			// whoever was waited for left there
-			void EndAttempt(const std::string& Key, bool bForget) override
+			void EndAttempt(const std::string& Key, double Started, bool bForget) override
 			{
 				LimitIdling();
 				FParams Params;
 				Params.Push(Key);
 				Params.Push(bForget ? "true" : "false");
-				Statements.RunPrepared("WITH held AS MATERIALIZED (SELECT key, greatest(0, under_way - 1) AS others, CASE WHEN $2::boolean THEN 0 ELSE wrong END AS wrong FROM strata_wrong_password WHERE key = $1 FOR UPDATE), "
-				                       "gone AS (DELETE FROM strata_wrong_password AS kept USING held WHERE kept.key = held.key AND held.others = 0 AND held.wrong = 0) "
-				                       "UPDATE strata_wrong_password AS kept SET under_way = held.others, wrong = held.wrong FROM held WHERE kept.key = held.key AND (held.others > 0 OR held.wrong > 0)",
+				Params.Add(OfFraction(Started));
+				Statements.RunPrepared("WITH held AS MATERIALIZED (SELECT key, CASE WHEN $2::boolean THEN 0 ELSE wrong END AS wrong, " +
+				                           WithoutOne("under_way", "$3::double precision") + " AS others FROM strata_wrong_password WHERE key = $1 FOR UPDATE), gone AS (DELETE FROM strata_wrong_password AS kept USING held WHERE kept.key = held.key AND cardinality(held.others) = 0 AND held.wrong = 0) UPDATE strata_wrong_password AS kept SET under_way = held.others, wrong = held.wrong FROM held WHERE kept.key = held.key AND (cardinality(held.others) > 0 OR held.wrong > 0)",
 				                       Params, "ending an attempt under way");
 			}
 

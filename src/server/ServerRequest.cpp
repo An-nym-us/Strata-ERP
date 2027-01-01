@@ -291,7 +291,7 @@ namespace Strata::Server
 
 	void WorkInRequest(const Core::Auth::FWho& Who, bool bOnlyReads, const std::function<void(FRequest&)>& Work)
 	{
-		if (bOnlyReads && Core::TheRuntime().OwningDatabase().Connections.HasReaders() && !Live::Changes().HasJustSaved(Who.Uid) && IsDoneByReader(Who, Work))
+		if (bOnlyReads && Core::TheRuntime().OwningDatabase().Connections.HasReaders() && !Who.bJustSaved && !Live::Changes().HasJustSaved(Who.Uid) && IsDoneByReader(Who, Work))
 		{
 			return;
 		}

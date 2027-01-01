@@ -130,7 +130,7 @@ namespace Strata::Server::Session
 		Routes["passkeys/login"] = {.Get = nullptr, .Post = LogInByPasskey, .Who = FRoute::EWho::Anyone};
 		Routes["passkeys/begin"] = {.Get = nullptr, .Post = BeginPasskey};
 		Routes["passkeys/remove"] = {.Get = nullptr, .Post = RemovePasskey};
-		Routes["passkeys/of"] = {.Get = nullptr, .Post = PasskeysOfAnother};
+		Routes["passkeys/of"] = {.Get = nullptr, .Post = PasskeysOfAnother, .bPostOnlyReads = true};
 	}
 
 } // namespace Strata::Server::Session

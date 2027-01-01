@@ -27,7 +27,8 @@ namespace Strata::Core::Auth
 	// How many attempts may be waiting out a delay at once, for known browsers and for all
 	// others apart. One more is answered "busy" at once: a flood cannot hold every thread. Of the places for known
 	// browsers, and for passwords given again while logged in, one person has MostWaitingEach at the most; of the others',
-	// one network (NetworkOfAddress: an IPv4 address, or the /64 of an IPv6 one).
+	// one network (NetworkOfAddress: an IPv4 address, or the /64 of an IPv6 one). The places are each server's own: with more servers
+	// of a database more may wait at one login, one behind the other.
 	inline constexpr int MostWaiting = 4;
 	inline constexpr int MostWaitingEach = 2;
 	// How many wrong passwords may come from one network, whatever logins they were for, before the next attempt from there

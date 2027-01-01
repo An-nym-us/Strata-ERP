@@ -110,7 +110,11 @@ namespace Strata::Live
 		std::unordered_map<int64_t, FMoment> Savers{}; // when each person saved something last, or Everybody
 	};
 
-	// The log of this server.
+	// The log of this server. For tests: another in its place, as another server of the database has; none gives this one's back.
 	FChangeLog& Changes();
+	void SetChanges(FChangeLog* Log) noexcept;
+	// Whether a person saved something in this thread since it was last asked: a request is answered by one thread. What the system
+	// notes by itself meanwhile is not theirs.
+	bool TakeSavedHere() noexcept;
 
 } // namespace Strata::Live

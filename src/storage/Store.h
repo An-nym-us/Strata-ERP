@@ -3,6 +3,7 @@
 #pragma once
 
 #include "basics/Crypto.h"
+#include "basics/Text.h"
 #include "basics/Values.h"
 
 #include <Strata/sdk/SdkDates.h>
@@ -341,14 +342,25 @@ namespace Strata::Core
 		double At = 0;                                    // the moment one of them counts from, or is asked about
 		double PerSecond = 0;                             // as many are worked off in a second
 		double Most = std::numeric_limits<double>::max(); // and no more are remembered
-		double Ended = 0;                                 // so many attempts under way there are over with the one that is counted
 	};
-	// The wrong passwords kept under a key: how many there were at the moment of the last one; and the attempts under way there, at
-	// all servers, with the moment the last of them may start.
+	// The wrong passwords kept under a key: how many there were at the moment of the last one; the attempts under way there, at all
+	// servers, each by the moment it may start; and that moment of the last attempt there was, whatever became of it.
 	struct FWrongKept
 	{
-		double Wrong = 0, At = 0, UnderWay = 0, Starts = 0;
+		double Wrong = 0, At = 0;
+		std::vector<double> UnderWay{};
+		double Starts = 0;
 	};
+	// The moments a store keeps as a text, with a comma between them.
+	inline std::vector<double> MomentsIn(std::string_view Text)
+	{
+		std::vector<double> Out;
+		for (const std::string& One : Split(Text, ','))
+		{
+			Out.push_back(DecimalNumber(One));
+		}
+		return Out;
+	}
 	// Wrong passwords are forgotten so many seconds after the last one.
 	inline constexpr double WrongPasswordsLast = 15.0 * 60;
 	// How many of them are left at the key's moment. PostgreSQL works out the same where it counts one more. A little ahead they may be, as
@@ -728,16 +740,19 @@ namespace Strata::Core
 		virtual std::vector<FWrongKept> LoadWrongPasswords(const std::vector<FWrongKey>& Keys) = 0;
 		// One more under each of the keys, which are all different. It is added to what stands there by then: whoever counts under the
 		// same key at the same moment waits for this transaction, and never for ever, as the keys are taken in an order of their own.
+		// The attempt under way there that might start at the key's moment is over with it.
 		virtual void CountWrongPasswords(const std::vector<FWrongKey>& Keys) = 0;
 		// Forgets all whose last one, and whose last attempt under way, was before a moment, but for those another transaction holds now.
 		virtual void ForgetWrongPasswords(double Before) = 0;
 		// Keeps what stands under a key to this transaction until it ends, also where nothing does yet: whoever holds or counts there waits.
 		virtual void HoldWrongPasswords(const std::string& Key) = 0;
-		// Of a key that is held: so many attempts are under way there now, and the last of them may start at that moment.
-		virtual void NoteAttempts(const std::string& Key, double UnderWay, double Starts) = 0;
-		// One attempt under way at a key is over and was not wrong; a right one (`bForget`) forgets the wrong ones before it. A key
-		// with neither goes.
-		virtual void EndAttempt(const std::string& Key, bool bForget) = 0;
+		// Of a key that is held: these attempts are under way there now, each by the moment it may start, and the last that came may
+		// start at `Starts`.
+		virtual void NoteAttempts(const std::string& Key, const std::vector<double>& UnderWay, double Starts) = 0;
+		// The attempt at a key that might start at this moment is over and was not wrong; a right one (`bForget`) forgets the wrong ones
+		// before it. Of those under way it takes off that one alone, and none where it is not among them any more. A key with neither
+		// goes.
+		virtual void EndAttempt(const std::string& Key, double Started, bool bForget) = 0;
 	};
 	// For tests: how long PostgreSQL lets a server stand still in a transaction on the list of servers, in place of ten seconds.
 	void EndServersIdleAfter(int Milliseconds) noexcept;
