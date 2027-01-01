@@ -7,6 +7,7 @@
 #include "live/ChangeLog.h"
 #include "storage/Store.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -163,6 +164,7 @@ namespace Strata::Core
 
 	FConnectionTurn FConnections::TakeTurn()
 	{
+		constexpr std::chrono::milliseconds AMoment{100};
 		const std::chrono::milliseconds Patience = bWithoutHurry ? std::chrono::hours(24) : std::chrono::milliseconds(GTurnPatienceMs.load());
 		FCountedHere Here{ThisThread()};
 		const int Now = HeldByThread().Add(Here.Thread) + 1;
@@ -171,7 +173,7 @@ namespace Strata::Core
 		{
 			Turns.TakeAnyway(TheServer);
 		}
-		else if (Turns.Take(TheServer, Patience) != ECame::Mine)
+		else if (Turns.Take(TheServer, ConnectReader ? std::min(Patience, AMoment) : Patience) != ECame::Mine)
 		{
 			throw FError(NoTurnCame);
 		}

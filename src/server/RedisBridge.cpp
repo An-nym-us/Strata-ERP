@@ -31,12 +31,16 @@
 namespace Strata::Server
 {
 
+	constinit std::atomic<int> GRedisAskedAfterMs{10000};
+	constinit std::atomic<int> GRedisGivenUpAfterMs{5000};
+
 	namespace
 	{
 
 		using FJson = nlohmann::ordered_json;
 
 		constexpr auto Patience = std::chrono::seconds{5};  // to connect, and for the rest of a message once it began
+		constexpr auto LastTry = std::chrono::seconds{2};   // the same for a server that stops
 		constexpr auto MostRest = std::chrono::seconds{30}; // between two tries while Redis is away
 		constexpr size_t MostWaiting = 1000;                // messages kept while Redis is away; older ones are let go
 		constexpr size_t MostModels = 256, MostIds = 10000;
@@ -110,6 +114,7 @@ namespace Strata::Server
 		std::atomic<bool> bListening = false;
 		std::atomic<bool> bSaidAway = false;                       // the log says it once, not at every try
 		std::deque<std::pair<std::string, std::string>> Waiting{}; // channel and message
+		int64_t Lost = 0;                                          // messages let go unsent
 
 		// Waits this long, or until it is to stop; whether it is.
 		bool RestFor(std::chrono::milliseconds Rest)
@@ -127,16 +132,27 @@ namespace Strata::Server
 		{
 			if (!bSaidAway.exchange(true)) // untested: only how often the log says that Redis is away
 			{
-				std::cerr << "Redis cannot be reached (" << Core::ForLog(Problem) << "): servers learn of each other's changes from the database alone until it can\n";
+				std::cerr << "Redis cannot be reached (" << Core::ForLog(Problem) << "): until it can, an open screen does not show what is changed at other servers before it is loaded again\n";
 			}
+		}
+		// Tells the others that some of this server's changes were not told. Called with the lock held.
+		std::string WordOfLost()
+		{
+			return FJson{{"from", ThisServer}, {"missed", ++Lost}}.dump();
 		}
 		void Hand(std::string Channel, std::string Message)
 		{
 			{
 				const std::scoped_lock<std::mutex> Lock(Mutex);
+				if (Waiting.size() > MostWaiting)
+				{
+					Waiting.pop_front(); // the word of those lost before
+				}
 				if (Waiting.size() >= MostWaiting)
 				{
-					Waiting.pop_front(); // lost: the screens it was for ask the database in a while all the same
+					// The oldest is lost, and the others are told so in its place. No two of these words are the same: one that is on its
+					// way now does not speak for what is lost after it, and is not taken for the one that does (Send).
+					Waiting.front() = {ChangesChannel, WordOfLost()};
 				}
 				Waiting.emplace_back(std::move(Channel), std::move(Message));
 			}
@@ -151,6 +167,15 @@ namespace Strata::Server
 			}
 			Hand(ChangesChannel, FJson{{"from", ThisServer}, {"person", Person}, {"changes", std::move(Changes)}}.dump());
 		}
+		void TellLost()
+		{
+			std::string Word;
+			{
+				const std::scoped_lock<std::mutex> Lock(Mutex);
+				Word = WordOfLost();
+			}
+			Hand(ChangesChannel, std::move(Word));
+		}
 		void TellJob()
 		{
 			Hand(JobsChannel, FJson{{"from", ThisServer}}.dump());
@@ -160,7 +185,9 @@ namespace Strata::Server
 			Hand(AppsChannel, FJson{{"from", ThisServer}}.dump());
 		}
 		void Hear(const Network::FRedisReply& Said);
+		void SendUntilStopped();
 		void Send();
+		void ListenUntilSilent(Network::FRedisConnection& From);
 		void Listen();
 	};
 
@@ -177,8 +204,13 @@ namespace Strata::Server
 		const Network::FRedisReply& Told = Said.Items.at(2);
 		if (What == "subscribe")
 		{
-			bListening = Told.Number >= 3; // to all three channels
-			bSaidAway = false;             // untested: as SayAway, only how often the log says it
+			const bool bAll = Told.Number >= 3; // all three channels
+			if (bAll)
+			{
+				Heard.Missed(); // whatever the others said until now
+			}
+			bListening = bAll;
+			bSaidAway = false; // untested: as SayAway, only how often the log says it
 		}
 		else if (What == "message" && Channel == JobsChannel && IsFromAnother(Told.Text, ThisServer))
 		{
@@ -188,13 +220,20 @@ namespace Strata::Server
 		{
 			Heard.Apps();
 		}
-		else if (const auto Changes = What == "message" && Channel == ChangesChannel ? ChangesInMessage(Told.Text, ThisServer) : std::nullopt)
+		else if (What == "message" && Channel == ChangesChannel)
 		{
-			Heard.Changes(Changes->first, Changes->second);
+			if (const auto Changes = ChangesInMessage(Told.Text, ThisServer))
+			{
+				Heard.Changes(Changes->first, Changes->second);
+			}
+			else if (IsFromAnother(Told.Text, ThisServer))
+			{
+				Heard.Missed(); // it lost some (Hand), or changed more at once than is taken from one message
+			}
 		}
 	}
 
-	void FRedisBridge::FState::Send()
+	void FRedisBridge::FState::SendUntilStopped()
 	{
 		std::unique_ptr<Network::FRedisConnection> To;
 		std::chrono::seconds Rest{1};
@@ -235,6 +274,51 @@ namespace Strata::Server
 		}
 	}
 
+	// A server that stops does not stay for all that still waits: one word in its place, tried once.
+	void FRedisBridge::FState::Send()
+	{
+		SendUntilStopped();
+		std::string Word;
+		{
+			const std::scoped_lock<std::mutex> Lock(Mutex);
+			if (Waiting.empty())
+			{
+				return;
+			}
+			Word = WordOfLost();
+		}
+		Core::WithoutThrowing("telling the other servers that some changes were not told", [&]
+		{ Network::FRedisConnection(Address, LastTry).Ask({"PUBLISH", ChangesChannel, Word}); });
+	}
+
+	// A connection whose other end went away without a word looks like one on which nobody says anything: after a while Redis is asked
+	// whether it is there. Throws where nothing comes then. Its answer is none of the three things Hear() knows.
+	void FRedisBridge::FState::ListenUntilSilent(Network::FRedisConnection& From)
+	{
+		auto Since = std::chrono::steady_clock::now(); // when something was heard last, or Redis asked
+		bool bAsked = false;
+		while (!IsStopping())
+		{
+			const auto Silence = std::chrono::steady_clock::now() - Since; // before it is looked: what came while this thread had no turn counts
+			if (const std::optional<Network::FRedisReply> Said = From.Next(std::chrono::milliseconds{200}))
+			{
+				Hear(*Said);
+				Since = std::chrono::steady_clock::now();
+				bAsked = false;
+			}
+			else if (bAsked && Silence >= std::chrono::milliseconds{GRedisGivenUpAfterMs.load()})
+			{
+				throw Network::FWireError(Network::ETrouble::Later, "Redis says nothing any more.");
+			}
+			else if (!bAsked && Silence >= std::chrono::milliseconds{GRedisAskedAfterMs.load()})
+			{
+				From.Send({"PING"});
+				Since = std::chrono::steady_clock::now();
+				bAsked = true;
+			}
+		}
+	}
+
 	void FRedisBridge::FState::Listen()
 	{
 		std::chrono::seconds Rest{1};
@@ -245,13 +329,7 @@ namespace Strata::Server
 				Network::FRedisConnection From(Address, Patience);
 				From.Send({"SUBSCRIBE", ChangesChannel, JobsChannel, AppsChannel});
 				Rest = std::chrono::seconds{1}; // untested: as above, how long it rests
-				while (!IsStopping())
-				{
-					if (const std::optional<Network::FRedisReply> Said = From.Next(std::chrono::milliseconds{200}))
-					{
-						Hear(*Said);
-					}
-				}
+				ListenUntilSilent(From);
 			}
 			catch (const std::exception& Problem)
 			{
@@ -340,6 +418,8 @@ namespace Strata::Server
 		{ Kept->TellJob(); });
 		Core::AppsChanged::TellOthersBy([Kept = State]
 		{ Kept->TellApps(); });
+		// What was saved here before now, or by this server before it was started again, may not have been told.
+		State->TellLost();
 	}
 
 	std::unique_ptr<FRedisBridge> BridgeThroughRedis(const FRedisSetting& Setting, const std::string& Space)
@@ -358,7 +438,9 @@ namespace Strata::Server
 		                                                                             .Job = []
 		{ Core::JobBell::RingHere(); },
 		                                                                             .Apps = []() noexcept
-		{ Core::AppsChanged::HeardFromAnother(); }});
+		{ Core::AppsChanged::HeardFromAnother(); },
+		                                                                             .Missed = []
+		{ Live::Changes().ForgetPlaces(); }});
 		Bridge->TellThroughThis();
 		return Bridge;
 	}

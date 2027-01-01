@@ -35,7 +35,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -184,6 +186,37 @@ namespace
 		return !OnPostgres();
 	}
 
+	// Another database of the same server that is a copy of the test's own as it was when it was made: one that PostgreSQL keeps the
+	// same and that has not heard of what was saved since.
+	struct FCopiedDatabase
+	{
+		const std::string Name = NameOnServer("copy");
+
+		FCopiedDatabase() = default;
+		~FCopiedDatabase()
+		{
+			RemoveTestDatabase(Name);
+		}
+		FCopiedDatabase(const FCopiedDatabase&) = delete;
+		FCopiedDatabase& operator=(const FCopiedDatabase&) = delete;
+		FCopiedDatabase(FCopiedDatabase&&) = delete;
+		FCopiedDatabase& operator=(FCopiedDatabase&&) = delete;
+
+		// Makes it the same as the test's own again.
+		void CatchUp() const
+		{
+			Core::FPostgresConnection Inside(Program().Postgres);
+			const std::string Own = PQgetvalue(Inside.RunPrepared("SELECT current_database()", Core::FParams(), "asking for a name").get(), 0, 0);
+			Core::FPostgresConnection Server(Program().Postgres + " dbname=postgres");
+			Server.RunStatement("DROP DATABASE IF EXISTS " + Server.QuotedName(Name) + " WITH (FORCE)", "removing a copy");
+			CHECK(Becomes([&]
+			{
+				Server.RunStatement("SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity WHERE datname = " + Server.QuotedText(Own), "ending connections");
+				return Server.RunStatementUnless("CREATE DATABASE " + Server.QuotedName(Name) + " TEMPLATE " + Server.QuotedName(Own), "55006", "copying a database");
+			}));
+		}
+	};
+
 	// One of the settings the tests reach their PostgreSQL with.
 	std::string PartOfPostgres(const std::string& Name, const std::string& Otherwise)
 	{
@@ -248,7 +281,7 @@ namespace
 		Base::Create(Env["tread.visit"], Env.Vals({{"name", "Seen"}}));
 	}
 
-	// Each action there is, with what a request for it says; the ten that only read stand first.
+	// Each action there is, with what a request for it says; the eight that are asked where is only read stand first.
 	struct FAsked
 	{
 		const char* Action;
@@ -263,14 +296,15 @@ namespace
 		const FJsonDoc Values{{"values", {{"name", "New"}}}};
 		return {{"count", None, true},
 		        {"exists", Ids, true},
-		        {"fields_get", None, true},
-		        {"get_views", {{"views", FJsonDoc::array({FJsonDoc::array({false, "list"}), FJsonDoc::array({false, "form"})})}}, true},
 		        {"linked_counts", {{"id", Id}, {"links", FJsonDoc::array()}}, true},
 		        {"name_search", {{"name", "Note"}}, true},
 		        {"read", {{"ids", {Id}}, {"fields", {"name", "told"}}}, true},
 		        {"read_group", {{"groupby", {"name"}}, {"aggregates", {"size:sum"}}}, true},
 		        {"search", None, true},
 		        {"search_read", {{"fields", {"name", "told"}}}, true},
+		        // A browser keeps what they answer, under a mark the main one gave it.
+		        {"fields_get", None, false},
+		        {"get_views", {{"views", FJsonDoc::array({FJsonDoc::array({false, "list"}), FJsonDoc::array({false, "form"})})}}, false},
 		        {"check_save", Values, false},
 		        {"copy", Ids, false},
 		        {"create", Values, false},
@@ -294,7 +328,7 @@ namespace
 	// Which requests go where.
 	void WhereTests()
 	{
-		Run("connections: the ten actions that only read are asked of the database that is read from, and no other, by a path and by JSON-RPC", []
+		Run("connections: the eight actions that only read records are asked of the database that is read from, and no other, by a path and by JSON-RPC", []
 		{
 			if (HasNoPostgres())
 			{
@@ -407,7 +441,7 @@ namespace
 			CHECK_EQ(Reading.DoneAgain(), int64_t{0});
 		});
 
-		Run("connections: without the setting there are no others: the ten actions are the main one's, which takes what they save", []
+		Run("connections: without the setting there are no others: the eight actions are the main one's, which takes what they save", []
 		{
 			const FNoteWorld World;
 			CHECK(!MainOnes().HasReaders() && &MainOnes().For(true) == &MainOnes());
@@ -446,6 +480,39 @@ namespace
 				Another.join();
 				CHECK(bDone);
 				CHECK_EQ(FReadFrom::Readers().TurnsHeld(), 0);
+			}
+			Core::GMostConnections = 64;
+			Core::GTurnPatienceMs = 60000;
+		});
+
+		Run("connections: where all those to read from are taken the main one is asked after a moment, also for work that has no hurry", []
+		{
+			const FNoteWorld World;
+			FReadFrom Reading;
+			const Core::Auth::FWho Who = World.AsSal();
+			Core::GMostConnections = 1;
+			Core::GTurnPatienceMs = Unhurried;
+			for (const bool bHurries : {true, false})
+			{
+				Core::FConnectionTurn Held = FReadFrom::Readers().TakeTurn();
+				std::atomic<int> Done = 0;
+				std::thread Another([&]
+				{
+					std::optional<Core::FWithoutHurry> Patient;
+					if (!bHurries)
+					{
+						Patient.emplace();
+					}
+					Server::WorkInRequest(Who, true, [&Done](const Server::FRequest& /*ClientRequest*/) noexcept
+					{ ++Done; });
+				});
+				const bool bCame = Becomes([&]() noexcept
+				{ return Done > 0; });
+				Held.Leave(); // or it would wait for it to the end
+				Another.join();
+				CHECK(bCame);
+				CHECK_EQ(Done.load(), 1);
+				CHECK_EQ(Reading.DoneAgain(), int64_t{1});
 			}
 			Core::GMostConnections = 64;
 			Core::GTurnPatienceMs = 60000;
@@ -698,17 +765,293 @@ namespace
 			const FNoteWorld World;
 			FReadFrom Reading;
 			CHECK_EQ(World.Told(), FJsonDoc(4));
-			Core::FPostgresConnection Holds(Reading.Connecting, Reading.Schema, false);
-			Holds.Begin();
-			Holds.RunStatement("LOCK TABLE tread_note IN ACCESS EXCLUSIVE MODE", "keeping a table");
+			// Whoever reads the visits sleeps for ten minutes.
+			RunByHand(Program().Opened, "ALTER TABLE tread_visit RENAME TO put_away; CREATE VIEW tread_visit AS SELECT p.* FROM put_away p WHERE (SELECT true FROM pg_catalog.pg_sleep(600))");
 			Server::GRequestSeconds = 1;
-			const FRemote Stopped = On(World.Admin, "tread.note", "search");
+			const FRemote Stopped = On(World.Admin, "tread.visit", "search");
 			Server::GRequestSeconds = 3600;
+			RunByHand(Program().Opened, "DROP VIEW tread_visit; ALTER TABLE put_away RENAME TO tread_visit");
 			CHECK(Stopped.Status >= 400 && Has(Stopped.Body.dump(), Core::RefusalWords("57014")));
 			CHECK_EQ(Reading.DoneAgain(), int64_t{0});
+			CHECK_EQ(World.Told(), FJsonDoc(4));
+			CHECK_EQ(Reading.DoneAgain(), int64_t{0});
+		});
+
+		Run("connections: a table that is kept from everybody where is only read, as while a change of it arrives there, is asked of the main one", []
+		{
+			if (HasNoPostgres())
+			{
+				return;
+			}
+			const FOwnDatabase Own;
+			const FNoteWorld World;
+			const FCopiedDatabase Copy;
+			Copy.CatchUp();
+			FReadFrom Reading(" dbname=" + Copy.Name);
+			CHECK_EQ(World.Told(), FJsonDoc(4));
+			CHECK_EQ(Reading.DoneAgain(), int64_t{0});
+			Core::FPostgresConnection Holds(Reading.Connecting + Reading.More, Reading.Schema, false);
+			Holds.Begin();
+			Holds.RunStatement("LOCK TABLE tread_note IN ACCESS EXCLUSIVE MODE", "keeping a table");
+			Server::GRequestSeconds = 60; // all of it is not waited for
+			CHECK_EQ(World.Told(), FJsonDoc(4));
+			Server::GRequestSeconds = 3600;
+			CHECK_EQ(Reading.DoneAgain(), int64_t{1});
 			Holds.RunStatement("ROLLBACK", "letting go of a table");
 			CHECK_EQ(World.Told(), FJsonDoc(4));
 			CHECK_EQ(Reading.DoneAgain(), int64_t{0});
+			// The one that every transaction reads, and every new connection too: that it says nothing for so long helps nobody here.
+			Holds.Begin();
+			Holds.RunStatement("LOCK TABLE strata_change IN ACCESS EXCLUSIVE MODE", "keeping a table");
+			Core::GiveUpReadingAfter(100'000);
+			Core::GWholeRequestSeconds = 60; // the main one is not asked any more after it
+			CHECK_EQ(World.Told(), FJsonDoc(4));
+			Core::GWholeRequestSeconds = 0;
+			Core::GiveUpReadingAfter(30'000);
+			CHECK_EQ(Reading.DoneAgain(), int64_t{1});
+			Holds.RunStatement("ROLLBACK", "letting go of a table");
+		});
+	}
+
+	// A PostgreSQL that lets everybody in and answers whatever it is asked with nothing found, until it is to say nothing more, as one
+	// does that hangs on a computer that lives.
+	class FPretendPostgres
+	{
+	public:
+		enum class ESays : uint8_t
+		{
+			All,
+			OneRow, // the first row of its next answer, and nothing after it
+			Nothing // nor anything to whoever comes in from now on, but that they are in
+		};
+		std::atomic<ESays> Says = ESays::All;
+		std::atomic<bool> bPauses = false; // in the middle of each answer
+		std::atomic<bool> bInVain = false; // somebody still waited a minute after it had said its last
+
+		FPretendPostgres() noexcept(false)
+			: Listener(std::make_unique<Pretend::FListener>(false, [this](Pretend::FTalk& Talk)
+		{ Serve(Talk); }, "127.0.0.1", std::nullopt, true))
+		{
+		}
+		FPretendPostgres(const FPretendPostgres&) = delete;
+		FPretendPostgres& operator=(const FPretendPostgres&) = delete;
+		FPretendPostgres(FPretendPostgres&&) = delete;
+		FPretendPostgres& operator=(FPretendPostgres&&) = delete;
+		~FPretendPostgres()
+		{
+			Core::GiveUpReadingAfter(30'000); // as it is without a test
+		}
+		[[nodiscard]] std::string Settings() const
+		{
+			return "host=127.0.0.1 port=" + std::to_string(Listener->Port) + " user=strata dbname=strata sslmode=disable gssencmode=disable";
+		}
+		// Whether it fell silent to this many; waited for, as whoever asks may give up before it has read the question.
+		[[nodiscard]] bool FellSilentTo(int Many) const
+		{
+			return Becomes([this, Many]() noexcept
+			{ return SilentTo == Many; });
+		}
+		// A store that reads from it. On a busy computer it may not let somebody in within the two seconds there are for that: then
+		// once more.
+		[[nodiscard]] std::unique_ptr<Core::IStore> Reader() const
+		{
+			for (int Tries = 0;; ++Tries)
+			{
+				try
+				{
+					return Core::MakePostgresReader(Settings(), "");
+				}
+				catch (const Core::FNoConnection&)
+				{
+					if (Tries == 100)
+					{
+						throw;
+					}
+				}
+			}
+		}
+
+	private:
+		// Numbers go in four bytes, the highest first, or in two.
+		static std::string Four(size_t Number)
+		{
+			std::string Out;
+			for (const unsigned Shift : {24U, 16U, 8U, 0U})
+			{
+				Out += NumberCutTo<char>((Number >> Shift) & 0xFFU);
+			}
+			return Out;
+		}
+		static std::string Two(size_t Number)
+		{
+			return Four(Number).substr(2);
+		}
+		static std::string Message(char Kind, const std::string& Body)
+		{
+			return Kind + Four(Body.size() + 4) + Body;
+		}
+		// What follows a number that says how long it is, itself included.
+		static std::string Counted(Pretend::FTalk& Talk)
+		{
+			size_t Size = 0;
+			for (const char Byte : Talk.ReadBytes(4))
+			{
+				Size = (Size * 256) + static_cast<unsigned char>(Byte);
+			}
+			return Size > 4 ? Talk.ReadBytes(Size - 4) : std::string();
+		}
+		void Serve(Pretend::FTalk& Talk)
+		{
+			const std::string Columns = Message('T', Two(1) + "a" + std::string(1, '\0') + Four(0) + Two(0) + Four(25) + Two(0xFFFF) + Four(0xFFFF'FFFF) + Two(0)); // one, a text
+			const std::string Row = Message('D', Two(1) + Four(1) + "x");
+			const std::string Done = Message('C', std::string("SELECT 0") + '\0');
+			bool bWithin = false; // a transaction is open
+			Counted(Talk);        // who wants in
+			Talk.Write(Message('R', Four(0)) + Message('Z', "I"));
+			std::string Answer;
+			for (std::string Kind = Talk.ReadBytes(1); Kind.size() == 1 && Kind != "X"; Kind = Talk.ReadBytes(1))
+			{
+				const std::string Asked = Counted(Talk);
+				if (Kind == "Q")
+				{
+					bWithin = Asked.starts_with("BEGIN") || (bWithin && !Asked.starts_with("ROLLBACK") && !Asked.starts_with("COMMIT"));
+				}
+				const std::map<std::string, std::string> Parts{{"Q", Columns + Done}, {"P", Message('1', "")}, {"B", Message('2', "")}, {"D", Columns}, {"E", Says == ESays::OneRow ? Row : Done}};
+				const auto Part = Parts.find(Kind);
+				Answer += Part == Parts.end() ? "" : Part->second;
+				if (Kind != "Q" && Kind != "S") // more belongs to it
+				{
+					continue;
+				}
+				if (Says == ESays::Nothing || (Says == ESays::OneRow && Answer.ends_with(Row)))
+				{
+					if (Says == ESays::OneRow)
+					{
+						Talk.Write(Answer);
+					}
+					++SilentTo;
+					bInVain = bInVain || !Talk.Wait(60'000);
+					return;
+				}
+				Answer += Message('Z', bWithin ? "T" : "I");
+				if (bPauses)
+				{
+					Talk.Write(Answer.substr(0, 3));
+					std::this_thread::sleep_for(std::chrono::milliseconds(120)); // longer than it is waited at a time
+					Answer.erase(0, 3);
+				}
+				Talk.Write(Answer);
+				Answer.clear();
+			}
+		}
+		std::atomic<int> SilentTo = 0;
+		std::unique_ptr<Pretend::FListener> Listener; // the last, so that it stops first
+	};
+
+	// One that answers no more, without going away.
+	void SilentTests()
+	{
+		Run("connections: a store that only reads waits for an answer that comes late, gives up one that does not come, and is asked nothing more", []
+		{
+			FPretendPostgres Hanging;
+			Core::GiveUpReadingAfter(Unhurried);
+			Hanging.bPauses = true;
+			{
+				const std::unique_ptr<Core::IStore> Store = Hanging.Reader();
+				Store->Begin();
+				CHECK(Store->Alive());
+				Store->Rollback();
+				CHECK(Store->Reusable());
+				Store->Begin();
+				Hanging.Says = FPretendPostgres::ESays::Nothing;
+				Core::GiveUpReadingAfter(20);
+				CHECK(!Store->Alive());
+				Core::GiveUpReadingAfter(Unhurried); // were anything waited for after this, it would be to the end
+				Store->Rollback();
+				CHECK(!Store->Reusable() && !Store->Alive());
+				CHECK_ERROR("could not carry out", Store->Begin());
+				CHECK(Hanging.FellSilentTo(1));
+			}
+			Core::GiveUpReadingAfter(20);
+			CHECK_ERROR("could not carry out", static_cast<void>(Hanging.Reader())); // silent from the first question on
+			CHECK(Hanging.FellSilentTo(2));
+			CHECK(!Hanging.bInVain);
+		});
+
+		Run("connections: an answer that stops in the middle is given up, and what came of it is no answer", []
+		{
+			FPretendPostgres Hanging;
+			Core::GiveUpReadingAfter(Unhurried);
+			{
+				Core::FPostgresConnection Reader(Hanging.Settings(), "", false, true);
+				Reader.Begin();
+				Hanging.Says = FPretendPostgres::ESays::OneRow;
+				int Rows = 0;
+				const auto Take = [&Rows](const PGresult* Piece)
+				{
+					Rows += PQntuples(Piece);
+					Core::GiveUpReadingAfter(20);
+				};
+				CHECK_ERROR("could not carry out reading", Reader.RunInPieces("SELECT a", Core::FParams(), "reading", Take, Core::OneByOne));
+				CHECK_EQ(Rows, 1);
+				CHECK(!Reader.IsIdle());
+			}
+			CHECK(!Hanging.bInVain);
+		});
+
+		Run("connections: when the PostgreSQL to read from says nothing more the main one answers, and where a new connection is silent too they are let alone for a while", []
+		{
+			const FNoteWorld World;
+			const Core::Auth::FWho Who = World.AsSal();
+			FPretendPostgres Hanging;
+			FReadFrom Reading;
+			MainOnes().ReadFrom([&Hanging]
+			{ return Hanging.Reader(); });
+			Core::GReadersRestMs = Unhurried;
+			Core::GiveUpReadingAfter(Unhurried);
+			int Times = 0;
+			int64_t Found = 0;
+			// Counts the notes; `bGoesSilent`: once its transaction is open nothing more is said where it is asked first.
+			const auto Count = [&](bool bGoesSilent)
+			{
+				Times = 0;
+				Server::WorkInRequest(Who, true, [&](const Server::FRequest& ClientRequest)
+				{
+					static_cast<void>(ClientRequest.Env()->Store());
+					if (++Times == 1 && bGoesSilent)
+					{
+						Hanging.Says = FPretendPostgres::ESays::Nothing;
+						Core::GiveUpReadingAfter(20);
+					}
+					Found = Times == 1 && !bGoesSilent ? 0 : Base::SearchCount(FEnv(ClientRequest.Env()->Raw())["tread.note"], FDomain());
+				});
+			};
+			Count(false);
+			CHECK_EQ(Reading.DoneAgain(), int64_t{0});
+			CHECK_EQ(FReadFrom::Readers().WaitingNow(), size_t{1});
+			Count(true);
+			CHECK_EQ(Times, 2);
+			CHECK_EQ(Found, int64_t{3});
+			CHECK_EQ(Reading.DoneAgain(), int64_t{1});
+			CHECK_EQ(FReadFrom::Readers().WaitingNow(), size_t{0}); // it is not kept
+			CHECK(MainOnes().HasReaders());
+			CHECK(Hanging.FellSilentTo(1));
+			// One that waits for a request and is silent when it comes, and then the one opened in its place.
+			Hanging.Says = FPretendPostgres::ESays::All;
+			Core::GiveUpReadingAfter(Unhurried);
+			Count(false);
+			CHECK_EQ(FReadFrom::Readers().WaitingNow(), size_t{1});
+			Hanging.Says = FPretendPostgres::ESays::Nothing;
+			Core::GiveUpReadingAfter(20);
+			Count(true);
+			CHECK_EQ(Times, 1); // by the main one alone
+			CHECK_EQ(Found, int64_t{3});
+			CHECK_EQ(Reading.DoneAgain(), int64_t{1});
+			CHECK(Hanging.FellSilentTo(3));
+			CHECK(!MainOnes().HasReaders());
+			Count(true);
+			CHECK_EQ(Reading.DoneAgain(), int64_t{0}); // not tried
+			CHECK(!Hanging.bInVain);
 		});
 	}
 
@@ -881,37 +1224,6 @@ namespace
 		});
 	}
 
-	// Another database of the same server that is a copy of the test's own as it was when it was made: one that PostgreSQL keeps the
-	// same and that has not heard of what was saved since.
-	struct FCopiedDatabase
-	{
-		const std::string Name = NameOnServer("copy");
-
-		FCopiedDatabase() = default;
-		~FCopiedDatabase()
-		{
-			RemoveTestDatabase(Name);
-		}
-		FCopiedDatabase(const FCopiedDatabase&) = delete;
-		FCopiedDatabase& operator=(const FCopiedDatabase&) = delete;
-		FCopiedDatabase(FCopiedDatabase&&) = delete;
-		FCopiedDatabase& operator=(FCopiedDatabase&&) = delete;
-
-		// Makes it the same as the test's own again.
-		void CatchUp() const
-		{
-			Core::FPostgresConnection Inside(Program().Postgres);
-			const std::string Own = PQgetvalue(Inside.RunPrepared("SELECT current_database()", Core::FParams(), "asking for a name").get(), 0, 0);
-			Core::FPostgresConnection Server(Program().Postgres + " dbname=postgres");
-			Server.RunStatement("DROP DATABASE IF EXISTS " + Server.QuotedName(Name) + " WITH (FORCE)", "removing a copy");
-			CHECK(Becomes([&]
-			{
-				Server.RunStatement("SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity WHERE datname = " + Server.QuotedText(Own), "ending connections");
-				return Server.RunStatementUnless("CREATE DATABASE " + Server.QuotedName(Name) + " TEMPLATE " + Server.QuotedName(Own), "55006", "copying a database");
-			}));
-		}
-	};
-
 	void KeptCopyTests()
 	{
 		Run("connections: who may do what is asked of the database a request goes to: a right taken away is gone at once on the main one, and on another as soon as that has the change", []
@@ -962,6 +1274,36 @@ namespace
 			CHECK(!MayAt(true) && !MayAt(false));
 			CHECK_EQ(MadeInTurn(6), size_t{0});
 			CHECK_EQ(Reading.DoneAgain(), int64_t{0});
+		});
+
+		Run("connections: rights that were read while another server changed them are given to nobody else", []
+		{
+			if (HasNoPostgres())
+			{
+				return;
+			}
+			const FLoginWorld World;
+			const auto Shared = [&]
+			{ return Core::TheRuntime().OwningDatabase().Access.PlanOf(World.Sal); };
+			const auto ChangeElsewhere = []
+			{ RunByHand(Program().Opened, "DELETE FROM ir_model_access WHERE false"); }; // it is noted also where no row goes
+			// Sal's rights are worked out in a transaction; `Meanwhile`: between its beginning and that.
+			const auto WorkOut = [&](const std::function<void()>& Meanwhile)
+			{
+				const Host::FEnvPtr Handle = Host::NewEnvAs(World.Sal);
+				Core::FEnv* const Env = Core::Owner(Handle.get());
+				static_cast<void>(Env->Store());
+				Meanwhile();
+				CHECK(Core::IsOperationAllowed(Env, Env->ModelRegistry->Get(Core::MakePermanentName("sale.order")), ST_PERM_READ));
+			};
+			WorkOut([]() noexcept {});
+			const std::shared_ptr<const Core::FAccessPlan> Before = Shared();
+			CHECK(Before != nullptr);
+			ChangeElsewhere(); // those are out of date
+			WorkOut(ChangeElsewhere);
+			CHECK(Shared() == Before);
+			WorkOut([]() noexcept {});
+			CHECK(Shared() != Before);
 		});
 	}
 
@@ -1253,6 +1595,7 @@ namespace
 		RefusedTests();
 		StoppedTests();
 		AddressTests();
+		SilentTests();
 		TableTests();
 		KeptCopyTests();
 	}

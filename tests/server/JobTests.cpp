@@ -2568,6 +2568,11 @@ namespace
 			Second.Beat(InOwnTransaction);
 			CHECK_EQ(PlanAs(&Second), int64_t{0});
 			CHECK_EQ(PlanAs(&First), int64_t{1});
+			// Each is told whether it plans, also when nothing is due.
+			std::string Problems;
+			CHECK(!Core::Jobs::PlanDueActions(Problems, &Second));
+			CHECK(Core::Jobs::PlanDueActions(Problems, &First));
+			CHECK(Core::Jobs::PlanDueActions(Problems));
 			ActionDue(MakeAction());
 			ActionDue(MakeAction());
 			CHECK_EQ(PlanAs(&Second), int64_t{1});
@@ -2674,6 +2679,84 @@ namespace
 			}
 			CHECK(ServersNow().empty());
 			Server::FJobThreads::SetHourlyWorkAfter(3600);
+		});
+		Run("jobs: a Sub whose time to plan came while another was the Dom plans at its next second once it is the Dom, and then no more often than before", []
+		{
+			using FClock = std::chrono::steady_clock;
+			constexpr std::chrono::seconds Each{4};
+			const FJobWorld World;
+			const st_id Next = MakeAction();
+			ActionDue(MakeAction());
+			Core::FSwarm Other(AnHour);
+			Other.Beat(InOwnTransaction);
+			std::optional<FServersKept> Kept; // else the threads would take it out as silent on a very busy computer
+			AsSystem([&](FEnv& Env)
+			{ Kept.emplace(Program().Opened, Core::Owner(Env.Raw())->Store()); });
+			std::vector<FClock::time_point> Rounds; // when each round of the planning thread was over; that thread's alone, as is the next
+			size_t Left = 0;                        // the round in which the other server left
+			std::atomic<int64_t> RoundAfter = -1;   // how many jobs there were one round after it
+			std::atomic<bool> bTooEarly = false;
+			std::atomic<bool> bOver = false;
+			Server::FJobThreads::SetHourlyWorkAfter(0);
+			{
+				const Server::FJobThreads Threads(NumberAs<int>(Each.count()), 0, [&]
+				{
+					Rounds.push_back(FClock::now());
+					if (Left == 0)
+					{ // a round begins a second after the one before it: this one began four seconds after the thread did, and was due
+						if (Rounds.size() > 1 && Rounds.at(Rounds.size() - 2) - Rounds.front() >= Each - std::chrono::seconds(2))
+						{
+							Kept.reset();
+							Other.Leave(InOwnTransaction);
+							Left = Rounds.size();
+						}
+					}
+					else if (Rounds.size() == Left + 1)
+					{
+						RoundAfter = JobsIn();
+						ActionDue(Next);
+					}
+					else if (Rounds.size() == Left + 2)
+					{
+						bTooEarly = JobsIn() > 1 && Rounds.back() - Rounds.at(Left - 1) < Each; // on a very busy computer it may be time again
+						bOver = true;
+					}
+				});
+				CHECK(Becomes([&]() noexcept
+				{ return bOver.load(); }));
+			}
+			Server::FJobThreads::SetHourlyWorkAfter(3600);
+			CHECK_EQ(RoundAfter.load(), int64_t{1});
+			CHECK(!bTooEarly);
+		});
+		Run("jobs: a server that stops leaves the others at once, and goes on saying that its jobs live until the last of them has ended", []
+		{
+			const FJobWorld World;
+			const st_id Id = Start(World, "_mark");
+			std::atomic<bool> bInside = false;
+			std::atomic<bool> bLetGo = false;
+			*GInside = [&](const FEnv&)
+			{
+				bInside = true;
+				static_cast<void>(Becomes([&]() noexcept
+				{ return bLetGo.load(); }));
+			};
+			std::optional<Server::FJobThreads> Threads;
+			Threads.emplace(3600, 3, []() noexcept {});
+			CHECK(Becomes([&]
+			{ return bInside && ServersNow().size() == 1; }));
+			std::thread Stop([&]
+			{ Threads.reset(); });
+			const bool bLeft = Becomes([]
+			{ return ServersNow().empty(); });
+			Put(Id, "seen_at", Now().AddSeconds(-60)); // sixty more, and another server runs it too
+			const bool bSeen = Becomes([&]
+			{ return IsSeenSince(Id, Now().AddSeconds(-40)); });
+			const FJsonDoc Meanwhile = Seen(Id);
+			bLetGo = true;
+			Stop.join();
+			CHECK(bLeft && bSeen);
+			CHECK_EQ(Meanwhile["takes"], FJsonDoc(1));
 		});
 	}
 

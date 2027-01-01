@@ -240,28 +240,37 @@ namespace Strata::Server
 	{
 		Core::Jobs::SetRequestRunner(RunKeptRequest);
 		Core::Jobs::LimitEach(std::max(2, Workers) - 1);
-		Begin("planning the jobs", [this, EverySeconds, EachHour = std::move(Hourly)]
+		Planner = Begin("planning the jobs", bStop, [this, EverySeconds, EachHour = std::move(Hourly)]
 		{ Plan(EverySeconds, EachHour); });
-		Begin("keeping the running jobs alive", [this]
+		Beating = Begin("keeping the running jobs alive", bJobsEnded, [this]
 		{ KeepJobsAlive(); });
 		for (int Worker = 0; Worker < Workers; ++Worker)
 		{
-			Begin("doing the jobs", [this]
-			{ Work(false); });
+			Working.push_back(Begin("doing the jobs", bStop, [this]
+			{ Work(false); }));
 		}
 		if (Workers > 0)
 		{
-			Begin("doing the jobs of the server", [this]
-			{ Work(true); });
+			Working.push_back(Begin("doing the jobs of the server", bStop, [this]
+			{ Work(true); }));
 		}
 	}
 
-	void FJobThreads::Begin(const char* Doing, std::function<void()> Work)
+	std::thread FJobThreads::Begin(const char* Doing, const bool& bOver, std::function<void()> Work)
 	{
-		Threads.emplace_back(Core::ForLastingThread(Doing, std::move(Work), [this](std::chrono::milliseconds Rest)
-		{ return Pause(Rest); }));
+		return std::thread(Core::ForLastingThread(Doing, std::move(Work), [this, &bOver](std::chrono::milliseconds Rest)
+		{ return Pause(Rest, bOver); }));
 	}
 
+	void FJobThreads::End(std::thread& Thread) noexcept
+	{
+		Core::WithoutThrowing("waking the threads of the jobs", Core::JobBell::RingHere); // these alone: telling other servers may ask for memory, which nobody could be told is missing here
+		Core::WithoutThrowing("ending a thread of the jobs", [&Thread]
+		{ Thread.join(); });
+	}
+
+	// A running job may take long to come to its next step. Another server is the Dom meanwhile, and leaves the job to this one,
+	// which goes on saying that it lives.
 	FJobThreads::~FJobThreads()
 	{
 		{
@@ -271,14 +280,19 @@ namespace Strata::Server
 			{ Core::Jobs::Interrupt(true); });
 		}
 		Stopped.notify_all(); // untested: without it a stop only waits out the rest of the second the planner pauses
-		for (std::thread& Thread : Threads)
-		{
-			Core::WithoutThrowing("waking the threads of the jobs", Core::JobBell::RingHere); // these alone: telling other servers may ask for memory, which nobody could be told is missing here
-			Core::WithoutThrowing("ending a thread of the jobs", [&Thread]
-			{ Thread.join(); });
-		}
+		End(Planner);
 		Core::WithoutThrowing("leaving the servers of the database", [this]
 		{ Swarm.Leave(InSystemTransaction); });
+		for (std::thread& Thread : Working)
+		{
+			End(Thread);
+		}
+		{
+			const std::scoped_lock<std::mutex> Lock(Mutex);
+			bJobsEnded = true;
+		}
+		Stopped.notify_all(); // untested: as above
+		End(Beating);
 		Core::WithoutThrowing("leaving the jobs to whoever comes next", []
 		{
 			Core::Jobs::Interrupt(false);
@@ -286,17 +300,17 @@ namespace Strata::Server
 		});
 	}
 
-	bool FJobThreads::Pause(std::chrono::milliseconds Rest)
+	bool FJobThreads::Pause(std::chrono::milliseconds Rest, const bool& bOver)
 	{
 		std::unique_lock<std::mutex> Lock(Mutex);
-		return Stopped.wait_for(Lock, Rest, [this]() noexcept
-		{ return bStop; });
+		return Stopped.wait_for(Lock, Rest, [&bOver]() noexcept
+		{ return bOver; });
 	}
 
 	void FJobThreads::KeepJobsAlive()
 	{
 		const Core::FWithoutHurry Patient;
-		while (!Pause(std::chrono::seconds(1)))
+		while (!Pause(std::chrono::seconds(1), bJobsEnded))
 		{
 			if (const FWork Before = BeforeEachBeat())
 			{
@@ -323,7 +337,7 @@ namespace Strata::Server
 		FClock::time_point Cleaned = Planned;
 		FClock::time_point Followed = Planned;
 		bool bFollowSoon = false;
-		while (!Pause(std::chrono::seconds(1)))
+		while (!Pause(std::chrono::seconds(1), bStop))
 		{
 			const FClock::time_point Moment = FClock::now();
 			TryJobInside([](std::string&)
@@ -337,10 +351,14 @@ namespace Strata::Server
 			{ bAsked = Core::Jobs::HasDueTrigger(); });
 			if (bAsked || Moment - Planned >= std::chrono::seconds(EverySeconds)) // untested (>= as >): a moment later does not matter
 			{
-				Planned = Moment;
-				TryJobInside([this](std::string& Problems)
-				{ Core::Jobs::PlanDueActions(Problems, &Swarm); });
-				Core::JobBell::Ring();
+				bool bSub = false;
+				TryJobInside([this, &bSub](std::string& Problems)
+				{ bSub = !Core::Jobs::PlanDueActions(Problems, &Swarm); });
+				if (!bSub) // a Sub stays due: should it be the Dom at its next second, it plans then
+				{
+					Planned = Moment;
+					Core::JobBell::Ring();
+				}
 			}
 			// Another server of the database changed its apps: at once when it said so, within a while when it could not (318).
 			// untested: this server's own planning thread, which no test drives; FollowOtherServers and the word through Redis are tested by themselves
@@ -361,7 +379,7 @@ namespace Strata::Server
 	void FJobThreads::Work(bool bListens)
 	{
 		const Core::FWithoutHurry Patient; // a job that found no connection in a minute would be a job that failed
-		while (!Pause(std::chrono::milliseconds(0)))
+		while (!Pause(std::chrono::milliseconds(0), bStop))
 		{
 			bool bTook = false;
 			TryJobInside([&bTook, bListens](std::string& Problems)

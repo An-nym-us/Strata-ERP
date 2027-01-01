@@ -1,11 +1,13 @@
 // Servers of one Strata on several computers telling each other at once, through Redis, which records changed (for the screens
 // open on them), and that a job was saved. Only what may be lost goes this way: without Redis, or with a wrong word from it, every
-// server still reads the truth from the database, a little later. Who may do what is never asked of it.
+// server still reads the truth from the database, and an open screen does so once it is loaded again. Where some of what the others
+// said was not heard, every open screen of the server asks anew. Who may do what is never asked of Redis.
 #pragma once
 
 #include "live/ChangeLog.h"
 #include "wire/RedisTalk.h"
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -27,6 +29,10 @@ namespace Strata::Server
 		}
 	};
 
+	// After how many milliseconds without a word from Redis it is asked whether it is still there, and after how many more without an
+	// answer the connection is given up and made anew. Tests set both.
+	extern std::atomic<int> GRedisAskedAfterMs, GRedisGivenUpAfterMs;
+
 	class FRedisBridge
 	{
 	public:
@@ -35,7 +41,8 @@ namespace Strata::Server
 		{
 			std::function<void(const Live::FRecordsOf&, int64_t Person)> Changes{};
 			std::function<void()> Job{};
-			std::function<void()> Apps{}; // the apps of the database were changed
+			std::function<void()> Apps{};   // the apps of the database were changed
+			std::function<void()> Missed{}; // some of their changes may not have been heard until now
 		};
 		// `Space`: the database whose servers talk; those of another database on the same Redis are not listened to.
 		FRedisBridge(const Network::FRedisAddress& InAddress, const std::string& Space, FHeard InHeard);
@@ -45,13 +52,15 @@ namespace Strata::Server
 		FRedisBridge(FRedisBridge&&) = delete;
 		FRedisBridge& operator=(FRedisBridge&&) = delete;
 
-		// Handed over to be sent; never waits. When Redis is away, what waits too long is let go.
+		// Handed over to be sent; never waits. When too many wait, as while Redis is away, the oldest are let go, and the others are
+		// told that some were; so they are of what still waits when the bridge goes, if Redis can be reached then.
 		void TellChanges(const Live::FRecordsOf& Changed, int64_t Person);
 		void TellJob();
 		void TellApps();
 		// Whether it listens to the others now (for tests and the log).
 		[[nodiscard]] bool IsListening() const noexcept;
-		// From now on this server's change log, job bell and change of apps tell the others through this bridge, until it goes.
+		// From now on this server's change log, job bell and change of apps tell the others through this bridge, until it goes; and
+		// that something may have changed before, which nobody told them.
 		void TellThroughThis();
 
 	private:

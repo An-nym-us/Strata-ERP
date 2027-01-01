@@ -362,8 +362,8 @@ namespace Strata::Core
 
 	} // namespace
 
-	// What others change meanwhile: the count of changes is taken before the reading, so a plan read across a commit is not used
-	// again. What this transaction changes itself is noted before its first row is stored (NoteWritten), so that a plan which
+	// What others change meanwhile: what was changed is asked before the reading and after it, and a plan read across a commit is
+	// not given to others, who may read where that commit has not come yet. What this transaction changes itself is noted before its first row is stored (NoteWritten), so that a plan which
 	// has read any of it is never given to others.
 	std::shared_ptr<const FAccessPlan> PlanOf(FEnv* Env)
 	{
@@ -395,7 +395,7 @@ namespace Strata::Core
 		std::shared_ptr<FAccessPlan> const Built = BuildPlan(Env);
 		Built->MadeFrom = Now.Seen();
 		Env->Access.KeepPlan(Built);
-		if (!Env->Access.IsWritten())
+		if (!Env->Access.IsWritten() && Env->Transaction.Store().ChangesNotedNow() == Built->MadeFrom.Noted)
 		{
 			OwningDatabase->Access.KeepPlan(Env->Who.Uid, Env->Access.Plan());
 		}

@@ -792,6 +792,37 @@ namespace
 			CHECK(!Log.HasJustSaved(1) && !Log.HasJustSaved(5000));
 			Live::SetClock(nullptr);
 		});
+		Run("live: where something was not heard of no place given before says anything, and for ten seconds anybody may have saved something", []
+		{
+			static std::atomic<int64_t> Milliseconds = 1'000'000;
+			Milliseconds = 1'000'000;
+			Live::SetClock([]() noexcept
+			{ return Live::FMoment(std::chrono::milliseconds(Milliseconds)); });
+			Live::FChangeLog Log(3);
+			Log.KeepSavers();
+			const std::string Older = Log.Place();
+			Log.Add({{"a", {1}}}, 7);
+			Milliseconds += 10'000;
+			const std::string Latest = Log.Place();
+			CHECK((Log.Since(Older, "a") == std::vector<int64_t>{1}) && Log.Since(Latest, "a") && Log.HasFrom(7, Older, "a"));
+			CHECK(!Log.PlaceBefore().empty() && !Log.HasJustSaved(5));
+			Log.ForgetPlaces();
+			CHECK(!Log.Since(Older, "a") && !Log.Since(Latest, "a") && !Log.Since(Latest, "b") && !Log.HasFrom(7, Older, "a"));
+			const std::string After = Log.Place();
+			Log.Add({{"a", {2}}}, 8);
+			CHECK((Log.Since(After, "a") == std::vector<int64_t>{2}));
+			CHECK(Log.HasFrom(8, After, "a"));
+			Milliseconds += 9'999;
+			CHECK(Log.PlaceBefore().empty() && Log.HasJustSaved(5));
+			Milliseconds += 1;
+			CHECK((Log.Since(Log.PlaceBefore(), "a") == std::vector<int64_t>{2}));
+			CHECK(!Log.HasJustSaved(5));
+			Live::FChangeLog Alone(3);
+			Alone.Listen();
+			Alone.ForgetPlaces();
+			CHECK(!Alone.HasJustSaved(5)); // there is no database to read from
+			Live::SetClock(nullptr);
+		});
 		Run("live: what is saved is handed over when it is kept, never when it is taken back or only a form's", []
 		{
 			FLoginWorld World;

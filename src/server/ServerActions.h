@@ -15,7 +15,8 @@ namespace Strata::Server
 	std::vector<std::string> BuiltIn();
 	bool IsBuiltIn(std::string_view Name);
 	// Whether the action of this name is one of them that changes nothing, so that it may be asked of a database that is only
-	// read from (WorkInRequest). No method is: what an app does in one is not known.
+	// read from (WorkInRequest). No method is: what an app does in one is not known. Nor is what describes a model, its views and its
+	// fields: a screen keeps those with the mark of when they last changed, which is the main database's.
 	bool OnlyReads(std::string_view Name);
 
 	// Runs an action: one of BuiltIn(), or "call/<method>".

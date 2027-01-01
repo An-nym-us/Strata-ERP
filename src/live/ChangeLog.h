@@ -53,13 +53,16 @@ namespace Strata::Live
 		void Add(const FRecordsOf& Changed, int64_t Person = 0);
 		// Changes another server made, as it told them: kept, and not told on again.
 		void AddFromElsewhere(const FRecordsOf& Changed, int64_t Person);
+		// Something another server changed was not heard of, and nobody knows what: of every place given until now Since() cannot say
+		// anything any more, and anybody may have saved something just now.
+		void ForgetPlaces();
 		// Who tells the other servers of this one's changes (through Redis). Saving waits for it: it only hands them over. From
 		// then on changes are kept and told even before a screen of this server asks.
 		void TellOthersBy(std::function<void(const FRecordsOf&, int64_t)> Teller);
 		// The place in the log where it ends now, as a text for a screen to keep.
 		std::string Place() const;
 		// The place where it ended MayBeMissing ago, or one up to a second older. "", of which Since() cannot say anything: nobody
-		// listened by then.
+		// listened by then, or something was missed since (ForgetPlaces).
 		std::string PlaceBefore() const;
 		// There are databases that are only read from: from now on it is kept who saved something, for MayBeMissing each.
 		void KeepSavers();
@@ -84,7 +87,7 @@ namespace Strata::Live
 			std::deque<FChange> Changes{};
 			uint64_t Forgotten = 0; // the latest of which it can no longer say which record it was
 		};
-		// The count a place of this log stands for. Nothing: it is none, or from before anybody listened.
+		// The count a place of this log stands for. Nothing: it is none, or from before anybody listened or something was missed.
 		std::optional<uint64_t> CountAt(const std::string& Place) const;
 		// The two below are called with the lock held.
 		std::string PlaceOf(uint64_t Changes) const;
@@ -101,7 +104,7 @@ namespace Strata::Live
 		const size_t Most;
 		const std::string Name; // no other log has it
 		mutable std::mutex Mutex{};
-		uint64_t Count = 0, Began = 0; // the changes so far, and those before anybody listened
+		uint64_t Count = 0, Began = 0; // the changes so far, and those before anybody listened, or before something was missed
 		std::unordered_map<std::string, FOfModel> Models{};
 		std::function<void(const FRecordsOf&, int64_t)> Teller{}; // none: there are no others, or nobody to tell them
 		FMoment ListeningSince{};

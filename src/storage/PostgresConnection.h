@@ -30,12 +30,13 @@ namespace Strata::Core
 	{
 	public:
 		// `bFirst`: the connection that opens the database; it creates what Strata itself needs. `bReads`: one to a database that
-		// is only read from; it refuses every change, whatever PostgreSQL would let it do there.
+		// is only read from; it refuses every change, whatever PostgreSQL would let it do there, waits no longer than a second for
+		// what others hold, and is done with once an answer took too long (GiveUpReadingAfter): the main one can be asked instead.
 		FPostgresConnection(const std::string& Settings, const std::string& Schema, bool bFirst, bool bReads = false);
 
 		// One that looks at the server from outside any Strata: nothing is made ready in the database it is connected to, and
 		// nothing there can stand in for PostgreSQL's own.
-		explicit FPostgresConnection(const std::string& Settings);
+		explicit FPostgresConnection(const std::string& Settings, bool bReads = false);
 		FPostgresConnection(const FPostgresConnection&) = delete;
 		FPostgresConnection& operator=(const FPostgresConnection&) = delete;
 		FPostgresConnection(FPostgresConnection&&) = delete;
@@ -49,6 +50,8 @@ namespace Strata::Core
 		{
 			return Noted;
 		}
+		// The same asked now, within the transaction.
+		std::string ChangesNotedNow();
 		// The transaction that is open can only be rolled back any more.
 		[[nodiscard]] bool IsTransactionLost() const noexcept
 		{
@@ -57,7 +60,7 @@ namespace Strata::Core
 		// Still connected, and in no transaction.
 		[[nodiscard]] bool IsIdle() const noexcept
 		{
-			return PQstatus(Handle.get()) == CONNECTION_OK && PQtransactionStatus(Handle.get()) == PQTRANS_IDLE;
+			return PQstatus(Handle.get()) == CONNECTION_OK && PQtransactionStatus(Handle.get()) == PQTRANS_IDLE; // one that was silent for too long still has an answer coming
 		}
 
 		// Until the transaction that is open ends, no time limit set for the server, the database or the user ends it, a
@@ -85,7 +88,7 @@ namespace Strata::Core
 		FQueryResult TryStatement(FSqlView Sql)
 		{
 			SendSavepoints();
-			return FQueryResult(PQexec(Handle.get(), std::string(Sql.Text()).c_str()));
+			return WholeAnswer(PQsendQuery(Handle.get(), std::string(Sql.Text()).c_str()));
 		}
 		// Savepoints inside the transaction that is open. PostgreSQL hears of one with the first statement after it.
 		void Savepoint(const std::string& Name);
@@ -120,6 +123,12 @@ namespace Strata::Core
 			}
 		}
 		void TellSavepoints();
+		// The next part of the answer to what was sent; null after the last, and from one that was silent for too long.
+		FQueryResult NextAnswer();
+		// The last part, once all of them came: what libpq's PQexec gives. Null when it did not come, or nothing was sent (`Sent` 0).
+		FQueryResult WholeAnswer(int Sent);
+		// Sends a statement and its values; 1 when it went out.
+		int SendWithParams(FSqlView Sql, const FParams& Params, const char* Doing, bool bBinary);
 		const std::string& PreparedName(FSqlView Sql, const char* Doing);
 		// Throws unless the statement went well.
 		void Check(const PGresult* Result, const char* Doing) const;
@@ -136,7 +145,8 @@ namespace Strata::Core
 			}
 		};
 		std::unique_ptr<PGconn, FCloseConnection> Handle;
-		bool bOnlyReads = false;
+		const bool bOnlyReads;
+		bool bTooSilent = false; // an answer took too long: nothing is asked or waited for here any more
 		FPreparedStatements Prepared{};
 		std::string Noted{};
 		FWaitingSavepoints Savepoints{};

@@ -697,6 +697,8 @@ namespace Strata::Core
 		// What it had noted when the transaction began: another text after every change. What was read before the text
 		// changed is not to be relied on.
 		virtual std::string ChangesNoted() = 0;
+		// What it has noted by now. The same text as when the transaction began: what was read since then stood together at one moment.
+		virtual std::string ChangesNotedNow() = 0;
 		// What tells this database apart from every other, a copy of it too: PostgreSQL's own number for the server, the
 		// database's and the schema's; a store in memory makes one of its own.
 		virtual std::string Fingerprint() = 0;
@@ -766,6 +768,8 @@ namespace Strata::Core
 	// The same for a database that PostgreSQL keeps the same as the main one and that is only read from, at one of the addresses
 	// `Conninfo` has as its host (name=value pairs). Nothing is made there, and its transactions refuse every change.
 	std::unique_ptr<IStore> MakePostgresReader(const std::string& Conninfo, const std::string& Schema);
+	// For tests: how long an answer of such a one is waited for, in place of thirty seconds. Its connection is done with then.
+	void GiveUpReadingAfter(int Milliseconds) noexcept;
 
 	// "memory", "memory:<name>" (kept for the life of the process, for tests of a restart) or "postgres...".
 	std::unique_ptr<IStore> MakeStore(const std::string& Storage);

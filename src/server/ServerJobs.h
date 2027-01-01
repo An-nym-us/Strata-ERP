@@ -38,21 +38,25 @@ namespace Strata::Server
 		static void SetBeforeEachBeat(FWork Work) noexcept;
 
 	private:
-		// Waits; true: it is time to stop.
-		bool Pause(std::chrono::milliseconds Rest);
-		// A thread of its own, until it is time to stop: after a trouble its work begins anew.
-		void Begin(const char* Doing, std::function<void()> Work);
-		// Says of the jobs that run that they live. Its thread shares nothing slow: jobs whose server stays silent are taken
-		// over (problem 293).
+		// Waits; true: it is time to stop. `bOver` is what says so, bStop or bJobsEnded: both are changed with the lock held alone.
+		bool Pause(std::chrono::milliseconds Rest, const bool& bOver);
+		// A thread of its own, until `bOver`: after a trouble its work begins anew.
+		std::thread Begin(const char* Doing, const bool& bOver, std::function<void()> Work);
+		// Waits for a thread that was told to stop.
+		static void End(std::thread& Thread) noexcept;
+		// Says of the jobs that run that they live, until the last has ended. Its thread shares nothing slow: jobs whose server stays
+		// silent are taken over (problem 293).
 		void KeepJobsAlive();
 		void Plan(int EverySeconds, const std::function<void()>& Hourly);
 		void Work(bool bListens);
 
 		std::mutex Mutex{};
 		std::condition_variable Stopped{};
-		bool bStop = false;
-		Core::FSwarm Swarm{}; // the planning thread's alone, until the threads have ended
-		std::vector<std::thread> Threads{};
+		bool bStop = false;      // no more is planned, and no job is begun
+		bool bJobsEnded = false; // nor does any run
+		Core::FSwarm Swarm{};    // the planning thread's alone, until that has ended
+		std::thread Planner{}, Beating{};
+		std::vector<std::thread> Working{};
 	};
 
 	// Has a request run as a background job, under a name that says to people what is done: {"job": id}. `Path`: what

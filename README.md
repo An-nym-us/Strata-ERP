@@ -183,8 +183,9 @@ options that do the same on the command line.
 - Several servers of one database tell each other at once, through a Redis they share, which records changed (so screens open on the
   others show it) and that a job was saved: `redis_url = rediss://cache.example.com:6380/0` (`redis://` only to this computer itself),
   with `redis_user` and `redis_password` when Redis asks for them and `redis_ca_file` for a certificate of your own. Redis is optional
-  and never keeps the only copy of anything: without it, or while it is away, each server learns of the others' changes from the
-  database a little later, and who may do what is never asked of it.
+  and never keeps the only copy of anything, and who may do what is never asked of it. Without it, or while it is away, a screen that
+  stays open does not show what was changed at the other servers until it is loaded again; their jobs are found within seconds all the
+  same, and a change of apps within half a minute. Once Redis is back, every open screen asks the database anew by itself.
 - When a server goes away while somebody presses Save, the form sends the save again by itself for about half a minute, and another server of
   the database takes it. It is kept once, also when the first server had saved it already and only its answer was lost. If no server answers in
   that time, or none answers as new lines are about to be saved, the form says so, keeps what was typed, and Save can be pressed again.

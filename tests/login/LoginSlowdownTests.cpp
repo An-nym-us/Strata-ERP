@@ -519,7 +519,31 @@ namespace
 			CHECK_EQ(WrongKeptFor({"login\n" + Core::Crypto::Sha256Hex("sal")}), size_t{1});
 			CHECK_EQ(SlowedNetworks({Core::NetworkOfAddress(From), Core::SiteOfAddress(From)}), size_t{2});
 		});
-		Run("slowdown: a wrong password that cannot be counted is an error and no login, and a right one whose count cannot be forgotten stays right", []
+		Run("slowdown: a wrong password that cannot be counted makes the next one wait as if it were under way still, for two minutes", []
+		{
+			FTwoServers Two;
+			const FTrier Who{.Key = "login\nsal"};
+			int Looks = 0;
+			FLoginSlowdown Failing([&]
+			{
+				if (++Looks == 2) // when it comes, and then to count it
+				{
+					throw FError("no clock any more");
+				}
+				return Two.World.Time;
+			}, Two.Sleep());
+			CHECK_ERROR("no clock any more", Failing.Check(Who.Key, 0, {}, []() noexcept
+			{ return EOutcome::Wrong; }));
+			CHECK_EQ(Looks, 2);
+			CHECK_EQ(Failing.KeysUnderWay(), size_t{0});
+			CHECK_EQ(KeptOf(Who.Key).UnderWay.size(), size_t{1});
+			CHECK_EQ(KeptOf(Who.Key).Wrong, 0.0);
+			CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Half), 1.0);
+			Two.World.Time += 120;
+			CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Half), 0.0);
+			CHECK(KeptOf(Who.Key).UnderWay.empty());
+		});
+		Run("slowdown: a wrong password that cannot be counted is an error and no login, and stays under way; a right one whose count cannot be forgotten stays right", []
 		{
 			if (!OnPostgres())
 			{
@@ -535,7 +559,11 @@ namespace
 			CHECK_EQ(In("sal", SalPw).Status, 200);
 			CHECK_ERROR("the check broke off", Two.First.Check("login\nsal", 0, {}, CheckThatBreaksOff)); // its own error, not that of counting it
 			RunByHand(Where, "ALTER TABLE strata_wrong_password DROP CONSTRAINT by_hand");
-			CHECK_EQ(SlowedKeys({}), size_t{0});
+			for (const std::string& Uncounted : {"login\n" + Core::Crypto::Sha256Hex("sal"), std::string("login\nsal")})
+			{
+				CHECK_EQ(KeptOf(Uncounted).UnderWay.size(), size_t{1}); // the right one after it is over
+				CHECK_EQ(KeptOf(Uncounted).Wrong, 0.0);
+			}
 			const FTrier Who{.Key = "login\nnia"};
 			CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Wrong), 0.0);
 			CHECK(Two.First.Check(Who.Key, 0, {}, [&]

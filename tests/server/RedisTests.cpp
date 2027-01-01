@@ -12,7 +12,6 @@
 #include "server/RedisBridge.h"
 #include "wire/RedisTalk.h"
 
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -117,6 +116,7 @@ namespace
 
 		std::mutex Mutex{};
 		std::vector<std::pair<Live::FRecordsOf, int64_t>> Changes{};
+		std::vector<size_t> Missed{}; // how many changes had been heard by each time it was told that some were not
 		int Jobs = 0, Apps = 0;
 
 		Server::FRedisBridge::FHeard Hearing()
@@ -135,7 +135,17 @@ namespace
 			{
 				const std::scoped_lock<std::mutex> Lock(Mutex);
 				++Apps;
+			},
+			        .Missed = [this]
+			{
+				const std::scoped_lock<std::mutex> Lock(Mutex);
+				Missed.push_back(Changes.size());
 			}};
+		}
+		size_t MissedCount()
+		{
+			const std::scoped_lock<std::mutex> Lock(Mutex);
+			return Missed.size();
 		}
 		size_t ChangesCount()
 		{
@@ -346,9 +356,13 @@ namespace
 			{ return AtFirst.JobsCount() == 1; }));
 			CHECK_EQ(AtFirst.ChangesCount() + static_cast<size_t>(AtFirst.AppsCount()), 0U);
 			CHECK_EQ(AtOther.ChangesCount() + static_cast<size_t>(AtOther.JobsCount()) + static_cast<size_t>(AtOther.AppsCount()), 0U);
+			for (FHeardHere* const One : {&AtFirst, &AtSecond, &AtOther})
+			{
+				CHECK_EQ(One->MissedCount(), 1U); // what was said before it listened, and nothing since
+			}
 		});
 
-		Run("redis: a message that is not another server's changes is not heard", []
+		Run("redis: a message that is not another server's changes is not heard, and one of another server's that cannot be read says that some were missed", []
 		{
 			Pretend::FRedis Redis;
 			FHeardHere Here;
@@ -376,6 +390,7 @@ namespace
 			CHECK_EQ(Here.ChangesCount(), 1U);
 			CHECK((Here.Changes.at(0).first == Live::FRecordsOf{{"res.partner", {4}}}));
 			CHECK_EQ(Here.JobsCount(), 0);
+			CHECK_EQ(Here.MissedCount(), 9U); // the eight that say they are "x"'s, and when it began to listen
 		});
 
 		Run("redis: messages at the limits: as many ids and models as may be, and one more", []
@@ -434,6 +449,7 @@ namespace
 			CHECK_EQ(Here.JobsCount(), 1);
 			CHECK_EQ(Here.ChangesCount(), 0U);
 			CHECK_EQ(Here.AppsCount(), 0);
+			CHECK_EQ(Here.MissedCount(), 1U);
 		});
 
 		Run("redis: the bridge listens once Redis has said both channels are subscribed", []
@@ -456,16 +472,19 @@ namespace
 			CHECK(Comes([&]
 			{ return Here.JobsCount() == 1; }));
 			CHECK(!Bridge.IsListening());
+			CHECK_EQ(Here.MissedCount(), 0U); // more may be missed until it listens to all
 		});
 
-		Run("redis: a message Redis refuses is told again when it takes it, and of too many waiting the oldest are let go", []
+		Run("redis: a message Redis refuses is told again when it takes it, and of too many waiting the oldest are let go, which the others are told first", []
 		{
 			Pretend::FRedis Redis;
-			std::atomic<bool> bRefusing = true;
+			std::atomic<bool> bRefusing = false;
+			std::atomic<int> Refused = 0;
 			Redis.AnswerInstead([&](const std::vector<std::string>& Words) -> std::optional<std::string>
 			{
 				if (bRefusing && !Words.empty() && Words.at(0) == "PUBLISH")
 				{
+					++Refused;
 					return std::string("-ERR busy\r\n");
 				}
 				return std::nullopt;
@@ -475,25 +494,106 @@ namespace
 			Server::FRedisBridge Listening(AddressOf(Redis), "acme", Here.Hearing());
 			Server::FRedisBridge Telling(AddressOf(Redis), "acme", Unheard.Hearing());
 			CHECK(Comes([&]() noexcept
-			{ return Listening.IsListening(); }));
-			for (int Id = 0; Id <= 1000; ++Id) // one more than are kept
+			{ return Listening.IsListening() && Telling.IsListening(); }));
+			std::vector<size_t> Missed{0};   // when it began to listen
+			for (const int Lost : {0, 1, 2}) // as many as are kept, one more, and two
 			{
-				Telling.TellChanges({{"res.partner", {Id}}}, 1);
+				const size_t Before = Here.ChangesCount();
+				Refused = 0;
+				bRefusing = true;
+				for (int Id = 0; Id < 1000 + Lost; ++Id)
+				{
+					Telling.TellChanges({{"res.partner", {Id}}}, 1);
+				}
+				CHECK(Comes([&]() noexcept
+				{ return Refused > 0; }));
+				bRefusing = false;
+				CHECK(Comes([&]
+				{ return Here.ChangesCount() == Before + 1000; }));
+				if (Lost > 0)
+				{
+					Missed.push_back(Before); // said before all that were kept, and once
+				}
+				const std::scoped_lock<std::mutex> Lock(Here.Mutex);
+				CHECK((Here.Changes.at(Before).first == Live::FRecordsOf{{"res.partner", {Lost}}})); // those before it were let go
+				CHECK((Here.Changes.back().first == Live::FRecordsOf{{"res.partner", {999 + Lost}}}));
+				CHECK(Here.Missed == Missed);
 			}
-			const auto Published = [&]
+			CHECK_EQ(Unheard.MissedCount(), 1U); // it knows what it did itself
+		});
+
+		Run("redis: what still waits when a server stops is not told any more, but that there was some is; where nothing waits nothing is said", []
+		{
+			Pretend::FRedis Redis;
+			std::atomic<bool> bRefused = false;
+			Redis.AnswerInstead([&](const std::vector<std::string>& Words) -> std::optional<std::string>
 			{
-				const std::vector<std::vector<std::string>> Heard = Redis.Heard();
-				return std::ranges::count_if(Heard, [](const std::vector<std::string>& Words)
-				{ return Words.at(0) == "PUBLISH"; });
-			};
-			CHECK(Comes([&]
-			{ return Published() > 0; })); // refused at least once
-			bRefusing = false;
-			CHECK(Comes([&]
-			{ return Here.ChangesCount() == 1000; }));
-			const std::scoped_lock<std::mutex> Lock(Here.Mutex);
-			CHECK((Here.Changes.front().first == Live::FRecordsOf{{"res.partner", {1}}})); // the first was let go
-			CHECK((Here.Changes.back().first == Live::FRecordsOf{{"res.partner", {1000}}}));
+				if (Words.size() == 3 && Words.at(0) == "PUBLISH" && Strata::HasPart(Words.at(2), "res.partner"))
+				{
+					bRefused = true;
+					return std::string("-ERR busy\r\n");
+				}
+				return std::nullopt;
+			});
+			FHeardHere Here;
+			Server::FRedisBridge Listening(AddressOf(Redis), "acme", Here.Hearing());
+			CHECK(Comes([&]() noexcept
+			{ return Listening.IsListening(); }));
+			for (const bool bWaits : {false, true})
+			{
+				const int Before = Here.JobsCount();
+				FHeardHere Unheard;
+				{
+					Server::FRedisBridge Stopping(AddressOf(Redis), "acme", Unheard.Hearing());
+					Stopping.TellJob();
+					CHECK(Comes([&]
+					{ return Here.JobsCount() == Before + 1; }));
+					if (bWaits)
+					{
+						Stopping.TellChanges({{"res.partner", {1}}}, 1);
+						CHECK(Comes([&]() noexcept
+						{ return bRefused.load(); }));
+					}
+				}
+				Redis.Say("strata:acme:jobs", R"({"from": "x"})"); // after anything the one that stopped said
+				CHECK(Comes([&]
+				{ return Here.JobsCount() == Before + 2; }));
+				CHECK(Comes([&]
+				{ return Here.MissedCount() == (bWaits ? 2U : 1U); })); // the first when it began to listen; the other waited for, as Redis may be slow to take it
+			}
+			CHECK_EQ(Here.ChangesCount(), 0U);
+		});
+
+		Run("redis: where Redis says nothing it is asked whether it is there, and one that does not answer is listened to anew", []
+		{
+			std::atomic<bool> bSilent = false; // both before Redis, which may still be asked as the test ends
+			std::atomic<int> Asked = 0;
+			Pretend::FRedis Redis;
+			Redis.AnswerInstead([&](const std::vector<std::string>& Words) -> std::optional<std::string>
+			{
+				if (Words.empty() || Words.at(0) != "PING")
+				{
+					return std::nullopt;
+				}
+				++Asked;
+				return bSilent ? std::optional<std::string>("") : std::nullopt;
+			});
+			Server::GRedisAskedAfterMs = 20;
+			Server::GRedisGivenUpAfterMs = 36'000'000; // ten hours: one that answers is not given up, however late it does
+			FHeardHere Here;
+			{
+				Server::FRedisBridge const Bridge(AddressOf(Redis), "acme", Here.Hearing());
+				CHECK(Comes([&]() noexcept
+				{ return Asked >= 3; })); // after each answer once more
+				CHECK(Bridge.IsListening());
+				CHECK_EQ(Here.MissedCount(), 1U);
+				bSilent = true;
+				Server::GRedisGivenUpAfterMs = 20;
+				CHECK(Comes([&]
+				{ return Here.MissedCount() >= 2; }));
+			}
+			Server::GRedisAskedAfterMs = 10'000;
+			Server::GRedisGivenUpAfterMs = 5'000;
 		});
 
 		Run("redis: away, telling waits for nothing; back, the bridge listens and tells again", []
@@ -516,9 +616,10 @@ namespace
 			Server::FRedisBridge Listening(AddressOf(Redis), "acme", Second.Hearing());
 			CHECK(Comes([&]() noexcept
 			{ return First.IsListening() && Listening.IsListening(); }));
+			const size_t Missed = Second.MissedCount();
 			Redis.DropEveryone(); // Redis started again
-			CHECK(Comes([&]() noexcept
-			{ return !Listening.IsListening(); }));
+			CHECK(Comes([&]
+			{ return Second.MissedCount() > Missed; })); // what was said meanwhile nobody heard
 			CHECK(Comes([&]() noexcept
 			{ return Listening.IsListening() && First.IsListening(); }));
 			First.TellJob();
@@ -583,10 +684,19 @@ namespace
 			Same.Certificate = Redis.Certificate();
 			FHeardHere Other;
 			Server::FRedisBridge Listening(Same, "acme", Other.Hearing());
+			CHECK(Comes([&]() noexcept
+			{ return Listening.IsListening(); }));
 			{
+				Live::Changes().Listen();
+				const std::string Older = Live::Changes().Place();
+				CHECK(Live::Changes().Since(Older, "res.partner").has_value());
 				const std::unique_ptr<Server::FRedisBridge> Bridge = Server::BridgeThroughRedis(Setting, "acme");
 				CHECK(Comes([&]() noexcept
-				{ return Bridge->IsListening() && Listening.IsListening(); }));
+				{ return Bridge->IsListening(); }));
+				// When it began to listen, and as this server came, which may have changed some before.
+				CHECK(Comes([&]
+				{ return Other.MissedCount() == 2; }));
+				CHECK(!Live::Changes().Since(Older, "res.partner")); // the others may have changed some before they were heard
 				const std::string Place = Live::Changes().Place();
 				Live::Changes().Add({{"res.partner", {8}}}, 1);
 				CHECK(Comes([&]

@@ -4,7 +4,6 @@
 #include "live/Presence.h"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <charconv>
 #include <chrono>
@@ -127,11 +126,20 @@ namespace Strata::Live
 	bool FChangeLog::HasJustSaved(int64_t Person) const
 	{
 		const std::scoped_lock<std::mutex> Lock(Mutex);
-		return std::ranges::any_of(std::array{Person, Everybody}, [&](int64_t One)
+		const auto HasSaved = [&](int64_t One)
 		{
 			const auto Found = Savers.find(One);
 			return Found != Savers.end() && MomentNow() - Found->second < MayBeMissing;
-		});
+		};
+		return HasSaved(Person) || HasSaved(Everybody);
+	}
+
+	void FChangeLog::ForgetPlaces()
+	{
+		const std::scoped_lock<std::mutex> Lock(Mutex);
+		Began = ++Count; // the place given last is an older one, too
+		ListeningSince = MomentNow();
+		AddSaver(Everybody);
 	}
 
 	void FChangeLog::AddFromElsewhere(const FRecordsOf& Changed, int64_t Person)

@@ -47,8 +47,8 @@ namespace Strata::Core::Auth
 			System.Env.Commit();
 		}
 
-		// An attempt is over that was not wrong, or could not be counted. What came of it stands also when that cannot be written:
-		// then it counts as under way until its time is over. `Key`: what it was an attempt at, and when it might start.
+		// An attempt is over that was not wrong. What came of it stands also when that cannot be written: then it counts as under way
+		// until its time is over. `Key`: what it was an attempt at, and when it might start.
 		void EndAttempt(const FWrongKey& Key, bool bForget) noexcept
 		{
 			WithoutThrowing("an attempt to log in that is over still counts as under way", [&]
@@ -216,23 +216,16 @@ namespace Strata::Core::Auth
 	}
 
 	// An attempt is over: it is no longer under way, and its outcome is counted. A right one forgets the failures before it at
-	// every server, and stays right when that goes wrong.
+	// every server, and stays right when that goes wrong. A wrong one that cannot be counted stays under way until its time is over:
+	// so the next one waits for it all the same.
 	void FLoginSlowdown::CountAttempt(EOutcome Outcome, FSender& Who)
 	{
-		if (Outcome != EOutcome::Wrong)
-		{
-			EndAttempt(Who.Keys.front(), Outcome == EOutcome::Right);
-			return;
-		}
-		try
+		if (Outcome == EOutcome::Wrong)
 		{
 			CountWrong(Who);
+			return;
 		}
-		catch (...)
-		{
-			EndAttempt(Who.Keys.front(), false); // also when it cannot be counted: it is over
-			throw;
-		}
+		EndAttempt(Who.Keys.front(), Outcome == EOutcome::Right);
 	}
 
 	// A wrong password counts for what it was tried at from when that attempt could start, as the next one waits from there, and

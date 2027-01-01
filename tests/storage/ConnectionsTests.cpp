@@ -199,6 +199,11 @@ namespace
 			Refuse();
 			return {};
 		}
+		std::string ChangesNotedNow() override
+		{
+			Refuse();
+			return {};
+		}
 		std::vector<std::string> LoadApps() override
 		{
 			Refuse();

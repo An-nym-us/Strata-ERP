@@ -187,6 +187,10 @@ namespace Strata::Core
 			{
 				return Connection.ChangesNoted();
 			}
+			std::string ChangesNotedNow() override
+			{
+				return Connection.ChangesNotedNow();
+			}
 			void BeginBatch() noexcept override
 			{
 				Held.BeginBatch();
@@ -1451,8 +1455,9 @@ namespace Strata::Core
 	std::unique_ptr<IStore> MakePostgresReader(const std::string& Conninfo, const std::string& Schema)
 	{
 		// Of several addresses the library takes any, where it knows how to (16 or later); else the first that answers. Two seconds
-		// for each address, and ten for a computer that went away without a word while a statement was sent to it. A word in the
-		// environment that the main one has to take writing is not meant for these.
+		// for each address, and ten for a computer that went away without a word while a statement was sent to it; one that lives and
+		// whose PostgreSQL says nothing is given up after thirty (FPostgresConnection::NextAnswer). A word in the environment that the
+		// main one has to take writing is not meant for these.
 		const char* const Any = PQlibVersion() >= 160000 ? " load_balance_hosts=random" : ""; // untested (always so; never so): with another version of the library
 		return std::make_unique<FPostgresStore>(Conninfo + " connect_timeout=2 tcp_user_timeout=10000 target_session_attrs=any" + Any, Schema, false, true);
 	}

@@ -179,6 +179,10 @@ namespace Strata::Core
 			{
 				return {};
 			}
+			std::string ChangesNotedNow() noexcept override
+			{
+				return {};
+			}
 			bool KnowsUnicodeCapitals() noexcept override
 			{
 				return true;

@@ -8,6 +8,7 @@
 #include "basics/Text.h"
 #include "basics/Values.h"
 #include "storage/OwnFunctions.h"
+#include "storage/PostgresAnswers.h"
 #include "storage/PostgresQuery.h"
 #include "storage/PostgresReach.h"
 #include "storage/PostgresSql.h"
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -39,6 +41,26 @@ namespace Strata::Core
 	namespace
 	{
 		std::atomic<int64_t> ConnectionsOpen{0}; // each libpq connection from its making to its PQfinish
+
+		// How long an answer of a database that is only read from, or the next part of one, is waited for: a quarter of the time a
+		// request has by itself, so that the main one can still answer it.
+		// review: a statement that takes a living one longer than this is asked of the main one as well, from its beginning
+		std::atomic<int>& LongestSilence() noexcept
+		{
+			static std::atomic<int> Milliseconds{30000};
+			return Milliseconds;
+		}
+
+		// The numbers an answer has in its first column, as one text.
+		std::string NumbersIn(const PGresult* Result)
+		{
+			std::string Numbers;
+			for (const int Row : RowNumbers(Result))
+			{
+				Numbers += std::string(PQgetvalue(Result, Row, 0)) + " ";
+			}
+			return Numbers;
+		}
 
 		// Connects with `Settings` (key=value pairs or a postgresql:// address), in UTF-8 whatever PGCLIENTENCODING the
 		// computer has: in some encodings a byte of a letter is a quote or a backslash.
@@ -94,25 +116,30 @@ namespace Strata::Core
 		--ConnectionsOpen;
 	}
 
-	FPostgresConnection::FPostgresConnection(const std::string& Settings)
-		: Handle(OpenInUtf8(Settings))
+	void GiveUpReadingAfter(int Milliseconds) noexcept
+	{
+		LongestSilence() = Milliseconds;
+	}
+
+	FPostgresConnection::FPostgresConnection(const std::string& Settings, bool bReads)
+		: Handle(OpenInUtf8(Settings)), bOnlyReads(bReads)
 	{
 		if (PQstatus(Handle.get()) != CONNECTION_OK)
 		{ // libpq's words name the host, the port, the user and the database: the log has them, nobody it is told to (463)
 			std::cerr << "strata database: could not connect: " << Message() << "\n";
 			throw FNoConnection("could not connect to PostgreSQL: the server's log says why");
 		}
+		PQsetnonblocking(Handle.get(), static_cast<int>(bOnlyReads)); // untested: sending waits only for a PostgreSQL that hangs, and only once more was sent than the system takes ahead
 		// The locks of a computer that went away without a word stand until PostgreSQL notices, by default after hours: told to look
 		// sooner, it lets them go within seconds, and a save that is sent again finds them free.
 		// Numbers keep every digit, whatever the role or the database says: an attempt at a login is found again by its moment.
 		// untested: no test takes the power or the network from a computer, and by default no digit is missing
-		RunStatement("SET client_min_messages TO warning; SET extra_float_digits TO 1;SET application_name TO 'strata'; SET search_path TO pg_catalog; SET tcp_keepalives_idle = 5; SET tcp_keepalives_interval = 3; SET tcp_keepalives_count = 3", "preparing the connection");
+		RunStatement("SET client_min_messages TO warning; SET extra_float_digits TO 1; SET application_name TO 'strata'; SET search_path TO pg_catalog; SET tcp_keepalives_idle = 5; SET tcp_keepalives_interval = 3; SET tcp_keepalives_count = 3", "preparing the connection");
 	}
 
 	FPostgresConnection::FPostgresConnection(const std::string& Settings, const std::string& Schema, bool bFirst, bool bReads)
-		: FPostgresConnection(Settings)
+		: FPostgresConnection(Settings, bReads)
 	{
-		bOnlyReads = bReads;
 		RunStatement("RESET search_path", "preparing the connection");
 		if (Schema.size() > 63 - std::string_view("strata:").size())
 		{ // PostgreSQL cuts longer names short without a word, and two databases of Strata would then share one schema
@@ -126,7 +153,10 @@ namespace Strata::Core
 		}
 		if (bOnlyReads)
 		{
-			RunStatement("SET application_name TO " + QuotedName("strata-read:" + Schema), "preparing the connection");
+			// A database that is only read from keeps a table from everybody while it takes over a change of it: whoever waits there
+			// for more than a second is refused, and asks the main one (IsDoneByReader), rather than wait for as long as a request
+			// may take. From here on, as preparing the connection waits for such a table too.
+			RunStatement("SET application_name TO " + QuotedName("strata-read:" + Schema) + "; SET lock_timeout TO '1s'", "preparing the connection");
 		}
 		if (bFirst)
 		{
@@ -191,11 +221,14 @@ namespace Strata::Core
 		const FQueryResult Result = bOnlyReads ? TryStatement("BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY; EXECUTE strata_noted")
 		                                       : TryStatement("BEGIN ISOLATION LEVEL READ COMMITTED; EXECUTE strata_noted");
 		Check(Result.get(), "starting a transaction");
-		Noted.clear();
-		for (int Row = 0; Row < PQntuples(Result.get()); ++Row)
-		{
-			Noted += std::string(PQgetvalue(Result.get(), Row, 0)) + " ";
-		}
+		Noted = NumbersIn(Result.get());
+	}
+
+	std::string FPostgresConnection::ChangesNotedNow()
+	{
+		const FQueryResult Result = TryStatement("EXECUTE strata_noted");
+		Check(Result.get(), "asking what was changed meanwhile");
+		return NumbersIn(Result.get());
 	}
 
 	// Those this PostgreSQL does not know (transaction_timeout is new in 17) are not in pg_settings.
@@ -265,27 +298,44 @@ namespace Strata::Core
 	{
 		Params.RequireFewEnough();
 		SendSavepoints();
-		FQueryResult Result;
-		if (Params.bPlanEachTime) // untested (always so): the same answer, only slower or faster
-		{
-			Result = CountedResult(PQexecParams(Handle.get(), std::string(Sql.Text()).c_str(), Params.Count(), nullptr, Params.Pointers().data(), Params.Length.data(), Params.Format.data(), static_cast<int>(bBinary)));
-			Check(Result.get(), Doing);
-			return Result;
-		}
-		const std::string& Name = PreparedName(Sql, Doing);
-		Result = CountedResult(PQexecPrepared(Handle.get(), Name.c_str(), Params.Count(), Params.Pointers().data(), Params.Length.data(), Params.Format.data(), static_cast<int>(bBinary)));
+		FQueryResult Result = WholeAnswer(SendWithParams(Sql, Params, Doing, bBinary));
 		Check(Result.get(), Doing);
 		return Result;
+	}
+
+	int FPostgresConnection::SendWithParams(FSqlView Sql, const FParams& Params, const char* Doing, bool bBinary)
+	{
+		if (Params.bPlanEachTime) // untested (always so): the same answer, only slower or faster
+		{
+			return PQsendQueryParams(Handle.get(), std::string(Sql.Text()).c_str(), Params.Count(), nullptr, Params.Pointers().data(), Params.Length.data(), Params.Format.data(), static_cast<int>(bBinary));
+		}
+		const std::string& Name = PreparedName(Sql, Doing);
+		return PQsendQueryPrepared(Handle.get(), Name.c_str(), Params.Count(), Params.Pointers().data(), Params.Length.data(), Params.Format.data(), static_cast<int>(bBinary));
+	}
+
+	FQueryResult FPostgresConnection::NextAnswer()
+	{
+		bTooSilent = bTooSilent || (bOnlyReads && !AnswersWithin(Handle.get(), std::chrono::milliseconds(LongestSilence())));
+		return CountedResult(bTooSilent ? nullptr : PQgetResult(Handle.get()));
+	}
+
+	FQueryResult FPostgresConnection::WholeAnswer(int Sent)
+	{
+		FQueryResult Last;
+		FQueryResult Next = Sent == 1 ? NextAnswer() : nullptr;
+		while (Next)
+		{
+			Last = std::move(Next);
+			Next = PQresultStatus(Last.get()) == PGRES_COPY_IN ? nullptr : NextAnswer(); // that one waits for what is to be loaded
+		}
+		return bTooSilent ? nullptr : std::move(Last);
 	}
 
 	void FPostgresConnection::RunInPieces(FSqlView Sql, const FParams& Params, const char* Doing, const std::function<void(const PGresult*)>& Take, const FPieces& Pieces)
 	{
 		Params.RequireFewEnough();
 		SendSavepoints();
-		const bool bSent = Params.bPlanEachTime // untested (always so): the same answer, only slower or faster
-		                       ? PQsendQueryParams(Handle.get(), std::string(Sql.Text()).c_str(), Params.Count(), nullptr, Params.Pointers().data(), Params.Length.data(), Params.Format.data(), static_cast<int>(Pieces.bBinary)) == 1
-		                       : PQsendQueryPrepared(Handle.get(), PreparedName(Sql, Doing).c_str(), Params.Count(), Params.Pointers().data(), Params.Length.data(), Params.Format.data(), static_cast<int>(Pieces.bBinary)) == 1;
-		if (bSent) // untested (always so): only when the connection breaks
+		if (SendWithParams(Sql, Params, Doing, Pieces.bBinary) == 1) // untested (always so): only when the connection breaks
 		{
 #ifdef LIBPQ_HAS_CHUNK_MODE
 			PQsetChunkedRowsMode(Handle.get(), Pieces.Rows); // untested: the same lines, however many come at a time
@@ -295,7 +345,7 @@ namespace Strata::Core
 		}
 		std::exception_ptr Stopped;
 		FQueryResult Last;
-		while (FQueryResult Piece = CountedResult(PQgetResult(Handle.get())))
+		while (FQueryResult Piece = NextAnswer())
 		{
 			const ExecStatusType Status = PQresultStatus(Piece.get());
 #ifdef LIBPQ_HAS_CHUNK_MODE
@@ -349,7 +399,7 @@ namespace Strata::Core
 		}
 		// Noted first: were memory for that refused afterwards, the server would know a name that is given to the next one again.
 		const std::string& Name = Prepared.Add(Text);
-		const FQueryResult Made(PQprepare(Handle.get(), Name.c_str(), Text.c_str(), 0, nullptr));
+		const FQueryResult Made = WholeAnswer(PQsendPrepare(Handle.get(), Name.c_str(), Text.c_str(), 0, nullptr));
 		if (PQresultStatus(Made.get()) != PGRES_COMMAND_OK)
 		{
 			Prepared.Forget(Text);
@@ -425,6 +475,10 @@ namespace Strata::Core
 
 	std::string FPostgresConnection::Message() const
 	{
+		if (bTooSilent)
+		{
+			return "the database that is only read from did not answer in time";
+		}
 		return Handle ? PlainText(PQerrorMessage(Handle.get()), EReader::Log) : "out of memory";
 	}
 
