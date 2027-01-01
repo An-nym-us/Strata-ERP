@@ -1368,6 +1368,7 @@ namespace Strata::Core
 		// for each address, and ten for a computer that went away without a word while a statement was sent to it. A word in the
 		// environment that the main one has to take writing is not meant for these.
 		const char* const Any = PQlibVersion() >= 160000 ? " load_balance_hosts=random" : ""; // untested (always so; never so): with another version of the library
+		// untested: the ten seconds (tcp_user_timeout) count only for a computer that is gone without a word, which a test has none of
 		return std::make_unique<FPostgresStore>(Conninfo + " connect_timeout=2 tcp_user_timeout=10000 target_session_attrs=any" + Any, Schema, false, true);
 	}
 

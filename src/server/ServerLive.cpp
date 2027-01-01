@@ -161,7 +161,8 @@ namespace Strata::Server
 			FAnswer Answer;
 			Answer.Basis.Person = Who.Uid;
 			Answer.Basis.Place = Live::Changes().Place();
-			WorkInRequest(Who, OnlyReads(Question.Action), [&](FRequest& ClientRequest)
+			// What is asked again is the main database's: word of a change comes from there, and an answer without that change would stay on the screen.
+			WorkInRequest(Who, !bAgain && OnlyReads(Question.Action), [&](FRequest& ClientRequest)
 			{
 				Answer.Key = KeyOfNotes(ClientRequest.Env());
 				Answer.Basis.Access = ClientRequest.Env()->OwningDatabase->Access.Generation();

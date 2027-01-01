@@ -313,7 +313,7 @@ namespace Strata::Core
 			if (ConnectReader) // untested (always so; never so): the others that wait would be found gone one after the other, which a silent computer makes long
 			{
 				const std::scoped_lock<std::mutex> Lock(Mutex);
-				Idle.clear();
+				Idle.clear(); // untested: as above
 			}
 			Connection = Take(TablesThen);
 		}

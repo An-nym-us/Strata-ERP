@@ -294,7 +294,7 @@ namespace
 			CHECK_EQ(Reading.Taken(), size_t{0});
 		});
 
-		Run("connections: a live screen's questions are asked of the database that is read from, and a method's are not", []
+		Run("connections: a live screen's question is asked of the database that is read from the first time, and of the main one again; a method's is the main one's", []
 		{
 			if (HasNoPostgres())
 			{
@@ -328,8 +328,8 @@ namespace
 				const FJsonDoc Question{{"model", "tread.note"}, {"action", One.Action}, {"body", One.Body}, {"basis", First.Body.at("live")}};
 				const FRemote Again = AskAs(World.Admin, "POST", "/api/live", {{"questions", FJsonDoc::array({Question})}});
 				CHECK(Again.Status == 200 && Again.Body.at("answers").at(0).contains("basis"));
+				CHECK_EQ(std::string(One.Action) + " again " + std::to_string(Reading.Taken()), std::string(One.Action) + " again 0"); // the main one's, which has the change
 				CHECK_EQ(Reading.DoneAgain(), int64_t{0});
-				Reading.Taken();
 			}
 			CHECK(Follow("call/name_get", {{"ids", {World.Notes.at(0)}}}).Status < 500);
 			CHECK_EQ(Reading.Taken(), size_t{0});
