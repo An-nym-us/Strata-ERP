@@ -9,8 +9,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -324,6 +326,36 @@ namespace Strata::Core
 	{
 		return Crypto::NameForDatabase(Table + "_" + Column + "_fkey"); // two long ones stay two: cut short, they were one
 	}
+	// A number with a fraction, as a value.
+	inline FVal OfFraction(double Number) noexcept
+	{
+		FVal Out;
+		Out.Type = ST_FLOAT;
+		Out.FloatValue = Number;
+		return Out;
+	}
+	// What wrong passwords are counted under (IStore::CountWrongPasswords), and how they are worked off. Moments are seconds.
+	struct FWrongKey
+	{
+		std::string Key{};                                // a SHA-256: it does not say whose login or address it is
+		double At = 0;                                    // the moment one of them counts from, or is asked about
+		double PerSecond = 0;                             // as many are worked off in a second
+		double Most = std::numeric_limits<double>::max(); // and no more are remembered
+	};
+	// The wrong passwords kept under a key: how many there were at the moment of the last one.
+	struct FWrongKept
+	{
+		double Wrong = 0, At = 0;
+	};
+	// Wrong passwords are forgotten so many seconds after the last one.
+	inline constexpr double WrongPasswordsLast = 15.0 * 60;
+	// How many of them are left at the key's moment. PostgreSQL works out the same where it counts one more. A little ahead they may be, as
+	// two servers save in another order than they read the clock; those far ahead are from before the clock was put back, and over.
+	inline double WrongLeft(const FWrongKey& Key, const FWrongKept& Kept) noexcept
+	{
+		const double Passed = Key.At - Kept.At;
+		return std::abs(Passed) > WrongPasswordsLast ? 0 : std::max(0.0, Kept.Wrong - (std::max(0.0, Passed) * Key.PerSecond));
+	}
 	// What a store refuses to keep, in words for whoever asked. The database's own words name tables, columns and pieces of
 	// the statement, so they go to the server's log only; the rule that was broken, if one was, is named apart.
 	struct FStoreRefusal : FError
@@ -625,10 +657,7 @@ namespace Strata::Core
 			}
 			for (size_t Index = 0; Index < Ids.size(); ++Index)
 			{
-				FVal Now;
-				Now.Type = ST_FLOAT;
-				Now.FloatValue = RoundDigits(Before.at(Index).Num() + Amounts.at(Index), Digits);
-				Update(Table, {Ids.at(Index)}, FRow{{Column, Now}});
+				Update(Table, {Ids.at(Index)}, FRow{{Column, OfFraction(RoundDigits(Before.at(Index).Num() + Amounts.at(Index), Digits))}});
 			}
 			return Before;
 		}
@@ -688,6 +717,16 @@ namespace Strata::Core
 		virtual void RemoveSilentServers(int64_t Milliseconds) = 0;
 		// The server stops.
 		virtual void LeaveServers(const std::string& Mark) = 0;
+		// The wrong passwords of the last quarter of an hour (login/LoginSlowdown.h), for all servers of the database. PostgreSQL ends
+		// a transaction that stands still after it changed them, as it does for the list of servers.
+		// What is kept under each of the keys, in their order.
+		virtual std::vector<FWrongKept> LoadWrongPasswords(const std::vector<FWrongKey>& Keys) = 0;
+		// One more under each of the keys, which are all different. It is added to what stands there by then: whoever counts under the
+		// same key at the same moment waits for this transaction, and never for ever, as the keys are taken in an order of their own.
+		virtual void CountWrongPasswords(const std::vector<FWrongKey>& Keys) = 0;
+		// Forgets those under a key; or all whose last one came before a moment, but for those another transaction is counting now.
+		virtual void ForgetWrongPasswords(const std::string& Key) = 0;
+		virtual void ForgetWrongPasswords(double Before) = 0;
 	};
 	// For tests: how long PostgreSQL lets a server stand still in a transaction on the list of servers, in place of ten seconds.
 	void EndServersIdleAfter(int Milliseconds) noexcept;

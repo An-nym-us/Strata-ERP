@@ -577,12 +577,7 @@ namespace Strata::Core
 				FParams Params;
 				Params.AddIds(Ids);
 				Params.AddList(Amounts.size(), [&](size_t Index)
-				{
-					FVal Amount;
-					Amount.Type = ST_FLOAT;
-					Amount.FloatValue = Amounts.at(Index);
-					return Amount;
-				});
+				{ return OfFraction(Amounts.at(Index)); });
 				// A column with decimals kept is numeric and rounds as RoundDigits does (halves away from zero); one without is
 				// double precision, and adds as the memory store does.
 				const FSql ColumnText = Connection.QuotedName(Column);
@@ -1141,6 +1136,58 @@ namespace Strata::Core
 				Statements.RunPrepared("DELETE FROM strata_server WHERE mark = $1", ServerParams(Mark), "leaving the servers");
 			}
 
+			// ---- the wrong passwords (src/login/LoginSlowdown.h) ----
+
+			std::vector<FWrongKept> LoadWrongPasswords(const std::vector<FWrongKey>& Keys) override
+			{
+				FParams Params;
+				Params.AddList(Keys.size(), [&](size_t Index)
+				{ return FVal::OfStr(Keys.at(Index).Key); });
+				const FQueryResult Result = Statements.RunPrepared("SELECT kept.wrong, kept.at FROM unnest($1::text[]) WITH ORDINALITY AS given (key, place) LEFT JOIN strata_wrong_password AS kept USING (key) ORDER BY place", Params, "reading the wrong passwords");
+				std::vector<FWrongKept> Out;
+				for (const int Row : RowNumbers(Result.get()))
+				{
+					FWrongKept& Kept = Out.emplace_back();
+					ReadNumber(PQgetvalue(Result.get(), Row, 0), Kept.Wrong); // where nothing is kept there is no number to read, and it stays 0
+					ReadNumber(PQgetvalue(Result.get(), Row, 1), Kept.At);
+				}
+				return Out;
+			}
+			// review: that no wrong password is lost when several servers count at once. It is one statement, and its sum goes by the row
+			// as whoever was waited for left it (ON CONFLICT DO UPDATE); the sum is WrongLeft's
+			void CountWrongPasswords(const std::vector<FWrongKey>& Keys) override
+			{
+				LimitIdling();
+				FParams Params;
+				Params.AddList(Keys.size(), [&](size_t Index)
+				{ return FVal::OfStr(Keys.at(Index).Key); });
+				for (double FWrongKey::* const Part : {&FWrongKey::At, &FWrongKey::PerSecond, &FWrongKey::Most})
+				{
+					Params.AddList(Keys.size(), [&](size_t Index)
+					{ return OfFraction(Keys.at(Index).*Part); });
+				}
+				Statements.RunPrepared("WITH given AS (SELECT * FROM unnest($1::text[], $2::double precision[], $3::double precision[], $4::double precision[]) AS one (key, at, per_second, most)) "
+				                       "INSERT INTO strata_wrong_password AS kept (key, wrong, at) SELECT key, 1, at FROM given ORDER BY key "
+				                       "ON CONFLICT (key) DO UPDATE SET at = CASE WHEN kept.at - excluded.at > " +
+				                           FSql::Fraction(WrongPasswordsLast) + " THEN excluded.at ELSE greatest(kept.at, excluded.at) END, wrong = (SELECT least(given.most, 1 + CASE WHEN abs(given.at - kept.at) > " +
+				                           FSql::Fraction(WrongPasswordsLast) + " THEN 0 ELSE greatest(0, kept.wrong - greatest(0, given.at - kept.at) * given.per_second) END) FROM given WHERE given.key = excluded.key)",
+				                       Params, "counting a wrong password");
+			}
+			void ForgetWrongPasswords(const std::string& Key) override
+			{
+				LimitIdling();
+				FParams Params;
+				Params.Push(Key);
+				Statements.RunPrepared("DELETE FROM strata_wrong_password WHERE key = $1", Params, "forgetting wrong passwords");
+			}
+			void ForgetWrongPasswords(double Before) override
+			{
+				LimitIdling();
+				FParams Params;
+				Params.Add(OfFraction(Before));
+				Statements.RunPrepared("DELETE FROM strata_wrong_password WHERE key IN (SELECT key FROM strata_wrong_password WHERE at < $1::double precision FOR UPDATE SKIP LOCKED)", Params, "forgetting old wrong passwords");
+			}
+
 			std::vector<FFieldNote> LoadFieldNotes() override
 			{
 				const FQueryResult Result = Statements.RunPrepared("SELECT table_name, column_name, app, model, field, label, kind, detail, gone FROM strata_field_note", FParams{},
@@ -1201,7 +1248,7 @@ namespace Strata::Core
 			}
 
 		private:
-			// Before anything of the list of servers is held: PostgreSQL throws out whoever freezes while it holds it.
+			// Before anything of the list of servers or of the wrong passwords is held: PostgreSQL throws out whoever freezes while it holds it.
 			void LimitIdling()
 			{
 				Limit("SELECT set_config('idle_in_transaction_session_timeout', $1, true)", ServersIdleAtMost());

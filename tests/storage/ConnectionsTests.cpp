@@ -359,6 +359,23 @@ namespace
 		{
 			Refuse();
 		}
+		std::vector<Core::FWrongKept> LoadWrongPasswords(const std::vector<Core::FWrongKey>& /*Keys*/) override
+		{
+			Refuse();
+			return {};
+		}
+		void CountWrongPasswords(const std::vector<Core::FWrongKey>& /*Keys*/) override
+		{
+			Refuse();
+		}
+		void ForgetWrongPasswords(const std::string& /*Key*/) override
+		{
+			Refuse();
+		}
+		void ForgetWrongPasswords(double /*Before*/) override
+		{
+			Refuse();
+		}
 
 	private:
 		// Whatever is asked of a store that is only opened and closed.

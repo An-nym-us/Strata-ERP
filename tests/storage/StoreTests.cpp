@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <barrier>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -3050,7 +3051,7 @@ namespace
 			World.Two->Commit();
 			CHECK(World.Listed().empty());
 		});
-		Run("storage: PostgreSQL ends a transaction on the list of servers that stands still, whichever it is, and takes back what it did", []
+		Run("storage: PostgreSQL ends a transaction on the list of servers, or on the wrong passwords, that stands still, whichever it is, and takes back what it did", []
 		{
 			if (!OnPostgres())
 			{
@@ -3061,6 +3062,8 @@ namespace
 			FServers::Join(*World.One, "one");
 			FServers::Join(*World.One, "two");
 			SetLastBeat(World.Where, *World.One, "two", TwoHours);
+			InTransactionOf(*World.One, [](IStore& Own)
+			{ Own.CountWrongPasswords({{.Key = "wrong", .At = 1000}}); });
 			EndServersIdleAfter(500);
 			std::vector<std::function<void(IStore&)>> Each;
 			Each.emplace_back([](IStore& Own)
@@ -3073,6 +3076,12 @@ namespace
 			{ Own.RemoveSilentServers(AnHour.count()); });
 			Each.emplace_back([](IStore& Own)
 			{ Own.LeaveServers("one"); });
+			Each.emplace_back([](IStore& Own)
+			{ Own.CountWrongPasswords({{.Key = "wrong", .At = 1000}}); });
+			Each.emplace_back([](IStore& Own)
+			{ Own.ForgetWrongPasswords("wrong"); });
+			Each.emplace_back([](IStore& Own)
+			{ Own.ForgetWrongPasswords(2000); });
 			for (const std::function<void(IStore&)>& Work : Each)
 			{
 				std::unique_ptr<IStore> Frozen;
@@ -3095,10 +3104,128 @@ namespace
 				{ return HowManyStandStill(World.Where) == 0; }));
 				CHECK_ERROR("", Frozen->Commit());
 				CHECK_EQ(World.Listed(), (FStrings{"one", "two"}));
+				InTransactionOf(*World.One, [](IStore& Own)
+				{ CHECK_EQ(Own.LoadWrongPasswords({{.Key = "wrong"}}).at(0).Wrong, 1.0); });
 			}
 			EndServersIdleAfter(0);
 			FServers::RemoveSilent(*World.One);
 			CHECK_EQ(World.Listed(), FStrings{"one"}); // no beat of the second was saved either
+		});
+	}
+
+	// Wrong passwords as several servers count them in one storage (src/login/LoginSlowdown.h).
+	struct FWrongStored
+	{
+		FServersStored Servers{};
+
+		static void Count(IStore& Store, const std::vector<FWrongKey>& Keys)
+		{
+			InTransactionOf(Store, [&](IStore& Own)
+			{ Own.CountWrongPasswords(Keys); });
+		}
+		// What is kept for these keys, as "<wrong> at <moment>", in the order they are asked for; "0 at 0" for none.
+		[[nodiscard]] FStrings Kept(const FStrings& Keys) const
+		{
+			std::vector<FWrongKey> Asked;
+			for (const std::string& One : Keys)
+			{
+				Asked.push_back({.Key = One});
+			}
+			FStrings Out;
+			InTransactionOf(*Servers.One, [&](IStore& Own)
+			{
+				for (const FWrongKept& One : Own.LoadWrongPasswords(Asked))
+				{
+					Out.push_back(FJsonDoc(One.Wrong).dump() + " at " + FJsonDoc(One.At).dump());
+				}
+			});
+			return Out;
+		}
+	};
+
+	void WrongPasswordTests()
+	{
+		Run("storage: wrong passwords are added to what is left of those before them, up to the most of each key, and the latest moment stands", []
+		{
+			const FWrongStored World;
+			IStore& One = *World.Servers.One;
+			const auto Count = [&](double At)
+			{ FWrongStored::Count(One, {{.Key = "place", .At = At, .PerSecond = 0.25, .Most = 3}, {.Key = "login", .At = At}}); };
+			CHECK_EQ(World.Kept({"login", "place"}), (FStrings{"0.0 at 0.0", "0.0 at 0.0"}));
+			Count(1000);
+			Count(1002);
+			CHECK_EQ(World.Kept({"place", "nobody", "login"}), (FStrings{"1.5 at 1002.0", "0.0 at 0.0", "2.0 at 1002.0"}));
+			Count(1001); // from before the last: nothing is worked off, and the moment does not go back
+			CHECK_EQ(World.Kept({"place", "login"}), (FStrings{"2.5 at 1002.0", "3.0 at 1002.0"}));
+			Count(1002);
+			CHECK_EQ(World.Kept({"place", "login"}), (FStrings{"3.0 at 1002.0", "4.0 at 1002.0"}));
+			Count(1102); // all of the place's are worked off, and not more than all
+			CHECK_EQ(World.Kept({"place", "login"}), (FStrings{"1.0 at 1102.0", "5.0 at 1102.0"}));
+			Count(2002); // a quarter of an hour later, and not more
+			CHECK_EQ(World.Kept({"login"}), FStrings{"6.0 at 2002.0"});
+			Count(2902.5); // more
+			CHECK_EQ(World.Kept({"login"}), FStrings{"1.0 at 2902.5"});
+			Count(2002.5); // the clock was put back, and not by more than a quarter of an hour
+			CHECK_EQ(World.Kept({"login"}), FStrings{"2.0 at 2902.5"});
+			Count(2002); // by more: what was counted before is over, and the moment is the one it is now
+			CHECK_EQ(World.Kept({"place", "login"}), (FStrings{"1.0 at 2002.0", "1.0 at 2002.0"}));
+		});
+		Run("storage: wrong passwords are forgotten for one key, or all from before a moment, and none that is taken back is counted", []
+		{
+			const FWrongStored World;
+			IStore& One = *World.Servers.One;
+			FWrongStored::Count(One, {{.Key = "one", .At = 1000}, {.Key = "two", .At = 1001}, {.Key = "three", .At = 1002}});
+			One.Begin();
+			One.CountWrongPasswords({{.Key = "one", .At = 1000}, {.Key = "four", .At = 1000}});
+			One.Rollback();
+			InTransactionOf(*World.Servers.Two, [](IStore& Own)
+			{ Own.ForgetWrongPasswords(1001); });
+			CHECK_EQ(World.Kept({"one", "two", "three", "four"}), (FStrings{"0.0 at 0.0", "1.0 at 1001.0", "1.0 at 1002.0", "0.0 at 0.0"}));
+			InTransactionOf(One, [](IStore& Own)
+			{
+				Own.ForgetWrongPasswords("two");
+				Own.ForgetWrongPasswords("nobody");
+			});
+			CHECK_EQ(World.Kept({"two", "three"}), (FStrings{"0.0 at 0.0", "1.0 at 1002.0"}));
+		});
+		Run("storage: wrong passwords counted at the same moment through many connections are all there, whatever order their keys are named in", []
+		{
+			const FWrongStored World;
+			constexpr int Many = 20;
+			std::vector<std::unique_ptr<IStore>> Connections;
+			for (int Index = 0; Index < Many; ++Index)
+			{
+				Connections.push_back(World.Servers.One->Connect());
+			}
+			std::barrier<> Together(Many);
+			std::atomic<int> Failed = 0;
+			{
+				std::vector<std::jthread> Threads;
+				for (int Index = 0; Index < Many; ++Index)
+				{
+					Threads.emplace_back([&, Index]
+					{
+						std::vector<FWrongKey> Keys{{.Key = "a", .At = 1000}, {.Key = "b", .At = 1000}, {.Key = "c", .At = 1000}};
+						if (Index % 2 != 0)
+						{
+							std::ranges::reverse(Keys);
+						}
+						try
+						{
+							IStore& Own = *Connections.at(static_cast<size_t>(Index));
+							Together.arrive_and_wait();
+							FWrongStored::Count(Own, {{.Key = "same", .At = 1000}});
+							FWrongStored::Count(Own, Keys);
+						}
+						catch (const FError&)
+						{
+							++Failed;
+						}
+					});
+				}
+			}
+			CHECK_EQ(Failed.load(), 0);
+			CHECK_EQ(World.Kept({"same", "a", "b", "c"}), (FStrings{"20.0 at 1000.0", "20.0 at 1000.0", "20.0 at 1000.0", "20.0 at 1000.0"}));
 		});
 	}
 
@@ -3110,6 +3237,7 @@ namespace
 		RuleAndRefusalTests();
 		ServerListTests();
 		ServerListOnPostgresTests();
+		WrongPasswordTests();
 	}
 } // namespace
 

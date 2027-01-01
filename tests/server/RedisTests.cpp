@@ -118,7 +118,6 @@ namespace
 		std::mutex Mutex{};
 		std::vector<std::pair<Live::FRecordsOf, int64_t>> Changes{};
 		int Jobs = 0, Apps = 0;
-		std::vector<std::pair<std::string, bool>> Logins{};
 
 		Server::FRedisBridge::FHeard Hearing()
 		{
@@ -132,11 +131,6 @@ namespace
 				const std::scoped_lock<std::mutex> Lock(Mutex);
 				++Jobs;
 			},
-			        .Login = [this](const std::string& KeyHash, bool bRight)
-			{
-				const std::scoped_lock<std::mutex> Lock(Mutex);
-				Logins.emplace_back(KeyHash, bRight);
-			},
 			        .Apps = [this]
 			{
 				const std::scoped_lock<std::mutex> Lock(Mutex);
@@ -147,11 +141,6 @@ namespace
 		{
 			const std::scoped_lock<std::mutex> Lock(Mutex);
 			return Changes.size();
-		}
-		size_t LoginsCount()
-		{
-			const std::scoped_lock<std::mutex> Lock(Mutex);
-			return Logins.size();
 		}
 		int JobsCount()
 		{
@@ -347,37 +336,16 @@ namespace
 			{ return First.IsListening() && Second.IsListening() && Other.IsListening(); }));
 			First.TellChanges({{"res.partner", {1, 2}}, {"sale.order", {0}}}, 7);
 			First.TellJob();
-			const std::string Key(64, 'a');
-			First.TellLogin(Key, false);
 			First.TellApps();
 			CHECK(Comes([&]
-			{ return AtSecond.ChangesCount() == 1 && AtSecond.JobsCount() == 1 && AtSecond.LoginsCount() == 1 && AtSecond.AppsCount() == 1; }));
-			CHECK((AtSecond.Logins.at(0) == std::pair<std::string, bool>{Key, false}));
+			{ return AtSecond.ChangesCount() == 1 && AtSecond.JobsCount() == 1 && AtSecond.AppsCount() == 1; }));
 			CHECK((AtSecond.Changes.at(0).first == Live::FRecordsOf{{"res.partner", {1, 2}}, {"sale.order", {0}}}));
 			CHECK_EQ(AtSecond.Changes.at(0).second, 7);
 			Second.TellJob(); // the last: once the first heard it, all before it were heard, or not, by everybody
 			CHECK(Comes([&]
 			{ return AtFirst.JobsCount() == 1; }));
-			CHECK_EQ(AtFirst.ChangesCount() + AtFirst.LoginsCount() + static_cast<size_t>(AtFirst.AppsCount()), 0U);
-			CHECK_EQ(AtOther.ChangesCount() + static_cast<size_t>(AtOther.JobsCount()) + static_cast<size_t>(AtOther.AppsCount()) + AtOther.LoginsCount(), 0U);
-		});
-
-		Run("redis: a login another server tells of is a key's SHA-256 and whether it was right, and nothing else is taken", []
-		{
-			const std::string ThisServer = "me";
-			const std::string Key(64, 'f');
-			const auto Read = [&](const std::string& Text)
-			{ return Server::LoginInMessage(Text, ThisServer); };
-			CHECK((Read(R"({"from": "x", "key": ")" + Key + R"(", "right": true})") == std::pair<std::string, bool>{Key, true}));
-			CHECK((Read(R"({"from": "x", "key": ")" + Key + R"(", "right": false})") == std::pair<std::string, bool>{Key, false}));
-			for (const std::string& Wrong : std::vector<std::string>{R"({"from": "me", "key": ")" + Key + R"(", "right": true})", R"({"key": ")" + Key + R"(", "right": true})",
-			                                                         R"({"from": "x", "key": ")" + Key + R"(", "right": 1})", R"({"from": "x", "key": ")" + Key + R"("})",
-			                                                         R"({"from": "x", "key": ")" + Key.substr(1) + R"(", "right": true})", R"({"from": "x", "key": ")" + Key + R"(a", "right": true})",
-			                                                         R"({"from": "x", "key": ")" + std::string(64, 'F') + R"(", "right": true})", R"({"from": "x", "key": 7, "right": true})",
-			                                                         R"({"from": "x", "right": true})", std::string("[]")})
-			{
-				CHECK(!Read(Wrong).has_value());
-			}
+			CHECK_EQ(AtFirst.ChangesCount() + static_cast<size_t>(AtFirst.AppsCount()), 0U);
+			CHECK_EQ(AtOther.ChangesCount() + static_cast<size_t>(AtOther.JobsCount()) + static_cast<size_t>(AtOther.AppsCount()), 0U);
 		});
 
 		Run("redis: a message that is not another server's changes is not heard", []

@@ -457,7 +457,7 @@ namespace
 			CHECK(World.Waits == (std::vector<double>{30, 30, 30, 15}));
 			World.OwnClock();
 			CHECK_EQ(TryOne(Office), 401);
-			CHECK(World.Waits.empty() && Core::Auth::Slowdown().SlowedNetworks() == 1);
+			CHECK(World.Waits.empty() && SlowedNetworks({Office, "198.51.100.8"}) == 1);
 		});
 		Run("logins: what waits for its network delays nobody else at the login, and one turned away there leaves nothing behind (486)", [&]
 		{
@@ -481,10 +481,10 @@ namespace
 			{
 				CHECK_EQ(TryOne(Full), 401);
 			}
-			CHECK_EQ(Core::Auth::Slowdown().SlowedKeys(), size_t{10});
+			CHECK_EQ(SlowedKeys({Full}), size_t{10});
 			CHECK_EQ(In("nia", "a guess", {{"Remote-Address", Full}}).Status, 401);
 			CHECK(Waits == (std::vector<double>{30, 30}) && Answers == (std::vector<int>{503, 401}));
-			CHECK_EQ(Core::Auth::Slowdown().SlowedKeys(), size_t{12}); // nia's and the second's, and none of the third's
+			CHECK_EQ(SlowedKeys({Full}), size_t{12}); // nia's and the second's, and none of the third's
 			CHECK_EQ(In("nia", "a guess", {{"Remote-Address", "198.51.100.8"}}).Status, 401);
 			CHECK(Waits == (std::vector<double>{30, 30, 1})); // one wrong before it: a second, as without the network's wait
 		});
@@ -533,123 +533,60 @@ namespace
 			CHECK_EQ(TryOne("2001:db8:2:9::1"), 401); // another site
 			CHECK_EQ(Waits.size(), size_t{2});
 		});
-		Run("logins: a network whose wrong passwords are worked off is forgotten when many are kept, and no other is (486)", [&]
+		Run("logins: a network's wrong passwords are forgotten a quarter of an hour after the last of them, and no other's are (486)", [&]
 		{
 			FLoginWorld World;
-			World.OwnClock(2); // from two networks on, what is over is looked for
-			auto& Slowdown = Core::Auth::Slowdown();
+			const auto Kept = []
+			{ return SlowedNetworks({"198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4", "198.51.100.5"}); };
 			CHECK_EQ(TryOne("198.51.100.1"), 401);
+			World.Time += 61;
 			for (int Nth = 0; Nth < 4; ++Nth)
 			{
 				CHECK_EQ(TryOne("198.51.100.2"), 401);
 			}
-			World.Time += 61; // the first one's is over, two of the second's are not
+			World.Time += 839; // the first one's is a quarter of an hour old, and not older
 			CHECK_EQ(TryOne("198.51.100.3"), 401);
-			CHECK_EQ(Slowdown.SlowedNetworks(), size_t{2});
-			World.Time += 59; // all are over now, but it was looked at less than a minute ago
+			CHECK_EQ(Kept(), size_t{3});
+			World.Time += 59; // it is older now, but what is over was looked for less than a minute ago
 			CHECK_EQ(TryOne("198.51.100.4"), 401);
-			CHECK_EQ(Slowdown.SlowedNetworks(), size_t{3});
+			CHECK_EQ(Kept(), size_t{4});
 			World.Time += 2;
 			CHECK_EQ(TryOne("198.51.100.5"), 401);
-			CHECK_EQ(Slowdown.SlowedNetworks(), size_t{2}); // the last two
+			CHECK_EQ(Kept(), size_t{4}); // all but the first one's
 			CHECK(World.Waits.empty());
 		});
 		Run("logins: guesses at other logins, however many, make room for none whose quarter of an hour still runs", [&]
 		{
 			FLoginWorld World;
-			World.OwnClock(2);                                       // from two logins on, what is over is looked for
 			for (const char* Login : {"one", "two", "three", "One"}) // One is another login than one, and is counted apart (F18)
 			{
 				CHECK_EQ(In(Login, "a guess").Status, 401);
 				World.Time += 0.125;
 			}
 			CHECK(World.Waits.empty());
-			CHECK_EQ(Core::Auth::Slowdown().SlowedKeys(), size_t{4});
+			CHECK_EQ(SlowedKeys(), size_t{4});
 			CHECK_EQ(In("one", "a guess").Status, 401); // not forgotten for the others
 			CHECK(World.Waits == (std::vector<double>{0.5}));
 			World.Time += (15.0 * 60) - 0.25; // the others' time is over, one's is not
 			CHECK_EQ(In("five", "a guess").Status, 401);
-			CHECK_EQ(Core::Auth::Slowdown().SlowedKeys(), size_t{2});
-			World.Time += 0.5; // now one's is over too, but the table was read through less than a minute ago
+			CHECK_EQ(SlowedKeys(), size_t{2});
+			World.Time += 0.5; // now one's is over too, but what is over was looked for less than a minute ago
 			CHECK_EQ(In("six", "a guess").Status, 401);
-			CHECK_EQ(Core::Auth::Slowdown().SlowedKeys(), size_t{3});
+			CHECK_EQ(SlowedKeys(), size_t{3});
 			World.Time += 60;
 			CHECK_EQ(In("seven", "a guess").Status, 401);
-			CHECK_EQ(Core::Auth::Slowdown().SlowedKeys(), size_t{3}); // five, six, seven
+			CHECK_EQ(SlowedKeys(), size_t{3}); // five, six, seven
 			World.Time += 16.0 * 60;
 			World.Waits.clear();
-			CHECK_EQ(In("five", "a guess").Status, 401); // a login that is in the table is no reason to read through it
-			CHECK(World.Waits.empty() && Core::Auth::Slowdown().SlowedKeys() == 3);
-			World.OwnClock(1); // the tests' clock starts over, and so does what is remembered
-			CHECK_EQ(Core::Auth::Slowdown().SlowedKeys(), size_t{0});
+			CHECK_EQ(In("five", "a guess").Status, 401); // counted from one again; six and seven are over and gone
+			CHECK(World.Waits.empty() && SlowedKeys() == 1);
+			World.OwnClock(); // the tests' clock starts over, and so does what is remembered
+			CHECK_EQ(SlowedKeys(), size_t{0});
 			World.Time = 1000;
 			CHECK_EQ(In("one", "a guess").Status, 401);
 			World.Time += 16.0 * 60;
 			CHECK_EQ(In("two", "a guess").Status, 401);
-			CHECK_EQ(Core::Auth::Slowdown().SlowedKeys(), size_t{1});
-			World.OwnClock();
-		});
-
-		Run("logins: wrong passwords other servers tell of slow attempts here too, and a right one there forgets only those", [&]
-		{
-			FLoginWorld World;
-			auto& Slowdown = Core::Auth::Slowdown();
-			const std::string Sal = Core::Crypto::Sha256Hex("login\n" + Core::Crypto::Sha256Hex("sal"));
-			std::vector<std::pair<std::string, bool>> Told;
-			Slowdown.TellOthersBy([&](const std::string& KeyHash, bool bRight)
-			{ Told.emplace_back(KeyHash, bRight); });
-			for (int Index = 0; Index < 3; ++Index)
-			{
-				Slowdown.HearFromAnother(Sal, false);
-			}
-			CHECK_EQ(In("sal", SalPw).Status, 200);
-			CHECK(World.Waits == (std::vector<double>{4}));                          // three failures elsewhere: as if three were made here
-			CHECK(Told == (std::vector<std::pair<std::string, bool>>{{Sal, true}})); // the key's hash, never the login
-			CHECK_EQ(Slowdown.SlowedKeys(), size_t{0});                              // the owner is in: all is forgotten
-			// One wrong here and two told of; a right one elsewhere forgets the two only.
-			World.Waits.clear();
-			CHECK_EQ(In("sal", "a guess").Status, 401);
-			CHECK(Told.back() == (std::pair<std::string, bool>{Sal, false}));
-			Slowdown.HearFromAnother(Sal, false);
-			Slowdown.HearFromAnother(Sal, false);
-			Slowdown.HearFromAnother(Sal, true);
-			Slowdown.HearFromAnother(Core::Crypto::Sha256Hex("nobody"), true); // right for a key not here: nothing is kept for it
-			CHECK_EQ(Slowdown.SlowedKeys(), size_t{1});
-			World.Time += 5;
-			CHECK_EQ(In("sal", SalPw).Status, 200);
-			CHECK(World.Waits.empty()); // its one second is long over
-			// Told of more than a quarter of an hour ago: forgotten.
-			Slowdown.HearFromAnother(Sal, false);
-			World.Time += (15.0 * 60) + 1;
-			CHECK_EQ(In("sal", SalPw).Status, 200);
-			CHECK(World.Waits.empty());
-			Slowdown.TellOthersBy(nullptr);
-			// An attempt that was no failure, its code still to come, forgets nothing others told of: the next one waits as well.
-			Slowdown.HearFromAnother(Sal, false);
-			Slowdown.HearFromAnother(Sal, false);
-			CHECK(Slowdown.Check("login\n" + Core::Crypto::Sha256Hex("sal"), 0, {}, []() noexcept
-			{ return Core::Auth::EOutcome::Half; }) == Core::Auth::EOutcome::Half);
-			CHECK_EQ(Slowdown.SlowedKeys(), size_t{1});
-			CHECK_EQ(In("sal", SalPw).Status, 200);
-			CHECK(World.Waits == (std::vector<double>{2, 2}));
-			CHECK_EQ(In("sal", "a guess").Status, 401);
-			CHECK_EQ(Told.size(), size_t{4}); // told to none any more
-		});
-
-		Run("logins: what other servers tell of logins new here is let go past twice the table's size", [&]
-		{
-			FLoginWorld World;
-			World.OwnClock(2);
-			auto& Slowdown = Core::Auth::Slowdown();
-			for (const char* Key : {"one", "two", "three", "four", "five"})
-			{
-				Slowdown.HearFromAnother(Core::Crypto::Sha256Hex(Key), false);
-			}
-			CHECK_EQ(Slowdown.SlowedKeys(), size_t{4});
-			Slowdown.HearFromAnother(Core::Crypto::Sha256Hex("one"), false); // one it has is still counted
-			World.Time += 61;
-			Slowdown.HearFromAnother(Core::Crypto::Sha256Hex("five"), false);
-			CHECK_EQ(Slowdown.SlowedKeys(), size_t{4});
+			CHECK_EQ(SlowedKeys(), size_t{1});
 			World.OwnClock();
 		});
 
@@ -707,7 +644,8 @@ namespace
 			World.OwnClock();
 			World.Time = 6000;
 			CHECK_EQ(In("nia", NiaPw).Status, 200);
-			CHECK_EQ(Core::Auth::Slowdown().SlowedKeys(), size_t{0});
+			CHECK_EQ(SlowedKeys({}), size_t{0});
+			CHECK_EQ(Core::Auth::Slowdown().KeysUnderWay(), size_t{0}); // nor is anything kept in this server's memory
 			World.OwnClock();
 		});
 

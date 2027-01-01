@@ -130,6 +130,7 @@ struct FLoginWorld
 	explicit FLoginWorld(bool bAdminKnown = true, const FStrings& Apps = {"sale", "thide"}) noexcept(false)
 	{
 		Strata::Server::GRequestSeconds = 3600; // no request of a test is stopped because the computer is busy; one that is about that sets its own
+		Strata::Core::EndServersIdleAfter(0);   // nor is a transaction that counts a wrong password
 		Begin(Apps);
 		OwnClock();
 		AsSystem([&](Strata::FEnv& Env)
@@ -185,8 +186,8 @@ struct FLoginWorld
 		Strata::Core::WithoutThrowing("giving the slowdown its clock back", []
 		{ Strata::Core::Auth::Slowdown().SetClock(nullptr, nullptr); });
 	}
-	// Forgets the waits so far and who made them; from here on failures of `Most` keys are kept.
-	void OwnClock(size_t Most = Strata::Core::Auth::MostKeys)
+	// Forgets the waits so far and who made them.
+	void OwnClock()
 	{
 		Waits.clear();
 		Strata::Core::Auth::Slowdown().SetClock([this]
@@ -198,9 +199,46 @@ struct FLoginWorld
 			std::scoped_lock<std::mutex> const Lock(ClockMutex);
 			Waits.push_back(Wait);
 			Time += Wait;
-		}, Most);
+		});
 	}
 };
+
+// How many of these keys wrong passwords are kept for, as they are written before they are hashed: "login\n...", "network\n...".
+inline size_t WrongKeptFor(const FStrings& Plain)
+{
+	std::vector<Strata::Core::FWrongKey> Keys;
+	for (const std::string& One : Plain)
+	{
+		Keys.push_back({.Key = Strata::Core::Crypto::Sha256Hex(One)});
+	}
+	size_t Out = 0;
+	AsSystem([&](Strata::FEnv& Env)
+	{
+		for (const Strata::Core::FWrongKept& One : Strata::Core::Owner(Env.Raw())->Store().LoadWrongPasswords(Keys))
+		{
+			Out += static_cast<size_t>(One.Wrong > 0);
+		}
+	});
+	return Out;
+}
+// How many of these networks and sites wrong passwords are kept for. A request of the tests comes from "", unless it says an address.
+inline size_t SlowedNetworks(const FStrings& Networks)
+{
+	FStrings Plain;
+	for (const std::string& One : Networks)
+	{
+		Plain.push_back("network\n" + One);
+	}
+	return WrongKeptFor(Plain);
+}
+// How many logins, browsers and people wrong passwords are kept for: all that is kept but for these networks and sites.
+inline size_t SlowedKeys(const FStrings& Networks = {""})
+{
+	int64_t All = 0;
+	AsSystem([&](Strata::FEnv& Env)
+	{ All = Strata::Core::Owner(Env.Raw())->Store().Count("strata_wrong_password", {}); });
+	return static_cast<size_t>(All) - SlowedNetworks(Networks);
+}
 
 // The user the administrator logs in as.
 inline st_id Administrator()

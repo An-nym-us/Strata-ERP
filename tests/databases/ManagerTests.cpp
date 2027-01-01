@@ -3174,7 +3174,7 @@ namespace
 			CHECK_EQ(Ended["problem"], "it did not go well: the server's log says why");
 			CHECK(World.AllOfUser().empty());
 		});
-		Run("database manager: a backup holds neither the servers that work with the database nor which transactions changed something, but all else", []
+		Run("database manager: a backup holds neither the servers that work with the database nor which transactions changed something nor wrong passwords, but all else", []
 		{
 			if (!OnPostgres())
 			{
@@ -3194,13 +3194,14 @@ namespace
 			Databases::FManagerState State(Setup.Options);
 			Databases::FDatabasesTurn Turn(State, "backup", Source, std::chrono::hours(1));
 			Core::MakeDatabase(Owner.AsUser(), Source);
-			Core::FPostgresConnection(Owner.AsUser() + " dbname=" + Source, "", true).RunStatement("INSERT INTO strata_server VALUES (1, 'one', clock_timestamp()); INSERT INTO strata_app VALUES ('base')", "making what is backed up");
+			Core::FPostgresConnection(Owner.AsUser() + " dbname=" + Source, "", true).RunStatement("INSERT INTO strata_server VALUES (1, 'one', clock_timestamp()); INSERT INTO strata_wrong_password VALUES ('one', 1, 1); INSERT INTO strata_app VALUES ('base')", "making what is backed up");
 			std::string Records;
 			Databases::FDatabaseWork(Setup, Servers, Turn).Backup(Source, false, [&](const FileSystem::path& Made)
 			{ Records = PartsOf(Made).at(1).second; });
 			// pg_dump writes at the front of a table's rows, in words, how they are to be brought back.
 			CHECK(Has(Records, "COPY public.strata_app ") && Has(Records, "CREATE TABLE public.strata_server "));
 			CHECK(!Has(Records, "COPY public.strata_server ") && !Has(Records, "COPY public.strata_change "));
+			CHECK(!Has(Records, "strata_wrong_password")); // neither its rows nor the table, which opening the database makes
 			Core::RemoveDatabase(Owner.AsUser(), Source, std::nullopt, std::chrono::minutes(10));
 		});
 		Run("database manager: a made-up backup with a function in it, or with far more in it than its size, is refused whole and nothing of it is left (513)", []

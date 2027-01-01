@@ -78,10 +78,7 @@ namespace Strata::Core
 			{
 				return FVal::OfStr(std::to_string(Value.IntValue));
 			}
-			FVal Number;
-			Number.Type = ST_FLOAT;
-			Number.FloatValue = Value.Num();
-			return Number;
+			return OfFraction(Value.Num());
 		}
 
 		// What every connection shares.
@@ -250,6 +247,47 @@ namespace Strata::Core
 			void LeaveServers(const std::string& Mark) override
 			{
 				Remove(ServerTable, ServersMarked(Mark));
+			}
+
+			// A table as well. The name of a key is kept first, so that whoever counts under it at the same time adds to what this one left.
+			std::vector<FWrongKept> LoadWrongPasswords(const std::vector<FWrongKey>& Keys) override
+			{
+				std::vector<FWrongKept> Out(Keys.size());
+				const auto Lock = HoldStoreLock(); // held for all of it: a row another puts in the place of one is never missed
+				Shared->Tables.ForEachSeen(Shared->Tables.Table(WrongTable), [&](st_id /*Id*/, const FMemoryRow& Row)
+				{
+					for (size_t Index = 0; Index < Keys.size(); ++Index)
+					{
+						if (Row.at("key").StringValue == Keys.at(Index).Key)
+						{
+							Out.at(Index) = {.Wrong = Row.at("wrong").Num(), .At = Row.at("at").Num()};
+						}
+					}
+					return true;
+				});
+				return Out;
+			}
+			void CountWrongPasswords(const std::vector<FWrongKey>& Keys) override
+			{
+				std::vector<FWrongKey> Ordered(Keys);
+				std::ranges::stable_sort(Ordered, {}, &FWrongKey::Key);
+				for (const FWrongKey& One : Ordered)
+				{
+					LockKey(WrongTable + One.Key);
+					const FWrongKept Kept = LoadWrongPasswords({One}).front();
+					Remove(WrongTable, RowsWith(WrongTable, "key", One.Key));
+					const double At = Kept.At - One.At > WrongPasswordsLast ? One.At : std::max(Kept.At, One.At);
+					Insert(WrongTable, {{"key", FVal::OfStr(One.Key)}, {"wrong", OfFraction(std::min(WrongLeft(One, Kept) + 1, One.Most))}, {"at", OfFraction(At)}}, FInsertHint{});
+				}
+			}
+			void ForgetWrongPasswords(const std::string& Key) override
+			{
+				LockKey(WrongTable + Key);
+				Remove(WrongTable, RowsWith(WrongTable, "key", Key));
+			}
+			void ForgetWrongPasswords(double Before) override
+			{
+				Remove(WrongTable, Search(WrongTable, {FStoreTerm{.Column = "at", .OperatorCode = ST_LT, .Value = OfFraction(Before)}}, FStorePage{.bTakeFree = true}));
 			}
 
 			std::vector<FFieldNote> LoadFieldNotes() override
@@ -890,9 +928,14 @@ namespace Strata::Core
 
 		private:
 			static constexpr const char* ServerTable = "strata_server";
+			const std::string WrongTable = "strata_wrong_password";
+			std::vector<st_id> RowsWith(const std::string& Table, const char* Column, const std::string& Text)
+			{
+				return Search(Table, {FStoreTerm{.Column = Column, .OperatorCode = ST_EQ, .Value = FVal::OfStr(Text)}}, FStorePage{});
+			}
 			std::vector<st_id> ServersMarked(const std::string& Mark)
 			{
-				return Search(ServerTable, {FStoreTerm{.Column = "mark", .OperatorCode = ST_EQ, .Value = FVal::OfStr(Mark)}}, FStorePage{});
+				return RowsWith(ServerTable, "mark", Mark);
 			}
 
 			static constexpr std::string_view KeyRow = "a key: "; // a name kept is a row of no table: no table's name has a space in it

@@ -57,6 +57,30 @@ namespace Strata::Core
 			ConnectionsOpen += static_cast<int64_t>(Made != nullptr); // one that failed is held, and finished, all the same
 			return Made;
 		}
+
+		// The storage's own tables, which no model reaches.
+		void PrepareTables(FPostgresConnection& Connection)
+		{
+			const auto Make = [&Connection](FSqlView Table)
+			{ Connection.RunStatement(Table, "preparing the database"); };
+			Make("CREATE TABLE IF NOT EXISTS strata_app (name text PRIMARY KEY)");
+			// The database's own secrets (IStore::KeptSecret): made by whichever server asks first.
+			Make("CREATE TABLE IF NOT EXISTS strata_secret (name text PRIMARY KEY, value text NOT NULL)");
+			// By a name a column had, the column that holds its values (RenamedColumns.h).
+			Make("CREATE TABLE IF NOT EXISTS strata_moved_column (table_name text, from_column text, to_column text, PRIMARY KEY (table_name, from_column, to_column))");
+			// The build each app was set up with (IStore::LoadAppBuilds).
+			Make("CREATE TABLE IF NOT EXISTS strata_app_build (name text PRIMARY KEY, build text NOT NULL)");
+			// The servers that work with the database, in the order they came (IStore::JoinServers).
+			Make("CREATE TABLE IF NOT EXISTS strata_server (number bigint PRIMARY KEY, mark text NOT NULL UNIQUE, last_beat timestamptz NOT NULL)");
+			// The wrong passwords of the last quarter of an hour (IStore::CountWrongPasswords). Not logged: no copy of the database
+			// needs them, and after a crash of PostgreSQL's they are forgotten.
+			Make("CREATE UNLOGGED TABLE IF NOT EXISTS strata_wrong_password (key text PRIMARY KEY, wrong double precision NOT NULL, at double precision NOT NULL)");
+			// The places that keep the fields' values (IStore::LoadFieldNotes).
+			Make("CREATE TABLE IF NOT EXISTS strata_field_note (table_name text, column_name text, app text NOT NULL, model text NOT NULL, field text NOT NULL, label text NOT NULL, "
+			     "kind text NOT NULL, detail text NOT NULL, gone boolean NOT NULL, PRIMARY KEY (table_name, column_name))");
+			// Where the triggers of a watched table write (FPostgresSchema::EnsureWatched).
+			Make("CREATE TABLE IF NOT EXISTS strata_change (transaction bigint PRIMARY KEY)");
+		}
 	} // namespace
 
 	int64_t PostgresConnectionsOpen() noexcept
@@ -121,21 +145,7 @@ namespace Strata::Core
 		RefuseSchemasOthersMayWrite();
 		if (bFirst)
 		{
-			RunStatement("CREATE TABLE IF NOT EXISTS strata_app (name text PRIMARY KEY)", "preparing the database");
-			// The database's own secrets (IStore::KeptSecret): made by whichever server asks first.
-			RunStatement("CREATE TABLE IF NOT EXISTS strata_secret (name text PRIMARY KEY, value text NOT NULL)", "preparing the database");
-			// By a name a column had, the column that holds its values (RenamedColumns.h): no model reaches it.
-			RunStatement("CREATE TABLE IF NOT EXISTS strata_moved_column (table_name text, from_column text, to_column text, PRIMARY KEY (table_name, from_column, to_column))", "preparing the database");
-			// The build each app was set up with (IStore::LoadAppBuilds): no model reaches it.
-			RunStatement("CREATE TABLE IF NOT EXISTS strata_app_build (name text PRIMARY KEY, build text NOT NULL)", "preparing the database");
-			// The servers that work with the database, in the order they came (IStore::JoinServers): no model reaches it.
-			RunStatement("CREATE TABLE IF NOT EXISTS strata_server (number bigint PRIMARY KEY, mark text NOT NULL UNIQUE, last_beat timestamptz NOT NULL)", "preparing the database");
-			// The places that keep the fields' values (IStore::LoadFieldNotes): no model reaches it.
-			RunStatement("CREATE TABLE IF NOT EXISTS strata_field_note (table_name text, column_name text, app text NOT NULL, model text NOT NULL, field text NOT NULL, label text NOT NULL, "
-			             "kind text NOT NULL, detail text NOT NULL, gone boolean NOT NULL, PRIMARY KEY (table_name, column_name))",
-			             "preparing the database");
-			// Where the triggers of a watched table write (FPostgresSchema::EnsureWatched).
-			RunStatement("CREATE TABLE IF NOT EXISTS strata_change (transaction bigint PRIMARY KEY)", "preparing the database");
+			PrepareTables(*this);
 			PrepareFunctions();
 			RunStatement("COMMIT", "preparing the database");
 		}
