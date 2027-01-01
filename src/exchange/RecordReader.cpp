@@ -97,7 +97,8 @@ namespace Strata::Server::Exchange
 		return Next;
 	}
 
-	// Gives `Body` the cells of a record's own fields (`bIds`: those that say which record it is), and notes what it throws.
+	// Gives `Body` the cells of a record's own fields (`bIds`: those that say which record it is), and notes what it throws, unless
+	// that ends the import.
 	template <typename BodyType>
 	void FRecordReader::ReadCells(const std::vector<FColumn>& Own, bool bIds, FParsed& One, size_t Owner, const BodyType& Body)
 	{
@@ -113,6 +114,10 @@ namespace Strata::Server::Exchange
 			}
 			catch (const FError& Exception)
 			{
+				if (EndsImport(Exception))
+				{
+					throw;
+				}
 				Problems.AddRemark(One.Row, NumberAs<int64_t>(Column.At), Exception.what());
 				One.bGood = false;
 				Problems.MarkFailed(Owner);

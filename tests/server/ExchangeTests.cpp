@@ -3,6 +3,7 @@
 #include "Harness.h"
 #include "Strata/Base.h"
 #include "Strata/Host.h"
+#include "Strata/Model.h"
 #include "Strata/Server.h"
 #include "base/models/ir_model.h"
 #include "basics/MemoryLimits.h"
@@ -15,7 +16,12 @@
 #include "models/ModelClass.h"
 #include "records/Environment.h"
 #include "records/Files.h"
+#include "storage/PostgresConnection.h"
+#include "storage/Store.h"
+#include "worlds/DatabaseRelay.h"
+#include "worlds/HeardLog.h"
 #include "worlds/LoginWorld.h"
+#include "worlds/OfTest.h"
 #include "worlds/SheetFiles.h"
 #include "worlds/SmallMemory.h"
 
@@ -34,7 +40,9 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -45,9 +53,32 @@ namespace Sheets = Strata::Core::Sheets;
 
 using FRows = std::vector<std::vector<std::string>>;
 
+namespace
+{
+	constinit TOfTest<std::function<void()>> GBeforeCitySought; // what happens before a city is looked for by a part of its name
+} // namespace
+
+struct FTripCity : TModel<FTripCity>
+{
+	STRATA_MODEL_CLASS(FTripCity)
+	static constexpr auto _name = "t.city";
+	static constexpr auto _description = "City";
+	FChar Name = Char("name").Required();
+
+	STRATA_METHOD("name_search", OnNameSearch)
+	FRecordset OnNameSearch_Implementation(FSuper Super, std::string_view Asked, FDomain Conditions, int64_t Limit)
+	{
+		if (*GBeforeCitySought)
+		{
+			(*GBeforeCitySought)();
+		}
+		return Super(Asked, Conditions, Limit);
+	}
+};
+
 STRATA_STATIC_APP(AppTexchange, "texchange", "1.0", "")
 {
-	App.Model("t.city").Description("City").Field("name", Char().Required());
+	App.Register<FTripCity>();
 	App.Model("t.trip")
 		.Description("Trip")
 		.Field("name", Char().Required())
@@ -622,6 +653,140 @@ namespace
 			const FJsonDoc Names = On(World.Admin, "t.trip", "search_read", {{"order", "id"}, {"fields", {"name"}}}).Body.at("records");
 			CHECK_EQ(Names.size(), size_t{3});
 			CHECK(Names[0]["name"] == "First" && Names[1]["name"] == "Before" && Names[2]["name"] == "Kept");
+		});
+	}
+
+	// The errors that are no fault of a line.
+	enum class ENoFault : uint8_t
+	{
+		Lost,
+		Away,
+		Clash
+	};
+	constexpr std::array<ENoFault, 3> EveryNoFault{{ENoFault::Lost, ENoFault::Away, ENoFault::Clash}};
+
+	std::string WordsOf(ENoFault Kind)
+	{
+		if (Kind == ENoFault::Lost)
+		{
+			return Core::ConnectionLost;
+		}
+		return Kind == ENoFault::Away ? Core::NoConnection : std::string(Core::RefusalWords("40001"));
+	}
+	[[noreturn]] void Meet(ENoFault Kind)
+	{
+		if (Kind == ENoFault::Lost)
+		{
+			throw Core::FConnectionLost();
+		}
+		if (Kind == ENoFault::Away)
+		{
+			throw Core::FNoConnection(WordsOf(Kind));
+		}
+		throw FError(WordsOf(Kind));
+	}
+
+	void NoFaultTests()
+	{
+		Run("import: a cell in which the connection to the database breaks, or none is to be had, ends the import there, and after a clash it is done again", []
+		{
+			const FTrips World;
+			const FRows Rows{{"A", "Nowhere"}, {"B", "Not there"}}; // no city's names: each is looked for by a part of it, too
+			for (const ENoFault Kind : EveryNoFault)
+			{
+				int Sought = 0;
+				*GBeforeCitySought = [&Sought, Kind]
+				{
+					if (++Sought == 1)
+					{
+						Meet(Kind);
+					}
+				};
+				const FRemote Got = On(World.Nia, "t.trip", "import", {{"fields", {"name", "city_id"}}, {"rows", Rows}, {"mode", "good"}});
+				*GBeforeCitySought = nullptr;
+				if (Kind == ENoFault::Lost)
+				{
+					CheckLost(Got);
+				}
+				else if (Kind == ENoFault::Away)
+				{
+					CHECK_EQ(Got.Status, 503);
+				}
+				else
+				{
+					CHECK_EQ(Got.Status, 200);
+					CHECK_EQ(Got.Body["problems"].size(), size_t{2}); // what is wrong with the lines themselves
+					CHECK(!Has(Got.Body.dump(), WordsOf(Kind)));
+				}
+				CHECK_EQ(Sought, Kind == ENoFault::Clash ? 3 : 1);
+			}
+		});
+
+		Run("import: an error that is no fault of a line ends the saving where it is met, in many lines together or in one by itself, and calls none bad", []
+		{
+			const FTrips World;
+			AsSystem([&](FEnv& Env)
+			{
+				std::vector<Server::Exchange::FParsed> Parsed(3);
+				for (size_t Row = 0; Row < Parsed.size(); ++Row)
+				{
+					Parsed.at(Row).Row = Row;
+				}
+				Core::FEnv* const Own = Core::Owner(Env.Raw());
+				for (const ENoFault Kind : EveryNoFault)
+				{
+					for (const int Alone : {0, 1})
+					{
+						int Calls = 0;
+						const Server::Exchange::FValuesOf Values = [&](const Core::FModelClass*, const Server::Exchange::FJson&)
+						{
+							if (++Calls == Alone)
+							{
+								throw FError("one of these lines is bad"); // from here on each is saved by itself
+							}
+							if (Calls == Alone + 1)
+							{
+								Meet(Kind);
+							}
+							return Env.Vals({{"name", "Row"}});
+						};
+						Server::Exchange::FImportProblems Problems;
+						Server::Exchange::FRecordSaver Saver(Own, Own->ModelRegistry->Get(Core::FindPermanentName("t.trip")), Values, Problems);
+						int Steps = 0;
+						const Server::Exchange::FProgress Progress = [&Steps](int64_t, int64_t) noexcept
+						{ ++Steps; };
+						CHECK_ERROR(WordsOf(Kind), Saver.SaveAll(Parsed, Parsed.size(), Progress));
+						CHECK_EQ(Calls, Alone + 1);
+						CHECK(!Problems.AnyFailed());
+						CHECK_EQ(Steps, 0);
+					}
+				}
+			});
+			CHECK_EQ(World.Count(), 1);
+		});
+
+		Run("import: where its connection to the database is cut, the import says so once and keeps nothing, and the same file comes in afterwards", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("in memory there is no connection that could break");
+				return;
+			}
+			FDatabaseRelay Relay;
+			const FTrips World;
+			const auto Import = [&]
+			{ return On(World.Nia, "t.trip", "import", {{"fields", {"name"}}, {"rows", FRows{{"A"}, {"B"}, {"C"}}}, {"mode", "good"}}); };
+			Relay.BreakNext(EBreak::InStatement);
+			{
+				const FHeardLog Log;
+				CheckLost(Import());
+				CHECK(!Has(Log.Text(), "while setting a savepoint")); // no line was tried by itself on the connection that is gone
+			}
+			CHECK_EQ(World.Count(), 1);
+			const FRemote Again = Import();
+			CHECK_EQ(Again.Status, 200);
+			CHECK(Again.Body["created"] == 3 && Again.Body["problems"].empty());
+			CHECK_EQ(World.Count(), 4);
 		});
 	}
 
@@ -1406,6 +1571,7 @@ namespace
 		WordTests();
 		ImportTests();
 		ImportsAtOnceTests();
+		NoFaultTests();
 		MemoryTests();
 		FileTests();
 	}

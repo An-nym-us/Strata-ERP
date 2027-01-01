@@ -276,8 +276,9 @@ namespace Strata::Server
 				CountAnswer(Out);
 				return FReply();
 			});
-			if (Got.Status == 503)
-			{ // the server is busy, which says nothing of the question: the screen keeps it and looks again later
+			if (Got.Status == 503 || Got.Body == DatabaseLost().Body)
+			{ // the server is busy, or the connection to the database broke under a question that only reads, which says nothing of
+				// the question: the screen keeps it and looks again later
 				throw FProblem(503, Core::NoTurnCame, "busy");
 			}
 			return Got.Status == 200 ? Out : FJson{{"gone", true}};

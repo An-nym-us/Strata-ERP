@@ -4,6 +4,8 @@
 #include "exchange/Exchange.h"
 #include "exchange/RequestParts.h"
 #include "exchange/Sheets.h"
+#include "storage/PostgresConnection.h"
+#include "storage/Store.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -39,6 +41,13 @@ namespace Strata::Server::Exchange
 	{
 		const size_t First = Said.find_first_not_of(" \t\r\n");
 		return First == std::string_view::npos ? std::string() : std::string(Said.substr(First, Said.find_last_not_of(" \t\r\n") - First + 1));
+	}
+
+	// review: a limit that is reached in the middle (a request's time, a statement's, the server's memory) is still told as a fault of
+	// each line from there on.
+	bool EndsImport(const FError& Problem) noexcept
+	{
+		return IsClash(Problem.what()) || IsConnectionLost(Problem) || IsNoConnection(Problem);
 	}
 
 	FImportRows::FImportRows(const FJson& In)

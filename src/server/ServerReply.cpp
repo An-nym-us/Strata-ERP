@@ -71,6 +71,11 @@ namespace Strata::Server
 		return ComeAgain("the database cannot be reached at the moment: try again in a moment");
 	}
 
+	FReply DatabaseLost()
+	{
+		return Problem(500, Core::ConnectionLost, "connection_lost");
+	}
+
 	FReply NotCarriedOut()
 	{
 		return Problem(500, "the server could not carry out the request");
@@ -220,7 +225,7 @@ namespace Strata::Server
 		}
 		catch (const FFault& Exception)
 		{ // a bug in an app, or the connection to the database broke: no notice, as there is nowhere to write it, and the log has said why
-			return Core::IsConnectionLost(Exception) ? Problem(500, Exception.what(), "connection_lost") : Broken(What, Exception);
+			return Core::IsConnectionLost(Exception) ? DatabaseLost() : Broken(What, Exception);
 		}
 		catch (const FError& Exception)
 		{

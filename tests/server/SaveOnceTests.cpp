@@ -7,21 +7,16 @@
 #include "records/Environment.h"
 #include "server/ServerRequest.h"
 #include "storage/Store.h"
+#include "worlds/DatabaseRelay.h"
 #include "worlds/LoginWorld.h"
 #include "worlds/OfTest.h"
-#include "worlds/PretendMail.h"
-
-#include <libpq-fe.h>
 
 #include <atomic>
 #include <cstdint>
 #include <functional>
-#include <memory>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -776,159 +771,6 @@ namespace
 			CHECK_EQ(On(World.Sal, "tonce.order", "create", {{"values", FJsonDoc::array({{{"name", "a"}}, {{"name", "b"}}})}}).Body.at("ids").size(), size_t{2});
 			CHECK_EQ(CountOf("tonce.order"), Before + 2);
 		});
-	}
-
-	// Where a connection to PostgreSQL breaks: once an INSERT was carried out, whose answer does not arrive, or as the rows of a COPY
-	// are sent, which do not; as a COMMIT is sent, which does not arrive, or once it was done, and its answer does not.
-	enum class EBreak : uint8_t
-	{
-		Nowhere,
-		InStatement,
-		InCopy,
-		BeforeCommit,
-		AfterCommit
-	};
-
-	// Stands between the server and PostgreSQL for the storages opened while it is there: passes everything on both ways, and cuts one
-	// connection at both ends where it is told to. It stands before the test's world.
-	class FDatabaseRelay
-	{
-	public:
-		FDatabaseRelay() noexcept(false)
-			: OfAllTests(Program().Postgres)
-		{
-			std::ignore = NameOnServer("relay"); // from here the run has its own connections, which do not go through this
-			const std::unique_ptr<PGconn, decltype(&PQfinish)> Direct(PQconnectdb(OfAllTests.c_str()), &PQfinish);
-			const char* const Said = PQhostaddr(Direct.get());
-			const std::string Address = Said == nullptr || *Said == '\0' ? "127.0.0.1" : Said; // none where it is reached by a file
-			Listener = std::make_unique<Pretend::FListener>(false, [this, Address, Port = std::stoi(PQport(Direct.get()))](Pretend::FTalk& Server)
-			{ Serve(Server, Address, Port); }, "127.0.0.1", std::nullopt, true);
-			Program().Postgres += " host=127.0.0.1 hostaddr=127.0.0.1 port=" + std::to_string(Listener->Port) + " sslmode=disable gssencmode=disable password='"; // the last one named counts
-			// The password is said as well: one of a password file goes by the port.
-			for (const char Letter : std::string(PQpass(Direct.get())))
-			{
-				Program().Postgres += Letter == '\'' || Letter == '\\' ? std::string{'\\', Letter} : std::string{Letter};
-			}
-			Program().Postgres += "'";
-		}
-		~FDatabaseRelay()
-		{
-			TakeDown("ending the relay", [this]
-			{
-				Program().Postgres = OfAllTests;
-				std::string ErrorText;
-				Host::Close(ErrorText); // its connections go through this
-				bStop = true;
-				Listener.reset();
-			});
-		}
-		FDatabaseRelay(const FDatabaseRelay&) = delete;
-		FDatabaseRelay& operator=(const FDatabaseRelay&) = delete;
-		FDatabaseRelay(FDatabaseRelay&&) = delete;
-		FDatabaseRelay& operator=(FDatabaseRelay&&) = delete;
-
-		// The next of these statements, on whichever connection, breaks it there.
-		void BreakNext(EBreak Where) noexcept
-		{
-			Break = Where;
-		}
-		// PostgreSQL goes away, with every connection to it, and each new one ends before a word is said; or it is back.
-		void BeAway(bool bNow)
-		{
-			bAway = bNow;
-			CHECK(!bNow || Becomes([this]() noexcept
-			{ return Connections == 0; }));
-		}
-
-	private:
-		// The next message of PostgreSQL's protocol: a letter, but before a connection's very first one, its length in four bytes, which
-		// counts itself, and what it says. Empty: the other end has gone.
-		static std::string NextMessage(Pretend::FTalk& From, bool bVeryFirst)
-		{
-			const size_t Size = bVeryFirst ? 4 : 5;
-			std::string Out = From.ReadBytes(Size);
-			if (Out.size() < Size)
-			{
-				return "";
-			}
-			size_t Length = 0;
-			for (const char Byte : Out.substr(Size - 4))
-			{
-				Length = Length * 256 + NumberCutTo<unsigned char>(Byte);
-			}
-			const std::string Says = From.ReadBytes(Length - 4);
-			return Says.size() < Length - 4 ? "" : Out + Says;
-		}
-		// Passes on what one end says, all that is there at once, until either end has gone or the connection is cut. Both ways of a
-		// connection share `bOver` and `bCommits`: a COMMIT was passed on whose answer is not.
-		void PassOn(Pretend::FTalk& From, Pretend::FTalk& To, std::atomic<bool>& bOver, std::atomic<bool>& bCommits, bool bAsks)
-		{
-			for (bool bVeryFirst = bAsks; !bStop && !bAway && !bOver;)
-			{
-				if (!From.Wait(20))
-				{
-					continue;
-				}
-				std::string Said;
-				for (bool bMore = true; bMore; bMore = !bOver && From.Wait(0))
-				{
-					const std::string Message = NextMessage(From, std::exchange(bVeryFirst, false));
-					if (Message.empty() || IsCut(Message, bCommits, bAsks))
-					{
-						bOver = true;
-					}
-					Said += Message;
-				}
-				if (!bOver)
-				{
-					To.Write(Said);
-				}
-			}
-		}
-		// Whether the connection ends before this message of the server's (`bAsks`) or of PostgreSQL's is passed on.
-		bool IsCut(const std::string& Message, std::atomic<bool>& bCommits, bool bAsks) noexcept
-		{
-			const EBreak Where = Break;
-			const bool bCommit = bAsks && Message.starts_with('Q') && Message.ends_with(std::string_view("COMMIT\0", 7));
-			bCommits = bCommits || (bCommit && Where == EBreak::AfterCommit);
-			const bool bUnsent = bAsks && ((bCommit && Where == EBreak::BeforeCommit) || (Message.starts_with('d') && Where == EBreak::InCopy));
-			// 'C': a statement is done, and which kind it was is said after the letter and the length.
-			const bool bUnheard = !bAsks && Message.starts_with('C') && (bCommits || (Message.find("INSERT") == 5 && Where == EBreak::InStatement));
-			const bool bCut = bUnsent || bUnheard;
-			if (bCut)
-			{
-				Break = EBreak::Nowhere;
-			}
-			return bCut;
-		}
-		void Serve(Pretend::FTalk& Server, const std::string& Address, int Port)
-		{
-			++Connections;
-			std::ignore = !bAway && Pretend::TalkTo(Address, Port, [&](Pretend::FTalk& Postgres)
-			{
-				std::atomic<bool> bOver = false;
-				std::atomic<bool> bCommits = false;
-				std::thread Back([&]
-				{ PassOn(Postgres, Server, bOver, bCommits, false); });
-				PassOn(Server, Postgres, bOver, bCommits, true);
-				Back.join();
-			});
-			--Connections;
-		}
-
-		std::string OfAllTests; // the settings the other tests go on with
-		std::atomic<EBreak> Break = EBreak::Nowhere;
-		std::atomic<bool> bStop = false;
-		std::atomic<bool> bAway = false;
-		std::atomic<int> Connections = 0;
-		std::unique_ptr<Pretend::FListener> Listener{}; // the last, so that it stops first
-	};
-
-	// What is answered where the connection to the database broke: not that nothing was done, and nothing of PostgreSQL's words.
-	void CheckLost(const FRemote& Got)
-	{
-		CHECK_EQ(Got.Status, 500);
-		CHECK_EQ(Got.Body, FJsonDoc({{"error", {{"message", "the connection to the database was lost: whether this was done is not known"}, {"name", "connection_lost"}}}}));
 	}
 
 	void BrokenTests()

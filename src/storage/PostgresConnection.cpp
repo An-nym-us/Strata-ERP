@@ -67,12 +67,13 @@ namespace Strata::Core
 		{
 			// A server that is gone without a word is found out, at the connect and while a connection waits for an answer,
 			// unless `Settings` say otherwise (537): what they hold comes after these, and is taken instead. What was sent is to be
-			// acknowledged within ten seconds (tcp_user_timeout), and who waits for an answer asks after five whether the other
-			// computer is there. However long a statement takes, a busy database is not cut by this: its computer still acknowledges.
-			// The long silence is the one PostgreSQL bears on the connection that holds the turn to change databases (WhileHeld in
-			// src/databases/DatabasesTurn.cpp).
-			// review: the rows of a COPY are sent while PostgreSQL stores them. Where it reads none of them for ten seconds, as it
-			// waits for somebody else's lock, Linux takes that for silence too (tcp_user_timeout), though the computer acknowledges.
+			// acknowledged within half a minute (tcp_user_timeout), and who waits for an answer asks after five seconds whether the
+			// other computer is there. However long a statement takes, a busy database is not cut by this: its computer still
+			// acknowledges. The long silence is the one PostgreSQL bears on the connection that holds the turn to change databases
+			// (WhileHeld in src/databases/DatabasesTurn.cpp).
+			// review: the rows of a COPY are sent while PostgreSQL stores them. Where it reads none of them for over half a minute, as
+			// it waits for somebody else's lock, Linux takes that for silence too (tcp_user_timeout), though the computer
+			// acknowledges: nothing is kept then, and a form sends its save again.
 			const bool bLong = Silence == ESilence::Long; // untested: no test takes the power or the network from a computer
 			// review: whether every form of settings that leads to another computer is encrypted and checked: a host list, a service, the environment
 			const std::string Encryption = EncryptionToAdd(Settings);
@@ -80,7 +81,7 @@ namespace Strata::Core
 			const std::string Patience = Waited.empty() ? "30" : Waited; // libpq's own word for it; untested: it shows only with a server that is slow to let anybody in
 			const std::array<const char*, 10> Keywords{{"connect_timeout", "tcp_user_timeout", "keepalives", "keepalives_idle", "keepalives_interval", "keepalives_count", "dbname", "client_encoding", Encryption.empty() ? nullptr : "sslmode", nullptr}};
 			// untested: as above
-			const std::array<const char*, 10> Values{{Patience.c_str(), bLong ? "60000" : "10000", "1", bLong ? "30" : "5", bLong ? "10" : "3", "3", Settings.c_str(), "UTF8", Encryption.c_str(), nullptr}};
+			const std::array<const char*, 10> Values{{Patience.c_str(), bLong ? "60000" : "30000", "1", bLong ? "30" : "5", bLong ? "10" : "3", "3", Settings.c_str(), "UTF8", Encryption.c_str(), nullptr}};
 			PGconn* Made = PQconnectdbParams(Keywords.data(), Values.data(), 1);
 			PQsetErrorVerbosity(Made, PQERRORS_TERSE);                // the log gets what went wrong, and not the values of the row it went wrong with (476)
 			ConnectionsOpen += static_cast<int64_t>(Made != nullptr); // one that failed is held, and finished, all the same

@@ -63,6 +63,8 @@ namespace Strata::Server
 	FReply ComeAgain(const std::string& Why);
 	// The same while the database cannot be reached, which is all that is said: why is in the log.
 	FReply DatabaseAway();
+	// What somebody is told where the connection to the database broke: nobody knows whether what they asked was done.
+	FReply DatabaseLost();
 	// What somebody is told where something went wrong that is not theirs to know: the log says what.
 	FReply NotCarriedOut();
 	// What somebody is told whose answer there is no room for. Not "come again": what was asked is done by then, and a

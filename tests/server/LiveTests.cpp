@@ -7,8 +7,12 @@
 #include "Strata/Server.h"
 #include "base/models/ir_sequence.h"
 #include "login/AuthParts.h"
+#include "records/Connections.h"
 #include "records/Environment.h"
+#include "storage/PostgresConnection.h"
+#include "worlds/DatabaseRelay.h"
 #include "worlds/LoginWorld.h"
+#include "worlds/OfTest.h"
 
 #include "basics/Crypto.h"
 #include "basics/Secrets.h"
@@ -20,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -31,11 +36,23 @@ using Strata::Server::FHeaders;
 
 // A folder of items, with nothing worked out from its list: what tells a screen of the list is the item itself.
 static constexpr TMethod<std::string_view()> TakeLiveNumber{"t_take_number"};
+// How many contacts there are, and what happens before they are counted.
+static constexpr TMethod<int64_t()> CountLiveContacts{"t_count_contacts"};
+static constinit TOfTest<std::function<void()>> GBeforeCounted;
 STRATA_STATIC_APP(AppTlive, "tlive", "1.0", "")
 {
 	App.Model("t.folder").Field("name", Char()).Field("item_ids", One2many("t.item", "folder_id"));
-	App.Extend("res.partner").Method(TakeLiveNumber, [](TCall<std::string_view()>& Self)
-	{ return Self.Env().Hold(FIrSequence::Next(Self.Env(), "t.live")); });
+	App.Extend("res.partner")
+		.Method(TakeLiveNumber, [](TCall<std::string_view()>& Self)
+	{ return Self.Env().Hold(FIrSequence::Next(Self.Env(), "t.live")); })
+		.Method(CountLiveContacts, [](TCall<int64_t()>& Self)
+	{
+		if (*GBeforeCounted)
+		{
+			(*GBeforeCounted)();
+		}
+		return Base::SearchCount(Self.Env()["res.partner"], FDomain());
+	});
 	App.Model("t.item").Field("name", Char()).Field("folder_id", Many2one("t.folder"));
 }
 
@@ -367,6 +384,67 @@ namespace
 				Env.Commit();
 			});
 			CHECK_EQ(Count.Look()["count"], 2); // new rights: counted again at once
+		});
+	}
+
+	// What a whole look is told that says nothing of its questions.
+	FJsonDoc ComeAgain()
+	{
+		return {{"error", {{"message", Core::NoTurnCame}, {"name", "busy"}}}};
+	}
+
+	void BrokenTests()
+	{
+		Run("live: where the connection to the database breaks under a question, the look ends and the screen keeps its note, and any other fault ends that question alone", []
+		{
+			FLoginWorld const World(true, {"sale", "tlive"});
+			const FHeaders Sal = LogIn("sal", SalPw);
+			FFollowed Count(Sal, "res.partner", "call/t_count_contacts", FJsonDoc::object());
+			FFollowed List(Sal, "sale.order", "search", {{"fields", {"name"}}});
+			const int64_t Before = Count.Answer["result"].get<int64_t>();
+			MakeContacts({"One more"});
+			bool bLost = true;
+			bool bFault = false;
+			*GBeforeCounted = [&]
+			{
+				if (bLost)
+				{
+					throw Core::FConnectionLost();
+				}
+				if (bFault)
+				{
+					throw FFault("a mistake in the app");
+				}
+			};
+			CHECK_EQ(Count.Look(), ComeAgain());
+			CHECK_EQ(List.Look({&Count}), ComeAgain()); // its other questions, too, are asked again later
+			bLost = false;
+			CHECK_EQ(Count.Look()["result"], Before + 1);
+			MakeContacts({"Another"});
+			WriteAs(World.Own, "O-new name");
+			bFault = true;
+			CHECK_EQ(List.Look({&Count})["records"][0]["name"], "O-new name");
+			CHECK_EQ(Count.Look(), "gone");
+		});
+
+		Run("live: a statement of a second look whose connection is cut ends the look, and the same note is followed afterwards", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("in memory there is no connection that could break");
+				return;
+			}
+			FDatabaseRelay Relay;
+			FLoginWorld const World(true, {"sale", "tlive"});
+			FFollowed Count(LogIn("sal", SalPw), "res.partner", "call/t_count_contacts", FJsonDoc::object());
+			const int64_t Before = Count.Answer["result"].get<int64_t>();
+			MakeContacts({"One more"});
+			*GBeforeCounted = [&Relay]() noexcept
+			{ Relay.BreakNext(EBreak::InQuestion); };
+			CHECK_EQ(Count.Look(), ComeAgain());
+			*GBeforeCounted = nullptr;
+			CHECK_EQ(Count.Look()["result"], Before + 1);
+			CHECK(Count.Look().is_null());
 		});
 	}
 
@@ -823,6 +901,7 @@ namespace
 	void ServerLiveTestsEach()
 	{
 		FollowTests();
+		BrokenTests();
 		AskingTests();
 		PresenceTests();
 		LogTests();
