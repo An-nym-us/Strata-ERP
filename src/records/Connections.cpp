@@ -21,6 +21,7 @@ namespace Strata::Core
 {
 	constinit std::atomic<int> GTurnPatienceMs{60000};
 	constinit std::atomic<int> GMostConnections{64};
+	constinit std::atomic<int> GReadersRestMs{10000};
 
 	namespace
 	{
@@ -219,7 +220,32 @@ namespace Strata::Core
 			}
 			OpenedFrom = SchemaStore; // kept while the new one opens, should LiveSchema() put another in its place meanwhile
 		}
-		return Timed(OpenedFrom->Connect());
+		return Timed(ConnectReader ? OpenReader() : OpenedFrom->Connect());
+	}
+
+	// One that does not answer is found out after a while, which not every request is to wait for.
+	std::unique_ptr<IStore> FConnections::OpenReader()
+	{
+		try
+		{
+			return ConnectReader();
+		}
+		catch (...)
+		{
+			const std::scoped_lock<std::mutex> Lock(Mutex);
+			RestUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(GReadersRestMs.load());
+			throw;
+		}
+	}
+
+	bool FConnections::HasReaders()
+	{
+		if (!Readers)
+		{
+			return false;
+		}
+		const std::scoped_lock<std::mutex> Lock(Readers->Mutex);
+		return std::chrono::steady_clock::now() >= Readers->RestUntil;
 	}
 
 	size_t FConnections::WaitingNow()
@@ -250,6 +276,10 @@ namespace Strata::Core
 			return Now;
 		}
 		std::shared_ptr<IStore> const Again = Now.Connect();
+		if (Readers)
+		{
+			Readers->NoteTablesGone();
+		}
 		std::scoped_lock<std::mutex> const Lock(Mutex);
 		SchemaStore = Again;
 		Idle.clear();
@@ -280,12 +310,21 @@ namespace Strata::Core
 					throw; // untested: as above
 				}
 			}
+			if (ConnectReader) // untested (always so; never so): the others that wait would be found gone one after the other, which a silent computer makes long
+			{
+				const std::scoped_lock<std::mutex> Lock(Mutex);
+				Idle.clear();
+			}
 			Connection = Take(TablesThen);
 		}
 	}
 
 	void FConnections::NoteTablesGone()
 	{
+		if (Readers)
+		{
+			Readers->NoteTablesGone();
+		}
 		const std::scoped_lock<std::mutex> Lock(Mutex);
 		++TablesGone;
 		Idle.clear();

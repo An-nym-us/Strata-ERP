@@ -80,9 +80,10 @@ namespace Strata::Core
 		RunStatement("SET client_min_messages TO warning; SET application_name TO 'strata'; SET search_path TO pg_catalog", "preparing the connection");
 	}
 
-	FPostgresConnection::FPostgresConnection(const std::string& Settings, const std::string& Schema, bool bFirst)
+	FPostgresConnection::FPostgresConnection(const std::string& Settings, const std::string& Schema, bool bFirst, bool bReads)
 		: FPostgresConnection(Settings)
 	{
+		bOnlyReads = bReads;
 		RunStatement("RESET search_path", "preparing the connection");
 		if (Schema.size() > 63 - std::string_view("strata:").size())
 		{ // PostgreSQL cuts longer names short without a word, and two databases of Strata would then share one schema
@@ -93,6 +94,10 @@ namespace Strata::Core
 		if (!Schema.empty())
 		{
 			RunStatement("SET application_name TO " + QuotedName("strata:" + Schema), "selecting the schema");
+		}
+		if (bOnlyReads)
+		{
+			RunStatement("SET application_name TO " + QuotedName("strata-read:" + Schema), "preparing the connection");
 		}
 		if (bFirst)
 		{
@@ -168,7 +173,8 @@ namespace Strata::Core
 	// what stood when the transaction began, two servers could each take themselves for the Dom (IStore::HoldFirstPlace).
 	void FPostgresConnection::Begin()
 	{
-		const FQueryResult Result = TryStatement("BEGIN ISOLATION LEVEL READ COMMITTED; EXECUTE strata_noted");
+		const FQueryResult Result = bOnlyReads ? TryStatement("BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY; EXECUTE strata_noted")
+		                                       : TryStatement("BEGIN ISOLATION LEVEL READ COMMITTED; EXECUTE strata_noted");
 		Check(Result.get(), "starting a transaction");
 		Noted.clear();
 		for (int Row = 0; Row < PQntuples(Result.get()); ++Row)

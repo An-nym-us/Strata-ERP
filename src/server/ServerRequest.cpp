@@ -7,15 +7,18 @@
 #include "basics/Texts.h"
 #include "basics/Values.h"
 #include "basics/WithoutThrowing.h"
+#include "basics/WorkMeasure.h"
 #include "jobs/Jobs.h"
 #include "login/Auth.h"
 #include "models/Field.h"
 #include "models/ModelClass.h"
 #include "models/Registry.h"
+#include "mounting/Runtime.h"
 #include "records/Environment.h"
 #include "server/DeprecatedUse.h"
 #include "server/LongAnswer.h"
 #include "server/ServerReply.h"
+#include "storage/Store.h"
 #include <Strata/Server.h>
 
 #include <atomic>
@@ -33,9 +36,13 @@ namespace Strata::Server
 
 	thread_local Core::FEnv* FRequest::Asking = nullptr;
 
-	FRequest::FRequest(const Core::Auth::FWho& Who)
+	FRequest::FRequest(const Core::Auth::FWho& Who, bool bOnlyReads)
 		: Handle(Host::NewEnvAs(Who.Uid)), OwnEnv(Owner(Handle.get()))
 	{
+		if (bOnlyReads)
+		{
+			OwnEnv->Transaction.OnlyRead();
+		}
 		OwnEnv->Who.Agent = Who.Agent;
 		if (!Who.bKey)
 		{ // a session works in the companies it kept, or in the user's own until it chooses; a key in all of the user's
@@ -222,6 +229,74 @@ namespace Strata::Server
 	[[noreturn]] void FRequest::ThrowPendingError()
 	{
 		OwnEnv->Rethrow();
+	}
+
+	namespace
+	{
+		std::atomic<int64_t> DoneOnMain{0};
+
+		// Whether what is being caught says that the server itself stopped the work: nobody waits for a long answer any more, or a
+		// change of the apps does (StopWhenInVain in LongAnswer.cpp), or a statement took all the time a request has for one.
+		bool IsStopped()
+		{
+			try
+			{
+				throw;
+			}
+			catch (const FProblem& Refusal)
+			{
+				return Refusal.Kind() == "busy";
+			}
+			catch (const FError& Refusal)
+			{
+				return Refusal.what() == Core::RefusalWords("57014");
+			}
+			catch (...)
+			{
+				return false;
+			}
+		}
+
+		// Does `Work` at a database that is only read from. False: something went wrong, whatever it was, and nothing of it is left:
+		// an answer leaves the server only once all of it is made. What the server itself stopped is thrown, and so is the end of
+		// the time of the whole request.
+		// review: that whatever an app's method makes of a refusal there comes out as one at the latest when the work is kept (IStore::Commit)
+		bool IsDoneByReader(const Core::Auth::FWho& Who, const std::function<void(FRequest&)>& Work)
+		{
+			const size_t AnsweredBefore = Core::FWorkMeasure::Answer();
+			try
+			{
+				FRequest ClientRequest(Who, true);
+				Work(ClientRequest);
+				return true;
+			}
+			catch (...)
+			{
+				if (IsStopped())
+				{
+					throw;
+				}
+			}
+			Core::FWorkMeasure::CheckTime();
+			Core::FWorkMeasure::AnswerIs(AnsweredBefore);
+			++DoneOnMain;
+			return false;
+		}
+	} // namespace
+
+	void WorkInRequest(const Core::Auth::FWho& Who, bool bOnlyReads, const std::function<void(FRequest&)>& Work)
+	{
+		if (bOnlyReads && Core::TheRuntime().OwningDatabase().Connections.HasReaders() && IsDoneByReader(Who, Work))
+		{
+			return;
+		}
+		FRequest ClientRequest(Who);
+		Work(ClientRequest);
+	}
+
+	int64_t TimesDoneOnMain() noexcept
+	{
+		return DoneOnMain;
 	}
 
 	FSpoken::FSpoken(const FJson& In)

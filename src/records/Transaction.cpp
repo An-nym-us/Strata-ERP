@@ -31,9 +31,10 @@ namespace Strata::Core
 	// Takes a turn and a connection and begins on it. Where any of that fails, neither is kept: the next use starts anew.
 	void FTransaction::Open()
 	{
-		FConnectionTurn Mine = Database->Connections.TakeTurn();
-		std::unique_ptr<IStore> Taken = Database->Connections.Take(TablesThen);
-		Database->Connections.Begin(Taken, TablesThen);
+		FConnections& Connections = Database->Connections.For(bOnlyReads);
+		FConnectionTurn Mine = Connections.TakeTurn();
+		std::unique_ptr<IStore> Taken = Connections.Take(TablesThen);
+		Connections.Begin(Taken, TablesThen);
 		if (TimeLimit > 0)
 		{
 			Taken->LimitTime(TimeLimit);
@@ -54,8 +55,14 @@ namespace Strata::Core
 		}
 	}
 
+	// An app may take back what was refused where is only read, or not hear that it was not saved, and go on in a new transaction:
+	// that one is not kept either, so that the main database does all of it.
 	void FTransaction::End(bool bKeep)
 	{
+		if (std::exchange(bTakenBack, bOnlyReads) && bKeep)
+		{
+			throw FError("some of this work was taken back where is only read");
+		}
 		const FConnectionTurn Leaving = std::move(Turn); // left when this ends, a commit that throws too
 		std::unique_ptr<IStore> Ending = std::move(Connection);
 		bOpen = false;
@@ -65,17 +72,19 @@ namespace Strata::Core
 		HeldBytesGroups.clear();
 		if (!Ending)
 		{
+			bTakenBack = bTakenBack && !bKeep;
 			return;
 		}
 		if (bKeep)
 		{
 			Ending->Commit(); // if this throws, the connection is dropped
+			bTakenBack = false;
 		}
 		else
 		{
 			Ending->Rollback();
 		}
-		Database->Connections.GiveBack(std::move(Ending), TablesThen);
+		Database->Connections.For(bOnlyReads).GiveBack(std::move(Ending), TablesThen);
 	}
 
 	void FTransaction::RequireUnshared() const
@@ -133,6 +142,7 @@ namespace Strata::Core
 	void FTransaction::LendTo(FTransaction& Borrower)
 	{
 		Borrower.Connection = std::move(Connection);
+		Borrower.bOnlyReads = bOnlyReads;
 		Borrower.bOpen = true;
 		Borrower.bBorrowed = true;
 		Borrower.Began = Began;

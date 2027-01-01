@@ -11,6 +11,7 @@
 #include <Strata/Sdk.h>
 
 #include <atomic>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <map>
@@ -34,7 +35,8 @@ namespace Strata::Server
 	class FRequest
 	{
 	public:
-		explicit FRequest(const Core::Auth::FWho& Who);
+		// `bOnlyReads`: asked of a database that is only read from where there is one. WorkInRequest() alone says so.
+		explicit FRequest(const Core::Auth::FWho& Who, bool bOnlyReads = false);
 		// The work of a background job, where what is long is sent: only the limit on jobs counts (Jobs::LimitWork).
 		void LimitAsJob();
 		~FRequest();
@@ -179,6 +181,12 @@ namespace Strata::Server
 		FNames Names{}; // display names looked up so far
 		std::set<std::string> ManyRead{};
 	};
+
+	// Does `Work`, which keeps its own changes, in a request of `Who`'s. Work that only reads is asked of a database that is only
+	// read from where there is one, and whatever goes wrong there is done once more on the main one, from the beginning.
+	void WorkInRequest(const Core::Auth::FWho& Who, bool bOnlyReads, const std::function<void(FRequest&)>& Work);
+	// How often work was done once more on the main database since the program began; for tests.
+	int64_t TimesDoneOnMain() noexcept;
 
 	// The language a request asks for with {"context": {"lang": "fr"}}, for the routes that are not about one model.
 	class FSpoken

@@ -133,28 +133,31 @@ namespace Strata::Server
 					return *Followed;
 				}
 			}
-			FRequest ClientRequest(Who);
-			if (Parts.at(1) != "models")
-			{
-				RefuseRequest(404, NoSuchPath(Parts.at(1)));
-			}
-
-			FModelClass* Model = FindModel(ClientRequest, Parts.at(2));
 			const std::string& Action = Parts.at(3);
-			const bool bCall = Action == "call" && Parts.size() == 5;
-			const bool bPlainAction = Parts.size() == 4 && IsBuiltIn(Action);
-			if (!bCall && !bPlainAction)
+			FJson Out;
+			WorkInRequest(Who, bPost && Parts.size() == 4 && OnlyReads(Action), [&](FRequest& ClientRequest)
 			{
-				RefuseRequest(404, "a model has search, search_read, count, read, create, write, unlink, copy, default_get, fields_get, get_views, linked_counts, name_search, onchange, check_save, exists, read_group, resequence, export, import, print and call/<method>; there is no '" + NameForMessage(Action) + "'");
-			}
-			if (!bPost)
-			{
-				RefuseRequest(405, "use POST for '" + Action + "'");
-			}
+				if (Parts.at(1) != "models")
+				{
+					RefuseRequest(404, NoSuchPath(Parts.at(1)));
+				}
 
-			const FJson In = ParseBody(Body);
-			const FJson Out = RunActionInContext(ClientRequest, Model, bCall ? "call/" + Parts.at(4) : Action, In); // a call takes a context like any action
-			ClientRequest.KeepChanges();
+				FModelClass* Model = FindModel(ClientRequest, Parts.at(2));
+				const bool bCall = Action == "call" && Parts.size() == 5;
+				const bool bPlainAction = Parts.size() == 4 && IsBuiltIn(Action);
+				if (!bCall && !bPlainAction)
+				{
+					RefuseRequest(404, "a model has search, search_read, count, read, create, write, unlink, copy, default_get, fields_get, get_views, linked_counts, name_search, onchange, check_save, exists, read_group, resequence, export, import, print and call/<method>; there is no '" + NameForMessage(Action) + "'");
+				}
+				if (!bPost)
+				{
+					RefuseRequest(405, "use POST for '" + Action + "'");
+				}
+
+				const FJson In = ParseBody(Body);
+				Out = RunActionInContext(ClientRequest, Model, bCall ? "call/" + Parts.at(4) : Action, In); // a call takes a context like any action
+				ClientRequest.KeepChanges();
+			});
 			return Reply(Out);
 		}
 

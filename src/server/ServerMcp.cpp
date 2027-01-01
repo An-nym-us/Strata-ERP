@@ -268,10 +268,8 @@ namespace Strata::Server
 		}
 
 		// Does what the tool does and writes it down, all in one transaction.
-		FJson RunTool(const Core::Auth::FWho& Who, const FTool& Tool, const FJson& Given, FDeed& Deed)
+		FJson RunTool(FRequest& ClientRequest, const Core::Auth::FWho& Who, const FTool& Tool, const FJson& Given, FDeed& Deed)
 		{
-			RequireTaken(Tool, Given);
-			FRequest ClientRequest(Who);
 			if (Tool.Action != nullptr)
 			{
 				const FJson Asked = ForAction(Tool, Given);
@@ -328,8 +326,11 @@ namespace Strata::Server
 			FRpcError Why{.Code = 0, .Message = ""};
 			const bool bDone = RpcGuard([&]
 			{
+				RequireTaken(*Found, Given);
+				const auto Work = [&](FRequest& ClientRequest)
+				{ Out = RunTool(ClientRequest, Who, *Found, Given, Deed); };
 				DoAgainOnClash([&]
-				{ Out = RunTool(Who, *Found, Given, Deed); });
+				{ WorkInRequest(Who, Found->Action != nullptr && OnlyReads(Found->Action), Work); });
 				if (Found->OnlyLooks())
 				{
 					Core::Auth::Agents::NoteLook(*Who.Agent, Deed);

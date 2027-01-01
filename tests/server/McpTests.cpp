@@ -7,6 +7,7 @@
 #include "Strata/Server.h"
 #include "basics/FairTurns.h"
 #include "worlds/LoginWorld.h"
+#include "worlds/MadeAgent.h"
 #include "worlds/OfTest.h"
 
 #include <chrono>
@@ -68,15 +69,6 @@ STRATA_STATIC_APP(AppTmcp, "tmcp", "1.0", "")
 
 namespace
 {
-	// Makes an agent for somebody who is logged in, with only the right to look at one app, or to change its records as well.
-	Server::FHeaders MadeAgent(const Server::FHeaders& Who, const char* Password, const char* App, bool bChange = false)
-	{
-		const FJsonDoc Ticked{{"app", App}, {"look", true}, {"change", bChange}, {"delete", false}};
-		const FRemote Out = AskAs(Who, "POST", "/api/session/agents", {{"name", "Reader"}, {"password", Password}, {"apps", FJsonDoc::array({Ticked})}});
-		CHECK_EQ(Out.Status, 200);
-		return {{"Authorization", "Bearer " + Out.Body["key"].get<std::string>()}};
-	}
-
 	// What a tool answered: its JSON when it went well.
 	FJsonDoc Use(const Server::FHeaders& Key, const char* Tool, const FJsonDoc& Given)
 	{

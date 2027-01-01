@@ -14,6 +14,9 @@ namespace Strata::Server
 	// The actions every model has, by name, besides its methods.
 	std::vector<std::string> BuiltIn();
 	bool IsBuiltIn(std::string_view Name);
+	// Whether the action of this name is one of them that changes nothing, so that it may be asked of a database that is only
+	// read from (WorkInRequest). No method is: what an app does in one is not known.
+	bool OnlyReads(std::string_view Name);
 
 	// Runs an action: one of BuiltIn(), or "call/<method>".
 	// Any action may come with "context": what travels with the work, as in Odoo

@@ -467,6 +467,37 @@ namespace
 			CHECK(Has(Replies[1].dump(), "limit_time_request"));
 		});
 
+		Run("serve: what only reads is asked of db_read_hosts, from the first request that does", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("databases are PostgreSQL's");
+				return;
+			}
+			const FServedWorld World;
+			World.SetPassword();
+			const auto Readers = [&]
+			{
+				Core::FParams Database;
+				Database.Add(Core::FVal::OfStr(World.Name));
+				return std::string(PQgetvalue(Core::FPostgresConnection(Program().Postgres).RunPrepared("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE application_name LIKE 'strata-read:%' AND datname = $1", Database, "counting connections").get(), 0, 0));
+			};
+			std::string Host = "localhost";
+			for (const auto& [Part, Value] : PostgresParts())
+			{
+				Host = Part == "host" ? Value : Host;
+			}
+			{
+				FStarted Server(World.Words({"--db_read_hosts", Host}));
+				const Server::FHeaders Admin = World.LogIn(Server);
+				CHECK_EQ(Readers(), std::string("0"));
+				CHECK_EQ(World.Ask("POST", "/api/models/res.partner/create", {{"values", {{"name", "One"}}}}, Admin).Status, 200);
+				CHECK_EQ(Readers(), std::string("0"));
+				CHECK_EQ(World.Ask("POST", "/api/models/res.partner/count", {{"domain", {{"name", "=", "One"}}}}, Admin).Body, std::string(R"({"count":1})"));
+				CHECK_EQ(Readers(), std::string("1"));
+			}
+		});
+
 		Run("serve: a public demo does not start while something is left open, and says what, before it loads anything", []
 		{
 			const FOwnFolder Own("demo");

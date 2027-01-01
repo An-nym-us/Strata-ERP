@@ -22,6 +22,7 @@ namespace Strata::Server
 		std::vector<std::string> AppsFolders{}; // where the apps' libraries are
 		std::string Storage{};                  // where records are kept, as Host::Open() takes it: never printed, it may hold a password
 		std::string DatabaseHost{}, DatabaseUser{}, DatabasePassword{}, DatabaseName{}, DatabaseEncryption{}, DatabaseSigner{};
+		std::vector<std::string> ReadHosts{};                    // the computers with a database that is only read from (db_read_hosts)
 		std::string DatabaseFilter{};                            // set: many databases, each under web addresses of its own (src/databases/DatabaseNames.h)
 		std::string MasterPassword{};                            // of the database manager, as Crypto::HashPassword makes it; empty: the manager does nothing
 		std::string RestoreUser{}, RestorePassword{};            // whom a backup is brought back as in PostgreSQL; without one, none is
@@ -98,6 +99,8 @@ namespace Strata::Server
 
 	// What connects to a database on the settings' PostgreSQL, as libpq takes it: never printed, it may hold a password.
 	std::string ConnectionOf(const FServerSettings& To, const std::string& Database);
+	// The same for the databases that are only read from, all of them in one text; only where there are any (ReadHosts).
+	std::string ReadingConnectionOf(const FServerSettings& To);
 	// The word the front door starts a database's server with, after all others.
 	inline constexpr const char* BehindFrontDoor = "--behind-front-door";
 

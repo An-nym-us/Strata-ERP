@@ -191,29 +191,36 @@ namespace Strata::Server
 		using FDoAction = std::variant<FJson (*)(FRequest&, FModelClass*, const FJson&), FJson (*)(const FRequest&, FModelClass*, const FJson&),
 		                               FJson (*)(const FRequest&, const FModelClass*, const FJson&)>;
 
-		constexpr auto Actions = FixedMap<std::string_view, FDoAction>({
-			{"check_save", DoCheckSave},
-			{"copy", DoCopy},
-			{"count", DoCount},
-			{"create", DoCreate},
-			{"default_get", DoDefaultGet},
-			{"exists", DoExists},
-			{"export", DoExport},
-			{"fields_get", DoFieldsGet},
-			{"get_views", DoGetViews},
-			{"import", DoImport},
-			{"linked_counts", DoLinkedCounts},
-			{"name_search", DoNameSearch},
-			{"onchange", DoOnchange},
-			{"print", DoPrint},
-			{"read", DoRead},
-			{"read_group", DoReadGroup},
-			{"resequence", DoResequence},
-			{"run_action", DoRunAction},
-			{"search", DoSearch},
-			{"search_read", DoSearchRead},
-			{"unlink", DoUnlink},
-			{"write", DoWrite},
+		struct FAction
+		{
+			FDoAction Does;
+			bool bOnlyReads = false; // OnlyReads()
+		};
+		constexpr bool Reads = true;
+
+		constexpr auto Actions = FixedMap<std::string_view, FAction>({
+			{"check_save", {DoCheckSave}},
+			{"copy", {DoCopy}},
+			{"count", {DoCount, Reads}},
+			{"create", {DoCreate}},
+			{"default_get", {DoDefaultGet}},
+			{"exists", {DoExists, Reads}},
+			{"export", {DoExport}},
+			{"fields_get", {DoFieldsGet, Reads}},
+			{"get_views", {DoGetViews, Reads}},
+			{"import", {DoImport}},
+			{"linked_counts", {DoLinkedCounts, Reads}},
+			{"name_search", {DoNameSearch, Reads}},
+			{"onchange", {DoOnchange}},
+			{"print", {DoPrint}},
+			{"read", {DoRead, Reads}},
+			{"read_group", {DoReadGroup, Reads}},
+			{"resequence", {DoResequence}},
+			{"run_action", {DoRunAction}},
+			{"search", {DoSearch, Reads}},
+			{"search_read", {DoSearchRead, Reads}},
+			{"unlink", {DoUnlink}},
+			{"write", {DoWrite}},
 		});
 
 		// An abstract model keeps no records: its table, its links and the models its fields lead to are never set up
@@ -242,7 +249,7 @@ namespace Strata::Server
 				{
 					RequireKeepsRecords(Model, In, !OfNoRecord.contains(Action));
 					return Does(ClientRequest, Model, In);
-				}, Found->second);
+				}, Found->second.Does);
 			}
 			RequireKeepsRecords(Model, In, false);
 			return DoCall(ClientRequest, Model, Action.starts_with("call/") ? Action.substr(5) : Action, In);
@@ -253,6 +260,12 @@ namespace Strata::Server
 	bool IsBuiltIn(std::string_view Name)
 	{
 		return Actions.contains(Name);
+	}
+
+	bool OnlyReads(std::string_view Name)
+	{
+		const auto Found = Actions.find(Name);
+		return Found != Actions.end() && Found->second.bOnlyReads;
 	}
 
 	std::vector<std::string> BuiltIn()

@@ -161,24 +161,26 @@ namespace Strata::Server
 			FAnswer Answer;
 			Answer.Basis.Person = Who.Uid;
 			Answer.Basis.Place = Live::Changes().Place();
-			FRequest ClientRequest(Who);
-			Answer.Key = KeyOfNotes(ClientRequest.Env());
-			Answer.Basis.Access = ClientRequest.Env()->OwningDatabase->Access.Generation();
-			ClientRequest.Env()->bOnlyLooks = bAgain;
-			FModelClass* Model = FindModel(ClientRequest, Question.Model);
-			const uint64_t Before = ClientRequest.Env()->ChangeCount();
-			Answer.Out = RunActionInContext(ClientRequest, Model, Question.Action, Question.In);
-			const bool bChanged = ClientRequest.Env()->ChangeCount() != Before;
-			if (bChanged && bAgain)
+			WorkInRequest(Who, OnlyReads(Question.Action), [&](FRequest& ClientRequest)
 			{
-				RefuseRequest(400, "'" + NameForMessage(Question.Action) + "' changes something: it is not a question");
-			}
-			FLongAnswer* const Long = FLongAnswer::Current();
-			Answer.Basis.Hash = (Long != nullptr) ? Long->HashOf(Answer.Out.dump()) : Core::Crypto::Sha256Hex(Answer.Out.dump());
-			Answer.Basis.When = MillisecondsNow();
-			Answer.Basis.Records = RecordsRead(ClientRequest, Question.Model);
-			Answer.bLive = !bChanged && IsSwitchedOn(ClientRequest.Env());
-			ClientRequest.KeepChanges();
+				Answer.Key = KeyOfNotes(ClientRequest.Env());
+				Answer.Basis.Access = ClientRequest.Env()->OwningDatabase->Access.Generation();
+				ClientRequest.Env()->bOnlyLooks = bAgain;
+				FModelClass* Model = FindModel(ClientRequest, Question.Model);
+				const uint64_t Before = ClientRequest.Env()->ChangeCount();
+				Answer.Out = RunActionInContext(ClientRequest, Model, Question.Action, Question.In);
+				const bool bChanged = ClientRequest.Env()->ChangeCount() != Before;
+				if (bChanged && bAgain)
+				{
+					RefuseRequest(400, "'" + NameForMessage(Question.Action) + "' changes something: it is not a question");
+				}
+				FLongAnswer* const Long = FLongAnswer::Current();
+				Answer.Basis.Hash = (Long != nullptr) ? Long->HashOf(Answer.Out.dump()) : Core::Crypto::Sha256Hex(Answer.Out.dump());
+				Answer.Basis.When = MillisecondsNow();
+				Answer.Basis.Records = RecordsRead(ClientRequest, Question.Model);
+				Answer.bLive = !bChanged && IsSwitchedOn(ClientRequest.Env());
+				ClientRequest.KeepChanges();
+			});
 			return Answer;
 		}
 

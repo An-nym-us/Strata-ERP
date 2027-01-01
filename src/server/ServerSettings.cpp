@@ -37,6 +37,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -105,6 +106,7 @@ namespace Strata::Server
 		constexpr auto Settings = std::to_array<FSetting>({
 			{.Name = "addons_path", .Options = "--addons-path", .Variable = "", .To = &PlaceOf<&FServerSettings::AppsFolders>, .About = "the folders with the apps, a comma between them", .Example = "apps", .bPath = true},
 			{.Name = "db_host", .Options = "--db_host", .Variable = "PGHOST", .To = &PlaceOf<&FServerSettings::DatabaseHost>, .About = "the computer PostgreSQL runs on", .Example = "localhost"},
+			{.Name = "db_read_hosts", .Options = "--db_read_hosts", .Variable = "", .To = &PlaceOf<&FServerSettings::ReadHosts>, .About = "other computers where PostgreSQL itself keeps the same database, only to be read from, a comma between them: what only reads is asked of one of them, and of db_host when none answers. Port, user, password, database and encryption are db_host's. Empty: everything is asked of db_host", .Example = ""},
 			{.Name = "db_port", .Options = "--db_port", .Variable = "PGPORT", .To = &PlaceOf<&FServerSettings::DatabasePort>, .About = "the port PostgreSQL answers on", .Example = "5432", .bPath = false, .Least = 1, .Most = 65535},
 			{.Name = "db_user", .Options = "-r --db_user", .Variable = "PGUSER", .To = &PlaceOf<&FServerSettings::DatabaseUser>, .About = "the PostgreSQL user", .Example = "strata"},
 			{.Name = "db_password", .Options = "", .Variable = "PGPASSWORD", .To = &PlaceOf<&FServerSettings::DatabasePassword>, .About = "that user's password. Keep this file to yourself once it is in here", .Example = ""},
@@ -397,32 +399,56 @@ namespace Strata::Server
 			Text += "'";
 		}
 
+		// How the connection to another computer is encrypted where the settings say `Said`, which may be nothing. Less than
+		// verify-full is the owner's to choose, in the settings file (`InFile`: the db_sslmode there), where no variable or word
+		// a program was started with can take their place (516).
+		std::string EncryptionElsewhere(FServerSettings& Found, const std::string& Said, const std::string& InFile)
+		{
+			const std::string Checked = "verify-full";
+			const std::string Encryption = Said.empty() ? Checked : Said;
+			if (Encryption != Checked && Encryption != InFile)
+			{
+				throw FError("PostgreSQL is on another computer: the connection has to be encrypted and its certificate checked (db_sslmode = verify-full). Less than that is taken only from the settings file: db_sslmode = " + Encryption);
+			}
+			Found.bUncheckedDatabase = Found.bUncheckedDatabase || Encryption != Checked;
+			return Encryption;
+		}
+
+		// The databases that are only read from are held to the same. Where db_host is this computer and says nothing of
+		// encryption, each connection to another one is checked in full by itself (EncryptionToAdd).
+		void CheckReadingReach(FServerSettings& Found, const std::string& InFile, bool bOneText)
+		{
+			if (Found.ReadHosts.empty())
+			{
+				return;
+			}
+			if (bOneText)
+			{
+				throw FError("db_read_hosts goes with db_host and db_name: a database named in one text (--db) has no others to read from");
+			}
+			if (!Core::ReachOfPostgres(ReadingConnectionOf(Found)).bHere)
+			{
+				std::ignore = EncryptionElsewhere(Found, Found.DatabaseEncryption, InFile);
+			}
+		}
+
 		// What passes between this server and PostgreSQL is everything there is: to another computer it goes encrypted, and to
-		// that computer alone. Less is the owner's to choose, in the settings file (`InFile`: the db_sslmode there), where no
-		// variable or word a program was started with can take their place (516).
+		// that computer alone.
 		// review: the only place this is decided; pg_dump and pg_restore are given the same mode and signer (FDatabaseWork).
 		void CheckDatabaseReach(FServerSettings& Found, const std::string& InFile)
 		{
 			std::string Connecting = ConnectionOf(Found, Found.DatabaseName);
 			std::string Schema;
 			const bool bOneText = Found.DatabaseName.empty() && Core::ParsePostgres(Found.Storage, Connecting, Schema);
-			const Core::FPostgresReach Reach = Core::ReachOfPostgres(Connecting);
-			if (Reach.bHere)
+			if (const Core::FPostgresReach Reach = Core::ReachOfPostgres(Connecting); !Reach.bHere)
 			{
-				return;
+				Found.DatabaseEncryption = EncryptionElsewhere(Found, Reach.Encryption.empty() ? Found.DatabaseEncryption : Reach.Encryption, InFile);
+				if (bOneText && Reach.Encryption.empty())
+				{
+					Found.Storage += Core::EncryptionPart(Connecting, Found.DatabaseEncryption);
+				}
 			}
-			const std::string Said = Reach.Encryption.empty() ? Found.DatabaseEncryption : Reach.Encryption;
-			const std::string Checked = "verify-full";
-			Found.DatabaseEncryption = Said.empty() ? Checked : Said;
-			Found.bUncheckedDatabase = Found.DatabaseEncryption != Checked;
-			if (Found.bUncheckedDatabase && Found.DatabaseEncryption != InFile)
-			{
-				throw FError("PostgreSQL is on another computer: the connection has to be encrypted and its certificate checked (db_sslmode = verify-full). Less than that is taken only from the settings file: db_sslmode = " + Found.DatabaseEncryption);
-			}
-			if (bOneText && Reach.Encryption.empty())
-			{
-				Found.Storage += Core::EncryptionPart(Connecting, Found.DatabaseEncryption);
-			}
+			CheckReadingReach(Found, InFile, bOneText);
 		}
 
 		// A bucket is named in full, or not at all. The keys alone may be in the environment for something else.
@@ -663,6 +689,17 @@ namespace Strata::Server
 		AddPart(Text, "sslmode", To.DatabaseEncryption);
 		AddPart(Text, "sslrootcert", To.DatabaseSigner);
 		return Text;
+	}
+
+	std::string ReadingConnectionOf(const FServerSettings& To)
+	{
+		FServerSettings Reading = To;
+		Reading.DatabaseHost.clear();
+		for (const std::string& Host : To.ReadHosts)
+		{
+			Reading.DatabaseHost += (Reading.DatabaseHost.empty() ? "" : ",") + Host;
+		}
+		return ConnectionOf(Reading, To.DatabaseName) + " hostaddr=''"; // one in the environment (PGHOSTADDR) is the main one's
 	}
 
 	FServerSettings ReadServerSettings(const std::vector<std::string>& Words, const std::string& ProgramFolder, const std::function<std::string(const char*)>& Environment,

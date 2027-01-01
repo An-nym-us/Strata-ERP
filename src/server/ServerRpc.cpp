@@ -195,11 +195,16 @@ namespace Strata::Server
 						RunWithin(*Shared);
 						return;
 					}
+					const auto& Method = Call->at("method").get_ref<const std::string&>();
+					const size_t DotAt = Method.rfind('.');
+					const bool bOnlyReads = DotAt != std::string::npos && OnlyReads(Method.substr(DotAt + 1));
 					DoAgainOnClash([&]
 					{
-						FRequest ClientRequest(Who);
-						RunWithin(ClientRequest);
-						ClientRequest.KeepChanges();
+						WorkInRequest(Who, bOnlyReads, [&](FRequest& ClientRequest)
+						{
+							RunWithin(ClientRequest);
+							ClientRequest.KeepChanges();
+						});
 					});
 				}, ErrorText);
 				if (!bDone)

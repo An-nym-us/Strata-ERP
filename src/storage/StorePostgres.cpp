@@ -91,9 +91,9 @@ namespace Strata::Core
 		class FPostgresStore final : public IStore
 		{
 		public:
-			// `bFirst`: the connection that opens the database.
-			FPostgresStore(std::string InSettings, std::string InSchemaName, bool bFirst)
-				: Settings(std::move(InSettings)), SchemaName(std::move(InSchemaName)), Connection(Settings, SchemaName, bFirst) // its own, which live as long as it
+			// `bFirst`: the connection that opens the database. `bReads`: one to a database that is only read from.
+			FPostgresStore(std::string InSettings, std::string InSchemaName, bool bFirst, bool bReads = false)
+				: Settings(std::move(InSettings)), SchemaName(std::move(InSchemaName)), bOnlyReads(bReads), Connection(Settings, SchemaName, bFirst, bReads) // its own, which live as long as it
 			{
 			}
 			FPostgresStore(const FPostgresStore&) = delete;
@@ -104,10 +104,14 @@ namespace Strata::Core
 
 			std::unique_ptr<IStore> Connect() override
 			{
-				return std::make_unique<FPostgresStore>(Settings, SchemaName, false);
+				return std::make_unique<FPostgresStore>(Settings, SchemaName, false, bOnlyReads);
 			}
 			void Begin() override
 			{
+				if (std::exchange(bWasRefused, false))
+				{
+					Connection.ForgetPrepared();
+				}
 				Connection.Begin();
 			}
 			void LimitTime(int Milliseconds) override
@@ -129,7 +133,7 @@ namespace Strata::Core
 			{
 				Held.Send();
 				// After a failed statement PostgreSQL answers COMMIT by quietly rolling back; say so instead.
-				if (Connection.IsTransactionLost())
+				if (Connection.IsTransactionLost() || bWasRefused)
 				{
 					Rollback();
 					throw FError("the changes were not saved: an earlier database error had already ended this transaction");
@@ -141,6 +145,7 @@ namespace Strata::Core
 			}
 			void Rollback() override
 			{
+				NoteRefused();
 				Held.EndTransaction();
 				NewIds.Forget();
 				Connection.ForgetSavepoints();
@@ -153,6 +158,7 @@ namespace Strata::Core
 			}
 			void RollbackTo(const std::string& Name) override
 			{
+				NoteRefused();
 				Held.Forget(); // setting the savepoint sent what was held before it: the rest goes with it
 				Connection.RollbackTo(Name);
 			}
@@ -392,6 +398,7 @@ namespace Strata::Core
 			// the same counter would wait until it ends.
 			void MakeCounterBeside(const std::string& Name)
 			{
+				RequireMain("making a counter");
 				const FQueryResult SchemaNow = Statements.RunPrepared("SELECT current_schema()", FParams(), "making a counter");
 				const FSql Where = Connection.QuotedName(PQgetvalue(SchemaNow.get(), 0, 0)) + "." + Connection.QuotedName(Name);
 				FPostgresStore(Settings, SchemaName, false).MakeCounter(Where);
@@ -418,6 +425,7 @@ namespace Strata::Core
 
 			int64_t CounterTaken(const FCounter& Of) override
 			{
+				RequireMain("reading a counter"); // what others take from it meanwhile counts
 				FParams Params;
 				Params.Add(FVal::OfStr(Of.Name()));
 				Params.Add(FVal::OfStr(NameInUse(Of)));
@@ -1061,6 +1069,7 @@ namespace Strata::Core
 					return PQgetvalue(Kept.get(), 0, 0);
 				}
 				// Made on a connection of its own, so that it stays whatever becomes of the work this one is in.
+				RequireMain("keeping a secret of the database");
 				FParams Made = Params;
 				Made.Add(FVal::OfStr(Crypto::Hex(Crypto::RandomBytes(32))));
 				FPostgresStore Apart(Settings, SchemaName, false);
@@ -1303,6 +1312,7 @@ namespace Strata::Core
 			// review: the lock's number has the schema in it, unlike that of builds before it: what an old and a new server do at once on one database
 			FQueryResult KeepName(bool bWait, const std::string& Key)
 			{
+				RequireMain("keeping a name"); // it would be kept there, where nobody else asks for it
 				FParams Params;
 				Params.Add(FVal::OfStr(Key));
 				return Statements.RunPrepared(bWait ? FSql("SELECT pg_advisory_xact_lock(hashtextextended(concat_ws(chr(31), current_schema(), $1::text), 0))")
@@ -1310,7 +1320,27 @@ namespace Strata::Core
 				                              Params, "keeping a name");
 			}
 
+			// Refuses what a database that is only read from would do as if it were the main one, where it means nothing.
+			void RequireMain(const char* Doing)
+			{
+				if (bOnlyReads)
+				{
+					bWasRefused = true;
+					throw FFault(std::string("only the main database can carry out ") + Doing);
+				}
+			}
+			void NoteRefused() noexcept
+			{
+				bWasRefused = bWasRefused || (bOnlyReads && Connection.IsTransactionLost());
+			}
+
 			const std::string Settings, SchemaName; // kept to open further connections; never shown to anyone
+			const bool bOnlyReads;
+			// Of a database that is only read from: something was refused in this transaction. It cannot be kept then, also where an
+			// app went back to a savepoint and on as if nothing were: the main one would have done it. And the next one knows no
+			// statement any more: a change of the tables comes there later than this program lets go of its connections
+			// (FConnections::NoteTablesGone), and what one of them knew from before would fail each time.
+			bool bWasRefused = false;
 			FPostgresConnection Connection;
 			FColumnTypes Types{Connection};
 			FHeldRows Held{Connection, Types};
@@ -1330,6 +1360,15 @@ namespace Strata::Core
 	std::unique_ptr<IStore> MakePostgresStore(const std::string& Conninfo, const std::string& Schema)
 	{
 		return std::make_unique<FPostgresStore>(Conninfo, Schema, true);
+	}
+
+	std::unique_ptr<IStore> MakePostgresReader(const std::string& Conninfo, const std::string& Schema)
+	{
+		// Of several addresses the library takes any, where it knows how to (16 or later); else the first that answers. Two seconds
+		// for each address, and ten for a computer that went away without a word while a statement was sent to it. A word in the
+		// environment that the main one has to take writing is not meant for these.
+		const char* const Any = PQlibVersion() >= 160000 ? " load_balance_hosts=random" : ""; // untested (always so; never so): with another version of the library
+		return std::make_unique<FPostgresStore>(Conninfo + " connect_timeout=2 tcp_user_timeout=10000 target_session_attrs=any" + Any, Schema, false, true);
 	}
 
 } // namespace Strata::Core

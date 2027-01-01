@@ -698,6 +698,9 @@ namespace Strata::Core
 	int64_t TransactionsWaitingInMemory() noexcept;
 	// Connects with libpq. `Schema` may be empty; both throw Strata::FError on failure.
 	std::unique_ptr<IStore> MakePostgresStore(const std::string& Conninfo, const std::string& Schema);
+	// The same for a database that PostgreSQL keeps the same as the main one and that is only read from, at one of the addresses
+	// `Conninfo` has as its host (name=value pairs). Nothing is made there, and its transactions refuse every change.
+	std::unique_ptr<IStore> MakePostgresReader(const std::string& Conninfo, const std::string& Schema);
 
 	// "memory", "memory:<name>" (kept for the life of the process, for tests of a restart) or "postgres...".
 	std::unique_ptr<IStore> MakeStore(const std::string& Storage);

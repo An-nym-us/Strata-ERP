@@ -29,8 +29,9 @@ namespace Strata::Core
 	class FPostgresConnection
 	{
 	public:
-		// `bFirst`: the connection that opens the database; it creates what Strata itself needs.
-		FPostgresConnection(const std::string& Settings, const std::string& Schema, bool bFirst);
+		// `bFirst`: the connection that opens the database; it creates what Strata itself needs. `bReads`: one to a database that
+		// is only read from; it refuses every change, whatever PostgreSQL would let it do there.
+		FPostgresConnection(const std::string& Settings, const std::string& Schema, bool bFirst, bool bReads = false);
 
 		// One that looks at the server from outside any Strata: nothing is made ready in the database it is connected to, and
 		// nothing there can stand in for PostgreSQL's own.
@@ -135,6 +136,7 @@ namespace Strata::Core
 			}
 		};
 		std::unique_ptr<PGconn, FCloseConnection> Handle;
+		bool bOnlyReads = false;
 		FPreparedStatements Prepared{};
 		std::string Noted{};
 		FWaitingSavepoints Savepoints{};

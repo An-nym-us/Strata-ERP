@@ -238,6 +238,49 @@ namespace
 			World.Environment = {{"STRATA_DATABASE", "postgres:dbname=x"}};
 			CHECK_ERROR("db_sslmode = require", World.Read({"-d", "other", "--db_host", "db", "--db_sslmode", "require"}));
 		});
+		Run("settings: the databases that are only read from are reached as the main one is, and held to the same", []
+		{
+			FSettingsWorld World("[options]\ndb_port = 5433\ndb_user = me\ndb_password = it's\ndb_name = demo\n");
+			CHECK(World.Read().ReadHosts.empty());
+			const std::string Main = World.Read().Storage;
+			const auto Reading = [&](const std::string& Hosts, std::vector<std::string> Words = {})
+			{
+				Words.insert(Words.end(), {"--db_read_hosts", Hosts});
+				return World.Read(Words);
+			};
+			const std::string Rest = " port='5433' user='me' password='it\\'s' dbname='demo' hostaddr=''";
+			CHECK_EQ(Server::ReadingConnectionOf(Reading("localhost")), "host='localhost'" + Rest);
+			CHECK_EQ(Server::ReadingConnectionOf(Reading(" 127.0.0.1 ,, 127.0.0.2,")), "host='127.0.0.1,127.0.0.2'" + Rest);
+			CHECK(Reading("localhost").Storage == Main && Reading(" , ").ReadHosts.empty());
+			// On another computer: encrypted and checked, and less only by the file's word, whichever of the list it is.
+			for (const char* Hosts : {"db2", "localhost,db2", "db2,localhost"})
+			{
+				const Server::FServerSettings Found = Reading(Hosts);
+				CHECK(!Found.bUncheckedDatabase && Found.Storage == Main);
+				CHECK_EQ(Core::EncryptionToAdd(Server::ReadingConnectionOf(Found)), std::string("verify-full"));
+				CHECK_ERROR("db_sslmode = require", Reading(Hosts, {"--db_sslmode", "require"}));
+				World.Environment = {{"PGSSLMODE", "disable"}};
+				CHECK_ERROR("db_sslmode = disable", Reading(Hosts));
+				World.Environment.clear();
+			}
+			CHECK_EQ(Reading("localhost", {"--db_sslmode", "require"}).DatabaseEncryption, std::string("require"));
+			{ // the variable is the main one's address: it makes no other computer this one
+				const FOwnWord Address("PGHOSTADDR", "127.0.0.1");
+				CHECK_ERROR("db_sslmode = require", Reading("db2", {"--db_sslmode", "require"}));
+			}
+			CHECK(Has(Server::ReadingConnectionOf(Reading("db2", {"--db_host", "db1"})), "host='db2'") && Has(Server::ReadingConnectionOf(Reading("db2", {"--db_host", "db1"})), "sslmode='verify-full'"));
+			World.Write("strata.conf", "[options]\ndb_name = demo\ndb_sslmode = require\ndb_read_hosts = db2,\n  db3\n");
+			CHECK(World.Read().bUncheckedDatabase && World.Read().ReadHosts == FStrings({"db2", "db3"}));
+			CHECK(Has(Server::ReadingConnectionOf(World.Read()), "sslmode='require'"));
+			CHECK(World.Read({"--db_host", "db1"}).bUncheckedDatabase);
+			CHECK_ERROR("db_sslmode = prefer", World.Read({"--db_sslmode", "prefer"}));
+			CHECK_ERROR("db_read_hosts goes with db_host and db_name", World.Read({"--db", "postgres:dbname=x"}));
+			CHECK_EQ(World.Read({"--db", "memory"}).Storage, std::string("memory")); // where there is no other to read from
+			// Many databases, and the server of one of them.
+			World.Write("strata.conf", "[options]\ndb_read_hosts = db2\ndbfilter = %d\n");
+			CHECK_EQ(World.Read().ReadHosts.size(), size_t{1});
+			CHECK(Has(Server::ReadingConnectionOf(World.Read({"-d", "books", "--behind-front-door"})), "host='db2' dbname='books'"));
+		});
 		Run("settings: the command line counts before the environment, and that before the file", []
 		{
 			FSettingsWorld World("[options]\ndb_user = file\ndb_name = demo\n");

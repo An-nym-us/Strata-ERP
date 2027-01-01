@@ -32,6 +32,12 @@ namespace Strata::Core
 		FTransaction& operator=(FTransaction&&) = delete;
 		~FTransaction() = default;
 
+		// Its work only reads, and is asked of a database that is only read from where there is one (FConnections::ReadFrom).
+		// Said before the first use of storage, by whoever does the work again on the main one when any of it goes wrong.
+		void OnlyRead() noexcept
+		{
+			bOnlyReads = true;
+		}
 		// The connection, with the transaction open on it: both start at the first use of storage and last until End().
 		IStore& Store();
 		[[nodiscard]] bool IsOpen() const noexcept
@@ -123,6 +129,8 @@ namespace Strata::Core
 		std::unique_ptr<IStore> Connection{};
 		int TimeLimit = 0; // milliseconds a statement may take; 0: no limit
 		uint32_t LastSavepoint = 0;
+		bool bOnlyReads = false; // which connections its own is taken from, and given back to
+		bool bTakenBack = false; // of work that only reads: some of it was, or could not be kept, so that none of it counts
 		bool bOpen = false;
 		bool bLent = false;
 		bool bBorrowed = false;

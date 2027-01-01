@@ -39,6 +39,7 @@
 #include "server/ServerCertificate.h"
 #include "server/ServerInput.h"
 #include "storage/PostgresReach.h"
+#include "storage/Store.h"
 #include <base/models/ir_job.h>
 #include <base/models/ir_secret.h>
 
@@ -559,6 +560,11 @@ namespace Strata::Commands
 			if (const int Wrong = OpenToServe(Options))
 			{
 				return Wrong; // there is nowhere for a notice: what ended before is in the log, and in the crashes folder
+			}
+			if (!Options.ReadHosts.empty())
+			{
+				Core::TheRuntime().OwningDatabase().Connections.ReadFrom([Text = Server::ReadingConnectionOf(Options)]
+				{ return Core::MakePostgresReader(Text, ""); });
 			}
 			for (const Crashes::FCrashReport& One : Ended)
 			{
