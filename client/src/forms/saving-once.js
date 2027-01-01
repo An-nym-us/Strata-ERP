@@ -21,11 +21,12 @@ const pause = (wait) =>
 // Asks until an answer comes, or WAITS are over. `isOver()`: nobody waits for it any more.
 export async function untilAnswered(ask, isOver) {
   const waits = [...WAITS]
+  const end = Date.now() + LONGEST // where the connection hangs there is no further try: the person is told
   const { got } = await untilGiven(async () => {
     try {
       return { got: await ask() }
     } catch (problem) {
-      if (!problem.unanswered || !waits.length) {
+      if (!problem.unanswered || !waits.length || Date.now() >= end) {
         throw problem
       }
       await pause(waits.shift())
@@ -40,18 +41,26 @@ export async function untilAnswered(ask, isOver) {
 
 // The requests of one form about its record of `model`.
 export function requestsOfForm(model) {
-  let stamp // of the record as the form has read it; undefined where the server gave none
+  let version = {} // of the record as the form has read it: its `stamp`, none where the server gave none, and when it was written (`write_date`)
   let saveId // of a new record
   let doubt = '' // 'unanswered': something may have been done; 'unread': it was, and the form has not read the record since
-  let sent = null // the values, as text, of what may have been done; '' where several had others
+  let sent = new Map() // each value of what may have been done, as text, by its field; '' where it was sent with several
   let isOver = false // the form is gone
+  const setVersion = (now) => {
+    version = now
+  }
+  const setSaveId = ({ id }) => {
+    saveId = id
+  }
+  const setDoubt = (how) => {
+    doubt = how
+  }
 
   // Asks for a change, and remembers it where it was done or may have been. A 503 says that nothing was.
   async function change(action, body) {
     const note = (how) => {
-      const now = JSON.stringify(body.values)
-      sent = sent === null || sent === now ? now : ''
-      doubt = how
+      Object.entries(body.values || {}).forEach(([name, value]) => sent.set(name, sent.has(name) && sent.get(name) !== JSON.stringify(value) ? '' : JSON.stringify(value)))
+      setDoubt(how)
     }
     try {
       const got = await askInTime(model, action, body)
@@ -70,14 +79,14 @@ export function requestsOfForm(model) {
     let renewed = 0
     const { got } = await untilGiven(async () => {
       try {
-        return { got: await change(action, { ids: [id], ...body, ...(stamp ? { stamps: [stamp] } : {}) }) }
+        return { got: await change(action, { ids: [id], ...body, ...(version.stamp ? { stamps: [version.stamp] } : {}) }) }
       } catch (problem) {
         const [now] = (problem.kind === 'OutOfDate' && problem.details.records) || []
         if (!now || doubt || renewed === MOST_RENEWED) {
           throw problem
         }
         renewed += 1
-        stamp = now.stamp
+        setVersion(now)
         return null
       }
     })
@@ -87,12 +96,14 @@ export function requestsOfForm(model) {
   // Makes the record, or finds the one that was made. Gives its id, null where it is not there after a try no answer came to:
   // then nothing is made until it is asked for once more.
   async function createOnce(body) {
-    saveId ||= (await askInTime(model, 'new_id', {})).id
+    if (!saveId) {
+      setSaveId(await askInTime(model, 'new_id', {}))
+    }
     if (!saveId || doubt !== 'unanswered') {
       return change('create', saveId ? { ...body, save_id: saveId } : body)
     }
     const got = await askInTime(model, 'create', { save_id: saveId })
-    doubt = got.id ? 'unread' : ''
+    setDoubt(got.id ? 'unread' : '')
     return got
   }
 
@@ -100,20 +111,25 @@ export function requestsOfForm(model) {
     once,
     // What may have been done is sent again only where the server can tell that it was.
     create: (body) => untilAnswered(() => createOnce(body), () => isOver || (doubt !== '' && !saveId)),
-    write: (id, body) => untilAnswered(() => once('write', id, body), () => isOver || (doubt !== '' && !stamp)),
+    write: (id, body) => untilAnswered(() => once('write', id, body), () => isOver || (doubt !== '' && !version.stamp)),
     // The form has read the record: what it asks next is about this version. Gives whether that settles a doubt: a request that is
     // still under way for the version of before does nothing any more.
-    see({ stamps: [now] = [] }) {
-      const isSettled = doubt === 'unread' || (doubt !== '' && now !== stamp)
+    see({ stamps: [stamp] = [], records: [now] }) {
+      const isSettled = doubt === 'unread' || (doubt !== '' && stamp !== version.stamp)
       if (isSettled) {
         doubt = ''
-        sent = null
+        sent = new Map()
       }
-      stamp = now
+      version = { stamp, write_date: now?.write_date }
       return isSettled
     },
     isInDoubt: () => doubt !== '',
-    wasSent: (values) => sent === JSON.stringify(values),
+    isUnanswered: () => doubt === 'unanswered',
+    // The fields of what may have been done, and whether all of it is in these values, and nothing else is.
+    sentFields: () => [...sent.keys()],
+    wasSent: (values) => sent.size === Object.keys(values).length && Object.entries(values).every(([name, value]) => sent.get(name) === JSON.stringify(value)),
+    // Whether the record, as it is `now`, was written since the version the form asked about. A new stamp alone does not say so.
+    isWrittenSince: (now) => Boolean(now.write_date) && now.write_date !== version.write_date,
     // Nothing is sent again once the form is gone: whoever closed it is done with it.
     stop() {
       isOver = true

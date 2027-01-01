@@ -4,6 +4,8 @@
 #include "Strata/Host.h"
 #include "access/Access.h"
 #include "basics/Crypto.h"
+#include "basics/HeldMemory.h"
+#include "basics/MemoryLimits.h"
 #include "basics/Texts.h"
 #include "basics/Values.h"
 #include "basics/WithoutThrowing.h"
@@ -14,6 +16,7 @@
 #include "models/ModelClass.h"
 #include "models/Registry.h"
 #include "mounting/Runtime.h"
+#include "records/Connections.h"
 #include "records/Environment.h"
 #include "server/DeprecatedUse.h"
 #include "server/LongAnswer.h"
@@ -213,10 +216,6 @@ namespace Strata::Server
 	void FRequest::KeepChanges()
 	{
 		AskBeforeLosingAccess();
-		if (OwnEnv->ChangeCount() == 0)
-		{ // nothing was done that should not be done again
-			OwnEnv->AskedOn.clear();
-		}
 		try
 		{
 			OwnEnv->Commit();
@@ -291,6 +290,33 @@ namespace Strata::Server
 			++DoneOnMain;
 			return false;
 		}
+
+		// Whether what is being caught says that nothing was done, and that the same may be asked again.
+		bool SaysToAskAgain()
+		{
+			const auto Says = [](std::string_view Words)
+			{ return Core::IsClash(Words) || Words == Core::NoTurnCame || Words == Core::NoMemoryNow; };
+			try
+			{
+				throw;
+			}
+			catch (const FProblem& Refusal)
+			{
+				return Refusal.Kind() == "busy" || Says(Refusal.what());
+			}
+			catch (const Core::FMemoryRefused&)
+			{
+				return true;
+			}
+			catch (const FError& Refusal)
+			{
+				return Says(Refusal.what()) || Core::IsNoConnection(Refusal);
+			}
+			catch (...)
+			{
+				return false;
+			}
+		}
 	} // namespace
 
 	void WorkInRequest(const Core::Auth::FWho& Who, bool bOnlyReads, const std::function<void(FRequest&)>& Work)
@@ -300,7 +326,18 @@ namespace Strata::Server
 			return;
 		}
 		FRequest ClientRequest(Who);
-		Work(ClientRequest);
+		try
+		{
+			Work(ClientRequest);
+		}
+		catch (...)
+		{
+			if (RequirePointed(ClientRequest.Env()).bHasKept && SaysToAskAgain())
+			{ // done again from the start, what an app kept in the middle of it would be there twice
+				throw FProblem(500, "a part of this was done and kept before the rest was stopped: look at what is there before you ask for it again", "connection_lost");
+			}
+			throw;
+		}
 	}
 
 	int64_t TimesDoneOnMain() noexcept

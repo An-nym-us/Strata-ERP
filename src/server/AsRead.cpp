@@ -77,7 +77,7 @@ namespace Strata::Server
 		{
 			Stamps.push_back(Core::WholeNumberIn(Given).value_or(0));
 		}
-		if (Ids.size() != In["ids"].size() || Stamps.size() != Ids.size() || std::ranges::any_of(Stamps, [](int64_t Stamp) noexcept
+		if (!In["stamps"].is_array() || Ids.size() != In["ids"].size() || Stamps.size() != Ids.size() || std::ranges::any_of(Stamps, [](int64_t Stamp) noexcept
 		{ return Stamp <= 0; }))
 		{
 			RefuseRequest(400, "\"stamps\" are those a read gave, one for each of \"ids\"");

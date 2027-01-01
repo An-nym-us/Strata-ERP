@@ -2,6 +2,7 @@
 #include "server/ServerRoutes.h"
 #include "Strata/Sdk.h"
 #include "Strata/Server.h"
+#include "basics/HeldMemory.h"
 #include "login/Auth.h"
 #include "models/ModelClass.h"
 #include "server/ServerActions.h"
@@ -134,8 +135,9 @@ namespace Strata::Server
 				}
 			}
 			const std::string& Action = Parts.at(3);
+			const bool bOnlyReads = bPost && Parts.size() == 4 && OnlyReads(Action);
 			FJson Out;
-			WorkInRequest(Who, bPost && Parts.size() == 4 && OnlyReads(Action), [&](FRequest& ClientRequest)
+			WorkInRequest(Who, bOnlyReads, [&](FRequest& ClientRequest)
 			{
 				if (Parts.at(1) != "models")
 				{
@@ -158,7 +160,18 @@ namespace Strata::Server
 				Out = RunActionInContext(ClientRequest, Model, bCall ? "call/" + Parts.at(4) : Action, In); // a call takes a context like any action
 				ClientRequest.KeepChanges();
 			});
-			return Reply(Out);
+			try
+			{
+				return Reply(Out);
+			}
+			catch (const Core::FMemoryRefused&) // untested: it takes a server whose memory is used up between the work and its answer
+			{
+				if (bOnlyReads)
+				{
+					throw;
+				}
+				return NoRoomForAnswer();
+			}
 		}
 
 	} // namespace

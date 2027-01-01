@@ -278,6 +278,7 @@ namespace Strata::Core
 					throw FError("what an AI agent asked for is saved as a whole: an app cannot save half of it");
 				}
 				Env->Commit();
+				Env->KeepAskedOn();
 				return 1;
 			}
 			catch (const std::exception& CaughtError)
@@ -294,13 +295,7 @@ namespace Strata::Core
 			{
 				Env->Transaction.RequireUnshared(); // here, not in Rollback(): an environment that goes takes its own back
 				Env->Rollback();
-				for (const FAskedOn& One : Env->AskedOn)
-				{ // access: the records the request was asked on are kept to what follows, as they were to what was taken back
-					if (!Env->Store().LockUnchanged(One.Model->Table, One.Ids, One.Stamps).empty())
-					{
-						throw FStoreRefusal("40001", "");
-					}
-				}
+				Env->KeepAskedOn();
 				return 1;
 			}
 			catch (const std::exception& CaughtError)

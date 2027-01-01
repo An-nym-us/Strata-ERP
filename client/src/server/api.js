@@ -64,7 +64,7 @@ function errorOf(status, data) {
   // A 503 says that nothing can be answered now, whoever says it. What stands before a server answers for one that is away, each with
   // a status of its own (502, 522, ...); Strata's own say why. One of these is that the connection to the database was lost, after
   // which the server does not know either whether it was done.
-  return Object.assign(refusal, { unanswered: status === 503 || error.name === 'connection_lost' || (status >= 500 && !error.message) })
+  return Object.assign(refusal, { unanswered: status === 503 || (status >= 500 && (error.name === 'connection_lost' || !error.message)) })
 }
 
 // What was asked last counts: an answer nobody waits for any more is no trouble to tell anybody of (`attempt` in store.js).

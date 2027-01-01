@@ -739,12 +739,24 @@ namespace
 				Refused.insert(Where);
 				return;
 			}
-			const std::map<std::string, std::string> Before = WholeDatabase();
 			const FRemote Second = On(Who, Model, Action, Body);
+			if (Second.Status != 200)
+			{ // it ended before anything was done
+				Hold(Second.Status == 401 || (Second.Status == 409 && Second.Body.at("error").at("name") == "OutOfDate"), Where, "the same once more: " + Second.Body.dump());
+				Done.insert(Where);
+				return;
+			}
+			const std::map<std::string, std::string> Before = WholeDatabase();
+			CHECK_EQ(On(Who, Model, Action, Body).Status, 200);
 			const std::string Changed = Differences(Before, WholeDatabase());
-			Hold(Changed.empty(), Where, "the same once more did something again: " + Changed);
-			Hold(Second.Status == 200 || Second.Status == 401 || (Second.Status == 409 && Second.Body.at("error").at("name") == "OutOfDate"), Where, "the same once more: " + Second.Body.dump());
-			(Second.Status == 200 ? Nothing : Done).insert(Where);
+			Hold(Changed.empty(), Where, "it did something each time it was asked with the same stamp: " + Changed);
+			Nothing.insert(Where);
+		}
+		// A button on a copy of the record where it can be copied: as it was before any other button.
+		void TwiceOnCopy(const std::string& Model, st_id Id, const std::string& Action, const FJsonDoc& Body)
+		{
+			const FRemote Copy = Action == "copy" ? FRemote{} : On(Who, Model, "copy", {{"ids", {Id}}});
+			Twice(Model, Copy.Status == 200 ? Copy.Body.at("ids").at(0).get<st_id>() : Id, Action, Body);
 		}
 	};
 
@@ -774,7 +786,7 @@ namespace
 						{
 							if (!Outside.contains(Action))
 							{
-								Asks.Twice(Model.Name, Id, Action, Body);
+								Asks.TwiceOnCopy(Model.Name, Id, Action, Body);
 							}
 						}
 					}

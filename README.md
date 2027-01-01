@@ -185,14 +185,12 @@ options that do the same on the command line.
   with `redis_user` and `redis_password` when Redis asks for them and `redis_ca_file` for a certificate of your own. Redis is optional
   and never keeps the only copy of anything: without it, or while it is away, each server learns of the others' changes from the
   database a little later, and who may do what is never asked of it.
-- When a server goes away while somebody presses Save, the form sends the save again by itself for about half a minute, and another server of
-  the database takes it. It is kept once, also when the first server had saved it already and only its answer was lost. So it
-  does while the database cannot be reached, as when PostgreSQL restarts, which is answered `503`, `"busy"`, and when the connection to
-  it broke in the middle, which is answered `500`, `"connection_lost"`. After `503` nothing of a save was done, and a program may
-  send it again; after `"connection_lost"` nobody knows, and a program looks first. Buttons and imports are never sent again by
-  themselves. If no server answers in that time, or none answers as new lines are about to be saved, the form says so, keeps what was
-  typed, and Save can be pressed again. Where the save had been kept and something else was typed since, the form says that too, and
-  leads to the record to add it there.
+- When a server goes away while somebody presses Save, the form sends the save of a record again by itself for about half a minute, and
+  another server of the database takes it. Every save and button of a form says which version of the record it is for: if the first try was
+  done, the second is for an older version, does nothing (`409`, `"OutOfDate"`), and the form shows the record as it is now. Where it cannot
+  tell whether the save was kept, it says so and keeps what was typed. Of a new record it asks first whether it is there. Buttons and
+  imports are never sent again by themselves. A program does the same with `"stamps"` of `read`, sent along beside `"ids"`; after `503`,
+  `"busy"`, nothing was done, and after `500`, `"connection_lost"`, nobody knows.
 - `db_read_hosts` (empty): other computers where PostgreSQL itself keeps the same database, a comma between them:
   `db_read_hosts = replica1.example.com, replica2.example.com`. What only reads, such as lists, searches and totals, is asked of one of them;
   everything else goes to `db_host`, and so does what only reads when none of them answers. Port, user, password, database and encryption are

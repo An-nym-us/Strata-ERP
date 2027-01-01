@@ -118,9 +118,10 @@ namespace Strata::Core
 			bool bBefore = false;
 		} SearchStart{};
 		FSaveId SaveId{}; // of the record a request makes
-		// Each of these gets a new stamp with the first commit, whatever else the work wrote: asked again with the old one, the
-		// same request is out of date.
+		// Each of these gets a new stamp with the first commit that keeps a change, whatever else the work wrote: asked again with
+		// the old one, the same request is out of date.
 		std::vector<FAskedOn> AskedOn{};
+		bool bHasKept = false; // a commit kept a change: the work cannot be done again from its start
 		// Set while apps are set up: a view that does not fit is noted here and asked about again once every app has loaded
 		// its files, as what it changes, or what changes it, may be of the version before until then.
 		std::vector<FUnfitView>* UnfitViews = nullptr;
@@ -244,6 +245,8 @@ namespace Strata::Core
 		}
 		void Commit();
 		void Rollback();
+		// After either, in the middle of the work: keeps the records of AskedOn to the transaction that begins. Changed meanwhile: a clash.
+		void KeepAskedOn();
 		uint32_t Savepoint();
 		// Ends the step that began at the savepoint. Kept, what still waits from it is sent, worked out and told of first, and
 		// if any of that is refused the step is taken back and the refusal thrown; not kept, everything since is taken back.
@@ -282,8 +285,9 @@ namespace Strata::Core
 		void RequireNotMakingTogether() const;
 
 		uint64_t Changed = 0;
-		FMemoryShare Share{};  // what it holds of the memory all have together, as it was last asked for
-		bool bClashed = false; // a clash was met: it stays when the app clears the error or meets another
+		uint64_t ChangedBefore = 0; // as the last transaction ended, kept or taken back
+		FMemoryShare Share{};       // what it holds of the memory all have together, as it was last asked for
+		bool bClashed = false;      // a clash was met: it stays when the app clears the error or meets another
 	};
 	// The host's environment behind an st_env, the plain one or its sudo twin. It is not an entry
 	// (see Enter): the sudo flag is not set by it. For the few places that only need the object.

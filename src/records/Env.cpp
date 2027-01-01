@@ -198,14 +198,17 @@ namespace Strata::Core
 		Flush(this); // if a value cannot be worked out, nothing is committed and the transaction stays open
 		RequireInputsUnchanged(this);
 		const bool bAccess = Access.TakeWritten();
+		const bool bHasChanges = Changed != ChangedBefore; // asked now: until Flush() some of them only waited
 		Changes.ForgetMade();
 		try
 		{
-			for (const FAskedOn& One : AskedOn)
-			{ // access: a new stamp and nothing else, for records that were kept to this transaction as it began
-				Store().RenewStamps(One.Model->Table, One.Ids, One.Stamps);
+			if (bHasChanges) // else nothing was done that should not be done again
+			{
+				for (const FAskedOn& One : AskedOn)
+				{ // access: a new stamp and nothing else, for records that were kept to this transaction as it began
+					Store().RenewStamps(One.Model->Table, One.Ids, One.Stamps);
+				}
 			}
-			AskedOn.clear();
 			Transaction.End(true);
 		}
 		catch (...)
@@ -213,6 +216,16 @@ namespace Strata::Core
 			AfterCommit.LetBytesStay(); // untested: as said above
 			Forget();                   // untested: as said above
 			throw;                      // untested: as said above
+		}
+		if (bHasChanges)
+		{
+			ChangedBefore = Changed;
+			bHasKept = true;
+			AskedOn.clear();
+		}
+		if (SaveId.UsedAfter)
+		{ // it is the id of a record that stays, whatever is taken back later
+			SaveId = {};
 		}
 		InputsRead.Forget();
 		// The rows are no longer kept to this environment: what it holds of them is a copy anybody may have changed since,
@@ -231,6 +244,17 @@ namespace Strata::Core
 		AfterCommit.Run(OwningDatabase, Who.Uid);
 	}
 
+	void FEnv::KeepAskedOn()
+	{
+		for (const FAskedOn& One : AskedOn)
+		{ // access: the records the request was asked on, as they were kept to the transaction before
+			if (!Store().LockUnchanged(One.Model->Table, One.Ids, One.Stamps).empty())
+			{
+				throw FStoreRefusal("40001", "");
+			}
+		}
+	}
+
 	void FEnv::Rollback()
 	{
 		RequireNotMakingTogether(); // never so when the environment goes: CreateMany ends before
@@ -239,6 +263,8 @@ namespace Strata::Core
 		Changes.ForgetMade();   // untested: what it made is gone, and their ids are never given again: only memory is freed
 		AfterCommit.Forget();
 		InputsRead.Forget();
+		ChangedBefore = Changed;
+		SaveId.UsedAfter.reset(); // the record that had it is gone, and the next one gets it
 		const bool bChanged = Transaction.IsOpen();
 		const bool bAccess = Access.TakeWritten(); // the change to the access tables is gone with the rest: Forget() asks again
 		Transaction.End(false);

@@ -285,22 +285,25 @@ namespace Strata::Server
 		size_t RunInOne(const Core::Auth::FWho& Who, std::vector<FRpcCall>& Calls)
 		{
 			Core::FWorkMeasure::AnswerIs(0); // a try before this one is done again from its first call
-			FRequest ClientRequest(Who);
-			for (size_t Index = 0; Index < Calls.size(); ++Index)
+			size_t Done = 0;
+			WorkInRequest(Who, false, [&](FRequest& ClientRequest)
 			{
-				FRpcCall& Call = Calls.at(Index);
-				Call.Run(Who, &ClientRequest);
-				if (Call.HasClashed())
+				for (; Done < Calls.size(); ++Done)
 				{
-					throw FError(std::string(Core::RefusalWords("40001")));
+					FRpcCall& Call = Calls.at(Done);
+					Call.Run(Who, &ClientRequest);
+					if (Call.HasClashed())
+					{
+						throw FError(std::string(Core::RefusalWords("40001")));
+					}
+					if (!Call.IsDone())
+					{
+						return;
+					}
 				}
-				if (!Call.IsDone())
-				{
-					return Index;
-				}
-			}
-			ClientRequest.KeepChanges();
-			return Calls.size();
+				ClientRequest.KeepChanges();
+			});
+			return Done;
 		}
 
 		// Runs the calls in one environment and one transaction: all of them are kept, or none.

@@ -85,6 +85,7 @@ const pickerOver = async (id) => {
 const rowsOf = ({ find }) => inside(find((given) => given.class === 'ws-rows')).filter(({ given }) => given?.class === 'st-choice').map((node) => textOf(node).trim().replaceAll(/\s+/gu, ' '))
 const nameButton = ({ find }, name) => find((given, node) => given.class === 'st-choice' && textOf(node).trim().startsWith(name))
 const OFFLINE = 'The server cannot be reached. Is "strata serve" running?'
+const UNKNOWN = 'No answer came, so it is not known whether this was done. Look whether it was before you do it again.' // of a change
 const asked = (name) => world.asked.filter((one) => one === name).length
 // From this answer on the list of pages cannot be read.
 const loseListAfter = (name) => {
@@ -212,7 +213,7 @@ test('a name the server does not take stays in its box, and the page is called w
   await rename(picker, 'Page 2', 'Tours')
   world.lost = 'website.page/write'
   await keepIt(picker)
-  assert.deepEqual([state.message.text, picker.site.pages[1].name, picker.find((given) => given['aria-label'] === NAME).given.value], [OFFLINE, 'Page 2', 'Tours'])
+  assert.deepEqual([state.message.text, picker.site.pages[1].name, picker.find((given) => given['aria-label'] === NAME).given.value], [UNKNOWN, 'Page 2', 'Tours'])
 })
 
 test('where the menu says the former name of a page it can be changed there too, and nowhere else', async () => {
@@ -624,7 +625,7 @@ test('the link stays what it was when no page is made for it', async () => {
   await type(NEW_NAME, 'Tours')
   world.lost = 'website.page/create'
   await press('Make it')
-  assert.deepEqual([said.to, isAsking(), state.message.text], ['/site/p2', true, OFFLINE])
+  assert.deepEqual([said.to, isAsking(), state.message.text], ['/site/p2', true, UNKNOWN])
   world.lost = ''
   await press('Make it')
   assert.deepEqual([said.to, isAsking()], ['/site/tours', false])
@@ -751,7 +752,7 @@ test('Done keeps the window open while there is no page: without a name, and whe
   await type(NEW_NAME, 'Tours')
   world.lost = 'website.page/create'
   await finish()
-  assert.deepEqual([done, state.message.text], [[], OFFLINE])
+  assert.deepEqual([done, state.message.text], [[], UNKNOWN])
   world.lost = ''
   await finish()
   assert.deepEqual(done, [{ to: '/site/tours', isNew: false }])

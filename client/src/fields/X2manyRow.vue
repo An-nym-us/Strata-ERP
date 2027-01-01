@@ -47,10 +47,12 @@ export default {
     // What the model sets in answer to the field `name`; saving the record waits for it.
     function react(name) {
       const { line } = props
+      const cell = `${line.key}/${name}`
+      parent.unheard?.delete(cell)
       const answered = reactions(props.model, line.id, line.values, props.fields, Object.keys(line.values), name, props.beside)
         .then(({ values: answers, warning, unanswered }) => {
           if (unanswered && !line.removed) {
-            parent.unheard?.set(line, () => react(name)) // saving asks again
+            parent.unheard?.set(cell, () => react(name)) // saving asks again
           } else if (!line.removed) {
             props.change(line, keptAnswers(answers, Object.keys(line.values).filter((key) => !(line.beside || []).includes(key)), props.fields))
             showWarning(warning)

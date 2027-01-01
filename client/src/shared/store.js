@@ -82,11 +82,13 @@ export async function selfMayHaveChanged(model) {
   }
 }
 
+const UNTIL_SEEN = Infinity // it stays until it is clicked away
+
 // `stays`: for how many seconds it shows, where that is not the usual time.
 export function notify(text, kind = 'error', undo = null, also = null, stays = 0) {
   state.message = { kind, text, undo, also }
   clearTimeout(messageTimer)
-  messageTimer = setTimeout(() => (state.message = null), stays ? stays * 1000 : also ? 12000 : kind === 'error' ? 9000 : undo ? 7000 : 2500)
+  messageTimer = stays === UNTIL_SEEN ? null : setTimeout(() => (state.message = null), stays ? stays * 1000 : also ? 12000 : kind === 'error' ? 9000 : undo ? 7000 : 2500)
 }
 
 // Asks before something is done, in the app's own dialog: true when the person goes on. `go` is what
@@ -119,8 +121,6 @@ export function showWarning(warning) {
 // Says what was just done, with a button that takes it back while the message shows. `also`: what
 // else could be done about it, { label, run }; the message is then a warning.
 export const offerUndo = (text, undo, also = null, stays = 0) => notify(text, also ? 'warning' : 'ok', undo, also, stays)
-
-const UNTIL_SEEN = 86_400 // seconds: a day, or until it is clicked away
 
 // Runs something that asks the server; a refusal shows in the message bar, but not where nobody waits for the answer any more.
 // That it is not known whether something was done stays there.

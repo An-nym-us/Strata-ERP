@@ -97,7 +97,7 @@ async function answerOf(model, id, values, fields, sent, changed, beside) {
     const got = await untilAnswered(() => askInTime(model, 'onchange', body), () => false)
     return { values: Object.fromEntries(Object.entries(got.value || {}).filter(([key]) => Object.hasOwn(fields, key) && !isMany(fields[key]))), warning: got.warning || null }
   } catch (problem) {
-    return { values: {}, warning: null, unanswered: problem.unanswered && problem } // a model that cannot react yet (a value still missing) says so when saving
+    return { values: {}, warning: null, ...(problem.unanswered ? { unanswered: problem } : {}) } // a model that cannot react yet (a value still missing) says so when saving
   }
 }
 

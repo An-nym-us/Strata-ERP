@@ -41,6 +41,9 @@ function serverOf() {
     if (action === 'onchange' || action === 'check_save') {
       return { value: {}, warning: null }
     }
+    if (action === 'new_id') {
+      return {}
+    }
     if (action === 'create') {
       return { id: 5 }
     }

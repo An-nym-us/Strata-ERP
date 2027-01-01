@@ -71,6 +71,7 @@ function serve({ arch = WITH_FOOTER, kept = {}, methods = {}, defaults = {}, tra
       return {}
     },
     onchange: () => ({ value: {} }),
+    new_id: () => ({}),
   }
   api.model = async (model, action, body) => {
     asked.push([action, structuredClone(body)])

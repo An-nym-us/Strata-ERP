@@ -66,6 +66,7 @@ async function openOrder(address, history) {
     get_views: (model) => ({ fields: model === 'order' ? ORDER : LINE, may: { create: true, write: true, unlink: true }, views: VIEWS[model] }),
     default_get: () => ({ values: {} }),
     onchange: () => ({ value: {} }),
+    new_id: () => ({}),
     read: (model, { ids }) => ({ records: ids.map((id) => ({ id, ...(model === 'order' ? it.orders : it.lines)[id] })) }),
     create(model, { values }) {
       it.orders[6] = { line_ids: [] }

@@ -17,7 +17,7 @@ import { IN_BAR, formOverflow, mainFirst } from './overflow.js'
 import { device } from '../shared/device.js'
 import { troubledIn } from './date-troubles.js'
 import { lineCommands, missingInLines, showPageOf, troubledLine } from './lines.js'
-import { isMany, sameValue } from '../shared/format.js'
+import { idsOf, isMany, sameValue } from '../shared/format.js'
 import { useLive } from '../server/live.js'
 import { formatNumber } from '../server/moments.js'
 import { leaveFor, pageIn } from '../chatter/sign-in.js'
@@ -31,7 +31,7 @@ import { t } from '../shared/texts.js'
 import { questions } from '../shared/newest.js'
 import { partFor } from '../shared/own-parts.js'
 import { valuesAsShown } from '../shared/shown-values.js'
-import { depthOfTrail, listOf, madeHere, routeOf, sameScreen, standingOn, startsWith, typedBefore, wayBack, withLink, withRecord } from '../shared/trail.js'
+import { depthOfTrail, listOf, madeHere, routeOf, sameScreen, startsWith, typedBefore, wayBack, withLink, withRecord } from '../shared/trail.js'
 import { fieldNames, offered } from '../views/views.js'
 import { findAll } from '../views/xml.js'
 import { givenForLife } from '../shared/for-life.js'
@@ -83,14 +83,11 @@ export default {
     let original = {}
     let begun = {} // what a new record showed when its form opened: not yet a change of the person's
     let chosen = new Set() // the fields of a new record given a value since then, typed or set by the model's reactions
-    const newer = ref(null) // the record was saved since, by someone else or elsewhere while typing here: { who }
+    const newer = ref(null) // the record was saved since, by someone else or elsewhere while typing here: { who }, with its `id` where this form made it
     // A save the server refused because somebody saved since: { message, by, theirs: { field: value } }.
     // The fields keep what was typed here until the person chooses theirs or mine for each.
     const clash = ref(null)
-    // The id of the record an earlier save made, where the form has other values by now. They stay in it.
-    const earlier = ref(0)
-    // What is not known, told until it is: { text, isSave, typed }. `isSave`: a save may have been kept, and Save finds out.
-    // `typed`: what stood in the form, [{ label, text }] or [{ label, name, value }], where the record is shown as it is now instead.
+    // What is not known, told until it is: { text, isSave }. `isSave`: a save may have been kept, and Save finds out.
     const unsure = ref(null)
     const requests = requestsOfForm(model)
     onBeforeUnmount(requests.stop)
@@ -117,7 +114,7 @@ export default {
       lineLists: markRaw({}), // one2many field -> { columns(), canAdd() }: what its list shows, and whether a line can be added (X2manyList.vue)
       lacking: null, // the empty cell of a line that held up the last save: { list, key, column, label } (lines.js)
       waits: markRaw(new Set()), // what saving waits for: files on their way, asked by calling each
-      unheard: markRaw(new Map()), // field, or line -> asks the model again what follows from it, where no answer came to that
+      unheard: markRaw(new Map()), // field, or line and field -> asks the model again what follows from it, where no answer came to that
       inWindow,
       tabs: inWindow ? {} : (state.pages[route.path] ||= {}),
       setValue(name, value) {
@@ -169,23 +166,49 @@ export default {
     const setBusy = (on) => {
       form.busy = on
     }
+    const setId = (id) => {
+      form.id = id
+    }
     const lookFirst = () => t('This record was changed since you pressed. Look at it before you press again.')
+    const isOfButton = () => Boolean(unsure.value) && !unsure.value.isSave
+    // The record was read again: whether a save was kept can be seen in it, and what a button did is for the person to look at.
+    const settleUnsure = () => (unsure.value = isOfButton() ? { text: lookFirst() } : null)
     const reads = questions()
     let shown = false // read once already: a later read is a re-read
+    // The record with its stamp. One that is gone and one the person may not read (another company's, say) are answered alike, and
+    // shown alike: it is not there. The stamp comes in the same answer, taken before the values: where somebody saves at that very
+    // moment it is the older one, and a save that brings it is out of date.
+    const readRecord = (ask, id) =>
+      ask(model, 'read', { ids: [id], stamps: true, fields: [...new Set([...needed, ...['write_uid', 'write_date'].filter((name) => fields[name])])] }).catch((problem) => (problem.status === 403 || problem.status === 404 ? { records: [] } : Promise.reject(problem)))
+    // Draws the form with these values, and nothing typed into it.
+    function show(values) {
+      for (const key of Object.keys(form.values)) {
+        delete form.values[key]
+      }
+      Object.assign(form.values, values)
+      chosen = new Set(form.id ? [] : typedBefore({ n }))
+      form.lines = {}
+      form.unheard.clear()
+      form.touched = 0
+      shown = true
+      version.value += 1
+    }
+    function showRecord([values]) {
+      needed.filter((name) => values[name] === undefined).forEach((name) => (values[name] = isMany(fields[name]) ? [] : null))
+      original = copy(values)
+      show(values)
+      rememberName(model, form.id, title.value) // what a breadcrumb leading back here says
+    }
     async function load(mine) { // `mine`: for what the person changed themselves
       const isWanted = reads.begin()
       setBusy(true)
       newer.value = null
       clash.value = null
-      earlier.value = 0
       live.begin()
       const wasTyped = !shown || dirty.value
       await attempt(async () => {
-        let values
         if (form.id) {
-          // A record that is gone and one the person may not read (another company's, say) are
-          // answered alike, and shown alike: it is not there.
-          const got = await live.ask(model, 'read', { ids: [form.id], stamps: true, fields: [...new Set([...needed, ...(fields.write_uid ? ['write_uid'] : [])])] }).catch((problem) => (problem.status === 403 || problem.status === 404 ? { records: [] } : Promise.reject(problem)))
+          const got = await readRecord(live.ask, form.id)
           if (!isWanted()) {
             return
           }
@@ -199,38 +222,24 @@ export default {
             newer.value = mine ? null : { who: '' }
             return
           }
-          [values] = got.records
-          if (requests.see(got) && unsure.value && !unsure.value.typed) {
-            unsure.value = unsure.value.isSave ? null : { text: lookFirst() }
+          if (requests.see(got)) {
+            settleUnsure()
           }
-          needed.filter((name) => values[name] === undefined).forEach((name) => (values[name] = isMany(fields[name]) ? [] : null))
-          original = copy(values)
-        } else {
-          const start = await startingValues(model, fields, needed, defaults, { saved: names })
-          if (!isWanted()) {
-            return
-          }
-          const proposed = own ? {} : proposedBy(said, fields, names, arch, start.values)
-          values = { ...start.values, ...proposed }
-          original = copy(start.own)
-          begun = copy(values)
-          typedBefore({ n }).forEach((name) => (begun[name] = null)) // typed on the screen before: not to be lost by leaving
-          fromLink.value = Object.keys(proposed)
-          showWarning(start.warning)
+          showRecord(got.records)
+          return
         }
-        for (const key of Object.keys(form.values)) {
-          delete form.values[key]
+        const start = await startingValues(model, fields, needed, defaults, { saved: names })
+        if (!isWanted()) {
+          return
         }
-        Object.assign(form.values, values)
-        chosen = new Set(form.id ? [] : typedBefore({ n }))
-        form.lines = {}
-        form.unheard.clear()
-        form.touched = 0
-        shown = true
-        version.value += 1
-        if (form.id) {
-          rememberName(model, form.id, title.value) // what a breadcrumb leading back here says
-        }
+        const proposed = own ? {} : proposedBy(said, fields, names, arch, start.values)
+        const values = { ...start.values, ...proposed }
+        original = copy(start.own)
+        begun = copy(values)
+        typedBefore({ n }).forEach((name) => (begun[name] = null)) // typed on the screen before: not to be lost by leaving
+        fromLink.value = Object.keys(proposed)
+        showWarning(start.warning)
+        show(values)
       })
       if (isWanted()) {
         setBusy(false)
@@ -255,85 +264,105 @@ export default {
       const details = problem.details || {}
       clash.value = { message: problem.message, by: details.by || null, theirs: details.theirs || {} }
     }
-    const notKnown = () => t('It is not known whether this was saved. Press Save to find out.')
-    // What stands in the form and is not saved: [{ label, name, value }], a list of lines as { label, text }.
-    function typedHere() {
-      const words = (value) => (value && typeof value === 'object' ? value.name : value)
-      const lineText = ({ values }) => Object.values(values).map(words).filter((value) => value && ['string', 'number'].includes(typeof value)).join(', ')
-      const described = (name) => (isOne2many(name) ? { text: form.lines[name].filter((line) => !line.removed).map(lineText).join('; ') } : { name, value: copy(form.values[name] ?? null) })
-      return Object.keys(changes()).map((name) => ({ label: fields[name].label, ...described(name) }))
-    }
-    // The record is another than was read, and a save no answer came to may be why: it is read again and shown. That save was kept
-    // where the person wrote last and the record holds what they typed; else nobody knows, and what they typed is shown beside it.
-    async function lookAgain({ details }, values) {
-      const typed = typedHere()
-      const [now] = details.records
-      const isMine = Boolean(now && now.write_uid && session.user) && now.write_uid.id === session.user.uid && requests.wasSent(values)
-      const before = version.value
-      const isKnown = !requests.isInDoubt() // that nothing of it was kept
+    // The record is read again and the person is told to look at it: what they asked for may have been done before.
+    async function showAndTell() {
       await load()
-      if (missing.value) {
-        unsure.value = { text: isKnown ? t('This record went before you saved, and nothing of this was kept. Here is what you had typed.') : t('It is not known whether your save was kept before the record went. Here is what you had typed.'), typed }
-      } else if (version.value === before) { // it could not be read: what was typed is still there
-        unsure.value = { text: notKnown(), isSave: true }
-      } else if (isMine && typed.every(({ name, value }) => !name || sameValue(form.values[name], value, fields[name]))) {
-        return { isRead: true }
-      } else {
-        unsure.value = { text: t('It is not known whether your save was kept: this record was changed since. It is shown as it is now, and here is what you had typed.'), typed }
-      }
+      unsure.value = missing.value ? null : { text: lookFirst() }
       return null
     }
-    // Makes the record, or finds the one an earlier try made.
-    async function make(body) {
-      const made = await requests.create(body)
-      unsure.value = made.id ? null : { text: t('This was not saved yet. Press Save again to save it.') }
-      if (made.id && made.kept_before && !requests.wasSent(body.values)) {
-        earlier.value = made.id
+    // The record was saved since the form read it, or is the one an earlier try of this form made. Gives it where all that is to be
+    // saved is in it; else null, and the person looks first: at theirs and mine, or, as new lines may be in it already, at the new
+    // version. `values`: what is to be saved.
+    // review: a save of lines counts as kept where the person wrote last, since this version, and it is as it was sent: a change of
+    // their own in another tab, while this save never came, looks the same
+    async function meet(id, values) {
+      const got = await readRecord(api.model, id)
+      const [now] = got.records
+      if (!now) {
+        unsure.value = { text: t('This record is gone, so what you typed cannot be saved. It stays here until you leave.') }
         return null
       }
-      return made.id ? made : null
+      if (form.id && !Object.keys(values).length) {
+        return showAndTell()
+      }
+      const inQuestion = [...new Set([...Object.keys(values), ...requests.sentFields()])] // also what was sent and has been put back since
+      const hasLines = inQuestion.some(isOne2many)
+      const inOrder = (name, value) => (fields[name].type === 'many2many' ? idsOf(value).sort((one, other) => one - other) : value)
+      const others = inQuestion.filter((name) => !isOne2many(name) && !sameValue(inOrder(name, now[name]), inOrder(name, form.values[name]), fields[name]))
+      const isMine = Boolean(now.write_uid) && now.write_uid.id === session.user?.uid
+      if (!others.length && (!hasLines || (isMine && requests.isWrittenSince(now) && requests.wasSent(values)))) {
+        return { id }
+      }
+      const who = (!isMine && now.write_uid?.name) || ''
+      const ofSave = who ? t('{0} saved this record since. It is not known whether your save was kept before that.', who) : t('This record was saved since it was shown here. It is not known whether that was this save.')
+      const message = isOfButton() ? lookFirst() : ofSave
+      if (hasLines) {
+        newer.value = { who, id }
+        unsure.value = { text: message, isSave: !isOfButton() }
+        return null
+      }
+      const typed = others.map((name) => [name, form.values[name], original[name] ?? null])
+      setId(id)
+      requests.see(got)
+      settleUnsure()
+      clash.value = { message, by: null, theirs: Object.fromEntries(others.map((name) => [name, copy(now[name])])) }
+      showRecord(got.records)
+      typed.forEach(([name, value, was]) => {
+        form.setValue(name, value)
+        if (!sameValue(value, was, fields[name])) {
+          original[name] = was // until the person has chosen, the server asks as it does of any save
+        }
+      })
+      return null
     }
-    // Saves the values. Gives null where the person is to do something about it first, and was told.
+    // Saves the values. Gives the record, or null where the person is to do something about it first, and was told.
     async function send(values) {
       const asked = anyway ? { lose_own_access: true } : {}
-      try {
-        if (!form.id) {
-          return await make({ values, context: { ...defaults, ...asked } }) // never what a link proposed: that is in `values`, as the person saved it
-        }
-        if (Object.keys(values).length || unsure.value?.isSave) {
+      if (!form.id) {
+        const made = await requests.create({ values, context: { ...defaults, ...asked } }) // never what a link proposed: that is in `values`, as the person saved it
+        unsure.value = made.id ? null : { text: t('This was not saved yet. Press Save again to save it.') }
+        return made.kept_before && !requests.wasSent(values) ? meet(made.id, values) : made.id && made
+      }
+      if (Object.keys(values).length || unsure.value?.isSave) {
+        try {
           await requests.write(form.id, { values, was: valuesAsShown(values, original, fields), ...(anyway ? { context: asked } : {}) })
+        } catch (problem) {
+          if (problem.kind !== 'OutOfDate' || !(requests.isInDoubt() || !problem.details.records.length)) {
+            throw problem
+          }
+          return meet(form.id, values)
         }
-        return {}
-      } catch (problem) {
-        if (problem.kind === 'OutOfDate' && (requests.isInDoubt() || !problem.details.records.length)) {
-          return lookAgain(problem, values)
-        }
-        if (requests.isInDoubt() && (problem.unanswered || problem.status >= 500)) {
-          unsure.value = { text: notKnown(), isSave: true }
-          return null
-        }
-        if (problem.kind === 'ChangedMeanwhile') {
-          showClash(problem)
-          return null
-        }
-        if (problem.kind !== 'LosesOwnAccess') {
-          throw problem
-        }
+      }
+      return { id: form.id }
+    }
+    // Shows why a save was not done, or may not have been, where the person is to settle that; any other problem goes on.
+    function tellOf(problem) {
+      if (requests.isInDoubt() && (problem.unanswered || problem.status >= 500)) {
+        unsure.value = { text: t('It is not known whether this was saved. Press Save to find out.'), isSave: true }
+      } else if (problem.kind === 'ChangedMeanwhile') {
+        showClash(problem)
+      } else if (problem.kind === 'LosesOwnAccess') {
         losing.value = problem.message
-        return null
+      } else {
+        throw problem
       }
     }
 
     // The model's own reactions to a change (its onchange methods): what they set is taken over,
     // then what they warned is shown. What a link proposed and the person left as it was is not told to the model, nor
     // changed by it: it goes to the server with Save alone.
-    let reacting = null // the last of them, while it is under way: saving waits for what it sets
+    let reacting = null // all of them that are under way: saving waits for what they set
     // Asks again for those no answer came to. Gives whether all are known now: without them the record would lack what the model sets.
     async function hearAgain() {
       const asks = [...form.unheard.values()]
       form.unheard.clear()
       await Promise.all(asks.map((ask) => ask()))
       return form.unheard.size === 0
+    }
+    // The record of a form that was a new one's has a form of its own.
+    async function goToRecord(id) {
+      leaving = true
+      await router.replace(routeOf(withRecord(props.trail, id), query))
     }
     async function keep() {
       setBusy(true)
@@ -370,24 +399,23 @@ export default {
       let saved = false
       let clashed = false
       await attempt(async () => {
-        const made = await send(changes())
+        const made = await send(changes()).catch(tellOf)
         if (!made) {
           clashed = !losing.value
           return
         }
-        const first = !form.id
-        form.id ||= goingOn ? 0 : made.id // should the person come back to this form, it is a new record's still, and finds the one it made
+        const before = form.id
+        setId(before || (goingOn ? 0 : made.id)) // should the person come back to this form, it is a new record's still, and finds the one it made
         fromLink.value.forEach((name) => chosen.add(name)) // the person saved it: it is theirs now
         fromLink.value = []
         if (goingOn) {
           // another screen comes
-        } else if (first && !inWindow) {
-          leaving = true
-          await router.replace(routeOf(withRecord(props.trail, made.id), query))
-        } else if (!made.isRead) {
+        } else if (!recordId && !inWindow) {
+          await goToRecord(made.id)
+        } else {
           await load()
           if (requests.isInDoubt() && !missing.value) { // what was typed stays, and Save goes on from there
-            form.id = first ? 0 : form.id
+            setId(before)
             unsure.value = { text: t('This was saved, but the record could not be read again, and nothing else was done. Press Save to read it.'), isSave: true }
             clashed = true
             return
@@ -444,11 +472,6 @@ export default {
         anyway = false
       })
     }
-    // The way to the record of that earlier save, which opens beside this form: what was typed here can be read meanwhile.
-    const placeOfEarlier = () => {
-      const id = earlier.value
-      return inWindow ? routeOf({ action: model, record: id, links: [], from: null }) : routeOf(standingOn(props.trail, id), query)
-    }
     // What the server said changed since this form was read: each field keeps what was typed here,
     // the panel shows theirs and mine, and the person chooses for each field or for all.
     const clashFields = computed(() => (clash.value ? Object.keys(clash.value.theirs) : []))
@@ -503,8 +526,10 @@ export default {
     // One screen back along the trail: the list, or the record this one was reached from.
     const back = () => router.push(wayBack(props.trail, depthOfTrail(props.trail) - 1, route.query))
 
+    // Asks before the form is left while it is not known what was kept.
+    const mayLeave = () => sure(t('Discard it? It is not known whether what you did here was kept.'), t('Discard'), true)
     async function discard() {
-      if (unsure.value && !(await sure(t('Discard it? It is not known whether what you did here was kept.'), t('Discard'), true))) {
+      if (requests.isUnanswered() && !(await mayLeave())) {
         return undefined
       }
       unsure.value = null
@@ -519,23 +544,27 @@ export default {
     }
 
     // Asks for something of the record as it was read, once. Gives null where the person is to look first, and was told: an earlier
-    // press may have done it, and the record is read again, or no answer came to this one.
-    async function askRecord(action, body) {
+    // press may have done it, and the record is read again, or no answer came to this one. Nothing can be typed or pressed meanwhile.
+    async function askRecord(what, body) {
+      setBusy(true)
       try {
-        const got = await requests.once(action, form.id, body)
+        if (leaving) { // a new record was saved first, and its own form stands in this one's place, which has not read it
+          requests.see(await readRecord(api.model, form.id))
+        }
+        const got = await requests.once(what, form.id, body)
         unsure.value = null
         return got
       } catch (problem) {
         if (problem.kind === 'OutOfDate') {
-          await load()
-          unsure.value = missing.value ? null : { text: lookFirst() }
-          return null
+          return showAndTell()
         }
-        if (!problem.unanswered || !requests.isInDoubt()) {
+        if (!problem.unanswered || !requests.isInDoubt() || leaving) { // that one shows no notice of this one's
           throw problem
         }
         unsure.value = { text: t('It is not known whether this was done. Press the same again to find out: it is not done twice.') }
         return null
+      } finally {
+        setBusy(false)
       }
     }
 
@@ -579,16 +608,16 @@ export default {
         router.push(routeOf(withRecord(props.trail, made.ids[0]), query))
       }
     }
-    async function runBound(action) {
-      const done = await attempt(() => askRecord('run_action', { action }))
-      if (done) {
-        followAction(done.result, opening())
-      }
-    }
     const settled = computed(() => Boolean(form.id) && !missing.value && !dirty.value && !form.busy)
 
     // The screen as it stands, for what a button or an action opens next.
     const opening = () => ({ trail: props.trail, id: form.id, query: route.query, reload: () => (onScreen.get(`${model},${form.id}`) || load)() })
+    async function runBound(id) {
+      const done = await attempt(() => askRecord('run_action', { action: id }))
+      if (done) {
+        followAction(done.result, opening())
+      }
+    }
     const gear = computed(() => [
       ...(settled.value ? [printing(model, form.documents, [form.id], screens.printers)] : []),
       {
@@ -662,19 +691,17 @@ export default {
         await OPENS.get(node.attrs.type)(node.attrs)
         return
       }
-      setBusy(true)
       const told = await attempt(() => askRecord(`call/${encodeURIComponent(node.attrs.name)}`))
       if (told === null) {
-        setBusy(false)
         return
       }
       if (told && pageIn(told.result)) {
+        setBusy(true) // until the other page is there
         if (!(await leaveFor(told.result))) {
           await load()
         }
         return
       }
-      setBusy(false)
       if (told && inWindow) {
         emit('done', told.result)
         return
@@ -703,7 +730,7 @@ export default {
     function onchange(name) {
       const asked = version.value
       form.unheard.delete(name)
-      reacting = reactions(model, form.id, form.values, fields, needed.filter((key) => chosen.has(key) || !fromLink.value.includes(key)), name).then(({ values, warning, unanswered }) => {
+      const heard = reactions(model, form.id, form.values, fields, needed.filter((key) => chosen.has(key) || !fromLink.value.includes(key)), name).then(({ values, warning, unanswered }) => {
         if (version.value === asked && unanswered) {
           form.unheard.set(name, () => onchange(name))
         } else if (version.value === asked) { // else the record was read again since: this is about what it was before
@@ -713,6 +740,7 @@ export default {
           showWarning(warning)
         }
       })
+      reacting = Promise.all([reacting, heard]).then(() => {})
       return reacting
     }
     // The records of the list this one was opened from: one before it and one after it, and from the last back to the first.
@@ -790,7 +818,15 @@ export default {
     // typed in is not saved, whatever it was given to start with; one a link filled in is asked about first, and so is one of which
     // it is not known what was kept. A record that is gone holds nobody.
     // The router stays for `false` alone, and a save that leaves the person a choice gives nothing.
-    const guard = async () => leaving || missing.value || !(dirty.value || unsure.value) || form.locked || Boolean(await (fromLink.value.length || unsure.value ? settleUnsaved(() => save(false)) : save(false)))
+    const guard = async () => {
+      if (leaving || missing.value) {
+        return true
+      }
+      if (!dirty.value || form.locked) {
+        return !requests.isUnanswered() || mayLeave()
+      }
+      return Boolean(await (fromLink.value.length || unsure.value ? settleUnsaved(() => save(false)) : save(false)))
+    }
     if (!inWindow) {
       onBeforeRouteLeave(guard)
       onBeforeRouteUpdate((to, from) => sameScreen(to, from) || guard()) // Back to the same address (sheets.js): the form stays, with what was typed
@@ -806,12 +842,17 @@ export default {
     // Puts the newer version in place of this one. What was typed here goes with it, so that is asked first.
     const showNewer = async () => {
       if (!dirty.value || (await sure(t('What you typed here and did not save is lost.'), t('Show the new version'), true))) {
-        await load()
+        const before = form.id
+        setId(before || newer.value.id)
+        await (recordId || inWindow ? load() : goToRecord(form.id))
+        if (requests.isInDoubt() && !missing.value) { // it could not be read: what was typed stays a new record's
+          setId(before)
+        }
       }
     }
 
-    expose({ dirty, form })
-    return { boxed, foot, ViewNode: partFor('FormNode', FormNode), keepAndClose, live: live.state, newer, showNewer, linkNote, accessNote, losing, saveAnyway, unsure, earlier, placeOfEarlier, clash, clashFields, keepMine, takeTheirs, keepAllMine, takeAllTheirs, arch, form, version, missing, dirty, title, may, state, gear, overflow, unsaved, inBar, placeOf, mayAdd, device, settled, save, discard, remove, back, another, around, place, step, formatNumber, t }
+    expose({ dirty: computed(() => dirty.value || Boolean(unsure.value)), form }) // a window asks before it closes over either
+    return { boxed, foot, ViewNode: partFor('FormNode', FormNode), keepAndClose, live: live.state, newer, showNewer, linkNote, accessNote, losing, saveAnyway, unsure, clash, clashFields, keepMine, takeTheirs, keepAllMine, takeAllTheirs, arch, form, version, missing, dirty, title, may, state, gear, overflow, unsaved, inBar, placeOf, mayAdd, device, settled, save, discard, remove, back, another, around, place, step, formatNumber, t }
   },
 }
 </script>
@@ -875,14 +916,7 @@ export default {
         </div>
       </div>
     </div></transition>
-    <transition name="news"><div v-if="unsure && unsure.text" class="newer" role="alert">
-      <div>
-        <div>{{ unsure.text }}</div>
-        <div v-for="one in unsure.typed" :key="one.label"><b>{{ one.label }}</b>{{ ' ' }}<FieldValue v-if="one.name" :field="screens.fields[one.name]" :value="one.value" :record="form.values" /><span v-else>{{ one.text }}</span></div>
-      </div>
-      <button v-if="!unsure.isSave" class="btn" type="button" @click="unsure = null">{{ t('I have seen it') }}</button>
-    </div></transition>
-    <transition name="news"><div v-if="earlier && !missing" class="newer" role="alert"><span>{{ t('Your earlier save went through. What you typed after it is not saved yet: open the record and add it.') }}</span><RouterLink class="btn primary" :to="placeOfEarlier()" target="_blank">{{ t('Open the record') }}</RouterLink></div></transition>
+    <transition name="news"><div v-if="unsure && !missing" class="newer" role="alert"><span>{{ unsure.text }}</span><button v-if="!unsure.isSave" class="btn" type="button" @click="unsure = null">{{ t('I have seen it') }}</button></div></transition>
     <transition name="news"><div v-if="linkNote" class="from-link newer" role="alert"><span>{{ linkNote }}</span></div></transition>
     <transition name="news"><div v-if="accessNote && !missing" class="losing-access newer" role="alert"><span>{{ accessNote }}</span></div></transition>
     <DialogBox v-if="losing" question :title="t('Take away your own access?')" @close="losing = ''">

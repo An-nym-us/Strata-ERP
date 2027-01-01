@@ -6,17 +6,16 @@
 #include "Strata/Model.h"
 #include "Strata/Server.h"
 #include "records/Environment.h"
-#include "server/ServerRequest.h"
 #include "storage/Store.h"
 #include "worlds/DatabaseRelay.h"
 #include "worlds/LoginWorld.h"
 #include "worlds/OfTest.h"
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
-#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -285,7 +284,7 @@ namespace
 
 	void StampTests()
 	{
-		Run("as read: a save with the stamp the record was read with is done, and the same again does nothing and says how the record is now", []
+		Run("as read: a save, of lines alone, with the stamp the record was read with is done, and the same again does nothing and says how the record is now", []
 		{
 			const FOnceWorld World;
 			const st_id Id = World.Order({"old"}).first;
@@ -295,7 +294,7 @@ namespace
 			}
 			const int64_t Before = World.Stamp(Id);
 			CHECK_EQ(World.Stamp(Id), Before); // reading changes nothing
-			const FJsonDoc Save{{"values", {{"line_ids", {FOnceWorld::Line("new")}}}}}; // of lines alone
+			const FJsonDoc Save{{"values", {{"line_ids", {FOnceWorld::Line("new")}}}}};
 			CHECK_EQ(World.Ask(Id, Before, "write", Save).Body, FJsonDoc({{"ok", true}}));
 			CHECK_EQ(CountOf("tonce.line"), int64_t{2});
 			const int64_t After = World.Stamp(Id);
@@ -453,6 +452,15 @@ namespace
 			{ Base::Write(Env["tonce.order"].Browse({Id}), Env.Vals({{"name", "Confirmed"}})); };
 			World.AskTwice(Id, "call/work");
 			CHECK_EQ(Heard, size_t{1});
+			// A few plain values of one record wait until the end, and are a change all the same.
+			const st_id Other = World.Order({}).first;
+			*GWork = [Other](const FEnv& Env)
+			{
+				const FRecordset Counted = Env["tonce.order"].Browse({Other});
+				Base::Write(Counted, Env.Vals({{"weight", Counted.Get("weight").AsFloat() + 1}}));
+			};
+			World.AskTwice(Id, "call/work");
+			CHECK_EQ(World.Read(Other).at("weight"), FJsonDoc(1.0));
 			const int64_t Read = World.Stamp(Id);
 			CHECK_EQ(World.Ask(Id, Read, "unlink").Status, 200);
 			FOnceWorld::CheckOutOfDate(World.Ask(Id, Read, "unlink"), 0); // gone is gone
@@ -470,6 +478,12 @@ namespace
 				throw FError("not this time");
 			};
 			CHECK_EQ(World.Ask(Id, Read, "call/work").Status, 422);
+			*GWork = [](const FEnv& Env)
+			{
+				MakeOrder(Env, "taken back");
+				FEnv(Env).Rollback();
+			};
+			CHECK_EQ(World.Ask(Id, Read, "call/work").Status, 200);
 			CHECK_EQ(World.Stamp(Id), Read);
 			CHECK_EQ(CountOf("tonce.order"), int64_t{1});
 		});
@@ -496,6 +510,41 @@ namespace
 			};
 			World.AskTwice(Id, "call/work");
 			CHECK_EQ(CountOf("tonce.order"), int64_t{3});
+			*GWork = [](const FEnv& Env)
+			{
+				FEnv(Env).Commit(); // of nothing yet
+				MakeOrder(Env, "after it");
+			};
+			World.AskTwice(Id, "call/work");
+			CHECK_EQ(CountOf("tonce.order"), int64_t{4});
+		});
+
+		Run("as read: what an app saved in the middle is not done again from the start where the rest clashes, and nobody is told that nothing was done", []
+		{
+			const FOnceWorld World;
+			const st_id Id = World.Order({}).first;
+			for (const bool bSaves : {false, true})
+			{
+				size_t Times = 0;
+				*GWork = [&](const FEnv& Env)
+				{
+					++Times;
+					MakeOrder(Env, "first half");
+					if (bSaves)
+					{
+						FEnv(Env).Commit();
+					}
+					throw FError(std::string(Core::RefusalWords("40001")));
+				};
+				const int64_t Read = World.Stamp(Id);
+				const int64_t Before = CountOf("tonce.order");
+				const FRemote Got = World.Ask(Id, Read, "call/work");
+				CHECK_EQ(Got.Status, bSaves ? 500 : 409);
+				CHECK_EQ(Got.Body.at("error").at("name"), FJsonDoc(bSaves ? "connection_lost" : "Clash"));
+				CHECK_EQ(Times == 1, bSaves);
+				CHECK_EQ(CountOf("tonce.order"), Before + static_cast<int64_t>(bSaves));
+				CHECK_EQ(World.Stamp(Id) == Read, !bSaves);
+			}
 		});
 
 		Run("as read: where somebody changes the record as the app takes back what it did, nothing more is done for the old stamp", []
@@ -508,10 +557,11 @@ namespace
 			const FOnceWorld World;
 			const st_id Id = World.Order({}).first;
 			std::thread Beside;
+			FRemote Theirs;
 			*GWork = [&](const FEnv& Env)
 			{
 				Beside = std::thread([&]
-				{ CHECK_EQ(On(World.Admin, "tonce.order", "write", {{"ids", {Id}}, {"values", {{"name", "Theirs"}}}}).Status, 200); });
+				{ Theirs = On(World.Admin, "tonce.order", "write", {{"ids", {Id}}, {"values", {{"name", "Theirs"}}}}); });
 				CHECK(Becomes([]
 				{ return SomeoneWaitsForALock(); }));
 				FEnv(Env).Rollback();
@@ -519,6 +569,12 @@ namespace
 			};
 			const FRemote Got = World.Ask(Id, World.Stamp(Id), "call/work");
 			Beside.join();
+			CHECK_EQ(Theirs.Status, 200);
+			if (Got.Status == 200)
+			{ // this one had the record back first, and theirs came after all of it
+				CHECK_EQ(CountOf("tonce.order"), int64_t{2});
+				return;
+			}
 			FOnceWorld::CheckOutOfDate(Got, 1);
 			CHECK_EQ(CountOf("tonce.order"), int64_t{1});
 		});
@@ -772,6 +828,11 @@ namespace
 					throw FError("taken back");
 				}));
 			});
+			MadeWhile([](const FEnv& Env)
+			{
+				MakeOrder(Env, "taken back");
+				FEnv(Env).Rollback();
+			});
 			// One that was made before the work that is taken back keeps it.
 			const std::string SaveId = World.NewId();
 			*GAfterMade = Once([](const FEnv& Env)
@@ -798,7 +859,7 @@ namespace
 			CHECK_EQ(World.Create(BareId, {{"name", "x"}}, "tonce.bare").Body, FOnceWorld::KeptBefore(Bare));
 			CHECK_EQ(CountOf("tonce.bare"), int64_t{1});
 			// Nor does it keep who wrote last: of a change only the stamp is told.
-			const FRemote Told = On(World.Sal, "tonce.bare", "write", {{"ids", {Bare.Body.at("id")}}, {"values", {{"name", "y"}}}, {"stamps", FJsonDoc::array({int64_t{1} << 40U})}});
+			const FRemote Told = On(World.Sal, "tonce.bare", "write", {{"ids", {Bare.Body.at("id")}}, {"values", {{"name", "y"}}}, {"stamps", FJsonDoc::array({int64_t{1'000'000'000'000}})}});
 			FOnceWorld::CheckOutOfDate(Told, 1);
 			CHECK_EQ(FOnceWorld::ToldOf(Told).at(0).size(), size_t{2});
 
