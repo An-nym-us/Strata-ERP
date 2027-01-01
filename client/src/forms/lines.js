@@ -8,12 +8,13 @@ import { findAll, walk } from '../views/xml.js'
 import { isCellEmpty } from '../views/views.js'
 
 // What the server is told of one line, { values, original, id, removed, beside }; null when there is nothing to tell. `beside`: the
-// names of values that were only read to show the others (the currency of an amount): nobody was asked for them.
-function commandOf(line, fields) {
+// names of values that were only read to show the others (the currency of an amount): nobody was asked for them. `wasSent` says of a
+// cell that a save which may have been kept gave it: it is sent then also where it was put back to what it was.
+function commandOf(line, fields, wasSent) {
   if (line.removed) {
     return line.id ? [2, line.id] : null
   }
-  const isChanged = ([key, value]) => fields[key] && !(line.beside || []).includes(key) && key !== 'id' && !fields[key].readonly && !isMany(fields[key]) && (!line.id || !sameValue(value, line.original[key], fields[key]))
+  const isChanged = ([key, value]) => fields[key] && !(line.beside || []).includes(key) && key !== 'id' && !fields[key].readonly && !isMany(fields[key]) && (!line.id || wasSent(key) || !sameValue(value, line.original[key], fields[key]))
   const changed = Object.fromEntries(Object.entries(line.values).filter(isChanged).map(([key, value]) => [key, toServer(value, fields[key])]))
   if (!line.id) {
     return [0, 0, changed]
@@ -22,8 +23,10 @@ function commandOf(line, fields) {
   return Object.keys(changed).length ? [1, line.id, changed] : null
 }
 
+const commandIn = (form, name, line) => commandOf(line, form.lineFields[name] || {}, (key) => form.wasSent?.(name, line.id, key))
+
 // What changed in the lines of the field `name` of a form, as the server takes it.
-export const lineCommands = (form, name) => (form.lines[name] || []).map((line) => commandOf(line, form.lineFields[name] || {})).filter(Boolean)
+export const lineCommands = (form, name) => (form.lines[name] || []).map((line) => commandIn(form, name, line)).filter(Boolean)
 
 // How many lines a field will have once the form is saved, also where some or all of them were not read.
 function countOf(form, name) {
@@ -40,7 +43,7 @@ const listsIn = (form, names) => requiredFields(form.values, form.fields, names,
 function typedLines(form, lists) {
   return lists.filter((list) => form.lineLists[list]).flatMap((list) => {
     const all = form.lineLists[list].columns()
-    return (form.lines[list] || []).filter((one) => !one.removed && commandOf(one, form.lineFields[list])).map((line) => {
+    return (form.lines[list] || []).filter((one) => !one.removed && commandIn(form, list, one)).map((line) => {
       const names = { ...line.values, parent: form.values }
       const canType = ({ name: key, field, node }) => Object.hasOwn(line.values, key) && field.type !== 'json' && !field.readonly && !holds(node.attrs.readonly, names)
       return { list, line, names, columns: all.filter((one) => !isCellEmpty(one, names) && canType(one)) }

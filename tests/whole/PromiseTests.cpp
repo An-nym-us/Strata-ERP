@@ -230,7 +230,9 @@ namespace
 		To.On(World.AsAdmin, "res.partner", "copy", {{"ids", {Ada}}});
 		To.On(World.AsAdmin, "res.partner", "unlink", {{"ids", {Ada}}});
 		const FJsonDoc SaveId = To.On(World.AsAdmin, "res.partner", "new_id", FJsonDoc::object()).value("id", FJsonDoc());
-		To.On(World.AsAdmin, "res.partner", "create", {{"values", {{"name", "Ada"}}}, {"save_id", SaveId}});
+		const st_id Kept = To.On(World.AsAdmin, "res.partner", "create", {{"values", {{"name", "Ada"}}}, {"save_id", SaveId}}).value("id", st_id{0});
+		// Sent again as a write, which finds the save kept by that id.
+		To.On(World.AsAdmin, "res.partner", "write", {{"ids", {Kept}}, {"values", {{"name", "Ada"}}}, {"save_id", FJsonDoc::array({{{"model", "res.partner"}, {"id", SaveId}}})}, {"again", true}});
 		To.On(World.AsAdmin, "project.task.type", "resequence", {{"ids", {World.Stages}}});
 		To.On(World.AsAdmin, "res.partner", "import", {{"fields", {"name"}}, {"rows", {{"Bob"}}}, {"mode", "test"}});
 		st_id Runs = 0;

@@ -2,6 +2,7 @@
 // save again by itself, with the same id, until one is answered or it has tried often enough (saving-once.js).
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
+import { inTurn } from '../src/shared/in-turn.js'
 import { mountForm } from './form-screen.js'
 import { doTimes, rememberValues, waitUntil } from './waiting.js'
 
@@ -65,17 +66,21 @@ const form = parseXml('<form><field name="name"/><field name="line_ids"/></form>
 const unanswered = () => Object.assign(new Error('no answer'), { unanswered: true })
 const refused = () => Object.assign(new Error('refused'), { unanswered: false })
 
-const keptBefore = () => ({ id: 5, ok: true, kept_before: true })
+const keptBefore = () => ({ id: 5, kept_before: true })
+const keptLines = () => ({ ok: true, kept_before: true, kept_models: ['line'] })
 
-// A server that ends each save with the next of `ends`, an error or an answer, null for one that goes well, and every later one well.
-function serverOf(ends, { ids = true } = {}) {
+// A server that ends each save with the next of `ends`, an error or an answer, null for one that goes well, and every later one well;
+// and so each reading with the next of its `reads`. `noIds`: why it gives no id for a save.
+function serverOf(ends, { noIds = null } = {}) {
+  const reads = []
   const calls = []
   let given = 0
   const model = async (of, action, body) => {
     calls.push([of, action, structuredClone(body)])
     if (action === 'new_id') {
-      if (!ids) {
-        throw refused()
+      const problem = noIds?.()
+      if (problem) {
+        throw problem
       }
       given += 1
       return { id: `id ${given}` }
@@ -88,15 +93,19 @@ function serverOf(ends, { ids = true } = {}) {
       return end
     }
     if (action === 'read') {
-      return { records: [{ id: 1, name: 'Old' }] }
+      const end = reads.shift()
+      if (end) {
+        throw end()
+      }
+      return { records: [{ id: body.ids[0], name: 'Old' }] }
     }
     return { values: {}, value: {}, warning: null }
   }
-  return { calls, model, asked: (what) => calls.filter(([, action]) => action === what).map(([of, , body]) => [of, body]) }
+  return { calls, model, reads, asked: (what) => calls.filter(([, action]) => action === what).map(([of, , body]) => [of, body]) }
 }
 
 // The form of a new record, or of record 1; `waits`: how long it waited before each further try, none of which takes time here.
-async function openForm(server, recordId) {
+async function openForm(server, recordId, inWindow = false) {
   const may = { create: true, write: true, unlink: true }
   const opened = await mountForm({
     model: 'm',
@@ -105,6 +114,7 @@ async function openForm(server, recordId) {
     action: null,
     trail: { action: 1, record: recordId || 'new', links: [], from: null },
     crumbs: [],
+    inWindow,
   }, server)
   const waits = []
   const busy = []
@@ -170,7 +180,7 @@ test('a refusal is not sent again, and the save that follows it has the same id'
 })
 
 test('without an id the save goes as it is and is sent once; the next one asks for an id again', async () => {
-  const server = serverOf([unanswered], { ids: false })
+  const server = serverOf([unanswered], { noIds: () => Object.assign(refused(), { status: 403 }) })
   const { app, state, form: open, waits } = await openForm(server)
   try {
     open.setValue('name', 'New')
@@ -213,31 +223,36 @@ test('new lines of a record that is there bring an id of their model, asked for 
   }
   globalThis.__form = { model: server.model }
   const saves = savesOfForm()
-  await doTimes(2, () => saves.send('m', 'write', { ids: [1] }, ['line']))
-  await saves.send('m', 'write', { ids: [1] }, [])
+  const save = async (made) => {
+    await saves.send('m', 'write', { values: {} }, made)
+    saves.forget() // as the form does once it was read again
+  }
+  await doTimes(2, () => save(['line']))
+  await save([])
   assert.deepEqual(server.asked('new_id'), [['line', {}], ['line', {}]])
   assert.deepEqual(server.asked('write').map(([, body]) => body), [
-    { ids: [1], save_id: { model: 'line', id: 'id 1' } },
-    { ids: [1], save_id: { model: 'line', id: 'id 1' }, again: true },
-    { ids: [1], save_id: { model: 'line', id: 'id 2' } },
-    { ids: [1] },
+    { values: {}, save_id: [{ model: 'line', id: 'id 1' }] },
+    { values: {}, save_id: [{ model: 'line', id: 'id 1' }], again: true },
+    { values: {}, save_id: [{ model: 'line', id: 'id 2' }] },
+    { values: {} },
   ])
   assert.deepEqual(waits, [1000])
 })
 
-test('a save no answer came to keeps its id while it still makes a line of that model, and until it is given up', async () => {
-  const server = serverOf([refused, refused, refused])
+test('a save that was refused was not kept: the next one brings an id of its own first lines alone, the same for each model', async () => {
+  const server = serverOf(Array(5).fill(refused))
   globalThis.__form = { model: server.model }
   const saves = savesOfForm()
   const idAfter = async (made) => {
-    await saves.send('m', 'write', { ids: [1] }, made).catch(() => null)
+    await saves.send('m', 'write', { values: {} }, made).catch(() => null)
     return server.asked('write').at(-1)[1].save_id
   }
-  assert.deepEqual(await idAfter(['line']), { model: 'line', id: 'id 1' })
-  assert.deepEqual(await idAfter(['note', 'line']), { model: 'line', id: 'id 1' }, 'another list has a new line as well')
-  assert.deepEqual(await idAfter(['note']), { model: 'note', id: 'id 2' })
+  assert.deepEqual(await idAfter(['line']), [{ model: 'line', id: 'id 1' }])
+  assert.deepEqual(await idAfter(['note', 'line']), [{ model: 'note', id: 'id 2' }])
+  assert.deepEqual(await idAfter(['line', 'note']), [{ model: 'line', id: 'id 1' }])
+  assert.equal(await idAfter([]), undefined)
   saves.forget()
-  assert.deepEqual(await idAfter(['note']), { model: 'note', id: 'id 3' })
+  assert.deepEqual(await idAfter(['note']), [{ model: 'note', id: 'id 3' }])
 })
 
 test('once what was typed is discarded, the next save is another one', async () => {
@@ -262,6 +277,7 @@ function typeLines(open, names) {
   open.lineFields.line_ids = { name: fields.name }
   open.lines.line_ids = names.map((name) => ({ key: name, id: 0, values: { name }, original: {}, removed: false }))
 }
+const namesOfLines = (open) => open.lines.line_ids.map(({ values }) => values.name)
 
 test('a save that was kept before counts as any other where the form has the same values still', async () => {
   const server = serverOf([...SIX, keptBefore])
@@ -275,12 +291,15 @@ test('a save that was kept before counts as any other where the form has the sam
   } finally {
     app.unmount()
   }
-  const changing = serverOf([unanswered, keptBefore])
+  const changing = serverOf([...SIX, keptLines])
   const changed = await openForm(changing, 1)
   try {
+    changed.form.setValue('name', 'New')
+    changed.form.setValue('name', 'Old') // put back before anything was sent: no value of the save
     typeLines(changed.form, ['one'])
+    await changed.state.save()
     assert.equal(await changed.state.save(), true)
-    assert.deepEqual(changing.asked('write').map(([, body]) => [body.values, body.save_id]), Array(2).fill([{ line_ids: [[0, 0, { name: 'one' }]] }, { model: 'line', id: 'id 1' }]))
+    assert.deepEqual(changing.asked('write').map(([, body]) => [body.values, body.save_id]), Array(7).fill([{ line_ids: [[0, 0, { name: 'one' }]] }, [{ model: 'line', id: 'id 1' }]]))
     assert.equal(changed.state.earlier, null)
     assert.deepEqual(changed.form.lines, {}, 'read again')
   } finally {
@@ -315,7 +334,7 @@ test('what was typed after a save that was kept stays in the form, which says so
 })
 
 test('what was typed after a save that was kept stays in the form, which says so and sends it no more: new lines', async () => {
-  const server = serverOf([...SIX, keptBefore])
+  const server = serverOf([...SIX, keptLines])
   const { app, state, form: open } = await openForm(server, 1)
   try {
     typeLines(open, ['one'])
@@ -323,7 +342,7 @@ test('what was typed after a save that was kept stays in the form, which says so
     typeLines(open, ['one', 'two'])
     const sent = server.asked('write').length
     assert.equal(await state.save(), undefined)
-    assert.deepEqual(open.lines.line_ids.map(({ values }) => values.name), ['one', 'two'])
+    assert.deepEqual(namesOfLines(open), ['one', 'two'])
     assert.deepEqual(state.placeOfEarlier(), { name: 'action', params: { action: '1', trail: ['1'] }, query: {} })
     assert.equal(await state.save(), undefined)
     assert.equal(server.asked('write').length, sent + 1)
@@ -393,25 +412,220 @@ function savesAlone(server) {
   return savesOfForm()
 }
 
-test('a save whose new lines were taken out since still asks by their id whether it was kept, whatever else it makes', async () => {
+test('a save whose new lines were taken out since still asks by their id whether it was kept, beside that of what it makes', async () => {
   const askedAfter = async (made) => {
-    const server = serverOf([...SIX, keptBefore])
+    const server = serverOf([...SIX, keptLines])
     const saves = savesAlone(server)
     await assert.rejects(saves.send('m', 'write', { values: { line_ids: [[0, 0, {}]], name: 'New' } }, ['line', 'note']), { unanswered: true })
-    await assert.rejects(saves.send('m', 'write', { values: { name: 'New' } }, made), { kept: keptBefore() })
+    await assert.rejects(saves.send('m', 'write', { values: { name: 'New' } }, made), { kept: keptLines() })
     return server.asked('write').at(-1)[1]
   }
-  const body = { values: { name: 'New' }, save_id: { model: 'line', id: 'id 1' }, again: true }
-  assert.deepEqual([await askedAfter([]), await askedAfter(['note'])], [body, body])
+  const body = { values: { name: 'New' }, save_id: [{ model: 'line', id: 'id 1' }], again: true }
+  assert.deepEqual(await askedAfter([]), body)
+  assert.deepEqual(await askedAfter(['note']), { ...body, save_id: [...body.save_id, { model: 'note', id: 'id 2' }] })
 })
 
 test('an id that came with one save\'s values alone speaks for them, whatever was sent before it', async () => {
-  const server = serverOf([...SIX, unanswered, keptBefore])
+  const server = serverOf([...SIX, unanswered, keptLines])
   const saves = savesAlone(server)
   await assert.rejects(saves.send('m', 'write', { values: { name: 'New' } }, []), { unanswered: true })
   const values = { name: 'New', line_ids: [[0, 0, {}]] }
-  assert.deepEqual(await saves.send('m', 'write', { values }, ['line']), keptBefore())
-  assert.deepEqual(server.asked('write').at(-1)[1], { values, save_id: { model: 'line', id: 'id 1' }, again: true })
+  assert.deepEqual(await saves.send('m', 'write', { values }, ['line']), keptLines())
+  assert.deepEqual(server.asked('write').at(-1)[1], { values, save_id: [{ model: 'line', id: 'id 1' }], again: true })
+})
+
+// A server that keeps saves as Strata does, by their ids, each save making one line: { model: what the line says }. `ends` says of each
+// time it is asked whether what was asked is lost ('lost') or only its answer ('cut'); later ones are answered.
+function keepingServer(ends) {
+  const there = new Set()
+  const saved = []
+  let given = 0
+  const answerTo = ({ values, save_id: named }) => {
+    const found = named.filter(({ id }) => there.has(id))
+    if (found.length) {
+      return { ok: true, kept_before: true, kept_models: found.map((one) => one.model) }
+    }
+    const [[made, says]] = Object.entries(values)
+    saved.push(says)
+    named.filter((one) => one.model === made).forEach((one) => there.add(one.id))
+    return { ok: true }
+  }
+  const model = async (_of, action, body) => {
+    if (action === 'new_id') {
+      given += 1
+      return { id: given }
+    }
+    const end = ends.shift()
+    const answer = end === 'lost' ? null : answerTo(body)
+    if (end) {
+      throw unanswered()
+    }
+    return answer
+  }
+  return { model, saved }
+}
+
+// What becomes of a save and its five further tries: all are lost, the first is kept, or a later one is.
+const FATES = [Array(6).fill('lost'), Array(6).fill('cut'), ['lost', 'lost', 'cut', 'lost', 'cut', 'cut']]
+
+test('of three saves with other lines each time, whatever becomes of each, one is kept, once, and the page knows whether it was the last', async () => {
+  const every = [['line', 'note', 'task'], ['line', 'note', 'line']].flatMap((models) => FATES.flatMap((one) => FATES.flatMap((two) => FATES.map((three) => ({ models, ends: [one, two, three] })))))
+  await inTurn(every, async ({ models, ends }) => {
+    const server = keepingServer(ends.flat())
+    const saves = savesAlone(server)
+    const save = (at) => saves.send('m', 'write', { values: { [models[at]]: at } }, [models[at]])
+    await doTimes(3, (at) => assert.rejects(save(at), { unanswered: true }))
+    const keptAt = ends.findIndex((one) => one.includes('cut'))
+    const pressed = await save(2).then(() => 'goes on', (problem) => (problem.kept ? 'is told' : problem.message))
+    assert.deepEqual(server.saved, [keptAt < 0 ? 2 : keptAt], 'each line once, and those of one save alone')
+    // Where the same model came again, its id speaks for two saves: the person is told then also where it was the last one.
+    const isKnown = keptAt < 0 || (keptAt === 2 && models[2] === 'task')
+    assert.equal(pressed, isKnown ? 'goes on' : 'is told')
+  })
+})
+
+test('the ids of all saves that may have been kept go along, one for each model, and the same model keeps its own', async () => {
+  const server = serverOf(Array(24).fill(unanswered))
+  const saves = savesAlone(server)
+  await inTurn(['line', 'note', 'task', 'line'], (one) => assert.rejects(saves.send('m', 'write', { values: {} }, [one]), { unanswered: true }))
+  const ids = ['line', 'note', 'task'].map((one, at) => ({ model: one, id: `id ${at + 1}` }))
+  const sent = server.asked('write').map(([, body]) => body.save_id)
+  assert.deepEqual([0, 5, 6, 12, 18, 23].map((at) => sent[at]), [ids.slice(0, 1), ids.slice(0, 1), ids.slice(0, 2), ids, ids, ids])
+})
+
+test('where no answer came to the question for an id, or the server was busy or failed, nothing is sent: pressing Save asks again', async () => {
+  const noIds = [unanswered(), ...[429, 500, 503].map((status) => Object.assign(refused(), { status }))]
+  const server = serverOf([], { noIds: () => noIds.shift() })
+  const saves = savesAlone(server)
+  const save = () => saves.send('m', 'write', { values: {} }, ['line'])
+  await inTurn([...noIds], (problem) => assert.rejects(save(), problem))
+  assert.deepEqual(server.asked('write'), [])
+  await save()
+  assert.deepEqual(server.asked('write'), [['m', { values: {}, save_id: [{ model: 'line', id: 'id 1' }] }]])
+})
+
+// A form in which one save was answered well and the record could not be read again after it.
+async function savedUnread(server, recordId, type) {
+  const opened = await openForm(server, recordId, true)
+  server.reads.push(unanswered)
+  type(opened.form)
+  assert.equal(await opened.state.save(), undefined, 'the form does not show yet what was kept')
+  assert.equal(opened.state.dirty, true)
+  return opened
+}
+const savesSent = (server) => server.asked('create').length + server.asked('write').length
+
+test('a record that could not be read after its save was answered: Save with the same values goes on to reading it', async () => {
+  const typed = [[null, (open) => open.setValue('name', 'New')], [1, (open) => typeLines(open, ['one'])]]
+  await inTurn(typed, async ([recordId, type]) => {
+    const server = serverOf([])
+    const { app, state, form: open } = await savedUnread(server, recordId, type)
+    try {
+      assert.equal(savesSent(server), 1)
+      assert.equal(await state.save(), true)
+      assert.equal(savesSent(server), 1, 'nothing is made twice')
+      assert.deepEqual([state.dirty, state.earlier, open.values.name, open.lines], [false, null, 'Old', {}], 'read again')
+      open.setValue('name', 'Newer')
+      assert.equal(await state.save(), true, 'a save of its own')
+      assert.deepEqual(server.asked('write').at(-1)[1], { ids: [recordId || 5], values: { name: 'Newer' }, was: { name: 'Old' } })
+    } finally {
+      app.unmount()
+    }
+  })
+})
+
+test('a record that could not be read after its save was answered: with other values the person is told, and nothing is sent', async () => {
+  const typed = [
+    [null, (open, name) => open.setValue('name', name)],
+    [1, (open, name) => typeLines(open, [name])],
+  ]
+  await inTurn(typed, async ([recordId, type]) => {
+    const server = serverOf([])
+    const { app, state, form: open } = await savedUnread(server, recordId, (one) => type(one, 'one'))
+    try {
+      type(open, 'two')
+      assert.equal(await state.save(), undefined)
+      assert.ok(state.earlier)
+      assert.deepEqual(state.placeOfEarlier(), { name: 'action', params: { action: 'm', trail: [String(recordId || 5)] }, query: {} })
+      assert.equal(recordId ? namesOfLines(open)[0] : open.values.name, 'two', 'what was typed stays')
+      assert.equal(savesSent(server), 1)
+    } finally {
+      app.unmount()
+    }
+  })
+})
+
+test('a new record saved by leaving, and the form come back to before the other screen was there: the way leads to that record', async () => {
+  const server = serverOf([])
+  const { app, state, form: open } = await openForm(server)
+  try {
+    open.setValue('name', 'New')
+    assert.equal(await globalThis.__form.leave(), true)
+    open.setValue('name', 'Newer')
+    assert.equal(await state.save(), undefined)
+    assert.deepEqual(state.placeOfEarlier(), { name: 'action', params: { action: '1', trail: ['5'] }, query: {} })
+    assert.equal(savesSent(server), 1)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('once it was read again the form is as it was read, also where its first field was sent and nothing was typed', async () => {
+  const server = serverOf([])
+  const { app, state, form: open } = await openForm(server, null, true)
+  try {
+    open.values.name = 'New' // as a model's own reaction sets it while the form opens
+    assert.equal(await state.save(), true)
+    assert.deepEqual([server.asked('create')[0][1].values, open.touched, state.dirty], [{ name: 'New' }, 0, false])
+  } finally {
+    app.unmount()
+  }
+})
+
+test('a changed field whose record could not be read after its save may be changed further: it is sent saying that it came before', async () => {
+  const server = serverOf([])
+  const { app, state, form: open } = await savedUnread(server, 1, (one) => one.setValue('name', 'New'))
+  try {
+    open.setValue('name', 'Old')
+    assert.equal(await state.save(), true)
+    assert.deepEqual(server.asked('write').at(-1)[1], { ids: [1], values: { name: 'Old' }, was: { name: 'Old' }, again: true })
+  } finally {
+    app.unmount()
+  }
+})
+
+test('a cell of a line put back to what it was, after a save no answer came to, is sent as a change', async () => {
+  const server = serverOf([...SIX])
+  const { app, state, form: open } = await openForm(server, 1)
+  try {
+    open.lineFields.line_ids = { name: fields.name }
+    open.lines.line_ids = [{ key: 'a', id: 7, values: { name: 'b' }, original: { name: 'a' }, removed: false }]
+    await state.save()
+    open.lines.line_ids[0].values.name = 'a'
+    assert.equal(state.dirty, true)
+    assert.equal(await state.save(), true)
+    assert.deepEqual(server.asked('write').at(-1)[1].values, { line_ids: [[1, 7, { name: 'a' }]] })
+    assert.equal(server.asked('write').at(-1)[1].again, true)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('a new line taken out after a save no answer came to: the form is not as it was read, and Save asks whether it was kept', async () => {
+  const server = serverOf([...SIX, keptLines])
+  const { app, state, form: open } = await openForm(server, 1)
+  try {
+    typeLines(open, ['one'])
+    await state.save()
+    typeLines(open, [])
+    assert.equal(state.dirty, true)
+    assert.equal(await state.save(), undefined)
+    assert.ok(state.earlier)
+    const [, body] = server.asked('write').at(-1)
+    assert.deepEqual([body.values, body.save_id], [{}, [{ model: 'line', id: 'id 1' }]])
+  } finally {
+    app.unmount()
+  }
 })
 
 test('the models of a save\'s new lines are found among its lists of lines alone', () => {

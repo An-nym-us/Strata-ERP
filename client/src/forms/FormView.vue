@@ -31,7 +31,7 @@ import { t } from '../shared/texts.js'
 import { questions } from '../shared/newest.js'
 import { partFor } from '../shared/own-parts.js'
 import { valuesAsShown } from '../shared/shown-values.js'
-import { depthOfTrail, listOf, madeHere, routeOf, sameScreen, startsWith, typedBefore, wayBack, withLink, withRecord } from '../shared/trail.js'
+import { depthOfTrail, listOf, madeHere, routeOf, sameScreen, standingOn, startsWith, typedBefore, wayBack, withLink, withRecord } from '../shared/trail.js'
 import { fieldNames, offered } from '../views/views.js'
 import { findAll } from '../views/xml.js'
 import { givenForLife } from '../shared/for-life.js'
@@ -87,8 +87,10 @@ export default {
     // A save the server refused because somebody saved since: { message, by, theirs: { field: value } }.
     // The fields keep what was typed here until the person chooses theirs or mine for each.
     const clash = ref(null)
-    // The answer that told of it: a save no answer had come to was kept, and the form has other values by now. They stay in it.
+    // The answer that told of it: an earlier save was kept, and the form has other values by now. They stay in it.
     const earlier = ref(null)
+    const saves = savesOfForm()
+    onBeforeUnmount(saves.stop)
     const live = useLive()
     let leaving = false
     const may = offered(arch, screens.may) // what the user may do with these records, and the form offers
@@ -110,6 +112,7 @@ export default {
       lines: {}, // one2many field -> [{ key, id, values, original, removed }]
       lineFields: {}, // one2many field -> the fields of its lines
       lineLists: markRaw({}), // one2many field -> { columns(), canAdd() }: what its list shows, and whether a line can be added (X2manyList.vue)
+      wasSent: saves.wasSent, // for its lines (lines.js)
       lacking: null, // the empty cell of a line that held up the last save: { list, key, column, label } (lines.js)
       waits: markRaw(new Set()), // what saving waits for: files on their way, asked by calling each
       inWindow,
@@ -146,16 +149,16 @@ export default {
       return fields[name].type === 'one2many'
     }
 
-    const saves = savesOfForm()
-    onBeforeUnmount(saves.stop)
-    // A field of a record that is there which was put back to what it was, after a save that may have been kept: a change all the same.
-    const isPutBack = (name) => Boolean(form.id) && saves.isUnsure() && chosen.has(name)
+    // A record just made is a new one still until it was read: pressing Save then asks for the same save once more.
+    const isNew = () => !form.id || saves.isMade()
+    // What a save gave that may have been kept is a change until the form was read again, also where it was put back to what it was.
+    // The values are looked at first: a reading changes them, and this is then worked out anew, which `saves` alone would not bring about.
     const dirty = computed(() => {
       void form.touched
-      if (names.some((name) => !isOne2many(name) && (isPutBack(name) || !sameValue(form.values[name], (form.id ? original : begun)[name], fields[name])))) {
+      if (names.some((name) => !isOne2many(name) && (!sameValue(form.values[name], (isNew() ? begun : original)[name], fields[name]) || saves.wasSent(name)))) {
         return true
       }
-      return Object.keys(form.lines).some((name) => lineCommands(form, name).length > 0)
+      return Object.keys(form.lines).some((name) => lineCommands(form, name).length > 0 || saves.wasSent(name))
     })
     // What the record is called: its name, or else the first text the form shows of it. A mark alone ("/", before a number is given) is no name.
     const title = computed(() => {
@@ -187,6 +190,7 @@ export default {
           }
           if (got.records.length === 0) {
             missing.value = true
+            saves.forget()
             return
           }
           if (dirty.value && !wasTyped) {
@@ -235,7 +239,7 @@ export default {
 
     function changes() {
       const lines = names.filter(isOne2many).map((name) => [name, lineCommands(form, name)])
-      return { ...changedValues(form.values, original, fields, names, new Set(form.id ? names.filter(isPutBack) : [...chosen, ...fromLink.value])), ...Object.fromEntries(lines.filter(([, commands]) => commands.length)) }
+      return { ...changedValues(form.values, original, fields, names, new Set(isNew() ? [...chosen, ...fromLink.value] : names.filter((name) => saves.wasSent(name)))), ...Object.fromEntries(lines.filter(([, commands]) => commands.length)) }
     }
 
     // One save at a time: a second press, or leaving while one is under way, waits for that one, so
@@ -255,10 +259,10 @@ export default {
     async function send(values) {
       const asked = anyway ? { lose_own_access: true } : {}
       try {
-        if (!form.id) {
+        if (isNew()) {
           return await saves.send(model, 'create', { values, context: { ...defaults, ...asked } }, [model]) // never what a link proposed: that is in `values`, as the person saved it
         }
-        if (Object.keys(values).length) {
+        if (Object.keys(values).length || saves.isUnread()) { // nothing any more, where new lines were taken out since: whether they were kept is asked
           await saves.send(model, 'write', { ids: [form.id], values, was: valuesAsShown(values, original, fields), ...(anyway ? { context: asked } : {}) }, modelsOfNewLines(values, fields))
         }
         return {}
@@ -320,7 +324,8 @@ export default {
         }
         const first = !form.id
         form.id ||= made.id
-        fromLink.value = [] // the person saved it: it is theirs now
+        fromLink.value.forEach((name) => chosen.add(name)) // the person saved it: it is theirs now
+        fromLink.value = []
         if (goingOn) {
           // another screen comes
         } else if (first && !inWindow) {
@@ -328,6 +333,7 @@ export default {
           await router.replace(routeOf(withRecord(props.trail, made.id), query))
         } else {
           await load()
+          clashed = saves.isUnread() // it could not be read again: what was typed stays, and Save goes on from there
         }
         saved = true
         accessNote.value = ''
@@ -383,7 +389,7 @@ export default {
     // The way to the record of that earlier save, which opens beside this form: what was typed here can be read meanwhile.
     const placeOfEarlier = () => {
       const id = form.id || earlier.value.id
-      return inWindow ? routeOf({ action: model, record: id, links: [], from: null }) : routeOf(form.id ? props.trail : withRecord(props.trail, id), query)
+      return inWindow ? routeOf({ action: model, record: id, links: [], from: null }) : routeOf(standingOn(props.trail, id), query)
     }
     // What the server said changed since this form was read: each field keeps what was typed here,
     // the panel shows theirs and mine, and the person chooses for each field or for all.

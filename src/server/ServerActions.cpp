@@ -27,6 +27,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -309,62 +310,94 @@ namespace Strata::Server
 			return "a save of " + Model.NameText + " by user " + std::to_string(ClientRequest.Env()->Who.Uid);
 		}
 
+		// The id new_id sealed for this person and this model.
+		st_id OpenedSaveId(const FRequest& ClientRequest, const FModelClass& Model, const FJson& Sealed)
+		{
+			try
+			{
+				return Core::WholeNumber(Core::OpenSecret(SaveIdPurpose(ClientRequest, Model), Sealed.is_string() ? Sealed.get<std::string>() : "")).value_or(0);
+			}
+			catch (const FError&)
+			{
+				RefuseRequest(400, "\"save_id\" is what new_id answered to this person, for this model");
+			}
+		}
+
 		// A save that may be asked twice, as the page cannot know whether the save was lost or only its answer. While this lives,
-		// the first record of `Model` that is made gets the id the save was given. `Sealed`: as new_id answered it; null: none.
+		// the first record that is made of each model named gets the id given for it. `Named`: [{"model", "id": as new_id answered it}],
+		// those of this save and of earlier ones that may have been kept: where one of them is there, one of those saves was.
 		// review: the first record of the model has the id. Where an app's own create makes another one before, that is not the one
 		// that was answered: asked again, the save is kept once all the same, but the answer names the other one
 		class FSaveOnce
 		{
 		public:
-			FSaveOnce(const FRequest& ClientRequest, const FModelClass& Model, const FJson& Sealed)
+			FSaveOnce(const FRequest& ClientRequest, const FJson& Named)
 				: Env(RequirePointed(ClientRequest.Env()))
 			{
-				if (Sealed.is_null())
+				if (!Named.is_array())
 				{
-					return;
+					RefuseRequest(400, R"("save_id" is a list of models, each with what new_id answered for it: [{"model": ..., "id": ...}])");
 				}
-				try
+				std::vector<Core::FSaveId> Ids;
+				for (const FJson& One : Named)
 				{
-					Id = Core::WholeNumber(Core::OpenSecret(SaveIdPurpose(ClientRequest, Model), Sealed.is_string() ? Sealed.get<std::string>() : "")).value_or(0);
+					const FModelClass& Model = *FindModel(ClientRequest, One.at("model").get<std::string>());
+					if (std::ranges::find(Ids, &Model, &Core::FSaveId::Model) != Ids.end())
+					{
+						RefuseRequest(400, "\"save_id\" names each model once");
+					}
+					Ids.push_back({.Model = &Model, .Id = OpenedSaveId(ClientRequest, Model, One.at("id")), .UsedAfter = 0, .bUsed = false});
 				}
-				catch (const FError&)
+				// The same save under way elsewhere is waited for: what it changed would else look like somebody else's change. All
+				// wait in one order, so that no two wait for each other, and nothing is looked for before all of them are held.
+				std::ranges::stable_sort(Ids, {}, [](const Core::FSaveId& One)
+				{ return std::tie(One.Model->Table, One.Id); });
+				for (const Core::FSaveId& One : Ids)
 				{
-					RefuseRequest(400, "\"save_id\" is what new_id answered to this person, for this model");
+					Env.Store().LockKey("save " + One.Model->Table + " " + std::to_string(One.Id)); // access: a name, and no record
 				}
-				std::vector<FStoreTerm> Own{{.Column = "id", .OperatorCode = ST_EQ, .Value = Core::FVal::OfInt(Id)}};
-				if (Model.CreateUidSlot >= 0) // a model may keep no note of who made a record
+				for (const Core::FSaveId& One : Ids)
 				{
-					Own.push_back({.Column = "create_uid", .OperatorCode = ST_EQ, .Value = Core::FVal::OfInt(Env.Who.Uid)});
+					if (IsThere(One))
+					{
+						KeptModels.push_back(One.Model->NameText);
+					}
 				}
-				// The same save under way elsewhere is waited for: what it changed would else look like somebody else's change.
-				// access: the seal says that the id was given to this person, and the record is one they made
-				Env.Store().LockKey("save " + Model.Table + " " + std::to_string(Id));
-				bKept = !Env.Store().Search(Model.Table, Own, FStorePage{}).empty();
-				Env.SaveId = {.Model = &Model, .Id = Id, .UsedAfter = 0, .bUsed = false};
+				Env.SaveIds = std::move(Ids);
 			}
 			~FSaveOnce()
 			{
-				Env.SaveId = {}; // a batch goes on with the same environment
+				Env.SaveIds.clear(); // a batch goes on with the same environment
 			}
 			FSaveOnce(const FSaveOnce&) = delete;
 			FSaveOnce& operator=(const FSaveOnce&) = delete;
 			FSaveOnce(FSaveOnce&&) = delete;
 			FSaveOnce& operator=(FSaveOnce&&) = delete;
 
-			// All of it was kept when it was asked before: nothing is left to do.
+			// All of it, or of an earlier one, was kept when it was asked before: nothing is done now.
 			[[nodiscard]] bool WasKept() const noexcept
 			{
-				return bKept;
+				return !KeptModels.empty();
 			}
-			[[nodiscard]] st_id KeptId() const noexcept
+			// The models whose ids are there.
+			[[nodiscard]] const FJson& ModelsKept() const noexcept
 			{
-				return Id;
+				return KeptModels;
 			}
 
 		private:
+			[[nodiscard]] bool IsThere(const Core::FSaveId& One) const
+			{
+				std::vector<FStoreTerm> Own{{.Column = "id", .OperatorCode = ST_EQ, .Value = Core::FVal::OfInt(One.Id)}};
+				if (One.Model->CreateUidSlot >= 0) // a model may keep no note of who made a record
+				{
+					Own.push_back({.Column = "create_uid", .OperatorCode = ST_EQ, .Value = Core::FVal::OfInt(Env.Who.Uid)});
+				}
+				// access: the seal says that the id was given to this person, and the record is one they made
+				return !Env.Store().Search(One.Model->Table, Own, FStorePage{}).empty();
+			}
 			Core::FEnv& Env;
-			st_id Id = 0;
-			bool bKept = false;
+			FJson KeptModels = FJson::array();
 		};
 
 		// The values of a save that is asked again, without the commands to delete lines that are gone: they went the first time.
@@ -532,10 +565,15 @@ namespace Strata::Server
 			Out["ids"] = std::move(Ids);
 			return Out;
 		}
-		const FSaveOnce Once(ClientRequest, RequirePointed(Model), In.value("save_id", FJson()));
+		FJson Named = FJson::array();
+		if (const FJson Sealed = In.value("save_id", FJson()); !Sealed.is_null())
+		{
+			Named.push_back({{"model", RequirePointed(Model).NameText}, {"id", Sealed}});
+		}
+		const FSaveOnce Once(ClientRequest, Named);
 		if (Once.WasKept())
 		{
-			Out["id"] = Once.KeptId();
+			Out["id"] = ClientRequest.Env()->SaveIds.front().Id;
 			Out["kept_before"] = true;
 			return Out;
 		}
@@ -570,12 +608,12 @@ namespace Strata::Server
 		{
 			RefuseRequest(400, "\"values\" is missing: the field values to change");
 		}
-		const bool bMakesLines = In.contains("save_id"); // which are of the model it names
-		const FSaveOnce Once(ClientRequest, bMakesLines ? *FindModel(ClientRequest, In["save_id"].at("model").get<std::string>()) : RequirePointed(Model), bMakesLines ? In["save_id"].at("id") : FJson());
+		const FSaveOnce Once(ClientRequest, In.value("save_id", FJson::array()));
 		if (Once.WasKept())
 		{
 			Out["ok"] = true;
 			Out["kept_before"] = true;
+			Out["kept_models"] = Once.ModelsKept();
 			return Out;
 		}
 		const bool bAgain = In.value("again", false);

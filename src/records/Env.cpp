@@ -334,7 +334,10 @@ namespace Strata::Core
 			CreatedInBatch->ForgetSince(Savepoint);
 		}
 		KeptOut.ForgetSince(Savepoint);
-		SaveId.bUsed = SaveId.bUsed && SaveId.UsedAfter < Savepoint; // else the record that had it is gone, and the next one gets it
+		for (FSaveId& One : SaveIds)
+		{
+			One.bUsed = One.bUsed && One.UsedAfter < Savepoint; // else the record that had it is gone, and the next one gets it
+		}
 		AfterCommit.TakeBackBytesSince(Savepoint);
 		ForgetWork();
 		Forget();

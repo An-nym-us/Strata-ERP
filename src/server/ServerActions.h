@@ -46,8 +46,10 @@ namespace Strata::Server
 	// not made again, whatever values it brings now: beside the answer stands "kept_before": true, here and in DoWrite.
 	FJson DoCreate(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
-	// The same values for several records, or, as "each", its own for each of them: all of it or nothing. A save that makes lines
-	// may bring "save_id": {"model": theirs, "id": ...}; one that makes none says {"again": true} when it is asked once more.
+	// The same values for several records, or, as "each", its own for each of them: all of it or nothing. A save may bring
+	// "save_id": [{"model", "id"}], each model once: an id for the first line it makes of a model, and those of earlier saves that may
+	// have been kept. Where one of them was, nothing is done, and "kept_models" in the answer names the models whose ids are there.
+	// {"again": true} says that the same was asked before: a field that holds what it is given is then no change of somebody else's.
 	FJson DoWrite(FRequest& ClientRequest, FModelClass* Model, const FJson& In);
 
 	// Records put in the order given, by a whole number field that keeps it. `moved`, a record that was

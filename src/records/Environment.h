@@ -111,7 +111,7 @@ namespace Strata::Core
 			st_id Id = 0;
 			bool bBefore = false;
 		} SearchStart{};
-		FSaveId SaveId{}; // of the save that is under way, if it has one
+		std::vector<FSaveId> SaveIds{}; // of the save that is under way, one for each model at the most
 		// Set while apps are set up: a view that does not fit is noted here and asked about again once every app has loaded
 		// its files, as what it changes, or what changes it, may be of the version before until then.
 		std::vector<FUnfitView>* UnfitViews = nullptr;

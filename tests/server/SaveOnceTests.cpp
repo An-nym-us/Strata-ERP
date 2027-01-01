@@ -38,6 +38,8 @@ struct FOnceOrder : TModel<FOnceOrder>
 	FMany2one PartnerId = Many2one("partner_id", "res.partner");
 	FReference About = Reference("about", {{"res.partner", "Contact"}});
 	FOne2many LineIds = One2many("line_ids", "tonce.line", "order_id");
+	FOne2many NoteIds = One2many("note_ids", "tonce.note", "order_id");
+	FOne2many TaskIds = One2many("task_ids", "tonce.task", "order_id");
 
 	STRATA_METHOD("create", OnCreate)
 	FRecordset OnCreate_Implementation(FSuper Super, FVals Vals)
@@ -82,6 +84,8 @@ STRATA_STATIC_APP(AppTonce, "tonce", "1.0", "")
 	App.Register<FOnceParcel>();
 	// With a rule, so that whoever deletes a line must be able to see it: one that is gone is refused.
 	App.Model("tonce.line").Field("name", Char()).Field("order_id", Many2one("tonce.order").OnDelete(Cascade)).Rule("tonce_line_rule", NSLOCTEXT("Tests", "NotHidden", "Lines that are not hidden"), FDomain{{.Field = "name", .OperatorCode = ST_NE, .Value = "hidden"}}, EPerm::All, true);
+	App.Model("tonce.note").Field("name", Char()).Field("order_id", Many2one("tonce.order").OnDelete(Cascade));
+	App.Model("tonce.task").Field("name", Char()).Field("order_id", Many2one("tonce.order").OnDelete(Cascade));
 	App.Model("tonce.place").ParentStore().Field("name", Char()).Field("parent_id", Many2one("tonce.place"));
 	App.Model("tonce.bare").LogAccess(false).Field("name", Char());
 	App.Model("tonce.seen").Field("name", Char());
@@ -90,6 +94,8 @@ STRATA_STATIC_APP(AppTonce, "tonce", "1.0", "")
 	                                         "order_user,order,model_tonce_order,base.group_user,1,1,1,1\n"
 	                                         "parcel_user,parcel,model_tonce_parcel,base.group_user,1,1,1,1\n"
 	                                         "line_user,line,model_tonce_line,base.group_user,1,1,1,1\n"
+	                                         "note_user,note,model_tonce_note,base.group_user,1,1,1,1\n"
+	                                         "task_user,task,model_tonce_task,base.group_user,1,1,1,1\n"
 	                                         "place_user,place,model_tonce_place,base.group_user,1,1,1,1\n"
 	                                         "bare_user,bare,model_tonce_bare,base.group_user,1,1,1,1\n"
 	                                         "seen_user,seen,model_tonce_seen,base.group_user,1,1,0,1\n");
@@ -115,6 +121,16 @@ namespace
 		{
 			return NewId(Model, Sal);
 		}
+		// What a write brings as its "save_id": a new id for each of these models, in this order.
+		[[nodiscard]] FJsonDoc NewIds(const FStrings& Models) const
+		{
+			FJsonDoc Out = FJsonDoc::array();
+			for (const std::string& Model : Models)
+			{
+				Out.push_back({{"model", Model}, {"id", NewId(Model)}});
+			}
+			return Out;
+		}
 		[[nodiscard]] FRemote Create(const std::string& SaveId, const FJsonDoc& Values, const std::string& Model = "tonce.order") const
 		{
 			return On(Sal, Model, "create", {{"values", Values}, {"save_id", SaveId}});
@@ -138,12 +154,17 @@ namespace
 		{
 			return On(Sal, "tonce.order", "read", {{"ids", {Id}}, {"fields", {"name", "weight", "partner_id", "about", "line_ids"}}}).Body.at("records").at(0);
 		}
-		// What answers a save that was kept when it was asked before: what the first answer said, and that.
-		static FJsonDoc KeptBefore(const FRemote& First)
+		// What answers a save that was kept when it was asked before: what the first answer said, and that. `Models`: those a
+		// write says it was found by.
+		static FJsonDoc KeptBefore(const FRemote& First, const FStrings& Models = {})
 		{
-			CHECK(!First.Body.contains("kept_before"));
+			CHECK(!First.Body.contains("kept_before") && !First.Body.contains("kept_models"));
 			FJsonDoc Out = First.Body;
 			Out["kept_before"] = true;
+			if (!Models.empty())
+			{
+				Out["kept_models"] = Models;
+			}
 			return Out;
 		}
 		// The command that makes a line.
@@ -167,6 +188,26 @@ namespace
 	void MakeOrder(const FEnv& Env, const char* Name)
 	{
 		Base::Create(Env["tonce.order"], Env.Vals({{"name", Name}}));
+	}
+	// Asks two things at one moment, and gives both answers.
+	std::pair<FRemote, FRemote> AtOnce(const std::function<FRemote()>& One, const std::function<FRemote()>& Other)
+	{
+		std::pair<FRemote, FRemote> Out;
+		std::atomic<int> Ready{0};
+		const auto Start = [&](const std::function<FRemote()>& Work, FRemote& Into)
+		{
+			++Ready;
+			while (Ready < 2)
+			{
+				std::this_thread::yield();
+			}
+			Into = Work();
+		};
+		std::thread Beside([&]
+		{ Start(Other, Out.second); });
+		Start(One, Out.first);
+		Beside.join();
+		return Out;
 	}
 	// Does `Work` the first time it is called, and nothing within it or later.
 	std::function<void(const FEnv&)> Once(std::function<void(const FEnv&)> Work)
@@ -216,13 +257,13 @@ namespace
 			FJsonDoc Body{{"ids", {Id}},
 			              {"values", {{"name", "New"}, {"line_ids", {FOnceWorld::Line("one"), FOnceWorld::Line("two")}}}},
 			              {"was", {{"name", "Old"}}},
-			              {"save_id", {{"model", "tonce.line"}, {"id", World.NewId("tonce.line")}}}};
+			              {"save_id", World.NewIds({"tonce.line"})}};
 			const FRemote First = World.Write(Body);
 			const FRemote Second = World.Write(Body);
 			CHECK_EQ(First.Status, 200);
 			CHECK_EQ(First.Body, FJsonDoc({{"ok", true}}));
 			CHECK_EQ(Second.Status, 200);
-			CHECK_EQ(Second.Body, FOnceWorld::KeptBefore(First));
+			CHECK_EQ(Second.Body, FOnceWorld::KeptBefore(First, {"tonce.line"}));
 			// With the new lines taken out again the page still learns of it by that id, and nothing is changed.
 			Body["values"] = {{"name", "Newer"}};
 			Body["again"] = true;
@@ -230,7 +271,7 @@ namespace
 			CHECK_EQ(World.Read(Id).at("name"), FJsonDoc("New"));
 			CHECK_EQ(CountOf("tonce.line"), int64_t{3});
 			// Where no save with the id was kept, it goes like any that comes again.
-			Body["save_id"]["id"] = World.NewId("tonce.line");
+			Body["save_id"] = World.NewIds({"tonce.line"});
 			Body["was"] = {{"name", "New"}};
 			CHECK_EQ(World.Write(Body).Body, First.Body);
 			CHECK_EQ(World.Write(Body).Body, First.Body);
@@ -286,6 +327,68 @@ namespace
 		});
 	}
 
+	// Saves with other lines each time, one after the other, as no answer came to the ones before: each brings their ids too.
+	void OthersTests()
+	{
+		Run("save once: of three saves with other lines each time the one that was kept is found by the later ones, and no line is made twice", []
+		{
+			const FOnceWorld World;
+			const st_id Id = World.Order({}).first;
+			const std::vector<std::pair<std::string, std::string>> Lists{{"tonce.line", "line_ids"}, {"tonce.task", "task_ids"}, {"tonce.note", "note_ids"}};
+			for (size_t Kept = 0; Kept < Lists.size(); ++Kept) // those before it were lost
+			{
+				const FJsonDoc Ids = World.NewIds({Lists.at(0).first, Lists.at(1).first, Lists.at(2).first});
+				const auto Save = [&](size_t Nth)
+				{
+					FJsonDoc Brought = FJsonDoc::array();
+					for (size_t Earlier = 0; Earlier <= Nth; ++Earlier)
+					{
+						Brought.push_back(Ids.at(Earlier));
+					}
+					return World.Write({{"ids", {Id}}, {"values", {{Lists.at(Nth).second, {FOnceWorld::Line("one")}}}}, {"save_id", Brought}, {"again", true}});
+				};
+				const FRemote First = Save(Kept);
+				CHECK_EQ(First.Status, 200);
+				CHECK_EQ(First.Body, FJsonDoc({{"ok", true}}));
+				for (size_t Later = Kept; Later < Lists.size(); ++Later)
+				{
+					const FRemote Again = Save(Later);
+					CHECK_EQ(Again.Status, 200);
+					CHECK_EQ(Again.Body, FOnceWorld::KeptBefore(First, {Lists.at(Kept).first}));
+				}
+				for (size_t Nth = 0; Nth < Lists.size(); ++Nth)
+				{
+					CHECK_EQ(CountOf(Lists.at(Nth).first.c_str()), int64_t{Nth <= Kept ? 1 : 0});
+				}
+			}
+		});
+
+		Run("save once: each model's first line gets its own id, also after one that was taken back", []
+		{
+			const FOnceWorld World;
+			const st_id Id = World.Order({}).first;
+			const FJsonDoc Ids = World.NewIds({"tonce.line", "tonce.note"});
+			const auto MakeNote = [Id](const FEnv& Env)
+			{ Base::Create(Env["tonce.note"], Env.Vals({{"name", "beside"}, {"order_id", FValue::Ref(Id)}})); };
+			*GAfterWritten = Once([MakeNote](const FEnv& Env)
+			{
+				CHECK_ERROR("taken back", Env.Atomic([&]
+				{
+					MakeNote(Env);
+					throw FError("taken back");
+				}));
+				MakeNote(Env);
+				MakeNote(Env);
+			});
+			const FJsonDoc Body{{"ids", {Id}}, {"values", {{"line_ids", {FOnceWorld::Line("one"), FOnceWorld::Line("two")}}}}, {"save_id", Ids}};
+			const FRemote First = World.Write(Body);
+			CHECK_EQ(First.Status, 200);
+			CHECK_EQ(World.Write(Body).Body, FOnceWorld::KeptBefore(First, {"tonce.line", "tonce.note"}));
+			CHECK_EQ(CountOf("tonce.line"), int64_t{2});
+			CHECK_EQ(CountOf("tonce.note"), int64_t{2});
+		});
+	}
+
 	void RefusedTests()
 	{
 		Run("save once: an id for a save is given to whoever may make such a record, and for models that keep records", []
@@ -315,11 +418,23 @@ namespace
 			const st_id Id = World.Order({}).first;
 			const auto WriteWith = [&](const FJsonDoc& SaveId)
 			{ return World.Write({{"ids", {Id}}, {"values", {{"line_ids", {FOnceWorld::Line("one")}}}}, {"save_id", SaveId}}).Status; };
-			CHECK_EQ(WriteWith({{"model", "tonce.line"}, {"id", Own}}), 400);
-			CHECK_EQ(WriteWith({{"model", "tonce.line"}}), 400);
+			const auto Named = [](const char* Model, const FJsonDoc& Sealed)
+			{ return FJsonDoc{{"model", Model}, {"id", Sealed}}; };
+			const std::string OfLine = World.NewId("tonce.line");
+			CHECK_EQ(WriteWith(FJsonDoc::array({Named("tonce.line", Own)})), 400);
+			CHECK_EQ(WriteWith(FJsonDoc::array({FJsonDoc{{"model", "tonce.line"}}})), 400);
+			CHECK_EQ(WriteWith(FJsonDoc::array({Own})), 400);
 			CHECK_EQ(WriteWith(Own), 400);
-			CHECK_EQ(WriteWith({{"model", "no.such.model"}, {"id", Own}}), 404);
+			CHECK_EQ(WriteWith(Named("tonce.line", OfLine)), 400); // one alone is a list of one
+			CHECK_EQ(WriteWith(FJsonDoc::array({Named("no.such.model", Own)})), 404);
+			// One that is right does not help another beside it, and a model is named once.
+			CHECK_EQ(WriteWith(FJsonDoc::array({Named("tonce.line", OfLine), Named("tonce.note", World.NewId("tonce.note", World.Admin))})), 400);
+			CHECK_EQ(WriteWith(FJsonDoc::array({Named("tonce.line", OfLine), Named("tonce.line", World.NewId("tonce.line"))})), 400);
+			CHECK_EQ(WriteWith(FJsonDoc::array({Named("tonce.line", OfLine), Named("tonce.line", OfLine)})), 400);
 			CHECK_EQ(CountOf("tonce.line"), int64_t{0});
+			CHECK_EQ(WriteWith(FJsonDoc::array({Named("tonce.line", OfLine)})), 200);
+			CHECK_EQ(WriteWith(FJsonDoc::array()), 200);
+			CHECK_EQ(CountOf("tonce.line"), int64_t{2});
 		});
 
 		Run("save once: of another person's record with that id nothing is told", []
@@ -345,38 +460,42 @@ namespace
 			for (int Nth = 1; Nth <= 20; ++Nth)
 			{
 				const std::string SaveId = World.NewId();
-				const FJsonDoc LinesId{{"model", "tonce.line"}, {"id", World.NewId("tonce.line")}};
-				const auto AtOnce = [](const std::function<FRemote()>& Work)
-				{
-					std::pair<FRemote, FRemote> Out;
-					std::atomic<int> Ready{0};
-					const auto Start = [&](FRemote& Into)
-					{
-						++Ready;
-						while (Ready < 2)
-						{
-							std::this_thread::yield();
-						}
-						Into = Work();
-					};
-					std::thread Beside([&]
-					{ Start(Out.second); });
-					Start(Out.first);
-					Beside.join();
-					return Out;
-				};
-				const auto [First, Second] = AtOnce([&]
-				{ return World.Create(SaveId, {{"name", "New"}, {"line_ids", {FOnceWorld::Line("one")}}}); });
+				const FJsonDoc LinesId = World.NewIds({"tonce.line"});
+				const auto Create = [&]
+				{ return World.Create(SaveId, {{"name", "New"}, {"line_ids", {FOnceWorld::Line("one")}}}); };
+				const auto [First, Second] = AtOnce(Create, Create);
 				CHECK_EQ(First.Status, 200);
 				CHECK_EQ(Second.Status, 200);
 				CHECK_EQ(First.Body.at("id"), Second.Body.at("id"));
 				CHECK(First.Body.contains("kept_before") != Second.Body.contains("kept_before"));
 				CHECK_EQ(CountOf("tonce.order"), int64_t{1 + Nth});
-				const auto [Changed, Again] = AtOnce([&]
-				{ return World.Write({{"ids", {Order}}, {"values", {{"name", "New " + std::to_string(Nth)}, {"line_ids", {FOnceWorld::Line("more")}}}}, {"was", {{"name", World.Read(Order).at("name")}}}, {"save_id", LinesId}}); });
+				const auto Write = [&]
+				{ return World.Write({{"ids", {Order}}, {"values", {{"name", "New " + std::to_string(Nth)}, {"line_ids", {FOnceWorld::Line("more")}}}}, {"was", {{"name", World.Read(Order).at("name")}}}, {"save_id", LinesId}}); };
+				const auto [Changed, Again] = AtOnce(Write, Write);
 				CHECK_EQ(Changed.Status, 200);
 				CHECK_EQ(Again.Status, 200);
 				CHECK_EQ(World.Read(Order).at("line_ids").size(), static_cast<size_t>(Nth));
+			}
+		});
+
+		Run("save once: two saves that bring the same two ids in turned order at one moment wait for each other in one order, and each line is made once", []
+		{
+			const FOnceWorld World;
+			const st_id Order = World.Order({}).first;
+			for (int64_t Nth = 1; Nth <= 20; ++Nth)
+			{
+				const FJsonDoc Ids = World.NewIds({"tonce.line", "tonce.note"});
+				const auto With = [&](const FJsonDoc& SaveId)
+				{ return World.Write({{"ids", {Order}}, {"values", {{"line_ids", {FOnceWorld::Line("one")}}, {"note_ids", {FOnceWorld::Line("one")}}}}, {"save_id", SaveId}}); };
+				const auto [First, Second] = AtOnce([&]
+				{ return With(Ids); }, [&]
+				{ return With(FJsonDoc::array({Ids.at(1), Ids.at(0)})); });
+				CHECK_EQ(First.Status, 200);
+				CHECK_EQ(Second.Status, 200);
+				const bool bFirstMade = !First.Body.contains("kept_before");
+				CHECK_EQ((bFirstMade ? Second : First).Body, FOnceWorld::KeptBefore(bFirstMade ? First : Second, {"tonce.line", "tonce.note"}));
+				CHECK_EQ(CountOf("tonce.line"), Nth);
+				CHECK_EQ(CountOf("tonce.note"), Nth);
 			}
 		});
 
@@ -427,7 +546,7 @@ namespace
 			const FJsonDoc Body{{"ids", {Id}},
 			                    {"values", {{"name", "New"}, {"line_ids", {FOnceWorld::Line("one"), FOnceWorld::Deleted(Lines.at(0))}}}},
 			                    {"was", {{"name", "Old"}}},
-			                    {"save_id", {{"model", "tonce.line"}, {"id", World.NewId("tonce.line")}}}};
+			                    {"save_id", World.NewIds({"tonce.line"})}};
 			FRemote Second;
 			std::atomic<bool> bOver = false;
 			std::thread Beside;
@@ -552,7 +671,7 @@ namespace
 			const st_id Id = World.Order({}).first;
 			*GAfterWritten = [](const FEnv& Env)
 			{ MakeOrder(Env, "beside"); };
-			const FJsonDoc Body{{"ids", {Id}}, {"values", {{"line_ids", {FOnceWorld::Line("one")}}}}, {"save_id", {{"model", "tonce.line"}, {"id", World.NewId("tonce.line")}}}};
+			const FJsonDoc Body{{"ids", {Id}}, {"values", {{"line_ids", {FOnceWorld::Line("one")}}}}, {"save_id", World.NewIds({"tonce.line"})}};
 			CHECK_EQ(World.Write(Body).Status, 200);
 			CHECK_EQ(World.Write(Body).Status, 200);
 			CHECK_EQ(CountOf("tonce.line"), int64_t{1});
@@ -605,11 +724,14 @@ namespace
 				CHECK_EQ(CountOf("tonce.order"), Before + 2);
 				FJsonDoc WithId = Plain;
 				WithId["save_id"] = World.NewId();
-				const FJsonDoc Answer = AskAs(World.Sal, "POST", Path, FJsonDoc::array({Call(WithId), Call(Plain), Call(WithId), Call(Plain)})).Body;
+				FJsonDoc Listed{{"values", FJsonDoc::array()}};
+				Listed["values"].push_back({{"name", "Listed"}});
+				const FJsonDoc Answer = AskAs(World.Sal, "POST", Path, FJsonDoc::array({Call(WithId), Call(Plain), Call(WithId), Call(Listed), Call(Plain)})).Body;
 				CHECK_EQ(Answer.at(2).at("result"), FJsonDoc({{"id", Answer.at(0).at("result").at("id")}, {"kept_before", true}}));
 				CHECK(Answer.at(0).at("result") != Answer.at(1).at("result"));
-				CHECK(Answer.at(3).contains("result"));
-				CHECK_EQ(CountOf("tonce.order"), Before + 5);
+				CHECK_EQ(Answer.at(3).at("result").at("ids").size(), size_t{1});
+				CHECK(Answer.at(4).contains("result"));
+				CHECK_EQ(CountOf("tonce.order"), Before + 6);
 			}
 			const int64_t Before = CountOf("tonce.order");
 			CHECK_EQ(On(World.Sal, "tonce.order", "create", {{"values", FJsonDoc::array({{{"name", "a"}}, {{"name", "b"}}})}}).Body.at("ids").size(), size_t{2});
@@ -620,6 +742,7 @@ namespace
 	void ServerSaveOnceTestsEach()
 	{
 		TwiceTests();
+		OthersTests();
 		RefusedTests();
 		MomentTests();
 		AppTests();
