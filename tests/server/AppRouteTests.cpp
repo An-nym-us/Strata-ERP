@@ -11,10 +11,12 @@
 #include "basics/AppHandles.h"
 #include "basics/Crypto.h"
 #include "basics/HeldMemory.h"
+#include "storage/PostgresConnection.h"
 #include "storage/Store.h"
 #include "worlds/SmallMemory.h"
 
 #include "mounting/Runtime.h"
+#include "server/HttpEdge.h"
 #include "server/ServerRequest.h"
 #include <models/Definitions.h>
 
@@ -49,7 +51,7 @@ struct FTRouteNotice : TModel<FTRouteNotice>
 };
 
 // A visit the public's route writes down, which the public may make. Its length is worked out when the work is kept, and
-// one named "late" is refused then.
+// one named "late" is refused then, and at one named "away" the database cannot be reached.
 struct FTRouteVisit : TModel<FTRouteVisit>
 {
 	STRATA_MODEL_CLASS(FTRouteVisit)
@@ -69,6 +71,10 @@ struct FTRouteVisit : TModel<FTRouteVisit>
 			if (Given == "late")
 			{
 				throw FError("the visit's secret, found at the end");
+			}
+			if (Given == "away")
+			{
+				throw Core::FNoConnection(Core::NoConnection);
 			}
 			if (Given == "fault")
 			{ // reads a field it does not say it depends on: a fault of the app
@@ -155,6 +161,12 @@ namespace
 			Reply.Body = std::to_string(Tries);
 			return;
 		}
+		if (Request.Path == "/api/troute/visit")
+		{
+			Base::Create(Env.Sudo()["troute.visit"], Env.Vals({{"name", Request.Body}}));
+			Reply.Status = 200;
+			return;
+		}
 		if (Request.Path == "/api/troute/make")
 		{
 			Base::Create(Env["troute.notice"], Env.Vals({{"name", Request.Body}, {"company_id", FValue::Ref(Env.User().Get("company_id").AsInt())}}));
@@ -230,7 +242,7 @@ namespace
 				throw FError("the visit's secret");
 			}
 			const std::optional<std::string> Much = Under(Request, "/troute/visit/much-");
-			Reply.Status = Much || *Visit == "late" || *Visit == "fault" ? 200 : std::stoi(*Visit);
+			Reply.Status = Much || *Visit == "late" || *Visit == "away" || *Visit == "fault" ? 200 : std::stoi(*Visit);
 			if (Much)
 			{
 				GiveMuch(*Much, Reply);
@@ -335,6 +347,11 @@ STRATA_STATIC_APP(AppTroute, "troute", "1.0", "base")
 	{ AnswerPublic(Env, Request, Reply); });
 	App.Route("/troutedir/", ST_ROUTE_PUBLIC, [](FEnv Env, const FRouteRequest& Request, FRouteReply& Reply)
 	{ SayWho(Env, Request, Reply); }); // ends with a slash: covers what lies under it
+	App.PublicRoute("/troutefront", FPublicRoute().AnswersFrontPage(), [](FEnv Env, const FRouteRequest&, FRouteReply& Reply)
+	{
+		Base::Create(Env["troute.visit"], Env.Vals({{"name", "away"}}));
+		Reply.Status = 200;
+	});
 	for (const std::string_view Path : {"/api/models", "/api", "/api/", "/elsewhere", "/tother/x"})
 	{
 		App.Route(Path, ST_ROUTE_USER, [](FEnv Env, const FRouteRequest& Request, FRouteReply& Reply)
@@ -802,6 +819,12 @@ namespace
 			// A clash with somebody else's work, whatever the app made of it, has the work done again.
 			const Server::FReply Clashed = Server::Handle("POST", "/api/troute/clash", "", Sal);
 			CHECK(Clashed.Status == 200 && Clashed.Body == "2");
+			// Refused when it is kept; and a database that is away then, which is no refusal.
+			const Server::FReply Late = Server::Handle("POST", "/api/troute/visit", "late", Sal);
+			CHECK(Late.Status == 409 && Has(Late.Body, "found at the end"));
+			const Server::FReply Away = Server::Handle("POST", "/api/troute/visit", "away", Sal);
+			CHECK(Away.Status == 503 && Has(Away.Body, "the database cannot be reached at the moment") && Away.Header("Retry-After") == "5");
+			CHECK_EQ(FRouteWorld::Kept("troute.visit"), "");
 			const Server::FReply Thrown = Server::Handle("POST", "/api/troute/make", "thrown", Sal);
 			CHECK(Thrown.Status == 500 && Has(Thrown.Body, "the app could not answer") && !Has(Thrown.Body, "1234"));
 			CHECK_EQ(FRouteWorld::Kept(), "Open house\nDraft plan\n200\n399\n100\n");
@@ -819,6 +842,16 @@ namespace
 			CHECK_EQ(FRouteWorld::Kept("troute.visit"), "200\n399\n");
 			const Server::FReply Late = FRouteWorld::Public("/troute/visit/late"); // refused when kept: the stranger is not told why
 			CHECK(Late.Status == 409 && !Has(Late.Body, "secret") && FRouteWorld::Kept("troute.visit") == "200\n399\n");
+			const Server::FReply Away = FRouteWorld::Public("/troute/visit/away"); // the database was: the stranger may ask again
+			CHECK(Away.Status == 503 && Has(Away.Body, "the database cannot be reached at the moment") && FRouteWorld::Kept("troute.visit") == "200\n399\n");
+			CHECK(HeadersNamed(Away, Server::Behind::FrontPage).empty());
+			AsSystem([](FEnv& Env)
+			{
+				Env.SetSetting("front_page_id", FValue::Ref(Base::Search(Env["ir.module.module"], FDomain{{.Field = "name", .OperatorCode = ST_EQ, .Value = "troute"}}).Id()));
+				Env.Commit();
+			});
+			const Server::FReply Front = FRouteWorld::Public("/"); // and the client's page does not take the place of the app's
+			CHECK(Front.Status == 503 && Front.Body == Away.Body && Front.Header("Retry-After") == "5" && Front.Header(Server::Behind::FrontPage) == "1");
 			const Server::FReply Fault = FRouteWorld::Public("/troute/visit/fault"); // the app's fault found when kept: a fault, not a refusal
 			CHECK(Fault.Status == 500 && !Has(Fault.Body, "depends") && FRouteWorld::Kept("troute.visit") == "200\n399\n");
 			for (const char* Part : {"body", "type", "name", "value"})

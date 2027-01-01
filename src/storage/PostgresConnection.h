@@ -22,6 +22,11 @@ namespace Strata::Core
 		using FError::FError;
 		[[nodiscard]] const char* what() const noexcept override;
 	};
+	// What is said where a connection could not be made.
+	inline constexpr const char* NoConnection = "could not connect to PostgreSQL: the server's log says why";
+	// Whether it is that PostgreSQL could not be reached. An error that comes through a method of a model has its words left and no
+	// longer its type.
+	bool IsNoConnection(const FError& Problem) noexcept;
 
 	// How many connections to PostgreSQL this program holds open now, any database's: what the monitor hub is told.
 	int64_t PostgresConnectionsOpen() noexcept;

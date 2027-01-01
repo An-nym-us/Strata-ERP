@@ -1,5 +1,6 @@
-// A form's save that is sent again by itself when no answer came, for another server to take it where one went away. It is kept once,
-// however often it is sent: a save that makes records brings an id the server gave for it (new_id), any other says that it comes again.
+// A form's save that is sent again by itself when no answer came, for another server to take it where one went away, or only that there
+// is none now (503). It is kept once, however often it is sent: a save that makes records brings an id the server gave for it (new_id),
+// any other says that it comes again.
 // What was sent is remembered until the form was read again: until then it holds what may be kept already. Where one save was kept and
 // the form has other values by now, the form is told, and keeps what was typed since.
 import { api } from '../server/api.js'

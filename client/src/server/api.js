@@ -26,7 +26,7 @@ export class ApiError extends Error {
     this.code = code
     this.kind = kind // what the client is to do about it ("LosesOwnAccess": ask the person, then save anyway)
     this.details = details // what the server said about the refusal ("ChangedMeanwhile": theirs, by)
-    this.unanswered = false // no answer of Strata's came: nobody knows whether what was asked was done
+    this.unanswered = false // no answer of Strata's came, or only that there is none now: whether what was asked was done is not known
   }
 }
 const unanswered = (message) => Object.assign(new ApiError(message, 0), { unanswered: true })
@@ -60,8 +60,9 @@ function errorOf(status, data) {
   const error = (data && data.error) || {}
   noteRefusal(status, error.code || '')
   const refusal = new ApiError(error.message || `The server answered ${status}`, status, error.code || '', error.name || '', error.details || null)
-  // What stands before a server answers for one that is away, each with a status of its own (502, 522, ...). Strata's own say why.
-  return Object.assign(refusal, { unanswered: status >= 500 && !error.message })
+  // A 503 says that nothing can be answered now, whoever says it. What stands before a server answers for one that is away, each with
+  // a status of its own (502, 522, ...); Strata's own say why.
+  return Object.assign(refusal, { unanswered: status === 503 || (status >= 500 && !error.message) })
 }
 
 // What was asked last counts: an answer nobody waits for any more is no trouble to tell anybody of (`attempt` in store.js).

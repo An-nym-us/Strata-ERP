@@ -186,7 +186,8 @@ options that do the same on the command line.
   and never keeps the only copy of anything: without it, or while it is away, each server learns of the others' changes from the
   database a little later, and who may do what is never asked of it.
 - When a server goes away while somebody presses Save, the form sends the save again by itself for about half a minute, and another server of
-  the database takes it. It is kept once, also when the first server had saved it already and only its answer was lost. If no server answers in
+  the database takes it. It is kept once, also when the first server had saved it already and only its answer was lost. So it
+  does while the database cannot be reached, as when PostgreSQL restarts, which is answered `503`, `"busy"`. If no server answers in
   that time, or none answers as new lines are about to be saved, the form says so, keeps what was typed, and Save can be pressed again.
   Where the save had been kept and something else was typed since, the form says that too, and leads to the record to add it there.
 - `db_read_hosts` (empty): other computers where PostgreSQL itself keeps the same database, a comma between them:

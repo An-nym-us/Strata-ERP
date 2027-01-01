@@ -25,6 +25,7 @@
 #include <memory>
 #include <postgres_ext.h>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -34,6 +35,11 @@ namespace Strata::Core
 	const char* FNoConnection::what() const noexcept
 	{
 		return FError::what();
+	}
+
+	bool IsNoConnection(const FError& Problem) noexcept
+	{
+		return dynamic_cast<const FNoConnection*>(&Problem) != nullptr || std::string_view(Problem.what()) == NoConnection;
 	}
 
 	namespace
@@ -99,7 +105,7 @@ namespace Strata::Core
 		if (PQstatus(Handle.get()) != CONNECTION_OK)
 		{ // libpq's words name the host, the port, the user and the database: the log has them, nobody it is told to (463)
 			std::cerr << "strata database: could not connect: " << Message() << "\n";
-			throw FNoConnection("could not connect to PostgreSQL: the server's log says why");
+			throw FNoConnection(NoConnection);
 		}
 		// The locks of a computer that went away without a word stand until PostgreSQL notices, by default after hours: told to look
 		// sooner, it lets them go within seconds, and a save that is sent again finds them free.
@@ -377,7 +383,7 @@ namespace Strata::Core
 		if (!bSent)                                            // untested (never so): only when the connection breaks
 		{
 			std::cerr << "strata database: while " << Doing << ": " << Message() << "\n";     // untested: the connection broke
-			throw FError(std::string("the connection to the database broke while ") + Doing); // untested: as above
+			throw FFault(std::string("the connection to the database broke while ") + Doing); // untested: as above
 		}
 		Check(Done.get(), Doing);
 	}

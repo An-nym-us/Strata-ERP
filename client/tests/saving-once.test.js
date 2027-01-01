@@ -36,13 +36,11 @@ test('a request no answer came to says so: none at all, one cut short, or that o
   assert.equal((await endOf(answering(502, async () => ({ message: 'of another program' })))).unanswered, true)
 })
 
-test('an answer of Strata\'s is one, whatever it says, and so is a refusal of any other kind', async () => {
+test('an answer of Strata\'s is one, unless it says that there is none now (503), and so is a refusal of any other kind', async () => {
   const refusal = async () => ({ error: { message: 'busy', code: 'busy' } })
-  const [first, ...others] = [503, 502, 504, 507, 522, 409, 422, 500]
-  assert.equal((await endOf(answering(first, refusal))).message, 'busy')
-  for (const problem of await Promise.all([first, ...others].map((status) => endOf(answering(status, refusal))))) {
-    assert.equal(problem.unanswered, false)
-  }
+  const statuses = [503, 502, 504, 507, 522, 409, 422, 500]
+  const ends = await Promise.all(statuses.map((status) => endOf(answering(status, refusal))))
+  assert.deepEqual(ends.map(({ status, message, unanswered: none }) => [status, message, none]), statuses.map((status) => [status, 'busy', status === 503]))
   assert.equal((await endOf(answering(404, cut))).unanswered, false)
   assert.equal((await endOf(answering(499, cut))).unanswered, false)
   assert.deepEqual(await endOf(answering(200, async () => ({ id: 5 }))), { got: { id: 5 } })
@@ -388,7 +386,7 @@ test('a record whose save the server failed at may have been kept: what was type
 })
 
 test('a press that is a whole change is told of a refusal, which puts its value back, and not of a save that may have been kept', async () => {
-  const server = serverOf([refused, () => Object.assign(refused(), { status: 503 })])
+  const server = serverOf([refused, () => Object.assign(refused(), { status: 500 })])
   const { app, state, form: open } = await openForm(server, 1)
   try {
     open.setValue('name', 'New')
@@ -485,7 +483,7 @@ test('where one of several ids cannot be had at the moment nothing is sent; wher
 
 test('a save the server answered with any status of 500 and above may have been kept: its ids go along with the next one, of other lines too', async () => {
   const withWords = (status) => () => Object.assign(new Error('of the server'), { status, unanswered: false })
-  await inTurn([500, 502, 503, 507], async (status) => {
+  await inTurn([500, 502, 504, 507], async (status) => {
     const server = serverOf([withWords(status), keptLines])
     const saves = savesAlone(server)
     await assert.rejects(saves.send('m', 'write', { values: { name: 'New' } }, ['line']), { status })
@@ -496,16 +494,36 @@ test('a save the server answered with any status of 500 and above may have been 
   })
 })
 
-test('a page of what stands before the server, with a status of its own, is no answer: the save is sent again by itself', async () => {
-  const pages = [522, 530]
-  const server = serverOf([])
+// The saves of a form whose writes are answered with these statuses, each saying `json`, and every later one well.
+function savesAnswered(server, statuses, json) {
   globalThis.fetch = async (path, { body }) => {
     const [, action] = path.match(/\/([^/]+)$/u)
-    const status = action === 'write' ? pages.shift() || 200 : 200
+    const status = action === 'write' ? statuses.shift() || 200 : 200
     const answer = await server.model('m', action, JSON.parse(body))
-    return { ok: status === 200, status, json: status === 200 ? async () => answer : cut }
+    return { ok: status === 200, status, json: status === 200 ? async () => answer : json }
   }
-  const saves = savesAlone(fresh)
+  return savesAlone(fresh)
+}
+
+test('a server that says it cannot answer now (503) is sent the save again, five times at the most; one that failed (500) is not', async () => {
+  const message = 'try again in a moment'
+  const sentTo = async (statuses, end) => {
+    const server = serverOf([])
+    await end(savesAnswered(server, statuses, async () => ({ error: { message } })).send('m', 'write', { values: {} }, ['line']))
+    return server.asked('write').map(([, body]) => [body.save_id[0].id, body.again])
+  }
+  const kept = async (sent) => assert.deepEqual(await sent, { ok: true })
+  const told = (status) => (sent) => assert.rejects(sent, { status, message })
+  const times = (count) => [['id 1', undefined], ...Array(count).fill(['id 1', true])]
+  assert.deepEqual(await sentTo([503], kept), times(1))
+  assert.deepEqual(await sentTo(Array(5).fill(503), kept), times(5))
+  assert.deepEqual(await sentTo(Array(6).fill(503), told(503)), times(5))
+  assert.deepEqual(await sentTo([500], told(500)), times(0))
+})
+
+test('a page of what stands before the server, with a status of its own, is no answer: the save is sent again by itself', async () => {
+  const server = serverOf([])
+  const saves = savesAnswered(server, [522, 530], cut)
   assert.deepEqual(await saves.send('m', 'write', { values: {} }, ['line']), { ok: true })
   assert.equal(server.asked('new_id').length, 1)
   assert.deepEqual(server.asked('write').map(([, body]) => [body.save_id[0].id, body.again]), [['id 1', undefined], ['id 1', true], ['id 1', true]])

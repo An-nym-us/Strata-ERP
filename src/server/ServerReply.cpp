@@ -10,6 +10,7 @@
 #include "records/Connections.h"
 #include "server/LongAnswer.h"
 #include "storage/Clashes.h"
+#include "storage/PostgresConnection.h"
 #include "storage/Store.h"
 
 #include <cctype>
@@ -18,6 +19,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace Strata::Server
@@ -62,6 +64,11 @@ namespace Strata::Server
 		FReply Out = Problem(503, Why, "busy");
 		Out.Headers.emplace_back("Retry-After", "5");
 		return Out;
+	}
+
+	FReply DatabaseAway()
+	{
+		return ComeAgain("the database cannot be reached at the moment: try again in a moment");
 	}
 
 	FReply NoRoomForAnswer()
@@ -155,6 +162,26 @@ namespace Strata::Server
 			Host::NoteForOperator("server", WithoutNumbers(Asked), Asked + " failed: " + Core::PlainText(Exception.what(), Core::EReader::Page));
 			return Problem(500, "the server could not carry out the request");
 		}
+
+		// A model refused: a missing value, a delete rule, an app's own check. Or nothing is wrong with what was asked, and the same
+		// may do a moment later.
+		FReply Refused(const FError& Exception)
+		{
+			const std::string_view Words = Exception.what();
+			if (Words == Core::NoTurnCame || Words == Core::NoMemoryNow)
+			{
+				return ComeAgain(Exception.what());
+			}
+			if (Core::IsNoConnection(Exception))
+			{ // it restarts, or another computer takes over. No notice: there is nowhere to write it, and the log has said why
+				return DatabaseAway();
+			}
+			if (Words == Core::NoRoomForText)
+			{ // while the work is under way only what reads writes a long text (ListInPieces); all else was kept before its answer
+				return NoRoomForAnswer();
+			}
+			return Problem(422, Exception.what(), "UserError");
+		}
 	} // namespace
 
 	FReply AnswerOrProblem(const std::string& What, const std::function<FReply()>& Body)
@@ -191,16 +218,8 @@ namespace Strata::Server
 			return Broken(What, Exception);
 		}
 		catch (const FError& Exception)
-		{ // a model refused: a missing value, a delete rule, an app's own check
-			if (Exception.what() == std::string_view(Core::NoTurnCame) || Exception.what() == std::string_view(Core::NoMemoryNow))
-			{ // nothing is wrong with what was asked: the same may do a moment later
-				return ComeAgain(Exception.what());
-			}
-			if (Exception.what() == std::string_view(Core::NoRoomForText))
-			{ // while the work is under way only what reads writes a long text (ListInPieces); all else was kept before its answer
-				return NoRoomForAnswer();
-			}
-			return Problem(422, Exception.what(), "UserError");
+		{
+			return Refused(Exception);
 		}
 		catch (const FJson::exception&)
 		{

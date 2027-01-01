@@ -22,6 +22,7 @@
 #include "server/ServerRequest.h"
 #include "server/ServerRoutes.h"
 #include "server/SessionHeaders.h"
+#include "storage/PostgresConnection.h"
 #include "storage/Store.h"
 
 #include <Strata/Server.h>
@@ -297,8 +298,8 @@ namespace Strata::Server
 		}
 
 		// A public route's changes kept. What the database refuses at the end is told to the stranger without its words,
-		// which go to the log; a clash stays one (its words are the same for everyone), so that the work is done again, and a
-		// fault goes on to be answered as one, with its notice for the operator.
+		// which go to the log; a clash stays one (its words are the same for everyone), so that the work is done again, a
+		// fault goes on to be answered as one, with its notice for the operator, and a database that is away as what to ask again.
 		void KeepStrangersChanges(Core::FEnv* Env)
 		{
 			try
@@ -311,7 +312,7 @@ namespace Strata::Server
 			}
 			catch (const FError& Exception)
 			{
-				if (Core::IsClash(Exception.what()))
+				if (Core::IsClash(Exception.what()) || Core::IsNoConnection(Exception))
 				{
 					throw;
 				}
@@ -411,8 +412,20 @@ namespace Strata::Server
 	std::optional<FReply> AnswerPublicAppRoute(const std::string& Method, const std::string& Path, const std::string& Body, const FHeaders& In, bool& bCounted)
 	{
 		const bool bFront = Path == "/";
-		std::optional<FReply> Out = AnswerPublic([&]
-		{ return bFront ? FindFrontPage(Method, In) : FindRoute(Path, ST_ROUTE_PUBLIC); }, Method, Path, Body, In, bCounted);
+		std::optional<FReply> Out;
+		try
+		{
+			Out = AnswerPublic([&]
+			{ return bFront ? FindFrontPage(Method, In) : FindRoute(Path, ST_ROUTE_PUBLIC); }, Method, Path, Body, In, bCounted);
+		}
+		catch (const FError& Problem)
+		{
+			if (!bFront || !Core::IsNoConnection(Problem))
+			{
+				throw;
+			}
+			Out = DatabaseAway(); // an app's page may be chosen: nobody can say now
+		}
 		if (Out && bFront)
 		{
 			Out->Headers.emplace_back(Behind::FrontPage, "1"); // whatever it is, a 404 of the app's own too, no client's page covers it

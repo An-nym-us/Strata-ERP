@@ -7,6 +7,7 @@
 #include "login/ApiKeys.h"
 #include "login/Auth.h"
 #include "login/LoginSlowdown.h"
+#include "storage/PostgresConnection.h"
 #include "worlds/LoginWorld.h"
 
 #include <server/Gate.h>
@@ -115,6 +116,26 @@ namespace
 			CHECK_EQ(Orders(), 0);
 			AsSystem([](FEnv& Env)
 			{ CHECK_EQ(Base::SearchCount(Env["ir.notice"], FDomain{{"kind", ST_EQ, "server"}}), 1); });
+		});
+
+		Run("answers: while the database cannot be reached whoever asks is told to come again, and not why, and no notice is written for it", []
+		{
+			const FLoginWorld World;
+			for (const bool bTyped : {true, false}) // as it is thrown, and as it comes through a method of a model
+			{
+				const Server::FReply Got = Server::AnswerOrProblem("the work", [bTyped]() -> Server::FReply
+				{
+					if (bTyped)
+					{
+						throw Core::FNoConnection("db.example.com let nobody in");
+					}
+					throw FError(Core::NoConnection);
+				});
+				CHECK_EQ(Got.Status, 503);
+				CHECK_EQ(JsonOf(Got), FJsonDoc({{"error", {{"message", "the database cannot be reached at the moment: try again in a moment"}, {"name", "busy"}}}}));
+				CHECK_EQ(Got.Header("Retry-After"), "5");
+			}
+			CHECK(NoticesOf("server").empty());
 		});
 
 		Run("answers: what is noted of a login beside a request neither undoes the request, nor has it done twice, nor fails it (728)", [=]

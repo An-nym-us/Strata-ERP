@@ -18,6 +18,7 @@
 #include "server/DeprecatedUse.h"
 #include "server/LongAnswer.h"
 #include "server/ServerReply.h"
+#include "storage/PostgresConnection.h"
 #include "storage/Store.h"
 #include <Strata/Server.h>
 
@@ -222,6 +223,10 @@ namespace Strata::Server
 		}
 		catch (const FError& Exception)
 		{
+			if (Core::IsNoConnection(Exception))
+			{ // no refusal either: the same may be asked again
+				throw;
+			}
 			RefuseRequest(409, Exception.what());
 		}
 	}

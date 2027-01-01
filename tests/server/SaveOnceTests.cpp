@@ -829,6 +829,13 @@ namespace
 		{
 			Break = Where;
 		}
+		// PostgreSQL goes away, with every connection to it, and each new one ends before a word is said; or it is back.
+		void BeAway(bool bNow)
+		{
+			bAway = bNow;
+			CHECK(!bNow || Becomes([this]() noexcept
+			{ return Connections == 0; }));
+		}
 
 	private:
 		// The next message of PostgreSQL's protocol: a letter, but before a connection's very first one, its length in four bytes, which
@@ -857,7 +864,7 @@ namespace
 		};
 		void PassOn(Pretend::FTalk& From, Pretend::FTalk& To, FConnected& Both, bool bAsks)
 		{
-			for (bool bVeryFirst = bAsks; !bStop && !Both.bOver;)
+			for (bool bVeryFirst = bAsks; !bStop && !bAway && !Both.bOver;)
 			{
 				if (!From.Wait(20))
 				{
@@ -894,7 +901,8 @@ namespace
 		}
 		void Serve(Pretend::FTalk& Server, const std::string& Address, int Port)
 		{
-			std::ignore = Pretend::TalkTo(Address, Port, [&](Pretend::FTalk& Postgres)
+			++Connections;
+			std::ignore = !bAway && Pretend::TalkTo(Address, Port, [&](Pretend::FTalk& Postgres)
 			{
 				FConnected Both;
 				std::thread Back([&]
@@ -902,11 +910,14 @@ namespace
 				PassOn(Server, Postgres, Both, true);
 				Back.join();
 			});
+			--Connections;
 		}
 
 		std::string OfAllTests; // the settings the other tests go on with
 		std::atomic<EBreak> Break = EBreak::Nowhere;
 		std::atomic<bool> bStop = false;
+		std::atomic<bool> bAway = false;
+		std::atomic<int> Connections = 0;
 		std::unique_ptr<Pretend::FListener> Listener{}; // the last, so that it stops first
 	};
 
@@ -952,6 +963,39 @@ namespace
 				Twice([&]
 				{ return World.Write({{"ids", {Order}}, {"values", {{"line_ids", {FOnceWorld::Line("one")}}}}, {"save_id", LinesId}}); });
 			}
+		});
+
+		Run("save once: while PostgreSQL cannot be reached everybody is told to come again, and once it is back the same save makes the record", []
+		{
+			if (!OnPostgres())
+			{
+				Skip("in memory there is no database that could go away");
+				return;
+			}
+			FCommitRelay Relay;
+			const FOnceWorld World;
+			const st_id Order = World.Order({}).first;
+			const FJsonDoc Save{{"values", {{"name", "New"}}}, {"save_id", World.NewId()}};
+			const auto Ask = [&World](const std::string& Path, const FJsonDoc& Body)
+			{ return Server::Handle("POST", "/api/" + Path, Body.dump(), World.Sal); };
+			Relay.BeAway(true);
+			for (const Server::FReply& Told : {Ask("models/tonce.order/create", Save),
+			                                   Ask("models/tonce.order/write", {{"ids", {Order}}, {"values", {{"name", "New"}}}}),
+			                                   Ask("models/tonce.order/search", FJsonDoc::object()),
+			                                   Ask("session/login", {{"login", "sal"}, {"password", SalPw}})})
+			{
+				CHECK_EQ(Told.Status, 503);
+				CHECK_EQ(JsonOf(Told), FJsonDoc({{"error", {{"message", "the database cannot be reached at the moment: try again in a moment"}, {"name", "busy"}}}}));
+				CHECK_EQ(Told.Header("Retry-After"), "5");
+			}
+			Relay.BeAway(false);
+			const Server::FReply Made = Ask("models/tonce.order/create", Save);
+			CHECK_EQ(Made.Status, 200);
+			CHECK(!JsonOf(Made).contains("kept_before"));
+			CHECK_EQ(World.Read(JsonOf(Made).at("id").get<st_id>()).at("name"), FJsonDoc("New"));
+			CHECK_EQ(World.Read(Order).at("name"), FJsonDoc("Old"));
+			CHECK_EQ(CountOf("tonce.order"), int64_t{2});
+			CHECK(NoticesOf("server").empty());
 		});
 	}
 
