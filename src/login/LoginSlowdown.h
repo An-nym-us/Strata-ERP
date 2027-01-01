@@ -1,7 +1,8 @@
 // Strata: the slowdown after wrong passwords. Every wrong one makes the next attempt at that login, or in that browser, wait
 // longer; the right one is never refused, only answered late. Many from one network, whatever logins they were for, make the
-// next from there wait too, but for browsers somebody logged in from before. They are counted in the database, by its clock, so
-// that all servers of it count together, and are forgotten a quarter of an hour later (IStore::CountWrongPasswords).
+// next from there wait too, but for browsers somebody logged in from before. They are counted in the database, by its clock, as
+// are the attempts under way at a login, so that all servers of it count together, and are forgotten a quarter of an hour later
+// (IStore::CountWrongPasswords).
 #pragma once
 #include "basics/WithoutThrowing.h"
 #include "storage/Store.h"
@@ -122,7 +123,7 @@ namespace Strata::Core::Auth
 		// review: a right password forgets nothing of its network, or somebody with a login of their own would wipe out their guesses
 		// with it; and people at new browsers behind one address wait for each other's wrong ones, those at known browsers never.
 		// Those of a network that arrive at the same moment are not counted yet: how many that can be is the password line's share
-		// of a network. Nor are those that arrive at one login through several servers at the same moment.
+		// of a network.
 		std::optional<EOutcome> Check(const std::string& Key, st_id Known, const std::string& From, const std::function<EOutcome()>& CheckPassword);
 		// `Tell` is called with true before an attempt sleeps out its delay, and with false after it: the server lets
 		// changes to the apps go ahead meanwhile. No environment is open then.
@@ -145,11 +146,8 @@ namespace Strata::Core::Auth
 			FAttempts& operator=(FAttempts&&) = delete;
 			~FAttempts() = default;
 
-			int Users = 0;         // how many threads use this; under Mutex of the slowdown
-			std::mutex Counting{}; // of the two below, held while one arrives or is counted: none is missed in between
-			int Inside = 0;        // attempts that arrived and are not answered yet
-			double Last = 0;       // the moment the last attempt to arrive could start
-			std::mutex Turns{};    // attempts on one key are checked one at a time
+			int Users = 0;      // how many threads use this; under Mutex of the slowdown
+			std::mutex Turns{}; // attempts on one key are checked one at a time
 		};
 
 		// Who makes an attempt.
@@ -163,9 +161,9 @@ namespace Strata::Core::Auth
 		FAttempts& Enter(const std::string& Key);
 		void Leave(const std::string& Key);
 		double ReadClock(IStore& Store);
-		bool Arrive(FAttempts& Tried, FSender& Who, double& Wait);
-		void WaitOut(double Wait, const FSender& Who);
-		void CountAttempt(FAttempts& Tried, EOutcome Outcome, FSender& Who);
+		bool Arrive(FSender& Who, double& Wait, std::optional<FHeldPlace>& Place);
+		void WaitOut(double Wait);
+		void CountAttempt(EOutcome Outcome, FSender& Who);
 		void CountWrong(FSender& Who);
 
 		std::mutex Mutex{}; // of the three below

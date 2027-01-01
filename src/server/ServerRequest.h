@@ -49,6 +49,11 @@ namespace Strata::Server
 		{
 			return OwnEnv;
 		}
+		// Whether it is asked of a database that is only read from, which may not have what was saved a moment ago.
+		[[nodiscard]] bool IsAtReader() const noexcept
+		{
+			return bAtReader;
+		}
 		// The environment of the request this thread is answering, or none: what tells whether a model or a
 		// field is there for the person asking (Core::KnowsModel, Core::FieldShown).
 		static Core::FEnv* AskingEnv() noexcept
@@ -169,6 +174,7 @@ namespace Strata::Server
 		Core::FRequestNamesScope RequestNames{}; // what the request names that no code knows; before all that may hold such a name
 		Host::FEnvPtr Handle;
 		Core::FEnv* OwnEnv;
+		const bool bAtReader;
 		size_t Commands = 0, Links = 0, ValuesFor = 1;
 		uint8_t RightsAtStart = 0; // over access (Core::RightsOverAccess), before anything was changed
 		bool bForm = false;
@@ -183,7 +189,8 @@ namespace Strata::Server
 	};
 
 	// Does `Work`, which keeps its own changes, in a request of `Who`'s. Work that only reads is asked of a database that is only
-	// read from where there is one, and whatever goes wrong there is done once more on the main one, from the beginning.
+	// read from where there is one, and whatever goes wrong there is done once more on the main one, from the beginning. Whoever
+	// saved something a moment ago is answered by the main one alone: the other may not have it yet (Live::MayBeMissing).
 	void WorkInRequest(const Core::Auth::FWho& Who, bool bOnlyReads, const std::function<void(FRequest&)>& Work);
 	// How often work was done once more on the main database since the program began; for tests.
 	int64_t TimesDoneOnMain() noexcept;

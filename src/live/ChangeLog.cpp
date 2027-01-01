@@ -1,9 +1,13 @@
 // The log of changed records (ChangeLog.h).
 #include "live/ChangeLog.h"
 #include "basics/KeptToTheEnd.h"
+#include "live/Presence.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -28,7 +32,20 @@ namespace Strata::Live
 			std::random_device Random;
 			return std::to_string(Random()) + std::to_string(Random());
 		}
+		constinit std::atomic<FMoment (*)() noexcept> OtherClock{nullptr};
+		constexpr std::chrono::seconds OneSecond{1};
 	} // namespace
+
+	FMoment MomentNow() noexcept
+	{
+		const auto Other = OtherClock.load();
+		return Other != nullptr ? Other() : std::chrono::steady_clock::now();
+	}
+
+	void SetClock(FMoment (*Clock)() noexcept) noexcept
+	{
+		OtherClock = Clock;
+	}
 
 	FChangeLog::FChangeLog(size_t MostOfModel)
 		: Most(MostOfModel), Name(NewName())
@@ -41,6 +58,7 @@ namespace Strata::Live
 		{
 			const std::scoped_lock<std::mutex> Lock(Mutex);
 			Began = Count;
+			ListeningSince = MomentNow();
 			bListening = true;
 		}
 	}
@@ -61,9 +79,44 @@ namespace Strata::Live
 
 	void FChangeLog::TellOthersBy(std::function<void(const FRecordsOf&, int64_t)> InTeller)
 	{
+		Listen();
 		const std::scoped_lock<std::mutex> Lock(Mutex);
 		Teller = std::move(InTeller);
-		bListening = true;
+	}
+
+	void FChangeLog::KeepSavers()
+	{
+		Listen();
+		const std::scoped_lock<std::mutex> Lock(Mutex);
+		bKeepsSavers = true;
+	}
+
+	void FChangeLog::NoteSaver(int64_t Person)
+	{
+		const std::scoped_lock<std::mutex> Lock(Mutex);
+		AddSaver(Person);
+	}
+
+	void FChangeLog::AddSaver(int64_t Person)
+	{
+		if (!bKeepsSavers)
+		{
+			return;
+		}
+		const FMoment Now = MomentNow();
+		std::erase_if(Savers, [Now](const auto& Saver) noexcept // untested (never so): those that are over only take room
+		{ return Now - Saver.second >= MayBeMissing; });
+		Savers[Savers.size() < MostSavers ? Person : Everybody] = Now;
+	}
+
+	bool FChangeLog::HasJustSaved(int64_t Person) const
+	{
+		const std::scoped_lock<std::mutex> Lock(Mutex);
+		return std::ranges::any_of(std::array{Person, Everybody}, [&](int64_t One)
+		{
+			const auto Found = Savers.find(One);
+			return Found != Savers.end() && MomentNow() - Found->second < MayBeMissing;
+		});
 	}
 
 	void FChangeLog::AddFromElsewhere(const FRecordsOf& Changed, int64_t Person)
@@ -73,6 +126,16 @@ namespace Strata::Live
 		if (!bListening) // untested (never so): what changed before anybody listened is never asked for, and would only take room
 		{
 			return;
+		}
+		AddSaver(Person);
+		const FMoment Now = MomentNow();
+		if (Seconds.empty() || Now - Seconds.back().Began >= OneSecond) // untested (always so; >= as >): one for every change only takes more room
+		{
+			Seconds.push_back({.Began = Now, .Before = Count - 1});
+		}
+		while (Now - Seconds.front().Began > MayBeMissing + OneSecond) // untested (never so; > as >=): the old ones only take room
+		{
+			Seconds.pop_front();
 		}
 		for (const auto& [Model, Ids] : Changed)
 		{
@@ -97,7 +160,26 @@ namespace Strata::Live
 	std::string FChangeLog::Place() const
 	{
 		const std::scoped_lock<std::mutex> Lock(Mutex);
-		return Name + "." + std::to_string(Count);
+		return PlaceOf(Count);
+	}
+
+	std::string FChangeLog::PlaceOf(uint64_t Changes) const
+	{
+		return Name + "." + std::to_string(Changes);
+	}
+
+	// What changed from the first second on that was not over by then may be missing.
+	std::string FChangeLog::PlaceBefore() const
+	{
+		const std::scoped_lock<std::mutex> Lock(Mutex);
+		const FMoment Then = MomentNow() - MayBeMissing;
+		if (ListeningSince > Then)
+		{
+			return {};
+		}
+		const auto Found = std::ranges::find_if(Seconds, [Then](const FSecond& One) noexcept
+		{ return One.Began + OneSecond > Then; });
+		return PlaceOf(Found == Seconds.end() ? Count : Found->Before);
 	}
 
 	std::optional<uint64_t> FChangeLog::CountAt(const std::string& Place) const

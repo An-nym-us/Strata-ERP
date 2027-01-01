@@ -16,6 +16,7 @@
 #include "live/Presence.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -739,6 +740,57 @@ namespace
 				Log.Add({{"a", {Id}}});
 			}
 			CHECK_EQ(Since(BeforeAll), "unknown");
+		});
+		Run("live: the log knows the place it had ten seconds ago, or up to a second before, and who saved something since", []
+		{
+			static std::atomic<int64_t> Milliseconds = 1'000'000;
+			Milliseconds = 1'000'000;
+			Live::SetClock([]() noexcept
+			{ return Live::FMoment(std::chrono::milliseconds(Milliseconds)); });
+			Live::FChangeLog Log(3);
+			const auto Since = [&](const std::string& Place)
+			{
+				const auto Found = Log.Since(Place, "a");
+				return Found ? std::to_string(Found->size()) : std::string("unknown");
+			};
+			Log.Listen();
+			CHECK_EQ(Since(Log.PlaceBefore()), "unknown"); // what changed before it listened is not known
+			Milliseconds += 9'999;
+			CHECK_EQ(Since(Log.PlaceBefore()), "unknown");
+			Milliseconds += 1;
+			CHECK_EQ(Log.PlaceBefore(), Log.Place());
+			Log.Add({{"a", {1}}}, 7);
+			Milliseconds += 900;
+			Log.Add({{"a", {2}}}, 8);
+			Milliseconds += 100;
+			Log.Add({{"a", {3}}}, 9);
+			CHECK_EQ(Since(Log.PlaceBefore()), "3");
+			CHECK(!Log.HasJustSaved(7)); // there is no database to read from
+			Milliseconds += 9'899;       // the second was less than ten seconds ago
+			CHECK_EQ(Since(Log.PlaceBefore()), "3");
+			Milliseconds += 101; // and now it is not, nor is its second
+			CHECK_EQ(Since(Log.PlaceBefore()), "1");
+			Milliseconds += 1'000;
+			CHECK_EQ(Since(Log.PlaceBefore()), "0");
+			CHECK_EQ(Log.PlaceBefore(), Log.Place());
+			Log.KeepSavers();
+			Log.Add({{"a", {4}}}, 7);
+			Log.NoteSaver(8);
+			CHECK(Log.HasJustSaved(7) && Log.HasJustSaved(8) && !Log.HasJustSaved(9));
+			Milliseconds += 9'999;
+			CHECK(Log.HasJustSaved(7));
+			Milliseconds += 1;
+			CHECK(!Log.HasJustSaved(7) && !Log.HasJustSaved(8));
+			for (int64_t Person = 1; Person <= 1000; ++Person)
+			{
+				Log.NoteSaver(Person);
+			}
+			CHECK(Log.HasJustSaved(1000) && !Log.HasJustSaved(5000));
+			Log.NoteSaver(1001); // one more than it keeps: it may have been anybody
+			CHECK(Log.HasJustSaved(1) && Log.HasJustSaved(1001) && Log.HasJustSaved(5000));
+			Milliseconds += 10'000;
+			CHECK(!Log.HasJustSaved(1) && !Log.HasJustSaved(5000));
+			Live::SetClock(nullptr);
 		});
 		Run("live: what is saved is handed over when it is kept, never when it is taken back or only a form's", []
 		{

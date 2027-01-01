@@ -44,11 +44,20 @@ namespace Strata::Core::Auth
 			System.Env.Commit();
 		}
 
+		// An attempt is over that was not wrong, or could not be counted. What came of it stands also when that cannot be written:
+		// then it counts as under way until its time is over.
+		void EndAttempt(const FWrongKey& Key, bool bForget) noexcept
+		{
+			WithoutThrowing("an attempt to log in that is over still counts as under way", [&]
+			{ WithCounted([&](IStore& Store)
+			  { Store.EndAttempt(Key.Key, bForget); }); });
+		}
+
 		// What an attempt is counted under, each as a SHA-256: what it is an attempt at; and, but for a known browser's, its network, and the site of an IPv6 one.
 		std::vector<FWrongKey> KeysOf(const std::string& Key, st_id Known, const std::string& Network, const std::string& From)
 		{
 			std::vector<FWrongKey> Out;
-			Out.push_back({.Key = Crypto::Sha256Hex(Key)});
+			Out.push_back({.Key = Crypto::Sha256Hex(Key), .Ended = 1});
 			const auto AddPlace = [&Out](const std::string& Place, double Share)
 			{ Out.push_back({.Key = Crypto::Sha256Hex("network\n" + Place), .PerSecond = Share / LongestWait, .Most = 2 * MostWrongFromOne * Share}); };
 			if (Known == 0)
@@ -144,46 +153,48 @@ namespace Strata::Core::Auth
 		return Own ? Own() : NumberCutTo<double>(Store.ClockMicros()) / 1e6;
 	}
 
-	// An attempt arrives: how long it has to `Wait`, in the place taken for it, for what was tried before it at any server, and
-	// for the others that are inside here. False: there is no place. What it waits for its network is not counted to the login:
-	// the next one there, from elsewhere, does not wait for that.
-	// review: Counting is held while the database is asked, so that no attempt that ends meanwhile is missed: whoever arrives at
-	// the same key waits for that, and nobody at another
-	bool FLoginSlowdown::Arrive(FAttempts& Tried, FSender& Who, double& Wait)
+	// An attempt arrives: how long it has to `Wait`, in the `Place` taken for it, for what was tried before it and for the others
+	// under way, at any server. False: there is no place, and nothing is kept of it. What it waits for its network is not counted
+	// to the login: the next one there, from elsewhere, does not wait for that.
+	// review: what stands under the key is held before the clock is read, so that whoever arrives there next, at whichever server,
+	// comes later and finds this one; nobody at another key waits for that
+	bool FLoginSlowdown::Arrive(FSender& Who, double& Wait, std::optional<FHeldPlace>& Place)
 	{
-		std::scoped_lock<std::mutex> const Lock(Tried.Counting);
-		double At = 0;
-		std::vector<FWrongKept> Kept;
-		WithCounted([&](IStore& Store)
-		{
-			At = ReadClock(Store);
-			Kept = Store.LoadWrongPasswords(Who.Keys); // access: the login's own counting: nobody is shown any of it
-		});
+		const FWorkMeasure Own; // as in WithCounted
+		const FSystem System;
+		IStore& Store = Owner(System.Env.Raw())->Store();
+		FWrongKey& Login = Who.Keys.front();
+		Store.HoldWrongPasswords(Login.Key);
+		const double At = ReadClock(Store);
+		const std::vector<FWrongKept> Kept = Store.LoadWrongPasswords(Who.Keys); // access: the login's own counting: nobody is shown any of it
 		const auto LeftOf = [&](size_t Index)
 		{
 			Who.Keys.at(Index).At = At;
 			return WrongLeft(Who.Keys.at(Index), Kept.at(Index));
 		};
-		const double Before = LeftOf(0) + Tried.Inside;
-		const double Last = std::max(Tried.Last, std::min(Kept.front().At, At)); // never ahead, should the database's clock have been put back
+		// Those of a server that is gone never end: they are over when wrong ones are, a quarter of an hour after the last attempt there.
+		const double UnderWay = At - Kept.front().Starts > WrongPasswordsLast ? 0 : Kept.front().UnderWay;
+		const double Before = LeftOf(0) + UnderWay;
+		// Never ahead, should the database's clock have been put back; or no further than those under way wait one behind the other.
+		const double Last = std::max(std::min(Kept.front().At, At), UnderWay > 0 ? std::min(Kept.front().Starts, At + (UnderWay * LongestWait)) : 0);
 		const double Start = (Before > 0) ? std::max(At, Last + std::min(std::ldexp(1.0, NumberCutTo<int>(std::min(Before, 11.0)) - 1), LongestWait)) : At;
 		Wait = Start - At;
 		for (size_t Index = 1; Index < Kept.size(); ++Index)
 		{
 			Wait = std::max(Wait, WaitForPlace(Who.Keys.at(Index), LeftOf(Index)));
 		}
-		if (Wait > 0 && !Places.Take(Who.Known, Who.Network))
+		if (Wait > 0 && !Place.emplace(Places, Who.Known, Who.Network).bMine)
 		{
-			return false;
+			return false; // the transaction is taken back
 		}
-		Tried.Last = Start;
-		Who.Keys.front().At = Start;
-		++Tried.Inside;
+		Login.At = Start;
+		Store.NoteAttempts(Login.Key, UnderWay + 1, Start);
+		System.Env.Commit();
 		return true;
 	}
 
-	// Waits `Wait` seconds in the place taken for it, and gives the place back.
-	void FLoginSlowdown::WaitOut(double Wait, const FSender& Who)
+	// Waits `Wait` seconds, in the place taken for it.
+	void FLoginSlowdown::WaitOut(double Wait)
 	{
 		const auto Tell = Telling.load();
 		if (Tell != nullptr) // untested (always so): only a server lets people log in, and it says this when it starts
@@ -195,24 +206,25 @@ namespace Strata::Core::Auth
 		{
 			Tell(false);
 		}
-		Places.GiveBack(Who.Known, Who.Network);
 	}
 
-	// An attempt is over: it no longer waits inside, and its outcome is counted. A right one forgets the failures before it at
+	// An attempt is over: it is no longer under way, and its outcome is counted. A right one forgets the failures before it at
 	// every server, and stays right when that goes wrong.
-	void FLoginSlowdown::CountAttempt(FAttempts& Tried, EOutcome Outcome, FSender& Who)
+	void FLoginSlowdown::CountAttempt(EOutcome Outcome, FSender& Who)
 	{
-		std::scoped_lock<std::mutex> const Lock(Tried.Counting);
-		--Tried.Inside; // also when it cannot be counted: it is over
-		if (Outcome == EOutcome::Wrong)
+		if (Outcome != EOutcome::Wrong)
+		{
+			EndAttempt(Who.Keys.front(), Outcome == EOutcome::Right);
+			return;
+		}
+		try
 		{
 			CountWrong(Who);
 		}
-		if (Outcome == EOutcome::Right)
+		catch (...)
 		{
-			WithoutThrowing("the wrong passwords before a right one were not forgotten", [&Who]
-			{ WithCounted([&Who](IStore& Store)
-			  { Store.ForgetWrongPasswords(Who.Keys.front().Key); }); });
+			EndAttempt(Who.Keys.front(), false); // also when it cannot be counted: it is over
+			throw;
 		}
 	}
 
@@ -248,14 +260,16 @@ namespace Strata::Core::Auth
 		  { Leave(Key); }); };
 		const std::unique_ptr<FAttempts, decltype(Leaves)> Tried(&Enter(Key), Leaves);
 		double Wait = 0;
-		if (!Arrive(*Tried, Who, Wait))
+		std::optional<FHeldPlace> Place;
+		if (!Arrive(Who, Wait, Place))
 		{
 			return std::nullopt;
 		}
 		if (Wait > 0)
 		{
-			WaitOut(Wait, Who);
+			WaitOut(Wait);
 		}
+		Place.reset();
 		EOutcome Outcome = EOutcome::Wrong;
 		try
 		{
@@ -265,10 +279,10 @@ namespace Strata::Core::Auth
 		catch (...) // the hash could not run, or the database failed under it: that is what is told
 		{
 			WithoutThrowing("a password that could not be checked was not counted", [&]
-			{ CountAttempt(*Tried, EOutcome::Wrong, Who); }); // as one that was wrong
+			{ CountAttempt(EOutcome::Wrong, Who); }); // as one that was wrong
 			throw;
 		}
-		CountAttempt(*Tried, Outcome, Who);
+		CountAttempt(Outcome, Who);
 		return Outcome;
 	}
 

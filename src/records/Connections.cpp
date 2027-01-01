@@ -4,6 +4,7 @@
 #include "basics/FairTurns.h"
 #include "basics/KeptToTheEnd.h"
 #include "basics/WithoutThrowing.h"
+#include "live/ChangeLog.h"
 #include "storage/Store.h"
 
 #include <atomic>
@@ -236,6 +237,12 @@ namespace Strata::Core
 			RestUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(GReadersRestMs.load());
 			throw;
 		}
+	}
+
+	void FConnections::ReadFrom(FConnect InConnect)
+	{
+		Readers = std::make_unique<FConnections>(std::move(InConnect));
+		Live::Changes().KeepSavers();
 	}
 
 	bool FConnections::HasReaders()

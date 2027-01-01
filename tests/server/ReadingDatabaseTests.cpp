@@ -7,7 +7,11 @@
 #include "Strata/Server.h"
 #include "access/Access.h"
 #include "access/AccessPlan.h"
+#include "basics/Crypto.h"
+#include "basics/Secrets.h"
 #include "basics/WorkMeasure.h"
+#include "live/ChangeLog.h"
+#include "live/Presence.h"
 #include "mounting/Runtime.h"
 #include "records/Connections.h"
 #include "records/Environment.h"
@@ -96,12 +100,18 @@ namespace
 		std::string More{}; // libpq's settings that count before the tests' own; read each time one connects
 		int64_t Before = Server::TimesDoneOnMain();
 
+		// The clock by which what was saved a moment ago may be missing there stands still: only Later() moves it on. In memory the
+		// store itself is read from, which tells what is asked where and nothing else.
 		explicit FReadFrom(std::string InMore = "") noexcept(false)
 			: More(std::move(InMore))
 		{
-			CHECK(Core::ParsePostgres(Program().Opened, Connecting, Schema));
+			CHECK(!OnPostgres() || Core::ParsePostgres(Program().Opened, Connecting, Schema));
+			StandsAt = (std::chrono::steady_clock::now() + MovedOn.load()).time_since_epoch();
+			Live::SetClock([]() noexcept
+			{ return Live::FMoment(StandsAt.load()); });
 			MainOnes().ReadFrom([this]
-			{ return Core::MakePostgresReader(Connecting + More, Schema); });
+			{ return OnPostgres() ? Core::MakePostgresReader(Connecting + More, Schema) : MainOnes().Schema().Connect(); });
+			Later();
 		}
 		~FReadFrom()
 		{
@@ -109,7 +119,14 @@ namespace
 			{
 				MainOnes().ReadFrom(Throwing<std::unique_ptr<Core::IStore>>(FError("the test is over")));
 				Core::GReadersRestMs = 10'000;
+				Live::SetClock(nullptr);
 			});
+		}
+		// So much time passes; without a number, so much that nothing saved before may be missing any more.
+		static void Later(std::chrono::seconds Passed = Live::MayBeMissing + std::chrono::seconds(1))
+		{
+			MovedOn = MovedOn.load() + Passed;
+			StandsAt = StandsAt.load() + Passed;
 		}
 		FReadFrom(const FReadFrom&) = delete;
 		FReadFrom& operator=(const FReadFrom&) = delete;
@@ -142,6 +159,11 @@ namespace
 			Core::FPostgresConnection Connection(Program().Postgres);
 			Connection.RunStatement("SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity WHERE application_name = " + Connection.QuotedText(Name()), "ending connections");
 		}
+
+	private:
+		using FPassed = std::chrono::steady_clock::duration;
+		static inline std::atomic<FPassed> MovedOn{FPassed::zero()}; // by all tests so far: the clock never goes back
+		static inline std::atomic<FPassed> StandsAt{FPassed::zero()};
 	};
 
 	bool HasNoPostgres()
@@ -281,11 +303,13 @@ namespace
 				CHECK_EQ(Reading.Taken(), size_t{0}); // several in one transaction: the main one's, whatever they ask
 			}
 			CHECK_EQ(Reading.DoneAgain(), int64_t{0});
-			// Of calls that each have a transaction of their own, each counts by itself.
+			// Of calls that each have a transaction of their own, each counts by itself; the last comes after this person saved something.
+			FReadFrom::Later();
 			const FJsonDoc Batch = AskAs(World.Admin, "POST", "/api/rpc", FJsonDoc::array({Call("tread.note.search", FJsonDoc::object()), Call("tread.note.create", {{"values", {{"name", "One more"}}}}), Call("tread.note.count", FJsonDoc::object())})).Body;
 			CHECK(Batch.at(0).contains("result") && Batch.at(1).contains("result") && Batch.at(2).contains("result"));
-			CHECK_EQ(Reading.Taken(), size_t{2});
+			CHECK_EQ(Reading.Taken(), size_t{1});
 			CHECK_EQ(Reading.DoneAgain(), int64_t{0});
+			FReadFrom::Later();
 			// What is no action of a model is the main one's too, and so is a way of asking that is refused.
 			CHECK_EQ(AskAs(World.Admin, "GET", "/api/models/tread.note/read").Status, 405);
 			CHECK_EQ(On(World.Admin, "tread.note", "nothing").Status, 404);
@@ -430,6 +454,7 @@ namespace
 			CHECK_EQ(Reading.Taken(), size_t{1});
 			CHECK_EQ(Reading.DoneAgain(), int64_t{1});
 			CHECK_EQ(Visits(), int64_t{1});
+			FReadFrom::Later(); // whoever saved something is not asked there at first
 			// An app that goes on as if it had not been refused is not believed.
 			*GWhileWorkedOut = [](const FEnv& Env)
 			{
@@ -468,6 +493,7 @@ namespace
 					ClientRequest.KeepChanges();
 				});
 				CHECK_EQ(Reading.DoneAgain(), int64_t{1});
+				FReadFrom::Later();
 			}
 			CHECK_EQ(Visits(), int64_t{4});
 			// One that only reads may save as often as it likes.
@@ -925,8 +951,177 @@ namespace
 		});
 	}
 
+	// A question a screen of the administrator's asked, with the note its answer came with.
+	struct FScreen
+	{
+		Server::FHeaders Who;
+		std::string Model;
+		FJsonDoc Answer{};
+		std::string Note{};
+
+		FScreen(Server::FHeaders InWho, std::string InModel)
+			: Who(std::move(InWho)), Model(std::move(InModel))
+		{
+			FJsonDoc Asked = Body();
+			Asked["live"] = true;
+			Answer = On(Who, Model, "search_read", Asked).Body;
+			Note = Answer.value("live", "");
+		}
+		static FJsonDoc Body()
+		{
+			return {{"fields", {"name"}}};
+		}
+		// Looks whether it is different now: what came of the question.
+		FJsonDoc Look()
+		{
+			const FJsonDoc Question{{"model", Model}, {"action", "search_read"}, {"body", Body()}, {"basis", Note}};
+			FJsonDoc Got = AskAs(Who, "POST", "/api/live", {{"questions", FJsonDoc::array({Question})}}).Body.at("answers").at(0);
+			Note = Got.value("basis", "");
+			return Got;
+		}
+		// Looks again, and says whether the question was asked again for it, rather than its note only moved on.
+		bool IsAskedAgain()
+		{
+			const int64_t Made = MadeAt();
+			std::this_thread::sleep_for(std::chrono::milliseconds(5)); // an answer made now has another moment
+			Look();
+			return MadeAt() != Made;
+		}
+		[[nodiscard]] int64_t MadeAt() const
+		{
+			std::string Key;
+			AsSystem([&](FEnv& Env)
+			{ Key = Core::Crypto::SealBytes(Core::Owner(Env.Raw())->Store().KeptSecret("live screens"), "the notes of open screens"); });
+			return FJsonDoc::parse(Core::OpenWith(Key, "live", Note)).at(4).get<int64_t>();
+		}
+	};
+	void RenameNote(st_id Note, const char* Name)
+	{
+		AsSystem([&](FEnv& Env)
+		{
+			Base::Write(Env["tread.note"].Browse({Note}), Env.Vals({{"name", Name}}));
+			Env.Commit();
+		});
+	}
+
+	// What was saved a moment ago, which another database may not have yet.
+	void JustSavedTests()
+	{
+		Run("connections: whoever saved something is answered by the main one for ten seconds, and nobody else is", []
+		{
+			const FNoteWorld World;
+			const Server::FHeaders Sal = LogIn("sal", SalPw);
+			const Core::Auth::FWho Who = World.AsSal();
+			const FReadFrom Reading;
+			const auto AskedThere = [&](const Server::FHeaders& Asker)
+			{
+				FReadFrom::Taken();
+				CHECK_EQ(On(Asker, "tread.note", "count").Status, 200);
+				return FReadFrom::Taken() == 1;
+			};
+			CHECK(AskedThere(Sal));
+			CHECK_EQ(On(Sal, "tread.note", "write", {{"ids", {World.Notes.at(0)}}, {"values", {{"name", "Saved"}}}}).Status, 200);
+			CHECK(!AskedThere(Sal));
+			CHECK(AskedThere(World.Admin));
+			FReadFrom::Later(Live::MayBeMissing - std::chrono::seconds(1));
+			CHECK(!AskedThere(Sal));
+			FReadFrom::Later(std::chrono::seconds(1));
+			CHECK(AskedThere(Sal));
+			CHECK_EQ(On(Sal, "tread.note", "check_save", {{"values", {{"name", "Not kept"}}}}).Status, 200);
+			CHECK(AskedThere(Sal)); // nothing was saved
+			// What an app kept by itself stays kept, whatever becomes of the request.
+			CHECK_ERROR("after it", Server::WorkInRequest(Who, false, [](const Server::FRequest& ClientRequest)
+			{
+				const FEnv Env(ClientRequest.Env()->Raw());
+				MakeVisit(Env);
+				Env.Commit();
+				throw FError("after it");
+			}));
+			CHECK(!AskedThere(Sal));
+		});
+
+		Run("connections: a screen answered where a change made just before may be missing asks once more, and one where nothing changed does not", []
+		{
+			const FNoteWorld World;
+			const FReadFrom Reading;
+			CHECK(!FScreen(World.Admin, "tread.note").Note.empty()); // the first one there is makes the secret the notes are sealed with
+			FReadFrom::Taken();
+			FScreen Quiet(World.Admin, "tread.note");
+			CHECK_EQ(FReadFrom::Taken(), size_t{1});
+			CHECK(!Quiet.IsAskedAgain());
+			RenameNote(World.Notes.at(0), "Newer");
+			FScreen Opened(World.Admin, "tread.note");
+			CHECK_EQ(FReadFrom::Taken(), size_t{1});
+			CHECK(Opened.IsAskedAgain());
+			CHECK_EQ(FReadFrom::Taken(), size_t{0}); // the main one was asked
+			CHECK(!Opened.IsAskedAgain());           // once
+			FReadFrom::Later();
+			FScreen Afterwards(World.Admin, "tread.note");
+			CHECK(!Afterwards.IsAskedAgain()); // whatever changed is there by now
+			AsSystem([](FEnv& Env)
+			{
+				Env.SetSetting("group_company_branches", true);
+				Env.Commit();
+			});
+			FScreen Switched(World.Admin, "tread.note");
+			CHECK(Switched.IsAskedAgain()); // a setting may decide who sees what
+			CHECK(!Switched.IsAskedAgain());
+		});
+
+		Run("connections: what another database has not heard of yet is shown at once to who saved it, and to an open screen when it looks again", []
+		{
+			if (HasNoPostgres())
+			{
+				return;
+			}
+			const FOwnDatabase Own;
+			const FNoteWorld World;
+			const Server::FHeaders Sal = LogIn("sal", SalPw);
+			CHECK(!FScreen(World.Admin, "tread.note").Note.empty());
+			const FCopiedDatabase Copy;
+			Copy.CatchUp();
+			FReadFrom Reading(" dbname=" + Copy.Name);
+			const auto NameFor = [&](const Server::FHeaders& Who)
+			{ return On(Who, "tread.note", "read", {{"ids", {World.Notes.at(0)}}, {"fields", {"name"}}}).Body.at("records").at(0).at("name"); };
+			CHECK_EQ(On(Sal, "tread.note", "write", {{"ids", {World.Notes.at(0)}}, {"values", {{"name", "Saved"}}}}).Status, 200);
+			CHECK_EQ(NameFor(Sal), FJsonDoc("Saved"));
+			CHECK_EQ(NameFor(World.Admin), FJsonDoc("Note"));
+			FScreen Opened(World.Admin, "tread.note");
+			CHECK(!Has(Opened.Answer.dump(), "Saved"));
+			CHECK(Has(Opened.Look().dump(), "Saved"));
+			CHECK(!Opened.Look().contains("answer"));
+			FReadFrom::Later();
+			CHECK_EQ(NameFor(Sal), FJsonDoc("Note")); // the time is over
+			CHECK_EQ(Reading.DoneAgain(), int64_t{0});
+		});
+
+		Run("connections: a screen answered by rights that were taken away just before is gone when it looks again", []
+		{
+			if (HasNoPostgres())
+			{
+				return;
+			}
+			const FOwnDatabase Own;
+			const FNoteWorld World;
+			const Server::FHeaders Sal = LogIn("sal", SalPw);
+			CHECK(!FScreen(World.Admin, "tread.note").Note.empty());
+			const FCopiedDatabase Copy;
+			Copy.CatchUp();
+			const FReadFrom Reading(" dbname=" + Copy.Name);
+			AsSystem([&](FEnv& Env)
+			{
+				Base::Write(Env["res.users"].Browse({World.World.Sal}), Env.Vals({{"group_ids", FValue::Ids({Env.Ref("base.group_user").Id()})}}));
+				Env.Commit();
+			});
+			FScreen Orders(Sal, "sale.order");
+			CHECK(!Orders.Note.empty()); // the other database has not heard of it
+			CHECK(Orders.Look().contains("gone"));
+		});
+	}
+
 	void ServerReadingDatabaseTestsEach()
 	{
+		JustSavedTests();
 		WhereTests();
 		RefusedTests();
 		StoppedTests();

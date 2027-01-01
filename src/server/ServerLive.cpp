@@ -15,6 +15,8 @@
 #include "live/ChangeLog.h"
 #include "live/Presence.h"
 #include "login/Auth.h"
+#include "models/ModelClass.h"
+#include "models/Registry.h"
 #include "records/Connections.h"
 #include "records/Database.h"
 #include "server/LongAnswer.h"
@@ -153,16 +155,33 @@ namespace Strata::Server
 			bool bLive = true; // false: the settings have live screens off, or it was no question: it changed something
 		};
 
+		// What decides who may see what: a database that is only read from may have answered by what it was before. All of it, as a
+		// change that is kept already may be told of only later.
+		void AddRights(const FRequest& ClientRequest, FBasis& Basis)
+		{
+			for (const auto& Model : ClientRequest.Env()->ModelRegistry->AllModels())
+			{
+				if (Model->bAccessTable || Model->NameText == "ir.setting")
+				{
+					Basis.Records[Model->NameText] = std::nullopt;
+				}
+			}
+		}
+
 		// Answers a question as any request, in a transaction of its own, and notes what from. `bAgain`: nobody asked just now, so
-		// a method that changes something is taken back.
+		// a method that changes something is taken back, and the main database is asked, which has whatever was the reason to ask.
+		// review: an answer from a database that is only read from may lack what was saved a moment ago: its basis is from before
+		// that, so that the screen asks once more, and has it
 		FAnswer Ask(const Core::Auth::FWho& Who, const FQuestion& Question, bool bAgain = true)
 		{
 			Live::Changes().Listen(); // from the first question on: before that, nothing is kept
 			FAnswer Answer;
 			Answer.Basis.Person = Who.Uid;
-			Answer.Basis.Place = Live::Changes().Place();
-			WorkInRequest(Who, OnlyReads(Question.Action), [&](FRequest& ClientRequest)
+			const std::string Place = Live::Changes().Place();
+			const std::string PlaceBefore = Live::Changes().PlaceBefore();
+			WorkInRequest(Who, !bAgain && OnlyReads(Question.Action), [&](FRequest& ClientRequest)
 			{
+				Answer.Basis.Place = ClientRequest.IsAtReader() ? PlaceBefore : Place;
 				Answer.Key = KeyOfNotes(ClientRequest.Env());
 				Answer.Basis.Access = ClientRequest.Env()->OwningDatabase->Access.Generation();
 				ClientRequest.Env()->bOnlyLooks = bAgain;
@@ -178,6 +197,10 @@ namespace Strata::Server
 				Answer.Basis.Hash = (Long != nullptr) ? Long->HashOf(Answer.Out.dump()) : Core::Crypto::Sha256Hex(Answer.Out.dump());
 				Answer.Basis.When = MillisecondsNow();
 				Answer.Basis.Records = RecordsRead(ClientRequest, Question.Model);
+				if (ClientRequest.IsAtReader())
+				{
+					AddRights(ClientRequest, Answer.Basis);
+				}
 				Answer.bLive = !bChanged && IsSwitchedOn(ClientRequest.Env());
 				ClientRequest.KeepChanges();
 			});

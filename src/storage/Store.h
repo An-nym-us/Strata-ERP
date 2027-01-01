@@ -341,11 +341,13 @@ namespace Strata::Core
 		double At = 0;                                    // the moment one of them counts from, or is asked about
 		double PerSecond = 0;                             // as many are worked off in a second
 		double Most = std::numeric_limits<double>::max(); // and no more are remembered
+		double Ended = 0;                                 // so many attempts under way there are over with the one that is counted
 	};
-	// The wrong passwords kept under a key: how many there were at the moment of the last one.
+	// The wrong passwords kept under a key: how many there were at the moment of the last one; and the attempts under way there, at
+	// all servers, with the moment the last of them may start.
 	struct FWrongKept
 	{
-		double Wrong = 0, At = 0;
+		double Wrong = 0, At = 0, UnderWay = 0, Starts = 0;
 	};
 	// Wrong passwords are forgotten so many seconds after the last one.
 	inline constexpr double WrongPasswordsLast = 15.0 * 60;
@@ -727,9 +729,15 @@ namespace Strata::Core
 		// One more under each of the keys, which are all different. It is added to what stands there by then: whoever counts under the
 		// same key at the same moment waits for this transaction, and never for ever, as the keys are taken in an order of their own.
 		virtual void CountWrongPasswords(const std::vector<FWrongKey>& Keys) = 0;
-		// Forgets those under a key; or all whose last one came before a moment, but for those another transaction is counting now.
-		virtual void ForgetWrongPasswords(const std::string& Key) = 0;
+		// Forgets all whose last one, and whose last attempt under way, was before a moment, but for those another transaction holds now.
 		virtual void ForgetWrongPasswords(double Before) = 0;
+		// Keeps what stands under a key to this transaction until it ends, also where nothing does yet: whoever holds or counts there waits.
+		virtual void HoldWrongPasswords(const std::string& Key) = 0;
+		// Of a key that is held: so many attempts are under way there now, and the last of them may start at that moment.
+		virtual void NoteAttempts(const std::string& Key, double UnderWay, double Starts) = 0;
+		// One attempt under way at a key is over and was not wrong; a right one (`bForget`) forgets the wrong ones before it. A key
+		// with neither goes.
+		virtual void EndAttempt(const std::string& Key, bool bForget) = 0;
 	};
 	// For tests: how long PostgreSQL lets a server stand still in a transaction on the list of servers, in place of ten seconds.
 	void EndServersIdleAfter(int Milliseconds) noexcept;

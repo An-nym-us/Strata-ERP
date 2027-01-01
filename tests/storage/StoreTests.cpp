@@ -3079,7 +3079,9 @@ namespace
 			Each.emplace_back([](IStore& Own)
 			{ Own.CountWrongPasswords({{.Key = "wrong", .At = 1000}}); });
 			Each.emplace_back([](IStore& Own)
-			{ Own.ForgetWrongPasswords("wrong"); });
+			{ Own.EndAttempt("wrong", true); });
+			Each.emplace_back([](IStore& Own)
+			{ Own.HoldWrongPasswords("wrong"); });
 			Each.emplace_back([](IStore& Own)
 			{ Own.ForgetWrongPasswords(2000); });
 			for (const std::function<void(IStore&)>& Work : Each)
@@ -3143,6 +3145,55 @@ namespace
 		}
 	};
 
+	// Who waits for whom at the wrong passwords.
+	void WrongPasswordLockTests()
+	{
+		Run("storage: two attempts at one key that end at the same moment are both taken off", []
+		{
+			const FWrongStored World;
+			IStore& One = *World.Servers.One;
+			const std::unique_ptr<IStore> Third = One.Connect();
+			One.Begin();
+			One.HoldWrongPasswords("key");
+			One.NoteAttempts("key", 2, 1000);
+			{
+				std::vector<std::jthread> Ending;
+				for (IStore* const Each : {World.Servers.Two.get(), Third.get()})
+				{
+					Ending.emplace_back([Each]
+					{
+						InTransactionOf(*Each, [](IStore& Own)
+						{ Own.EndAttempt("key", false); });
+					});
+				}
+				CHECK(Becomes([&]
+				{ return HowManyWaitForALock(World.Servers.Where) == 2; }));
+				One.Commit();
+			}
+			InTransactionOf(One, [](IStore& Own)
+			{ CHECK_EQ(Own.Count("strata_wrong_password", {}), int64_t{0}); });
+		});
+		Run("storage: a server that starts does not wait for whoever reads the wrong passwords, as a copy being made does", []
+		{
+			const FWrongStored World;
+			IStore& Reads = *World.Servers.One;
+			Reads.Begin();
+			(void)Reads.LoadWrongPasswords({{.Key = "key"}});
+			std::atomic<bool> bStarted = false;
+			{
+				const std::jthread Starting([&]
+				{
+					const std::unique_ptr<IStore> Started = MakeStore(World.Servers.Where);
+					bStarted = Started != nullptr;
+				});
+				CHECK(Becomes([&]
+				{ return bStarted || SomeoneWaitsForALock(World.Servers.Where); }));
+				CHECK(bStarted.load());
+				Reads.Rollback();
+			}
+		});
+	}
+
 	void WrongPasswordTests()
 	{
 		Run("storage: wrong passwords are added to what is left of those before them, up to the most of each key, and the latest moment stands", []
@@ -3183,10 +3234,75 @@ namespace
 			CHECK_EQ(World.Kept({"one", "two", "three", "four"}), (FStrings{"0.0 at 0.0", "1.0 at 1001.0", "1.0 at 1002.0", "0.0 at 0.0"}));
 			InTransactionOf(One, [](IStore& Own)
 			{
-				Own.ForgetWrongPasswords("two");
-				Own.ForgetWrongPasswords("nobody");
+				Own.EndAttempt("two", true);
+				Own.EndAttempt("nobody", true);
 			});
 			CHECK_EQ(World.Kept({"two", "three"}), (FStrings{"0.0 at 0.0", "1.0 at 1002.0"}));
+		});
+		Run("storage: attempts under way are counted beside the wrong passwords of their key, each end takes one off and never more, and a key with neither goes", []
+		{
+			const FWrongStored World;
+			IStore& One = *World.Servers.One;
+			const auto Does = [&](const std::function<void(IStore&)>& Work)
+			{ InTransactionOf(One, Work); };
+			const auto Arrives = [&](double UnderWay, double Starts)
+			{
+				Does([&](IStore& Own)
+				{
+					Own.HoldWrongPasswords("key");
+					Own.NoteAttempts("key", UnderWay, Starts);
+				});
+			};
+			const auto Ends = [&](bool bForget)
+			{
+				Does([&](IStore& Own)
+				{ Own.EndAttempt("key", bForget); });
+			};
+			// "<wrong>, <under way> until <moment>" of the key, or "no row".
+			const auto Stands = [&]
+			{
+				std::string Out;
+				Does([&](IStore& Own)
+				{
+					const FWrongKept Kept = Own.LoadWrongPasswords({{.Key = "key"}}).front();
+					Out = Own.Count("strata_wrong_password", {}) == 0 ? "no row" : FJsonDoc(Kept.Wrong).dump() + ", " + FJsonDoc(Kept.UnderWay).dump() + " until " + FJsonDoc(Kept.Starts).dump();
+				});
+				return Out;
+			};
+			Arrives(1, 1000);
+			Arrives(2, 1001);
+			CHECK_EQ(Stands(), "0.0, 2.0 until 1001.0");
+			FWrongStored::Count(One, {{.Key = "key", .At = 1000, .Ended = 1}});
+			CHECK_EQ(Stands(), "1.0, 1.0 until 1001.0");
+			Ends(false);
+			CHECK_EQ(Stands(), "1.0, 0.0 until 1001.0");
+			Ends(false); // none is under way any more
+			FWrongStored::Count(One, {{.Key = "key", .At = 1001, .Ended = 1}});
+			CHECK_EQ(Stands(), "2.0, 0.0 until 1001.0");
+			Arrives(2, 1003);
+			Ends(true);
+			CHECK_EQ(Stands(), "0.0, 1.0 until 1003.0");
+			Ends(false);
+			CHECK_EQ(Stands(), "no row");
+			Ends(false);
+			CHECK_EQ(Stands(), "no row");
+			Arrives(1, 1003);
+			Does([](IStore& Own)
+			{ Own.ForgetWrongPasswords(1003); });
+			CHECK_EQ(Stands(), "0.0, 1.0 until 1003.0"); // no wrong one, and its moment is not before that
+			Does([](IStore& Own)
+			{ Own.ForgetWrongPasswords(1004); });
+			CHECK_EQ(Stands(), "no row");
+			FWrongStored::Count(One, {{.Key = "key", .At = 1005}}); // the other way about: the wrong one is the later
+			Arrives(1, 1002);
+			Does([](IStore& Own)
+			{ Own.ForgetWrongPasswords(1004); });
+			CHECK_EQ(Stands(), "1.0, 1.0 until 1002.0");
+			One.Begin();
+			One.HoldWrongPasswords("another");
+			One.Rollback();
+			Ends(true);
+			CHECK_EQ(Stands(), "no row");
 		});
 		Run("storage: wrong passwords counted at the same moment through many connections are all there, whatever order their keys are named in", []
 		{
@@ -3227,6 +3343,7 @@ namespace
 			CHECK_EQ(Failed.load(), 0);
 			CHECK_EQ(World.Kept({"same", "a", "b", "c"}), (FStrings{"20.0 at 1000.0", "20.0 at 1000.0", "20.0 at 1000.0", "20.0 at 1000.0"}));
 		});
+		WrongPasswordLockTests();
 	}
 
 	void StorageStoreTestsEach()

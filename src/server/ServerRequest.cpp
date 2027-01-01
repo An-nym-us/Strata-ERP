@@ -9,6 +9,7 @@
 #include "basics/WithoutThrowing.h"
 #include "basics/WorkMeasure.h"
 #include "jobs/Jobs.h"
+#include "live/ChangeLog.h"
 #include "login/Auth.h"
 #include "models/Field.h"
 #include "models/ModelClass.h"
@@ -37,7 +38,7 @@ namespace Strata::Server
 	thread_local Core::FEnv* FRequest::Asking = nullptr;
 
 	FRequest::FRequest(const Core::Auth::FWho& Who, bool bOnlyReads)
-		: Handle(Host::NewEnvAs(Who.Uid)), OwnEnv(Owner(Handle.get()))
+		: Handle(Host::NewEnvAs(Who.Uid)), OwnEnv(Owner(Handle.get())), bAtReader(bOnlyReads)
 	{
 		if (bOnlyReads)
 		{
@@ -224,6 +225,10 @@ namespace Strata::Server
 		{
 			RefuseRequest(409, Exception.what());
 		}
+		if (OwnEnv->ChangeCount() != 0) // what batches changed, or an app kept by itself, the log hears of (FAfterCommit::TellScreens)
+		{
+			Live::Changes().NoteSaver(OwnEnv->Who.Uid);
+		}
 	}
 
 	[[noreturn]] void FRequest::ThrowPendingError()
@@ -286,7 +291,7 @@ namespace Strata::Server
 
 	void WorkInRequest(const Core::Auth::FWho& Who, bool bOnlyReads, const std::function<void(FRequest&)>& Work)
 	{
-		if (bOnlyReads && Core::TheRuntime().OwningDatabase().Connections.HasReaders() && IsDoneByReader(Who, Work))
+		if (bOnlyReads && Core::TheRuntime().OwningDatabase().Connections.HasReaders() && !Live::Changes().HasJustSaved(Who.Uid) && IsDoneByReader(Who, Work))
 		{
 			return;
 		}

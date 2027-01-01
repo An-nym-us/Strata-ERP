@@ -191,8 +191,8 @@ options that do the same on the command line.
   Where the save had been kept and something else was typed since, the form says that too, and leads to the record to add it there.
 - `db_read_hosts` (empty): other computers where PostgreSQL itself keeps the same database, a comma between them:
   `db_read_hosts = replica1.example.com, replica2.example.com`. What only reads, such as lists, searches and totals, is asked of one of them;
-  everything else goes to `db_host`, and so does what only reads when none of them answers. Port, user, password, database and encryption are
-  those of `db_host`. It may stay empty: then everything is asked of `db_host`.
+  everything else goes to `db_host`, and so does what only reads when none of them answers, or for ten seconds after the person asking saved
+  something. Port, user, password, database and encryption are those of `db_host`. It may stay empty: then everything is asked of `db_host`.
 - `mail_inside_addresses` (empty): the mail servers inside this computer or its network that the mail settings may name, a comma between
   them: `mail_inside_addresses = mail.inside.example, 10.0.0.5:2525, [fd00::25]`. A name or an address alone is open on mail's usual
   ports (25, 465, 587, 143, 993), with `:port` on that port only. It is read from the file alone: no option, no variable and nothing in the

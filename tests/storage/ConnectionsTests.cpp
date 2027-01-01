@@ -373,11 +373,19 @@ namespace
 		{
 			Refuse();
 		}
-		void ForgetWrongPasswords(const std::string& /*Key*/) override
+		void ForgetWrongPasswords(double /*Before*/) override
 		{
 			Refuse();
 		}
-		void ForgetWrongPasswords(double /*Before*/) override
+		void HoldWrongPasswords(const std::string& /*Key*/) override
+		{
+			Refuse();
+		}
+		void NoteAttempts(const std::string& /*Key*/, double /*UnderWay*/, double /*Starts*/) override
+		{
+			Refuse();
+		}
+		void EndAttempt(const std::string& /*Key*/, bool /*bForget*/) override
 		{
 			Refuse();
 		}

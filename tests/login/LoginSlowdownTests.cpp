@@ -14,10 +14,13 @@
 #include "worlds/PretendRedis.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -182,6 +185,220 @@ namespace
 		});
 	}
 
+	// What is kept under this key.
+	Core::FWrongKept KeptOf(const std::string& Key)
+	{
+		Core::FWrongKept Out;
+		AsSystem([&](FEnv& Env)
+		{ Out = Core::Owner(Env.Raw())->Store().LoadWrongPasswords({{.Key = Core::Crypto::Sha256Hex(Key)}}).front(); });
+		return Out;
+	}
+
+	// An attempt that may start at this moment, at a server that goes before it is over.
+	void LeaveUnderWay(const std::string& Key, double Starts)
+	{
+		AsSystem([&](FEnv& Env)
+		{
+			Core::IStore& Store = Core::Owner(Env.Raw())->Store();
+			Store.HoldWrongPasswords(Core::Crypto::Sha256Hex(Key));
+			Store.NoteAttempts(Core::Crypto::Sha256Hex(Key), 1, Starts);
+			Env.Commit();
+		});
+	}
+
+	void UnderWayTests()
+	{
+		Run("slowdown: of six attempts that arrive together at two servers, three at each, every one waits behind the others as at one server", []
+		{
+			const FLoginWorld World;
+			std::mutex Mutex;
+			std::condition_variable Go;
+			bool bOpen = false;
+			std::vector<double> Waits; // 0 for the one that waits for nothing
+			const auto HoldBack = [&](double Wait)
+			{
+				std::unique_lock<std::mutex> Lock(Mutex);
+				Waits.push_back(Wait);
+				Go.wait(Lock, [&]
+				{ return bOpen; });
+			};
+			const auto Clock = []() noexcept
+			{ return 5000.0; };
+			FLoginSlowdown First(Clock, HoldBack);
+			FLoginSlowdown Second(Clock, HoldBack);
+			std::atomic<int> Wrong = 0;
+			{
+				std::vector<std::jthread> Threads;
+				for (int Index = 0; Index < 6; ++Index)
+				{
+					Threads.emplace_back([&, Index]
+					{
+						const std::optional<EOutcome> Got = (Index % 2 == 0 ? First : Second).Check("login\nnia", 0, "203.0.113." + std::to_string(Index), [&]
+						{
+							std::unique_lock<std::mutex> Lock(Mutex);
+							const bool bFirst = !bOpen; // the others slept until it was open
+							Lock.unlock();
+							if (bFirst)
+							{
+								HoldBack(0);
+							}
+							return EOutcome::Wrong;
+						});
+						Wrong += static_cast<int>(Got == EOutcome::Wrong);
+					});
+				}
+				CHECK(Becomes([&]
+				{
+					const std::scoped_lock<std::mutex> Lock(Mutex);
+					return Waits.size() == 6;
+				}));
+				CHECK_EQ(KeptOf("login\nnia").UnderWay, 6.0);
+				{
+					const std::scoped_lock<std::mutex> Lock(Mutex);
+					bOpen = true;
+				}
+				Go.notify_all();
+			}
+			std::ranges::stable_sort(Waits);
+			CHECK(Waits == (std::vector<double>{0, 1, 3, 7, 15, 31}));
+			CHECK_EQ(Wrong.load(), 6);
+			CHECK_EQ(KeptOf("login\nnia").UnderWay, 0.0);
+			CHECK_EQ(KeptOf("login\nnia").Wrong, 6.0);
+		});
+		Run("slowdown: a right password at one server forgets the wrong ones before it, and not an attempt under way at another", []
+		{
+			FTwoServers Two;
+			const FTrier Who{.Key = "login\nsal"};
+			CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Wrong), 0.0);
+			CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Wrong), 1.0);
+			CHECK(Two.First.Check(Who.Key, 0, {}, [&]
+			{
+				CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Right), 4.0); // two wrong ones and this one
+				CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Half), 1.0);  // this one
+				CHECK_EQ(KeptOf(Who.Key).UnderWay, 1.0);
+				return EOutcome::Wrong;
+			}) == EOutcome::Wrong);
+			CHECK_EQ(KeptOf(Who.Key).Wrong, 1.0);
+			CHECK_EQ(KeptOf(Who.Key).UnderWay, 0.0);
+		});
+		Run("slowdown: an attempt whose server is gone counts as a wrong one until a quarter of an hour after the last one there, and no longer", []
+		{
+			FTwoServers Two;
+			const FTrier Who{.Key = "login\nsal"};
+			LeaveUnderWay(Who.Key, 1000);
+			Two.World.Time = 1900; // a quarter of an hour, and not longer
+			CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Wrong), 0.0);
+			CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Right), 2.0); // the one that is gone, and the wrong one
+			CHECK_EQ(KeptOf(Who.Key).UnderWay, 1.0);
+			Two.World.Time += 900.5;
+			CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Wrong), 0.0);
+			CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Wrong), 1.0); // the wrong one alone
+			CHECK_EQ(KeptOf(Who.Key).UnderWay, 0.0);
+			LeaveUnderWay("login\neva", Two.World.Time);
+			Two.World.Time += 901;
+			CHECK_EQ(KeptOf("login\neva").UnderWay, 1.0);
+			CHECK_EQ(Two.WaitOf(Two.First, Who, EOutcome::Wrong), 0.0); // what is over is looked for, and goes
+			CHECK_EQ(KeptOf("login\neva").UnderWay, 0.0);
+			LeaveUnderWay("login\nnia", Two.World.Time);
+			Two.World.Time -= 1000; // the clock was put back: as if that one had half a minute to wait, and not the thousand seconds
+			CHECK_EQ(Two.WaitOf(Two.First, {.Key = "login\nnia"}, EOutcome::Right), 31.0);
+		});
+		Run("slowdown: an attempt there is no place for leaves nothing behind, neither a row nor one more under way", []
+		{
+			const FLoginWorld World;
+			const std::string Office = "198.51.100.7";
+			const auto Rows = []
+			{ return SlowedKeys({}); };
+			int Asleep = 0;
+			std::optional<FLoginSlowdown> Server;
+			const auto Wrong = []() noexcept
+			{ return EOutcome::Wrong; };
+			Server.emplace([]() noexcept
+			{ return 5000.0; }, [&](double)
+			{
+				if (++Asleep == 1)
+				{
+					CHECK(Server->Check("login\nsecond", 0, Office, Wrong) == EOutcome::Wrong);
+					return;
+				}
+				const size_t Before = Rows();
+				CHECK(!Server->Check("login\nthird", 0, Office, Wrong)); // one network has two places
+				CHECK(!Server->Check("login\nsecond", 0, Office, Wrong));
+				CHECK_EQ(Rows(), Before);
+				CHECK_EQ(KeptOf("login\nsecond").UnderWay, 1.0);
+			});
+			for (int Nth = 0; Nth < 10; ++Nth)
+			{
+				CHECK(Server->Check("login\n" + std::to_string(Nth), 0, Office, Wrong) == EOutcome::Wrong);
+			}
+			CHECK(Server->Check("login\nfirst", 0, Office, Wrong) == EOutcome::Wrong);
+			CHECK_EQ(Asleep, 2);
+			CHECK_EQ(Server->HoldersOfPlaces(), size_t{0});
+		});
+		Run("slowdown: of twenty threads at two servers no two start at the same moment at one login, each has its turn, and nothing is left under way", []
+		{
+			const FLoginWorld World;
+			static thread_local double Arrived = 0; // what the clock said to this thread last
+			static thread_local double Waited = 0;
+			std::mutex Mutex;
+			double Time = 5000; // only a wait that is over moves it on, however long the computer takes for the rest
+			const std::function<double()> Clock = [&]
+			{
+				const std::scoped_lock<std::mutex> Lock(Mutex);
+				Arrived = Time;
+				return Arrived;
+			};
+			const std::function<void(double)> Sleep = [&](double Wait)
+			{
+				Waited = Wait;
+				std::this_thread::sleep_for(std::chrono::duration<double>(Wait / 1000));
+				const std::scoped_lock<std::mutex> Lock(Mutex);
+				Time = std::max(Time, Arrived + Wait);
+			};
+			FLoginSlowdown First(Clock, Sleep);
+			FLoginSlowdown Second(Clock, Sleep);
+			std::vector<double> Starts;
+			std::atomic<int> Failed = 0;
+			{
+				std::vector<std::jthread> Threads;
+				for (int Index = 0; Index < 20; ++Index)
+				{
+					Threads.emplace_back([&, Index]
+					{
+						try
+						{
+							const auto Try = [&]
+							{
+								Waited = 0;
+								return (Index % 2 == 0 ? First : Second).Check("login\nnia", 0, "203.0.113." + std::to_string(Index), [&]
+								{
+									const std::scoped_lock<std::mutex> Lock(Mutex);
+									Starts.push_back(Arrived + Waited);
+									return EOutcome::Wrong;
+								}).has_value();
+							};
+							while (!Try()) // no place: a moment later
+							{
+								std::this_thread::sleep_for(std::chrono::milliseconds(2));
+							}
+						}
+						catch (const FError&)
+						{
+							++Failed;
+						}
+					});
+				}
+			}
+			CHECK_EQ(Failed.load(), 0);
+			CHECK_EQ(Starts.size(), size_t{20});
+			std::ranges::stable_sort(Starts);
+			CHECK(std::ranges::adjacent_find(Starts, [](double One, double Next) noexcept
+			{ return Next - One < 0.999; }) == Starts.end()); // a second apart at the least
+			CHECK_EQ(KeptOf("login\nnia").UnderWay, 0.0);
+			CHECK_EQ(First.HoldersOfPlaces() + Second.HoldersOfPlaces() + First.KeysUnderWay() + Second.KeysUnderWay(), size_t{0});
+		});
+	}
+
 	void MakePartner(const FEnv& Env)
 	{
 		(void)Base::Create(Env["res.partner"], Env.Vals({{"name", "Taken back"}}));
@@ -245,7 +462,7 @@ namespace
 			}
 			FTwoServers Two;
 			const std::string& Where = Program().Opened;
-			RunByHand(Where, "ALTER TABLE strata_wrong_password ADD CONSTRAINT by_hand CHECK (1 / (wrong - 1) > 0) NOT VALID"); // the first wrong one cannot be worked out
+			RunByHand(Where, "ALTER TABLE strata_wrong_password ADD CONSTRAINT by_hand CHECK (1 / (wrong - 1) <> 0) NOT VALID"); // the first wrong one cannot be worked out, an attempt under way can
 			const Server::FReply Failed = In("sal", "a guess");
 			CHECK(Failed.Status == 500 && CookieSet(Failed, "session_id").empty());
 			CHECK_EQ(In("sal", SalPw).Status, 200);
@@ -263,6 +480,7 @@ namespace
 			RunByHand(Where, "ALTER TABLE put_away RENAME TO strata_wrong_password");
 			CHECK_EQ(In("sal", SalPw).Status, 200);
 			CHECK_EQ(Two.First.KeysUnderWay() + Core::Auth::Slowdown().KeysUnderWay(), size_t{0});
+			CHECK_EQ(Two.WaitOf(Two.Second, Who, EOutcome::Right), 2.0); // the wrong one is not forgotten, and the right one counts as under way
 		});
 	}
 
@@ -300,6 +518,7 @@ namespace
 	void LoginSlowdownTestsEach()
 	{
 		SeveralServersTests();
+		UnderWayTests();
 		KeepingTests();
 		WithRedisTests();
 	}

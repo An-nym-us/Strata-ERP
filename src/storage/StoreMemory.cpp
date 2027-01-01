@@ -260,7 +260,7 @@ namespace Strata::Core
 					{
 						if (Row.at("key").StringValue == Keys.at(Index).Key)
 						{
-							Out.at(Index) = {.Wrong = Row.at("wrong").Num(), .At = Row.at("at").Num()};
+							Out.at(Index) = {.Wrong = Row.at("wrong").Num(), .At = Row.at("at").Num(), .UnderWay = Row.at("under_way").Num(), .Starts = Row.at("starts").Num()};
 						}
 					}
 					return true;
@@ -273,21 +273,38 @@ namespace Strata::Core
 				std::ranges::stable_sort(Ordered, {}, &FWrongKey::Key);
 				for (const FWrongKey& One : Ordered)
 				{
-					LockKey(WrongTable + One.Key);
-					const FWrongKept Kept = LoadWrongPasswords({One}).front();
-					Remove(WrongTable, RowsWith(WrongTable, "key", One.Key));
-					const double At = Kept.At - One.At > WrongPasswordsLast ? One.At : std::max(Kept.At, One.At);
-					Insert(WrongTable, {{"key", FVal::OfStr(One.Key)}, {"wrong", OfFraction(std::min(WrongLeft(One, Kept) + 1, One.Most))}, {"at", OfFraction(At)}}, FInsertHint{});
+					HoldWrongPasswords(One.Key);
+					FWrongKept Kept = LoadWrongPasswords({One}).front();
+					Kept.Wrong = std::min(WrongLeft(One, Kept) + 1, One.Most);
+					Kept.At = Kept.At - One.At > WrongPasswordsLast ? One.At : std::max(Kept.At, One.At);
+					Kept.UnderWay = std::max(0.0, Kept.UnderWay - One.Ended);
+					PutWrongPasswords(One.Key, Kept);
 				}
-			}
-			void ForgetWrongPasswords(const std::string& Key) override
-			{
-				LockKey(WrongTable + Key);
-				Remove(WrongTable, RowsWith(WrongTable, "key", Key));
 			}
 			void ForgetWrongPasswords(double Before) override
 			{
-				Remove(WrongTable, Search(WrongTable, {FStoreTerm{.Column = "at", .OperatorCode = ST_LT, .Value = OfFraction(Before)}}, FStorePage{.bTakeFree = true}));
+				const auto IsBefore = [Before](const char* Column)
+				{ return FStoreTerm{.Column = Column, .OperatorCode = ST_LT, .Value = OfFraction(Before)}; };
+				Remove(WrongTable, Search(WrongTable, {IsBefore("at"), IsBefore("starts")}, FStorePage{.bTakeFree = true}));
+			}
+			void HoldWrongPasswords(const std::string& Key) override
+			{
+				LockKey(WrongTable + Key);
+			}
+			void NoteAttempts(const std::string& Key, double UnderWay, double Starts) override
+			{
+				FWrongKept Kept = LoadWrongPasswords({{.Key = Key}}).front();
+				Kept.UnderWay = UnderWay;
+				Kept.Starts = Starts;
+				PutWrongPasswords(Key, Kept);
+			}
+			void EndAttempt(const std::string& Key, bool bForget) override
+			{
+				HoldWrongPasswords(Key);
+				FWrongKept Kept = LoadWrongPasswords({{.Key = Key}}).front();
+				Kept.Wrong = bForget ? 0 : Kept.Wrong;
+				Kept.UnderWay = std::max(0.0, Kept.UnderWay - 1);
+				PutWrongPasswords(Key, Kept);
 			}
 
 			std::vector<FFieldNote> LoadFieldNotes() override
@@ -941,6 +958,15 @@ namespace Strata::Core
 			std::vector<st_id> RowsWith(const std::string& Table, const char* Column, const std::string& Text)
 			{
 				return Search(Table, {FStoreTerm{.Column = Column, .OperatorCode = ST_EQ, .Value = FVal::OfStr(Text)}}, FStorePage{});
+			}
+			// Of a key that is held: this, or no row where there is nothing to keep.
+			void PutWrongPasswords(const std::string& Key, const FWrongKept& Kept)
+			{
+				Remove(WrongTable, RowsWith(WrongTable, "key", Key));
+				if (Kept.Wrong > 0 || Kept.UnderWay > 0)
+				{
+					Insert(WrongTable, {{"key", FVal::OfStr(Key)}, {"wrong", OfFraction(Kept.Wrong)}, {"at", OfFraction(Kept.At)}, {"under_way", OfFraction(Kept.UnderWay)}, {"starts", OfFraction(Kept.Starts)}}, FInsertHint{});
+				}
 			}
 			std::vector<st_id> ServersMarked(const std::string& Mark)
 			{

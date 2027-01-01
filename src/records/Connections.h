@@ -99,11 +99,9 @@ namespace Strata::Core
 		IStore& LiveSchema();
 
 		// There are databases beside this one that PostgreSQL keeps the same and that are only read from; `InConnect` opens a
-		// connection to one of them, which is done when one is needed. Said before requests are answered.
-		void ReadFrom(FConnect InConnect)
-		{
-			Readers = std::make_unique<FConnections>(std::move(InConnect));
-		}
+		// connection to one of them, which is done when one is needed. Said before requests are answered. From then on it is kept
+		// who saved something (Live::FChangeLog::KeepSavers).
+		void ReadFrom(FConnect InConnect);
 		// Whether there are such databases, and connecting to them did not fail a moment ago (GReadersRestMs).
 		bool HasReaders();
 		// The connections for work that only reads, with a bound of their own; these where there are no others.

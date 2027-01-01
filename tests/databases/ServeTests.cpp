@@ -487,13 +487,20 @@ namespace
 			{
 				Host = Part == "host" ? Value : Host;
 			}
+			const auto CountOfOne = [&World](const Server::FHeaders& Admin)
+			{ return World.Ask("POST", "/api/models/res.partner/count", {{"domain", {{"name", "=", "One"}}}}, Admin).Body; };
 			{
 				FStarted Server(World.Words({"--db_read_hosts", Host}));
 				const Server::FHeaders Admin = World.LogIn(Server);
 				CHECK_EQ(Readers(), std::string("0"));
 				CHECK_EQ(World.Ask("POST", "/api/models/res.partner/create", {{"values", {{"name", "One"}}}}, Admin).Status, 200);
 				CHECK_EQ(Readers(), std::string("0"));
-				CHECK_EQ(World.Ask("POST", "/api/models/res.partner/count", {{"domain", {{"name", "=", "One"}}}}, Admin).Body, std::string(R"({"count":1})"));
+			}
+			{ // another one, which knows of nothing this person saved a moment ago
+				FStarted Server(World.Words({"--db_read_hosts", Host}));
+				const Server::FHeaders Admin = World.LogIn(Server);
+				CHECK_EQ(Readers(), std::string("0"));
+				CHECK_EQ(CountOfOne(Admin), std::string(R"({"count":1})"));
 				CHECK_EQ(Readers(), std::string("1"));
 			}
 		});
