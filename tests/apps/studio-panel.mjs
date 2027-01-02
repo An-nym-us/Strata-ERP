@@ -69,8 +69,9 @@ export function beginPanel() {
 
 const KINDS = { form: 47, list: 48, kanban: 49, search: 50, calendar: 51, gantt: 52, graph: 53, pivot: 54 } // the client keeps what an action says
 // Opens a screen of orders the app ships as `xml`. `later`: the views that come after Studio's, given the screen with its changes;
-// `needs`: who needs what changes take away, given them; `refuses`: whether the server does not take these changes.
-export async function openPanel(xml, { kind = 'form', later = () => [], needs = () => [], refuses = () => false } = {}) {
+// `needs`: who needs what changes take away, given them; `refuses`: whether the server does not take these changes; `choices`: what else
+// it says of the buttons there can be (button_choices).
+export async function openPanel(xml, { kind = 'form', later = () => [], needs = () => [], refuses = () => false, choices = {} } = {}) {
   forgetFields()
   viewsChanged()
   const shipped = parseXml(xml)
@@ -84,7 +85,7 @@ export async function openPanel(xml, { kind = 'form', later = () => [], needs = 
     printed_documents: () => '[]',
     roles: () => '[]',
     screens_to_open: () => '[]',
-    button_choices: () => '{"documents": [], "texts": [], "letters": "mail"}',
+    button_choices: () => JSON.stringify({ documents: [], texts: [], letters: 'mail', ...choices }),
     look([, wanted]) {
       if (refuses(JSON.parse(wanted))) {
         throw new Error('refused')

@@ -19,7 +19,7 @@ import LineColumns from './LineColumns.vue'
 import OnlyWhen from './OnlyWhen.vue'
 import ScreenSettings from './ScreenSettings.vue'
 import { partName, partsOf } from '@client/charts/measures.js'
-import { hiddenBy, isAbout, madeAs, remade, rolesAt, withAttribute, withRoles } from './changes.js'
+import { hiddenBy, isTouched, madeAs, remade, rolesAt, withAttribute, withRoles } from './changes.js'
 import { useChoosing } from './choosing.js'
 import { pictureFor } from './fields.js'
 import { isOpen as isOpenAt, mayBeCalled, shippedOf } from './naming.js'
@@ -61,7 +61,7 @@ export default {
     const isOpen = (thing) => isOpenAt(screen, screen.picked, thing)
     const words = computed(() => ({ named: mayBeCalled(screen, node.value), placeholder: isOpen('placeholder') && screen.kind === 'form' && Boolean(field.value) && ['char', 'text', 'integer', 'float', 'many2one'].includes(field.value.type) }))
 
-    const asksRoles = computed(() => isOpen('roles') && !screen.picked.lines && !['form', 'sheet', 'list', 'card', 'search'].includes(node.value.tag))
+    const asksRoles = computed(() => isOpen('roles') && (!screen.picked.lines || screen.picked.tag === 'button') && !['form', 'sheet', 'list', 'card', 'search'].includes(node.value.tag))
 
     // Whoever picks the whole form is offered what can be done on it, unless an app decides that later: this panel says so already.
     const hasSettings = computed(() => screen.kind === 'form' && node.value === screen.arch && isOpen('look'))
@@ -142,7 +142,7 @@ export default {
     const setAsk = (on) => say({ ask: on ? t('Are you sure?') : undefined })
     // What is hidden cannot be clicked any more: it is picked from a list.
     const hidden = computed(() => hiddenBy(screen.homes))
-    const touched = computed(() => screen.homes.some((change) => isAbout(change, screen.picked)))
+    const touched = computed(() => isTouched(screen.homes, screen.picked))
     return { screen, head, choose, pictureFor, showAgain, seen, rules, setRules, node, field, work, isChoosing, setWork, say, setAsk, calendar, setPart, hasSettings, canSum, sum, words, asksRoles, set, typeName, named, isOpen, finder, roles, setRoles, steps, touched, hidden, isStudios, keyOf, t }
   },
 }

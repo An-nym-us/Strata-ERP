@@ -225,3 +225,64 @@ test('"Put it back" takes all that was said of the look of a button', async () =
   assert.deepEqual([contentOf(look.screen), look.main().checked, look.help().value], [[], true, ''])
   look.panel.close()
 })
+
+// ---- those the engine makes by itself ----
+
+const MADE = ['task.order_id', 'bill.order_id', 'trip.order_id']
+const LINKED = MADE.map((name, at) => ({ name, action: 90 + at }))
+const madeIn = (box) => `<form><sheet>${box(MADE.map((name) => `<button type="linked" made="1" name="${name}" string="${name}" class="oe_stat_button"/>`).join(''))}<field name="name"/></sheet></form>`
+const SMART = madeIn((made) => `<div name="button_box"><button name="orders" type="object" class="oe_stat_button" string="Orders"/>${made}</div>`)
+const BOXLESS = madeIn((made) => `<div name="button_box">${made}</div>`)
+const counted = (name) => ({ do: 'add', new: { tag: 'button', name, does: 'counts' }, where: 'inside', at: { tag: 'box', nth: 1 } })
+
+test('a smart button the engine makes is named with those before it, silently, and "Put it back" takes them all', async () => {
+  const look = await lookPanel(button(MADE[1]), { xml: SMART, choices: { linked: LINKED, box: true } })
+  await look.typeHelp('What is owed')
+  assert.deepEqual(contentOf(look.screen), [counted(MADE[0]), counted(MADE[1]), setOf(MADE[1], 'help', 'What is owed')])
+  assert.deepEqual(look.screen.sentences(), [`The help of ${MADE[1]} is "What is owed"`])
+  look.screen.putBack()
+  await look.panel.rest()
+  assert.deepEqual(contentOf(look.screen), [])
+  look.panel.close()
+})
+
+test('where the box is the engine\'s as well, one of the screen\'s own comes along and goes again', async () => {
+  const look = await lookPanel(button(MADE[0]), { xml: BOXLESS, choices: { linked: LINKED, box: false } })
+  await look.typeHelp('Ours')
+  assert.deepEqual(contentOf(look.screen), [{ do: 'add', new: { tag: 'box' }, where: 'first', at: { tag: 'sheet', nth: 1 } }, counted(MADE[0]), setOf(MADE[0], 'help', 'Ours')])
+  look.screen.putBack()
+  await look.panel.rest()
+  assert.deepEqual(contentOf(look.screen), [])
+  look.panel.close()
+})
+
+test('one that is moved past another stands there, and one nobody may be told of cannot be picked', async () => {
+  const look = await lookPanel(button(MADE[1]), { xml: SMART, choices: { linked: LINKED.slice(0, 2), box: true } })
+  assert.equal(look.screen.nodeOf(button(MADE[2])), null)
+  look.screen.change((changes) => [...changes, { do: 'move', what: button(MADE[1]), where: 'before', at: button(MADE[0]) }])
+  await look.panel.rest()
+  assert.deepEqual(allIn(look.screen.arch).filter((node) => node.tag === 'button').map((node) => node.attrs.name), ['orders', MADE[1], MADE[0]])
+  look.panel.close()
+})
+
+test('what the engine shows with a number is not added again: that one is picked, and shown if it was hidden', async () => {
+  const look = await lookPanel(button('orders'), { xml: SMART, choices: { linked: LINKED, box: true } })
+  const { screen } = look
+  const work = { does: 'linked', action: 90, field: 'order_id' }
+  Object.assign(screen, { offers: [{ action: 90, model: 'task', links: ['order_id'], name: 'Tasks', label: 'Tasks' }, { action: 95, model: 'task', links: ['order_id'], name: 'Late', label: 'Late' }], linked: LINKED })
+  screen.change((changes) => [...changes, { do: 'set', what: button(MADE[0]), attribute: 'invisible', value: '1' }])
+  await look.panel.rest()
+  assert.equal(contentOf(screen).length, 2)
+  assert.equal(screen.showCounted({ ...work, action: 95 }), false, 'another window has no number')
+  assert.equal(screen.showCounted(work), true)
+  await look.panel.rest()
+  assert.deepEqual([contentOf(screen), screen.picked], [[], button(MADE[0])])
+  look.panel.close()
+})
+
+test('a button in the lines gets help, and is no column', async () => {
+  const look = await lookPanel(button('open', { lines: 'line_ids' }))
+  await look.typeHelp('Opens the line')
+  assert.deepEqual(contentOf(look.screen), [{ do: 'set', what: button('open', { lines: 'line_ids' }), attribute: 'help', value: 'Opens the line' }])
+  look.panel.close()
+})

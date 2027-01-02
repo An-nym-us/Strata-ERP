@@ -3,7 +3,7 @@
 // screen as the apps ship it, or for one that was added its name and `added`. The server takes places as the changes before
 // each left them: `asWritten` makes those of homes, `asHomes` homes of those.
 import { mainAttrs } from './buttons.js'
-import { isPaper, isWithin, keyOf, nodeAt, placeOf } from './places.js'
+import { isMade, isPaper, isWithin, keyOf, nodeAt, placeOf, tagOf } from './places.js'
 
 // A copy to move about in; each element remembers the one it was made of.
 function twinOf(node, parent = null) {
@@ -13,12 +13,39 @@ function twinOf(node, parent = null) {
 }
 const insidesOf = (node) => [node, ...(node.children || []).filter((child) => child.tag).flatMap(insidesOf)]
 
+// The end of what a view puts into an element: the engine puts its own smart buttons after that.
+function endOf(holder) {
+  const engines = holder.children.findIndex((child) => child.tag === 'button' && isMade(child))
+  return engines < 0 ? holder.children.length : engines
+}
 function putAt(node, where, target) {
   const holder = isWithin(where) ? target : target.parent
   const first = holder.children.findIndex((child) => child.tag)
-  const at = where === 'first' && first >= 0 ? first : isWithin(where) ? holder.children.length : holder.children.indexOf(target) + (where === 'after' ? 1 : 0)
+  const at = where === 'first' && first >= 0 ? first : isWithin(where) ? endOf(holder) : holder.children.indexOf(target) + (where === 'after' ? 1 : 0)
   holder.children.splice(at, 0, node)
   node.parent = holder
+}
+function takeOut(node) {
+  node.parent.children.splice(node.parent.children.indexOf(node), 1)
+}
+
+// A smart button the engine made, once a change names it: it is the same one, and stands where a view has it.
+function nameMade(screen, { name, does }) {
+  const found = does === 'counts' && insidesOf(screen).find((node) => node.tag === 'button' && isMade(node) && node.attrs.name === name)
+  if (!found) {
+    return null
+  }
+  takeOut(found)
+  found.attrs = { ...found.attrs, made: '', class: 'oe_stat_button' }
+  return found
+}
+// A new box takes the place of the engine's, with what is left in that.
+function takeBoxOver(screen, box) {
+  const engines = insidesOf(screen).find((node) => tagOf(node) === 'box' && isMade(node))
+  if (engines) {
+    takeOut(engines)
+    box.children = engines.children.map((child) => Object.assign(child, { parent: box }))
+  }
 }
 
 // The list a new table brings along, with its columns. Each is known by the table it came with.
@@ -32,23 +59,31 @@ function listOf(columns, table) {
 // The field whose lines a list on a screen holds, '' for a list that is the screen itself, and on paper.
 const linesOf = (screen, list) => (list.tag === 'list' && list.parent?.tag === 'field' && !isPaper(screen) ? list.parent.attrs.name : '')
 
+// A new element as it comes onto the screen in this holder, with its home.
+function newIn(screen, { tag, name, columns }, holder) {
+  const lines = linesOf(screen, holder)
+  const nth = insidesOf(screen).filter(({ added }) => added && !added.within && added.tag === tag && added.name === name && (added.lines || '') === lines).length + 1
+  const made = { ...(tag === 'box' ? { tag: 'div', attrs: { name: 'button_box' } } : { tag, attrs: { name } }), children: [], added: { tag, name, ...(lines ? { lines } : {}), nth, added: true } }
+  made.children = columns ? [listOf(columns, made)] : []
+  if (tag === 'box') {
+    takeBoxOver(screen, made)
+  }
+  return made
+}
+
 // Does a change as the server does (Changes.h); it gives the element it is about. What cannot be done the server refuses, so
 // here it is left as it was.
 function doIt(screen, change, what, target) {
   if (change.do === 'add' && target && (isWithin(change.where) || target.parent)) {
-    const { tag, name, columns } = change.new
-    const lines = linesOf(screen, isWithin(change.where) ? target : target.parent)
-    const nth = insidesOf(screen).filter(({ added }) => added && !added.within && added.tag === tag && added.name === name && (added.lines || '') === lines).length + 1
-    const made = { ...(tag === 'box' ? { tag: 'div', attrs: { name: 'button_box' } } : { tag, attrs: { name } }), children: [], added: { tag, name, ...(lines ? { lines } : {}), nth, added: true } }
-    made.children = columns ? [listOf(columns, made)] : []
+    const made = nameMade(screen, change.new) || newIn(screen, change.new, isWithin(change.where) ? target : target.parent)
     putAt(made, change.where, target)
     return made
   }
   if (change.do === 'remove' && what && what.parent) {
-    what.parent.children.splice(what.parent.children.indexOf(what), 1)
+    takeOut(what)
   }
   if (change.do === 'move' && what && target && what.parent && !insidesOf(what).includes(target) && (change.where === 'inside' || target.parent)) {
-    what.parent.children.splice(what.parent.children.indexOf(what), 1)
+    takeOut(what)
     putAt(what, change.where, target)
   }
   return what

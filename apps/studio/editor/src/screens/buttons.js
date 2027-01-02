@@ -1,7 +1,7 @@
 // The buttons of a form in Studio (Buttons.h on the server): what one somebody puts there can open, the words for what it does, the
 // pictures a smart button can have, and which one is the main one.
 import { t } from '@client/shared/texts.js'
-import { isAbout, madeAs, remade, withAttribute } from './changes.js'
+import { isAbout, isCount, madeAs, remade, withAttribute } from './changes.js'
 import { nodeAt, parentsOf } from './places.js'
 
 // The pictures a smart button can be given, each with what it is called: those the client draws (StatIcon.vue) and the server takes
@@ -37,7 +37,7 @@ export function mainAttrs(attrs, on) {
 }
 
 // Whether a change adds a button of Studio's own.
-export const isWork = (change) => change.do === 'add' && change.new.tag === 'button'
+export const isWork = (change) => change.do === 'add' && change.new.tag === 'button' && !isCount(change)
 
 function setMain(changes, shipped, home, on) {
   const node = nodeAt(shipped, home)
@@ -86,6 +86,14 @@ export function offersOf(menus, told) {
 }
 
 export const offerFor = (work, offers) => offers.find((one) => one.action === work.action && (work.does === 'open' || one.links.includes(work.field))) || null
+
+// The home of the smart button the engine makes by itself for what this work shows, with a number on it; null where it makes none: it opens
+// the usual window of a model and no other. `linked`: those it makes, each with its window (button_choices).
+export function countedFor(work, { offers, linked }) {
+  const offer = work.does === 'linked' && offerFor(work, offers)
+  const one = offer && linked.find(({ name, action }) => name === `${offer.model}.${work.field}` && action === offer.action)
+  return one ? { tag: 'button', name: one.name, nth: 1 } : null
+}
 
 // The document it prints or sends along, and the text its letter begins with, of what the server told (button_choices).
 export const documentFor = (work, { printable }) => printable.find((one) => one.key === work.document) || null

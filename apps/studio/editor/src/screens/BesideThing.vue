@@ -10,7 +10,7 @@ import ThingBar from '../kit/ThingBar.vue'
 import ThingMenu from '../kit/ThingMenu.vue'
 import { useSide } from '../kit/own-side.js'
 import RenameHere from './RenameHere.vue'
-import { isAbout } from './changes.js'
+import { isTouched } from './changes.js'
 import { pictureFor } from './fields.js'
 import { mayBeCalled, mayBeHidden, rename } from './naming.js'
 import { hideHere, stepsOfPicked } from './pointing.js'
@@ -35,12 +35,12 @@ async function goToPanel(screen) {
 // What is done to the picked thing: { bar, menu }, the entries of each.
 function actsOf(screen, node) {
   const isOff = Boolean(screen.picked.added) || screen.kind === 'search' // it goes whole, and is not only hidden
-  const isTouched = !isOff && screen.homes.some((change) => isAbout(change, screen.picked))
+  const hasChanged = !isOff && isTouched(screen.homes, screen.picked)
   const bar = [
     ...(isOfUse(mayBeCalled, screen, node) ? [{ key: 'rename', icon: 'pen', label: t('Rename'), keys: 'F2', run: () => rename(screen) }] : []),
     ...(isOfUse(mayBeHidden, screen, node) ? [{ key: 'hide', icon: isOff ? 'trash' : 'x', label: isOff ? t('Take it off') : t('Hide'), keys: 'Delete', run: () => hideHere(screen) }] : []),
   ]
-  const back = isTouched ? [{ key: 'back', icon: 'undo', label: t('Put it back'), run: () => screen.putBack() }] : []
+  const back = hasChanged ? [{ key: 'back', icon: 'undo', label: t('Put it back'), run: () => screen.putBack() }] : []
   return { bar, menu: [...bar, ...stepsOf(screen), ...back, { key: 'panel', icon: 'form', label: t('More in the panel'), apart: true, run: () => goToPanel(screen) }] }
 }
 

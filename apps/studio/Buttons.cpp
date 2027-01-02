@@ -16,6 +16,7 @@
 #include <array>
 #include <functional>
 #include <tuple>
+#include <utility>
 
 #define LOCTEXT_NAMESPACE "Studio"
 
@@ -24,6 +25,7 @@ using namespace Strata;
 namespace
 {
 	constexpr size_t MostButtons = 20;  // on one screen
+	constexpr size_t MostLinked = 100;  // of the engine's smart buttons, arranged on one screen
 	constexpr size_t MostChoices = 200; // of what a button can print, and of what it can write
 
 	// What a button can do, with the member that says where it leads and another one it may say, beside those every button may.
@@ -47,6 +49,7 @@ namespace
 
 	constexpr size_t LongestQuestion = 300; // characters
 	constexpr size_t LongestWords = 60;     // characters on a button
+	constexpr size_t LongestLink = 128;     // letters of a model, a point and a field
 
 	// What takes back every search a window starts with ({'search_default_mine': 1}): of two entries with one name the last counts.
 	std::string NoSearches(const std::string& Context)
@@ -75,16 +78,45 @@ namespace
 
 	// ---- what is there, and for whom ----
 
-	// The fields by which the records a window opens link to one record of the model `To`, of those `Env` may see. Who made a
-	// record and who changed it last is asked of no index, and would read a large table from one end to the other.
+	// Whether a field keeps links to other records, as the engine asks it for a button that counts (views/LinkedButtons.cpp): in its own
+	// column, or in a table of pairs.
+	bool KeepsLinks(const st_field_slot& Field) noexcept
+	{
+		return (Field.type == ST_F_MANY2ONE && (Field.flags & ST_FF_STORED) != 0) || (Field.type == ST_F_MANY2MANY && (Field.flags & ST_FF_COMPUTED) == 0);
+	}
+
+	// The fields of a model that link to records of the model `To`, of those `Env` may see. Who made a record and who changed it last
+	// is asked of no index, and would read a large table from one end to the other.
+	std::vector<std::string> LinksOf(const FEnv& Env, const std::string& Model, const std::string& To)
+	{
+		const FRecordset Records = Env[Model];
+		std::vector<std::string> Out = Records.FieldsWith("->" + To);
+		std::erase_if(Out, [&](const std::string& Field)
+		{ return !KeepsLinks(*Studio::SlotOf(Records, Field)) || Field == "create_uid" || Field == "write_uid"; });
+		return Out;
+	}
+
+	// Those by which the records a window opens link to one record alone, where its condition and its starting values can say so.
 	std::vector<std::string> LinksTo(const FEnv& Env, const FRecordset& Window, const std::string& To)
 	{
 		const std::string Model = Studio::TextIn(Window, "res_model");
 		const FRecordset Records = Env[Model];
-		std::vector<std::string> Out = Records.FieldsWith("->" + To);
+		std::vector<std::string> Out = LinksOf(Env, Model, To);
 		std::erase_if(Out, [&](const std::string& Field)
-		{ return !(Studio::SlotOf(Records, Field)->flags & ST_FF_STORED) || Field == "create_uid" || Field == "write_uid" || LinkedDomain(Window, Field).empty() || LinkedContext(Window, Field).empty(); });
+		{ return (Studio::SlotOf(Records, Field)->flags & ST_FF_STORED) == 0 || LinkedDomain(Window, Field).empty() || LinkedContext(Window, Field).empty(); });
 		return Out;
+	}
+
+	// The model and the field of a link, "sale.order.partner_id"; both empty where there is no point.
+	std::pair<std::string, std::string> PartsOfLink(const std::string& Name)
+	{
+		const size_t Point = Name.rfind('.');
+		return Point == std::string::npos ? std::pair<std::string, std::string>() : std::pair(Name.substr(0, Point), Name.substr(Point + 1));
+	}
+
+	[[noreturn]] void RefuseSecond()
+	{
+		throw FError(LOCTEXT("ThereAlready", "This button is on the screen already."));
 	}
 
 	// The document a button prints or sends along, none where it is gone or none is said.
@@ -161,6 +193,20 @@ namespace
 			const std::vector<Studio::FButton> Had = Studio::ButtonsIn(Studio::Parsed(Version.Get("content").AsStr()));
 			if (std::ranges::any_of(Had, [&](const Studio::FButton& One)
 			{ return std::tie(One.Name, One.Does, One.Action, One.Document, One.Text, One.Field) == std::tie(Button.Name, Button.Does, Button.Action, Button.Document, Button.Text, Button.Field); }))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// The same of one of the engine's smart buttons, by its link.
+	bool WasLinked(const FRecordset& View, const std::string& Name)
+	{
+		for (const FRecordset&& Version : Studio::PublishedOn(View))
+		{
+			const std::vector<std::string> Had = Studio::LinkedNames(Studio::Parsed(Version.Get("content").AsStr()));
+			if (std::ranges::find(Had, Name) != Had.end())
 			{
 				return true;
 			}
@@ -264,12 +310,52 @@ Studio::FButton Studio::ButtonIn(const FDocument& New)
 	return Out;
 }
 
+bool Studio::IsCounting(const FDocument& Change)
+{
+	const FDocument* const New = TextOf(Change, "do") == "add" ? MemberOf(Change, "new") : nullptr;
+	return New && TextOf(*New, "tag") == "button" && TextOf(*New, "does") == "counts";
+}
+
+std::string Studio::LinkedNameIn(const FDocument& New)
+{
+	RequireOnly(New, {"tag", "name", "does"});
+	const std::string Name = TextOf(New, "name");
+	const auto [Model, Field] = PartsOfLink(Name);
+	if (Model.empty() || Field.empty() || Name.size() > LongestLink || !IsPlainName(Name) || Name.starts_with("studio_"))
+	{
+		RefuseChange();
+	}
+	return Name;
+}
+
+std::vector<std::string> Studio::LinkedNames(const FDocument& Changes)
+{
+	std::vector<std::string> Out;
+	for (const FDocument& Change : Changes)
+	{
+		if (IsCounting(Change))
+		{
+			const std::string Name = LinkedNameIn(PlaceOf(Change, "new"));
+			if (std::ranges::find(Out, Name) != Out.end())
+			{
+				RefuseSecond();
+			}
+			Out.push_back(Name);
+		}
+	}
+	if (Out.size() > MostLinked)
+	{
+		RefuseChange();
+	}
+	return Out;
+}
+
 std::vector<Studio::FButton> Studio::ButtonsIn(const FDocument& Changes)
 {
 	std::vector<FButton> Out;
 	for (const FDocument& Change : Changes)
 	{
-		const FDocument* const New = TextOf(Change, "do") == "add" ? MemberOf(Change, "new") : nullptr;
+		const FDocument* const New = TextOf(Change, "do") == "add" && !IsCounting(Change) ? MemberOf(Change, "new") : nullptr;
 		if (New && TextOf(*New, "tag") == "button")
 		{
 			FButton Button = ButtonIn(*New);
@@ -290,17 +376,30 @@ std::vector<Studio::FButton> Studio::ButtonsIn(const FDocument& Changes)
 void Studio::RequireButtons(const FEnv& Env, const FRecordset& View, const FDocument& Changes)
 {
 	const std::vector<FButton> Buttons = ButtonsIn(Changes);
-	if (!Buttons.empty() && View.Get("type").AsStr() != "form")
+	const std::vector<std::string> Linked = LinkedNames(Changes);
+	if (!(Buttons.empty() && Linked.empty()) && View.Get("type").AsStr() != "form")
 	{
 		RefuseChange();
 	}
-	for (const FButton& Button : Buttons)
+	const bool bAllThere = std::ranges::all_of(Buttons, [&](const FButton& Button)
+	{ return IsThere(View.Env(), View, Button) && (IsThere(Env, View, Button) || WasPublished(View, Button)); });
+	const bool bAllLinked = std::ranges::all_of(Linked, [&](const std::string& Name)
+	{ return IsLinkThere(View.Env(), View, Name) && (IsLinkThere(Env, View, Name) || WasLinked(View, Name)); });
+	if (!bAllThere || !bAllLinked)
 	{
-		if (!IsThere(View.Env(), View, Button) || (!IsThere(Env, View, Button) && !WasPublished(View, Button)))
-		{
-			throw FError(LOCTEXT("OpensNothing", "What this button is to open or print is not there."));
-		}
+		throw FError(LOCTEXT("OpensNothing", "What this button is to open or print is not there."));
 	}
+}
+
+bool Studio::IsLinkThere(const FEnv& Env, const FRecordset& View, const std::string& Name)
+{
+	const auto [Model, Field] = PartsOfLink(Name);
+	if (!Env.HasModel(Model) || !MayRead(Env, Model))
+	{
+		return false;
+	}
+	const std::vector<std::string> Links = LinksOf(Env, Model, TextIn(View, "model"));
+	return std::ranges::find(Links, Field) != Links.end();
 }
 
 bool Studio::PrintsOneOf(const FDocument& Changes, const FRecordset& Documents)
@@ -333,6 +432,14 @@ void Studio::RequireButtonPlaces(const std::string& Arch, const FDocument& Chang
 		if (Button.Does == "letter" && !HasMessages(Arch))
 		{
 			throw FError(LOCTEXT("LetterNeeds", "A letter needs the messages on this form."));
+		}
+	}
+	const std::vector<FLinkedButton> OnIt = LinkedButtonsOn(Arch); // in a box all of them: the engine refuses any other
+	for (const std::string& Name : LinkedNames(Changes))
+	{
+		if (std::ranges::count(OnIt, Name, &FLinkedButton::Name) > 1)
+		{
+			RefuseSecond(); // an app names it on this screen itself
 		}
 	}
 }
@@ -420,13 +527,29 @@ Studio::FDocument Studio::TextsFor(const FEnv& Env, const FRecordset& View)
 	{ return TextIn(Text, "name"); });
 }
 
-std::string Studio::WhyNoLetter(const FRecordset& View)
+// review: that only links are told of whose records the caller may read: `Shipped` was read as the system, which is given every button
+Studio::FDocument Studio::LinkedFrom(const FEnv& Env, const FRecordset& View, const std::string& Shipped)
+{
+	std::map<st_id, std::string> Keys = KeysOf(View.Env(), WindowModel);
+	FDocument Out = FDocument::array();
+	for (const FLinkedButton& One : LinkedButtonsOn(Shipped))
+	{
+		if (One.bMade && IsLinkThere(Env, View, One.Name))
+		{
+			const std::string& Key = Keys[One.Window];
+			Out.push_back({{"name", One.Name}, {"action", Key.empty() ? FDocument(One.Window) : FDocument(Key)}});
+		}
+	}
+	return Out;
+}
+
+std::string Studio::WhyNoLetter(const FRecordset& View, const std::string& Drafted)
 {
 	if (!View.Env().HasModel(TextModel))
 	{
 		return "mail";
 	}
-	return HasMessages(ShownOf(View)) ? "" : "messages";
+	return HasMessages(ShownOf(View)) || HasMessages(Drafted) ? "" : "messages";
 }
 
 Studio::FLeads Studio::WriteActions(const FRecordset& View, const FDocument& Changes)

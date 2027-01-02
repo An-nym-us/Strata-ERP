@@ -7,7 +7,7 @@ import { notify } from '@client/shared/store.js'
 import { t } from '@client/shared/texts.js'
 import { glassPresses, takeUp } from '../kit/dragging.js'
 import { isHidden } from './at-times.js'
-import { asBefore, moved, rolesAt } from './changes.js'
+import { asBefore, isCount, moved, rolesAt } from './changes.js'
 import { hide, isOpen, rename } from './naming.js'
 import { holdsIn, isInside, isRow, keyOf, movable, parentsOf, placeOf, searchList } from './places.js'
 
@@ -148,7 +148,7 @@ function useLanding(screen, paper, { boxes, at, holderUnder, boxOf }, over) {
 function useMarks(screen, { boxes, foreign }, isPale) {
   const shown = computed(() => new Map(boxes.value.map((box) => [keyOf(screen.homeOf(box.node)), box])))
   const marks = computed(() => {
-    const changed = new Map(screen.homes.map((change) => [keyOf(change.what), change.what]))
+    const changed = new Map(screen.homes.filter((change) => !isCount(change)).map((change) => [keyOf(change.what), change.what]))
     return [...changed].map(([key, home]) => ({ key, box: shown.value.get(key), kept: rolesAt(screen.homes, home) })).filter((mark) => mark.box)
   })
   // What the app itself keeps to some roles, which Studio shows to whoever works in it.
@@ -180,7 +180,7 @@ export function besidePicked(screen) {
     return { before: null, after: null, isFlat: false }
   }
   const { isDrawn } = screen.onCanvas || NO_CANVAS
-  const row = holder.children.filter((child) => child === node || (child.tag && (child.tag === 'field' || !screen.picked.lines) && isOneList(holder, child, node) && isDrawn(child)))
+  const row = holder.children.filter((child) => child === node || (child.tag && (['field', 'button'].includes(child.tag) || !screen.picked.lines) && isOneList(holder, child, node) && isDrawn(child)))
   const at = row.indexOf(node)
   const [before, after] = [row[at - 1], row[at + 1]].map((one) => (one && placeOf(screen.arch, one) ? one : null))
   return { before, after, isFlat: isRow(screen.arch, holder, node) }

@@ -19,7 +19,9 @@ namespace Studio
 	//       more: "conditions": [["state", "=", "sale"]] (Conditions.h) or "group_by": "date_order:month". So does a button of a
 	//       form: what it does, "open", "linked", "prints" or "letter" (Buttons.h). It stands in the bar at the top or in the box of
 	//       smart buttons, one that prints or writes in the bar alone, and one that writes needs the messages on the form
-	//       (RequireButtonPlaces). The editor gives a form without one the bar,
+	//       (RequireButtonPlaces). One that "counts" is a smart button the engine makes by itself, named here so that it can be arranged
+	//       like any other: its name is the link it counts, "sale.order.partner_id", and its place is in the box. The editor gives
+	//       a form without one the bar,
 	//       {"tag": "header", "name": "studio_..."} in a form, or the box, {"tag": "box"} in a form or its sheet. An app may bring its
 	//       own later, so two are not refused. For these alone "where" may be "first" as well: before all that is in there
 	//   {"do": "set", "what": <place>, "attribute": "string", "value": "Our words"}     an empty value takes the attribute away
@@ -35,6 +37,7 @@ namespace Studio
 	// app puts before it changes nothing:
 	//   {"tag": "field", "name": "product_id", "lines": "order_line", "nth": 1}        a column
 	//   {"tag": "list", "lines": "order_line", "nth": 1}                               the list, to set what can be done in it
+	//   {"tag": "button", "name": "action_done", "lines": "order_line", "nth": 1}      a button in the lines, or at the top of their list
 	// A new column is put "inside" such a list, or beside a column of it; a column never leaves its list. Lines within lines have no place.
 	//
 	// "set" says words, what a chart is drawn from, and what stands in Settings of Changes.cpp: how a field looks ("widget"), whether

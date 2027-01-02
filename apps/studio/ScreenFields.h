@@ -70,6 +70,20 @@ namespace Studio
 	// the bar alone is its place.
 	bool IsButtonInPlace(const std::string& Arch, const std::string& Id, bool bBarAlone);
 
+	// A smart button that counts what links to the record on a form (type="linked"), whether a view names it or the engine made it.
+	struct FLinkedButton
+	{
+		std::string Name{}; // the link, "sale.order.partner_id"
+		int64_t Window = 0; // what it opens, by its number
+		bool bMade = false; // by the engine: it is in no view
+	};
+
+	// Those of the form itself, in their order; what is within a field is another record's.
+	std::vector<FLinkedButton> LinkedButtonsOn(const std::string& Arch);
+
+	// Whether a form has a box of smart buttons of its own.
+	bool HasBox(const std::string& Arch);
+
 	// Whether a form shows the messages of its record, where a letter is written.
 	bool HasMessages(const std::string& Arch);
 

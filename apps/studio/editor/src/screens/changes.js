@@ -9,11 +9,33 @@ export const newName = () => `studio_${Math.random().toString(36).slice(2, 10)}`
 
 export const isAbout = (change, home) => samePlace(change.what, home)
 
+// Whether a change names a smart button the engine makes by itself, so that something can be said of it (Buttons.h). It adds nothing that
+// was not there, so nobody is told of it.
+export const isCount = (change) => change.do === 'add' && change.new.does === 'counts'
+// Whether anything was changed on an element, or it is Studio's own.
+export const isTouched = (changes, home) => changes.some((one) => !isCount(one) && isAbout(one, home))
+// Whether anything else is said of what this change names, or is put beside it.
+const isNeeded = (changes, named) => changes.some((one) => one !== named && (isAbout(one, named.what) || samePlace(one.at, named.what)))
+// Whether it names one only for its place: what a view names stands before what the engine adds, so those that stood before the one that
+// was picked are named as well.
+export const isBeside = (changes, one) => isCount(one) && !isNeeded(changes, one) && changes.slice(changes.indexOf(one) + 1).some(isCount)
+// The changes without those that name a button for nothing any more: the last ones go, and with the last of all the box that was brought
+// along for them.
+export function withoutIdle(changes) {
+  const idle = changes.find((one) => isCount(one) && !isNeeded(changes, one) && !isBeside(changes, one))
+  if (!idle) {
+    return changes
+  }
+  const rest = changes.filter((one) => one !== idle)
+  const isBoxIdle = idle.at?.added && !rest.some((one) => samePlace(one.at, idle.at))
+  return withoutIdle(isBoxIdle ? rest.filter((one) => !isAbout(one, idle.at)) : rest)
+}
+
 // Roles are said last: whatever leaves an element after it was kept to a role stays kept to it on the server, and the panel
 // would not say so.
 const isRoles = (one) => one.do === 'roles'
 // review: that an element keeps its roles however it is moved, renamed, taken off, put back or undone
-const rolesLast = (changes) => [...changes.filter((one) => !isRoles(one)), ...changes.filter(isRoles)]
+export const rolesLast = (changes) => [...changes.filter((one) => !isRoles(one)), ...changes.filter(isRoles)]
 
 export const moved = (changes, what, where, at) => rolesLast([...changes, { do: 'move', what, where, at }])
 
@@ -57,8 +79,9 @@ export function added(changes, element, where, at, more = {}) {
 // themselves.
 const comesAlong = (home) => Boolean(home.added) && ['header', 'box'].includes(home.tag)
 
-// What an element was made as, null for one that is an app's own.
-export const madeAs = (changes, what) => changes.find((one) => one.do === 'add' && isAbout(one, what))?.new || null
+// What an element was made as, null for one that is an app's own or the engine's.
+const isAdded = (one) => one.do === 'add' && !isCount(one)
+export const madeAs = (changes, what) => changes.find((one) => isAdded(one) && isAbout(one, what))?.new || null
 
 // What stands in a new element after these changes, by its keys: put into it, or before or after something in it. What is in a
 // group of an app's own that was moved there is that group's, and is not named.
@@ -83,12 +106,12 @@ function standingIn(changes, home) {
 export function putBack(changes, home) {
   const along = standingIn(changes, home)
   const gone = new Map() // what was added and goes -> where it stood
-  const left = changes.flatMap((one, nth) => {
+  const undone = changes.flatMap((one, nth) => {
     const lost = one.at && gone.get(keyOf(one.at))
     const now = lost ? { ...one, where: lost.where, at: lost.at } : one
     const isIn = along.has(keyOf(one.what))
     if (one.do === 'add') {
-      if (!isIn && !isAbout(one, home)) {
+      if (!isIn && (isCount(one) || !isAbout(one, home))) { // one of the engine's stays named as long as others need it
         return [now]
       }
       gone.set(keyOf(one.what), now)
@@ -98,17 +121,19 @@ export function putBack(changes, home) {
     const isIdle = isMovedIn || isAbout(one, home) || gone.has(keyOf(one.what)) || gone.has(one.what.within) || (lost && (isWithin(one.where) || samePlace(now.at, now.what)))
     return isIdle ? [] : [now]
   })
+  const left = withoutIdle(undone)
   const empty = left.find((one) => one.do === 'add' && comesAlong(one.what) && !left.some((other) => samePlace(other.at, one.what)))
   return empty ? putBack(left, empty.what) : left
 }
 // All that was done to an element is as it was in the list `before`, and the rest of the changes stay. One that was added and
-// taken off since comes back where it stood, with the bar or the box that went with it, and with all that was in it.
+// taken off since comes back where it stood, with the bar or the box that went with it, and with all that was in it. Which of the
+// engine's buttons are named for that is not looked at (arranged in placing.js).
 export function asBefore(changes, before, home) {
-  const holder = before.find((one) => one.do === 'add' && isAbout(one, home))?.at
+  const holder = before.find((one) => isAdded(one) && isAbout(one, home))?.at
   const isLost = holder && comesAlong(holder) && !changes.some((one) => isAbout(one, holder))
   const along = madeAs(changes, home) ? new Set() : standingIn(before, home)
   const wentAlong = (one) => along.has(keyOf(one.what)) && (one.what.added || one.do === 'move')
-  const isOfIt = (one) => (isAbout(one, home) && (home.added || one.do !== 'move')) || (isLost && isAbout(one, holder)) || wentAlong(one)
+  const isOfIt = (one) => !isCount(one) && ((isAbout(one, home) && (home.added || one.do !== 'move')) || (isLost && isAbout(one, holder)) || wentAlong(one))
   return rolesLast([...changes.filter((one) => !isOfIt(one)), ...before.filter(isOfIt)])
 }
 export const hiddenBy = (changes) => changes.filter((one) => one.do === 'remove' || (one.do === 'set' && one.attribute === 'invisible' && one.value === '1')).map((one) => one.what)
@@ -129,7 +154,7 @@ export function insteadOf(changes, before, what) {
 // another takes its place when that one goes (putBack), which is no news.
 function stayedOf(changes, published) {
   const places = new Map() // each new one -> { place: where it would be, stayed }
-  for (const { what, where, at } of published.filter((one) => one.do === 'add')) {
+  for (const { what, where, at } of published.filter(isAdded)) {
     const beside = at && places.get(keyOf(at))
     const place = beside && !beside.stayed ? beside.place : written({ where, at })
     const now = changes.find((one) => one.do === 'add' && isAbout(one, what))
@@ -162,7 +187,7 @@ export function sentences(changes, published, call, roleName, deed = () => '', o
   // All that was done to one thing of one element, together: several moves are one.
   const byThing = (list) => {
     const things = new Map()
-    for (const one of list.filter((change) => change.what && !(change.do === 'add' && comesAlong(change.what)))) {
+    for (const one of list.filter((change) => change.what && !isCount(change) && !(change.do === 'add' && comesAlong(change.what)))) {
       const key = `${one.attribute ? 'say' : one.do} ${one.attribute || ''} ${keyOf(one.what)}`
       things.set(key, [...(things.get(key) || []), one])
     }

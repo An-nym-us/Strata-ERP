@@ -22,8 +22,8 @@ namespace Studio
 	{
 		std::string Tag{}, Name{}; // as a change names it; without a name where only its number tells it
 		int64_t Nth = 0;           // of those that are alike in both
-		std::string Lines{};       // of a column of lines on a form, the field that holds them
-		int64_t NthInLines = 0;    // of such a column, among those of its name in the tables of that field
+		std::string Lines{};       // of a column of lines on a form, or a button there, the field that holds them
+		int64_t NthInLines = 0;    // of such a one, among those of its name in the tables of that field
 		std::string Key{};         // what it is known by, whatever comes before it; empty for one that says nothing
 		std::string Runs{};        // of a button alone: what it does, and the fields it is in; its key comes of that (KeptButtons.h)
 		FTelling Telling{};        // and what tells it from others that run the same

@@ -14,7 +14,7 @@ import PanelPick from '../kit/PanelPick.vue'
 import StudioIcon from '../kit/StudioIcon.vue'
 import { finds } from '../kit/finding.js'
 import { useSide } from '../kit/own-side.js'
-import { documentFor, offerFor, textFor } from './buttons.js'
+import { countedFor, documentFor, offerFor, textFor } from './buttons.js'
 
 export default {
   name: 'ButtonWork',
@@ -94,9 +94,11 @@ export default {
     const workOf = (one) => ({ does: does.value, ...WORKS[does.value](one) })
     const made = computed(() => (offer.value && isNamed.value && offered.value.includes(offer.value) ? workOf(offer.value) : null))
     const deed = computed(() => (made.value ? screen.deed({ tag: 'button', ...made.value }) : ''))
+    // Only the button the engine makes by itself says how many there are.
+    const isNumberless = computed(() => made.value?.does === 'linked' && !countedFor(made.value, screen))
     const usualWords = computed(() => offer.value?.label || offer.value?.name || '')
     const done = () => made.value && emit('done', { work: made.value, label: words.value.trim() || usualWords.value.slice(0, 60) })
-    return { does, offer, field, words, find, isReady, asks, canLink, kinds, others, listed, along, alongs, choose, links, made, deed, usualWords, done, t }
+    return { does, offer, field, words, find, isReady, asks, canLink, kinds, others, listed, along, alongs, choose, links, made, deed, isNumberless, usualWords, done, t }
   },
 }
 </script>
@@ -114,6 +116,7 @@ export default {
       <PanelPick v-if="alongs.length" v-model="along" :label="t('Goes with it')" :choices="alongs" listed />
       <label v-if="!work" class="st-row"><span class="st-label">{{ t('Words on the button') }}</span><input v-model="words" type="text" maxlength="60" :placeholder="usualWords"></label>
       <p class="st-deed" aria-live="polite">{{ deed ? `${deed} ${asks.note}` : asks.choose }}</p>
+      <p v-if="isNumberless" class="st-hint">{{ t('Without a number.') }}</p>
       <PanelPart v-if="others.length" :title="t('More')" folded><p v-for="line in others" :key="line" class="st-hint">{{ line }}</p></PanelPart>
     </div>
     <template #foot>

@@ -3309,8 +3309,8 @@ test('a column goes by its table and its name, and one of the form by its own', 
   const { nodeAt, pickable, placeOf, fieldsOn } = await part('screens/places.js')
   const { arch } = screen
   const names = pickable(arch).map(({ node, depth }) => `${depth} ${node.tag} ${node.attrs.name || ''}`.trim())
-  assert.deepEqual(names.slice(3), ['1 sheet', '2 group', '3 field name', '3 field state', '2 field line_ids', '3 field product_id', '3 field name', '3 field quantity', '2 field tax_ids', '3 field name'], 'neither the list nor what else is in it can be picked')
-  const [ofForm, lines, ofLines, , , ofTaxes] = pickable(arch).slice(5).map(({ node }) => node).filter((node) => node.attrs.name !== 'state')
+  assert.deepEqual(names.slice(3), ['1 sheet', '2 group', '3 field name', '3 field state', '2 field line_ids', '3 field product_id', '3 button look', '3 field name', '3 field quantity', '2 field tax_ids', '3 field name'], 'the list cannot be picked, but its columns and its buttons can')
+  const [ofForm, lines, ofLines, , , , ofTaxes] = pickable(arch).slice(5).map(({ node }) => node).filter((node) => node.attrs.name !== 'state')
   assert.deepEqual([ofForm, ofLines, ofTaxes].map((node) => placeOf(arch, node)), [{ tag: 'field', name: 'name', nth: 1 }, column('product_id'), { tag: 'field', name: 'tax_ids', nth: 1 }])
   const [list] = lines.children
   assert.deepEqual(placeOf(arch, list), { tag: 'list', lines: 'line_ids', nth: 1 })

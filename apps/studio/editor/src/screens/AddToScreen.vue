@@ -46,6 +46,9 @@ export default {
     const addButton = ({ work, label }) => {
       const { where, at } = making.value
       making.value = null
+      if (screen.showCounted(work)) {
+        return
+      }
       const isAtBar = work.does !== 'linked' // that kind has a box of its own
       screen.add({ tag: 'button', name: newName(), ...work }, isAtBar ? where : '', isAtBar ? at : null, { string: label })
     }

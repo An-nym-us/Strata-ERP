@@ -7,6 +7,7 @@ import { asBefore } from './changes.js'
 import { asHomes, asWritten } from './homes.js'
 import { pictureFor } from './fields.js'
 import { isWorthSaying, needLines, newNeeds, totalsLost } from './needs.js'
+import { arranged } from './placing.js'
 
 // About what, and the words of the button that does it.
 const ASKED = {
@@ -45,7 +46,7 @@ export function asker(screen, neededBy) {
     }
     const stood = asWritten(screen.shipped, before)
     const without = (changes) => {
-      const kept = asWritten(screen.shipped, asBefore(asHomes(screen.shipped, changes), before, home))
+      const kept = asWritten(screen.shipped, arranged(screen, asBefore(asHomes(screen.shipped, changes), before, home)))
       return same(inAnyOrder(kept), inAnyOrder(stood)) ? stood : kept
     }
     if (screen.draft.takeBack(stood, without)) {
@@ -89,7 +90,7 @@ export function asker(screen, neededBy) {
         picture: home.tag === 'field' ? pictureFor(screen.fieldsAt(home)[home.name]) : screen.pictures[home.tag] || 'form',
         lines,
         stops: lines.some((line) => line.stops),
-        role: !['roles', 'rename', 'rows', 'look'].includes(doing) && !home.lines && screen.kind !== 'search',
+        role: !['roles', 'rename', 'rows', 'look'].includes(doing) && (!home.lines || home.tag === 'button') && screen.kind !== 'search',
         keep: words.keep || t('Keep it'),
         go: words.go,
       })
