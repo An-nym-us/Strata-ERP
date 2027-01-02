@@ -71,4 +71,6 @@ namespace Strata::Core
 	void FillAppApi(st_host_api& Api) noexcept;
 	// And of those that say how models and fields are declared (DeclaredApi.cpp).
 	void FillDeclaredApi(st_host_api& Api) noexcept;
+	// And of the one that leaves a change of the classes to a background job (ClassesLater.cpp).
+	void FillClassesApi(st_host_api& Api) noexcept;
 } // namespace Strata::Core

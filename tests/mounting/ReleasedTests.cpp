@@ -38,7 +38,8 @@ namespace
 		" | with many pieces large, with none of them 2, under the root 3; revenue 33.000000, then 36.000000, then 6.000000, of 1"
 		" | 1 made when ready, first shelf 3.000000 in 2 lines, then 2.000000; kept: one line for a shelf and a lot; had 3, then none, left 1; free 1; numbers 7, 12, next 17, again from 40; in the hall 2; 79f076ab"
 		" | stock there, elsewhere not there, its lot there, its color not there; numbers on from 140"
-		" | 2 remarks, 1 of them for somebody from outside, 2 for a colleague; its kind has 2 choices, and it is reached through its topic";
+		" | 2 remarks, 1 of them for somebody from outside, 2 for a colleague; its kind has 2 choices, and it is reached through its topic"
+		" | published later: only an administrator, working as themselves, has the models of the database changed";
 
 	// Every method and field of the base app's models, in a line each: what an app may name or build on.
 	std::string PromiseText(const FEnv& Env)
@@ -140,7 +141,11 @@ namespace
 			constexpr size_t TableOfEighteen = offsetof(st_host_api, declared_field);
 			constexpr uint64_t SinceEighteen = sizeof(st_host_api) - TableOfEighteen;
 			constexpr uint64_t OfEighteen = Ours - (SinceEighteen << TableBits);
+			constexpr size_t TableOfNineteen = offsetof(st_host_api, def_class_route);
+			constexpr uint64_t SinceNineteen = sizeof(st_host_api) - TableOfNineteen;
+			constexpr uint64_t OfNineteen = Ours - (SinceNineteen << TableBits);
 			constexpr size_t Size = sizeof(st_app_info);
+			CHECK_EQ(Why(19, OfNineteen, Size), std::string());
 			CHECK_EQ(Why(STRATA_ABI_VERSION, Ours, Size), std::string());
 			CHECK_EQ(Why(STRATA_ABI_VERSION, Ours, Size - sizeof(void*)), std::string()); // before the last field was added
 			const std::string Differs = "its data layout does not match this host (different SDK headers or struct packing settings)";

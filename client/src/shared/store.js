@@ -208,8 +208,9 @@ function inTheMiddle() {
 // What the server says of the views kept by `key`; nothing where it refuses.
 const saidOf = (key) => askViews(key).then(({ said }) => said, () => '')
 
-// What live.js tells of when somebody changed a screen's XML: `mark` is what the server knows the screens by. What is on the
-// screen is asked for again, and drawn anew where the answer is another; the other screens are asked for when they are opened.
+// What live.js tells of when somebody changed a screen's XML, or the models have other fields: `mark` is what the server knows both
+// by. What is on the screen is asked for again, and drawn anew where the answer is another; the other screens, and what was asked
+// of the fields, are asked for when they are needed next.
 export const viewNews = {
   mark: '',
   waiting: false,
@@ -217,6 +218,7 @@ export const viewNews = {
     const keys = [...onScreen]
     const before = await Promise.all(keys.map(saidOf))
     screens.clear()
+    forgetFields()
     const now = await Promise.all(keys.map(saidOf))
     Object.assign(this, { waiting: this.waiting || now.join('\n') !== before.join('\n') })
   },

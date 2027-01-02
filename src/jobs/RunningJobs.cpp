@@ -146,7 +146,7 @@ namespace Strata::Core::Jobs
 	{
 		Total = InTotal;
 		Done = InDone;
-		if (bStop || bInterrupted)
+		if (bStop || (bInterrupted && !bGoesOn))
 		{
 			bGaveUp = true;
 			throw FError("stopped");
@@ -157,6 +157,7 @@ namespace Strata::Core::Jobs
 	// and what is remembered of it is what was saved
 	void FRunningJob::Beat(FClock::time_point Moment)
 	{
+		const FClock::time_point Asked = FClock::now();
 		const FSystemEnv System(FSystemEnv::EClasses::Any);
 		const FDomain Mine{{.Field = "id", .OperatorCode = ST_EQ, .Value = Id}, {.Field = "takes", .OperatorCode = ST_EQ, .Value = Takes}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "running"}};
 		const FRecordset Jobs = System.Env["ir.job"];
@@ -170,7 +171,9 @@ namespace Strata::Core::Jobs
 			bStop = true;
 		}
 		const int64_t DoneSoFar = Done;
-		if ((DoneSoFar == Written && SeenAt && Moment - *SeenAt <= SeenEvery) || Jobs.TakeFree(Mine).IsEmpty())
+		// untested: that the first question waited, as while somebody else changes the classes: it is a beat that came late then
+		const bool bLate = FClock::now() - Asked > SeenEvery;
+		if ((DoneSoFar == Written && SeenAt && Moment - *SeenAt <= SeenEvery && !bLate) || Jobs.TakeFree(Mine).IsEmpty())
 		{
 			return;
 		}
@@ -221,6 +224,11 @@ namespace Strata::Core::Jobs
 	bool IsInterrupted()
 	{
 		return Running().IsInterrupted();
+	}
+
+	void GoOnThroughInterrupts() noexcept
+	{
+		FRunningJob::OnThisThread()->GoOnThroughInterrupts();
 	}
 
 	void NoteNoUse() noexcept

@@ -1327,7 +1327,7 @@ App.Extend("res.partner")
 
 Folders under `apps/` are built with the tree. An app also builds on its own, with any compiler but [two of Microsoft's](#build-and-test), and needs only the headers:
 `cmake -S apps/todo -B build-todo -DSTRATA_ROOT=<this folder>`. Drop the library in the folder the host mounts. The host looks for one symbol,
-`strata_app_entry`, checks the interface version (now 19) and data layout, and lets the app register its models. A library goes on working with
+`strata_app_entry`, checks the interface version (now 20) and data layout, and lets the app register its models. A library goes on working with
 every later Strata ("What stays as it is", below); one built for a newer interface than the host's, or for one before 18, is refused, saying so.
 
 #### How Odoo's inheritance works in compiled code
@@ -1395,6 +1395,31 @@ App.DeclareFromRecords([](FEnv Env, FDeclaring& Made)
 - Code comes along as methods whose names begin with `_`: for `Compute` (stored, with `Depends`; `RuleText` says by which rule, and another one has the field worked out
   again), `DefaultFrom`, `GroupExpand` and `Constrains`.
 - Records that declare parts of a model get a field `model` or `res_model` with its name: they are deleted when the app of that model is uninstalled. (since 19)
+
+An administrator publishes such records while the server runs, with a route of its own kind (since 20):
+
+```cpp
+App.RouteThatChangesClasses("/api/my/publish",
+	[](FEnv Env, const FRouteRequest& Request, FRouteReply& Reply) // with the models of now: write the rows that declare
+	{
+		Base::Create(Env["my.field"], Env.Vals({{"model", "x_order"}, {"name", "x_color"}, {"label", "Color"}}));
+		Reply.Status = 200;
+	},
+	[](FEnv Env, const FRouteRequest& Request, FRouteReply& Reply) // may be left out: the new field is there, in the same transaction
+	{
+		Reply.Status = 200;
+		Reply.Body = "published";
+	});
+```
+
+- All of it is one transaction: when the answer is there, the fields are, on every server; an answer of 400 or more, an error or an
+  app that commits leaves everything as it was. The first function is tried beforehand, while the others work on, and that is taken back: it runs more than once and does nothing outside the database.
+- It is for `POST` and for administrators. For anybody else, and for an AI agent, it is not there.
+- A part of the app that the models cannot have is refused with the reason (at a start it would be left out).
+- Everybody waits while the models change: a minute at the most, and 20,000 values written into records that are there. For more, or for a time that is planned,
+  `Env.ChangeClassesAfterThis("/api/my/publish", Body)` has a background job call the route once the work at hand is saved, as the same person; it has ten minutes.
+- It is tried once in five seconds and 60 times in an hour, whether it succeeds or not, for the database as a whole (`429` with `Retry-After`). Where others
+  do not let go of the models in time, a backup for one, the answer is `503` with `Retry-After`, and nothing has changed.
 
 The build writes into each library the fingerprint of its headers and what it was built against. An app built against another major version of one it needs is
 refused; one built against a newer version or other headers of the same major runs with a loud warning. A database does not open while an
@@ -1905,7 +1930,8 @@ meanwhile, so installing, upgrading or removing an app on the Apps screen gives 
 changing the apps.
 
 Which classes the database is worked with has a number, in the table `strata_classes`: another one, by chance and not counted, after every
-app that was installed, upgraded or removed. A server compares it with its own, so it also hears of a change that leaves the apps and their versions the same.
+app that was installed, upgraded or removed, and after every publishing of what an app declares out of its records. A server compares it with its own, so it also
+hears of a change that leaves the apps and their versions the same. When such publishing was tried stands in the table `strata_classes_try` for an hour; a copy of the database leaves it out.
 A running server takes up what another did (within half a minute; at once with `redis_url`), also in its turn, and leaves the list of
 installed apps to the server that changed it. Where it cannot, as its app is another build, or it has no library of the version the
 database is at, it says so in its log once and stops: every request is answered `503`, `"busy"`, and its background jobs wait or are

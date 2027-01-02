@@ -144,33 +144,36 @@ namespace Strata::Server
 
 	// review: while the work is done elsewhere, every question of what the person may see is asked of that environment, which has
 	// the same person, companies, agent and context; and the request has its own again however the work ends.
+	void FRequest::WorkIn(Core::FEnv& Other, const std::function<void()>& Work)
+	{
+		struct FMoved
+		{
+			FRequest& Request;
+			Core::FEnv* const Before;
+			FNames NamesBefore;
+			FMoved(FRequest& InRequest, Core::FEnv* To)
+				: Request(InRequest), Before(std::exchange(InRequest.OwnEnv, To)), NamesBefore(std::exchange(InRequest.Names, {}))
+			{
+				Asking = To;
+			}
+			~FMoved()
+			{
+				Request.Names = std::move(NamesBefore);
+				Request.OwnEnv = Asking = Before;
+			}
+			FMoved(const FMoved&) = delete;
+			FMoved& operator=(const FMoved&) = delete;
+			FMoved(FMoved&&) = delete;
+			FMoved& operator=(FMoved&&) = delete;
+		} const Moved(*this, &Other);
+		Work();
+	}
+
 	void FRequest::WorkBeside(const std::function<void()>& Work)
 	{
 		Core::FEnv Other(OwnEnv->OwningDatabase, OwnEnv->ModelRegistry);
 		Core::WorkInTransactionOf(*OwnEnv, Other, [&]
-		{
-			struct FMoved
-			{
-				FRequest& Request;
-				Core::FEnv* const Before;
-				FNames NamesBefore;
-				FMoved(FRequest& InRequest, Core::FEnv* To)
-					: Request(InRequest), Before(std::exchange(InRequest.OwnEnv, To)), NamesBefore(std::exchange(InRequest.Names, {}))
-				{
-					Asking = To;
-				}
-				~FMoved()
-				{
-					Request.Names = std::move(NamesBefore);
-					Request.OwnEnv = Asking = Before;
-				}
-				FMoved(const FMoved&) = delete;
-				FMoved& operator=(const FMoved&) = delete;
-				FMoved(FMoved&&) = delete;
-				FMoved& operator=(FMoved&&) = delete;
-			} const Moved(*this, &Other);
-			Work();
-		});
+		{ WorkIn(Other, Work); });
 		for (const auto& Cache : Other.Caches)
 		{
 			if (Cache)

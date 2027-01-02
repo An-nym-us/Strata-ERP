@@ -15,7 +15,7 @@ This is kept from **0.9.0** on. 1.0.0 will be the first version the owner calls 
 | Minor: 0.9 to 0.**10** | Adds, and says what will go |
 | Major: 0.9 to **1**.0 | May take away what was said to go, a year or more before |
 
-The interface apps are built for has a number of its own (now 19). A minor version may add to it. Only a major one stops taking old ones, said a
+The interface apps are built for has a number of its own (now 20). A minor version may add to it. Only a major one stops taking old ones, said a
 year ahead; the oldest one taken is 18, and a library built for one before it has to be rebuilt.
 
 ## What is kept

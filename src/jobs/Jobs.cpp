@@ -162,29 +162,38 @@ namespace Strata::Core::Jobs
 			Base::Unlink(Base::Search(Env["ir.job"], FDomain{{.Field = "cron_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(Taken.Cron)}, {.Field = "state", .OperatorCode = ST_EQ, .Value = "done"}, {.Field = "id", .OperatorCode = ST_NE, .Value = Taken.Id}}));
 		}
 
+	} // namespace
+
+	void WriteDone(const FTaken& Taken, FEnv& Env, const std::string& Result)
+	{
+		static const st_name JobName = MakePermanentName("ir.job");
+		const FRecordset Job = ModelOf(&Env, JobName).Sudo().Browse({Taken.Id});
+		FRunningJob& Here = *FRunningJob::OnThisThread();
+		const EKept Kept = KeepWhileOurs(Job, Taken);
+		if (Kept == EKept::Gone) // also when the job was deleted meanwhile
+		{
+			Here.MarkLost();
+			throw FError("another server has taken this job over");
+		}
+		if (Kept == EKept::Held)
+		{
+			throw FError(std::string(RefusalWords("55P03")));
+		}
+		const Strata::FEnv Work = Job.Env();
+		WriteEnd(Job, Work.Vals({{"state", "done"}, {"problem", FValue()}, {"given", FValue()}, {"given_bytes", static_cast<int64_t>(Result.size())}, {"result", Result.empty() ? FValue() : FValue(Work.Hold(Result))}, {"done_count", Here.DoneCount()}, {"total_count", Here.TotalCount()}}));
+		if (Taken.Cron != 0)
+		{
+			NoteOnAction(Work, Taken.Cron, "");
+			ForgetEarlierRuns(Work, Taken);
+		}
+	}
+
+	namespace
+	{
 		// The end of a job is saved together with its work, and only by the server that took it last
 		void Finish(const FTaken& Taken, FEnv* Env, const std::string& Result)
 		{
-			static const st_name JobName = MakePermanentName("ir.job");
-			const FRecordset Job = ModelOf(Env, JobName).Sudo().Browse({Taken.Id});
-			FRunningJob& Here = *FRunningJob::OnThisThread();
-			const EKept Kept = KeepWhileOurs(Job, Taken);
-			if (Kept == EKept::Gone) // also when the job was deleted meanwhile
-			{
-				Here.MarkLost();
-				throw FError("another server has taken this job over");
-			}
-			if (Kept == EKept::Held)
-			{
-				throw FError(std::string(RefusalWords("55P03")));
-			}
-			const Strata::FEnv Work = Job.Env();
-			WriteEnd(Job, Work.Vals({{"state", "done"}, {"problem", FValue()}, {"given", FValue()}, {"given_bytes", static_cast<int64_t>(Result.size())}, {"result", Result.empty() ? FValue() : FValue(Work.Hold(Result))}, {"done_count", Here.DoneCount()}, {"total_count", Here.TotalCount()}}));
-			if (Taken.Cron != 0)
-			{
-				NoteOnAction(Work, Taken.Cron, "");
-				ForgetEarlierRuns(Work, Taken);
-			}
+			WriteDone(Taken, RequirePointed(Env), Result);
 			RequirePointed(Env).Commit();
 		}
 
@@ -273,12 +282,31 @@ namespace Strata::Core::Jobs
 			WriteFailure(Taken, Why.Shown, bNoUse);
 		}
 
+		// Whether a job that says nothing was lost, asked by somebody whose own question waited this long. Not for a few seconds
+		// after a long wait: whoever changes the classes keeps every server waiting, those too that are to say that their jobs live,
+		// and these say it a moment after it.
+		// untested: nothing waits in a test for as long as a server may say nothing
+		// review: somebody who comes to ask only in the last seconds of such a wait does not notice it
+		bool IsSilenceTelling(std::chrono::steady_clock::duration Waited)
+		{
+			constexpr std::chrono::seconds LongWait{10};
+			static constinit std::atomic<int64_t> LongWaitEnded{-3600}; // in seconds of this clock: long ago
+			const auto Seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+			if (Waited > LongWait)
+			{
+				LongWaitEnded = Seconds;
+			}
+			return Seconds - LongWaitEnded > LongWait.count();
+		}
+
 		// Jobs that wait and whose time has come, and those whose server was lost.
 		FDomain MayBeTaken(const FSystemEnv& System)
 		{
+			const auto Asked = std::chrono::steady_clock::now();
+			const FDatetimeValue There = System.DatabaseNow();
 			const FDomain Ready{{.Field = "state", .OperatorCode = ST_EQ, .Value = "waiting"}, {.Field = "nextcall", .OperatorCode = ST_LE, .Value = Now()}};
-			const FDomain Lost{{.Field = "state", .OperatorCode = ST_EQ, .Value = "running"}, {.Field = "seen_at", .OperatorCode = ST_LT, .Value = System.DatabaseNow().AddSeconds(-LostAfterSeconds)}};
-			return Ready || Lost;
+			const FDomain Lost{{.Field = "state", .OperatorCode = ST_EQ, .Value = "running"}, {.Field = "seen_at", .OperatorCode = ST_LT, .Value = There.AddSeconds(-LostAfterSeconds)}};
+			return IsSilenceTelling(std::chrono::steady_clock::now() - Asked) ? Ready || Lost : Ready;
 		}
 
 		// Whose jobs there are among those that may be taken, in the order they get their turn: the server's own work (0) first,
@@ -458,6 +486,20 @@ namespace Strata::Core::Jobs
 			}
 		}
 		return false;
+	}
+
+	FRecordset KeepRequest(const FRecordset& Records, std::string_view Path, std::string_view Name, const std::string& Given)
+	{
+		const Strata::FEnv Env = Records.Env();
+		FRecordset Job = Env["ir.job"]; // none yet
+		const auto Bytes = NumberAs<int64_t>(Given.size());
+		// access: counts what this person has kept, nobody else's
+		if (HasRoomToKeep(Env.Sudo(), RequirePointed(Owner(Env.Raw())).Who.Uid, Bytes))
+		{
+			Job = Cast<FIrJob>(Job).Plan(Records, Path, Name).Sudo(); // access: the one just made for them
+			Base::Write(Job, Job.Env().Vals({{"given", Job.Env().Hold(Given)}, {"given_bytes", Bytes}}));
+		}
+		return Job;
 	}
 
 	std::optional<FTaken> TakeNext(std::optional<bool> bListens)

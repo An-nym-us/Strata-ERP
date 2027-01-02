@@ -273,8 +273,8 @@ namespace Strata::Core
 			const FEntry Env = Enter(RawEnv);
 			try
 			{
-				if (Env->Who.Agent || Env->bSavedAsWhole)
-				{ // what an agent does is saved together with the line that says so (Auth::Agents::NoteDeed), a batch with all its calls
+				if (Env->Who.Agent || Env->bSavedAsWhole || Env->bChangesClasses)
+				{ // what an agent does is saved together with the line that says so (Auth::Agents::NoteDeed), a batch with all its calls, other classes with what declares them
 					throw FError("what was asked for is saved as a whole: an app cannot save half of it");
 				}
 				if (Env->bSavesNothing)
@@ -297,6 +297,10 @@ namespace Strata::Core
 			const FEntry Env = Enter(RawEnv);
 			try
 			{
+				if (Env->bChangesClasses)
+				{
+					throw FError("the models change with this work, in one transaction: an app takes it back by answering with a status of 400 or more");
+				}
 				Env->Transaction.RequireUnshared(); // here, not in Rollback(): an environment that goes takes its own back
 				Env->Rollback();
 				Env->KeepAskedOn();

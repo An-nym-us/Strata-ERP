@@ -334,6 +334,28 @@ namespace Strata::Core
 				PutWrongPasswords(Key, Kept);
 			}
 
+			std::vector<int64_t> ClassesTries(int64_t Since) override
+			{
+				std::vector<int64_t> Out;
+				const auto Lock = HoldStoreLock();
+				Shared->Tables.ForEachSeen(Shared->Tables.Table(TryTable), [&](st_id /*Id*/, const FMemoryRow& Row)
+				{
+					if (Row.at("at").IntValue > Since)
+					{
+						Out.push_back(Row.at("at").IntValue);
+					}
+					return true;
+				});
+				std::ranges::stable_sort(Out, std::ranges::greater{});
+				Out.resize(std::min<size_t>(Out.size(), 100));
+				return Out;
+			}
+			void NoteClassesTry(int64_t At, int64_t Until) override
+			{
+				Remove(TryTable, Search(TryTable, {FStoreTerm{.Column = "at", .OperatorCode = ST_LE, .Value = FVal::OfInt(Until)}}, FStorePage{.bTakeFree = true}));
+				Insert(TryTable, {{"at", FVal::OfInt(At)}}, FInsertHint{});
+			}
+
 			std::vector<FFieldNote> LoadFieldNotes() override
 			{
 				const std::scoped_lock<std::mutex> Lock(Shared->Mutex);
@@ -1076,6 +1098,7 @@ namespace Strata::Core
 		private:
 			static constexpr const char* ServerTable = "strata_server";
 			const std::string WrongTable = "strata_wrong_password";
+			const std::string TryTable = "strata_classes_try";
 			std::vector<st_id> RowsWith(const std::string& Table, const char* Column, const std::string& Text)
 			{
 				return Search(Table, {FStoreTerm{.Column = Column, .OperatorCode = ST_EQ, .Value = FVal::OfStr(Text)}}, FStorePage{});

@@ -178,35 +178,85 @@ namespace Strata::Core
 			});
 			return Out;
 		}
-	} // namespace
 
-	// review: at a start nobody knows whether a field that was there had to have a value before: the records without one are looked for each time
-	void FillDeclared(FEnv& Env, const FRegistry* Before)
-	{
-		std::map<std::pair<std::string, std::string>, FFieldNote> Noted;
-		for (const FFieldNote& Note : Env.Store().LoadFieldNotes()) // access: none, what fields the apps had; no model reaches it
+		// What is noted of the fields, by table and column.
+		std::map<std::pair<std::string, std::string>, FFieldNote> NotesByColumn(IStore& Store)
 		{
-			Noted.emplace(std::pair(Note.Table, Note.Column), Note);
-		}
-		FFilledFields::FByModel Large;
-		for (const auto& Model : Env.ModelRegistry->AllModels())
-		{
-			const FModelClass* const Old = (Before != nullptr) ? Before->Get(Model->Name) : nullptr;
-			for (const FField& Field : Model->Fields)
+			std::map<std::pair<std::string, std::string>, FFieldNote> Noted;
+			for (const FFieldNote& Note : Store.LoadFieldNotes()) // access: none, what fields the apps had; no model reaches it
 			{
-				const FVal& Default = Model->Defaults.at(Field.Slot);
-				if (!Field.bFromRecords || Field.bInherited || Model->bAbstract || Default.IsNull())
+				Noted.emplace(std::pair(Note.Table, Note.Column), Note);
+			}
+			return Noted;
+		}
+
+		// The declared fields of a model whose fixed value the records without one get: the new ones, and those that have to have one now.
+		std::vector<const FField*> DeclaredToFill(const FModelClass& Model, const FRegistry* Before, const std::map<std::pair<std::string, std::string>, FFieldNote>& Noted)
+		{
+			std::vector<const FField*> Out;
+			const FModelClass* const Old = (Before != nullptr) ? Before->Get(Model.Name) : nullptr;
+			for (const FField& Field : Model.Fields)
+			{
+				if (!Field.bFromRecords || Field.bInherited || Model.bAbstract || Model.Defaults.at(Field.Slot).IsNull())
 				{
 					continue;
 				}
 				const FField* const Was = (Old != nullptr) ? Old->FieldNamed(Field.Name) : nullptr;
 				const bool bNeededNow = Field.Required() && (Was == nullptr || !Was->Required());
-				if (bNeededNow || !Noted.contains({Model->Table, Field.Column}))
+				if (bNeededNow || !Noted.contains({Model.Table, Field.Column}))
 				{
-					// access: none, a new column is filled for every record
-					Env.Store().ForEachBatch(Model->Table, {WithValue(Field, ST_EQ)}, [&](const std::vector<st_id>& Ids)
-					{ Env.Store().Update(Model->Table, Ids, {{Field.Column, Checked(Model.get(), Field, Default.View())}}); });
+					Out.push_back(&Field);
 				}
+			}
+			return Out;
+		}
+	} // namespace
+
+	int64_t ValuesToFill(IStore& Store, const FRegistry& Next, const FRegistry& Before, int64_t Most)
+	{
+		const auto Noted = NotesByColumn(Store);
+		const auto There = Store.ColumnSorts();
+		int64_t Count = 0;
+		for (const auto& Model : Next.AllModels())
+		{
+			const auto Table = There.find(Model->Table);
+			if (Model->bAbstract || Table == There.end()) // a model that is new has no records
+			{
+				continue;
+			}
+			std::vector<const FField*> Fields = DeclaredToFill(*Model, &Before, Noted);
+			for (const uint32_t Slot : DeclaredToWorkOut(*Model, Noted))
+			{
+				Fields.push_back(&Model->Fields.at(Slot));
+			}
+			for (const FField* const Field : Fields)
+			{
+				const bool bFixed = !RequirePointed(Field).Computed() && Table->second.contains(Field->Column);
+				const std::vector<FStoreTerm> Among = bFixed ? std::vector<FStoreTerm>{WithValue(*Field, ST_EQ)} : std::vector<FStoreTerm>{};
+				Count += Store.Count(Model->Table, Among, NumberAs<uint32_t>(Most - Count + 1)); // access: none, how many values are to be written for everybody
+				if (Count > Most)
+				{
+					return Count;
+				}
+			}
+		}
+		return Count;
+	}
+
+	// review: at a start nobody knows whether a field that was there had to have a value before: the records without one are looked for each time
+	void FillDeclared(FEnv& Env, const FRegistry* Before)
+	{
+		const auto Noted = NotesByColumn(Env.Store());
+		FFilledFields::FByModel Large;
+		for (const auto& Model : Env.ModelRegistry->AllModels())
+		{
+			for (const FField* const Each : DeclaredToFill(*Model, Before, Noted))
+			{
+				const FField& Field = RequirePointed(Each);
+				const FVal& Default = Model->Defaults.at(Field.Slot);
+				// access: none, a new column is filled for every record
+				Env.Store().ForEachBatch(Model->Table, {WithValue(Field, ST_EQ)}, [&](const std::vector<st_id>& Ids)
+				{ Env.Store().Update(Model->Table, Ids, {{Field.Column, Checked(Model.get(), Field, Default.View())}}); });
 			}
 			if (!Model->bAbstract)
 			{

@@ -3,7 +3,7 @@
 import { SHOWN, SHOWN_LIST, shownNames } from './shown.mjs'
 
 // Every virtual method of IStore that reads stored data, as src/storage/Store.h declares it.
-export const STORE_READ_METHODS = ['Read', 'Search', 'SearchRead', 'Count', 'Group', 'RelRead', 'Children', 'LoadApps', 'LoadAppBuilds', 'LockUnchanged', 'KeptSecret', 'LoadFieldNotes', 'CountLinks', 'IsLinkedByNobody', 'LoadWrongPasswords']
+export const STORE_READ_METHODS = ['Read', 'Search', 'SearchRead', 'Count', 'Group', 'RelRead', 'Children', 'LoadApps', 'LoadAppBuilds', 'LockUnchanged', 'KeptSecret', 'LoadFieldNotes', 'CountLinks', 'IsLinkedByNobody', 'LoadWrongPasswords', 'ClassesTries']
 
 // The other virtual methods of IStore: transactions, schema changes, writes, and the connection's own state or identity.
 export const STORE_OTHER_METHODS = [
@@ -11,7 +11,7 @@ export const STORE_OTHER_METHODS = [
   'EnsureTable', 'MovesWaiting', 'ForgetKinds', 'DeleteStored', 'NoteMovesDone', 'NamesOfColumn', 'EnsureReference', 'DropReference', 'NewId', 'Insert', 'InsertAt', 'Update', 'UpdateRows',
   'Remove', 'BeginBatch', 'EndBatch', 'EnsureIndex', 'EnsureConstraints', 'EnsureRelation', 'RelAdd', 'RelRemove', 'LockRow', 'LockRows', 'RenewStamps',
   'Increment', 'AddTo', 'LockKey', 'TakeKeyIfFree', 'KeyHolder', 'LiftTimeLimits', 'TakeFromCounter', 'CounterTaken', 'LockCounter', 'ForgetCounter', 'EnsureWatched', 'ChangesNoted', 'ChangesNotedNow', 'BeginBeside', 'BeginWithClassesAlone', 'ClassesNumber', 'ClassesNumberNow', 'NewClassesNumber', 'Fingerprint', 'RunningSince', 'ClockMicros', 'SaveApps', 'BytesOnDisk', 'KeepAppBuild', 'ColumnSorts', 'ChangeColumn', 'KeepFieldNotes',
-  'JoinServers', 'BeatAsServer', 'HoldFirstPlace', 'RemoveSilentServers', 'LeaveServers', 'CountWrongPasswords', 'ForgetWrongPasswords', 'HoldWrongPasswords', 'NoteAttempts', 'EndAttempt',
+  'JoinServers', 'BeatAsServer', 'HoldFirstPlace', 'RemoveSilentServers', 'LeaveServers', 'CountWrongPasswords', 'ForgetWrongPasswords', 'HoldWrongPasswords', 'NoteAttempts', 'EndAttempt', 'NoteClassesTry',
 ]
 
 // The virtual methods `header` declares, in order; the destructor is left out.

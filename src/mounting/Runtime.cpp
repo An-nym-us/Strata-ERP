@@ -48,6 +48,7 @@ namespace Strata::Core
 		FillAppApi(Functions);
 		FillEnvApi(Functions);
 		FillDeclaredApi(Functions);
+		FillClassesApi(Functions);
 
 		Strata::GApi = &Functions;
 		const FMethodsDeclaredHere Here;

@@ -109,6 +109,9 @@ namespace Strata::Core
 		// name or of another type, copies it left behind) is refused before anything is touched.
 		// The classes are not in use yet: PrepareToTake, the commit, TakeClasses. After a failure, ForgetPlans.
 		FMadeClasses MakeClassesWithin(FEnv& Around, const std::set<std::string>& Want);
+		// What those classes would be, for a look: made in memory alone, touching no table, and refused for the same reasons.
+		// `Plain`: the classes of the apps with nothing declared (MakeRegistry).
+		FMadeClasses LookAtClassesWithin(FEnv& Around, const std::shared_ptr<FRegistry>& Plain);
 		// The exchange in two halves. The first does all that asks for memory or may fail; the second only exchanges what is
 		// ready, and raises the generation of what was worked out for the users. `Ready` has the classes of before then: they
 		// are let go of with it, by whoever called, once no lock is held that an app's service could ask for.
@@ -130,8 +133,13 @@ namespace Strata::Core
 		// not say what they declare. What is kept for them is in use.
 		std::set<std::string> NotAllThere() const
 		{
+			return NotAllThere(Given);
+		}
+		// The same with what they declared for classes that are not in use yet.
+		std::set<std::string> NotAllThere(const FGiven& Declared) const
+		{
 			std::set<std::string> Out = Off;
-			Out.insert(Given.Unread.begin(), Given.Unread.end());
+			Out.insert(Declared.Unread.begin(), Declared.Unread.end());
 			return Out;
 		}
 

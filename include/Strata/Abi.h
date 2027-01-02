@@ -35,7 +35,7 @@ extern "C"
  * st_host_api, a new field at the end of st_app_info, a new value at the end of its enum, and the version goes up by one;
  * every other struct stays as it is. The check "interface" refuses anything else. The oldest goes up only with a new major
  * release of Strata, announced a year ahead (README.md, "What stays as it is"). */
-#define STRATA_ABI_VERSION 19U
+#define STRATA_ABI_VERSION 20U
 #define STRATA_ABI_OLDEST 18U
 
 #ifdef _WIN32
@@ -801,6 +801,22 @@ typedef struct st_app_info st_app_info;
 		/* What the app declared out of records and is not in the classes. For the system and administrators; the texts live as
 		   long as env. 0: see get_error. (v19) */
 		int(STRATA_CALL* left_out)(st_env* env, const char* app, uint64_t app_len, const st_left_out** parts, uint32_t* count);
+		/* def_route for a route that changes the classes of the database: the apps are asked anew what they declare out of their
+		   records (def_from_records) once it has written some, and both are saved or neither. It is for POST, signed-in users and
+		   administrators alone: for everybody else, and for an agent, there is no such route. What the app asks for beside that it
+		   asks itself.
+		   `before` works with the classes of now and writes what is to be declared. It runs more than once for one request, first as
+		   a rehearsal that is taken back, so it does nothing outside the database. It has to set a status below 400, as a reply
+		   begins at 404: with any other all is taken back, and its reply is the answer.
+		   `after` (may be null) works in the same transaction with the new classes, whose columns are there and filled. Its reply is
+		   the answer then, and 400 or more takes everything back. Without it the reply of `before` is the answer.
+		   Neither may commit, take the transaction back, or work in another one. (v20) */
+		void(STRATA_CALL* def_class_route)(st_appdef* app, const char* prefix, uint64_t prefix_len, st_route_fn before, st_route_fn after);
+		/* Has such a route called by a background job with this path and body, for whoever env works for and in their companies: for
+		   more rows than a request may fill, or for later. The job is there once the caller's transaction is saved and not otherwise,
+		   and what it does is saved once. Refused to the system, to an agent and to whoever is no administrator, which is asked
+		   again when it runs. 0: see get_error. (v20) */
+		int(STRATA_CALL* change_classes_after)(st_env* env, const char* path, uint64_t path_len, const char* body, uint64_t body_len);
 	};
 
 	/* ---- what an app library exposes ---- */

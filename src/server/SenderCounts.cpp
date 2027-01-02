@@ -134,7 +134,12 @@ namespace Strata::Server
 
 	FReply TooManyFromHere(int64_t Wait)
 	{
-		FReply Out = Problem(429, "too many requests came from here: try again in " + std::to_string(Wait) + " seconds", "busy");
+		return TooOften("too many requests came from here", Wait);
+	}
+
+	FReply TooOften(const std::string& What, int64_t Wait)
+	{
+		FReply Out = Problem(429, What + ": try again in " + std::to_string(Wait) + " seconds", "busy");
 		Out.Headers.emplace_back("Retry-After", std::to_string(Wait));
 		return Out;
 	}

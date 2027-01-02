@@ -170,6 +170,10 @@ namespace Strata::Core
 		uint32_t Flags = 0;                           // st_public_route_flag
 		uint64_t MostFormBytes = 0;                   // 0: it takes no forms
 		uint32_t MostRequests = 0, WithinSeconds = 0; // of one sender; 0: no limit
+		// What only one for signed-in users may be (def_class_route): FunctionPointer runs before the classes change, and After,
+		// where there is one, with the new ones.
+		bool bChangesClasses = false;
+		st_route_fn After = nullptr;
 	};
 	struct FSubDef
 	{

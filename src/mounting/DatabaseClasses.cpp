@@ -396,6 +396,18 @@ namespace Strata::Core
 		return MakeClasses(Around.Store(), Want, None, {.Around = &Around, .There = There, .Number = ModelRegistry->NumberInDatabase()});
 	}
 
+	// review: that the same is refused here as in MakeClasses, in the same order but for the columns, of which none is made
+	FMadeClasses FDatabase::LookAtClassesWithin(FEnv& Around, const std::shared_ptr<FRegistry>& Plain)
+	{
+		Flush(&Around);
+		IStore& Store = Around.Store();
+		RequirePlacesFree(Store, RequirePointed(Plain.get()));
+		FGiven Declared = AskForDeclared(*this, Plain, &Around);
+		std::shared_ptr<FRegistry> Next = DeclaresAnything(Declared) ? AddFitting(Store, *Plain, Declared) : Plain;
+		RequireOnlyNewColumns(Store, *Next, WorkOutColumnChanges(Store, *Next));
+		return {.Registry = std::move(Next), .Given = std::move(Declared)};
+	}
+
 	void FDatabase::LeaveForNextChange(const std::vector<FMovedColumn>& Moved)
 	{
 		LeftOver.insert(LeftOver.end(), Moved.begin(), Moved.end());

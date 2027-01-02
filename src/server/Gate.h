@@ -60,6 +60,23 @@ namespace Strata::Server
 		// would keep the apps from being changed, and everyone behind that change waiting.
 		static void WaitOutside(bool bAway);
 
+		// Takes this thread outside for as long as it lives, if it is inside: work in the middle of a request or a job that is to
+		// be alone (FAlone) leaves before that and is inside again after it, on every way out. What was asked before may be
+		// others' by then: nothing of it is used afterwards.
+		class FAway
+		{
+		public:
+			FAway();
+			~FAway();
+			FAway(const FAway&) = delete;
+			FAway& operator=(const FAway&) = delete;
+			FAway(FAway&&) = delete;
+			FAway& operator=(FAway&&) = delete;
+
+		private:
+			const bool bWasHere;
+		};
+
 	private:
 		FGate& Through;
 		static thread_local bool bHere; // this thread is inside

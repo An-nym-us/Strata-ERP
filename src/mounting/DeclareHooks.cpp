@@ -47,7 +47,7 @@ namespace Strata::Core
 			const auto Parts = std::make_shared<FAppDef>(); // not the app's own: other requests read that one, and other servers compare it
 			Parts->Name = App.Name;
 			Parts->Version = App.Version;
-			const FWorkMeasure Measure(MostTimeToSay);
+			const FWorkMeasure Measure(FWorkMeasure::AtMost(MostTimeToSay));
 			const FOpenDefinition Open(*Parts, FOpenDefinition::EAsked::Records);
 			FEnv Env(&Database, Plain); // goes without a commit
 			const auto Ask = [&]
@@ -74,10 +74,8 @@ namespace Strata::Core
 			}
 			else
 			{
-				WorkInTransactionOf(*Around, Env, [&]
+				WorkAsSystemIn(*Around, Env, [&] // it asks, as it does elsewhere, and not whoever works in `Around`
 				{
-					Env.SetWho(FPrincipal{}); // the system asks, as it does elsewhere, and not whoever works in `Around`
-					Env.Context = {};
 					const uint32_t Before = Env.Savepoint();
 					Ask();
 					Env.SavepointEnd(Before, false); // what it wrote goes, as it does with an environment of its own
@@ -109,6 +107,7 @@ namespace Strata::Core
 			catch (const std::exception& Problem)
 			{
 				Out.Unread.insert(Asked.Name);
+				Out.WhyUnread[Asked.Name] = Detail::IsFault(&Problem) ? "the server's log says why" : PlainText(Problem.what(), EReader::Page);
 				const auto Before = std::ranges::find(Database.Given.Sets, Asked.Name, &FDeclared::App);
 				const bool bKnown = Before != Database.Given.Sets.end();
 				if (bKnown)
@@ -245,10 +244,9 @@ namespace Strata::Core
 		}
 	}
 
-	void NoteLeftOutDeclared(FEnv& Env)
+	void NoteLeftOutDeclared(FEnv& Env, const FGiven& Given)
 	{
 		std::map<std::string, std::string> Words;
-		const FGiven& Given = RequirePointed(Env.OwningDatabase).Given;
 		for (const FLeftOut& One : Given.LeftOut)
 		{
 			std::string& Text = Words[One.App + "," + One.Model];

@@ -338,6 +338,13 @@ namespace
 		const FDeclaredModel Remark = Env.DeclaredModel(Remarks.Model()).value_or(FDeclaredModel{});
 		return Out + Seen() + " for a colleague; its kind has " + std::to_string(Kind.Choices.size()) + " choices, " + (Remark.bThrough && Remark.May(EPerm::All) ? "and it is reached through its topic" : "and it is told of otherwise") + (Env.DeclaredField("kept.remark", "nothing") ? ", with a field nobody declared" : "");
 	}
+
+	// What interface 20 brought: a route that changes the models, called by a background job; not for the system, which tells this story.
+	std::string Twenty(FEnv Env)
+	{
+		return "published later: " + RefusalOf(Env, [&]
+		{ Env.ChangeClassesAfterThis("/api/keptpublish", "{}"); });
+	}
 } // namespace
 
 namespace
@@ -357,6 +364,7 @@ namespace
 		Out += " | " + AtOnce(Env);
 		Out += " | " + Eighteen(Env);
 		Out += " | " + Nineteen(Env);
+		Out += " | " + Twenty(Env);
 		return Out;
 	}
 } // namespace
@@ -383,6 +391,12 @@ STRATA_APP()
 		Reply.ContentType = "text/plain";
 		Reply.Body = "kept answers " + Request.Method + " " + Request.Path;
 	});
+	const auto Publish = [](FEnv, const FRouteRequest& Request, FRouteReply& Reply)
+	{
+		Reply.Status = 200;
+		Reply.Body = "kept publishes " + Request.Path;
+	};
+	App.RouteThatChangesClasses("/api/keptpublish", Publish, Publish);
 	App.PublicRoute("/keptform", FPublicRoute().TakesForms().AtMost(100, 3600), [](FEnv Env, const FRouteRequest& Request, FRouteReply& Reply)
 	{
 		const FRouteRequest::FField* const Name = Request.FieldOf("name");

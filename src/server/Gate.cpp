@@ -102,6 +102,20 @@ namespace Strata::Server
 		}
 	}
 
+	FInside::FAway::FAway()
+		: bWasHere(bHere)
+	{
+		WaitOutside(true);
+		bHere = false; // who waits outside meanwhile, as a login does, is not taken out once more
+	}
+
+	FInside::FAway::~FAway()
+	{
+		bHere = bWasHere;
+		Core::WithoutThrowing("coming in through the gate again", []
+		{ WaitOutside(false); });
+	}
+
 	FAlone::FAlone(FGate& InWithin, std::optional<std::chrono::milliseconds> AtMost)
 		: Within(InWithin)
 	{

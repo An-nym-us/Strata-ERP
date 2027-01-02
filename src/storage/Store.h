@@ -816,6 +816,12 @@ namespace Strata::Core
 		// before it. Of those under way it takes off that one alone, and none where it is not among them any more. A key with neither
 		// goes.
 		virtual void EndAttempt(const std::string& Key, double Started, bool bForget) = 0;
+
+		// When the classes were last tried to be changed by somebody who works with them (src/mounting/ClassesTries.h), by
+		// ClockMicros(): the tries after `Since`, the newest first and a hundred at most. NoteClassesTry notes one more, and
+		// forgets those up to `Until`.
+		virtual std::vector<int64_t> ClassesTries(int64_t Since) = 0;
+		virtual void NoteClassesTry(int64_t At, int64_t Until) = 0;
 	};
 	// For tests: how long PostgreSQL lets a server stand still in a transaction on the list of servers, in place of ten seconds.
 	void EndServersIdleAfter(int Milliseconds) noexcept;

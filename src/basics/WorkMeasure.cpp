@@ -62,6 +62,16 @@ namespace Strata::Core
 		}
 	}
 
+	std::chrono::milliseconds FWorkMeasure::AtMost(std::chrono::milliseconds Most) noexcept
+	{
+		if (GMeasure == nullptr || !GMeasure->Until)
+		{
+			return Most;
+		}
+		const auto Left = std::chrono::duration_cast<std::chrono::milliseconds>(*GMeasure->Until - std::chrono::steady_clock::now());
+		return std::min(std::max(Left, std::chrono::milliseconds(1)), Most); // none left is no limit to a measure: the shortest there is
+	}
+
 	FWorkMeasure::FSooner::FSooner(std::chrono::milliseconds Most, const char* InSetting) noexcept
 		: Work(GMeasure), UntilBefore((Work != nullptr) ? Work->Until : std::nullopt), SettingBefore((Work != nullptr) ? Work->Setting : "")
 	{
