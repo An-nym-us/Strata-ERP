@@ -67,6 +67,8 @@ option db_port takes a number
 option db_port to 65535
 option db_port typed as --db_port
 option db_port unless said 0
+option db_read_hosts takes a list
+option db_read_hosts typed as --db_read_hosts
 option db_restore_password takes a text
 option db_restore_user takes a text
 option db_sslmode from the variable PGSSLMODE

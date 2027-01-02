@@ -728,7 +728,10 @@ request POST /api/models/<model>/count answers .count: a number
 request POST /api/models/<model>/count answers an object
 request POST /api/models/<model>/count with {domain: a list}
 request POST /api/models/<model>/create answers .id: a number
+request POST /api/models/<model>/create answers .kept_before: yes or no
 request POST /api/models/<model>/create answers an object
+request POST /api/models/<model>/create with {save_id: a text, values: {name: a text}}
+request POST /api/models/<model>/create with {save_id: a text}
 request POST /api/models/<model>/create with {values: {name: a text}}
 request POST /api/models/<model>/default_get answers .values.<name>: a number
 request POST /api/models/<model>/default_get answers .values.<name>: a text
@@ -848,6 +851,9 @@ request POST /api/models/<model>/name_search answers .result[][]: a number
 request POST /api/models/<model>/name_search answers .result[][]: a text
 request POST /api/models/<model>/name_search answers an object
 request POST /api/models/<model>/name_search with {limit: a number, name: a text}
+request POST /api/models/<model>/new_id answers .id: a text
+request POST /api/models/<model>/new_id answers an object
+request POST /api/models/<model>/new_id with {}
 request POST /api/models/<model>/onchange answers .value.activity_date_deadline: nothing
 request POST /api/models/<model>/onchange answers .value.amount: a number
 request POST /api/models/<model>/onchange answers .value.amount_total: a number
@@ -899,8 +905,13 @@ request POST /api/models/<model>/read answers .records[].<name>: a number
 request POST /api/models/<model>/read answers .records[].<name>: a text
 request POST /api/models/<model>/read answers .records[].<name>: an object
 request POST /api/models/<model>/read answers .records[].<name>[]: a number
+request POST /api/models/<model>/read answers .records[].id: a number
+request POST /api/models/<model>/read answers .records[].name: a text
 request POST /api/models/<model>/read answers .records[]: an object
+request POST /api/models/<model>/read answers .stamps: a list
+request POST /api/models/<model>/read answers .stamps[]: a number
 request POST /api/models/<model>/read answers an object
+request POST /api/models/<model>/read with {fields: a list, ids: a list, stamps: yes or no}
 request POST /api/models/<model>/read with {fields: a list, ids: a list}
 request POST /api/models/<model>/read_group answers .groups: a list
 request POST /api/models/<model>/read_group answers .groups[]: a list
@@ -951,6 +962,7 @@ request POST /api/models/<model>/unlink with {ids: a list}
 request POST /api/models/<model>/write answers .ok: yes or no
 request POST /api/models/<model>/write answers an object
 request POST /api/models/<model>/write with {each: a list}
+request POST /api/models/<model>/write with {ids: a list, stamps: a list, values: {name: a text}}
 request POST /api/models/<model>/write with {ids: a list, values: {name: a text}}
 request POST /api/rpc answers .id: a number
 request POST /api/rpc answers .jsonrpc: a text
