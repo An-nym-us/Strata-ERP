@@ -480,8 +480,10 @@ namespace
 			}
 			FStarted Server(World.Words({"--limit-time-request", "1"}));
 			Server.SaysUntil("press Ctrl+C");
-			const FJsonDoc Replies = JsonOf(World.Ask("POST", "/api/rpc", FJsonDoc::array({Rename, Rename}), Admin));
-			CHECK(Has(Replies[1].dump(), "limit_time_request"));
+			const std::string Said = World.Ask("POST", "/api/rpc", FJsonDoc::array({Rename, Rename}), Admin).Body;
+			const FJsonDoc Replies = JsonOf(Said);
+			// On a busy computer the second may be over before the first call begins: then the whole request is refused, as one.
+			CHECK(Has(Replies.is_array() ? Replies[1].dump() : Said, "limit_time_request"));
 		});
 
 		Run("serve: what only reads is asked of db_read_hosts, from the first request that does", []

@@ -18,12 +18,12 @@ namespace Strata
 	template <class FNames>
 	std::string InOneText(const FNames& Names)
 	{
-		std::string All;
+		std::string Joined;
 		for (const std::string_view Name : Names)
 		{
-			All.append(All.empty() ? "" : ",").append(Name);
+			Joined.append(Joined.empty() ? "" : ",").append(Name);
 		}
-		return All;
+		return Joined;
 	}
 
 	class FFieldSpec

@@ -468,7 +468,9 @@ namespace
 				{ return On(Who, "res.partner", "get_views", ParseJsonWithIds(R"({"views": [[#, "form"]]})", {Form})).Body.at("views").at("form").at("arch").get<std::string>(); };
 				const std::string HersQuoted = Arch(Eva);
 				CHECK(Has(HersQuoted, R"(readonly="'It\'s' == name and None")") && Has(HersQuoted, R"(invisible="name == 'a\\' or None")"));
-				CHECK(Has(HersQuoted, R"((&quot;name&quot;, &quot;=&quot;, &quot;5\&quot;&quot;), (&quot;&quot;, &quot;=&quot;, 5)])") || Has(HersQuoted, R"x([("name", "=", "5\""), ("", "=", 5)])x"));
+				const std::string Escaped = R"((&quot;name&quot;, &quot;=&quot;, &quot;5\&quot;&quot;), (&quot;&quot;, &quot;=&quot;, 5)])";
+				const std::string AsTyped = R"x([("name", "=", "5\""), ("", "=", 5)])x"; // beside the check: cl 19.44 misreads it within one
+				CHECK(Has(HersQuoted, Escaped) || Has(HersQuoted, AsTyped));
 				CHECK(Has(HersQuoted, R"(required="name != 'It\'s revenue'")"));                           // inside the text it is a value
 				CHECK(Has(HersQuoted, R"(context="{'default_name': 'It\'s', 'group_by': ''}")"));          // nor does it help to write it in another way
 				CHECK(Has(HersQuoted, R"(context="{''")") && Has(HersQuoted, R"(readonly="name == ''")")); // or not to close it

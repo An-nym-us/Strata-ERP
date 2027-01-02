@@ -536,7 +536,9 @@ namespace
 		{
 			const FWritingWorld World;
 			const std::string Number = std::to_string(World.Picture);
-			CHECK_EQ(World.ForSal(R"(<field name="picture" widget="picture" width="10" height="20" align="middle"/><picture file=")" + Number + R"("/><columns><column><picture file=")" + Number + "\"/></column><column/></columns>"), std::string("{picture 40x20 28x57 middle }\n{picture 40x20 }\n{picture 40x20 } || "));
+			// Beside the check: cl 19.44 misreads such a text within one.
+			const std::string Pictures = R"(<field name="picture" widget="picture" width="10" height="20" align="middle"/><picture file=")" + Number + R"("/><columns><column><picture file=")" + Number + "\"/></column><column/></columns>";
+			CHECK_EQ(World.ForSal(Pictures), std::string("{picture 40x20 28x57 middle }\n{picture 40x20 }\n{picture 40x20 } || "));
 			for (const char* Wrong : {R"(width="0")", R"(width="1201")", R"(height="60000")", R"(height="1.5")", R"(width="-3")"})
 			{
 				CHECK_ERROR("takes a whole number from 1 to 1200", World.ForSal(std::string("<field name=\"picture\" widget=\"picture\" ") + Wrong + "/>"));
