@@ -125,7 +125,9 @@ namespace Strata::Core
 		// the old one, the same request is out of date.
 		std::vector<FAskedOn> AskedOn{};
 		bool bSavedAsWhole = false; // no app may save half of it
-		bool bHasKept = false;      // a commit kept a change: the work cannot be done again from its start
+		// The classes change with this work, in its one transaction (src/mounting/ClassesChange.h): no app ends that, either way.
+		bool bChangesClasses = false;
+		bool bHasKept = false; // a commit kept a change: the work cannot be done again from its start
 		// Set while apps are set up: a view that does not fit is noted here and asked about again once every app has loaded
 		// its files, as what it changes, or what changes it, may be of the version before until then.
 		std::vector<FUnfitView>* UnfitViews = nullptr;
@@ -425,6 +427,8 @@ namespace Strata::Core
 	// committed, or undone, as one. The two may see different classes (an app being removed: its
 	// own hook works with its models, what follows without them): then the owner only commits afterwards.
 	void WorkInTransactionOf(FEnv& Owner, FEnv& Borrower, const std::function<void()>& Work);
+	// The same as the system, with nothing of the person `Owner` works for: neither their companies nor their context or access.
+	void WorkAsSystemIn(FEnv& Owner, FEnv& Borrower, const std::function<void()>& Work);
 	// The time zone of the work ("tz" in the context, as in Odoo), by its name: whose clock says what
 	// a day is. Empty: UTC. Throws for a name there is no time zone of.
 	std::string ZoneOf(const FEnv* Env);

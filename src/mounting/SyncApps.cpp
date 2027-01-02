@@ -349,7 +349,7 @@ namespace Strata::Core
 			}
 			KeepPublicUserAsShipped(Env); // also where nothing was set up: a start is when what was written past the checks is found
 			NoteLeftOutOfViews(Env);
-			NoteLeftOutDeclared(Env);
+			NoteLeftOutDeclared(Env, Database.Given);
 			Sync.ListOthers(Database);
 			// untested: the list of apps, read just above, sends it already; what is looked at below must not hang on that
 			Flush(&Env); // what the steps and hooks wrote

@@ -25,7 +25,7 @@ namespace Strata::Server
 	// POST /api/live {"open": {"model", "id"}, "questions": [{"model", "action", "body", "basis"}], "screens"?: a mark}: what is
 	// different now. Answers {"wait": milliseconds, "others": [{"id", "name"}], "answers": [...]}, {"later": true, "wait"}
 	// when too many look at once, or {"off": true}. With "screens" also "screens", the mark to ask with next, and "screens_new":
-	// whether the XML of any screen was changed since the mark given. `Looker`: by whom looks are counted (PersonsHolder).
+	// whether the XML of any screen, or the models and their fields, were changed since the mark given. `Looker`: by whom looks are counted (PersonsHolder).
 	FReply AnswerLive(const Core::Auth::FWho& Who, const std::string& Body, int64_t Looker);
 	// The mark of the screens as they are now, which GET /api gives a client to begin with; empty when live screens are off.
 	std::string MarkOfScreens(Core::FEnv* Env);

@@ -43,6 +43,8 @@ namespace Strata::Core
 		// Throws once the work has lasted as long as it may, and again each time it is asked. Asked wherever work goes to the
 		// database or adds to its answer.
 		static void CheckTime();
+		// `Most`, or what the thread's work has left where that is less: how long a piece of it with a measure of its own may take.
+		static std::chrono::milliseconds AtMost(std::chrono::milliseconds Most) noexcept;
 
 		// While one of these lives, the thread's work ends sooner: this much time from now, unless it was to end before that
 		// anyway. No time changes nothing. Afterwards it has the time it had.

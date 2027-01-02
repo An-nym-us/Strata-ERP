@@ -49,19 +49,25 @@ namespace Strata::Core
 			return EWent::OtherClasses;
 		}
 
-		// SetClassesFollower's, with what guards it.
-		struct FGivenFollower
-		{
-			FGivenFollower() = default;
-			FGivenFollower(const FGivenFollower&) = delete;
-			FGivenFollower& operator=(const FGivenFollower&) = delete;
-			FGivenFollower(FGivenFollower&&) = delete;
-			FGivenFollower& operator=(FGivenFollower&&) = delete;
-			~FGivenFollower() = default;
+	} // namespace
 
-			std::mutex Mutex{};
-			FClassesFollower Follow{};
-		};
+	// SetClassesFollower's, with what guards it. Not in the unnamed namespace: it is never ended, and clang 21 refuses an end there
+	// that nobody uses.
+	struct FGivenFollower
+	{
+		FGivenFollower() = default;
+		FGivenFollower(const FGivenFollower&) = delete;
+		FGivenFollower& operator=(const FGivenFollower&) = delete;
+		FGivenFollower(FGivenFollower&&) = delete;
+		FGivenFollower& operator=(FGivenFollower&&) = delete;
+		~FGivenFollower() = default;
+
+		std::mutex Mutex{};
+		FClassesFollower Follow{};
+	};
+
+	namespace
+	{
 		FGivenFollower& GivenFollower()
 		{
 			static TKeptToTheEnd<FGivenFollower> const One;

@@ -54,12 +54,14 @@ namespace Strata::Core
 		std::vector<FDeclared> Sets{};
 		std::set<std::string> Unread{}; // apps that could not say what they declare: nothing is concluded from what is missing
 		std::vector<FLeftOut> LeftOut{};
+		std::map<std::string, std::string> WhyUnread{}; // by app, for people: what it said as it was asked just now
 
 		// Asks for no memory, which moving a set does with one of our compilers.
 		void Swap(FGiven& Other) noexcept
 		{
 			Sets.swap(Other.Sets);
 			Unread.swap(Other.Unread);
+			WhyUnread.swap(Other.WhyUnread);
 			LeftOut.swap(Other.LeftOut);
 		}
 	};

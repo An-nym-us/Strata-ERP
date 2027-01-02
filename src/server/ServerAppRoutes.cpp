@@ -18,6 +18,7 @@
 #include "server/PageRules.h"
 #include "server/PersonsShare.h"
 #include "server/SenderCounts.h"
+#include "server/ServerClassRoutes.h"
 #include "server/ServerReply.h"
 #include "server/ServerRequest.h"
 #include "server/ServerRoutes.h"
@@ -238,48 +239,47 @@ namespace Strata::Server
 			return Out;
 		}
 
-		// User routes work in the signed-in person's environment; public routes in the public user's.
-		// Only responses below 400 are committed (`KeepChanges`), whichever the route; any other rolls the request back.
-		// One request in an environment the host owns; the app handler never commits it itself. The handler is given the
-		// path as it was sent, with the query string after it (PathAsSent: the first '?' starts the query).
-		FReply CallRoute(const Core::FRouteDef& Route, st_env* RawEnv, const std::string& Method, const std::string& Path, const std::string& Body, const FHeaders& In,
-		                 const std::function<void()>& KeepChanges)
-		{
-			const std::string Query = Session::FSentHeaders(In).Of(Core::Lower(QueryString).c_str());
-			const std::string Target = PathAsSent(Path) + (Query.empty() ? "" : "?" + Query);
-			const st_route_request Request{.method = Method.data(), .method_len = Method.size(), .path = Target.data(), .path_len = Target.size(), .body = Body.data(), .body_len = Body.size()};
-			st_route_reply Reply{};
-			NeverKeepTwice(*Core::Owner(RawEnv), [&]
-			{
-				Route.FunctionPointer(RawEnv, &Request, &Reply);
-				if (Core::Owner(RawEnv)->HasOtherClasses())
-				{ // as below, and first: with these classes no try ends better
-					throw FError(std::string(Core::OtherClassesWords()));
-				}
-				if (Core::Owner(RawEnv)->HasClashed())
-				{ // whatever the app made of it, even a 500 of its own: the work is done again from the start (DoAgainOnClash)
-					throw FError(std::string(Core::RefusalWords("40001")));
-				}
-				if (const char* const Why = Reply.status >= 500 ? Core::FHeldMemory::TakeRefusal() : nullptr)
-				{ // the app says only that it could not answer
-					throw FError(Why);
-				}
-				// review: changes are kept whatever the method was, a GET's too: what guards such requests from other websites
-				if (Reply.status >= 100 && Reply.status < 400)
-				{
-					KeepChanges();
-				}
-			});
-			try
-			{
-				return ToServerReply(Reply, Route.Access, Method);
-			}
-			catch (const Core::FMemoryRefused&) // untested: it takes a server whose memory is used up between the work and its answer
-			{
-				return NoRoomForAnswer();
-			}
-		}
+	} // namespace
 
+	FReply CallRoute(const FRouteHandler& Handler, st_env* RawEnv, const std::string& Method, const std::string& Path, const std::string& Body, const FHeaders& In, const std::function<void()>& KeepChanges)
+	{
+		const std::string Query = Session::FSentHeaders(In).Of(Core::Lower(QueryString).c_str());
+		const std::string Target = PathAsSent(Path) + (Query.empty() ? "" : "?" + Query);
+		const st_route_request Request{.method = Method.data(), .method_len = Method.size(), .path = Target.data(), .path_len = Target.size(), .body = Body.data(), .body_len = Body.size()};
+		st_route_reply Reply{};
+		NeverKeepTwice(*Core::Owner(RawEnv), [&]
+		{
+			Handler.Function(RawEnv, &Request, &Reply);
+			if (Core::Owner(RawEnv)->HasOtherClasses())
+			{ // as below, and first: with these classes no try ends better
+				throw FError(std::string(Core::OtherClassesWords()));
+			}
+			if (Core::Owner(RawEnv)->HasClashed())
+			{ // whatever the app made of it, even a 500 of its own: the work is done again from the start (DoAgainOnClash)
+				throw FError(std::string(Core::RefusalWords("40001")));
+			}
+			if (const char* const Why = Reply.status >= 500 ? Core::FHeldMemory::TakeRefusal() : nullptr)
+			{ // the app says only that it could not answer
+				throw FError(Why);
+			}
+			// review: changes are kept whatever the method was, a GET's too: what guards such requests from other websites
+			if (Reply.status >= 100 && Reply.status < 400)
+			{
+				KeepChanges();
+			}
+		});
+		try
+		{
+			return ToServerReply(Reply, Handler.Access, Method);
+		}
+		catch (const Core::FMemoryRefused&) // untested: it takes a server whose memory is used up between the work and its answer
+		{
+			return NoRoomForAnswer();
+		}
+	}
+
+	namespace
+	{
 		// How long the sender of a request is to wait before this route answers them again; 0: not at all. `bCount`: this is
 		// the request, and it counts.
 		int64_t WaitFor(const Core::FRouteDef& Route, const FHeaders& In, bool bCount)
@@ -375,7 +375,7 @@ namespace Strata::Server
 			Env->RouteCall = &Call;
 			Env->Named.WorkForOutside();
 			LimitToRequestTime(Env);
-			return CallRoute(Route, Environment.get(), Method, Path, bForm ? std::string() : Body, In, [&]
+			return CallRoute({.Function = Route.FunctionPointer, .Access = Route.Access}, Environment.get(), Method, Path, bForm ? std::string() : Body, In, [&]
 			{ KeepStrangersChanges(Env); });
 		}
 
@@ -455,9 +455,29 @@ namespace Strata::Server
 		{
 			return std::nullopt;
 		}
+		if (Route->bChangesClasses)
+		{
+			return AnswerClassRoute(Who, FindClassRoute(Path), Method, Path, Body, In);
+		}
 		FRequest Request(Who);
-		return CallRoute(*Route, Request.Env()->Raw(), Method, Path, Body, In, [&]
+		return CallRoute({.Function = Route->FunctionPointer, .Access = Route->Access}, Request.Env()->Raw(), Method, Path, Body, In, [&]
 		{ Request.KeepChanges(); });
+	}
+
+	FClassRoute FindClassRoute(const std::string& Path)
+	{
+		const Core::FRouteDef* const Route = FindRoute(Path, ST_ROUTE_USER);
+		FClassRoute Out;
+		for (const Core::FAppDef* const App : RunningApps())
+		{
+			const bool bTheirs = Route != nullptr && Route->bChangesClasses && std::ranges::any_of(App->Routes, [Route](const Core::FRouteDef& One) noexcept
+			{ return &One == Route; });
+			if (bTheirs)
+			{
+				Out = {.App = App->Name, .Route = Route};
+			}
+		}
+		return Out;
 	}
 
 } // namespace Strata::Server

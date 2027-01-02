@@ -1202,29 +1202,6 @@ namespace
 		});
 	}
 
-	// All that says which classes the database has: its columns, the notes of the fields, the apps and the number.
-	std::string WhatIsStored()
-	{
-		Core::IStore& Store = Core::TheRuntime().OwningDatabase().Connections.LiveSchema();
-		std::string Out = std::to_string(Store.ClassesNumberNow());
-		for (const std::string& App : Sorted(Store.LoadApps()))
-		{
-			Out += " " + App;
-		}
-		for (const auto& [Table, Columns] : Store.ColumnSorts())
-		{
-			for (const auto& [Column, Sort] : Columns)
-			{
-				Out += "\n" + Table + "." + Column;
-			}
-		}
-		for (const Core::FFieldNote& Note : Store.LoadFieldNotes())
-		{
-			Out += "\n" + Note.Table + "." + Note.Column + " of " + Note.App + (Note.bGone ? ", gone" : "");
-		}
-		return Out;
-	}
-
 	void EachOfWhatIsMadeWithin()
 	{
 		Run("declared by an app: classes made within one open transaction are gone with it, and everybody's once it is saved; nothing else is begun on its thread meanwhile", []

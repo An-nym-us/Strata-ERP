@@ -211,6 +211,8 @@ namespace Strata::Core
 		RunStatement("CREATE UNLOGGED TABLE IF NOT EXISTS strata_wrong_password (key text PRIMARY KEY, wrong double precision NOT NULL, at double precision NOT NULL, "
 		             "under_way double precision[] NOT NULL DEFAULT '{}', starts double precision NOT NULL DEFAULT 0)",
 		             "preparing the database");
+		// When somebody last tried to change the classes while the servers work (IStore::NoteClassesTry): no model reaches it. An hour's, and not logged, as above.
+		RunStatement("CREATE UNLOGGED TABLE IF NOT EXISTS strata_classes_try (at bigint NOT NULL)", "preparing the database");
 		// Where the triggers of a watched table write (FPostgresSchema::EnsureWatched).
 		RunStatement("CREATE TABLE IF NOT EXISTS strata_change (transaction bigint PRIMARY KEY)", "preparing the database");
 		// One row: which classes the database is worked with (IStore::ClassesNumber). Without an index, for it is read at the

@@ -823,7 +823,26 @@ namespace Strata
 			GApi->def_route(Definition, Prefix.data(), Prefix.size(), Access, &Detail::TRouteTramp<F>::FunctionPointer);
 			return *this;
 		}
-		// The same for one that anybody may call and that says more of itself: that it may be the front page, takes forms, or
+		// A route that publishes: Before writes the rows that DeclareFromRecords reads, the models and fields they declare come to
+		// be, and After works with them, all in one transaction, on every server and without a restart. For POST and administrators
+		// alone: nobody else finds it. Both are handlers as Route() takes them.
+		// Before runs more than once for one request, first as a rehearsal that is taken back: it does nothing outside the
+		// database. It has to set a status below 400, as a reply begins at 404. After's reply is the answer, and 400 or more
+		// takes everything back. Neither may commit.
+		template <class BeforeType, class AfterType>
+		FApp& RouteThatChangesClasses(std::string_view Prefix, BeforeType /*unused*/, AfterType /*unused*/) // since 20
+		{
+			GApi->def_class_route(Definition, Prefix.data(), Prefix.size(), &Detail::TRouteTramp<BeforeType>::FunctionPointer, &Detail::TRouteTramp<AfterType>::FunctionPointer);
+			return *this;
+		}
+		// The same with nothing to do afterwards: Before's reply is the answer.
+		template <class F>
+		FApp& RouteThatChangesClasses(std::string_view Prefix, F /*unused*/) // since 20
+		{
+			GApi->def_class_route(Definition, Prefix.data(), Prefix.size(), &Detail::TRouteTramp<F>::FunctionPointer, nullptr);
+			return *this;
+		}
+		// Route() for one that anybody may call and that says more of itself: that it may be the front page, takes forms, or
 		// how often one sender may ask (SdkRoutes.h).
 		template <class F>
 		FApp& PublicRoute(std::string_view Prefix, const FPublicRoute& Says, F /*unused*/)

@@ -77,6 +77,9 @@ namespace Strata::Server
 		// Does `Work` in an environment beside the request's own, which it takes the place of meanwhile: for the same person, in
 		// the same transaction. What it held of records is gone afterwards, so work done a piece at a time holds one piece.
 		void WorkBeside(const std::function<void()>& Work);
+		// Does `Work` in `Other` in place of the request's own, whose transaction it was lent already and for whose person it is: the
+		// same person's work with other classes.
+		void WorkIn(Core::FEnv& Other, const std::function<void()>& Work);
 		// Models of which the answer was made from more records than the request's environment holds: those read beside it, and
 		// those only their ids were wanted of.
 		void NoteManyRead(const FModelClass* Model)

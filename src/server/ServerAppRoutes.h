@@ -2,9 +2,13 @@
 #pragma once
 
 #include "login/Auth.h"
+#include "models/Definitions.h"
 #include "server/ServerReply.h"
 
+#include <Strata/Abi.h>
+
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -25,5 +29,24 @@ namespace Strata::Server
 
 	// Whether a route of an installed app answers this path, for anyone or for whoever is logged in.
 	bool AnswersAppRoute(const std::string& Path);
+
+	// A function of a route, and for whom the route is (st_route_access).
+	struct FRouteHandler
+	{
+		st_route_fn Function = nullptr;
+		uint32_t Access = 0;
+	};
+	// Calls it for one request, in an environment the host owns: a user route's in the signed-in person's, a public one's in the
+	// public user's. Only what it answers with less than 400 is kept (`KeepChanges`), whichever the route; the app never commits
+	// it itself. It is given the path as it was sent, with the query string after it (PathAsSent: the first '?' starts the query).
+	FReply CallRoute(const FRouteHandler& Handler, st_env* RawEnv, const std::string& Method, const std::string& Path, const std::string& Body, const FHeaders& In, const std::function<void()>& KeepChanges);
+
+	// A route that changes the classes (FRouteDef::bChangesClasses), and the app whose it is.
+	struct FClassRoute
+	{
+		std::string App{};
+		const Core::FRouteDef* Route = nullptr; // none: no such route answers the path
+	};
+	FClassRoute FindClassRoute(const std::string& Path);
 
 } // namespace Strata::Server

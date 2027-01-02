@@ -81,4 +81,6 @@ namespace Strata::Server
 	std::optional<FReply> RefusedForMany(const std::string& Route, const std::string& Address, const FSenderCounts::FLimit& Limit);
 	// What a sender is told who has to wait that many seconds.
 	FReply TooManyFromHere(int64_t Wait);
+	// The same of anything else there is too much of, which `What` says.
+	FReply TooOften(const std::string& What, int64_t Wait);
 } // namespace Strata::Server

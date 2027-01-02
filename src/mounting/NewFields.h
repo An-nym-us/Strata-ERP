@@ -1,6 +1,7 @@
 // The values the records that are there get for the fields an app brings, when it is installed or upgraded.
 #pragma once
 
+#include <cstdint>
 #include <set>
 #include <string>
 #include <utility>
@@ -11,6 +12,7 @@ namespace Strata::Core
 	struct FEnv;
 	struct FField;
 	struct FModelClass;
+	struct IStore;
 	class FRegistry;
 
 	// What is filled while apps are brought in line with their code, one after the other.
@@ -46,5 +48,8 @@ namespace Strata::Core
 	// new one gets its fixed value where a record has none; one that is back, or was there, only where it has to have one now.
 	// `Before`: the classes until now, where they are known.
 	void FillDeclared(FEnv& Env, const FRegistry* Before);
+	// How many values that would write, were `Next` the classes in place of `Before`, counted no further than one past `Most`. Asked
+	// before the columns of `Next` are there, or after.
+	int64_t ValuesToFill(IStore& Store, const FRegistry& Next, const FRegistry& Before, int64_t Most);
 
 } // namespace Strata::Core

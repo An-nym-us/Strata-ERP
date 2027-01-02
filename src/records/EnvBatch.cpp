@@ -513,6 +513,19 @@ namespace Strata::Core
 		Owner.Forget(); // what the work changed is read again when asked for
 	}
 
+	// review: that nothing else a loan copies says whose work it is: a hook that runs here would act in the person's companies
+	void WorkAsSystemIn(FEnv& Owner, FEnv& Borrower, const std::function<void()>& Work)
+	{
+		WorkInTransactionOf(Owner, Borrower, [&]
+		{
+			Borrower.SetWho(FPrincipal{});
+			Borrower.Context = {};
+			Borrower.Access.Forget();
+			Borrower.Access.SetCompanies({});
+			Work();
+		});
+	}
+
 	namespace
 	{
 		void WorkOutTable(FEnv& Env, uint32_t Model, const std::set<uint32_t>& Slots, FFilledFields& Filling)

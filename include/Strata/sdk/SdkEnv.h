@@ -561,6 +561,16 @@ namespace Strata
 			}
 			return Out;
 		}
+		// Has a route made with FApp::RouteThatChangesClasses called by a background job once this transaction is saved, for whoever
+		// works here and in their companies: for more rows than a request may fill, or for later. Only an administrator may ask for
+		// it, and no agent.
+		void ChangeClassesAfterThis(const std::string_view& Path, const std::string_view& Body) const // since 20
+		{
+			if (GApi->change_classes_after(Ptr, Path.data(), Path.size(), Body.data(), Body.size()) == 0)
+			{
+				Detail::Raise(Ptr);
+			}
+		}
 		[[nodiscard]] FVals Vals(std::initializer_list<std::pair<std::string_view, FValue>> Items = {}) const
 		{
 			FVals Vals(GApi->vals_new(Ptr));

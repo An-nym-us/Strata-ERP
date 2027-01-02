@@ -37,6 +37,8 @@ namespace Strata::Core::Jobs
 	// Writes the job's end with the work's own transaction and saves both: either all of it is there or nothing.
 	// Throws when another server has taken the job over.
 	using FFinish = std::function<void(FEnv* Env, const std::string& Result)>;
+	// The same, but that whoever has the transaction saves it: for the job that runs on this thread.
+	void WriteDone(const FTaken& Taken, FEnv& Env, const std::string& Result);
 	// Runs a job that is a request a client made (its method starts with "/"). The server sets it.
 	using FRequestRunner = void (*)(const FTaken& Job, const FFinish& Finish);
 	void SetRequestRunner(FRequestRunner Runner) noexcept;
@@ -51,6 +53,9 @@ namespace Strata::Core::Jobs
 	bool HasRoomToKeep(const Strata::FEnv& System, st_id Person, int64_t Bytes, st_id Again = 0);
 	// What is said when not.
 	std::string TooManyKept();
+	// Keeps what was asked for, `Given`, as a job of the person these records are for: there once their work is saved. None where
+	// they have no room for one more.
+	FRecordset KeepRequest(const FRecordset& Records, std::string_view Path, std::string_view Name, const std::string& Given);
 
 	// Whether a method is one that an app made to be run by a scheduled action: its name says so. Any other name in a row of
 	// ir.cron would run a method as the system that whoever wrote the row may not call themselves (464).
@@ -93,6 +98,8 @@ namespace Strata::Core::Jobs
 
 	// How far the job that runs on this thread is; nothing outside of one. Throws when it is to stop.
 	void NoteProgress(int64_t Done, int64_t Total);
+	// The job that runs on this thread is itself what the others are interrupted for: from now on it ends only when somebody stops it.
+	void GoOnThroughInterrupts() noexcept;
 	// The job that runs on this thread fails for good when it fails now, as with FNoUse, which does not come through a
 	// method of a model: the exception is another one on the far side.
 	void NoteNoUse() noexcept;

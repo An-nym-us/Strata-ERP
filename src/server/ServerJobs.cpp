@@ -16,11 +16,13 @@
 #include "login/Auth.h"
 #include "login/PasswordLinks.h"
 #include "mounting/AppsTurn.h"
+#include "mounting/ClassesChange.h"
 #include "records/Connections.h"
 #include "records/CurrentClasses.h"
 #include "records/Environment.h"
 #include "records/Files.h"
 #include "server/Gate.h"
+#include "server/ServerClassRoutes.h"
 #include "server/ServerInput.h"
 #include "server/ServerJobs.h"
 #include "server/ServerReply.h"
@@ -226,6 +228,11 @@ namespace Strata::Server
 				throw Core::Jobs::FNoUse(NSLOCTEXT("Base", "GivenLetGo", "What was sent with this was let go of to make room for newer ones: start it anew.").ToString());
 			}
 			const Core::FWorkMeasure Measure; // a file it makes counts as an answer does; how long it may take is a job's own (WorkLimit)
+			if (Job.Method == Core::ClassesJob)
+			{
+				ChangeClassesAsJob(Job);
+				return;
+			}
 			Core::Auth::FWho Who;
 			// review: what of the first request does not come along: roles and companies changed since, a key or an agent with narrower rights
 			Who.Uid = Job.User;
@@ -274,16 +281,11 @@ namespace Strata::Server
 	FJson KeepForLater(const FRequest& ClientRequest, FModelClass* Model, const char* Path, const std::string& Name, const FJson& In)
 	{
 		Core::Jobs::SetRequestRunner(RunKeptRequest);
-		const Strata::FEnv Env(ClientRequest.Env()->Raw());
-		const std::string Given = In.dump();
-		const auto Bytes = NumberAs<int64_t>(Given.size());
-		// access: counts what this person has kept, nobody else's
-		if (!Core::Jobs::HasRoomToKeep(Env.Sudo(), ClientRequest.Env()->Who.Uid, Bytes))
+		const FRecordset Job = Core::Jobs::KeepRequest(ClientRequest.All(Model), Path, Name, In.dump());
+		if (Job.IsEmpty())
 		{
 			RefuseRequest(429, Core::Jobs::TooManyKept());
 		}
-		const FRecordset Job = Cast<FIrJob>(Env["ir.job"]).Plan(ClientRequest.All(Model), Path, Name).Sudo(); // access: the one just made for them
-		Base::Write(Job, Job.Env().Vals({{"given", Job.Env().Hold(Given)}, {"given_bytes", Bytes}}));
 		return FJson{{"job", Job.Id()}};
 	}
 

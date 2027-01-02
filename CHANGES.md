@@ -331,6 +331,26 @@ What is new in Strata and its own apps, first what an update changes:
 - **Settings > Emails says how email stands**: which server or sender is missing, a letter to try it with, and what waits or failed and why. A record says
   why nobody can be written to from it.
 
+## 20, not published yet (2027-01-02)
+
+**Before an app uses it: upgrade every server of the database first.** The models and fields of a database can now change while its servers
+work. Each server of this build lets go of them for that moment; one of a build before it does not, and could go on for up to half a minute
+with the ones of before.
+
+An app built for 18 or 19 goes on working. New for whoever builds apps:
+
+- `App.RouteThatChangesClasses(prefix, Before, After)`: an administrator publishes what an app declares out of its records (`DeclareFromRecords`),
+  and the models and fields are there in the answer to that request, on every server and without a restart, or nothing at all has happened.
+  `Before` writes the rows and sets a status below 400; the host tries it first and takes that back, so it runs more than once and does nothing
+  outside the database. `After`, which may be left out, works with the new models in the same transaction. Neither may commit. The route is for `POST` and
+  administrators; for everybody else, and for an AI agent, it is not there.
+- What does not fit is refused with the reason, and so is more than 20,000 values written into records that are there. Everybody waits while the models
+  change, for a minute at the most; where others do not let go of them in time the answer is `503` with `Retry-After`. It is tried once in five
+  seconds and 60 times in an hour at the most, for the whole database: `429` with `Retry-After` beyond that.
+- `Env.ChangeClassesAfterThis(path, body)`: a background job calls such a route once the work at hand is saved, for more records than a request may fill. It
+  is for administrators, works with the person's own rights and companies, and is done once. What is refused with 400 to 499 is not tried again.
+- Open screens notice that the models are others, whichever way they changed: what is shown is asked for again, and nothing typed is lost.
+
 ## 19 (2026-12-27)
 
 An app built for 18 goes on working. New for whoever builds apps:

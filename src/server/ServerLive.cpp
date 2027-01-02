@@ -358,6 +358,14 @@ namespace Strata::Server
 			return Core::Crypto::Sealed(Key, IdOf(Change) + "," + std::to_string(Views) + "," + IdOf(Last) + "," + std::to_string(Last.Get("write_date").AsInt())).substr(0, 16);
 		}
 
+		// The same of the classes: whether the models or their fields were changed, by an app that came or went or by what one
+		// declares in records, and nothing of what. Asks the database nothing.
+		std::string VersionOfClasses(Core::FEnv* Env)
+		{
+			const std::string Key = Core::Crypto::SealBytes(KeyOfNotes(Env), "the mark of the classes");
+			return Core::Crypto::Sealed(Key, std::to_string(RequirePointed(Env).ModelRegistry->NumberInDatabase())).substr(0, 16);
+		}
+
 		Live::FPace& Pace()
 		{
 			static Core::TKeptToTheEnd<Live::FPace> const Kept;
@@ -415,17 +423,18 @@ namespace Strata::Server
 		}
 		Live::Changes().Listen();
 		const std::string Place = Live::Changes().Place(); // before the views are read: what is saved meanwhile is seen next time
-		return VersionOfViews(Env) + "@" + Place;
+		return VersionOfViews(Env) + "." + VersionOfClasses(Env) + "@" + Place;
 	}
 
 	namespace
 	{
-		// Whether any view is another one than when `Mark` was given; it becomes the mark of now. As long as this server saw
-		// nothing change it asks the database nothing.
+		// Whether any view is another one than when `Mark` was given, or the classes are; it becomes the mark of now. As long as
+		// this server saw nothing change it asks the database nothing.
+		// review: a transaction only begins with the classes the database is worked with, so every server says the same of them
 		bool AreScreensNew(Core::FEnv* Env, std::string& Mark)
 		{
 			const size_t At = Mark.find('@');
-			if (At != std::string::npos)
+			if (At != std::string::npos && Mark.substr(0, At).ends_with("." + VersionOfClasses(Env)))
 			{
 				const std::string Place = Live::Changes().Place();
 				const auto Changed = Live::Changes().Since(Mark.substr(At + 1), "ir.ui.view");

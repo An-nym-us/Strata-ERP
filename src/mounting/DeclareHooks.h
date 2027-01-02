@@ -30,8 +30,9 @@ namespace Strata::Core
 	// `Plain`'s classes with all that fits, together and with what the database holds in their places. What does not is noted
 	// in `Given` and told in the server's log.
 	std::shared_ptr<FRegistry> AddFitting(IStore& Store, const FRegistry& Plain, FGiven& Given);
-	// Tells the operator what is left out, model by model, and takes that back once it fits: with every sync of the apps.
-	void NoteLeftOutDeclared(FEnv& Env);
+	// Tells the operator what of `Given` is left out, model by model, and takes that back once it fits: with every sync of the
+	// apps and every change of what they declare.
+	void NoteLeftOutDeclared(FEnv& Env, const FGiven& Given);
 	// Asks anew once an app is gone, as every other server of the database does when it hears of it. What went with the app was
 	// decided by what was known before; a failure here is told in the server's log, for the app is gone all the same.
 	void AskAnew(FDatabase& Database, const FAppsTurn& Turn, const std::vector<const FAppDef*>& Order);

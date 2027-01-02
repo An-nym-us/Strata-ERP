@@ -23,7 +23,7 @@ namespace Strata::Core
 		// knows. A released one's ends after its last function (tests/released); one of a build in between, before its interface
 		// was complete, may name other functions than this host's at the same places and is not known here.
 		// 19 has five functions more than 18: two say how a field and a model are declared, three are for what an app declares out
-		// of records.
+		// of records. 20 has two more, for a route and for a job that change the classes.
 		// review: the next interface puts its own line behind and gives the one before the end it was released with, as 18 has it
 		struct FInterfaceTable
 		{
@@ -32,6 +32,7 @@ namespace Strata::Core
 		};
 		constexpr auto InterfaceTables = std::to_array<FInterfaceTable>({
 			{.Version = 18, .Size = offsetof(st_host_api, route_form) + sizeof(st_host_api::route_form)},
+			{.Version = 19, .Size = offsetof(st_host_api, left_out) + sizeof(st_host_api::left_out)},
 			{.Version = STRATA_ABI_VERSION, .Size = sizeof(st_host_api)},
 		});
 		static_assert(InterfaceTables.size() == STRATA_ABI_VERSION - STRATA_ABI_OLDEST + 1, "a line for each interface that is taken");

@@ -1245,7 +1245,23 @@ namespace Strata::Core
 				                           WithoutOne("under_way", "$3::double precision") + " AS others FROM strata_wrong_password WHERE key = $1 FOR UPDATE), gone AS (DELETE FROM strata_wrong_password AS kept USING held WHERE kept.key = held.key AND cardinality(held.others) = 0 AND held.wrong = 0) UPDATE strata_wrong_password AS kept SET under_way = held.others, wrong = held.wrong FROM held WHERE kept.key = held.key AND (cardinality(held.others) > 0 OR held.wrong > 0)",
 				                       Params, "ending an attempt under way");
 			}
-
+			std::vector<int64_t> ClassesTries(int64_t Since) override
+			{
+				FParams Params;
+				Params.Add(FVal::OfInt(Since));
+				const FQueryResult Result = Statements.RunPrepared("SELECT at FROM strata_classes_try WHERE at > $1::bigint ORDER BY at DESC LIMIT 100", Params, "reading when the classes were tried to be changed");
+				std::vector<int64_t> Out;
+				std::ranges::transform(RowNumbers(Result.get()), std::back_inserter(Out), [&](int Row)
+				{ return WholeNumber(PQgetvalue(Result.get(), Row, 0)).value_or(0); });
+				return Out;
+			}
+			void NoteClassesTry(int64_t At, int64_t Until) override
+			{
+				FParams Params;
+				Params.Add(FVal::OfInt(At));
+				Params.Add(FVal::OfInt(Until));
+				Statements.RunPrepared("WITH gone AS (DELETE FROM strata_classes_try WHERE at <= $2::bigint) INSERT INTO strata_classes_try (at) VALUES ($1::bigint)", Params, "noting that the classes were tried to be changed");
+			}
 			std::vector<FFieldNote> LoadFieldNotes() override
 			{
 				const FQueryResult Result = Statements.RunPrepared("SELECT table_name, column_name, app, model, field, label, kind, detail, gone, rule FROM strata_field_note", FParams{},

@@ -126,6 +126,11 @@ namespace Strata::Core::Jobs
 		{
 			bNoUse = true;
 		}
+		// It changes the apps or the classes itself, which is why all that run here are to end.
+		void GoOnThroughInterrupts() noexcept
+		{
+			bGoesOn = true;
+		}
 
 		// How far it is. Throws when it is to stop; `bInterrupted`: all that run here are.
 		void NoteProgress(int64_t InDone, int64_t InTotal, bool bInterrupted);
@@ -160,6 +165,7 @@ namespace Strata::Core::Jobs
 		bool bGaveUp = false;
 		bool bLost = false;
 		bool bNoUse = false;
+		bool bGoesOn = false;
 		int64_t Written = 0;                        // what Beat() last saved: how far,
 		std::optional<FClock::time_point> SeenAt{}; // and when; nothing yet
 	};

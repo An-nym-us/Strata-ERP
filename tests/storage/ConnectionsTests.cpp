@@ -433,6 +433,15 @@ namespace
 		{
 			Refuse();
 		}
+		std::vector<int64_t> ClassesTries(int64_t /*Since*/) override
+		{
+			Refuse();
+			return {};
+		}
+		void NoteClassesTry(int64_t /*At*/, int64_t /*Until*/) override
+		{
+			Refuse();
+		}
 
 	private:
 		// Whatever is asked of a store that is only opened and closed.

@@ -308,6 +308,18 @@ namespace Strata::Core
 				App.Routes.push_back(Route);
 			});
 		}
+		void STRATA_CALL ApiDefClassRoute(st_appdef* AppDef, const char* Prefix, uint64_t PrefixLen, st_route_fn Before, st_route_fn After) noexcept
+		{
+			DefiningCode(AppDef, [&](FAppDef& App)
+			{
+				const FRouteDef Route{.Prefix = Prefix ? std::string(Prefix, static_cast<size_t>(PrefixLen)) : std::string(), .Access = ST_ROUTE_USER, .FunctionPointer = Before, .bChangesClasses = true, .After = After};
+				if (!IsCleanRoute(Route.Prefix, Before))
+				{
+					throw FError("a route that changes the models needs a clean path prefix, and something to do before they change");
+				}
+				App.Routes.push_back(Route);
+			});
+		}
 		void STRATA_CALL ApiDefSubscribe(st_appdef* AppDef, st_name Event, st_event_fn FunctionPointer, void* User) noexcept
 		{
 			DefiningCode(AppDef, [&](FAppDef& App)
@@ -554,6 +566,7 @@ namespace Strata::Core
 		Api.def_hook = &ApiDefHook;
 		Api.def_route = &ApiDefRoute;
 		Api.def_public_route = &ApiDefPublicRoute;
+		Api.def_class_route = &ApiDefClassRoute;
 		Api.route_sender = &ApiRouteSender;
 		Api.route_form = &ApiRouteForm;
 		Api.def_subscribe = &ApiDefSubscribe;
