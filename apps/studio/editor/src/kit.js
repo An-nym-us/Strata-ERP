@@ -9,7 +9,10 @@
 //     picked,                          what is picked, if anything: on a narrow window the panel opens for it. The Canvas marks it with
 //                                      the class st-picked or picked, by which it is kept in sight (may be left out)
 //     draft.histories,                 where one draft is made of several: [{ label, draft, bringBack(number) }] (may be left out)
+//     drafts,                          that draft and another one beside it, where there is one (kit/pair.js, may be left out)
 //     sentences(),                     what differs from the published version, for people to read
+//     sentenceParts(),                 the same of both of these: [{ label, sentences }], null while one alone changed (may be left out)
+//     learnHistory(),                  a promise that all the history there is can be shown (may be left out)
 //     whenSeen(), published(),         who sees it once it is published, for people to read: asked before, and (a promise) after
 //                                      publishing; may be left out where that is everybody at once. The one after may also be
 //                                      { said, link: { href, target, rel, referrerpolicy } }, where there is something to look at now

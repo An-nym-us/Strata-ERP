@@ -32,7 +32,7 @@ import { codeOf, holdsIn, isTable, keyOf, movable } from './places.js'
 import { WORDED, retyped } from './runs.js'
 
 // How a value can be written on paper, for the part that is picked.
-function useWays({ screen, node, field, holder, isColumn, change, withSet, isOpen }) {
+function useWays({ screen, node, field, holder, isColumn, isLabels, change, withSet, isOpen }) {
   const ways = computed(() => {
     const of = isOpen('look') && !isTable(node.value) && !isPath(node.value.attrs.name || '') && field.value
     if (of && isAmount(of)) {
@@ -40,8 +40,9 @@ function useWays({ screen, node, field, holder, isColumn, change, withSet, isOpe
     }
     return of && of.type === 'datetime' ? [['', t('Day and time')], ['date', t('The day alone')]] : []
   })
-  // A text or a whole number can be drawn as a code, where that has a place; bars stand in a title and a table as well.
-  const isCodable = computed(() => isOpen('look') && Boolean(field.value) && !isTable(node.value) && canBeCode(field.value))
+  // A text or a whole number can be drawn as a code, where that has a place; bars stand in a title and a table as well, but in no title of
+  // a label.
+  const isCodable = computed(() => isOpen('look') && Boolean(field.value) && !isTable(node.value) && canBeCode(field.value) && !(isLabels.value && holder.value?.tag === 'title'))
   const isInGroup = computed(() => holder.value?.tag === 'group')
   const codes = computed(() => {
     const square = holder.value?.tag === 'document' && !isColumn.value ? [['qrcode', t('A QR code')]] : []
@@ -89,7 +90,7 @@ export default {
   setup(_props, { expose }) {
     expose({})
     const part = usePaperPart()
-    const { screen, documents, node, tag, parents, holder, isColumn, field, change, set, isOpen } = part
+    const { screen, documents, node, tag, parents, holder, isColumn, isLabels, field, change, set, isOpen } = part
     const { head, choose } = useChoosing()
     const kind = computed(() => documents.kindOf(node.value))
     const isAlone = computed(() => tag.value === 'field' && !isTable(node.value) && holder.value?.tag === 'document')
@@ -143,7 +144,7 @@ export default {
     )
     const off = computed(() => hiddenBy(screen.homes))
     const touched = computed(() => screen.homes.some((one) => isAbout(one, screen.picked)))
-    return { table, find, more, shownLinks, linked, putColumn, putField, takeColumn, screen, documents, head, choose, node, tag, kind, holder, isColumn, isAlone, field, set, setName, isOpen, printing, setWords, isRuled, isChoosing, setRules, when, ways, codes, noCode, write, contacts, addressees, asksRoles, roles, setRoles, beside, isInRow, step, isLast, takeOff, isDropping, isCopying, off, touched, keyOf, isTable, WORDED, t }
+    return { table, find, more, shownLinks, linked, putColumn, putField, takeColumn, screen, documents, head, choose, node, tag, kind, holder, isColumn, isLabels, isAlone, field, set, setName, isOpen, printing, setWords, isRuled, isChoosing, setRules, when, ways, codes, noCode, write, contacts, addressees, asksRoles, roles, setRoles, beside, isInRow, step, isLast, takeOff, isDropping, isCopying, off, touched, keyOf, codeOf, isTable, WORDED, t }
   },
 }
 </script>
@@ -163,11 +164,12 @@ export default {
     <p v-for="line in screen.decidedLines(screen.picked)" :key="line.app" class="st-later"><StudioIcon name="lock" :size="15" /><span>{{ t('{0} decides this after Studio: {1}. A change of it here would not be seen.', line.app, line.words) }}</span></p>
     <PaperWords v-if="WORDED.includes(tag) && isOpen('look')" :printing="printing" @typed="setWords" />
     <PanelText v-if="['document', 'title', 'field'].includes(tag) && !(table && !isColumn) && isOpen('string')" :label="{document: t('What it is called'), title: t('The word before it')}[tag] || t('Label')" :model-value="node.attrs.string || ''" :placeholder="field ? field.label : ''" :most="80" @update:model-value="setName" />
-    <PanelSwitch v-if="isAlone && isOpen('look')" :model-value="!node.attrs.nolabel" :label="t('With its heading')" @update:model-value="set('nolabel', $event ? '' : '1')" />
+    <PanelSwitch v-if="isAlone && isLabels && !codeOf(node) && isOpen('look')" :model-value="node.attrs.class === 'large'" :label="t('In large letters')" @update:model-value="set('class', $event ? 'large' : '')" />
+    <PanelSwitch v-if="isAlone && !isLabels && isOpen('look')" :model-value="!node.attrs.nolabel" :label="t('With its heading')" @update:model-value="set('nolabel', $event ? '' : '1')" />
     <PanelPick v-if="ways.length || codes.length" :label="t('Written as')" :model-value="node.attrs.widget || ''" :choices="ways.concat(codes)" listed @update:model-value="write" />
     <p v-if="noCode" class="st-hint">{{ noCode }}</p>
     <PaperLooks v-if="isOpen('look') && !isTable(node)" />
-    <PanelPick v-if="tag === 'document' && contacts.length && isOpen('look')" :label="t('Written to')" :model-value="node.attrs.address || ''" :choices="addressees" listed :hint="t('Their address stands at the right, where the window of an envelope is, and it is printed in their language.')" @update:model-value="set('address', $event)" />
+    <PanelPick v-if="tag === 'document' && !isLabels && contacts.length && isOpen('look')" :label="t('Written to')" :model-value="node.attrs.address || ''" :choices="addressees" listed :hint="t('Their address stands at the right, where the window of an envelope is, and it is printed in their language.')" @update:model-value="set('address', $event)" />
     <PaperSheet v-if="tag === 'document'" />
     <PaperLines v-if="isTable(node) && isOpen('inside')" />
     <PanelPart v-if="table" :title="t('More columns')" :folded="isColumn">
@@ -195,7 +197,7 @@ export default {
     </footer>
   </template>
   <template v-if="documents.current && (!node || tag === 'document')">
-    <button type="button" class="st-button" @click="isCopying = true"><StudioIcon name="copy" />{{ t('Copy this document...') }}</button>
+    <button v-if="!documents.isOfWindow" type="button" class="st-button" @click="isCopying = true"><StudioIcon name="copy" />{{ t('Copy this document...') }}</button>
     <button v-if="documents.current.own" type="button" class="st-button st-drop" @click="isDropping = true"><StudioIcon name="trash" />{{ t('Delete this document...') }}</button>
   </template>
   <NewDocument v-if="isCopying" :of="documents.current.name" @close="isCopying = false" />

@@ -8,10 +8,12 @@ import { attempt, bindAction, loadAction, loadActionViews, notify, state } from 
 import { t } from '@client/shared/texts.js'
 import { parseXml, walk } from '@client/views/xml.js'
 import { useDraft } from '../kit/draft.js'
+import { sideBySide } from '../kit/pair.js'
 import { areGone, roleCalled } from '../kit/roles.js'
 import { same } from '../kit/written.js'
 import AddToPaper from './AddToPaper.vue'
 import AddToScreen from './AddToScreen.vue'
+import CompanyPaper from './CompanyPaper.vue'
 import FigureEdit from './FigureEdit.vue'
 import PaperCanvas from './PaperCanvas.vue'
 import PaperEdit from './PaperEdit.vue'
@@ -25,6 +27,7 @@ import { comesAfter, decidedLines } from './after.js'
 import { asker } from './asking.js'
 import { NO_LEAD, countedFor, deedOf, isWork, offerFor, offersOf } from './buttons.js'
 import { hiddenBy, insteadOf, isAbout, isCount, madeAs, putBack, remade, saidOnScreens, sentences, withAttribute, withWhen, without } from './changes.js'
+import { paperBeside } from './companypaper.js'
 import { documentsOf } from './documents.js'
 import { pictureFor } from './fields.js'
 import { FIGURES, figureSentences, isDrawn, stateOf, staying } from './figures.js'
@@ -109,8 +112,9 @@ function tabsFor(kind, label) {
   const last = HAS_SETTINGS.includes(kind) ? [ScreenSettings] : figure.length ? [WhoMay] : [] // the settings end with who may do what
   const all = [...figure, ...last]
   const whole = all.length ? [{ key: isDrawn(kind) ? 'edit' : 'whole', label, component: markRaw({ name: 'WholeScreen', render: () => all.map((one) => h(one)) }) }] : []
+  const paper = kind === 'document' ? [{ key: 'paper', label: t('Paper'), component: markRaw(CompanyPaper) }] : []
   const xml = debugMode.on ? [{ key: 'xml', label: 'XML', component: markRaw(ScreenXml) }] : []
-  return [...parts, ...whole, ...xml]
+  return [...parts, ...paper, ...whole, ...xml]
 }
 
 // What is known of the fields on a screen, those of its lines among them: they are asked for once for each model.
@@ -181,6 +185,13 @@ export function side() {
   const screen = reactive({}) // filled below: its parts are made for it first
   const documents = documentsOf(screen, call)
   const draft = useDraft('studio.screen', () => documents.isNew)
+  const papers = paperBeside(screen, useDraft('studio.paper'))
+  const drafts = sideBySide(draft, papers.draft, {
+    main: () => t('This document'),
+    beside: () => t('Paper of {0}', papers.company.name),
+    refused: (why) => t('The paper was not published: {0}', why),
+    half: (why) => t('The paper is published, the document is not. {0}', why),
+  })
   const buttons = buttonsOf(screen)
   const known = knownFields(screen)
   const fieldsAt = (home) => (home.lines ? known.ofLines(home.lines) : screen.fields)
@@ -229,6 +240,8 @@ export function side() {
 
   Object.assign(screen, {
     draft,
+    drafts, // that one and the paper of the company, while a document is open (kit/pair.js)
+    papers,
     documents,
     names: KINDS, // what each kind of element is called
     pictures: PICTURES,
@@ -274,6 +287,9 @@ export function side() {
     // a printed document, by the number of its view. A menu without a form (tags, typed in their list) opens with its first screen.
     async open(address) {
       const [number, shown = '', view] = address.split('.')
+      const isPaperOpen = papers.draft.ready
+      drafts.layAside()
+      papers.chosen = 0
       const action = bindAction(await loadAction(Number(number)), 0)
       const views = await loadActionViews(action)
       asked.forget()
@@ -286,14 +302,12 @@ export function side() {
       const usual = kinds[0] || 'form'
       const kind = shown === 'paper' ? 'document' : shown || usual
       await documents.learn(action.res_model, !views.transient)
-      if (kind === 'document' && !documents.list?.some((one) => one.view === Number(view))) {
-        throw new Error(t('This document is not there any more.'))
-      }
+      const { model, fields } = kind === 'document' ? await documents.recordsOf(Number(view), action.res_model, views.fields) : { model: action.res_model, fields: views.fields }
       if (kind !== 'document' && !kinds.includes(kind)) {
         throw new Error(t('This screen has no arrangement of its own yet, so there is nothing to change.'))
       }
       const [record, roles] = await Promise.all([
-        ['form', 'document'].includes(kind) ? sampleOf(action.res_model, views.fields, kind === 'form') : { id: 0, values: {} },
+        ['form', 'document'].includes(kind) ? sampleOf(model, fields, kind === 'form') : { id: 0, values: {} },
         screen.roles.length ? screen.roles : call('roles', []).then(JSON.parse),
         draft.open(kind === 'document' ? Number(view) : views.ids[kind]),
       ])
@@ -301,7 +315,7 @@ export function side() {
       const arch = await lookOf(draft.content).catch(() => leaveOutLost(draft.content))
       documents.begin()
       Object.assign(screen, { names: KINDS, pictures: PICTURES, starts: [], ...(kind === 'search' ? { ...IN_SEARCH, starts: await startsNow() } : {}) })
-      Object.assign(screen, { shipped, state: draft.state, model: action.res_model, fields: views.fields, record, roles })
+      Object.assign(screen, { shipped, state: draft.state, model, fields, record, roles })
       const later = await laterOf(arch, draft.content)
       await attempt(() => Promise.all([buttons.learnWork([...draft.content, ...(draft.published.content || [])]), known.learnLines(shipped)]))
       Object.assign(screen, { tabs: tabsFor(kind, LABELS[kind]), tab: 'edit' })
@@ -310,6 +324,8 @@ export function side() {
       screen.address = address
       if (kind !== 'document') {
         viewers.learn()
+      } else if (isPaperOpen) {
+        await attempt(papers.open) // what was done to it is seen on this document too
       }
       if (draft.unsure) {
         notify(draft.unsure, 'warning')
@@ -472,12 +488,20 @@ export function side() {
       const lost = screen.kind === 'search' ? daysLost(screen, before) : []
       return [...looked, ...whole, ...lost, ...sentences(isOther(screen.homes), isOther(before), nameOf, screen.roleName, screen.deed, saidOnScreens({ call: nameOf, fieldsFor: fieldsAt, fields: screen.fields }))]
     },
+    // The same as the parts they are about, where the paper of the company is changed as well: [{ label, sentences }], else null.
+    sentenceParts() {
+      const isPaperChanged = papers.draft.ready && papers.draft.changed
+      const own = { label: drafts.histories?.[0].label, sentences: draft.changed ? screen.sentences() : [] }
+      return isPaperChanged ? [own, { label: drafts.histories[1].label, sentences: papers.sentences() }].filter((part) => part.sentences.length) : null
+    },
+    // The history of a document is that of its paper too.
+    learnHistory: () => (screen.kind === 'document' ? papers.open().catch(() => null) : null), // whoever may not arrange the paper has the one
     whenSeen: () => (screen.kind === 'document' ? t('The next time somebody prints it. What was printed stays as it is.') : ''),
     async published() {
       if (screen.kind !== 'document') {
         return t('Published. Everybody sees it now.')
       }
-      await attempt(() => documents.learn(screen.model)) // it may be called otherwise now, and be new in the Print menu
+      await attempt(() => documents.learn(screen.action.res_model)) // it may be called otherwise now, and be new in the Print menu
       return t('Published. The next one that is printed looks like this.')
     },
     // The document or the form is shown with this record from now on: { id, values }.

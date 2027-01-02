@@ -25,7 +25,7 @@ export default {
 
   setup(props, { expose }) {
     expose({})
-    const { screen, documents, node, tag, change, set } = usePaperPart()
+    const { screen, documents, node, tag, isLabels, change, set } = usePaperPart() // on a label all words look the same
     const { nameInWords } = documents
     const canType = computed(() => canBeTyped(node.value))
     // `make`: from the runs as they are wanted now to others.
@@ -57,7 +57,7 @@ export default {
     const setKind = (kind) => change((changes, picked) => writtenAs(changes, picked, kind))
     const sizes = Object.entries(sizeWords()).map(([value, called]) => [value === 'normal' ? '' : value, called])
     const marks = [['bold', t('Bold')], ['italic', t('Italic')], ['underlined', t('Underlined')]]
-    return { screen, node, tag, canType, choose, isSome, looks, look, lookNow, setLook, isAsking, putField, KINDS, setKind, sides: sideChoices(), sideOf, sizes, marks, MARKS, isPoints, set, MOST_LETTERS, t }
+    return { screen, node, tag, isLabels, canType, choose, isSome, looks, look, lookNow, setLook, isAsking, putField, KINDS, setKind, sides: sideChoices(), sideOf, sizes, marks, MARKS, isPoints, set, MOST_LETTERS, t }
   },
 }
 </script>
@@ -68,14 +68,16 @@ export default {
     <label class="st-row"><span class="st-label">{{ isPoints(tag) ? t('The points, each on a line of its own') : t('The words') }}</span>
       <textarea rows="4" :maxlength="MOST_LETTERS" :value="printing.words" @input="$emit('typed', $event.target.value)" @select="choose" @keyup="choose" @click="choose" @blur="choose" />
       <small>{{ t('They are printed as you write them, for customers of every language.') }}</small></label>
-    <div class="st-choices" role="group" :aria-label="t('How the words look')"><button v-for="[name, called] in marks" :key="name" type="button" :class="{on: looks[name]}" :aria-pressed="Boolean(looks[name])" :title="called" :aria-label="called" @mousedown.prevent @click="look(name, !looks[name])"><StudioIcon :name="MARKS[name]" /></button></div>
-    <p class="st-hint">{{ isSome ? t('For the letters you have chosen.') : t('For all of them. Choose some letters above to change those alone.') }}</p>
+    <div v-if="!isLabels" class="st-choices" role="group" :aria-label="t('How the words look')"><button v-for="[name, called] in marks" :key="name" type="button" :class="{on: looks[name]}" :aria-pressed="Boolean(looks[name])" :title="called" :aria-label="called" @mousedown.prevent @click="look(name, !looks[name])"><StudioIcon :name="MARKS[name]" /></button></div>
+    <p v-if="!isLabels" class="st-hint">{{ isSome ? t('For the letters you have chosen.') : t('For all of them. Choose some letters above to change those alone.') }}</p>
     <button type="button" class="st-button" @mousedown.prevent @click="isAsking = true"><StudioIcon name="plus" />{{ t('Put a field in') }}</button>
-    <PanelPick :label="t('Size')" :model-value="lookNow('size') === 'normal' ? '' : lookNow('size')" :choices="sizes" listed @update:model-value="setLook('size', $event)" />
-    <PaperColors :label="t('Colour')" :model-value="lookNow('color')" @update:model-value="setLook('color', $event)" />
-    <PaperColors :label="t('Behind them')" behind :model-value="lookNow('ground')" @update:model-value="setLook('ground', $event)" />
+    <template v-if="!isLabels">
+      <PanelPick :label="t('Size')" :model-value="lookNow('size') === 'normal' ? '' : lookNow('size')" :choices="sizes" listed @update:model-value="setLook('size', $event)" />
+      <PaperColors :label="t('Colour')" :model-value="lookNow('color')" @update:model-value="setLook('color', $event)" />
+      <PaperColors :label="t('Behind them')" behind :model-value="lookNow('ground')" @update:model-value="setLook('ground', $event)" />
+    </template>
   </template>
   <PanelPick v-if="screen.picked.added" :label="t('What it is')" :model-value="tag" :choices="KINDS" listed @update:model-value="setKind" />
-  <PanelPick v-if="!isPoints(tag)" :label="t('Where they stand')" :model-value="sideOf(node)" :choices="sides" @update:model-value="set('align', $event)" />
+  <PanelPick v-if="!isPoints(tag) && !isLabels" :label="t('Where they stand')" :model-value="sideOf(node)" :choices="sides" @update:model-value="set('align', $event)" />
   <FieldChoice v-if="isAsking" kind="words" @close="isAsking = false" @done="putField" />
 </template>

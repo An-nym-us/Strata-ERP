@@ -2,6 +2,7 @@
 #include "Paper.h"
 #include "ChangeParts.h"
 #include "FlowValues.h"
+#include "LabelSheets.h"
 #include "ScreenFields.h"
 
 #include <Strata/Base.h>
@@ -35,7 +36,13 @@ namespace
 		SquareWidth,
 		Coded,
 		Sum,
-		Order
+		Order,
+		SheetSize,
+		NoLabels,
+		LabelTable,
+		LabelAddress,
+		LabelCopies,
+		LabelSmall
 	};
 	// Each fault with what it is about, and how often it is there.
 	using FPaperFaults = std::map<std::pair<EPaperFault, std::string>, int>;
@@ -107,14 +114,57 @@ namespace
 		{
 			pugi::xml_document Document;
 			Load(Document, Arch);
-			for (const pugi::xml_node& Part : Document.document_element().children())
+			const pugi::xml_node Whole = Document.document_element();
+			bLabels = !Whole.attribute("labels").empty();
+			ReadSheet(Whole);
+			for (const pugi::xml_node& Part : Whole.children())
 			{
 				ReadPart(Part);
 			}
 		}
 
+		// Whether what was read is a sheet of labels, and no letter.
+		[[nodiscard]] bool IsOfLabels() const noexcept
+		{
+			return bLabels;
+		}
+
 	private:
 		const FRecordset& Holder;
+		bool bLabels = false;
+
+		// What the whole says of its paper, which means other things on a letter and on a sheet of labels.
+		void ReadSheet(const pugi::xml_node& Whole)
+		{
+			const std::string Size = Whole.attribute("paper").value(), Copies = Whole.attribute("copies").value();
+			if (!bLabels && !Copies.empty())
+			{
+				Note(EPaperFault::NoLabels, "copies");
+			}
+			if (!bLabels && !Size.empty() && !Studio::IsLetterPaper(Size))
+			{
+				Note(EPaperFault::SheetSize, Size);
+			}
+			if (bLabels && !std::string_view(Whole.attribute("address").value()).empty())
+			{
+				Note(EPaperFault::LabelAddress, "");
+			}
+			if (bLabels && !Copies.empty() && !IsWholeNumber(Copies))
+			{
+				Note(EPaperFault::LabelCopies, Copies);
+			}
+			if (bLabels && !Studio::HasRoomForLine(Whole.attribute("labels").value(), Size))
+			{
+				Note(EPaperFault::LabelSmall, "");
+			}
+		}
+
+		// Whether this is a whole number of the document's records themselves, as what says how many labels are printed.
+		[[nodiscard]] bool IsWholeNumber(const std::string& Name) const
+		{
+			const st_field_slot* const Slot = Studio::SlotOf(Holder, Name);
+			return Slot && Slot->type == ST_F_INT;
+		}
 
 		void Note(EPaperFault Fault, const std::string& About)
 		{
@@ -129,7 +179,11 @@ namespace
 		void ReadPart(const pugi::xml_node& Part)
 		{
 			const std::string_view Tag = Part.name();
-			if (Tag == "field" && Part.child("list"))
+			if (bLabels && Tag == "field" && Part.child("list"))
+			{
+				Note(EPaperFault::LabelTable, Part.attribute("name").value());
+			}
+			else if (Tag == "field" && Part.child("list"))
 			{
 				ReadTable(Part);
 			}
@@ -217,6 +271,10 @@ namespace
 				}
 			}
 			const std::string Name = Node.attribute("name").value();
+			if (!bLabels && std::string_view(Node.attribute("class").value()) == "large")
+			{
+				Note(EPaperFault::NoLabels, Name);
+			}
 			const st_field_slot* const Slot = Studio::SlotOf(Of, Name);
 			const std::string_view Written = Node.attribute("widget").value();
 			// What another record says is printed as it stands there, never as money or as a day.
@@ -311,6 +369,14 @@ namespace
 
 	[[noreturn]] void RefuseFault(EPaperFault Fault, const std::string& About)
 	{
+		if (Fault == EPaperFault::SheetSize)
+		{
+			Studio::RefuseChange();
+		}
+		if (Fault == EPaperFault::LabelSmall)
+		{
+			Studio::RefuseSmallLabel();
+		}
 		const std::vector<std::pair<EPaperFault, FLocText>> Sentences{
 			{EPaperFault::Misplaced, LOCTEXT("PaperMisplaced", "A part stands where it would not be printed.")},
 			{EPaperFault::Condition, LOCTEXT("PaperCondition", "What stands in a title or in a table has no condition of its own. Give one to the whole title or table.")},
@@ -321,6 +387,10 @@ namespace
 			{EPaperFault::Coded, LOCTEXT("PaperCoded", "'{0}' cannot be a barcode: only a text or a whole number can.")},
 			{EPaperFault::Sum, LOCTEXT("PaperSum", "'{0}' cannot be added up: only the numbers in a table can.")},
 			{EPaperFault::Order, LOCTEXT("PaperOrder", "The lines of a table cannot be put in order or together by '{0}'.")},
+			{EPaperFault::NoLabels, LOCTEXT("PaperNoLabels", "This is a letter, not a sheet of labels.")},
+			{EPaperFault::LabelTable, LOCTEXT("LabelTable", "A label has no room for a table.")},
+			{EPaperFault::LabelAddress, LOCTEXT("LabelAddress", "A label is written to nobody.")},
+			{EPaperFault::LabelCopies, LOCTEXT("LabelCopies", "'{0}' is no whole number, so it cannot say how many are printed.")},
 		};
 		const auto Found = std::ranges::find(Sentences, Fault, &std::pair<EPaperFault, FLocText>::first);
 		throw FError(FLocText::Format(Found->second, About));
@@ -402,6 +472,10 @@ void Studio::RequirePrinted(const FRecordset& Holder, const std::string& Shipped
 	FPaperReading Before(Holder), After(Holder);
 	Before.Read(Shipped);
 	After.Read(Arch);
+	if (Before.IsOfLabels() != After.IsOfLabels())
+	{
+		RefuseFault(EPaperFault::NoLabels, "");
+	}
 	for (const auto& [Fault, Count] : After.Faults)
 	{
 		if (Count > Before.Faults[Fault])

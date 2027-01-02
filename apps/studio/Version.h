@@ -114,10 +114,16 @@ struct FStudioVersion : Strata::TModel<FStudioVersion>
 	// Gives the number. Whoever calls this keeps the turn of the thing already (KeepToOneself), and read what they go by after that.
 	int64_t PublishAs(int64_t Thing, std::string_view Arrangement, std::string_view Words);
 
+	// Notes what the thing is already as its newest version, by nobody, where people change it elsewhere too and it is not what was noted
+	// last. Whoever calls this has asked RequireEditor, and keeps the turn as above.
+	void NoteOutside(int64_t Thing, std::string_view Arrangement, std::string_view Words);
+
 private:
 	// What publishing does once all was asked: looks at the content, puts it in place and makes it the newest version, in this row, or
 	// in a new one for none. Gives its number.
 	int64_t PutOut(int64_t Thing, const Strata::FRecordset& Version, std::string_view Arrangement, std::string_view Words);
+	// The last of that: the version is the newest now, and the one before it past. `Author`: of a new row.
+	int64_t MakeNewest(int64_t Thing, const Strata::FRecordset& Version, std::string_view Arrangement, std::string_view Words, const Strata::FValue& Author);
 	// What is published of the thing; none where nothing is.
 	Strata::FRecordset PublishedOf(int64_t Thing);
 	// The versions of the thing, read and written as the system: the methods above have asked RequireEditor first.

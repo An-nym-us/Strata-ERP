@@ -3,6 +3,7 @@
 #include "Checks.h"
 #include "CopiedDocuments.h"
 #include "FieldKinds.h"
+#include "LabelSheets.h"
 #include "Layer.h"
 #include "Paper.h"
 #include "Screen.h"
@@ -10,8 +11,10 @@
 #include "Windows.h"
 
 #include <Strata/Base.h>
+#include <pugixml.hpp>
 
 #include <algorithm>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -60,9 +63,9 @@ namespace
 		return Base::Create(Env.Sudo()["ir.ui.view"], Values).Id(); // access: RequireSettings, which both callers ask first
 	}
 
-	// What a new document begins with: whom it is written to and the title. That is the only contact the records link to, or of
-	// several the one apps call `partner_id`: an order has one for the delivery too.
-	std::string StartOf(const FRecordset& Records, const std::string& Name)
+	// Whom a new letter is written to: the only contact the records link to, or of several the one apps call `partner_id`, as an order
+	// has one for the delivery too. As attributes, empty for nobody.
+	std::string AddressOf(const FRecordset& Records)
 	{
 		const std::vector<std::string> Contacts = Records.FieldsWith("->res.partner");
 		std::string Contact = Contacts.size() == 1 ? Contacts.front() : "";
@@ -70,13 +73,78 @@ namespace
 		{
 			Contact = "partner_id";
 		}
-		const std::string Address = Contact.empty() ? "" : " address=\"" + Contact + "\" lang=\"" + Contact + ".lang\"";
+		return Contact.empty() ? "" : " address=\"" + Contact + "\" lang=\"" + Contact + ".lang\"";
+	}
+
+	// What a new document begins with: the title, and what stands at its sheet. `Labels`: of a sheet of labels, which is written to nobody
+	// (NewSheetOf), empty for a letter.
+	std::string StartOf(const FRecordset& Records, const std::string& Name, const std::string& Labels)
+	{
 		std::string Title = "<title string=\"" + Studio::Escaped(Name) + "\"/>";
 		for (const char* Named : {"complete_name", "name"}) // the field a model calls its records by is not told to an app
 		{
 			Title = Studio::SlotOf(Records, Named) ? "<title><field name=\"" + std::string(Named) + "\"/></title>" : Title;
 		}
-		return "<document string=\"" + Studio::Escaped(Name) + "\"" + Address + ">" + Title + "</document>";
+		return "<document string=\"" + Studio::Escaped(Name) + "\"" + (Labels.empty() ? AddressOf(Records) : Labels) + ">" + Title + "</document>";
+	}
+
+	// ---- which there are ----
+
+	// The documents of these models, in the order the Print menu has them, also those made here that it does not show. Under Sudo.
+	FRecordset DocumentsOf(const FEnv& System, const FDomain& Models)
+	{
+		const FDomain There = FDomain{{.Field = "active", .OperatorCode = ST_EQ, .Value = true}} || FDomain{{.Field = "key", .OperatorCode = ST_EQ, .Value = Studio::DocumentKey}};
+		const FDomain Documents{{.Field = "type", .OperatorCode = ST_EQ, .Value = Studio::PaperKind}, {.Field = "inherit_id", .OperatorCode = ST_EQ, .Value = FValue()}};
+		return Base::Search(System["ir.ui.view"], (Models && Documents && There).OrderBy("priority, id").WithArchived());
+	}
+
+	// How the sheet of a document is divided where it is one of labels, "4x12"; empty for a letter, and for one that does not open.
+	std::string LabelsOf(const FRecordset& View)
+	{
+		pugi::xml_document Document;
+		try
+		{
+			const std::string Arch = Studio::WholeScreen(View);
+			// not fuzzed: the engine read and bounded it before
+			Document.load_buffer(Arch.data(), Arch.size());
+		}
+		catch (const FError&)
+		{ // an app that is at fault: the others are listed all the same
+		}
+		return Document.document_element().attribute("labels").value();
+	}
+
+	// One line of the list. `View`: under Sudo.
+	Studio::FDocument LineOf(const FRecordset& View)
+	{
+		const bool bOffered = View.Get("active").AsBool(), bPublished = Studio::HasBeenPublished(View), bOwn = View.Get("key").AsStr() == Studio::DocumentKey;
+		const std::string Name = Studio::TitleOfDocument(View), Model = Studio::TextIn(View, "model"), Labels = LabelsOf(View);
+		return {{"view", View.Id()}, {"name", Name}, {"own", bOwn}, {"published", bPublished}, {"offered", bOffered}, {"model", Model}, {"labels", Labels}};
+	}
+
+	// The documents a window prints that somebody opens for records of `Model`, as one that asks how many labels they want: those of the
+	// models whose records are gone once it is closed, and that link to it by one field. Under Sudo.
+	// access: a model counts where whoever `Env` works for may read it, which is never asked as the system, and its links are those they see
+	std::vector<FRecordset> DocumentsOfWindows(const FEnv& Env, const std::string& Model)
+	{
+		std::set<std::string> Linked;
+		for (const FRecordset&& Found : Base::Search(Env.Sudo()["ir.model"], FDomain{{.Field = "transient", .OperatorCode = ST_EQ, .Value = true}}))
+		{
+			const std::string Asking = Studio::TextIn(Found, "model");
+			if (Studio::MayRead(Env, Asking) && Env[Asking].FieldsWith("->" + Model).size() == 1)
+			{
+				Linked.insert(Asking);
+			}
+		}
+		std::vector<FRecordset> Out;
+		for (const FRecordset&& View : DocumentsOf(Env.Sudo(), FDomain{{.Field = "model", .OperatorCode = ST_NE, .Value = Model}}))
+		{
+			if (Linked.contains(Studio::TextIn(View, "model")))
+			{
+				Out.push_back(View);
+			}
+		}
+		return Out;
 	}
 } // namespace
 
@@ -106,22 +174,23 @@ std::string FStudioScreen::Documents_Implementation(std::string_view Model)
 	{
 		return Out.dump();
 	}
-	const FDomain There = FDomain{{.Field = "active", .OperatorCode = ST_EQ, .Value = true}} || FDomain{{.Field = "key", .OperatorCode = ST_EQ, .Value = Studio::DocumentKey}};
-	const FDomain Documents{{.Field = "model", .OperatorCode = ST_EQ, .Value = Model}, {.Field = "type", .OperatorCode = ST_EQ, .Value = Studio::PaperKind}, {.Field = "inherit_id", .OperatorCode = ST_EQ, .Value = FValue()}};
-	for (const FRecordset&& View : Base::Search(Env().Sudo()["ir.ui.view"], (Documents && There).OrderBy("priority, id").WithArchived()))
+	for (const FRecordset&& View : DocumentsOf(Env().Sudo(), FDomain{{.Field = "model", .OperatorCode = ST_EQ, .Value = Model}}))
 	{
-		const bool bOffered = View.Get("active").AsBool(), bPublished = Studio::HasBeenPublished(View);
-		Out.push_back({{"view", View.Id()}, {"name", Studio::TitleOfDocument(View)}, {"own", View.Get("key").AsStr() == Studio::DocumentKey}, {"published", bPublished}, {"offered", bOffered}});
+		Out.push_back(LineOf(View));
+	}
+	for (const FRecordset& View : DocumentsOfWindows(Env(), std::string(Model)))
+	{
+		Out.push_back(LineOf(View));
 	}
 	return Out.dump();
 }
 
-int64_t FStudioScreen::MakeDocument_Implementation(std::string_view Model, std::string_view Name)
+int64_t FStudioScreen::MakeDocument_Implementation(std::string_view Model, std::string_view Name, std::string_view Sheet)
 {
 	Studio::RequireSettings(Env());
-	const std::string Of(Model), Called(Name);
+	const std::string Of(Model), Called(Name), Labels = Studio::NewSheetOf(Sheet);
 	RequireRoomFor(Env(), Of, Called);
-	return MakeView(Env(), Of, Called, StartOf(Env()[Of], Called));
+	return MakeView(Env(), Of, Called, StartOf(Env()[Of], Called, Labels));
 }
 
 int64_t FStudioScreen::CopyDocument_Implementation(int64_t View, std::string_view Name)

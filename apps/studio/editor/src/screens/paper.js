@@ -20,6 +20,7 @@ export const isAmount = (field) => ['integer', 'float', 'monetary'].includes(fie
 export const childrenOf = (node, tag) => node.children.filter((child) => child.tag === tag)
 export const listOf = (table) => childrenOf(table, 'list')[0]
 export const isTotals = (group) => group.attrs.class === 'totals'
+const isLarge = (node) => node.attrs.class === 'large' // on a label
 
 // A field of a linked record goes by its path, "partner_id.vat".
 export const isPath = (name) => name.includes('.')
@@ -128,7 +129,7 @@ export function partsOf(arch, sheet, own) {
   const words = (node) => {
     const [whole, runs] = [about(node), runsFor(node, fields, sheet)]
     const text = runs.map((run) => run.text).join('')
-    return { ...whole, kind: 'words', tag: node.tag, text, runs, looks: ofLooks(node.attrs, PART_LOOKS), empty: !text.trim() }
+    return { ...whole, kind: 'words', tag: node.tag, text, runs, looks: ofLooks(node.attrs, PART_LOOKS), large: isLarge(node), empty: !text.trim() }
   }
   const DRAWN = {
     group: (node) => {
@@ -136,7 +137,7 @@ export function partsOf(arch, sheet, own) {
       const facts = childrenOf(node, 'field').map((one) => fact(one, 'group'))
       return { ...whole, kind: isTotals(node) ? 'totals' : 'facts', facts, empty: facts.every((one) => one.empty || one.why) }
     },
-    field: (node) => (isTable(node) ? tablePart(node, fields[node.attrs.name], { about, numbered, sheet }) : { ...fact(node, 'document'), kind: 'text', bare: ['1', 'true', 'True'].includes(node.attrs.nolabel), wide: Number(node.attrs.width) || 25, align: node.attrs.align || '' }),
+    field: (node) => (isTable(node) ? tablePart(node, fields[node.attrs.name], { about, numbered, sheet }) : { ...fact(node, 'document'), kind: 'text', bare: ['1', 'true', 'True'].includes(node.attrs.nolabel), wide: Number(node.attrs.width) || 25, align: node.attrs.align || '', large: isLarge(node) }),
     hr: (node) => ({ ...about(node), kind: 'line', color: node.attrs.color || '' }),
     pagebreak: (node) => ({ ...about(node), kind: 'break' }),
     ...Object.fromEntries(WORDED.map((tag) => [tag, words])),

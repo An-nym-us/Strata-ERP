@@ -2921,7 +2921,7 @@ namespace
 			CHECK_EQ(FReadScreen(World.ScreenOf(World.Seller)).AttributeOf("email", "string"), "Write to");
 			FStudioWorld::TakeAway("ir.ui.view", Second);
 			FStudioWorld::TakeAway("ir.ui.view", First);
-			const FRemote Made = FStudioWorld::Ask(World.Admin, "make_printed_document", FJsonDoc::array({"res.partner", "Card"}));
+			const FRemote Made = FStudioWorld::Ask(World.Admin, "make_printed_document", FJsonDoc::array({"res.partner", "Card", ""}));
 			CHECK_EQ(Made.Error(), std::string());
 			const st_id Document = Made.Body["result"].get<st_id>();
 			st_id OnDocument = 0;

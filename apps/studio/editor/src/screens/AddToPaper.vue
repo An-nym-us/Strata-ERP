@@ -17,20 +17,21 @@ import { isLink, useLinked, withLabels } from './linked.js'
 import { isPrinted, siteOnPaper } from './paper.js'
 import { fieldsOn, parentsOf } from './places.js'
 
-// The pieces there are. Those with a `kind` ask which field; the others are there at once. `code`: what the field is drawn as.
+// The pieces there are. Those with a `kind` ask which field; the others are there at once. `code`: what the field is drawn as; `large`:
+// whether it needs a sheet of its own and has no room on a label.
 const piecesNow = () => [
   { kind: 'fact', icon: 'tag', words: t('Fact'), element: () => ({ tag: 'field' }) },
   { kind: 'text', icon: 'text', words: t('Text'), element: () => ({ tag: 'field' }) },
-  { kind: 'table', icon: 'bars', words: t('Table'), element: () => ({ tag: 'field', columns: [] }) },
+  { kind: 'table', icon: 'bars', words: t('Table'), large: true, element: () => ({ tag: 'field', columns: [] }) },
   { icon: 'words', words: t('Words'), element: () => ({ tag: 'p', name: newName(), text: t('Write your words here.') }) },
-  { icon: 'number', words: t('Totals'), element: () => ({ tag: 'group', name: newName(), kind: 'totals' }) },
+  { icon: 'number', words: t('Totals'), large: true, element: () => ({ tag: 'group', name: newName(), kind: 'totals' }) },
   { icon: 'pairs', words: t('New group'), element: () => ({ tag: 'group', name: newName(), kind: 'facts' }) },
   { icon: 'size', words: t('Heading'), element: () => ({ tag: 'p', name: newName(), text: t('New heading'), as: 'h2' }) },
   { icon: 'dots', words: t('Points'), element: () => ({ tag: 'p', name: newName(), text: t('Write your first point here.\nAnd the second one here.'), as: 'ul' }) },
   { kind: 'barcode', icon: 'barcode', words: t('Barcode'), element: () => ({ tag: 'field', code: 'barcode' }) },
   { kind: 'qrcode', icon: 'qrcode', words: t('QR code'), element: () => ({ tag: 'field', code: 'qrcode' }) },
   { icon: 'line', words: t('Line'), element: () => ({ tag: 'hr', name: newName() }) },
-  { icon: 'copy', words: t('New page'), element: () => ({ tag: 'pagebreak', name: newName() }) },
+  { icon: 'copy', words: t('New page'), large: true, element: () => ({ tag: 'pagebreak', name: newName() }) },
 ]
 const ALONE = ['text', 'barcode', 'qrcode'] // these stand by themselves, and not in a group
 
@@ -41,7 +42,7 @@ export default {
   setup(_props, { expose }) {
     expose({})
     const screen = useSide()
-    const PIECES = piecesNow()
+    const PIECES = piecesNow().filter((piece) => !piece.large || !screen.arch.attrs.labels)
     const asking = ref(null) // which kind of field is asked for, and where it was let go: { kind, where, at }
     const begin = (piece, where = '', at = null) => (piece.kind ? (asking.value = { kind: piece.kind, where, at }) : screen.add(piece.element(), where, at))
     const add = (element) => {

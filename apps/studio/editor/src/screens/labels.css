@@ -1,0 +1,24 @@
+/* One label of a sheet in its true size (LabelPaper.vue), what has no room on it, and the whole sheet small beside it (LabelTools.vue). */
+.st-with-labels { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+.st-with-labels > .st-paper { flex: none; width: auto; max-width: none; margin: 0; background: none; box-shadow: none; container-type: normal; }
+.st-labels { padding: 8px; }
+.st-label-paper { box-sizing: border-box; overflow: hidden; padding: 0; text-align: center; line-height: 1.25; color: #000; background: #fff; box-shadow: 0 1px 6px rgb(0 0 0 / 25%); font-family: Arial, Helvetica, sans-serif; }
+.st-label-paper.serif { font-family: Georgia, 'Times New Roman', serif; }
+.st-label-paper :is(h1, p) { margin: 0; white-space: pre; }
+.st-label-paper h1 { overflow: hidden; line-height: 1.25; white-space: normal; color: inherit; }
+.st-label-paper .pale { color: #6b7078; }
+.st-label-line { border-bottom: 1px solid #000; }
+.st-label-code .st-code { display: flex; align-items: center; }
+.st-label-code .st-code svg { height: 100%; }
+.st-label-code.code .st-code svg { width: 80%; }
+.st-label-code.square .st-code svg { width: auto; }
+.st-label-off { max-width: 420px; margin: 12px 0 0; padding: 0; list-style: none; }
+.st-label-off li { padding: 5px 8px; color: #6b7078; border-bottom: 1px dashed var(--line); }
+.st-label-off b { margin-inline-end: 8px; font-weight: 600; }
+.st-label-tools { width: 190px; }
+.st-label-tools .st-choices { align-items: center; margin-bottom: 12px; }
+.st-label-tools output { min-width: 36px; text-align: center; }
+.st-label-sheet { display: block; max-width: 130px; max-height: 190px; margin-bottom: 10px; }
+.st-label-sheet rect { fill: none; stroke: #9aa1ab; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.st-label-sheet .paper { fill: #fff; }
+.st-label-sheet .on { fill: var(--accent); }

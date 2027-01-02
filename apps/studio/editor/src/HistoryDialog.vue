@@ -20,7 +20,8 @@ export default {
     expose({})
     const side = useSide()
     const { draft } = side
-    const parts = computed(() => draft.histories || [{ label: '', draft, bringBack: draft.bringBack }])
+    attempt(() => side.learnHistory?.())
+    const parts = computed(() => (side.drafts || draft).histories || [{ label: '', draft, bringBack: draft.bringBack }])
     // Nothing is said where nothing was done: another thing was being opened by then.
     const bringBack = (part, number) =>
       attempt(async () => {

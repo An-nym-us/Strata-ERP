@@ -5,6 +5,7 @@
 #include "Documents.h"
 
 #include <array>
+#include <cstdint>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -52,6 +53,10 @@ namespace Studio
 	// The words a part of a printed document says ("text" or "runs" of `Holder`), as they stand between its tags; `Tag`: of the part, as a
 	// list has a point for each line (PaperWords.cpp).
 	std::string WordsIn(const FDocument& Holder, std::string_view Tag);
+
+	// Whether a text is two whole numbers, each written in the one way there is, "210x297": of a sheet, of what stays free round it, or how
+	// many labels stand on it. Both are at least `Least`, and neither is more than its own greatest.
+	bool AreSides(std::string_view Value, int64_t Least, int64_t MostFirst, int64_t MostSecond);
 
 	// Whether this is a size, a side or a colour words on paper can have.
 	bool IsLook(std::string_view Attribute, std::string_view Value);

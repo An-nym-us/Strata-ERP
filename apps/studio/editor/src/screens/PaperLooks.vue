@@ -22,21 +22,22 @@ export default {
 
   setup(_props, { expose }) {
     expose({})
-    const { node, tag, isColumn, field, change, withSet, set } = usePaperPart()
+    const { node, tag, isColumn, isLabels, field, change, withSet, set } = usePaperPart()
     const isSquare = computed(() => !isColumn.value && codeOf(node.value) === 'qrcode')
     const canBeSummed = computed(() => isColumn.value && Boolean(field.value) && isAmount(field.value))
     const setSum = (words) => words.trim() && set('sum', words)
     // A group made here is made as the other kind; of an app's own it is said that it is one.
     const setTotals = (kind) => change((changes, picked) => (picked.added ? remade(changes, picked, { kind: kind || 'facts' }) : withSet(changes, picked, 'class', kind)))
     const GROUPS = [['', t('Side by side'), 'pairs'], ['totals', t('Sums at the right'), 'number']]
-    return { node, tag, isColumn, isSquare, canBeSummed, set, setSum, setTotals, GROUPS, sides: sideChoices(), sideOf, MOST_WORDS, shareChoices, squareChoices, t }
+    return { node, tag, isColumn, isLabels, isSquare, canBeSummed, set, setSum, setTotals, GROUPS, sides: sideChoices(), sideOf, MOST_WORDS, shareChoices, squareChoices, t }
   },
 }
 </script>
 
 <template>
-  <PanelPick v-if="tag === 'group'" :label="t('How they stand')" :model-value="node.attrs.class === 'totals' ? 'totals' : ''" :choices="GROUPS" @update:model-value="setTotals" />
-  <PaperColors v-else-if="tag === 'hr'" :label="t('Colour')" :model-value="node.attrs.color || ''" @update:model-value="set('color', $event)" />
+  <PanelPick v-if="isSquare" :label="t('How large it is')" :model-value="node.attrs.width || ''" :choices="squareChoices(node.attrs.width)" listed @update:model-value="set('width', $event)" />
+  <PanelPick v-if="tag === 'group' && !isLabels" :label="t('How they stand')" :model-value="node.attrs.class === 'totals' ? 'totals' : ''" :choices="GROUPS" @update:model-value="setTotals" />
+  <PaperColors v-else-if="tag === 'hr' && !isLabels" :label="t('Colour')" :model-value="node.attrs.color || ''" @update:model-value="set('color', $event)" />
   <template v-else-if="isColumn">
     <PanelPick :label="t('How wide it is')" :model-value="node.attrs.width || ''" :choices="shareChoices(node.attrs.width)" listed @update:model-value="set('width', $event)" />
     <template v-if="canBeSummed">
@@ -45,8 +46,5 @@ export default {
     </template>
     <PanelSwitch :label="t('Only if something stands in it')" :model-value="node.attrs.hide_empty === '1'" :hint="t('When no line has anything in this column, the whole column is left out and the others get its room. A 0 counts as nothing.')" @update:model-value="set('hide_empty', $event ? '1' : '')" />
   </template>
-  <template v-else-if="isSquare">
-    <PanelPick :label="t('How large it is')" :model-value="node.attrs.width || ''" :choices="squareChoices(node.attrs.width)" listed @update:model-value="set('width', $event)" />
-    <PanelPick :label="t('Where it stands')" :model-value="sideOf(node)" :choices="sides" @update:model-value="set('align', $event)" />
-  </template>
+  <PanelPick v-else-if="isSquare && !isLabels" :label="t('Where it stands')" :model-value="sideOf(node)" :choices="sides" @update:model-value="set('align', $event)" />
 </template>

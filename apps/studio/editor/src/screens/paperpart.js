@@ -32,5 +32,6 @@ export function usePaperPart() {
   // What an app decides after Studio is not asked here: a change of it would not be seen.
   const later = computed(() => screen.decidedAt(screen.picked))
   const isOpen = (thing) => !later.value.has(thing) && !later.value.has('gone')
-  return { screen, documents, node, tag, parents, holder, isColumn, field, change, withSet, set, isOpen }
+  const isLabels = computed(() => Boolean(screen.arch.attrs.labels)) // the document is a sheet of labels, and no letter
+  return { screen, documents, node, tag, parents, holder, isColumn, isLabels, field, change, withSet, set, isOpen }
 }

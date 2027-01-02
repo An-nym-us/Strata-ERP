@@ -49,15 +49,16 @@ export default {
     })
     const looksInBar = computed(() => looks.value.filter((one) => one.isOn || !gone.value.has('looks')))
 
+    const drafts = computed(() => props.side.drafts || props.side.draft) // that of the side, or it and another one beside it
     // What the server has of the draft, in words and a sign.
     const kept = computed(() => {
-      const { changed, elsewhere, waiting } = props.side.draft
+      const { changed, elsewhere, waiting } = drafts.value
       return elsewhere ? { icon: 'question', words: t('Not kept yet') } : waiting ? { icon: 'clock', words: t('Keeping your draft...') } : changed ? { icon: 'tick', words: t('Draft kept. Only you see it.') } : null
     })
 
     // It is behind "More" where the way back from the preview needs its place.
     const isRedoAway = computed(() => props.open && props.side.looking && gone.value.has('redo'))
-    const redo = computed(() => (isRedoAway.value ? [{ key: 'redo', icon: 'redo', label: t('Redo (Ctrl+Y)'), says: { disabled: !props.side.draft.undone.length }, run: () => emit('step', 'redo') }] : []))
+    const redo = computed(() => (isRedoAway.value ? [{ key: 'redo', icon: 'redo', label: t('Redo (Ctrl+Y)'), says: { disabled: !drafts.value.undone.length }, run: () => emit('step', 'redo') }] : []))
 
     const isMenuOpen = ref(false)
     const opener = ref(null)
@@ -81,7 +82,7 @@ export default {
       await closeMenu()
       one.run()
     }
-    return { bar, gone, leaving, places, devices, looksInBar, kept, isRedoAway, isMenuOpen, opener, more, escape, choose, t }
+    return { bar, drafts, gone, leaving, places, devices, looksInBar, kept, isRedoAway, isMenuOpen, opener, more, escape, choose, t }
   },
 }
 </script>
@@ -93,10 +94,10 @@ export default {
     <nav class="st-sides"><BarButton v-for="one in gone.has('sides') ? [] : places" :key="one.key" :act="one" :words="!gone.has('places')" /></nav>
     <button v-if="side" type="button" class="quiet st-button st-what" :title="[side.title, t('Choose another one')].filter(Boolean).join('\n')" @click="$emit('ask', 'pick')"><b>{{ side.title || t('Choose') }}</b><small v-if="!gone.has('works')">{{ side.subtitle }}</small><StudioIcon name="down" :size="13" /></button>
     <span class="st-gap" />
-    <span v-if="open && kept" class="st-kept" :class="{waiting: side.draft.waiting}" :title="kept.words"><StudioIcon :name="kept.icon" :size="14" /><span :class="{'st-unseen': gone.has('kept')}">{{ kept.words }}</span></span>
+    <span v-if="open && kept" class="st-kept" :class="{waiting: drafts.waiting}" :title="kept.words"><StudioIcon :name="kept.icon" :size="14" /><span :class="{'st-unseen': gone.has('kept')}">{{ kept.words }}</span></span>
     <div v-if="open" class="st-again">
-      <button type="button" class="quiet st-button" :disabled="!side.draft.done.length && !side.pending" :title="t('Undo (Ctrl+Z)')" :aria-label="t('Undo (Ctrl+Z)')" @click="$emit('step', 'undo')"><StudioIcon name="undo" /></button>
-      <button v-if="!isRedoAway" type="button" class="quiet st-button" :disabled="!side.draft.undone.length" :title="t('Redo (Ctrl+Y)')" :aria-label="t('Redo (Ctrl+Y)')" @click="$emit('step', 'redo')"><StudioIcon name="redo" /></button>
+      <button type="button" class="quiet st-button" :disabled="!drafts.done.length && !side.pending" :title="t('Undo (Ctrl+Z)')" :aria-label="t('Undo (Ctrl+Z)')" @click="$emit('step', 'undo')"><StudioIcon name="undo" /></button>
+      <button v-if="!isRedoAway" type="button" class="quiet st-button" :disabled="!drafts.undone.length" :title="t('Redo (Ctrl+Y)')" :aria-label="t('Redo (Ctrl+Y)')" @click="$emit('step', 'redo')"><StudioIcon name="redo" /></button>
     </div>
     <div class="st-looks"><BarButton v-for="one in gone.has('devices') ? [] : devices" :key="one.key" class="quiet st-button" :act="one" /><BarButton v-for="one in looksInBar" :key="one.key" class="quiet st-button" :act="one" :words="!gone.has('works')" /></div>
     <div class="in-more st-in-more" @keydown.esc="escape"><template v-if="more.length">
@@ -104,6 +105,6 @@ export default {
       <MenuDrop :open="isMenuOpen" look="st-more-list" role="group" :title="t('More')" :aria-label="t('More')" @close="isMenuOpen = false">
         <span v-for="list in more" :key="list[0].key"><BarButton v-for="one in list" :key="one.key" :act="{...one, run: () => choose(one)}" words /></span>
       </MenuDrop></template></div>
-    <button v-if="open" type="button" class="main st-button st-publish" :disabled="!side.draft.changed" :title="t('Review and publish')" :aria-label="t('Review and publish')" @click="$emit('ask', 'publish')"><span>{{ gone.has('name') ? t('Publish') : t('Review and publish') }}</span></button>
+    <button v-if="open" type="button" class="main st-button st-publish" :disabled="!drafts.changed" :title="t('Review and publish')" :aria-label="t('Review and publish')" @click="$emit('ask', 'publish')"><span>{{ gone.has('name') ? t('Publish') : t('Review and publish') }}</span></button>
   </header>
 </template>

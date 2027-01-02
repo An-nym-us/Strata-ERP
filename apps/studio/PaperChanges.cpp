@@ -5,6 +5,7 @@
 #include "Changes.h"
 #include "Conditions.h"
 #include "FieldKinds.h"
+#include "LabelSheets.h"
 
 #include <algorithm>
 #include <array>
@@ -54,6 +55,10 @@ namespace Studio
 		{
 			return Value == "totals";
 		}
+		bool IsLarge(std::string_view Value)
+		{
+			return Value == "large";
+		}
 		bool IsUpright(std::string_view Value)
 		{
 			return Value == "portrait" || Value == "landscape";
@@ -70,19 +75,9 @@ namespace Studio
 			return IsNumberWithin(Value, 1, 100);
 		}
 
-		// Two sides in millimetres, "210x297".
-		bool AreSides(std::string_view Value, int64_t Least, int64_t Most)
-		{
-			const size_t Between = Value.find('x');
-			return Between != std::string_view::npos && IsNumberWithin(Value.substr(0, Between), Least, Most) && IsNumberWithin(Value.substr(Between + 1), Least, Most);
-		}
-		bool IsPaperSize(std::string_view Value)
-		{
-			return AreSides(Value, 50, 1200);
-		}
 		bool AreMargins(std::string_view Value)
 		{
-			return AreSides(Value, 0, 100);
+			return AreSides(Value, 0, 100, 100);
 		}
 
 		// A field of the lines themselves.
@@ -118,7 +113,7 @@ namespace Studio
 			std::string_view Attribute, Of;
 			bool (*Fits)(std::string_view Value);
 		};
-		constexpr std::array<FPaperSetting, 17> Settings{{
+		constexpr std::array<FPaperSetting, 20> Settings{{
 			{"string", "document title field", IsAnything},
 			{"nolabel", "field", IsYes},
 			{"widget", "field", IsWay},
@@ -132,7 +127,10 @@ namespace Studio
 			{"class", "group", IsTotals},
 			{"default_order", "list", IsOrder},
 			{"default_group_by", "list", IsOwnField},
-			{"paper", "document", IsPaperSize},
+			{"paper", "document", IsSheetSize}, // whether a letter or a label has room on it is told by the whole (Paper.cpp), and who has the next three
+			{"labels", "document", AreLabels},
+			{"copies", "document", IsPlainName},
+			{"class", "field", IsLarge},
 			{"orientation", "document", IsUpright},
 			{"margins", "document", AreMargins},
 			{"bare", "document", IsYes},
@@ -140,8 +138,8 @@ namespace Studio
 
 		bool CanBeSet(const std::string& Tag, const std::string& Attribute, const std::string& Value)
 		{
-			const auto Found = std::ranges::find(Settings, std::string_view(Attribute), &FPaperSetting::Attribute);
-			return Found != Settings.end() && (" " + std::string(Found->Of) + " ").find(" " + Tag + " ") != std::string::npos && (Value.empty() || Found->Fits(Value));
+			return std::ranges::any_of(Settings, [&](const FPaperSetting& Setting)
+			{ return Setting.Attribute == Attribute && (" " + std::string(Setting.Of) + " ").find(" " + Tag + " ") != std::string::npos && (Value.empty() || Setting.Fits(Value)); });
 		}
 
 		// ---- the changes ----
@@ -296,6 +294,12 @@ namespace Studio
 			return Opening(What, "replace") + ">" + Opened + WordsIn(Change, Tag) + "</" + Tag + "></xpath>";
 		}
 	} // namespace
+
+	bool AreSides(std::string_view Value, int64_t Least, int64_t MostFirst, int64_t MostSecond)
+	{
+		const size_t Between = Value.find('x');
+		return Between != std::string_view::npos && IsNumberWithin(Value.substr(0, Between), Least, MostFirst) && IsNumberWithin(Value.substr(Between + 1), Least, MostSecond);
+	}
 
 	std::string PaperChangeOf(const FDocument& Change)
 	{

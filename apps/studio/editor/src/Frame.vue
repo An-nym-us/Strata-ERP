@@ -23,6 +23,9 @@ import { focus } from '@client/shared/focus.js'
 import { useTour } from './tour.js'
 import { forgetPlace, placeBefore } from './way-back.js'
 
+// What is kept, undone and published together on a side: its draft, or that and another one beside it (kit/pair.js).
+const draftsOf = (side) => side.drafts || side.draft
+
 // Where in the address a thing of the side `key` stands; without one, the side itself.
 const hashOf = (key, thing) => `#/${key}${thing ? `/${encodeURIComponent(thing)}` : ''}`
 
@@ -48,15 +51,15 @@ export default {
     const open = computed(() => Boolean(side.value && side.value.address && side.value.draft.ready && !opening.value))
     const tab = computed(() => side.value && side.value.tabs.find((one) => one.key === side.value.tab))
     const isAsked = computed(() => Boolean(dialog.value || state.question || side.value?.question)) // a window or a menu is open
-    const tour = useTour({ openSide: () => side.value, isOpen: () => open.value, isAway: () => isAsked.value || side.value.looking || side.value.draft.elsewhere })
+    const tour = useTour({ openSide: () => side.value, isOpen: () => open.value, isAway: () => isAsked.value || side.value.looking || draftsOf(side.value).elsewhere })
 
     // Everything done so far is with the server, also what was changed while the rest was on its way; false when it does not
     // take it.
     async function keepAll() {
-      const { draft, settled = () => null } = side.value || {}
-      if (!draft) {
+      if (!side.value) {
         return true
       }
+      const [draft, { settled = () => null }] = [draftsOf(side.value), side.value]
       await untilGiven(async () => {
         const known = settled()
         await known
@@ -163,9 +166,10 @@ export default {
     }
     // One step back or on again. A change that is still on its way is done first: it is the one that is undone, unless it was refused.
     const step = async (way) => {
-      const { draft, pending, settled } = side.value
+      const { pending, settled } = side.value
+      const drafts = draftsOf(side.value)
       if (!pending || (await settled()) !== false) {
-        draft[way]()
+        drafts[way]()
       }
     }
 
@@ -200,12 +204,13 @@ export default {
         event.preventDefault()
       }
     }
-    const countIn = (which) => attempt(() => side.value.draft[which]())
+    const countIn = (which) => attempt(() => draftsOf(side.value)[which]())
     // Something typed in the panel of a side, also of one that is not open now, that nobody kept.
     const hasUnkept = () => sides.value.some((one) => one.side?.unkept?.())
     // The draft is on its way to the server a moment after each change: leaving within that moment asks first.
     const onLeave = (event) => {
-      const { draft, pending } = side.value || {}
+      const { pending } = side.value || {}
+      const draft = side.value && draftsOf(side.value)
       const isWaiting = Boolean(draft?.waiting)
       if (isWaiting) {
         draft.keep()
@@ -245,7 +250,7 @@ export default {
       removeEventListener('keydown', onKey)
       removeEventListener('beforeunload', onLeave)
     })
-    return { session, state, answer, sides, current, side, ready, open, opening, dialog, device, canvas, folded, foldTip, fresh, showPicked, isAsked, tour, showAround, tab, problem, goSide, chosen, openMade, leave, step, countIn, t }
+    return { session, state, answer, sides, current, side, ready, open, opening, dialog, device, canvas, folded, foldTip, fresh, showPicked, isAsked, tour, showAround, tab, problem, goSide, chosen, openMade, leave, step, countIn, draftsOf, t }
   },
 }
 </script>
@@ -258,7 +263,7 @@ export default {
     <div v-else-if="!sides.length" class="st-empty"><b>{{ problem || t('There is nothing here you may arrange.') }}</b><a class="btn" href="/">{{ t('Back') }}</a></div>
     <template v-else>
       <StudioBar :sides="sides" :current="current" :side="side" :open="open" :device="device" @leave="leave" @go="goSide" @ask="dialog = $event" @step="step" @look="side.looking = !side.looking" @device="device = $event" />
-      <div v-if="open && side.draft.elsewhere" class="st-elsewhere" role="alert"><span>{{ t('You went on with this in another window as well. Which one counts?') }}</span>
+      <div v-if="open && draftsOf(side).elsewhere" class="st-elsewhere" role="alert"><span>{{ t('You went on with this in another window as well. Which one counts?') }}</span>
         <button type="button" class="st-button" @click="countIn('takeOther')">{{ t('The other window') }}</button><button type="button" class="main st-button" @click="countIn('keepMine')">{{ t('This one') }}</button></div>
       <TourStrip v-if="open && tour.isOn && !side.looking" :tour="tour" :covered="isAsked" />
       <div class="st-work" :class="{folded, looking: side && side.looking}">
