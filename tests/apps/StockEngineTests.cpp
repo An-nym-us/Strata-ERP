@@ -17,6 +17,17 @@
 using namespace Strata;
 using namespace StockEngineWorld;
 
+namespace
+{
+	struct FRefuse
+	{
+		[[noreturn]] void operator()() const
+		{
+			throw FError("not this one");
+		}
+	};
+} // namespace
+
 // An app that tries something beside every line it is told of, and goes on when that is refused.
 struct FTLineTried : TModel<FTLineTried>
 {
@@ -27,8 +38,7 @@ struct FTLineTried : TModel<FTLineTried>
 	FRecordset TryBeside_Implementation(FSuper Super, FVals Vals)
 	{
 		const FRecordset Made = Super(Vals);
-		CHECK_ERROR("not this one", Env().Atomic([]
-		{ throw FError("not this one"); }));
+		CHECK_ERROR("not this one", Env().Atomic(FRefuse{}));
 		return Made;
 	}
 };
