@@ -70,11 +70,13 @@ export function beginPanel() {
 const KINDS = { form: 47, list: 48, kanban: 49, search: 50, calendar: 51, gantt: 52, graph: 53, pivot: 54 } // the client keeps what an action says
 // Opens a screen of orders the app ships as `xml`. `later`: the views that come after Studio's, given the screen with its changes;
 // `needs`: who needs what changes take away, given them; `refuses`: whether the server does not take these changes; `choices`: what else
-// it says of the buttons there can be (button_choices).
-export async function openPanel(xml, { kind = 'form', later = () => [], needs = () => [], refuses = () => false, choices = {} } = {}) {
+// it says of the buttons there can be (button_choices); `rights`: gives what it says of who may do what (who_may); `order`: what
+// the records of every model are sorted by.
+export async function openPanel(xml, { kind = 'form', later = () => [], needs = () => [], refuses = () => false, choices = {}, rights = () => null, order = '' } = {}) {
   forgetFields()
   viewsChanged()
   const shipped = parseXml(xml)
+  api.describe = async () => ({ order })
   api.action = async () => ({ id: KINDS[kind], name: 'Orders', res_model: 'order', view_mode: ['form', 'search'].includes(kind) ? [] : [kind], views: [], search_view_id: 3, domain: [], context: {} })
   api.model = async (model) => {
     const views = { form: { id: 5, arch: '<form/>' }, search: { id: 3, arch: '<search/>' }, [kind]: { id: 6, arch: xml } }
@@ -94,6 +96,7 @@ export async function openPanel(xml, { kind = 'form', later = () => [], needs = 
     },
     after: ([, wanted]) => JSON.stringify({ roles: {}, views: later(drawn(wanted)) }),
     needed_by: ([, wanted]) => JSON.stringify(needs(JSON.parse(wanted))),
+    who_may: () => JSON.stringify(rights()),
     work_on: () => JSON.stringify({ published: 1, content: [], draft: null, history: [], state: '', unsure: '' }),
     keep_draft: () => 'mark',
   }

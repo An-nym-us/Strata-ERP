@@ -2,8 +2,8 @@
 // their small pictures are in LookPicture.vue.
 import { isMany, precisionOf } from '@client/shared/format.js'
 import { t } from '@client/shared/texts.js'
-import { LOOKS } from './changes.js'
-import { parentsOf, placeOf } from './places.js'
+import { LOOKS, isAlways } from './changes.js'
+import { STEPS_ROW, parentsOf, placeOf } from './places.js'
 
 const ALL = ['form', 'lines', 'list', 'kanban']
 const READ = ['list', 'kanban'] // where a value is read and not typed
@@ -14,7 +14,8 @@ const isOf = (...types) => (field) => types.includes(field.type) && !field.file
 const isChoiceOf = (least, most) => (field) => field.type === 'selection' && (field.selection || []).length >= least && field.selection.length <= most
 
 // Each look the server takes (Settings in Changes.cpp), in the order they are offered. `on`: "form", "lines" (a column of the lines on
-// one), "list", "kanban" (a card) and "top", the bar at the top of a form; `seen`: nobody can type in it.
+// one), "list", "kanban" (a card) and "top", the bar at the top of a form or the second row of steps; `seen`: nobody can type in it. The
+// grip of a list is none of them: it is a switch for the whole list (RowOrder.vue).
 export const FIELD_LOOKS = [
   { widget: 'radio', fits: isChoiceOf(1, MOST_ROUND), on: ['form'] },
   { widget: 'priority', fits: isChoiceOf(2, MOST_STARS), on: ALL },
@@ -31,12 +32,13 @@ export const FIELD_LOOKS = [
 ].map((look) => ({ ...look, label: LOOKS[look.widget] }))
 
 const USUAL = { widget: '', label: () => t('As usual') }
+const gripLabel = () => t('A grip to drag the row by')
 
 // Where a field of a screen stands, as `on` has it; '' where its look is not chosen: on a search, or beside the card of a board.
 export function standsOn(arch, node) {
   const parent = parentsOf(arch).get(node)
   if (arch.tag === 'form') {
-    return placeOf(arch, node)?.lines ? 'lines' : parent?.tag === 'header' ? 'top' : 'form'
+    return placeOf(arch, node)?.lines ? 'lines' : parent?.tag === 'header' || parent?.attrs.name === STEPS_ROW ? 'top' : 'form'
   }
   return arch.tag === 'list' || (arch.tag === 'kanban' && parent !== arch) ? arch.tag : ''
 }
@@ -50,13 +52,12 @@ export function looksFor(field, place, now, shipped) {
   const isMissing = (widget) => widget && !offered.some((look) => look.widget === widget)
   return [
     ...(isMissing(shipped) ? [{ widget: shipped, label: () => t('As the app draws it'), own: true }] : []),
-    ...(isMissing(now) && now !== shipped ? [{ widget: now, label: LOOKS[now] }] : []),
+    ...(isMissing(now) && now !== shipped ? [{ widget: now, label: LOOKS[now] || gripLabel }] : []),
     ...offered,
   ]
 }
 
 const EXACTLY = [['second', t('With seconds')], ['minute', t('Without seconds')], ['hour', t('Without minutes')], ['day', t('The day alone')]]
-const isAlways = (value) => ['1', 'True', 'true'].includes(value)
 
 // How exact a moment can be shown there: [[value, words]], `shipped` being what its app says; none where that is not chosen: for what is typed, and for days left.
 export function exactnessFor(field, place, attrs, shipped) {

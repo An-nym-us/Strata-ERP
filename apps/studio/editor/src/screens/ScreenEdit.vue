@@ -15,12 +15,14 @@ import ButtonLook from './ButtonLook.vue'
 import ButtonWork from './ButtonWork.vue'
 import FieldLook from './FieldLook.vue'
 import FilterRules from './FilterRules.vue'
+import HiddenFrom from './HiddenFrom.vue'
 import LineColumns from './LineColumns.vue'
 import LinkLimit from './LinkLimit.vue'
 import OnlyWhen from './OnlyWhen.vue'
 import OwnActions from './OwnActions.vue'
 import ScreenSettings from './ScreenSettings.vue'
 import SearchPicked from './SearchPicked.vue'
+import WhoMay from './WhoMay.vue'
 import { partName, partsOf } from '@client/charts/measures.js'
 import { hiddenBy, isTouched, madeAs, remade, rolesAt, withAttribute, withRoles } from './changes.js'
 import { useChoosing } from './choosing.js'
@@ -31,7 +33,7 @@ import { stepsOfPicked } from './pointing.js'
 
 export default {
   name: 'ScreenEdit',
-  components: { ButtonLook, ButtonWork, FieldLook, FilterRules, LineColumns, LinkLimit, OnlyWhen, OwnActions, PanelPart, PanelPick, PanelRoles, PanelSwitch, PanelText, PickList, ScreenSettings, SearchPicked, StudioIcon },
+  components: { ButtonLook, ButtonWork, FieldLook, FilterRules, HiddenFrom, LineColumns, LinkLimit, OnlyWhen, OwnActions, PanelPart, PanelPick, PanelRoles, PanelSwitch, PanelText, PickList, ScreenSettings, SearchPicked, StudioIcon, WhoMay },
 
   setup(_props, { expose }) {
     expose({})
@@ -98,9 +100,10 @@ export default {
     onMounted(goToRoles)
     watch(() => screen.asksRole, goToRoles)
 
-    // One of those nobody sees was chosen: a part of a search is there again at once, of any other the panel says why it is hidden.
+    // One of those nobody sees was chosen: a part of a search and the messages of a form are there again at once, of any other the panel
+    // says why it is hidden.
     const showAgain = (home) => {
-      if (screen.kind === 'search') {
+      if (screen.kind === 'search' || home.tag === 'chatter') {
         screen.putBack(home)
       } else {
         choose(() => Object.assign(screen, { picked: home }))
@@ -184,10 +187,12 @@ export default {
     <PanelSwitch v-if="canSum" :model-value="Boolean(node.attrs.sum)" :label="t('Total under the column')" @update:model-value="sum" />
     <FieldLook />
     <ScreenSettings v-if="hasSettings" />
+    <WhoMay v-else-if="node === screen.arch" />
     <PanelPart v-if="asksRoles" :title="t('Who sees it')">
       <p v-if="screen.areGone(roles)" class="st-warning">{{ t('The roles this was kept to are not there any more, so nobody sees it. Choose others, or take them off.') }}</p>
       <p v-for="line in seen" :key="line" class="st-later"><StudioIcon name="lock" :size="15" /><span>{{ line }}</span></p>
       <PanelRoles ref="finder" :model-value="roles" :roles="screen.roles" :hint="t('Everybody the app shows it to. If you add roles, only those of them who have one of the roles still see it.')" @update:model-value="setRoles" />
+      <HiddenFrom v-if="!screen.picked.lines" :key="keyOf(screen.picked)" />
     </PanelPart>
     <footer class="st-acts">
       <button v-for="step in steps" :key="step.key" type="button" class="st-button" :disabled="step.off" @click="step.run()"><StudioIcon :name="step.icon" />{{ step.label }}</button>

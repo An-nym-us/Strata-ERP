@@ -87,7 +87,8 @@ namespace Studio
 	// Whether a form has a box of smart buttons of its own.
 	bool HasBox(const std::string& Arch);
 
-	// Whether a form shows the messages of its record, where a letter is written.
+	// Whether a form shows the messages of its record beside it, where a letter is written. Those in a tab do not count: the engine takes
+	// a button that writes only where they are the form's own child.
 	bool HasMessages(const std::string& Arch);
 
 	// Whether every button that asks for this role beside the app's is the form's own and stands right in this element, an XPath's step.

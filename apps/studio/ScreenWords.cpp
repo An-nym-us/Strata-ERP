@@ -98,6 +98,7 @@ namespace
 			{"separator", LOCTEXT("LostHeading", "a heading")},
 			{"filter", LOCTEXT("LostFilter", "a filter")},
 			{"p", LOCTEXT("LostWords", "a paragraph")},
+			{"chatter", LOCTEXT("LostMessages", "the messages and activities")},
 		};
 		const auto Found = std::ranges::find(Kinds, Tag, &std::pair<std::string_view, FLocText>::first);
 		return Found == Kinds.end() ? LOCTEXT("LostPart", "a part of the screen").ToString() : Found->second.ToString();

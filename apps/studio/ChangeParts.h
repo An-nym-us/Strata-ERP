@@ -30,6 +30,10 @@ namespace Studio
 	std::string MoveOf(const FDocument& Change);
 	std::string RoleSettingOf(const FDocument& Change);
 
+	// The number people change when they put rows in order by dragging them, and whether a change makes a column the grip for that.
+	inline constexpr std::string_view OrderField = "sequence";
+	bool IsGrip(const FDocument& Change);
+
 	// What is so only at times, and the bar over the columns of a board (ScreenRules.cpp). Which fields there are, and what each can be
 	// asked, RequireScreenRules says.
 	std::string WhenOf(const FDocument& Change);

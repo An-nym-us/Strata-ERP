@@ -514,7 +514,7 @@ async function panelOfScreen() {
   const [, template] = /<template>([\s\S]*)<\/template>/u.exec(source('screens/ScreenEdit.vue'))
   const render = compile(template.replace('v-model="find"', '')) // which asks for a real input
   const drawn = await partOf(new URL('../../apps/studio/editor/src/screens/ScreenEdit.vue', import.meta.url).href, { ...Object.fromEntries(parts.map((name) => [`../kit/${name}.vue`, moduleOf('export default {}')])), './ButtonWork.vue': moduleOf('export default {}'), '../kit/own-side.js': openSide, vue, '@client/shared/texts.js': texts, '@client/charts/measures.js': real('charts/measures.js') })
-  const panel = { ...drawn, render, components: Object.fromEntries(['ButtonLook', 'ButtonWork', 'FieldLook', 'FilterRules', 'LineColumns', 'LinkLimit', 'OnlyWhen', 'OwnActions', 'ScreenSettings', 'SearchPicked'].map((name) => [name, () => ''])) }
+  const panel = { ...drawn, render, components: Object.fromEntries(['ButtonLook', 'ButtonWork', 'FieldLook', 'FilterRules', 'HiddenFrom', 'LineColumns', 'LinkLimit', 'OnlyWhen', 'OwnActions', 'ScreenSettings', 'SearchPicked', 'WhoMay'].map((name) => [name, () => ''])) }
   return (screen) => {
     globalThis.side = screen
     const app = createApp(panel)
@@ -1790,7 +1790,7 @@ const partStubs = () => boardStubs({
   ...Object.fromEntries(PARTS.map((name) => [`../${name}.vue`, PLAIN_PART])),
   '../screens/FilterRules.vue': moduleOf("export default { inheritAttrs: false, props: { model: String }, render() { return 'The rules of ' + this.model } }"),
   '../kit/PickList.vue': moduleOf("export default { props: { things: Array }, emits: ['pick'], render() { return 'Choose: ' + this.things.map((one) => one.label).join(', ') } }"),
-  ...Object.fromEntries(['./TakeDashboard.vue', './NumberTile.vue', './RecordsTile.vue', './OnlyWhen.vue', './ButtonLook.vue', './FieldLook.vue', './LineColumns.vue', './LinkLimit.vue', './OwnActions.vue', './ScreenSettings.vue', './SearchPicked.vue'].map((name) => [name, moduleOf('export default { render: () => null }')])),
+  ...Object.fromEntries(['./TakeDashboard.vue', './NumberTile.vue', './RecordsTile.vue', './OnlyWhen.vue', './ButtonLook.vue', './FieldLook.vue', './HiddenFrom.vue', './LineColumns.vue', './LinkLimit.vue', './OwnActions.vue', './ScreenSettings.vue', './SearchPicked.vue', './WhoMay.vue'].map((name) => [name, moduleOf('export default { render: () => null }')])),
 })
 async function partOfBoard(name) {
   await loadScreens()

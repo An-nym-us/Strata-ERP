@@ -4,7 +4,7 @@
 import { walk } from '@client/views/xml.js'
 import { added, isCount, newName, rolesLast, withoutIdle } from './changes.js'
 import { siteOnPaper } from './paper.js'
-import { filterAttrs, holdsIn, isMade, isPaper, parentsOf, placeOf, searchList, tagOf } from './places.js'
+import { STEPS_ROW, filterAttrs, holdsIn, isMade, isPaper, isSteps, parentsOf, placeOf, searchList, tagOf } from './places.js'
 
 // A new element as if it stood on the screen already. `more`: attributes it starts with.
 export const asNode = (element, more = {}) => ({ ...element, attrs: { name: element.name, ...more, ...filterAttrs(element), ...(element.does === 'linked' ? { class: 'oe_stat_button' } : {}) }, children: [] })
@@ -56,8 +56,23 @@ function firstIn(screen, holder) {
   return [node.children.some((child) => child.tag && !isMade(child)) ? 'first' : 'inside', screen.homeOf(node)]
 }
 
+// Where a second bar of steps goes: into a row of its own, a group under the bar at the top, which writes the field's name before it. Null
+// while there is no first one.
+function stepsRow(screen, node) {
+  if (!isSteps(node)) {
+    return null
+  }
+  const parents = parentsOf(screen.arch)
+  const first = walk(screen.arch, ['field']).find((one) => isSteps(one) && parents.get(one)?.tag === 'header')
+  return first ? { holder: { tag: 'group', name: STEPS_ROW }, where: 'after', at: screen.homeOf(parents.get(first)) } : null
+}
+
 // The same as { where, at }, with the `holder` that has to be made there first; `at` is null where there is no place at all.
 export function siteFor(screen, element, more = {}) {
+  const row = stepsRow(screen, asNode(element, more))
+  if (row) {
+    return row
+  }
   const [where, at] = placeFor(screen, element, more)
   const holder = !at && HOLDERS[element.tag] ? HOLDERS[element.tag](screen, element, more) : null
   if (!holder) {
