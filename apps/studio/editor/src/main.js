@@ -18,6 +18,7 @@ import './screens/when.css'
 import './screens/canvas.css'
 import './screens/columns.css'
 import './screens/looks.css'
+import './screens/labels.css'
 import './studio.css'
 
 applyDebugAddress() // the tab remembers it, so it comes along from the ERP

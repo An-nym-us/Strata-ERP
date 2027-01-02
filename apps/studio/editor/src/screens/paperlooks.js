@@ -21,6 +21,11 @@ const withOwn = (choices, value, called) => (!value || choices.some(([one]) => o
 export const paperChoices = (value) => [['', t('As the company has it')], ...withOwn(PAPERS, value, calledPaper)]
 export const marginChoices = (value) => [['', t('As usual')], ...withOwn([['10x10', t('Narrow')], ['20x20', t('Medium')], ['30x25', t('Wide')]], value, (own) => t('{0} millimetres at the sides', own.split('x')[0]))]
 
+// How large one label of a sheet is (labelSheet in sheet.js), to the millimetre one can measure.
+export const labelInWords = ({ wide, high }) => t('{0} x {1} mm', Math.round(wide), Math.round(high))
+// How a sheet of labels is divided, by the attribute of its view: "4x12".
+export const calledSheet = (labels) => t('{0} x {1}', ...labels.split('x'))
+
 // How wide a column is, in hundredths of its table, and a QR code, in millimetres.
 const SHARES = ['5', '10', '15', '20', '25', '30', '40', '50', '60', '70', '80']
 const inPercent = (value) => t('{0} percent', value)

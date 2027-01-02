@@ -220,6 +220,20 @@ int64_t FStudioVersion::PutOut(int64_t Thing, const FRecordset& Version, std::st
 {
 	CheckContent(Thing, Arrangement);
 	PutInPlace(Thing, Arrangement);
+	return MakeNewest(Thing, Version, Arrangement, Words, FValue::Ref(Env().Uid()));
+}
+
+void FStudioVersion::NoteOutside(int64_t Thing, std::string_view Arrangement, std::string_view Words)
+{
+	const FRecordset Current = PublishedOf(Thing);
+	if (Current.IsEmpty() || Studio::Parsed(Current.Get("content").AsStr()) != Studio::Parsed(Arrangement))
+	{
+		MakeNewest(Thing, Env().Sudo()[Model()], Arrangement, Words, FValue()); // access: RequireEditor, which whoever calls this asked
+	}
+}
+
+int64_t FStudioVersion::MakeNewest(int64_t Thing, const FRecordset& Version, std::string_view Arrangement, std::string_view Words, const FValue& Author)
+{
 	const FRecordset Current = PublishedOf(Thing);
 	const int64_t Next = (Current.IsEmpty() ? 0 : Current.Get("number").AsInt()) + 1;
 	Base::Write(Current, Env().Vals({{"state", "past"}}));
@@ -228,7 +242,7 @@ int64_t FStudioVersion::PutOut(int64_t Thing, const FRecordset& Version, std::st
 	if (Version.IsEmpty())
 	{
 		Values.Set(ThingField(), FValue::Ref(Thing));
-		Values.Set("author_id", FValue::Ref(Env().Uid()));
+		Values.Set("author_id", Author);
 		Written = Base::Create(Version, Values).Id();
 	}
 	else

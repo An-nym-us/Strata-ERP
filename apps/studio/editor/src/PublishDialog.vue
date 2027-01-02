@@ -36,6 +36,9 @@ export default {
     // All that is published goes: one line says it, with what that means for people, and not one for each change.
     const shippedAgain = computed(() => (isAllPutBack(side.draft) ? takenOff(side, side.draft.published.content) : null))
     const sentences = computed(() => (shippedAgain.value ? [side.draft.unsure, t('Everything put back as shipped')].filter(Boolean) : side.sentences()))
+    // What changes of each thing that is published, where that is more than one.
+    const parts = computed(() => (side.sentenceParts?.() || [{ label: '', sentences: sentences.value }]).map((part, at) => (shippedAgain.value && !at ? { ...part, sentences: sentences.value } : part)))
+    const drafts = side.drafts || side.draft // that of the side, or it and another one beside it
     onMounted(async () => {
       await attempt(() => side.settled && side.settled())
       looks.value = (await attempt(() => side.toLookAt && side.toLookAt())) || []
@@ -62,22 +65,22 @@ export default {
       if (said) {
         notify(said, 'ok')
       }
-      if (said || side.draft.elsewhere) {
+      if (said || drafts.elsewhere) {
         emit('close')
       }
     }
     const publish = (over) =>
       !stops.value &&
       run(async () => {
-        const number = await side.draft.publish(note.value.trim(), over)
+        const number = await drafts.publish(note.value.trim(), over)
         return number !== false && (side.published ? side.published() : t('Published. Everybody sees it now.'))
       })
     const drop = async () => {
       if (await sure(t('Throw the draft away? What you changed since the last time it was published is gone.'), t('Throw it away'), true)) {
-        await run(async () => (await side.draft.drop()) !== false && t('The draft is gone. Nothing changed for anybody.'))
+        await run(async () => (await drafts.drop()) !== false && t('The draft is gone. Nothing changed for anybody.'))
       }
     }
-    return { side, note, busy, settled, looks, showsAll, shown, needs, stops, done, shippedAgain, sentences, lookAt, publish, drop, t }
+    return { side, drafts, note, busy, settled, looks, showsAll, shown, needs, stops, done, shippedAgain, sentences, parts, lookAt, publish, drop, t }
   },
 }
 </script>
@@ -91,14 +94,17 @@ export default {
     </template>
   </DialogBox>
   <DialogBox v-else :title="t('Review and publish')" :busy="busy" @close="$emit('close')">
-    <p v-if="side.draft.overtaken" class="st-warning">{{ t('{0} published a newer version while you were working. Publishing yours puts it in the place of theirs, which stays in the history.', side.draft.history[0] ? side.draft.history[0].author : t('Somebody')) }}</p>
+    <p v-if="drafts.overtaken" class="st-warning">{{ t('{0} published a newer version while you were working. Publishing yours puts it in the place of theirs, which stays in the history.', drafts.history[0] ? drafts.history[0].author : t('Somebody')) }}</p>
     <template v-if="looks.length">
       <p class="st-hint">{{ t('Worth a look first:') }}</p>
       <ul class="st-changes"><li v-for="(one, at) in shown" :key="at"><button v-if="one.go" type="button" class="st-choice" @click="lookAt(one)"><StudioIcon :name="one.icon" /><span>{{ one.said }}</span></button><template v-else><StudioIcon :name="one.icon" /><span>{{ one.said }}</span></template></li>
         <li v-if="shown.length < looks.length"><button type="button" class="st-button" @click="showsAll = true">{{ t('and {0} more', looks.length - shown.length) }}</button></li></ul>
       <p class="st-hint">{{ t('What changes:') }}</p>
     </template>
-    <ul class="st-changes"><li v-for="sentence in sentences" :key="sentence"><StudioIcon name="tick" />{{ sentence }}</li></ul>
+    <template v-for="part in parts" :key="part.label">
+      <h4 v-if="part.label">{{ part.label }}</h4>
+      <ul class="st-changes"><li v-for="sentence in part.sentences" :key="sentence"><StudioIcon name="tick" />{{ sentence }}</li></ul>
+    </template>
     <TakenOff v-if="shippedAgain" :told="shippedAgain" />
     <template v-if="needs.length">
       <p class="st-hint">{{ stops ? t('This cannot be published yet. Show again what has to stay:') : t('It is still needed:') }}</p>
@@ -108,7 +114,7 @@ export default {
     <p class="st-hint">{{ side.whenSeen && side.whenSeen() || t('Everybody sees it as soon as it is published.') }} {{ t('The version before it can be brought back from the history.') }}</p>
     <template #foot>
       <button type="button" class="btn" :disabled="busy || !settled" @click="drop">{{ t('Throw the draft away') }}</button>
-      <button type="button" class="btn primary" :disabled="busy || !settled || stops" @click="publish(side.draft.overtaken)">{{ side.draft.overtaken ? t('Publish mine over it') : t('Publish') }}</button>
+      <button type="button" class="btn primary" :disabled="busy || !settled || stops" @click="publish(drafts.overtaken)">{{ drafts.overtaken ? t('Publish mine over it') : t('Publish') }}</button>
     </template>
   </DialogBox>
 </template>

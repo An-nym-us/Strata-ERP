@@ -742,7 +742,7 @@ namespace
 		// A document made in Studio that nobody can print yet.
 		[[nodiscard]] st_id Made(const char* Name) const
 		{
-			const FRemote Got = Ask(Admin, "make_printed_document", FJsonDoc::array({"sale.order", Name}));
+			const FRemote Got = Ask(Admin, "make_printed_document", FJsonDoc::array({"sale.order", Name, ""}));
 			CHECK_EQ(Got.Error(), std::string());
 			return Got.Status == 200 ? Got.Body["result"].get<st_id>() : 0;
 		}

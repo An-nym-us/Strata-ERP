@@ -2,6 +2,7 @@
 #include "Apps.h"
 #include "Automation.h"
 #include "Buttons.h"
+#include "CompanyPaper.h"
 #include "Dashboard.h"
 #include "Editor.h"
 #include "Layer.h"
@@ -20,6 +21,7 @@ using namespace Strata;
 STRATA_APP()
 {
 	App.Register<FStudioVersion, FStudioScreen, FStudioButton, FStudioView, FStudioModule, FStudioRoleName, FStudioNotice, FStudioSide, FStudioNeed>();
+	App.Register<FStudioCompanyPaper>();
 	App.Register<FStudioApp, FStudioAppVersion, FStudioEntry, FStudioMenu, FStudioRole>();
 	App.Register<FStudioAction, FStudioActionVersion, FStudioActionRole>();
 	App.Register<FStudioDashboard, FStudioDashboardVersion>();

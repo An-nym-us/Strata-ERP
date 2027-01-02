@@ -219,9 +219,10 @@ namespace
 			}
 			return Out;
 		}
-		FRemote Make(const std::string& Name, const char* Model = "sale.order") const
+		// `Sheet`: the labels of a new sheet, as the window asks for them, "" for a letter.
+		FRemote Make(const std::string& Name, const char* Model = "sale.order", const std::string& Sheet = "") const
 		{
-			return Ask(Admin, "make_printed_document", FJsonDoc::array({Model, Name}));
+			return Ask(Admin, "make_printed_document", FJsonDoc::array({Model, Name, Sheet}));
 		}
 		[[nodiscard]] st_id Made(const std::string& Name) const
 		{
@@ -787,7 +788,7 @@ namespace
 			const Server::FHeaders Manager = LogIn("eva", EvaPw);
 			const Server::FHeaders Nobody = LogIn("nia", NiaPw);
 			const std::map<std::string, std::string> Before = Everything::WholeDatabase();
-			const std::vector<std::pair<std::string, FJsonDoc>> Calls{{"printed_documents", FJsonDoc::array({"sale.order"})}, {"make_printed_document", FJsonDoc::array({"sale.order", "Mine"})}, {"copy_printed_document", FJsonDoc::array({World.Paper, "Mine"})}, {"drop_printed_document", FJsonDoc::array({Note})}};
+			const std::vector<std::pair<std::string, FJsonDoc>> Calls{{"printed_documents", FJsonDoc::array({"sale.order"})}, {"make_printed_document", FJsonDoc::array({"sale.order", "Mine", ""})}, {"copy_printed_document", FJsonDoc::array({World.Paper, "Mine"})}, {"drop_printed_document", FJsonDoc::array({Note})}};
 			for (const auto& [Method, Arguments] : Calls)
 			{
 				for (const Server::FHeaders& Who : {World.Seller, Manager, Nobody})
@@ -800,7 +801,7 @@ namespace
 			CHECK_EQ(Everything::Differences(Before, Everything::WholeDatabase()), std::string());
 			// Ada looks after the settings and sells nothing: orders, and what is printed of them, are not there for her.
 			CHECK_EQ(World.Listed(World.Ada), std::string());
-			CHECK_EQ(World.Ask(World.Ada, "make_printed_document", FJsonDoc::array({"sale.order", "Hers"})).Status, 404);
+			CHECK_EQ(World.Ask(World.Ada, "make_printed_document", FJsonDoc::array({"sale.order", "Hers", ""})).Status, 404);
 			CHECK_EQ(World.Ask(World.Ada, "copy_printed_document", FJsonDoc::array({World.Paper, "Hers"})).Status, 404);
 			CHECK_EQ(World.Listed(World.Admin), std::string("Quotation / Order (app), Note (own, unpublished)"));
 		});
@@ -963,8 +964,74 @@ namespace
 		});
 	}
 
+	void LabelTests()
+	{
+		Run("studio paper: a sheet of labels is divided anew, and what no label can be is refused when it is kept", []
+		{
+			const FPaperWorld World;
+			const st_id Sheet = FPaperWorld::Shipped(R"(<document string="Tag" labels="4x7"><title><field name="name"/></title><field name="note"/></document>)");
+			const auto Whole = [](const char* Attribute, const std::string& Value)
+			{ return SetAttribute(InDocument(), Attribute, Value); };
+			const FJsonDoc Roll = FJsonDoc::array({Whole("labels", "1x1"), Whole("paper", "57x32"), SetAttribute(FieldAt("note"), "class", "large")});
+			CHECK_EQ(World.Publish(World.Admin, Roll, 0, "", Sheet), 1);
+			CHECK_EQ(World.Printed(Sheet), std::string("O-own\nTerms and conditions: Net 30 days\n"));
+			for (const char* Wrong : {"0x1", "11x1", "1x41", "04x7", "4 x 7", "4x7x2"})
+			{
+				CHECK_EQ(Wrong + World.Refusal(FJsonDoc::array({Whole("labels", Wrong)}), Sheet), std::string(Wrong) + NoChange);
+			}
+			CHECK_EQ(World.Refusal(FJsonDoc::array({Whole("labels", "4x1"), Whole("paper", "57x32")}), Sheet), std::string("On a label this small no line has room. Take at least 15 by 8 millimetres."));
+			CHECK_EQ(World.Refusal(FJsonDoc::array({NewTable({"name"})}), Sheet), std::string("A label has no room for a table."));
+			CHECK_EQ(World.Refusal(FJsonDoc::array({Whole("address", "partner_id")}), Sheet), std::string("A label is written to nobody."));
+			CHECK(Has(World.Refusal(FJsonDoc::array({Whole("copies", "amount")}), Sheet), "is no whole number, so it cannot say how many are printed."));
+			const std::string NoLabels = "This is a letter, not a sheet of labels.";
+			CHECK_EQ(World.Refusal(FJsonDoc::array({Whole("labels", "")}), Sheet), NoLabels);
+			CHECK_EQ(World.Refusal(FJsonDoc::array({Whole("labels", "4x7")})), NoLabels);
+			CHECK_EQ(World.Refusal(FJsonDoc::array({SetAttribute(FieldAt("note"), "class", "large")})), NoLabels);
+		});
+
+		Run("studio paper: a new sheet of labels begins with its title, and a copy of one is divided as it", []
+		{
+			const FPaperWorld World;
+			const FRemote Tags = World.Make("Tags", "sale.order", R"({"across": 4, "down": 12})");
+			CHECK_EQ(Tags.Error(), std::string());
+			const st_id Made = Tags.Status == 200 ? Tags.Body["result"].get<st_id>() : 0;
+			CHECK_EQ(FPaperWorld::ArchOf(Made), std::string(R"(<document string="Tags" labels="4x12"><title><field name="name"/></title></document>)"));
+			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array(), 0, "", Made), 1);
+			const st_id Copy = World.Copied(Made, "More tags");
+			CHECK(Has(FPaperWorld::ArchOf(Copy), "labels=\"4x12\""));
+			CHECK_EQ(World.Make("Tags", "sale.order", R"({"across": 4, "down": 1, "paper": [57, 32]})").Error(), std::string("On a label this small no line has room. Take at least 15 by 8 millimetres."));
+			for (const char* Wrong : {R"({"across": 4, "down": 12, "gap": 1})", R"({"across": 0, "down": 12})", R"({"across": 4})", R"({"across": 1, "down": 1, "paper": [57]})"})
+			{
+				CHECK_EQ(Wrong + World.Make("Tags", "sale.order", Wrong).Error(), std::string(Wrong) + NoChange);
+			}
+		});
+
+		Run("studio paper: the labels a window prints stand with the records it is opened for, and can be arranged", []
+		{
+			const FPaperWorld World({"sale", "stock", "studio"});
+			const FRemote Got = World.Ask(World.Admin, "printed_documents", FJsonDoc::array({"product.product"}));
+			CHECK_EQ(Got.Error(), std::string());
+			std::string Sheets;
+			st_id Small = 0;
+			const FJsonDoc Listed = FJsonDoc::parse(Got.Body["result"].get<std::string>());
+			for (const FJsonDoc& One : Listed)
+			{
+				if (One.at("model") == "product.label.layout.line")
+				{
+					Sheets += One.at("labels").get<std::string>() + " ";
+					Small = One.at("view").get<st_id>();
+				}
+			}
+			CHECK_EQ(Sheets, std::string("1x1 2x7 4x7 4x12 4x12 "));
+			CHECK_EQ(World.Publish(World.Admin, FJsonDoc::array({NewWords("Handle with care")}), 0, "", Small), 1);
+			CHECK(!Has(World.Listed(World.Ada, "product.product"), "Labels")); // who may not read what the window asks is told of none
+			CHECK_EQ(World.Make("Mine", "product.label.layout.line", R"({"across": 4, "down": 12})").Status, 404);
+		});
+	}
+
 	void AppsStudioPaperTestsEach()
 	{
+		LabelTests();
 		CopiedDocumentTests();
 		LookTests();
 		ArrangingTests();

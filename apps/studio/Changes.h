@@ -92,7 +92,8 @@ namespace Studio
 	// and "p" (words), and those of WrittenParts: headings, lists, a line and the end of a page. What can be done with them is another list,
 	// in PaperChanges.cpp. "move" and "roles" are as above, "remove" takes every part but the whole, "set" takes what stands in Settings
 	// there: of the whole "address" and its paper, of a part its heading, how it is written, its size, side and colours, of a column its
-	// width and its sum, of a list the order and the grouping of the lines. Beside them:
+	// width and its sum, of a list the order and the grouping of the lines. Of a sheet of labels they are "labels" ("4x12"), "paper" (of a
+	// roll, "57x32") and "copies" (the whole number of the record that says how many), and of a field there "class" ("large"). Beside them:
 	//   {"do": "add", "new": {"tag": "p", "name": "studio_k3f9", "text": "Thank you.", "as": "h2"}, ...}     words; "as": what else than a
 	//       paragraph they are, "h1", "h2", "h3", or "ul" and "ol" with a point for each line
 	//   {"do": "add", "new": {"tag": "p", "name": "studio_k3f9", "runs": [{"text": "Dear "}, {"field": "partner_id", "bold": true}]}, ...}

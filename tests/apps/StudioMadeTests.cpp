@@ -49,7 +49,7 @@ namespace
 		int64_t Sales = 0, Rentals = 0, Figures = 0;
 
 		FMadeWorld()
-			: Note(NumberIn(Ask(Admin, "make_printed_document", FJsonDoc::array({"sale.order", "Note"})))),
+			: Note(NumberIn(Ask(Admin, "make_printed_document", FJsonDoc::array({"sale.order", "Note", ""})))),
 			  Sales(NumberIn(CallOf(Admin, "studio.app", "begin_app", {Called("sale.menu_sale_root")}))),
 			  Rentals(NumberIn(CallOf(Admin, "studio.app", "make_app", {OwnApp("Rentals").dump()}))),
 			  Figures(NumberIn(CallOf(Admin, "studio.dashboard", "make_dashboard", {Board("Figures").dump()})))

@@ -116,14 +116,17 @@ struct FStudioScreen : Strata::TModel<FStudioScreen>
 	std::string Written_Implementation(int64_t View, std::string_view Changes);
 
 	// The printed documents of a model, as JSON: [{"view", "name", "own": whether it was made in Studio, "published": whether an
-	// app ships it or it was ever published, so that a button can print it, "offered": whether the Print menu shows it}], those of the apps
-	// and those made here, also the ones nobody published yet. Empty where the caller may not read the model, as where there is none.
+	// app ships it or it was ever published, so that a button can print it, "offered": whether the Print menu shows it, "model": whose
+	// records it prints, "labels": "4x12" for a sheet of labels, "" for a letter}], those of the apps and those made here, also the ones
+	// nobody published yet. Then those a window prints that asks something about such records, which say another "model". Empty where the
+	// caller may not read the model, as where there is none.
 	STRATA_METHOD("printed_documents", Documents)
 	std::string Documents_Implementation(std::string_view Model);
 	// Makes a document of that name for a model and gives the number of its view, to be arranged like any other. Nobody finds it in
-	// the Print menu until it is published.
+	// the Print menu until it is published. `Sheet`: empty for a letter, else how a sheet of labels is divided, {"across": 4, "down": 12,
+	// "paper": [57, 32]}, the last in millimetres and only for a roll (LabelSheets.h).
 	STRATA_METHOD("make_printed_document", MakeDocument)
-	int64_t MakeDocument_Implementation(std::string_view Model, std::string_view Name);
+	int64_t MakeDocument_Implementation(std::string_view Model, std::string_view Name, std::string_view Sheet);
 	// Makes a document of that name out of another one, an app's or Studio's, as it is published: with what every app and Studio changed
 	// on it, and the roles of its parts. It stands by itself then (CopiedDocuments.h).
 	STRATA_METHOD("copy_printed_document", CopyDocument)

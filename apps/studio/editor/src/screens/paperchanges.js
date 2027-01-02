@@ -86,7 +86,7 @@ const UPRIGHT = { portrait: () => t('The paper is upright'), landscape: () => t(
 const orderWords = (value, fields) => orderOf(value).map(({ name, down }) => (down ? t('{0}, backwards', calledAlong(name, fields)) : calledAlong(name, fields))).join(t(' and then '))
 
 // What is set of a part, by the attribute: a sentence from what the part is called and the value. `fields`: of the document's records,
-// `inLines`: of those of the table it is about.
+// `inLines`: of those of the table it is about; `isLabels`: whether the document is a sheet of labels.
 const SET = {
   nolabel: (name, value) => (value ? t('{0} without its heading', name) : t('{0} with its heading', name)),
   widget: (name, value) => t('{0} written {1}', name, WRITTEN[value]()),
@@ -98,10 +98,12 @@ const SET = {
   size: (name, value) => t('{0} in this size: {1}', name, sizeWords()[value || 'normal']),
   color: (name, value) => (value ? t('{0} in {1}', name, calledColor(value)) : t('{0} in the usual colour', name)),
   ground: (name, value) => (value ? t('{0} on {1}', name, calledColor(value)) : t('{0} on white', name)),
-  class: (name, value) => (value ? t('{0} are sums at the right', name) : t('{0} are facts side by side', name)),
+  class: (name, value, { isField }) => (isField ? (value ? t('{0} in large letters', name) : t('{0} in the usual letters', name)) : value ? t('{0} are sums at the right', name) : t('{0} are facts side by side', name)),
   default_order: (name, value, { inLines }) => (value ? t('The lines of {0} go by {1}', name, orderWords(value, inLines)) : t('The lines of {0} are in their usual order', name)),
   default_group_by: (name, value, { inLines }) => (value ? t('The lines of {0} stand together by {1}', name, calledAlong(value, inLines)) : t('The lines of {0} do not stand together any more', name)),
-  paper: (_name, value) => (value ? t('Printed on {0}', calledPaper(value)) : t('Printed on the paper of the company')),
+  paper: (_name, value, { isLabels }) => (value ? (isLabels ? t('Printed on a roll of labels, {0} by {1} millimetres', ...value.split('x')) : t('Printed on {0}', calledPaper(value))) : t('Printed on the paper of the company')),
+  labels: (_name, value) => t('{0} labels beside each other, {1} below each other', ...value.split('x')),
+  copies: (_name, value, { fields }) => (value ? t('As many of each as "{0}" says', calledAlong(value, fields)) : t('One of each')),
   orientation: (_name, value) => UPRIGHT[value](),
   margins: (_name, value) => (value ? t('{0} millimetres stay free at the sides, {1} above and below', ...value.split('x')) : t('As much stays free round it as usual')),
   bare: (_name, value) => (value ? t('Printed without the head and the foot of the company') : t('Printed with the head and the foot of the company')),
@@ -123,6 +125,6 @@ export const saidOnPaper = ({ call, tableOf, fields, linesOf, nameOf, shipped })
   },
   set: (one) => {
     const { attribute, value, what } = one
-    return SET[attribute] ? SET[attribute](call(what), value, { fields, inLines: what.tag === 'list' ? linesOf(what) : {}, isColumn: Boolean(tableOf(what)) }) : usual.set(one)
+    return SET[attribute] ? SET[attribute](call(what), value, { fields, inLines: what.tag === 'list' ? linesOf(what) : {}, isColumn: Boolean(tableOf(what)), isField: what.tag === 'field', isLabels: Boolean(shipped.attrs.labels) }) : usual.set(one)
   },
 })

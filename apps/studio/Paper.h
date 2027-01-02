@@ -36,7 +36,8 @@ namespace Studio
 	std::string TitleOfDocument(const Strata::FRecordset& Document);
 
 	// Refuses a document with something in it that would not be printed as it is meant: a part in the wrong place, a condition that is
-	// not looked at, a way of writing that does not suit the field. What was so in `Shipped`, the XML without the changes, is the
+	// not looked at, a way of writing that does not suit the field, on a sheet of labels what no label has room for, and a letter that is to
+	// be such a sheet or the other way round. What was so in `Shipped`, the XML without the changes, is the
 	// app's and is let be. That it is written to a contact, the engine asks itself. `Holder`: any records of the model, or none.
 	void RequirePrinted(const Strata::FRecordset& Holder, const std::string& Shipped, const std::string& Arch);
 

@@ -10,7 +10,7 @@ import { calledAlong, isPath, isTotals } from './paper.js'
 import { isOffMenu, menuSaid, saidApart, saidOnPaper, shortened, withoutGone } from './paperchanges.js'
 import { codeOf, isTable, parentsOf } from './places.js'
 import { WORDED, isPoints, plainWords, runsOf } from './runs.js'
-import { sheetReader } from './sheet.js'
+import { sheetReader, usualPaper } from './sheet.js'
 
 // What the panel calls a part that is no field, and its picture.
 function kindOfPart(node) {
@@ -51,8 +51,11 @@ export function documentsOf(screen, call) {
 
   const documents = reactive({
     // [{ view, name, own, published: whether an app ships it or a version of it was published, offered: whether it stands in the Print
-    // menu }], null where there are no records to print
+    // menu, model: whose records it prints, labels: how its sheet is divided, "4x12", '' for a letter }], null where there are no
+    // records to print
     list: null,
+    // Whether it prints records of another model than the menu opens: those a window makes that is opened for one of these.
+    isOfWindow: computed(() => screen.kind === 'document' && screen.model !== screen.action?.res_model),
     // The document that is arranged now.
     current: computed(() => (screen.kind === 'document' && documents.list?.find((one) => one.view === screen.draft.thing)) || null),
     // It stands nowhere yet though nobody took it out of the Print menu here: it was not published, or was put aside elsewhere. Publishing
@@ -65,8 +68,25 @@ export function documentsOf(screen, call) {
     async learn(model, isKept = true) {
       documents.list = isKept ? JSON.parse(await call('printed_documents', [model])) : null
     },
-    // Makes one that begins with its title, or a copy of the one that is open, and goes to it.
-    make: async (name) => goTo(await call('make_printed_document', [screen.model, name])),
+    // Whose records a document of this list prints, and their fields: { model, fields }. `usual`: the model of the menu, and `known`: its
+    // fields. The records a window makes have others.
+    async recordsOf(view, usual, known) {
+      const one = documents.list?.find((row) => row.view === view)
+      if (!one) {
+        throw new Error(t('This document is not there any more.'))
+      }
+      const isUsual = !one.model || one.model === usual
+      return isUsual ? { model: usual, fields: known } : { model: one.model, fields: Object.fromEntries((await fieldsOf(one.model)).map((field) => [field.name, field])) }
+    },
+    // Makes one that begins with its title, or a copy of the one that is open, and goes to it. `sheet`: of a sheet of labels how it is
+    // divided, { across, down, paper: of a roll its two sides }, null for a letter.
+    make: async (name, sheet = null) => goTo(await call('make_printed_document', [screen.action.res_model, name, sheet ? JSON.stringify(sheet) : ''])),
+    // The paper of the company the person works in: { sides, isKnown } (usualPaper).
+    async paperNow() {
+      const fields = ['paper_format', 'paper_width', 'paper_height']
+      const { records } = await ask('res.company', 'read', { ids: [session.user.allowed_company_ids[0]], fields })
+      return usualPaper(records[0] || {})
+    },
     copy: async (name) => goTo(await call('copy_printed_document', [screen.draft.thing, name])),
     async drop() {
       const { draft } = screen
@@ -84,7 +104,7 @@ export function documentsOf(screen, call) {
     begin: () => (reader = sheetReader(ask, fieldsOf)),
     // What is drawn beside the view itself: the values, the head of the page and its foot.
     async sheetOf(arch, shipped, model, fields, record) {
-      const [sheet, around] = await Promise.all([reader.read([arch, shipped], model, fields, record), reader.around(arch, record, session.user?.allowed_company_ids?.[0] || 0)])
+      const [sheet, around] = await Promise.all([reader.read([arch, shipped], model, fields, record), reader.around(arch, record, session.user?.allowed_company_ids?.[0] || 0, screen.papers.chosen)])
       return { ...sheet, ...around }
     },
     // Shows the document with this record.

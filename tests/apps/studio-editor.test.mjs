@@ -3104,7 +3104,7 @@ test('what was changed of a document is said as people know it', async () => {
 
 test('a document stands among the screens by its number, and one that is gone is said to be', async () => {
   const { screen } = await openPaper()
-  assert.deepEqual([screen.kind, screen.title, screen.subtitle, screen.tabs.map((one) => one.key), screen.draft.thing], ['document', 'Contacts', 'Order', ['add', 'edit'], 12])
+  assert.deepEqual([screen.kind, screen.title, screen.subtitle, screen.tabs.map((one) => one.key), screen.draft.thing], ['document', 'Contacts', 'Order', ['add', 'edit', 'paper'], 12])
   assert.deepEqual(screen.kinds, [{ key: '47', label: 'Form' }])
   await assert.rejects(screen.open('47.paper.13'), /not there any more/u)
   await screen.open('47')
