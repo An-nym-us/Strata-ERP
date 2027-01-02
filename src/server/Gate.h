@@ -8,6 +8,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <optional>
 
 namespace Strata::Server
 {
@@ -25,7 +26,8 @@ namespace Strata::Server
 		void Enter();
 		void Leave();
 		// False when the others are not done in time (SetPatience): a long job, or somebody else who is changing the apps.
-		bool Alone();
+		// With `AtMost` they have that long, whatever the patience is. Who waited at the gate meanwhile goes in at once then.
+		bool Alone(std::optional<std::chrono::milliseconds> AtMost = {});
 		// Whoever was alone is done: the others come in again.
 		void Open();
 		// Whether somebody is alone inside, or waits to be.
@@ -67,7 +69,7 @@ namespace Strata::Server
 	class FAlone
 	{
 	public:
-		explicit FAlone(FGate& InWithin);
+		explicit FAlone(FGate& InWithin, std::optional<std::chrono::milliseconds> AtMost = {});
 		~FAlone();
 		FAlone(const FAlone&) = delete;
 		FAlone& operator=(const FAlone&) = delete;

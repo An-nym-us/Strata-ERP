@@ -8,6 +8,7 @@
 #include "basics/HeldMemory.h"
 #include "basics/Values.h"
 #include "records/Environment.h"
+#include "storage/ClassesAlone.h"
 #include "storage/DatabaseNames.h"
 #include "storage/MemoryTransaction.h"
 #include "storage/PostgresSql.h"
@@ -29,6 +30,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <postgres_ext.h>
 #include <set>
 #include <stdlib.h>
@@ -2937,14 +2939,14 @@ namespace
 				std::mutex StoreMutex;
 				bool bSecondHasOne = false;
 				std::unique_lock<std::mutex> Lock(StoreMutex);
-				Locks.Take(Lock, "row", 1, First.get());
-				Locks.Take(Lock, "row", 3, First.get()); // kept to the end
+				Locks.Take(Lock, "row", 1, First.get(), std::nullopt);
+				Locks.Take(Lock, "row", 3, First.get(), std::nullopt); // kept to the end
 				std::thread Other([&]
 				{
 					std::unique_lock<std::mutex> Own(StoreMutex);
-					Locks.Take(Own, "row", 2, Second.get());
+					Locks.Take(Own, "row", 2, Second.get(), std::nullopt);
 					bSecondHasOne = true;
-					Locks.Take(Own, "row", 1, Second.get()); // the lock is let go of only once it waits here
+					Locks.Take(Own, "row", 1, Second.get(), std::nullopt); // the lock is let go of only once it waits here
 					Locks.LetGo(Second.get());
 				});
 				while (!bSecondHasOne)
@@ -2957,7 +2959,7 @@ namespace
 				LetGoOfIt(Locks);
 				try
 				{ // the other thread has had no moment to wake
-					Locks.Take(Lock, "row", 2, First.get());
+					Locks.Take(Lock, "row", 2, First.get(), std::nullopt);
 				}
 				catch (const FError& Problem)
 				{
@@ -3514,8 +3516,108 @@ namespace
 		WrongPasswordLockTests();
 	}
 
+	void ClassesAloneTests()
+	{
+		Run("storage: while somebody works with the classes nobody gets them alone: nothing is changed, and whoever begins meanwhile is answered", []
+		{
+			ClassesAloneLimits().OneTry = 40;
+			ClassesAloneLimits().Pause = 10;
+			const FStoreWorld World;
+			const std::unique_ptr<IStore> Works = World.Store->Connect();
+			const std::unique_ptr<IStore> Begins = World.Store->Connect();
+			Works->Begin();
+			const int64_t Number = Works->ClassesNumber();
+			CHECK(!World.Store->BeginWithClassesAlone(std::chrono::milliseconds(100)));
+			World.Store->Begin(); // its connection goes on
+			CHECK_EQ(World.Store->ClassesNumber(), Number);
+			World.Add(FStoreWorld::Left, "after it gave up");
+			World.Store->Commit();
+
+			// It tries for a moment at a time, and others begin in between; once nobody works with them it has them.
+			std::atomic<bool> bGot{false};
+			std::thread Tries([&]
+			{ bGot = World.Store->BeginWithClassesAlone(std::chrono::minutes(5)); });
+			for (int Round = 0; Round < 20; ++Round)
+			{
+				Begins->Begin();
+				CHECK_EQ(Begins->ClassesNumber(), Number);
+				Begins->Commit();
+			}
+			CHECK(!bGot);
+			Works->Commit();
+			Tries.join();
+			CHECK(bGot);
+			CHECK_EQ(World.Store->ClassesNumber(), Number);
+
+			// Whoever begins then waits, and is told the number that was saved.
+			const int64_t Next = World.Store->NewClassesNumber("");
+			std::atomic<int64_t> Told{0};
+			std::thread Later([&]
+			{
+				Begins->Begin();
+				Told = Begins->ClassesNumber();
+				Begins->Commit();
+			});
+			CHECK(!OnPostgres() || Becomes([&]
+			{ return SomeoneWaitsForALock(World.Where); }));
+			CHECK_EQ(Told.load(), int64_t{0});
+			World.Store->Commit();
+			Later.join();
+			CHECK_EQ(Told.load(), Next);
+		});
+
+		Run("storage: a table, columns, values copied to a new name, rules, links and the list of apps are as they were once the transaction that made others is taken back", []
+		{
+			const FStoreWorld World;
+			IStore& Store = *World.Store;
+			const auto Named = [](const char* Name, std::vector<std::string> Formerly)
+			{ return FColumnSpec{.Name = Name, .Type = ST_F_CHAR, .bRequired = false, .Digits = -1, .Formerly = std::move(Formerly)}; };
+			// The rule that refuses a row like this; "" when it is taken, and then taken back.
+			const auto RefusedBy = [&](const char* Name, int64_t Size)
+			{
+				std::string Rule;
+				Store.Begin();
+				try
+				{
+					Store.Insert(FStoreWorld::Left, {{"name", FVal::OfStr(Name)}, {"size", FVal::OfInt(Size)}}, {});
+				}
+				catch (const FStoreRefusal& Refusal)
+				{
+					Rule = Refusal.Rule;
+				}
+				Store.Rollback();
+				return Rule;
+			};
+			Store.EnsureConstraints(FStoreWorld::Left, {{.Name = "t_name", .Columns = {"name"}, .Check = {}}});
+			Store.SaveApps({"base"});
+			Store.Begin();
+			const st_id Row = Store.Insert(FStoreWorld::Left, {{"name", FVal::OfStr("kept")}, {"size", FVal::OfInt(5)}}, {});
+			Store.Commit();
+			const auto Before = Store.ColumnSorts();
+
+			Store.Begin();
+			Store.EnsureTable("fresh_row", {Named("name", {})});
+			CHECK_EQ(Store.EnsureTable(FStoreWorld::Left, {Named("title", {"name"}), Named("more", {})}).size(), size_t{1});
+			CHECK_EQ(Store.Read(FStoreWorld::Left, {Row}, {"title"}).at(0).at(0).StringValue, std::string("kept"));
+			Store.EnsureRelation({.Table = "left_right_rel", .HolderColumn = "left_id", .LinkedColumn = "right_id"});
+			Store.EnsureConstraints(FStoreWorld::Left, {{.Name = "t_size", .Columns = {"size"}, .Check = {}}});
+			Store.SaveApps({"base", "another"});
+			CHECK(Store.ColumnSorts() != Before);
+			Store.Rollback();
+
+			CHECK(Store.ColumnSorts() == Before);
+			CHECK_EQ(Store.LoadApps(), FStrings{"base"});
+			CHECK_EQ(RefusedBy("kept", 6), std::string("t_name"));
+			CHECK_EQ(RefusedBy("other", 5), std::string());
+			CHECK_EQ(World.Rows(Store, FStoreWorld::Left), FStrings{"kept"});
+			const std::vector<FMovedColumn> Again = Store.EnsureTable(FStoreWorld::Left, {Named("title", {"name"})}); // and is made once more as if never before
+			CHECK(Again.size() == 1 && !Again.at(0).bOnlyOldLeft);
+		});
+	}
+
 	void StorageStoreTestsEach()
 	{
+		ClassesAloneTests();
 		WaitingRowAndColumnTests();
 		AskerTests();
 		TransactionAndSearchTests();

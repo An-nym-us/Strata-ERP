@@ -303,9 +303,10 @@ namespace Strata::Host
 		try
 		{
 			FRuntime& Runtime = TheRuntime();
-			const std::unique_lock<std::shared_mutex> Lock(Runtime.Mutex);
+			const std::scoped_lock<std::timed_mutex> Mine(Runtime.ClassesChange);
 			FDatabase& Database = Runtime.OwningDatabase();
 			const FAppsTurn Turn(Database.Connections); // no other server brings the field back meanwhile
+			const std::unique_lock<std::shared_mutex> Lock(Runtime.Mutex);
 			RefuseIfOthersChanged(Runtime, Database);
 			Core::FEnv Env(&Database); // whatever stops this takes back what was done: an environment that goes does
 			const std::vector<FFieldNote> Going = NotesLeft(Env, App, Model, Field);

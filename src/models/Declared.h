@@ -54,6 +54,14 @@ namespace Strata::Core
 		std::vector<FDeclared> Sets{};
 		std::set<std::string> Unread{}; // apps that could not say what they declare: nothing is concluded from what is missing
 		std::vector<FLeftOut> LeftOut{};
+
+		// Asks for no memory, which moving a set does with one of our compilers.
+		void Swap(FGiven& Other) noexcept
+		{
+			Sets.swap(Other.Sets);
+			Unread.swap(Other.Unread);
+			LeftOut.swap(Other.LeftOut);
+		}
 	};
 
 	// The classes of the apps of `Plain`, set up, with all that fits of what was declared, and what does not.

@@ -33,6 +33,7 @@ namespace Strata::Core
 	{
 
 		constexpr std::chrono::seconds FollowerWaits{2}; // for the turn: others may be taking the same change up
+		constexpr int LookWaits = 1000;                  // milliseconds, for a table another transaction has to itself
 
 		// The library this server has of an app at a version, the running one or a newer one that waits; none when it has none.
 		const FAppDef* LibraryAt(const FMountedApps& Apps, const std::string& Name, const std::string& Version)
@@ -90,12 +91,24 @@ namespace Strata::Core
 			uint64_t TablesThen = 0;
 			std::unique_ptr<IStore> Reader = Database->Connections.Take(TablesThen);
 			Database->Connections.Begin(Reader, TablesThen, EClassesShare::Beside); // it is not to wait for a change that goes on
-			const FStoredApps Stored = ReadStoredApps(*Reader);
-			Look.bOther = LooksOther(Runtime, *Database, Stored);
-			if (Look.bOther)
+			Reader->LimitLockWait(LookWaits);                                       // also not for one that has the classes alone
+			try
 			{
-				Look.bTurnHeld = !Reader->KeyHolder(TurnKey(*Reader)).empty();
-				Look.WhyNot = WhyNotFollowed(Runtime.Apps, Stored, AppsToRun(Stored, Database->Off), bLibrary);
+				const FStoredApps Stored = ReadStoredApps(*Reader);
+				Look.bOther = LooksOther(Runtime, *Database, Stored);
+				if (Look.bOther)
+				{
+					Look.bTurnHeld = !Reader->KeyHolder(TurnKey(*Reader)).empty();
+					Look.WhyNot = WhyNotFollowed(Runtime.Apps, Stored, AppsToRun(Stored, Database->Off), bLibrary);
+				}
+			}
+			catch (const FStoreRefusal& Refusal)
+			{
+				if (Refusal.Kind != "55P03") // untested (never so): nothing else refuses what only reads
+				{
+					throw;
+				}
+				Look.bOther = Look.bTurnHeld = true; // somebody changes the classes now: what they are is known in a moment
 			}
 			Reader->Rollback();
 			// untested: left out, the connection is closed, which is only slower for the request that needs one next
@@ -169,10 +182,9 @@ namespace Strata::Core
 				{
 					Runtime.Apps.PutBack(Name, Older);
 				}
+				Database.ForgetPlans(); // untested: the tables are others all the same, and no transaction begins with these classes
 				throw;
 			}
-			// untested: only a column of a table that went, read again through a connection kept from before, shows it
-			Database.Connections.NoteTablesGone(); // its connections may hold the kinds of columns of tables that went
 		}
 
 	} // namespace
@@ -192,15 +204,16 @@ namespace Strata::Host
 			{
 				return true;
 			}
-			std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
-			FDatabase* const Database = Runtime.OpenDatabase();
+			const std::unique_lock<std::timed_mutex> Mine(Runtime.ClassesChange, FollowerWaits);
+			FDatabase* const Database = Mine.owns_lock() ? Runtime.OpenDatabase() : nullptr;
 			if (Database == nullptr)
 			{
-				return true;
+				return true; // closed since; or the classes are being changed here, and the next look says whether that left anything
 			}
 			// In its turn: a server that changes the apps now has them half changed, and says another thing when it is done.
 			const FTurnPatience Patience(FollowerWaits);
 			const FAppsTurn Turn(Database->Connections);
+			std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
 			const FStoredApps Stored = ReadStoredApps(Database->Connections.LiveSchema());
 			if (!LooksOther(Runtime, *Database, Stored))
 			{

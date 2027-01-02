@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -33,6 +34,7 @@ namespace Strata::Core
 		bool bRequired;
 		int Digits = -1;                   // a Float with a set number of decimals is stored exactly
 		std::vector<std::string> Formerly; // what the column was called in older versions, the latest name first
+		bool operator==(const FColumnSpec&) const = default;
 	};
 	// A column given another name: its values were copied from `From` to `To`. `bOnlyOldLeft`: `To` is the one in use since a
 	// change of apps was made lasting (NoteMovesDone), so `From` is only to be taken away, never copied again over what was
@@ -467,6 +469,13 @@ namespace Strata::Core
 		// Begins one that is told neither ClassesNumber() nor ChangesNoted(), and holds nobody off who would change the classes
 		// under it: for whoever has the turn to change them, on a connection beside the one that does.
 		virtual void BeginBeside() = 0;
+		// Begins one that has the classes to itself: its first lock is the one that every transaction begun with Begin() shares
+		// until it ends, so that none of those is open meanwhile, and what this one reads nobody changes. It is waited for in short
+		// tries (ClassesAlone.h), as whoever begins while one waits has to wait behind it; those go on in between. False when it did
+		// not come within `AtMost`: nothing has changed then, no transaction is open, and the connection can be used.
+		// Inside it the time limits stand as they are set here: LimitTime and LimitLockWait only shorten them, and LiftTimeLimits
+		// does nothing. Whoever holds a table it has to change, beside all this, is waited for two seconds, and then it is refused.
+		virtual bool BeginWithClassesAlone(std::chrono::milliseconds AtMost) = 0;
 		virtual void Commit() = 0;
 		virtual void Rollback() = 0; // never throws
 		virtual void Savepoint(const std::string& Name) = 0;
@@ -489,6 +498,11 @@ namespace Strata::Core
 		// to delete once the change of apps is lasting, or the copy when it fails. Throws, and copies nothing, when both hold
 		// values and the database does not know which is in use (RenamedColumns.h).
 		virtual std::vector<FMovedColumn> EnsureTable(const std::string& Table, const std::vector<FColumnSpec>& ColumnList) = 0;
+		// What EnsureTable would copy or find copied, with nothing done. Throws as it does.
+		virtual std::vector<FMovedColumn> MovesWaiting(const std::string& Table, const std::vector<FColumnSpec>& ColumnList) = 0;
+		// The columns of this table are about to get values of another sort, here or on another connection: what this one knows of
+		// them, and how it answered questions about them, is not used again.
+		virtual void ForgetKinds(const std::string& Table) = 0;
 		// Deletes tables and columns with all they hold, as a part of the transaction that is open.
 		virtual void DeleteStored(const FStoredParts& Parts) = 0;
 		// In the transaction that makes a change of apps lasting: the columns it copied to are now the ones in use. A start that
@@ -605,6 +619,8 @@ namespace Strata::Core
 			return false;
 		}
 		// Makes looking records up by `Column` fast, or (the last) by any part of the text in it. Stores that scan anyway ignore it.
+		// What the last needs is switched on in no transaction alone, as one that is open would be lost where the database refuses
+		// it; without it the index is not made, which the server's log says.
 		virtual void EnsureIndex(const std::string& Table, const std::string& Column, bool bAnyPart) = 0;
 		// The rules of a table, all of them: a rule that is missing is added. Breaking
 		// one makes the change fail with a message that has the rule's name in double quotes.

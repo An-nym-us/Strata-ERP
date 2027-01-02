@@ -21,7 +21,8 @@ namespace Strata::Core
 	// Asks every app of `Plain` that declares something, each in an environment of its own whose writing is taken back. `Plain`:
 	// the apps' classes with nothing declared, whose columns are there. One that fails is told in the server's log and stands
 	// in `Unread`; what it declared when it was asked before goes on.
-	FGiven AskForDeclared(FDatabase& Database, const std::shared_ptr<FRegistry>& Plain);
+	// `Around`: they are asked within its transaction, and see what it has written and not saved.
+	FGiven AskForDeclared(FDatabase& Database, const std::shared_ptr<FRegistry>& Plain, FEnv* Around = nullptr);
 	// Of what was declared, what these apps did, and of the others the names, which nobody else gets while their records are
 	// still in the database: their app is about to go.
 	FGiven DeclaredOf(const FGiven& Given, const std::set<std::string>& Apps);

@@ -5,6 +5,7 @@
 #include "storage/PostgresQuery.h"
 #include "storage/PostgresSavepoints.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -74,6 +75,13 @@ namespace Strata::Core
 		void Begin();
 		// Begins one that is told neither and holds nobody off who would change the classes.
 		void BeginBeside();
+		// As IStore has it: the first lock of the transaction is the one that Begin() shares, taken alone.
+		bool BeginWithClassesAlone(std::chrono::milliseconds AtMost);
+		// The transaction that is open has the classes to itself: its time limits are set, and nothing lifts them.
+		[[nodiscard]] bool HasClassesAlone() const noexcept
+		{
+			return bClassesAlone;
+		}
 		[[nodiscard]] int64_t ClassesNumber() const noexcept
 		{
 			return Classes;
@@ -96,7 +104,8 @@ namespace Strata::Core
 		}
 
 		// Until the transaction that is open ends, no time limit set for the server, the database or the user ends it, a
-		// statement of it or one of its waits (IStore::LiftTimeLimits).
+		// statement of it or one of its waits (IStore::LiftTimeLimits). Nothing happens in one that has the classes alone, for which
+		// everybody waits.
 		void LiftTimeLimits();
 
 		// `Doing` says in an error what was being done.
@@ -126,10 +135,11 @@ namespace Strata::Core
 		void Savepoint(const std::string& Name);
 		void RollbackTo(const std::string& Name);
 		void Release(const std::string& Name);
-		// The transaction ends, and every savepoint with it.
-		void ForgetSavepoints() noexcept
+		// The transaction ends, and with it every savepoint and what it had to itself.
+		void NoteTransactionEnds() noexcept
 		{
 			Savepoints.Forget();
+			bClassesAlone = false;
 		}
 		// Sends a COPY ... FROM STDIN and the data it loads.
 		void CopyIn(FSqlView Sql, const std::string& Data, const char* Doing);
@@ -149,6 +159,9 @@ namespace Strata::Core
 		void PrepareFunctions();
 		FQueryResult BeginAsking(std::initializer_list<const char*> First, FSqlView Question);
 		FQueryResult LastOfPipeline();
+		bool TryClassesAlone(std::chrono::milliseconds LongestWait);
+		// The classes and the changes a transaction is told of as it begins; without any it ends again, and this throws.
+		void NoteWhatIsTold(const PGresult* Told);
 		// Before anything else is sent.
 		void SendSavepoints()
 		{
@@ -193,6 +206,7 @@ namespace Strata::Core
 		std::string Noted{};
 		int64_t Classes = 0;   // 0: this transaction was not told
 		bool bStopped = false; // a statement was stopped for want of anybody waiting for it
+		bool bClassesAlone = false;
 		FWaitingSavepoints Savepoints{};
 	};
 

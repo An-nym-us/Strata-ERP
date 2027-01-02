@@ -11,6 +11,7 @@
 #include "mounting/DataThatGoes.h"
 #include "mounting/DeclareHooks.h"
 #include "mounting/DeclaredDigest.h"
+#include "mounting/FieldNotes.h"
 #include "mounting/FirstInstall.h"
 #include "mounting/KeptData.h"
 #include "mounting/LeftOutOfViews.h"
@@ -169,17 +170,17 @@ namespace Strata::Host
 
 		// Deletes what the app had, in the transaction its own hook ran in: `WithApp` still has its classes, `Database` works with
 		// those that stay.
-		void ClearWhatItHad(Core::FEnv& WithApp, FDatabase& Database, const FRegistry& Full, const FAppDef& App)
+		void ClearWhatItHad(Core::FEnv& WithApp, FDatabase& Database, const FRegistry& Full, const FAppDef& App, const FColumnWork& Columns)
 		{
 			Core::FEnv Without(&Database);
 			WorkInTransactionOf(WithApp, Without, [&]
 			{
-				Database.ChangeColumns(Without.Store()); // where the app had given a field another type
+				Database.ChangeColumns(Without.Store(), Columns.Changing); // where the app had given a field another type
 				DeleteAppData(Without, Full, App.Name);
 				DropAppRecords(Without, App);     // what its data files put in models that stay
 				KeepPublicUserAsShipped(Without); // what its hook gave the public user, as after any hook
 				NoteLeftOutOfViews(Without);      // changes of screens that wrote of what it had
-				Database.RenewFieldNotes(Without.Store());
+				RenewFieldNotes(Without.Store(), *Database.ModelRegistry, Columns.Moved, Database.NotAllThere());
 			});
 		}
 
@@ -188,6 +189,7 @@ namespace Strata::Host
 		{
 			std::vector<FDeletedRecords> Deleted;
 			FRuntime& Runtime = TheRuntime();
+			const std::scoped_lock<std::timed_mutex> Mine(Runtime.ClassesChange); // the apps and the classes are those of one moment
 			const std::unique_lock<std::shared_mutex> Lock(Runtime.Mutex);
 			FDatabase& Database = Runtime.OwningDatabase();
 			RequireRemovable(Runtime.Apps, Database, App);
@@ -234,9 +236,10 @@ namespace Strata::Host
 		try
 		{
 			FRuntime& Runtime = TheRuntime();
-			const std::unique_lock<std::shared_mutex> Lock(Runtime.Mutex);
+			const std::scoped_lock<std::timed_mutex> Mine(Runtime.ClassesChange);
 			FDatabase& Database = Runtime.OwningDatabase();
 			const FAppsTurn Turn(Database.Connections); // another server of the database does not change its apps meanwhile
+			const std::unique_lock<std::shared_mutex> Lock(Runtime.Mutex);
 			RefuseIfOthersChanged(Runtime, Database);
 			RequireRemovable(Runtime.Apps, Database, App);
 			const std::set<std::string> Before = Database.Installed;
@@ -249,21 +252,23 @@ namespace Strata::Host
 				// of, which this environment keeps; what follows works without them.
 				Core::FEnv WithApp(&Database);
 				const std::shared_ptr<FRegistry> Full = Database.ModelRegistry;
+				FColumnWork Columns;
 				try
 				{
-					Database.Rebuild(Staying, &Given); // what the others declared is not asked anew: one that could not say it now would lose it
-					WithApp.Store().LiftTimeLimits();  // untested: for an app without a hook whose records alone take longer to delete than a limit allows
+					Database.Rebuild(Staying, Columns, &Given); // what the others declared is not asked anew: one that could not say it now would lose it
+					WithApp.Store().LiftTimeLimits();           // untested: for an app without a hook whose records alone take longer to delete than a limit allows
 					RunHooks(WithApp, *Runtime.Apps.Find(App), ST_HOOK_UNINSTALL);
-					ClearWhatItHad(WithApp, Database, *Full, *Runtime.Apps.Find(App));
+					ClearWhatItHad(WithApp, Database, *Full, *Runtime.Apps.Find(App), Columns);
 					const int64_t Number = WithApp.Store().NewClassesNumber(FingerprintOf(Database.Given));
 					SaveChangeOfApps(Turn, WithApp, *Database.ModelRegistry, Number);
 				}
 				catch (...)
 				{
 					WithApp.Rollback();
-					Database.GoBack(Before, Given, *Full);
+					Database.GoBack(Before, Given, *Full, Columns.Moved);
 					throw;
 				}
+				Database.LeaveForNextChange(Columns.Moved);
 			}
 			AskAnew(Database, Turn, SetUpOrder(Runtime, Staying));
 			Database.Connections.NoteTablesGone(); // an app that comes back, or another one, may make the same tables with other columns

@@ -19,20 +19,24 @@ namespace Strata::Host
 
 	using namespace Strata::Core;
 
+	// Whoever changes which apps are mounted has ClassesChange too: who makes classes then reads them without Mutex (Runtime.h).
 	bool LoadApp(const std::string& Path, std::string& ErrorText)
 	{
+		const std::scoped_lock<std::timed_mutex> Mine(TheRuntime().ClassesChange);
 		std::unique_lock<std::shared_mutex> const Lock(TheRuntime().Mutex);
 		return TheRuntime().Libraries.Mount(Path, ErrorText);
 	}
 
 	std::vector<std::string> MountDir(const std::string& FolderPath, std::vector<std::string>& Errors)
 	{
+		const std::scoped_lock<std::timed_mutex> Mine(TheRuntime().ClassesChange);
 		std::unique_lock<std::shared_mutex> const Lock(TheRuntime().Mutex);
 		return TheRuntime().Libraries.MountFolder(FolderPath, Errors);
 	}
 
 	std::vector<std::string> LookAgain(std::vector<std::string>& Errors)
 	{
+		const std::scoped_lock<std::timed_mutex> Mine(TheRuntime().ClassesChange);
 		std::unique_lock<std::shared_mutex> const Lock(TheRuntime().Mutex);
 		return TheRuntime().Libraries.LookAgain(Errors);
 	}
@@ -57,6 +61,7 @@ namespace Strata::Host
 
 	bool RegisterStatic(st_entry_fn Entry, std::string& ErrorText)
 	{
+		const std::scoped_lock<std::timed_mutex> Mine(TheRuntime().ClassesChange);
 		std::unique_lock<std::shared_mutex> const Lock(TheRuntime().Mutex);
 		const bool bTaken = TheRuntime().RegisterEntry(Entry, BuiltIn, ErrorText);
 		std::vector<std::string> None;

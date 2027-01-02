@@ -373,6 +373,32 @@ namespace
 			Server::SetGatePatience(Server::GatePatience);
 		});
 
+		Run("apps: a change with a limit of its own gives up after that, and lets in who comes while work goes on", []
+		{
+			Server::SetGatePatience(240'000); // far more than the limit, also on a computer that has much else to do
+			const Server::FInside Working(Server::Gate());
+			const auto From = std::chrono::steady_clock::now();
+			int Status = 0;
+			std::thread([&]
+			{
+				try
+				{
+					const Server::FAlone Change(Server::Gate(), std::chrono::milliseconds(50));
+				}
+				catch (const Server::FProblem& Problem)
+				{
+					Status = Problem.Status();
+				}
+			}).join();
+			CHECK_EQ(Status, 503);
+			CHECK(std::chrono::steady_clock::now() - From < std::chrono::minutes(2));
+			CHECK(!Server::IsChangeWaiting());
+			std::thread([]
+			{ const Server::FInside Inside(Server::Gate()); })
+				.join(); // no test ends here where it is kept out
+			Server::SetGatePatience(Server::GatePatience);
+		});
+
 		Run("records: put in order, only what has to move is written", []
 		{
 			const FAnswerWorld World;

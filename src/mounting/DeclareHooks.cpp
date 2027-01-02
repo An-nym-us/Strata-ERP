@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <iterator>
 #include <map>
@@ -41,7 +42,7 @@ namespace Strata::Core
 		constexpr std::chrono::minutes MostTimeToSay{1};
 
 		// What one app declares now. Throws when it cannot say all of it: half of it would look as if the rest were gone.
-		std::shared_ptr<const FAppDef> AskOne(FDatabase& Database, const std::shared_ptr<FRegistry>& Plain, const FAppDef& App)
+		std::shared_ptr<const FAppDef> AskOne(FDatabase& Database, const std::shared_ptr<FRegistry>& Plain, const FAppDef& App, FEnv* Around)
 		{
 			const auto Parts = std::make_shared<FAppDef>(); // not the app's own: other requests read that one, and other servers compare it
 			Parts->Name = App.Name;
@@ -49,20 +50,38 @@ namespace Strata::Core
 			const FWorkMeasure Measure(MostTimeToSay);
 			const FOpenDefinition Open(*Parts, FOpenDefinition::EAsked::Records);
 			FEnv Env(&Database, Plain); // goes without a commit
-			Env.bOnlyLooks = Env.bSavesNothing = true;
-			Env.Transaction.LimitTime(NumberAs<int>(std::chrono::milliseconds(MostTimeToSay).count()));
-			for (const st_declare_fn Function : App.FromRecords)
+			const auto Ask = [&]
 			{
-				RequirePointed(Function)(Env.Raw(), AppSide<st_appdef>(Parts.get()));
-				if (Env.Abi.error != 0U)
+				Env.bOnlyLooks = Env.bSavesNothing = true;
+				Env.Transaction.LimitTime(NumberAs<int>(std::chrono::milliseconds(MostTimeToSay).count()));
+				for (const st_declare_fn Function : App.FromRecords)
 				{
-					Env.Abi.error = 0;
-					throw FError(Env.Error);
+					RequirePointed(Function)(Env.Raw(), AppSide<st_appdef>(Parts.get()));
+					if (Env.Abi.error != 0U)
+					{
+						Env.Abi.error = 0;
+						throw FError(Env.Error);
+					}
+					if (!Parts->Error.empty())
+					{
+						throw FError(Parts->Error);
+					}
 				}
-				if (!Parts->Error.empty())
+			};
+			if (Around == nullptr)
+			{
+				Ask();
+			}
+			else
+			{
+				WorkInTransactionOf(*Around, Env, [&]
 				{
-					throw FError(Parts->Error);
-				}
+					Env.SetWho(FPrincipal{}); // the system asks, as it does elsewhere, and not whoever works in `Around`
+					Env.Context = {};
+					const uint32_t Before = Env.Savepoint();
+					Ask();
+					Env.SavepointEnd(Before, false); // what it wrote goes, as it does with an environment of its own
+				});
 			}
 			for (FModelDef& Made : Parts->Models)
 			{
@@ -73,7 +92,7 @@ namespace Strata::Core
 	} // namespace
 
 	// review: that what an app cannot say now never counts as gone: Unread is asked wherever something missing would be let go
-	FGiven AskForDeclared(FDatabase& Database, const std::shared_ptr<FRegistry>& Plain)
+	FGiven AskForDeclared(FDatabase& Database, const std::shared_ptr<FRegistry>& Plain, FEnv* Around)
 	{
 		FGiven Out;
 		for (const FAppDef* const App : RequirePointed(Plain.get()).AllApps())
@@ -85,7 +104,7 @@ namespace Strata::Core
 			}
 			try
 			{
-				Out.Sets.push_back({.App = Asked.Name, .Parts = AskOne(Database, Plain, Asked)});
+				Out.Sets.push_back({.App = Asked.Name, .Parts = AskOne(Database, Plain, Asked, Around)});
 			}
 			catch (const std::exception& Problem)
 			{
@@ -169,16 +188,17 @@ namespace Strata::Core
 			const FGiven Before = Database.Given;
 			const std::shared_ptr<FRegistry> ClassesBefore = Database.ModelRegistry;
 			const std::set<std::string> Same = Database.Installed;
-			Database.Rebuild(Same, Now);
+			FColumnWork Columns;
 			try
 			{
+				Database.Rebuild(Same, Columns, Now);
 				FSync What;
 				What.Before = ClassesBefore.get();
-				SyncApps(Database, Turn, Order, What);
+				SyncApps(Database, Turn, Order, What, Columns);
 			}
 			catch (...) // untested: no test makes PostgreSQL unreachable just here
 			{
-				Database.GoBack(Same, Before, *ClassesBefore);
+				Database.GoBack(Same, Before, *ClassesBefore, Columns.Moved);
 				throw;
 			}
 		}

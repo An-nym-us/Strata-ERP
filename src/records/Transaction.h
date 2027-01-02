@@ -2,6 +2,7 @@
 // for as long as it lasts.
 #pragma once
 
+#include "records/ClassesAlone.h"
 #include "records/Connections.h"
 #include "storage/Store.h"
 
@@ -143,11 +144,13 @@ namespace Strata::Core
 
 	private:
 		void Open();
+		void BeginAlone(FConnections& Connections, std::unique_ptr<IStore>& Taken);
 		void RefuseOtherClasses(FConnections& Connections, std::unique_ptr<IStore>& Taken);
 
 		FDatabase* Database;
 		const FRegistry* Classes;
-		FConnectionTurn Turn{}; // held from the first connection to the end of the transaction; declared first, left last
+		FClassesAlone::FHold ClassesHold{}; // of one that has the classes alone: let go of once its connection is
+		FConnectionTurn Turn{};             // held from the first connection to the end of the transaction; declared first, left last
 		std::unique_ptr<IStore> Connection{};
 		int TimeLimit = 0; // milliseconds a statement may take; 0: no limit
 		uint32_t LastSavepoint = 0;

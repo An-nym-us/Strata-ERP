@@ -125,31 +125,24 @@ namespace Strata::Core
 	std::vector<FStoreConstraint> FMemoryRules::NamedAsKept(const std::string& Table, const std::vector<FStoreConstraint>& Rules) const
 	{
 		std::set<std::string> Taken; // the names other tables keep
-		for (const auto& [Other, List] : ByTable)
+		for (const auto& [Other, Kept] : ByTable)
 		{
 			if (Other == Table)
 			{
 				continue;
 			}
-			for (const FStoreConstraint& Rule : List)
+			for (const FStoreConstraint& Rule : Kept.List)
 			{
 				Taken.insert(Rule.Name);
 			}
 		}
-		const auto Earlier = NamesByBase.find(Table);
+		const std::unordered_map<std::string, std::string> Earlier = KeptFor(Table).NamesByBase;
 		std::vector<FStoreConstraint> Named;
 		for (const FStoreConstraint& Rule : Rules)
 		{
 			const std::string Base = Rule.Name;
-			std::string Name;
-			if (Earlier != NamesByBase.end())
-			{
-				const auto Was = Earlier->second.find(Base);
-				if (Was != Earlier->second.end())
-				{
-					Name = Was->second;
-				}
-			}
+			const auto Was = Earlier.find(Base);
+			std::string Name = Was == Earlier.end() ? "" : Was->second;
 			for (int Try = 0; Name.empty(); ++Try)
 			{
 				const std::string Candidate = ClashingName(Base, RuleClashKey(Table, Base), Try);
@@ -169,22 +162,31 @@ namespace Strata::Core
 	std::vector<FStoreConstraint> FMemoryRules::Set(const std::string& Table, const std::vector<FStoreConstraint>& Rules)
 	{
 		std::vector<FStoreConstraint> Named = NamedAsKept(Table, Rules);
-		std::unordered_map<std::string, std::string> Kept;
+		FMemoryTableRules Kept{.List = Named};
 		for (size_t Index = 0; Index < Rules.size(); ++Index)
 		{
-			Kept[Rules.at(Index).Name] = Named.at(Index).Name;
+			Kept.NamesByBase[Rules.at(Index).Name] = Named.at(Index).Name;
 		}
-		if (Named.empty())
+		Put(Table, std::move(Kept));
+		return Named;
+	}
+
+	FMemoryTableRules FMemoryRules::KeptFor(const std::string& Table) const
+	{
+		const auto Kept = ByTable.find(Table);
+		return Kept == ByTable.end() ? FMemoryTableRules{} : Kept->second;
+	}
+
+	void FMemoryRules::Put(const std::string& Table, FMemoryTableRules Kept)
+	{
+		if (Kept.List.empty())
 		{
 			ByTable.erase(Table);
-			NamesByBase.erase(Table);
 		}
 		else
 		{
-			ByTable[Table] = Named;
-			NamesByBase[Table] = std::move(Kept);
+			ByTable[Table] = std::move(Kept);
 		}
-		return Named;
 	}
 
 	void FMemoryRules::Require(FMemoryTables& Tables, const std::string& Table, st_id Id, const FMemoryRow& Row) const
@@ -194,7 +196,7 @@ namespace Strata::Core
 		{
 			return;
 		}
-		for (const FStoreConstraint& Rule : Rules->second)
+		for (const FStoreConstraint& Rule : Rules->second.List)
 		{
 			if (Rule.bIndexOnly) // an index refuses nothing
 			{

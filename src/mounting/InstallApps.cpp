@@ -96,9 +96,10 @@ namespace Strata::Host
 		try
 		{
 			FRuntime& Runtime = TheRuntime();
-			std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
+			const std::scoped_lock<std::timed_mutex> Mine(Runtime.ClassesChange);
 			FDatabase& Database = Runtime.OwningDatabase();
 			const FAppsTurn Turn(Database.Connections); // another server of the database does not change its apps meanwhile
+			std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
 			RefuseIfOthersChanged(Runtime, Database);
 			std::set<std::string> Want = Database.Installed;
 			const std::set<std::string> Before = Database.Installed;
@@ -113,14 +114,15 @@ namespace Strata::Host
 			RefuseBreaks(Runtime.Apps, What.Fresh);
 			What.Before = ClassesBefore.get();
 			What.bReady = true;
+			FColumnWork Columns;
 			try
 			{
-				Database.Rebuild(Want);
-				SyncApps(Database, Turn, SetUpOrder(Runtime, Want), What); // the new apps' data files and hooks
+				Database.Rebuild(Want, Columns);
+				SyncApps(Database, Turn, SetUpOrder(Runtime, Want), What, Columns); // the new apps' data files and hooks
 			}
 			catch (...)
 			{
-				Database.GoBack(Before, Given, *ClassesBefore); // the app does not stay half installed
+				Database.GoBack(Before, Given, *ClassesBefore, Columns.Moved); // the app does not stay half installed
 				throw;
 			}
 			AskAfterSetUp(Database, Turn, SetUpOrder(Runtime, Want));
@@ -164,7 +166,8 @@ namespace Strata::Host
 		}
 
 		// The apps in `Was` have a newer library now: the database gets their new classes, and then their steps and data.
-		void SetUpNewer(const FRuntime& Runtime, FDatabase& Database, const FAppsTurn& Turn, const std::map<std::string, const FAppDef*>& Was, FSync What)
+		// `Columns` gets what was begun with columns, also when this throws.
+		void SetUpNewer(const FRuntime& Runtime, FDatabase& Database, const FAppsTurn& Turn, const std::map<std::string, const FAppDef*>& Was, FSync What, FColumnWork& Columns)
 		{
 			const std::set<std::string> Before = Database.Installed;
 			std::set<std::string> Want = Before;
@@ -175,8 +178,8 @@ namespace Strata::Host
 			RefuseBreaks(Runtime.Apps, Want);       // the apps that were built against the older version, too
 			What.Fresh = JoiningApps(Want, Before); // installed along: what the new version has come to need
 			What.bReady = true;
-			Database.Rebuild(Want);
-			SyncApps(Database, Turn, SetUpOrder(Runtime, Want), What);
+			Database.Rebuild(Want, Columns);
+			SyncApps(Database, Turn, SetUpOrder(Runtime, Want), What, Columns);
 		}
 	} // namespace
 
@@ -185,9 +188,10 @@ namespace Strata::Host
 		try
 		{
 			FRuntime& Runtime = TheRuntime();
-			std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
+			const std::scoped_lock<std::timed_mutex> Mine(Runtime.ClassesChange);
 			FDatabase& Database = Runtime.OwningDatabase();
 			const FAppsTurn Turn(Database.Connections); // as in Install
+			std::unique_lock<std::shared_mutex> const Lock(Runtime.Mutex);
 			RefuseIfOthersChanged(Runtime, Database);
 			for (const std::string& Name : Names)
 			{
@@ -205,7 +209,7 @@ namespace Strata::Host
 				const std::shared_ptr<FRegistry> Same = Database.ModelRegistry;
 				What.Before = Same.get();
 				What.bBeforeIsNow = true;
-				SyncApps(Database, Turn, SetUpOrder(Runtime, Before), What);
+				SyncApps(Database, Turn, SetUpOrder(Runtime, Before), What, {});
 				AskAfterSetUp(Database, Turn, SetUpOrder(Runtime, Before));
 				AppsChanged::Tell(); // the others look once what changed is in the database (571)
 				return true;
@@ -213,9 +217,10 @@ namespace Strata::Host
 			const std::shared_ptr<FRegistry> ClassesBefore = Database.ModelRegistry;
 			const FGiven Given = Database.Given;
 			What.Before = ClassesBefore.get();
+			FColumnWork Columns;
 			try
 			{
-				SetUpNewer(Runtime, Database, Turn, Was, What);
+				SetUpNewer(Runtime, Database, Turn, Was, What, Columns);
 			}
 			catch (...)
 			{ // the older libraries go on; the newer ones still wait
@@ -223,7 +228,7 @@ namespace Strata::Host
 				{
 					Runtime.Apps.PutBack(Name, Older);
 				}
-				Database.GoBack(Before, Given, *ClassesBefore);
+				Database.GoBack(Before, Given, *ClassesBefore, Columns.Moved);
 				throw;
 			}
 			AskAfterSetUp(Database, Turn, SetUpOrder(Runtime, Database.Installed));

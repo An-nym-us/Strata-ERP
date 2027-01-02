@@ -25,6 +25,7 @@
 #include "mounting/OpenDefinition.h"
 #include "mounting/Runtime.h"
 #include "records/Connections.h"
+#include "records/Database.h"
 #include "records/Environment.h"
 #include "server/Gate.h"
 #include "server/ServerAppRoutes.h"
@@ -707,9 +708,10 @@ namespace
 			Store.Begin();
 			Store.NoteMovesDone({{.Table = "res_partner", .From = "grown_paper", .To = "grown_scan"}});
 			Store.Commit();
-			Database.Rebuild(std::set<std::string>(Database.Installed));
+			Core::FColumnWork Columns;
+			Database.Rebuild(std::set<std::string>(Database.Installed), Columns);
 			CHECK_EQ(NamedIn(Second), "grown_paper");
-			Database.FinishMoves(true);
+			Database.FinishMoves(Columns.Moved, true);
 			CHECK_EQ(NamedIn(Second), "grown_scan");
 			CHECK_EQ(NamedIn(Other), "grown_other");
 

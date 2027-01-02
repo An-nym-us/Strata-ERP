@@ -24,6 +24,8 @@ Strata added, changed and took away is listed in [docs/VERSIONS.md](docs/VERSION
   with its old classes and access rules. Put a new version's library on every server of a database before one of them upgrades (README.md).
   Every request and background job finds that out as it begins, not at the server's next look: it takes the change up first and is then done. A server whose
   apps declare other models and fields from the database's records than the one that made the change, or cannot read them, stays behind as well, and its log says why.
+- **A change of apps is not taken for failed when it was saved.** Where the connection to PostgreSQL breaks just as an install, an upgrade or a removal
+  is saved, the server asks on another one whether it was, and goes on with the apps the database has.
 - **Work that was saved in part when another server changed the apps is not done again**: a request is answered `409`, `"SavedInPart"`, without
   `Retry-After`, and a background job ends as failed. Look at what is there before asking once more. What had saved nothing is done again by itself.
 - **A record rule that forbids, and that no installed app declares, forbids every record of its model** to the roles it is on. It used to forbid none.

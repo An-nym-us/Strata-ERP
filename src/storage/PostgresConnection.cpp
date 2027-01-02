@@ -8,6 +8,7 @@
 #include "basics/OutsideText.h"
 #include "basics/Text.h"
 #include "basics/Values.h"
+#include "storage/ClassesAlone.h"
 #include "storage/OwnFunctions.h"
 #include "storage/PostgresAnswers.h"
 #include "storage/PostgresQuery.h"
@@ -104,6 +105,9 @@ namespace Strata::Core
 		// themselves for the Dom (IStore::HoldFirstPlace).
 		constexpr const char* BeginWriting = "BEGIN ISOLATION LEVEL READ COMMITTED";
 		constexpr const char* BeginReading = "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY";
+
+		// What a transaction is told as it begins: the number of the classes, and the changes of watched tables noted until then.
+		constexpr const char* AskWhatIsNoted = "SELECT (SELECT number FROM strata_classes), (SELECT string_agg(transaction::text, ' ' ORDER BY transaction) FROM strata_change)";
 	} // namespace
 
 	int64_t PostgresConnectionsOpen() noexcept
@@ -254,10 +258,13 @@ namespace Strata::Core
 	// table alone has saved. It is as light as the one any reading takes, and holds until the transaction ends.
 	void FPostgresConnection::Begin()
 	{
-		const FQueryResult Told = BeginAsking({bOnlyReads ? BeginReading : BeginWriting, "LOCK TABLE strata_classes IN ACCESS SHARE MODE"},
-		                                      "SELECT (SELECT number FROM strata_classes), (SELECT string_agg(transaction::text, ' ' ORDER BY transaction) FROM strata_change)");
-		Classes = (PQgetisnull(Told.get(), 0, 0) != 0) ? 0 : WholeNumber(PQgetvalue(Told.get(), 0, 0)).value_or(0);
-		Noted = PQgetvalue(Told.get(), 0, 1); // "" when there is none
+		NoteWhatIsTold(BeginAsking({bOnlyReads ? BeginReading : BeginWriting, "LOCK TABLE strata_classes IN ACCESS SHARE MODE"}, AskWhatIsNoted).get());
+	}
+
+	void FPostgresConnection::NoteWhatIsTold(const PGresult* Told)
+	{
+		Classes = (PQgetisnull(Told, 0, 0) != 0) ? 0 : WholeNumber(PQgetvalue(Told, 0, 0)).value_or(0);
+		Noted = PQgetvalue(Told, 0, 1); // "" when there is none
 		if (Classes == 0)
 		{
 			RunStatement("ROLLBACK", "starting a transaction");
@@ -270,6 +277,41 @@ namespace Strata::Core
 		Classes = 0;
 		Noted.clear();
 		RunStatement(bOnlyReads ? FSqlView(BeginReading) : FSqlView(BeginWriting), "starting a transaction");
+	}
+
+	bool FPostgresConnection::BeginWithClassesAlone(std::chrono::milliseconds AtMost)
+	{
+		return TryForClassesAlone(AtMost, [this](std::chrono::milliseconds LongestWait)
+		{ return TryClassesAlone(LongestWait); });
+	}
+
+	// The limits come before the lock, and the lock before every question: what is read after waiting for it is what whoever had it
+	// before has saved. Whoever waits behind it for a share of the classes waits for `LongestWait` at the most, and then goes first.
+	// review: the limits hold for this transaction alone, and through a PgBouncer in transaction mode as well. A statement_timeout
+	// counts for the wait too, and it is the longer one by far.
+	bool FPostgresConnection::TryClassesAlone(std::chrono::milliseconds LongestWait)
+	{
+		constexpr const char* Doing = "having the classes alone";
+		const FClassesAloneLimits& Limits = ClassesAloneLimits();
+		const FSql Standstill = FSql::Number(Limits.Standstill.load());
+		RunStatement(FSql(BeginWriting) + "; SET LOCAL lock_timeout = " + FSql::Number(LongestWait.count()) + "; SET LOCAL statement_timeout = " + Standstill + "; SET LOCAL idle_in_transaction_session_timeout = " + Standstill, Doing);
+		try
+		{
+			if (!RunStatementUnless("LOCK TABLE strata_classes IN ACCESS EXCLUSIVE MODE", "55P03", Doing))
+			{
+				RunStatement("ROLLBACK", Doing);
+				return false;
+			}
+			RunStatement("SET LOCAL lock_timeout = " + FSql::Number(Limits.Table.load()), Doing);
+			NoteWhatIsTold(RunPrepared(AskWhatIsNoted, FParams{}, Doing).get());
+		}
+		catch (...)
+		{ // one that answers can be used again, and everybody waits for what it may hold
+			std::ignore = TryStatement("ROLLBACK");
+			throw;
+		}
+		bClassesAlone = true;
+		return true;
 	}
 
 	// Sent in one message, so the question takes no journey of its own; prepared as every other, which a PgBouncer in
@@ -330,6 +372,10 @@ namespace Strata::Core
 	// Those this PostgreSQL does not know (transaction_timeout is new in 17) are not in pg_settings.
 	void FPostgresConnection::LiftTimeLimits()
 	{
+		if (bClassesAlone)
+		{
+			return;
+		}
 		RunPrepared("SELECT pg_catalog.set_config(name, '0', true) FROM pg_catalog.pg_settings WHERE name IN "
 		            "('lock_timeout', 'statement_timeout', 'idle_in_transaction_session_timeout', 'transaction_timeout')",
 		            FParams{}, "lifting the time limits");

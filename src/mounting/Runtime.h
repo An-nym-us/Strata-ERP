@@ -7,6 +7,7 @@
 #include "records/Database.h"
 
 #include <memory>
+#include <mutex>
 #include <shared_mutex>
 #include <string>
 
@@ -27,6 +28,21 @@ namespace Strata::Core
 		FMountedApps Apps{};
 		FAppLibraries Libraries{*this};
 		FSharedServices Services{};
+		// Whoever changes the classes of this server, or opens or closes its database, has this alone, and takes it before all the
+		// rest. Whoever waits for anything of it waits in this one order, and so nobody for somebody who waits for them:
+		//   1. the gate of the server (Gate.h)
+		//   2. ClassesChange
+		//   3. the turn of the apps, which the servers of the database share (FAppsTurn)
+		//   4. Mutex, for a short time, and never while the next is held
+		//   5. the lock on the classes in the database, shared or alone (IStore::Begin, IStore::BeginWithClassesAlone)
+		//   6. tables, then rows
+		// review: installing, upgrading, removing and following hold Mutex to their end, and take shares of the classes (5) under it:
+		// their classes are in use before their transaction is saved, and nobody is to open an environment with them until then. That
+		// waits for nobody here, as only a change under ClassesChange takes the classes alone, and for another server's for as long
+		// as that one holds them.
+		// review: which apps are mounted (Apps, Libraries) is changed only by whoever has both ClassesChange and Mutex, and read by
+		// whoever has one of the two: who makes classes within a transaction has the first alone
+		std::timed_mutex ClassesChange{};
 		// Mounting, installing, opening and closing take `Mutex` alone; opening an
 		// environment shares it. Environments then run without it: each keeps the
 		// model classes it was opened with, and those never change.

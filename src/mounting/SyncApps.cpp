@@ -111,7 +111,8 @@ namespace Strata::Core
 		class FAppSync
 		{
 		public:
-			FAppSync(FEnv& SyncEnv, const FDatabase& Database, const FSync& Wanted);
+			// `Moved`: the columns that were copied to a new name as the classes were made.
+			FAppSync(FEnv& SyncEnv, const std::vector<FMovedColumn>& Moved, const FSync& Wanted);
 			FAppSync(const FAppSync&) = delete;
 			FAppSync& operator=(const FAppSync&) = delete;
 			FAppSync(FAppSync&&) = delete;
@@ -146,12 +147,12 @@ namespace Strata::Core
 			std::set<std::string> Made{};    // by external id: the records of data files that were made in this turn
 		};
 
-		FAppSync::FAppSync(FEnv& SyncEnv, const FDatabase& Database, const FSync& Wanted)
+		FAppSync::FAppSync(FEnv& SyncEnv, const std::vector<FMovedColumn>& Moved, const FSync& Wanted)
 			: Env(SyncEnv), AppEnv(&SyncEnv.Abi), What(Wanted), Modules(AppEnv["ir.module.module"])
 		{
 			Defaults.Kept = PlacesKept(Env.Store());
 			Computed.Kept = Defaults.Kept;
-			Defaults.Known = Database.PlacesKnown(Env.Store());
+			Defaults.Known = PlacesKnown(Env.Store(), Moved);
 			Computed.Known = Defaults.Known;
 			const FRecordset All = Base::Search(Modules, FDomain());
 			for (uint32_t Index = 0; Index < All.Num(); ++Index)
@@ -313,16 +314,16 @@ namespace Strata::Core
 
 	} // namespace
 
-	void SyncApps(FDatabase& Database, const FAppsTurn& Turn, const std::vector<const FAppDef*>& Order, const FSync& What)
+	void SyncApps(FDatabase& Database, const FAppsTurn& Turn, const std::vector<const FAppDef*>& Order, const FSync& What, const FColumnWork& Columns)
 	{
 		std::vector<FUnfitView> Unfit;
 		FEnv Env(&Database);
 		try
 		{
 			Env.Store().LiftTimeLimits(); // the turn lasts as long as the work, and so does the transaction the work is done in
-			Database.ChangeColumns(Env.Store());
+			Database.ChangeColumns(Env.Store(), Columns.Changing);
 			MarkChangedByPeople(Env); // before the steps and functions of an app write to anything
-			FAppSync Sync(Env, Database, What);
+			FAppSync Sync(Env, Columns.Moved, What);
 			Env.UnfitViews = &Unfit;
 			for (const FAppDef* App : Order)
 			{
@@ -352,9 +353,9 @@ namespace Strata::Core
 			Sync.ListOthers(Database);
 			// untested: the list of apps, read just above, sends it already; what is looked at below must not hang on that
 			Flush(&Env); // what the steps and hooks wrote
-			Database.RequireValuesFit(Env.Store());
-			Database.NoteMovesDone(Env.Store()); // with the change: from now on the new columns hold what is newest
-			Database.RenewFieldNotes(Env.Store());
+			RequireValuesFit(Env.Store(), *Database.ModelRegistry, Columns.Moved, Database.NotAllThere());
+			Database.NoteMovesDone(Env.Store(), Columns.Moved); // with the change: from now on the new columns hold what is newest
+			RenewFieldNotes(Env.Store(), *Database.ModelRegistry, Columns.Moved, Database.NotAllThere());
 			const int64_t Number = NumberToSave(Env, Database.Given, What);
 			SaveChangeOfApps(Turn, Env, *Env.ModelRegistry, Number);
 		}
@@ -364,7 +365,7 @@ namespace Strata::Core
 			{ Env.Rollback(); });
 			throw;
 		}
-		Database.FinishMoves(true);
+		Database.FinishMoves(Columns.Moved, true);
 	}
 
 	void DropAppRecords(FEnv& Env, const FAppDef& App)

@@ -7,6 +7,7 @@
 #include "storage/Store.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -109,6 +110,15 @@ namespace
 			Refuse();
 			return {};
 		}
+		std::vector<FMovedColumn> MovesWaiting(const std::string& /*Table*/, const std::vector<FColumnSpec>& /*ColumnList*/) override
+		{
+			Refuse();
+			return {};
+		}
+		void ForgetKinds(const std::string& /*Table*/) override
+		{
+			Refuse();
+		}
 		void DeleteStored(const FStoredParts& /*Parts*/) override
 		{
 			Refuse();
@@ -197,6 +207,11 @@ namespace
 		void BeginBeside() override
 		{
 			Begin();
+		}
+		bool BeginWithClassesAlone(std::chrono::milliseconds /*AtMost*/) override
+		{
+			Refuse();
+			return {};
 		}
 		int64_t ClassesNumber() override
 		{

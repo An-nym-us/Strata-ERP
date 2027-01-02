@@ -68,11 +68,21 @@ namespace Strata::Core
 			}
 			catch (...)
 			{
-				Connection.ForgetSavepoints();
+				Connection.NoteTransactionEnds();
 				Connection.TryStatement("ROLLBACK");
 				throw;
 			}
 			RunStatement("COMMIT", "committing");
+		}
+
+		// For as long as the transaction lasts, whoever holds a table is waited for ten seconds and no longer. One that has the
+		// classes alone waits for two, which was set as it began.
+		void LimitWaitForTables(const char* Doing)
+		{
+			if (!Connection.HasClassesAlone())
+			{
+				RunStatement("SET LOCAL lock_timeout = '10s'", Doing);
+			}
 		}
 
 	private:
@@ -82,7 +92,7 @@ namespace Strata::Core
 		void GivingUpOnLocks(const F& Body)
 		{
 			Connection.LiftTimeLimits();
-			RunStatement("SET LOCAL lock_timeout = '10s'", "changing a table");
+			LimitWaitForTables("changing a table");
 			try
 			{
 				Body();

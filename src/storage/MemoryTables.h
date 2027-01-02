@@ -153,6 +153,10 @@ namespace Strata::Core
 		{
 			return Tables[Name];
 		}
+		[[nodiscard]] bool IsTable(const std::string& Name) const
+		{
+			return Tables.contains(Name);
+		}
 		// Visit(name, table) for each table there is.
 		template <class F>
 		void ForEachTable(const F& Visit) const
