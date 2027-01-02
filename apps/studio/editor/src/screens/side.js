@@ -22,16 +22,16 @@ import ScreenSettings from './ScreenSettings.vue'
 import ScreenXml from './ScreenXml.vue'
 import { comesAfter, decidedLines } from './after.js'
 import { asker } from './asking.js'
-import { NO_LEAD, deedOf, isWork, offerFor, offersOf } from './buttons.js'
-import { insteadOf, isAbout, madeAs, putBack, remade, saidOnScreens, sentences, withWhen, without } from './changes.js'
+import { NO_LEAD, countedFor, deedOf, isWork, offerFor, offersOf } from './buttons.js'
+import { hiddenBy, insteadOf, isAbout, isCount, madeAs, putBack, remade, saidOnScreens, sentences, withAttribute, withWhen, without } from './changes.js'
 import { documentsOf } from './documents.js'
 import { pictureFor } from './fields.js'
 import { FIGURES, figureSentences, isDrawn, stateOf, staying } from './figures.js'
 import { asHomes, asWritten, drawnFrom, whereabouts } from './homes.js'
 import { needLines, needsToSay } from './needs.js'
 import { rename } from './naming.js'
-import { isPaper, keyOf, nodeAt, parentsOf, pickable, placeOf, samePlace, withoutMade } from './places.js'
-import { asNode, homeOfNew, putIn, siteFor } from './placing.js'
+import { isMade, isPaper, keyOf, nodeAt, parentsOf, pickable, placeOf, samePlace, withoutMade } from './places.js'
+import { arranged, asNode, homeOfNew, putIn, siteFor } from './placing.js'
 import { hideHere } from './pointing.js'
 import { seers } from './seen.js'
 import { wishes } from './wishes.js'
@@ -40,16 +40,47 @@ const NOTHING = { tag: '', attrs: {}, children: [] } // no screen yet
 const PICTURES = { field: 'text', group: 'group', page: 'tab', button: 'button', separator: 'words', filter: 'eye', card: 'form' }
 
 const call = (method, args) => api.call('studio.screen', [], method, args)
-const drawnOf = (xml) => markRaw(withoutMade(parseXml(xml)))
 
-// What a method says of a list of changes, read by `read`; each list is asked about once for each state of the screen, until
+// Draws the screen the server gives for a list of changes: without the smart buttons the engine makes by itself, but for those that can be
+// arranged. Only where there are any is it asked which those are.
+const drawer = (draft, learnLinked) => async (xml, changes) => {
+  const arch = parseXml(xml)
+  if (!walk(arch).some(isMade)) {
+    return markRaw(arch)
+  }
+  const { linked, box } = await learnLinked()
+  const named = [changes, draft.content, draft.published.content].flatMap((list) => (list || []).filter(isCount)).map((one) => one.new.name)
+  const isBoxMade = !box && !changes.some((one) => one.do === 'add' && one.new.tag === 'box')
+  return markRaw(withoutMade(arch, new Set([...linked.map((one) => one.name), ...named]), isBoxMade))
+}
+
+// Asks once and keeps the answer, until `forget()` or where nothing came of it.
+function once(ask) {
+  let answer = null
+  const answerOf = () => {
+    if (!answer) {
+      const mine = ask()
+      answer = mine
+      mine.catch(() => {
+        answer = answer === mine ? null : answer
+      })
+    }
+    return answer
+  }
+  const forget = () => {
+    answer = null
+  }
+  return Object.assign(answerOf, { forget })
+}
+
+// What a method says of a list of changes, read by `read(text, changes)`; each list is asked about once for each state of the screen, until
 // `forget()`.
 function askedOnce(draft, method, read) {
   const answers = new Map() // changes -> the answer
   const ask = (changes) => {
     const key = `${draft.thing}|${draft.state}|${JSON.stringify(changes)}`
     if (!answers.has(key)) {
-      const answer = call(method, [draft.thing, JSON.stringify(changes)]).then(read)
+      const answer = call(method, [draft.thing, JSON.stringify(changes)]).then((text) => read(text, changes))
       answers.set(key, answer)
       answer.catch(() => answers.get(key) === answer && answers.delete(key))
     }
@@ -100,23 +131,20 @@ function knownFields(screen) {
 
 // What the buttons of a screen can open and what they do in words: asked of the server once for each screen, when it is needed.
 function buttonsOf(screen) {
-  let learning = null
-  async function offersNow() {
+  const told = async (method) => JSON.parse(await call(method, [screen.draft.thing]))
+  const choicesNow = once(() => told('button_choices'))
+  const learnOffers = once(async () => {
     const { thing } = screen.draft
-    const [told, more] = await Promise.all(['screens_to_open', 'button_choices'].map(async (method) => JSON.parse(await call(method, [thing]))))
+    const [screens, more] = await Promise.all([told('screens_to_open'), choicesNow()])
     if (screen.draft.thing === thing) {
-      Object.assign(screen, { offers: offersOf(state.menus, told), printable: more.documents, texts: more.texts, letters: more.letters })
+      Object.assign(screen, { offers: offersOf(state.menus, screens), printable: more.documents, texts: more.texts, letters: more.letters, linked: more.linked || [] })
     }
-  }
-  const learnOffers = () => {
-    if (!learning) {
-      const mine = offersNow()
-      learning = mine
-      mine.catch(() => {
-        learning = learning === mine ? null : learning
-      })
-    }
-    return learning
+  })
+  // The smart buttons the engine makes by itself that can be arranged here, and whether the box they are in is the screen's own. Where
+  // that cannot be learnt there are none, and the screen is there all the same.
+  async function learnLinked() {
+    const { linked = [], box = true } = await choicesNow().catch(() => ({}))
+    return { linked, box }
   }
   async function learnLabels(model) {
     if (!screen.labels[model]) {
@@ -134,10 +162,11 @@ function buttonsOf(screen) {
     }
   }
   const forget = () => {
-    learning = null
-    Object.assign(screen, { offers: [], printable: [], texts: [], letters: '' })
+    choicesNow.forget()
+    learnOffers.forget()
+    Object.assign(screen, { offers: [], printable: [], texts: [], letters: '', linked: [] })
   }
-  return { learnOffers, learnLabels, learnWork, forget }
+  return { learnOffers, learnLinked, learnLabels, learnWork, forget }
 }
 
 export function side() {
@@ -150,11 +179,12 @@ export function side() {
   const buttons = buttonsOf(screen)
   const known = knownFields(screen)
   const fieldsAt = (home) => (home.lines ? known.ofLines(home.lines) : screen.fields)
+  const drawnOf = drawer(draft, buttons.learnLinked)
   const lookOf = askedOnce(draft, 'look', drawnOf)
-  const neededBy = askedOnce(draft, 'needed_by', JSON.parse)
-  const viewsAfter = askedOnce(draft, 'after', (text) => {
+  const neededBy = askedOnce(draft, 'needed_by', (text) => JSON.parse(text))
+  const viewsAfter = askedOnce(draft, 'after', async (text, changes) => {
     const { roles, views } = JSON.parse(text)
-    return { roles, views: views.map((one) => ({ ...one, arch: drawnOf(one.arch) })) }
+    return { roles, views: await Promise.all(views.map(async (one) => ({ ...one, arch: await drawnOf(one.arch, changes) }))) }
   })
   const { needsOf, askNeeds } = asker(screen, neededBy)
   const viewers = seers(screen)
@@ -227,6 +257,7 @@ export function side() {
     printable: [], // the documents one can print, from then on too: [{ key, name }]
     texts: [], // those a letter can begin with, in the same way
     letters: '', // why no letter can be written here: 'mail' or 'messages', '' for no such reason
+    linked: [], // the smart buttons the engine makes by itself, each with the window it opens: [{ name, action }]
     labels: {}, // what the fields of other models are called: model -> name -> label (learnLabels)
     version: 0, // goes up when the screen is drawn anew
     onCanvas: null, // while it is drawn: { isDrawn(node), isFromRight() }, by pointing.js
@@ -281,7 +312,7 @@ export function side() {
     // `wish`: from the changes there are (as homes) to those wanted. They are taken over once the server has drawn the screen
     // with them. What cannot be done is said, and nothing of it changes: the promise it gives is false then.
     change(wish, key = '') {
-      const wanted = wish(screen.wanted())
+      const wanted = arranged(screen, wish(screen.wanted()))
       return asked.add(wanted, asWritten(screen.shipped, wanted), key)
     },
     settled: asked.settled,
@@ -359,9 +390,26 @@ export function side() {
     learnLabels: buttons.learnLabels,
     // What a new element does, as a sentence; '' for one that is only there to be seen.
     deed: (made) => (made.tag === 'button' ? deedOf(made, screen, (model, field) => screen.labels[model]?.[field] || field) : ''),
+    // Where the engine makes a button for this by itself, with a number on it, that one is picked, and shown again if it was hidden: true
+    // then, and no other is needed.
+    showCounted(work) {
+      const home = countedFor(work, screen)
+      if (!home || !screen.nodeOf(home)) {
+        return false
+      }
+      if (hiddenBy(screen.wanted()).some((one) => samePlace(one, home))) {
+        screen.change((changes) => withAttribute(changes, home, 'invisible', '', ''))
+      }
+      Object.assign(screen, { picked: home, tab: 'edit' })
+      notify(t('This button is there already. Here it is.'))
+      return true
+    },
     // The button that is picked does this from now on. One that opens what belongs to the record stands elsewhere than the
     // others: with its words and its roles it goes there.
     setWork(work) {
+      if (screen.showCounted(work)) {
+        return
+      }
       const { picked } = screen
       const { ask, does } = madeAs(screen.wanted(), picked)
       const element = { tag: 'button', name: picked.name, ...work, ...(ask ? { ask } : {}) }

@@ -49,7 +49,8 @@ namespace
 		}
 		if (Doing == "add")
 		{
-			return Studio::TextOf(PartOf(Change), "text");
+			const Studio::FDocument New = PartOf(Change);
+			return Studio::TextOf(New, "tag") == "button" ? std::string() : Studio::TextOf(New, "text"); // a button's is the text of its letter, by key or number
 		}
 		return Doing == "set" && Studio::TextOf(Change, "attribute") == "string" ? Studio::TextOf(Change, "value") : std::string();
 	}

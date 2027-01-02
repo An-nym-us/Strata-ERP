@@ -152,13 +152,16 @@ namespace
 			return Text.empty() ? Text : Sha256Hex(Text);
 		}
 
-		// The field whose lines an element is a column of, as a place says it (Changes.h); empty for any other.
+		// The field whose lines an element is a column of, or a button in or at the top of their list, as a place says it (Changes.h);
+		// empty for any other.
 		[[nodiscard]] std::string LinesOf(const pugi::xml_node& Node, const FThing& Thing) const
 		{
-			const pugi::xml_node List = Node.parent(), Field = List.parent();
+			const bool bButton = Thing.Tag == "button", bAtTop = bButton && std::string_view(Node.parent().name()) == "header";
+			const pugi::xml_node List = bAtTop ? Node.parent().parent() : Node.parent(), Field = List.parent();
 			const std::string Lines = Field.attribute("name").value();
-			const bool bColumn = !bOnPaper && Thing.Tag == "field" && !Thing.Name.empty() && std::string_view(List.name()) == "list" && std::string_view(Field.name()) == "field";
-			return bColumn && Studio::IsPlainName(Lines) && Lines.find('.') == std::string::npos ? Lines : std::string();
+			const bool bNamed = (bButton || Thing.Tag == "field") && !Thing.Name.empty();
+			const bool bInLines = !bOnPaper && bNamed && std::string_view(List.name()) == "list" && std::string_view(Field.name()) == "field";
+			return bInLines && Studio::IsPlainName(Lines) && Lines.find('.') == std::string::npos ? Lines : std::string();
 		}
 
 		// All that is written on an element without a name or words, but the roles it asks for.

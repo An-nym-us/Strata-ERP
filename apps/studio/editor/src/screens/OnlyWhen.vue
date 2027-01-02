@@ -12,10 +12,17 @@ import { useSide } from '../kit/own-side.js'
 import { appSays, isAskedFor, isColumnOff, setTo, stateOf, whenWords, withColumnThere, withNo, withYes } from './at-times.js'
 import { whenAt, withWhen } from './changes.js'
 import { isOpen } from './naming.js'
+import { parentsOf } from './places.js'
 import WhenRules from './WhenRules.vue'
 
 // What can be said of each kind of element; of what is on a list or a card the first alone.
 const SAID_OF = { field: ['invisible', 'required', 'readonly'], group: ['invisible'], page: ['invisible'], button: ['invisible'], separator: ['invisible'], notebook: ['invisible'] }
+// Whether it is in the bar over a list: that belongs to no record a rule could ask.
+function isOverList(arch, node) {
+  const parents = parentsOf(arch)
+  const bar = parents.get(node)
+  return bar?.tag === 'header' && parents.get(bar)?.tag === 'list'
+}
 const SWITCHES = {
   invisible: () => ({ label: t('Shown'), no: t('Always'), when: t('Only when...'), yes: t('Never') }),
   required: () => ({ label: t('Has to be filled in'), no: t('No'), when: t('When...'), yes: t('Always') }),
@@ -45,7 +52,7 @@ export default {
     const switches = computed(() => {
       const node = screen.pickedNode()
       const field = screen.fieldOf(node)
-      if (!node || screen.kind === 'search') {
+      if (!node || screen.kind === 'search' || isOverList(screen.arch, node)) {
         return []
       }
       // Of a field that nobody can type in, or that always has to be filled in, nothing else can be said.

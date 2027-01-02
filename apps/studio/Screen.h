@@ -76,7 +76,8 @@ struct FStudioScreen : Strata::TModel<FStudioScreen>
 	std::string Openable_Implementation(int64_t View);
 	// What else a button on the screen can do, as JSON: {"documents": [{"key": what a button names it by, "name"}], "texts": the same,
 	// "letters": why it cannot write one (WhyNoLetter in Buttons.h)}. Documents are those it can print, also the ones the Print menu
-	// does not show any more. 200 of each at the most, and none where the caller may not read the records.
+	// does not show any more. 200 of each at the most, and none where the caller may not read the records. Beside them "linked": the smart
+	// buttons the engine makes on the form by itself (LinkedFrom there), and "box": whether the form has a box for them without the engine.
 	STRATA_METHOD("button_choices", ButtonChoices)
 	std::string ButtonChoices_Implementation(int64_t View);
 	// Who needs what these changes take from the screen, as JSON (Needs.h says what is in it).

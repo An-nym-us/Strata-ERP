@@ -25,7 +25,7 @@ import { INNER } from './rules.js'
 
 const KINDS = ['char', 'integer', 'float', 'monetary', 'boolean', 'date', 'datetime', 'selection', 'many2one'] // of fields that make a column
 
-// The table that is picked, or that the picked column is in, with its parts as they are wanted now: { home, columns: homes, list: the
+// The table that is picked, or that the picked column or button is in, with its parts as they are wanted now: { home, columns: homes, list: the
 // home of the list, null for a table that shows another model's }. Null where neither is picked.
 function useTable(screen) {
   const home = computed(() => {
@@ -35,7 +35,11 @@ function useTable(screen) {
       return field && field.type === 'one2many' && !field.file ? picked : null
     }
     const parents = parentsOf(screen.arch)
-    return screen.homeOf(parents.get(parents.get(node)))
+    let holder = parents.get(node)
+    while (holder && holder.tag !== 'field') { // a button may be in the bar over the lines
+      holder = parents.get(holder)
+    }
+    return screen.homeOf(holder)
   })
   return computed(() => {
     if (!home.value) {
@@ -120,7 +124,7 @@ export default {
 
     const set = (home, attribute, value) => (changes) => withAttribute(changes, home, attribute, value, shippedOf(screen, home, attribute))
     const optional = computed(() => valueOf(screen, screen.picked, 'optional'))
-    const mayBeSwitched = computed(() => !isLocked.value && !isHidden(screen, screen.picked) && !isLast(screen.picked))
+    const mayBeSwitched = computed(() => screen.picked.tag === 'field' && !isLocked.value && !isHidden(screen, screen.picked) && !isLast(screen.picked))
     // Whoever needs the column is asked about at once: people may leave it switched off.
     const setOptional = (value) => {
       const next = set(screen.picked, 'optional', value)

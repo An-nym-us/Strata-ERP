@@ -64,15 +64,20 @@ namespace Studio
 
 		constexpr std::array<std::string_view, 3> OnPaper{{"document", "title", "p"}}; // the parts only a printed document has
 
-		// The path of a column of lines, or of the list it is in.
+		// The path of a column of lines, of a button in them or at the top of their list, or of that list.
 		std::string PathInLines(const std::string& Lines, const std::string& Tag, const std::string& Name)
 		{
-			const bool bColumn = Tag == "field" && !Name.empty(), bList = Tag == "list" && Name.empty();
-			if ((!bColumn && !bList) || !IsPlainName(Lines) || Lines.find('.') != std::string::npos)
+			const bool bColumn = Tag == "field" && !Name.empty(), bList = Tag == "list" && Name.empty(), bButton = Tag == "button" && !Name.empty();
+			if ((!bColumn && !bList && !bButton) || !IsPlainName(Lines) || Lines.find('.') != std::string::npos)
 			{
 				RefuseChange();
 			}
-			return "(//field[@name='" + Lines + "']/list" + (bColumn ? "/field[@name='" + Name + "']" : "") + ")";
+			const std::string List = "//field[@name='" + Lines + "']/list", Button = "/button[@name='" + Name + "']";
+			if (bButton)
+			{
+				return "(" + List + Button + " | " + List + "/header" + Button + ")"; // counted as they are written, whichever of the two it is
+			}
+			return "(" + List + (bColumn ? "/field[@name='" + Name + "']" : "") + ")";
 		}
 
 		// The XPath of a place. `bAnyKind`: also of an element nobody can pick.
@@ -144,6 +149,12 @@ namespace Studio
 			return "<button id=\"" + Button.Name + "\" name=\"" + Button.Name + "\" type=\"action\"" + Look + (Button.Ask.empty() ? "" : " confirm=\"" + Escaped(Button.Ask) + "\"") + "/>";
 		}
 
+		// One of the engine's smart buttons, as a view names it.
+		std::string CountingOf(const FDocument& New)
+		{
+			return "<button type=\"linked\" name=\"" + LinkedNameIn(New) + "\" class=\"oe_stat_button\"/>";
+		}
+
 		// Has a new button lead somewhere, all of it in one change: a view in which it says its kind and no number yet is refused. The kind
 		// is written where it is another one than ButtonOf gives.
 		std::string LeadingOf(const std::string& Name, const FLead& Lead)
@@ -162,6 +173,10 @@ namespace Studio
 			if (Tag == "header" || Tag == "box")
 			{
 				return PuttingButtonsPlace(Change, Tag, Name);
+			}
+			if (IsCounting(Change))
+			{
+				return PuttingOf(Change, CountingOf(New));
 			}
 			// A field of that name has to be there: the engine refuses the view otherwise.
 			const bool bFilter = Tag == "filter", bButton = Tag == "button";
@@ -240,7 +255,7 @@ namespace Studio
 			return Attribute == "main" ? SettingMain(What, Value) : SettingOf(What, Attribute, Value);
 		}
 
-		// Refuses what only a printed document has (PaperChanges.cpp).
+		// Refuses what only a printed document has (PaperChanges.cpp). The text of a button is the one its letter begins with (ButtonIn).
 		void RefusePaper(const FDocument& Change)
 		{
 			for (const char* Key : {"what", "at"})
@@ -252,7 +267,7 @@ namespace Studio
 				}
 			}
 			const FDocument* const New = MemberOf(Change, "new");
-			if ((New != nullptr) && ((MemberOf(*New, "text") != nullptr) || (MemberOf(*New, "kind") != nullptr) || (MemberOf(*New, "columns") != nullptr)))
+			if ((New != nullptr) && ((MemberOf(*New, "text") != nullptr && TextOf(*New, "tag") != "button") || (MemberOf(*New, "kind") != nullptr) || (MemberOf(*New, "columns") != nullptr)))
 			{
 				RefuseChange();
 			}
@@ -402,6 +417,7 @@ namespace Studio
 		{
 			RefuseChange();
 		}
+		LinkedNames(Changes); // refuses one that is named twice, or too many
 		std::string Out;
 		for (const FDocument& Change : Changes)
 		{

@@ -355,6 +355,27 @@ bool Studio::IsButtonInPlace(const std::string& Arch, const std::string& Id, boo
 	return !Document.select_node(("//button[@id='" + Id + "'][ancestor::field or not(" + Holders + ")]").c_str());
 }
 
+std::vector<Studio::FLinkedButton> Studio::LinkedButtonsOn(const std::string& Arch)
+{
+	pugi::xml_document Document;
+	Load(Document, Arch);
+	std::vector<FLinkedButton> Out;
+	for (const pugi::xpath_node& Found : Document.select_nodes("//button[@type='linked'][not(ancestor::field)]"))
+	{
+		const pugi::xml_node Button = Found.node();
+		const pugi::xml_attribute Own = Button.attribute("action"); // one made for one record, which a view may name
+		Out.push_back({.Name = Button.attribute("name").value(), .Window = (Own.empty() ? Button.attribute("opens") : Own).as_llong(), .bMade = !Button.attribute("made").empty()});
+	}
+	return Out;
+}
+
+bool Studio::HasBox(const std::string& Arch)
+{
+	pugi::xml_document Document;
+	Load(Document, Arch);
+	return !Document.select_node("//div[@name='button_box'][not(ancestor::field)]").node().empty();
+}
+
 bool Studio::HasMessages(const std::string& Arch)
 {
 	pugi::xml_document Document;

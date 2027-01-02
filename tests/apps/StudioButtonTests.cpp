@@ -1080,8 +1080,98 @@ namespace
 		});
 	}
 
+	// ---- those the engine makes by itself ----
+
+	constexpr const char* TheirOrders = "sale.order.partner_id";
+
+	// Names one, so that something can be said of it.
+	FJsonDoc Counted(const std::string& Name = TheirOrders, const FJsonDoc& Place = ElementAt("box"))
+	{
+		return AddButton(Name, FJsonDoc{{"does", "counts"}}, Place);
+	}
+	// A form of contacts with an empty box, into which the engine puts its own.
+	st_id FormWithBox()
+	{
+		return FormWith(R"(<header/><sheet><div name="button_box" class="oe_button_box"/><field name="name"/></sheet>)");
+	}
+	// The smart buttons of a form in their order: each with its words, those the engine put there in brackets.
+	std::string SmartOn(const std::string& Arch)
+	{
+		pugi::xml_document Document;
+		CHECK(Document.load_buffer(Arch.data(), Arch.size()));
+		std::string Out;
+		for (const pugi::xpath_node& Found : Document.select_nodes("//div[@name='button_box']/button"))
+		{
+			const pugi::xml_node Button = Found.node();
+			const std::string Name = Button.attribute("name").value();
+			Out += Button.attribute("made").empty() ? Name + "=" + Button.attribute("string").value() + " " : "(" + Name + ") ";
+		}
+		return Out;
+	}
+	// The same of a view as somebody gets it who works with it.
+	std::string SmartFor(const Server::FHeaders& Who, st_id View)
+	{
+		const FRemote Got = On(Who, "res.partner", "get_views", FJsonDoc{{"views", FJsonDoc::array({FJsonDoc::array({View, "form"})})}});
+		CHECK_EQ(Got.Error(), std::string());
+		return SmartOn(Got.Status == 200 ? Got.Body["views"]["form"]["arch"].get<std::string>() : std::string("<form/>"));
+	}
+
+	void CountedTests()
+	{
+		Run("studio buttons: one the engine makes by itself is named, and is then called otherwise, put first and hidden like any other", []
+		{
+			const FPrintWorld World;
+			const st_id View = FormWithBox();
+			CHECK(Has(SmartFor(World.Seller, View), "(sale.order.partner_id)"));
+			FJsonDoc Changes = FJsonDoc::array({Counted(), SetAttribute(ElementAt("button", TheirOrders), "string", "Buys")});
+			CHECK_EQ(World.Publish(World.Admin, Changes, 0, "", View), 1);
+			const std::string Shown = SmartFor(World.Seller, View);
+			CHECK(Shown.starts_with("sale.order.partner_id=Buys ") && !Has(Shown, "(sale.order.partner_id)"));
+			Changes.push_back(SetAttribute(ElementAt("button", TheirOrders), "invisible", "1"));
+			CHECK_EQ(World.Publish(World.Admin, Changes, 1, "", View), 2);
+			CHECK(!Has(SmartFor(World.Seller, View), TheirOrders));
+		});
+
+		Run("studio buttons: one the engine makes is named once, in the box, for a link that is there and that whoever arranges may read", []
+		{
+			const FPrintWorld World;
+			const st_id View = FormWithBox();
+			const auto Said = [&](const FJsonDoc& Changes)
+			{ return World.Said(Changes, World.Admin, View); };
+			CHECK_EQ(Said(FJsonDoc::array({Counted()})), std::string());
+			CHECK_EQ(Said(FJsonDoc::array({Counted(), Counted()})), std::string("This button is on the screen already."));
+			for (const char* Gone : {"sale.order.nothing", "no.model.partner_id", "sale.order.name", "sale.order.line.order_id"})
+			{
+				CHECK_EQ(std::string(Gone) + ": " + Said(FJsonDoc::array({Counted(Gone)})), std::string(Gone) + ": " + NotThere);
+			}
+			CHECK(Has(Said(FJsonDoc::array({Counted(TheirOrders, ElementAt("header"))})), "stands in no"));
+			CHECK_EQ(World.Said(FJsonDoc::array({Counted()}), World.Ada, View), std::string(NotThere)); // she may not read orders
+			const auto IsTold = [&](const Server::FHeaders& Who)
+			{
+				const FRemote Got = World.Ask(Who, "button_choices", FJsonDoc::array({View}));
+				CHECK_EQ(Got.Error(), std::string());
+				const FJsonDoc Told = FJsonDoc::parse(Got.Body["result"].get<std::string>());
+				return std::ranges::any_of(Told["linked"], [](const FJsonDoc& One)
+				{ return One["name"] == TheirOrders; });
+			};
+			CHECK(IsTold(World.Admin));
+			CHECK(!IsTold(World.Ada));
+		});
+
+		Run("studio buttons: one in the lines of a form gets words, help and roles like any other", []
+		{
+			const FStudioWorld World;
+			const st_id View = FormOfFour();
+			const FJsonDoc InLines{{"tag", "button"}, {"name", "action_new_order"}, {"lines", "child_ids"}, {"nth", 1}};
+			CHECK_EQ(SaidWith(World, View, SetAttribute(InLines, "help", "Of a line"), "Line", "help"), std::string("Of a line"));
+			CHECK_EQ(SaidWith(World, View, SetAttribute(InLines, "string", "Ours"), "Ours", "name"), std::string("action_new_order"));
+			CHECK_EQ(LookedAt(World, View, KeepTo(InLines, {"base.group_system"})).Error(), std::string());
+		});
+	}
+
 	void AppsStudioButtonTestsEach()
 	{
+		CountedTests();
 		LetterTests();
 		PrintTests();
 		LookTests();

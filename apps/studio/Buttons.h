@@ -56,16 +56,35 @@ namespace Studio
 	// Reads one button. Anything but these members is refused.
 	FButton ButtonIn(const FDocument& New);
 
-	// The buttons that changes add, in their order; refused where there are too many, or two of one name.
+	// The buttons that changes add, in their order; refused where there are too many, or two of one name. Those that count are not among
+	// them: they are the engine's.
 	std::vector<FButton> ButtonsIn(const FDocument& Changes);
+
+	// For every model that links to the records of a form the engine puts a smart button into its box by itself (views/LinkedButtons.cpp).
+	// It is in no view, so a change names it before anything is said of it:
+	//   {"tag": "button", "name": "sale.order.partner_id", "does": "counts"}
+	// The name is the link: a model, a point and its field. The engine uses that one in place of its own, still counts, and still leaves
+	// it out for whoever may not read the linked records. What is named stands before what the engine adds, so an editor names those
+	// that stood before it as well.
+	bool IsCounting(const FDocument& Change);
+
+	// Reads the link of one; anything that is none is refused.
+	std::string LinkedNameIn(const FDocument& New);
+
+	// The links of all that changes name, in their order; refused where one is named twice, or where there are too many.
+	std::vector<std::string> LinkedNames(const FDocument& Changes);
 
 	// In all that follows, `View` is a screen under Sudo.
 
 	// Refuses buttons on what is no form, and the first that opens or prints what is not there for whoever `Env` works for: gone, not
 	// allowed, of other records and never published are told in the same words. Under Sudo it asks alone whether all is there. One
 	// that was published as it is was chosen by somebody who may, and is only asked whether it is there: a colleague can still
-	// arrange the rest of the screen, also in an editor that was open before a newer version came without that button.
+	// arrange the rest of the screen, also in an editor that was open before a newer version came without that button. The same is
+	// asked of the links of buttons that count.
 	void RequireButtons(const Strata::FEnv& Env, const Strata::FRecordset& View, const FDocument& Changes);
+
+	// Whether a link ("sale.order.partner_id") leads to the records of the screen, and whoever `Env` works for may read those that have it.
+	bool IsLinkThere(const Strata::FEnv& Env, const Strata::FRecordset& View, const std::string& Name);
 
 	// Whether one of the buttons among these changes prints one of these documents, or sends it along (views under Sudo).
 	bool PrintsOneOf(const FDocument& Changes, const Strata::FRecordset& Documents);
@@ -75,7 +94,7 @@ namespace Studio
 
 	// Refuses a new button that stands elsewhere than in a bar or a box of smart buttons, or on the form of the lines in a
 	// field, where it would open what belongs to another record, and a letter where the form does not show the messages, among
-	// which it is written. `Arch`: the screen as the changes leave it.
+	// which it is written. One that counts is there once, in the form's own box. `Arch`: the screen as the changes leave it.
 	void RequireButtonPlaces(const std::string& Arch, const FDocument& Changes);
 
 	// Whether these changes say something of a button that hangs on where it stands: its picture, or that it is the main one.
@@ -100,9 +119,13 @@ namespace Studio
 	// The texts a letter from this screen can begin with, in the same way: those for its records that `Env` may read.
 	FDocument TextsFor(const Strata::FEnv& Env, const Strata::FRecordset& View);
 
-	// Why no button of this screen can get a letter ready: "mail" where the app for it is not there, "messages" where the form does
-	// not show any; else empty.
-	std::string WhyNoLetter(const Strata::FRecordset& View);
+	// The smart buttons the engine makes on a form by itself whose records `Env` may read, as a JSON list of {"name": the link, "action":
+	// the window it opens, by the name its app gave it, or its number}. `Shipped`: the form's XML as the apps ship it.
+	FDocument LinkedFrom(const Strata::FEnv& Env, const Strata::FRecordset& View, const std::string& Shipped);
+
+	// Why no button of this screen can get a letter ready: "mail" where the app for it is not there, "messages" where the form shows
+	// none, neither as it is published nor as `Drafted`, its XML with the draft of whoever arranges it; else empty.
+	std::string WhyNoLetter(const Strata::FRecordset& View, const std::string& Drafted);
 
 	// Makes what the buttons need, changes what differs and deletes what none needs any more. Gives what each leads to, by its
 	// name. The changes have passed RequireButtons.

@@ -11,6 +11,7 @@
 #include "Needs.h"
 #include "Paper.h"
 #include "Screen.h"
+#include "ScreenFields.h"
 #include "ScreenRules.h"
 #include "ScreenWords.h"
 #include "Strata/Model.h"
@@ -310,13 +311,26 @@ namespace
 		return Out;
 	}
 
+	// Whether a change names a smart button of the engine's, or hides one of these (by their links) from everybody.
+	bool IsCountingOrHidden(const Studio::FDocument& Change, const std::vector<std::string>& Linked)
+	{
+		if (Studio::TextOf(Change, "do") != "set" || Studio::TextOf(Change, "attribute") != "invisible" || Studio::TextOf(Change, "value") != "1")
+		{
+			return Studio::IsCounting(Change);
+		}
+		const Studio::FDocument What = Studio::PlaceOf(Change, "what");
+		return Studio::TextOf(What, "tag") == "button" && std::ranges::find(Linked, Studio::TextOf(What, "name")) != Linked.end();
+	}
+
 	// What a person is to look at, in words, empty for nothing: what is kept because it is new, and what of the changes has no place.
 	// What keeps something by a number alone is not counted among that: it is remembered, and kept wherever it stands (KeptThings.h).
 	// A button whose document is gone is told by itself. `View`: under Sudo.
+	// review: nothing is told of a smart button of the engine's that was hidden and went with its records: it is hidden again with them
 	std::string ToLookAt(const FRecordset& View, const Studio::FDocument& Changes, const std::vector<std::string>& Unsure, Studio::FDocument Lost)
 	{
-		std::erase_if(Lost.get_ref<Studio::FDocument::array_t&>(), [](const Studio::FDocument& Change)
-		{ return Studio::AnyKeptByNumber(Studio::FDocument::array({Change})); });
+		const std::vector<std::string> Linked = Studio::LinkedNames(Changes);
+		std::erase_if(Lost.get_ref<Studio::FDocument::array_t&>(), [&](const Studio::FDocument& Change)
+		{ return Studio::AnyKeptByNumber(Studio::FDocument::array({Change})) || IsCountingOrHidden(Change, Linked); });
 		std::string Words;
 		if (!Unsure.empty())
 		{
@@ -479,6 +493,21 @@ namespace
 		return Base::Search(View.Env()["studio.screen"], {{.Field = "view_id", .OperatorCode = ST_EQ, .Value = FValue::Ref(View.Id())}, {.Field = "state", .OperatorCode = ST_NE, .Value = "past"}});
 	}
 
+	// The XML of a screen with the draft somebody has of it; empty where they have none, or where it does not open with that.
+	std::string DraftedBy(const FRecordset& View, st_id Author)
+	{
+		const FRecordset Draft = VersionsInUse(View).Filtered([&](const FRecordset& Version)
+		{ return Version.Get("state").AsStr() == "draft" && Version.Related("author_id").Ids() == std::vector<st_id>{Author}; });
+		try
+		{
+			return Draft.IsEmpty() ? std::string() : LookOf(View)(Studio::Parsed(Draft[0].Get("content").AsStr()));
+		}
+		catch (const FError&)
+		{
+			return "";
+		}
+	}
+
 	// The screens with a button that prints one of these views, in what is published or in somebody's draft.
 	FRecordset PrintingOneOf(const FRecordset& Views)
 	{
@@ -559,7 +588,7 @@ void FStudioScreen::PutInPlace_Implementation(int64_t View, std::string_view Cha
 	const FRecordset Screen = ScreenCalled(View);
 	const Studio::FDocument Read = Studio::Parsed(Changes);
 	Studio::RequireWords(Read);
-	if (!Studio::ButtonsIn(Read).empty() || Studio::SayLooks(Read)) // untested (always so): it only spares trying the screen once more
+	if (!Studio::ButtonsIn(Read).empty() || !Studio::LinkedNames(Read).empty() || Studio::SayLooks(Read)) // untested (always so): it only spares trying the screen once more
 	{
 		TriedLook(Screen, Read); // refuses a button in the wrong place; not after the layer is on, as a later view may move it
 	}
@@ -706,7 +735,11 @@ std::string FStudioScreen::ButtonChoices_Implementation(int64_t View)
 {
 	RequireEditor(View);
 	const FRecordset Screen = ScreenCalled(View);
-	const Studio::FDocument Choices{{"documents", Studio::PrintableFrom(Env(), Screen)}, {"texts", Studio::TextsFor(Env(), Screen)}, {"letters", Studio::WhyNoLetter(Screen)}};
+	const bool bForm = Studio::TextIn(Screen, "type") == "form";
+	const Studio::FDocument Linked = bForm ? Studio::LinkedFrom(Env(), Screen, TriedLayer(Screen, "", Studio::WholeScreen)) : Studio::FDocument::array();
+	const bool bBox = bForm && Studio::HasBox(LookOf(Screen)(Studio::FDocument::array()));
+	const std::string WhyNot = Studio::WhyNoLetter(Screen, DraftedBy(Screen, Env().Uid()));
+	const Studio::FDocument Choices{{"documents", Studio::PrintableFrom(Env(), Screen)}, {"texts", Studio::TextsFor(Env(), Screen)}, {"letters", WhyNot}, {"linked", Linked}, {"box", bBox}};
 	return Choices.dump();
 }
 

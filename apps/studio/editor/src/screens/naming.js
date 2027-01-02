@@ -15,7 +15,8 @@ export function isOpen(screen, home, thing) {
   return !later.has(thing) && !later.has('gone') && !(home?.lines && later.has('inside'))
 }
 
-const isCallable = (screen, node) => CALLED.includes(node.tag) && !['kanban', 'document'].includes(screen.kind)
+// On a card a field stands without a label, and a button has words.
+const isCallable = (screen, node) => CALLED.includes(node.tag) && (screen.kind === 'kanban' ? node.tag === 'button' : screen.kind !== 'document')
 const isHidable = (screen, node) => (screen.kind === 'search' ? node.tag !== 'search' : screen.kind !== 'document' && HIDDEN.includes(node.tag))
 export const mayBeCalled = (screen, node) => isCallable(screen, node) && isOpen(screen, screen.homeOf(node), 'string')
 export const mayBeHidden = (screen, node) => isHidable(screen, node) && isOpen(screen, screen.homeOf(node), 'invisible')
